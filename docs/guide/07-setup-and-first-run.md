@@ -148,6 +148,8 @@ To start runs on another machine, run the release `yok` there as a systemd user 
 
 **To share a server, set `SERVER_DOMAIN`. A server without it is open.** With no `SERVER_DOMAIN`, yok is local: `yok run`, the local browser and every command on the machine work with no login, exactly as on your laptop. With it, the server is gated, and every route needs a signed-in caller: a browser with yok's session cookie, or a CLI token sent as `Authorization: Bearer`. The routes left open are `/api/health`, `/login`, the GitHub sign-in routes, the device-login routes the CLI uses, and `/api/hooks/slack`, whose gate is Slack's signature.
 
+The `Deploy` workflow does all of this from the repository secrets: see [deploy/README.md](../../deploy/README.md). The steps below are what it does, for a server you set up by hand.
+
 On the server, as the user who will own the runs:
 
 1. Install yok, tmux, git, claude (or codex) and Caddy. Log in to claude once: every run uses that login.
