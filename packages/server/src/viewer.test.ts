@@ -547,7 +547,7 @@ describe("comment routes", () => {
     put(runDir, "artifacts/design.md", "# d");
     const state: State = {
       ...seedState(runDir, {}),
-      policies: { values: { interaction: false }, sources: { interaction: "cli" } },
+      policies: { values: { interaction: false, learning: true }, sources: { interaction: "cli" } },
     };
     await putState(storage, "r-named", state);
 
@@ -559,7 +559,10 @@ describe("comment routes", () => {
     expect(await storage.runs.readEvents("r-named")).toEqual([]);
   });
 
-  const offPolicies = { values: { interaction: false }, sources: { interaction: "cli" } } as const;
+  const offPolicies = {
+    values: { interaction: false, learning: true },
+    sources: { interaction: "cli" },
+  } as const;
 
   test("SC317 (SC530): a run saved with interaction off refuses comments though it has no state", async () => {
     const { post, storage, cwd } = await setup();

@@ -75,7 +75,10 @@ const nodeRun = (
 });
 
 const planOpen = { plan: nodeRun("plan", "running") };
-const UNATTENDED = { values: { interaction: false }, sources: { interaction: "cli" } } as const;
+const UNATTENDED = {
+  values: { interaction: false, learning: true },
+  sources: { interaction: "cli" },
+} as const;
 
 const decide = (overrides: Partial<State>, check: Partial<Omit<StopCheck, "run" | "state">> = {}) =>
   decideStop({
@@ -891,6 +894,41 @@ describe("offerLearn", () => {
     offerLearn.run(input(entries), deps);
   const eventTypes = async (storage: IStorage) =>
     (await storage.runs.readEvents("r-1")).map((event) => event.type);
+
+  // setUpPrDone's run, saved with these policies.
+  const setUpPrDoneWith = (values: { interaction: boolean; learning: boolean }) =>
+    setUp({ pr: nodeRun("pr", "completed"), retro: nodeRun("retro", "running") }, "claude", {
+      policies: { values, sources: { interaction: "cli", learning: "cli" } },
+    });
+
+  test("SC4: with learning off, a push after the PR gets no offer", async () => {
+    const { deps } = await setUpPrDoneWith({ interaction: true, learning: false });
+    expect(await offer(reviewPush, deps)).toEqual({ kind: "allow" });
+    expect(await eventTypes(deps.storage)).toEqual([]);
+  });
+
+  test("SC5 (regression): with learning on, the same push still gets the offer", async () => {
+    const { deps } = await setUpPrDoneWith({ interaction: true, learning: true });
+    expect(await offer(reviewPush, deps)).toMatchObject({ kind: "continue" });
+    expect(await eventTypes(deps.storage)).toEqual(["learning.offered"]);
+  });
+
+  const messageOf = (reply: Awaited<ReturnType<typeof offer>>) =>
+    reply.kind === "continue" ? reply.message : "";
+
+  test("SC11: with interaction off, the offer tells the agent to ask learn's questions in plain text", async () => {
+    const { deps } = await setUpPrDoneWith({ interaction: false, learning: true });
+    expect(messageOf(await offer(reviewPush, deps))).toContain(
+      "Ask the learn skill's questions in plain text",
+    );
+  });
+
+  test("SC12 (regression): with interaction on, the offer message is unchanged", async () => {
+    const { deps } = await setUpPrDoneWith({ interaction: true, learning: true });
+    const message = messageOf(await offer(reviewPush, deps));
+    expect(message).toContain("/yok:learn");
+    expect(message).not.toContain("plain text");
+  });
 
   test("before the PR stage completes it never offers, even after a push", async () => {
     const { deps } = await setUp({ pr: nodeRun("pr", "running") });

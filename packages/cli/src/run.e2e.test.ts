@@ -723,8 +723,8 @@ describe("yok run", () => {
       expect(run.code).toBe(0);
       const runId = run.stdout.trim().split("\n")[0] ?? "";
       expect((await savedRun(home, runId))?.policies).toEqual({
-        values: { interaction: false },
-        sources: { interaction: source },
+        values: { interaction: false, learning: true },
+        sources: { interaction: source, learning: "default" },
       });
 
       stopServer(repo, env);
@@ -1926,8 +1926,8 @@ describe("yok --remote beside a local server", () => {
       const [runId = "", view = ""] = remote.stdout.trim().split("\n");
       expect(view).toStartWith("view: http://localhost:");
       expect((await savedRun(server.home, runId))?.policies).toEqual({
-        values: { interaction: false },
-        sources: { interaction: "cli" },
+        values: { interaction: false, learning: true },
+        sources: { interaction: "cli", learning: "default" },
       });
       expect(hasNoServer(remote.home)).toBe(true);
 
