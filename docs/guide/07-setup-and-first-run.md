@@ -167,6 +167,8 @@ On the server, as the user who will own the runs:
 
    Who may sign in is decided only when someone signs in with GitHub ([ADR 0015](../adr/0015-sign-in-is-decided-by-github-org-or-a-super-admin-login.md)). `SUPER_ADMIN_LOGINS` lists GitHub logins that get in with no org. `GITHUB_ORGS` lists org slugs, and a member of any of them gets in. Both are comma-separated, compared without regard to case, and read on each sign-in, so a change needs no restart. A gated server with neither still starts and logs a warning; its `/login` page says which key is missing. The sign-in asks GitHub for the `read:org` scope so private org memberships show; this comes from GitHub's documentation and was not tested against GitHub. Someone who is refused sees a 403 page, and yok revokes the GitHub token it was just given and creates no user. Removing someone from the org, or from `SUPER_ADMIN_LOGINS`, takes effect at their next sign-in: yok has no way to cut a person off before that. When the refused account already has a yok user, that user is marked as revoked and their CLI tokens are deleted; a later successful sign-in clears the mark. A revoked user is refused by cookie, by token and in Slack.
 
+   The server listens on loopback. When the proxy is not on this machine, such as a hosting provider's edge, add `YOK_BIND=<address>` to the same file so the proxy can reach it. yok asks nobody for a login, so pick an address only the proxy reaches.
+
 3. Write `~/.config/systemd/user/yok.service`:
 
    ```ini
