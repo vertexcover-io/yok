@@ -16,6 +16,7 @@ import {
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import {
   captureLogger,
   compilePlan,
@@ -44,7 +45,12 @@ import {
   sessionEnv,
   WorkflowRunSchema,
 } from "@yok/sdk";
-import { type EventDraft, memoryStorage } from "@yok/sdk/internal";
+import {
+  type EventDraft,
+  memorySessionStore,
+  memoryStorage,
+  type SessionRowsInput,
+} from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
 import * as z from "zod";
@@ -126,6 +132,7 @@ const buildDeps = async (
     log,
     home,
     storage: memoryStorage(),
+    sessions: memorySessionStore(),
     publicOrigin: "http://localhost:1",
     pid: 4242,
     version: "0.0.0-test",
@@ -4342,5 +4349,164 @@ describe("POST /runs/retry", () => {
       },
     });
     expect((await stateOf(deps.storage, run)).status).toBe("running");
+  });
+});
+
+const sessionEntry = (lineNumber: number, lineUuid: string) => ({
+  id: `${lineUuid}-entry`,
+  lineUuid,
+  subIndex: 0,
+  trackId: "main",
+  lineNumber,
+  timestamp: `2026-11-24T10:00:0${lineNumber}.000Z`,
+  msgType: "message" as const,
+  content: [{ type: "text", value: "hello" }],
+  sourceSchemaVersion: 1,
+});
+
+const sessionRows = (uuid: string): SessionRowsInput => ({
+  log: {
+    source: "/x/s.jsonl",
+    startedAt: "2026-11-24T10:00:01.000Z",
+    lastMessageAt: "2026-11-24T10:00:02.000Z",
+  },
+  entries: [sessionEntry(1, `${uuid}-1`), sessionEntry(2, `${uuid}-2`)],
+  raw: [{ trackId: "main", lineNumber: 1, size: 2, data: new Uint8Array([1, 2]) }],
+  toolCalls: [],
+  toolResults: [],
+  tokenUsage: [],
+  subagents: [{ agentId: "a1", agentType: "general-purpose" }],
+});
+
+const withSessions = async (deps: Awaited<ReturnType<typeof buildDeps>>) => {
+  await tempWorkspace(deps.storage);
+  await deps.storage.runs.addRun({ ...(await seedNamedRun("r1")) });
+  await deps.storage.runs.addRun({ ...(await seedNamedRun("r-empty")) });
+  for (const [id, runId] of [
+    ["s1", "r1"],
+    ["s2", "r1"],
+    ["s3", "r2"],
+  ] as const) {
+    await deps.sessions.linkLog({ id, runId, agent: "claude" });
+    await deps.sessions.save(id, sessionRows(id), "cursor-secret");
+  }
+};
+
+const seedNamedRun = async (id: string): Promise<WorkflowRun> => ({
+  id,
+  project: "demo",
+  workflow: "ok",
+  workflowPath: "/srv/ok.yaml",
+  inputs: {},
+  cwd: "/srv",
+  sessions: [],
+  name: null,
+  terminal: null,
+  config: null,
+  tiers: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+});
+
+describe("GET /runs/:id/sessions", () => {
+  test("SC15: the list answers a run's sessions in linked order with their status, and unknown runs, sessions and another run's session are 404", async () => {
+    const deps = await buildDeps(launchesOk);
+    await withSessions(deps);
+    const { url, server } = (() => {
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: new Hono().route("/api", createApi(deps)).fetch,
+      });
+      return { url: `http://127.0.0.1:${server.port}`, server };
+    })();
+    try {
+      const client = createYokClient({ url });
+
+      const listed = await client.sessions("r1");
+      expect(listed.ok && listed.value.sessions.map((s) => s.id)).toEqual(["s1", "s2"]);
+      expect(listed.ok && listed.value.sessions[0]).toMatchObject({
+        status: "live",
+        lastMessageAt: "2026-11-24T10:00:02.000Z",
+        subagents: [{ agentId: "a1" }],
+      });
+      expect(JSON.stringify(listed)).not.toContain("cursor");
+
+      const empty = await client.sessions("r-empty");
+      expect(empty).toEqual({ ok: true, value: { sessions: [] } });
+
+      const missing = await client.sessions("r-missing");
+      expect(!missing.ok && missing.error.code).toBe("not-found");
+
+      const detail = await client.session("r1", "s1");
+      expect(detail.ok && detail.value.messages).toHaveLength(2);
+      expect(JSON.stringify(detail)).not.toContain("cursor");
+      const unknown = await client.session("r1", "s-unknown");
+      expect(!unknown.ok && unknown.error.code).toBe("not-found");
+      const foreign = await client.session("r1", "s3");
+      expect(!foreign.ok && foreign.error.code).toBe("not-found");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("SC15: a session's detail is gzip-compressed when the caller accepts gzip", async () => {
+    const deps = await buildDeps(launchesOk);
+    await withSessions(deps);
+
+    const res = await createApi(deps).request("/runs/r1/sessions/s1", {
+      headers: { "accept-encoding": "gzip" },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-encoding")).toBe("gzip");
+    const body = JSON.parse(gunzipSync(new Uint8Array(await res.arrayBuffer())).toString("utf8"));
+    expect(body.messages).toHaveLength(2);
+  });
+});
+
+describe("yok rm and sessions", () => {
+  test("SC16: removing a finished run deletes its session rows, keeps another run's, and still deletes the run and its folder; so does a project removed with --force", async () => {
+    const { deps } = await projectDeps();
+    const root = gitRepo();
+    const runDir = await storeNamedRun(deps.storage, {
+      project: "demo",
+      root,
+      id: "r1",
+      name: "demo-run",
+      status: "completed",
+    });
+    await deps.storage.runs.addRun({ ...(await seedNamedRun("r2")) });
+    for (const [id, runId] of [
+      ["s1", "r1"],
+      ["s3", "r2"],
+    ] as const) {
+      await deps.sessions.linkLog({ id, runId, agent: "claude" });
+      await deps.sessions.save(id, sessionRows(id), "c");
+    }
+
+    const res = await deleteRun(deps, "r1");
+
+    expect(res.status).toBe(200);
+    expect(await deps.sessions.listForRun("r1")).toEqual([]);
+    expect(await deps.sessions.readLog("r2", "s3")).toBeDefined();
+    expect(await deps.storage.runs.findRun("r1")).toBeUndefined();
+    expect(existsSync(runDir)).toBe(false);
+
+    const forced = gitRepo();
+    await storeNamedRun(deps.storage, {
+      project: "forced",
+      root: forced,
+      id: "r4",
+      name: "forced-run",
+      status: "completed",
+    });
+    await deps.sessions.linkLog({ id: "s4", runId: "r4", agent: "claude" });
+    await deps.sessions.save("s4", sessionRows("s4"), "c");
+    const removed = await createApi(deps).request("/projects/forced?force=true", {
+      method: "DELETE",
+    });
+    expect(removed.status).toBe(200);
+    expect(await deps.sessions.listForRun("r4")).toEqual([]);
+    expect(await deps.sessions.readLog("r2", "s3")).toBeDefined();
   });
 });

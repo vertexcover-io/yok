@@ -48,6 +48,7 @@ import {
 import {
   devPluginDir,
   foldModelSwitch,
+  type ISessionStore,
   type RunDraft,
   resolvePolicies,
   resolveTiers,
@@ -56,6 +57,7 @@ import {
 } from "@yok/sdk/internal";
 import type { Context } from "hono";
 import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
 import { isAgentAlive, readStateOrNull, scheduleDelivery } from "./delivery.ts";
 import { forgetFinishedRun, type ListedRun, listRunSummaries, ownerMatches } from "./overview.ts";
@@ -87,6 +89,9 @@ export type RunDeps = Readonly<{
 }>;
 
 export type GitDeps = Readonly<{ git: IGit }>;
+
+// The run routes read session logs; the trigger and chat code that share RunDeps never do.
+export type SessionDeps = Readonly<{ sessions: ISessionStore }>;
 
 const checkInputs = (plan: WorkflowPlan, inputs: JsonObject): Result<null> => {
   try {
@@ -621,7 +626,11 @@ const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: R
 };
 
 // yok rm: a run still going keeps everything, so its agent never loses its folder mid-step.
-const removeRun = async (c: Context<{ Variables: Vars }>, deps: RunDeps, id: string) => {
+const removeRun = async (
+  c: Context<{ Variables: Vars }>,
+  deps: RunDeps & SessionDeps,
+  id: string,
+) => {
   const run = await deps.storage.runs.findRun(id);
   if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
   if (await holdsCheckout(deps.storage, run, deps.host)) {
@@ -630,13 +639,13 @@ const removeRun = async (c: Context<{ Variables: Vars }>, deps: RunDeps, id: str
       `run ${run.name ?? id} is still going; yok rm removes only a run that has finished or lost its session`,
     );
   }
-  await deleteRun(deps.storage, run, deps.host);
+  await deleteRun(deps.storage, run, deps.host, deps.sessions);
   c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run removed");
   return c.json({ removed: id }, 200);
 };
 
 // Mounted at /runs by app.ts. Chained, so each route's input and output types reach ApiType.
-export const runRoutes = (deps: RunDeps & GitDeps) =>
+export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps) =>
   new Hono<{ Variables: Vars }>()
     .post(
       "/",
@@ -660,6 +669,22 @@ export const runRoutes = (deps: RunDeps & GitDeps) =>
         return errorResponse(c, 404, "not-found", `no run with id ${id}`);
       }
       return c.json({ view: viewUrl(deps, id) }, 200);
+    })
+    .get("/:id/sessions", async (c) => {
+      const id = c.req.param("id");
+      if ((await deps.storage.runs.findRun(id)) === undefined) {
+        return errorResponse(c, 404, "not-found", `no run with id ${id}`);
+      }
+      return c.json({ sessions: await deps.sessions.listForRun(id) }, 200);
+    })
+    // A whole log is a few MB of JSON; gzip makes it a fraction of that.
+    .get("/:id/sessions/:sessionId", compress(), async (c) => {
+      const { id, sessionId } = c.req.param();
+      const detail = await deps.sessions.readLog(id, sessionId);
+      if (detail === undefined) {
+        return errorResponse(c, 404, "not-found", `no session ${sessionId} in run ${id}`);
+      }
+      return c.json(detail, 200);
     })
     .delete("/:id", (c) => removeRun(c, deps, c.req.param("id")));
 

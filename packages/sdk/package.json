@@ -9,7 +9,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "db:generate:sessions": "drizzle-kit generate --config drizzle.sessions.config.ts --name session_logs"
   },
   "dependencies": {
     "drizzle-orm": "0.45.4",

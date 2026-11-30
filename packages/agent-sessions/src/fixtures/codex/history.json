@@ -1,0 +1,282 @@
+{
+  "threads": {
+    "019aaaaa-0000-7000-8000-000000000001": {
+      "thread": {
+        "id": "019aaaaa-0000-7000-8000-000000000001",
+        "cwd": "/fixture",
+        "path": "__ROLLOUT_DIR__/rollout-main.jsonl",
+        "createdAt": 1700000000,
+        "updatedAt": 1700000100,
+        "historyMode": "paginated",
+        "model": "gpt-5-codex",
+        "parentThreadId": null
+      },
+      "turns": [
+        {
+          "id": "t1",
+          "status": "completed",
+          "startedAt": 1700000001,
+          "completedAt": 1700000090
+        }
+      ],
+      "items": [
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "u0",
+            "type": "userMessage",
+            "content": [
+              {
+                "type": "text",
+                "text": "<environment_context>\n  <cwd>/fixture</cwd>\n</environment_context>"
+              }
+            ]
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "u1",
+            "type": "userMessage",
+            "content": [
+              {
+                "type": "text",
+                "text": "run the checks"
+              }
+            ]
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "h1",
+            "type": "hookPrompt",
+            "fragments": [
+              {
+                "text": "hook added context"
+              }
+            ]
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "r0",
+            "type": "reasoning",
+            "summary": [],
+            "content": []
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "r1",
+            "type": "reasoning",
+            "summary": ["plan the checks"],
+            "content": []
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "c1",
+            "type": "commandExecution",
+            "status": "completed",
+            "command": "ls -la",
+            "cwd": "/fixture",
+            "aggregatedOutput": "a.txt",
+            "exitCode": 0
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "f1",
+            "type": "fileChange",
+            "status": "completed",
+            "changes": [
+              {
+                "path": "a.txt",
+                "kind": {
+                  "type": "add"
+                }
+              }
+            ]
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "s1",
+            "type": "collabAgentToolCall",
+            "tool": "spawnAgent",
+            "status": "completed",
+            "receiverThreadIds": ["019aaaaa-0000-7000-8000-000000000002"]
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "k1",
+            "type": "contextCompaction"
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "t1",
+          "item": {
+            "id": "a1",
+            "type": "agentMessage",
+            "text": "checks done"
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        }
+      ]
+    },
+    "019aaaaa-0000-7000-8000-000000000002": {
+      "thread": {
+        "id": "019aaaaa-0000-7000-8000-000000000002",
+        "cwd": "/fixture",
+        "path": "__ROLLOUT_DIR__/rollout-sub.jsonl",
+        "createdAt": 1700000000,
+        "updatedAt": 1700000100,
+        "historyMode": "paginated",
+        "model": "gpt-5-codex",
+        "parentThreadId": "019aaaaa-0000-7000-8000-000000000001",
+        "agentRole": "explorer",
+        "agentNickname": "Scout"
+      },
+      "turns": [
+        {
+          "id": "st1",
+          "status": "completed",
+          "startedAt": 1700000001,
+          "completedAt": 1700000090
+        }
+      ],
+      "items": [
+        {
+          "turnId": "st1",
+          "item": {
+            "id": "su1",
+            "type": "userMessage",
+            "content": [
+              {
+                "type": "text",
+                "text": "look around"
+              }
+            ]
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "st1",
+          "item": {
+            "id": "ss1",
+            "type": "collabAgentToolCall",
+            "tool": "spawnAgent",
+            "status": "completed",
+            "receiverThreadIds": ["019aaaaa-0000-7000-8000-000000000003"]
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        },
+        {
+          "turnId": "st1",
+          "item": {
+            "id": "sa1",
+            "type": "agentMessage",
+            "text": "found it"
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        }
+      ]
+    },
+    "019aaaaa-0000-7000-8000-000000000003": {
+      "thread": {
+        "id": "019aaaaa-0000-7000-8000-000000000003",
+        "cwd": "/fixture",
+        "path": null,
+        "createdAt": 1700000000,
+        "updatedAt": 1700000100,
+        "historyMode": "paginated",
+        "model": "gpt-5-codex",
+        "parentThreadId": "019aaaaa-0000-7000-8000-000000000002",
+        "agentRole": "worker",
+        "agentNickname": "Digger"
+      },
+      "turns": [
+        {
+          "id": "gt1",
+          "status": "completed",
+          "startedAt": 1700000001,
+          "completedAt": 1700000090
+        }
+      ],
+      "items": [
+        {
+          "turnId": "gt1",
+          "item": {
+            "id": "ga1",
+            "type": "agentMessage",
+            "text": "dug deep"
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        }
+      ]
+    },
+    "019aaaaa-0000-7000-8000-000000000004": {
+      "thread": {
+        "id": "019aaaaa-0000-7000-8000-000000000004",
+        "cwd": "/fixture",
+        "path": null,
+        "createdAt": 1700000000,
+        "updatedAt": 1700000100,
+        "historyMode": "paginated",
+        "model": "gpt-5-codex",
+        "parentThreadId": null
+      },
+      "turns": [
+        {
+          "id": "nt1",
+          "status": "completed",
+          "startedAt": 1700000001,
+          "completedAt": 1700000090
+        }
+      ],
+      "items": [
+        {
+          "turnId": "nt1",
+          "item": {
+            "id": "na1",
+            "type": "agentMessage",
+            "text": "no rollout here"
+          },
+          "startedAtMs": 1700000001000,
+          "completedAtMs": 1700000002000
+        }
+      ]
+    }
+  }
+}

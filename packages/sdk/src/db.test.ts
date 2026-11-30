@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkSqliteVersion, MIGRATIONS, openDatabase } from "./db.ts";
+import { checkSqliteVersion, MIGRATIONS, openDatabase, SESSION_MIGRATIONS } from "./db.ts";
 
 describe("checkSqliteVersion", () => {
   test("SC101: 3.37.2 is refused with Update macOS. on darwin and Update yok. on linux; 3.38.0, 3.43.2 and 3.100.0 pass", () => {
@@ -27,6 +27,17 @@ describe("migrations", () => {
       .sort();
     expect(files.length).toBeGreaterThan(0);
     expect(MIGRATIONS).toEqual(files.map((file) => readFileSync(join(folder, file), "utf8")));
+  });
+
+  test("SESSION_MIGRATIONS holds every .sql file in packages/sdk/src/sessions-migrations, in file-name order", () => {
+    const folder = join(import.meta.dir, "sessions-migrations");
+    const files = readdirSync(folder)
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    expect(files.length).toBeGreaterThan(0);
+    expect(SESSION_MIGRATIONS).toEqual(
+      files.map((file) => readFileSync(join(folder, file), "utf8")),
+    );
   });
 });
 

@@ -76,6 +76,13 @@ export type {
   UserAccount,
 } from "./repositories.ts";
 export { belongsTo } from "./runs.ts";
+export type {
+  ISessionStore,
+  SessionDetail,
+  SessionLog,
+  SessionRowsInput,
+  SessionSummary,
+} from "./session-store.ts";
 export {
   appendRunEvent,
   appendRunEventIf,
@@ -87,7 +94,14 @@ export {
   readGit,
   syncState,
 } from "./state.ts";
-export { memoryStorage, openStorage, useStorage, withStorage } from "./storage.ts";
+export {
+  memorySessionStore,
+  memoryStorage,
+  openSessionStore,
+  openStorage,
+  useStorage,
+  withStorage,
+} from "./storage.ts";
 export { callMode, runMode } from "./subscribers.ts";
 export {
   type Fire,
