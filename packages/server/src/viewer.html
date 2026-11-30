@@ -229,6 +229,127 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .step-detail pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 0; font: 12px/1.5 var(--mono); overflow-x: auto; white-space: pre-wrap; max-height: 360px; }
 .step-detail .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 
+/* sessions: the agent sessions of the run, read from /api/runs/RUN_ID/sessions. Every class is
+   prefixed ses- because the artifact view already owns .status, .stage and .divider. */
+.app[data-view="sessions"] :is(.files, .doc-pane, .threads) { display: none; }
+.sessions-pane { grid-column: 1 / -1; grid-row: 2; overflow: auto; }
+.sessions-pane[hidden] { display: none; }
+.ses-page { max-width: 1280px; margin: 0 auto; padding: 0 24px 80px; display: grid; grid-template-columns: 244px minmax(0, 1fr); gap: 28px; }
+.ses-label { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+.ses-mono { font-family: var(--mono); }
+.ses-rail { position: sticky; top: 0; align-self: start; padding: 20px 2px 20px 0; max-height: calc(100vh - 52px); overflow-y: auto; }
+.ses-agent { width: 100%; display: block; text-align: left; margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.ses-agent:hover { border-color: var(--muted); }
+.ses-agent[aria-current="true"] { border-color: var(--fg); box-shadow: inset 3px 0 0 var(--lane); }
+.ses-agent .ses-name { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+.ses-agent .ses-sw { width: 10px; height: 10px; border-radius: 2px; background: var(--lane); margin-top: 3px; flex: none; }
+.ses-agent .ses-kind { display: block; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--muted); }
+.ses-agent .ses-nums { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ses-agent .ses-fresh { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.ses-subs { margin: -2px 0 12px 12px; padding-left: 10px; border-left: 1px solid var(--line); }
+.ses-subs .ses-label { margin: 0 0 6px; font-size: 9.5px; }
+.ses-agent.ses-sub { padding: 7px 10px; margin-bottom: 6px; }
+.ses-agent.ses-sub .ses-name { font-size: 12px; font-weight: 500; }
+.ses-rail-note { margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 11.5px; color: var(--muted); }
+.ses-tgl { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; font-size: 12.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.ses-tgl input { accent-color: var(--accent); margin: 0; }
+.ses-content { min-width: 0; }
+.ses-head { position: sticky; top: 0; z-index: 3; background: var(--bg); padding-top: 18px; }
+.ses-crumb { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.ses-crumb span { color: var(--line); padding: 0 6px; }
+.ses-h1 { margin: 2px 0 0; font-size: 21px; font-weight: 600; line-height: 1.25; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ses-status { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+.ses-status.live { background: var(--ok-soft); color: var(--ok); }
+.ses-status.ses-sub { background: color-mix(in srgb, var(--lane) 14%, transparent); color: var(--lane); }
+.ses-facts { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 26px; margin: 14px 0 0; padding: 12px 0 14px; border-top: 1px solid var(--line); border-bottom: 2px solid var(--fg); }
+.ses-fact { display: grid; gap: 2px; }
+.ses-fact dd { margin: 0; font-family: var(--mono); font-size: 14px; font-variant-numeric: tabular-nums; }
+.ses-fact dd small { font-size: 11.5px; color: var(--muted); }
+.ses-fact dd .ses-bad { color: var(--del); }
+.ses-fact.ses-money dd { font-weight: 600; }
+.ses-usage-toggle { margin-left: auto; white-space: nowrap; border: 0; background: none; padding: 0; font-size: 12px; color: var(--accent); }
+.ses-usage { margin: 0; padding: 10px 0 12px; border-bottom: 1px solid var(--line); display: none; gap: 8px 48px; flex-wrap: wrap; }
+.ses-usage.open { display: flex; }
+.ses-usage table { border-collapse: collapse; font-family: var(--mono); font-size: 12px; align-self: start; }
+.ses-usage th { text-align: left; font: 600 10.5px/1 var(--ui); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); padding: 4px 22px 6px 0; }
+.ses-usage td { padding: 3px 22px 3px 0; font-variant-numeric: tabular-nums; }
+.ses-usage .ses-r { text-align: right; }
+.ses-usage p { flex-basis: 100%; margin: 0; font-size: 11.5px; color: var(--muted); }
+.ses-stabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.ses-stab { border: 0; background: none; padding: 9px 12px; font-size: 13px; font-weight: 500; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.ses-stab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.ses-stab .ses-n { font-family: var(--mono); font-size: 11px; margin-left: 4px; color: var(--muted); }
+.ses-stab.ses-bad .ses-n { color: var(--del); }
+.ses-search { margin-left: 12px; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 12.5px; color: var(--fg); width: 220px; }
+.ses-stream { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ses-rec { min-width: 0; padding: 12px 0 12px 14px; border-left: 3px solid var(--lane); }
+.ses-rec + .ses-rec { border-top: 1px solid var(--line); }
+.ses-rec.ses-compact { padding-top: 4px; padding-bottom: 4px; }
+.ses-rec.ses-compact + .ses-rec.ses-compact { border-top: 0; }
+.ses-rec.ses-compact .ses-tool { margin-top: 0; }
+.ses-rec.ses-marker { padding-top: 6px; padding-bottom: 6px; }
+.ses-actor { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.ses-actor b { font-size: 12px; font-weight: 600; }
+.ses-actor b.ses-person { color: var(--info); }
+.ses-actor b.ses-agentname { color: var(--lane); }
+.ses-actor .ses-m { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.ses-actor .ses-t { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ses-body { margin-top: 4px; max-width: 100ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ses-body code { font-family: var(--mono); background: var(--code-bg); padding: 0 4px; border-radius: 3px; font-size: 12.5px; }
+.ses-body pre { font-family: var(--mono); background: var(--code-bg); padding: 8px 10px; border-radius: 4px; overflow: auto; white-space: pre; font-size: 12.5px; margin: 6px 0; }
+.ses-cmdbox { margin-top: 6px; max-width: 100ch; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 8px 10px; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.ses-tool { margin-top: 6px; max-width: 104ch; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; overflow: hidden; }
+.ses-tool.failure { border-color: color-mix(in srgb, var(--del) 50%, var(--line)); }
+.ses-tool > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 10px; }
+.ses-tool > summary::-webkit-details-marker { display: none; }
+.ses-tool > summary:hover { background: var(--panel-2); }
+.ses-tool > summary::before { content: "▸"; font-family: var(--mono); color: var(--muted); font-size: 11px; }
+.ses-tool[open] > summary::before { content: "▾"; }
+.ses-tname { font-family: var(--mono); font-size: 12px; font-weight: 600; flex: none; }
+.ses-tsum { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ses-dur { font-family: var(--mono); font-size: 11px; color: var(--muted); flex: none; }
+.ses-st { flex: none; font-size: 10.5px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--muted); background: var(--panel-2); }
+.ses-st.success { color: var(--ok); background: var(--ok-soft); }
+.ses-st.failure { color: var(--del); background: var(--del-soft); }
+.ses-st.pending { color: var(--warn); background: var(--warn-soft); }
+.ses-tool .ses-part { border-top: 1px solid var(--line); padding: 8px 10px; }
+.ses-tool pre { margin: 4px 0 0; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
+.ses-open-sub { margin: 8px 10px; border: 1px solid var(--lane); color: var(--lane); background: none; border-radius: 4px; padding: 3px 10px; font-size: 12px; }
+.ses-sysline { font-size: 12px; color: var(--muted); }
+.ses-divider { display: flex; align-items: center; gap: 10px; color: var(--warn); font-size: 12px; font-weight: 600; padding: 10px 0; }
+.ses-divider::before, .ses-divider::after { content: ""; flex: 1; border-top: 1px dashed currentColor; }
+.ses-empty { color: var(--muted); padding: 30px 0; text-align: center; }
+.ses-more { margin: 14px auto 0; display: block; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 14px; color: var(--muted); }
+.ses-fold > summary { display: inline-flex; max-width: 100%; list-style: none; cursor: pointer; gap: 8px; align-items: center; border: 1px dashed var(--line); border-radius: 999px; padding: 2px 12px; font-size: 12.5px; color: var(--muted); }
+.ses-fold > summary::-webkit-details-marker { display: none; }
+.ses-fold > summary b { font-weight: 600; color: var(--fg); white-space: nowrap; }
+.ses-fold > summary i { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ses-fold pre { margin: 8px 0 0; max-width: 104ch; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; background: var(--code-bg); padding: 8px 10px; border-radius: 4px; }
+.ses-annex { margin-top: 6px; max-width: 104ch; border: 1px solid var(--line); border-top: 2px solid var(--lane); border-radius: 4px; background: var(--panel); }
+.ses-annex-head { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; background: color-mix(in srgb, var(--lane) 6%, transparent); border-bottom: 1px solid var(--line); }
+.ses-ini { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border: 1px solid var(--lane); color: var(--lane); border-radius: 999px; font: 700 10px var(--mono); }
+.ses-aname { margin: 0; font-size: 13px; font-weight: 600; }
+.ses-adesc { margin: 1px 0 0; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.ses-anums { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ses-annex-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; }
+.ses-abtn { border: 1px solid var(--line); background: var(--panel-2); border-radius: 4px; padding: 5px 12px; font-size: 12px; font-weight: 600; color: var(--lane); }
+.ses-abtn:hover { border-color: var(--lane); }
+.ses-alink { border: 0; background: none; font-size: 12px; color: var(--muted); padding: 0; }
+.ses-alink:hover { color: var(--lane); text-decoration: underline; }
+.ses-annex .ses-task { padding: 8px 12px 0; }
+.ses-stage { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 0; }
+.ses-stage .ses-tag { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--accent); }
+.ses-stage b { font-family: var(--mono); font-size: 13px; }
+.ses-stage .ses-how { font-size: 12px; color: var(--muted); }
+.ses-stage-done { font-size: 12px; color: var(--ok); font-family: var(--mono); }
+.ses-stage-model { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.ses-calls { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+.ses-calls th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.ses-calls td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+.ses-calls td.ses-sum { font-family: var(--mono); font-size: 11.5px; color: var(--muted); max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ses-calls tr[data-jump] { cursor: pointer; }
+.ses-calls tr[data-jump]:hover td { background: var(--panel); }
+
 
 
 @media (max-width: 1100px) {
@@ -238,6 +359,15 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
   .app { display: flex; flex-direction: column; height: auto; }
   .workflow-pane { padding: 12px 16px; }
   .terminal-pane { height: 75vh; }
+  .sessions-pane { height: auto; }
+  .ses-page { grid-template-columns: 1fr; gap: 0; padding: 0 16px 60px; }
+  .ses-rail { position: static; display: flex; gap: 8px; overflow-x: auto; padding: 14px 0 0; max-height: none; }
+  .ses-rail > .ses-label, .ses-rail-note { display: none; }
+  #sesAgents { display: flex; gap: 8px; margin: 0 !important; }
+  .ses-agent { min-width: 200px; margin: 0; }
+  .ses-head { position: static; }
+  .ses-search { width: 100%; margin: 6px 0; }
+  .ses-stabs { flex-wrap: wrap; }
   .step { grid-template-columns: 18px minmax(0, 1fr) minmax(0, .6fr); }
   .step > :nth-child(n+4) { display: none; }
   .files { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 16px; }
@@ -264,6 +394,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
     <nav class="tabs" aria-label="Run views">
       <button class="tab" type="button" id="tabArtifacts" aria-current="page">Artifacts</button>
       <button class="tab" type="button" id="tabWorkflow">Workflow <small id="stepCount"></small></button>
+      <button class="tab" type="button" id="tabSessions" title="Read the agent sessions of this run">Sessions</button>
       <button class="tab" type="button" id="tabTerminal" title="Open the agent's terminal" hidden>Terminal</button>
     </nav>
     <div class="spacer"></div>
@@ -314,6 +445,20 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
       <button class="btn" type="button" id="reattachBtn" hidden>Reattach</button>
     </div>
     <div class="term-host" id="termHost"></div>
+  </main>
+
+  <main class="sessions-pane" id="sessionsPane" hidden>
+    <div class="ses-page">
+      <aside class="ses-rail" aria-label="Sessions in this run">
+        <div class="ses-label" id="sesRailLabel"></div>
+        <div id="sesAgents" style="margin-top:8px"></div>
+        <p class="ses-rail-note" id="sesRailNote"></p>
+      </aside>
+      <section class="ses-content">
+        <div class="ses-head" id="sesHead"></div>
+        <div id="sesPanel"></div>
+      </section>
+    </div>
   </main>
 
   <aside class="threads" aria-label="Comments">
@@ -1686,12 +1831,13 @@ const openSteps = new Set();
 
 function showView(name) {
   $(".app").dataset.view = name;
-  for (const [tab, view] of [["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabTerminal", "terminal"]]) {
+  for (const [tab, view] of [["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabTerminal", "terminal"]]) {
     if (view === name) $(tab).setAttribute("aria-current", "page");
     else $(tab).removeAttribute("aria-current");
   }
   $("#workflowPane").hidden = name !== "workflow";
   $("#terminalPane").hidden = name !== "terminal";
+  $("#sessionsPane").hidden = name !== "sessions";
 }
 
 const GLYPHS = { completed: "✓", failed: "✗", running: "●", skipped: "–", pending: "○", cancelled: "■", interrupted: "■" };
@@ -1838,6 +1984,505 @@ function applySteps(body) {
   const finished = steps.filter((step) => step.status !== "pending" && step.status !== "running");
   $("#stepCount").textContent = steps.length === 0 ? "" : `${finished.length}/${steps.length}`;
   renderSteps();
+}
+
+/* ---------- sessions ---------- */
+
+{
+  const POLL_MS = 3000;
+  const PAGE = 150;
+  const CLIP = 12000;
+  const LANES = ["var(--rep)", "var(--info)", "var(--warn)", "var(--ok)", "var(--del)"];
+  const EMPTY_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const num = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+  const usd = (n) => `$${n.toFixed(2)}`;
+  const time = (ts) => (ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
+  const dur = (ms) => {
+    if (ms == null || Number.isNaN(ms)) return "";
+    if (ms < 1000) return `${ms} ms`;
+    if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
+    return `${Math.round(ms / 60000)} min`;
+  };
+  const shortModel = (m) => String(m ?? "").replace(/^claude-/, "");
+  // Fenced code, inline code and bold; everything else is escaped text.
+  const md = (text) =>
+    String(text)
+      .split(/```[a-zA-Z0-9_-]*\n?/)
+      .map((part, i) =>
+        i % 2
+          ? `<pre>${esc(part.replace(/\n$/, ""))}</pre>`
+          : esc(part).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>"),
+      )
+      .join("");
+  const clip = (s) => (s.length > CLIP ? `${s.slice(0, CLIP)}\n… (${(s.length - CLIP).toLocaleString()} more characters)` : s);
+  // A tool result is a string or Claude's content blocks; images are counted, not shown.
+  const textOf = (c) => {
+    if (typeof c === "string") return c;
+    if (Array.isArray(c)) return c.map((b) => (b?.type === "text" ? b.text : b?.type === "image" ? "[image]" : "")).join("\n");
+    return c == null ? "" : JSON.stringify(c, null, 2);
+  };
+  const imagesIn = (c) => (Array.isArray(c) ? c.filter((b) => b?.type === "image").length : 0);
+  const listText = (v) => [v].flat().map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("\n");
+  const fileName = (path) => String(path).split("/").filter(Boolean).at(-1) ?? "";
+
+  const fold = (base, label, text) => ({ ...base, kind: "fold", label, text: clip(text) });
+
+  // The fold label for a user-role message the agent was handed, or null for a prompt the person
+  // typed.
+  function contextFold(entry, text) {
+    const t = text.trim();
+    if (entry.subType === "toolInjection") return "Hook · added context";
+    if (t.startsWith("<environment_context>")) return "Context · environment";
+    if (t.startsWith("# AGENTS.md instructions for")) return "Instructions · AGENTS.md";
+    const skill = /^Base directory for this skill: (\S+)/.exec(t);
+    if (skill) return `Skill loaded · ${fileName(skill[1])}`;
+    if (entry.subType === "taskNotification" || t.startsWith("<task-notification>")) {
+      return `Background task finished · ${/<summary>([^<]*)/.exec(text)?.[1] ?? ""}`;
+    }
+    if (t.startsWith("Another Claude session sent a message") || t.startsWith("<agent-message ")) {
+      return "Subagent report";
+    }
+    if (t.startsWith("<system-reminder>")) return "Reminder added by Claude Code";
+    return null;
+  }
+
+  // A user line is often context the agent was handed, not something the person typed.
+  const userItem = (base, entry, text) => {
+    const t = text.trim();
+    if (entry.subType === "compactSummary") return { ...base, kind: "summary", text: clip(text) };
+    if (t.startsWith("Stop hook feedback:")) return { ...base, kind: "hook", text: clip(text) };
+    const label = contextFold(entry, text);
+    if (label !== null) return fold(base, label, text);
+    if (entry.details?.promptSource === "queued") return { ...base, kind: "queued", text: clip(text) };
+    if (entry.subType) return { ...base, kind: "meta", tag: /^<([a-z-]+)/.exec(t)?.[1] ?? "context", text: clip(text) };
+    return { ...base, kind: "user", text: clip(text) };
+  };
+
+  const messageItem = (base, entry, usage) => {
+    const content = entry.content ?? {};
+    if (content.type === "image") return { ...base, kind: "user", text: "[image]" };
+    if (content.type === "reasoning") {
+      return content.value?.trim() ? { ...base, kind: "thinking", text: clip(content.value), model: entry.model, usage } : null;
+    }
+    const text = content.value ?? "";
+    if (entry.role === "user") return userItem(base, entry, text);
+    if (!text.trim()) return null;
+    if (entry.model === "<synthetic>") return { ...base, kind: "note", text: `Claude Code: ${text.slice(0, 200)}` };
+    return { ...base, kind: "assistant", text: clip(text), model: entry.model, usage };
+  };
+
+  // custom entries keep the source object in details: the attachment, or the whole record.
+  const customItem = (base, entry) => {
+    const d = entry.details ?? {};
+    switch (entry.subType) {
+      case "instructions": {
+        const files = d.files ?? [];
+        return fold(base, `Instructions · ${files.map((f) => fileName(f.path)).join(", ")}`, files.map((f) => `── ${f.path}\n${f.content}`).join("\n\n"));
+      }
+      case "invoked_skills": {
+        const skills = d.skills ?? [];
+        return fold(base, `Skills restored after compaction · ${skills.map((k) => k.name).join(", ")}`, skills.map((k) => k.content).join("\n\n"));
+      }
+      case "hook_blocking_error":
+        return { ...base, kind: "hook", text: clip(String(d.blockingError?.blockingError ?? d.blockingError ?? d.content ?? JSON.stringify(d))) };
+      default:
+        return null;
+    }
+  };
+
+  const toolItem = (base, entry, call, usage) => ({
+    ...base,
+    kind: "tool",
+    id: call?.toolId ?? entry.details?.callId,
+    name: call?.toolName ?? entry.details?.name ?? "tool",
+    input: call?.toolInput ?? entry.details?.input,
+    status: call?.status ?? "pending",
+    // the store sends null for a call whose result has not arrived
+    result: call?.result == null ? undefined : clip(textOf(call.result)),
+    images: imagesIn(call?.result),
+    ms: call?.resultAt && entry.timestamp ? Date.parse(call.resultAt) - Date.parse(entry.timestamp) : undefined,
+    model: entry.model,
+    usage,
+  });
+
+  const localCommandItem = (base, d = {}) => {
+    if (d.command) return { ...base, kind: "command", text: `${d.command} ${d.args ?? ""}`.trim() };
+    const out = String(d.stdout ?? "").replaceAll(/\x1b\[[0-9;]*m/g, "").trim();
+    return out ? { ...base, kind: "note", text: out } : null;
+  };
+
+  // One entry → one record, or null for what the reader never sees (toolResult entries are
+  // shown inside their call).
+  const itemOf = (entry, calls, usageByEntry) => {
+    const base = { key: entry.id, ts: entry.timestamp };
+    const usage = usageByEntry.get(entry.id);
+    switch (entry.msgType) {
+      case "message":
+        return messageItem(base, entry, usage);
+      case "toolCall":
+        return toolItem(base, entry, calls.get(entry.id), usage);
+      case "hookCall":
+        return entry.details?.phase === "context"
+          ? fold(base, `Hook · ${entry.details.hookEvent ?? entry.details.hookName ?? "hook"} added context`, listText(entry.details.additionalContext))
+          : null;
+      case "localCommand":
+        return localCommandItem(base, entry.details);
+      case "compaction":
+        return { ...base, kind: "compaction" };
+      case "custom":
+        return customItem(base, entry);
+      default:
+        return null;
+    }
+  };
+
+  const sumTokens = (rows) =>
+    rows.reduce(
+      (t, u) => ({ input: t.input + u.input, output: t.output + u.output, cacheRead: t.cacheRead + u.cacheRead, cacheWrite: t.cacheWrite + u.cacheWrite }),
+      EMPTY_TOKENS,
+    );
+
+  // One track: the main session, or one subagent. Entries arrive in line order within a track.
+  const trackOf = (entries, calls, usageByEntry) => {
+    const stamps = entries.map((e) => e.timestamp).filter(Boolean).sort();
+    const replies = entries.filter((e) => e.msgType === "message" && e.role === "assistant" && e.model && e.model !== "<synthetic>");
+    return {
+      items: entries.map((e) => itemOf(e, calls, usageByEntry)).filter((it) => it !== null),
+      tokens: sumTokens(entries.map((e) => usageByEntry.get(e.id)).filter(Boolean)),
+      models: [...new Set(replies.map((e) => e.model))],
+      first: stamps[0],
+      last: stamps.at(-1),
+    };
+  };
+
+  // A session's detail → its main log plus one log per subagent, each ready to render.
+  const logsOf = (summary, detail, index) => {
+    const calls = new Map(detail.toolCalls.map((c) => [c.entryId, c]));
+    const usageByEntry = new Map(detail.tokenUsage.map((u) => [u.entryId, u]));
+    const byTrack = new Map();
+    for (const e of detail.messages) byTrack.set(e.agentId ?? "", [...(byTrack.get(e.agentId ?? "") ?? []), e]);
+    const mainEntries = byTrack.get("") ?? [];
+    const sessionName = `Session ${index + 1}`;
+    const key = `s:${summary.id}`;
+    const main = {
+      ...trackOf(mainEntries, calls, usageByEntry),
+      key, sessionKey: key, sessionName, name: sessionName, isSub: false, lane: "var(--accent)",
+      status: detail.session.status, agent: detail.session.agent, kind: `${detail.session.agent} · main`,
+      // Both are on the session row; the store sends null when the agent recorded none.
+      title: detail.session.title ?? undefined,
+      cost: detail.session.cost ?? undefined,
+      subagents: detail.subagents,
+      fresh: index ? `Started fresh after Session ${index}` : "",
+    };
+    const subs = detail.subagents.map((s, i) => ({
+      ...trackOf(byTrack.get(s.agentId) ?? [], calls, usageByEntry),
+      key: `${key}/${s.agentId}`, sessionKey: key, sessionName, isSub: true, lane: LANES[i % LANES.length], status: "ended",
+      name: s.description ?? s.agentId, kind: s.agentType ?? "subagent", toolUseId: s.spawnToolUseId,
+    }));
+    return [main, ...subs];
+  };
+
+  let logs = [];
+  let summaries = [];
+  const details = new Map();
+  const state = { key: "", tab: "conversation", q: "", limit: PAGE, usage: false, showTools: false };
+  // Each log keeps its own place: tab, search, how much is loaded, and scroll position.
+  const views = new Map();
+  let pollTimer = null;
+  let polling = false;
+
+  const pane = () => $("#sessionsPane");
+  const current = () => logs.find((a) => a.key === state.key);
+  const subOf = (key) => logs.find((a) => a.key === key);
+  const byToolUse = () => new Map(logs.filter((a) => a.isSub && a.toolUseId).map((a) => [a.toolUseId, a.key]));
+  const spanOf = (a) => (a.first && a.last ? Date.parse(a.last) - Date.parse(a.first) : null);
+  const tools = (a) => a.items.filter((i) => i.kind === "tool");
+  const msgs = (a) => a.items.filter((i) => i.kind === "user" || i.kind === "assistant");
+  const inTok = (t) => t.input + t.cacheRead + t.cacheWrite;
+  const SUBAGENT_TOOLS = ["Agent", "Task", "spawnAgent"];
+  const summaryOf = (t) => {
+    const i = t.input ?? {};
+    // Claude names a file file_path; a Codex fileChange carries its files as changes[].path.
+    return i.command ?? i.file_path ?? i.changes?.map((c) => c.path).join(", ") ?? i.description ?? i.pattern ?? i.url ?? i.query ?? JSON.stringify(i).slice(0, 160);
+  };
+
+  const card = (a) => `
+    <button class="ses-agent ${a.isSub ? "ses-sub" : ""}" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}">
+      <span class="ses-name"><span class="ses-sw"></span><span>${esc(a.name)}<span class="ses-kind">${esc(a.kind)} · ${esc(a.models.map(shortModel).join(", "))}</span>${a.fresh ? `<span class="ses-fresh">${esc(a.fresh)}</span>` : ""}</span></span>
+      <span class="ses-nums"><span>${msgs(a).length} msg</span><span>${tools(a).length} tools</span><span>${dur(spanOf(a))}</span></span>
+    </button>`;
+
+  const renderRail = () => {
+    const mains = logs.filter((a) => !a.isSub);
+    $("#sesRailLabel").textContent = `Sessions · ${mains.length}`;
+    $("#sesAgents").innerHTML = mains
+      .map((m) => {
+        const subs = logs.filter((a) => a.isSub && a.sessionKey === m.key);
+        return card(m) + (subs.length ? `<div class="ses-subs"><div class="ses-label">Subagents · ${subs.length}</div>${subs.map(card).join("")}</div>` : "");
+      })
+      .join("");
+    $("#sesRailNote").textContent = "Each session lists the subagents it started. Every log keeps its own place when you come back to it.";
+  };
+
+  const usageTable = (a) => {
+    const rows = a.cost ? Object.entries(a.cost.byModel).sort((x, y) => y[1] - x[1]) : [];
+    return `<table>
+        <tr><th>Tokens</th><th class="ses-r">Count</th></tr>
+        <tr><td>Input, new</td><td class="ses-r">${a.tokens.input.toLocaleString()}</td></tr>
+        <tr><td>Input, read from cache</td><td class="ses-r">${a.tokens.cacheRead.toLocaleString()}</td></tr>
+        <tr><td>Input, written to cache</td><td class="ses-r">${a.tokens.cacheWrite.toLocaleString()}</td></tr>
+        <tr><td>Output</td><td class="ses-r">${a.tokens.output.toLocaleString()}</td></tr>
+      </table>
+      ${rows.length ? `<table><tr><th>Cost by model</th><th class="ses-r">USD</th></tr>${rows.map(([m, c]) => `<tr><td>${esc(shortModel(m))}</td><td class="ses-r">${usd(c)}</td></tr>`).join("")}</table>
+        <p>Cost is what Claude Code recorded for the whole session, subagents and background calls included.</p>` : ""}`;
+  };
+
+  const renderHead = () => {
+    const a = current();
+    const failed = tools(a).filter((t) => t.status === "failure").length;
+    const facts = [
+      ["Started", a.first ? new Date(a.first).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—"],
+      ["Duration", dur(spanOf(a)) || "—"],
+      ...(a.cost ? [["Cost", usd(a.cost.totalUsd), "ses-money"]] : []),
+      ["Tokens in", `${num(inTok(a.tokens))} <small>${num(a.tokens.cacheRead)} cached</small>`],
+      ["Tokens out", num(a.tokens.output)],
+      ["Tool calls", `${tools(a).length}${failed ? ` <small class="ses-bad">· ${failed} failed</small>` : ""}`],
+      ["Messages", msgs(a).length],
+      ...(a.isSub ? [] : [["Subagents", a.subagents.length]]),
+    ];
+    $("#sesHead").innerHTML = `
+      <div class="ses-crumb">sessions<span>/</span>${esc(a.sessionName)}${a.isSub ? "<span>/</span>subagent" : ""}${a.fresh ? `<span>·</span>${esc(a.fresh.toLowerCase())}` : ""}</div>
+      <h1 class="ses-h1" style="--lane:${a.lane}">${esc(a.isSub ? a.name : `${a.sessionName}${a.title ? ` · ${a.title}` : ""}`)}
+        <span class="ses-status ${a.status}">${a.status}</span>
+        ${a.isSub ? `<span class="ses-status ses-sub">${esc(a.kind)}</span>` : ""}
+      </h1>
+      <dl class="ses-facts">
+        ${facts.map(([l, v, c]) => `<div class="ses-fact ${c ?? ""}"><dt class="ses-label">${l}</dt><dd>${v}</dd></div>`).join("")}
+        <button class="ses-usage-toggle" id="sesUsageBtn" type="button">${state.usage ? "Hide usage" : "Usage details"}</button>
+      </dl>
+      <div class="ses-usage ${state.usage ? "open" : ""}">${usageTable(a)}</div>
+      <div class="ses-stabs" role="tablist">
+        ${[["conversation", "Conversation", a.items.length], ["tools", "Tool calls", tools(a).length], ["failures", "Failures", failed]]
+          .map(([k, l, n]) => `<button class="ses-stab ${k === "failures" && n ? "ses-bad" : ""}" role="tab" data-tab="${k}" aria-selected="${state.tab === k}">${l}<span class="ses-n">${n}</span></button>`)
+          .join("")}
+        ${state.tab === "conversation" ? `<label class="ses-tgl"><input type="checkbox" id="sesToolsT" ${state.showTools ? "checked" : ""}>Show tool calls</label>` : ""}
+        <input class="ses-search" id="sesQ" type="search" placeholder="Search this log" value="${esc(state.q)}">
+      </div>`;
+    $("#sesUsageBtn").onclick = () => {
+      state.usage = !state.usage;
+      renderHead();
+    };
+    if ($("#sesToolsT")) $("#sesToolsT").onchange = (e) => {
+      state.showTools = e.target.checked;
+      renderPanel();
+    };
+    $("#sesQ").oninput = (e) => {
+      state.q = e.target.value;
+      state.limit = PAGE;
+      renderPanel();
+    };
+  };
+
+  const actor = (who, cls, extra, ts) => `<div class="ses-actor"><b class="${cls}">${who}</b>${extra ?? ""}<span class="ses-t">${time(ts)}</span></div>`;
+  const usageOf = (u) => (u ? `<span class="ses-m">${num(inTok(u))} in · ${num(u.output)} out</span>` : "");
+  const pill = (label, text, ts) =>
+    `<details class="ses-fold"><summary>❖ <b>${esc(label)}</b><i>${esc(String(text).slice(0, 90))}</i><span class="ses-mono" style="font-size:11px">${time(ts)}</span></summary><pre>${esc(text)}</pre></details>`;
+
+  const toolBlock = (it) => {
+    const sub = subOf(byToolUse().get(it.id));
+    return `<details class="ses-tool ${it.status}">
+      <summary><span class="ses-tname">${esc(it.name)}</span><span class="ses-tsum">${esc(summaryOf(it))}</span><span class="ses-dur">${dur(it.ms)}</span><span class="ses-st ${it.status}">${it.status}</span></summary>
+      ${sub ? `<button class="ses-open-sub" data-key="${esc(sub.key)}" style="--lane:${sub.lane}">Open subagent log →</button>` : ""}
+      <div class="ses-part"><div class="ses-label">Input</div><pre>${esc(JSON.stringify(it.input, null, 2))}</pre></div>
+      <div class="ses-part"><div class="ses-label">Result${it.images ? ` · ${it.images} image(s)` : ""}</div><pre>${esc(it.result ?? "No result yet")}</pre></div>
+    </details>`;
+  };
+
+  // The card for a call that started a subagent: the way into that subagent's log.
+  const annex = (it) => {
+    const sub = subOf(byToolUse().get(it.id));
+    if (!sub) return toolBlock(it);
+    return `<div class="ses-annex" style="--lane:${sub.lane}">
+      <div class="ses-annex-head"><span class="ses-ini">${esc(sub.name.slice(0, 1).toUpperCase())}</span>
+        <div><p class="ses-aname">${esc(sub.name)}</p><p class="ses-adesc">subagent · ${esc(sub.kind)} · ${esc(sub.models.map(shortModel).join(", "))}</p>
+        <p class="ses-anums"><span>${msgs(sub).length} msg</span><span>${tools(sub).length} tools</span><span>${dur(spanOf(sub))}</span><span>${num(inTok(sub.tokens) + sub.tokens.output)} tok</span><span class="ses-st ${it.status}">${it.status === "success" ? "finished" : it.status}</span></p></div></div>
+      <div class="ses-task">${pill("Task it was given", it.input?.prompt ?? "")}</div>
+      <div class="ses-annex-actions"><button class="ses-abtn" data-key="${esc(sub.key)}">View logs →</button></div>
+    </div>`;
+  };
+
+  // yok's orchestrate writes one-line markers: "▶ name (stage skill)", "▶ name (subagent)",
+  // "✓ name completed", "⇄ name: model".
+  const marker = (a, it) => {
+    const t = String(it.text).trim();
+    if (t.includes("\n")) return null;
+    let m = /^▶ (.+?) \((?:stage (.+)|(subagent))\)$/.exec(t);
+    if (m) {
+      const next = m[3] ? a.items.slice(a.items.indexOf(it) + 1).find((x) => x.kind === "tool" && byToolUse().has(x.id)) : null;
+      const sub = next ? subOf(byToolUse().get(next.id)) : null;
+      return `<div class="ses-stage"><span class="ses-tag">Stage</span><b>${esc(m[1])}</b>
+        <span class="ses-how">${m[3] ? "ran as a subagent" : `runs here, skill ${esc(m[2])}`}</span>
+        ${sub ? `<button class="ses-alink" data-key="${esc(sub.key)}" style="color:${sub.lane}">Open ${esc(sub.name)} →</button>` : ""}
+        <span class="ses-mono" style="margin-left:auto;font-size:11px;color:var(--muted)">${time(it.ts)}</span></div>`;
+    }
+    if ((m = /^✓ (.+)$/.exec(t))) return `<div class="ses-stage-done">✓ ${esc(m[1])}</div>`;
+    if ((m = /^⇄ (.+?): (.+)$/.exec(t))) return `<div class="ses-stage-model">⇄ next stage ${esc(m[1])} uses ${esc(shortModel(m[2]))}</div>`;
+    return null;
+  };
+
+  const record = (a, it) => {
+    switch (it.kind) {
+      case "user":
+        return a.isSub
+          ? actor(esc(a.sessionName), "ses-person", `<span class="ses-m">asked this subagent</span>`, it.ts) + `<div class="ses-body">${md(it.text)}</div>`
+          : actor("Person", "ses-person", "", it.ts) + `<div class="ses-body">${md(it.text)}</div>`;
+      case "command":
+        return actor("Person", "ses-person", `<span class="ses-m">ran a command</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
+      case "queued":
+        return actor("Person", "ses-person", `<span class="ses-m">typed while the agent was busy</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
+      case "assistant":
+        return marker(a, it) ?? actor("Agent", "ses-agentname", `<span class="ses-m">${esc(shortModel(it.model))}</span>${usageOf(it.usage)}`, it.ts) + `<div class="ses-body">${md(it.text)}</div>`;
+      case "thinking":
+        return pill("Thinking", it.text, it.ts);
+      case "tool":
+        return SUBAGENT_TOOLS.includes(it.name) ? annex(it) : toolBlock(it);
+      case "summary":
+        return pill("Summary the agent wrote when compacting", it.text, it.ts);
+      case "hook":
+        return pill("A stop hook sent the agent back to work", String(it.text).replace(/^Stop hook feedback:\s*/, ""), it.ts);
+      case "meta":
+        return pill(`Context added · ${it.tag}`, it.text, it.ts);
+      case "fold":
+        return pill(it.label, it.text, it.ts);
+      case "note":
+        return `<div class="ses-sysline">${esc(it.text)} · ${time(it.ts)}</div>`;
+      default:
+        return "";
+    }
+  };
+
+  const matches = (it) => !state.q.trim() || JSON.stringify(it).toLowerCase().includes(state.q.trim().toLowerCase());
+  const isCompact = (it, links) => (it.kind === "tool" && !links.has(it.id)) || ["thinking", "fold", "hook", "summary"].includes(it.kind);
+
+  const renderPanel = () => {
+    const a = current();
+    const links = byToolUse();
+    if (state.tab !== "conversation") {
+      const list = tools(a).filter((t) => state.tab === "tools" || t.status === "failure").filter(matches);
+      $("#sesPanel").innerHTML = list.length
+        ? `<table class="ses-calls"><tr><th class="ses-label">Time</th><th class="ses-label">Tool</th><th class="ses-label">What</th><th class="ses-label">Took</th><th class="ses-label">Status</th></tr>
+          ${list.map((t) => `<tr data-jump="${esc(t.key)}"><td class="ses-mono">${time(t.ts)}</td><td class="ses-mono"><b>${esc(t.name)}</b></td><td class="ses-sum">${esc(summaryOf(t))}</td><td class="ses-mono">${dur(t.ms)}</td><td><span class="ses-st ${t.status}">${t.status}</span></td></tr>`).join("")}</table>`
+        : `<div class="ses-empty">${state.tab === "failures" ? "No tool call failed." : "No tool calls."}</div>`;
+      return;
+    }
+    // Hiding tool calls keeps subagent cards: they are how you reach a subagent's log.
+    const list = a.items.filter((it) => state.showTools || it.kind !== "tool" || links.has(it.id)).filter(matches);
+    const shown = list.slice(0, state.limit);
+    $("#sesPanel").innerHTML = `<div class="ses-stream" style="--lane:${a.lane}">${
+      shown
+        .map((it) =>
+          it.kind === "compaction"
+            ? `<div class="ses-divider">Context compacted</div>`
+            : `<div class="ses-rec ${isCompact(it, links) ? "ses-compact" : ""} ${it.kind === "assistant" && marker(a, it) ? "ses-marker" : ""}" id="ses-${esc(it.key)}">${record(a, it)}</div>`,
+        )
+        .join("") || `<div class="ses-empty">Nothing matches.</div>`
+    }</div>
+      ${list.length > shown.length ? `<button class="ses-more" id="sesMore">Show more (${list.length - shown.length} left)</button>` : ""}`;
+    if ($("#sesMore")) $("#sesMore").onclick = () => {
+      state.limit += PAGE;
+      renderPanel();
+    };
+  };
+
+  const render = () => {
+    if (current() === undefined) {
+      $("#sesRailLabel").textContent = "Sessions · 0";
+      $("#sesAgents").replaceChildren();
+      $("#sesHead").replaceChildren();
+      $("#sesPanel").innerHTML = `<div class="ses-empty">No agent session is recorded for this run yet. A session appears here a few seconds after its agent starts.</div>`;
+      return;
+    }
+    renderRail();
+    // A refresh never rebuilds the head while the reader is typing in its search box.
+    if (document.activeElement?.id !== "sesQ") renderHead();
+    renderPanel();
+  };
+
+  const go = (key) => {
+    if (key === state.key) return;
+    views.set(state.key, { tab: state.tab, q: state.q, limit: state.limit, scroll: pane().scrollTop });
+    const saved = views.get(key) ?? { tab: "conversation", q: "", limit: PAGE, scroll: 0 };
+    Object.assign(state, { key, tab: saved.tab, q: saved.q, limit: saved.limit });
+    renderRail();
+    renderHead();
+    renderPanel();
+    pane().scrollTop = saved.scroll;
+  };
+
+  const fetchJson = async (path) => {
+    const res = await fetchSignedIn(path);
+    return res.ok ? res.json() : null;
+  };
+
+  // Fetches the list, then the whole log of every session that is live or whose stored copy is
+  // not final: an ended session's log never changes, so once its ended copy is held it is not
+  // fetched again.
+  const refresh = async () => {
+    const list = await fetchJson(`/api/runs/${encodeURIComponent(runId)}/sessions`);
+    if (list === null) {
+      $("#sesPanel").innerHTML = `<div class="ses-empty">Could not load this run's sessions.</div>`;
+      return;
+    }
+    summaries = list.sessions;
+    const stale = summaries.filter((s) => s.status === "live" || details.get(s.id)?.session.status !== "ended");
+    const fetched = await Promise.all(stale.map((s) => fetchJson(`/api/runs/${encodeURIComponent(runId)}/sessions/${encodeURIComponent(s.id)}`)));
+    stale.forEach((s, i) => fetched[i] && details.set(s.id, fetched[i]));
+    logs = summaries.filter((s) => details.has(s.id)).flatMap((s, i) => logsOf(s, details.get(s.id), i));
+    if (!current()) state.key = logs[0]?.key ?? "";
+    render();
+  };
+
+  // A run still going can gain a session at any tick, even while every listed one has ended; an
+  // unknown status (the summary not yet in) counts as going.
+  const runGoesOn = () => runStatus === null || ["starting", "running", "blocked"].includes(runStatus);
+
+  const poll = async () => {
+    pollTimer = null;
+    if (pane().hidden) return;
+    polling = true;
+    await refresh().finally(() => {
+      polling = false;
+    });
+    if (!pane().hidden && (runGoesOn() || summaries.some((s) => s.status === "live"))) pollTimer = setTimeout(poll, POLL_MS);
+  };
+
+  const openSessions = () => {
+    showView("sessions");
+    if (pollTimer === null && !polling) void poll();
+  };
+
+  $("#tabSessions").addEventListener("click", openSessions);
+  pane().addEventListener("click", (e) => {
+    const key = e.target.closest("[data-key]")?.dataset.key;
+    if (key) return go(key);
+    const tab = e.target.closest("[data-tab]")?.dataset.tab;
+    if (tab) {
+      state.tab = tab;
+      renderHead();
+      renderPanel();
+      return;
+    }
+    const jump = e.target.closest("[data-jump]")?.dataset.jump;
+    if (!jump) return;
+    Object.assign(state, { tab: "conversation", limit: Number.MAX_SAFE_INTEGER, showTools: true });
+    renderHead();
+    renderPanel();
+    const row = document.getElementById(`ses-${jump}`);
+    row?.querySelector("details")?.setAttribute("open", "");
+    row?.scrollIntoView({ block: "center" });
+  });
 }
 
 $("#tabArtifacts").addEventListener("click", () => showView("artifacts"));
