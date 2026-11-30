@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { NonEmptyStringSchema } from "@yok/sdk";
 import * as z from "zod";
@@ -65,6 +65,8 @@ export const schemas = { "run-tests.output.v1": RunTestsOutputSchema };
 
 // lcov: SF:FILE opens a file's record and DA:LINE,HITS is one measured line. A merged report can
 // hold several records for one file, so a repeated file adds to its lines and hits add up.
+// A record outside ROOT is skipped: a test's temp fixtures and code loaded from another checkout
+// are not the repo's code, and on yok they were a quarter of the lines, pulling 89.5% to 76.8%.
 export const parseLcov = (
   text: string,
   root: string,
@@ -74,6 +76,10 @@ export const parseLcov = (
   for (const line of text.split("\n")) {
     if (line.startsWith("SF:")) {
       const path = relative(root, resolve(root, line.slice(3).trim()));
+      if (path.startsWith("..") || isAbsolute(path)) {
+        current = undefined;
+        continue;
+      }
       current = files.get(path) ?? new Map();
       files.set(path, current);
       continue;
@@ -128,8 +134,15 @@ export const measureCoverage = (
 // git's empty tree: a repo with no commit before the period counts every line as changed.
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+// A busy week's diff is megabytes; spawnSync's 1 MB default cut it off and failed with no output.
+const GIT_OUTPUT_LIMIT = 256 * 1024 * 1024;
+
 const git = (cwd: string, args: readonly string[]) =>
-  spawnSync("git", [...args], { cwd, encoding: "utf8" });
+  spawnSync("git", [...args], { cwd, encoding: "utf8", maxBuffer: GIT_OUTPUT_LIMIT });
+
+// What went wrong running git: its own message, or why it never ran or was cut off.
+const gitFailure = (step: string, ran: ReturnType<typeof git>): string =>
+  `git ${step} failed: ${ran.stderr?.trim() || ran.error?.message || `exit ${ran.status}`}\n`;
 
 const USAGE = "usage: coverage LCOV --repo WORKTREE --since ISO_TIME\n";
 
@@ -154,7 +167,7 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     "HEAD",
   ]);
   if (before.status !== 0) {
-    process.stderr.write(before.stderr);
+    process.stderr.write(gitFailure("rev-list", before));
     process.exitCode = 1;
     return;
   }
@@ -170,7 +183,7 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     "HEAD",
   ]);
   if (diff.status !== 0) {
-    process.stderr.write(diff.stderr);
+    process.stderr.write(gitFailure("diff", diff));
     process.exitCode = 1;
     return;
   }

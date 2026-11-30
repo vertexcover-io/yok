@@ -74,6 +74,20 @@ describe("measureCoverage", () => {
     );
     expect(measured.coverage).toBe(50);
   });
+
+  test("SC17: lcov records outside the repo, a test's temp fixture and another checkout, are left out of both figures", () => {
+    const lines = parseLcov(
+      lcov({
+        "src/a.ts": [1, 0],
+        "/tmp/yok-test-1/run/schemas.ts": [0, 0, 0, 0],
+        "../other-checkout/src/a.ts": [0, 0],
+      }),
+      "/work/repo",
+    );
+
+    expect([...lines.keys()]).toEqual(["src/a.ts"]);
+    expect(measureCoverage(lines, new Map()).coverage).toBe(50);
+  });
 });
 
 describe("RunTestsRepoSchema", () => {
@@ -149,6 +163,45 @@ describe("main", () => {
       coverage: 50,
       coverageChanged: 0,
       changedLines: 1,
+    });
+  });
+
+  test("SC18: a period whose diff is over 1 MB is still measured", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "coverage-"));
+    gitAt(repo, "2026-11-01T00:00:00Z", ["init", "-q", "-b", "main"]);
+    commitFile(repo, "2026-11-01T00:00:00Z", "start.ts");
+    const big = Array.from({ length: 40_000 }, (_, i) => `export const line${i} = ${i};`);
+    writeFileSync(join(repo, "big.ts"), `${big.join("\n")}\n`);
+    gitAt(repo, "2026-11-04T00:00:00Z", ["add", "big.ts"]);
+    gitAt(repo, "2026-11-04T00:00:00Z", ["commit", "-q", "-m", "big"]);
+    const lcovPath = join(repo, "lcov.info");
+    writeFileSync(lcovPath, lcov({ "big.ts": big.map((_, i) => (i % 2 === 0 ? 1 : 0)) }));
+
+    expect(
+      await printedBy([lcovPath, "--repo", repo, "--since", "2026-11-03T00:00:00Z"]),
+    ).toMatchObject({ coverage: 50, coverageChanged: 50, changedLines: 40_000 });
+  });
+
+  test("SC19: git that cannot run in the repo folder exits 1 and says why", async () => {
+    const lcovPath = join(mkdtempSync(join(tmpdir(), "coverage-")), "lcov.info");
+    writeFileSync(lcovPath, lcov({ "a.ts": [1] }));
+    const missing = join(tmpdir(), "coverage-no-such-folder");
+    const said: string[] = [];
+    const write = spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      said.push(String(chunk));
+      return true;
+    });
+    try {
+      await main([lcovPath, "--repo", missing, "--since", "2026-11-03T00:00:00Z"]);
+    } finally {
+      write.mockRestore();
+    }
+    const code = process.exitCode;
+    process.exitCode = 0;
+
+    expect({ code, said: said.join("") }).toMatchObject({
+      code: 1,
+      said: expect.stringContaining("git rev-list failed"),
     });
   });
 
