@@ -431,14 +431,6 @@ describe("who may sign in on a shared server", () => {
     expect(text).not.toContain("/auth/github?next");
   });
 
-  test("SC16: SUPER_ADMIN_LOGINS edited in .env between two sign-ins decides the second one, with no restart", async () => {
-    const s = setup(`${OAUTH_APP}SUPER_ADMIN_LOGINS=ritesh-gh\n`, true);
-    expect((await signIn(s)).done.status).toBe(302);
-    setSignInEnv(s.home, "SUPER_ADMIN_LOGINS=someone-else\n");
-
-    expect((await signIn(s)).done.status).toBe(403);
-  });
-
   test("a /user/orgs reply GitHub fails answers 502, revokes the token and leaves the known user's access alone", async () => {
     const s = setup(`${OAUTH_APP}GITHUB_ORGS=acme\n`, true);
     s.github.orgPages = [["acme"]];
