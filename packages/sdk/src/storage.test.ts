@@ -521,7 +521,7 @@ describe("runs, events and projects", () => {
     const [user] = await storage.users.saveGitHubUser(RITESH);
     const full = draft("r-1", {
       tiers: { default: "deep", models: { deep: { model: "opus-x", effort: "high" } } },
-      policies: { values: { interaction: false }, sources: { interaction: "cli" } },
+      policies: { values: { interaction: false, learning: true }, sources: { interaction: "cli" } },
       permissionMode: "acceptEdits",
       source: "slack",
       user,

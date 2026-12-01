@@ -680,7 +680,10 @@ describe("viewer in a browser", () => {
   }, 30000);
 
   test("SC531: an unattended run's page draws no Comment mode button", async () => {
-    const policies = { values: { interaction: false }, sources: { interaction: "cli" as const } };
+    const policies = {
+      values: { interaction: false, learning: true },
+      sources: { interaction: "cli" as const },
+    };
     await putState({ ...seedState(runDir, {}), policies });
     try {
       await page.goto(`${url}#artifacts/design.md`);
