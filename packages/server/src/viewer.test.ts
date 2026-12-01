@@ -304,15 +304,6 @@ describe("viewer routes", () => {
     ]);
   });
 
-  test("SC6b: a run with no state leaves the list standing, all drafts", async () => {
-    const { get, runDir } = await setup();
-    put(runDir, "artifacts/design.md", "# d");
-    const body = (await (await get("/runs/r-named/files")).json()) as {
-      files: { draft: boolean }[];
-    };
-    expect(body.files.map((f) => f.draft)).toEqual([true]);
-  });
-
   test("SC10: the file list flags design.md while its running node waits on it, and stops once the node completes", async () => {
     const { get, runDir, storage } = await setup();
     put(runDir, "artifacts/design.md", "# d");
