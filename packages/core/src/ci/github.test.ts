@@ -159,6 +159,29 @@ describe("github provider", () => {
     expect(github.stepLog(log, step("bun test"))).toBe("");
   });
 
+  test("a job log gh refuses for its escape sequences is read again with --allow-escape-sequences", () => {
+    const logCalls: string[] = [];
+    const refusing: GhRun = (args) => {
+      logCalls.push(args.join(" "));
+      if (args.includes("--allow-escape-sequences")) return { ok: true, value: LOG };
+      return {
+        ok: false,
+        error:
+          "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway",
+      };
+    };
+    expect(github.jobLog(refusing, "acme/web", 55)).toEqual({ ok: true, value: LOG });
+    expect(logCalls).toEqual([
+      "api repos/acme/web/actions/jobs/55/logs",
+      "api repos/acme/web/actions/jobs/55/logs --allow-escape-sequences",
+    ]);
+    const failing: GhRun = () => ({ ok: false, error: "HTTP 404: Not Found" });
+    expect(github.jobLog(failing, "acme/web", 55)).toEqual({
+      ok: false,
+      error: "HTTP 404: Not Found",
+    });
+  });
+
   test("more runs or pull requests than GitHub returns is an error, not a short list", () => {
     const pageCalls: string[] = [];
     const full: GhRun = (args) => {

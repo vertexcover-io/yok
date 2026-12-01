@@ -249,8 +249,16 @@ const jobs = (
   };
 };
 
-const jobLog = (gh: GhRun, repo: string, jobId: number): Result<string> =>
-  gh(["api", `repos/${repo}/actions/jobs/${jobId}/logs`]);
+// Job logs hold ANSI colours, which newer gh refuses to print without this flag and older gh
+// rejects as unknown, so it is sent only after a refusal that names it.
+const ALLOW_ESCAPES = "--allow-escape-sequences";
+
+const jobLog = (gh: GhRun, repo: string, jobId: number): Result<string> => {
+  const args = ["api", `repos/${repo}/actions/jobs/${jobId}/logs`];
+  const read = gh(args);
+  if (read.ok || !read.error.includes(ALLOW_ESCAPES)) return read;
+  return gh([...args, ALLOW_ESCAPES]);
+};
 
 // Each step's part opens with "##[group]Run COMMAND'S FIRST LINE", whatever the step's name.
 const stepLog = (log: string, step: CiStep): string => {
