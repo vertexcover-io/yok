@@ -21,11 +21,13 @@ import {
   initializedRun,
   orchestrate,
   parseStep,
+  prState,
   readRuns,
   STAGE_SKILLS,
   STAGES_WORKFLOW,
   savedRun,
   seedRuns,
+  seedState,
   stageSkills,
   startedRun,
   stateIn,
@@ -1382,6 +1384,94 @@ describe("orchestrate audit", () => {
     expect(typeof measured.seconds).toBe("number");
   });
 
+  test("SC9304: audit health prints the repo measured from a gh on the PATH, in a temp yok home", async () => {
+    const repo = tempRepo();
+    const home = tempDir();
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/repo.git"], {
+      cwd: repo,
+    });
+    mkdirSync(join(repo, ".github", "workflows"), { recursive: true });
+    writeFileSync(
+      join(repo, ".github", "workflows", "test.yml"),
+      "on: pull_request\njobs:\n  test:\n    steps:\n      - name: Test\n        run: bun test\n",
+    );
+    await seedRuns(home, [savedRun(repo, { createdAt: "2026-11-25T09:00:00.000Z" })]);
+    await seedState(home, "r-1", "yok-run", prState("r-1", "repo", [106, 108, 110]));
+    const change = (number: number, branch: string, sha: string) => ({
+      number,
+      url: `https://github.com/acme/repo/pull/${number}`,
+      title: `PR ${number}`,
+      createdAt: "2026-11-25T09:00:00Z",
+      mergedAt: "2026-11-27T09:00:00Z",
+      headRefName: branch,
+      headRefOid: sha,
+    });
+    const ciRun = (id: number, branch: string, sha: string, conclusion: string) => ({
+      id,
+      path: ".github/workflows/test.yml",
+      head_branch: branch,
+      head_sha: sha,
+      run_attempt: 1,
+      status: "completed",
+      conclusion,
+      created_at: "2026-11-26T10:00:00Z",
+      html_url: `https://github.com/acme/repo/actions/runs/${id}`,
+    });
+    const runs = [
+      ciRun(1, "fix-a", "a1b2c3", "failure"),
+      ciRun(2, "learn-policy", "8db3d32", "success"),
+      ciRun(4, "fix-c", "77aa01", "success"),
+    ];
+    const bin = join(tempDir(), "bin");
+    mkdirSync(bin);
+    // Answers like GitHub; any call that is not a read has no branch and fails.
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh
+case "$*" in
+  "auth status") echo ok ;;
+  "pr list"*) cat <<'JSON'
+${JSON.stringify([change(106, "fix-a", "a1b2c3"), change(108, "learn-policy", "8db3d32"), change(110, "fix-c", "77aa01")])}
+JSON
+  ;;
+  "api repos/acme/repo/actions/runs?"*) cat <<'JSON'
+${JSON.stringify({ total_count: runs.length, workflow_runs: runs })}
+JSON
+  ;;
+  *"/attempts/1/jobs"*) cat <<'JSON'
+${JSON.stringify({ jobs: [{ id: 10, conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] }] })}
+JSON
+  ;;
+  *"/logs") printf '##[group]Run bun test\nrefunds.test.ts:\n(fail) refunds > rounds a 2%% fee down [0.2ms]\n' ;;
+  *) echo "gh: not a read: $*" >&2; exit 1 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const input = JSON.stringify({
+      workspace: { repos: [{ name: "repo", worktreeDir: repo }] },
+      audit: {
+        project: "repo",
+        periodStart: "2026-11-24T02:00:00.000Z",
+        periodEnd: "2026-12-01T02:00:00.000Z",
+      },
+      provider: "github",
+    });
+
+    const health = orchestrate(
+      repo,
+      home,
+      ["audit", "health"],
+      { PATH: `${bin}:${process.env.PATH}` },
+      input,
+    );
+
+    expect(health.code).toBe(0);
+    const [measured] = JSON.parse(health.stdout).repos;
+    expect(measured.status).toBe("measured");
+    expect(measured.prs).toHaveLength(3);
+  });
+
   test("SC25: a test-audit run whose run-tests stage fails still closes its audit as failed", async () => {
     const source = readFileSync(
       join(import.meta.dir, "..", "..", "..", "workflows", "test-audit.yaml"),
@@ -1432,13 +1522,24 @@ describe("orchestrate audit", () => {
       expect.objectContaining({ status: "running", commits: { yok: head } }),
     ]);
 
-    const plan = next();
-    expect(plan).toMatchObject({ kind: "exec", nodeId: "test-plan" });
-    expect(session(plan.command).status).toBe(0);
+    // test-plan, audit-health and test-duplicates are ready together
+    const ready = JSON.parse(step(["next", "--run", "feat-x"]).stdout).steps;
+    const readyStep = (id: string) => ready.find((item: { nodeId: string }) => item.nodeId === id);
+    expect(ready.map((item: { nodeId: string }) => item.nodeId).sort()).toEqual([
+      "audit-health",
+      "test-duplicates",
+      "test-plan",
+    ]);
+    expect(session(readyStep("test-plan").command).status).toBe(0);
+    expect(session(readyStep("audit-health").command).status).toBe(0);
 
     const tests = next();
     expect(tests.nodeId).toBe("run-tests");
     step(["done", tests.nodeRunId, "--run", "feat-x", "--error", "-"], "the runner crashed");
+    step(
+      ["done", readyStep("test-duplicates").nodeRunId, "--run", "feat-x", "--error", "-"],
+      "the search crashed",
+    );
 
     const close = next();
     expect(close).toMatchObject({ kind: "exec", nodeId: "audit-close" });

@@ -1,8 +1,11 @@
+import { spawnSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Result } from "@yok/sdk";
 import { parse } from "yaml";
 import * as z from "zod";
-import type { CiProvider, CiStep } from "./index.ts";
+import { cleanLog } from "../runners/index.ts";
+import type { CiChange, CiJob, CiProvider, CiRun, CiStep, GhRun } from "./index.ts";
 
 const WORKFLOWS = ".github/workflows";
 
@@ -51,4 +54,192 @@ const testSteps = async (repoDir: string): Promise<readonly CiStep[]> => {
   return read.flat();
 };
 
-export const github: CiProvider = { name: "github", testSteps };
+// GitHub's search and run filters take whole seconds.
+const toSearchTime = (iso: string): string => iso.replace(/\.\d+Z$/, "Z");
+
+const readJson = <T>(schema: z.ZodType<T>, answered: Result<string>, what: string): Result<T> => {
+  if (!answered.ok) return answered;
+  try {
+    const parsed = schema.safeParse(JSON.parse(answered.value));
+    if (parsed.success) return { ok: true, value: parsed.data };
+    return { ok: false, error: `GitHub's ${what} reply: ${z.prettifyError(parsed.error)}` };
+  } catch {
+    return { ok: false, error: `GitHub's ${what} reply is not JSON` };
+  }
+};
+
+const ORIGIN = /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/;
+
+const ready = (gh: GhRun, repoDir: string): Result<string> => {
+  const origin = spawnSync("git", ["remote", "get-url", "origin"], {
+    cwd: repoDir,
+    encoding: "utf8",
+  });
+  const repo = ORIGIN.exec(origin.stdout?.trim() ?? "")?.[1];
+  if (repo === undefined) return { ok: false, error: "the repo's origin is not on GitHub" };
+  const auth = gh(["auth", "status"]);
+  if (!auth.ok) return { ok: false, error: `gh is not signed in: ${auth.error}` };
+  return { ok: true, value: repo };
+};
+
+const ChangesSchema = z.array(
+  z.looseObject({
+    number: z.int(),
+    url: z.string(),
+    title: z.string(),
+    createdAt: z.string(),
+    mergedAt: z.string(),
+    headRefName: z.string(),
+    headRefOid: z.string(),
+  }),
+);
+
+const mergedChanges = (
+  gh: GhRun,
+  repo: string,
+  from: string,
+  to: string,
+): Result<readonly CiChange[]> => {
+  const fields = "number,url,title,createdAt,mergedAt,headRefName,headRefOid";
+  const search = `merged:${toSearchTime(from)}..${toSearchTime(to)}`;
+  const listed = readJson(
+    ChangesSchema,
+    gh([
+      "pr",
+      "list",
+      "-R",
+      repo,
+      "--state",
+      "merged",
+      "--search",
+      search,
+      "--limit",
+      "1000",
+      "--json",
+      fields,
+    ]),
+    "pull requests",
+  );
+  if (!listed.ok) return listed;
+  return {
+    ok: true,
+    value: listed.value.map((change) => ({
+      number: change.number,
+      url: change.url,
+      title: change.title,
+      createdAt: change.createdAt,
+      mergedAt: change.mergedAt,
+      branch: change.headRefName,
+      sha: change.headRefOid,
+    })),
+  };
+};
+
+const RunsPageSchema = z.looseObject({
+  total_count: z.int(),
+  workflow_runs: z.array(
+    z.looseObject({
+      id: z.int(),
+      path: z.string(),
+      head_branch: z.string().nullable(),
+      head_sha: z.string(),
+      run_attempt: z.int(),
+      status: z.string(),
+      conclusion: z.string().nullable(),
+      created_at: z.string(),
+      html_url: z.string(),
+    }),
+  ),
+});
+type RunsPage = z.infer<typeof RunsPageSchema>;
+
+// GitHub answers at most 1000 runs for a filtered list: 10 pages of 100.
+const PAGES = 10;
+const PAGE_SIZE = 100;
+
+const toRun = (run: RunsPage["workflow_runs"][number]): CiRun => ({
+  id: run.id,
+  // a called workflow's path carries "@ref"
+  workflow: run.path.replace(/@.*$/, ""),
+  branch: run.head_branch ?? "",
+  sha: run.head_sha,
+  attempt: run.run_attempt,
+  status: run.status,
+  conclusion: run.conclusion,
+  createdAt: run.created_at,
+  url: run.html_url,
+});
+
+const runs = (gh: GhRun, repo: string, from: string, to: string): Result<readonly CiRun[]> => {
+  const read: CiRun[] = [];
+  for (let page = 1; page <= PAGES; page += 1) {
+    const path = `repos/${repo}/actions/runs?event=pull_request&created=${toSearchTime(from)}..${toSearchTime(to)}&per_page=${PAGE_SIZE}&page=${page}`;
+    const answered = readJson(RunsPageSchema, gh(["api", path]), "CI runs");
+    if (!answered.ok) return answered;
+    read.push(...answered.value.workflow_runs.map(toRun));
+    if (
+      answered.value.workflow_runs.length < PAGE_SIZE ||
+      read.length >= answered.value.total_count
+    )
+      break;
+  }
+  return { ok: true, value: read };
+};
+
+const JobsSchema = z.looseObject({
+  jobs: z.array(
+    z.looseObject({
+      id: z.int(),
+      conclusion: z.string().nullable(),
+      steps: z
+        .array(z.looseObject({ name: z.string(), conclusion: z.string().nullable() }))
+        .default([]),
+    }),
+  ),
+});
+
+const jobs = (
+  gh: GhRun,
+  repo: string,
+  runId: number,
+  attempt: number,
+): Result<readonly CiJob[]> => {
+  const answered = readJson(
+    JobsSchema,
+    gh(["api", `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`]),
+    "jobs",
+  );
+  if (!answered.ok) return answered;
+  return {
+    ok: true,
+    value: answered.value.jobs.map(({ id, conclusion, steps }) => ({
+      id,
+      conclusion,
+      steps: steps.map(({ name, conclusion: done }) => ({ name, conclusion: done })),
+    })),
+  };
+};
+
+const jobLog = (gh: GhRun, repo: string, jobId: number): Result<string> =>
+  gh(["api", `repos/${repo}/actions/jobs/${jobId}/logs`]);
+
+// Each step's part opens with "##[group]Run COMMAND'S FIRST LINE", whatever the step's name.
+const stepLog = (log: string, step: CiStep): string => {
+  const lines = cleanLog(log);
+  const marker = `##[group]Run ${step.run.split("\n")[0]?.trim() ?? ""}`;
+  const start = lines.findIndex((line) => line.startsWith(marker));
+  if (start === -1) return log;
+  const end = lines.findIndex((line, index) => index > start && line.startsWith("##[group]Run "));
+  return lines.slice(start, end === -1 ? undefined : end).join("\n");
+};
+
+export const github: CiProvider = {
+  name: "github",
+  testSteps,
+  ready,
+  mergedChanges,
+  runs,
+  jobs,
+  jobLog,
+  stepLog,
+};

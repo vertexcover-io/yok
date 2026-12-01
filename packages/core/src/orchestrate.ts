@@ -46,6 +46,7 @@ import {
 import * as z from "zod";
 import { agentAdapters, agentProvider, findSessionAgent, HOOK_AGENTS } from "./agents/index.ts";
 import { currentTerminal, yokTerminalHost } from "./agents/tmux.ts";
+import { checkHealth } from "./audit-health.ts";
 import { planTests, SortInputSchema, sortTests } from "./audit-tests.ts";
 import {
   AuditStartInputSchema,
@@ -989,6 +990,16 @@ const auditCommand = () => {
       const parsed = SortInputSchema.safeParse(input.value);
       if (!parsed.success) return fail(`audit sort: ${z.prettifyError(parsed.error)}`);
       printJson(sortTests(parsed.data));
+    });
+  audit
+    .command("health")
+    .description(
+      "Read CI on the PRs yok opened and merged in the audit's period; stdin is { workspace, audit, provider }",
+    )
+    .action(async () => {
+      const input = await readStdinJson();
+      if (!input.ok) return fail(input.error);
+      printResult(await checkHealth(storage(), input.value));
     });
   return audit;
 };

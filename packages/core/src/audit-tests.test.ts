@@ -239,6 +239,31 @@ describe("sortTests", () => {
     });
   });
 
+  test("SC9205: a jest report with no file attribute keys on its classname, the file a CI log names", () => {
+    const jestCase = (outcome: "pass" | "fail") =>
+      `<testsuites><testsuite name="undefined"><testcase classname="a.test.js" name="outer &gt; leaf" time="1">${
+        outcome === "fail" ? '<failure message="nope"/>' : ""
+      }</testcase></testsuite></testsuites>`;
+    const { testPlan } = sortFixture({
+      main: [jestCase("pass"), jestCase("fail"), jestCase("pass")],
+      hooks: [passing, passing, passing],
+      script: [null, null, null],
+    });
+    const jestPlan: TestPlan = {
+      repos: testPlan.repos.map((repo) => ({
+        ...repo,
+        commands: repo.commands.map((command) =>
+          command.name === "main" ? { ...command, runner: "jest" } : command,
+        ),
+      })),
+    };
+    const [repo] = sortTests({
+      plan: jestPlan,
+      tests: { repos: [{ repo: "yok", ...REPLY }] },
+    }).repos;
+    expect(repo?.flaky[0]).toMatchObject({ file: "a.test.js", key: "a.test.js | outer > leaf" });
+  });
+
   test("SC9109: a run without a report is an error and a skipped command is counted out", () => {
     const { testPlan } = sortFixture({
       main: [passing, null, passing],

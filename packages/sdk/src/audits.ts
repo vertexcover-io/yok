@@ -108,6 +108,56 @@ export type AuditTestsRepo = z.infer<typeof AuditTestsRepoSchema>;
 export const AuditTestsSchema = z.strictObject({ repos: z.array(AuditTestsRepoSchema).min(1) });
 export type AuditTests = z.infer<typeof AuditTestsSchema>;
 
+// One merged pull request yok opened, judged on the first try of the CI run on its last commit.
+export const HealthPrSchema = z.strictObject({
+  pr: z.int().positive(),
+  url: NonEmptyStringSchema,
+  title: z.string(),
+  mergedAt: z.iso.datetime({ offset: true }),
+  result: z.enum(["green", "red", "not_checked"]),
+  // why a PR was not checked, or what made it red when no test did
+  reason: z.string().nullable(),
+  // the red first try's CI run page
+  ci: z.string().nullable(),
+  // the failing tests' keys; null when the PR is red and the log named none
+  failed: z.array(NonEmptyStringSchema).nullable(),
+  // tests that failed on a first try and passed on a re-run of the same commit
+  flaky: z.array(NonEmptyStringSchema),
+  flakyOn: z.string().nullable(),
+});
+export type HealthPr = z.infer<typeof HealthPrSchema>;
+
+// A test CI proved flaky, with the parts of its key the sort matches on.
+export const CiFlakySchema = z.strictObject({
+  key: NonEmptyStringSchema,
+  file: z.string().nullable(),
+  path: z.array(z.string()).nullable(),
+  leaf: NonEmptyStringSchema,
+  pr: z.int().positive(),
+  url: NonEmptyStringSchema,
+  sha: NonEmptyStringSchema,
+});
+export type CiFlaky = z.infer<typeof CiFlakySchema>;
+
+export const HealthRepoSchema = z.strictObject({
+  repo: NonEmptyStringSchema,
+  provider: NonEmptyStringSchema,
+  // no_data: no yok PR merged, or none could be checked
+  status: z.enum(["measured", "not_measured", "no_data"]),
+  reason: z.string().nullable(),
+  // green / (green + red), 0-100
+  value: z.number().min(0).max(100).nullable(),
+  green: z.int().nonnegative(),
+  red: z.int().nonnegative(),
+  notChecked: z.int().nonnegative(),
+  prs: z.array(HealthPrSchema),
+  flaky: z.array(CiFlakySchema),
+});
+export type HealthRepo = z.infer<typeof HealthRepoSchema>;
+
+export const HealthOutputSchema = z.strictObject({ repos: z.array(HealthRepoSchema) });
+export type HealthOutput = z.infer<typeof HealthOutputSchema>;
+
 // A periodic audit of one project. The period is the window it looks at, of any length.
 export const AuditRunSchema = z.strictObject({
   id: NonEmptyStringSchema,

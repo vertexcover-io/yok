@@ -88,6 +88,52 @@ export const initializedRun = async (
 export const seedState = (home: string, runId: string, name: string, state: State) =>
   withStorage(home, (storage) => storage.runs.initRun(runId, name, state));
 
+// A run's state in which one completed node saved a pull-request link for each of PRS in REPO.
+export const prState = (runId: string, repo: string, prs: readonly number[]): State => {
+  const runDir = `/runs/${runId}`;
+  return {
+    schemaVersion: 1,
+    lastEventSeq: 0,
+    runId,
+    runName: `run-${runId}`,
+    runDir,
+    config: { path: null, root: runDir },
+    version: "2.0.0",
+    workflow: { name: "task", path: "workflow.yaml" },
+    input: {},
+    scope: null,
+    startedAt: "2026-11-25T09:00:00Z",
+    completedAt: null,
+    status: "running",
+    workspace: {
+      type: "mono",
+      path: runDir,
+      repositories: {
+        [repo]: { path: runDir, git: { branch: "b", baseBranch: "main", startSha: "a" } },
+      },
+    },
+    nodeRuns: {
+      pr: {
+        nodeRunId: `nr-${runId}`,
+        nodeType: "agent",
+        status: "completed",
+        startedAt: "2026-11-25T09:00:00Z",
+        completedAt: "2026-11-25T09:01:00Z",
+        artifacts: prs.map((pr) => ({
+          type: "pull-request",
+          name: repo,
+          url: `https://github.com/acme/${repo}/pull/${pr}`,
+        })),
+        input: null,
+      },
+    },
+    activeSessions: [],
+    tiers: null,
+    eventHandlers: {},
+    subscribers: {},
+  };
+};
+
 export const eventsOf = (home: string, runId = "r-1") =>
   withStorage(home, (storage) => storage.runs.readEvents(runId));
 

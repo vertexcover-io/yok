@@ -373,7 +373,12 @@ const collectTests = (
   const byId = new Map<string, Tested>();
   runs.forEach((run, index) => {
     for (const test of run.cases ?? []) {
-      const file = repoPath(repo.worktreeDir, command.cwd, test.file ?? command.name);
+      // jest and vitest reports carry the file only as the classname
+      const file = repoPath(
+        repo.worktreeDir,
+        command.cwd,
+        test.file ?? (test.classname || command.name),
+      );
       const id = `${file}\u0000${test.name}`;
       const known = byId.get(id) ?? {
         command: command.name,

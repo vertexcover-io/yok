@@ -1,0 +1,140 @@
+import { describe, expect, test } from "bun:test";
+import { github } from "./github.ts";
+import type { GhRun } from "./index.ts";
+
+const run = (id: number) => ({
+  id,
+  path: ".github/workflows/test.yml@refs/pull/7/merge",
+  head_branch: "fix-a",
+  head_sha: "a1b2c3",
+  run_attempt: 2,
+  status: "completed",
+  conclusion: "success",
+  created_at: "2026-12-01T10:00:00Z",
+  html_url: `https://github.com/acme/web/actions/runs/${id}`,
+});
+
+const page = (from: number, count: number) =>
+  JSON.stringify({
+    total_count: 130,
+    workflow_runs: Array.from({ length: count }, (_, index) => run(from + index)),
+  });
+
+const LOG = [
+  "2026-12-01T10:00:00.0000000Z ##[group]Run actions/checkout@v4",
+  "2026-12-01T10:00:01.0000000Z cloning",
+  "2026-12-01T10:00:02.0000000Z ##[group]Run bun install",
+  "2026-12-01T10:00:03.0000000Z installed 4 packages",
+  "2026-12-01T10:00:04.0000000Z ##[group]Run bun test",
+  "2026-12-01T10:00:05.0000000Z (fail) refunds > rounds [0.1ms]",
+].join("\n");
+
+const calls: string[][] = [];
+const gh: GhRun = (args) => {
+  calls.push([...args]);
+  const text = args.join(" ");
+  if (text.startsWith("pr list")) {
+    return {
+      ok: true,
+      value: JSON.stringify([
+        {
+          number: 7,
+          url: "https://github.com/acme/web/pull/7",
+          title: "Fix a",
+          createdAt: "2026-12-01T09:00:00Z",
+          mergedAt: "2026-12-02T09:00:00Z",
+          headRefName: "fix-a",
+          headRefOid: "a1b2c3",
+        },
+        {
+          number: 8,
+          url: "https://github.com/acme/web/pull/8",
+          title: "Fix b",
+          createdAt: "2026-12-01T09:30:00Z",
+          mergedAt: "2026-12-02T09:30:00Z",
+          headRefName: "fix-b",
+          headRefOid: "d4e5f6",
+        },
+      ]),
+    };
+  }
+  if (text.includes("actions/runs?") && text.endsWith("&page=1"))
+    return { ok: true, value: page(1, 100) };
+  if (text.includes("actions/runs?") && text.endsWith("&page=2"))
+    return { ok: true, value: page(101, 30) };
+  if (text.includes("attempts/1/jobs")) {
+    return {
+      ok: true,
+      value: JSON.stringify({
+        jobs: [
+          {
+            id: 55,
+            conclusion: "failure",
+            steps: [
+              { name: "Run actions/checkout@v4", conclusion: "success" },
+              { name: "Run bun install", conclusion: "success" },
+              { name: "Run bun test", conclusion: "failure" },
+            ],
+          },
+        ],
+      }),
+    };
+  }
+  return { ok: false, error: `unexpected gh ${text}` };
+};
+
+describe("github provider", () => {
+  test("SC9301: GitHub's replies become changes, runs, jobs and one step's log", () => {
+    const changes = github.mergedChanges(
+      gh,
+      "acme/web",
+      "2026-12-01T00:00:00.123Z",
+      "2026-12-08T00:00:00.456Z",
+    );
+    expect(changes).toEqual({
+      ok: true,
+      value: [
+        {
+          number: 7,
+          url: "https://github.com/acme/web/pull/7",
+          title: "Fix a",
+          createdAt: "2026-12-01T09:00:00Z",
+          mergedAt: "2026-12-02T09:00:00Z",
+          branch: "fix-a",
+          sha: "a1b2c3",
+        },
+        {
+          number: 8,
+          url: "https://github.com/acme/web/pull/8",
+          title: "Fix b",
+          createdAt: "2026-12-01T09:30:00Z",
+          mergedAt: "2026-12-02T09:30:00Z",
+          branch: "fix-b",
+          sha: "d4e5f6",
+        },
+      ],
+    });
+    const listed = calls.find((args) => args[0] === "pr") ?? [];
+    const search = listed[listed.indexOf("--search") + 1];
+    expect(search).toBe("merged:2026-12-01T00:00:00Z..2026-12-08T00:00:00Z");
+
+    calls.length = 0;
+    const runs = github.runs(gh, "acme/web", "2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z");
+    expect(runs.ok && runs.value).toHaveLength(130);
+    expect(calls).toHaveLength(2);
+    expect(runs.ok && runs.value[0]).toMatchObject({
+      workflow: ".github/workflows/test.yml",
+      attempt: 2,
+      sha: "a1b2c3",
+    });
+
+    const jobs = github.jobs(gh, "acme/web", 1, 1);
+    expect(jobs.ok && jobs.value[0]?.steps[2]).toEqual({
+      name: "Run bun test",
+      conclusion: "failure",
+    });
+
+    const step = { workflow: "w", job: "j", step: "Run bun install", run: "bun install" };
+    expect(github.stepLog(LOG, step)).toBe("##[group]Run bun install\ninstalled 4 packages");
+  });
+});

@@ -1423,6 +1423,7 @@ describe("the shipped test-audit workflow", () => {
       "test-plan",
       "run-tests",
       "sort-tests",
+      "audit-health",
       "test-duplicates",
       "audit-sort",
       "autofix",
@@ -1434,6 +1435,19 @@ describe("the shipped test-audit workflow", () => {
       allowFailure: true,
       input: {},
     });
+  });
+
+  test("SC9305: audit-health and test-duplicates wait only for the audit to open, and run-tests is a subagent", async () => {
+    const plan = await compileWorkflow(TEST_AUDIT);
+    const node = (id: string) => plan.nodes.find((candidate) => candidate.id === id);
+
+    expect(node("run-tests")).toMatchObject({ type: "agent", mode: "subagent" });
+    expect(node("audit-health")).toMatchObject({
+      type: "exec",
+      dependsOn: ["create-workspace", "audit-start"],
+      input: { provider: "github" },
+    });
+    expect(node("test-duplicates")?.dependsOn).toEqual(["create-workspace", "audit-start"]);
   });
 
   test("checks for python3 and gh before it starts, since its auto-fix opens a PR with gh", async () => {

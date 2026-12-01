@@ -2321,19 +2321,21 @@ describe("the shipped test-audit workflow", () => {
     fixes: autoFix ? [{ id: "a-1:yok:duplicates:copy" }] : [],
   });
 
-  // The ids `next` hands out, one at a time, until audit-publish; every node completes.
+  // The ids `next` hands out, every ready node at once (ADR 0021), until audit-publish; every
+  // node completes.
   const walkToPublish = async (autoFix: boolean): Promise<readonly string[]> => {
     const plan = await compileWorkflow(TEST_AUDIT);
     let state = start();
     const ids: string[] = [];
     for (let guard = 0; guard < 12; guard++) {
       const next = await advance(plan, state);
-      const [leaf] = expectSteps(next.stop);
-      if (leaf === undefined) throw new Error("no step handed out");
-      ids.push(leaf.node.id);
-      if (leaf.node.id === "audit-publish") break;
-      const output = leaf.node.id === "audit-sort" ? sorted(autoFix) : {};
-      state = end(next.state, leaf.nodeRunId, "completed", { nodeType: leaf.node.type, output });
+      const leaves = expectSteps(next.stop);
+      ids.push(...leaves.map((leaf) => leaf.node.id));
+      if (ids.includes("audit-publish")) break;
+      state = leaves.reduce((current, leaf) => {
+        const output = leaf.node.id === "audit-sort" ? sorted(autoFix) : {};
+        return end(current, leaf.nodeRunId, "completed", { nodeType: leaf.node.type, output });
+      }, next.state);
     }
     return ids;
   };
@@ -2343,9 +2345,10 @@ describe("the shipped test-audit workflow", () => {
       "create-workspace",
       "audit-start",
       "test-plan",
+      "audit-health",
+      "test-duplicates",
       "run-tests",
       "sort-tests",
-      "test-duplicates",
       "audit-sort",
     ];
     expect(await walkToPublish(false)).toEqual([...before, "no-fixes", "audit-publish"]);
