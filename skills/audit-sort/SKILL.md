@@ -34,9 +34,14 @@ This stage runs unattended. Ask nobody anything.
    `audit.id` and SLUG is the test's file and name in lowercase words joined by `-`, so the same
    finding next week gets the same id.
 2. **Write the proof for a person who has not seen the code.** `where` is the file and line, such
-   as `auth/session.test.ts:58`. `summary` says in two or three plain sentences what happened. Its
-   `blocks` carry the evidence: a `test-run` block with each run's outcome, a `code` block with the
-   test, a `quote` block with the failure message, a `diff` block with the fix.
+   as `auth/session.test.ts:58`. `summary` says in two or three plain sentences what happened.
+   Its `blocks` carry the evidence:
+   - A test found by the local runs gets a `test-run` block with each run's outcome, a `code`
+     block with the test, a `quote` block with the failure message, and a `diff` block with the fix.
+   - A flaky test whose `source` is `ci` failed on a CI first try and passed when the same commit
+     was run again. Its summary says so and names the PR. It passed every local run, so it has no
+     `test-run` block. It gets one `link` block per entry in its `ci` list, titled with the PR
+     number, whose content is that entry's `url`, then the `code` and `diff` blocks.
 3. **Choose the state and write the fix.** Deleting a duplicate test whose named keeper stays is
    the only change made without a person: it is `auto_fixed`, and its fix carries the `diff` that
    deletes the test. Any other change you can show and a person can judge, such as making a flaky

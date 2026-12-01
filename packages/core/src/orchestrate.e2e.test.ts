@@ -1376,7 +1376,7 @@ describe("orchestrate audit", () => {
       home,
       ["audit", "sort"],
       env,
-      JSON.stringify({ plan, tests: reply }),
+      JSON.stringify({ plan, tests: reply, health: { repos: [] } }),
     );
     expect(sorted.code).toBe(0);
     const [measured] = JSON.parse(sorted.stdout).repos;

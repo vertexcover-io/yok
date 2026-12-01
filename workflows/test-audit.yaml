@@ -81,10 +81,11 @@ nodes:
     runtime: sh
     script: yok orchestrate audit sort
     notify: false
-    dependsOn: [test-plan, run-tests]
+    dependsOn: [test-plan, run-tests, audit-health]
     input:
       plan: "{{ nodes.test-plan.output }}"
       tests: "{{ nodes.run-tests.output }}"
+      health: "{{ nodes.audit-health.output }}"
     output:
       zodSchema: Json
 

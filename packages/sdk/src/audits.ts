@@ -71,7 +71,21 @@ const AuditTestsRepoShape = z.strictObject({
   coverageChanged: PercentSchema,
   // what the test did in each run, in run order
   flaky: z.array(
-    AuditTestSchema.extend({ runs: z.array(z.enum(["pass", "fail", "skip", "missing"])).min(2) }),
+    AuditTestSchema.extend({
+      runs: z.array(z.enum(["pass", "fail", "skip", "missing"])).min(2),
+      // local: mixed in the 3 local runs; ci: failed a CI first try and passed its re-run
+      source: z.enum(["local", "ci"]),
+      // for a ci one: each PR whose re-run proved it, and that run's first try
+      ci: z
+        .array(
+          z.strictObject({
+            pr: z.int().positive(),
+            url: NonEmptyStringSchema,
+            sha: NonEmptyStringSchema,
+          }),
+        )
+        .optional(),
+    }),
   ),
   failing: z.array(AuditTestSchema.extend({ message: z.string() })),
   slow: z.array(

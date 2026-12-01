@@ -127,9 +127,16 @@ const buildTestMetrics = (tests: AuditTestsRepo): readonly AuditMetric[] => {
     ),
     toMetric(repo, "testTime", "", { value: tests.seconds, reason: notMeasured.seconds, how }),
     toMetric(repo, "flakyTests", "", {
-      value: tests.tests.all === null ? null : tests.flaky.length,
+      value:
+        tests.tests.all === null
+          ? null
+          : tests.flaky.filter((test) => test.source === "local").length,
       reason: notMeasured.all,
-      how: { ...how, runs: 3 },
+      how: {
+        ...how,
+        runs: 3,
+        foundInCi: tests.flaky.filter((test) => test.source === "ci").length,
+      },
     }),
   ];
 };

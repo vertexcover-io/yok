@@ -3,7 +3,9 @@ import { join, relative, resolve } from "node:path";
 import {
   type AuditTests,
   type AuditTestsRepo,
+  type CiFlaky,
   type Config,
+  HealthOutputSchema,
   loadConfigOrDefault,
   NonEmptyStringSchema,
   TEST_TYPES,
@@ -13,6 +15,7 @@ import { CI_PROVIDERS, type CiStep } from "./ci/index.ts";
 import { type JunitCase, readJunit } from "./junit.ts";
 import {
   formatKey,
+  keysMatch,
   pickRunner,
   quote,
   type Runner,
@@ -319,7 +322,11 @@ const RunTestsReplySchema = z.object({
   ),
 });
 
-export const SortInputSchema = z.object({ plan: TestPlanSchema, tests: RunTestsReplySchema });
+export const SortInputSchema = z.object({
+  plan: TestPlanSchema,
+  tests: RunTestsReplySchema,
+  health: HealthOutputSchema,
+});
 
 type RunRead = Readonly<{
   seconds: number | null;
@@ -443,7 +450,44 @@ const measureCommand = (
   };
 };
 
-const sortRepo = (repo: TestPlan["repos"][number], reply: Reply | undefined): AuditTestsRepo => {
+type Flaky = AuditTestsRepo["flaky"][number];
+
+// Failing and flaky locally win; a test CI proved flaky is added only when every local run
+// passed it or none ran it. Several PRs proving one test make one entry.
+const addCiFlaky = (local: readonly Tested[], ciFlaky: readonly CiFlaky[]): readonly Flaky[] =>
+  ciFlaky.reduce<readonly Flaky[]>((added, ci) => {
+    const key: TestKey = { file: ci.file, path: ci.path, leaf: ci.leaf };
+    const matches = local.filter((test) => keysMatch(key, test.key));
+    if (matches.length > 1) return added;
+    const match = matches[0];
+    if (match?.outcomes.includes("fail")) return added;
+    const proof = { pr: ci.pr, url: ci.url, sha: ci.sha };
+    const entryKey = match === undefined ? ci.key : formatKey(match.key);
+    const known = added.find((entry) => entry.key === entryKey);
+    if (known !== undefined) {
+      return added.map((entry) =>
+        entry === known ? { ...entry, ci: [...(entry.ci ?? []), proof] } : entry,
+      );
+    }
+    return [
+      ...added,
+      {
+        command: match?.command ?? "ci",
+        file: match?.file ?? ci.file ?? "unknown",
+        name: match?.name ?? ci.leaf,
+        key: entryKey,
+        runs: ["fail", "pass"],
+        source: "ci",
+        ci: [proof],
+      },
+    ];
+  }, []);
+
+const sortRepo = (
+  repo: TestPlan["repos"][number],
+  reply: Reply | undefined,
+  ciFlaky: readonly CiFlaky[],
+): AuditTestsRepo => {
   const skipped = new Map((reply?.skipped ?? []).map((item) => [item.command, item.reason]));
   const measured = repo.commands.map((command) => measureCommand(repo, command, skipped));
   const allTests = measured.flatMap((item) => item.tests);
@@ -494,13 +538,17 @@ const sortRepo = (repo: TestPlan["repos"][number], reply: Reply | undefined): Au
     coverageChanged: reply?.coverageChanged ?? null,
     flaky: allTests
       .filter((test) => test.outcomes.includes("fail") && test.outcomes.includes("pass"))
-      .map(({ command, file, name, key, outcomes }) => ({
-        command,
-        file,
-        name,
-        key: formatKey(key),
-        runs: [...outcomes],
-      })),
+      .map(
+        ({ command, file, name, key, outcomes }): Flaky => ({
+          command,
+          file,
+          name,
+          key: formatKey(key),
+          runs: [...outcomes],
+          source: "local",
+        }),
+      )
+      .concat(addCiFlaky(allTests, ciFlaky)),
     failing: allTests
       .filter((test) => test.outcomes.every((outcome) => outcome === "fail"))
       .map(({ command, file, name, key, message }) => ({
@@ -521,6 +569,7 @@ export const sortTests = (input: z.infer<typeof SortInputSchema>): AuditTests =>
     sortRepo(
       repo,
       input.tests.repos.find((reply) => reply.repo === repo.repo),
+      input.health.repos.find((health) => health.repo === repo.repo)?.flaky ?? [],
     ),
   ),
 });

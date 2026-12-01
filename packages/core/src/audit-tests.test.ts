@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HealthRepo } from "@yok/sdk";
 import { expandCommand, planTests, sortTests, type TestPlan } from "./audit-tests.ts";
 
 const HELPERS = { unittest: "/h/unittest_junit.py", nodeReporter: "/h/node_junit.mjs" };
@@ -108,6 +109,8 @@ describe("expandCommand", () => {
   });
 });
 
+const NO_HEALTH = { repos: [] };
+
 const REPLY = {
   coverage: 71.5,
   coverageChanged: null,
@@ -197,6 +200,7 @@ describe("sortTests", () => {
     const [repo] = sortTests({
       plan: testPlan,
       tests: { repos: [{ repo: "yok", ...REPLY }] },
+      health: NO_HEALTH,
     }).repos;
     expect(repo?.tests.all).toBe(5);
     expect(repo?.commands.find((c) => c.name === "script")).toMatchObject({
@@ -213,6 +217,7 @@ describe("sortTests", () => {
         name: "z",
         key: "f.test.ts | z",
         runs: ["pass", "fail", "pass"],
+        source: "local",
       },
     ]);
     expect([repo?.seconds, repo?.coverage]).toEqual([8, 71.5]);
@@ -231,6 +236,7 @@ describe("sortTests", () => {
     const [repo] = sortTests({
       plan: testPlan,
       tests: { repos: [{ repo: "yok", ...REPLY }] },
+      health: NO_HEALTH,
     }).repos;
     expect(repo?.flaky[0]).toMatchObject({
       file: "a.test.ts",
@@ -260,6 +266,7 @@ describe("sortTests", () => {
     const [repo] = sortTests({
       plan: jestPlan,
       tests: { repos: [{ repo: "yok", ...REPLY }] },
+      health: NO_HEALTH,
     }).repos;
     expect(repo?.flaky[0]).toMatchObject({ file: "a.test.js", key: "a.test.js | outer > leaf" });
   });
@@ -270,8 +277,11 @@ describe("sortTests", () => {
       hooks: [passing, passing, passing],
       script: [null, null, null],
     });
-    const missing = sortTests({ plan: testPlan, tests: { repos: [{ repo: "yok", ...REPLY }] } })
-      .repos[0];
+    const missing = sortTests({
+      plan: testPlan,
+      tests: { repos: [{ repo: "yok", ...REPLY }] },
+      health: NO_HEALTH,
+    }).repos[0];
     expect(missing?.errors).toContain("main run 2 wrote no test report");
 
     const skipped = sortTests({
@@ -279,8 +289,86 @@ describe("sortTests", () => {
       tests: {
         repos: [{ repo: "yok", ...REPLY, skipped: [{ command: "main", reason: "needs Docker" }] }],
       },
+      health: NO_HEALTH,
     }).repos[0];
     expect(skipped?.commands.find((c) => c.name === "main")?.tests).toBeNull();
     expect(skipped?.tests.all).toBe(2);
+  });
+
+  const ciFlaky = (leaf: string, file: string | null, pr = 108): HealthRepo["flaky"][number] => ({
+    key: `${file ?? "?"} | ${leaf}`,
+    file,
+    path: null,
+    leaf,
+    pr,
+    url: `https://github.com/o/yok/actions/runs/${pr}/attempts/1`,
+    sha: `sha${pr}`,
+  });
+  const healthOf = (flaky: HealthRepo["flaky"]) => ({
+    repos: [
+      {
+        repo: "yok",
+        provider: "github",
+        status: "measured" as const,
+        reason: null,
+        value: 100,
+        green: 1,
+        red: 0,
+        notChecked: 0,
+        prs: [],
+        flaky,
+      },
+    ],
+  });
+  const joinFixture = () => {
+    const wCase = (file: string) =>
+      `<testsuite name="${file}" file="${file}"><testcase name="w" classname="w" time="1"/></testsuite>`;
+    const run = (z: "pass" | "fail") =>
+      report([
+        ["y", "fail"],
+        ["z", z],
+        ["s", "pass"],
+      ]).replace("</testsuites>", `${wCase("a.test.ts")}${wCase("b.test.ts")}</testsuites>`);
+    return sortFixture({
+      main: [run("pass"), run("fail"), run("pass")],
+      hooks: [passing, passing, passing],
+      script: [null, null, null],
+    }).testPlan;
+  };
+
+  test("SC9401: failing and flaky locally win, a CI-flaky test is added, and an ambiguous key is skipped", () => {
+    const [repo] = sortTests({
+      plan: joinFixture(),
+      tests: { repos: [{ repo: "yok", ...REPLY }] },
+      health: healthOf([
+        ciFlaky("s", "f.test.ts"),
+        ciFlaky("z", "f.test.ts"),
+        ciFlaky("y", "f.test.ts"),
+        ciFlaky("gone", "ghost.test.ts"),
+        ciFlaky("w", null),
+      ]),
+    }).repos;
+    expect(repo?.failing.map((test) => test.name)).toEqual(["y"]);
+    expect(repo?.flaky.map((test) => [test.name, test.source])).toEqual([
+      ["z", "local"],
+      ["s", "ci"],
+      ["gone", "ci"],
+    ]);
+    expect(repo?.flaky[1]).toMatchObject({
+      file: "f.test.ts",
+      ci: [{ pr: 108, url: "https://github.com/o/yok/actions/runs/108/attempts/1", sha: "sha108" }],
+    });
+    expect(repo?.flaky[2]).toMatchObject({ command: "ci", key: "ghost.test.ts | gone" });
+  });
+
+  test("SC9402: two PRs proving one test make one flaky entry listing both", () => {
+    const [repo] = sortTests({
+      plan: joinFixture(),
+      tests: { repos: [{ repo: "yok", ...REPLY }] },
+      health: healthOf([ciFlaky("s", "f.test.ts", 108), ciFlaky("s", "f.test.ts", 111)]),
+    }).repos;
+    const added = repo?.flaky.filter((test) => test.name === "s");
+    expect(added).toHaveLength(1);
+    expect(added?.[0]?.ci?.map((proof) => proof.pr)).toEqual([108, 111]);
   });
 });

@@ -20,6 +20,7 @@ const testsOf = (repo: string, overrides: Partial<AuditTestsRepo> = {}): AuditTe
       name: "one",
       key: "a.test.ts | one",
       runs: ["pass", "fail", "pass"],
+      source: "local",
     },
     {
       command: "test",
@@ -27,6 +28,7 @@ const testsOf = (repo: string, overrides: Partial<AuditTestsRepo> = {}): AuditTe
       name: "two",
       key: "a.test.ts | two",
       runs: ["fail", "pass", "pass"],
+      source: "local",
     },
   ],
   failing: [],
@@ -103,6 +105,30 @@ describe("buildReport", () => {
   test("SC9204: a flaky test carrying a key still parses and counts as flaky", () => {
     const report = buildReport(inputOf());
     expect(metricOf(report.metrics, "flakyTests")?.value).toBe(2);
+  });
+
+  test("SC9403: Flakiness counts only local flaky tests and its how says how many CI found", () => {
+    const base = testsOf("yok");
+    const tests = testsOf("yok", {
+      flaky: [
+        ...base.flaky,
+        {
+          command: "ci",
+          file: "c.test.ts",
+          name: "three",
+          key: "c.test.ts | three",
+          runs: ["fail", "pass"],
+          source: "ci",
+          ci: [{ pr: 108, url: "https://github.com/o/yok/actions/runs/1", sha: "abc" }],
+        },
+      ],
+    });
+    const metric = metricOf(
+      buildReport(inputOf({ tests: { repos: [tests] } })).metrics,
+      "flakyTests",
+    );
+    expect(metric?.value).toBe(2);
+    expect(metric?.how).toMatchObject({ foundInCi: 1 });
   });
 
   test("SC18: a test type nothing marks is not_measured with its reason and the audit stays complete", () => {
