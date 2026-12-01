@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { ISessionStore, SessionRowsInput } from "../session-store.ts";
+import type { AgentResponse, ISessionStore, SessionRowsInput } from "../session-store.ts";
 import * as tables from "../sessions-schema.ts";
 import { IMMEDIATE, now } from "./common.ts";
 
@@ -14,6 +14,7 @@ const CHUNK = 200;
 
 // The entry that carried a tool's result, joined a second time beside the call's own entry.
 const resultEntries = alias(tables.sessionEntries, "result_entries");
+const responses = tables.agentResponses;
 
 const chunks = <T>(rows: readonly T[]): readonly (readonly T[])[] =>
   Array.from({ length: Math.ceil(rows.length / CHUNK) }, (_, at) =>
@@ -25,30 +26,79 @@ const definedOnly = <T extends object>(value: T): Partial<T> =>
     Object.entries(value).filter(([, field]) => field !== undefined),
   ) as Partial<T>;
 
-const updateLog = (tx: Tx, logId: string, rows: SessionRowsInput, cursor: string): void => {
+const updateSession = (tx: Tx, sessionId: string, rows: SessionRowsInput, cursor: string): void => {
   const { startedAt, ...facts } = rows.log;
-  tx.update(tables.sessionLogs)
+  tx.update(tables.sessions)
     .set({
       ...definedOnly(facts),
       cursor,
       // the first read's start stands; later reads only move last_message_at
-      startedAt: sql`coalesce(${tables.sessionLogs.startedAt}, ${startedAt ?? null})`,
+      startedAt: sql`coalesce(${tables.sessions.startedAt}, ${startedAt ?? null})`,
     })
-    .where(eq(tables.sessionLogs.id, logId))
+    .where(eq(tables.sessions.id, sessionId))
     .run();
 };
 
-const insertRows = (tx: Tx, logId: string, rows: SessionRowsInput): void => {
+const responseRow = (sessionId: string, response: AgentResponse) => ({
+  id: response.id,
+  sessionId,
+  agentId: response.agentId,
+  nativeId: response.nativeId,
+  model: response.model,
+  startedAt: response.startedAt,
+  endedAt: response.endedAt,
+  inputTokens: response.tokens?.input,
+  outputTokens: response.tokens?.output,
+  cacheReadTokens: response.tokens?.cacheRead,
+  cacheWriteTokens: response.tokens?.cacheWrite,
+  thinkingTokens: response.tokens?.thinking,
+});
+
+// A later report of a stored call: its counts win when it has them and they are no smaller (an
+// early Claude line can carry a placeholder), and its span widens the stored one.
+const newerCounts = sql`excluded.output_tokens is not null and (${responses.outputTokens} is null or excluded.output_tokens >= ${responses.outputTokens})`;
+const counted = (column: string) =>
+  sql`case when ${newerCounts} then ${sql.raw(`excluded.${column}`)} else ${sql.raw(`"agent_responses"."${column}"`)} end`;
+
+const upsertResponses = (tx: Tx, sessionId: string, rows: readonly AgentResponse[]): void => {
+  for (const response of rows) {
+    tx.insert(responses)
+      .values(responseRow(sessionId, response))
+      .onConflictDoUpdate({
+        target: responses.id,
+        set: {
+          nativeId: sql`coalesce(${responses.nativeId}, excluded.native_id)`,
+          model: sql`coalesce(${responses.model}, excluded.model)`,
+          startedAt: sql`coalesce(min(${responses.startedAt}, excluded.started_at), ${responses.startedAt}, excluded.started_at)`,
+          endedAt: sql`coalesce(max(${responses.endedAt}, excluded.ended_at), ${responses.endedAt}, excluded.ended_at)`,
+          inputTokens: counted("input_tokens"),
+          outputTokens: counted("output_tokens"),
+          cacheReadTokens: counted("cache_read_tokens"),
+          cacheWriteTokens: counted("cache_write_tokens"),
+          thinkingTokens: counted("thinking_tokens"),
+        },
+      })
+      .run();
+  }
+};
+
+const insertRows = (tx: Tx, sessionId: string, rows: SessionRowsInput): void => {
+  // before the entries that point at them
+  upsertResponses(tx, sessionId, rows.responses);
   for (const part of chunks(rows.entries)) {
     tx.insert(tables.sessionEntries)
-      .values(part.map((entry) => ({ ...entry, logId })))
+      .values(part.map((entry) => ({ ...entry, sessionId })))
       .onConflictDoNothing()
       .run();
   }
-  for (const part of chunks(rows.raw)) {
+  // A line read again replaces its copy: a Codex item is stored half-finished, then whole.
+  for (const line of rows.raw) {
     tx.insert(tables.sessionRaw)
-      .values(part.map((line) => ({ ...line, logId })))
-      .onConflictDoNothing()
+      .values({ ...line, sessionId })
+      .onConflictDoUpdate({
+        target: [tables.sessionRaw.sessionId, tables.sessionRaw.lineUuid],
+        set: { data: line.data },
+      })
       .run();
   }
   for (const part of chunks(rows.toolCalls)) {
@@ -63,24 +113,11 @@ const insertRows = (tx: Tx, logId: string, rows: SessionRowsInput): void => {
       .onConflictDoNothing()
       .run();
   }
-  for (const usage of rows.tokenUsage) {
-    const counts = {
-      inputTokens: usage.input,
-      outputTokens: usage.output,
-      cacheReadTokens: usage.cacheRead,
-      cacheWriteTokens: usage.cacheWrite,
-      thinkingTokens: usage.thinking,
-    };
-    tx.insert(tables.tokenUsage)
-      .values({ entryId: usage.entryId, ...counts })
-      .onConflictDoUpdate({ target: tables.tokenUsage.entryId, set: counts })
-      .run();
-  }
   for (const subagent of rows.subagents) {
     tx.insert(tables.subagents)
-      .values({ ...subagent, logId })
+      .values({ ...subagent, sessionId })
       .onConflictDoUpdate({
-        target: [tables.subagents.logId, tables.subagents.agentId],
+        target: [tables.subagents.sessionId, tables.subagents.agentId],
         set: definedOnly(subagent),
       })
       .run();
@@ -92,7 +129,7 @@ const insertRows = (tx: Tx, logId: string, rows: SessionRowsInput): void => {
 const copiedLines = (
   tx: Tx,
   runId: string,
-  logId: string,
+  sessionId: string,
   rows: SessionRowsInput,
 ): ReadonlySet<string> => {
   const uuids = [...new Set(rows.entries.map((entry) => entry.lineUuid))];
@@ -100,11 +137,11 @@ const copiedLines = (
     tx
       .select({ lineUuid: tables.sessionEntries.lineUuid })
       .from(tables.sessionEntries)
-      .innerJoin(tables.sessionLogs, eq(tables.sessionLogs.id, tables.sessionEntries.logId))
+      .innerJoin(tables.sessions, eq(tables.sessions.id, tables.sessionEntries.sessionId))
       .where(
         and(
-          eq(tables.sessionLogs.runId, runId),
-          ne(tables.sessionEntries.logId, logId),
+          eq(tables.sessions.runId, runId),
+          ne(tables.sessionEntries.sessionId, sessionId),
           inArray(tables.sessionEntries.lineUuid, [...part]),
         ),
       )
@@ -114,82 +151,114 @@ const copiedLines = (
   return new Set(found);
 };
 
+// A response only copied lines point at was paid for by the session that wrote them; one no line
+// of this read points at (a Codex token record) stays.
 const withoutCopies = (rows: SessionRowsInput, copied: ReadonlySet<string>): SessionRowsInput => {
   if (copied.size === 0) return rows;
   const entries = rows.entries.filter((entry) => !copied.has(entry.lineUuid));
   const kept = new Set(entries.map((entry) => entry.id));
-  const lines = new Set(entries.map((entry) => `${entry.trackId}:${entry.lineNumber}`));
+  const pointed = new Set(rows.entries.map((entry) => entry.responseId));
+  const keptPointed = new Set(entries.map((entry) => entry.responseId));
   return {
     ...rows,
     entries,
-    raw: rows.raw.filter((line) => lines.has(`${line.trackId}:${line.lineNumber}`)),
+    raw: rows.raw.filter((line) => !copied.has(line.lineUuid)),
     toolCalls: rows.toolCalls.filter((call) => kept.has(call.entryId)),
     toolResults: rows.toolResults.filter((result) => kept.has(result.entryId)),
-    tokenUsage: rows.tokenUsage.filter((usage) => kept.has(usage.entryId)),
+    responses: rows.responses.filter((r) => keptPointed.has(r.id) || !pointed.has(r.id)),
   };
 };
 
-const saveIn = (db: SessionsDb, logId: string, rows: SessionRowsInput, cursor: string): void =>
+const saveIn = (db: SessionsDb, sessionId: string, rows: SessionRowsInput, cursor: string): void =>
   db.transaction((tx) => {
-    const log = tx
-      .select({ runId: tables.sessionLogs.runId })
-      .from(tables.sessionLogs)
-      .where(eq(tables.sessionLogs.id, logId))
+    const session = tx
+      .select({ runId: tables.sessions.runId })
+      .from(tables.sessions)
+      .where(eq(tables.sessions.id, sessionId))
       .get();
     // yok rm took the run while this read ran: its rows must not come back.
-    if (log === undefined) return;
-    updateLog(tx, logId, rows, cursor);
-    insertRows(tx, logId, withoutCopies(rows, copiedLines(tx, log.runId, logId, rows)));
+    if (session === undefined) return;
+    updateSession(tx, sessionId, rows, cursor);
+    insertRows(tx, sessionId, withoutCopies(rows, copiedLines(tx, session.runId, sessionId, rows)));
   }, IMMEDIATE);
 
-const subagentsOf = (db: SessionsDb, logIds: readonly string[]) =>
-  logIds.length === 0
+const subagentsOf = (db: SessionsDb, sessionIds: readonly string[]) =>
+  sessionIds.length === 0
     ? []
     : db
         .select()
         .from(tables.subagents)
-        .where(inArray(tables.subagents.logId, [...logIds]))
+        .where(inArray(tables.subagents.sessionId, [...sessionIds]))
         .all();
 
-const withoutLog = <T extends { logId: string }>({ logId: _logId, ...rest }: T) => rest;
+const withoutSession = <T extends { sessionId: string }>({ sessionId: _id, ...rest }: T) => rest;
 
 const listForRunIn = (db: SessionsDb, runId: string) => {
-  const logs = db
+  const found = db
     .select()
-    .from(tables.sessionLogs)
-    .where(eq(tables.sessionLogs.runId, runId))
+    .from(tables.sessions)
+    .where(eq(tables.sessions.runId, runId))
     // linked in the order the run started them
     .orderBy(sql`rowid`)
     .all();
   const subs = subagentsOf(
     db,
-    logs.map((log) => log.id),
+    found.map((session) => session.id),
   );
-  return logs.map(({ cursor: _cursor, ...log }) => ({
-    ...log,
-    subagents: subs.filter((sub) => sub.logId === log.id).map(withoutLog),
+  return found.map(({ cursor: _cursor, ...session }) => ({
+    ...session,
+    subagents: subs.filter((sub) => sub.sessionId === session.id).map(withoutSession),
   }));
 };
 
-const readLogIn = (db: SessionsDb, runId: string, logId: string) => {
-  const log = db
+const inSession = (sessionId: string) =>
+  sql`(select id from session_entries where session_id = ${sessionId})`;
+
+const responsesOf = (db: SessionsDb, sessionId: string) =>
+  db
     .select()
-    .from(tables.sessionLogs)
-    .where(and(eq(tables.sessionLogs.id, logId), eq(tables.sessionLogs.runId, runId)))
+    .from(responses)
+    .where(eq(responses.sessionId, sessionId))
+    .orderBy(asc(responses.startedAt))
+    .all()
+    .map((row) => ({
+      id: row.id,
+      agentId: row.agentId,
+      nativeId: row.nativeId,
+      model: row.model,
+      startedAt: row.startedAt,
+      endedAt: row.endedAt,
+      tokens:
+        row.outputTokens === null
+          ? null
+          : {
+              input: row.inputTokens ?? 0,
+              output: row.outputTokens,
+              cacheRead: row.cacheReadTokens ?? 0,
+              cacheWrite: row.cacheWriteTokens ?? 0,
+              thinking: row.thinkingTokens ?? 0,
+            },
+    }));
+
+const readLogIn = (db: SessionsDb, runId: string, sessionId: string) => {
+  const found = db
+    .select()
+    .from(tables.sessions)
+    .where(and(eq(tables.sessions.id, sessionId), eq(tables.sessions.runId, runId)))
     .get();
-  if (log === undefined) return undefined;
-  const { cursor: _cursor, ...session } = log;
-  const messages = db
+  if (found === undefined) return undefined;
+  const { cursor: _cursor, ...session } = found;
+  const entries = db
     .select()
     .from(tables.sessionEntries)
-    .where(eq(tables.sessionEntries.logId, logId))
+    .where(eq(tables.sessionEntries.sessionId, sessionId))
     .orderBy(
-      asc(tables.sessionEntries.trackId),
+      asc(tables.sessionEntries.agentId),
       asc(tables.sessionEntries.lineNumber),
       asc(tables.sessionEntries.subIndex),
     )
     .all()
-    .map(withoutLog);
+    .map(withoutSession);
   const toolCalls = db
     .select({
       toolId: tables.toolCalls.toolId,
@@ -204,9 +273,16 @@ const readLogIn = (db: SessionsDb, runId: string, logId: string) => {
     })
     .from(tables.toolCalls)
     .innerJoin(tables.sessionEntries, eq(tables.sessionEntries.id, tables.toolCalls.entryId))
-    .leftJoin(tables.toolResults, eq(tables.toolResults.toolId, tables.toolCalls.toolId))
+    // a result of this session only: another session may reuse a tool id
+    .leftJoin(
+      tables.toolResults,
+      and(
+        eq(tables.toolResults.toolId, tables.toolCalls.toolId),
+        sql`${tables.toolResults.entryId} in ${inSession(sessionId)}`,
+      ),
+    )
     .leftJoin(resultEntries, eq(resultEntries.id, tables.toolResults.entryId))
-    .where(eq(tables.sessionEntries.logId, logId))
+    .where(eq(tables.sessionEntries.sessionId, sessionId))
     .all()
     .map((call) => ({
       ...call,
@@ -214,59 +290,45 @@ const readLogIn = (db: SessionsDb, runId: string, logId: string) => {
       metadata: call.metadata ?? null,
       result: call.result ?? null,
     }));
-  const tokenUsage = db
-    .select({
-      entryId: tables.tokenUsage.entryId,
-      input: tables.tokenUsage.inputTokens,
-      output: tables.tokenUsage.outputTokens,
-      cacheRead: tables.tokenUsage.cacheReadTokens,
-      cacheWrite: tables.tokenUsage.cacheWriteTokens,
-      thinking: tables.tokenUsage.thinkingTokens,
-    })
-    .from(tables.tokenUsage)
-    .where(
-      sql`${tables.tokenUsage.entryId} in (select id from session_entries where log_id = ${logId})`,
-    )
-    .all();
   return {
     session,
-    messages,
+    entries,
+    responses: responsesOf(db, sessionId),
     toolCalls,
-    subagents: subagentsOf(db, [logId]).map(withoutLog),
-    tokenUsage,
+    subagents: subagentsOf(db, [sessionId]).map(withoutSession),
   };
 };
 
 export const sessionLogStore = (db: SessionsDb, close: () => void): ISessionStore => ({
   linkLog: async ({ id, runId, agent }) => {
-    db.insert(tables.sessionLogs)
+    db.insert(tables.sessions)
       .values({ id, runId, agent, createdAt: now() })
       .onConflictDoNothing()
       .run();
   },
   liveLogs: async () =>
-    db.select().from(tables.sessionLogs).where(eq(tables.sessionLogs.status, "live")).all(),
+    db.select().from(tables.sessions).where(eq(tables.sessions.status, "live")).all(),
   syncFrom: async () =>
     db.select({ createdAt: tables.syncFrom.createdAt }).from(tables.syncFrom).get()?.createdAt ??
     "",
-  save: async (logId, rows, cursor) => saveIn(db, logId, rows, cursor),
-  end: async (logId) => {
-    db.update(tables.sessionLogs)
+  save: async (sessionId, rows, cursor) => saveIn(db, sessionId, rows, cursor),
+  end: async (sessionId) => {
+    db.update(tables.sessions)
       .set({ status: "ended" })
-      .where(eq(tables.sessionLogs.id, logId))
+      .where(eq(tables.sessions.id, sessionId))
       .run();
   },
-  reopen: async (logId) => {
-    db.update(tables.sessionLogs)
+  reopen: async (sessionId) => {
+    db.update(tables.sessions)
       .set({ status: "live" })
-      .where(eq(tables.sessionLogs.id, logId))
+      .where(eq(tables.sessions.id, sessionId))
       .run();
   },
   listForRun: async (runId) => listForRunIn(db, runId),
-  readLog: async (runId, logId) => readLogIn(db, runId, logId),
-  // every row under the logs goes by cascade
+  readLog: async (runId, sessionId) => readLogIn(db, runId, sessionId),
+  // every row under the sessions goes by cascade
   removeForRun: async (runId) => {
-    db.delete(tables.sessionLogs).where(eq(tables.sessionLogs.runId, runId)).run();
+    db.delete(tables.sessions).where(eq(tables.sessions.runId, runId)).run();
   },
   close: async () => close(),
 });

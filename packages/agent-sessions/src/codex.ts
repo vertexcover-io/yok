@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
@@ -11,11 +11,10 @@ import {
   createCodexHistoryClient,
 } from "./codex-history.ts";
 import type { ReadOptions } from "./index.ts";
-import { completeLines, redactJson, uuidV5 } from "./lines.ts";
-import { type FileRecord, toRows } from "./rows.ts";
+import { appendedLines, parsedCursor, parseLine, redactJson, uuidV5 } from "./jsonl.ts";
+import { type FileRecord, MAIN_AGENT, type ResponseRecord, toRows } from "./rows.ts";
 import type {
   NormalizedMessage,
-  ParsedRecord,
   SessionRef,
   SessionRows,
   SubagentRow,
@@ -37,6 +36,8 @@ const TOOL_TYPES = [
 // Their input is fixed when they start, so the call can be sent before the result exists.
 const EARLY_CALL_TYPES = ["commandExecution", "mcpToolCall", "dynamicToolCall"];
 const TEXT_TYPES = ["agentMessage", "plan", "reasoning", "webSearch", "imageGeneration"];
+// items the model wrote as text, linked to the call that wrote them
+const MODEL_TYPES = ["agentMessage", "plan", "reasoning"];
 const TERMINAL_STATUSES = ["completed", "failed", "declined", "interrupted"];
 const objectOf = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {};
@@ -61,6 +62,12 @@ const stamp = (value: number | null | undefined): string | undefined =>
   value === null || value === undefined ? undefined : new Date(value).toISOString();
 const invocationId = (threadId: string, entry: CodexItemEntry): string =>
   `codex:${uuidV5(NAMESPACE, JSON.stringify([threadId, entry.turnId, entry.item.id]))}`;
+
+// Codex hands the model its environment and AGENTS.md as user input; the person typed neither.
+const isInstructions = (text: string): boolean =>
+  ["<environment_context>", "# AGENTS.md instructions for"].some((start) =>
+    text.trimStart().startsWith(start),
+  );
 
 type Context = { readonly history: CodexHistory; readonly sessionId: string };
 
@@ -114,6 +121,7 @@ const normalized = (entry: CodexItemEntry, context: Context): ReadonlyArray<Norm
             subIndex,
             msgType: "message",
             role: "user",
+            ...(isInstructions(input.text) ? { subType: "instructions" } : {}),
             content: { type: "text", value: input.text },
           },
         ];
@@ -286,14 +294,23 @@ const PointerSchema = z.strictObject({
 });
 type Pointer = z.infer<typeof PointerSchema>;
 
-// lastTotal: total_tokens on the last token_count line counted; a line repeating it is no new call.
+// offset: the byte after the last complete line read, where the next read starts. open: the first
+// model item of the call the last record has not closed yet. recent: the call of each model item
+// lately read, for a history item that arrives a read after its rollout line. records and counts:
+// token_usage_record and token_count lines so far, which tell an old Codex apart.
 const RolloutSchema = z.strictObject({
   path: z.string(),
   size: z.number(),
   mtimeMs: z.number(),
   lines: z.number().int().nonnegative(),
-  lastTotal: z.number().optional(),
+  offset: z.number().int().nonnegative(),
+  open: z.string().optional(),
+  recent: z.record(z.string(), z.string()),
+  records: z.number().int().nonnegative(),
+  counts: z.number().int().nonnegative(),
 });
+// enough to cover the items of the last few calls
+const RECENT_ITEMS = 200;
 type Rollout = z.infer<typeof RolloutSchema>;
 
 // end: the last item read. pending: items seen unfinished; partial marks those whose call was
@@ -312,24 +329,31 @@ const CodexCursorSchema = z.strictObject({
 });
 type CodexCursor = z.infer<typeof CodexCursorSchema>;
 
-const TokenCountLineSchema = z.looseObject({
+const TokenRecordSchema = z.looseObject({
   timestamp: z.string().optional(),
-  type: z.literal("event_msg"),
+  type: z.literal("token_usage_record"),
   payload: z.looseObject({
-    type: z.literal("token_count"),
-    info: z
-      .looseObject({
-        total_token_usage: z.looseObject({ total_tokens: z.number() }),
-        last_token_usage: z.looseObject({
-          input_tokens: z.number(),
-          cached_input_tokens: z.number().default(0),
-          cache_write_input_tokens: z.number().default(0),
-          output_tokens: z.number(),
-          reasoning_output_tokens: z.number().default(0),
-        }),
-      })
-      .nullish(),
+    response_id: z.string().min(1),
+    usage: z.looseObject({
+      input_tokens: z.number(),
+      cached_input_tokens: z.number().default(0),
+      cache_write_input_tokens: z.number().default(0),
+      output_tokens: z.number(),
+      reasoning_output_tokens: z.number().default(0),
+    }),
   }),
+});
+// a reasoning or reply item the model wrote: the only items whose rollout id the history repeats
+const ModelItemSchema = z.looseObject({
+  type: z.literal("response_item"),
+  payload: z.union([
+    z.looseObject({ type: z.literal("reasoning"), id: z.string().min(1) }),
+    z.looseObject({
+      type: z.literal("message"),
+      role: z.literal("assistant"),
+      id: z.string().min(1),
+    }),
+  ]),
 });
 
 type Seen = Readonly<{ pointer: Pointer; pending?: ThreadState["pending"][number] }>;
@@ -337,6 +361,9 @@ type Spawned = Readonly<{ threadId: string; spawnToolUseId: string }>;
 type ThreadRead = Readonly<{
   thread: CodexThread;
   records: readonly FileRecord[];
+  responses: readonly ResponseRecord[];
+  // the rollout has token_count lines and no token_usage_record: a Codex too old to read tokens of
+  oldTokens: boolean;
   state: ThreadState;
   spawned: readonly Spawned[];
 }>;
@@ -351,7 +378,8 @@ const threadRecords = (
   sessionId: string,
   prev: ThreadState | undefined,
   now: number,
-): Readonly<{ records: readonly ParsedRecord[]; state: Omit<ThreadState, "rollout"> }> => {
+  callOf: ReadonlyMap<string, string>,
+): Readonly<{ records: readonly FileRecord[]; state: Omit<ThreadState, "rollout"> }> => {
   const { thread } = history;
   const turns = new Map(history.turns.map((turn) => [turn.id, turn]));
   const entries = orderedEntries(history).map(redactedEntry);
@@ -360,7 +388,7 @@ const threadRecords = (
   const waiting = new Map((prev?.pending ?? []).map((item) => [keyOf(item), item]));
   const finished = new Set<string>();
   const seen: Seen[] = [];
-  const records: ParsedRecord[] = [];
+  const records: FileRecord[] = [];
   let ordinal = prev?.end?.ordinal ?? 0;
   const emit = (
     entry: CodexItemEntry,
@@ -369,6 +397,7 @@ const threadRecords = (
   ): void => {
     const [first, ...rest] = normalized(entry, { history, sessionId }).filter(keep);
     if (!first) return;
+    const model = MODEL_TYPES.includes(entry.item.type);
     records.push({
       lineUuid: uuidV5(
         NAMESPACE,
@@ -377,6 +406,14 @@ const threadRecords = (
       lineNumber,
       raw: redactJson(entry),
       messages: [first, ...rest],
+      ...(model
+        ? {
+            response: {
+              key: callOf.get(entry.item.id) ?? entry.item.id,
+              ...(thread.model ? { model: thread.model } : {}),
+            },
+          }
+        : {}),
     });
   };
   entries.forEach((entry, index) => {
@@ -417,80 +454,88 @@ const threadRecords = (
   };
 };
 
-// One usage entry per model call: a token_count line's last_token_usage. Codex counts cached
-// tokens inside input_tokens and Claude does not, so input is stored without them.
-const rolloutTokens = async (
+// Reads what the rollout gained for the model calls it records. A token_usage_record closes one
+// call: the reasoning and reply items written since the last record are that call's, keyed by the
+// first of them, so the history's items of the call land on the same response; the open call and
+// recent items are kept in the cursor, so a call split across reads keeps its key. A call with no
+// such item is keyed by its own response id. Tool items carry ids the rollout does not repeat, so
+// they stay unlinked. Codex counts cached tokens inside input_tokens and Claude does not, so
+// input is stored without them.
+const readRollout = async (
   thread: CodexThread,
-  sessionId: string,
+  agentId: string,
   prev: Rollout | undefined,
-): Promise<Readonly<{ records: readonly FileRecord[]; rollout?: Rollout }>> => {
-  if (!thread.path) return { records: [], ...(prev ? { rollout: prev } : {}) };
-  const file = await stat(thread.path);
-  const same = prev?.path === thread.path;
-  if (same && prev.size === file.size && prev.mtimeMs === file.mtimeMs) {
-    return { records: [], rollout: prev };
-  }
-  // A rewritten or cut file is read from its first line again; stored rows are skipped by id.
-  const restart = !same || file.size < prev.size;
-  const from = restart ? 0 : prev.lines;
-  const subagent = thread.id !== sessionId;
-  const trackId = subagent ? `rollout:${thread.id}` : "rollout";
-  const lines = completeLines(await readFile(thread.path, "utf8"));
-  let offset = 0;
-  // where each line starts in the file, in bytes: the lines before it plus their newlines
-  const offsets = lines.map(({ text }) => {
-    const start = offset;
-    offset += Buffer.byteLength(text) + 1;
-    return start;
-  });
-  let lastTotal = restart ? undefined : prev.lastTotal;
-  const records = lines.flatMap(({ lineNumber, text }, index): FileRecord[] => {
-    if (lineNumber <= from || !text.includes('"token_count"')) return [];
-    const parsed = TokenCountLineSchema.safeParse(JSON.parse(text));
-    const info = parsed.success ? parsed.data.payload.info : undefined;
-    if (!info || info.total_token_usage.total_tokens === lastTotal) return [];
-    lastTotal = info.total_token_usage.total_tokens;
-    const usage = info.last_token_usage;
-    const message: NormalizedMessage = {
-      sessionId,
-      source: "codex",
-      sourceSchemaVersion: 1,
-      trackId,
-      subIndex: 0,
-      ...(parsed.data?.timestamp ? { timestamp: parsed.data.timestamp } : {}),
-      ...(subagent ? { agentId: thread.id } : {}),
-      msgType: "usage",
-      details: {
-        type: "tokens",
-        tokens: {
-          input: Math.max(0, usage.input_tokens - usage.cached_input_tokens),
-          output: usage.output_tokens,
-          cacheRead: usage.cached_input_tokens,
-          cacheWrite: usage.cache_write_input_tokens,
-          thinking: usage.reasoning_output_tokens,
-        },
-      },
+): Promise<
+  Readonly<{
+    responses: readonly ResponseRecord[];
+    callOf: ReadonlyMap<string, string>;
+    oldTokens: boolean;
+    rollout?: Rollout;
+  }>
+> => {
+  if (!thread.path) {
+    return {
+      responses: [],
+      callOf: new Map(),
+      oldTokens: false,
+      ...(prev ? { rollout: prev } : {}),
     };
-    return [
-      {
-        lineUuid: uuidV5(NAMESPACE, JSON.stringify(["codex-rollout", thread.id, lineNumber])),
-        lineNumber,
-        raw: redactJson(JSON.parse(text)),
-        messages: [message],
-        byteOffset: offsets[index] ?? 0,
+  }
+  const file = await stat(thread.path);
+  const restart = prev?.path !== thread.path || file.size < prev.size;
+  const from = restart ? undefined : prev;
+  const unchanged = from?.size === file.size && from.mtimeMs === file.mtimeMs;
+  const read = unchanged
+    ? { lines: [], offset: from.offset }
+    : await appendedLines(thread.path, from?.offset ?? 0, file.size, from?.lines ?? 0);
+  const callOf = new Map(Object.entries(from?.recent ?? {}));
+  const responses: ResponseRecord[] = [];
+  let open = from?.open;
+  let records = from?.records ?? 0;
+  let counts = from?.counts ?? 0;
+  for (const { text } of read.lines) {
+    if (text.includes('"token_count"')) counts += 1;
+    if (text.includes('"response_item"')) {
+      const item = ModelItemSchema.safeParse(parseLine(text));
+      if (item.success) {
+        open ??= item.data.payload.id;
+        callOf.set(item.data.payload.id, open);
+      }
+      continue;
+    }
+    if (!text.includes('"token_usage_record"')) continue;
+    const record = TokenRecordSchema.safeParse(parseLine(text));
+    if (!record.success) continue;
+    records += 1;
+    const { response_id: nativeId, usage } = record.data.payload;
+    responses.push({
+      key: open ?? nativeId,
+      agentId,
+      nativeId,
+      ...(thread.model ? { model: thread.model } : {}),
+      ...(record.data.timestamp ? { timestamp: record.data.timestamp } : {}),
+      tokens: {
+        input: Math.max(0, usage.input_tokens - usage.cached_input_tokens),
+        output: usage.output_tokens,
+        cacheRead: usage.cached_input_tokens,
+        cacheWrite: usage.cache_write_input_tokens,
+        thinking: usage.reasoning_output_tokens,
       },
-    ];
-  });
-  return {
+    });
+    open = undefined;
+  }
+  const rollout = RolloutSchema.parse({
+    path: thread.path,
+    size: file.size,
+    mtimeMs: file.mtimeMs,
+    lines: read.lines.at(-1)?.lineNumber ?? from?.lines ?? 0,
+    offset: read.offset,
+    ...(open === undefined ? {} : { open }),
+    recent: Object.fromEntries([...callOf].slice(-RECENT_ITEMS)),
     records,
-    rollout: {
-      path: thread.path,
-      size: file.size,
-      mtimeMs: file.mtimeMs,
-      lines: lines.length,
-      ...(lastTotal === undefined ? {} : { lastTotal }),
-    },
-  };
+    counts,
+  });
+  return { responses, callOf, oldTokens: records === 0 && counts > 0, rollout };
 };
 
 const spawnedIds = (entry: CodexItemEntry, history: CodexHistory): ReadonlyArray<unknown> => {
@@ -535,20 +580,25 @@ const readThread = async (
   now: number,
 ): Promise<ThreadRead> => {
   const history = await historySince(client, threadId, prev);
-  const tokens = await rolloutTokens(history.thread, sessionId, prev?.rollout);
-  const rollout = tokens.rollout ? { rollout: tokens.rollout } : {};
-  if (prev !== undefined && history.thread.updatedAt === prev.updatedAt) {
+  const agentId = history.thread.id === sessionId ? MAIN_AGENT : history.thread.id;
+  const unchanged = prev !== undefined && history.thread.updatedAt === prev.updatedAt;
+  const calls = await readRollout(history.thread, agentId, prev?.rollout);
+  const rollout = calls.rollout ? { rollout: calls.rollout } : {};
+  const tokens = { responses: calls.responses, oldTokens: calls.oldTokens };
+  if (unchanged) {
     return {
       thread: history.thread,
-      records: tokens.records,
+      records: [],
+      ...tokens,
       state: { ...prev, ...rollout },
       spawned: [],
     };
   }
-  const { records, state } = threadRecords(history, sessionId, prev, now);
+  const { records, state } = threadRecords(history, sessionId, prev, now, calls.callOf);
   return {
     thread: history.thread,
-    records: [...records, ...tokens.records],
+    records,
+    ...tokens,
     state: { ...state, ...rollout },
     spawned: spawnedThreads(history),
   };
@@ -617,10 +667,10 @@ export const readCodex = async (
   cursor: string | undefined,
   options: ReadOptions,
 ): Promise<Readonly<{ rows: SessionRows; cursor: string }>> => {
-  const prev: CodexCursor =
-    cursor === undefined
-      ? { agent: "codex", threads: {} }
-      : CodexCursorSchema.parse(JSON.parse(cursor));
+  const prev: CodexCursor = parsedCursor(CodexCursorSchema, cursor) ?? {
+    agent: "codex",
+    threads: {},
+  };
   const client = await codexReader(options);
   const now = Math.floor(Date.now() / 1000);
   const queue = [session.sessionId, ...Object.keys(prev.threads)];
@@ -645,6 +695,9 @@ export const readCodex = async (
     rows: {
       log: {
         source: main.path ?? `codex/${main.id}`,
+        ...(reads.some((read) => read.oldTokens)
+          ? { tokensUnavailable: "Codex too old: token counts need Codex 0.153 or later" }
+          : {}),
         cwd: main.cwd,
         startedAt: new Date(main.createdAt * 1000).toISOString(),
         lastMessageAt: new Date(main.updatedAt * 1000).toISOString(),
@@ -653,6 +706,7 @@ export const readCodex = async (
       ...toRows(
         session.sessionId,
         reads.flatMap((read) => read.records),
+        reads.flatMap((read) => read.responses),
       ),
       subagents,
     },

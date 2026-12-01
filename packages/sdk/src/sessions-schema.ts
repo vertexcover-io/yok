@@ -31,7 +31,8 @@ export const ENTRY_TYPES = [
   "systemEvent",
   "custom",
 ] as const;
-export const ENTRY_ROLES = ["user", "assistant", "system", "developer", "unknown"] as const;
+// who wrote a row: a person, the model, a tool's output, or the program running the model
+export const ENTRY_ROLES = ["user", "agent", "tool", "harness"] as const;
 export const TOOL_STATUSES = ["success", "failure", "cancelled", "unknown"] as const;
 // a tool column joined into a session's detail: null for a call with no result yet
 export type ToolJson = JsonValue | null;
@@ -44,15 +45,16 @@ const json = (name: string) => text(name, { mode: "json" }).$type<JsonValue>();
 const jsonValid = (column: AnySQLiteColumn): SQL => sql`json_valid(${column})`;
 const listed = (column: AnySQLiteColumn, values: readonly string[]): SQL =>
   sql`${column} in (${sql.raw(values.map((value) => `'${value}'`).join(", "))})`;
-const tokens = (name: string) => integer(name).notNull().default(0);
+// null: the agent recorded no count for the call
+const tokens = (name: string) => integer(name);
 
-// run_id names a row in yok.db: another file, so no foreign key. yok rm deletes a run's logs
+// run_id names a row in yok.db: another file, so no foreign key. yok rm deletes a run's sessions
 // itself (removeForRun).
-export const sessionLogs = sqliteTable(
-  "session_logs",
+export const sessions = sqliteTable(
+  "sessions",
   {
     // the agent's own session id
-    id: text("id").primaryKey(),
+    id: text("session_id").primaryKey(),
     runId: text("run_id").notNull(),
     agent: text("agent", { enum: SESSION_AGENTS }).notNull(),
     // the main log file's path; null until the first read finds it
@@ -66,72 +68,105 @@ export const sessionLogs = sqliteTable(
     startCommit: text("start_commit"),
     startedAt: text("started_at"),
     lastMessageAt: text("last_message_at"),
-    // the name the person gave the session (Claude's custom-title line)
+    // the name the person gave the session, else the one Claude Code generated
     title: text("title"),
     // what the agent recorded the session cost: { totalUsd, byModel } (Claude's cost-state line)
     cost: text("cost", { mode: "json" }).$type<SessionCost>(),
+    // why the session has no token counts, as for a Codex too old to record them
+    tokensUnavailable: text("tokens_unavailable"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
-    index("session_logs_run").on(t.runId),
-    check("session_logs_agent", listed(t.agent, SESSION_AGENTS)),
-    check("session_logs_status", listed(t.status, SESSION_STATUSES)),
-    check("session_logs_cost_json", jsonValid(t.cost)),
+    index("sessions_run").on(t.runId),
+    check("sessions_agent", listed(t.agent, SESSION_AGENTS)),
+    check("sessions_status", listed(t.status, SESSION_STATUSES)),
+    check("sessions_cost_json", jsonValid(t.cost)),
   ],
 );
 
+// One model call, with what it cost. The id is the library's, so it exists before the agent's own
+// id (native_id) arrives, and stays the same across reads. Prompts, tool output and events have no
+// row here: each is one line, which line_uuid already groups.
+export const agentResponses = sqliteTable(
+  "agent_responses",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    // "main", or the subagent's id
+    agentId: text("agent_id").notNull(),
+    // msg_... (Claude) or resp_... (Codex, once its token record is read)
+    nativeId: text("native_id"),
+    model: text("model"),
+    startedAt: text("started_at"),
+    endedAt: text("ended_at"),
+    inputTokens: tokens("input_tokens"),
+    outputTokens: tokens("output_tokens"),
+    cacheReadTokens: tokens("cache_read_tokens"),
+    cacheWriteTokens: tokens("cache_write_tokens"),
+    thinkingTokens: tokens("thinking_tokens"),
+  },
+  (t) => [
+    index("agent_responses_session").on(t.sessionId, t.agentId),
+    index("agent_responses_native").on(t.sessionId, t.nativeId),
+    check(
+      "agent_responses_nonnegative",
+      sql`coalesce(${t.inputTokens}, 0) >= 0 and coalesce(${t.outputTokens}, 0) >= 0 and coalesce(${t.cacheReadTokens}, 0) >= 0 and coalesce(${t.cacheWriteTokens}, 0) >= 0 and coalesce(${t.thinkingTokens}, 0) >= 0`,
+    ),
+  ],
+);
+
+// One block of a line: a prompt, a reply's text or thinking, a tool call or its result, an event.
 export const sessionEntries = sqliteTable(
   "session_entries",
   {
     id: text("id").primaryKey(),
-    logId: text("log_id")
+    sessionId: text("session_id")
       .notNull()
-      .references(() => sessionLogs.id, { onDelete: "cascade" }),
+      .references(() => sessions.id, { onDelete: "cascade" }),
     lineUuid: text("line_uuid").notNull(),
     subIndex: integer("sub_index").notNull(),
-    // which file the line came from: "main", or "agent:<id>" for a subagent's
-    trackId: text("track_id").notNull(),
-    // its line in session_raw, counted within its track
+    // "main", or the subagent's id
+    agentId: text("agent_id").notNull(),
+    // the line's place within its agent's log
     lineNumber: integer("line_number").notNull(),
     timestamp: text("timestamp"),
     msgType: text("msg_type", { enum: ENTRY_TYPES }).notNull(),
     subType: text("sub_type"),
-    role: text("role", { enum: ENTRY_ROLES }),
+    role: text("role", { enum: ENTRY_ROLES }).notNull(),
+    // the model call an agent row came from, when the agent's log says which
+    responseId: text("response_id").references(() => agentResponses.id),
     parentUuid: text("parent_uuid"),
-    agentId: text("agent_id"),
     model: text("model"),
     content: json("content"),
     details: json("details"),
     sourceSchemaVersion: integer("source_schema_version").notNull(),
   },
   (t) => [
-    unique().on(t.logId, t.lineUuid, t.subIndex),
-    index("session_entries_line").on(t.logId, t.trackId, t.lineNumber),
-    index("session_entries_agent").on(t.logId, t.agentId),
+    unique().on(t.sessionId, t.lineUuid, t.subIndex),
+    index("session_entries_order").on(t.sessionId, t.agentId, t.lineNumber),
+    index("session_entries_response").on(t.responseId),
     check("session_entries_type", listed(t.msgType, ENTRY_TYPES)),
-    check("session_entries_role", sql`${t.role} is null or ${listed(t.role, ENTRY_ROLES)}`),
+    check("session_entries_role", listed(t.role, ENTRY_ROLES)),
     check("session_entries_content_json", jsonValid(t.content)),
     check("session_entries_details_json", jsonValid(t.details)),
   ],
 );
 
-// The agent's original line, secrets blanked, zstd-compressed: read only to rebuild entries when
-// a parser improves, so it stays out of session_entries.
+// The agent's original line, secrets blanked, zstd-compressed, matched to its entries by line_uuid:
+// read only to rebuild entries when a parser improves, so it stays out of session_entries.
 export const sessionRaw = sqliteTable(
   "session_raw",
   {
-    logId: text("log_id")
+    sessionId: text("session_id")
       .notNull()
-      .references(() => sessionLogs.id, { onDelete: "cascade" }),
-    trackId: text("track_id").notNull(),
-    lineNumber: integer("line_number").notNull(),
-    byteOffset: integer("byte_offset"),
-    // bytes before compression
-    size: integer("size").notNull(),
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    lineUuid: text("line_uuid").notNull(),
     // the library hands a Uint8Array (node:zlib's output); bun:sqlite stores it as a blob
     data: blob("data", { mode: "buffer" }).$type<Uint8Array>().notNull(),
   },
-  (t) => [primaryKey({ columns: [t.logId, t.trackId, t.lineNumber] })],
+  (t) => [primaryKey({ columns: [t.sessionId, t.lineUuid] })],
 );
 
 export const toolCalls = sqliteTable(
@@ -175,32 +210,12 @@ export const toolResults = sqliteTable(
   ],
 );
 
-export const tokenUsage = sqliteTable(
-  "token_usage",
-  {
-    entryId: text("entry_id")
-      .primaryKey()
-      .references(() => sessionEntries.id, { onDelete: "cascade" }),
-    inputTokens: tokens("input_tokens"),
-    outputTokens: tokens("output_tokens"),
-    cacheReadTokens: tokens("cache_read_tokens"),
-    cacheWriteTokens: tokens("cache_write_tokens"),
-    thinkingTokens: tokens("thinking_tokens"),
-  },
-  (t) => [
-    check(
-      "token_usage_nonnegative",
-      sql`${t.inputTokens} >= 0 and ${t.outputTokens} >= 0 and ${t.cacheReadTokens} >= 0 and ${t.cacheWriteTokens} >= 0 and ${t.thinkingTokens} >= 0`,
-    ),
-  ],
-);
-
 export const subagents = sqliteTable(
   "subagents",
   {
-    logId: text("log_id")
+    sessionId: text("session_id")
       .notNull()
-      .references(() => sessionLogs.id, { onDelete: "cascade" }),
+      .references(() => sessions.id, { onDelete: "cascade" }),
     agentId: text("agent_id").notNull(),
     agentType: text("agent_type"),
     description: text("description"),
@@ -210,7 +225,7 @@ export const subagents = sqliteTable(
     sourcePath: text("source_path"),
   },
   (t) => [
-    primaryKey({ columns: [t.logId, t.agentId] }),
+    primaryKey({ columns: [t.sessionId, t.agentId] }),
     index("subagents_parent").on(t.parentAgentId),
   ],
 );

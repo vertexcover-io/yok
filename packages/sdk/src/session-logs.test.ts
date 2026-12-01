@@ -19,27 +19,47 @@ afterEach(() => {
 
 const at = (n: number): string => `2026-11-24T10:00:${String(n).padStart(2, "0")}.000Z`;
 
-const entry = (lineNumber: number, lineUuid: string, trackId = "main") => ({
+const entry = (lineNumber: number, lineUuid: string, agentId = "main") => ({
   id: `${lineUuid}-${lineNumber}-0`,
   lineUuid,
   subIndex: 0,
-  trackId,
+  agentId,
   lineNumber,
   timestamp: at(lineNumber),
   msgType: "message" as const,
+  role: "user" as const,
   content: [{ type: "text", value: `line ${lineNumber}` }],
   sourceSchemaVersion: 1,
 });
+const tokens = (output: number, input = 2) => ({
+  input,
+  output,
+  cacheRead: 4,
+  cacheWrite: 5,
+  thinking: 0,
+});
 
-// A call on line 2, its result on line 3, a second call with no result yet on line 4.
+// A reply on line 2 whose call is on line 2 and result on line 3, a second call with no result yet
+// on line 4, and a subagent's line.
 const sessionRows = (uuid = "u"): SessionRowsInput => {
   const t = (id: string): string => `${uuid}-${id}`;
+  const response = t("resp");
   const entries = [
     entry(1, `${uuid}1`),
-    { ...entry(2, `${uuid}2`), msgType: "toolCall" as const },
-    { ...entry(3, `${uuid}3`), msgType: "toolResult" as const },
-    { ...entry(4, `${uuid}4`), msgType: "toolCall" as const },
-    entry(1, `${uuid}5`, "agent:a1"),
+    {
+      ...entry(2, `${uuid}2`),
+      msgType: "toolCall" as const,
+      role: "agent" as const,
+      responseId: response,
+    },
+    { ...entry(3, `${uuid}3`), msgType: "toolResult" as const, role: "tool" as const },
+    {
+      ...entry(4, `${uuid}4`),
+      msgType: "toolCall" as const,
+      role: "agent" as const,
+      responseId: response,
+    },
+    entry(1, `${uuid}5`, "a1"),
   ];
   const [, call, result, open] = entries;
   return {
@@ -52,24 +72,34 @@ const sessionRows = (uuid = "u"): SessionRowsInput => {
       cost: { totalUsd: 1.5, byModel: { opus: 1.5 } },
     },
     entries,
-    raw: entries.map((e, index) => ({
-      trackId: e.trackId,
-      lineNumber: e.lineNumber,
-      byteOffset: index * 10,
-      size: 3,
-      data: new Uint8Array([1, 2, 3]),
-    })),
+    raw: entries.map((e) => ({ lineUuid: e.lineUuid, data: new Uint8Array([1, 2, 3]) })),
     toolCalls: [
       { toolId: t("t1"), entryId: call?.id ?? "", toolName: "Bash", toolInput: { command: "ls" } },
       { toolId: t("t2"), entryId: open?.id ?? "", toolName: "Read", toolInput: null },
     ],
     toolResults: [{ toolId: t("t1"), entryId: result?.id ?? "", result: "ok", status: "success" }],
-    tokenUsage: [
-      { entryId: call?.id ?? "", input: 2, output: 3, cacheRead: 4, cacheWrite: 5, thinking: 0 },
+    responses: [
+      {
+        id: response,
+        agentId: "main",
+        nativeId: `msg_${uuid}`,
+        model: "opus",
+        startedAt: at(2),
+        endedAt: at(4),
+        tokens: tokens(3),
+      },
     ],
     subagents: [{ agentId: "a1", agentType: "general-purpose", description: "first" }],
   };
 };
+const nothing = {
+  entries: [],
+  raw: [],
+  toolCalls: [],
+  toolResults: [],
+  responses: [],
+  subagents: [],
+} as const;
 
 const link = async (store: ISessionStore, id = "s1", runId = "r1"): Promise<void> =>
   store.linkLog({ id, runId, agent: "claude" });
@@ -84,49 +114,39 @@ describe("session store", () => {
     const rows = sessionRows();
     await store.save("s1", rows, "C");
     await store.save("s1", rows, "C");
-    const second: SessionRowsInput = {
-      ...rows,
-      log: { lastMessageAt: at(9) },
-      entries: [],
-      raw: [],
-      toolCalls: [],
-      toolResults: [],
-      tokenUsage: [
-        {
-          entryId: rows.tokenUsage[0]?.entryId ?? "",
-          input: 20,
-          output: 3,
-          cacheRead: 4,
-          cacheWrite: 5,
-          thinking: 0,
-        },
-      ],
-      subagents: [{ agentId: "a1", description: "changed" }],
-    };
-    await store.save("s1", second, "C2");
-    const raws = await store.listForRun("r1");
-    expect(raws[0]?.startedAt).toBe(at(1));
-    expect(raws[0]?.lastMessageAt).toBe(at(9));
-    expect(raws[0]?.title).toBe("Fixture");
-    expect(raws[0]).not.toHaveProperty("cursor");
+    await store.save(
+      "s1",
+      {
+        ...nothing,
+        log: { lastMessageAt: at(9) },
+        subagents: [{ agentId: "a1", description: "changed" }],
+      },
+      "C2",
+    );
+    const listed = await store.listForRun("r1");
+    expect(listed[0]?.startedAt).toBe(at(1));
+    expect(listed[0]?.lastMessageAt).toBe(at(9));
+    expect(listed[0]?.title).toBe("Fixture");
+    expect(listed[0]).not.toHaveProperty("cursor");
 
     const detail = await store.readLog("r1", "s1");
-    expect(detail?.messages).toHaveLength(5);
-    expect(detail?.messages.map((m) => `${m.trackId}:${m.lineNumber}`)).toEqual([
-      "agent:a1:1",
-      "main:1",
-      "main:2",
-      "main:3",
-      "main:4",
+    expect(detail?.entries.map((e) => `${e.agentId}:${e.lineNumber}:${e.role}`)).toEqual([
+      "a1:1:user",
+      "main:1:user",
+      "main:2:agent",
+      "main:3:tool",
+      "main:4:agent",
     ]);
-    expect(detail?.tokenUsage).toEqual([
+    expect(detail?.entries.filter((e) => e.responseId === "u-resp")).toHaveLength(2);
+    expect(detail?.responses).toEqual([
       {
-        entryId: rows.tokenUsage[0]?.entryId ?? "",
-        input: 20,
-        output: 3,
-        cacheRead: 4,
-        cacheWrite: 5,
-        thinking: 0,
+        id: "u-resp",
+        agentId: "main",
+        nativeId: "msg_u",
+        model: "opus",
+        startedAt: at(2),
+        endedAt: at(4),
+        tokens: tokens(3),
       },
     ]);
     expect(detail?.subagents).toEqual([
@@ -148,58 +168,71 @@ describe("session store", () => {
     expect(JSON.stringify(detail)).not.toContain("cursor");
   });
 
+  test("SC7: a later report of a call keeps the larger output count, fills the agent's id, and widens the span; a call with no count reads back null", async () => {
+    const store = memorySessionStore();
+    await link(store);
+    const report = (over: object) => ({
+      ...nothing,
+      log: {},
+      responses: [{ id: "r", agentId: "main", ...over }],
+    });
+    await store.save("s1", report({ startedAt: at(5), endedAt: at(5) }), "C1");
+    expect((await store.readLog("r1", "s1"))?.responses[0]?.tokens).toBeNull();
+    await store.save(
+      "s1",
+      report({ startedAt: at(6), endedAt: at(6), nativeId: "resp_1", tokens: tokens(9) }),
+      "C2",
+    );
+    await store.save("s1", report({ startedAt: at(3), endedAt: at(4), tokens: tokens(1) }), "C3");
+    expect((await store.readLog("r1", "s1"))?.responses).toEqual([
+      {
+        id: "r",
+        agentId: "main",
+        nativeId: "resp_1",
+        model: null,
+        startedAt: at(3),
+        endedAt: at(6),
+        tokens: tokens(9),
+      },
+    ]);
+  });
+
   test("SC7: 500 entries saved at once all read back, and a batch with one bad row stores none of its rows and keeps the cursor", async () => {
     const store = memorySessionStore();
     await link(store);
     const many = Array.from({ length: 500 }, (_, index) => entry(index + 1, `m${index}`));
-    await store.save(
-      "s1",
-      {
-        ...sessionRows(),
-        entries: many,
-        raw: [],
-        toolCalls: [],
-        toolResults: [],
-        tokenUsage: [],
-        subagents: [],
-      },
-      "C",
-    );
-    expect((await store.readLog("r1", "s1"))?.messages).toHaveLength(500);
+    await store.save("s1", { ...sessionRows(), ...nothing, entries: many }, "C");
+    expect((await store.readLog("r1", "s1"))?.entries).toHaveLength(500);
 
     const bad: SessionRowsInput = {
       ...sessionRows("b"),
-      tokenUsage: [
-        { entryId: "b2-2-0", input: -1, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 },
-      ],
+      responses: [{ id: "b-resp", agentId: "main", tokens: { ...tokens(1), input: -1 } }],
     };
     await expect(store.save("s1", bad, "D")).rejects.toThrow();
-    const detail = await store.readLog("r1", "s1");
-    expect(detail?.messages).toHaveLength(500);
+    expect((await store.readLog("r1", "s1"))?.entries).toHaveLength(500);
     expect((await store.liveLogs())[0]?.cursor).toBe("C");
   });
 
-  test("SC8: a line another session of the same run holds is stored once; another run stores it", async () => {
+  test("SC8: a line another session of the same run holds is stored once, with the call only it points at; another run stores it", async () => {
     const store = memorySessionStore();
     await link(store, "s1", "r1");
     await link(store, "s2", "r1");
     await link(store, "s3", "r2");
     const first = sessionRows("same");
     await store.save("s1", first, "C");
+    const copied = first.entries[1];
     const copy: SessionRowsInput = {
       ...sessionRows("same"),
+      ...nothing,
       entries: [
-        ...first.entries.slice(0, 1).map((e) => ({ ...e, id: `${e.id}-copy` })),
+        ...(copied === undefined ? [] : [{ ...copied, id: `${copied.id}-copy` }]),
         { ...entry(9, "fresh"), id: "fresh-id" },
       ],
       raw: [
-        { trackId: "main", lineNumber: 1, size: 1, data: new Uint8Array([1]) },
-        { trackId: "main", lineNumber: 9, size: 1, data: new Uint8Array([1]) },
+        { lineUuid: "same2", data: new Uint8Array([1]) },
+        { lineUuid: "fresh", data: new Uint8Array([1]) },
       ],
-      toolCalls: [],
-      toolResults: [],
-      tokenUsage: [],
-      subagents: [],
+      responses: first.responses,
     };
     await store.save("s2", copy, "C");
     await store.save(
@@ -207,11 +240,52 @@ describe("session store", () => {
       { ...copy, entries: copy.entries.map((e) => ({ ...e, id: `s3-${e.id}` })) },
       "C",
     );
-    const ids = async (run: string, log: string) =>
-      (await store.readLog(run, log))?.messages.map((m) => m.lineUuid);
-    expect(await ids("r1", "s2")).toEqual(["fresh"]);
-    expect(await ids("r1", "s1")).toContain("same1");
-    expect(await ids("r2", "s3")).toEqual(["same1", "fresh"]);
+    const lines = async (run: string, session: string) =>
+      (await store.readLog(run, session))?.entries.map((e) => e.lineUuid);
+    expect(await lines("r1", "s2")).toEqual(["fresh"]);
+    expect((await store.readLog("r1", "s2"))?.responses).toEqual([]);
+    expect(await lines("r1", "s1")).toContain("same2");
+    expect(await lines("r2", "s3")).toEqual(["same2", "fresh"]);
+  });
+
+  test("SC8: a line read again replaces its raw copy, and a tool result of another session is never joined to this one's call", async () => {
+    const home = freshHome();
+    const store = openSessionStore(home);
+    await link(store, "s1", "r1");
+    await link(store, "s2", "r1");
+    await store.save("s1", sessionRows("a"), "C");
+    await store.save(
+      "s1",
+      { ...nothing, log: {}, raw: [{ lineUuid: "a1", data: new Uint8Array([9]) }] },
+      "C2",
+    );
+    // s2 reuses s1's tool id for its own result
+    const other = sessionRows("b");
+    await store.save(
+      "s2",
+      {
+        ...other,
+        toolResults: [
+          {
+            ...(other.toolResults[0] ?? { entryId: "", status: "success", result: null }),
+            toolId: "a-t2",
+          },
+        ],
+      },
+      "C",
+    );
+    expect(
+      (await store.readLog("r1", "s1"))?.toolCalls.find((c) => c.toolId === "a-t2")?.status,
+    ).toBeNull();
+    await store.close();
+    const db = new Database(join(home, "sessions.db"), { readonly: true });
+    const data = db
+      .query<{ data: Uint8Array }, []>(
+        "SELECT data FROM session_raw WHERE session_id = 's1' AND line_uuid = 'a1'",
+      )
+      .get()?.data;
+    expect([...(data ?? [])]).toEqual([9]);
+    db.close();
   });
 
   test("SC9: removing a run's sessions clears every table for it, leaves another run alone, and a save after removal stores nothing", async () => {
@@ -235,13 +309,13 @@ describe("session store", () => {
     const db = new Database(join(home, "sessions.db"), { readonly: true });
     const count = (table: string): number =>
       db.query<{ n: number }, []>(`SELECT count(*) AS n FROM ${table}`).get()?.n ?? 0;
-    const logs = db.query<{ id: string }, []>("SELECT id FROM session_logs").all();
-    expect(logs).toEqual([{ id: "s3" }]);
+    const left = db.query<{ session_id: string }, []>("SELECT session_id FROM sessions").all();
+    expect(left).toEqual([{ session_id: "s3" }]);
     expect(count("session_entries")).toBe(5);
     expect(count("session_raw")).toBe(5);
     expect(count("tool_calls")).toBe(2);
     expect(count("tool_results")).toBe(1);
-    expect(count("token_usage")).toBe(1);
+    expect(count("agent_responses")).toBe(1);
     expect(count("subagents")).toBe(1);
     db.close();
   });
@@ -257,6 +331,7 @@ describe("sessions.db", () => {
     expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(
       SESSION_MIGRATIONS.length,
     );
+    expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM sync_from").get()?.n).toBe(1);
     db.close();
 
     const other = freshHome();
@@ -272,23 +347,26 @@ describe("sessions.db", () => {
     expect(await Bun.file(join(third, "sessions.db")).exists()).toBe(false);
   });
 
-  test("SC10: the schema refuses an unknown agent, status or entry type", async () => {
+  test("SC10: the schema refuses an unknown agent, status, entry type or role", async () => {
     const home = freshHome();
     await openSessionStore(home).close();
     const db = new Database(join(home, "sessions.db"));
-    const insertLog = (agent: string, status: string) =>
+    const insertSession = (agent: string, status: string) =>
       db.run(
-        "INSERT INTO session_logs (id, run_id, agent, status, created_at) VALUES (?, 'r', ?, ?, 'x')",
+        "INSERT INTO sessions (session_id, run_id, agent, status, created_at) VALUES (?, 'r', ?, ?, 'x')",
         [`l-${agent}-${status}`, agent, status],
       );
-    expect(() => insertLog("pi", "live")).toThrow("session_logs_agent");
-    expect(() => insertLog("claude", "open")).toThrow("session_logs_status");
-    insertLog("claude", "live");
-    expect(() =>
+    expect(() => insertSession("pi", "live")).toThrow("sessions_agent");
+    expect(() => insertSession("claude", "open")).toThrow("sessions_status");
+    insertSession("claude", "live");
+    const insertEntry = (type: string, role: string) =>
       db.run(
-        "INSERT INTO session_entries (id, log_id, line_uuid, sub_index, track_id, line_number, msg_type, source_schema_version) VALUES ('e', 'l-claude-live', 'u', 0, 'main', 1, 'x', 1)",
-      ),
-    ).toThrow("session_entries_type");
+        "INSERT INTO session_entries (id, session_id, line_uuid, sub_index, agent_id, line_number, msg_type, role, source_schema_version) VALUES (?, 'l-claude-live', ?, 0, 'main', 1, ?, ?, 1)",
+        [`e-${type}-${role}`, `u-${type}-${role}`, type, role],
+      );
+    expect(() => insertEntry("x", "user")).toThrow("session_entries_type");
+    expect(() => insertEntry("message", "assistant")).toThrow("session_entries_role");
+    insertEntry("message", "harness");
     db.close();
   });
 });

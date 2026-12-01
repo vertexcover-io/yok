@@ -22,4 +22,4 @@ Chosen: a separate `sessions.db`, because it is the only option where a sync wri
 
 ## Consequences
 
-`session_logs.run_id` has no foreign key to `runs`, so `deleteRun` removes a run's sessions itself; recordGuard protects `sessions.db` and its `-wal` and `-shm` like `yok.db`.
+`sessions.run_id` has no foreign key to `runs`, so `deleteRun` removes a run's sessions itself; recordGuard protects `sessions.db` and its `-wal` and `-shm` like `yok.db`.

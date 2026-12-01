@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ReadOptions } from "./index.ts";
-import { completeLines, parseJsonLines, redactJson, uuidV5 } from "./lines.ts";
-import { EMPTY_ROWS, type FileRecord, toRows } from "./rows.ts";
+import { appendedLines, parsedCursor, parseJsonLines, redactJson, uuidV5 } from "./jsonl.ts";
+import { EMPTY_ROWS, type FileRecord, type ResponseRef, toRows } from "./rows.ts";
 import {
   type LogFacts,
   LogFactsSchema,
@@ -48,8 +48,6 @@ export type ClaudeLineContext = {
   readonly trackId: string;
   readonly lineNumber: number;
   readonly agentId?: string;
-  // false on the second and later lines of one reply, which repeat its usage
-  readonly countUsage?: boolean;
 };
 
 export const lineUuidFor = (
@@ -80,7 +78,9 @@ const tokensFrom = (usage: unknown): TokenUsage | undefined => {
     output: nonnegativeInteger(usage.output_tokens),
     cacheRead: nonnegativeInteger(usage.cache_read_input_tokens),
     cacheWrite: nonnegativeInteger(usage.cache_creation_input_tokens),
-    thinking: nonnegativeInteger(usage.thinking_tokens),
+    thinking: nonnegativeInteger(
+      isObject(usage.output_tokens_details) ? usage.output_tokens_details.thinking_tokens : 0,
+    ),
   };
 };
 
@@ -249,6 +249,17 @@ const handleHookMessage = (
       ...hookResultFields(data),
     });
   }
+  if (type === "hook_blocking_error") {
+    const blocking = isObject(data.blockingError) ? data.blockingError : {};
+    return detailedMessage(base, "hookCall", {
+      phase: "result",
+      type,
+      status: "failure",
+      ...hookAliases(data),
+      command: stringValue(blocking.command),
+      reason: firstString(blocking.blockingError, data.blockingError),
+    });
+  }
   if (type === "async_hook_response") {
     return detailedMessage(base, "hookCall", {
       phase: "result",
@@ -269,6 +280,20 @@ const tagValue = (content: string, tag: string): string | undefined => {
   const end = content.indexOf(closing, valueStart);
   return end < 0 ? undefined : content.slice(valueStart, end);
 };
+// A ! command the person ran in the prompt: its input, or its output, each on a line of its own.
+const handleShellCommandMessage = (content: string, base: CommonFields): NormalizedMessage => {
+  const stderr = tagValue(content, "bash-stderr");
+  return detailedMessage(base, "localCommand", {
+    command: tagValue(content, "bash-input")?.trim() || undefined,
+    commandType: "shell",
+    status: stderr ? "failure" : "unknown",
+    stdout: tagValue(content, "bash-stdout"),
+    stderr,
+  });
+};
+const hasShellMarker = (content: string): boolean =>
+  ["<bash-input>", "<bash-stdout>", "<bash-stderr>"].some((marker) => content.includes(marker));
+
 const handleLocalCommandMessage = (
   data: Record<string, unknown>,
   content: string,
@@ -309,7 +334,6 @@ const hasLocalCommandMarker = (content: string): boolean =>
     "<local-command-stderr>",
   ].some((marker) => content.includes(marker));
 
-const optionalString = z.string().min(1).optional();
 const nonnegativeNumber = z.number().finite().nonnegative();
 const nonnegativeInt = z.number().int().nonnegative();
 /** Builds a fileEvent, or undefined when the attachment names no path. */
@@ -346,6 +370,21 @@ export const isTaskNotificationLine = (line: unknown): boolean =>
   stringValue(line.type) === "attachment" &&
   isTaskNotificationAttachment(line.attachment);
 
+// A queued prompt the person typed carries no sub-type; a notification or another agent's message does.
+const queuedSubType = (attachment: Record<string, unknown>): { subType?: string } => {
+  if (isTaskNotificationAttachment(attachment)) return { subType: "taskNotification" };
+  const origin = isObject(attachment.origin) ? stringValue(attachment.origin.kind) : undefined;
+  const text = typeof attachment.prompt === "string" ? attachment.prompt.trimStart() : "";
+  const peer =
+    origin === "peer" ||
+    origin === "coordinator" ||
+    PEER_STARTS.some((start) => text.startsWith(start));
+  return peer ? { subType: "peer" } : {};
+};
+
+// attachments whose content the Sessions tab shows: instruction files and restored skills
+const SHOWN_ATTACHMENTS = new Set(["instructions", "invoked_skills"]);
+
 const handleAttachmentMessage = (
   attachment: Record<string, unknown>,
   common: CommonFields,
@@ -354,7 +393,12 @@ const handleAttachmentMessage = (
   const hook = handleHookMessage(attachment, common);
   if (hook) return hook;
 
-  const asCustom = buildMessage(common, { msgType: "custom", subType: type, details: attachment });
+  // The whole line is kept in session_raw; details repeat only what a reader shows.
+  const asCustom = buildMessage(common, {
+    msgType: "custom",
+    subType: type,
+    ...(SHOWN_ATTACHMENTS.has(type) ? { details: attachment } : {}),
+  });
 
   switch (type) {
     case "queued_command":
@@ -362,7 +406,7 @@ const handleAttachmentMessage = (
         ? buildMessage(common, {
             msgType: "message",
             role: "user",
-            ...(isTaskNotificationAttachment(attachment) ? { subType: "taskNotification" } : {}),
+            ...queuedSubType(attachment),
             content: { type: "text", value: attachment.prompt },
             details: {
               ...conversationDetailsFor(attachment, "activeTurn"),
@@ -376,7 +420,7 @@ const handleAttachmentMessage = (
         callId: stringValue(attachment.toolUseID),
         stdout: typeof attachment.banner === "string" ? attachment.banner : undefined,
       });
-    case "date_change":
+    case "date":
     case "auto_mode":
       return buildMessage(common, { msgType: "systemEvent", subType: type });
     case "budget_usd":
@@ -472,19 +516,18 @@ const compactBoundaryMessage = (
   common: CommonFields,
 ): NormalizedMessage => {
   const metadata = isObject(data.compactMetadata) ? data.compactMetadata : data;
+  const preserved = isObject(metadata.preservedMessages) ? metadata.preservedMessages.uuids : [];
   return detailedMessage(common, "compaction", {
     type: "boundary",
     trigger: stringValue(metadata.trigger),
     summary: typeof metadata.summary === "string" ? metadata.summary : undefined,
     preTokens: nonnegativeIntegerValue(metadata.preTokens),
     postTokens: nonnegativeIntegerValue(metadata.postTokens),
-    droppedTokens: nonnegativeIntegerValue(metadata.droppedTokens),
+    droppedTokens: nonnegativeIntegerValue(metadata.cumulativeDroppedTokens),
     durationMs: nonnegativeIntegerValue(metadata.durationMs),
-    logicalParentUuid: stringValue(metadata.logicalParentUuid),
-    preservedMessageUuids: Array.isArray(metadata.preservedMessageUuids)
-      ? metadata.preservedMessageUuids.filter(
-          (item): item is string => stringValue(item) !== undefined,
-        )
+    logicalParentUuid: stringValue(data.logicalParentUuid),
+    preservedMessageUuids: Array.isArray(preserved)
+      ? preserved.filter((item): item is string => stringValue(item) !== undefined)
       : undefined,
   });
 };
@@ -508,9 +551,10 @@ const handleSystemMessage = (
         common,
       );
     default:
-      return NOTICE_SUBTYPES.has(subType)
-        ? buildMessage(common, { msgType: "systemEvent", subType: subType, details: data })
-        : buildMessage(common, { msgType: "custom", subType: subType, details: data });
+      return buildMessage(common, {
+        msgType: NOTICE_SUBTYPES.has(subType) ? "systemEvent" : "custom",
+        subType,
+      });
   }
 };
 
@@ -546,29 +590,25 @@ const handleProgressMessage = (
   });
 };
 
-const queueOperationSchema = z.object({
-  operation: z.enum(["enqueue", "dequeue", "remove", "popAll"]).catch("unknown" as never),
-  taskId: optionalString,
-  status: optionalString,
-  summary: z.string().optional(),
-  outputFile: optionalString,
-  value: z.string().optional(),
-});
-const frameLinkSchema = z
-  .object({ path: optionalString, url: optionalString, title: z.string().optional() })
-  .refine((value) => value.path !== undefined || value.url !== undefined);
-
-/**
- * Renders a line from its `message.content` — `user` and `assistant` lines, plus
- * any other type that carries conversational content.
- */
 /**
  * A `user` line is not always something the user typed: the harness injects skill bodies, task
  * notifications, compaction summaries and reminders under the same role, and they arrive in the
  * hundreds. The transcript already flags each kind, so the classification is recorded once here
  * rather than re-derived by every reader. Absent means a prompt the user actually sent.
  */
-const injectionSubType = (data: Record<string, unknown>): string | undefined => {
+// Another agent's message delivered as a user line, in the wordings Claude Code has used for it.
+const PEER_STARTS = [
+  "Another Claude session sent a message",
+  "<agent-message ",
+  "<teammate-message ",
+];
+const firstText = (content: unknown): string => {
+  if (typeof content === "string") return content;
+  const block = Array.isArray(content) ? content.find(isObject) : undefined;
+  return typeof block?.text === "string" ? block.text : "";
+};
+
+const injectionSubType = (data: Record<string, unknown>, subagent: boolean): string | undefined => {
   if (data.isCompactSummary === true) return "compactSummary";
 
   const injected = data.isMeta === true;
@@ -578,8 +618,13 @@ const injectionSubType = (data: Record<string, unknown>): string | undefined => 
 
   const origin = isObject(data.origin) ? stringValue(data.origin.kind) : stringValue(data.origin);
   if (origin === "task-notification") return "taskNotification";
-
-  return injected ? "systemReminder" : undefined;
+  // another agent's message: a subagent's hand-back, or a coordinator's
+  if (origin === "peer" || origin === "coordinator") return "peer";
+  const text = firstText(isObject(data.message) ? data.message.content : undefined).trimStart();
+  if (PEER_STARTS.some((start) => text.startsWith(start))) return "peer";
+  if (injected) return "systemReminder";
+  // No person types into a subagent: its prompts are the parent agent's.
+  return subagent ? "agentPrompt" : undefined;
 };
 
 /** Stamps the line's injection kind onto its user messages; tool rows carry their own types. */
@@ -600,7 +645,6 @@ const stampInjection = (
 const handleConversationMessage = (
   data: Record<string, unknown>,
   common: CommonFields,
-  countUsage: boolean,
 ): readonly [NormalizedMessage, ...NormalizedMessage[]] => {
   const envelope = isObject(data.message) ? data.message : undefined;
   const content = envelope?.content;
@@ -609,11 +653,13 @@ const handleConversationMessage = (
   if (typeof content === "string" && hasLocalCommandMarker(content)) {
     return [handleLocalCommandMessage(data, content, common)];
   }
+  if (typeof content === "string" && hasShellMarker(content)) {
+    return [handleShellCommandMessage(content, common)];
+  }
 
   const role = roleFor(envelope?.role);
-  const usage = countUsage ? tokensFrom(envelope?.usage) : undefined;
   const details = conversationDetailsFor(data);
-  const injection = injectionSubType(data);
+  const injection = injectionSubType(data, common.agentId !== undefined);
 
   if (typeof content === "string") {
     const conversation = buildMessage(common, {
@@ -622,7 +668,7 @@ const handleConversationMessage = (
       content: { type: "text", value: content },
       details,
     });
-    return stampInjection(nonEmpty(withEmbeddedUsage([conversation], usage, common)), injection);
+    return stampInjection([conversation], injection);
   }
 
   if (Array.isArray(content)) {
@@ -631,12 +677,10 @@ const handleConversationMessage = (
     const messages = blocks.map((block, index) =>
       handleContentBlock(block, { line: data, role, common, subIndex: index, details }),
     );
-    return stampInjection(nonEmpty(withEmbeddedUsage(messages, usage, common)), injection);
+    return stampInjection(nonEmpty(messages), injection);
   }
 
-  return [
-    buildMessage(common, { msgType: "custom", subType: fallbackSubtype(data), details: data }),
-  ];
+  return [buildMessage(common, { msgType: "custom", subType: fallbackSubtype(data) })];
 };
 
 const shellMetadataFor = (name: string, input: unknown): ToolCallMetadata | undefined => {
@@ -751,13 +795,12 @@ const handleContentBlock = (block: unknown, ctx: BlockContext): NormalizedMessag
       const explicit = z
         .enum(["success", "failure", "cancelled", "unknown"])
         .safeParse(stringValue(block.status));
+      // Claude Code leaves is_error out on success, as the API does.
       const status = explicit.success
         ? explicit.data
         : block.is_error === true
           ? "failure"
-          : block.is_error === false
-            ? "success"
-            : "unknown";
+          : "success";
       return parsedMessage({
         ...shared,
         msgType: "toolResult",
@@ -775,31 +818,6 @@ const handleContentBlock = (block: unknown, ctx: BlockContext): NormalizedMessag
   }
 };
 
-const withEmbeddedUsage = (
-  messages: ReadonlyArray<NormalizedMessage>,
-  usage: TokenUsage | undefined,
-  base: CommonFields,
-): ReadonlyArray<NormalizedMessage> => {
-  if (!usage) return messages;
-  const assistantIndex = messages.findIndex(
-    (message) => message.msgType === "message" && message.role === "assistant",
-  );
-  if (assistantIndex < 0) {
-    return [
-      ...messages,
-      parsedMessage({
-        ...base,
-        subIndex: messages.length,
-        msgType: "usage",
-        details: { type: "tokens", tokens: usage },
-      }),
-    ];
-  }
-  return messages.map((message, index) =>
-    index === assistantIndex ? parsedMessage({ ...message, tokens: usage }) : message,
-  );
-};
-
 const nonEmpty = (
   messages: ReadonlyArray<NormalizedMessage>,
 ): readonly [NormalizedMessage, ...NormalizedMessage[]] => {
@@ -814,13 +832,12 @@ export const normalizeClaude = (
 ): readonly [NormalizedMessage, ...NormalizedMessage[]] => {
   const data = isObject(value) ? value : {};
   const common = parseCommonFields(data, context);
-  const countUsage = context.countUsage !== false;
 
   const type = stringValue(data.type);
   switch (type) {
     case "user":
     case "assistant":
-      return handleConversationMessage(data, common, countUsage);
+      return handleConversationMessage(data, common);
     case "attachment":
       return [
         isObject(data.attachment)
@@ -831,26 +848,8 @@ export const normalizeClaude = (
       return [handleSystemMessage(data, common)];
     case "progress":
       return [handleProgressMessage(data, common)];
-    case "summary":
-      return [buildMessage(common, { msgType: "systemEvent", subType: type })];
-    case "queue-operation":
-      return [
-        buildParsed(queueOperationSchema, data, common, type, (details) =>
-          detailedMessage(common, "queueOperation", details),
-        ),
-      ];
-    // Nothing reads the backup pointer these carry; kept as bare events for shape only.
-    case "file-history-snapshot":
-    case "file-history-delta":
-      return [buildMessage(common, { msgType: "systemEvent", subType: type })];
-    case "frame-link":
-      return [
-        buildParsed(frameLinkSchema, data, common, type, (details) =>
-          detailedMessage(common, "fileEvent", { type: "artifact", ...details }),
-        ),
-      ];
     default:
-      return handleConversationMessage(data, common, countUsage);
+      return handleConversationMessage(data, common);
   }
 };
 
@@ -858,9 +857,13 @@ const TrackStateSchema = z.strictObject({
   path: z.string().min(1),
   size: z.number().int().nonnegative(),
   mtimeMs: z.number().nonnegative(),
-  // the last complete line read
+  // the last complete line read, and the byte just past it: the next read starts there
   lines: z.number().int().nonnegative(),
-  lastReplyId: z.string().min(1).optional(),
+  offset: z.number().int().nonnegative(),
+  // a subagent's .meta.json as last read; a change re-reads it though its log has not moved
+  metaMtimeMs: z.number().nonnegative().optional(),
+  // a custom-title was read: the name the person gave stands over every later ai-title
+  named: z.boolean().optional(),
 });
 type TrackState = z.infer<typeof TrackStateSchema>;
 
@@ -877,6 +880,7 @@ type TrackPass = Readonly<{
   records: readonly FileRecord[];
   cost?: Cost;
   title?: string;
+  aiTitle?: string;
 }>;
 
 const CostStateSchema = z.object({
@@ -894,13 +898,11 @@ const costFrom = (data: Record<string, unknown>): Cost | undefined => {
   return { totalUsd: parsed.data.totalCostUSD, byModel: Object.fromEntries(byModel) };
 };
 
-const SidecarSchema = z.object({
-  agentType: z.string().min(1).optional(),
-  description: z.string().optional(),
-  toolUseId: z.string().min(1).optional(),
-  parentAgentId: z.string().min(1).optional(),
-  spawnDepth: z.number().int().nonnegative().optional(),
-});
+// Each field is read on its own, so one the agent wrote in an unexpected shape drops only itself.
+const sidecarField = <T>(schema: z.ZodType<T>, value: unknown): T | undefined => {
+  const parsed = schema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+};
 
 const readJson = async (path: string): Promise<unknown> => {
   try {
@@ -910,16 +912,28 @@ const readJson = async (path: string): Promise<unknown> => {
   }
 };
 
+const sidecarPath = (file: TrackFile): string => file.path.replace(/\.jsonl$/, ".meta.json");
+
+// when a subagent's sidecar last changed; undefined for the main log or a missing sidecar
+const metaMtime = async (file: TrackFile): Promise<number | undefined> =>
+  file.agentId === undefined
+    ? undefined
+    : stat(sidecarPath(file)).then(
+        (info) => info.mtimeMs,
+        () => undefined,
+      );
+
 const readSubagent = async (file: TrackFile, agentId: string): Promise<SubagentRow> => {
-  const meta = SidecarSchema.safeParse(await readJson(file.path.replace(/\.jsonl$/, ".meta.json")));
-  const known = meta.success ? meta.data : {};
+  const meta = await readJson(sidecarPath(file));
+  const known = isObject(meta) ? meta : {};
+  const id = z.string().min(1);
   return SubagentRowSchema.parse({
     agentId,
-    agentType: known.agentType,
-    description: known.description,
-    spawnToolUseId: known.toolUseId,
-    parentAgentId: known.parentAgentId,
-    spawnDepth: known.spawnDepth,
+    agentType: sidecarField(id, known.agentType),
+    description: sidecarField(z.string(), known.description),
+    spawnToolUseId: sidecarField(id, known.toolUseId),
+    parentAgentId: sidecarField(id, known.parentAgentId),
+    spawnDepth: sidecarField(z.number().int().nonnegative(), known.spawnDepth),
     sourcePath: file.path,
   });
 };
@@ -952,6 +966,22 @@ const trackFiles = async (mainPath: string): Promise<readonly TrackFile[]> => {
   return [{ path: mainPath, trackId: "main" }, ...subagents];
 };
 
+// One reply is written as one line per content block, each with the reply's id and a copy of its
+// usage, so the id names the response. A <synthetic> line is Claude Code's, not a model call.
+const responseFrom = (data: Record<string, unknown>, lineUuid: string): ResponseRef | undefined => {
+  if (data.type !== "assistant" || !isObject(data.message)) return undefined;
+  const model = stringValue(data.message.model);
+  if (model === "<synthetic>") return undefined;
+  const nativeId = stringValue(data.message.id);
+  const tokens = tokensFrom(data.message.usage);
+  return {
+    key: nativeId ?? lineUuid,
+    ...(nativeId === undefined ? {} : { nativeId }),
+    ...(model === undefined ? {} : { model }),
+    ...(tokens === undefined ? {} : { tokens }),
+  };
+};
+
 // Lines without a uuid are bookkeeping: api-request copies of the conversation, queue
 // operations, titles and cost. Only the last two are read, into the session's facts.
 const readTrack = async (
@@ -963,54 +993,47 @@ const readTrack = async (
   if (previous?.size === info.size && previous.mtimeMs === info.mtimeMs) return undefined;
   // A file shorter than last time was rewritten or cut, so it is read again from its first line.
   const from = previous !== undefined && info.size >= previous.size ? previous : undefined;
-  const lines = completeLines(await readFile(file.path, "utf8"));
-  const seenReplies = new Set(from?.lastReplyId === undefined ? [] : [from.lastReplyId]);
+  const read = await appendedLines(file.path, from?.offset ?? 0, info.size, from?.lines ?? 0);
   const records: FileRecord[] = [];
-  let lastReplyId = from?.lastReplyId;
   let cost: Cost | undefined;
   let title: string | undefined;
-  for (const { lineNumber, byteOffset, data } of parseJsonLines(lines)) {
-    if (lineNumber <= (from?.lines ?? 0)) continue;
+  let aiTitle: string | undefined;
+  for (const { lineNumber, data } of parseJsonLines(read.lines)) {
     if (data.type === "cost-state") cost = costFrom(data) ?? cost;
     if (data.type === "custom-title") title = stringValue(data.customTitle) ?? title;
+    if (data.type === "ai-title" && !from?.named) aiTitle = stringValue(data.aiTitle) ?? aiTitle;
     if (typeof data.uuid !== "string") continue;
-    const replyId =
-      data.type === "assistant" && isObject(data.message)
-        ? stringValue(data.message.id)
-        : undefined;
-    const countUsage = replyId === undefined || !seenReplies.has(replyId);
-    if (replyId !== undefined) {
-      seenReplies.add(replyId);
-      lastReplyId = replyId;
-    }
     const raw = redactJson(data);
     const context: ClaudeLineContext = {
       sessionId,
       trackId: file.trackId,
       lineNumber,
-      countUsage,
       ...(file.agentId === undefined ? {} : { agentId: file.agentId }),
     };
+    const lineUuid = lineUuidFor(context, raw, data.uuid);
+    const response = responseFrom(data, lineUuid);
     records.push({
-      lineUuid: lineUuidFor(context, raw, data.uuid),
+      lineUuid,
       lineNumber,
-      byteOffset,
       raw,
       messages: normalizeClaude(raw, context),
+      ...(response === undefined ? {} : { response }),
     });
   }
   const state = TrackStateSchema.parse({
     path: file.path,
     size: info.size,
     mtimeMs: info.mtimeMs,
-    lines: lines.at(-1)?.lineNumber ?? 0,
-    lastReplyId,
+    lines: read.lines.at(-1)?.lineNumber ?? from?.lines ?? 0,
+    offset: read.offset,
+    ...(from?.named || title !== undefined ? { named: true } : {}),
   });
   return {
     state,
     records,
     ...(cost === undefined ? {} : { cost }),
     ...(title === undefined ? {} : { title }),
+    ...(aiTitle === undefined ? {} : { aiTitle }),
   };
 };
 
@@ -1038,7 +1061,8 @@ const factsFrom = (
     gitBranch: mainMessages.findLast((message) => message.gitBranch !== undefined)?.gitBranch,
     startedAt: firstRead ? stamps[0] : undefined,
     lastMessageAt: stamps.at(-1),
-    title: main?.title,
+    // the name the person gave wins over the one Claude Code generated
+    title: main?.title ?? main?.aiTitle,
     cost: main?.cost,
   });
 };
@@ -1047,28 +1071,33 @@ export const readClaude = async (
   session: SessionRef,
   cursor: string | undefined,
   options: ReadOptions,
-): Promise<Readonly<{ rows: SessionRows; cursor: string }>> => {
-  const previous = cursor === undefined ? undefined : ClaudeCursorSchema.parse(JSON.parse(cursor));
+): Promise<Readonly<{ rows: SessionRows; cursor: string | undefined }>> => {
+  const previous = parsedCursor(ClaudeCursorSchema, cursor);
   const claudeDir = options.claudeDir ?? join(homedir(), ".claude");
   const mainPath = previous?.path ?? (await findMainLog(claudeDir, session.sessionId));
-  if (mainPath === undefined) return { rows: EMPTY_ROWS, cursor: cursor ?? "" };
+  if (mainPath === undefined) return { rows: EMPTY_ROWS, cursor };
   const files = await trackFiles(mainPath);
   const passes = await Promise.all(
     files.map((file) => readTrack(session.sessionId, file, previous?.tracks[file.trackId])),
   );
-  if (cursor !== undefined && passes.every((pass) => pass === undefined)) {
-    return { rows: EMPTY_ROWS, cursor };
-  }
+  const metas = await Promise.all(files.map(metaMtime));
+  // a subagent is read again when its log moved or its sidecar changed, even after its last line
+  const moved = files.map(
+    (file, index) =>
+      passes[index] !== undefined || metas[index] !== previous?.tracks[file.trackId]?.metaMtimeMs,
+  );
+  if (previous !== undefined && !moved.some(Boolean)) return { rows: EMPTY_ROWS, cursor };
   const subagents = await Promise.all(
     files.flatMap((file, index) =>
-      file.agentId === undefined || passes[index] === undefined
-        ? []
-        : [readSubagent(file, file.agentId)],
+      file.agentId === undefined || !moved[index] ? [] : [readSubagent(file, file.agentId)],
     ),
   );
   const states = files.flatMap((file, index): [string, TrackState][] => {
     const state = passes[index]?.state ?? previous?.tracks[file.trackId];
-    return state === undefined ? [] : [[file.trackId, state]];
+    const meta = metas[index];
+    return state === undefined
+      ? []
+      : [[file.trackId, { ...state, ...(meta === undefined ? {} : { metaMtimeMs: meta }) }]];
   });
   const records = passes.flatMap((pass) => pass?.records ?? []);
   return {

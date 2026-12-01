@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { completeLines, parseJsonLines, redactJson } from "./lines.ts";
+import { completeLines, parseJsonLines, redactJson } from "./jsonl.ts";
 
 describe("redactJson", () => {
   test("SC4: values under secret-looking keys become [Redacted] at every depth, in every spelling, and plain text is left alone", () => {
@@ -31,8 +31,8 @@ describe("parseJsonLines", () => {
     const content = '{"a":1}\nnot json\n\n{"b":"é"}\n{"c":3';
     const lines = parseJsonLines(completeLines(content));
     expect(lines).toEqual([
-      { lineNumber: 1, byteOffset: 0, data: { a: 1 } },
-      { lineNumber: 4, byteOffset: 18, data: { b: "é" } },
+      { lineNumber: 1, data: { a: 1 } },
+      { lineNumber: 4, data: { b: "é" } },
     ]);
   });
 });

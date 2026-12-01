@@ -2,11 +2,29 @@ import type * as sessionTables from "./sessions-schema.ts";
 
 // sessions.db's store contract. Apart from repositories.ts so the public types never reach the
 // drizzle tables.
-type Insert<T extends { $inferInsert: object }> = Omit<T["$inferInsert"], "logId">;
+type Insert<T extends { $inferInsert: object }> = Omit<T["$inferInsert"], "sessionId">;
 
-export type SessionLog = typeof sessionTables.sessionLogs.$inferSelect;
-export type SessionSubagent = Omit<typeof sessionTables.subagents.$inferSelect, "logId">;
-export type SessionEntry = Omit<typeof sessionTables.sessionEntries.$inferSelect, "logId">;
+export type SessionLog = typeof sessionTables.sessions.$inferSelect;
+export type SessionSubagent = Omit<typeof sessionTables.subagents.$inferSelect, "sessionId">;
+export type SessionEntry = Omit<typeof sessionTables.sessionEntries.$inferSelect, "sessionId">;
+
+type Tokens = Readonly<{
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  thinking: number;
+}>;
+// One model call. tokens is absent when the agent recorded no count for it.
+export type AgentResponse = Readonly<{
+  id: string;
+  agentId: string;
+  nativeId?: string | undefined;
+  model?: string | undefined;
+  startedAt?: string | undefined;
+  endedAt?: string | undefined;
+  tokens?: Tokens | undefined;
+}>;
 
 // What one read of a session hands the store. The library's rows (@yok/agent-sessions) fit it.
 export type SessionRowsInput = Readonly<{
@@ -19,30 +37,35 @@ export type SessionRowsInput = Readonly<{
     startedAt?: string | undefined;
     lastMessageAt?: string | undefined;
     title?: string | undefined;
+    tokensUnavailable?: string | undefined;
     cost?: sessionTables.SessionCost | undefined;
   }>;
   entries: readonly Insert<typeof sessionTables.sessionEntries>[];
   raw: readonly Insert<typeof sessionTables.sessionRaw>[];
   toolCalls: readonly (typeof sessionTables.toolCalls.$inferInsert)[];
   toolResults: readonly (typeof sessionTables.toolResults.$inferInsert)[];
-  tokenUsage: readonly Readonly<{
-    entryId: string;
-    input: number;
-    output: number;
-    cacheRead: number;
-    cacheWrite: number;
-    thinking: number;
-  }>[];
+  responses: readonly AgentResponse[];
   subagents: readonly Insert<typeof sessionTables.subagents>[];
 }>;
 
 export type SessionSummary = Omit<SessionLog, "cursor"> &
   Readonly<{ subagents: readonly SessionSubagent[] }>;
 
-// One session's whole log, in line order within each track. Raw lines never leave the store.
+// One session's whole log: its entries in line order within each agent, and its model calls.
+// Raw lines never leave the store.
 export type SessionDetail = Readonly<{
   session: Omit<SessionLog, "cursor">;
-  messages: readonly SessionEntry[];
+  entries: readonly SessionEntry[];
+  responses: readonly Readonly<{
+    id: string;
+    agentId: string;
+    nativeId: string | null;
+    model: string | null;
+    startedAt: string | null;
+    endedAt: string | null;
+    // null when the agent recorded no count for the call
+    tokens: Tokens | null;
+  }>[];
   toolCalls: readonly Readonly<{
     toolId: string;
     entryId: string;
@@ -55,14 +78,6 @@ export type SessionDetail = Readonly<{
     resultAt: string | null;
   }>[];
   subagents: readonly SessionSubagent[];
-  tokenUsage: readonly Readonly<{
-    entryId: string;
-    input: number;
-    output: number;
-    cacheRead: number;
-    cacheWrite: number;
-    thinking: number;
-  }>[];
 }>;
 
 // sessions.db: the server's alone. Hooks and orchestrate commands never open it.
@@ -74,13 +89,13 @@ export interface ISessionStore {
   syncFrom(): Promise<string>;
   // One transaction: the log's facts and cursor, then every row, skipping rows already stored.
   // Writes nothing when the log was removed meanwhile.
-  save(logId: string, rows: SessionRowsInput, cursor: string): Promise<void>;
-  end(logId: string): Promise<void>;
+  save(sessionId: string, rows: SessionRowsInput, cursor: string): Promise<void>;
+  end(sessionId: string): Promise<void>;
   // live again: yok resume or retry carried the session on
-  reopen(logId: string): Promise<void>;
+  reopen(sessionId: string): Promise<void>;
   // the run's sessions in the order they were linked, each with its subagents
   listForRun(runId: string): Promise<readonly SessionSummary[]>;
-  readLog(runId: string, logId: string): Promise<SessionDetail | undefined>;
+  readLog(runId: string, sessionId: string): Promise<SessionDetail | undefined>;
   removeForRun(runId: string): Promise<void>;
   close(): Promise<void>;
 }

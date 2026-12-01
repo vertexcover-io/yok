@@ -73,8 +73,6 @@ const commonShape = {
   gitCommit: z.string().min(1).optional(),
 };
 
-const tokenOwnerShape = { ...commonShape, tokens: tokenUsageSchema.optional() };
-
 /** Conversation fields are copied from the transcript as-is, not mapped to our own vocabulary. */
 const conversationDetailsSchema = z
   .object({
@@ -178,6 +176,8 @@ const hookCallDetailsSchema = z.discriminatedUnion("phase", [
       durationMs: z.number().int().nonnegative().optional(),
       timedOut: z.boolean().optional(),
       timeoutMs: z.number().int().nonnegative().optional(),
+      // what a blocking hook told the agent
+      reason: z.string().optional(),
       response: z.unknown().optional(),
     })
     .strict(),
@@ -307,7 +307,6 @@ const fileEventDetailsSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 const usageDetailsSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("tokens"), tokens: tokenUsageSchema }).strict(),
   z
     .object({
       type: z.literal("budget"),
@@ -321,7 +320,7 @@ const usageDetailsSchema = z.discriminatedUnion("type", [
 export const normalizedMessageSchema = z.discriminatedUnion("msgType", [
   z
     .object({
-      ...tokenOwnerShape,
+      ...commonShape,
       msgType: z.literal("message"),
       role: z.enum(["user", "assistant", "system", "developer", "unknown"]),
       // Set only when the harness injected the turn rather than the user typing it -- a skill
@@ -332,52 +331,52 @@ export const normalizedMessageSchema = z.discriminatedUnion("msgType", [
     })
     .strict(),
   z
-    .object({ ...tokenOwnerShape, msgType: z.literal("toolCall"), details: toolCallDetailsSchema })
+    .object({ ...commonShape, msgType: z.literal("toolCall"), details: toolCallDetailsSchema })
     .strict(),
   z
     .object({
-      ...tokenOwnerShape,
+      ...commonShape,
       msgType: z.literal("toolResult"),
       details: toolResultDetailsSchema,
     })
     .strict(),
   z
-    .object({ ...tokenOwnerShape, msgType: z.literal("progress"), details: progressDetailsSchema })
+    .object({ ...commonShape, msgType: z.literal("progress"), details: progressDetailsSchema })
     .strict(),
   z
-    .object({ ...tokenOwnerShape, msgType: z.literal("hookCall"), details: hookCallDetailsSchema })
+    .object({ ...commonShape, msgType: z.literal("hookCall"), details: hookCallDetailsSchema })
     .strict(),
   z
     .object({
-      ...tokenOwnerShape,
+      ...commonShape,
       msgType: z.literal("queueOperation"),
       details: queueOperationDetailsSchema,
     })
     .strict(),
   z
     .object({
-      ...tokenOwnerShape,
+      ...commonShape,
       msgType: z.literal("turnEvent"),
       details: turnEventDetailsSchema,
     })
     .strict(),
   z
     .object({
-      ...tokenOwnerShape,
+      ...commonShape,
       msgType: z.literal("compaction"),
       details: compactionDetailsSchema,
     })
     .strict(),
   z
     .object({
-      ...tokenOwnerShape,
+      ...commonShape,
       msgType: z.literal("localCommand"),
       details: localCommandDetailsSchema,
     })
     .strict(),
   z
     .object({
-      ...tokenOwnerShape,
+      ...commonShape,
       msgType: z.literal("fileEvent"),
       details: fileEventDetailsSchema,
     })
@@ -385,7 +384,7 @@ export const normalizedMessageSchema = z.discriminatedUnion("msgType", [
   z.object({ ...commonShape, msgType: z.literal("usage"), details: usageDetailsSchema }).strict(),
   z
     .object({
-      ...tokenOwnerShape,
+      ...commonShape,
       msgType: z.literal("systemEvent"),
       subType: z.string().min(1),
       details: z.unknown().optional(),
@@ -393,7 +392,7 @@ export const normalizedMessageSchema = z.discriminatedUnion("msgType", [
     .strict(),
   z
     .object({
-      ...tokenOwnerShape,
+      ...commonShape,
       msgType: z.literal("custom"),
       subType: z.string().min(1),
       details: z.unknown().optional(),
@@ -425,19 +424,25 @@ export const SessionRefSchema = z.strictObject({
 });
 export type SessionRef = z.infer<typeof SessionRefSchema>;
 
+// who wrote a row: a person, the model, a tool's output, or the program running the model
+export const ROLES = ["user", "agent", "tool", "harness"] as const;
+export type Role = (typeof ROLES)[number];
+
 export const EntryRowSchema = z.strictObject({
   // uuidV5 over [sessionId, lineUuid, subIndex]: the same line read twice gets the same id
   id: z.string().min(1),
   lineUuid: z.string().min(1),
   subIndex: z.number().int().nonnegative(),
-  trackId: z.string().min(1),
+  // "main", or the subagent's id; lineNumber counts within it
+  agentId: z.string().min(1),
   lineNumber: z.number().int().positive(),
   timestamp: z.string().datetime({ offset: true }).optional(),
   msgType: z.enum(MSG_TYPES),
   subType: z.string().min(1).optional(),
-  role: z.enum(["user", "assistant", "system", "developer", "unknown"]).optional(),
+  role: z.enum(ROLES),
+  // the model call this block came from; only on an agent row whose call is known
+  responseId: z.string().min(1).optional(),
   parentUuid: z.string().min(1).optional(),
-  agentId: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   content: z.json().optional(),
   details: z.json().optional(),
@@ -446,12 +451,7 @@ export const EntryRowSchema = z.strictObject({
 export type EntryRow = z.infer<typeof EntryRowSchema>;
 
 export const RawRowSchema = z.strictObject({
-  trackId: z.string().min(1),
-  lineNumber: z.number().int().positive(),
-  // absent for a record read from a service rather than a file
-  byteOffset: z.number().int().nonnegative().optional(),
-  // bytes of the redacted line before compression
-  size: z.number().int().nonnegative(),
+  lineUuid: z.string().min(1),
   // the redacted line as JSON text, zstd-compressed
   data: z.instanceof(Uint8Array),
 });
@@ -474,11 +474,18 @@ export const ToolResultRowSchema = z.strictObject({
 });
 export type ToolResultRow = z.infer<typeof ToolResultRowSchema>;
 
-export const TokenUsageRowSchema = z.strictObject({
-  entryId: z.string().min(1),
-  ...tokenUsageSchema.shape,
+// One model call. Its id is ours, so it exists before the agent's own id arrives and stays the
+// same across reads. Token counts are absent when the agent recorded none for the call.
+export const AgentResponseRowSchema = z.strictObject({
+  id: z.string().min(1),
+  agentId: z.string().min(1),
+  nativeId: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
+  startedAt: z.string().datetime({ offset: true }).optional(),
+  endedAt: z.string().datetime({ offset: true }).optional(),
+  tokens: tokenUsageSchema.optional(),
 });
-export type TokenUsageRow = z.infer<typeof TokenUsageRowSchema>;
+export type AgentResponseRow = z.infer<typeof AgentResponseRowSchema>;
 
 export const SubagentRowSchema = z.strictObject({
   agentId: z.string().min(1),
@@ -502,6 +509,8 @@ export const LogFactsSchema = z.strictObject({
   lastMessageAt: z.string().datetime({ offset: true }).optional(),
   // the name the person gave the session
   title: z.string().min(1).optional(),
+  // why the session has no token counts, when the agent wrote them in a form not read
+  tokensUnavailable: z.string().min(1).optional(),
   cost: z
     .strictObject({
       totalUsd: z.number().nonnegative(),
@@ -517,7 +526,7 @@ export const SessionRowsSchema = z.strictObject({
   raw: z.array(RawRowSchema).readonly(),
   toolCalls: z.array(ToolCallRowSchema).readonly(),
   toolResults: z.array(ToolResultRowSchema).readonly(),
-  tokenUsage: z.array(TokenUsageRowSchema).readonly(),
+  responses: z.array(AgentResponseRowSchema).readonly(),
   subagents: z.array(SubagentRowSchema).readonly(),
 });
 export type SessionRows = z.infer<typeof SessionRowsSchema>;
