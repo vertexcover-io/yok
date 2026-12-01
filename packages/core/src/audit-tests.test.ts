@@ -314,6 +314,38 @@ describe("sortTests", () => {
     ]);
   });
 
+  test("slow files and test types come from the first run's times and the type globs", () => {
+    const timed = (big: number) =>
+      `<testsuites>${[
+        ["big.test.ts", big],
+        ["small.test.ts", 0.2],
+        ["e2e/a.test.ts", 1],
+      ]
+        .map(
+          ([file, time]) =>
+            `<testsuite name="${file}" file="${file}"><testcase name="t" time="${time}"/></testsuite>`,
+        )
+        .join("")}</testsuites>`;
+    const { testPlan } = sortFixture({
+      main: [timed(10), timed(50), timed(30)],
+      hooks: [passing, passing, passing],
+      script: [null, null, null],
+    });
+    const typed: TestPlan = {
+      repos: testPlan.repos.map((repo) => ({ ...repo, typeGlobs: { e2e: ["e2e/**"] } })),
+    };
+    const [repo] = sortTests({
+      plan: typed,
+      tests: { repos: [{ repo: "yok", ...REPLY }] },
+      health: NO_HEALTH,
+    }).repos;
+    expect([repo?.tests.e2e, repo?.tests.unit]).toEqual([1, 4]);
+    expect(repo?.slow.filter((file) => file.file !== "f.test.ts")).toEqual([
+      { file: "big.test.ts", seconds: 10, share: 10 / 11.2 },
+      { file: "e2e/a.test.ts", seconds: 1, share: 1 / 11.2 },
+    ]);
+  });
+
   test("SC9204: a flaky nested test carries its key beside the file and name that make its id", () => {
     const nested = (outcome: "pass" | "fail") =>
       `<testsuites><testsuite name="a.test.ts" file="a.test.ts"><testcase name="leaf" classname="inner &gt; outer" time="1">${
