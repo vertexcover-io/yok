@@ -1957,17 +1957,17 @@ describe("sessions tab in a browser", () => {
       id,
       lineUuid: id,
       subIndex: 0,
-      trackId: "main",
+      agentId: "main",
       lineNumber: lines,
       timestamp: `2026-11-24T10:${String(lines % 60).padStart(2, "0")}:00.000Z`,
       msgType: "message",
-      role: "assistant",
+      role: "agent",
       model: "claude-opus-5-5",
       sourceSchemaVersion: 1,
       ...over,
     };
   };
-  const say = (id: string, role: "user" | "assistant", value: string): EntryInput =>
+  const say = (id: string, role: "user" | "agent", value: string): EntryInput =>
     entry(id, { role, content: { type: "text", value } });
   const rowsOf = (entries: readonly EntryInput[]): SessionRowsInput => ({
     log: {},
@@ -1975,22 +1975,22 @@ describe("sessions tab in a browser", () => {
     raw: [],
     toolCalls: [],
     toolResults: [],
-    tokenUsage: [],
+    responses: [],
     subagents: [],
   });
 
   const SECOND_ENTRIES: readonly EntryInput[] = [
     say("s2-stop", "user", "Stop hook feedback: fix the lint errors"),
-    { ...say("s2-syn", "assistant", "No response requested."), model: "<synthetic>" },
+    { ...say("s2-syn", "agent", "No response requested."), model: "<synthetic>" },
     entry("s2-think-empty", { content: { type: "reasoning", value: "" } }),
     entry("s2-think", { content: { type: "reasoning", value: "pondering the plan" } }),
     entry("s2-image", { role: "user", model: null, content: { type: "image" } }),
     say("s2-html", "user", "<b onclick=alert(1)>x</b>\n```js\nconst fenced = 1;\n```\n**bold**"),
-    say("s2-stage", "assistant", "▶ plan (stage planning)"),
-    say("s2-two", "assistant", "▶ first line\nsecond line"),
+    say("s2-stage", "agent", "▶ plan (stage planning)"),
+    say("s2-two", "agent", "▶ first line\nsecond line"),
     entry("s2-call", {
       msgType: "toolCall",
-      role: null,
+      role: "agent",
       content: null,
       details: { callId: "call-open", name: "Bash", input: { command: "ls" } },
     }),
@@ -2015,7 +2015,7 @@ describe("sessions tab in a browser", () => {
       { claudeDir: FIXTURE },
     );
     const subagents = rows.subagents.map((s) => ({ ...s, spawnToolUseId: AGENT_CALL }));
-    await sessions.save(FIXTURE_ID, { ...rows, subagents }, cursor);
+    await sessions.save(FIXTURE_ID, { ...rows, subagents }, cursor ?? "");
   };
 
   type Env = Readonly<{
@@ -2052,6 +2052,13 @@ describe("sessions tab in a browser", () => {
     await seedRun(storage, runOf("r0", cwd));
     // still starting: live, with no session linked yet
     await seedRun(storage, { ...runOf("r2", cwd), name: null });
+    // finished, its session not copied yet
+    await seedRun(storage, runOf("r3", cwd), {
+      ...seedState(join(cwd, ".yok", "r3"), {}),
+      runId: "r3",
+      runName: "r3",
+      status: "completed",
+    });
     await fill(sessions);
     const { host } = fakeHost("", false);
     const requests: string[] = [];
@@ -2146,14 +2153,12 @@ describe("sessions tab in a browser", () => {
     expect(folded.some((p) => p.includes("Instructions · context7.md"))).toBe(true);
     await page.click("details.ses-fold >> nth=0");
     expect(await count("details.ses-fold[open]")).toBe(1);
-    const listing = (await env.sessions.readLog("r1", FIXTURE_ID))?.messages.find(
+    // the skill listing is stored without its content, which stays only in the raw line
+    const listing = (await env.sessions.readLog("r1", FIXTURE_ID))?.entries.find(
       (m) => m.subType === "skill_listing",
     );
     expect(listing).toBeDefined();
-    const listed = JSON.stringify(
-      (listing?.details as { content?: string } | null)?.content ?? "x",
-    );
-    expect(await text("#sesPanel")).not.toContain(listed.slice(1, 60));
+    expect(listing?.details).toBeNull();
     expect(await count(".ses-divider")).toBe(1);
     expect(await text(".ses-divider")).toBe("Context compacted");
     const summary = (await evaluate(
@@ -2215,8 +2220,11 @@ describe("sessions tab in a browser", () => {
         "Skill loaded · planning",
       ],
       [
-        said("f-task", "<task-notification><summary>build done</summary></task-notification>"),
-        "Background task finished · build done",
+        said(
+          "f-task",
+          '<task-notification><summary>Agent "Count exports in math.ts" finished</summary></task-notification>',
+        ),
+        'Background task finished · Agent "Count exports in math.ts" finished',
       ],
       [said("f-report", "Another Claude session sent a message: all green"), "Subagent report"],
       // current Claude Code queues a subagent's report as if the person typed it while busy
@@ -2247,7 +2255,7 @@ describe("sessions tab in a browser", () => {
         entry("f-skills", {
           msgType: "custom",
           subType: "invoked_skills",
-          role: null,
+          role: "harness",
           content: null,
           details: { skills: [{ name: "tdd", content: "red first" }] },
         }),
@@ -2255,11 +2263,15 @@ describe("sessions tab in a browser", () => {
       ],
       [
         entry("f-block", {
-          msgType: "custom",
-          subType: "hook_blocking_error",
-          role: null,
+          msgType: "hookCall",
+          role: "harness",
           content: null,
-          details: { blockingError: "lint failed" },
+          details: {
+            phase: "result",
+            type: "hook_blocking_error",
+            status: "failure",
+            reason: "lint failed",
+          },
         }),
         "A stop hook sent the agent back to work",
       ],
@@ -2270,7 +2282,7 @@ describe("sessions tab in a browser", () => {
       [
         entry("f-cmd", {
           msgType: "localCommand",
-          role: null,
+          role: "user",
           content: null,
           details: { command: "/clear" },
         }),
@@ -2302,6 +2314,20 @@ describe("sessions tab in a browser", () => {
         (r) => r.startsWith("Person") && !r.includes("ran a command") && !r.includes("typed while"),
       ),
     ).toEqual([]);
+
+    // on a phone a long pill label wraps instead of widening the pane past the screen
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await evaluate(
+        `(() => { const p = document.querySelector("#sessionsPane"); return p.scrollWidth - p.clientWidth; })()`,
+      ),
+    ).toBe(0);
+    // and no label is squeezed into a column narrower than its words
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("details.ses-fold > summary b")].filter((b) => b.getBoundingClientRect().width < 40).length`,
+      ),
+    ).toBe(0);
   }, 30000);
 
   test("SC20: tool calls hide until asked for, the subagent card always shows, and failures jump to their call", async () => {
@@ -2378,13 +2404,24 @@ describe("sessions tab in a browser", () => {
             codexCommand: ["bun", join(CODEX_FIXTURE, "..", "codex-app-server.ts")],
           },
         );
-        await sessions.save(CODEX_ID, rows, cursor);
+        await sessions.save(CODEX_ID, rows, cursor ?? "");
         await sessions.end(CODEX_ID);
       });
       await closeSessionReaders();
       delete process.env.FAKE_CODEX_HISTORY;
       await openTab(env);
       await waitPanel("run the checks");
+      // the subagent card's pill reads on one line, not squeezed to a column of letters
+      expect(
+        await evaluate(
+          `[...document.querySelectorAll(".ses-annex details.ses-fold > summary b")].map((b) => Math.round(b.getBoundingClientRect().width))`,
+        ),
+      ).toEqual([expect.any(Number)]);
+      expect(
+        await evaluate(
+          `document.querySelector(".ses-annex details.ses-fold > summary b").getBoundingClientRect().width > 60`,
+        ),
+      ).toBe(true);
 
       const folded = (await evaluate(pills)) as string[];
       expect(folded.some((p) => p.includes("Hook · added context"))).toBe(true);
@@ -2414,7 +2451,7 @@ describe("sessions tab in a browser", () => {
       await logged(
         sessions,
         THIRD,
-        Array.from({ length: 400 }, (_, i) => say(`s3-${i}`, "assistant", `reply ${i}`)),
+        Array.from({ length: 400 }, (_, i) => say(`s3-${i}`, "agent", `reply ${i}`)),
       );
     });
     await page.setViewportSize({ width: 1280, height: 300 });
@@ -2462,11 +2499,7 @@ describe("sessions tab in a browser", () => {
     await openTab(env);
     await goTo(SECOND);
     await page.fill("#sesQ", "msg");
-    await env.sessions.save(
-      SECOND,
-      rowsOf([say("s2-new", "assistant", "msg-new-live")]),
-      "cursor-2",
-    );
+    await env.sessions.save(SECOND, rowsOf([say("s2-new", "agent", "msg-new-live")]), "cursor-2");
     await waitPanel("msg-new-live", 4500);
     expect(await evaluate("document.activeElement.id")).toBe("sesQ");
     expect(await evaluate("document.querySelector('#sesQ').value")).toBe("msg");
@@ -2507,9 +2540,39 @@ describe("sessions tab in a browser", () => {
     await Bun.sleep(3500);
 
     await env.sessions.linkLog({ id: THIRD, runId: "r2", agent: "claude" });
-    await env.sessions.save(THIRD, rowsOf([say("s3-first", "assistant", "first-words")]), "c-3");
+    await env.sessions.save(THIRD, rowsOf([say("s3-first", "agent", "first-words")]), "c-3");
 
     await waitPanel("first-words", 8000);
+  }, 30000);
+
+  test("SC22: a finished run opened before its session is copied fills in when the copy lands", async () => {
+    const env = await start(standard);
+    await openTab(env, "r3");
+    await waitPanel("a few seconds after its agent starts");
+    await Bun.sleep(3500);
+
+    await env.sessions.linkLog({ id: THIRD, runId: "r3", agent: "claude" });
+    await env.sessions.save(THIRD, rowsOf([say("s3-late", "agent", "copied-late")]), "c-3");
+
+    await waitPanel("copied-late", 8000);
+  }, 30000);
+
+  test("SC22: a request that fails on the network does not stop the tab asking again", async () => {
+    const env = await start(standard);
+    await openTab(env, "r2");
+    await waitPanel("a few seconds after its agent starts");
+    let aborted = 0;
+    await page.route("**/api/runs/r2/sessions", async (route) => {
+      aborted += 1;
+      await route.abort("connectionreset");
+    });
+    await until("document.querySelector('#sesPanel').innerText.includes('Could not load')", 8000);
+    await page.unroute("**/api/runs/r2/sessions");
+    expect(aborted).toBeGreaterThan(0);
+
+    await env.sessions.linkLog({ id: THIRD, runId: "r2", agent: "claude" });
+    await env.sessions.save(THIRD, rowsOf([say("s3-back", "agent", "back-online")]), "c-3");
+    await waitPanel("back-online", 8000);
   }, 30000);
 
   test("SC23: each tab shows only its own pane, and Sessions stays when the terminal is gone", async () => {
@@ -2530,6 +2593,56 @@ describe("sessions tab in a browser", () => {
       await page.click(click);
       expect(await evaluate(view)).toEqual({ current, panes });
     }
+  }, 30000);
+
+  test("SC19: a model call's tokens show once, on its first block; the head adds every call; a session whose tokens could not be read says so", async () => {
+    const tokens = (output: number) => ({
+      input: 10,
+      output,
+      cacheRead: 100,
+      cacheWrite: 0,
+      thinking: 0,
+    });
+    const env = await start(async (sessions) => {
+      await logged(
+        sessions,
+        SECOND,
+        [
+          say("s2-ask", "user", "count the files"),
+          {
+            ...entry("s2-think", { content: { type: "reasoning", value: "listing" } }),
+            responseId: "call-1",
+          },
+          { ...say("s2-say", "agent", "there are 7"), responseId: "call-1" },
+        ],
+        {
+          responses: [
+            { id: "call-1", agentId: "main", model: "claude-opus-5-5", tokens: tokens(42) },
+            // a call no block points at, as a Codex record can be; it still counts
+            { id: "call-2", agentId: "main", tokens: tokens(8) },
+          ],
+        },
+      );
+      await sessions.end(SECOND);
+      await logged(sessions, THIRD, [say("s3-say", "agent", "old codex reply")], {
+        log: { tokensUnavailable: "Codex too old: token counts need Codex 0.153 or later" },
+      });
+      await sessions.end(THIRD);
+    });
+    await openTab(env);
+    await goTo(SECOND);
+    await waitPanel("there are 7");
+    expect(await text("#ses-s2-say")).toContain("110 in · 42 out");
+    expect(await text("#ses-s2-think")).not.toContain("42 out");
+    const facts = await text("dl.ses-facts");
+    expect(facts).toContain("TOKENS OUT\n50");
+    expect(facts).toContain("TOKENS IN\n220");
+
+    await goTo(THIRD);
+    await waitPanel("old codex reply");
+    expect(await text("dl.ses-facts")).toContain("not available");
+    expect(await text("dl.ses-facts")).toContain("Codex 0.153 or later");
+    expect(await text("dl.ses-facts")).not.toContain("TOKENS OUT");
   }, 30000);
 
   test("SC26: a run with no sessions and a failing list each say so", async () => {

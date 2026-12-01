@@ -322,8 +322,10 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-more { margin: 14px auto 0; display: block; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 14px; color: var(--muted); }
 .ses-fold > summary { display: inline-flex; max-width: 100%; list-style: none; cursor: pointer; gap: 8px; align-items: center; border: 1px dashed var(--line); border-radius: 999px; padding: 2px 12px; font-size: 12.5px; color: var(--muted); }
 .ses-fold > summary::-webkit-details-marker { display: none; }
-.ses-fold > summary b { font-weight: 600; color: var(--fg); white-space: nowrap; }
-.ses-fold > summary i { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* the label wraps between words before the excerpt beside it gives way; the time keeps its width */
+.ses-fold > summary b { font-weight: 600; color: var(--fg); flex: 0 1 auto; }
+.ses-fold > summary .ses-mono { flex-shrink: 0; white-space: nowrap; }
+.ses-fold > summary i { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ses-fold pre { margin: 8px 0 0; max-width: 104ch; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; background: var(--code-bg); padding: 8px 10px; border-radius: 4px; }
 .ses-annex { margin-top: 6px; max-width: 104ch; border: 1px solid var(--line); border-top: 2px solid var(--lane); border-radius: 4px; background: var(--panel); }
 .ses-annex-head { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; background: color-mix(in srgb, var(--lane) 6%, transparent); border-bottom: 1px solid var(--line); }
@@ -2029,8 +2031,7 @@ function applySteps(body) {
 
   const fold = (base, label, text) => ({ ...base, kind: "fold", label, text: clip(text) });
 
-  // The fold label for a user-role message the agent was handed, or null for a prompt the person
-  // typed.
+  // The fold label for a message the agent was handed, or null for a prompt the person typed.
   function contextFold(entry, text) {
     const t = text.trim();
     if (entry.subType === "toolInjection") return "Hook · added context";
@@ -2052,6 +2053,8 @@ function applySteps(body) {
   const userItem = (base, entry, text) => {
     const t = text.trim();
     if (entry.subType === "compactSummary") return { ...base, kind: "summary", text: clip(text) };
+    // what the parent agent asked a subagent; shown as the session asking it
+    if (entry.subType === "agentPrompt") return { ...base, kind: "user", text: clip(text) };
     if (t.startsWith("Stop hook feedback:")) return { ...base, kind: "hook", text: clip(text) };
     const label = contextFold(entry, text);
     if (label !== null) return fold(base, label, text);
@@ -2067,7 +2070,8 @@ function applySteps(body) {
       return content.value?.trim() ? { ...base, kind: "thinking", text: clip(content.value), model: entry.model, usage } : null;
     }
     const text = content.value ?? "";
-    if (entry.role === "user") return userItem(base, entry, text);
+    // a person's prompt, or text the harness handed the agent (role harness)
+    if (entry.role !== "agent") return userItem(base, entry, text);
     if (!text.trim()) return null;
     if (entry.model === "<synthetic>") return { ...base, kind: "note", text: `Claude Code: ${text.slice(0, 200)}` };
     return { ...base, kind: "assistant", text: clip(text), model: entry.model, usage };
@@ -2085,8 +2089,6 @@ function applySteps(body) {
         const skills = d.skills ?? [];
         return fold(base, `Skills restored after compaction · ${skills.map((k) => k.name).join(", ")}`, skills.map((k) => k.content).join("\n\n"));
       }
-      case "hook_blocking_error":
-        return { ...base, kind: "hook", text: clip(String(d.blockingError?.blockingError ?? d.blockingError ?? d.content ?? JSON.stringify(d))) };
       default:
         return null;
     }
@@ -2115,18 +2117,20 @@ function applySteps(body) {
 
   // One entry → one record, or null for what the reader never sees (toolResult entries are
   // shown inside their call).
-  const itemOf = (entry, calls, usageByEntry) => {
+  const itemOf = (entry, calls, usageOf) => {
     const base = { key: entry.id, ts: entry.timestamp };
-    const usage = usageByEntry.get(entry.id);
+    const usage = usageOf(entry);
     switch (entry.msgType) {
       case "message":
         return messageItem(base, entry, usage);
       case "toolCall":
         return toolItem(base, entry, calls.get(entry.id), usage);
       case "hookCall":
-        return entry.details?.phase === "context"
-          ? fold(base, `Hook · ${entry.details.hookEvent ?? entry.details.hookName ?? "hook"} added context`, listText(entry.details.additionalContext))
-          : null;
+        if (entry.details?.phase === "context") {
+          return fold(base, `Hook · ${entry.details.hookEvent ?? entry.details.hookName ?? "hook"} added context`, listText(entry.details.additionalContext));
+        }
+        // a blocking hook's reason went back to the agent
+        return entry.details?.type === "hook_blocking_error" ? { ...base, kind: "hook", text: clip(entry.details.reason ?? "") } : null;
       case "localCommand":
         return localCommandItem(base, entry.details);
       case "compaction":
@@ -2144,14 +2148,21 @@ function applySteps(body) {
       EMPTY_TOKENS,
     );
 
-  // One track: the main session, or one subagent. Entries arrive in line order within a track.
-  const trackOf = (entries, calls, usageByEntry) => {
+  // One agent: the main session, or one subagent. Entries arrive in line order within an agent.
+  // A model call's tokens show once, on the first reply text it wrote; the totals add up every
+  // call, those with no text or no block of their own included.
+  const isReplyText = (e) => e.msgType === "message" && e.content?.type === "text" && e.content.value?.trim();
+  const trackOf = (entries, calls, responses) => {
     const stamps = entries.map((e) => e.timestamp).filter(Boolean).sort();
-    const replies = entries.filter((e) => e.msgType === "message" && e.role === "assistant" && e.model && e.model !== "<synthetic>");
+    const byId = new Map(responses.map((r) => [r.id, r]));
+    const first = new Map();
+    for (const e of entries) if (e.responseId && isReplyText(e) && !first.has(e.responseId)) first.set(e.responseId, e.id);
+    const usageOf = (e) => (e.responseId && first.get(e.responseId) === e.id ? byId.get(e.responseId)?.tokens ?? undefined : undefined);
+    const models = responses.map((r) => r.model).filter((m) => m && m !== "<synthetic>");
     return {
-      items: entries.map((e) => itemOf(e, calls, usageByEntry)).filter((it) => it !== null),
-      tokens: sumTokens(entries.map((e) => usageByEntry.get(e.id)).filter(Boolean)),
-      models: [...new Set(replies.map((e) => e.model))],
+      items: entries.map((e) => itemOf(e, calls, usageOf)).filter((it) => it !== null),
+      tokens: sumTokens(responses.map((r) => r.tokens).filter(Boolean)),
+      models: [...new Set(models)],
       first: stamps[0],
       last: stamps.at(-1),
     };
@@ -2160,14 +2171,19 @@ function applySteps(body) {
   // A session's detail → its main log plus one log per subagent, each ready to render.
   const logsOf = (summary, detail, index) => {
     const calls = new Map(detail.toolCalls.map((c) => [c.entryId, c]));
-    const usageByEntry = new Map(detail.tokenUsage.map((u) => [u.entryId, u]));
-    const byTrack = new Map();
-    for (const e of detail.messages) byTrack.set(e.agentId ?? "", [...(byTrack.get(e.agentId ?? "") ?? []), e]);
-    const mainEntries = byTrack.get("") ?? [];
+    const group = (rows) => {
+      const by = new Map();
+      for (const r of rows) by.set(r.agentId, [...(by.get(r.agentId) ?? []), r]);
+      return by;
+    };
+    const byAgent = group(detail.entries);
+    const responsesOf = group(detail.responses);
+    const mainEntries = byAgent.get("main") ?? [];
     const sessionName = `Session ${index + 1}`;
     const key = `s:${summary.id}`;
     const main = {
-      ...trackOf(mainEntries, calls, usageByEntry),
+      ...trackOf(mainEntries, calls, responsesOf.get("main") ?? []),
+      tokensUnavailable: detail.session.tokensUnavailable ?? undefined,
       key, sessionKey: key, sessionName, name: sessionName, isSub: false, lane: "var(--accent)",
       status: detail.session.status, agent: detail.session.agent, kind: `${detail.session.agent} · main`,
       // Both are on the session row; the store sends null when the agent recorded none.
@@ -2177,7 +2193,7 @@ function applySteps(body) {
       fresh: index ? `Started fresh after Session ${index}` : "",
     };
     const subs = detail.subagents.map((s, i) => ({
-      ...trackOf(byTrack.get(s.agentId) ?? [], calls, usageByEntry),
+      ...trackOf(byAgent.get(s.agentId) ?? [], calls, responsesOf.get(s.agentId) ?? []),
       key: `${key}/${s.agentId}`, sessionKey: key, sessionName, isSub: true, lane: LANES[i % LANES.length], status: "ended",
       name: s.description ?? s.agentId, kind: s.agentType ?? "subagent", toolUseId: s.spawnToolUseId,
     }));
@@ -2192,6 +2208,10 @@ function applySteps(body) {
   const views = new Map();
   let pollTimer = null;
   let polling = false;
+  // polls in a row that found no session or failed; QUIET_POLLS of them and the tab stops asking
+  const QUIET_POLLS = 20;
+  let quietPolls = 0;
+  let listFailed = false;
 
   const pane = () => $("#sessionsPane");
   const current = () => logs.find((a) => a.key === state.key);
@@ -2246,8 +2266,12 @@ function applySteps(body) {
       ["Started", a.first ? new Date(a.first).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—"],
       ["Duration", dur(spanOf(a)) || "—"],
       ...(a.cost ? [["Cost", usd(a.cost.totalUsd), "ses-money"]] : []),
-      ["Tokens in", `${num(inTok(a.tokens))} <small>${num(a.tokens.cacheRead)} cached</small>`],
-      ["Tokens out", num(a.tokens.output)],
+      ...(a.tokensUnavailable
+        ? [["Tokens", `not available <small>${esc(a.tokensUnavailable)}</small>`]]
+        : [
+            ["Tokens in", `${num(inTok(a.tokens))} <small>${num(a.tokens.cacheRead)} cached</small>`],
+            ["Tokens out", num(a.tokens.output)],
+          ]),
       ["Tool calls", `${tools(a).length}${failed ? ` <small class="ses-bad">· ${failed} failed</small>` : ""}`],
       ["Messages", msgs(a).length],
       ...(a.isSub ? [] : [["Subagents", a.subagents.length]]),
@@ -2421,9 +2445,14 @@ function applySteps(body) {
     pane().scrollTop = saved.scroll;
   };
 
+  // null for a failed request, a network failure included: the next poll tries again
   const fetchJson = async (path) => {
-    const res = await fetchSignedIn(path);
-    return res.ok ? res.json() : null;
+    try {
+      const res = await fetchSignedIn(path);
+      return res.ok ? await res.json() : null;
+    } catch {
+      return null;
+    }
   };
 
   // Fetches the list, then the whole log of every session that is live or whose stored copy is
@@ -2431,6 +2460,7 @@ function applySteps(body) {
   // fetched again.
   const refresh = async () => {
     const list = await fetchJson(`/api/runs/${encodeURIComponent(runId)}/sessions`);
+    listFailed = list === null;
     if (list === null) {
       $("#sesPanel").innerHTML = `<div class="ses-empty">Could not load this run's sessions.</div>`;
       return;
@@ -2448,18 +2478,31 @@ function applySteps(body) {
   // unknown status (the summary not yet in) counts as going.
   const runGoesOn = () => runStatus === null || ["starting", "running", "blocked"].includes(runStatus);
 
+  // A finished run's sessions are copied on the server's next pass, and a request can fail on a
+  // dropped connection, so an empty or failed list is asked again for a while before the tab
+  // settles on it.
+  const keepPolling = () => {
+    quietPolls = listFailed || summaries.length === 0 ? quietPolls + 1 : 0;
+    return runGoesOn() || summaries.some((s) => s.status === "live") || (quietPolls > 0 && quietPolls < QUIET_POLLS);
+  };
+
   const poll = async () => {
     pollTimer = null;
     if (pane().hidden) return;
     polling = true;
-    await refresh().finally(() => {
+    try {
+      await refresh();
+    } catch {
+      listFailed = true;
+    } finally {
       polling = false;
-    });
-    if (!pane().hidden && (runGoesOn() || summaries.some((s) => s.status === "live"))) pollTimer = setTimeout(poll, POLL_MS);
+    }
+    if (!pane().hidden && keepPolling()) pollTimer = setTimeout(poll, POLL_MS);
   };
 
   const openSessions = () => {
     showView("sessions");
+    quietPolls = 0;
     if (pollTimer === null && !polling) void poll();
   };
 
