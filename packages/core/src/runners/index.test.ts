@@ -151,6 +151,24 @@ describe("test keys", () => {
     expect(bun?.failuresFromLog(decorated)).toEqual(bun?.failuresFromLog(bunLog));
   });
 
+  test("SC9202: a GitHub Actions log, which opens each file as a group, keys the file without the group marker", () => {
+    const grouped = [
+      "2026-11-28T07:29:17.6474669Z ##[endgroup]",
+      "2026-11-28T07:29:17.6475560Z ##[group]packages/sdk/src/state.test.ts:",
+      "2026-11-28T07:29:17.6484476Z error: expect(received).toEqual(expected)",
+      "      at <anonymous> (/home/runner/work/yok/yok/packages/sdk/src/state.test.ts:661:33)",
+      "2026-11-28T07:29:17.6583774Z (fail) storing events through storage > twenty processes each storing ten events [6728.02ms]",
+      "2026-11-28T07:29:17.6584941Z ##[endgroup]",
+      "2026-11-28T07:29:17.6585467Z ##[group]packages/server/src/trigger.test.ts:",
+      "2026-11-28T07:29:17.6586692Z (pass) storage.projects.findOrAddFolder > returns a new project [2.84ms]",
+      "2026-11-28T07:29:17.7035534Z ##[endgroup]",
+    ].join("\n");
+    const keys = pickRunner("", "bun")?.failuresFromLog(grouped) ?? [];
+    expect(keys.map(formatKey)).toEqual([
+      "packages/sdk/src/state.test.ts | storing events through storage > twenty processes each storing ten events",
+    ]);
+  });
+
   test("SC9203: two keys match only when leaf, path and file agree", () => {
     const key = (file: string | null, path: readonly string[] | null, leaf = "leaf"): TestKey => ({
       file,

@@ -1,6 +1,7 @@
 import { cleanLog, quote, type Runner, type TestKey, uniqueKeys } from "./index.ts";
 
-const FILE_LINE = /^(\S+\.[cm]?[jt]sx?):$/;
+// Under GitHub Actions bun opens each file as a log group: "##[group]a.test.ts:".
+const FILE_LINE = /^(?:##\[group\])?(\S+\.[cm]?[jt]sx?):$/;
 const FAIL_LINE = /^\(fail\) (.+?)(?: \[[\d.]+m?s\])?(?: \(attempt \d+\))?$/;
 const RECAP = /^\d+ tests? failed:$/;
 
