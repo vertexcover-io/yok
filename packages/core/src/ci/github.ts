@@ -252,8 +252,9 @@ const jobLog = (gh: GhRun, repo: string, jobId: number): Result<string> =>
 const stepLog = (log: string, step: CiStep): string => {
   const lines = cleanLog(log);
   const marker = `##[group]Run ${step.run.split("\n")[0]?.trim() ?? ""}`;
-  const start = lines.findIndex((line) => line.startsWith(marker));
-  if (start === -1) return log;
+  const start = lines.findIndex((line) => line.trimEnd() === marker);
+  // another step's log would name its failures as this step's
+  if (start === -1) return "";
   const end = lines.findIndex((line, index) => index > start && line.startsWith("##[group]Run "));
   return lines.slice(start, end === -1 ? undefined : end).join("\n");
 };

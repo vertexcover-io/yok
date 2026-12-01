@@ -138,6 +138,20 @@ describe("github provider", () => {
     expect(github.stepLog(LOG, step)).toBe("##[group]Run bun install\ninstalled 4 packages");
   });
 
+  test("a step's log is the part whose marker is its whole first line, and none without a marker", () => {
+    const log = [
+      "2026-12-01T10:00:00.0000000Z ##[group]Run bun run test:e2e",
+      "2026-12-01T10:00:01.0000000Z (fail) e2e > opens",
+      "2026-12-01T10:00:02.0000000Z ##[group]Run bun run test",
+      "2026-12-01T10:00:03.0000000Z (fail) unit > adds",
+    ].join("\n");
+    const step = (run: string) => ({ workflow: "w", job: "j", step: `Run ${run}`, run, cwd: "." });
+    expect(github.stepLog(log, step("bun run test"))).toBe(
+      "##[group]Run bun run test\n(fail) unit > adds",
+    );
+    expect(github.stepLog(log, step("bun test"))).toBe("");
+  });
+
   test("more runs or pull requests than GitHub returns is an error, not a short list", () => {
     const pageCalls: string[] = [];
     const full: GhRun = (args) => {
