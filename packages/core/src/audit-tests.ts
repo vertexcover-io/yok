@@ -226,7 +226,7 @@ const findCommands = async (
 
 // Every line saves the command's output, then "EXIT_CODE SECONDS" in exit, whatever happened.
 const runLine = (cwd: string, command: string, out: string): string =>
-  `mkdir -p ${quote(out)} && cd ${quote(cwd)} && s=$(date +%s) && (${command}) > ${quote(join(out, "output.log"))} 2>&1; echo "$? $(($(date +%s) - s))" > ${quote(join(out, "exit"))}`;
+  `s=$(date +%s); mkdir -p ${quote(out)} && cd ${quote(cwd)} && (${command}) > ${quote(join(out, "output.log"))} 2>&1; echo "$? $(($(date +%s) - s))" > ${quote(join(out, "exit"))}`;
 
 const planCommand = (
   repoDir: string,
@@ -337,11 +337,13 @@ type RunRead = Readonly<{
 const readRun = (folder: string): RunRead => {
   const exit = join(folder, "exit");
   const report = join(folder, "report.xml");
-  const seconds = existsSync(exit)
-    ? Number(readFileSync(exit, "utf8").trim().split(/\s+/)[1])
-    : Number.NaN;
+  const [code, seconds] = existsSync(exit)
+    ? readFileSync(exit, "utf8").trim().split(/\s+/).map(Number)
+    : [];
+  // a command that failed without a report never ran its suite, so its time says nothing
+  const ran = code === 0 || existsSync(report);
   return {
-    seconds: Number.isFinite(seconds) ? seconds : null,
+    seconds: ran && seconds !== undefined && Number.isFinite(seconds) ? seconds : null,
     cases: existsSync(report) ? readJunit(readFileSync(report, "utf8")) : null,
   };
 };

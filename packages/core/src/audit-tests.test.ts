@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,6 +82,20 @@ describe("planTests", () => {
     const none = tempRepo({ "package.json": JSON.stringify({ scripts: { lint: "biome check" } }) });
     const [c] = (await plan(none)).repos;
     expect([c?.source, c?.commands]).toEqual(["none", []]);
+  });
+
+  test("a run line whose cwd is missing writes its failure with a few seconds, not the epoch's", async () => {
+    const dir = tempRepo({
+      "orchestrate.config.yaml":
+        "version: 2\ntests:\n  commands:\n    - name: api\n      run: bun test\n      cwd: missing\n",
+    });
+    const [command] = (await plan(dir)).repos[0]?.commands ?? [];
+    execFileSync("sh", ["-c", command?.lines[0] ?? "false"]);
+    const [code, seconds] = readFileSync(join(command?.folder ?? "", "run1", "exit"), "utf8")
+      .trim()
+      .split(" ");
+    expect(code).not.toBe("0");
+    expect(Number(seconds)).toBeLessThan(60);
   });
 });
 
@@ -221,6 +236,23 @@ describe("sortTests", () => {
       },
     ]);
     expect([repo?.seconds, repo?.coverage]).toEqual([8, 71.5]);
+  });
+
+  test("a run that failed without a report is not timed, while a failing suite that wrote one keeps its time", () => {
+    const { testPlan } = sortFixture(
+      { main: [passing, passing, passing], hooks: [null, null, null], script: [null] },
+      { main: "1 7", hooks: "127 0", script: "1 3" },
+    );
+    const [repo] = sortTests({
+      plan: testPlan,
+      tests: { repos: [{ repo: "yok", ...REPLY }] },
+      health: NO_HEALTH,
+    }).repos;
+    expect(repo?.commands.map((c) => [c.name, c.seconds])).toEqual([
+      ["main", 7],
+      ["hooks", null],
+      ["script", null],
+    ]);
   });
 
   test("SC9204: a flaky nested test carries its key beside the file and name that make its id", () => {
