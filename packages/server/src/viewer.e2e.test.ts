@@ -2075,6 +2075,7 @@ describe("sessions tab in a browser", () => {
       version: "test",
       startedAt: 0,
       stopping: new AbortController().signal,
+      now: () => new Date(),
       git: createGit(),
       checkCheckout: async () => {
         throw new Error("unused");

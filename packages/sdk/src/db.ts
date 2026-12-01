@@ -5,12 +5,13 @@ import { basename } from "node:path";
 import type { Result } from "./contracts.ts";
 import m0000 from "./migrations/0000_init.sql" with { type: "text" };
 import m0001 from "./migrations/0001_sign_in_gate.sql" with { type: "text" };
+import m0002 from "./migrations/0002_audits.sql" with { type: "text" };
 import s0000 from "./sessions-migrations/0000_session_logs.sql" with { type: "text" };
 
 export const MIN_SQLITE = "3.38.0";
 
 // Every file drizzle-kit wrote to migrations/, in its number order; a test checks none is missing.
-export const MIGRATIONS: readonly string[] = [m0000, m0001];
+export const MIGRATIONS: readonly string[] = [m0000, m0001, m0002];
 
 // The same for sessions.db, from sessions-migrations/.
 export const SESSION_MIGRATIONS: readonly string[] = [s0000];

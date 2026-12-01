@@ -8,6 +8,7 @@ import type { IStorage } from "./repositories.ts";
 import * as tables from "./schema.ts";
 import type { ISessionStore } from "./session-store.ts";
 import * as sessionTables from "./sessions-schema.ts";
+import { auditRepository } from "./storage/audits.ts";
 import { commentRepository } from "./storage/comments.ts";
 import { projectRepository } from "./storage/projects.ts";
 import { runRepository } from "./storage/runs.ts";
@@ -23,6 +24,7 @@ const sqliteStorage = (sqlite: Database): IStorage => {
     projects: projectRepository(db),
     comments: commentRepository(db),
     triggers: triggerRepository(db),
+    audits: auditRepository(db),
     close: async () => sqlite.close(),
   };
 };
