@@ -44,6 +44,8 @@ const AuditTestSchema = z.strictObject({
   command: NonEmptyStringSchema,
   file: NonEmptyStringSchema,
   name: NonEmptyStringSchema,
+  // file | outer > inner > leaf: the name CI logs and local reports share, for matching only
+  key: NonEmptyStringSchema,
 });
 
 const AuditTestsRepoShape = z.strictObject({

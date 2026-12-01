@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.13.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/fx
+collected 8 items
+
+ptest/test_a.py .F.s                                                     [ 50%]
+ptest/test_b.py ...s                                                     [100%]
+
+=================================== FAILURES ===================================
+_____________________________ TestOuter.test_leaf ______________________________
+
+self = <test_a.TestOuter object at 0x10688d590>
+
+    def test_leaf(self):
+>       assert 1 == 2
+E       assert 1 == 2
+
+ptest/test_a.py:8: AssertionError
+=========================== short test summary info ============================
+FAILED ptest/test_a.py::TestOuter::test_leaf - assert 1 == 2
+==================== 1 failed, 5 passed, 2 skipped in 0.02s ====================

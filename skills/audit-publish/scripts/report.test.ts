@@ -14,8 +14,20 @@ const testsOf = (repo: string, overrides: Partial<AuditTestsRepo> = {}): AuditTe
   coverage: 81.5,
   coverageChanged: 70,
   flaky: [
-    { command: "test", file: "a.test.ts", name: "one", runs: ["pass", "fail", "pass"] },
-    { command: "test", file: "a.test.ts", name: "two", runs: ["fail", "pass", "pass"] },
+    {
+      command: "test",
+      file: "a.test.ts",
+      name: "one",
+      key: "a.test.ts | one",
+      runs: ["pass", "fail", "pass"],
+    },
+    {
+      command: "test",
+      file: "a.test.ts",
+      name: "two",
+      key: "a.test.ts | two",
+      runs: ["fail", "pass", "pass"],
+    },
   ],
   failing: [],
   slow: [],
@@ -86,6 +98,11 @@ describe("buildReport", () => {
     ).toEqual([8, 3, 1]);
     expect(report.results).toHaveLength(3);
     expect(report.status).toBe("complete");
+  });
+
+  test("SC9204: a flaky test carrying a key still parses and counts as flaky", () => {
+    const report = buildReport(inputOf());
+    expect(metricOf(report.metrics, "flakyTests")?.value).toBe(2);
   });
 
   test("SC18: a test type nothing marks is not_measured with its reason and the audit stays complete", () => {

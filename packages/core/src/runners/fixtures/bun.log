@@ -1,0 +1,35 @@
+bun test v1.4.5 (a7733435c)
+
+a.test.ts:
+1 | import { describe, expect, test } from "bun:test";
+2 | test("top", () => {});
+3 | describe("outer", () => { describe("inner", () => {
+4 |   test("leaf", () => { expect(1).toBe(2); });
+                                     ^
+error: expect(received).toBe(expected)
+
+Expected: 2
+Received: 1
+
+      at <anonymous> (/tmp/fx/a.test.ts:4:34)
+(fail) outer > inner > leaf [0.15ms]
+
+b.test.ts:
+1 | import { describe, expect, test } from "bun:test";
+2 | test("top", () => {});
+3 | describe("outer", () => { describe("inner", () => {
+4 |   test("leaf", () => { expect(1).toBe(2); });
+                                     ^
+error: expect(received).toBe(expected)
+
+Expected: 2
+Received: 1
+
+      at <anonymous> (/tmp/fx/b.test.ts:4:34)
+(fail) outer > inner > leaf [0.04ms]
+
+ 4 pass
+ 2 skip
+ 2 fail
+ 2 expect() calls
+Ran 8 tests across 2 files. [3.00ms]

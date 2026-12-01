@@ -1,0 +1,50 @@
+✔ top (0.41975ms)
+▶ outer
+  ▶ inner
+    ✖ leaf (1.017666ms)
+    ✔ ok (0.061083ms)
+    ﹣ skipped (0.049041ms) # SKIP
+  ✖ inner (1.277916ms)
+✖ outer (1.433625ms)
+✔ top (0.410792ms)
+▶ outer
+  ▶ inner
+    ✔ leaf (0.554209ms)
+    ✔ ok (0.083667ms)
+    ﹣ skipped (0.059208ms) # SKIP
+  ✔ inner (0.871708ms)
+✔ outer (1.021333ms)
+ℹ tests 8
+ℹ suites 4
+ℹ pass 5
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 61.083083
+
+✖ failing tests:
+
+test at a.test.mjs:5:3
+✖ leaf (1.017666ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (file:///tmp/fx/a.test.mjs:5:31)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at node:internal/test_runner/test:1514:71
+      at node:internal/per_context/primordials:483:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:451:29)
+      at node:internal/per_context/primordials:483:9
+      at Array.map (<anonymous>) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

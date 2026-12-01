@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="node" tests="8" failures="1">
+    <testcase file="a.test.mjs" classname="" name="top" time="0.00041766599999999997"/>
+    <testcase file="a.test.mjs" classname="outer &gt; inner" name="leaf" time="0.001112583"><failure message="Expected values to be strictly equal:">Expected values to be strictly equal:
+
+1 !== 2
+</failure></testcase>
+    <testcase file="a.test.mjs" classname="outer &gt; inner" name="ok" time="0.00008520899999999999"/>
+    <testcase file="a.test.mjs" classname="outer &gt; inner" name="skipped" time="0.0000635"><skipped/></testcase>
+    <testcase file="b.test.mjs" classname="" name="top" time="0.000441625"/>
+    <testcase file="b.test.mjs" classname="outer &gt; inner" name="leaf" time="0.0005689170000000001"/>
+    <testcase file="b.test.mjs" classname="outer &gt; inner" name="ok" time="0.00008475"/>
+    <testcase file="b.test.mjs" classname="outer &gt; inner" name="skipped" time="0.000059542"><skipped/></testcase>
+  </testsuite>
+</testsuites>

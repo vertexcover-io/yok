@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites><testsuite name="unittest" tests="6" failures="1" errors="0"><testcase file="pkg/test_a.py" classname="Outer" name="test_leaf" time="0.000411"><failure message="Traceback (most recent call last):">Traceback (most recent call last):
+  File "/tmp/fx/pkg/test_a.py", line 5, in test_leaf
+    self.assertEqual(1, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^
+AssertionError: 1 != 2
+</failure></testcase><testcase file="pkg/test_a.py" classname="Outer" name="test_ok" time="0.000015" /><testcase file="pkg/test_a.py" classname="Outer" name="test_skipped" time="0.000006"><skipped message="later">later</skipped></testcase><testcase file="pkg/test_b.py" classname="Outer" name="test_leaf" time="0.000013" /><testcase file="pkg/test_b.py" classname="Outer" name="test_ok" time="0.000008" /><testcase file="pkg/test_b.py" classname="Outer" name="test_skipped" time="0.000004"><skipped message="later">later</skipped></testcase></testsuite></testsuites>

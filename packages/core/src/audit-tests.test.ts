@@ -204,12 +204,39 @@ describe("sortTests", () => {
       seconds: 4,
     });
     expect(repo?.failing).toEqual([
-      { command: "main", file: "f.test.ts", name: "y", message: "nope" },
+      { command: "main", file: "f.test.ts", name: "y", key: "f.test.ts | y", message: "nope" },
     ]);
     expect(repo?.flaky).toEqual([
-      { command: "main", file: "f.test.ts", name: "z", runs: ["pass", "fail", "pass"] },
+      {
+        command: "main",
+        file: "f.test.ts",
+        name: "z",
+        key: "f.test.ts | z",
+        runs: ["pass", "fail", "pass"],
+      },
     ]);
     expect([repo?.seconds, repo?.coverage]).toEqual([8, 71.5]);
+  });
+
+  test("SC9204: a flaky nested test carries its key beside the file and name that make its id", () => {
+    const nested = (outcome: "pass" | "fail") =>
+      `<testsuites><testsuite name="a.test.ts" file="a.test.ts"><testcase name="leaf" classname="inner &gt; outer" time="1">${
+        outcome === "fail" ? '<failure message="nope"/>' : ""
+      }</testcase></testsuite></testsuites>`;
+    const { testPlan } = sortFixture({
+      main: [nested("pass"), nested("fail"), nested("pass")],
+      hooks: [passing, passing, passing],
+      script: [null, null, null],
+    });
+    const [repo] = sortTests({
+      plan: testPlan,
+      tests: { repos: [{ repo: "yok", ...REPLY }] },
+    }).repos;
+    expect(repo?.flaky[0]).toMatchObject({
+      file: "a.test.ts",
+      name: "leaf",
+      key: "a.test.ts | outer > inner > leaf",
+    });
   });
 
   test("SC9109: a run without a report is an error and a skipped command is counted out", () => {

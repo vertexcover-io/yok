@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="2" tests="8" time="0.030" timestamp="2026-12-01T22:00:18.022839+05:30" hostname="host"><testcase classname="ptest.test_a" name="test_top" file="ptest/test_a.py" line="2" time="0.000" /><testcase classname="ptest.test_a.TestOuter" name="test_leaf" file="ptest/test_a.py" line="6" time="0.000"><failure message="assert 1 == 2">self = &lt;test_a.TestOuter object at 0x10ae816d0&gt;
+
+    def test_leaf(self):
+&gt;       assert 1 == 2
+E       assert 1 == 2
+
+ptest/test_a.py:8: AssertionError</failure></testcase><testcase classname="ptest.test_a.TestOuter" name="test_ok" file="ptest/test_a.py" line="8" time="0.000" /><testcase classname="ptest.test_a.TestOuter" name="test_skipped" file="ptest/test_a.py" line="10" time="0.000"><skipped type="pytest.skip" message="later">/tmp/fx/ptest/test_a.py:11: later</skipped></testcase><testcase classname="ptest.test_b" name="test_top" file="ptest/test_b.py" line="2" time="0.000" /><testcase classname="ptest.test_b.TestOuter" name="test_leaf" file="ptest/test_b.py" line="6" time="0.000" /><testcase classname="ptest.test_b.TestOuter" name="test_ok" file="ptest/test_b.py" line="8" time="0.000" /><testcase classname="ptest.test_b.TestOuter" name="test_skipped" file="ptest/test_b.py" line="10" time="0.000"><skipped type="pytest.skip" message="later">/tmp/fx/ptest/test_b.py:11: later</skipped></testcase></testsuite></testsuites>

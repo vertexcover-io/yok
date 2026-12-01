@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="8" failures="1" errors="0" time="0.008237207">
+    <testsuite name="a.test.ts" timestamp="2026-12-01T16:30:00.127Z" hostname="host" tests="4" failures="1" errors="0" skipped="1" time="0.005930791">
+        <testcase classname="a.test.ts" name="top" time="0.0008695">
+        </testcase>
+        <testcase classname="a.test.ts" name="outer &gt; inner &gt; leaf" time="0.004011208">
+            <failure message="expected 1 to be 2 // Object.is equality" type="AssertionError">
+AssertionError: expected 1 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 1
+
+ ❯ a.test.ts:4:34
+            </failure>
+        </testcase>
+        <testcase classname="a.test.ts" name="outer &gt; inner &gt; ok" time="0.000110291">
+        </testcase>
+        <testcase classname="a.test.ts" name="outer &gt; inner &gt; skipped" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+    <testsuite name="b.test.ts" timestamp="2026-12-01T16:30:00.132Z" hostname="host" tests="4" failures="0" errors="0" skipped="1" time="0.002306416">
+        <testcase classname="b.test.ts" name="top" time="0.000904416">
+        </testcase>
+        <testcase classname="b.test.ts" name="outer &gt; inner &gt; leaf" time="0.0002845">
+        </testcase>
+        <testcase classname="b.test.ts" name="outer &gt; inner &gt; ok" time="0.000083584">
+        </testcase>
+        <testcase classname="b.test.ts" name="outer &gt; inner &gt; skipped" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+</testsuites>

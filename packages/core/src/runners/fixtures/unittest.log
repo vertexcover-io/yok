@@ -1,0 +1,14 @@
+F.s..s
+======================================================================
+FAIL: test_leaf (pkg.test_a.Outer.test_leaf)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/fx/pkg/test_a.py", line 5, in test_leaf
+    self.assertEqual(1, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^
+AssertionError: 1 != 2
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.000s
+
+FAILED (failures=1, skipped=2)

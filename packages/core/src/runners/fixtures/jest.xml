@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="jest tests" tests="8" failures="1" errors="0" time="0.401">
+  <testsuite name="undefined" errors="0" failures="0" skipped="1" timestamp="2026-12-01T16:29:58" time="0.154" tests="4">
+    <testcase classname="b.test.js" name=" &gt; top" time="0.002">
+    </testcase>
+    <testcase classname="b.test.js" name="outer &gt; inner &gt; leaf" time="0.001">
+    </testcase>
+    <testcase classname="b.test.js" name="outer &gt; inner &gt; ok" time="0">
+    </testcase>
+    <testcase classname="b.test.js" name="outer &gt; inner &gt; skipped" time="0">
+      <skipped/>
+    </testcase>
+  </testsuite>
+  <testsuite name="undefined" errors="0" failures="1" skipped="1" timestamp="2026-12-01T16:29:58" time="0.165" tests="4">
+    <testcase classname="a.test.js" name=" &gt; top" time="0.002">
+    </testcase>
+    <testcase classname="a.test.js" name="outer &gt; inner &gt; leaf" time="0.002">
+      <failure>Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 2
+Received: 1
+    at Object.toBe (/tmp/fx/jt/a.test.js:4:34)
+    at new Promise (&lt;anonymous&gt;)
+    at processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at runTestInternal (/tmp/fx/node_modules/jest-runner/build/testWorker.js:247:16)
+    at runTest (/tmp/fx/node_modules/jest-runner/build/testWorker.js:315:7)
+    at Object.worker (/tmp/fx/node_modules/jest-runner/build/testWorker.js:479:12)</failure>
+    </testcase>
+    <testcase classname="a.test.js" name="outer &gt; inner &gt; ok" time="0">
+    </testcase>
+    <testcase classname="a.test.js" name="outer &gt; inner &gt; skipped" time="0">
+      <skipped/>
+    </testcase>
+  </testsuite>
+</testsuites>

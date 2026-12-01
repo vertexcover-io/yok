@@ -11,7 +11,14 @@ import {
 import * as z from "zod";
 import { CI_PROVIDERS, type CiStep } from "./ci/index.ts";
 import { type JunitCase, readJunit } from "./junit.ts";
-import { pickRunner, quote, type Runner, type RunnerHelpers } from "./runners/index.ts";
+import {
+  formatKey,
+  pickRunner,
+  quote,
+  type Runner,
+  type RunnerHelpers,
+  type TestKey,
+} from "./runners/index.ts";
 
 const RUNS = 3;
 // A script that calls a script that calls ... stops here; a loop in package.json would not.
@@ -337,6 +344,7 @@ type Tested = Readonly<{
   command: string;
   file: string;
   name: string;
+  key: TestKey;
   type: (typeof TEST_TYPES)[number];
   outcomes: readonly Outcome[];
   message: string;
@@ -361,6 +369,7 @@ const collectTests = (
   command: PlannedCommand,
   runs: readonly RunRead[],
 ): readonly Tested[] => {
+  const runner = pickRunner(command.run, command.runner ?? undefined);
   const byId = new Map<string, Tested>();
   runs.forEach((run, index) => {
     for (const test of run.cases ?? []) {
@@ -370,6 +379,7 @@ const collectTests = (
         command: command.name,
         file,
         name: test.name,
+        key: { file, ...(runner?.keyFromReport(test) ?? { path: [], leaf: test.name }) },
         type: typeOf(file, command, repo.typeGlobs),
         outcomes: runs.map(() => "missing" as Outcome),
         message: "",
@@ -479,10 +489,22 @@ const sortRepo = (repo: TestPlan["repos"][number], reply: Reply | undefined): Au
     coverageChanged: reply?.coverageChanged ?? null,
     flaky: allTests
       .filter((test) => test.outcomes.includes("fail") && test.outcomes.includes("pass"))
-      .map(({ command, file, name, outcomes }) => ({ command, file, name, runs: [...outcomes] })),
+      .map(({ command, file, name, key, outcomes }) => ({
+        command,
+        file,
+        name,
+        key: formatKey(key),
+        runs: [...outcomes],
+      })),
     failing: allTests
       .filter((test) => test.outcomes.every((outcome) => outcome === "fail"))
-      .map(({ command, file, name, message }) => ({ command, file, name, message })),
+      .map(({ command, file, name, key, message }) => ({
+        command,
+        file,
+        name,
+        key: formatKey(key),
+        message,
+      })),
     slow: measured.flatMap((item) => slowFiles(item.tests)),
     notMeasured,
     errors: [...(reply?.errors ?? []), ...measured.flatMap((item) => item.missing)],

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="8" assertions="2" failures="2" skipped="2" time="0.005506">
+  <testsuite name="a.test.ts" file="a.test.ts" tests="4" assertions="1" failures="1" skipped="1" time="0.001147" hostname="host">
+    <testcase name="top" classname="" time="0.000006" file="a.test.ts" line="2" assertions="0" />
+    <testsuite name="outer" file="a.test.ts" line="3" tests="3" assertions="1" failures="1" skipped="1" time="0" hostname="host">
+      <testsuite name="inner" file="a.test.ts" line="3" tests="3" assertions="1" failures="1" skipped="1" time="0" hostname="host">
+        <testcase name="leaf" classname="inner &gt; outer" time="0.000145" file="a.test.ts" line="4" assertions="1">
+          <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 2&#10;Received: 1&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 2&#10;Received: 1&#10;&#10;      at a.test.ts:4:34&#10;</failure>
+        </testcase>
+        <testcase name="ok" classname="inner &gt; outer" time="0.000003" file="a.test.ts" line="5" assertions="0" />
+        <testcase name="skipped" classname="inner &gt; outer" time="0" file="a.test.ts" line="6" assertions="0">
+          <skipped />
+        </testcase>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+  <testsuite name="b.test.ts" file="b.test.ts" tests="4" assertions="1" failures="1" skipped="1" time="0.000154" hostname="host">
+    <testcase name="top" classname="" time="0" file="b.test.ts" line="2" assertions="0" />
+    <testsuite name="outer" file="b.test.ts" line="3" tests="3" assertions="1" failures="1" skipped="1" time="0" hostname="host">
+      <testsuite name="inner" file="b.test.ts" line="3" tests="3" assertions="1" failures="1" skipped="1" time="0" hostname="host">
+        <testcase name="leaf" classname="inner &gt; outer" time="0.000038" file="b.test.ts" line="4" assertions="1">
+          <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 2&#10;Received: 1&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 2&#10;Received: 1&#10;&#10;      at b.test.ts:4:34&#10;</failure>
+        </testcase>
+        <testcase name="ok" classname="inner &gt; outer" time="0.000001" file="b.test.ts" line="5" assertions="0" />
+        <testcase name="skipped" classname="inner &gt; outer" time="0" file="b.test.ts" line="6" assertions="0">
+          <skipped />
+        </testcase>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>
