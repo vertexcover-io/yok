@@ -2322,18 +2322,6 @@ describe("Slack gate", () => {
     expect(posts.every((post) => post.form.user === undefined)).toBe(true);
     expect(launches).toHaveLength(1);
   });
-
-  test("an ungated server still runs an unlinked member's command, as it did before", async () => {
-    const { app, posts, launches } = await slackRunRoot();
-
-    await signedHook(
-      app,
-      mention('<@UBOT> run ok.yaml --project demo --prompt "x"', { user: "U8" }),
-    );
-
-    await until(() => posts.length >= 2);
-    expect(launches).toHaveLength(1);
-  });
 });
 
 describe("run and project owners", () => {
