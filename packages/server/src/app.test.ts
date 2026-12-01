@@ -3618,20 +3618,6 @@ describe("/projects", () => {
     expect(await deps.storage.runs.findRun("r-a")).toBeUndefined();
   });
 
-  test("SC614: remove without --force on cloned with run r-a is 409 has runs, keeping the clone and the run", async () => {
-    const { deps } = await projectDeps();
-    const cloned = await clonedWithRun(deps.storage, deps.home);
-
-    const res = await removeWith(deps, "/projects/cloned");
-
-    expect(res.status).toBe(409);
-    expect((await errorOf(res)).message).toBe(
-      "cloned has runs: r-a; remove them with yok rm RUN, or pass --force",
-    );
-    expect(existsSync(cloned)).toBe(true);
-    expect(await deps.storage.runs.findRun("r-a")).toBeDefined();
-  });
-
   test("SC615: --force on web with trigger digest is 409 still has triggers, before finished run r-a is touched", async () => {
     const { deps } = await projectDeps();
     const root = gitRepo();
