@@ -15,6 +15,7 @@ import {
   type AuditResultEventDraft,
   type AuditRun,
   type AuditStart,
+  AuditTestsSchema,
   TEST_AUDIT_METRIC_NAMES,
   TEST_AUDIT_METRICS,
   TEST_AUDIT_PROBLEM_TYPES,
@@ -174,6 +175,44 @@ describe("test-audit names", () => {
       if (info.unit === "percent") expect(info.limit).toBeLessThanOrEqual(100);
     }
     expect([...TEST_AUDIT_PROBLEM_TYPES]).toEqual(["duplicates", "flaky", "slow", "failing"]);
+  });
+});
+
+describe("AuditTestsSchema", () => {
+  const repo = {
+    repo: "web",
+    commands: [],
+    tests: { all: null, unit: null, integration: null, e2e: null },
+    seconds: null,
+    coverage: null,
+    coverageChanged: null,
+    flaky: [],
+    failing: [],
+    slow: [],
+    errors: [],
+  };
+  const reasons = {
+    all: "no report",
+    unit: "no report",
+    integration: "no report",
+    e2e: "no report",
+    seconds: "no report",
+    coverage: "no report",
+    coverageChanged: "no report",
+  };
+
+  test("a repo whose every null value has its reason is accepted", () => {
+    expect(AuditTestsSchema.safeParse({ repos: [{ ...repo, notMeasured: reasons }] }).success).toBe(
+      true,
+    );
+  });
+
+  test("a null value without a reason in notMeasured is refused", () => {
+    const { seconds: _, ...withoutSeconds } = reasons;
+    const parsed = AuditTestsSchema.safeParse({
+      repos: [{ ...repo, notMeasured: withoutSeconds }],
+    });
+    expect(parsed.error?.issues[0]?.message).toBe("every null value has its reason in notMeasured");
   });
 });
 

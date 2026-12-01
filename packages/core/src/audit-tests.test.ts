@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HealthRepo } from "@yok/sdk";
+import { AuditTestsSchema, type HealthRepo } from "@yok/sdk";
 import { expandCommand, planTests, sortTests, type TestPlan } from "./audit-tests.ts";
 
 const HELPERS = { unittest: "/h/unittest_junit.py", nodeReporter: "/h/node_junit.mjs" };
@@ -344,6 +344,34 @@ describe("sortTests", () => {
       { file: "big.test.ts", seconds: 10, share: 10 / 11.2 },
       { file: "e2e/a.test.ts", seconds: 1, share: 1 / 11.2 },
     ]);
+  });
+
+  test("sortTests' output for reported, unreported and skipped commands passes AuditTestsSchema", () => {
+    const reported = sortFixture({
+      main: [passing, passing, passing],
+      hooks: [passing, passing, passing],
+      script: [null, null, null],
+    }).testPlan;
+    const unreported = sortFixture({
+      main: [null, null, null],
+      hooks: [null, null, null],
+      script: [null, null, null],
+    }).testPlan;
+    const skipAll = ["main", "hooks", "script"].map((command) => ({ command, reason: "no" }));
+    const outputs = [
+      sortTests({
+        plan: reported,
+        tests: { repos: [{ repo: "yok", ...REPLY }] },
+        health: NO_HEALTH,
+      }),
+      sortTests({ plan: unreported, tests: { repos: [] }, health: NO_HEALTH }),
+      sortTests({
+        plan: reported,
+        tests: { repos: [{ repo: "yok", ...REPLY, skipped: skipAll }] },
+        health: NO_HEALTH,
+      }),
+    ];
+    for (const output of outputs) expect(AuditTestsSchema.safeParse(output).error).toBeUndefined();
   });
 
   test("SC9204: a flaky nested test carries its key beside the file and name that make its id", () => {
