@@ -2858,6 +2858,10 @@ describe("Health on the audits page in a browser", () => {
       expect(await page.locator("#drawer .card").count()).toBe(0);
       expect(await page.locator("circle.pick[data-picked]").count()).toBe(1);
       expect(await page.locator("circle.pick").first().getAttribute("data-picked")).toBe("");
+      const outline = await page
+        .locator("circle.pick[data-picked]")
+        .evaluate((circle) => getComputedStyle(circle).stroke);
+      expect(outline).not.toBe("none");
 
       await page.keyboard.press("Escape");
       await page.selectOption("#run", { index: 0 });
