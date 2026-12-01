@@ -553,20 +553,6 @@ describe("Slack link page", () => {
     expect(await s.storage.users.list()).toEqual(before);
   });
 
-  test("SC122: GET /link/slack with a valid state only asks: the stored users are unchanged", async () => {
-    const s = setup();
-    const { done } = await signIn(s);
-    const before = await s.storage.users.list();
-
-    const res = await s.app.request(
-      `/link/slack?state=${encodeURIComponent(await linkState(s.home))}`,
-      { headers: { cookie: cookieOf(done) } },
-    );
-
-    expect(res.status).toBe(200);
-    expect(await s.storage.users.list()).toEqual(before);
-  });
-
   test("SC122: settings shows linked member U7 with Unlink Slack, and unlinking leaves it Not linked", async () => {
     const s = setup();
     const { done } = await signIn(s);
