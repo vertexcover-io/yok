@@ -81,7 +81,8 @@ const findTestSteps = async (provider: CiProvider, repoDir: string): Promise<rea
   });
 
 type Try = Readonly<{
-  result: HealthPr["result"];
+  // unreadable: GitHub failed to answer, so the repo cannot be measured
+  result: HealthPr["result"] | "unreadable";
   reason: string | null;
   // null: red, and the log named no test
   failed: readonly TestKey[] | null;
@@ -98,10 +99,23 @@ type Context = Readonly<{
 
 const notChecked = (reason: string): Try => ({ result: "not_checked", reason, failed: [] });
 
+// GitHub keeps a run's jobs and logs for a limited time; an expired one is not a failed read.
+const EXPIRED = /HTTP 4(?:04|10)\b/;
+
+const unreadable = (error: string): Try => ({
+  result: "unreadable",
+  reason: `GitHub could not be read: ${error}`,
+  failed: [],
+});
+
 // The failing test steps' logs, read for their test names; a red with no names is still red.
 const readFailures = (context: Context, run: CiRun, attempt: number): Try => {
   const jobs = context.provider.jobs(context.gh, context.repo, run.id, attempt);
-  if (!jobs.ok) return notChecked(`GitHub could not be read: ${jobs.error}`);
+  if (!jobs.ok) {
+    return EXPIRED.test(jobs.error)
+      ? notChecked(`GitHub could not be read: ${jobs.error}`)
+      : unreadable(jobs.error);
+  }
   const findTest = (name: string) => context.steps.find((test) => test.step.step === name);
   const failedTests = jobs.value.flatMap((job) =>
     job.steps.flatMap((step) => {
@@ -119,12 +133,19 @@ const readFailures = (context: Context, run: CiRun, attempt: number): Try => {
       ? { result: "green", reason: "the tests passed; a later step failed", failed: [] }
       : notChecked("the tests never ran: an earlier step failed");
   }
-  const keys = failedTests.flatMap(({ job, test }) => {
-    const log = context.provider.jobLog(context.gh, context.repo, job.id);
-    if (!log.ok) return [];
-    const part = context.provider.stepLog(log.value, test.step);
-    return test.runners.flatMap((runner) => runner.failuresFromLog(part));
-  });
+  const logs = failedTests.map(({ job, test }) => ({
+    test,
+    log: context.provider.jobLog(context.gh, context.repo, job.id),
+  }));
+  const unread = logs.flatMap(({ log }) => (log.ok || EXPIRED.test(log.error) ? [] : [log.error]));
+  if (unread[0] !== undefined) return unreadable(unread[0]);
+  const keys = logs.flatMap(({ test, log }) =>
+    log.ok
+      ? test.runners.flatMap((runner) =>
+          runner.failuresFromLog(context.provider.stepLog(log.value, test.step)),
+        )
+      : [],
+  );
   return { result: "red", reason: null, failed: keys.length === 0 ? null : uniqueKeys(keys) };
 };
 
@@ -283,6 +304,10 @@ const checkRepo = async (
   const testRuns = runs.value.filter((run) => workflows.has(run.workflow));
   const context: Context = { gh, provider, repo: ready.value, steps, tries: new Map() };
   const checked = merged.map((pr) => checkPr(context, pr, testRuns));
+  const failedRead = [...context.tries.values()].find((read) => read.result === "unreadable");
+  if (failedRead !== undefined) {
+    return notMeasured(repo.name, provider.name, failedRead.reason ?? "GitHub could not be read");
+  }
   const prs = checked.map(({ row }) => row);
   const green = prs.filter((pr) => pr.result === "green").length;
   const red = prs.filter((pr) => pr.result === "red").length;

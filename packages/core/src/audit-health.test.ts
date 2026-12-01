@@ -45,7 +45,7 @@ type World = Readonly<{
   runs?: readonly FakeRun[];
   steps?: readonly Readonly<{ name: string; conclusion: string }>[];
   log?: string;
-  fails?: "auth" | "runs";
+  fails?: "auth" | "runs" | "jobs" | "log" | "log-expired";
 }>;
 
 // A fake gh that answers like GitHub for PRS and the world's runs, and records what was asked.
@@ -99,6 +99,7 @@ const fakeGh = (world: World, calls: string[]): GhRun => {
     }
     const jobsOf = /actions\/runs\/(\d+)\/attempts\/1\/jobs/.exec(text);
     if (jobsOf !== null) {
+      if (world.fails === "jobs") return { ok: false, error: "HTTP 502" };
       return {
         ok: true,
         value: JSON.stringify({
@@ -106,7 +107,11 @@ const fakeGh = (world: World, calls: string[]): GhRun => {
         }),
       };
     }
-    if (/actions\/jobs\/\d+\/logs/.test(text)) return { ok: true, value: log };
+    if (/actions\/jobs\/\d+\/logs/.test(text)) {
+      if (world.fails === "log") return { ok: false, error: "HTTP 502" };
+      if (world.fails === "log-expired") return { ok: false, error: "Gone (HTTP 410)" };
+      return { ok: true, value: log };
+    }
     return { ok: false, error: `unexpected gh ${text}` };
   };
 };
@@ -275,6 +280,21 @@ describe("checkHealth", () => {
     const { repo } = await measure({ fails: "runs" });
     expect(repo.status).toBe("not_measured");
     expect(repo.reason).toContain("GitHub");
+  });
+
+  test.each(["jobs", "log"] as const)(
+    "a failing GitHub read of a red run's %s leaves the repo not measured, naming GitHub",
+    async (fails) => {
+      const { repo } = await measure({ fails });
+      expect(repo.status).toBe("not_measured");
+      expect(repo.reason).toContain("GitHub");
+    },
+  );
+
+  test("an expired job log leaves the PR red with names unknown", async () => {
+    const measured = await measure({ fails: "log-expired" }, { seed: only106 });
+    expect(measured.repo.status).toBe("measured");
+    expect(rowOf(measured, 106)).toMatchObject({ result: "red", failed: null });
   });
 
   test("SC9303 (i): no yok PR merged this week is no_data", async () => {
