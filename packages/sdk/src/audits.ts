@@ -16,6 +16,7 @@ export const TEST_AUDIT_METRIC_NAMES = [
   "flakyTests",
   "duplicates",
   "duplicatesPct",
+  "health",
 ] as const;
 export type TestAuditMetric = (typeof TEST_AUDIT_METRIC_NAMES)[number];
 
@@ -28,6 +29,7 @@ export const TEST_AUDIT_METRICS = {
   flakyTests: { unit: "count", better: "lower", limit: 0 },
   duplicates: { unit: "count", better: "lower", limit: 0 },
   duplicatesPct: { unit: "percent", better: "lower", limit: 2 },
+  health: { unit: "percent", better: "higher", limit: 100 },
 } as const satisfies Readonly<Record<TestAuditMetric, MetricInfo>>;
 
 // failing: a test that fails on every run, unlike flaky
@@ -204,11 +206,14 @@ export const AuditMetricSchema = z.strictObject({
   metric: z.enum(TEST_AUDIT_METRIC_NAMES),
   // '' for the whole suite, else a layer such as unit or e2e, or a code area such as packages/sdk
   scope: z.string(),
-  status: z.enum(["measured", "not_measured"]),
+  // no_data: measured, and there was nothing to count, such as no merge in the week
+  status: z.enum(["measured", "not_measured", "no_data"]),
   reason: z.string().nullable(),
   value: z.number().nullable(),
   // how the value was measured
   how: z.record(z.string(), z.json()),
+  // the list behind the value, such as Health's one row per pull request
+  details: z.json().nullable().default(null),
 });
 export type AuditMetric = z.infer<typeof AuditMetricSchema>;
 

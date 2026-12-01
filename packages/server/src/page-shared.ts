@@ -73,6 +73,18 @@ export const metricSeries = (
         ?.value ?? null,
   );
 
+// One audit run's whole-suite metric for a repo, from the trend's points; undefined when that
+// run is not in the range or did not store the metric.
+export const findMetricAt = (
+  points: readonly AuditMetricsPoint[],
+  repo: string,
+  auditRunId: string,
+  metric: AuditMetric["metric"],
+): AuditMetric | undefined =>
+  points
+    .find((point) => point.auditRunId === auditRunId)
+    ?.metrics.find((m) => m.repo === repo && m.metric === metric && m.scope === "");
+
 // The run at index against the run before it in the series; null when either has no value. A
 // change that formatChange would round to nothing, such as 0.01s of suite time, is the same.
 export const metricChange = (

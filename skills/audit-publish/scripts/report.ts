@@ -8,6 +8,8 @@ import {
   AuditTestsSchema,
   type FixResult,
   FixResultsSchema,
+  HealthOutputSchema,
+  type HealthRepo,
   type JsonValue,
   NonEmptyStringSchema,
   TEST_TYPES,
@@ -27,6 +29,7 @@ export const PublishInputSchema = z.object({
   }),
   tests: AuditTestsSchema,
   duplicates: TestDuplicatesOutputSchema,
+  health: HealthOutputSchema,
   sorted: AuditSortOutputSchema,
 });
 export type PublishInput = z.infer<typeof PublishInputSchema>;
@@ -51,21 +54,30 @@ type Measure = Readonly<{
   value: number | null;
   reason: string | undefined;
   how: Record<string, JsonValue>;
+  // set: the value is null because there was nothing to count, not because it was not measured
+  noData?: boolean;
+  details?: JsonValue;
 }>;
+
+const metricStatus = (value: number | null, noData: boolean): AuditMetric["status"] => {
+  if (noData) return "no_data";
+  return value === null ? "not_measured" : "measured";
+};
 
 const toMetric = (
   repo: string,
   metric: TestAuditMetric,
   scope: string,
-  { value, reason, how }: Measure,
+  { value, reason, how, noData = false, details = null }: Measure,
 ): AuditMetric => ({
   repo,
   metric,
   scope,
-  status: value === null ? "not_measured" : "measured",
-  reason: value === null ? (reason ?? "not measured") : null,
+  status: metricStatus(value, noData),
+  reason: noData || value === null ? (reason ?? "not measured") : null,
   value,
   how,
+  details,
 });
 
 // A repo a stage left out is measured as nothing, with the reason, and counts as a broken step.
@@ -98,6 +110,35 @@ const missingDuplicates = (repo: string): DuplicatesRepo => ({
   notMeasured: MISSING,
   errors: [MISSING],
 });
+
+const missingHealth = (repo: string): HealthRepo => ({
+  repo,
+  provider: "github",
+  status: "not_measured",
+  reason: MISSING,
+  value: null,
+  green: 0,
+  red: 0,
+  notChecked: 0,
+  prs: [],
+  flaky: [],
+});
+
+const buildHealthMetric = (health: HealthRepo): AuditMetric =>
+  toMetric(health.repo, "health", "", {
+    value: health.status === "measured" ? health.value : null,
+    reason: health.reason ?? undefined,
+    noData: health.status === "no_data",
+    how: {
+      provider: health.provider,
+      rule: "first try of the CI run on each PR's last commit, test steps only",
+      merged: health.prs.length,
+      green: health.green,
+      red: health.red,
+      notChecked: health.notChecked,
+    },
+    details: health.prs,
+  });
 
 const buildTestMetrics = (tests: AuditTestsRepo): readonly AuditMetric[] => {
   const how = {
@@ -205,6 +246,11 @@ export const buildReport = (
   const metrics = [
     ...tests.flatMap(buildTestMetrics),
     ...duplicates.flatMap(buildDuplicateMetrics),
+    ...repos.map((repo) =>
+      buildHealthMetric(
+        input.health.repos.find((found) => found.repo === repo) ?? missingHealth(repo),
+      ),
+    ),
   ];
   const errors = [...tests, ...duplicates].reduce((sum, repo) => sum + repo.errors.length, 0);
   return {

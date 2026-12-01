@@ -35,6 +35,7 @@ import {
   type AuditApplyRun,
   type AuditMetricsPoint,
   autoFixedPr,
+  findMetricAt,
   formatChange,
   formatMetric,
   keepsRefreshing,
@@ -997,6 +998,7 @@ describe("audit page rules", () => {
       reason: null,
       value,
       how: {},
+      details: null,
     });
     const points: readonly AuditMetricsPoint[] = [
       {
@@ -1013,6 +1015,27 @@ describe("audit page rules", () => {
     ];
     expect(metricSeries(points, "yok", "coverage", "")).toEqual([70, null, 75]);
     expect(metricSeries(points, "yok", "testCount", "unit")).toEqual([null, null, 10]);
+  });
+
+  test("SC9505: findMetricAt finds one run's whole-suite metric, and nothing for a run out of the points or a metric it lacks", () => {
+    const health = (value: number): AuditMetric => ({
+      repo: "yok",
+      metric: "health",
+      scope: "",
+      status: "measured",
+      reason: null,
+      value,
+      how: {},
+      details: [],
+    });
+    const points: readonly AuditMetricsPoint[] = ["a1", "a2", "a3"].map((auditRunId, index) => ({
+      auditRunId,
+      periodEnd: `2026-11-0${index + 1}T00:00:00.000Z`,
+      metrics: auditRunId === "a2" ? [health(66.7)] : [],
+    }));
+    expect(findMetricAt(points, "yok", "a2", "health")).toEqual(health(66.7));
+    expect(findMetricAt(points, "yok", "a9", "health")).toBeUndefined();
+    expect(findMetricAt(points, "yok", "a2", "coverage")).toBeUndefined();
   });
 
   test.each([

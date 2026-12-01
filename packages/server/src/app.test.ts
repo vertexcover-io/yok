@@ -1176,6 +1176,7 @@ describe("audits page", () => {
           reason: null,
           value: 78,
           how: {},
+          details: null,
         },
       ],
       results: [

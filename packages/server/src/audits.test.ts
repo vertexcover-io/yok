@@ -3,7 +3,15 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Check, IStorage, JsonObject, LaunchOptions, State } from "@yok/sdk";
+import type {
+  AuditMetric,
+  Check,
+  IStorage,
+  JsonObject,
+  JsonValue,
+  LaunchOptions,
+  State,
+} from "@yok/sdk";
 import { createGit, fail, noopLogger } from "@yok/sdk";
 import {
   type AuditResult,
@@ -103,6 +111,13 @@ const coverage = (repo: string, value: number) => ({
   reason: null,
   value,
   how: {},
+  details: null,
+});
+
+const health = (repo: string, value: number, details: JsonValue) => ({
+  ...coverage(repo, value),
+  metric: "health" as const,
+  details,
 });
 
 type SeedAudit = Readonly<{
@@ -111,6 +126,7 @@ type SeedAudit = Readonly<{
   day?: number;
   slugs?: readonly string[];
   values?: Readonly<Record<string, number>>;
+  extra?: readonly AuditMetric[];
 }>;
 
 // A finished test audit of the run, for the week ending on November DAY.
@@ -126,7 +142,10 @@ const addAudit = async (storage: IStorage, seed: SeedAudit): Promise<AuditRun> =
   const id = started.value.id;
   const finished = await storage.audits.finish(id, {
     status: "complete",
-    metrics: Object.entries(seed.values ?? {}).map(([repo, value]) => coverage(repo, value)),
+    metrics: [
+      ...Object.entries(seed.values ?? {}).map(([repo, value]) => coverage(repo, value)),
+      ...(seed.extra ?? []),
+    ],
     results: (seed.slugs ?? []).map((slug) => result(id, slug)),
   });
   if (!finished.ok) throw new Error(finished.error);
@@ -202,6 +221,35 @@ describe("GET /audits", () => {
         metrics: [coverage("web", 22)],
       },
     ]);
+  });
+
+  test("SC9504: the trend route carries each week's Health rows in that week's metric", async () => {
+    const storage = memoryStorage();
+    await addProject(storage, "web");
+    const weeks = [
+      { day: 8, rows: [{ pr: 1, result: "green" }] },
+      {
+        day: 15,
+        rows: [
+          { pr: 2, result: "red" },
+          { pr: 3, result: "green" },
+        ],
+      },
+    ];
+    const audits = [];
+    for (const [index, { day, rows }] of weeks.entries()) {
+      await addRun(storage, `r-${index}`);
+      audits.push(
+        await addAudit(storage, { runId: `r-${index}`, day, extra: [health("web", 50, rows)] }),
+      );
+    }
+    const app = createApi(buildDeps(storage));
+
+    const reply = await getJson(app, "/audits/metrics?project=web&audit=test&repo=web");
+
+    expect(
+      reply.body.points.map((point: { metrics: AuditMetric[] }) => point.metrics[0]?.details),
+    ).toEqual(weeks.map(({ rows }) => rows));
   });
 
   test("SC7304: the detail route returns the run with its times, merged limits, metrics and results", async () => {

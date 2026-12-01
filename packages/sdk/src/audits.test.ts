@@ -9,6 +9,7 @@ import {
   type AuditFixPatch,
   AuditFixPatchSchema,
   type AuditMetric,
+  AuditMetricSchema,
   type AuditReport,
   type AuditResult,
   type AuditResultEventDraft,
@@ -111,6 +112,7 @@ const metric = (overrides: Partial<AuditMetric> = {}): AuditMetric => ({
   reason: null,
   value: 81.5,
   how: { tool: "bun --coverage" },
+  details: null,
   ...overrides,
 });
 
@@ -163,6 +165,7 @@ describe("test-audit names", () => {
       "flakyTests",
       "duplicates",
       "duplicatesPct",
+      "health",
     ]);
     for (const info of Object.values(TEST_AUDIT_METRICS)) {
       expect(["higher", "lower"]).toContain(info.better);
@@ -201,6 +204,35 @@ describe("storage.audits", () => {
       metrics,
       results,
     });
+  });
+
+  test("SC9501: a metric's details and no_data status save and read back, and a metric sent without details reads back null", async () => {
+    const storage = await seeded();
+    const started = await startOk(storage, week("r-1"));
+    const rows = [
+      { pr: 1, title: "one", result: "green" },
+      { pr: 2, title: "two", result: "red" },
+    ];
+    const noData = metric({
+      metric: "health",
+      status: "no_data",
+      reason: "no yok pull request was merged this week",
+      value: null,
+      details: [],
+    });
+    const measured = metric({ metric: "health", scope: "unit", value: 50, details: rows });
+    // a report from before details existed: the field is missing, not null
+    const { details: _omitted, ...bare } = metric();
+    const coverage = AuditMetricSchema.parse(bare);
+    await storage.audits.finish(started.id, {
+      status: "complete",
+      metrics: [coverage, noData, measured],
+      results: [],
+    });
+
+    const record = await storage.audits.read(started.id);
+    expect(record?.metrics).toEqual([coverage, noData, measured]);
+    expect(coverage.details).toBeNull();
   });
 
   test("SC7202: a retried finish by the same run leaves exactly the rows it last listed", async () => {

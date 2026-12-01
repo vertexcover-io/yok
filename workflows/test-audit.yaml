@@ -28,6 +28,9 @@ inputs:
   duplicatesPctLimit:
     type: number
     default: 2
+  healthLimit:
+    type: number
+    default: 100
 # gh: the auto-fix opens its PR with it, and a missing gh found then would fail the week's audit.
 # CI health reads GitHub through it too, only ever reading.
 doctor:
@@ -172,11 +175,12 @@ nodes:
   - id: audit-publish
     type: agent
     stage: audit-publish
-    dependsOn: [audit-start, sort-tests, test-duplicates, audit-sort, autofix]
+    dependsOn: [audit-start, sort-tests, test-duplicates, audit-health, audit-sort, autofix]
     input:
       audit: "{{ nodes.audit-start.output }}"
       tests: "{{ nodes.sort-tests.output }}"
       duplicates: "{{ nodes.test-duplicates.output }}"
+      health: "{{ nodes.audit-health.output }}"
       sorted: "{{ nodes.audit-sort.output }}"
 
   # always: a run whose stage crashed still leaves its audit failed, never running; it reads no

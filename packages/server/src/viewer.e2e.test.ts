@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeSessionReaders, readSession } from "@yok/agent-sessions";
 import { summarize, yokTerminalHost } from "@yok/core";
-import type { IStorage, State, WorkflowRun } from "@yok/sdk";
+import type { IStorage, JsonObject, State, WorkflowRun } from "@yok/sdk";
 import { createGit, noopLogger } from "@yok/sdk";
 import {
   type ISessionStore,
@@ -2667,4 +2667,242 @@ describe("sessions tab in a browser", () => {
     await openTab(env);
     await waitPanel("Could not load this run's sessions");
   }, 30000);
+});
+
+describe("Health on the audits page in a browser", () => {
+  const readyCheckout = async () => ({
+    env: { ok: true as const, value: {} },
+    report: summarize([]),
+  });
+  const CI = "https://github.com/acme/web/actions/runs/1/attempts/1";
+  const AT = "2026-11-01T00:00:00.000Z";
+
+  type Row = JsonObject & { result: string };
+  const pr = (n: number, result: "green" | "red" | "not_checked", more: JsonObject): Row => ({
+    pr: n,
+    url: `https://github.com/acme/web/pull/${n}`,
+    title: `change ${n}`,
+    mergedAt: "2026-11-20T10:00:00Z",
+    result,
+    reason: null,
+    ci: null,
+    failed: [],
+    flaky: [],
+    flakyOn: null,
+    ...more,
+  });
+
+  const healthMetric = (
+    status: "measured" | "not_measured" | "no_data",
+    value: number | null,
+    reason: string | null,
+    details: Row[],
+  ) => ({
+    repo: "web",
+    metric: "health" as const,
+    scope: "",
+    status,
+    reason,
+    value,
+    how: {
+      green: details.filter((row) => row.result === "green").length,
+      red: details.filter((row) => row.result === "red").length,
+    },
+    details,
+  });
+
+  // Weekly audits ending 14, 21 and 28 Nov for project web, and one gitlab audit for project api.
+  const seedAudits = async (home: string) =>
+    withStorage(home, async (store) => {
+      const week = (day: number) => ({
+        periodStart: new Date(Date.UTC(2026, 10, day - 7)).toISOString(),
+        periodEnd: new Date(Date.UTC(2026, 10, day)).toISOString(),
+      });
+      const audit = async (
+        runId: string,
+        project: string,
+        day: number,
+        metrics: Parameters<IStorage["audits"]["finish"]>[1]["metrics"],
+        results: Parameters<IStorage["audits"]["finish"]>[1]["results"] = [],
+      ): Promise<string> => {
+        const cwd = tempDir();
+        await seedRun(
+          store,
+          {
+            id: runId,
+            project,
+            workflow: "test-audit",
+            workflowPath: join(cwd, "w.yaml"),
+            inputs: {},
+            cwd,
+            sessions: [],
+            name: `run-${runId}`,
+            terminal: null,
+            config: null,
+            tiers: null,
+            createdAt: AT,
+          },
+          { ...seedState(join(cwd, ".yok", runId), {}), runId, runName: `run-${runId}` },
+        );
+        const started = await store.audits.start({
+          runId,
+          project,
+          audit: "test",
+          ...week(day),
+          commits: { web: "8c38b2c" },
+        });
+        if (!started.ok) throw new Error(started.error);
+        const finished = await store.audits.finish(started.value.id, {
+          status: "complete",
+          metrics,
+          results: results.map((result) => ({ ...result, id: `${started.value.id}:${result.id}` })),
+        });
+        if (!finished.ok) throw new Error(finished.error);
+        return started.value.id;
+      };
+      const coverage = {
+        repo: "web",
+        metric: "coverage" as const,
+        scope: "",
+        status: "measured" as const,
+        reason: null,
+        value: 80,
+        how: {},
+        details: null,
+      };
+      const flakyTests = { ...coverage, metric: "flakyTests" as const, value: 1 };
+      const flakyResult = {
+        id: "web:flaky:one",
+        repo: "web",
+        problemType: "flaky" as const,
+        state: "needs_work" as const,
+        title: "one is flaky",
+        proof: {},
+        fix: null,
+      };
+      const a1 = await audit("w-1", "web", 14, [
+        healthMetric("measured", 100, null, [pr(101, "green", {}), pr(102, "green", {})]),
+      ]);
+      const a2 = await audit(
+        "w-2",
+        "web",
+        21,
+        [
+          coverage,
+          flakyTests,
+          healthMetric("measured", 66.7, null, [
+            pr(106, "red", {
+              ci: CI,
+              failed: ["refunds.test.ts | refunds > rounds a 2% fee down"],
+            }),
+            pr(108, "green", { flaky: ["a.test.ts | outer > leaf"], flakyOn: "39cbd7a" }),
+            pr(110, "green", {}),
+            pr(105, "not_checked", { reason: "no CI run on the PR's last commit" }),
+          ]),
+        ],
+        [flakyResult],
+      );
+      const a3 = await audit("w-3", "web", 28, [
+        healthMetric("no_data", null, "no yok pull request was merged this week", []),
+      ]);
+      const gitlab = await audit("g-1", "api", 21, [
+        healthMetric("not_measured", null, "CI provider gitlab is not supported yet", []),
+      ]);
+      return { a1, a2, a3, gitlab };
+    });
+
+  const openAudits = async (query: (ids: Awaited<ReturnType<typeof seedAudits>>) => string) => {
+    const home = tempDir();
+    const ids = await seedAudits(home);
+    const { host } = fakeHost(EMPTY_BOX);
+    const server = await startServer({
+      home,
+      runtime: { host, providerFor: () => claudeOver(host), checkCheckout: readyCheckout },
+    });
+    const origin = `http://127.0.0.1:${readPort(home)}`;
+    await page.goto(`${origin}/audits?${query(ids)}`);
+    await page.waitForSelector("button.tile");
+    return { server, ids };
+  };
+
+  const healthTile = () => page.locator("button.tile", { hasText: "Health" });
+  const boxes = () => page.locator(".merges .mg").allTextContents();
+
+  test("SC9506: the Health tile, its week-by-week chart points, PR boxes and rows, and the dash for a week with no merge", async () => {
+    const { server } = await openAudits((ids) => `project=web&run=${ids.a2}`);
+    try {
+      const tile = await healthTile().innerText();
+      expect(tile).toContain("66.7%");
+      expect(tile).toContain("2 of 3 yok merges had green tests");
+      expect(tile).toContain("limit ≥ 100%");
+
+      await healthTile().click();
+      expect(await boxes()).toEqual(["#106", "#108", "#110", "#105"]);
+      expect(await page.locator(".merges a.mg").count()).toBe(1);
+      const red = page.locator(".merges a.mg");
+      expect(await red.getAttribute("href")).toBe(CI);
+      expect(await red.getAttribute("target")).toBe("_blank");
+
+      const cards = await page.locator("#drawer .card").allInnerTexts();
+      const redCard = cards.find((card) => card.includes("#106")) ?? "";
+      expect(redCard).toContain("red");
+      expect(redCard).toContain("rounds a 2% fee down");
+      expect(redCard).toContain("refunds.test.ts");
+      expect(cards.find((card) => card.includes("#108"))).toContain("flaky");
+      const notChecked = cards.find((card) => card.includes("#105")) ?? "";
+      expect(notChecked).toContain("not checked");
+      expect(notChecked).toContain("no CI run on the PR's last commit");
+
+      await page.locator("circle.pick").first().click();
+      expect(await boxes()).toEqual(["#101", "#102"]);
+      expect(await page.locator("#drawer .card").count()).toBe(0);
+      expect(await page.locator("circle.pick[data-picked]").count()).toBe(1);
+      expect(await page.locator("circle.pick").first().getAttribute("data-picked")).toBe("");
+
+      await page.keyboard.press("Escape");
+      await page.selectOption("#run", { index: 0 });
+      await page.waitForFunction(
+        () =>
+          document.querySelector("button.tile")?.textContent !== undefined &&
+          [...document.querySelectorAll("button.tile")].some((t) => t.textContent?.includes("–")),
+      );
+      const dash = await healthTile().innerText();
+      expect(dash).toContain("–");
+      expect(dash).toContain("no yok pull request was merged this week");
+    } finally {
+      await server.stop();
+    }
+  }, 60000);
+
+  test("SC9507: a week whose provider is not supported reads not measured with the reason, in the tile and the drawer", async () => {
+    const { server } = await openAudits((ids) => `project=api&run=${ids.gitlab}`);
+    try {
+      const tile = await healthTile().innerText();
+      expect(tile).toContain("not measured");
+      expect(tile).toContain("CI provider gitlab is not supported yet");
+
+      await healthTile().click();
+      expect(await page.locator("#drawer").innerText()).toContain("not measured");
+    } finally {
+      await server.stop();
+    }
+  }, 60000);
+
+  test("SC9508: Coverage and Flakiness charts keep plain points, and Flakiness still lists its related results", async () => {
+    const { server } = await openAudits((ids) => `project=web&run=${ids.a2}`);
+    try {
+      await page.locator("button.tile", { hasText: "Coverage" }).click();
+      expect(await page.locator("#drawer circle").count()).toBeGreaterThan(0);
+      expect(await page.locator("#drawer circle.pick").count()).toBe(0);
+      await page.keyboard.press("Escape");
+
+      await page.locator("button.tile", { hasText: "Flakiness" }).click();
+      expect(await page.locator("#drawer circle.pick").count()).toBe(0);
+      const drawer = (await page.locator("#drawer").textContent()) ?? "";
+      expect(drawer).toContain("Related results");
+      expect(drawer).toContain("one is flaky");
+    } finally {
+      await server.stop();
+    }
+  }, 60000);
 });

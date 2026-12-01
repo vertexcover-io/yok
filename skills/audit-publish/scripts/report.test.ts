@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AuditMetric, AuditTestsRepo } from "@yok/sdk";
+import type { AuditMetric, AuditTestsRepo, HealthPr, HealthRepo } from "@yok/sdk";
 import type { DuplicatesRepo } from "../../test-duplicates/scripts/duplicates.ts";
 import { buildReport, type PublishInput, settleAutoFix } from "./report.ts";
 
@@ -63,10 +63,38 @@ const sortedResult = (slug: string) => ({
   fix: { summary: "split it", prompt: "split the file" },
 });
 
+const prOf = (pr: number, result: HealthPr["result"]): HealthPr => ({
+  pr,
+  url: `https://github.com/o/yok/pull/${pr}`,
+  title: `change ${pr}`,
+  mergedAt: "2026-11-20T10:00:00Z",
+  result,
+  reason: null,
+  ci: result === "red" ? `https://github.com/o/yok/actions/runs/${pr}/attempts/1` : null,
+  failed: result === "red" ? ["a.test.ts | one"] : [],
+  flaky: [],
+  flakyOn: null,
+});
+
+const healthOf = (repo: string, overrides: Partial<HealthRepo> = {}): HealthRepo => ({
+  repo,
+  provider: "github",
+  status: "measured",
+  reason: null,
+  value: 66.7,
+  green: 2,
+  red: 1,
+  notChecked: 0,
+  prs: [prOf(1, "green"), prOf(2, "green"), prOf(3, "red")],
+  flaky: [],
+  ...overrides,
+});
+
 const inputOf = (overrides: Partial<PublishInput> = {}): PublishInput => ({
   audit: { id: "a-1", commits: { yok: "abc" } },
   tests: { repos: [testsOf("yok")] },
   duplicates: { repos: [duplicatesOf("yok")] },
+  health: { repos: [healthOf("yok")] },
   sorted: { results: ["a", "b", "c"].map(sortedResult), autoFix: false, fixes: [] },
   ...overrides,
 });
@@ -92,6 +120,7 @@ describe("buildReport", () => {
       flakyTests: 2,
       duplicates: 1,
       duplicatesPct: 10,
+      health: 66.7,
     });
     expect(
       ["unit", "integration", "e2e"].map(
@@ -100,6 +129,64 @@ describe("buildReport", () => {
     ).toEqual([8, 3, 1]);
     expect(report.results).toHaveLength(3);
     expect(report.status).toBe("complete");
+  });
+
+  test("SC9503: Health is published per repo with its rows; no_data and not_measured keep the audit complete, and add no result card", () => {
+    const measured = buildReport(inputOf());
+    const health = metricOf(measured.metrics, "health");
+    expect(health).toMatchObject({
+      status: "measured",
+      value: 66.7,
+      how: {
+        provider: "github",
+        rule: "first try of the CI run on each PR's last commit, test steps only",
+        merged: 3,
+        green: 2,
+        red: 1,
+        notChecked: 0,
+      },
+      details: [prOf(1, "green"), prOf(2, "green"), prOf(3, "red")],
+    });
+    expect(measured.results).toHaveLength(3);
+
+    const reason = "no yok pull request was merged this week";
+    const noData = buildReport(
+      inputOf({
+        health: {
+          repos: [
+            healthOf("yok", { status: "no_data", reason, value: null, green: 0, red: 0, prs: [] }),
+          ],
+        },
+      }),
+    );
+    expect(metricOf(noData.metrics, "health")).toMatchObject({
+      status: "no_data",
+      value: null,
+      reason,
+      details: [],
+    });
+    expect(noData.status).toBe("complete");
+
+    const gitlab = "CI provider gitlab is not supported yet";
+    const unsupported = buildReport(
+      inputOf({
+        health: {
+          repos: [
+            healthOf("yok", { status: "not_measured", reason: gitlab, value: null, prs: [] }),
+          ],
+        },
+      }),
+    );
+    expect(metricOf(unsupported.metrics, "health")).toMatchObject({
+      status: "not_measured",
+      reason: gitlab,
+    });
+
+    const left = buildReport(inputOf({ health: { repos: [] } }));
+    expect(metricOf(left.metrics, "health")).toMatchObject({
+      status: "not_measured",
+      reason: "the stage reported nothing for this repo",
+    });
   });
 
   test("SC9204: a flaky test carrying a key still parses and counts as flaky", () => {

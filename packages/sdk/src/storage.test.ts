@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event, NodeRun, State } from "./contracts.ts";
+import { MIGRATIONS } from "./db.ts";
 import type { CommentDraft } from "./events.ts";
 import type { Project, RunDraft } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
@@ -80,7 +81,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(3);
+    expect(readPragma(db, "user_version")).toBe(4);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -108,22 +109,64 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(3);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(4);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 4 is refused as written by a newer yok and left at 4", async () => {
+  test("SC110: a yok.db at user_version 5 is refused as written by a newer yok and left at 5", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 4");
+    raw.run("PRAGMA user_version = 5");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 4); update yok",
+      "yok.db was written by a newer yok (schema 5); update yok",
     );
+    expect(readPragma(path, "user_version")).toBe(5);
+  });
+
+  test("SC9502: a yok.db from before migration 0003 opens and keeps its audit_metrics row with details null, and refuses details that is not JSON", async () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const path = join(home, "yok.db");
+    const old = new Database(path);
+    for (const migration of MIGRATIONS.slice(0, 3)) {
+      for (const statement of migration.split("--> statement-breakpoint")) old.run(statement);
+    }
+    old.run("PRAGMA user_version = 3");
+    old.run(
+      "INSERT INTO audit_runs (id, run_id, project, audit, period_start, period_end, commits, status, created_at, updated_at) VALUES ('a-1', 'r', 'web', 'test', '2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z', '{}', 'complete', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')",
+    );
+    old.run(
+      "INSERT INTO audit_metrics (audit_run_id, repo, metric, scope, status, reason, value, how, updated_at) VALUES ('a-1', 'web', 'coverage', '', 'measured', NULL, 81.5, '{}', 'x')",
+    );
+    old.close();
+
+    const storage = openStorage(home);
     expect(readPragma(path, "user_version")).toBe(4);
+    expect((await storage.audits.read("a-1"))?.metrics).toEqual([
+      {
+        repo: "web",
+        metric: "coverage",
+        scope: "",
+        status: "measured",
+        reason: null,
+        value: 81.5,
+        how: {},
+        details: null,
+      },
+    ]);
+    await storage.close();
+
+    const db = new Database(path);
+    expect(() =>
+      db.run(
+        "INSERT INTO audit_metrics (audit_run_id, repo, metric, scope, status, how, details, updated_at) VALUES ('a-1', 'web', 'health', '', 'measured', '{}', 'not json', 'x')",
+      ),
+    ).toThrow("CHECK constraint failed");
+    db.close();
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -134,7 +177,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(3);
+    expect(readPragma(path, "user_version")).toBe(4);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });

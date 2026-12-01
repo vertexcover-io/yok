@@ -82,6 +82,16 @@ main { flex: 1; width: 100%; max-width: 1120px; margin: 0 auto; padding: 16px 16
 .spark { width: 100%; height: 28px; }
 svg text { fill: var(--muted); font: 11px var(--ui); }
 button.tile:hover { border-color: var(--muted); }
+.merges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px; }
+.mg { min-width: 38px; padding: 3px 6px; border-radius: 6px; text-align: center; font-family: var(--mono); font-size: 11.5px; font-weight: 500; background: var(--ok-soft); color: var(--ok); text-decoration: none; }
+.mg[data-tone="del"] { background: var(--del-soft); color: var(--del); outline: 1.5px solid var(--del); }
+.mg[data-tone="off"] { background: var(--panel-2); color: var(--muted); }
+.card.off { background: var(--bg); }
+.card .head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tests { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.tests .nm { font-family: var(--mono); font-size: 12px; }
+circle.pick { cursor: pointer; }
+circle.pick[data-picked] { stroke: var(--text); stroke-width: 2; }
 
 .scrim { position: fixed; inset: 0; z-index: 3; background: rgb(0 0 0 / .35); }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 4; width: min(680px, 100%); overflow-y: auto; overflow-wrap: anywhere; background: var(--panel); border-left: 1px solid var(--line); padding: 16px 20px 32px; }
@@ -158,17 +168,17 @@ blockquote { margin: 6px 0 0; padding-left: 10px; border-left: 3px solid var(--l
 <footer class="foot">yok v{{VERSION}}</footer>
 
 <script type="module">
-import { autoFixedPr, formatChange, formatMetric, keepsRefreshing, meetsLimit, metricChange, metricSeries, newestWins, prLabel, rejectBody, resultActions, resultPageState, stoppedRunHelp, trendRange } from "/assets/shared.js";
+import { autoFixedPr, findMetricAt, formatChange, formatMetric, keepsRefreshing, meetsLimit, metricChange, metricSeries, newestWins, prLabel, rejectBody, resultActions, resultPageState, stoppedRunHelp, trendRange } from "/assets/shared.js";
 
 // A year of weekly audits, for the run picker and the trend range.
 const LIST_LIMIT = 52;
 const LAST_N = 4;
 const POLL_MS = 5000;
 
-// metric: the stored metric a tile reads. later: greyed until yok measures it. unmeasured: listed, never measured yet.
+// metric: the stored metric a tile reads. later: greyed until yok measures it.
 const TILES = {
   coverage: { name: "Coverage", metric: "coverage", caption: "of all code runs in a test" },
-  health: { name: "Health", unmeasured: true },
+  health: { name: "Health", metric: "health", caption: "of yok merges had green tests" },
   bugsMissed: { name: "Bugs missed by tests", later: true },
   fakeTests: { name: "Fake tests", later: true },
   plantedBugs: { name: "Planted bugs caught", later: true },
@@ -183,7 +193,8 @@ const AREAS = [
   { name: "Efficiency", question: "The suite itself", tiles: ["speed", "flakiness", "redundancy"] },
 ];
 
-const view = { projects: [], project: null, runs: [], runId: null, repo: null, detail: null, points: [], from: null, to: null, open: null, timer: null, notices: new Map() };
+// week: the audit run whose PRs the Health drawer shows; null shows the run picked in the header
+const view = { projects: [], project: null, runs: [], runId: null, repo: null, detail: null, points: [], from: null, to: null, open: null, week: null, timer: null, notices: new Map() };
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -262,7 +273,14 @@ const changeText = (info, series) => {
   return node;
 };
 
+// "13 of 14 yok merges had green tests", from the counts its how holds.
+const healthCaption = (stored) => {
+  const { green, red } = stored?.how ?? {};
+  return typeof green === "number" && typeof red === "number" ? `${green} of ${green + red} yok merges had green tests` : TILES.health.caption;
+};
+
 const tileCaption = (tile) => {
+  if (tile.metric === "health") return healthCaption(metricOf("health"));
   const share = metricOf("duplicatesPct");
   if (tile.metric !== "duplicates" || share?.status !== "measured") return tile.caption;
   return `${tile.caption} · ${formatMetric("percent", share.value)} of the tests added`;
@@ -275,6 +293,9 @@ const tileBody = (tile) => {
   }
   if (stored === undefined && view.detail.run.status === "failed") {
     return [span("name", tile.name), span("big dim", "not measured"), span("cap", "this audit failed before publishing; its run is linked above")];
+  }
+  if (stored?.status === "no_data") {
+    return [span("name", tile.name), span("big", "–"), span("cap", stored.reason ?? "nothing to count this week"), sparkline(seriesOf(tile.metric))];
   }
   if (stored === undefined || stored.status === "not_measured") {
     return [span("name", tile.name), span("big dim", "not measured"), span("cap", stored?.reason ?? "this audit did not measure it")];
@@ -294,7 +315,6 @@ const laterTile = (tile, words) => el("div", { className: "tile later" }, [span(
 const tileNode = (key) => {
   const tile = TILES[key];
   if (tile.later) return laterTile(tile, "coming later");
-  if (tile.unmeasured) return laterTile(tile, "not measured yet");
   return el("button", { type: "button", className: "tile", onclick: () => openTile(key) }, tileBody(tile));
 };
 
@@ -333,7 +353,8 @@ const chartBox = (title, series, marks) => el("div", { className: "chartbox" }, 
 ]);
 
 // The y range pads the values and the limit by a tenth, and never goes below 0 or, for a percent, above 100.
-const lineChart = ({ title, unit, labels, series, limit }) => {
+// onPick, when given, makes each point a button that hands its index back; picked outlines one.
+const lineChart = ({ title, unit, labels, series, limit, onPick, picked }) => {
   const values = series.flatMap((s) => s.values).filter((value) => value !== null);
   if (values.length === 0) return el("p", { className: "dim", textContent: `${title}: no measurements in this range.` });
   const known = limit === null ? values : [...values, limit];
@@ -348,9 +369,16 @@ const lineChart = ({ title, unit, labels, series, limit }) => {
     const points = s.values.flatMap((value, index) => (value === null ? [] : [[index, value]]));
     return [
       svg("polyline", { points: points.map(([index, value]) => `${x(index)},${plotY(value, lo, hi)}`).join(" "), fill: "none", style: `stroke: ${COLORS[k]}; stroke-width: 2` }),
-      ...points.map(([index, value]) => svg("circle", { cx: x(index), cy: plotY(value, lo, hi), r: 3.5, style: `fill: ${COLORS[k]}` }, [
-        svg("title", {}, [`${labels[index]} · ${s.name}: ${formatMetric(unit, value)}`]),
-      ])),
+      ...points.map(([index, value]) => {
+        const pickable = onPick === undefined ? {} : { class: "pick", tabindex: 0, role: "button", "aria-label": `Show the week to ${labels[index]}`, ...(index === picked ? { "data-picked": "" } : {}) };
+        const dot = svg("circle", { cx: x(index), cy: plotY(value, lo, hi), r: onPick === undefined ? 3.5 : 5, style: `fill: ${COLORS[k]}`, ...pickable }, [
+          svg("title", {}, [`${labels[index]} · ${s.name}: ${formatMetric(unit, value)}`]),
+        ]);
+        if (onPick === undefined) return dot;
+        dot.addEventListener("click", () => onPick(index));
+        dot.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") onPick(index); });
+        return dot;
+      }),
     ];
   });
   return chartBox(title, series, [...axes(lo, hi, unit, labels, x), ...limitLine, ...lines]);
@@ -390,6 +418,11 @@ const DRAWERS = {
       { kind: "bar", title: "Number of tests", metric: "testCount", scopes: TESTS_BY_TYPE },
     ],
   },
+  health: {
+    problemType: null,
+    how: "We look at the pull requests yok opened that were merged in the audit's week. For each one we read the CI run on its last commit, the first try only, and only the test steps. A merge is green when every test passed and red when one failed; a merge someone re-ran until it passed is still red. A merge with no CI run, a cancelled run, or tests that never ran is not checked and is left out. Health is green ÷ (green + red).",
+    charts: [{ kind: "line", title: "% of yok merges with green tests", metric: "health", pick: true }],
+  },
   speed: {
     problemType: "slow",
     how: "We run the whole suite once on its own and time it from start to end.",
@@ -410,12 +443,82 @@ const DRAWERS = {
   },
 };
 
+const pickWeek = (auditRunId) => {
+  view.week = auditRunId;
+  renderDrawer();
+};
+
 const chartNode = (chart) => {
   const info = view.detail.limits[chart.metric];
   const labels = view.points.map((point) => day(point.periodEnd));
   const series = (chart.scopes ?? [["", chart.title]]).map(([scope, name]) => ({ name, values: seriesOf(chart.metric, scope) }));
-  if (chart.kind === "line") return lineChart({ title: chart.title, unit: info.unit, labels, series, limit: info.limit });
+  const pick = chart.pick ? { onPick: (index) => pickWeek(view.points[index].auditRunId), picked: view.points.findIndex((point) => point.auditRunId === (view.week ?? view.runId)) } : {};
+  if (chart.kind === "line") return lineChart({ title: chart.title, unit: info.unit, labels, series, limit: info.limit, ...pick });
   return barChart({ title: chart.title, unit: info.unit, labels, series });
+};
+
+// The picked week's Health metric; the header's run when nothing is picked or the pick left the range.
+const healthWeek = () => {
+  const id = view.week ?? view.runId;
+  const point = view.points.find((p) => p.auditRunId === id);
+  const metric = findMetricAt(view.points, view.repo, id, "health") ?? (id === view.runId ? metricOf("health") : undefined);
+  return { periodEnd: point?.periodEnd ?? view.detail.run.periodEnd, metric };
+};
+
+const TONES = { green: "ok", red: "del", not_checked: "off" };
+
+// Only a red box links anywhere: to the first try of the PR's failing CI run.
+const mergeBox = (pr) => {
+  const box = pr.result === "red" && pr.ci !== null ? safeLink(pr.ci, `#${pr.pr}`) : span("", `#${pr.pr}`);
+  box.className = "mg";
+  box.title = pr.title;
+  box.dataset.tone = TONES[pr.result];
+  return box;
+};
+
+// A key is "file | outer > inner > leaf"; "?" is a CI log that named no file.
+const failedList = (keys) => el("ul", { className: "tests" }, keys === null
+  ? [el("li", {}, [el("div", { className: "nm", textContent: "names unknown" }), el("div", { className: "meta", textContent: "the CI log named no test" })])]
+  : keys.map((key) => {
+    const [file, name] = key.split(" | ");
+    return el("li", {}, [el("div", { className: "nm", textContent: name ?? key }), el("div", { className: "meta", textContent: file === "?" ? "file not found in the CI log" : file })]);
+  }));
+
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+const prMeta = (pr) => {
+  const merged = `Merged ${day(pr.mergedAt)}`;
+  if (pr.result === "not_checked") return [`${merged} · ${pr.reason ?? "not checked"}`];
+  if (pr.result === "green") return [`${merged} · ${plural(pr.flaky.length, "test")} failed on a first try and passed when ${pr.flakyOn?.slice(0, 7) ?? "the same commit"} ran again`];
+  const failed = pr.failed === null ? "test names unknown" : `${plural(pr.failed.length, "test")} failed`;
+  return [`${merged} · `, safeLink(pr.ci, "CI run, try 1"), ` · ${failed}`, ...(pr.flaky.length === 0 ? [] : [" · ", chip("passed on a re-run"), " the first try is the one that counts"])];
+};
+
+const CHIP = { red: ["red", "del"], not_checked: ["not checked", ""], green: ["flaky", "del"] };
+
+const prCard = (pr) => el("li", {}, [el("div", { className: pr.result === "red" ? "card" : "card off" }, [
+  el("div", { className: "head" }, [chip(...CHIP[pr.result]), safeLink(pr.url, `PR #${pr.pr} · ${pr.title}`)]),
+  el("span", { className: "meta" }, prMeta(pr)),
+  ...(pr.result === "red" ? [failedList(pr.failed)] : pr.result === "green" ? [failedList(pr.flaky)] : []),
+])]);
+
+const healthSections = () => {
+  const { periodEnd, metric } = healthWeek();
+  if (metric === undefined || metric.status === "not_measured") {
+    return [el("p", { className: "sect dim", textContent: `Week to ${day(periodEnd)}: not measured · ${metric?.reason ?? "this audit did not measure it"}` })];
+  }
+  const prs = metric.details ?? [];
+  const listed = prs.filter((pr) => pr.result !== "green" || pr.flaky.length > 0);
+  return [
+    el("section", { className: "sect" }, [
+      el("div", { className: "label", textContent: `Every yok merge, week to ${day(periodEnd)}` }),
+      prs.length === 0 ? el("p", { className: "dim", textContent: metric.reason ?? "no yok pull request was merged" }) : el("div", { className: "merges" }, prs.map(mergeBox)),
+    ]),
+    ...(listed.length === 0 ? [] : [el("section", { className: "sect" }, [
+      el("div", { className: "label", textContent: "Red, flaky and not checked" }),
+      el("ul", { className: "list" }, listed.map(prCard)),
+    ])]),
+  ];
 };
 
 const howList = (how) => el("dl", { className: "how" }, Object.entries(how).flatMap(([key, value]) => [
@@ -459,10 +562,11 @@ const tileDrawer = (key) => {
   const stored = metricOf(tile.metric);
   return [
     el("h2", { id: "drawer-title", textContent: tile.name }),
-    el("p", { className: "dim", textContent: tile.caption }),
+    el("p", { className: "dim", textContent: key === "health" ? tileCaption(tile) : tile.caption }),
     ...(key === "coverage" ? [changedLine()] : []),
     drawerRange(),
     ...drawer.charts.map(chartNode),
+    ...(key === "health" ? healthSections() : []),
     el("section", { className: "sect" }, [
       el("div", { className: "label", textContent: "How it is measured" }),
       el("p", { textContent: drawer.how }),
@@ -487,6 +591,7 @@ const DRAWER_CONTENT = {
 
 const closeDrawer = () => {
   view.open = null;
+  view.week = null;
   $("drawer").hidden = true;
   $("scrim").hidden = true;
 };

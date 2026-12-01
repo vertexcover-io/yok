@@ -258,16 +258,18 @@ export const auditMetrics = sqliteTable(
     metric: text("metric").notNull(),
     // '' for the whole suite
     scope: text("scope").notNull(),
-    // measured or not_measured
+    // measured, not_measured or no_data
     status: text("status").notNull(),
     reason: text("reason"),
     value: real("value"),
     how: json("how").notNull(),
+    details: json("details"),
     updatedAt: updatedAt(),
   },
   (t) => [
     primaryKey({ columns: [t.auditRunId, t.repo, t.metric, t.scope] }),
     check("audit_metrics_how_json", jsonValid(t.how)),
+    check("audit_metrics_details_json", jsonValid(t.details)),
   ],
 );
 
