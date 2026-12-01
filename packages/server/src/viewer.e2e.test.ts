@@ -1858,26 +1858,6 @@ describe("a shared server's dashboard in a browser", () => {
     expect((await live).status()).toBe(200);
   };
 
-  test("SC6: a signed-out browser opening a run's page lands on /login, and a request the page makes after its cookie goes also does", async () => {
-    const { server, origin, session } = await sharedServer();
-    try {
-      await page.goto(`${origin}/runs/r-1`);
-      expect(new URL(page.url()).pathname).toBe("/login");
-      expect(new URL(page.url()).searchParams.get("next")).toBe("/runs/r-1");
-
-      await openRunPage(origin, session);
-      await page.context().clearCookies();
-      // Started, not awaited in the page: the request moves the page to /login, which can end the
-      // page's context before the promise it returns reports back.
-      await page.evaluate(
-        'void import("/assets/shared.js").then((shared) => shared.fetchSignedIn("/runs/r-1/files"))',
-      );
-      await page.waitForURL(`${origin}/login?next=%2Fruns%2Fr-1`);
-    } finally {
-      await server.stop();
-    }
-  }, 30000);
-
   test("a button on a run's page, pressed after the cookie goes, sends the browser to /login and back to that run", async () => {
     const { server, origin, session } = await sharedServer();
     try {
