@@ -13,6 +13,7 @@ import { expandCommand } from "./audit-tests.ts";
 import {
   CI_PROVIDERS,
   type CiChange,
+  type CiJob,
   type CiProvider,
   type CiRun,
   type CiStep,
@@ -116,16 +117,23 @@ const readFailures = (context: Context, run: CiRun, attempt: number): Try => {
       ? notChecked(`GitHub could not be read: ${jobs.error}`)
       : unreadable(jobs.error);
   }
-  const findTest = (name: string) => context.steps.find((test) => test.step.step === name);
+  // a matrix job shows as "NAME (VALUES)"
+  const findTest = (job: CiJob, name: string) =>
+    context.steps.find(
+      ({ step }) =>
+        step.workflow === run.workflow &&
+        (job.name === step.job || job.name.startsWith(`${step.job} (`)) &&
+        step.step === name,
+    );
   const failedTests = jobs.value.flatMap((job) =>
     job.steps.flatMap((step) => {
-      const test = step.conclusion === "failure" ? findTest(step.name) : undefined;
+      const test = step.conclusion === "failure" ? findTest(job, step.name) : undefined;
       return test === undefined ? [] : [{ job, test }];
     }),
   );
   if (failedTests.length === 0) {
     const testSteps = jobs.value.flatMap((job) =>
-      job.steps.filter((step) => findTest(step.name) !== undefined),
+      job.steps.filter((step) => findTest(job, step.name) !== undefined),
     );
     const testsPassed =
       testSteps.length > 0 && testSteps.every((step) => step.conclusion === "success");

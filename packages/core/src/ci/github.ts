@@ -15,6 +15,7 @@ const WorkflowSchema = z.looseObject({
     .record(
       z.string(),
       z.looseObject({
+        name: z.string().optional(),
         steps: z
           .array(
             z.looseObject({
@@ -39,7 +40,8 @@ const runsOnPullRequests = (on: unknown): boolean => {
 const stepsOf = (workflow: string, text: string): readonly CiStep[] => {
   const parsed = WorkflowSchema.safeParse(parse(text));
   if (!parsed.success || !runsOnPullRequests(parsed.data.on)) return [];
-  return Object.entries(parsed.data.jobs).flatMap(([job, { steps }]) =>
+  // GitHub shows a job by its name, else by its key
+  return Object.entries(parsed.data.jobs).flatMap(([key, { name: job = key, steps }]) =>
     steps.flatMap(({ name, run, "working-directory": cwd }) =>
       run === undefined
         ? []
@@ -215,6 +217,7 @@ const JobsSchema = z.looseObject({
   jobs: z.array(
     z.looseObject({
       id: z.int(),
+      name: z.string(),
       conclusion: z.string().nullable(),
       steps: z
         .array(z.looseObject({ name: z.string(), conclusion: z.string().nullable() }))
@@ -237,8 +240,9 @@ const jobs = (
   if (!answered.ok) return answered;
   return {
     ok: true,
-    value: answered.value.jobs.map(({ id, conclusion, steps }) => ({
+    value: answered.value.jobs.map(({ id, name, conclusion, steps }) => ({
       id,
+      name,
       conclusion,
       steps: steps.map(({ name, conclusion: done }) => ({ name, conclusion: done })),
     })),

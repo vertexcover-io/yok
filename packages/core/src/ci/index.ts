@@ -52,6 +52,8 @@ export type CiRun = Readonly<{
 
 export type CiJob = Readonly<{
   id: number;
+  // as the provider shows it: the job's name, with its matrix values in brackets
+  name: string;
   conclusion: string | null;
   steps: readonly Readonly<{ name: string; conclusion: string | null }>[];
 }>;

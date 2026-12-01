@@ -45,6 +45,8 @@ type World = Readonly<{
   runs?: readonly FakeRun[];
   steps?: readonly Readonly<{ name: string; conclusion: string }>[];
   log?: string;
+  // the failing job's name
+  job?: string;
   fails?: "auth" | "runs" | "jobs" | "log" | "log-expired";
 }>;
 
@@ -103,7 +105,9 @@ const fakeGh = (world: World, calls: string[]): GhRun => {
       return {
         ok: true,
         value: JSON.stringify({
-          jobs: [{ id: Number(jobsOf[1]) * 10, conclusion: "failure", steps }],
+          jobs: [
+            { id: Number(jobsOf[1]) * 10, name: world.job ?? "test", conclusion: "failure", steps },
+          ],
         }),
       };
     }
@@ -126,17 +130,17 @@ const WORKED_SEED: readonly Seeded[] = [
 ];
 
 // A temp yok home with the seeded runs, and a temp git repo of acme/web with yok's test.yml.
-const fixture = async (seed: readonly Seeded[]) => {
+const TEST_YML =
+  "on: pull_request\njobs:\n  test:\n    steps:\n      - name: Test\n        run: bun test\n      - name: Lint\n        run: bun run lint\n";
+
+const fixture = async (seed: readonly Seeded[], workflow = TEST_YML) => {
   const home = tempDir();
   const repo = tempRepo();
   execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/web.git"], {
     cwd: repo,
   });
   mkdirSync(join(repo, ".github", "workflows"), { recursive: true });
-  writeFileSync(
-    join(repo, ".github", "workflows", "test.yml"),
-    "on: pull_request\njobs:\n  test:\n    steps:\n      - name: Test\n        run: bun test\n      - name: Lint\n        run: bun run lint\n",
-  );
+  writeFileSync(join(repo, ".github", "workflows", "test.yml"), workflow);
   // a project is one folder, so another project's runs live in a folder of their own
   const folders = new Map([["web", repo]]);
   await seedRuns(
@@ -164,9 +168,9 @@ type Measured = Readonly<{ repo: HealthRepo; calls: readonly string[] }>;
 
 const measure = async (
   world: World,
-  options: Readonly<{ seed?: readonly Seeded[]; provider?: string }> = {},
+  options: Readonly<{ seed?: readonly Seeded[]; provider?: string; workflow?: string }> = {},
 ): Promise<Measured> => {
-  const { home, repo } = await fixture(options.seed ?? WORKED_SEED);
+  const { home, repo } = await fixture(options.seed ?? WORKED_SEED, options.workflow);
   const calls: string[] = [];
   const checked = await withStorage(home, (storage) =>
     checkHealth(storage, input(repo, options.provider), fakeGh(world, calls)),
@@ -260,6 +264,25 @@ describe("checkHealth", () => {
   test("SC9303 (e): a failing test step whose log names no test is red with names unknown", async () => {
     const measured = await measure({ log: "Segmentation fault" }, { seed: only106 });
     expect(rowOf(measured, 106)).toMatchObject({ result: "red", failed: null });
+  });
+
+  test("a failing step is matched by its job too, when two jobs have a step of that name", async () => {
+    const workflow = [
+      "on: pull_request",
+      "jobs:",
+      "  unit:",
+      "    steps:",
+      "      - name: Test",
+      "        run: bun test ./unit",
+      "  e2e:",
+      "    name: End to end",
+      "    steps:",
+      "      - name: Test",
+      "        run: bun test ./e2e",
+    ].join("\n");
+    const log = FAILING_LOG.replace("Run bun test", "Run bun test ./e2e");
+    const measured = await measure({ log, job: "End to end" }, { seed: only106, workflow });
+    expect(rowOf(measured, 106)).toMatchObject({ result: "red", failed: [KEY] });
   });
 
   test("SC9303 (f): a provider other than github is not measured, as not supported yet", async () => {

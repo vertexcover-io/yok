@@ -69,6 +69,7 @@ const gh: GhRun = (args) => {
         jobs: [
           {
             id: 55,
+            name: "test",
             conclusion: "failure",
             steps: [
               { name: "Run actions/checkout@v4", conclusion: "success" },
