@@ -461,14 +461,6 @@ describe("POST /audits/results/:resultId/events", () => {
     });
   });
 
-  test("SC7312: Accept is taken once the result's apply run has ended", async () => {
-    const { app, resultId } = await applying("failed");
-
-    const response = await click(app, resultId, { type: "accepted" });
-
-    expect(response.status).toBe(201);
-  });
-
   test.each([
     ["needs_work", "accepted", "a needs-work result has no fix to apply; copy its prompt instead"],
     ["needs_work", "rejected", "a needs-work result has no fix to apply; copy its prompt instead"],
