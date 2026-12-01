@@ -27,7 +27,7 @@ import {
 } from "@yok/sdk";
 import { appendRunEvent, memoryStorage } from "@yok/sdk/internal";
 import { orchestrateArgv } from "../stage.ts";
-import { recordGuard, runPreToolUse } from "./pre-tool-use.ts";
+import { questionGuard, recordGuard, runPreToolUse } from "./pre-tool-use.ts";
 import { decideStop, finishedBySession, offerLearn, runStopHook, type StopCheck } from "./stop.ts";
 
 const seed: State = {
@@ -1013,5 +1013,80 @@ describe("offerLearn", () => {
     const { deps } = await setUpPrDone();
     const stranger = { ...input(reviewPush), sessionId: "someone-else" };
     expect(await offerLearn.run(stranger, { ...deps, env: {} })).toEqual({ kind: "allow" });
+  });
+
+  describe("with interaction off, the offer's question window", () => {
+    const question = (cwd: string, deps: Parameters<typeof offerLearn.run>[1]) =>
+      runPreToolUse(
+        {
+          agent: "claude",
+          sessionId: "s1",
+          toolName: "AskUserQuestion",
+          subagent: false,
+          cwd,
+          call: { kind: "question", questions: [{ question: "Which database?", options: [] }] },
+        },
+        questionGuard,
+        deps,
+      );
+    const setUpUnattended = () => setUpPrDoneWith({ interaction: false, learning: true });
+    const applied = async (storage: IStorage) =>
+      (await storage.runs.readEvents("r-1"))
+        .filter((event) => event.type === "policy.applied")
+        .map((event) => event.payload);
+
+    test("an offer, then a stop with no question, closes it: the main session's next question is refused", async () => {
+      const { deps, cwd } = await setUpUnattended();
+      await offer(reviewPush, deps);
+      expect(await offer(reviewPush, deps)).toEqual({ kind: "allow" });
+
+      expect((await question(cwd, deps)).kind).toBe("deny");
+      expect(await applied(deps.storage)).toMatchObject([
+        { policy: "interaction", effect: "learn-offer-closed" },
+        { policy: "interaction", effect: "question-refused" },
+      ]);
+    });
+
+    test("the stop that writes the offer leaves it open: the offer's question in that turn passes", async () => {
+      const { deps, cwd } = await setUpUnattended();
+      expect(await offer(reviewPush, deps)).toMatchObject({ kind: "continue" });
+
+      expect(await question(cwd, deps)).toEqual({ kind: "allow" });
+      expect(await applied(deps.storage)).toEqual([
+        { policy: "interaction", effect: "learn-offer-asked" },
+      ]);
+    });
+
+    test("closing an offer makes no new offer for the same prompt count", async () => {
+      const { deps } = await setUpUnattended();
+      await offer(reviewPush, deps);
+      await offer(reviewPush, deps);
+      await offer(reviewPush, deps);
+
+      expect(await eventTypes(deps.storage)).toEqual(["learning.offered", "policy.applied"]);
+    });
+
+    test("an offer that was asked is not also closed at the next stop", async () => {
+      const { deps, cwd } = await setUpUnattended();
+      await offer(reviewPush, deps);
+      await question(cwd, deps);
+      await offer(reviewPush, deps);
+
+      expect(await applied(deps.storage)).toEqual([
+        { policy: "interaction", effect: "learn-offer-asked" },
+      ]);
+    });
+
+    test("a later push with new prompts closes the open offer and makes a new one", async () => {
+      const { deps } = await setUpUnattended();
+      await offer(firstPr, deps);
+      expect(await offer(reviewPush, deps)).toMatchObject({ kind: "continue" });
+
+      expect(await eventTypes(deps.storage)).toEqual([
+        "learning.offered",
+        "policy.applied",
+        "learning.offered",
+      ]);
+    });
   });
 });

@@ -172,20 +172,22 @@ export const questionNotice: PreToolUseHandler = {
 };
 
 const LEARN_OFFER_ASKED = "learn-offer-asked";
-const OfferAskedEvent = z.object({
+const OfferEndedEvent = z.object({
   type: z.literal("policy.applied"),
-  payload: z.object({ effect: z.literal(LEARN_OFFER_ASKED) }),
+  payload: z.object({ effect: z.enum([LEARN_OFFER_ASKED, "learn-offer-closed"]) }),
 });
 
-// Once the PR exists a person is reviewing, so with interaction off the one question that follows
-// the offer hook's latest learning.offered is the offer, and it may be asked.
-export const isLearnOfferQuestion = (state: State, events: readonly Event[]): boolean => {
-  if (state.nodeRuns.pr?.status !== "completed") return false;
-  const last = events.findLast(
-    (event) => event.type === "learning.offered" || OfferAskedEvent.safeParse(event).success,
-  );
-  return last?.type === "learning.offered";
-};
+// The offer hook's latest learning.offered stays open until its question is asked or the next
+// stop closes it.
+export const isLearnOfferOpen = (events: readonly Event[]): boolean =>
+  events.findLast(
+    (event) => event.type === "learning.offered" || OfferEndedEvent.safeParse(event).success,
+  )?.type === "learning.offered";
+
+// Once the PR exists a person is reviewing, so with interaction off the one question asked while
+// the learn offer is open is the offer, and it may be asked.
+export const isLearnOfferQuestion = (state: State, events: readonly Event[]): boolean =>
+  state.nodeRuns.pr?.status === "completed" && isLearnOfferOpen(events);
 
 // With interaction off no one will answer, so the question is refused before it is shown and the
 // agent is told what to do instead; the learn offer after the PR is the one exception. Outside a
