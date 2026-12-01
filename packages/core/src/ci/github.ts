@@ -108,6 +108,9 @@ const ChangesSchema = z.array(
   }),
 );
 
+// gh pr list answers at most this many; reaching it means some were left out.
+const PR_LIMIT = 1000;
+
 const mergedChanges = (
   gh: GhRun,
   repo: string,
@@ -128,13 +131,19 @@ const mergedChanges = (
       "--search",
       search,
       "--limit",
-      "1000",
+      String(PR_LIMIT),
       "--json",
       fields,
     ]),
     "pull requests",
   );
   if (!listed.ok) return listed;
+  if (listed.value.length >= PR_LIMIT) {
+    return {
+      ok: false,
+      error: `GitHub listed more merged pull requests than it returns (${PR_LIMIT})`,
+    };
+  }
   return {
     ok: true,
     value: listed.value.map((change) => ({
@@ -186,16 +195,18 @@ const toRun = (run: RunsPage["workflow_runs"][number]): CiRun => ({
 
 const runs = (gh: GhRun, repo: string, from: string, to: string): Result<readonly CiRun[]> => {
   const read: CiRun[] = [];
+  let total = 0;
   for (let page = 1; page <= PAGES; page += 1) {
     const path = `repos/${repo}/actions/runs?event=pull_request&created=${toSearchTime(from)}..${toSearchTime(to)}&per_page=${PAGE_SIZE}&page=${page}`;
     const answered = readJson(RunsPageSchema, gh(["api", path]), "CI runs");
     if (!answered.ok) return answered;
     read.push(...answered.value.workflow_runs.map(toRun));
-    if (
-      answered.value.workflow_runs.length < PAGE_SIZE ||
-      read.length >= answered.value.total_count
-    )
-      break;
+    total = answered.value.total_count;
+    if (answered.value.workflow_runs.length < PAGE_SIZE || read.length >= total) break;
+  }
+  // a short list would mark the older PRs not checked for the wrong reason
+  if (read.length < total) {
+    return { ok: false, error: `GitHub listed ${total} runs but returns at most ${read.length}` };
   }
   return { ok: true, value: read };
 };

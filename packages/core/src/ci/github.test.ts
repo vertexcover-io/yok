@@ -137,4 +137,44 @@ describe("github provider", () => {
     const step = { workflow: "w", job: "j", step: "Run bun install", run: "bun install", cwd: "." };
     expect(github.stepLog(LOG, step)).toBe("##[group]Run bun install\ninstalled 4 packages");
   });
+
+  test("more runs or pull requests than GitHub returns is an error, not a short list", () => {
+    const pageCalls: string[] = [];
+    const full: GhRun = (args) => {
+      const text = args.join(" ");
+      pageCalls.push(text);
+      if (text.startsWith("pr list")) {
+        const pr = {
+          number: 1,
+          url: "u",
+          title: "t",
+          createdAt: "c",
+          mergedAt: "m",
+          headRefName: "b",
+          headRefOid: "s",
+        };
+        return { ok: true, value: JSON.stringify(Array.from({ length: 1000 }, () => pr)) };
+      }
+      return {
+        ok: true,
+        value: JSON.stringify({
+          total_count: 1500,
+          workflow_runs: Array.from({ length: 100 }, (_, index) => run(index)),
+        }),
+      };
+    };
+    const runs = github.runs(full, "acme/web", "2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z");
+    expect(runs).toEqual({ ok: false, error: "GitHub listed 1500 runs but returns at most 1000" });
+    expect(pageCalls).toHaveLength(10);
+    const changes = github.mergedChanges(
+      full,
+      "acme/web",
+      "2026-12-01T00:00:00Z",
+      "2026-12-08T00:00:00Z",
+    );
+    expect(changes).toEqual({
+      ok: false,
+      error: "GitHub listed more merged pull requests than it returns (1000)",
+    });
+  });
 });
