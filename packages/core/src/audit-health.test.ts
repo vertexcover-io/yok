@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HealthRepo } from "@yok/sdk";
+import type { HealthPr, HealthRepo } from "@yok/sdk";
 import { withStorage } from "@yok/sdk/internal";
 import { checkHealth } from "./audit-health.ts";
 import type { GhRun } from "./ci/index.ts";
@@ -311,6 +311,54 @@ describe("checkHealth", () => {
       },
     );
     expect(repo.prs.map((row) => row.pr)).toEqual([106]);
+  });
+
+  const last = { id: 1, branch: "fix-a", sha: "a1b2c3", attempt: 1 };
+  test.each<readonly [string, World, Partial<HealthPr>]>([
+    [
+      "an earlier commit red and the last one green is green",
+      {
+        runs: [
+          { ...last, id: 7, sha: "0ld5ha", conclusion: "failure" },
+          { ...last, conclusion: "success" },
+        ],
+      },
+      { result: "green", failed: [], flaky: [] },
+    ],
+    [
+      "a red and a green run on the last commit is red",
+      {
+        runs: [
+          { ...last, conclusion: "success" },
+          { ...last, id: 2, conclusion: "failure" },
+        ],
+      },
+      { result: "red", failed: [KEY] },
+    ],
+    [
+      "a red run whose test step was skipped after an earlier step failed is not checked",
+      {
+        runs: [{ ...last, conclusion: "failure" }],
+        steps: [
+          { name: "Install", conclusion: "failure" },
+          { name: "Test", conclusion: "skipped" },
+        ],
+      },
+      { result: "not_checked", reason: "the tests never ran: an earlier step failed" },
+    ],
+    [
+      "a run still in progress is not checked",
+      { runs: [{ ...last, conclusion: null, status: "in_progress" }] },
+      { result: "not_checked", reason: "the CI run was still running" },
+    ],
+    [
+      "a run red again after attempt 1 is red, with no flaky test",
+      { runs: [{ ...last, attempt: 2, conclusion: "failure" }] },
+      { result: "red", failed: [KEY], flaky: [] },
+    ],
+  ])("%s", async (_, world, row) => {
+    const measured = await measure(world, { seed: only106 });
+    expect(rowOf(measured, 106)).toMatchObject(row);
   });
 
   test("SC9303 (f): a provider other than github is not measured, as not supported yet", async () => {
