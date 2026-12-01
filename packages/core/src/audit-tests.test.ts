@@ -346,6 +346,22 @@ describe("sortTests", () => {
     ]);
   });
 
+  test("a file two commands run is listed slow once, with the slower command's seconds", () => {
+    const timed = (seconds: number) =>
+      `<testsuites><testsuite name="s.test.ts" file="s.test.ts"><testcase name="t" time="${seconds}"/></testsuite></testsuites>`;
+    const { testPlan } = sortFixture({
+      main: [timed(2), timed(2), timed(2)],
+      hooks: [timed(5), timed(5), timed(5)],
+      script: [null, null, null],
+    });
+    const [repo] = sortTests({
+      plan: testPlan,
+      tests: { repos: [{ repo: "yok", ...REPLY }] },
+      health: NO_HEALTH,
+    }).repos;
+    expect(repo?.slow).toEqual([{ file: "s.test.ts", seconds: 5, share: 1 }]);
+  });
+
   test("sortTests' output for reported, unreported and skipped commands passes AuditTestsSchema", () => {
     const reported = sortFixture({
       main: [passing, passing, passing],

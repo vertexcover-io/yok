@@ -451,6 +451,14 @@ const slowFiles = (tests: readonly Tested[]): AuditTestsRepo["slow"] => {
     .sort((a, b) => b.seconds - a.seconds);
 };
 
+// A file two commands run (scripts/ under node and under bun) is listed once, at its slowest.
+const oncePerFile = (slow: AuditTestsRepo["slow"]): AuditTestsRepo["slow"] =>
+  [...Map.groupBy(slow, (entry) => entry.file).values()]
+    .map((entries) =>
+      entries.reduce((slowest, entry) => (entry.seconds > slowest.seconds ? entry : slowest)),
+    )
+    .sort((a, b) => b.seconds - a.seconds);
+
 type Reply = z.infer<typeof RunTestsReplySchema>["repos"][number];
 
 const measureCommand = (
@@ -586,7 +594,7 @@ const sortRepo = (
         key: formatKey(key),
         message,
       })),
-    slow: measured.flatMap((item) => slowFiles(item.tests)),
+    slow: oncePerFile(measured.flatMap((item) => slowFiles(item.tests))),
     notMeasured,
     errors: [...(reply?.errors ?? []), ...measured.flatMap((item) => item.missing)],
   };
