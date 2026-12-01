@@ -57,10 +57,15 @@ const OLD_WORD = new RegExp(`\\b${OLD}\\b(?!-engineering)`, "i")
 // The one place the word means a test rig, not the product.
 const GENERIC_USE = { file: "skills/tdd/references/hermetic-e2e.md", phrase: `integration ${OLD}` }
 
+// The quoted word is a session role, not the product: rows the program running an agent wrote,
+// stored and compared as that value. A bare mention is still the old name.
+const ROLE_VALUE = new RegExp(`(["'])${OLD}\\1`, "g")
+
 const namesOldProduct = (file: string, line: string): boolean => {
   if (OLD_FORMS.some((form) => line.includes(form))) return true
   if (line.toLowerCase().includes(INTERIM)) return true
-  const rest = file === GENERIC_USE.file ? line.replaceAll(GENERIC_USE.phrase, "") : line
+  const generic = file === GENERIC_USE.file ? line.replaceAll(GENERIC_USE.phrase, "") : line
+  const rest = generic.replace(ROLE_VALUE, "")
   return OLD_WORD.test(rest)
 }
 

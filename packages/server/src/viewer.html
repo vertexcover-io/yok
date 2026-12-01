@@ -2070,7 +2070,7 @@ function applySteps(body) {
       return content.value?.trim() ? { ...base, kind: "thinking", text: clip(content.value), model: entry.model, usage } : null;
     }
     const text = content.value ?? "";
-    // a person's prompt, or text the harness handed the agent (role harness)
+    // a person's prompt, or text the agent's program handed it (role "harness")
     if (entry.role !== "agent") return userItem(base, entry, text);
     if (!text.trim()) return null;
     if (entry.model === "<synthetic>") return { ...base, kind: "note", text: `Claude Code: ${text.slice(0, 200)}` };
@@ -2109,9 +2109,11 @@ function applySteps(body) {
     usage,
   });
 
+  // a terminal colour code, built from its escape character so the source holds no control byte
+  const ANSI_COLOR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
   const localCommandItem = (base, d = {}) => {
     if (d.command) return { ...base, kind: "command", text: `${d.command} ${d.args ?? ""}`.trim() };
-    const out = String(d.stdout ?? "").replaceAll(/\x1b\[[0-9;]*m/g, "").trim();
+    const out = String(d.stdout ?? "").replaceAll(ANSI_COLOR, "").trim();
     return out ? { ...base, kind: "note", text: out } : null;
   };
 
@@ -2342,7 +2344,7 @@ function applySteps(body) {
   const marker = (a, it) => {
     const t = String(it.text).trim();
     if (t.includes("\n")) return null;
-    let m = /^▶ (.+?) \((?:stage (.+)|(subagent))\)$/.exec(t);
+    const m = /^▶ (.+?) \((?:stage (.+)|(subagent))\)$/.exec(t);
     if (m) {
       const next = m[3] ? a.items.slice(a.items.indexOf(it) + 1).find((x) => x.kind === "tool" && byToolUse().has(x.id)) : null;
       const sub = next ? subOf(byToolUse().get(next.id)) : null;
@@ -2351,8 +2353,10 @@ function applySteps(body) {
         ${sub ? `<button class="ses-alink" data-key="${esc(sub.key)}" style="color:${sub.lane}">Open ${esc(sub.name)} →</button>` : ""}
         <span class="ses-mono" style="margin-left:auto;font-size:11px;color:var(--muted)">${time(it.ts)}</span></div>`;
     }
-    if ((m = /^✓ (.+)$/.exec(t))) return `<div class="ses-stage-done">✓ ${esc(m[1])}</div>`;
-    if ((m = /^⇄ (.+?): (.+)$/.exec(t))) return `<div class="ses-stage-model">⇄ next stage ${esc(m[1])} uses ${esc(shortModel(m[2]))}</div>`;
+    const done = /^✓ (.+)$/.exec(t);
+    if (done) return `<div class="ses-stage-done">✓ ${esc(done[1])}</div>`;
+    const model = /^⇄ (.+?): (.+)$/.exec(t);
+    if (model) return `<div class="ses-stage-model">⇄ next stage ${esc(model[1])} uses ${esc(shortModel(model[2]))}</div>`;
     return null;
   };
 
@@ -2468,7 +2472,9 @@ function applySteps(body) {
     summaries = list.sessions;
     const stale = summaries.filter((s) => s.status === "live" || details.get(s.id)?.session.status !== "ended");
     const fetched = await Promise.all(stale.map((s) => fetchJson(`/api/runs/${encodeURIComponent(runId)}/sessions/${encodeURIComponent(s.id)}`)));
-    stale.forEach((s, i) => fetched[i] && details.set(s.id, fetched[i]));
+    stale.forEach((s, i) => {
+      if (fetched[i]) details.set(s.id, fetched[i]);
+    });
     logs = summaries.filter((s) => details.has(s.id)).flatMap((s, i) => logsOf(s, details.get(s.id), i));
     if (!current()) state.key = logs[0]?.key ?? "";
     render();

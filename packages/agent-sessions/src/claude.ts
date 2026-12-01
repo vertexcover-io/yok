@@ -591,7 +591,7 @@ const handleProgressMessage = (
 };
 
 /**
- * A `user` line is not always something the user typed: the harness injects skill bodies, task
+ * A `user` line is not always something the user typed: the program running the agent injects skill bodies, task
  * notifications, compaction summaries and reminders under the same role, and they arrive in the
  * hundreds. The transcript already flags each kind, so the classification is recorded once here
  * rather than re-derived by every reader. Absent means a prompt the user actually sent.

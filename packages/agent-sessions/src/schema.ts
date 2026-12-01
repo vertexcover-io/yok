@@ -86,9 +86,9 @@ const conversationDetailsSchema = z
 
 /**
  * What a tool *did*, in samskara's own vocabulary, beside `input`/`output` which is what the tool
- * *said* in the harness's. Each plugin maps its own tool names into these kinds, so no consumer
- * needs to know that a shell is `Bash` in one harness and `bash` in another. The union is closed
- * and every member strict: it grows by kind of effect, never by harness key.
+ * *said* in the agent's own words. Each reader maps its agent's tool names into these kinds, so no
+ * consumer needs to know that a shell is `Bash` in one agent and `bash` in another. The union is closed
+ * and every member strict: it grows by kind of effect, never by an agent's key.
  */
 export const toolCallMetadataSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("shell"), command: z.string().min(1) }).strict(),
@@ -115,7 +115,7 @@ export const toolResultMetadataSchema = z.discriminatedUnion("type", [
       type: z.literal("wrote"),
       path: z.string().min(1),
       created: z.boolean(),
-      // The file's content before this session touched it; absent when the harness did not keep it.
+      // The file's content before this session touched it; absent when the agent did not keep it.
       base: z.string().optional(),
     })
     .strict(),
@@ -323,7 +323,7 @@ export const normalizedMessageSchema = z.discriminatedUnion("msgType", [
       ...commonShape,
       msgType: z.literal("message"),
       role: z.enum(["user", "assistant", "system", "developer", "unknown"]),
-      // Set only when the harness injected the turn rather than the user typing it -- a skill
+      // Set only when the agent's program injected the turn rather than the user typing it -- a skill
       // body, a task notification, a compaction summary. Absent means a real prompt.
       subType: z.string().min(1).optional(),
       content: normalizedContentSchema,

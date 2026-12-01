@@ -301,7 +301,7 @@ describe("readSession on the line shapes Claude Code writes", () => {
     return readSession({ agent: "claude", sessionId: ID }, undefined, { claudeDir: dir });
   };
 
-  test("each row says who wrote it: a person, the model, a tool, or the harness", async () => {
+  test("each row says who wrote it: a person, the model, a tool, or the program running the model", async () => {
     const { rows } = await logOf([
       said(1, "user", "fix the bug"),
       said(2, "assistant", [{ type: "text", text: "on it" }], {}),
@@ -320,7 +320,7 @@ describe("readSession on the line shapes Claude Code writes", () => {
     ]);
   });
 
-  test("another agent's message is the harness's whatever its wording, and a subagent's prompt is its parent's", async () => {
+  test("another agent's message is never a person's, whatever its wording, and a subagent's prompt is its parent's", async () => {
     const { rows } = await logOf(
       [
         said(1, "user", "Another Claude session sent a message: done"),
