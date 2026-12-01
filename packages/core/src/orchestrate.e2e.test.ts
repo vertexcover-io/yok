@@ -1326,6 +1326,62 @@ describe("orchestrate audit", () => {
     expect(bad.stderr).toContain("stdin is not valid JSON");
   });
 
+  test("SC9110: audit tests prints lines that run as printed and leave reports that audit sort counts", async () => {
+    const repo = tempRepo();
+    const home = tempDir();
+    await initializedRun(home, repo, "audit");
+    writeFileSync(
+      join(runDirOf(repo, "audit"), "workflow.yaml"),
+      readFileSync(join(import.meta.dir, "..", "..", "..", "workflows", "test-audit.yaml")),
+    );
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
+    writeFileSync(
+      join(repo, "a.test.ts"),
+      'import { expect, test } from "bun:test";\nimport { one } from "./a.ts";\ntest("one", () => expect(one).toBe(1));\ntest("two", () => expect(2).toBe(2));\n',
+    );
+    writeFileSync(join(repo, "a.ts"), "export const one = 1;\n");
+    const env = { YOK_RUN_ID: "r-1" };
+    const workspace = JSON.stringify({
+      workspace: { repos: [{ name: "yok", worktreeDir: repo }] },
+    });
+
+    const planned = orchestrate(repo, home, ["audit", "tests"], env, workspace);
+    expect(planned.code).toBe(0);
+    const plan = JSON.parse(planned.stdout);
+    const [command] = plan.repos[0].commands;
+    for (const line of command.lines) {
+      expect(spawnSync("sh", ["-c", line], { encoding: "utf8" }).status).toBe(0);
+    }
+    for (const run of [1, 2, 3]) {
+      expect(existsSync(join(command.folder, `run${run}`, "report.xml"))).toBe(true);
+    }
+    expect(existsSync(command.lcov)).toBe(true);
+
+    const reply = {
+      repos: [
+        {
+          repo: "yok",
+          coverage: null,
+          coverageChanged: null,
+          skipped: [],
+          notMeasured: { coverage: "x", coverageChanged: "x" },
+          errors: [],
+        },
+      ],
+    };
+    const sorted = orchestrate(
+      repo,
+      home,
+      ["audit", "sort"],
+      env,
+      JSON.stringify({ plan, tests: reply }),
+    );
+    expect(sorted.code).toBe(0);
+    const [measured] = JSON.parse(sorted.stdout).repos;
+    expect(measured.tests.all).toBe(2);
+    expect(typeof measured.seconds).toBe("number");
+  });
+
   test("SC25: a test-audit run whose run-tests stage fails still closes its audit as failed", async () => {
     const source = readFileSync(
       join(import.meta.dir, "..", "..", "..", "workflows", "test-audit.yaml"),
@@ -1375,6 +1431,10 @@ describe("orchestrate audit", () => {
     expect(await audits()).toEqual([
       expect.objectContaining({ status: "running", commits: { yok: head } }),
     ]);
+
+    const plan = next();
+    expect(plan).toMatchObject({ kind: "exec", nodeId: "test-plan" });
+    expect(session(plan.command).status).toBe(0);
 
     const tests = next();
     expect(tests.nodeId).toBe("run-tests");

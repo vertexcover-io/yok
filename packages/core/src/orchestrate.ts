@@ -43,9 +43,18 @@ import {
   runScriptFile,
   type StepOutcome,
 } from "@yok/sdk/internal";
+import * as z from "zod";
 import { agentAdapters, agentProvider, findSessionAgent, HOOK_AGENTS } from "./agents/index.ts";
 import { currentTerminal, yokTerminalHost } from "./agents/tmux.ts";
-import { closeAudit, finishAudit, listAuditWork, recordAuditWork, startAudit } from "./audits.ts";
+import { planTests, SortInputSchema, sortTests } from "./audit-tests.ts";
+import {
+  AuditStartInputSchema,
+  closeAudit,
+  finishAudit,
+  listAuditWork,
+  recordAuditWork,
+  startAudit,
+} from "./audits.ts";
 import { runAutoResume } from "./auto-resume.ts";
 import { runContextStep, runModelStep } from "./context-step.ts";
 import { findEnvRun } from "./hooks/common.ts";
@@ -940,6 +949,46 @@ const auditCommand = () => {
       const input = await readStdinJson();
       if (!input.ok) return fail(input.error);
       printResult(await recordAuditWork(storage(), run.value, input.value));
+    });
+  audit
+    .command("tests")
+    .description(
+      "Print each repo's test commands and the lines that run them; stdin is { workspace }",
+    )
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (opts) => {
+      const run = await requireRun(runInputFromFlags(opts));
+      if (!run.ok) return fail(run.error);
+      const input = await readStdinJson();
+      if (!input.ok) return fail(input.error);
+      const workspace = AuditStartInputSchema.safeParse(input.value);
+      if (!workspace.success) return fail(`audit tests: ${z.prettifyError(workspace.error)}`);
+      const unittestRef = await loadTarget("run-tests.unittest-junit", opts);
+      const nodeRef = await loadTarget("run-tests.node-junit", opts);
+      if (!unittestRef.ok) return fail(unittestRef.error);
+      if (!nodeRef.ok) return fail(nodeRef.error);
+      const unittest = refPath("run-tests.unittest-junit", unittestRef.value);
+      const nodeReporter = refPath("run-tests.node-junit", nodeRef.value);
+      if (!unittest.ok) return fail(unittest.error);
+      if (!nodeReporter.ok) return fail(nodeReporter.error);
+      const dir = join(runDirOf(run.value.cwd, run.value.name), "tests");
+      const helpers = { unittest: unittest.value, nodeReporter: nodeReporter.value };
+      try {
+        printJson(await planTests(workspace.data.workspace.repos, dir, helpers));
+      } catch (error) {
+        fail(error instanceof Error ? error.message : String(error));
+      }
+    });
+  audit
+    .command("sort")
+    .description("Sort the audit's tests from each run's reports; stdin is { plan, tests }")
+    .action(async () => {
+      const input = await readStdinJson();
+      if (!input.ok) return fail(input.error);
+      const parsed = SortInputSchema.safeParse(input.value);
+      if (!parsed.success) return fail(`audit sort: ${z.prettifyError(parsed.error)}`);
+      printJson(sortTests(parsed.data));
     });
   return audit;
 };

@@ -4,19 +4,17 @@ import {
   type AuditMetric,
   type AuditReport,
   type AuditResult,
+  type AuditTestsRepo,
+  AuditTestsSchema,
   type FixResult,
   FixResultsSchema,
   type JsonValue,
   NonEmptyStringSchema,
+  TEST_TYPES,
   type TestAuditMetric,
 } from "@yok/sdk";
 import * as z from "zod";
 import { AuditSortOutputSchema } from "../../audit-sort/scripts/sort.ts";
-import {
-  RunTestsOutputSchema,
-  type RunTestsRepo,
-  TEST_TYPES,
-} from "../../run-tests/scripts/coverage.ts";
 import {
   type DuplicatesRepo,
   TestDuplicatesOutputSchema,
@@ -27,7 +25,7 @@ export const PublishInputSchema = z.object({
     id: NonEmptyStringSchema,
     commits: z.record(z.string(), NonEmptyStringSchema),
   }),
-  tests: RunTestsOutputSchema,
+  tests: AuditTestsSchema,
   duplicates: TestDuplicatesOutputSchema,
   sorted: AuditSortOutputSchema,
 });
@@ -71,9 +69,9 @@ const toMetric = (
 });
 
 // A repo a stage left out is measured as nothing, with the reason, and counts as a broken step.
-const missingTests = (repo: string): RunTestsRepo => ({
+const missingTests = (repo: string): AuditTestsRepo => ({
   repo,
-  commands: {},
+  commands: [],
   tests: { all: null, unit: null, integration: null, e2e: null },
   seconds: null,
   coverage: null,
@@ -101,8 +99,16 @@ const missingDuplicates = (repo: string): DuplicatesRepo => ({
   errors: [MISSING],
 });
 
-const buildTestMetrics = (tests: RunTestsRepo): readonly AuditMetric[] => {
-  const how = { commands: { ...tests.commands } };
+const buildTestMetrics = (tests: AuditTestsRepo): readonly AuditMetric[] => {
+  const how = {
+    commands: tests.commands.map(({ name, runner, run, tests: count, seconds }) => ({
+      name,
+      runner,
+      run,
+      tests: count,
+      seconds,
+    })),
+  };
   const { repo, notMeasured } = tests;
   return [
     toMetric(repo, "coverage", "", { value: tests.coverage, reason: notMeasured.coverage, how }),
@@ -116,7 +122,7 @@ const buildTestMetrics = (tests: RunTestsRepo): readonly AuditMetric[] => {
       toMetric(repo, "testCount", type, {
         value: tests.tests[type],
         reason: notMeasured[type],
-        how: { command: tests.commands[type] ?? null },
+        how,
       }),
     ),
     toMetric(repo, "testTime", "", { value: tests.seconds, reason: notMeasured.seconds, how }),

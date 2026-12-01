@@ -34,6 +34,8 @@ const PUBLIC_RUNTIME_NAMES = [
   "AskedQuestionSchema",
   "AuditMetricSchema",
   "AuditResultSchema",
+  "AuditTestsRepoSchema",
+  "AuditTestsSchema",
   "BlockerSchema",
   "CheckStatusSchema",
   "ConfigSchema",
@@ -107,6 +109,8 @@ const PUBLIC_RUNTIME_NAMES = [
   "TEST_AUDIT_METRICS",
   "TEST_AUDIT_METRIC_NAMES",
   "TEST_AUDIT_PROBLEM_TYPES",
+  "TEST_TYPES",
+  "TestCommandSchema",
   "TicketSchema",
   "TierModelSchema",
   "TiersConfigSchema",
@@ -260,10 +264,13 @@ describe("source boundaries", () => {
       ),
     );
     expect(scripts.length).toBeGreaterThan(0);
+    // node loads this reporter by its default export; no skill runs it.
+    const reporter = "skills/run-tests/scripts/node_junit.mjs";
     const broken = scripts.filter(
       (path) =>
-        !existsSync(path) ||
-        !/export (const|(async )?function) main\b/.test(readFileSync(path, "utf8")),
+        path !== reporter &&
+        (!existsSync(path) ||
+          !/export (const|(async )?function) main\b/.test(readFileSync(path, "utf8"))),
     );
     expect(broken).toEqual([]);
   });

@@ -21,7 +21,7 @@ verifiers:
 
 # Audit sort
 
-The input holds `audit`, audit-start's output; `tests`, run-tests' output; and `duplicates`,
+The input holds `audit`, audit-start's output; `tests`, the sorted tests: each repo's commands and its flaky, failing and slow tests, each naming its command; and `duplicates`,
 test-duplicates' output. Read every test and source file a result names in the repo's worktree,
 which `yok orchestrate get workspace` lists.
 

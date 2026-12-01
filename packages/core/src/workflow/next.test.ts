@@ -2342,7 +2342,9 @@ describe("the shipped test-audit workflow", () => {
     const before = [
       "create-workspace",
       "audit-start",
+      "test-plan",
       "run-tests",
+      "sort-tests",
       "test-duplicates",
       "audit-sort",
     ];

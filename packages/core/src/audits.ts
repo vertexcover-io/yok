@@ -29,7 +29,7 @@ import { findNewestArtifacts } from "./workflow/done.ts";
 const FIRST_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
 
 // create-workspace's output; audit start reads only each repo's name and worktree.
-const AuditStartInputSchema = z.object({
+export const AuditStartInputSchema = z.object({
   workspace: z.object({
     repos: z
       .array(z.object({ name: NonEmptyStringSchema, worktreeDir: NonEmptyStringSchema }))

@@ -1420,7 +1420,9 @@ describe("the shipped test-audit workflow", () => {
     expect(plan.nodes.map((node) => node.id)).toEqual([
       "create-workspace",
       "audit-start",
+      "test-plan",
       "run-tests",
+      "sort-tests",
       "test-duplicates",
       "audit-sort",
       "autofix",
@@ -1444,14 +1446,14 @@ describe("the shipped test-audit workflow", () => {
     );
   });
 
-  test("the auto-fix stage gets run-tests' output and is told a test it found flaky or failing is no new failure", async () => {
+  test("the auto-fix stage gets the sorted tests and is told a test it found flaky or failing is no new failure", async () => {
     const plan = await compileWorkflow(TEST_AUDIT);
     const autofix = plan.nodes.find((node) => node.id === "autofix");
     if (autofix?.type !== "switch") throw new Error("autofix is not a switch");
     const fix = autofix.cases[0]?.nodes.find((node) => node.id === "fix");
     if (fix?.type !== "agent") throw new Error("no fix agent");
 
-    expect(autofix.input).toMatchObject({ tests: "{{ nodes.run-tests.output }}" });
+    expect(autofix.input).toMatchObject({ tests: "{{ nodes.sort-tests.output }}" });
     expect(fix.input).toMatchObject({ tests: "{{ inputs.tests }}" });
     expect(fix.prompt).toContain("flaky or failing");
   });

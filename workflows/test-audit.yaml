@@ -55,18 +55,41 @@ nodes:
     output:
       zodSchema: Json
 
-  - id: run-tests
-    type: agent
-    stage: run-tests
+  - id: test-plan
+    type: exec
+    runtime: sh
+    script: yok orchestrate audit tests
+    notify: false
     dependsOn: [create-workspace, audit-start]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
+    output:
+      zodSchema: Json
+
+  - id: run-tests
+    type: agent
+    stage: run-tests
+    dependsOn: [audit-start, test-plan]
+    input:
+      plan: "{{ nodes.test-plan.output }}"
       audit: "{{ nodes.audit-start.output }}"
+
+  - id: sort-tests
+    type: exec
+    runtime: sh
+    script: yok orchestrate audit sort
+    notify: false
+    dependsOn: [test-plan, run-tests]
+    input:
+      plan: "{{ nodes.test-plan.output }}"
+      tests: "{{ nodes.run-tests.output }}"
+    output:
+      zodSchema: Json
 
   - id: test-duplicates
     type: agent
     stage: test-duplicates
-    dependsOn: [create-workspace, audit-start, run-tests]
+    dependsOn: [create-workspace, audit-start, sort-tests]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       audit: "{{ nodes.audit-start.output }}"
@@ -74,11 +97,11 @@ nodes:
   - id: audit-sort
     type: agent
     stage: audit-sort
-    dependsOn: [create-workspace, audit-start, run-tests, test-duplicates]
+    dependsOn: [create-workspace, audit-start, sort-tests, test-duplicates]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       audit: "{{ nodes.audit-start.output }}"
-      tests: "{{ nodes.run-tests.output }}"
+      tests: "{{ nodes.sort-tests.output }}"
       duplicates: "{{ nodes.test-duplicates.output }}"
 
   # fix and visual-pr run only when audit-sort auto-fixed a duplicate. The no-op default keeps the
@@ -86,11 +109,11 @@ nodes:
   - id: autofix
     type: switch
     expression: "{{ nodes.audit-sort.output.autoFix }}"
-    dependsOn: [create-workspace, run-tests, audit-sort]
+    dependsOn: [create-workspace, sort-tests, audit-sort]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       fixes: "{{ nodes.audit-sort.output.fixes }}"
-      tests: "{{ nodes.run-tests.output }}"
+      tests: "{{ nodes.sort-tests.output }}"
     cases:
       - id: delete-duplicates
         value: true
@@ -103,7 +126,7 @@ nodes:
               deletes a test that duplicates its keeper, named in the hint. A deletion has no
               failing test to write first: delete the test, then prove the item by running the
               keeper's file and the edited file, both passing. The input's tests field is this
-              audit's run-tests output: a test it lists as flaky or failing in a repo failed before
+              audit's sorted tests: a test it lists as flaky or failing in a repo failed before
               the deletion, so it is no new failure and never a reason to revert or leave an item.
               Every other step of the skill holds.
             input:
@@ -131,10 +154,10 @@ nodes:
   - id: audit-publish
     type: agent
     stage: audit-publish
-    dependsOn: [audit-start, run-tests, test-duplicates, audit-sort, autofix]
+    dependsOn: [audit-start, sort-tests, test-duplicates, audit-sort, autofix]
     input:
       audit: "{{ nodes.audit-start.output }}"
-      tests: "{{ nodes.run-tests.output }}"
+      tests: "{{ nodes.sort-tests.output }}"
       duplicates: "{{ nodes.test-duplicates.output }}"
       sorted: "{{ nodes.audit-sort.output }}"
 

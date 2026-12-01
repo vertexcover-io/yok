@@ -34,6 +34,78 @@ export const TEST_AUDIT_METRICS = {
 export const TEST_AUDIT_PROBLEM_TYPES = ["duplicates", "flaky", "slow", "failing"] as const;
 export type TestAuditProblemType = (typeof TEST_AUDIT_PROBLEM_TYPES)[number];
 
+export const TEST_TYPES = ["unit", "integration", "e2e"] as const;
+const COUNTED_FIELDS = ["all", ...TEST_TYPES, "seconds", "coverage", "coverageChanged"] as const;
+type CountedField = (typeof COUNTED_FIELDS)[number];
+const CountSchema = z.int().nonnegative().nullable();
+const PercentSchema = z.number().min(0).max(100).nullable();
+// file and name make a result's id, as they always have
+const AuditTestSchema = z.strictObject({
+  command: NonEmptyStringSchema,
+  file: NonEmptyStringSchema,
+  name: NonEmptyStringSchema,
+});
+
+const AuditTestsRepoShape = z.strictObject({
+  repo: NonEmptyStringSchema,
+  // every test command the audit ran, saved as how its metrics were measured
+  commands: z.array(
+    z.strictObject({
+      name: NonEmptyStringSchema,
+      runner: NonEmptyStringSchema.nullable(),
+      run: NonEmptyStringSchema,
+      tests: CountSchema,
+      seconds: z.number().nonnegative().nullable(),
+    }),
+  ),
+  tests: z.strictObject({
+    all: CountSchema,
+    unit: CountSchema,
+    integration: CountSchema,
+    e2e: CountSchema,
+  }),
+  seconds: z.number().nonnegative().nullable(),
+  coverage: PercentSchema,
+  coverageChanged: PercentSchema,
+  // what the test did in each run, in run order
+  flaky: z.array(
+    AuditTestSchema.extend({ runs: z.array(z.enum(["pass", "fail", "skip", "missing"])).min(2) }),
+  ),
+  failing: z.array(AuditTestSchema.extend({ message: z.string() })),
+  slow: z.array(
+    z.strictObject({
+      file: NonEmptyStringSchema,
+      seconds: z.number().nonnegative(),
+      share: z.number().min(0).max(1),
+    }),
+  ),
+  // why each null above was not measured
+  notMeasured: z.partialRecord(z.enum(COUNTED_FIELDS), NonEmptyStringSchema),
+  // the steps that broke; any one makes the audit partial
+  errors: z.array(NonEmptyStringSchema),
+});
+
+const countedValue = (
+  repo: z.infer<typeof AuditTestsRepoShape>,
+  field: CountedField,
+): number | null =>
+  field === "seconds" || field === "coverage" || field === "coverageChanged"
+    ? repo[field]
+    : repo.tests[field];
+
+export const AuditTestsRepoSchema = AuditTestsRepoShape.refine(
+  (repo) =>
+    COUNTED_FIELDS.every(
+      (field) => countedValue(repo, field) !== null || repo.notMeasured[field] !== undefined,
+    ),
+  "every null value has its reason in notMeasured",
+);
+export type AuditTestsRepo = z.infer<typeof AuditTestsRepoSchema>;
+
+// What sort-tests hands audit-sort, the fix stage and audit-publish.
+export const AuditTestsSchema = z.strictObject({ repos: z.array(AuditTestsRepoSchema).min(1) });
+export type AuditTests = z.infer<typeof AuditTestsSchema>;
+
 // A periodic audit of one project. The period is the window it looks at, of any length.
 export const AuditRunSchema = z.strictObject({
   id: NonEmptyStringSchema,

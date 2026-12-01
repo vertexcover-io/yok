@@ -2,21 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AuditMetric } from "@yok/sdk";
-import type { RunTestsRepo } from "../../run-tests/scripts/coverage.ts";
+import type { AuditMetric, AuditTestsRepo } from "@yok/sdk";
 import type { DuplicatesRepo } from "../../test-duplicates/scripts/duplicates.ts";
 import { buildReport, type PublishInput, settleAutoFix } from "./report.ts";
 
-const testsOf = (repo: string, overrides: Partial<RunTestsRepo> = {}): RunTestsRepo => ({
+const testsOf = (repo: string, overrides: Partial<AuditTestsRepo> = {}): AuditTestsRepo => ({
   repo,
-  commands: { unit: "bun test", integration: "bun test it", e2e: "playwright test" },
+  commands: [{ name: "test", runner: "bun", run: "bun test", tests: 3, seconds: 12 }],
   tests: { all: 12, unit: 8, integration: 3, e2e: 1 },
   seconds: 42,
   coverage: 81.5,
   coverageChanged: 70,
   flaky: [
-    { file: "a.test.ts", name: "one", runs: ["pass", "fail", "pass"] },
-    { file: "a.test.ts", name: "two", runs: ["fail", "pass", "pass"] },
+    { command: "test", file: "a.test.ts", name: "one", runs: ["pass", "fail", "pass"] },
+    { command: "test", file: "a.test.ts", name: "two", runs: ["fail", "pass", "pass"] },
   ],
   failing: [],
   slow: [],

@@ -6,57 +6,29 @@ import { parseArgs } from "node:util";
 import { NonEmptyStringSchema } from "@yok/sdk";
 import * as z from "zod";
 
-export const TEST_TYPES = ["unit", "integration", "e2e"] as const;
-
-const CountSchema = z.int().nonnegative().nullable();
 const PercentSchema = z.number().min(0).max(100).nullable();
-const TestSchema = z.strictObject({ file: NonEmptyStringSchema, name: NonEmptyStringSchema });
-const MEASURED_FIELDS = ["all", ...TEST_TYPES, "seconds", "coverage", "coverageChanged"] as const;
-type MeasuredField = (typeof MEASURED_FIELDS)[number];
 
-const RunTestsRepoShape = z.strictObject({
-  repo: NonEmptyStringSchema,
-  // the command that ran each type, saved as how its metrics were measured
-  commands: z.partialRecord(z.enum(TEST_TYPES), NonEmptyStringSchema),
-  tests: z.strictObject({
-    all: CountSchema,
-    unit: CountSchema,
-    integration: CountSchema,
-    e2e: CountSchema,
-  }),
-  seconds: z.number().nonnegative().nullable(),
-  coverage: PercentSchema,
-  coverageChanged: PercentSchema,
-  // what the test did in each run, in run order
-  flaky: z.array(
-    TestSchema.extend({ runs: z.array(z.enum(["pass", "fail", "skip", "missing"])).min(2) }),
-  ),
-  failing: z.array(TestSchema.extend({ message: z.string() })),
-  slow: z.array(
-    z.strictObject({
-      file: NonEmptyStringSchema,
-      seconds: z.number().nonnegative(),
-      share: z.number().min(0).max(1),
-    }),
-  ),
-  // why each null above was not measured
-  notMeasured: z.partialRecord(z.enum(MEASURED_FIELDS), NonEmptyStringSchema),
-  // the steps that broke; any one makes the audit partial
-  errors: z.array(NonEmptyStringSchema),
-});
-
-const readField = (repo: z.infer<typeof RunTestsRepoShape>, field: MeasuredField): number | null =>
-  field === "seconds" || field === "coverage" || field === "coverageChanged"
-    ? repo[field]
-    : repo.tests[field];
-
-export const RunTestsRepoSchema = RunTestsRepoShape.refine(
-  (repo) =>
-    MEASURED_FIELDS.every(
-      (field) => readField(repo, field) !== null || repo.notMeasured[field] !== undefined,
+export const RunTestsRepoSchema = z
+  .strictObject({
+    repo: NonEmptyStringSchema,
+    coverage: PercentSchema,
+    coverageChanged: PercentSchema,
+    // the plan's commands the agent could not run, by name, and why
+    skipped: z.array(
+      z.strictObject({ command: NonEmptyStringSchema, reason: NonEmptyStringSchema }),
     ),
-  "every null value has its reason in notMeasured",
-);
+    // why each null above was not measured
+    notMeasured: z.partialRecord(z.enum(["coverage", "coverageChanged"]), NonEmptyStringSchema),
+    // the steps that broke; any one makes the audit partial
+    errors: z.array(NonEmptyStringSchema),
+  })
+  .refine(
+    (repo) =>
+      (["coverage", "coverageChanged"] as const).every(
+        (field) => repo[field] !== null || repo.notMeasured[field] !== undefined,
+      ),
+    "every null value has its reason in notMeasured",
+  );
 export type RunTestsRepo = z.infer<typeof RunTestsRepoSchema>;
 
 export const RunTestsOutputSchema = z.strictObject({ repos: z.array(RunTestsRepoSchema).min(1) });
@@ -144,7 +116,7 @@ const git = (cwd: string, args: readonly string[]) =>
 const gitFailure = (step: string, ran: ReturnType<typeof git>): string =>
   `git ${step} failed: ${ran.stderr?.trim() || ran.error?.message || `exit ${ran.status}`}\n`;
 
-const USAGE = "usage: coverage LCOV --repo WORKTREE --since ISO_TIME\n";
+const USAGE = "usage: coverage LCOV... --repo WORKTREE --since ISO_TIME\n";
 
 export const main = async (argv: readonly string[]): Promise<void> => {
   const { values, positionals } = parseArgs({
@@ -152,8 +124,7 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     options: { repo: { type: "string" }, since: { type: "string" } },
     allowPositionals: true,
   });
-  const [lcovPath] = positionals;
-  if (lcovPath === undefined || values.repo === undefined || values.since === undefined) {
+  if (positionals.length === 0 || values.repo === undefined || values.since === undefined) {
     process.stderr.write(USAGE);
     process.exitCode = 2;
     return;
@@ -187,7 +158,8 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     process.exitCode = 1;
     return;
   }
-  const lcov = parseLcov(readFileSync(lcovPath, "utf8"), values.repo);
+  const merged = positionals.map((path) => readFileSync(path, "utf8")).join("\n");
+  const lcov = parseLcov(merged, values.repo);
   const measured = measureCoverage(lcov, parseChangedLines(diff.stdout));
   process.stdout.write(`${JSON.stringify({ base, ...measured })}\n`);
 };

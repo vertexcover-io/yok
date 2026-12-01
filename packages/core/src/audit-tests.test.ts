@@ -1,0 +1,234 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expandCommand, planTests, sortTests, type TestPlan } from "./audit-tests.ts";
+
+const HELPERS = { unittest: "/h/unittest_junit.py", nodeReporter: "/h/node_junit.mjs" };
+const ROOT = join(import.meta.dir, "../../..");
+
+const tempRepo = (files: Readonly<Record<string, string>>): string => {
+  const dir = mkdtempSync(join(tmpdir(), "audit-tests-"));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(dir, path, ".."), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  return dir;
+};
+
+const plan = (dir: string) =>
+  planTests([{ name: "yok", worktreeDir: dir }], join(dir, ".out"), HELPERS, [1, 2, 3]);
+
+const YOK_SCRIPTS = JSON.stringify({
+  scripts: {
+    test: "bun test --parallel --timeout 20000 ./packages ./skills ./hooks",
+    "test:scripts": "node --test scripts/*.test.ts",
+    "test:scripts:bun": "bun test ./scripts/",
+    "test:hooks": "node --test hooks/*.test.mjs",
+    "test:python":
+      "python3 -B -m unittest discover -s skills/test-audit/scripts -p 'test_*.py' && python3 -B skills/skill-audit/scripts/test_check.py",
+    typecheck: "tsc",
+    lint: "biome check",
+  },
+});
+
+describe("planTests", () => {
+  test("SC9101: yok's CI gives its six test commands with their runners, run lines and coverage lines", async () => {
+    const dir = tempRepo({
+      "package.json": YOK_SCRIPTS,
+      ".github/workflows/test.yml": readFileSync(join(ROOT, ".github/workflows/test.yml"), "utf8"),
+    });
+    const [repo] = (await plan(dir)).repos;
+    expect(repo?.source).toBe("ci");
+    expect(repo?.commands.map((c) => [c.name, c.runner])).toEqual([
+      ["test-scripts", "node"],
+      ["test-scripts-bun", "bun"],
+      ["test-hooks", "node"],
+      ["test-python", "unittest"],
+      ["test-python-2", "unittest"],
+      ["test", "bun"],
+    ]);
+    for (const command of repo?.commands ?? []) {
+      expect(command.lines.slice(0, 3).every((line, i) => line.endsWith(`run${i + 1}/exit'`))).toBe(
+        true,
+      );
+      expect(command.lines).toHaveLength(command.runner === "unittest" ? 3 : 4);
+    }
+  });
+
+  test("SC9102: the config's list wins, package scripts are the fallback, and nothing found is source none", async () => {
+    const withConfig = tempRepo({
+      "orchestrate.config.yaml":
+        "version: 2\ntests:\n  commands:\n    - name: api\n      run: vitest run\n      cwd: packages/api\n",
+      "package.json": YOK_SCRIPTS,
+      ".github/workflows/t.yml":
+        "on: pull_request\njobs:\n  t:\n    steps:\n      - run: bun test\n",
+    });
+    const [a] = (await plan(withConfig)).repos;
+    expect(a?.source).toBe("config");
+    expect(a?.commands.map((c) => [c.name, c.runner, c.cwd])).toEqual([
+      ["api", "vitest", join(withConfig, "packages/api")],
+    ]);
+
+    const scripts = tempRepo({ "package.json": JSON.stringify({ scripts: { test: "jest" } }) });
+    const [b] = (await plan(scripts)).repos;
+    expect([b?.source, b?.commands.map((c) => [c.name, c.runner])]).toEqual([
+      "packages",
+      [["test", "jest"]],
+    ]);
+
+    const none = tempRepo({ "package.json": JSON.stringify({ scripts: { lint: "biome check" } }) });
+    const [c] = (await plan(none)).repos;
+    expect([c?.source, c?.commands]).toEqual(["none", []]);
+  });
+});
+
+describe("expandCommand", () => {
+  test("SC9103: script calls open into the commands they run, a missing script stays and a loop stops", () => {
+    const dir = tempRepo({
+      "package.json": JSON.stringify({
+        workspaces: ["packages/*"],
+        scripts: { "test:python": "a && b", loop: "npm run loop" },
+      }),
+      "packages/x/package.json": JSON.stringify({ scripts: { test: "vitest run" } }),
+      "packages/y/package.json": JSON.stringify({ scripts: { test: "jest" } }),
+    });
+    const runs = (line: string) => expandCommand(dir, line, ".").map((e) => [e.run, e.cwd]);
+    expect(runs("npm run test:python")).toEqual([
+      ["a", "."],
+      ["b", "."],
+    ]);
+    expect(runs("bun run --cwd packages/x test")).toEqual([["vitest run", "packages/x"]]);
+    expect(runs("turbo run test")).toEqual([
+      ["vitest run", "packages/x"],
+      ["jest", "packages/y"],
+    ]);
+    expect(runs("npm run missing")).toEqual([["npm run missing", "."]]);
+    expect(runs("npm run loop")).toEqual([["npm run loop", "."]]);
+  });
+});
+
+const REPLY = {
+  coverage: 71.5,
+  coverageChanged: null,
+  skipped: [],
+  notMeasured: { coverageChanged: "none changed" },
+  errors: [],
+};
+
+const report = (cases: readonly (readonly [string, "pass" | "fail"])[]): string =>
+  `<testsuites><testsuite name="f.test.ts" file="f.test.ts">${cases
+    .map(([name, outcome]) =>
+      outcome === "pass"
+        ? `<testcase name="${name}" time="1"/>`
+        : `<testcase name="${name}" time="1"><failure message="nope"/></testcase>`,
+    )
+    .join("")}</testsuite></testsuites>`;
+
+const sortFixture = (
+  perRun: Readonly<Record<string, readonly (string | null)[]>>,
+  exits: Readonly<Record<string, string>> = {},
+) => {
+  const dir = mkdtempSync(join(tmpdir(), "sort-tests-"));
+  const commandOf = (name: string, runner: string | null) => ({
+    name,
+    cwd: dir,
+    run: name,
+    runner,
+    type: null,
+    ci: null,
+    folder: join(dir, name),
+    lines: ["a", "b", "c"],
+    lcov: null,
+  });
+  for (const [name, reports] of Object.entries(perRun)) {
+    reports.forEach((xml, index) => {
+      const run = join(dir, name, `run${index + 1}`);
+      mkdirSync(run, { recursive: true });
+      writeFileSync(join(run, "exit"), exits[name] ?? "0 2");
+      if (xml !== null) writeFileSync(join(run, "report.xml"), xml);
+    });
+  }
+  const testPlan: TestPlan = {
+    repos: [
+      {
+        repo: "yok",
+        worktreeDir: dir,
+        source: "ci",
+        typeGlobs: {},
+        commands: [commandOf("main", "bun"), commandOf("hooks", "node"), commandOf("script", null)],
+      },
+    ],
+  };
+  return { dir, testPlan };
+};
+
+describe("sortTests", () => {
+  const passing = report([
+    ["a", "pass"],
+    ["b", "pass"],
+  ]);
+
+  test("SC9108: counts every command, times the first runs and sorts failing and flaky tests", () => {
+    const { testPlan } = sortFixture(
+      {
+        main: [
+          report([
+            ["x", "pass"],
+            ["y", "fail"],
+            ["z", "pass"],
+          ]),
+          report([
+            ["x", "pass"],
+            ["y", "fail"],
+            ["z", "fail"],
+          ]),
+          report([
+            ["x", "pass"],
+            ["y", "fail"],
+            ["z", "pass"],
+          ]),
+        ],
+        hooks: [passing, passing, passing],
+        script: [null, null, null],
+      },
+      { script: "0 4" },
+    );
+    const [repo] = sortTests({
+      plan: testPlan,
+      tests: { repos: [{ repo: "yok", ...REPLY }] },
+    }).repos;
+    expect(repo?.tests.all).toBe(5);
+    expect(repo?.commands.find((c) => c.name === "script")).toMatchObject({
+      tests: null,
+      seconds: 4,
+    });
+    expect(repo?.failing).toEqual([
+      { command: "main", file: "f.test.ts", name: "y", message: "nope" },
+    ]);
+    expect(repo?.flaky).toEqual([
+      { command: "main", file: "f.test.ts", name: "z", runs: ["pass", "fail", "pass"] },
+    ]);
+    expect([repo?.seconds, repo?.coverage]).toEqual([8, 71.5]);
+  });
+
+  test("SC9109: a run without a report is an error and a skipped command is counted out", () => {
+    const { testPlan } = sortFixture({
+      main: [passing, null, passing],
+      hooks: [passing, passing, passing],
+      script: [null, null, null],
+    });
+    const missing = sortTests({ plan: testPlan, tests: { repos: [{ repo: "yok", ...REPLY }] } })
+      .repos[0];
+    expect(missing?.errors).toContain("main run 2 wrote no test report");
+
+    const skipped = sortTests({
+      plan: testPlan,
+      tests: {
+        repos: [{ repo: "yok", ...REPLY, skipped: [{ command: "main", reason: "needs Docker" }] }],
+      },
+    }).repos[0];
+    expect(skipped?.commands.find((c) => c.name === "main")?.tests).toBeNull();
+    expect(skipped?.tests.all).toBe(2);
+  });
+});

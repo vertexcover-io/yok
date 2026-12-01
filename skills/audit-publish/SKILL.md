@@ -27,7 +27,7 @@ references:
 
 # Audit publish
 
-The input holds `audit`, `tests`, `duplicates` and `sorted`, the outputs of audit-start, run-tests,
+The input holds `audit`, `tests`, `duplicates` and `sorted`, the outputs of audit-start, sort-tests (the sorted tests),
 test-duplicates and audit-sort. NODE_RUN_ID is the id in this stage's `done` command and SCRATCH
 a folder in the scratchpad.
 

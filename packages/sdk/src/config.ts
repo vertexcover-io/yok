@@ -88,6 +88,18 @@ const AgentConfigSchema = z.strictObject({
   tiers: TiersConfigSchema.default({}),
 });
 
+// One test command the test audit runs: run is the line a person types, in cwd (from the repo
+// root). runner names one of yok's runners when the line alone does not show it; type marks
+// every test the command runs, else the package's testTypes globs do.
+export const TestCommandSchema = z.strictObject({
+  name: NameSchema,
+  run: NonEmptyStringSchema,
+  cwd: RepoPathSchema.optional(),
+  runner: NonEmptyStringSchema.optional(),
+  type: z.enum(["unit", "integration", "e2e"]).optional(),
+});
+export type TestCommand = z.infer<typeof TestCommandSchema>;
+
 const PackageSchema = z.strictObject({
   path: RepoPathSchema,
   runner: NonEmptyStringSchema.optional(),
@@ -289,6 +301,8 @@ export const ConfigSchema = z.strictObject({
   version: z.literal(2),
   doctor: NonEmptyStringSchema.optional(),
   baseline: CommandSchema.optional(),
+  // set, the test audit runs these and finds no others
+  tests: z.strictObject({ commands: z.array(TestCommandSchema).min(1) }).optional(),
   agents: z.partialRecord(AgentTypeSchema, AgentConfigSchema).default({}),
   packages: recordOf(NameSchema, PackageSchema).default({}),
   environments: EnvironmentsSchema.optional(),

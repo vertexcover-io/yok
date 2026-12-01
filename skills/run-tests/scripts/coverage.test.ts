@@ -94,14 +94,9 @@ describe("RunTestsRepoSchema", () => {
   test("SC15: a null coverage with no reason in notMeasured is refused", () => {
     const parsed = RunTestsRepoSchema.safeParse({
       repo: "yok",
-      commands: { unit: "bun test" },
-      tests: { all: 3, unit: 3, integration: 0, e2e: 0 },
-      seconds: 1,
       coverage: null,
       coverageChanged: 50,
-      flaky: [],
-      failing: [],
-      slow: [],
+      skipped: [],
       notMeasured: {},
       errors: [],
     });
@@ -164,6 +159,26 @@ describe("main", () => {
       coverageChanged: 0,
       changedLines: 1,
     });
+  });
+
+  test("several lcov files are merged: a line one command hit counts as hit", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "coverage-"));
+    gitAt(repo, "2026-11-01T00:00:00Z", ["init", "-q", "-b", "main"]);
+    commitFile(repo, "2026-11-01T00:00:00Z", "a.ts");
+    const [first, second] = ["one.info", "two.info"].map((name) => join(repo, name));
+    writeFileSync(first ?? "", lcov({ "a.ts": [1, 0] }));
+    writeFileSync(second ?? "", lcov({ "a.ts": [0, 1] }));
+
+    expect(
+      await printedBy([
+        first ?? "",
+        second ?? "",
+        "--repo",
+        repo,
+        "--since",
+        "2026-11-03T00:00:00Z",
+      ]),
+    ).toMatchObject({ coverage: 100 });
   });
 
   test("SC18: a period whose diff is over 1 MB is still measured", async () => {
