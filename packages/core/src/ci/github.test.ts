@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Result } from "@yok/sdk";
 import { github } from "./github.ts";
 import type { GhRun } from "./index.ts";
 
@@ -118,6 +123,7 @@ describe("github provider", () => {
     const listed = calls.find((args) => args[0] === "pr") ?? [];
     const search = listed[listed.indexOf("--search") + 1];
     expect(search).toBe("merged:2026-12-01T00:00:00Z..2026-12-08T00:00:00Z");
+    expect(listed[listed.indexOf("--limit") + 1]).toBe("1000");
 
     calls.length = 0;
     const runs = github.runs(gh, "acme/web", "2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z");
@@ -191,5 +197,42 @@ describe("github provider", () => {
       ok: false,
       error: "GitHub listed more merged pull requests than it returns (1000)",
     });
+  });
+
+  test("a reply that is not JSON or has the wrong shape is an error naming what was read", () => {
+    const answer =
+      (value: string): GhRun =>
+      () => ({ ok: true, value });
+    expect(github.jobs(answer("<html>"), "acme/web", 1, 1)).toEqual({
+      ok: false,
+      error: "GitHub's jobs reply is not JSON",
+    });
+    const wrong = github.jobs(answer('{"jobs": [{"id": "x"}]}'), "acme/web", 1, 1);
+    expect(!wrong.ok && wrong.error).toStartWith("GitHub's jobs reply: ");
+  });
+
+  test.each<readonly [string, Result<string>]>([
+    ["git@github.com:acme/web.git", { ok: true, value: "acme/web" }],
+    ["https://github.com/acme/web", { ok: true, value: "acme/web" }],
+    ["https://gitlab.com/acme/web.git", { ok: false, error: "the repo's origin is not on GitHub" }],
+  ])("ready reads origin %s", (origin, expected) => {
+    const dir = mkdtempSync(join(tmpdir(), "github-ready-"));
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    execFileSync("git", ["remote", "add", "origin", origin], { cwd: dir });
+    expect(github.ready(() => ({ ok: true, value: "" }), dir)).toEqual(expected);
+  });
+
+  test("testSteps keeps workflows that run on pull requests, as a word, a list or a mapping", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "github-steps-"));
+    mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+    const workflow = (on: string, run: string) =>
+      `on: ${on}\njobs:\n  t:\n    steps:\n      - run: ${run}\n`;
+    writeFileSync(join(dir, ".github/workflows/a.yml"), workflow("[push, pull_request]", "a"));
+    writeFileSync(join(dir, ".github/workflows/b.yaml"), workflow("{ pull_request: {} }", "b"));
+    writeFileSync(join(dir, ".github/workflows/c.yml"), workflow("push", "c"));
+    writeFileSync(join(dir, ".github/workflows/d.yml"), workflow("[push]", "d"));
+    writeFileSync(join(dir, ".github/workflows/notes.txt"), workflow("pull_request", "e"));
+    const steps = await github.testSteps(dir);
+    expect(steps.map((step) => step.run)).toEqual(["a", "b"]);
   });
 });
