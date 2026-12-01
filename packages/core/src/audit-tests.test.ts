@@ -115,6 +115,34 @@ describe("planTests", () => {
     ]);
   });
 
+  test("a CI line only mentioning a runner, as an install or after a ;, is not a test command", async () => {
+    const dir = tempRepo({
+      ".github/workflows/t.yml": [
+        "on: pull_request",
+        "jobs:",
+        "  a:",
+        "    steps:",
+        "      - run: pip install pytest",
+        "      - run: npm install --save-dev vitest",
+        "      - run: npm i -D jest",
+        "      - run: bun add -d vitest",
+        "      - run: python -m pip install pytest",
+        "      - run: deploy.sh; bun test",
+        "      - run: FOO=1 bun test",
+        "      - run: npx vitest run",
+        "      - run: python -m pytest",
+        "      - run: cd x && pytest",
+      ].join("\n"),
+    });
+    const [repo] = (await plan(dir)).repos;
+    expect(repo?.commands.map((c) => c.run)).toEqual([
+      "FOO=1 bun test",
+      "npx vitest run",
+      "python -m pytest",
+      "pytest",
+    ]);
+  });
+
   test("a run line whose cwd is missing writes its failure with a few seconds, not the epoch's", async () => {
     const dir = tempRepo({
       "orchestrate.config.yaml":

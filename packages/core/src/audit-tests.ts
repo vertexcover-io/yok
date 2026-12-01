@@ -186,6 +186,11 @@ const uniqueByRunAndCwd = <T extends Readonly<{ run: string; cwd: string }>>(
       all.findIndex((other) => other.run === item.run && other.cwd === item.cwd) === index,
   );
 
+// A CI line is run with report flags appended, so it counts only when a test runner is the
+// program it starts, after env settings and a launcher: never an install, nor after a ;.
+const STARTS_A_RUNNER =
+  /^(?:\w+=\S*\s+)*(?:(?:npx|bunx|yarn|pnpm\s+(?:exec|dlx)|uv\s+run|poetry\s+run)\s+)?(?:\S*\/)?(?:bun\s+test\b|node\s|python3?(?:\s+-[A-Za-z]+)*\s+(?:-m\s+(?:pytest|unittest)\b|\S*test[^\s/]*\.py\b)|vitest\b|jest\b|pytest\b)[^;|]*$/;
+
 const fromCi = async (repoDir: string): Promise<readonly Found[]> => {
   const steps = (
     await Promise.all(Object.values(CI_PROVIDERS).map((ci) => ci.testSteps(repoDir)))
@@ -194,7 +199,9 @@ const fromCi = async (repoDir: string): Promise<readonly Found[]> => {
   const runnable = steps.filter((step) => !step.run.includes("${{"));
   const found = runnable.flatMap((step) =>
     expandCommand(repoDir, step.run, step.cwd)
-      .filter((expanded) => pickRunner(expanded.run) !== undefined)
+      .filter(
+        (expanded) => STARTS_A_RUNNER.test(expanded.run) && pickRunner(expanded.run) !== undefined,
+      )
       .map((expanded) => ({ ...expanded, ci: step })),
   );
   return nameAll(uniqueByRunAndCwd(found), (item) => item.script ?? item.ci?.step ?? "ci");
