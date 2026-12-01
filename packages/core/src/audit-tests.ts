@@ -138,7 +138,8 @@ const expandPart = (
 };
 
 // One CI or script line, opened into the commands it really runs: split at && and new lines,
-// with each package-script call replaced by the script's own text. cwd is repo-relative.
+// with each package-script call replaced by the script's own text. A `cd DIR` part moves the
+// parts after it. cwd is repo-relative.
 export const expandCommand = (
   repoDir: string,
   line: string,
@@ -150,7 +151,15 @@ export const expandCommand = (
     .split(/\n|&&/)
     .map((part) => part.trim())
     .filter((part) => part !== "" && !part.startsWith("#"))
-    .flatMap((part) => expandPart(repoDir, part, cwd, script, depth));
+    .reduce<Readonly<{ at: string; expanded: readonly Expanded[] }>>(
+      ({ at, expanded }, part) => {
+        const cd = /^cd\s+([^\s;|&]+)$/.exec(part)?.[1];
+        return cd === undefined
+          ? { at, expanded: expanded.concat(expandPart(repoDir, part, at, script, depth)) }
+          : { at: join(at, cd), expanded };
+      },
+      { at: cwd, expanded: [] },
+    ).expanded;
 
 // Several commands from one step or script get -2, -3 ...; a name already taken gets the next.
 const nameAll = (
@@ -181,8 +190,10 @@ const fromCi = async (repoDir: string): Promise<readonly Found[]> => {
   const steps = (
     await Promise.all(Object.values(CI_PROVIDERS).map((ci) => ci.testSteps(repoDir)))
   ).flat();
-  const found = steps.flatMap((step) =>
-    expandCommand(repoDir, step.run, ".")
+  // a ${{ }} expression only GitHub can fill in; run as written it would test something else
+  const runnable = steps.filter((step) => !step.run.includes("${{"));
+  const found = runnable.flatMap((step) =>
+    expandCommand(repoDir, step.run, step.cwd)
       .filter((expanded) => pickRunner(expanded.run) !== undefined)
       .map((expanded) => ({ ...expanded, ci: step })),
   );

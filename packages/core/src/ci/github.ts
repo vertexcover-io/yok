@@ -16,7 +16,13 @@ const WorkflowSchema = z.looseObject({
       z.string(),
       z.looseObject({
         steps: z
-          .array(z.looseObject({ name: z.string().optional(), run: z.string().optional() }))
+          .array(
+            z.looseObject({
+              name: z.string().optional(),
+              run: z.string().optional(),
+              "working-directory": z.string().optional(),
+            }),
+          )
           .default([]),
       }),
     )
@@ -34,10 +40,18 @@ const stepsOf = (workflow: string, text: string): readonly CiStep[] => {
   const parsed = WorkflowSchema.safeParse(parse(text));
   if (!parsed.success || !runsOnPullRequests(parsed.data.on)) return [];
   return Object.entries(parsed.data.jobs).flatMap(([job, { steps }]) =>
-    steps.flatMap(({ name, run }) =>
+    steps.flatMap(({ name, run, "working-directory": cwd }) =>
       run === undefined
         ? []
-        : [{ workflow, job, step: name ?? `Run ${run.trim().split("\n")[0]}`, run: run.trim() }],
+        : [
+            {
+              workflow,
+              job,
+              step: name ?? `Run ${run.trim().split("\n")[0]}`,
+              run: run.trim(),
+              cwd: cwd ?? ".",
+            },
+          ],
     ),
   );
 };

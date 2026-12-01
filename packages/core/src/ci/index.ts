@@ -3,8 +3,15 @@ import type { Result } from "@yok/sdk";
 import { github } from "./github.ts";
 
 // One run: step of a CI job. step is the name the provider shows for it: its own name, else
-// "Run " and the first line of its command, as GitHub names an unnamed step.
-export type CiStep = Readonly<{ workflow: string; job: string; step: string; run: string }>;
+// "Run " and the first line of its command, as GitHub names an unnamed step. cwd is the step's
+// working directory, repo-relative.
+export type CiStep = Readonly<{
+  workflow: string;
+  job: string;
+  step: string;
+  run: string;
+  cwd: string;
+}>;
 
 // One CLI call to the provider, answering its stdout. Only reads are ever sent.
 export type GhRun = (args: readonly string[]) => Result<string>;

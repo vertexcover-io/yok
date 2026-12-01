@@ -93,6 +93,28 @@ describe("planTests", () => {
     expect(repo?.commands.map((c) => c.run)).toEqual(["bun test", "bun test ./x"]);
   });
 
+  test("a CI step's working-directory and leading cd set its cwd, and a step with a GitHub expression is left out", async () => {
+    const dir = tempRepo({
+      ".github/workflows/t.yml": [
+        "on: pull_request",
+        "jobs:",
+        "  a:",
+        "    steps:",
+        "      - run: vitest run",
+        "        working-directory: packages/api",
+        "      - run: cd packages/web && jest",
+        "      - run: bun test --filter \u0024{{ matrix.part }}",
+        "      - run: bun test",
+      ].join("\n"),
+    });
+    const [repo] = (await plan(dir)).repos;
+    expect(repo?.commands.map((c) => [c.run, c.cwd])).toEqual([
+      ["vitest run", join(dir, "packages/api")],
+      ["jest", join(dir, "packages/web")],
+      ["bun test", dir],
+    ]);
+  });
+
   test("a run line whose cwd is missing writes its failure with a few seconds, not the epoch's", async () => {
     const dir = tempRepo({
       "orchestrate.config.yaml":

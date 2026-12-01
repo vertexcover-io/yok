@@ -134,7 +134,7 @@ describe("github provider", () => {
       conclusion: "failure",
     });
 
-    const step = { workflow: "w", job: "j", step: "Run bun install", run: "bun install" };
+    const step = { workflow: "w", job: "j", step: "Run bun install", run: "bun install", cwd: "." };
     expect(github.stepLog(LOG, step)).toBe("##[group]Run bun install\ninstalled 4 packages");
   });
 });

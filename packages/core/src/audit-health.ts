@@ -73,7 +73,7 @@ type TestStep = Readonly<{ step: CiStep; runners: readonly Runner[] }>;
 // The CI steps that run a test command, each with the runners that read its log.
 const findTestSteps = async (provider: CiProvider, repoDir: string): Promise<readonly TestStep[]> =>
   (await provider.testSteps(repoDir)).flatMap((step) => {
-    const runners = expandCommand(repoDir, step.run, ".").flatMap((expanded) => {
+    const runners = expandCommand(repoDir, step.run, step.cwd).flatMap((expanded) => {
       const runner = pickRunner(expanded.run);
       return runner === undefined ? [] : [runner];
     });
