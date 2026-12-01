@@ -785,6 +785,22 @@ describe("linkRunSession", () => {
       { agent: "codex", sessionId: "s2" },
     ]);
   });
+
+  test("SC22: refuses a session id that names a path, and links a uuid", async () => {
+    const { cwd, storage, run } = await initializedRun();
+    const link = (sessionId: string) =>
+      linkRunSession({
+        storage,
+        run: { id: run.id, cwd, name: "fix-login" },
+        agent: "claude",
+        sessionId,
+      });
+
+    const traversal = await link("../../../outside/x");
+    expect(traversal.ok ? "" : traversal.error).toContain("sessionId");
+    expect((await storage.runs.findRun(run.id))?.sessions).toEqual([]);
+    expect((await link("f147591e-1ac3-448d-9c41-e5b581e62bfa")).ok).toBe(true);
+  });
 });
 
 describe("readStateKey", () => {

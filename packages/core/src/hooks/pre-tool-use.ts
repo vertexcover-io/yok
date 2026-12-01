@@ -32,7 +32,14 @@ import {
 
 const ALLOW: ToolVerdict = { kind: "allow" };
 // SQLite's write-ahead log and shared-memory files are the database as much as yok.db is.
-const DATABASE_FILES = ["yok.db", "yok.db-wal", "yok.db-shm"];
+const DATABASE_FILES = [
+  "yok.db",
+  "yok.db-wal",
+  "yok.db-shm",
+  "sessions.db",
+  "sessions.db-wal",
+  "sessions.db-shm",
+];
 const BASH_ANTIPATTERNS_TIMEOUT_MS = 10_000;
 
 const GLOB = /[*?[]/;

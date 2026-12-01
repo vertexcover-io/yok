@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Check, IStorage, JsonObject, LaunchOptions, State } from "@yok/sdk";
 import { createGit, fail, noopLogger } from "@yok/sdk";
-import { type AuditResult, type AuditRun, memoryStorage } from "@yok/sdk/internal";
+import {
+  type AuditResult,
+  type AuditRun,
+  memorySessionStore,
+  memoryStorage,
+} from "@yok/sdk/internal";
 import { Hono } from "hono";
 import type { Vars } from "./api.ts";
 import { createApi } from "./app.ts";
@@ -20,6 +25,7 @@ const AT = "2026-11-01T00:00:00.000Z";
 // ALIVE: whether every run's agent session is still open
 const buildDeps = (storage: IStorage = memoryStorage(), alive = false) => ({
   storage,
+  sessions: memorySessionStore(),
   providerFor: () => fakeProvider("claude", () => Promise.resolve({ ok: false, error: "unused" })),
   host: fakeHost("", alive).host,
   now: () => new Date(),

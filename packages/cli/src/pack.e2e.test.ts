@@ -12,8 +12,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registryPath, type WorkflowRun } from "@yok/sdk";
-import { createRegistry } from "@yok/sdk/internal";
+import type { WorkflowRun } from "@yok/sdk";
+import { openStorage } from "@yok/sdk/internal";
 
 const CLI = join(import.meta.dir, "index.ts");
 
@@ -33,6 +33,7 @@ const setup = async () => {
   writeFileSync(join(runDir, "artifacts", "empty.txt"), "");
   const record: WorkflowRun = {
     id: "r-1a2b3c4d",
+    project: "pack-repo",
     workflow: "ok",
     workflowPath: join(cwd, "ok.yaml"),
     inputs: {},
@@ -44,7 +45,15 @@ const setup = async () => {
     tiers: null,
     createdAt: new Date().toISOString(),
   };
-  await createRegistry(registryPath(home)).addRun(record);
+  const storage = openStorage(home);
+  const added = await storage.projects.add(record.project, {
+    path: cwd,
+    addedBy: { channel: "cli" },
+    addedAt: record.createdAt,
+  });
+  if (!added.ok) throw new Error(added.error);
+  await storage.runs.addRun(record);
+  await storage.close();
   const { YOK_RUN_ID: _session, ...parentEnv } = process.env;
   const env = { ...parentEnv, YOK_HOME: home };
   const pack = (...args: string[]) => {

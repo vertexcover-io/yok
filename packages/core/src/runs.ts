@@ -426,11 +426,16 @@ export const initializeRun = async (
   return { ok: true, value: { dir, state } };
 };
 
+// The server reads a linked session's file by its id, so an id that could name a path is refused.
+const LinkedSessionSchema = SessionRefSchema.extend({
+  sessionId: z.string().regex(/^[A-Za-z0-9_-]+$/),
+});
+
 export const linkRunSession = async (
   options: Readonly<{ storage: IStorage; run: RunRef; agent: string; sessionId: string }>,
 ): Promise<Result<readonly SessionRef[]>> => {
   const { storage, run, agent, sessionId } = options;
-  const session = SessionRefSchema.safeParse({ agent, sessionId });
+  const session = LinkedSessionSchema.safeParse({ agent, sessionId });
   if (!session.success) return { ok: false, error: z.prettifyError(session.error) };
   await storage.runs.linkSession(run.id, session.data);
   const linked = await storage.runs.findRun(run.id);

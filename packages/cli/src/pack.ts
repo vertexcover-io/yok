@@ -2,7 +2,7 @@ import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { Command } from "@commander-js/extra-typings";
-import { createRegistryReader, registryPath, requireRun, runDirOf } from "@yok/sdk";
+import { requireRun, runDirOf } from "@yok/sdk";
 import { fail } from "./client.ts";
 
 type ZipFile = Readonly<{ name: string; data: Buffer; modified: Date }>;
@@ -141,7 +141,6 @@ export const packCommand = () =>
     .option("--run-id <id>", "pack by run id instead of name")
     .action(async (name, opts) => {
       const run = await requireRun({
-        registry: createRegistryReader(registryPath()),
         name,
         id: opts.runId,
         env: process.env,

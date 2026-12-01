@@ -1,15 +1,20 @@
 /// <reference path="./text-imports.d.ts" />
 import { Database, SQLiteError } from "bun:sqlite";
 import { chmodSync, closeSync, existsSync, openSync } from "node:fs";
+import { basename } from "node:path";
 import type { Result } from "./contracts.ts";
 import m0000 from "./migrations/0000_init.sql" with { type: "text" };
 import m0001 from "./migrations/0001_sign_in_gate.sql" with { type: "text" };
 import m0002 from "./migrations/0002_audits.sql" with { type: "text" };
+import s0000 from "./sessions-migrations/0000_session_logs.sql" with { type: "text" };
 
 export const MIN_SQLITE = "3.38.0";
 
 // Every file drizzle-kit wrote to migrations/, in its number order; a test checks none is missing.
 export const MIGRATIONS: readonly string[] = [m0000, m0001, m0002];
+
+// The same for sessions.db, from sessions-migrations/.
+export const SESSION_MIGRATIONS: readonly string[] = [s0000];
 
 const MEMORY = ":memory:";
 const OWNER_ONLY = 0o600;
@@ -53,9 +58,9 @@ export const sqliteVersion = (): string => {
 const userVersion = (db: Database): number =>
   db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
 
-const refuseNewer = (version: number, known: number): void => {
+const refuseNewer = (file: string, version: number, known: number): void => {
   if (version > known) {
-    throw new Error(`yok.db was written by a newer yok (schema ${version}); update yok`);
+    throw new Error(`${file} was written by a newer yok (schema ${version}); update yok`);
   }
 };
 
@@ -67,14 +72,14 @@ const applyMigration = (db: Database, migration: string): void => {
 
 // Hooks open yok.db on every call, so the write lock is taken only when a migration is due, and
 // the version is read again under it: another process may have migrated meanwhile.
-const migrate = (db: Database, migrations: readonly string[]): void => {
+const migrate = (db: Database, file: string, migrations: readonly string[]): void => {
   const seen = userVersion(db);
-  refuseNewer(seen, migrations.length);
+  refuseNewer(file, seen, migrations.length);
   if (seen === migrations.length) return;
   db.run("BEGIN IMMEDIATE");
   try {
     const current = userVersion(db);
-    refuseNewer(current, migrations.length);
+    refuseNewer(file, current, migrations.length);
     for (const migration of migrations.slice(current)) applyMigration(db, migration);
     db.run(`PRAGMA user_version = ${migrations.length}`);
     db.run("COMMIT");
@@ -107,7 +112,10 @@ const useWal = (db: Database, triesLeft = WAL_TRIES): void => {
   }
 };
 
-export const openDatabase = (path: string): Database => {
+export const openDatabase = (
+  path: string,
+  migrations: readonly string[] = MIGRATIONS,
+): Database => {
   const checked = checkSqliteVersion(sqliteVersion());
   if (!checked.ok) throw new Error(checked.error);
   if (path !== MEMORY) closeSync(openSync(path, "a", OWNER_ONLY));
@@ -118,6 +126,6 @@ export const openDatabase = (path: string): Database => {
   db.run("PRAGMA foreign_keys = ON");
   db.run("PRAGMA synchronous = NORMAL");
   if (path !== MEMORY) keepOwnerOnly(path);
-  migrate(db, MIGRATIONS);
+  migrate(db, basename(path), migrations);
   return db;
 };

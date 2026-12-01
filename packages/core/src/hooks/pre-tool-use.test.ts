@@ -31,7 +31,7 @@ describe("databaseFileOf", () => {
   const where = { cwd: "/repo", home: "/home/u", yokHome: "/home/u/.yok" };
   const recordAt = (path: string) => databaseFileOf(path, where);
 
-  test("SC7 — only yok.db and its -wal and -shm files are protected, however the home is spelled", () => {
+  test("SC7 — only yok.db, sessions.db and their -wal and -shm files are protected, however the home is spelled", () => {
     expect(recordAt("/home/u/.yok/yok.db")).toBe("/home/u/.yok/yok.db");
     expect(recordAt("~/.yok/yok.db")).toBe("/home/u/.yok/yok.db");
     expect(recordAt("$YOK_HOME/yok.db-wal")).toBe("/home/u/.yok/yok.db-wal");
@@ -140,6 +140,35 @@ describe("recordGuard through runPreToolUse", () => {
     const allowed = [
       use(cwd, write(join(home, "notes.txt"))),
       use(cwd, shell(`sqlite3 ${home}/yok.db 'select 1'`), { toolName: "Bash" }),
+    ];
+    for (const call of allowed) {
+      expect(await runPreToolUse(call, recordGuard, deps)).toEqual({ kind: "allow" });
+    }
+  });
+
+  test("SC11: a Write to sessions.db and rm of its -wal and -shm are refused with the record message; docs/sessions.db and a read of sessions.db are allowed", async () => {
+    const { cwd, home, deps } = await setUp();
+    const refused = [
+      use(cwd, write(join(home, "sessions.db"))),
+      use(cwd, shell(`rm ${home}/sessions.db-wal`), { toolName: "Bash" }),
+      use(cwd, shell(`rm ${home}/sessions.db-shm`), { toolName: "Bash" }),
+    ];
+    const paths = ["sessions.db", "sessions.db-wal", "sessions.db-shm"].map((file) =>
+      join(home, file),
+    );
+
+    const verdicts = await Promise.all(
+      refused.map((call) => runPreToolUse(call, recordGuard, deps)),
+    );
+
+    verdicts.forEach((verdict, index) => {
+      expect(verdict).toMatchObject({ kind: "deny", path: paths[index] });
+      const message = verdict.kind === "deny" ? verdict.message : "";
+      expect(message).toContain("Change a run only through `yok orchestrate`");
+    });
+    const allowed = [
+      use(cwd, write(join(cwd, "docs/sessions.db"))),
+      use(cwd, shell(`sqlite3 ${home}/sessions.db 'select 1'`), { toolName: "Bash" }),
     ];
     for (const call of allowed) {
       expect(await runPreToolUse(call, recordGuard, deps)).toEqual({ kind: "allow" });

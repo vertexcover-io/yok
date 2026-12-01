@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Check, IStorage, ITriggerRepository, LaunchOptions } from "@yok/sdk";
 import { createGit, fail, noopLogger, ok } from "@yok/sdk";
-import { memoryStorage, type Trigger, type TriggerDraft } from "@yok/sdk/internal";
+import {
+  memorySessionStore,
+  memoryStorage,
+  type Trigger,
+  type TriggerDraft,
+} from "@yok/sdk/internal";
 import { createApi } from "./app.ts";
 import { fakeHost, fakePane, fakeProvider, seedState } from "./fake-host.ts";
 import { checkCheckoutWith } from "./server.ts";
@@ -598,6 +603,7 @@ describe("scheduler", () => {
       await store.save({ ...trigger, cron: "* * * * *", nextFireAt: now.toISOString() });
       const app = createApi({
         ...deps(now.toISOString()),
+        sessions: memorySessionStore(),
         pid: 1,
         version: "0.0.0-test",
         startedAt: 0,
@@ -625,6 +631,7 @@ describe("/triggers routes", () => {
     await env.store.remove(env.trigger.id);
     const app = createApi({
       ...env.deps("2026-10-23T09:00:10.000Z"),
+      sessions: memorySessionStore(),
       pid: 1,
       version: "0.0.0-test",
       startedAt: 0,

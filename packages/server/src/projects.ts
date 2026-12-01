@@ -11,7 +11,7 @@ import {
   runDirOf,
   type WorkflowRun,
 } from "@yok/sdk";
-import { findProjectConflict, isRunLive } from "@yok/sdk/internal";
+import { findProjectConflict, type ISessionStore, isRunLive } from "@yok/sdk/internal";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import * as z from "zod";
@@ -31,6 +31,7 @@ export const CLONE_TIMEOUT_MS = 10 * 60_000;
 export type ProjectDeps = Readonly<{
   home: string;
   storage: IStorage;
+  sessions: ISessionStore;
   host: ITerminalHost;
   git: IGit;
 }>;
@@ -184,9 +185,12 @@ export const deleteRun = async (
   storage: IStorage,
   run: WorkflowRun,
   host: ITerminalHost,
+  sessions: ISessionStore,
 ): Promise<void> => {
   const pane = run.terminal === null ? null : host.find(run.terminal);
   if (pane !== null && (await pane.isAlive())) await pane.kill();
+  // Sessions first: should their removal fail, the run is still there for yok rm to retry.
+  await sessions.removeForRun(run.id);
   await storage.runs.removeRun(run.id);
   if (run.name === null) return;
   const runDir = runDirOf(run.cwd, run.name);
@@ -224,7 +228,7 @@ const removeProject = async (
     const message = `${name} has runs: ${ids.join(", ")}; remove them with yok rm RUN, or pass --force`;
     return errorResponse(c, 409, "conflict", message);
   }
-  await Promise.all(runs.map((run) => deleteRun(deps.storage, run, deps.host)));
+  await Promise.all(runs.map((run) => deleteRun(deps.storage, run, deps.host, deps.sessions)));
   const started = await deps.storage.projects.remove(name).then(
     (): readonly string[] => [],
     async (error: unknown) => {

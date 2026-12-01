@@ -1,4 +1,5 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { closeSessionReaders, readSession } from "@yok/agent-sessions";
 import {
   agentProvider,
   builtInChecks,
@@ -15,7 +16,7 @@ import {
 } from "@yok/core";
 import type { Check, IAgentProvider, ILogger, ITerminalHost, Result } from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
-import { openStorage, VERSION } from "@yok/sdk/internal";
+import { openSessionStore, openStorage, VERSION } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
 import prettyFactory from "pino-pretty";
@@ -26,6 +27,7 @@ import { resumeDeliveries, stopDeliveries } from "./delivery.ts";
 import { identityRoutes, missingSignInKeys, requireCaller } from "./identity.ts";
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
 import { isGated, pidPath, portPath, publicOrigin, readPort, serverDomain } from "./protocol.ts";
+import { startSessionSync, stopSessionSync } from "./session-sync.ts";
 import { slackHookRoutes } from "./slack.ts";
 import { startScheduler, stopScheduler } from "./trigger.ts";
 import { hostGuard, openInEditor, type ViewerDeps, viewerRoutes } from "./viewer.ts";
@@ -178,6 +180,7 @@ export const startServer = async ({
   // Opened before the port is bound, so an SQLite too old or a yok.db from a newer yok stops the
   // start with nothing listening.
   const storage = openStorage(home);
+  const sessions = openSessionStore(home);
   // Bound before anything starts, so a named port that is taken leaves nothing running.
   const server = listen(port, readPort(home));
   const boundPort = server.port as number;
@@ -205,8 +208,16 @@ export const startServer = async ({
     log: triggersLog,
     now: () => new Date(),
   });
+  startSessionSync({
+    storage,
+    sessions,
+    host,
+    log: log.child({ component: "session-sync" }),
+    read: readSession,
+  });
   const root = createRoot({
     storage,
+    sessions,
     providerFor,
     host,
     log,
@@ -232,12 +243,15 @@ export const startServer = async ({
   const stop = async (): Promise<void> => {
     stopDeliveries();
     await stopScheduler();
+    await stopSessionSync();
+    await closeSessionReaders();
     // The live streams and terminal sockets never finish on their own; end them first. stop()
     // then resolves once the other in-flight requests finish, so a run still launching gets
     // recorded.
     stopping.abort();
     await server.stop();
     await storage.close();
+    await sessions.close();
     await removeOwnPid(home);
   };
 
