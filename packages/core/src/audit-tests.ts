@@ -168,6 +168,15 @@ const nameAll = (
     return named;
   }, []);
 
+// One suite reached from several steps or scripts is run once: the first keeps it.
+const uniqueByRunAndCwd = <T extends Readonly<{ run: string; cwd: string }>>(
+  items: readonly T[],
+): readonly T[] =>
+  items.filter(
+    (item, index, all) =>
+      all.findIndex((other) => other.run === item.run && other.cwd === item.cwd) === index,
+  );
+
 const fromCi = async (repoDir: string): Promise<readonly Found[]> => {
   const steps = (
     await Promise.all(Object.values(CI_PROVIDERS).map((ci) => ci.testSteps(repoDir)))
@@ -177,7 +186,7 @@ const fromCi = async (repoDir: string): Promise<readonly Found[]> => {
       .filter((expanded) => pickRunner(expanded.run) !== undefined)
       .map((expanded) => ({ ...expanded, ci: step })),
   );
-  return nameAll(found, (item) => item.script ?? item.ci?.step ?? "ci");
+  return nameAll(uniqueByRunAndCwd(found), (item) => item.script ?? item.ci?.step ?? "ci");
 };
 
 const fromPackages = (repoDir: string, config: Config): readonly Found[] => {
@@ -201,11 +210,10 @@ const fromPackages = (repoDir: string, config: Config): readonly Found[] => {
       },
     ];
   });
-  const unique = [...fromScripts, ...fromTestAll].filter(
-    (item, index, all) =>
-      all.findIndex((other) => other.run === item.run && other.cwd === item.cwd) === index,
+  return nameAll(
+    uniqueByRunAndCwd([...fromScripts, ...fromTestAll]),
+    (item) => item.script ?? "tests",
   );
-  return nameAll(unique, (item) => item.script ?? "tests");
 };
 
 const findCommands = async (

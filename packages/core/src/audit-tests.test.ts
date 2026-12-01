@@ -84,6 +84,15 @@ describe("planTests", () => {
     expect([c?.source, c?.commands]).toEqual(["none", []]);
   });
 
+  test("one suite run from two CI steps is planned once, while another command or cwd stays apart", async () => {
+    const dir = tempRepo({
+      ".github/workflows/t.yml":
+        "on: pull_request\njobs:\n  a:\n    steps:\n      - run: bun test\n      - run: bun test ./x\n  b:\n    steps:\n      - run: bun test\n",
+    });
+    const [repo] = (await plan(dir)).repos;
+    expect(repo?.commands.map((c) => c.run)).toEqual(["bun test", "bun test ./x"]);
+  });
+
   test("a run line whose cwd is missing writes its failure with a few seconds, not the epoch's", async () => {
     const dir = tempRepo({
       "orchestrate.config.yaml":
