@@ -680,6 +680,10 @@ export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps) =>
     // A whole log is a few MB of JSON; gzip makes it a fraction of that.
     .get("/:id/sessions/:sessionId", compress(), async (c) => {
       const { id, sessionId } = c.req.param();
+      // a session left behind by a removed run is not served
+      if ((await deps.storage.runs.findRun(id)) === undefined) {
+        return errorResponse(c, 404, "not-found", `no run with id ${id}`);
+      }
       const detail = await deps.sessions.readLog(id, sessionId);
       if (detail === undefined) {
         return errorResponse(c, 404, "not-found", `no session ${sessionId} in run ${id}`);

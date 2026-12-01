@@ -69,20 +69,23 @@ const isOver = async (
 // A read that moved the cursor is saved; one that found nothing new may end the session, so its
 // last lines are always saved by the read before.
 const syncLog = async (log: SessionLog, deps: SessionSyncDeps): Promise<void> => {
-  const before = log.cursor ?? "";
   // The library names only the agents it reads; any other is refused here and logged by syncTick.
-  const { rows, cursor } = await deps.read(
+  const { rows, cursor, changed } = await deps.read(
     SessionRefSchema.parse({ agent: log.agent, sessionId: log.id }),
-    before === "" ? undefined : before,
+    log.cursor ?? undefined,
   );
   // Looked up after the read: yok rm may have taken the run while this tick linked or read it,
-  // and the log row it left behind would otherwise be filled again.
+  // and the session row it left behind would otherwise be filled again.
   const run = await deps.storage.runs.findRun(log.runId);
   if (run === undefined) {
     await deps.sessions.removeForRun(log.runId);
     return;
   }
-  if (cursor !== before) {
+  if (changed && cursor !== undefined) {
+    // once per session: the reason is stored with this save
+    if (rows.log.tokensUnavailable !== undefined && log.tokensUnavailable === null) {
+      deps.log.warn({ sessionId: log.id, runId: log.runId }, rows.log.tokensUnavailable);
+    }
     await deps.sessions.save(log.id, rows, cursor);
     return;
   }

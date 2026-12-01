@@ -189,8 +189,9 @@ export const deleteRun = async (
 ): Promise<void> => {
   const pane = run.terminal === null ? null : host.find(run.terminal);
   if (pane !== null && (await pane.isAlive())) await pane.kill();
-  await storage.runs.removeRun(run.id);
+  // Sessions first: should their removal fail, the run is still there for yok rm to retry.
   await sessions.removeForRun(run.id);
+  await storage.runs.removeRun(run.id);
   if (run.name === null) return;
   const runDir = runDirOf(run.cwd, run.name);
   forgetFinishedRun(runDir);

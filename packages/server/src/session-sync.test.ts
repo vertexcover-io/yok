@@ -109,7 +109,41 @@ describe("syncTick", () => {
     expect((await sessions.liveLogs()).map((log) => log.id).sort()).toEqual(
       [CODEX_MAIN, SESSION].sort(),
     );
-    expect((await sessions.readLog("r-live", CODEX_MAIN))?.messages.length).toBeGreaterThan(0);
+    expect((await sessions.readLog("r-live", CODEX_MAIN))?.entries.length).toBeGreaterThan(0);
+  });
+
+  test("SC30: a session whose tokens the library could not read is saved with the reason, warned about once", async () => {
+    const { storage, sessions } = await setup();
+    const logger = captureLogger();
+    await liveRun(storage);
+    let reads = 0;
+    const read: SessionSyncDeps["read"] = async () => {
+      reads += 1;
+      return {
+        rows: {
+          log: { tokensUnavailable: "Codex too old" },
+          entries: [],
+          raw: [],
+          toolCalls: [],
+          toolResults: [],
+          responses: [],
+          subagents: [],
+        },
+        cursor: `c${reads}`,
+        changed: true,
+      };
+    };
+    const deps: SessionSyncDeps = {
+      storage,
+      sessions,
+      host: fakeHost("", true).host,
+      log: logger.log,
+      read,
+    };
+    await syncTick(deps);
+    await syncTick(deps);
+    expect((await sessions.listForRun("r-live"))[0]?.tokensUnavailable).toBe("Codex too old");
+    expect(logger.lines.filter((line) => line.msg === "Codex too old")).toHaveLength(1);
   });
 
   test("SC12: it links the sessions of live and finished runs created since sync began, leaves older runs and a run with no state alone, and saves what the fixture holds", async () => {
@@ -126,7 +160,7 @@ describe("syncTick", () => {
     await syncTick(deps);
 
     expect((await sessions.liveLogs()).map((log) => log.id)).toEqual([SESSION]);
-    expect((await sessions.readLog("r-live", SESSION))?.messages.length).toBeGreaterThan(0);
+    expect((await sessions.readLog("r-live", SESSION))?.entries.length).toBeGreaterThan(0);
     // finished and with no file to read, it ends on its first read
     expect((await sessions.listForRun("r-done")).map((log) => [log.id, log.status])).toEqual([
       ["done-1", "ended"],
@@ -142,7 +176,7 @@ describe("syncTick", () => {
     await syncTick(deps);
     await syncTick(deps);
 
-    expect((await sessions.readLog("r-done", SESSION))?.messages.length).toBeGreaterThan(0);
+    expect((await sessions.readLog("r-done", SESSION))?.entries.length).toBeGreaterThan(0);
     expect(await statusOf(sessions, SESSION)).toBe("ended");
   });
 
@@ -170,12 +204,12 @@ describe("syncTick", () => {
       join(dir, MAIN),
       `${JSON.stringify({ type: "user", uuid: "77777777-7777-4777-8777-777777777777", sessionId: SESSION, timestamp: "2026-11-24T13:00:00.000Z", message: { role: "user", content: "retried" } })}\n`,
     );
-    const before = (await sessions.readLog("r-done", SESSION))?.messages.length ?? 0;
+    const before = (await sessions.readLog("r-done", SESSION))?.entries.length ?? 0;
 
     await syncTick(deps);
 
     expect(await statusOf(sessions, SESSION)).toBe("live");
-    expect((await sessions.readLog("r-done", SESSION))?.messages).toHaveLength(before + 1);
+    expect((await sessions.readLog("r-done", SESSION))?.entries).toHaveLength(before + 1);
   });
 
   test("SC12: stopping while a tick's read is held waits for it, the session is saved, and no tick starts after", async () => {
@@ -206,7 +240,7 @@ describe("syncTick", () => {
     release();
     await stopping;
 
-    expect((await sessions.readLog("r-live", SESSION))?.messages.length).toBeGreaterThan(0);
+    expect((await sessions.readLog("r-live", SESSION))?.entries.length).toBeGreaterThan(0);
     await Bun.sleep(100);
     expect(reads).toBe(1);
   });
@@ -269,7 +303,7 @@ describe("a session's end", () => {
     const env = await synced();
     await syncTick({ ...env.deps, host: fakeHost("", false).host });
     expect(await statusOf(env.sessions, SESSION)).toBe("ended");
-    const before = (await env.sessions.readLog("r-live", SESSION))?.messages.length ?? 0;
+    const before = (await env.sessions.readLog("r-live", SESSION))?.entries.length ?? 0;
     appendFileSync(
       join(env.dir, MAIN),
       `${JSON.stringify({ type: "user", uuid: "88888888-8888-4888-8888-888888888888", sessionId: SESSION, timestamp: "2026-11-24T13:00:00.000Z", message: { role: "user", content: "resumed" } })}\n`,
@@ -278,7 +312,7 @@ describe("a session's end", () => {
     await syncTick(env.deps);
 
     expect(await statusOf(env.sessions, SESSION)).toBe("live");
-    expect((await env.sessions.readLog("r-live", SESSION))?.messages).toHaveLength(before + 1);
+    expect((await env.sessions.readLog("r-live", SESSION))?.entries).toHaveLength(before + 1);
   });
 
   test("SC13: a session a later one replaced stays ended while the run goes on", async () => {
@@ -292,7 +326,7 @@ describe("a session's end", () => {
 
   test("SC13: a read that finds a new line saves it and keeps the session live until the next unchanged tick", async () => {
     const env = await synced();
-    const before = (await env.sessions.readLog("r-live", SESSION))?.messages.length ?? 0;
+    const before = (await env.sessions.readLog("r-live", SESSION))?.entries.length ?? 0;
     appendFileSync(
       join(env.dir, MAIN),
       `${JSON.stringify({ type: "user", uuid: "99999999-9999-4999-8999-999999999999", sessionId: SESSION, timestamp: "2026-11-24T13:00:00.000Z", message: { role: "user", content: "more" } })}\n`,
@@ -313,7 +347,7 @@ describe("a session's end", () => {
     });
 
     await syncTick(env.deps);
-    expect((await env.sessions.readLog("r-live", SESSION))?.messages).toHaveLength(before + 1);
+    expect((await env.sessions.readLog("r-live", SESSION))?.entries).toHaveLength(before + 1);
     expect(await statusOf(env.sessions, SESSION)).toBe("live");
     await syncTick(env.deps);
     expect(await statusOf(env.sessions, SESSION)).toBe("ended");
@@ -421,6 +455,6 @@ describe("a failing log", () => {
     await Bun.sleep(SYNC_MS + 1_500);
     await stopSessionSync();
 
-    expect((await env.sessions.readLog("r-live", SESSION))?.messages.length).toBeGreaterThan(0);
+    expect((await env.sessions.readLog("r-live", SESSION))?.entries.length).toBeGreaterThan(0);
   }, 10_000);
 });

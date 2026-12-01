@@ -4356,10 +4356,11 @@ const sessionEntry = (lineNumber: number, lineUuid: string) => ({
   id: `${lineUuid}-entry`,
   lineUuid,
   subIndex: 0,
-  trackId: "main",
+  agentId: "main",
   lineNumber,
   timestamp: `2026-11-24T10:00:0${lineNumber}.000Z`,
   msgType: "message" as const,
+  role: "user" as const,
   content: [{ type: "text", value: "hello" }],
   sourceSchemaVersion: 1,
 });
@@ -4371,10 +4372,10 @@ const sessionRows = (uuid: string): SessionRowsInput => ({
     lastMessageAt: "2026-11-24T10:00:02.000Z",
   },
   entries: [sessionEntry(1, `${uuid}-1`), sessionEntry(2, `${uuid}-2`)],
-  raw: [{ trackId: "main", lineNumber: 1, size: 2, data: new Uint8Array([1, 2]) }],
+  raw: [{ lineUuid: `${uuid}-1`, data: new Uint8Array([1, 2]) }],
   toolCalls: [],
   toolResults: [],
-  tokenUsage: [],
+  responses: [],
   subagents: [{ agentId: "a1", agentType: "general-purpose" }],
 });
 
@@ -4438,7 +4439,7 @@ describe("GET /runs/:id/sessions", () => {
       expect(!missing.ok && missing.error.code).toBe("not-found");
 
       const detail = await client.session("r1", "s1");
-      expect(detail.ok && detail.value.messages).toHaveLength(2);
+      expect(detail.ok && detail.value.entries).toHaveLength(2);
       expect(JSON.stringify(detail)).not.toContain("cursor");
       const unknown = await client.session("r1", "s-unknown");
       expect(!unknown.ok && unknown.error.code).toBe("not-found");
@@ -4460,7 +4461,7 @@ describe("GET /runs/:id/sessions", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-encoding")).toBe("gzip");
     const body = JSON.parse(gunzipSync(new Uint8Array(await res.arrayBuffer())).toString("utf8"));
-    expect(body.messages).toHaveLength(2);
+    expect(body.entries).toHaveLength(2);
   });
 });
 
@@ -4508,5 +4509,36 @@ describe("yok rm and sessions", () => {
     expect(removed.status).toBe(200);
     expect(await deps.sessions.listForRun("r4")).toEqual([]);
     expect(await deps.sessions.readLog("r2", "s3")).toBeDefined();
+  });
+
+  test("SC16: when the session rows cannot be removed the run stays for yok rm to retry, and a session whose run is gone is never served", async () => {
+    const { deps } = await projectDeps();
+    const root = gitRepo();
+    await storeNamedRun(deps.storage, {
+      project: "demo",
+      root,
+      id: "r1",
+      name: "demo-run",
+      status: "completed",
+    });
+    await deps.sessions.linkLog({ id: "s1", runId: "r1", agent: "claude" });
+    await deps.sessions.save("s1", sessionRows("s1"), "c");
+    const failing = {
+      ...deps,
+      sessions: {
+        ...deps.sessions,
+        removeForRun: async () => Promise.reject(new Error("disk full")),
+      },
+    };
+    const res = await createApi(failing).request("/runs/r1", { method: "DELETE" });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(await deps.storage.runs.findRun("r1")).toBeDefined();
+    expect((await deleteRun(deps, "r1")).status).toBe(200);
+
+    // rows a removed run left behind, as a crash between the two stores could
+    await deps.sessions.linkLog({ id: "s9", runId: "r-gone", agent: "claude" });
+    await deps.sessions.save("s9", sessionRows("s9"), "c");
+    const orphan = await createApi(deps).request("/runs/r-gone/sessions/s9");
+    expect(orphan.status).toBe(404);
   });
 });
