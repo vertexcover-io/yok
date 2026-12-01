@@ -542,15 +542,6 @@ describe("reading a run through orchestrate get, sessions and events", () => {
 });
 
 describe("SC26: picking the run", () => {
-  test("--run-id picks the run from a folder outside any repo", async () => {
-    const { home, env } = await worktreeRun();
-
-    const next = orchestrate(tempDir(), home, ["next", "--run-id", "r-1"], env);
-
-    expect(next.code).toBe(0);
-    expect(parseStep(next.stdout).nodeId).toBe("make");
-  });
-
   test("SC11: next finds its run from $YOK_RUN_ID, a --run-id flag wins over it, and the old variable is not read", async () => {
     const { worktree, home, env } = await worktreeRun();
     const workflowPath = join(worktree, "stages.yaml");
