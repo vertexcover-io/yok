@@ -18,6 +18,7 @@ type FakeRun = Readonly<{
   attempt: number;
   conclusion: string | null;
   status?: string;
+  createdAt?: string;
 }>;
 
 const PRS = [
@@ -93,7 +94,7 @@ const fakeGh = (world: World, calls: string[]): GhRun => {
             run_attempt: run.attempt,
             status: run.status ?? "completed",
             conclusion: run.conclusion,
-            created_at: "2026-11-26T10:00:00Z",
+            created_at: run.createdAt ?? "2026-11-26T10:00:00Z",
             html_url: `https://github.com/acme/web/actions/runs/${run.id}`,
           })),
         }),
@@ -283,6 +284,33 @@ describe("checkHealth", () => {
     const log = FAILING_LOG.replace("Run bun test", "Run bun test ./e2e");
     const measured = await measure({ log, job: "End to end" }, { seed: only106, workflow });
     expect(rowOf(measured, 106)).toMatchObject({ result: "red", failed: [KEY] });
+  });
+
+  test("a run on the PR's branch and commit made after its merge is left out", async () => {
+    const after = {
+      id: 5,
+      branch: "fix-a",
+      sha: "a1b2c3",
+      attempt: 1,
+      conclusion: "failure",
+      createdAt: "2026-11-28T10:00:00Z",
+    };
+    const green = { ...after, id: 1, conclusion: "success", createdAt: "2026-11-26T10:00:00Z" };
+    const measured = await measure({ runs: [green, after] }, { seed: only106 });
+    expect(rowOf(measured, 106)?.result).toBe("green");
+  });
+
+  test("a yok run older than 21 days does not make its PR yok's", async () => {
+    const { repo } = await measure(
+      {},
+      {
+        seed: [
+          ...only106,
+          { id: "r-old", project: "web", createdAt: "2026-11-09T09:00:00.000Z", prs: [110] },
+        ],
+      },
+    );
+    expect(repo.prs.map((row) => row.pr)).toEqual([106]);
   });
 
   test("SC9303 (f): a provider other than github is not measured, as not supported yet", async () => {
