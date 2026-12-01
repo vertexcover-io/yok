@@ -1439,7 +1439,7 @@ ${JSON.stringify({ total_count: runs.length, workflow_runs: runs })}
 JSON
   ;;
   *"/attempts/1/jobs"*) cat <<'JSON'
-${JSON.stringify({ jobs: [{ id: 10, conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] }] })}
+${JSON.stringify({ jobs: [{ id: 10, name: "test", conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] }] })}
 JSON
   ;;
   *"/logs") printf '##[group]Run bun test\nrefunds.test.ts:\n(fail) refunds > rounds a 2%% fee down [0.2ms]\n' ;;
