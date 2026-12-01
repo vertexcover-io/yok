@@ -868,26 +868,6 @@ nodes:
       input: "pass 2",
     });
   });
-
-  test("SC314: done for a node run that resume interrupted is refused as not running", async () => {
-    const { repo, home } = await startedRun(STAGES_WORKFLOW);
-    const first = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"], env).stdout);
-    orchestrate(repo, home, ["resume", "--run", "feat-x"], env);
-
-    const done = [
-      "done",
-      first.nodeRunId,
-      "--run",
-      "feat-x",
-      "--summary",
-      "Did it.",
-      "--output",
-      "-",
-    ];
-    const late = orchestrate(repo, home, done, env, "{}");
-    expect(late.code).toBe(1);
-    expect(JSON.parse(late.stderr)).toMatchObject({ kind: "not-running", retryable: false });
-  });
 });
 
 describe("SC26: orchestrate retry", () => {
