@@ -359,11 +359,14 @@ if (scenario.afterRun && learningOff) {
   }
   if (guarded) {
     // The guard lets the offer's one question through and records it; it never refuses the offer.
+    // An earlier offer the agent did not ask may come first, closed with learn-offer-closed.
     const effects = readRunEvents().filter((event) => event.type === "policy.applied").map((event) => event.payload.effect);
     const usedTool = transcript.some((record) => (Array.isArray(record.message?.content) ? record.message.content : [])
       .some((block) => block.type === "tool_use" && block.name === "AskUserQuestion"));
+    const askedAt = effects.indexOf("learn-offer-asked");
+    const refusedAt = effects.indexOf("question-refused");
     check("with interaction off, the offer's question was let through, not refused",
-      !usedTool || (effects.includes("learn-offer-asked") && effects.indexOf("learn-offer-asked") <= Math.max(0, effects.indexOf("question-refused"))),
+      !usedTool || (askedAt !== -1 && (refusedAt === -1 || askedAt < refusedAt)),
       `question tool used: ${usedTool}; policy effects: ${effects.join(", ") || "none"}`);
   }
 } else if (scenario.auto) {
