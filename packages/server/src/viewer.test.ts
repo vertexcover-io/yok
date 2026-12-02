@@ -1017,6 +1017,7 @@ describe("audit page rules", () => {
 
   test.each([
     ["https://github.com/acme/web/pull/112", "PR #112"],
+    ["https://bitbucket.org/acme/web/pull-requests/7", "PR #7"],
     ["112", "PR #112"],
     ["#112", "PR #112"],
     ["draft", "draft"],
