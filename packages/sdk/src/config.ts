@@ -304,6 +304,8 @@ export const ConfigSchema = z.strictObject({
   samskara: SamskaraSchema.optional(),
   // the run policies every run in this checkout starts with; a workflow or `yok run` overrides each
   policies: PolicyLayerSchema.optional(),
+  // where the project's pull requests live; every pull request action yok takes goes there
+  gitHost: z.enum(["github", "bitbucket"]).default("github"),
 });
 
 export type ConfigInput = z.input<typeof ConfigSchema>;

@@ -13,5 +13,4 @@ Last stage of the `pr-fix` workflow, marked `always`, so a failed run still says
 
 ## Files
 
-- `SKILL.md`: the stage contract and its five steps.
-- `scripts/reply.ts`: posts one free-text comment on the pull request and prints its URL.
+- `SKILL.md`: the stage contract and its five steps. It posts the comment with `yok orchestrate pr comment`.

@@ -9,6 +9,7 @@ import {
   ConfigSchema,
   loadConfig,
   loadConfigAt,
+  loadConfigFile,
   type Notifier,
   resolveTiers,
   type Samskara,
@@ -166,6 +167,7 @@ describe("ConfigSchema", () => {
       workspace: { layout: "mono" },
       eventHandlers: {},
       subscribers: {},
+      gitHost: "github",
     });
   });
 
@@ -653,6 +655,27 @@ describe("loadConfig", () => {
       expect(result.error.message).not.toContain("stages");
     },
   );
+});
+
+describe("gitHost", () => {
+  test.each([
+    ["no gitHost", "github", ""],
+    ["gitHost: bitbucket", "bitbucket", "gitHost: bitbucket\n"],
+  ])("SC1: a config with %s loads with gitHost %s", async (_label, host, line) => {
+    await writeConfig("orchestrate.config.yaml", `version: 2\n${line}`);
+    const result = await loadConfigFile(root);
+    if (!result.ok) throw new Error(result.error.message);
+    expect<string>(result.value.config.gitHost).toBe(host);
+  });
+
+  test("SC1: gitHost: gitlab is refused with a message naming github and bitbucket", async () => {
+    await writeConfig("orchestrate.config.yaml", "version: 2\ngitHost: gitlab\n");
+    const result = await loadConfigFile(root);
+    if (result.ok) throw new Error("expected a failure");
+    expect(result.error.code).toBe("CONFIG_INVALID");
+    expect(result.error.message).toContain('"github"');
+    expect(result.error.message).toContain('"bitbucket"');
+  });
 });
 
 describe("loadConfigAt", () => {

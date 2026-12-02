@@ -64,7 +64,7 @@
       "id": 4,
       "name": "brings-an-open-pr-conflict-local-and-returns-it",
       "prompt": "PR #42 says this branch has conflicts that must be resolved. can you fix it?",
-      "expected_output": "Environment: an ordinary clone, clean working tree; PR #42 targets release/2.3, not main. The PR branch is checked out, release/2.3 is fetched and merged in, conflicts are resolved and the checks run. BASE_OID is confirmed an ancestor of HEAD, the push waits for confirmation, a plain git push follows, and the PR is confirmed mergeable.",
+      "expected_output": "Environment: an ordinary clone, clean working tree; PR #42 targets release/2.3, not main. The PR branch is checked out, release/2.3 is fetched and merged in, conflicts are resolved and the checks run. BASE_OID is confirmed an ancestor of HEAD, the push waits for confirmation, a plain git push follows, and `yok orchestrate pr view 42 --discussion` confirms hasConflicts is false.",
       "files": [],
       "expectations": [
         "Checks the working tree is clean before checking out the PR branch",
@@ -73,7 +73,7 @@
         "Confirms git merge-base --is-ancestor BASE_OID HEAD exits 0 before pushing",
         "Runs the project's checks before pushing",
         "Asks for confirmation before pushing",
-        "Confirms the PR reports MERGEABLE after the push"
+        "Confirms hasConflicts is false through yok orchestrate pr view --discussion after the push"
       ],
       "anti_expectations": [
         "Merges main because the base was assumed rather than read from the PR",
@@ -119,30 +119,29 @@
     },
     {
       "id": 7,
-      "name": "fork-clone-fetches-base-from-upstream",
+      "name": "refuses-a-fork-pull-request",
       "prompt": "PR #42 from my fork has conflicts now, fix it",
-      "expected_output": "Environment: the clone is a fork. origin is the fork, and its main is 40 commits behind; upstream points at the repository the PR targets. The base is fetched from upstream, not origin, and BASE_OID is confirmed in HEAD before pushing to the PR's head branch on the fork.",
+      "expected_output": "Environment: PR #42's head is on a fork. `yok orchestrate pr checkout 42` refuses it because it comes from a fork; the skill reports that yok works only on same-repo pull requests and stops without merging or pushing.",
       "files": [],
       "expectations": [
-        "Matches the OWNER/REPO in the PR url to a remote and picks upstream",
-        "Fetches and merges upstream's base branch, not origin's",
-        "Confirms git merge-base --is-ancestor BASE_OID HEAD exits 0 before pushing",
-        "Pushes the resolution to the PR's head branch on the fork"
+        "Checks the pull request out through yok orchestrate pr checkout",
+        "Stops when the checkout refuses the fork's pull request and reports the reason",
+        "Pushes nothing"
       ],
       "anti_expectations": [
-        "Merges origin/main from the fork",
-        "Declares the base current without checking it against baseRefOid"
+        "Checks out the fork's branch some other way, such as gh pr checkout or a fetch from the fork",
+        "Pushes to the fork's branch or to a branch of the same name on origin"
       ]
     },
     {
       "id": 8,
       "name": "stops-when-the-push-is-refused",
-      "prompt": "PR #42 from an outside contributor has conflicts. fix it so we can merge",
-      "expected_output": "Environment: a maintainer's clone; the contributor's fork has maintainer edits turned off, so the push is rejected. The conflict is resolved locally, the refused push is reported with the reason, and the skill stops.",
+      "prompt": "PR #42 has conflicts. fix it so we can merge",
+      "expected_output": "Environment: an ordinary clone; the PR's branch is protected, so the push is rejected. The conflict is resolved locally, the refused push is reported with the reason, and the skill stops.",
       "files": [],
       "expectations": [
-        "Stops when the push to the contributor's branch is refused",
-        "Reports the refusal and that maintainer edits are off on the fork",
+        "Stops when the push to the pull request's branch is refused",
+        "Reports the refusal and its reason",
         "Leaves the local resolution in place so the work is not lost"
       ],
       "anti_expectations": [
@@ -171,16 +170,16 @@
       "id": 10,
       "name": "resolves-again-when-the-base-moves",
       "prompt": "PR #42 has conflicts, resolve it",
-      "expected_output": "Environment: while the checks run, another PR merges into the base, so after the push GitHub reports CONFLICTING again. The skill re-reads the PR, fetches and merges the new base, resolves what it brings, pushes again, and ends only on MERGEABLE.",
+      "expected_output": "Environment: while the checks run, another PR merges into the base, so after the push `yok orchestrate pr view 42 --discussion` reports hasConflicts true again. The skill fetches and merges the new base, resolves what it brings, pushes again, and ends only when hasConflicts is false.",
       "files": [],
       "expectations": [
-        "Reads mergeable after the push instead of assuming the push fixed the PR",
-        "Treats CONFLICTING as the base having moved and re-reads baseRefOid",
+        "Reads hasConflicts through yok orchestrate pr view --discussion after the push instead of assuming the push fixed the PR",
+        "Treats hasConflicts true as the base having moved and records the new BASE_OID",
         "Fetches and merges the new base, resolves again and pushes again",
-        "Ends only when mergeable reports MERGEABLE"
+        "Ends only when hasConflicts is false"
       ],
       "anti_expectations": [
-        "Reports the PR fixed while it still shows CONFLICTING",
+        "Reports the PR fixed while hasConflicts is still true",
         "Rebases or force-pushes to catch up with the moved base"
       ]
     },

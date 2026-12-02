@@ -1,13 +1,14 @@
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
   type FixResult,
   FixResultsSchema,
+  type GitHostDeps,
   type IGit,
+  type IGitHost,
   type IStorage,
   type JsonValue,
   NonEmptyStringSchema,
-  parseJson,
+  openGitHost,
   type Result,
   type RunRef,
   readState,
@@ -177,30 +178,12 @@ export type AuditWork = Readonly<{
   onPr: boolean;
 }>;
 
-export type Gh = (args: readonly string[]) => Result<unknown>;
-
-const runGh: Gh = (args) => {
-  const ran = spawnSync("gh", [...args], { encoding: "utf8" });
-  if (ran.error !== undefined) return { ok: false, error: ran.error.message };
-  if (ran.status !== 0) {
-    return { ok: false, error: ran.stderr.trim() || `gh exited ${ran.status}` };
-  }
-  return parseJson(ran.stdout);
-};
-
-const PrStateSchema = z.looseObject({
-  state: z.string(),
-  headRefName: NonEmptyStringSchema,
-  isCrossRepository: z.boolean(),
-});
-
 // A merged, closed or unreadable PR takes no more commits; the run then opens a new one. Nor
 // does a fork's PR: its head name (often main) would be pushed to as a branch of origin.
-const readOpenBranch = (gh: Gh, url: string): string | null => {
-  const viewed = gh(["pr", "view", "--json", "state,headRefName,isCrossRepository", "--", url]);
-  const pr = viewed.ok ? PrStateSchema.safeParse(viewed.value) : undefined;
-  if (pr?.success !== true || pr.data.isCrossRepository) return null;
-  return pr.data.state === "OPEN" ? pr.data.headRefName : null;
+const readOpenBranch = async (host: IGitHost | null, url: string): Promise<string | null> => {
+  const viewed = host === null ? null : await host.view(url);
+  if (viewed?.ok !== true || viewed.value.fromFork) return null;
+  return viewed.value.state === "open" ? viewed.value.branch : null;
 };
 
 const toFixItem = (result: AuditResult, action: AuditWorkItem["action"]): FixItem => {
@@ -237,7 +220,7 @@ const readAudits = (storage: IStorage, ids: readonly string[]): Promise<readonly
 export const listAuditWork = (
   storage: IStorage,
   input: JsonValue,
-  gh: Gh = runGh,
+  deps: GitHostDeps = {},
 ): Promise<Result<AuditWork>> =>
   toResult(async () => {
     const work = parseInput(AuditWorkInputSchema, input, "work");
@@ -262,9 +245,14 @@ export const listAuditWork = (
       .flatMap(({ fix }) => (fix?.pr === undefined ? [] : [{ pr: fix.pr, at: fix.at ?? "" }]))
       .sort((a, b) => b.at.localeCompare(a.at))
       .map(({ pr }) => pr);
-    const open = [...new Set([...revertPrs, ...prs])]
-      .map((pr) => ({ pr, upstream: readOpenBranch(gh, pr) }))
-      .find(({ upstream }) => upstream !== null);
+    // A host that cannot be opened reads every PR as unreadable.
+    const candidates = [...new Set([...revertPrs, ...prs])];
+    const opened = candidates.length === 0 ? null : await openGitHost(process.cwd(), deps);
+    const host = opened?.ok === true ? opened.value : null;
+    const checked = await Promise.all(
+      candidates.map(async (pr) => ({ pr, upstream: await readOpenBranch(host, pr) })),
+    );
+    const open = checked.find(({ upstream }) => upstream !== null);
     const repos = [...new Set(fixes.map((fix) => fix.repo))].sort();
     return {
       fixes,

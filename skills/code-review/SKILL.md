@@ -105,7 +105,7 @@ names are flags: `/yok:code-review [--plan PATH] [--pr NUMBER] [--commits RANGE]
 |---|---|
 | `workspace` | the create-workspace stage's output. Review inside each repo's `worktreeDir`; without it, the current checkout. |
 | `plan` | the plan or design doc the change was written from, for the Spec agent. In a run it defaults to `.yok/RUN/artifacts/plan.md`, with `design.md` beside it. With neither, the Spec agent infers intent from the commits, PR description and branch name. |
-| `pr` | review a PR diff (`gh pr diff NUMBER`). |
+| `pr` | review a PR diff (`yok orchestrate pr diff NUMBER`). |
 | `commits` | review a commit range, such as `HEAD~3..HEAD`. |
 | `output` | where to write the report. In a run it is always `.yok/RUN/artifacts/review.md`. |
 | `round`, `rounds` | which pass of the workflow's review loop this is, and how many it runs at most. Absent or `1`, the first pass. Above `1`, a later pass: see "A later pass" below. |
@@ -124,11 +124,11 @@ Every failure below stops here, not inside the sub-agent fan-out.
    (`git diff <base>...HEAD`) so the comparison is against the merge-base — two-dot would
    report commits that landed on the base branch after this work started as if they were part
    of it. Confirm the ref resolves (`git rev-parse`). For PRs, also read the description
-   (`gh pr view NUMBER`).
+   (`yok orchestrate pr view NUMBER`, its `body`).
 2. **Stop and report** on: empty diff (write no report; a later pass has its own rule),
    unresolvable ref, PR not found or
-   `gh` unauthenticated (suggest `gh auth login`), a `plan` path that doesn't exist, or —
-   under `pr` — `git rev-parse HEAD` not matching the PR's `headRefOid` (name both SHAs). In a
+   `yok orchestrate pr` failing (report its message), a `plan` path that doesn't exist, or —
+   under `pr` — `git rev-parse HEAD` not matching the PR's `head` (name both SHAs). In a
    run, finish the stage with `--error -` and that reason.
 3. **Commit the tree before dispatch.** `git status --porcelain` decides: commit any dirty
    tracked file as a WIP commit, fold it into the reviewed range, and note it in the report

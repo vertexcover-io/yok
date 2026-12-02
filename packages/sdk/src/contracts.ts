@@ -221,16 +221,11 @@ export const NodeRunSchema: z.ZodType<NodeRun> = NodeRunFieldsSchema.extend({
   }
 });
 
-export const PullRequestSchema = z.strictObject({
-  id: NonEmptyStringSchema,
-  url: z.url(),
-});
-
 export const GitStateSchema = z.strictObject({
   branch: NonEmptyStringSchema,
   baseBranch: NonEmptyStringSchema,
   startSha: NonEmptyStringSchema,
-  pr: PullRequestSchema.optional(),
+  pr: z.strictObject({ id: NonEmptyStringSchema, url: z.url() }).optional(),
 });
 
 export const RepositorySchema = z.strictObject({
@@ -433,7 +428,6 @@ export type SkipOutput = z.infer<typeof SkipOutputSchema>;
 
 export type TokenUsage = z.infer<typeof TokenUsageSchema>;
 export type AgentState = z.infer<typeof AgentStateSchema>;
-export type PullRequest = z.infer<typeof PullRequestSchema>;
 export type GitState = z.infer<typeof GitStateSchema>;
 export type Repository = z.infer<typeof RepositorySchema>;
 export type Workspace = z.infer<typeof WorkspaceSchema>;

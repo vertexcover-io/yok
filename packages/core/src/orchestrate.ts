@@ -8,15 +8,20 @@ import {
   AgentTypeSchema,
   type ArtifactRef,
   ArtifactRefSchema,
+  checkoutPullRequest,
   createGit,
+  diffPullRequest,
   emitRunEvent,
   type HookDeps,
+  type IGitHost,
   type ILogger,
   type IStorage,
   type JsonValue,
   loadRunConfig,
+  openGitHost,
   type PickRunInput,
   pickRun,
+  pullRequestConflicts,
   type Result,
   type RunRef,
   readRunEvents,
@@ -43,6 +48,7 @@ import {
   runScriptFile,
   type StepOutcome,
 } from "@yok/sdk/internal";
+import { unwrap } from "./agents/common.ts";
 import { agentAdapters, agentProvider, findSessionAgent, HOOK_AGENTS } from "./agents/index.ts";
 import { currentTerminal, yokTerminalHost } from "./agents/tmux.ts";
 import { closeAudit, finishAudit, listAuditWork, recordAuditWork, startAudit } from "./audits.ts";
@@ -879,6 +885,102 @@ const commentsCommand = () => {
 const readStdinJson = async (): Promise<Result<JsonValue>> =>
   parseJsonFlag(await Bun.stdin.text(), "stdin");
 
+const PR_HELP = "the pull request's number in origin's repo, or its URL";
+
+// Every action opens the host from the checkout the command runs in.
+const withHost = async (work: (host: IGitHost) => Promise<Result<unknown>>): Promise<void> => {
+  const host = await openGitHost(process.cwd());
+  if (!host.ok) return fail(host.error);
+  printResult(await work(host.value));
+};
+
+// The pull request with whether it conflicts with its base and everything said on it.
+const viewDiscussion = async (host: IGitHost, pr: string): Promise<Result<unknown>> => {
+  try {
+    const viewed = unwrap(await host.view(pr));
+    const discussion = unwrap(await host.discussion(pr));
+    const hasConflicts = unwrap(await pullRequestConflicts(host, process.cwd(), pr));
+    return { ok: true, value: { ...viewed, hasConflicts, discussion } };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+const prCommand = () => {
+  const pr = new Command("pr").description(
+    "Work with a pull request on the project's git host (the config's gitHost: github or bitbucket)",
+  );
+  pr.command("find")
+    .description("Print the open pull request whose head is BRANCH as JSON, or null")
+    .requiredOption("--head <branch>", "the pull request's head branch")
+    .action((opts) => withHost((host) => host.find(opts.head)));
+  pr.command("open")
+    .description("Open a pull request, or update the head branch's open one; print { action, pr }")
+    .requiredOption("--head <branch>", "the branch to merge")
+    .requiredOption("--base <branch>", "the branch it merges into")
+    .requiredOption("--title <title>", "the title")
+    .requiredOption("--body <text>", "the description; - reads stdin")
+    .option("--draft", "open it as a draft")
+    .action(async (opts) => {
+      const body = await readValue(opts.body);
+      const request = { branch: opts.head, base: opts.base, title: opts.title, body };
+      await withHost((host) => host.open({ ...request, draft: opts.draft === true }));
+    });
+  pr.command("edit")
+    .description("Change a pull request's title or description; print it as JSON")
+    .argument("<pr>", PR_HELP)
+    .option("--title <title>", "the new title")
+    .option("--body <text>", "the new description; - reads stdin")
+    .action(async (number, opts) => {
+      if (opts.title === undefined && opts.body === undefined) {
+        return fail("pr edit needs --title, --body or both");
+      }
+      const body = opts.body === undefined ? undefined : await readValue(opts.body);
+      await withHost((host) => host.edit(number, { title: opts.title, body }));
+    });
+  pr.command("view")
+    .description(
+      "Print a pull request as JSON; with --discussion, also hasConflicts and its discussion",
+    )
+    .argument("<pr>", PR_HELP)
+    .option("--discussion", "add hasConflicts, and every thread, comment and review")
+    .action((number, opts) =>
+      withHost((host) =>
+        opts.discussion === true ? viewDiscussion(host, number) : host.view(number),
+      ),
+    );
+  pr.command("checkout")
+    .description(
+      "Switch this checkout to a pull request's branch, tracking origin's; print the pull request",
+    )
+    .argument("<pr>", PR_HELP)
+    .action((number) => withHost((host) => checkoutPullRequest(host, process.cwd(), number)));
+  pr.command("diff")
+    .description("Print a pull request's diff against its merge base")
+    .argument("<pr>", PR_HELP)
+    .action(async (number) => {
+      const host = await openGitHost(process.cwd());
+      if (!host.ok) return fail(host.error);
+      const diff = await diffPullRequest(host.value, process.cwd(), number);
+      if (!diff.ok) return fail(diff.error);
+      process.stdout.write(diff.value);
+    });
+  pr.command("comment")
+    .description("Post a comment marked as yok's on a pull request; print { url }")
+    .argument("<pr>", PR_HELP)
+    .requiredOption("--body <text>", "the comment; - reads stdin")
+    .option("--reply-to <url>", "a review-thread comment's link: the reply goes inside that thread")
+    .action(async (number, opts) => {
+      const body = await readValue(opts.body);
+      if (body.trim() === "") return fail("pr comment needs a non-empty --body");
+      await withHost(async (host) => {
+        const posted = await host.comment(number, body, opts.replyTo);
+        return posted.ok ? { ok: true, value: { url: posted.value } } : posted;
+      });
+    });
+  return pr;
+};
+
 const auditCommand = () => {
   const audit = new Command("audit").description(
     "Write the run's test audit to yok.db: open, publish and close it, and record an apply run",
@@ -1089,6 +1191,7 @@ export const orchestrateCommand = () =>
     .addCommand(autoResumeCommand())
     .addCommand(commentsCommand())
     .addCommand(auditCommand())
+    .addCommand(prCommand())
     .addCommand(getCommand())
     .addCommand(sessionsCommand())
     .addCommand(eventsCommand())

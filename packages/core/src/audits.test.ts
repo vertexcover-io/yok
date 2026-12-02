@@ -1,16 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createGit, type IStorage, type RunRef, runDirOf, type State } from "@yok/sdk";
-import { withStorage } from "@yok/sdk/internal";
 import {
-  closeAudit,
-  finishAudit,
-  type Gh,
-  listAuditWork,
-  recordAuditWork,
-  startAudit,
-} from "./audits.ts";
+  createGit,
+  type GitHostDeps,
+  type IStorage,
+  type RunRef,
+  runDirOf,
+  type State,
+} from "@yok/sdk";
+import { withStorage } from "@yok/sdk/internal";
+import { closeAudit, finishAudit, listAuditWork, recordAuditWork, startAudit } from "./audits.ts";
 import { savedRun, seedRuns, tempDir, tempRepo } from "./test-orchestrate.ts";
 
 const NOW = new Date("2026-11-28T02:00:00.000Z");
@@ -261,24 +262,37 @@ const withFix = (id: string, fix: object, state = "needs_approval") => ({
   fix: { summary: "delete one", ...fix },
 });
 
-const ghSaying =
-  (state: string): Gh =>
-  () => ({ ok: true, value: { state, headRefName: "audit-b", isCrossRepository: false } });
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
 
-// gh reporting each PR url's state, and its head branch as the url's last part.
-const ghByUrl =
-  (states: Readonly<Record<string, string>>): Gh =>
-  (args) => {
+// gh answering pr view of each url with stateOf(url), and its head branch as the url's last part
+// unless branch names it.
+const ghViewing = (
+  stateOf: (url: string) => string,
+  fork = false,
+  branch?: string,
+): GitHostDeps => ({
+  exec: async (_command, args) => {
     const url = args.at(-1) ?? "";
-    return {
-      ok: true,
-      value: {
-        state: states[url] ?? "MERGED",
-        headRefName: url.split("/").at(-1),
-        isCrossRepository: false,
-      },
+    const pr = {
+      number: 1,
+      url: "https://github.com/o/r/pull/1",
+      state: stateOf(url),
+      title: "T",
+      body: "",
+      headRefName: branch ?? url.split("/").at(-1),
+      baseRefName: "main",
+      headRefOid: HEAD,
+      isDraft: false,
+      isCrossRepository: fork,
     };
-  };
+    return { code: 0, stdout: JSON.stringify(pr), stderr: "" };
+  },
+});
+
+const ghSaying = (state: string): GitHostDeps => ghViewing(() => state, false, "audit-b");
+
+const ghByUrl = (states: Readonly<Record<string, string>>): GitHostDeps =>
+  ghViewing((url) => states[url] ?? "MERGED");
 
 describe("listAuditWork", () => {
   test("SC32: an accepted result applies its diff and an undone one reverts its commit with git revert", async () => {
@@ -413,10 +427,7 @@ describe("listAuditWork", () => {
       const id = await publish(storage, "r-2", "2026-11-21T02:00:00.000Z", (audit) => [
         withFix(`${audit}:yok:flaky:f1`, { diff: "-f", pr: "https://x/fork" }),
       ]);
-      const fork: Gh = () => ({
-        ok: true,
-        value: { state: "OPEN", headRefName: "main", isCrossRepository: true },
-      });
+      const fork = ghViewing(() => "OPEN", true);
       const work = await listAuditWork(
         storage,
         { results: [{ id: `${id}:yok:flaky:f1`, action: "apply" }] },
@@ -445,6 +456,59 @@ describe("listAuditWork", () => {
       }
     });
   });
+
+  test.each([
+    ["open", "OPEN", true, "feat", true],
+    ["merged", "MERGED", true, null, false],
+    ["unreadable for want of a token", "OPEN", false, null, false],
+  ])(
+    "SC27: on Bitbucket, the audit's pull request %s gives onPr and upstream from Bitbucket",
+    async (_label, state, token, upstream, onPr) => {
+      const repo = tempRepo();
+      writeFileSync(join(repo, "orchestrate.config.yaml"), "version: 2\ngitHost: bitbucket\n");
+      execFileSync("git", ["remote", "add", "origin", "git@bitbucket.org:ws/repo.git"], {
+        cwd: repo,
+      });
+      const home = tempDir();
+      if (token)
+        writeFileSync(join(home, ".env"), "BITBUCKET_EMAIL=a@b.c\nBITBUCKET_API_TOKEN=t\n");
+      const fetch = async (url: string): Promise<Response> =>
+        Response.json(
+          url.includes("/commit/")
+            ? { hash: HEAD }
+            : {
+                id: 5,
+                title: "T",
+                state,
+                source: {
+                  branch: { name: "feat" },
+                  commit: { hash: HEAD.slice(0, 12) },
+                  repository: { full_name: "ws/repo" },
+                },
+                destination: { branch: { name: "main" }, repository: { full_name: "ws/repo" } },
+                links: { html: { href: "https://bitbucket.org/ws/repo/pull-requests/5" } },
+              },
+        );
+      const before = process.cwd();
+      process.chdir(repo);
+      try {
+        await withSeededStorage(async (storage) => {
+          const pr = "https://bitbucket.org/ws/repo/pull-requests/5";
+          const id = await publish(storage, "r-2", "2026-11-21T02:00:00.000Z", (audit) => [
+            withFix(`${audit}:yok:flaky:f1`, { diff: "-f", pr }),
+          ]);
+          const work = await listAuditWork(
+            storage,
+            { results: [{ id: `${id}:yok:flaky:f1`, action: "apply" }] },
+            { home, fetch },
+          );
+          expect(work).toMatchObject({ ok: true, value: { pr, upstream, onPr } });
+        });
+      } finally {
+        process.chdir(before);
+      }
+    },
+  );
 
   test("SC34: work under an unknown audit names the audit run, and a revert with no commit names the result", async () => {
     await withSeededStorage(async (storage) => {

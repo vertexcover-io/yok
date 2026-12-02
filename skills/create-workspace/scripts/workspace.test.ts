@@ -961,63 +961,110 @@ describe("remove events", () => {
 });
 
 describe("--pr: starting from a pull request's branch", () => {
-  const view = (fields: Record<string, unknown>) => () => ({ ok: true as const, value: fields });
-
-  test("SC60: a same-repo pull request gives its head branch as the upstream and its base as the base", () => {
-    const seen: string[][] = [];
-    const gh = (args: readonly string[]) => {
+  const HEAD = "0123456789abcdef0123456789abcdef01234567";
+  const projectRepo = (config: string, origin?: string): string => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "pr-branches-")));
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
+    writeFileSync(join(dir, "orchestrate.config.yaml"), `version: 2\n${config}`);
+    if (origin !== undefined)
+      execFileSync("git", ["remote", "add", "origin", origin], { cwd: dir });
+    return dir;
+  };
+  // gh answering every call with a pull request whose head is headRefName
+  const ghViewing = (fields: Record<string, unknown>, seen: string[][] = []) => ({
+    exec: async (_command: string, args: readonly string[]) => {
       seen.push([...args]);
-      return view({ headRefName: "fix-footer", baseRefName: "master", isCrossRepository: false })();
-    };
+      const pr = {
+        number: 86,
+        url: "https://github.com/o/r/pull/86",
+        state: "OPEN",
+        title: "T",
+        body: "",
+        headRefName: "fix-footer",
+        baseRefName: "master",
+        headRefOid: HEAD,
+        isDraft: false,
+        isCrossRepository: false,
+        ...fields,
+      };
+      return { code: 0, stdout: JSON.stringify(pr), stderr: "" };
+    },
+  });
+  const bitbucketPr = (fork: boolean) => ({
+    id: 5,
+    title: "T",
+    description: "",
+    state: "OPEN",
+    source: {
+      branch: { name: "feat" },
+      commit: { hash: HEAD.slice(0, 12) },
+      repository: { full_name: fork ? "stranger/repo" : "ws/repo" },
+    },
+    destination: { branch: { name: "main" }, repository: { full_name: "ws/repo" } },
+    links: { html: { href: "https://bitbucket.org/ws/repo/pull-requests/5" } },
+  });
+  const bitbucketDeps = (fork = false) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "pr-home-")));
+    writeFileSync(join(home, ".env"), "BITBUCKET_EMAIL=a@b.c\nBITBUCKET_API_TOKEN=tok\n");
+    const fetch = async (url: string): Promise<Response> =>
+      Response.json(url.includes("/commit/") ? { hash: HEAD } : bitbucketPr(fork));
+    return { home, fetch };
+  };
+  const BITBUCKET_URL = "https://bitbucket.org/ws/repo/pull-requests/5";
 
-    expect(prBranches("https://github.com/o/r/pull/86", gh)).toEqual({
+  test("SC26: a Bitbucket pull request URL gives its head branch as the upstream and its base as the base", async () => {
+    const repo = projectRepo("gitHost: bitbucket\n", "git@bitbucket.org:ws/repo.git");
+    expect(await prBranches(BITBUCKET_URL, bitbucketDeps(), repo)).toEqual({
       ok: true,
-      value: { upstream: "fix-footer", base: "master" },
+      value: { upstream: "feat", base: "main" },
     });
-    expect(seen).toEqual([
-      [
-        "pr",
-        "view",
-        "--json",
-        "headRefName,baseRefName,isCrossRepository",
-        "--",
-        "https://github.com/o/r/pull/86",
-      ],
-    ]);
   });
 
-  test("SC61: a pull request from a fork is refused", () => {
-    const gh = view({ headRefName: "main", baseRefName: "main", isCrossRepository: true });
-    const result = prBranches("https://github.com/o/r/pull/9", gh);
+  test("SC26, SC60: a GitHub pull request URL gives its branches as before, read through gh", async () => {
+    const seen: string[][] = [];
+    const url = "https://github.com/o/r/pull/86";
+    const result = await prBranches(url, ghViewing({}, seen), projectRepo(""));
+    expect(result).toEqual({ ok: true, value: { upstream: "fix-footer", base: "master" } });
+    expect(
+      seen.every((args) => args.slice(0, 2).join(" ") === "pr view" && args.at(-1) === url),
+    ).toBe(true);
+  });
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain("fork");
+  test("SC26, SC61: a pull request from a fork is refused, on either host", async () => {
+    const repo = projectRepo("gitHost: bitbucket\n", "git@bitbucket.org:ws/repo.git");
+    const bitbucket = await prBranches(BITBUCKET_URL, bitbucketDeps(true), repo);
+    const url = "https://github.com/o/r/pull/9";
+    const github = await prBranches(url, ghViewing({ isCrossRepository: true }), projectRepo(""));
+    expect(!bitbucket.ok && bitbucket.error).toContain("comes from a fork");
+    expect(!github.ok && github.error).toContain("comes from a fork");
   });
 
   test.each([
+    "5",
     "--repo other/x",
-    "42",
     "https://github.com/o/r/issues/5",
     "https://evil.example/o/r/pull/1",
-  ])("SC64: %j is not a pull request URL and gh is never called", (url) => {
+    "https://bitbucket.org/ws/repo/pull-requests/5/../6",
+  ])("SC26, SC64: %j is not a pull request URL and no host is called", async (url) => {
     const seen: string[][] = [];
-    const gh = (args: readonly string[]) => {
-      seen.push([...args]);
-      return { ok: true as const, value: {} };
+    const requests: string[] = [];
+    const fetch = async (requested: string): Promise<Response> => {
+      requests.push(requested);
+      return Response.json({});
     };
-    const result = prBranches(url, gh);
+    const result = await prBranches(url, { ...ghViewing({}, seen), fetch }, projectRepo(""));
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain("not a GitHub pull request URL");
+    if (!result.ok) expect(result.error).toContain("not a pull request URL");
     expect(seen).toEqual([]);
+    expect(requests).toEqual([]);
   });
 
-  test("SC62: a failed lookup is reported with gh's reason", () => {
-    const gh = () => ({ ok: false as const, error: "no pull requests found" });
-
-    expect(prBranches("https://github.com/o/r/pull/1", gh)).toEqual({
-      ok: false,
-      error: "could not read pull request https://github.com/o/r/pull/1: no pull requests found",
-    });
+  test("SC62: a failed lookup is reported with the host's reason", async () => {
+    const exec = async () => ({ code: 1, stdout: "", stderr: "no pull requests found" });
+    const url = "https://github.com/o/r/pull/1";
+    const result = await prBranches(url, { exec }, projectRepo(""));
+    expect(!result.ok && result.error).toContain(`could not read pull request ${url}`);
+    expect(!result.ok && result.error).toContain("no pull requests found");
   });
 });
