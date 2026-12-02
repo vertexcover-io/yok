@@ -11,6 +11,7 @@ allowed-tools: [Agent, Bash, Read, Write, Grep, Glob, Skill]
 tier: deep
 produces:
   - artifact: retro
+    optional: true
 protocols: []
 scopes: []
 references:
@@ -55,10 +56,16 @@ skill's scripts.
 
 Ask nobody anything: a missing input is noted in the report and the audit goes on without it.
 
-When `retro.md` exists, finish the stage with the artifact
-`{"type":"retro","name":"retro","path":"artifacts/retro.md"}` and the line `N major, M minor`
-as the output. When the `retro` script could not run, finish with an error and its reason; the
-node allows failure, so the run's status does not change.
+Finish the stage in one of three ways:
+
+- **A report was written.** When `retro.md` exists, finish with the artifact
+  `{"type":"retro","name":"retro","path":"artifacts/retro.md"}` and the line `N major, M minor`
+  as the output.
+- **The run had no Claude session.** When the `retro` script's `extract` prints
+  `Retro for Codex runs is coming soon`, the audit stops there. Write no report and finish with
+  no artifact, with that line as both the output and the summary.
+- **The script could not run.** Finish with an error and its reason; the node allows failure, so
+  the run's status does not change.
 
 ## The method
 
