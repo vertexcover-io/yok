@@ -33,9 +33,6 @@ doctor:
   - check: binary
     key: python3
     fix: Install Python 3
-  - check: binary
-    key: gh
-    fix: Install the GitHub CLI and run gh auth login
 nodes:
   - id: create-workspace
     type: agent

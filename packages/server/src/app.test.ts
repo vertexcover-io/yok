@@ -339,6 +339,49 @@ describe("POST /runs", () => {
     ]);
   });
 
+  test("SC15: a doctor that only warns starts the run, and the reply carries the git-host warning with its fix", async () => {
+    const warning = {
+      name: "git-host",
+      status: "warn" as const,
+      optional: false,
+      detail: "Bitbucket isn't connected for this project",
+      fix: ["set BITBUCKET_EMAIL and BITBUCKET_API_TOKEN in ~/.yok/.env"],
+    };
+    const ready = { name: "git", status: "ok" as const, optional: false, detail: "", fix: [] };
+    const deps = {
+      ...(await buildDeps(launchesOk)),
+      checkCheckout: (() =>
+        Promise.resolve({
+          env: { ok: true, value: {} },
+          report: summarize([ready, warning]),
+        })) satisfies CheckCheckout,
+    };
+    await tempWorkspace(deps.storage);
+
+    const res = await postRun(createApi(deps));
+
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { warnings: unknown }).warnings).toEqual([warning]);
+  });
+
+  test("SC15: a doctor with a failing row still refuses the run with 400 and the verdict", async () => {
+    const deps = {
+      ...(await buildDeps(launchesOk)),
+      checkCheckout: (() =>
+        Promise.resolve({
+          env: { ok: true, value: {} },
+          report: BLOCKED_REPORT,
+        })) satisfies CheckCheckout,
+    };
+    await tempWorkspace(deps.storage);
+
+    const res = await postRun(createApi(deps));
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).message).toBe("BLOCKED orchestrate-config");
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
+  });
+
   test("SC302: a checkout config broken after the project was added refuses the run with the doctor's report, not a config error", async () => {
     const deps = {
       ...(await buildDeps(launchesOk)),

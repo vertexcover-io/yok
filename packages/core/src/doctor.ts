@@ -1,6 +1,7 @@
 import { access, constants } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
+  bitbucketAccount,
   type Check,
   type CheckContext,
   type CheckStatus,
@@ -9,6 +10,7 @@ import {
   createGit,
   type Exec,
   execWithTimeout,
+  type Fetch,
   fail,
   findConfigRoot,
   type ILogger,
@@ -30,7 +32,7 @@ import * as z from "zod";
 import { findMissingNotifierKeys } from "./notifier.ts";
 import { pickNotifier } from "./notifier-subscriber.ts";
 import { pickSamskara, UPLOAD_FLAG } from "./samskara.ts";
-import type { DoctorDeclaration, WorkflowPlan } from "./workflow/types.ts";
+import type { DoctorDeclaration, PlanNode, WorkflowPlan } from "./workflow/types.ts";
 
 export const DoctorRowSchema = z.object({
   name: NonEmptyStringSchema,
@@ -112,8 +114,36 @@ const checkGhAuth = async (context: CheckContext): Promise<Outcome> => {
   if ((await exec("gh", ["auth", "status"], root)).code !== 0) {
     return warn("installed but not authenticated", ["gh auth login"]);
   }
-  return ok("authenticated");
+  return ok("github: authenticated");
 };
+
+// The host the config names; a config the doctor cannot read is reported by its own row.
+const checkGitHost = async (
+  context: CheckContext,
+  fetch: Fetch | undefined,
+  hasPrStep: boolean | undefined,
+): Promise<Outcome> => {
+  if (hasPrStep === false) return ok("this workflow opens no pull request");
+  const config = await readConfig(context);
+  if (!config.ok || config.value.config.gitHost === "github") return checkGhAuth(context);
+  const account = await bitbucketAccount(context.root, {
+    exec: context.exec,
+    ...(fetch === undefined ? {} : { fetch }),
+  });
+  return account.ok ? ok(`bitbucket: connected as ${account.value}`) : warn(account.error);
+};
+
+// Only a workflow with a pull request step needs the host; elsewhere (hasPrStep false) the row
+// makes no call, and with no workflow named (undefined) a missing host only warns.
+export const buildGitHostCheck = (fetch?: Fetch, hasPrStep?: boolean): Check => ({
+  name: "git-host",
+  optional: hasPrStep !== true,
+  fix: [
+    "on GitHub: install gh (brew install gh, apt install gh) and run gh auth login",
+    "on Bitbucket: create an API token with Bitbucket scopes and set BITBUCKET_EMAIL and BITBUCKET_API_TOKEN in ~/.yok/.env",
+  ],
+  run: (context) => checkGitHost(context, fetch, hasPrStep),
+});
 
 const checkSamskara = async (context: CheckContext): Promise<Outcome> => {
   const { root, exec } = context;
@@ -188,14 +218,35 @@ export const checkSqlite = (found: string): Outcome => {
   return checked.ok ? ok(`SQLite ${found}`) : fail(checked.error);
 };
 
+const PR_STAGES: ReadonlySet<string> = new Set(["visual-pr", "pr-triage", "pr-reply"]);
+
+// Whether any node, inside loops, switch cases and included workflows too, runs a PR stage.
+const hasPrStep = (nodes: readonly PlanNode[]): boolean =>
+  nodes.some((node) => {
+    switch (node.type) {
+      case "agent":
+        return node.stage !== undefined && PR_STAGES.has(node.stage.name);
+      case "loop":
+        return hasPrStep(node.nodes);
+      case "include":
+        return hasPrStep(node.plan.nodes);
+      case "switch":
+        return hasPrStep([...node.cases.flatMap((c) => c.nodes), ...(node.default ?? [])]);
+      default:
+        return false;
+    }
+  });
+
 // The rows for yok's built-in subscribers, from a workflow's blocks when there is one; yok run and
-// yok doctor both add them, so the two agree on what blocks a run.
+// yok doctor both add them, so the two agree on what blocks a run. git-host checks the pull
+// request host for a workflow that opens or reads a pull request.
 export const builtInChecks = (
-  plan: Pick<WorkflowPlan, "notifier" | "samskara"> | undefined,
+  plan: Pick<WorkflowPlan, "notifier" | "samskara" | "nodes"> | undefined,
   env: RunEnv,
 ): readonly Check[] => [
   buildNotifierCheck(plan?.notifier, env),
   buildSamskaraCheck(plan?.samskara),
+  buildGitHostCheck(undefined, plan === undefined ? undefined : hasPrStep(plan.nodes)),
 ];
 
 export const CHECKS: readonly Check[] = [
@@ -223,12 +274,6 @@ export const CHECKS: readonly Check[] = [
       "keep exactly one v2 config file, orchestrate.config.yaml (version: 2), at the repository root",
     ],
     run: checkOrchestrateConfig,
-  },
-  {
-    name: "gh",
-    optional: true,
-    fix: ["brew install gh", "apt install gh", "gh auth login"],
-    run: checkGhAuth,
   },
   {
     name: "agent-browser",

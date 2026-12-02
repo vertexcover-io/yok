@@ -6,10 +6,6 @@ inputs:
   prompt:
     type: string
     required: true
-doctor:
-  - check: binary
-    key: gh
-    fix: Install the GitHub CLI and run gh auth login
 nodes:
   - id: ticket-fetcher
     type: agent

@@ -14,6 +14,7 @@ import {
   notify,
   type OpenNotifier,
   openNotifier,
+  redactTokens,
 } from "./notifier.ts";
 
 const state: State = {
@@ -1019,5 +1020,14 @@ describe("callSlack", () => {
       "push failed: [redacted]",
     );
     expect(calls.join("\n")).not.toContain(token);
+  });
+});
+
+describe("redactTokens", () => {
+  test.each([
+    ["an Atlassian API token", `ATATT3xFfGF0${"aB3_-=".repeat(7)}`],
+    ["a GitHub ghp_ token", `ghp_${"a1B2".repeat(9)}`],
+  ])("SC13: %s becomes [redacted] and the rest of the line is kept", (_label, token) => {
+    expect(redactTokens(`push failed: ${token} (retry)`)).toBe("push failed: [redacted] (retry)");
   });
 });

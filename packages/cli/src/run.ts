@@ -48,7 +48,16 @@ type StartedRun = Readonly<{
   run: Readonly<{ id: string; terminal: string | null }>;
   attach: readonly string[];
   view: string;
+  warnings?: readonly Readonly<{ name: string; detail: string; fix: readonly string[] }>[];
 }>;
+
+// On stderr, so stdout keeps only the lines a script reads.
+export const printWarnings = (warnings: StartedRun["warnings"] = []): void => {
+  for (const row of warnings) {
+    console.error(`warning: ${row.name}: ${row.detail}`);
+    for (const fix of row.fix) console.error(`  fix: ${fix}`);
+  }
+};
 
 const showStartedRun = async (
   { run, attach, view }: StartedRun,
@@ -244,6 +253,7 @@ export const runCommand = () => {
       const { run } = result.value;
       const { terminal } = run;
       log.info({ runId: run.id, workflow: run.workflow, cwd: run.cwd, terminal }, "run started");
+      printWarnings(result.value.warnings);
       if (remote) return printRemoteRun(result.value);
       await showStartedRun(result.value, opts, cwd, log);
     });
