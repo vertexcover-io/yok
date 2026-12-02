@@ -1314,12 +1314,12 @@ describe("the shipped skill workflow", () => {
 });
 
 describe("the shipped task workflow", () => {
-  test("declares bun and gh as its doctor checks, and no ticket key", async () => {
+  test("declares bun as its doctor check, and no ticket key", async () => {
     const plan = await compileWorkflow(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
     );
 
-    expect(plan.doctor.map((d) => `${d.check}:${d.key}`)).toEqual(["binary:bun", "binary:gh"]);
+    expect(plan.doctor.map((d) => `${d.check}:${d.key}`)).toEqual(["binary:bun"]);
   });
 
   test("runs learn after planning, before the compact, and a learn failure never stops the run", async () => {
@@ -1377,14 +1377,14 @@ describe("the shipped task workflow", () => {
 });
 
 describe("the shipped pr-fix workflow", () => {
-  test("SC31: requires the prompt, takes pr optionally (else from the prompt's Pull request line), checks bun and gh, and design depends on an unconditional resolve-conflicts, with no git-commit or visual-pr stage", async () => {
+  test("SC31: requires the prompt, takes pr optionally (else from the prompt's Pull request line), checks bun, and design depends on an unconditional resolve-conflicts, with no git-commit or visual-pr stage", async () => {
     const plan = await compileWorkflow(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "pr-fix.yaml"),
     );
 
     expect(plan.inputs).toMatchObject({ pr: { default: "" }, prompt: { required: true } });
     expect(plan.inputs.pr).not.toHaveProperty("required", true);
-    expect(plan.doctor.map((d) => `${d.check}:${d.key}`)).toEqual(["binary:bun", "binary:gh"]);
+    expect(plan.doctor.map((d) => `${d.check}:${d.key}`)).toEqual(["binary:bun"]);
     expect(plan.nodes.find((node) => node.id === "design")?.dependsOn).toEqual([
       "resolve-conflicts",
     ]);
@@ -1407,6 +1407,17 @@ describe("the shipped pr-fix workflow", () => {
       input: { pr: "{{ inputs.pr }}", prompt: "{{ inputs.prompt }}" },
     });
   });
+});
+
+describe("the shipped workflows", () => {
+  test.each(["task", "pr-fix", "quick", "regression", "test-audit", "test-audit-apply"])(
+    "SC14: %s declares no gh check; the built-in git-host row checks the PR host",
+    async (name) => {
+      const file = join(import.meta.dir, "..", "..", "..", "..", "workflows", `${name}.yaml`);
+      const plan = await compileWorkflow(file);
+      expect(plan.doctor).not.toContainEqual(expect.objectContaining({ key: "gh" }));
+    },
+  );
 });
 
 describe("the shipped test-audit workflow", () => {
@@ -1434,16 +1445,12 @@ describe("the shipped test-audit workflow", () => {
     });
   });
 
-  test("checks for python3 and gh before it starts, since its auto-fix opens a PR with gh", async () => {
+  test("SC14: checks for python3 before it starts; the built-in git-host row checks the PR host", async () => {
     const plan = await compileWorkflow(TEST_AUDIT);
-    expect(plan.doctor).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ check: "binary", key: "python3" }),
-        expect.objectContaining({ check: "binary", key: "gh" }),
-      ]),
+    expect(plan.doctor).toContainEqual(
+      expect.objectContaining({ check: "binary", key: "python3" }),
     );
   });
-
   test("the auto-fix stage gets run-tests' output and is told a test it found flaky or failing is no new failure", async () => {
     const plan = await compileWorkflow(TEST_AUDIT);
     const autofix = plan.nodes.find((node) => node.id === "autofix");

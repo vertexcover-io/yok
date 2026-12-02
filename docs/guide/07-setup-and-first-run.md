@@ -56,7 +56,7 @@ yok-dev doctor
 It prints one row per check marked `OK`, `WARN`, or `FAIL`, with the first fix step beside each, and a verdict line at the end. Fix every `FAIL`. The common ones:
 
 - **tmux older than 3.3.** `brew upgrade tmux`.
-- **gh: not logged in.** `gh auth login`. It is optional for the demo workflows and required for the real one.
+- **git-host.** The row checks the pull request host the project's config names, and only for a workflow with a pull request step (`visual-pr`, `pr-triage` or `pr-reply`); any other workflow, such as `skill`, passes it without a call, and `yok doctor` with no workflow only warns. On GitHub it needs `gh` installed (for a workflow with a pull request step, a missing `gh` blocks a run) and logged in (`gh auth login`). On Bitbucket it never looks at `gh`; it warns when `BITBUCKET_EMAIL` and `BITBUCKET_API_TOKEN` are missing from `~/.yok/.env` or Bitbucket rejects the token. `yok run` prints the same warnings on stderr as the run starts.
 
 You know it worked when the verdict line is `READY`, or `DEGRADED` with only warnings you understand. `BLOCKED` means a run would refuse to start.
 

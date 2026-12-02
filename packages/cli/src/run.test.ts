@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { followUps, runPick } from "./run.ts";
+import { describe, expect, spyOn, test } from "bun:test";
+import { followUps, printWarnings, runPick } from "./run.ts";
 
 describe("followUps", () => {
   test("SC511: only --no-open, --no-attach and the terminal decide the browser and the attach", () => {
@@ -75,5 +75,32 @@ describe("runPick", () => {
     ],
   ])("SC7111: %s", (_label, args, expected) => {
     expect(runPick(...args)).toEqual(expected);
+  });
+});
+
+describe("printWarnings", () => {
+  test("SC16: each warning and its fix go to stderr, and stdout stays empty", () => {
+    const stderr = spyOn(console, "error").mockImplementation(() => {});
+    const stdout = spyOn(console, "log").mockImplementation(() => {});
+    const write = spyOn(process.stdout, "write").mockImplementation(() => true);
+    try {
+      printWarnings([
+        {
+          name: "git-host",
+          detail: "Bitbucket isn't connected for this project",
+          fix: ["set BITBUCKET_EMAIL and BITBUCKET_API_TOKEN in ~/.yok/.env"],
+        },
+      ]);
+      expect(stderr.mock.calls).toEqual([
+        ["warning: git-host: Bitbucket isn't connected for this project"],
+        ["  fix: set BITBUCKET_EMAIL and BITBUCKET_API_TOKEN in ~/.yok/.env"],
+      ]);
+      expect(stdout).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      stderr.mockRestore();
+      stdout.mockRestore();
+      write.mockRestore();
+    }
   });
 });

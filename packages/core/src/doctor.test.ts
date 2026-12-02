@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,8 +17,10 @@ import {
 } from "@yok/sdk";
 import { checkSqliteVersion, sqliteVersion } from "@yok/sdk/internal";
 import {
+  buildGitHostCheck,
   buildNotifierCheck,
   buildSamskaraCheck,
+  builtInChecks,
   CHECKS,
   checkSqlite,
   evaluate,
@@ -80,7 +83,6 @@ const BUILT_IN_NAMES = [
   "sqlite",
   "yok-gitignored",
   "orchestrate-config",
-  "gh",
   "agent-browser",
   "agent-device",
   "ffmpeg",
@@ -186,31 +188,6 @@ describe("runDoctor", () => {
       fix: ["brew install docker"],
     });
     expect(verdict(report)).toBe("BLOCKED docker");
-  });
-
-  test("SC12: gh installed but logged out is a WARN pointing to gh auth login", async () => {
-    const report = await runDoctor({
-      cwd: cleanRoot,
-      exec: fakeExec({ ...allToolsOk(cleanRoot), "gh auth status": { code: 1, stdout: "" } }),
-    });
-    const ghRow = report.results.find((row) => row.name === "gh");
-    expect(ghRow).toMatchObject({
-      status: "warn",
-      detail: "installed but not authenticated",
-      fix: ["gh auth login"],
-    });
-    expect(verdict(report)).toBe("DEGRADED gh");
-  });
-
-  test("SC13: a missing gh is a WARN, not a FAIL, because it is optional", async () => {
-    const report = await runDoctor({
-      cwd: cleanRoot,
-      exec: fakeExec({ ...allToolsOk(cleanRoot), "gh --version": { code: 127, stdout: "" } }),
-    });
-    const ghRow = report.results.find((row) => row.name === "gh");
-    expect(ghRow).toMatchObject({ status: "warn", detail: "not on PATH" });
-    expect(ghRow?.fix[0]).toBe("brew install gh");
-    expect(verdict(report)).not.toMatch(/^BLOCKED/);
   });
 
   test("a missing agent-device is a WARN, not a FAIL, because it is optional", async () => {
@@ -740,4 +717,175 @@ describe("the samskara-upload row", () => {
 
     expect(row).toMatchObject({ status: "ok", detail: "on, v0.5.0 paired" });
   });
+});
+
+// A real repo for the config and origin, with the given gitHost line.
+const hostRepo = (config: string, origin?: string): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "doctor-host-")));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  writeFileSync(join(dir, "orchestrate.config.yaml"), `version: 2\n${config}`);
+  if (origin !== undefined) execFileSync("git", ["remote", "add", "origin", origin], { cwd: dir });
+  return dir;
+};
+
+describe("git-host row", () => {
+  test.each<[string, Parameters<typeof fakeExec>[0], Partial<Record<string, unknown>>]>([
+    [
+      "gh missing fails",
+      { "gh --version": { code: 127, stdout: "" } },
+      { status: "fail", detail: "not on PATH" },
+    ],
+    [
+      "gh not signed in warns",
+      {
+        "gh --version": { code: 0, stdout: "gh version 2.40.0" },
+        "gh auth status": { code: 1, stdout: "" },
+      },
+      { status: "warn", fix: ["gh auth login"] },
+    ],
+    [
+      "gh signed in is ok",
+      {
+        "gh --version": { code: 0, stdout: "gh version 2.40.0" },
+        "gh auth status": { code: 0, stdout: "" },
+      },
+      { status: "ok", detail: "github: authenticated" },
+    ],
+  ])("SC10: on a GitHub project, %s as the old gh row did", async (_label, entries, expected) => {
+    const root = hostRepo("");
+    const row = await evaluate(buildGitHostCheck(), { root, exec: fakeExec(entries) });
+    expect(row).toMatchObject({ name: "git-host", ...expected });
+  });
+
+  test("SC10: the built-in rows hold git-host and no gh row", async () => {
+    const report = await runDoctor({
+      cwd: cleanRoot,
+      exec: fakeExec(allToolsOk(cleanRoot)),
+      extraChecks: builtInChecks(undefined, { ok: true, value: {} }),
+    });
+    const names = report.results.map((row) => row.name);
+    expect(names).toContain("git-host");
+    expect(names).not.toContain("gh");
+  });
+
+  // A plan holding only the nodes the row looks at; a stage name is all a PR step needs.
+  const planWith = (...stages: string[]): Parameters<typeof builtInChecks>[0] => ({
+    notifier: undefined,
+    samskara: undefined,
+    nodes: [
+      {
+        type: "loop",
+        nodes: stages.map((name) => ({ type: "agent", stage: { name } })),
+      },
+    ] as never,
+  });
+  const hostRow = (plan: Parameters<typeof builtInChecks>[0]): Check => {
+    const row = builtInChecks(plan, { ok: true, value: {} }).find((c) => c.name === "git-host");
+    if (row === undefined) throw new Error("no git-host row");
+    return row;
+  };
+  const noGh = fakeExec({ "gh --version": { code: 127, stdout: "" } });
+
+  test.each(["visual-pr", "pr-triage", "pr-reply"])(
+    "a workflow with a %s step still fails without gh",
+    async (stage) => {
+      const row = await evaluate(hostRow(planWith("implement", stage)), {
+        root: hostRepo(""),
+        exec: noGh,
+      });
+      expect(row).toMatchObject({ status: "fail", optional: false });
+    },
+  );
+
+  test("a workflow with no pull request step passes without gh and makes no host call", async () => {
+    const row = await evaluate(hostRow(planWith("implement", "qa")), {
+      root: hostRepo("gitHost: bitbucket\n"),
+      exec: noGh,
+    });
+    expect(row.status).toBe("ok");
+  });
+
+  test("with no workflow named, a missing gh is optional, so the report only warns", async () => {
+    const row = await evaluate(hostRow(undefined), { root: hostRepo(""), exec: noGh });
+    expect(row).toMatchObject({ status: "fail", optional: true });
+  });
+
+  const BITBUCKET_ORIGIN = "git@bitbucket.org:ws/repo.git";
+  // Answers only the origin lookup; any gh call throws, so a row that runs gh fails the test.
+  const originOnly = (origin: string): Exec =>
+    fakeExec({ "git remote get-url origin": { code: 0, stdout: `${origin}\n` } });
+  const answering = (status: number, body: unknown) => async (): Promise<Response> =>
+    new Response(JSON.stringify(body), { status });
+  const withToken = (root: string): void =>
+    writeFileSync(join(root, ".env"), "BITBUCKET_EMAIL=a@b.c\nBITBUCKET_API_TOKEN=tok\n");
+  const homeEnv = (): string => join(process.env.YOK_HOME ?? "", ".env");
+
+  test.each<[string, boolean, string, () => Promise<Response>, string, RegExp]>([
+    [
+      "no token warns that Bitbucket isn't connected, naming the home .env",
+      false,
+      BITBUCKET_ORIGIN,
+      answering(200, { nickname: "aks" }),
+      "warn",
+      /Bitbucket isn't connected for this project/,
+    ],
+    [
+      "a token Bitbucket answers 401 on warns that it was rejected",
+      true,
+      BITBUCKET_ORIGIN,
+      answering(401, {}),
+      "warn",
+      /Bitbucket rejected the token.*BITBUCKET_API_TOKEN/,
+    ],
+    [
+      "a token Bitbucket accepts is ok as the account",
+      true,
+      BITBUCKET_ORIGIN,
+      answering(200, { nickname: "aks", display_name: "A" }),
+      "ok",
+      /^bitbucket: connected as aks$/,
+    ],
+    [
+      "a token accepted with only a display name is ok as that name",
+      true,
+      BITBUCKET_ORIGIN,
+      answering(200, { display_name: "Aman K" }),
+      "ok",
+      /^bitbucket: connected as Aman K$/,
+    ],
+    [
+      "a token accepted with no name in the reply is still ok",
+      true,
+      BITBUCKET_ORIGIN,
+      answering(200, {}),
+      "ok",
+      /^bitbucket: connected as your account$/,
+    ],
+    [
+      "an unreachable Bitbucket warns that the step can be retried",
+      true,
+      BITBUCKET_ORIGIN,
+      () => Promise.reject(new Error("connect ECONNREFUSED")),
+      "warn",
+      /Bitbucket didn't answer.*can be retried/,
+    ],
+    [
+      "an origin off Bitbucket warns with the remote message",
+      true,
+      "git@github.com:o/r.git",
+      answering(200, { nickname: "aks" }),
+      "warn",
+      /git remote origin points somewhere else/,
+    ],
+  ])(
+    "SC11: on a Bitbucket project, %s, and never runs gh",
+    async (label, token, origin, fetch, status, detail) => {
+      const root = hostRepo("gitHost: bitbucket\n");
+      if (token) withToken(root);
+      const row = await evaluate(buildGitHostCheck(fetch), { root, exec: originOnly(origin) });
+      expect(row).toMatchObject({ name: "git-host", status });
+      expect(row.detail).toMatch(detail);
+      if (label.startsWith("no token")) expect(row.detail).toContain(homeEnv());
+    },
+  );
 });

@@ -6,6 +6,7 @@ import {
   clearDeadSwitchLocks,
   compilePlan,
   compileRunWorkflow,
+  type DoctorRow,
   locateWorkflow,
   orchestrateArgv,
   pickNotifier,
@@ -158,6 +159,8 @@ type LaunchReply = Readonly<{
   run: WorkflowRun;
   attach: readonly string[];
   view: string;
+  // the doctor rows that warned; the run started anyway
+  warnings: readonly DoctorRow[];
   // set only for a start from a chat thread: whether the run's updates reply in it
   threaded?: boolean;
 }>;
@@ -301,6 +304,7 @@ export const launchRun = async (
       run,
       attach: [...terminal.attachCommand()],
       view: viewUrl(deps, id),
+      warnings: checked.report.results.filter((row) => row.status === "warn"),
       ...(request.thread === undefined
         ? {}
         : { threaded: threaded.YOK_SLACK_THREAD !== undefined }),
