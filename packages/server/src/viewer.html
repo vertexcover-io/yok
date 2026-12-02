@@ -1941,7 +1941,7 @@ const summaryCell = (key, value) => {
 
 const prCell = (pr) => {
   if (pr === null || !pr.startsWith("https://")) return el("div", "v", "not yet");
-  const link = el("a", "", pr.replace(/^https:\/\/github\.com\//, ""));
+  const link = el("a", "", pr.replace(/^https:\/\/(?:github\.com|bitbucket\.org)\//, ""));
   link.href = pr;
   link.target = "_blank";
   link.rel = "noopener";

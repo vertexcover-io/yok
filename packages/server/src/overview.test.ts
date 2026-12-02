@@ -191,6 +191,17 @@ describe("summarizeRun PR link", () => {
       pr: "https://github.com/o/r/pull/3",
     },
     {
+      given: "a pr node's output names a Bitbucket pull-requests/1 link",
+      state: stateOf({
+        nodeRuns: {
+          pr: nodeRun("completed", {
+            output: "PR_URL: https://bitbucket.org/ws/r/pull-requests/1",
+          }),
+        },
+      }),
+      pr: "https://bitbucket.org/ws/r/pull-requests/1",
+    },
+    {
       given: "a repository's git.pr is pull/5",
       state: stateOf({ workspace: repoWithPr("https://github.com/o/r/pull/5") }),
       pr: "https://github.com/o/r/pull/5",

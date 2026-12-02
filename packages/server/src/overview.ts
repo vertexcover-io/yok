@@ -68,7 +68,8 @@ export type RunFiles = Readonly<{
 
 type NodeRuns = Readonly<Record<string, NodeRun>>;
 
-const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
+const PR_URL =
+  /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/pull|bitbucket\.org\/[\w.-]+\/[\w.-]+\/pull-requests)\/\d+/;
 
 const promptOf = (inputs: WorkflowRun["inputs"]): string | null => {
   const text = inputs.prompt ?? inputs.task;
