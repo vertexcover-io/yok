@@ -413,11 +413,16 @@ export type ExtractRunOptions = Readonly<{
   gateTime?: string | undefined;
 }>;
 
-// Extracts every Claude session of a run into `out`, and returns the printed summary.
+const CODEX_RUN_SKIPPED = "Retro for Codex runs is coming soon";
+
+// Extracts every Claude session of a run into `out`, and returns the printed summary. A run with
+// no Claude session is skipped, since only Claude transcripts can be read.
 export const extractRun = async (options: ExtractRunOptions): Promise<Result<string>> => {
   const { name, events, out, projectsDir, zone } = options;
+  const sessions = collectEventSessions(events);
+  if (!sessions.some((s) => s.agent === "claude")) return { ok: true, value: CODEX_RUN_SKIPPED };
   const gate = options.gateTime ?? findGateTime(events);
-  const located = collectEventSessions(events).map((s, i) => locate(s, i, projectsDir));
+  const located = sessions.map((s, i) => locate(s, i, projectsDir));
   mkdirSync(out, { recursive: true });
   const run = runText(name, gate, located);
   writeOut(out, "00-run.txt", `${run}\n`);

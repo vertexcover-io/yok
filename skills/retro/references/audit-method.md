@@ -53,6 +53,9 @@ raw transcript or a `cite`, is the one to watch.
 
 Run the `retro` script with `extract --run RUN --out .yok/RUN/retro`.
 
+When it prints `Retro for Codex runs is coming soon`, the run had no Claude session to read. Stop
+the audit, write no report, and finish the stage as SKILL.md says for that case.
+
 When the `retro` script cannot run, stop and report that; do not read the transcripts by hand. The
 stage then finishes with an error.
 
