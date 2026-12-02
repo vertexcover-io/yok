@@ -430,7 +430,8 @@ const uniqueDeclarations = (
 
 const checkTrigger = (workflow: Workflow): void => {
   if (workflow.trigger === undefined) return;
-  // An unattended run needs its permission mode, and the Codex provider has none to launch in.
+  // An unattended run needs its permission mode. Codex launches with no sandbox or approvals, so it
+  // must not run unattended from a trigger.
   if (workflow.agent !== "claude") {
     throw new WorkflowError(
       "schema",

@@ -92,14 +92,14 @@ The doctor prints one row per check marked `OK`, `WARN` or `FAIL`, with the firs
 
 ### 3. Codex only: merge the config
 
-Codex needs subagent concurrency and the yok permissions profile in its config:
+Codex needs subagent concurrency in its config:
 
 ```bash
 mkdir -p ~/.codex
 cat references/codex-config.toml >> ~/.codex/config.toml
 ```
 
-Tool names differ between Claude Code and Codex. The mapping is in [references/codex-tools.md](./references/codex-tools.md).
+yok launches Codex with approvals and the sandbox bypassed (`--dangerously-bypass-approvals-and-sandbox`), so a run can reach the network, `.git` and the yok home. A Codex session can write anywhere the user running it can, and any `sandbox_mode` or approval policy in `~/.codex/config.toml` is ignored.
 
 ### Upgrading
 
