@@ -301,7 +301,7 @@ describe("workflow trigger", () => {
     });
   });
 
-  test("a trigger on a codex workflow is a schema error at trigger, since Codex has no permission mode to run it in", async () => {
+  test("a trigger on a codex workflow is a schema error at trigger, since Codex launches unsandboxed and must not run unattended", async () => {
     const error = await rejection(
       `agent: codex\n${triggered('  cron: "0 9 * * *"\n  inputs: { prompt: x }\n')}`,
     );
