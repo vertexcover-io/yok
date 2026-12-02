@@ -45,8 +45,11 @@ process.env.YOK_SELF = JSON.stringify([
 
 // Started inside a yok session, a test would see its pane and run: `orchestrate init` renames
 // whatever pane $TMUX_PANE names, and `skill run` loads whatever run $YOK_RUN_ID names. A test
-// that needs either passes its own.
-for (const name of ["TMUX", "TMUX_PANE", "YOK_RUN_ID"]) delete process.env[name];
+// that needs either passes its own. A Bitbucket token in the shell would stand in for the .env
+// files the git-host tests write.
+for (const name of ["TMUX", "TMUX_PANE", "YOK_RUN_ID", "BITBUCKET_EMAIL", "BITBUCKET_API_TOKEN"]) {
+  delete process.env[name];
+}
 
 // The stop that ends a run's finishing turn kills the run's registered terminal on yok's tmux
 // server, so tests get a server of their own and never reach the person's real sessions; a test

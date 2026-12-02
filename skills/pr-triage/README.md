@@ -14,4 +14,4 @@ First stage of the `pr-fix` workflow.
 ## Files
 
 - `SKILL.md`: the stage contract and its five steps.
-- `scripts/pr.ts`: reads the pull request through `gh` and prints its facts; holds the stage's schemas.
+- `scripts/pr.ts`: reads the pull request on the project's git host and prints its facts; holds the stage's schemas.

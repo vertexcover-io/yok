@@ -33,23 +33,25 @@ request merges into) and `hasConflicts`. Do these steps in each repo's `worktree
 
 Nothing has stopped locally yet, so bring the conflict here first, then run the steps below.
 
-1. Stop if the working tree is dirty and say so. Never stash or discard someone's uncommitted work.
-2. `gh pr checkout NUMBER`, then `gh pr view NUMBER --json baseRefName,baseRefOid,url`. BASE is the
-   branch the PR targets; BASE_OID is its tip on GitHub right now.
-3. Fetch BASE from the remote that points at the PR's repository, the OWNER/REPO in `url`. In an
-   ordinary clone that is `origin`. In a fork, `origin` is the fork and its BASE can be long out of
-   date, so use the upstream remote. `git fetch REMOTE BASE && git merge REMOTE/BASE`. Merge, not
-   rebase: a rebase rewrites a branch other people may have pulled, and needs a force push. Rebase
-   only when asked to.
-4. Once **Finish the merge/rebase** below is done, prove the base is current:
-   `git merge-base --is-ancestor BASE_OID HEAD` must exit 0. Anything else means a stale copy was
-   merged; fetch from the right remote and merge again.
-5. Show the resolution and ask before pushing, unless the run is unattended. Then `git push`. If a
-   rebase was asked for, `git push --force-with-lease`, never `--force`. If the push is refused, as
-   on a fork without maintainer edits, stop and report it.
-6. Done when `gh pr view NUMBER --json mergeable` reports `MERGEABLE`. `UNKNOWN` means GitHub is
-   still computing; check again. `CONFLICTING` means the base moved while you worked; go back to
-   step 2.
+1. **Keep others' work safe.** Stop if the working tree is dirty and say so. Never stash or
+   discard someone's uncommitted work.
+2. **Check out the pull request.** Run `yok orchestrate pr checkout NUMBER`. It switches to the
+   pull request's branch, tracking origin's, and prints the pull request: BASE is its `base`,
+   the branch it merges into, and its `repo` names the repository it lives in. A pull request from
+   a fork, or one whose repo is not origin's, is refused; report the message and stop, since yok
+   works only on same-repo pull requests.
+3. **Merge the current base.** Fetch BASE from the remote that points at `repo`: `origin` in an
+   ordinary clone. Record BASE_OID, that remote's tip of BASE, then
+   `git merge REMOTE/BASE`. Merge, not rebase: a rebase rewrites a branch other people may
+   have pulled, and needs a force push. Rebase only when asked to.
+4. **Prove the base is current.** Once **Finish the merge/rebase** below is done,
+   `git merge-base --is-ancestor BASE_OID HEAD` must exit 0. Anything else means a stale copy
+   was merged; fetch from the right remote and merge again.
+5. **Push.** Show the resolution and ask before pushing, unless the run is unattended. Then
+   `git push`. If a rebase was asked for, `git push --force-with-lease`, never `--force`. If the
+   push is refused, stop and report it.
+6. **Confirm it merges.** Run `yok orchestrate pr view NUMBER --discussion`; it is done when
+   `hasConflicts` is false. True means the base moved while you worked: go back to step 3.
 
 ## Steps
 

@@ -1,0 +1,834 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as z from "zod";
+import type { Exec } from "./check.ts";
+import { type Config, loadConfigOrDefault } from "./config.ts";
+import { NonEmptyStringSchema, type Result } from "./contracts.ts";
+import { homeEnvPath, readHomeEnv, readProjectEnv } from "./env.ts";
+import { execWithTimeout } from "./process.ts";
+import { yokHome } from "./registry.ts";
+import { findConfigRoot } from "./runs.ts";
+
+// One pull request as every yok step sees it, on either host.
+export const PullRequestSchema = z.strictObject({
+  // OWNER/NAME on GitHub, WORKSPACE/SLUG on Bitbucket
+  repo: NonEmptyStringSchema,
+  number: z.number().int().positive(),
+  url: z.url(),
+  state: z.enum(["open", "merged", "closed"]),
+  title: z.string(),
+  body: z.string(),
+  // the head branch, and the branch it merges into
+  branch: NonEmptyStringSchema,
+  base: NonEmptyStringSchema,
+  // the head commit, full length
+  head: z.string().regex(/^[0-9a-f]{40}$/),
+  draft: z.boolean(),
+  fromFork: z.boolean(),
+});
+export type PullRequest = z.infer<typeof PullRequestSchema>;
+
+export const NoteSchema = z.strictObject({
+  author: z.string(),
+  // may set a run's work: a GitHub owner, member or collaborator, or a Bitbucket workspace member
+  trusted: z.boolean(),
+  // posted by yok: it holds the host's REPLY_MARKERS line
+  byYok: z.boolean(),
+  body: z.string(),
+  url: z.string(),
+});
+export type Note = z.infer<typeof NoteSchema>;
+
+export const DiscussionSchema = z.strictObject({
+  threads: z.array(
+    z.strictObject({
+      path: z.string(),
+      line: z.number().int().nullable(),
+      outdated: z.boolean(),
+      resolved: z.boolean(),
+      comments: z.array(NoteSchema),
+    }),
+  ),
+  comments: z.array(NoteSchema),
+  reviews: z.array(NoteSchema.omit({ url: true }).extend({ state: z.string() })),
+});
+export type Discussion = z.infer<typeof DiscussionSchema>;
+
+export type OpenRequest = Readonly<{
+  branch: string;
+  base: string;
+  title: string;
+  body: string;
+  draft: boolean;
+}>;
+export type Opened = Readonly<{ action: "created" | "updated"; pr: PullRequest }>;
+export type PrEdit = Readonly<{ title?: string | undefined; body?: string | undefined }>;
+
+// The first line of every comment yok posts. Each is markdown its host renders as nothing, so
+// readers never see it while triage can still leave yok's own replies out.
+export const REPLY_MARKERS = {
+  github: "<!-- yok:pr-reply -->",
+  bitbucket: "[//]: # (yok:pr-reply)",
+} as const;
+
+// PR is a pull request's number in origin's repo, or its URL on the project's host.
+export interface IGitHost {
+  readonly name: Config["gitHost"];
+  // the open pull request whose head is branch, or null
+  find(branch: string): Promise<Result<PullRequest | null>>;
+  // opens one, or updates the title and body of the branch's open one
+  open(request: OpenRequest): Promise<Result<Opened>>;
+  edit(pr: string, change: PrEdit): Promise<Result<PullRequest>>;
+  view(pr: string): Promise<Result<PullRequest>>;
+  // posts body under the host's marker, inside the thread replyTo links to when it is one of
+  // this pull request's review-thread comments; gives the new comment's link
+  comment(pr: string, body: string, replyTo?: string): Promise<Result<string>>;
+  // every review thread, conversation comment and review, resolved ones included
+  discussion(pr: string): Promise<Result<Discussion>>;
+}
+
+export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+// Tests pass fakes; callers leave every field out.
+export type GitHostDeps = Readonly<{ exec?: Exec; fetch?: Fetch; home?: string }>;
+
+const HOST_TIMEOUT_MS = 60_000;
+
+const defaultExec = (): Exec =>
+  execWithTimeout(HOST_TIMEOUT_MS, { GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" });
+
+// The module's helpers throw; each IGitHost method and exported function catches here once.
+const attempt = async <T>(work: () => Promise<T>): Promise<Result<T>> => {
+  try {
+    return { ok: true, value: await work() };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+const unwrap = <T>(result: Result<T>): T => {
+  if (!result.ok) throw new Error(result.error);
+  return result.value;
+};
+
+const forkError = (pr: string): string =>
+  `pull request ${pr} comes from a fork; yok works only on same-repo pull requests`;
+
+const runCommand = async (
+  exec: Exec,
+  cwd: string,
+  command: string,
+  args: readonly string[],
+): Promise<string> => {
+  const ran = await exec(command, args, cwd);
+  if (ran.code !== 0) {
+    throw new Error(`${command} ${args[0]} failed: ${ran.stderr.trim() || `exit ${ran.code}`}`);
+  }
+  return ran.stdout;
+};
+
+// For a command whose exit code is the answer: any code outside accepted is a failure.
+const exitCodeOf = async (
+  exec: Exec,
+  cwd: string,
+  command: string,
+  args: readonly string[],
+  accepted: readonly number[],
+): Promise<number> => {
+  const ran = await exec(command, args, cwd);
+  if (!accepted.includes(ran.code)) {
+    throw new Error(`${command} ${args[0]} failed: ${ran.stderr.trim() || `exit ${ran.code}`}`);
+  }
+  return ran.code;
+};
+
+// ---- GitHub, through gh
+
+const GH_FIELDS =
+  "number,url,state,title,body,headRefName,baseRefName,headRefOid,isDraft,isCrossRepository";
+const GH_STATES = { OPEN: "open", MERGED: "merged", CLOSED: "closed" } as const;
+const GITHUB_REPO = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+/;
+// A review-thread comment's link. A conversation comment or a review summary cannot take a reply.
+const GITHUB_THREAD_LINK = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)#discussion_r(\d+)$/;
+// The roles the GitHub Action lets start a run. A missing role counts as none.
+const GITHUB_WRITERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+const GhPullRequestSchema = z.looseObject({
+  number: z.number().int(),
+  url: z.string(),
+  state: z.enum(["OPEN", "MERGED", "CLOSED"]),
+  title: z.string(),
+  body: z.string(),
+  headRefName: z.string(),
+  baseRefName: z.string(),
+  headRefOid: z.string(),
+  isDraft: z.boolean(),
+  isCrossRepository: z.boolean(),
+});
+
+const fromGh = (value: unknown): PullRequest => {
+  const pr = GhPullRequestSchema.parse(value);
+  return PullRequestSchema.parse({
+    repo: GITHUB_REPO.exec(pr.url)?.[1],
+    number: pr.number,
+    url: pr.url,
+    state: GH_STATES[pr.state],
+    title: pr.title,
+    body: pr.body,
+    branch: pr.headRefName,
+    base: pr.baseRefName,
+    head: pr.headRefOid,
+    draft: pr.isDraft,
+    fromFork: pr.isCrossRepository,
+  });
+};
+
+const GhNoteSchema = z.looseObject({
+  author: z.looseObject({ login: z.string() }).nullable(),
+  authorAssociation: z.string().optional(),
+  body: z.string(),
+  url: z.string(),
+});
+const GhConversationSchema = z.looseObject({
+  comments: z.array(GhNoteSchema),
+  reviews: z.array(GhNoteSchema.omit({ url: true }).extend({ state: z.string() })),
+});
+const GhThreadsReplySchema = z.looseObject({
+  data: z.looseObject({
+    repository: z.looseObject({
+      pullRequest: z.looseObject({
+        reviewThreads: z.looseObject({
+          pageInfo: z.looseObject({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+          nodes: z.array(
+            z.looseObject({
+              isResolved: z.boolean(),
+              isOutdated: z.boolean(),
+              path: z.string(),
+              line: z.number().int().nullable(),
+              comments: z.looseObject({
+                pageInfo: z.looseObject({ hasNextPage: z.boolean() }),
+                nodes: z.array(GhNoteSchema),
+              }),
+            }),
+          ),
+        }),
+      }),
+    }),
+  }),
+});
+
+const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          isResolved isOutdated path line
+          comments(first: 100) {
+            pageInfo { hasNextPage }
+            nodes { author { login } authorAssociation body url }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const ghNote = (item: z.infer<typeof GhNoteSchema>): Note => ({
+  author: item.author?.login ?? "ghost",
+  trusted: GITHUB_WRITERS.has(item.authorAssociation ?? ""),
+  byYok: item.body.includes(REPLY_MARKERS.github),
+  body: item.body,
+  url: item.url,
+});
+
+// gh reads a body from a file, so no length limit or shell quoting touches the text.
+const withBodyFile = async <T>(body: string, work: (file: string) => Promise<T>): Promise<T> => {
+  const dir = mkdtempSync(join(tmpdir(), "yok-pr-"));
+  try {
+    const file = join(dir, "body.md");
+    writeFileSync(file, body);
+    return await work(file);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+const githubHost = (cwd: string, exec: Exec): IGitHost => {
+  const gh = (args: readonly string[]): Promise<string> => runCommand(exec, cwd, "gh", args);
+  const view = async (pr: string): Promise<PullRequest> =>
+    fromGh(JSON.parse(await gh(["pr", "view", "--json", GH_FIELDS, "--", pr])));
+  const find = async (branch: string): Promise<PullRequest | null> => {
+    const listed = await gh([
+      "pr",
+      "list",
+      "--head",
+      branch,
+      "--state",
+      "open",
+      "--json",
+      GH_FIELDS,
+    ]);
+    const open = z.array(z.unknown()).parse(JSON.parse(listed)).map(fromGh);
+    return open.find((pr) => !pr.fromFork) ?? null;
+  };
+  const edit = async (pr: string, { title, body }: PrEdit): Promise<PullRequest> => {
+    if ((await view(pr)).fromFork) throw new Error(forkError(pr));
+    const titleArgs = title === undefined ? [] : ["--title", title];
+    await withBodyFile(body ?? "", (file) =>
+      gh([
+        "pr",
+        "edit",
+        ...titleArgs,
+        ...(body === undefined ? [] : ["--body-file", file]),
+        "--",
+        pr,
+      ]),
+    );
+    return view(pr);
+  };
+  const open = async (request: OpenRequest): Promise<Opened> => {
+    const existing = await find(request.branch);
+    if (existing !== null) {
+      return { action: "updated", pr: await edit(String(existing.number), request) };
+    }
+    const { branch, base, title, body, draft } = request;
+    const created = await withBodyFile(body, (file) =>
+      gh([
+        "pr",
+        "create",
+        "--head",
+        branch,
+        "--base",
+        base,
+        "--title",
+        title,
+        "--body-file",
+        file,
+        ...(draft ? ["--draft"] : []),
+      ]),
+    );
+    return { action: "created", pr: await view(created.trim()) };
+  };
+  const comment = (pr: string, body: string, replyTo = ""): Promise<string> =>
+    withBodyFile(`${REPLY_MARKERS.github}\n${body}`, async (file) => {
+      const thread = GITHUB_THREAD_LINK.exec(replyTo);
+      if (thread === null) {
+        return (await gh(["pr", "comment", "--body-file", file, "--", pr])).trim();
+      }
+      const [, repo, number, id] = thread;
+      const path = `repos/${repo}/pulls/${number}/comments/${id}/replies`;
+      return (await gh(["api", path, "-F", `body=@${file}`, "--jq", ".html_url"])).trim();
+    });
+  // Every review thread, page by page: resolved threads fill pages too, so one page misses open ones.
+  const readThreads = async ({ repo, number }: PullRequest): Promise<Discussion["threads"]> => {
+    const [owner, name] = repo.split("/");
+    const threads: Discussion["threads"] = [];
+    for (let after: string | null = null; ; ) {
+      const vars = [`owner=${owner}`, `name=${name}`, `number=${number}`];
+      const cursor = after === null ? [] : [`after=${after}`];
+      const query = ["api", "graphql", "-f", `query=${THREADS_QUERY}`];
+      const reply = await gh([...query, ...[...vars, ...cursor].flatMap((value) => ["-F", value])]);
+      const { pageInfo, nodes } = GhThreadsReplySchema.parse(JSON.parse(reply)).data.repository
+        .pullRequest.reviewThreads;
+      const long = nodes.find((thread) => thread.comments.pageInfo.hasNextPage);
+      if (long !== undefined) {
+        throw new Error(`the review thread on ${long.path} has more comments than yok reads (100)`);
+      }
+      threads.push(
+        ...nodes.map((thread) => ({
+          path: thread.path,
+          line: thread.line,
+          outdated: thread.isOutdated,
+          resolved: thread.isResolved,
+          comments: thread.comments.nodes.map(ghNote),
+        })),
+      );
+      if (!pageInfo.hasNextPage || pageInfo.endCursor === null) return threads;
+      after = pageInfo.endCursor;
+    }
+  };
+  const discussion = async (pr: string): Promise<Discussion> => {
+    const viewed = await view(pr);
+    const read = await gh(["pr", "view", "--json", "comments,reviews", "--", pr]);
+    const { comments, reviews } = GhConversationSchema.parse(JSON.parse(read));
+    return {
+      threads: await readThreads(viewed),
+      comments: comments.map(ghNote),
+      reviews: reviews.map(({ state, ...review }) => {
+        const { url: _, ...note } = ghNote({ ...review, url: "" });
+        return { ...note, state };
+      }),
+    };
+  };
+  return {
+    name: "github",
+    find: (branch) => attempt(() => find(branch)),
+    open: (request) => attempt(() => open(request)),
+    edit: (pr, change) => attempt(() => edit(pr, change)),
+    view: (pr) => attempt(() => view(pr)),
+    comment: (pr, body, replyTo) => attempt(() => comment(pr, body, replyTo)),
+    discussion: (pr) => attempt(() => discussion(pr)),
+  };
+};
+
+// ---- Bitbucket Cloud, through its REST API
+
+const BITBUCKET_API = "https://api.bitbucket.org/2.0";
+const BITBUCKET_REMOTE =
+  /^(?:git@bitbucket\.org:|ssh:\/\/git@bitbucket\.org\/|https:\/\/(?:[^@/]+@)?bitbucket\.org\/)([^/]+)\/([^/]+?)(?:\.git)?\/?$/;
+const BITBUCKET_PR_URL =
+  /^https:\/\/bitbucket\.org\/([^/]+)\/([^/]+)\/pull-requests\/(\d+)(?:[/?#].*)?$/;
+const BITBUCKET_COMMENT_LINK =
+  /^https:\/\/bitbucket\.org\/([^/]+)\/([^/]+)\/pull-requests\/(\d+)[^#]*#comment-(\d+)$/;
+const FORK_HEAD = "0".repeat(40);
+const BB_STATES = {
+  OPEN: "open",
+  MERGED: "merged",
+  DECLINED: "closed",
+  SUPERSEDED: "closed",
+} as const;
+
+export type BitbucketRepo = Readonly<{ workspace: string; slug: string }>;
+
+// origin's URL in any form Bitbucket hands out: ssh, ssh://, or https with or without a user.
+export const parseBitbucketRemote = (url: string): BitbucketRepo | null => {
+  const [, workspace, slug] = BITBUCKET_REMOTE.exec(url.trim()) ?? [];
+  return workspace === undefined || slug === undefined ? null : { workspace, slug };
+};
+
+const NOT_BITBUCKET =
+  "The project is set to Bitbucket (gitHost: bitbucket), but its git remote origin points somewhere else; fix gitHost in the project config or the remote";
+
+export const missingBitbucketAuth = (home: string): string =>
+  `Bitbucket isn't connected for this project; add BITBUCKET_EMAIL and BITBUCKET_API_TOKEN to ${homeEnvPath(home)} or the project's .env`;
+
+// What a person sees for each refusal: it names Bitbucket, what is wrong and where to fix it,
+// and never the token.
+export const bitbucketStatusError = (status: number, detail: string, home: string): string => {
+  const where = homeEnvPath(home);
+  if (status === 401) {
+    return `Bitbucket rejected the token; it may be expired or missing access to repositories and pull requests; create a new one and update BITBUCKET_API_TOKEN in ${where}`;
+  }
+  if (status === 403) {
+    return `Bitbucket refused the request: the token lacks a scope it needs (repositories and pull requests, read and write); create a new one and update BITBUCKET_API_TOKEN in ${where}`;
+  }
+  if (status === 429 || status >= 500) {
+    return `Bitbucket didn't answer (HTTP ${status}); the step can be retried`;
+  }
+  return `Bitbucket refused the request (HTTP ${status}): ${detail}`;
+};
+
+// The home .env first, so one setup per person serves every project; the project's .env second.
+export const readBitbucketAuth = async (cwd: string, home: string): Promise<string | null> => {
+  const homeEnv = readHomeEnv(home);
+  const read = async (key: string): Promise<string | undefined> =>
+    homeEnv[key] || (await readProjectEnv(cwd, key));
+  const email = await read("BITBUCKET_EMAIL");
+  const token = await read("BITBUCKET_API_TOKEN");
+  if (!email || !token) return null;
+  return `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`;
+};
+
+type Bitbucket = Readonly<{ auth: string; fetch: Fetch; home: string }>;
+// orNull: a 404 answers null instead of failing, for a lookup whose "no" is a 404
+type CallInit = Readonly<{ method?: "GET" | "POST" | "PUT"; body?: unknown; orNull?: boolean }>;
+
+const BitbucketErrorSchema = z.looseObject({ error: z.looseObject({ message: z.string() }) });
+
+const parseText = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+// A refusal from Bitbucket, with the status a caller may treat as a soft failure.
+class BitbucketStatusFailure extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+// path is under /2.0; the reply's JSON, or null for an empty body.
+export const callBitbucket = async (
+  bitbucket: Bitbucket,
+  path: string,
+  { method = "GET", body, orNull = false }: CallInit = {},
+): Promise<unknown> => {
+  const response = await bitbucket
+    .fetch(`${BITBUCKET_API}${path}`, {
+      method,
+      headers: {
+        Authorization: bitbucket.auth,
+        Accept: "application/json",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
+    })
+    .catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`Bitbucket didn't answer (${reason}); the step can be retried`);
+    });
+  const text = await response.text();
+  if (response.ok) return text === "" ? null : JSON.parse(text);
+  if (response.status === 404 && orNull) return null;
+  const refusal = BitbucketErrorSchema.safeParse(parseText(text));
+  const detail = refusal.success ? refusal.data.error.message : path;
+  throw new BitbucketStatusFailure(
+    response.status,
+    bitbucketStatusError(response.status, detail, bitbucket.home),
+  );
+};
+
+const BbPullRequestSchema = z.looseObject({
+  id: z.number().int(),
+  title: z.string(),
+  description: z.string().nullish(),
+  state: z.enum(["OPEN", "MERGED", "DECLINED", "SUPERSEDED"]),
+  draft: z.boolean().optional(),
+  source: z.looseObject({
+    branch: z.looseObject({ name: z.string() }),
+    commit: z.looseObject({ hash: z.string() }),
+    repository: z.looseObject({ full_name: z.string() }),
+  }),
+  destination: z.looseObject({
+    branch: z.looseObject({ name: z.string() }),
+    repository: z.looseObject({ full_name: z.string() }),
+  }),
+  links: z.looseObject({ html: z.looseObject({ href: z.string() }) }),
+});
+const PagedSchema = z.looseObject({ values: z.array(z.unknown()), next: z.string().optional() });
+const CommitSchema = z.looseObject({ hash: z.string().regex(/^[0-9a-f]{40}$/) });
+const CommentLinkSchema = z.looseObject({
+  links: z.looseObject({ html: z.looseObject({ href: z.string() }) }),
+});
+const BbCommentSchema = CommentLinkSchema.extend({
+  id: z.number().int(),
+  content: z.looseObject({ raw: z.string() }),
+  user: z
+    .looseObject({ uuid: z.string(), display_name: z.string(), nickname: z.string().optional() })
+    .nullish(),
+  deleted: z.boolean().optional(),
+  parent: z.looseObject({ id: z.number().int() }).optional(),
+  inline: z
+    .looseObject({
+      path: z.string(),
+      to: z.number().int().nullish(),
+      from: z.number().int().nullish(),
+      outdated: z.boolean().optional(),
+    })
+    .optional(),
+  resolution: z.unknown().nullish(),
+});
+type BbComment = z.infer<typeof BbCommentSchema>;
+
+const bitbucketHost = (repo: BitbucketRepo, bitbucket: Bitbucket): IGitHost => {
+  const base = `/repositories/${repo.workspace}/${repo.slug}`;
+  const call = (path: string, init?: CallInit): Promise<unknown> =>
+    callBitbucket(bitbucket, `${base}${path}`, init);
+  const numberOf = (pr: string): number => {
+    if (/^\d+$/.test(pr)) return Number(pr);
+    const [, workspace, slug, number] = BITBUCKET_PR_URL.exec(pr) ?? [];
+    if (number === undefined) throw new Error(`not a Bitbucket pull request number or URL: ${pr}`);
+    if (workspace !== repo.workspace || slug !== repo.slug) {
+      throw new Error(
+        `pull request ${pr} is not in ${repo.workspace}/${repo.slug}, the repo origin points at`,
+      );
+    }
+    return Number(number);
+  };
+  // Bitbucket names a pull request's head by a short hash; yok compares full ones.
+  const fromBitbucket = async (value: unknown): Promise<PullRequest> => {
+    const pr = BbPullRequestSchema.parse(value);
+    const fromFork = pr.source.repository.full_name !== pr.destination.repository.full_name;
+    // A fork's commit may not be in this repo; every step refuses a fork before using its head.
+    const head = fromFork
+      ? FORK_HEAD
+      : CommitSchema.parse(await call(`/commit/${pr.source.commit.hash}`)).hash;
+    return PullRequestSchema.parse({
+      repo: pr.destination.repository.full_name,
+      number: pr.id,
+      url: pr.links.html.href,
+      state: BB_STATES[pr.state],
+      title: pr.title,
+      body: pr.description ?? "",
+      branch: pr.source.branch.name,
+      base: pr.destination.branch.name,
+      head,
+      draft: pr.draft ?? false,
+      fromFork,
+    });
+  };
+  // Every page: next is a full URL that must stay inside this repo's API path, dot segments included.
+  const pathUnderRepo = (next: string): string => {
+    const prefix = `${BITBUCKET_API}${base}`;
+    const rest = next.slice(prefix.length);
+    const segments = rest.split("?")[0]?.split("/") ?? [];
+    const inside =
+      next.startsWith(prefix) &&
+      /^[/?]/.test(rest) &&
+      !segments.some((segment) => /^(\.|%2e){1,2}$/i.test(segment));
+    if (!inside) {
+      throw new Error(`Bitbucket gave a next page outside ${repo.workspace}/${repo.slug}`);
+    }
+    return rest;
+  };
+  const listAll = async (path: string): Promise<readonly unknown[]> => {
+    const values: unknown[] = [];
+    for (let next: string | undefined = path; next !== undefined; ) {
+      const page = PagedSchema.parse(await call(next));
+      values.push(...page.values);
+      next = page.next === undefined ? undefined : pathUnderRepo(page.next);
+    }
+    return values;
+  };
+  const view = async (pr: string): Promise<PullRequest> =>
+    fromBitbucket(await call(`/pullrequests/${numberOf(pr)}`));
+  // The query names the branch only; forks are dropped here, so no field filter can be rejected.
+  const find = async (branch: string): Promise<PullRequest | null> => {
+    const name = branch.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+    const query = `source.branch.name="${name}" AND state="OPEN"`;
+    const listed = await listAll(`/pullrequests?pagelen=50&q=${encodeURIComponent(query)}`);
+    const own = listed
+      .map((value) => BbPullRequestSchema.parse(value))
+      .filter((pr) => pr.source.repository.full_name === pr.destination.repository.full_name);
+    const first = own[0];
+    return first === undefined ? null : fromBitbucket(first);
+  };
+  // Bitbucket changes only the fields a PUT names.
+  const edit = async (pr: string, { title, body }: PrEdit): Promise<PullRequest> => {
+    if ((await view(pr)).fromFork) throw new Error(forkError(pr));
+    const change = {
+      ...(title === undefined ? {} : { title }),
+      ...(body === undefined ? {} : { description: body }),
+    };
+    return fromBitbucket(
+      await call(`/pullrequests/${numberOf(pr)}`, { method: "PUT", body: change }),
+    );
+  };
+  const open = async (request: OpenRequest): Promise<Opened> => {
+    const existing = await find(request.branch);
+    if (existing !== null) {
+      return { action: "updated", pr: await edit(String(existing.number), request) };
+    }
+    const created = await call("/pullrequests", {
+      method: "POST",
+      body: {
+        title: request.title,
+        description: request.body,
+        source: { branch: { name: request.branch } },
+        destination: { branch: { name: request.base } },
+        draft: request.draft,
+      },
+    });
+    return { action: "created", pr: await fromBitbucket(created) };
+  };
+  // A reply goes inside the thread only when the link is a comment of this same pull request.
+  const parentOf = (number: number, replyTo: string): Readonly<{ parent?: { id: number } }> => {
+    const [, workspace, slug, pr, id] = BITBUCKET_COMMENT_LINK.exec(replyTo) ?? [];
+    const same = workspace === repo.workspace && slug === repo.slug && Number(pr) === number;
+    return same && id !== undefined ? { parent: { id: Number(id) } } : {};
+  };
+  const comment = async (pr: string, body: string, replyTo = ""): Promise<string> => {
+    const number = numberOf(pr);
+    const posted = await call(`/pullrequests/${number}/comments`, {
+      method: "POST",
+      body: {
+        content: { raw: `${REPLY_MARKERS.bitbucket}\n${body}` },
+        ...parentOf(number, replyTo),
+      },
+    });
+    return CommentLinkSchema.parse(posted).links.html.href;
+  };
+  // An inline comment with no parent opens a thread and its replies join it; the rest is
+  // conversation. A deleted comment stays in byId, since its replies still point at it.
+  const discussion = async (pr: string): Promise<Discussion> => {
+    const listed = await listAll(`/pullrequests/${numberOf(pr)}/comments?pagelen=100`);
+    const all = listed.map((value) => BbCommentSchema.parse(value));
+    const byId = new Map(all.map((comment) => [comment.id, comment]));
+    const rootOf = (comment: BbComment): BbComment => {
+      const parent = comment.parent === undefined ? undefined : byId.get(comment.parent.id);
+      return parent === undefined ? comment : rootOf(parent);
+    };
+    // Asking about one author at a time works with a plain member's token; listing members needs admin.
+    const members = new Map<string, Promise<boolean>>();
+    // A lookup Bitbucket cannot answer now (rate limit, outage) leaves the author untrusted; a
+    // rejected token fails the discussion, and nobody is ever trusted on a guess.
+    const lookUp = async (path: string): Promise<boolean> => {
+      try {
+        return (await callBitbucket(bitbucket, path, { orNull: true })) !== null;
+      } catch (error) {
+        const unanswered =
+          error instanceof BitbucketStatusFailure && (error.status === 429 || error.status >= 500);
+        if (unanswered) return false;
+        throw error;
+      }
+    };
+    const isMember = (uuid: string): Promise<boolean> => {
+      const path = `/workspaces/${repo.workspace}/members/${encodeURIComponent(uuid)}`;
+      const known = members.get(uuid) ?? lookUp(path);
+      members.set(uuid, known);
+      return known;
+    };
+    const toNote = async (comment: BbComment): Promise<Note> => ({
+      author: comment.user?.nickname ?? comment.user?.display_name ?? "ghost",
+      trusted: comment.user == null ? false : await isMember(comment.user.uuid),
+      byYok: comment.content.raw.includes(REPLY_MARKERS.bitbucket),
+      body: comment.content.raw,
+      url: comment.links.html.href,
+    });
+    const live = [...all].sort((a, b) => a.id - b.id).filter((comment) => comment.deleted !== true);
+    const roots = all.filter(
+      (comment) => comment.parent === undefined && comment.inline !== undefined,
+    );
+    const threads = await Promise.all(
+      roots.map(async (root) => ({
+        path: root.inline?.path ?? "",
+        line: root.inline?.to ?? root.inline?.from ?? null,
+        outdated: root.inline?.outdated === true,
+        resolved: root.resolution != null,
+        comments: await Promise.all(live.filter((c) => rootOf(c).id === root.id).map(toNote)),
+      })),
+    );
+    const comments = await Promise.all(
+      live.filter((comment) => rootOf(comment).inline === undefined).map(toNote),
+    );
+    return { threads, comments, reviews: [] };
+  };
+  return {
+    name: "bitbucket",
+    find: (branch) => attempt(() => find(branch)),
+    open: (request) => attempt(() => open(request)),
+    edit: (pr, change) => attempt(() => edit(pr, change)),
+    view: (pr) => attempt(() => view(pr)),
+    comment: (pr, body, replyTo) => attempt(() => comment(pr, body, replyTo)),
+    discussion: (pr) => attempt(() => discussion(pr)),
+  };
+};
+
+// ---- the entry
+
+// On Bitbucket, origin's URL names the repo and the .env files hold the token.
+const bitbucketSetup = async (
+  cwd: string,
+  deps: GitHostDeps,
+): Promise<Readonly<{ repo: BitbucketRepo; bitbucket: Bitbucket }>> => {
+  const exec = deps.exec ?? defaultExec();
+  const home = deps.home ?? yokHome();
+  // no origin at all reads the same as one off Bitbucket
+  const origin = await runCommand(exec, cwd, "git", ["remote", "get-url", "origin"]).catch(
+    () => "",
+  );
+  const repo = parseBitbucketRemote(origin);
+  if (repo === null) throw new Error(NOT_BITBUCKET);
+  const auth = await readBitbucketAuth(cwd, home);
+  if (auth === null) throw new Error(missingBitbucketAuth(home));
+  return { repo, bitbucket: { auth, fetch: deps.fetch ?? fetch, home } };
+};
+
+// Reads the config of the checkout at cwd: gitHost picks the host.
+export const openGitHost = (cwd: string, deps: GitHostDeps = {}): Promise<Result<IGitHost>> =>
+  attempt(async () => {
+    const folder = await findConfigRoot(cwd);
+    const config = unwrap(await loadConfigOrDefault(folder.ok ? folder.value : cwd));
+    if (config.gitHost === "github") return githubHost(cwd, deps.exec ?? defaultExec());
+    const { repo, bitbucket } = await bitbucketSetup(cwd, deps);
+    return bitbucketHost(repo, bitbucket);
+  });
+
+// Atlassian removed username; a 200 is the acceptance, the name only decorates it.
+const UserSchema = z.looseObject({
+  nickname: z.string().nullish(),
+  display_name: z.string().nullish(),
+});
+
+// The doctor's question: does this checkout reach Bitbucket, and as whom.
+export const bitbucketAccount = (cwd: string, deps: GitHostDeps = {}): Promise<Result<string>> =>
+  attempt(async () => {
+    const { bitbucket } = await bitbucketSetup(cwd, deps);
+    const user = UserSchema.parse(await callBitbucket(bitbucket, "/user"));
+    return user.nickname ?? user.display_name ?? "your account";
+  });
+
+const HOSTED_REMOTE = /(?:github\.com|bitbucket\.org)[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/i;
+
+// The pull request with origin's copies of its base and head branches fetched. A remote on
+// GitHub or Bitbucket must be the pull request's own repo; any other remote is taken as it is.
+const fetchPullRequest = async (
+  host: IGitHost,
+  cwd: string,
+  pr: string,
+  exec: Exec,
+): Promise<PullRequest> => {
+  const viewed = unwrap(await host.view(pr));
+  if (viewed.fromFork) throw new Error(forkError(pr));
+  const url = (await runCommand(exec, cwd, "git", ["config", "--get", "remote.origin.url"])).trim();
+  const originRepo = HOSTED_REMOTE.exec(url)?.[1];
+  if (originRepo !== undefined && originRepo.toLowerCase() !== viewed.repo.toLowerCase()) {
+    throw new Error(
+      `pull request ${pr} is in ${viewed.repo}, but git remote origin is ${originRepo}; run yok in a checkout of ${viewed.repo}`,
+    );
+  }
+  await runCommand(exec, cwd, "git", ["fetch", "origin", "--", viewed.base, viewed.branch]);
+  return viewed;
+};
+
+// The pull request's change against its merge base, from origin, the same on both hosts.
+export const diffPullRequest = (
+  host: IGitHost,
+  cwd: string,
+  pr: string,
+  exec: Exec = defaultExec(),
+): Promise<Result<string>> =>
+  attempt(async () => {
+    const { base, head } = await fetchPullRequest(host, cwd, pr, exec);
+    return runCommand(exec, cwd, "git", ["diff", `origin/${base}...${head}`]);
+  });
+
+// git merge-tree exits 1 when the merge would conflict and 0 when it is clean; it needs git 2.38+,
+// and older git's 129 is a failure, not "no conflict".
+export const pullRequestConflicts = (
+  host: IGitHost,
+  cwd: string,
+  pr: string,
+  exec: Exec = defaultExec(),
+): Promise<Result<boolean>> =>
+  attempt(async () => {
+    const { base, head } = await fetchPullRequest(host, cwd, pr, exec);
+    const args = [
+      "merge-tree",
+      "--write-tree",
+      "--name-only",
+      "--no-messages",
+      `origin/${base}`,
+      head,
+    ];
+    return (await exitCodeOf(exec, cwd, "git", args, [0, 1])) === 1;
+  });
+
+// Switches cwd to the pull request's branch, tracking origin's, as gh pr checkout did.
+export const checkoutPullRequest = (
+  host: IGitHost,
+  cwd: string,
+  pr: string,
+  exec: Exec = defaultExec(),
+): Promise<Result<PullRequest>> =>
+  attempt(async () => {
+    const fetched = await fetchPullRequest(host, cwd, pr, exec);
+    const { branch } = fetched;
+    const git = (args: readonly string[]): Promise<string> => runCommand(exec, cwd, "git", args);
+    const known = ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`];
+    if ((await exitCodeOf(exec, cwd, "git", known, [0, 1])) === 1) {
+      await git(["switch", "-c", branch, "--track", `origin/${branch}`]);
+      return fetched;
+    }
+    await git(["switch", branch]);
+    await git(["merge", "--ff-only", `origin/${branch}`]);
+    return fetched;
+  });

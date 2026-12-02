@@ -47,13 +47,13 @@ run was started on that pull request and works on its branch. Do this instead of
 
 1. Push with `git push origin HEAD:NAME`, never with force. If it is refused, stop and finish the
    stage with `--error -` naming the commits on origin this checkout lacks.
-2. Find the open pull request whose head is NAME with `gh pr list --head NAME --state open --json
-   number,url`. Open no pull request and leave its title and description as the author wrote them.
-3. Reply on it with `yok orchestrate skill run pr-reply.reply --pr NUMBER --comment -`, adding
-   `--link URL` when the task has an `Asked in URL` line, so a request made in a review thread is
-   answered there. Write the reply as plain prose: what was done and the commits that did it,
-   QA's verdict from `qa` with each gap, and that the pull request is ready for another look only
-   when QA passed. Name people by login without `@`.
+2. Find the open pull request whose head is NAME with `yok orchestrate pr find --head NAME`. Open
+   no pull request and leave its title and description as the author wrote them.
+3. Reply on it with `yok orchestrate pr comment NUMBER --body -`, adding `--reply-to URL` when
+   the task has an `Asked in URL` line, so a request made in a review thread is answered there.
+   It prints the comment's `url`. Write the reply as plain prose: what was done and the commits
+   that did it, QA's verdict from `qa` with each gap, and that the pull request is ready for
+   another look only when QA passed. Name people by login without `@`.
 4. Finish with `PR_ACTION` `updated`, the pull request's URL and number, and the artifacts
    `{"type":"pull-request","name":"REPO","url":"PR_URL"}` and
    `{"type":"pr-comment","name":"REPO","url":"COMMENT_URL"}`, with no description file.
@@ -94,29 +94,35 @@ message lists every `pull-request` link. The stage's output is the result below 
 
 ## Steps
 
-1. Identify the repository, head branch, and base branch from the caller's context or existing
-   PR. For a new PR without a supplied base, use the repository's default branch. Check that
-   `gh` is available and authenticated. If the caller supplies a doctor-approved PR skip,
-   return the `skipped` result defined below and stop; do not enter the publication steps.
-2. Look for an **open** PR matching the head branch and intended base. A closed or merged PR
-   is not the target. Distinguish a successful lookup with no matches from an authentication
-   or network failure; stop on lookup errors. If the caller explicitly names a PR, verify its
-   repository, branch, and open state before editing it. Resolve ambiguous targets before publishing.
-3. Read the complete PR diff and enough surrounding code to explain the final behavior.
-   For a new PR, compare the pushed head against the base. Use the ticket, plan, verification
-   reports, and existing PR description when available. Local unpushed work is not part of the PR.
-   When the input holds `qa`, the body's QA section is written from it, never from memory of the run.
-4. Before writing, read [pr-description-template.md](references/pr-description-template.md)
-   and [pr-visual-guide.md](references/pr-visual-guide.md). Write a concise title naming the
-   concrete change. Follow the template for the body; preserve relevant human-added context
-   when updating an existing PR. Honor explicit requests to change only the title or body.
-5. Save the body where "In a run" says; outside a run, use a temporary Markdown file. Publish with `gh pr create` or
-   `gh pr edit`, passing multiline content through `--body-file`. For creation, specify the
-   base and head explicitly. Respect any existing draft status on updates.
-6. Read back the PR's title, body, URL, number, and state to confirm the requested update.
-   Return the result defined below, plus the saved body path.
-   On failure, report the failed operation and any PR already created or changed;
-   do not claim success or retry creation blindly.
+Every pull request action below goes through `yok orchestrate pr`, which works on the host the
+project's config names. When one exits non-zero, its message names the host and the fix: stop
+and report it.
+
+1. **Name the branches.** Take the head branch and the base branch from the caller's context.
+   For a new pull request without a supplied base, use the repository's default branch. When
+   the caller supplies a doctor-approved skip, return the `skipped` result below and stop.
+2. **Find the open pull request.** Run `yok orchestrate pr find --head BRANCH`. It prints the
+   open pull request for that head, or `null` when there is none; a closed or merged one never
+   comes back. When the caller names a pull request, read it with `yok orchestrate pr view PR`
+   and check its branch and that its `state` is `open` before changing it.
+3. **Read the change.** For an existing pull request, read its diff with
+   `yok orchestrate pr diff PR`; for a new one, compare the pushed head with the base. Read
+   enough surrounding code to explain the final behaviour, and use the ticket, plan,
+   verification reports and existing description when they exist. Local unpushed work is not
+   part of the pull request. When the input holds `qa`, write the body's QA section from it.
+4. **Write the title and body.** Read the references `description-template` and
+   `visual-guide` first. Give a short title naming the concrete change and follow the template
+   for the body. On an update, keep the human-added context that still holds, and change only
+   the title or the body when the caller asks for only one.
+5. **Publish.** Save the body where "In a run" says, or in a temporary Markdown file outside a
+   run. Run `yok orchestrate pr open --head BRANCH --base BASE --title TITLE --body -` with the
+   body in a quoted heredoc on stdin. It opens the pull request, or updates the open one for
+   that head and leaves its draft state alone, and prints `action` (`created` or `updated`) and
+   the pull request.
+6. **Confirm and return.** Check the printed `title`, `body`, `url`, `number` and `state` match
+   what was asked. Return the result below with `PR_ACTION` from `action`, plus the saved body
+   path. On a failure, report the action that failed and any pull request already opened or
+   changed, and never open it again blindly.
 
 ## Return values
 

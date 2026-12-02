@@ -1554,3 +1554,198 @@ describe("orchestrate audit", () => {
     });
   });
 });
+
+describe("orchestrate pr", () => {
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd,
+      encoding: "utf8",
+    }).trim();
+
+  // A gh first on PATH that answers every call with one pull request's JSON.
+  const ghViewing = (pr: object): Readonly<{ PATH: string }> => {
+    const bin = tempDir();
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify(pr)}\nJSON\n`, {
+      mode: 0o755,
+    });
+    return { PATH: `${bin}:${process.env.PATH}` };
+  };
+
+  const ghPr = (head: string) => ({
+    number: 7,
+    url: "https://github.com/o/r/pull/7",
+    state: "OPEN",
+    title: "T",
+    body: "B",
+    headRefName: "feat",
+    baseRefName: "main",
+    headRefOid: head,
+    isDraft: false,
+    isCrossRepository: false,
+  });
+
+  test("SC7: pr view 7 on a GitHub project prints the pull request as JSON", () => {
+    const repo = configuredRepo({});
+    const head = "0123456789abcdef0123456789abcdef01234567";
+    const viewed = orchestrate(repo, tempDir(), ["pr", "view", "7"], ghViewing(ghPr(head)));
+    expect(viewed.stderr).toBe("");
+    expect(viewed.code).toBe(0);
+    expect(JSON.parse(viewed.stdout)).toMatchObject({
+      number: 7,
+      branch: "feat",
+      base: "main",
+      head,
+    });
+  });
+
+  test("SC7: pr view on a Bitbucket project whose origin is on GitHub says origin points somewhere else", () => {
+    const repo = configuredRepo({ gitHost: "bitbucket" });
+    git(repo, "remote", "add", "origin", "git@github.com:o/r.git");
+    const viewed = orchestrate(repo, tempDir(), ["pr", "view", "7"]);
+    expect(viewed.code).toBe(1);
+    expect(viewed.stderr).toContain("git remote origin points somewhere else");
+  });
+
+  test("SC7: pr view on a Bitbucket project with no token says Bitbucket isn't connected, with no token text", () => {
+    const repo = configuredRepo({ gitHost: "bitbucket" });
+    git(repo, "remote", "add", "origin", "git@bitbucket.org:ws/repo.git");
+    const viewed = orchestrate(repo, tempDir(), ["pr", "view", "7"]);
+    expect(viewed.code).toBe(1);
+    expect(viewed.stderr).toContain("Bitbucket isn't connected for this project");
+    expect(`${viewed.stdout}${viewed.stderr}`).not.toMatch(/Basic |Authorization/);
+  });
+
+  test("SC8: pr diff 7 prints the change against the merge base and nothing that landed on main since", () => {
+    const origin = tempDir();
+    git(origin, "init", "-q", "--bare", "-b", "main");
+    const repo = configuredRepo({});
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "config");
+    git(repo, "remote", "add", "origin", origin);
+    git(repo, "push", "-q", "origin", "main");
+    git(repo, "checkout", "-qb", "feat");
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git(repo, "add", "a.txt");
+    git(repo, "commit", "-qm", "add a");
+    git(repo, "push", "-q", "origin", "feat");
+    const head = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "main");
+    writeFileSync(join(repo, "b.txt"), "b\n");
+    git(repo, "add", "b.txt");
+    git(repo, "commit", "-qm", "add b on main");
+    git(repo, "push", "-q", "origin", "main");
+
+    const diffed = orchestrate(repo, tempDir(), ["pr", "diff", "7"], ghViewing(ghPr(head)));
+    expect(diffed.stderr).toBe("");
+    expect(diffed.code).toBe(0);
+    expect(diffed.stdout).toContain("+++ b/a.txt");
+    expect(diffed.stdout).not.toContain("b.txt");
+  });
+
+  // A gh first on PATH that answers GraphQL with one page of threads, `--json comments,reviews`
+  // with the conversation, and anything else with the pull request.
+  const ghDiscussing = (pr: object, conversation: object, threads: object): { PATH: string } => {
+    const bin = tempDir();
+    const file = (name: string, value: object): string => {
+      const path = join(bin, name);
+      writeFileSync(path, JSON.stringify(value));
+      return path;
+    };
+    const [prFile, talkFile, threadsFile] = [
+      file("pr.json", pr),
+      file("talk.json", conversation),
+      file("threads.json", threads),
+    ];
+    const script = [
+      "#!/bin/sh",
+      `if [ "$1" = api ]; then cat '${threadsFile}'; exit 0; fi`,
+      `case "$*" in *comments,reviews*) cat '${talkFile}' ;; *) cat '${prFile}' ;; esac`,
+    ].join("\n");
+    writeFileSync(join(bin, "gh"), script, { mode: 0o755 });
+    return { PATH: `${bin}:${process.env.PATH}` };
+  };
+
+  test("SC28: pr view 7 --discussion prints hasConflicts and the discussion, and pr checkout 7 leaves the repo on feat tracking origin/feat", () => {
+    const origin = tempDir();
+    git(origin, "init", "-q", "--bare", "-b", "main");
+    const repo = configuredRepo({});
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "config");
+    git(repo, "remote", "add", "origin", origin);
+    git(repo, "push", "-q", "origin", "main");
+    git(repo, "checkout", "-qb", "feat");
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git(repo, "add", "a.txt");
+    git(repo, "commit", "-qm", "add a");
+    git(repo, "push", "-q", "origin", "feat");
+    const head = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "main");
+    git(repo, "branch", "-qD", "feat");
+    const comment = {
+      author: { login: "sam" },
+      authorAssociation: "MEMBER",
+      body: "please rename",
+      url: "https://github.com/o/r/pull/7#issuecomment-1",
+    };
+    const threads = {
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          },
+        },
+      },
+    };
+    const env = ghDiscussing(ghPr(head), { comments: [comment], reviews: [] }, threads);
+
+    const viewed = orchestrate(repo, tempDir(), ["pr", "view", "7", "--discussion"], env);
+    expect(viewed.stderr).toBe("");
+    expect(viewed.code).toBe(0);
+    expect(JSON.parse(viewed.stdout)).toMatchObject({
+      number: 7,
+      hasConflicts: false,
+      discussion: {
+        threads: [],
+        comments: [{ author: "sam", trusted: true, byYok: false, body: "please rename" }],
+        reviews: [],
+      },
+    });
+
+    const checkedOut = orchestrate(repo, tempDir(), ["pr", "checkout", "7"], env);
+    expect(checkedOut.stderr).toBe("");
+    expect(checkedOut.code).toBe(0);
+    expect(JSON.parse(checkedOut.stdout)).toMatchObject({ number: 7, branch: "feat" });
+    expect(git(repo, "branch", "--show-current")).toBe("feat");
+    expect(git(repo, "rev-parse", "--abbrev-ref", "feat@{upstream}")).toBe("origin/feat");
+  });
+
+  // A gh first on PATH that copies its --body-file to posted and prints a comment's link.
+  const ghCommenting = (posted: string): Readonly<{ PATH: string }> => {
+    const bin = tempDir();
+    const script = [
+      "#!/bin/sh",
+      `while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" '${posted}'; shift; done`,
+      "echo https://github.com/o/r/pull/7#issuecomment-1",
+    ].join("\n");
+    writeFileSync(join(bin, "gh"), script, { mode: 0o755 });
+    return { PATH: `${bin}:${process.env.PATH}` };
+  };
+
+  test("SC20: pr comment 7 --body - posts the stdin text under the marker and prints its link; empty stdin posts nothing", () => {
+    const repo = configuredRepo({});
+    const posted = join(tempDir(), "posted.md");
+    const text = `It's "done" $(nothing)`;
+    const env = ghCommenting(posted);
+    const ran = orchestrate(repo, tempDir(), ["pr", "comment", "7", "--body", "-"], env, text);
+    expect(ran.stderr).toBe("");
+    expect(ran.code).toBe(0);
+    expect(JSON.parse(ran.stdout)).toEqual({ url: "https://github.com/o/r/pull/7#issuecomment-1" });
+    expect(readFileSync(posted, "utf8")).toBe(`<!-- yok:pr-reply -->\n${text}`);
+
+    const emptyPosted = join(tempDir(), "posted.md");
+    const empty = ["pr", "comment", "7", "--body", "-"];
+    const refused = orchestrate(repo, tempDir(), empty, ghCommenting(emptyPosted), "");
+    expect(refused.code).toBe(1);
+    expect(existsSync(emptyPosted)).toBe(false);
+  });
+});

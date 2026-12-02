@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { rmdir } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve } from "node:path";
@@ -11,6 +10,7 @@ import {
   emitRunEvent,
   eventError,
   findRoot,
+  type GitHostDeps,
   type ILogger,
   type JsonValue,
   jsonLogger,
@@ -21,6 +21,7 @@ import {
   NameSchema,
   NonEmptyStringSchema,
   noopLogger,
+  openGitHost,
   pickRun,
   type Result,
   type RunRef,
@@ -679,44 +680,30 @@ project's setup and teardown.
   --force           remove: remove worktrees with uncommitted or untracked files
 `;
 
-// A pull request's head branch is the run's upstream and its base the base, read through gh. A
-// fork's head branch is not on origin, so pushing to that name would hit someone else's branch.
-const PrViewSchema = z.looseObject({
-  headRefName: NonEmptyStringSchema,
-  baseRefName: NonEmptyStringSchema,
-  isCrossRepository: z.boolean(),
-});
+// A pull request's head branch is the run's upstream and its base the base. A fork's head branch
+// is not on origin, so pushing to that name would hit someone else's branch.
+const PR_URL =
+  /^https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/pull|bitbucket\.org\/[\w.-]+\/[\w.-]+\/pull-requests)\/\d+$/;
 
-export type Gh = (args: readonly string[]) => Result<unknown>;
-
-const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
-
-const runGh: Gh = (args) => {
-  const ran = spawnSync("gh", args, { encoding: "utf8" });
-  if (ran.error !== undefined) return { ok: false, error: ran.error.message };
-  if (ran.status !== 0) return { ok: false, error: ran.stderr.trim() || `gh exited ${ran.status}` };
-  return { ok: true, value: JSON.parse(ran.stdout) };
-};
-
-export const prBranches = (
+export const prBranches = async (
   url: string,
-  gh: Gh = runGh,
-): Result<{ upstream: string; base: string }> => {
-  // The URL comes from prompt text, so only a pull request link reaches gh, after --.
-  if (!PR_URL.test(url)) return { ok: false, error: `not a GitHub pull request URL: ${url}` };
-  const fields = "headRefName,baseRefName,isCrossRepository";
-  const viewed = gh(["pr", "view", "--json", fields, "--", url]);
+  deps: GitHostDeps = {},
+  cwd: string = process.cwd(),
+): Promise<Result<{ upstream: string; base: string }>> => {
+  // The URL comes from prompt text, so only a pull request link reaches the host.
+  if (!PR_URL.test(url)) return { ok: false, error: `not a pull request URL: ${url}` };
+  const host = await openGitHost(cwd, deps);
+  if (!host.ok) return { ok: false, error: host.error };
+  const viewed = await host.value.view(url);
   if (!viewed.ok)
     return { ok: false, error: `could not read pull request ${url}: ${viewed.error}` };
-  const pr = PrViewSchema.safeParse(viewed.value);
-  if (!pr.success) return { ok: false, error: `gh returned no branches for pull request ${url}` };
-  if (pr.data.isCrossRepository) {
+  if (viewed.value.fromFork) {
     return {
       ok: false,
       error: `pull request ${url} comes from a fork; yok works only on same-repo pull requests`,
     };
   }
-  return { ok: true, value: { upstream: pr.data.headRefName, base: pr.data.baseRefName } };
+  return { ok: true, value: { upstream: viewed.value.branch, base: viewed.value.base } };
 };
 
 const FLAGS = {
@@ -828,7 +815,7 @@ const changeWorkspace = async (
     process.stderr.write(`[${line.repo}] ${line.text}\n`);
   };
   const repos = flags.repos === undefined ? undefined : splitList(flags.repos);
-  const fromPr = flags.pr === undefined ? undefined : prBranches(flags.pr);
+  const fromPr = flags.pr === undefined ? undefined : await prBranches(flags.pr);
   if (fromPr !== undefined && !fromPr.ok) return fail(fromPr.error);
   const upstream = fromPr?.value.upstream ?? flags.upstream;
   const base = flags.base ?? fromPr?.value.base;
