@@ -14,7 +14,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { zipSync } from "fflate";
+import { Zip, ZipPassThrough, zipSync } from "fflate";
 import {
   assertPublic,
   downloadFile,
@@ -243,6 +243,7 @@ const oneScreenZip = (root: string, image: string): Buffer =>
       `conventions:\n  format_version: 1\nscreens:\n  - image: screens/${image}\n    size: [375, 812]\n`,
     ),
     [`${root}/screens/${image}`]: png(750),
+    [`${root}/DEV_NOTES.md`]: Buffer.from("# Dev notes\n"),
   });
 
 const LOGO_MAKER_ROWS = [
@@ -849,6 +850,22 @@ const SPEC_YAML = "conventions:\n  format_version: 1\nscreens: []\n";
 const zipOf = (files: Record<string, Uint8Array | [Uint8Array, { level: 0 | 6 }]>): Buffer =>
   Buffer.from(zipSync(files));
 
+// A zip holding ENTRIES in order, a path listed twice included, as zipSync cannot write.
+const zipOfEntries = (entries: readonly (readonly [string, Uint8Array])[]): Buffer => {
+  const chunks: Uint8Array[] = [];
+  const zip = new Zip((error, chunk) => {
+    if (error !== null) throw error;
+    chunks.push(chunk);
+  });
+  for (const [path, data] of entries) {
+    const entry = new ZipPassThrough(path);
+    zip.add(entry);
+    entry.push(data, true);
+  }
+  zip.end();
+  return Buffer.concat(chunks);
+};
+
 // The central directory starts at the offset its end record holds at byte 16.
 const centralDirectory = (zip: Buffer): number =>
   zip.readUInt32LE(zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 16);
@@ -958,6 +975,28 @@ describe("writeDesignIndex with --zip", () => {
       "holds only spec.yaml, DEV_NOTES.md",
     ],
     ["declared sizes past 2 GiB", oversized, "the zip unpacks to more than 2 GiB"],
+    ["no DEV_NOTES.md", () => zipOf({ "Root/spec.yaml": spec }), "Root/DEV_NOTES.md is missing"],
+    [
+      "a screen its spec.yaml names but does not hold",
+      () =>
+        zipOf({
+          "Root/spec.yaml": Buffer.from(
+            "conventions:\n  format_version: 1\nscreens:\n  - image: screens/001-A.png\n    size: [375, 812]\n",
+          ),
+          "Root/DEV_NOTES.md": text,
+        }),
+      "Root/screens/001-A.png: spec.yaml names this screen",
+    ],
+    [
+      "one path twice",
+      () =>
+        zipOfEntries([
+          ["Root/spec.yaml", spec],
+          ["Root/DEV_NOTES.md", text],
+          ["Root/DEV_NOTES.md", Buffer.from("other")],
+        ]),
+      "Root/DEV_NOTES.md: the zip holds this path twice",
+    ],
     [
       "three 1 GiB entries, each under the cap alone",
       () =>

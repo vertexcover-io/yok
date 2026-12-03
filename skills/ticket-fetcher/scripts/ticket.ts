@@ -348,6 +348,23 @@ type DesignZip = Readonly<{ path: string; root: string; bytes: number }>;
 const EXPORT_FILE =
   /^[^/]+\/(spec\.yaml|DEV_NOTES\.md|screens\/[^/]+\.png|assets\/icons\/[^/]+\.svg|assets\/images\/[^/]+\.(png|jpg|gif|webp|bin))$/;
 
+// The design index points to DEV_NOTES.md and to every screen spec.yaml names, so a zip missing
+// one, cut short or put together by hand, is refused rather than indexed with broken paths.
+const checkHoldsWhatItNames = (
+  records: readonly ZipRecord[],
+  root: string,
+  spec: ExportScreens,
+): void => {
+  const paths = new Set(records.map((record) => record.path));
+  if (!paths.has(`${root}/DEV_NOTES.md`)) throw new Error(`${root}/DEV_NOTES.md is missing`);
+  const missing = spec.screens.find(({ image }) => !paths.has(`${root}/${image}`));
+  if (missing !== undefined) {
+    throw new Error(
+      `${root}/${missing.image}: spec.yaml names this screen, but the zip does not hold it`,
+    );
+  }
+};
+
 // A Figma design export holds one folder: spec.yaml, screens/, assets/ and DEV_NOTES.md. null for
 // a zip with no FOLDER/spec.yaml, which is some other attachment, judged before any check on how
 // its entries are packed. Only spec.yaml is inflated here.
@@ -366,11 +383,17 @@ const checkDesignZip = (zip: Buffer): Omit<DesignZip, "path"> | null => {
       `${other.path}: a design zip holds only spec.yaml, DEV_NOTES.md, screens/*.png, assets/icons/*.svg and assets/images/*`,
     );
   }
+  // One path twice would unpack whichever copy is written last, not the one checked.
+  const twice = records
+    .map((record) => record.path)
+    .sort()
+    .find((path, index, sorted) => sorted[index + 1] === path);
+  if (twice !== undefined) throw new Error(`${twice}: the zip holds this path twice`);
   // A spec.yaml no reader knows is refused before its folder is written: a folder left behind
   // would fail every later run.
   const spec = records.find((record) => record.path === `${root}/spec.yaml`);
   const text = spec === undefined ? "" : inflateEntry(zip, spec).toString("utf8");
-  parseExportSpec(text, `${root}/spec.yaml`);
+  checkHoldsWhatItNames(records, root, parseExportSpec(text, `${root}/spec.yaml`));
   return { root, bytes: records.reduce((total, record) => total + record.size, 0) };
 };
 
