@@ -21,7 +21,7 @@ If no, **stop**: name the barrier from the table and suggest the refactoring tha
 
 | Problem | Why It's Hard to Test | Refactoring Direction |
 |---------|----------------------|----------------------|
-| Hidden dependencies (constructors create collaborators) | Can't substitute dependencies | Inject via a parameter of the function that uses it — see "Where a fake enters" |
+| Hidden dependencies (constructors create collaborators) | Can't substitute dependencies | Inject via a parameter of the function that uses it |
 | Global state or singletons | Tests interfere with each other | Pass state explicitly; dependency injection |
 | Large functions doing many things | Too many scenarios to cover | Extract smaller, single-purpose functions |
 | Deep inheritance hierarchies | Unclear what behavior belongs where | Favor composition over inheritance |
@@ -214,7 +214,7 @@ the test, mocking to avoid understanding a dependency.
 
 **Rules when you do mock:**
 1. Understand the real dependency first
-2. Mock at the boundary, and hand the fake only to the function that touches it — see below
+2. Mock at the boundary, not deep inside — see below
 3. Mock complete structures — partial mocks hide bugs
 4. Assert on outcomes, not interactions — with one exception, see "Asserting across a boundary"
 5. Prefer fakes over mocks when possible
@@ -248,18 +248,9 @@ resort: let it run unless it reaches a boundary you cannot afford.
 a spawned process, a file write, or a wall-clock read, that is a boundary: mock it. If it fails
 because of your own logic, you were mocking above the line.
 
-### Where a fake enters
-
-**Give the fake to the function that touches the boundary.** That is the function that itself
-makes the network call, starts the process, reads the file or reads the clock. It takes the fake
-as a parameter, and its tests cover every edge case of that boundary.
-
-**Keep the functions above it free of test-only parameters.** They call that function exactly as
-production does, so a reader never follows a parameter that only tests use.
-
-**Test the layers above by replacing the boundary for the whole test.** In the one or two tests
-that run the full stack, stub the global the boundary function reaches: the network client, the
-clock, an environment variable.
+**Hand the fake only to the function that touches the boundary**, and test its edge cases
+there. The layers above take no test-only parameters: test them in one or two full-stack tests
+that stub the boundary for the whole test.
 
 ### Asserting across a boundary
 
