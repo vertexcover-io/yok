@@ -6,7 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import { type IStorage, type RunRef, runDirOf, StateSchema } from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
 import { readClaudeScreen } from "./agents/claude.ts";
-import { renderStatusline } from "./statusline.ts";
+import { renderStatusline, toTmuxStyles } from "./statusline.ts";
 
 const plain = (line: string): string => stripVTControlCharacters(line);
 const SPINNER_START = /^[·✢✳✶✻✽*]/;
@@ -257,4 +257,14 @@ describe("renderStatusline", () => {
       for (const word of FORBIDDEN) expect(line).not.toContain(word);
     },
   );
+});
+
+describe("toTmuxStyles", () => {
+  test("turns the line's color codes into tmux styles and doubles a literal #", () => {
+    expect(
+      toTmuxStyles("yok r ▸ \x1b[32mquick\x1b[0m · \x1b[33m⏸ PR #12\x1b[0m \x1b[31m✗\x1b[0m"),
+    ).toBe(
+      "yok r ▸ #[fg=green]quick#[default] · #[fg=yellow]⏸ PR ##12#[default] #[fg=red]✗#[default]",
+    );
+  });
 });
