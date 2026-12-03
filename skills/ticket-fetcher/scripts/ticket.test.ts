@@ -740,6 +740,22 @@ describe("writeDesignIndex", () => {
     expect(existsSync(join(designDir, "invoices"))).toBe(false);
   });
 
+  test("a folder added by hand that holds its own spec.yaml is no export: a zip of that name is refused, nothing is deleted, and a run with no zip still indexes", async () => {
+    mkdirSync(join(designDir, "notes"), { recursive: true });
+    writeFileSync(join(designDir, "notes", "spec.yaml"), "title: my notes\n");
+    const onNotes = join(ticketDir, "..", "notes.zip");
+    writeFileSync(onNotes, oneScreenZip("notes", "001-A.png"));
+
+    const refused = String(
+      await writeDesignIndex(null, designDir, [], [onNotes]).catch((e: unknown) => e),
+    );
+    const rerun = await writeDesignIndex(null, designDir, [], []);
+
+    expect(refused).toContain(`${onNotes}: its folder notes`);
+    expect(readdirSync(join(designDir, "notes"))).toEqual(["spec.yaml"]);
+    expect(rerun.exports).toEqual([]);
+  });
+
   test("a newer zip of one export replaces its folder, leaving no stale screen, and a run with no zip keeps it", async () => {
     const [older, newer] = [join(ticketDir, "older.zip"), join(ticketDir, "newer.zip")];
     writeFileSync(older, logoMakerZip());

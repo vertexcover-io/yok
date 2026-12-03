@@ -464,27 +464,35 @@ const unpack = async ({ zip, folder }: Placed, designDir: string): Promise<void>
   );
 };
 
-// The Figma exports in the design folder: each folder holding a spec.yaml, so a re-run finds
-// them without the zip.
-const findExports = async (designDir: string): Promise<readonly string[]> => {
+type FoundExport = Readonly<{ root: string; spec: ExportScreens }>;
+
+// A folder is a Figma export when its spec.yaml reads as one; a folder with a spec.yaml of its
+// own is someone else's, so it is neither indexed nor ever replaced.
+const readExport = async (designDir: string, root: string): Promise<FoundExport | null> => {
+  const path = join(designDir, root, "spec.yaml");
+  if (!(await exists(path))) return null;
+  const yaml = parseYaml(await readFile(path, "utf8"), path);
+  const spec = yaml.ok ? ExportScreensSchema.safeParse(yaml.value) : null;
+  return spec?.success ? { root, spec: spec.data } : null;
+};
+
+// The Figma exports in the design folder, so a re-run finds them without the zip.
+const findExports = async (designDir: string): Promise<readonly FoundExport[]> => {
   const folders = (await readdir(designDir, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
-  const found = await Promise.all(folders.map((f) => exists(join(designDir, f, "spec.yaml"))));
-  return folders.filter((_, index) => found[index]);
+  const found = await Promise.all(folders.map((root) => readExport(designDir, root)));
+  return found.filter((entry) => entry !== null);
 };
 
 // One index row per screen, at the frame's width: the images are 2x, so their pixel width is
 // twice the width the screen is built at.
-const exportRows = async (designDir: string, root: string): Promise<readonly string[]> => {
-  const path = join(designDir, root, "spec.yaml");
-  const spec = parseExportSpec(await readFile(path, "utf8"), path);
-  return spec.screens.map(
+const exportRows = ({ root, spec }: FoundExport): readonly string[] =>
+  spec.screens.map(
     (screen) =>
       `|  | \`design/${root}/${screen.image}\` | ${Math.round(screen.size[0])} | Figma export \`${root}\` |  |`,
   );
-};
 
 const stripExtension = (path: string): string => path.replace(/\.[^.]+$/, "");
 
@@ -601,7 +609,9 @@ export const writeDesignIndex = async (
   }
   const slugs = pages.map((a) => stripExtension(a.path));
   const earlier = (await exists(designDir)) ? await readdir(designDir) : [];
-  const exported = new Set(earlier.length === 0 ? [] : await findExports(designDir));
+  const exported = new Set(
+    (earlier.length === 0 ? [] : await findExports(designDir)).map(({ root }) => root),
+  );
   const used = new Set([
     "INDEX.md",
     "spec.md",
@@ -659,9 +669,7 @@ export const writeDesignIndex = async (
     }),
   );
   const exports = await findExports(designDir);
-  const exportedRows = (
-    await Promise.all(exports.map((root) => exportRows(designDir, root)))
-  ).flat();
+  const exportedRows = exports.flatMap(exportRows);
   const index = join(designDir, "INDEX.md");
   await writeFile(
     index,
@@ -673,7 +681,7 @@ export const writeDesignIndex = async (
       ...rows,
       ...exportedRows,
       ...(spec === null ? [] : ["", "Spec: `design/spec.md`"]),
-      ...exports.flatMap((root) => [
+      ...exports.flatMap(({ root }) => [
         "",
         `Figma export \`${root}\`: \`design/${root}/spec.yaml\` · \`design/${root}/DEV_NOTES.md\``,
       ]),
@@ -686,7 +694,7 @@ export const writeDesignIndex = async (
     mockups: slugs.map((s) => join(designDir, s, "index.html")),
     figma,
     spec,
-    exports: exports.map((root) => join(designDir, root, "spec.yaml")),
+    exports: exports.map(({ root }) => join(designDir, root, "spec.yaml")),
   };
 };
 
