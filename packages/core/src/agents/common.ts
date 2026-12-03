@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   type AgentResult,
+  type AnsweredQuestion,
   type ILogger,
   type ITerminal,
   NonEmptyStringSchema,
@@ -8,6 +9,7 @@ import {
   type Result,
   type TerminalSpec,
   type ToolCall,
+  type ToolResult,
 } from "@yok/sdk";
 import * as z from "zod";
 
@@ -118,4 +120,42 @@ export const parseQuestionCall = (toolInput: Readonly<Record<string, unknown>>):
     options: options.map((option) => option.label),
   }));
   return { kind: "question", questions };
+};
+
+// A multi-select question is answered with every picked label, joined like Claude does.
+const AnswersSchema = z.looseObject({
+  answers: z.record(
+    z.string(),
+    z.union([z.string(), z.array(z.string()).transform((picked) => picked.join(", "))]),
+  ),
+});
+const AnnotationsSchema = z.looseObject({
+  annotations: z.record(z.string(), z.looseObject({ notes: z.string().optional() })),
+});
+
+type QuestionCallInput = Readonly<{ tool_input: unknown; tool_response?: unknown }>;
+
+// Answers appear in the tool result; the tool input is read first in case the agent put them there.
+const readAnswers = <T>(
+  schema: z.ZodType<T>,
+  { tool_input, tool_response }: QuestionCallInput,
+): T | undefined => schema.safeParse(tool_input).data ?? schema.safeParse(tool_response).data;
+
+// Turns a question tool's input and result into the answered questions yok records, or "other"
+// when nothing was answered. Shared by Claude (AskUserQuestion) and pi (ask_user_question).
+export const toolResultAnswers = (
+  asked: Readonly<{ questions: readonly { question: string }[] }>,
+  input: QuestionCallInput,
+): ToolResult => {
+  const answers = new Map(Object.entries(readAnswers(AnswersSchema, input)?.answers ?? {}));
+  const annotations = new Map(
+    Object.entries(readAnswers(AnnotationsSchema, input)?.annotations ?? {}),
+  );
+  const answered: AnsweredQuestion[] = asked.questions.flatMap(({ question }) => {
+    const answer = answers.get(question);
+    if (answer === undefined) return [];
+    const notes = annotations.get(question)?.notes;
+    return [{ question, answer, ...(notes ? { notes } : {}) }];
+  });
+  return answered.length === 0 ? { kind: "other" } : { kind: "answers", answers: answered };
 };

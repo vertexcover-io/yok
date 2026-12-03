@@ -1,0 +1,221 @@
+// The yok extension for the pi coding agent.
+//
+// pi has no settings-file hooks like Claude/Codex, so this extension is the transport: it maps
+// pi's in-process events onto the same `yok orchestrate hook … --agent pi --handler …` subcommands
+// the other agents reach through their settings. It runs inside pi and loads only when `yok run`
+// launches pi with `--extension <this file> --skill <orchestrate>` and `YOK_ORCHESTRATE_ARGV` set.
+//
+// Each handler builds the JSON the matching adapter in packages/core/src/agents/pi-hooks.ts parses,
+// spawns the hook subcommand, and translates its reply back into pi's event result.
+
+import { spawnSync } from "node:child_process";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+// The argv of the `yok orchestrate` program, passed by the provider at launch (JSON array).
+const orchestrateArgv: readonly string[] = (() => {
+  const raw = process.env.YOK_ORCHESTRATE_ARGV;
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+})();
+
+// Whether this pi process was launched by yok; without it, every handler is a no-op.
+const inYokRun = orchestrateArgv.length > 0 && process.env.YOK_RUN_ID !== undefined;
+
+type HookOut = Readonly<{ stdout: string; error?: string }>;
+
+// Runs one hook subcommand and returns its stdout. A hook must never trap the session, so every
+// failure (spawn error, timeout, non-zero exit) returns empty output, which the adapter treats as
+// "allow" or "no reply".
+const runHook = (event: string, handler: string, input: unknown): HookOut => {
+  if (!inYokRun) return { stdout: "" };
+  const [program, ...rest] = orchestrateArgv;
+  const result = spawnSync(
+    program,
+    [...rest, "hook", event, "--agent", "pi", "--handler", handler],
+    { input: JSON.stringify(input), encoding: "utf8", env: process.env, timeout: 30_000, maxBuffer: 1024 * 1024 },
+  );
+  return { stdout: result.stdout ?? "", error: result.error?.message };
+};
+
+// A block reply from the stop hook is `{"decision":"block","reason":"…"}`; from pre-tool-use it is
+// `{"block":true,"reason":"…"}`. Any other output means the handler allowed the call.
+type BlockReply = Readonly<{ reason: string }>;
+const parseBlock = (out: HookOut): BlockReply | undefined => {
+  if (!out.stdout) return undefined;
+  try {
+    const json = JSON.parse(out.stdout.trim());
+    const reason = typeof json?.reason === "string" ? json.reason : undefined;
+    if (reason === undefined) return undefined;
+    if (json.decision === "block" || json.block === true) return { reason };
+  } catch {
+    // not a block
+  }
+  return undefined;
+};
+
+// --- transcript: pi's session entries mapped to yok's TranscriptEntry --------------------------
+
+type TextBlock = { type: "text"; text?: unknown };
+type ToolBlock = { type: "toolCall" | "tool_use"; name?: unknown; arguments?: unknown; input?: unknown };
+
+const textOf = (content: unknown): string => {
+  if (typeof content === "string") return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .filter((block): block is TextBlock => !!block && (block as TextBlock).type === "text")
+      .map((block) => (typeof block.text === "string" ? block.text : ""))
+      .join("\n")
+      .trim();
+  }
+  return "";
+};
+
+const bashCommandOf = (block: ToolBlock): string | undefined => {
+  const input = block.input ?? block.arguments;
+  if (typeof input === "string") {
+    try {
+      const parsed = JSON.parse(input);
+      return typeof parsed?.command === "string" ? parsed.command : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (input && typeof input === "object" && typeof (input as { command?: unknown }).command === "string") {
+    return (input as { command: string }).command;
+  }
+  return undefined;
+};
+
+// A user message contributes a prompt; an assistant message contributes its tool calls, as Claude
+// and Codex transcripts do. Tool results, system messages and custom entries are skipped.
+const entriesToTranscript = (entries: readonly unknown[]): unknown[] => {
+  const out: unknown[] = [];
+  for (const entry of entries) {
+    const e = entry as { type?: unknown; message?: unknown };
+    if (e.type !== "message" || !e.message || typeof e.message !== "object") continue;
+    const msg = e.message as { role?: unknown; content?: unknown };
+    if (msg.role === "user") {
+      const text = textOf(msg.content);
+      if (text !== "") out.push({ kind: "prompt", text });
+      continue;
+    }
+    if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
+    for (const block of msg.content as ToolBlock[]) {
+      if (!block || (block.type !== "toolCall" && block.type !== "tool_use")) continue;
+      if (typeof block.name !== "string") continue;
+      if (block.name === "bash") {
+        const command = bashCommandOf(block);
+        if (command !== undefined) out.push({ kind: "command", command });
+      } else if (block.name === "ask_user_question") {
+        out.push({ kind: "question" });
+      } else {
+        out.push({ kind: "tool", name: block.name });
+      }
+    }
+  }
+  return out;
+};
+
+// --- the extension ------------------------------------------------------------------------------
+
+export default function (pi: ExtensionAPI) {
+  const sessionIdOf = (ctx: { sessionManager: { getSessionId(): string } }) => ctx.sessionManager.getSessionId();
+
+  // SessionStart: link the session to its run. pi reports reason "startup" for a fresh process and
+  // "resume" for an interactive resume; a context node's new session also arrives as "startup".
+  pi.on("session_start", (event, ctx) => {
+    if (!inYokRun) return;
+    if (event.reason === "reload") return; // same session re-runs handlers; nothing to link
+    runHook("session-start", "link-session", {
+      session_id: sessionIdOf(ctx),
+      source: event.reason,
+    });
+  });
+
+  // A compaction completes in place, so its success is reported as the SessionStart source
+  // "compact", which is how completeContextOnSessionStart knows a context node's compact is done.
+  pi.on("session_compact", (_event, ctx) => {
+    if (!inYokRun) return;
+    runHook("session-start", "link-session", { session_id: sessionIdOf(ctx), source: "compact" });
+  });
+
+  // A compact that could not happen (e.g. "Nothing to compact") completes the node as not applied,
+  // so the run carries on in the fuller session instead of waiting out the helper's cap.
+  pi.on("session_compact_failed", (_event, ctx) => {
+    if (!inYokRun) return;
+    runHook("session-start", "link-session", { session_id: sessionIdOf(ctx), source: "compact-failed" });
+  });
+
+  // Stop: the end-of-turn boundary. The shared stop handlers decide whether the agent may settle;
+  // any block keeps it going with the reason as its next message.
+  pi.on("agent_before_settle", (_event, ctx) => {
+    if (!inYokRun) return undefined;
+    const transcript = entriesToTranscript(ctx.sessionManager.getEntries());
+    const input = {
+      session_id: sessionIdOf(ctx),
+      transcript,
+      // pi reports no in-flight background tasks; the orchestrate reference keeps background
+      // commands inline with polling (see references/pi.md).
+      waiting_on_background: false,
+    };
+    for (const handler of ["continue-workflow", "offer-learn"]) {
+      const block = parseBlock(runHook("stop", handler, input));
+      if (block !== undefined) {
+        return {
+          continue: true,
+          entries: [{ type: "custom_message", customType: "yok", content: block.reason, display: true }],
+        };
+      }
+    }
+    return undefined;
+  });
+
+  // PreToolUse: the shared guards (record-guard, record-resumed, bash-antipatterns, question-guard,
+  // question-notice) run for the tools that write files, run shells, or ask the user.
+  const PRE_TOOL_HANDLERS: Readonly<Record<string, readonly string[]>> = {
+    bash: ["record-guard", "record-resumed", "bash-antipatterns"],
+    edit: ["record-guard", "record-resumed"],
+    write: ["record-guard", "record-resumed"],
+    ask_user_question: ["question-guard", "question-notice"],
+  };
+
+  pi.on("tool_call", (event, ctx) => {
+    if (!inYokRun) return undefined;
+    const handlers = PRE_TOOL_HANDLERS[event.toolName];
+    if (handlers === undefined) return undefined;
+    const input = {
+      session_id: sessionIdOf(ctx),
+      tool_name: event.toolName,
+      tool_input: event.input,
+      tool_call_id: event.toolCallId,
+      cwd: ctx.cwd,
+      subagent: event.parentToolCallId !== undefined,
+    };
+    for (const handler of handlers) {
+      const block = parseBlock(runHook("pre-tool-use", handler, input));
+      if (block !== undefined) return block;
+    }
+    return undefined;
+  });
+
+  // PostToolUse: record the person's answers to ask_user_question. The tool itself is not
+  // registered here — `ask_user_question` is an ecosystem convention (e.g. the
+  // rpiv-ask-user-question extension), and registering it again would collide. The guards above
+  // hook `tool_call` events by name, so whichever extension owns the tool reaches them.
+  pi.on("tool_result", (event, ctx) => {
+    if (!inYokRun || event.toolName !== "ask_user_question") return undefined;
+    runHook("post-tool-use", "answer-notice", {
+      session_id: sessionIdOf(ctx),
+      tool_name: event.toolName,
+      tool_input: event.input,
+      tool_response: event.details,
+      tool_call_id: event.toolCallId,
+    });
+    return undefined;
+  });
+}

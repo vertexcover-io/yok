@@ -1,11 +1,14 @@
 import { Command } from "@commander-js/extra-typings";
-import { agentBinary, claudeArgs, type WorkflowAgent } from "@yok/core";
+import { agentBinary, claudeArgs, piArgs, type WorkflowAgent } from "@yok/core";
 import { spawnInteractive, yokHome } from "@yok/sdk";
 import { devPluginDir, prependPath, selfArgv, writeShim } from "@yok/sdk/internal";
 
 const pluginArgs = (agent: WorkflowAgent): readonly string[] => {
   const dir = devPluginDir();
-  return agent === "claude" && dir !== undefined ? claudeArgs({ pluginDir: dir }) : [];
+  if (dir === undefined) return [];
+  if (agent === "claude") return claudeArgs({ pluginDir: dir });
+  if (agent === "pi") return piArgs({ pluginDir: dir });
+  return [];
 };
 
 // Opens the agent with this program as its `yok`.

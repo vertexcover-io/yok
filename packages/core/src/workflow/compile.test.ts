@@ -54,10 +54,10 @@ const resolveFailure = (value: string, scope: Scope): NodeFailure => {
 };
 
 describe("compile", () => {
-  test("SC1: a top-level agent: codex reaches the plan, a missing key means claude, and agent: pi is a schema error", async () => {
+  test("SC1: a top-level agent: codex reaches the plan, a missing key means claude, and agent: pi reaches the plan", async () => {
     expect((await compile(`agent: codex\n${workflow(script("a"))}`)).agent).toBe("codex");
     expect((await compile(workflow(script("a")))).agent).toBe("claude");
-    expect((await rejection(`agent: pi\n${workflow(script("a"))}`)).code).toBe("schema");
+    expect((await compile(`agent: pi\n${workflow(script("a"))}`)).agent).toBe("pi");
   });
 
   test("SC19: a top-level tiers: set reaches the plan, a missing key compiles to {}, and a bad entry or a top-level tier is a schema error", async () => {

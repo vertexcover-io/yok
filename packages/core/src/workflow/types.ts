@@ -223,7 +223,7 @@ export const DoctorDeclarationSchema = z.strictObject({
 });
 
 // Only the agents that have a provider; AgentTypeSchema also lists ones that do not.
-export const WorkflowAgentSchema = AgentTypeSchema.extract(["claude", "codex"]);
+export const WorkflowAgentSchema = AgentTypeSchema.extract(["claude", "codex", "pi"]);
 export type WorkflowAgent = z.infer<typeof WorkflowAgentSchema>;
 
 const succeeds = (attempt: () => boolean): boolean => {

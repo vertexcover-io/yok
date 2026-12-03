@@ -3,6 +3,7 @@ import { mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  type AgentType,
   type ContextOutput,
   ContextStartedEvent,
   type Event,
@@ -108,11 +109,18 @@ const isClaudeHeld = (screen: string): boolean => {
   return kind === "busy" || kind === "menu";
 };
 
-const waitForIdle = (terminal: ITerminal): Promise<true> =>
-  pollUntil(
-    { everyMs: IDLE_POLL_MS, timeoutMs: IDLE_TIMEOUT_MS, timeoutError: "Claude did not go idle" },
-    async () => (isClaudeHeld(unwrap(await terminal.capture())) ? undefined : true),
-  );
+// pi queues a typed message and a respawn needs no empty input, so there is no idle to wait for.
+const waitForIdle = (terminal: ITerminal, agent: AgentType): Promise<true> =>
+  agent === "pi"
+    ? Promise.resolve(true)
+    : pollUntil(
+        {
+          everyMs: IDLE_POLL_MS,
+          timeoutMs: IDLE_TIMEOUT_MS,
+          timeoutError: "Claude did not go idle",
+        },
+        async () => (isClaudeHeld(unwrap(await terminal.capture())) ? undefined : true),
+      );
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -124,7 +132,12 @@ const failureOf = (step: Promise<void>): Promise<unknown> =>
     (error: unknown) => error ?? new Error("step failed"),
   );
 
-const resumePrompt = (run: RunRef): string => `/yok:orchestrate --resume ${run.name}`;
+// The resume line each agent runs as its next prompt; pi invokes skills with /skill:, Claude with
+// the /yok: plugin prefix.
+const resumePrompt = (run: RunRef, agent: AgentType): string =>
+  agent === "pi"
+    ? `/skill:orchestrate --resume ${run.name}`
+    : `/yok:orchestrate --resume ${run.name}`;
 
 // The session a line goes to, and the step it is typed for.
 type LineTarget = Readonly<{
@@ -134,6 +147,7 @@ type LineTarget = Readonly<{
   step: string;
   terminal: ITerminal;
   log: ILogger;
+  agent: AgentType;
 }>;
 
 // C-u empties only the cursor's line, and Backspace at a line's start joins it to the one above, so
@@ -166,7 +180,13 @@ const typeAtInputBox = async (
   terminal: ITerminal,
   line: string,
   log: ILogger,
+  agent: AgentType,
 ): Promise<boolean> => {
+  // pi queues a submitted line while it works, so no box to wait for or popup to dismiss.
+  if (agent === "pi") {
+    unwrap(await typeLine(terminal, line));
+    return true;
+  }
   const heldUntil = Date.now() + IDLE_TIMEOUT_MS;
   let escapesLeft = CLAUDE_MAX_ESCAPES;
   for (;;) {
@@ -207,8 +227,18 @@ const waitForResumed = async (
   runs: IRunRepository,
   runId: string,
   afterSeq: number,
+  agent: AgentType,
 ): Promise<ResumeWait> => {
   const cap = Date.now() + RESUME_CAP_MS;
+  // pi's pane has no screen to read; the resume line is queued and the --resume skill's own
+  // `orchestrate resume` event is the only proof.
+  if (agent === "pi") {
+    for (;;) {
+      if (await isResumed(runs, runId, afterSeq)) return "resumed";
+      if (Date.now() >= cap) return "lost";
+      await Bun.sleep(DONE_POLL_MS);
+    }
+  }
   let freeSince: number | undefined;
   for (;;) {
     if (await isResumed(runs, runId, afterSeq)) return "resumed";
@@ -285,14 +315,14 @@ export const clearDeadSwitchLocks = async (
 };
 
 const replaceSession = (
-  { run, storage }: ContextStepOptions,
+  { run, storage, provider }: ContextStepOptions,
   previousSessionId: string,
   sessionId: string,
 ): Promise<unknown> =>
   appendRunEvent(storage, run, {
     type: "workflow.session.replaced",
     source: "orchestrate",
-    payload: { agent: "claude", previousSessionId, sessionId },
+    payload: { agent: provider.type, previousSessionId, sessionId },
   });
 
 const recordStarted = (
@@ -319,9 +349,23 @@ const watchNewSession = ({ run, storage, nodeRunId }: ContextStepOptions): Promi
   );
 
 const watchCompact = async (
-  { run, storage, nodeRunId }: ContextStepOptions,
+  { run, storage, nodeRunId, provider }: ContextStepOptions,
   terminal: ITerminal,
 ): Promise<void> => {
+  // pi compacts in place and completes the node through session_compact (which the extension
+  // reports as a session-start with source "compact"); its screen has no spinner to watch, so only
+  // the node's own completion (or the cap) ends the wait. A compact that never completes is not an
+  // emergency: recover records it as not applied and the run goes on in a fuller session.
+  if (provider.type === "pi") {
+    const deadline = Date.now() + COMPACT_MAX_MS;
+    for (;;) {
+      if (!(await findContextPlanNode(storage, run, nodeRunId)).ok) return;
+      if (Date.now() >= deadline) {
+        throw new Error(`no compact completion within ${COMPACT_MAX_MS / 1000} seconds`);
+      }
+      await Bun.sleep(DONE_POLL_MS);
+    }
+  }
   const startedAt = Date.now();
   let busyAt = startedAt;
   for (;;) {
@@ -352,9 +396,9 @@ const watchCompact = async (
 const startNewSession = async (options: ContextStepOptions, terminal: ITerminal): Promise<void> => {
   const { run, storage, provider, oldSessionId, log } = options;
   const env = unwrap(await loadSessionEnv(storage, run, provider.type));
-  await waitForIdle(terminal);
+  await waitForIdle(terminal, provider.type);
   const sessionId = randomUUID();
-  await storage.runs.linkSession(run.id, { agent: "claude", sessionId });
+  await storage.runs.linkSession(run.id, { agent: provider.type, sessionId });
   await replaceSession(options, oldSessionId, sessionId);
   await recordStarted(options, "new", sessionId);
   const launch = {
@@ -366,7 +410,7 @@ const startNewSession = async (options: ContextStepOptions, terminal: ITerminal)
       options.home,
       writeShim(selfArgv(), options.home),
     ),
-    prompt: resumePrompt(run),
+    prompt: resumePrompt(run, provider.type),
     name: run.name,
   };
   const relaunch = await failureOf(
@@ -409,22 +453,31 @@ const compact = async (
   const { run, provider, storage, home, log } = options;
   await recordStarted(options, "compact", target.sessionId);
   const env = unwrap(await loadSessionEnv(storage, run, provider.type));
-  await waitForIdle(target.terminal);
+  await waitForIdle(target.terminal, provider.type);
   await logDraft(target.terminal, log);
   const command = prompt === undefined ? "/compact" : `/compact ${prompt}`;
-  unwrap(
-    await provider.relaunch(target.terminal, target.sessionId, {
-      ...options.launch,
-      resume: true,
-      env: await sessionEnv(storage, env, run.id, home, writeShim(selfArgv(), home)),
-      prompt: command,
-      name: run.name,
-    }),
-  );
-  log.info({ command }, "Claude relaunched with the compact");
+  if (provider.type === "pi") {
+    // pi compacts in place, so the command is typed once into the running session: a retype could
+    // start a second compaction.
+    if (!(await typeAtInputBox(target.terminal, command, log, target.agent))) {
+      throw new Error("Could not reach pi's input");
+    }
+    log.info({ command }, "compact typed");
+  } else {
+    unwrap(
+      await provider.relaunch(target.terminal, target.sessionId, {
+        ...options.launch,
+        resume: true,
+        env: await sessionEnv(storage, env, run.id, home, writeShim(selfArgv(), home)),
+        prompt: command,
+        name: run.name,
+      }),
+    );
+    log.info({ command }, "Claude relaunched with the compact");
+  }
   await watchCompact(options, target.terminal);
-  log.info({}, "node completed by the compact's SessionStart");
-  // Typed here, not in the SessionStart hook: Claude holds a typed prompt until its SessionStart
+  log.info({}, "node completed by the compact");
+  // Typed here, not in the completion hook: Claude holds a typed prompt until its SessionStart
   // hooks end, so the hook could never see the prompt arrive.
   await resumeRun(target);
 };
@@ -453,7 +506,8 @@ const findStartedAction = async (storage: IStorage, run: RunRef, nodeRunId: stri
 
 // Claude runs SessionStart hooks after a new session starts or a compact ends, before its next
 // prompt, so that is when the action is done; it counts only if it matches the action the helper
-// began.
+// began. pi's extension reports compaction the same way, with "compact-failed" for a compact it
+// refused (such as "Nothing to compact"), which completes the node as not applied.
 export const completeContextOnSessionStart = async (
   storage: IStorage,
   run: RunRef,
@@ -468,33 +522,42 @@ export const completeContextOnSessionStart = async (
   const matches =
     (started.action === "new" && source === "startup") ||
     (started.action === "compact" && source === "compact");
-  if (!matches) return;
-  await completeContextStep(storage, run, open.nodeRunId, {
-    action: started.action,
-    applied: true,
-    sessionId,
-  });
+  if (matches) {
+    await completeContextStep(storage, run, open.nodeRunId, {
+      action: started.action,
+      applied: true,
+      sessionId,
+    });
+    return;
+  }
+  if (started.action === "compact" && source === "compact-failed") {
+    await completeContextStep(storage, run, open.nodeRunId, {
+      action: "compact",
+      applied: false,
+      reason: "the agent could not compact the session",
+    });
+  }
 };
 
 // Resumes the session in the pane; the --resume skill runs `orchestrate resume` first, which is
 // the proof. Only a line never typed on any try pings a person: nobody drives the run. Once typed,
 // a notice asking the person to type it could resume twice, so that is only logged.
 const resumeRun = async (
-  { run, storage, sessionId, step, terminal, log }: LineTarget,
+  { run, storage, sessionId, step, terminal, log, agent }: LineTarget,
   // set when the session was launched with the line as its prompt: it is then never typed
   launchedAfterSeq?: number,
 ): Promise<void> => {
-  const line = resumePrompt(run);
+  const line = resumePrompt(run, agent);
   let typedOnce = false;
   try {
     const afterSeq = launchedAfterSeq ?? (await storage.runs.readEvents(run.id)).at(-1)?.seq ?? 0;
     const attempts = launchedAfterSeq === undefined ? RESUME_ATTEMPTS : 1;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       if (launchedAfterSeq === undefined) {
-        if (!(await typeAtInputBox(terminal, line, log))) continue;
+        if (!(await typeAtInputBox(terminal, line, log, agent))) continue;
         typedOnce = true;
       }
-      const wait = await waitForResumed(terminal, storage.runs, run.id, afterSeq);
+      const wait = await waitForResumed(terminal, storage.runs, run.id, afterSeq, agent);
       if (wait === "resumed") return;
       if (wait === "still-busy") {
         return log.warn(
@@ -520,7 +583,7 @@ const resumeRun = async (
   await appendRunEvent(storage, run, {
     type: "agent.input.unreachable",
     source: "orchestrate",
-    payload: { agent: "claude", sessionId, step, line },
+    payload: { agent, sessionId, step, line },
   });
 };
 
@@ -565,7 +628,15 @@ export const runContextStep = async (options: ContextStepOptions): Promise<void>
   const { action, prompt, id: step } = planNode.value;
   log.info({ nodeRunId, action }, "context step started");
   if (terminal === undefined) return completeNotApplied(options, action, "not inside tmux");
-  const target = { run, storage, sessionId: options.oldSessionId, step, terminal, log };
+  const target = {
+    run,
+    storage,
+    sessionId: options.oldSessionId,
+    step,
+    terminal,
+    log,
+    agent: options.provider.type,
+  };
   const failure = await failureOf(
     action === "new" ? startNewSession(options, terminal) : compact(options, target, prompt),
   );
@@ -627,7 +698,7 @@ const resumeOnModel = async (
 ): Promise<void> => {
   const { run, provider, sessionId, launch, storage, home } = options;
   const env = unwrap(await loadSessionEnv(storage, run, provider.type));
-  await waitForIdle(terminal);
+  await waitForIdle(terminal, provider.type);
   const before = (await storage.runs.readEvents(run.id)).at(-1)?.seq ?? 0;
   unwrap(
     await provider.relaunch(terminal, sessionId, {
@@ -635,21 +706,23 @@ const resumeOnModel = async (
       ...tierLaunch(target),
       resume: true,
       env: await sessionEnv(storage, env, run.id, home, writeShim(selfArgv(), home)),
-      prompt: resumePrompt(run),
+      prompt: resumePrompt(run, provider.type),
       name: run.name,
     }),
   );
-  await waitForResume(storage.runs, run.id, sessionId, before, target.model);
+  await waitForResume(storage.runs, run.id, sessionId, before, target.model, provider.type);
 };
 
 // A relaunch only proves tmux respawned the pane: the switch happened once the resumed session's
-// SessionStart arrives, which a Claude that rejects the model never sends.
+// SessionStart arrives, which an agent that rejects the model never sends. pi reopens the session
+// on --session-id and reports reason "startup", not Claude's "resume".
 const waitForResume = (
   runs: IRunRepository,
   runId: string,
   sessionId: string,
   afterSeq: number,
   model: string,
+  agent: AgentType,
 ): Promise<true> =>
   pollUntil(
     {
@@ -663,7 +736,10 @@ const waitForResume = (
         if (event.seq <= afterSeq || event.type !== "hooks.session-start.called") return false;
         const parsed = SessionStartCalledEvent.safeParse(event);
         const payload = parsed.success ? parsed.data.payload : undefined;
-        return payload?.sessionId === sessionId && payload.source === "resume";
+        return (
+          payload?.sessionId === sessionId &&
+          payload.source === (agent === "pi" ? "startup" : "resume")
+        );
       });
       return resumed ? true : undefined;
     },
@@ -715,6 +791,7 @@ export const runModelStep = async (options: ModelStepOptions): Promise<void> => 
       step: pending.node,
       terminal,
       log,
+      agent: options.provider.type,
     };
     await resumeRun(target);
   }
