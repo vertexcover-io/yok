@@ -657,12 +657,71 @@ const geometry = (
   height: round(node.height),
 });
 
-// An instance's icon is its component's, so every instance of one icon component shares a file.
-const iconSource = async (node: SceneNode): Promise<Readonly<{ id: string; name: string }>> => {
+// The overrides on an instance's layers that change what it draws, not just its colours. The
+// instance's own size is left out: its SVG is drawn at whatever size it is placed.
+const SHAPE_FIELDS: ReadonlySet<NodeChangeProperty> = new Set<NodeChangeProperty>([
+  "visible",
+  "vectorNetwork",
+  "pointCount",
+  "innerRadius",
+  "arcData",
+  "booleanOperation",
+  "width",
+  "height",
+  "x",
+  "y",
+  "rotation",
+  "relativeTransform",
+  "strokeWeight",
+  "cornerRadius",
+]);
+
+// The layer of the main component an instance's layer stands for: Figma ids it
+// `I<instance>;<layer>`, with one more `;<id>` for each instance nested on the way.
+const sourceId = (id: string): string | null => {
+  const [, ...path] = id.split(";");
+  const [only] = path;
+  if (only === undefined) return null;
+  return path.length === 1 ? only : `I${path.join(";")}`;
+};
+
+const isSwapped = async (nested: InstanceNode, api: PluginAPI): Promise<boolean> => {
+  const id = sourceId(nested.id);
+  const source = id === null ? null : await api.getNodeByIdAsync(id);
+  if (source?.type !== "INSTANCE") return false;
+  const [shown, sourced] = [
+    await nested.getMainComponentAsync(),
+    await source.getMainComponentAsync(),
+  ];
+  return shown?.id !== sourced?.id;
+};
+
+// A layer shown or hidden, a shape edited, or a nested instance swapped for another component.
+const overridesShape = async (node: InstanceNode, api: PluginAPI): Promise<boolean> => {
+  const edited = node.overrides.some(
+    ({ id, overriddenFields }) =>
+      id !== node.id && overriddenFields.some((field) => SHAPE_FIELDS.has(field)),
+  );
+  if (edited) return true;
+  const nested = shownTree(node).filter(
+    (layer): layer is InstanceNode => layer !== node && layer.type === "INSTANCE",
+  );
+  return (await mapInOrder(nested, (layer) => isSwapped(layer, api))).some(Boolean);
+};
+
+// An instance's icon is its component's, so every instance of one icon component shares a file,
+// unless the instance overrides its shape: then it is drawn on its own, as `NAME (instance id)`.
+const iconSource = async (
+  node: SceneNode,
+  api: PluginAPI,
+): Promise<Readonly<{ id: string; name: string }>> => {
   const main = node.type === "INSTANCE" ? await node.getMainComponentAsync() : null;
-  if (main === null) return { id: node.id, name: node.name };
+  if (node.type !== "INSTANCE" || main === null) return { id: node.id, name: node.name };
   const set = main.parent?.type === "COMPONENT_SET" ? main.parent : null;
-  return { id: main.id, name: set === null ? main.name : `${set.name}/${main.name}` };
+  const name = set === null ? main.name : `${set.name}/${main.name}`;
+  return (await overridesShape(node, api))
+    ? { id: node.id, name: `${name} (${node.id})` }
+    : { id: main.id, name };
 };
 
 // Compared in lower case: on a case-insensitive disk Close.svg and close.svg are one file.
@@ -735,7 +794,7 @@ const drawIcon = (node: SceneNode): Promise<string | null> =>
     .catch(() => null);
 
 const readIcon = async (node: SceneNode, context: Context): Promise<SpecNode> => {
-  const source = await iconSource(node);
+  const source = await iconSource(node, context.api);
   const known = context.collect.icons.get(source.id);
   const paints = await iconPaints(node, context);
   if (known !== undefined) return { ...geometry(node), ...paints, icon: known };

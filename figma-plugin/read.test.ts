@@ -11,7 +11,16 @@ const descendants = (node: Fake): Fake[] =>
   (node.children ?? []).flatMap((child) => [child, ...descendants(child)]);
 
 const fake = (props: Record<string, unknown>, children?: Fake[]): Fake => {
-  const node: Fake = { visible: true, x: 0, y: 0, width: 100, height: 200, ...props, parent: null };
+  const node: Fake = {
+    visible: true,
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 200,
+    overrides: [],
+    ...props,
+    parent: null,
+  };
   node.findAll = (match: (node: Fake) => boolean = () => true) => descendants(node).filter(match);
   if (children === undefined) return node;
   node.children = children;
@@ -926,6 +935,74 @@ test("an icon used in two colours writes each instance's colours on its node, wi
     },
   ]);
   expect(files.filter((path) => path.endsWith(".svg"))).toEqual(["assets/icons/Close.svg"]);
+});
+
+test("instances of one icon share its SVG unless an override changes their shape: a layer hidden or a nested icon swapped gets the instance's own SVG", async () => {
+  const main = (id: string, name: string) => fake({ id, type: "COMPONENT", name });
+  const [close, badge, dot, star] = [
+    main("C:close", "Close"),
+    main("C:badge", "Badge"),
+    main("C:dot", "Dot"),
+    main("C:star", "Star"),
+  ];
+  const instance = (
+    id: string,
+    of: Fake,
+    children: Fake[],
+    overrides: readonly { id: string; overriddenFields: string[] }[] = [],
+  ) =>
+    fake(
+      {
+        id,
+        type: "INSTANCE",
+        name: String(of.name),
+        overrides,
+        exportAsync: svgOf(id),
+        getMainComponentAsync: async () => of,
+      },
+      children,
+    );
+  const closeOf = (id: string, overrides: { id: string; overriddenFields: string[] }[] = []) =>
+    instance(id, close, [vector(`I${id};5:1`), vector(`I${id};5:2`)], overrides);
+  const badgeOf = (id: string, shows: Fake) =>
+    instance(id, badge, [instance(`I${id};6:1`, shows, [vector(`I${id};6:1;7:1`)])]);
+  // The nested icon inside Badge, as the component holds it: a Dot.
+  const source = instance("6:1", dot, [vector("7:1")]);
+  const files: string[] = [];
+  const api = oneFile(
+    [
+      screen("1:1", [
+        closeOf("1:2"),
+        closeOf("1:3", [
+          { id: "1:3", overriddenFields: ["width"] },
+          { id: "I1:3;5:2", overriddenFields: ["visible"] },
+        ]),
+        closeOf("1:4", [{ id: "I1:4;5:1", overriddenFields: ["fills"] }]),
+        badgeOf("2:1", dot),
+        badgeOf("2:2", star),
+      ]),
+    ],
+    { getNodeByIdAsync: async (id: string) => (id === "6:1" ? source : null) },
+  );
+
+  const result = await exportDesign(
+    api,
+    [],
+    { file: (path) => files.push(path), progress: () => {} },
+    "2026-12-03T10:00:00.000Z",
+  );
+
+  const spec = SpecSchema.parse(result.spec);
+  expect(spec.screens[0]?.frame.children?.map((child) => child.icon)).toEqual([
+    "$icons/Close",
+    "$icons/Close (1:3)",
+    "$icons/Close",
+    "$icons/Badge",
+    "$icons/Badge (2:2)",
+  ]);
+  expect(spec.assets.icons["Close (1:3)"]?.node).toBe("1:3");
+  expect(files.filter((path) => path.endsWith(".svg"))).toHaveLength(4);
+  expect(danglingRefs(spec)).toEqual([]);
 });
 
 test("an icon whose shapes all draw with one paint style points to the style; shapes mixing styled and raw paints list the raw paints", async () => {
