@@ -58,6 +58,17 @@ const parseBlock = (out: HookOut): BlockReply | undefined => {
   return undefined;
 };
 
+// A package's renderer can print a refused call's reason as one line, and pi exits when a line is
+// wider than the terminal (rpiv-ask-user-question does), so a reason is wrapped to fit.
+const wrapToTerminal = (text: string): string => {
+  const width = Math.max(40, (process.stdout.columns ?? 80) - 10);
+  const wrapLine = new RegExp(`(.{1,${width}})(\\s+|$)`, "g");
+  return text
+    .split("\n")
+    .map((line) => line.replace(wrapLine, "$1\n").trimEnd())
+    .join("\n");
+};
+
 // --- transcript: pi's session entries mapped to yok's TranscriptEntry --------------------------
 
 type TextBlock = { type: "text"; text?: unknown };
@@ -203,7 +214,7 @@ export default function (pi: ExtensionAPI) {
     // pi runs a call only when the handler's result has no `block: true`
     for (const handler of handlers) {
       const block = parseBlock(runHook("pre-tool-use", handler, input));
-      if (block !== undefined) return { block: true, reason: block.reason };
+      if (block !== undefined) return { block: true, reason: wrapToTerminal(block.reason) };
     }
     return undefined;
   });
