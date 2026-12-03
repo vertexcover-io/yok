@@ -1,17 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Exec } from "./check.ts";
 import {
   callBitbucket,
   checkoutPullRequest,
   type IGitHost,
   openGitHost,
+  openGitHostForUrl,
   parseBitbucketRemote,
   pullRequestConflicts,
   readBitbucketAuth,
 } from "./git-host.ts";
+import { execWithTimeout } from "./process.ts";
+import { createState } from "./state.ts";
+import { memoryStorage } from "./storage.ts";
 
 const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "git-host-")));
 
@@ -93,6 +98,19 @@ describe("readBitbucketAuth", () => {
 });
 
 const FULL_HEAD = "0123456789abcdef0123456789abcdef01234567";
+
+const GH_PR_7 = {
+  number: 7,
+  url: "https://github.com/o/r/pull/7",
+  state: "OPEN",
+  title: "T",
+  body: "",
+  headRefName: "feat",
+  baseRefName: "main",
+  headRefOid: FULL_HEAD,
+  isDraft: false,
+  isCrossRepository: false,
+};
 
 type Sent = Readonly<{ method: string; url: string; auth: string; body: unknown }>;
 
@@ -333,6 +351,16 @@ describe("GitHub host", () => {
       "https://github.com/o/r/pull/7#discussion_r55",
       /^api repos\/o\/r\/pulls\/7\/comments\/55\/replies -F body=@(\S+) --jq \.html_url$/,
     ],
+    [
+      "another pull request's thread link runs gh pr comment on this one",
+      "https://github.com/o/r/pull/8#discussion_r55",
+      /^pr comment --body-file (\S+) -- 7$/,
+    ],
+    [
+      "another repo's thread link runs gh pr comment on this one",
+      "https://github.com/x/y/pull/7#discussion_r55",
+      /^pr comment --body-file (\S+) -- 7$/,
+    ],
   ])(
     "SC19: comment with %s on a marked body file and returns gh's URL",
     async (_l, replyTo, call) => {
@@ -340,6 +368,7 @@ describe("GitHub host", () => {
       const url = "https://github.com/o/r/pull/7#issuecomment-1";
       const calls: { args: string; body: string }[] = [];
       const exec = async (_command: string, args: readonly string[]) => {
+        if (args[1] === "view") return { code: 0, stdout: JSON.stringify(GH_PR_7), stderr: "" };
         const file = call.exec(args.join(" "))?.[1] ?? "";
         calls.push({ args: args.join(" "), body: file === "" ? "" : readFileSync(file, "utf8") });
         return { code: 0, stdout: `${url}\n`, stderr: "" };
@@ -762,10 +791,14 @@ describe("conflicts and checkout through git", () => {
     return { work, seed };
   };
   // a host whose view answers a branch name with that branch's pull request
-  const fakeHost = (seed: string, fromFork = false): IGitHost => {
+  const fakeHost = (
+    seed: string,
+    fromFork = false,
+    name: IGitHost["name"] = "github",
+  ): IGitHost => {
     const fail = async () => ({ ok: false as const, error: "unused" });
     return {
-      name: "github",
+      name,
       find: fail,
       open: fail,
       edit: fail,
@@ -838,7 +871,8 @@ describe("conflicts and checkout through git", () => {
       const bare = sh(work, "remote", "get-url", "origin");
       sh(work, "config", `url.${bare}.insteadOf`, url);
       sh(work, "remote", "set-url", "origin", url);
-      expect(await pullRequestConflicts(fakeHost(seed), work, "clean")).toEqual({
+      const name = url.includes("bitbucket") ? "bitbucket" : "github";
+      expect(await pullRequestConflicts(fakeHost(seed, false, name), work, "clean")).toEqual({
         ok: true,
         value: false,
       });
@@ -852,5 +886,164 @@ describe("conflicts and checkout through git", () => {
     expect(!conflicts.ok && conflicts.error).toContain("comes from a fork");
     expect(!checkout.ok && checkout.error).toContain("comes from a fork");
     expect(sh(work, "branch", "--show-current")).toBe("main");
+  });
+
+  test("checkout refuses a local branch with commits the pull request lacks, and keeps them", async () => {
+    const { work, seed } = cloneWithBranches();
+    sh(work, "switch", "-qc", "clean", "origin/clean");
+    writeFileSync(join(work, "local.txt"), "mine\n");
+    sh(work, "add", ".");
+    sh(work, "commit", "-qm", "local only");
+    const mine = sh(work, "rev-parse", "HEAD");
+    sh(work, "switch", "-q", "main");
+
+    const checkout = await checkoutPullRequest(fakeHost(seed), work, "clean");
+    expect(!checkout.ok && checkout.error).toContain("local branch clean has commits");
+    expect(sh(work, "branch", "--show-current")).toBe("main");
+    expect(sh(work, "rev-parse", "clean")).toBe(mine);
+  });
+
+  test("checkout of a local branch with no upstream sets origin's as its upstream", async () => {
+    const { work, seed } = cloneWithBranches();
+    sh(work, "branch", "--no-track", "clean", "origin/clean");
+    const checkout = await checkoutPullRequest(fakeHost(seed), work, "clean");
+    if (!checkout.ok) throw new Error(checkout.error);
+    expect(sh(work, "rev-parse", "--abbrev-ref", "clean@{upstream}")).toBe("origin/clean");
+  });
+
+  test("a GitHub pull request is refused when origin is on Bitbucket, even with the same repo name", async () => {
+    const { work, seed } = cloneWithBranches();
+    const bare = sh(work, "remote", "get-url", "origin");
+    sh(work, "config", `url.${bare}.insteadOf`, "git@bitbucket.org:o/r.git");
+    sh(work, "remote", "set-url", "origin", "git@bitbucket.org:o/r.git");
+    const conflicts = await pullRequestConflicts(fakeHost(seed), work, "clean");
+    expect(!conflicts.ok && conflicts.error).toContain("origin is on bitbucket.org");
+  });
+
+  test("an origin still naming a renamed GitHub repo works when GitHub says it is the pull request's", async () => {
+    const { work, seed } = cloneWithBranches();
+    const bare = sh(work, "remote", "get-url", "origin");
+    sh(work, "config", `url.${bare}.insteadOf`, "git@github.com:old/name.git");
+    sh(work, "remote", "set-url", "origin", "git@github.com:old/name.git");
+    const git = execWithTimeout(10_000);
+    const asked: string[] = [];
+    const exec: Exec = async (command, args, cwd) => {
+      if (command !== "gh") return git(command, args, cwd);
+      asked.push(args.join(" "));
+      return { code: 0, stdout: "o/r\n", stderr: "" };
+    };
+    expect(await pullRequestConflicts(fakeHost(seed), work, "clean", exec)).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(asked).toEqual(["api repos/old/name --jq .full_name"]);
+  });
+});
+
+describe("opening an existing pull request", () => {
+  test("on Bitbucket, open refuses the head's open pull request into another base, changing nothing", async () => {
+    const { host, sent } = await openBitbucket((method, path) => {
+      if (method === "GET" && path.startsWith("/pullrequests?pagelen=50&q=")) {
+        return { values: [bitbucketPr()] };
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    });
+    const opened = await host.open({
+      branch: "feat",
+      base: "release",
+      title: "T",
+      body: "B",
+      draft: false,
+    });
+    expect(!opened.ok && opened.error).toContain("merges into main, not release");
+    expect(sent.filter((request) => request.method !== "GET")).toHaveLength(0);
+  });
+
+  test("on GitHub, open refuses the head's open pull request into another base, running no edit", async () => {
+    const repo = makeRepo("");
+    const ran: string[] = [];
+    const exec = async (_command: string, args: readonly string[]) => {
+      ran.push(args[1] ?? "");
+      const stdout = args[1] === "list" ? JSON.stringify([GH_PR_7]) : JSON.stringify(GH_PR_7);
+      return { code: 0, stdout, stderr: "" };
+    };
+    const host = await openGitHost(repo, { exec });
+    if (!host.ok) throw new Error(host.error);
+    const request = { branch: "feat", base: "release", title: "T", body: "B", draft: false };
+    const opened = await host.value.open(request);
+    expect(!opened.ok && opened.error).toContain("merges into main, not release");
+    expect(ran).not.toContain("edit");
+    expect(ran).not.toContain("create");
+  });
+});
+
+describe("which config picks the host", () => {
+  test("inside a run, the config the run started with picks the host, not the checkout's", async () => {
+    const { repo, home } = bitbucketRepo();
+    writeFileSync(join(repo, "orchestrate.config.yaml"), "version: 2\n");
+    const named = join(tempDir(), "bitbucket.yaml");
+    writeFileSync(named, "version: 2\ngitHost: bitbucket\n");
+    const storage = memoryStorage();
+    const addedAt = new Date().toISOString();
+    await storage.projects.add("repo", { path: repo, addedBy: { channel: "cli" }, addedAt });
+    const runDir = join(repo, ".yok", "feat-x");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "workflow.yaml"), "name: ok\nnodes: []\n");
+    const state = await createState({
+      runId: "r-1",
+      runDir,
+      version: "1.0.0",
+      eventHandlers: {},
+      config: { path: named, root: repo },
+    });
+    await storage.runs.addRun({
+      id: "r-1",
+      project: "repo",
+      workflow: "demo",
+      workflowPath: "/abs/workflow.yaml",
+      inputs: {},
+      sessions: [],
+      name: null,
+      terminal: null,
+      config: null,
+      tiers: null,
+      createdAt: addedAt,
+    });
+    const claimed = await storage.runs.initRun("r-1", "feat-x", state);
+    if (!claimed.ok) throw new Error(claimed.error);
+
+    const outside = await openGitHost(repo, { home, storage, env: {} });
+    const inside = await openGitHost(repo, { home, storage, env: { YOK_RUN_ID: "r-1" } });
+    expect(outside.ok && outside.value.name).toBe("github");
+    expect(inside.ok && inside.value.name).toBe("bitbucket");
+  });
+
+  test("a pull request link opens its own Bitbucket repo from a folder that is not its checkout", async () => {
+    const { home } = bitbucketRepo();
+    const folder = tempDir();
+    writeFileSync(join(folder, "orchestrate.config.yaml"), "version: 2\ngitHost: bitbucket\n");
+    const other = "https://api.bitbucket.org/2.0/repositories/other/app";
+    const sent: string[] = [];
+    const fetch = async (url: string): Promise<Response> => {
+      sent.push(url);
+      const reply = url.includes("/commit/")
+        ? { hash: FULL_HEAD }
+        : bitbucketPr({
+            destination: { branch: { name: "main" }, repository: { full_name: "other/app" } },
+            source: {
+              branch: { name: "feat" },
+              commit: { hash: FULL_HEAD.slice(0, 12) },
+              repository: { full_name: "other/app" },
+            },
+          });
+      return new Response(JSON.stringify(reply), { status: 200 });
+    };
+    const url = "https://bitbucket.org/other/app/pull-requests/5";
+    const host = await openGitHostForUrl(url, folder, { home, fetch });
+    if (!host.ok) throw new Error(host.error);
+    const viewed = await host.value.view(url);
+    if (!viewed.ok) throw new Error(viewed.error);
+    expect(viewed.value).toMatchObject({ repo: "other/app", state: "open", branch: "feat" });
+    expect(sent[0]).toBe(`${other}/pullrequests/5`);
   });
 });

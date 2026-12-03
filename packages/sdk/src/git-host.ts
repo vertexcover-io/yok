@@ -8,7 +8,8 @@ import { NonEmptyStringSchema, type Result } from "./contracts.ts";
 import { homeEnvPath, readHomeEnv, readProjectEnv } from "./env.ts";
 import { execWithTimeout } from "./process.ts";
 import { yokHome } from "./registry.ts";
-import { findConfigRoot } from "./runs.ts";
+import type { IStorage } from "./repositories.ts";
+import { findConfigRoot, loadRunConfig, pickRun } from "./runs.ts";
 
 // One pull request as every yok step sees it, on either host.
 export const PullRequestSchema = z.strictObject({
@@ -90,7 +91,13 @@ export interface IGitHost {
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 // Tests pass fakes; callers leave every field out.
-export type GitHostDeps = Readonly<{ exec?: Exec; fetch?: Fetch; home?: string }>;
+export type GitHostDeps = Readonly<{
+  exec?: Exec;
+  fetch?: Fetch;
+  home?: string;
+  env?: Readonly<Record<string, string | undefined>>;
+  storage?: IStorage;
+}>;
 
 const HOST_TIMEOUT_MS = 60_000;
 
@@ -113,6 +120,14 @@ const unwrap = <T>(result: Result<T>): T => {
 
 const forkError = (pr: string): string =>
   `pull request ${pr} comes from a fork; yok works only on same-repo pull requests`;
+
+// open updates the head's open pull request only when it merges into the base asked for.
+const checkSameBase = (existing: PullRequest, base: string): void => {
+  if (existing.base === base) return;
+  throw new Error(
+    `the open pull request for ${existing.branch} (${existing.url}) merges into ${existing.base}, not ${base}; close it or publish against ${existing.base}`,
+  );
+};
 
 const runCommand = async (
   exec: Exec,
@@ -290,6 +305,7 @@ const githubHost = (cwd: string, exec: Exec): IGitHost => {
   const open = async (request: OpenRequest): Promise<Opened> => {
     const existing = await find(request.branch);
     if (existing !== null) {
+      checkSameBase(existing, request.base);
       return { action: "updated", pr: await edit(String(existing.number), request) };
     }
     const { branch, base, title, body, draft } = request;
@@ -312,11 +328,16 @@ const githubHost = (cwd: string, exec: Exec): IGitHost => {
   };
   const comment = (pr: string, body: string, replyTo = ""): Promise<string> =>
     withBodyFile(`${REPLY_MARKERS.github}\n${body}`, async (file) => {
-      const thread = GITHUB_THREAD_LINK.exec(replyTo);
-      if (thread === null) {
+      const [, repo, number, id] = GITHUB_THREAD_LINK.exec(replyTo) ?? [];
+      // A reply goes inside the thread only when the link is a comment of this same pull request.
+      const target = repo === undefined ? null : await view(pr);
+      const same =
+        target !== null &&
+        target.repo.toLowerCase() === repo?.toLowerCase() &&
+        target.number === Number(number);
+      if (!same) {
         return (await gh(["pr", "comment", "--body-file", file, "--", pr])).trim();
       }
-      const [, repo, number, id] = thread;
       const path = `repos/${repo}/pulls/${number}/comments/${id}/replies`;
       return (await gh(["api", path, "-F", `body=@${file}`, "--jq", ".html_url"])).trim();
     });
@@ -615,6 +636,7 @@ const bitbucketHost = (repo: BitbucketRepo, bitbucket: Bitbucket): IGitHost => {
   const open = async (request: OpenRequest): Promise<Opened> => {
     const existing = await find(request.branch);
     if (existing !== null) {
+      checkSameBase(existing, request.base);
       return { action: "updated", pr: await edit(String(existing.number), request) };
     }
     const created = await call("/pullrequests", {
@@ -720,26 +742,54 @@ const bitbucketSetup = async (
   deps: GitHostDeps,
 ): Promise<Readonly<{ repo: BitbucketRepo; bitbucket: Bitbucket }>> => {
   const exec = deps.exec ?? defaultExec();
-  const home = deps.home ?? yokHome();
   // no origin at all reads the same as one off Bitbucket
   const origin = await runCommand(exec, cwd, "git", ["remote", "get-url", "origin"]).catch(
     () => "",
   );
   const repo = parseBitbucketRemote(origin);
   if (repo === null) throw new Error(NOT_BITBUCKET);
-  const auth = await readBitbucketAuth(cwd, home);
-  if (auth === null) throw new Error(missingBitbucketAuth(home));
-  return { repo, bitbucket: { auth, fetch: deps.fetch ?? fetch, home } };
+  return { repo, bitbucket: await bitbucketAccess(cwd, deps) };
 };
 
-// Reads the config of the checkout at cwd: gitHost picks the host.
+const bitbucketAccess = async (cwd: string, deps: GitHostDeps): Promise<Bitbucket> => {
+  const home = deps.home ?? yokHome();
+  const auth = await readBitbucketAuth(cwd, home);
+  if (auth === null) throw new Error(missingBitbucketAuth(home));
+  return { auth, fetch: deps.fetch ?? fetch, home };
+};
+
+// Inside a run ($YOK_RUN_ID) the config the run started with, else the checkout's.
+const hostConfig = async (cwd: string, deps: GitHostDeps): Promise<Config> => {
+  const storage = deps.storage === undefined ? {} : { storage: deps.storage };
+  const run = unwrap(await pickRun({ ...storage, env: deps.env ?? process.env, cwd }));
+  if (run !== undefined) return unwrap(await loadRunConfig(run, deps.storage)).config;
+  const folder = await findConfigRoot(cwd);
+  return unwrap(await loadConfigOrDefault(folder.ok ? folder.value : cwd));
+};
+
+// The config's gitHost picks the host; the pull requests are origin's repo's.
 export const openGitHost = (cwd: string, deps: GitHostDeps = {}): Promise<Result<IGitHost>> =>
   attempt(async () => {
-    const folder = await findConfigRoot(cwd);
-    const config = unwrap(await loadConfigOrDefault(folder.ok ? folder.value : cwd));
+    const config = await hostConfig(cwd, deps);
     if (config.gitHost === "github") return githubHost(cwd, deps.exec ?? defaultExec());
     const { repo, bitbucket } = await bitbucketSetup(cwd, deps);
     return bitbucketHost(repo, bitbucket);
+  });
+
+// A host for the repo a pull request link names, from any folder, a checkout of it or not.
+export const openGitHostForUrl = (
+  url: string,
+  cwd: string,
+  deps: GitHostDeps = {},
+): Promise<Result<IGitHost>> =>
+  attempt(async () => {
+    const config = await hostConfig(cwd, deps);
+    if (config.gitHost === "github") return githubHost(cwd, deps.exec ?? defaultExec());
+    const [, workspace, slug] = BITBUCKET_PR_URL.exec(url) ?? [];
+    if (workspace === undefined || slug === undefined) {
+      throw new Error(`not a Bitbucket pull request URL: ${url}`);
+    }
+    return bitbucketHost({ workspace, slug }, await bitbucketAccess(cwd, deps));
   });
 
 // Atlassian removed username; a 200 is the acceptance, the name only decorates it.
@@ -756,10 +806,42 @@ export const bitbucketAccount = (cwd: string, deps: GitHostDeps = {}): Promise<R
     return user.nickname ?? user.display_name ?? "your account";
   });
 
-const HOSTED_REMOTE = /(?:github\.com|bitbucket\.org)[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/i;
+const HOSTED_REMOTE = /(github\.com|bitbucket\.org)[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/i;
+const HOST_SITES = { github: "github.com", bitbucket: "bitbucket.org" } as const;
 
-// The pull request with origin's copies of its base and head branches fetched. A remote on
-// GitHub or Bitbucket must be the pull request's own repo; any other remote is taken as it is.
+// GitHub keeps answering a renamed or moved repo's old name; its API gives the current one.
+const githubRepoName = async (exec: Exec, cwd: string, repo: string): Promise<string> =>
+  (await runCommand(exec, cwd, "gh", ["api", `repos/${repo}`, "--jq", ".full_name"])).trim();
+
+// Throws unless an origin on GitHub or Bitbucket is the pull request's own repo on the project's
+// host; any other remote is taken as it is.
+const checkOrigin = async (
+  host: IGitHost,
+  viewed: PullRequest,
+  pr: string,
+  cwd: string,
+  exec: Exec,
+): Promise<void> => {
+  const url = (await runCommand(exec, cwd, "git", ["config", "--get", "remote.origin.url"])).trim();
+  const [, site, originRepo] = HOSTED_REMOTE.exec(url) ?? [];
+  if (site === undefined || originRepo === undefined) return;
+  const expected = HOST_SITES[host.name];
+  if (site.toLowerCase() !== expected) {
+    throw new Error(
+      `the project is set to ${host.name} (gitHost), but git remote origin is on ${site}; fix gitHost in the project config or the remote`,
+    );
+  }
+  const same = (name: string): boolean => name.toLowerCase() === viewed.repo.toLowerCase();
+  if (same(originRepo)) return;
+  const renamed =
+    host.name === "github" ? await githubRepoName(exec, cwd, originRepo).catch(() => "") : "";
+  if (same(renamed)) return;
+  throw new Error(
+    `pull request ${pr} is in ${viewed.repo}, but git remote origin is ${originRepo}; run yok in a checkout of ${viewed.repo}`,
+  );
+};
+
+// The pull request with origin's copies of its base and head branches fetched.
 const fetchPullRequest = async (
   host: IGitHost,
   cwd: string,
@@ -768,13 +850,7 @@ const fetchPullRequest = async (
 ): Promise<PullRequest> => {
   const viewed = unwrap(await host.view(pr));
   if (viewed.fromFork) throw new Error(forkError(pr));
-  const url = (await runCommand(exec, cwd, "git", ["config", "--get", "remote.origin.url"])).trim();
-  const originRepo = HOSTED_REMOTE.exec(url)?.[1];
-  if (originRepo !== undefined && originRepo.toLowerCase() !== viewed.repo.toLowerCase()) {
-    throw new Error(
-      `pull request ${pr} is in ${viewed.repo}, but git remote origin is ${originRepo}; run yok in a checkout of ${viewed.repo}`,
-    );
-  }
+  await checkOrigin(host, viewed, pr, cwd, exec);
   await runCommand(exec, cwd, "git", ["fetch", "origin", "--", viewed.base, viewed.branch]);
   return viewed;
 };
@@ -828,7 +904,15 @@ export const checkoutPullRequest = (
       await git(["switch", "-c", branch, "--track", `origin/${branch}`]);
       return fetched;
     }
+    // A local branch ahead of origin's holds commits the pull request lacks; the run would push them.
+    const behind = ["merge-base", "--is-ancestor", `refs/heads/${branch}`, `origin/${branch}`];
+    if ((await exitCodeOf(exec, cwd, "git", behind, [0, 1])) === 1) {
+      throw new Error(
+        `local branch ${branch} has commits that are not on pull request ${pr}; push them or remove them, then check out again`,
+      );
+    }
     await git(["switch", branch]);
     await git(["merge", "--ff-only", `origin/${branch}`]);
+    await git(["branch", "--set-upstream-to", `origin/${branch}`]);
     return fetched;
   });

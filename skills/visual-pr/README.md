@@ -14,7 +14,7 @@ Invoke it yourself with `/yok:visual-pr` in Claude Code or `$visual-pr` in Codex
 - Finds the open PR for the branch, or decides a new one is needed. Closed and merged PRs are not touched.
 - Reads the full diff against the base, plus the task, plan and verification reports when they exist.
 - Writes the body from the template: why the change, things to note, a change outline drawn as diff blocks, trees or diagrams, and validation results.
-- Publishes with `gh pr create` or `gh pr edit`, then reads the PR back to confirm.
+- Publishes with `yok orchestrate pr open`, on GitHub or Bitbucket, then reads the PR back to confirm.
 - Returns `created`, `updated` or `skipped` with the PR URL and number.
 
 It does not merge PRs or change labels, reviewers or milestones.

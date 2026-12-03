@@ -172,6 +172,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "noopLogger",
   "ok",
   "openGitHost",
+  "openGitHostForUrl",
   "parseBitbucketRemote",
   "parseFrontmatter",
   "parseJson",

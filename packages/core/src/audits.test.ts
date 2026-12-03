@@ -458,17 +458,27 @@ describe("listAuditWork", () => {
   });
 
   test.each([
-    ["open", "OPEN", true, "feat", true],
-    ["merged", "MERGED", true, null, false],
-    ["unreadable for want of a token", "OPEN", false, null, false],
+    ["open", "OPEN", true, "feat", true, true],
+    ["merged", "MERGED", true, null, false, true],
+    ["unreadable for want of a token", "OPEN", false, null, false, true],
+    [
+      "open, read from a project folder that is not its checkout",
+      "OPEN",
+      true,
+      "feat",
+      true,
+      false,
+    ],
   ])(
     "SC27: on Bitbucket, the audit's pull request %s gives onPr and upstream from Bitbucket",
-    async (_label, state, token, upstream, onPr) => {
-      const repo = tempRepo();
+    async (_label, state, token, upstream, onPr, checkout) => {
+      const repo = checkout ? tempRepo() : tempDir();
       writeFileSync(join(repo, "orchestrate.config.yaml"), "version: 2\ngitHost: bitbucket\n");
-      execFileSync("git", ["remote", "add", "origin", "git@bitbucket.org:ws/repo.git"], {
-        cwd: repo,
-      });
+      if (checkout) {
+        execFileSync("git", ["remote", "add", "origin", "git@bitbucket.org:ws/repo.git"], {
+          cwd: repo,
+        });
+      }
       const home = tempDir();
       if (token)
         writeFileSync(join(home, ".env"), "BITBUCKET_EMAIL=a@b.c\nBITBUCKET_API_TOKEN=t\n");

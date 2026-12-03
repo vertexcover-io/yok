@@ -8,7 +8,7 @@ import {
   type IStorage,
   type JsonValue,
   NonEmptyStringSchema,
-  openGitHost,
+  openGitHostForUrl,
   type Result,
   type RunRef,
   readState,
@@ -245,12 +245,14 @@ export const listAuditWork = (
       .flatMap(({ fix }) => (fix?.pr === undefined ? [] : [{ pr: fix.pr, at: fix.at ?? "" }]))
       .sort((a, b) => b.at.localeCompare(a.at))
       .map(({ pr }) => pr);
-    // A host that cannot be opened reads every PR as unreadable.
+    // A host that cannot be opened reads its PR as unreadable.
     const candidates = [...new Set([...revertPrs, ...prs])];
-    const opened = candidates.length === 0 ? null : await openGitHost(process.cwd(), deps);
-    const host = opened?.ok === true ? opened.value : null;
+    // Each link opens its own repo's host: the run's folder need not be a checkout of it.
     const checked = await Promise.all(
-      candidates.map(async (pr) => ({ pr, upstream: await readOpenBranch(host, pr) })),
+      candidates.map(async (pr) => {
+        const opened = await openGitHostForUrl(pr, process.cwd(), deps);
+        return { pr, upstream: await readOpenBranch(opened.ok ? opened.value : null, pr) };
+      }),
     );
     const open = checked.find(({ upstream }) => upstream !== null);
     const repos = [...new Set(fixes.map((fix) => fix.repo))].sort();

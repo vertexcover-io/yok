@@ -224,6 +224,7 @@ export {
   type Opened,
   type OpenRequest,
   openGitHost,
+  openGitHostForUrl,
   type PrEdit,
   type PullRequest,
   PullRequestSchema,

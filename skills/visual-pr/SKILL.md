@@ -103,7 +103,8 @@ and report it.
    the caller supplies a doctor-approved skip, return the `skipped` result below and stop.
 2. **Find the open pull request.** Run `yok orchestrate pr find --head BRANCH`. It prints the
    open pull request for that head, or `null` when there is none; a closed or merged one never
-   comes back. When the caller names a pull request, read it with `yok orchestrate pr view PR`
+   comes back. When its `base` is not the base from step 1, stop and report both, since
+   `pr open` refuses to update it. When the caller names a pull request, read it with `yok orchestrate pr view PR`
    and check its branch and that its `state` is `open` before changing it.
 3. **Read the change.** For an existing pull request, read its diff with
    `yok orchestrate pr diff PR`; for a new one, compare the pushed head with the base. Read
