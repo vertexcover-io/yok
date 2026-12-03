@@ -125,7 +125,8 @@ const checkGitHost = async (
 ): Promise<Outcome> => {
   if (hasPrStep === false) return ok("this workflow opens no pull request");
   const config = await readConfig(context);
-  if (!config.ok || config.value.config.gitHost === "github") return checkGhAuth(context);
+  if (!config.ok) return ok("skipped: the project config doesn't load; see orchestrate-config");
+  if (config.value.config.gitHost === "github") return checkGhAuth(context);
   const account = await bitbucketAccount(context.root, {
     exec: context.exec,
     ...(fetch === undefined ? {} : { fetch }),

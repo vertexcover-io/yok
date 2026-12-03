@@ -757,6 +757,19 @@ describe("git-host row", () => {
     expect(row).toMatchObject({ name: "git-host", ...expected });
   });
 
+  test("a config that doesn't load skips the row, without running gh", async () => {
+    const root = hostRepo("gitHost: gitlab\n");
+    const ran: string[] = [];
+    const exec = async (command: string, args: readonly string[]) => {
+      ran.push(`${command} ${args.join(" ")}`);
+      return { code: 127, stdout: "", stderr: "" };
+    };
+    const row = await evaluate(buildGitHostCheck(), { root, exec });
+    expect(row).toMatchObject({ name: "git-host", status: "ok" });
+    expect(row.detail).toContain("orchestrate-config");
+    expect(ran.filter((line) => line.startsWith("gh "))).toEqual([]);
+  });
+
   test("SC10: the built-in rows hold git-host and no gh row", async () => {
     const report = await runDoctor({
       cwd: cleanRoot,
