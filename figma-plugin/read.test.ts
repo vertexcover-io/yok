@@ -144,6 +144,14 @@ describe("SC4: the whole file is exported when nothing is selected, and only the
     expect(await names(nested === undefined ? [] : [nested])).toEqual([]);
   });
 
+  test("layers selected on two pages: the screens on both pages, page by page", async () => {
+    const file = fileFixture();
+    const found = await findScreens(file.api, asNodes([file.nodes.label, file.nodes.f1]));
+
+    expect(found.screens.map((frame) => frame.name)).toEqual(["F1", "F4"]);
+    expect(found.pages.map((page) => page.name)).toEqual(["A", "B"]);
+  });
+
   test("a frame selected with its own section: each screen once", async () => {
     expect((await screenIds((nodes) => [nodes.f2, nodes.s])).screens).toEqual(["F2", "F3"]);
   });

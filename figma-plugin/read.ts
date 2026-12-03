@@ -224,13 +224,14 @@ export const findScreens = async (
   api: PluginAPI,
   selection: readonly SceneNode[],
 ): Promise<Found> => {
-  const [first] = selection;
-  if (first === undefined) {
+  if (selection.length === 0) {
     const pages = api.root.children;
     await mapInOrder(pages, (page) => page.loadAsync());
     return { pages, sections: [], screens: pages.flatMap(topFrames) };
   }
-  const page = pageOf(first);
+  // Figma's own selection is on one page; yokExport's ids may name layers on several.
+  const selectedPages = new Set(selection.map(pageOf));
+  const pages = api.root.children.filter((page) => selectedPages.has(page));
   const sections = selection.filter((node): node is SectionNode => node.type === "SECTION");
   const chosen = new Set(
     selection
@@ -239,7 +240,11 @@ export const findScreens = async (
       )
       .flatMap((frame) => (frame === null ? [] : [frame.id])),
   );
-  return { pages: [page], sections, screens: topFrames(page).filter((f) => chosen.has(f.id)) };
+  return {
+    pages,
+    sections,
+    screens: pages.flatMap(topFrames).filter((frame) => chosen.has(frame.id)),
+  };
 };
 
 // The reference a Figma source gets, `$GROUP/NAME`, claimed once per source id.
