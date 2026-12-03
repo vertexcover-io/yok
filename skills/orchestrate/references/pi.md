@@ -21,14 +21,15 @@ were not run against a live yok session.
   `(command) > /tmp/yok-bg-NODE_ID.log 2>&1 &` and is polled until it ends, since pi's bash tool
   has no background mode.
 - **Subagents:** use the `subagent` tool from the `pi-subagents` package.
-  - Start one with `agent: "delegate"`, the step's brief as `task`, and `async: true`. If the tool
-    is not offered yet, call `subagents_enable` first.
+  - Start one with `agent: "delegate"`, the step's brief as `task`, and `async: false`, so the call
+    returns the subagent's output. A background subagent (`async: true`) can start without its
+    tools and return nothing. If the tool is not offered yet, call `subagents_enable` first.
   - If the reply names a `tier`, look it up under `tiers.models` in the run's `state.json` and set
     `model` to its model id.
   - Brief it to send its questions and approval requests to you with `contact_supervisor`. Answer
     each as it comes.
-  - Wait for it with `bg_wait`. It is finished only when its output carries a `YOK-RESULT` or
-    `YOK-ERROR` line; output without that line means it is still working.
+  - It is finished only when its output carries a `YOK-RESULT` or `YOK-ERROR` line; output without
+    that line means it did not finish, so start it again with the same brief.
   - Unverified: a subagent loads no yok extension, so the record and question guards do not watch
     its tool calls.
 - **Task list:** mirror nodes with the `todo` tool from the `rpiv-todo` package when you have it,
