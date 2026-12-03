@@ -8,6 +8,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   stat,
   writeFile,
@@ -309,11 +310,13 @@ const inflateEntry = (zip: Buffer, { method, packed, size, local }: ZipRecord): 
   return method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) });
 };
 
-export const readZip = (zip: Buffer): readonly ZipEntry[] => {
+// Each entry is inflated as it is read and can be let go before the next, so only the zip
+// itself is held whole.
+export function* readZip(zip: Buffer): Generator<ZipEntry> {
   const records = zipDirectory(zip);
   checkUnpackable(records);
-  return records.map((record) => ({ path: record.path, data: inflateEntry(zip, record) }));
-};
+  for (const record of records) yield { path: record.path, data: inflateEntry(zip, record) };
+}
 
 const isSafePath = (path: string): boolean =>
   path.split("/").every((part) => SafeFilenameSchema.safeParse(part).success);
@@ -446,22 +449,26 @@ const exportFolders = (
   return placed;
 };
 
-// FOLDER is new or an earlier export of the design folder: it is emptied first, so a newer
-// export of one file leaves no stale screen behind.
+const writeEntries = async (zipPath: string, target: string): Promise<void> => {
+  for (const { path, data } of readZip(await readFile(zipPath))) {
+    const file = join(target, path.slice(path.indexOf("/") + 1));
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, data);
+  }
+};
+
+// The zip is written one entry at a time into a hidden folder beside FOLDER, which then takes
+// FOLDER's place: a zip that fails part way leaves FOLDER as it was, and a newer export of one
+// file leaves no stale screen behind. FOLDER is new or an earlier export of the design folder.
 const unpack = async ({ zip, folder }: Placed, designDir: string): Promise<void> => {
-  const entries = await readFile(zip.path)
-    .then(readZip)
-    .catch((error: unknown) => {
-      throw new Error(`${zip.path}: ${error instanceof Error ? error.message : String(error)}`);
-    });
+  const partial = join(designDir, `.${folder}.partial`);
+  await rm(partial, { recursive: true, force: true });
+  await writeEntries(zip.path, partial).catch(async (error: unknown) => {
+    await rm(partial, { recursive: true, force: true });
+    throw new Error(`${zip.path}: ${error instanceof Error ? error.message : String(error)}`);
+  });
   await rm(join(designDir, folder), { recursive: true, force: true });
-  await Promise.all(
-    entries.map(async ({ path, data }) => {
-      const target = join(designDir, folder, path.slice(path.indexOf("/") + 1));
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, data);
-    }),
-  );
+  await rename(partial, join(designDir, folder));
 };
 
 type FoundExport = Readonly<{ root: string; spec: ExportScreens }>;
@@ -476,10 +483,11 @@ const readExport = async (designDir: string, root: string): Promise<FoundExport 
   return spec?.success ? { root, spec: spec.data } : null;
 };
 
-// The Figma exports in the design folder, so a re-run finds them without the zip.
+// The Figma exports in the design folder, so a re-run finds them without the zip. A hidden
+// folder is an unpack a crash cut short.
 const findExports = async (designDir: string): Promise<readonly FoundExport[]> => {
   const folders = (await readdir(designDir, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
     .map((entry) => entry.name)
     .sort();
   const found = await Promise.all(folders.map((root) => readExport(designDir, root)));

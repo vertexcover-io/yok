@@ -756,6 +756,37 @@ describe("writeDesignIndex", () => {
     expect(rerun.exports).toEqual([]);
   });
 
+  test("a zip that fails part way leaves the earlier export whole, and a half-written folder left by a crash is no export", async () => {
+    const older = join(ticketDir, "older.zip");
+    writeFileSync(older, logoMakerZip());
+    await writeDesignIndex(null, designDir, [], [older]);
+    const before = readIndex();
+    const broken = declaring(
+      {
+        "Logo-Maker/spec.yaml": Buffer.from(SPEC_YAML),
+        "Logo-Maker/DEV_NOTES.md": Buffer.from("x".repeat(100)),
+      },
+      [SPEC_YAML.length, 2],
+    );
+    const brokenPath = join(ticketDir, "broken.zip");
+    writeFileSync(brokenPath, broken);
+    mkdirSync(join(designDir, ".Other.partial"), { recursive: true });
+    writeFileSync(join(designDir, ".Other.partial", "spec.yaml"), SPEC_YAML);
+
+    const refused = String(
+      await writeDesignIndex(null, designDir, [], [brokenPath]).catch((e: unknown) => e),
+    );
+    const rerun = await writeDesignIndex(null, designDir, [], []);
+
+    expect(refused).toContain("larger than 2 bytes");
+    expect(readdirSync(join(designDir, "Logo-Maker", "screens")).sort()).toEqual([
+      "001-Add-Logo.png",
+      "002-Chat.png",
+    ]);
+    expect(rerun.exports).toEqual([join(designDir, "Logo-Maker", "spec.yaml")]);
+    expect(readIndex()).toBe(before);
+  });
+
   test("a newer zip of one export replaces its folder, leaving no stale screen, and a run with no zip keeps it", async () => {
     const [older, newer] = [join(ticketDir, "older.zip"), join(ticketDir, "newer.zip")];
     writeFileSync(older, logoMakerZip());
@@ -912,16 +943,27 @@ describe("readZip", () => {
     });
 
   test("SC25: a deflated and a stored entry read back byte for byte with no directory entry; other bytes or an unknown method are refused", () => {
-    expect(readZip(pluginZip()).map((e) => [e.path, e.data])).toEqual([
+    expect([...readZip(pluginZip())].map((e) => [e.path, e.data])).toEqual([
       ["Root/spec.yaml", spec],
       ["Root/screens/001-A.png", image],
     ]);
 
-    expect(() => readZip(Buffer.from("not a zip"))).toThrow("not a zip file");
+    expect(() => [...readZip(Buffer.from("not a zip"))]).toThrow("not a zip file");
 
     const patched = pluginZip();
     patched.writeUInt16LE(12, centralDirectory(patched) + 10);
-    expect(() => readZip(patched)).toThrow("method 12");
+    expect(() => [...readZip(patched)]).toThrow("method 12");
+  });
+
+  test("entries are inflated one at a time, as they are read, so a zip is never held unpacked whole", () => {
+    const zip = declaring(
+      { "Root/spec.yaml": [spec, { level: 6 }], "Root/DEV_NOTES.md": Buffer.from("x".repeat(100)) },
+      [spec.length, 2],
+    );
+    const entries = readZip(zip);
+
+    expect(entries.next().value).toEqual({ path: "Root/spec.yaml", data: spec });
+    expect(() => entries.next()).toThrow("larger than 2 bytes");
   });
 
   test("a zip of 60,000 entries reads every one, not a stack overflow", () => {
@@ -929,7 +971,7 @@ describe("readZip", () => {
       Array.from({ length: 60_000 }, (_, i) => [`Root/screens/${i}.png`, new Uint8Array([1])]),
     );
 
-    expect(readZip(zipOf(files))).toHaveLength(60_000);
+    expect([...readZip(zipOf(files))]).toHaveLength(60_000);
   });
 });
 
