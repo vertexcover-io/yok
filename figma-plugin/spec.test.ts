@@ -143,6 +143,18 @@ describe("SC12: a second source with a name already held gets its id added", () 
   ])("%s", (_case, name, id, expected) => {
     expect(claimName(claimed, name, id)).toBe(expected);
   });
+
+  test("a name with the id added that another source already holds as its own name gets the id added again", () => {
+    const taken = new Map([
+      ["Vector", "1:1"],
+      ["Vector (2:2)", "9:9"],
+    ]);
+
+    expect(claimName(taken, "Vector", "2:2")).toBe("Vector (2:2) (2:2)");
+    expect(claimName(taken.set("Vector (2:2) (2:2)", "2:2"), "Vector", "2:2")).toBe(
+      "Vector (2:2) (2:2)",
+    );
+  });
 });
 
 describe("SC13: image bytes name their own extension", () => {

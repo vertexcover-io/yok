@@ -71,14 +71,14 @@ export const screenFile = (position: number, name: string, id: string): string =
   `screens/${String(position).padStart(3, "0")}-${fileSafe(name, id)}.png`;
 
 // The name a source gets in its group: its Figma name, or, when another source already holds
-// that name, the name with the source's id added.
+// that name, the name with the source's id added, as often as it takes to find one free.
 export const claimName = (
   claimed: ReadonlyMap<string, string>,
   name: string,
   id: string,
 ): string => {
   const owner = claimed.get(name);
-  return owner === undefined || owner === id ? name : `${name} (${id})`;
+  return owner === undefined || owner === id ? name : claimName(claimed, `${name} (${id})`, id);
 };
 
 const startsWith = (bytes: Uint8Array, prefix: readonly number[], at = 0): boolean =>
