@@ -1740,7 +1740,7 @@ describe("orchestrate pr", () => {
     expect(ran.stderr).toBe("");
     expect(ran.code).toBe(0);
     expect(JSON.parse(ran.stdout)).toEqual({ url: "https://github.com/o/r/pull/7#issuecomment-1" });
-    expect(readFileSync(posted, "utf8")).toBe(`<!-- yok:pr-reply -->\n${text}`);
+    expect(readFileSync(posted, "utf8")).toBe(`[yok]: ${text}`);
 
     const emptyPosted = join(tempDir(), "posted.md");
     const empty = ["pr", "comment", "7", "--body", "-"];

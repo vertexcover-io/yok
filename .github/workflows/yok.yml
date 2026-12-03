@@ -118,8 +118,8 @@ jobs:
           if [ "$status" = 201 ]; then
             view=$(jq -r .view "$reply")
             echo "Started: $view"
-            # The marker is the line pr-triage reads to leave yok's own replies out of the work.
-            note=$(printf '<!-- yok:pr-reply -->\nStarted a yok run on this: %s' "$view")
+            # The [yok]: prefix is what pr-triage reads to leave yok's own replies out of the work.
+            note=$(printf '[yok]: Started a yok run on this: %s' "$view")
             if [[ "${LINK:-}" =~ \#discussion_r([0-9]+)$ ]]; then
               gh api "repos/$REPO/pulls/${PR_URL##*/}/comments/${BASH_REMATCH[1]}/replies" \
                 -f body="$note" --silent ||

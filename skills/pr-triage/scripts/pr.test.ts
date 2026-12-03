@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { type Discussion, execWithTimeout, type Note, type PullRequest } from "@yok/sdk";
+import { type PRDiscussion, execWithTimeout, type PRComment, type PullRequest } from "@yok/sdk";
 import { collect, main, PrTriageInputSchema, PrTriageOutputSchema, toFacts } from "./pr.ts";
 
 const HEAD = "a".repeat(40);
@@ -23,7 +23,7 @@ const pullRequest = (overrides: Partial<PullRequest> = {}): PullRequest => ({
   ...overrides,
 });
 
-const note = (body: string, trusted = true, byYok = false): Note => ({
+const note = (body: string, trusted = true, byYok = false): PRComment => ({
   author: trusted ? "sam" : "eve",
   trusted,
   byYok,
@@ -31,8 +31,8 @@ const note = (body: string, trusted = true, byYok = false): Note => ({
   url: "https://github.com/vertexcover-io/web/pull/42#c1",
 });
 
-type Thread = Discussion["threads"][number];
-const thread = (path: string, comments: readonly Note[], resolved = false): Thread => ({
+type Thread = PRDiscussion["threads"][number];
+const thread = (path: string, comments: readonly PRComment[], resolved = false): Thread => ({
   path,
   line: 7,
   outdated: false,
@@ -48,14 +48,14 @@ const review = (body: string, trusted = true) => ({
   state: "COMMENTED",
 });
 
-const discussion = (parts: Partial<Discussion> = {}): Discussion => ({
+const discussion = (parts: Partial<PRDiscussion> = {}): PRDiscussion => ({
   threads: [],
   comments: [],
   reviews: [],
   ...parts,
 });
 
-const facts = (parts: Partial<Discussion>, hasConflicts = false) =>
+const facts = (parts: Partial<PRDiscussion>, hasConflicts = false) =>
   toFacts(pullRequest(), discussion(parts), hasConflicts);
 
 const bodies = (items: readonly { comments: readonly { body: string }[] }[]) =>

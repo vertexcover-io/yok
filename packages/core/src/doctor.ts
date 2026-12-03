@@ -10,7 +10,6 @@ import {
   createGit,
   type Exec,
   execWithTimeout,
-  type Fetch,
   fail,
   findConfigRoot,
   type ILogger,
@@ -120,30 +119,26 @@ const checkGhAuth = async (context: CheckContext): Promise<Outcome> => {
 // The host the config names; a config the doctor cannot read is reported by its own row.
 const checkGitHost = async (
   context: CheckContext,
-  fetch: Fetch | undefined,
   hasPrStep: boolean | undefined,
 ): Promise<Outcome> => {
   if (hasPrStep === false) return ok("this workflow opens no pull request");
   const config = await readConfig(context);
   if (!config.ok) return ok("skipped: the project config doesn't load; see orchestrate-config");
   if (config.value.config.gitHost === "github") return checkGhAuth(context);
-  const account = await bitbucketAccount(context.root, {
-    exec: context.exec,
-    ...(fetch === undefined ? {} : { fetch }),
-  });
+  const account = await bitbucketAccount(context.root, { exec: context.exec });
   return account.ok ? ok(`bitbucket: connected as ${account.value}`) : warn(account.error);
 };
 
 // Only a workflow with a pull request step needs the host; elsewhere (hasPrStep false) the row
 // makes no call, and with no workflow named (undefined) a missing host only warns.
-export const buildGitHostCheck = (fetch?: Fetch, hasPrStep?: boolean): Check => ({
+export const buildGitHostCheck = (hasPrStep?: boolean): Check => ({
   name: "git-host",
   optional: hasPrStep !== true,
   fix: [
     "on GitHub: install gh (brew install gh, apt install gh) and run gh auth login",
     "on Bitbucket: create an API token with Bitbucket scopes and set BITBUCKET_EMAIL and BITBUCKET_API_TOKEN in ~/.yok/.env",
   ],
-  run: (context) => checkGitHost(context, fetch, hasPrStep),
+  run: (context) => checkGitHost(context, hasPrStep),
 });
 
 const checkSamskara = async (context: CheckContext): Promise<Outcome> => {
@@ -247,7 +242,7 @@ export const builtInChecks = (
 ): readonly Check[] => [
   buildNotifierCheck(plan?.notifier, env),
   buildSamskaraCheck(plan?.samskara),
-  buildGitHostCheck(undefined, plan === undefined ? undefined : hasPrStep(plan.nodes)),
+  buildGitHostCheck(plan === undefined ? undefined : hasPrStep(plan.nodes)),
 ];
 
 export const CHECKS: readonly Check[] = [
