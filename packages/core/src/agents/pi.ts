@@ -1,24 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   type AgentResult,
   type Check,
   checkBinary,
   type Effort,
-  fail,
   type IAgentProvider,
   type ILogger,
   type ITerminal,
   type ITerminalHost,
   type LaunchOptions,
   noopLogger,
-  ok,
   type Result,
   type RunRequest,
   spawn,
 } from "@yok/sdk";
-import { devPluginDir, isCompiled, VERSION } from "@yok/sdk/internal";
+import { devPluginDir, VERSION } from "@yok/sdk/internal";
+import { piPluginCheck, piPluginDir } from "../plugin.ts";
 import {
   parseJsonAnswer,
   promptTerminal,
@@ -30,34 +28,14 @@ import {
 // pi's built-in tools that write a file and the input field that names it. Unlike Claude, pi
 // names the field `path` for both `edit` and `write`; the adapter in pi-hooks.ts maps them.
 export const PI_WRITE_TOOLS: ReadonlySet<string> = new Set(["edit", "write"]);
-// pi's tool that asks the person questions; yok ships it in the pi extension so a run can pause
-// for input exactly as Claude's AskUserQuestion does.
+// The question tool comes from a pi package such as rpiv-ask-user-question; yok only hooks its
+// calls, so the guards and the answer notice see them as they see Claude's AskUserQuestion.
 export const PI_QUESTION_TOOL = "ask_user_question";
 
-// How yok reaches the extension and skill it ships with pi. `pluginDir` is the yok plugin root:
-// the repo in a dev run, the installed plugin in a release. pi loads the extension from
-// `pi/yok-extension.ts` and the orchestrate skill from `skills/orchestrate` at launch.
-export const piExtensionPath = (pluginDir: string): string =>
-  join(pluginDir, "pi", "yok-extension.ts");
-export const piOrchestrateSkillPath = (pluginDir: string): string =>
-  join(pluginDir, "skills", "orchestrate");
-
-// pi reads extensions and skills from ~/.pi/agent (or $PI_HOME); a compiled yok ships its pi
-// extension and orchestrate skill into a versioned cache there, mirroring Claude's
-// ~/.claude/plugins/cache/yok/yok/<version> and Codex's ~/.codex equivalent. The dev run's
-// pluginDir is already the repo root (devPluginDir).
-export const piPluginRoot = (env: NodeJS.ProcessEnv): string | undefined => {
-  const repo = devPluginDir();
-  if (repo !== undefined) return repo;
-  return join(
-    env.PI_HOME || join(homedir(), ".pi", "agent"),
-    "plugins",
-    "cache",
-    "yok",
-    "yok",
-    VERSION,
-  );
-};
+// The yok plugin root: the repo in a dev run, the clone `yok plugin install --agent pi` made for
+// this version in a release. pi gets its extension and every skill under skills/ at launch.
+export const piPluginRoot = (env: NodeJS.ProcessEnv): string =>
+  devPluginDir() ?? piPluginDir(env, VERSION);
 
 // pi's thinking levels are the same words yok's Effort uses (low, medium, high, max), so the
 // effort passes straight through as --thinking.
@@ -73,12 +51,12 @@ export type PiArgOptions = Readonly<{
 export const piArgs = (options: PiArgOptions): string[] => {
   const pluginDir = options.pluginDir ?? piPluginRoot(process.env);
   return [
-    // Project trust: an unattended pane has no one to answer the trust prompt, and pi does not ask
-    // for approval on every tool call, so --approve is the only gate (see docs/pi-support.md).
+    // An unattended pane has no one to answer pi's project-trust prompt.
     "--approve",
-    ...(pluginDir !== undefined
-      ? ["--extension", piExtensionPath(pluginDir), "--skill", piOrchestrateSkillPath(pluginDir)]
-      : []),
+    "--extension",
+    join(pluginDir, "pi", "yok-extension.ts"),
+    "--skill",
+    join(pluginDir, "skills"),
     ...(options.model !== undefined ? ["--model", options.model] : []),
     ...(options.effort !== undefined ? ["--thinking", options.effort] : []),
     ...(options.systemPrompt !== undefined ? ["--append-system-prompt", options.systemPrompt] : []),
@@ -106,11 +84,14 @@ const orchestrateEnv = (orchestrateArgv: readonly string[] | undefined) =>
 // be linked, and pi's output carries no structured envelope (unlike Claude's -p or Codex's exec).
 const piRunArgs = <T>(request: RunRequest<T>): readonly string[] => [
   "--print",
+  "--approve",
   "--session-id",
   randomUUID(),
   ...(request.model !== undefined ? ["--model", request.model] : []),
   ...(request.effort !== undefined ? ["--thinking", request.effort] : []),
   ...(request.systemPrompt !== undefined ? ["--append-system-prompt", request.systemPrompt] : []),
+  // a prompt starting with - or @ would otherwise be read as an option or a file
+  "--",
   request.prompt,
 ];
 
@@ -220,26 +201,14 @@ export const piProvider = ({
 
   // pi has no usage-limit banner to read, so a limit reset time is never parsed; pi's own
   // auto-retry recovers from provider errors that pass, and the Stop hook's stuck detection
-  // covers the rest (see docs/pi-support.md, edge cases §5).
+  // covers the rest.
   const checks: readonly Check[] = [
     {
       name: "pi",
       fix: ["npm i -g @earendil-works/pi-coding-agent"],
       run: checkBinary(binary),
     },
-    {
-      name: "pi-plugin",
-      fix: ["yok plugin install --agent pi"],
-      run: async ({ root, exec }) => {
-        if (!isCompiled) return ok("dev: skills and extension come from this checkout");
-        // A release ships the extension and orchestrate skill beside the binary; `pi list` only
-        // confirms the runtime, since the extension is passed as --extension at launch.
-        const listed = await exec(binary, ["list"], root);
-        return listed.code === 0
-          ? ok("pi runtime ready")
-          : fail(`pi list failed: ${listed.stderr.slice(0, 200)}`);
-      },
-    },
+    piPluginCheck(piPluginDir(process.env, VERSION), VERSION),
   ];
 
   return {

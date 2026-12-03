@@ -40,7 +40,7 @@ const TranscriptEntrySchema = z.discriminatedUnion("kind", [
 const PiStopInputSchema = z.looseObject({
   session_id: NonEmptyStringSchema,
   last_assistant_message: z.string().optional(),
-  // pi reports no in-flight background tasks, so this is always false (see docs/pi-support.md).
+  // pi reports no in-flight background tasks, so this is always false.
   waiting_on_background: z.boolean().default(false),
   transcript: z.array(TranscriptEntrySchema).default([]),
 });
@@ -101,7 +101,8 @@ const PiPreToolUseInputSchema = z.looseObject({
   tool_input: z.looseObject({}).default({}),
   tool_call_id: NonEmptyStringSchema.optional(),
   cwd: z.string().optional(),
-  // the extension sets this when a sub-agent made the call, like Claude's agent_id.
+  // like Claude's agent_id; pi-subagents children load no yok extension, so the main session never
+  // sends it
   subagent: z.boolean().default(false),
 });
 
@@ -167,16 +168,49 @@ const PiPostToolUseInputSchema = z.looseObject({
   session_id: NonEmptyStringSchema,
   tool_name: NonEmptyStringSchema,
   tool_input: z.looseObject({}).default({}),
-  // the ask tool's result, carrying { answers, annotations } like Claude's AskUserQuestion.
+  // rpiv-ask-user-question's result details: one entry per answered question.
   tool_response: z.unknown().optional(),
   tool_call_id: NonEmptyStringSchema.optional(),
 });
+
+const PiAnswersSchema = z.looseObject({
+  answers: z.array(
+    z.looseObject({
+      question: z.string(),
+      answer: z.string().nullable(),
+      selected: z.array(z.string()).optional(),
+      notes: z.string().optional(),
+    }),
+  ),
+});
+
+// Turns the answer list into Claude's { answers, annotations } records, which toolResultAnswers
+// reads; a multi-select answer is its picked labels, then any typed text.
+const claudeShapedAnswers = (response: unknown): unknown => {
+  const parsed = PiAnswersSchema.safeParse(response);
+  if (!parsed.success) return response;
+  const { answers } = parsed.data;
+  return {
+    answers: Object.fromEntries(
+      answers.map(({ question, answer, selected = [] }) => [
+        question,
+        [...selected, ...(answer ? [answer] : [])].join(", "),
+      ]),
+    ),
+    annotations: Object.fromEntries(
+      answers.flatMap(({ question, notes }) => (notes ? [[question, { notes }]] : [])),
+    ),
+  };
+};
 
 const toToolResult = (input: z.infer<typeof PiPostToolUseInputSchema>): ToolResult => {
   if (input.tool_name !== PI_QUESTION_TOOL) return { kind: "other" };
   const asked = QuestionInputSchema.safeParse(input.tool_input);
   if (!asked.success) return { kind: "other" };
-  return toolResultAnswers(asked.data, input);
+  return toolResultAnswers(asked.data, {
+    tool_input: input.tool_input,
+    tool_response: claudeShapedAnswers(input.tool_response),
+  });
 };
 
 const piPostToolUse = (
@@ -203,14 +237,16 @@ const piPostToolUse = (
 // chooses which handlers run for each event, exactly as claudeSettings/claudeHooks do.
 export const piAdapter: AgentAdapter = {
   contextSteps: true,
+  // through the pi-subagents package's `subagent` tool (references/pi.md)
   subagents: true,
-  parallelSteps: true,
+  // pi cannot report background work to the stop hook, so steps run one at a time
+  parallelSteps: false,
   stop: piStop,
   preToolUse: piPreToolUse,
   postToolUse: piPostToolUse,
   sessionStart: piSessionStart,
   // No StopFailure: pi auto-retries provider errors that pass, and the Stop hook's stuck
-  // detection covers persistent failures (see docs/pi-support.md, edge cases §5).
+  // detection covers persistent failures.
 };
 
 // The handlers the extension registers, grouped like claudeHooks but shipped in the extension

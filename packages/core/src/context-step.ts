@@ -110,6 +110,8 @@ const isClaudeHeld = (screen: string): boolean => {
 };
 
 // pi queues a typed message and a respawn needs no empty input, so there is no idle to wait for.
+// A typed /compact is the exception: pi runs it at once, ending any turn still going. The helper
+// starts from the stop hook as pi settles, so in practice the turn is already over.
 const waitForIdle = (terminal: ITerminal, agent: AgentType): Promise<true> =>
   agent === "pi"
     ? Promise.resolve(true)
@@ -230,12 +232,13 @@ const waitForResumed = async (
   agent: AgentType,
 ): Promise<ResumeWait> => {
   const cap = Date.now() + RESUME_CAP_MS;
-  // pi's pane has no screen to read; the resume line is queued and the --resume skill's own
-  // `orchestrate resume` event is the only proof.
+  // pi's pane has no screen yok reads; the --resume skill's own `orchestrate resume` event is the
+  // only proof. pi queues a typed line rather than dropping it, so a slow resume is still-busy:
+  // typing the line again would resume the run twice.
   if (agent === "pi") {
     for (;;) {
       if (await isResumed(runs, runId, afterSeq)) return "resumed";
-      if (Date.now() >= cap) return "lost";
+      if (Date.now() >= cap) return "still-busy";
       await Bun.sleep(DONE_POLL_MS);
     }
   }
@@ -562,7 +565,7 @@ const resumeRun = async (
       if (wait === "still-busy") {
         return log.warn(
           { line, waitedS: RESUME_CAP_MS / 1000 },
-          "resume line not confirmed: Claude is still busy and may yet take it, so it is not typed again",
+          "resume line not confirmed: the agent is still busy and may yet take it, so it is not typed again",
         );
       }
       log.warn(

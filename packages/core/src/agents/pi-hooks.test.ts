@@ -19,7 +19,7 @@ const deps = {
 };
 
 const INTERACTION_OFF: SavedPolicies = {
-  values: { interaction: false },
+  values: { interaction: false, learning: true },
   sources: { interaction: "cli" },
 };
 const NO_SWITCHES = new Set<never>();
@@ -187,13 +187,37 @@ describe("piAdapter.preToolUse", () => {
 });
 
 describe("piAdapter.postToolUse", () => {
-  test("the person's answers are recorded", async () => {
+  test("the answers in rpiv-ask-user-question's result are recorded, multi-select and notes included", async () => {
     const { deps, events } = await openPiRun();
     const ask = JSON.stringify({
       session_id: "s1",
       tool_name: "ask_user_question",
-      tool_input: { questions: [{ question: "Which db?", options: [{ label: "Postgres" }] }] },
-      tool_response: { answers: { "Which db?": "Postgres" }, annotations: {} },
+      tool_input: {
+        questions: [
+          { question: "Which db?", options: [{ label: "Postgres" }] },
+          { question: "Which caches?", options: [{ label: "Redis" }, { label: "Memcached" }] },
+          { question: "Unanswered?", options: [{ label: "Yes" }] },
+        ],
+      },
+      tool_response: {
+        cancelled: false,
+        answers: [
+          {
+            questionIndex: 0,
+            question: "Which db?",
+            kind: "option",
+            answer: "Postgres",
+            notes: "v17",
+          },
+          {
+            questionIndex: 1,
+            question: "Which caches?",
+            kind: "multi",
+            answer: null,
+            selected: ["Redis", "Memcached"],
+          },
+        ],
+      },
       tool_call_id: "t1",
     });
     await piAdapter.postToolUse?.(ask, deps, answerNotice);
@@ -204,7 +228,10 @@ describe("piAdapter.postToolUse", () => {
       expect.objectContaining({
         agent: "pi",
         sessionId: "s1",
-        answers: [{ question: "Which db?", answer: "Postgres" }],
+        answers: [
+          { question: "Which db?", answer: "Postgres", notes: "v17" },
+          { question: "Which caches?", answer: "Redis, Memcached" },
+        ],
       }),
     ]);
   });

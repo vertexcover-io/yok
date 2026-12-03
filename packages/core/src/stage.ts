@@ -116,6 +116,7 @@ export const findPluginSkills = (
   const roots = [
     env.CLAUDE_CONFIG_DIR || join(home, ".claude"),
     env.CODEX_HOME || join(home, ".codex"),
+    env.PI_CODING_AGENT_DIR || join(home, ".pi", "agent"),
   ];
   const found = roots
     .map((root) => join(root, "plugins", "cache", "yok", "yok", version, "skills"))
@@ -123,7 +124,7 @@ export const findPluginSkills = (
   if (found !== undefined) return { ok: true, value: found };
   return {
     ok: false,
-    error: `the yok plugin ${version} is not installed; run: yok plugin install --agent claude (or --agent codex)`,
+    error: `the yok plugin ${version} is not installed; run: yok plugin install --agent claude (or --agent codex, or --agent pi)`,
   };
 };
 

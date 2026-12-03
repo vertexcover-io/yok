@@ -4,7 +4,7 @@ The skill that drives a `yok run`. It sits inside the agent session, asks the wo
 
 ## When it runs
 
-Nobody types it. `yok run WORKFLOW --prompt "…"` starts a Claude Code or Codex session with `YOK_RUN_ID` and `YOK_HOME` set, then sends `/yok:orchestrate --workflow PATH --inputs JSON` (Codex: `$orchestrate …`) as the first message. A resumed or replaced session receives `--resume RUN_NAME` instead and skips the init step.
+Nobody types it. `yok run WORKFLOW --prompt "…"` starts a Claude Code, Codex or pi session with `YOK_RUN_ID` and `YOK_HOME` set, then sends `/yok:orchestrate --workflow PATH --inputs JSON` (Codex: `$orchestrate …`, pi: `/skill:orchestrate …`) as the first message. A resumed or replaced session receives `--resume RUN_NAME` instead and skips the init step.
 
 ## What it does
 

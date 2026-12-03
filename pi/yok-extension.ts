@@ -139,21 +139,22 @@ export default function (pi: ExtensionAPI) {
 
   // A compaction completes in place, so its success is reported as the SessionStart source
   // "compact", which is how completeContextOnSessionStart knows a context node's compact is done.
-  pi.on("session_compact", (_event, ctx) => {
-    if (!inYokRun) return;
+  // Only a typed /compact is a context node's; pi's own threshold or overflow compactions are not.
+  pi.on("session_compact", (event, ctx) => {
+    if (!inYokRun || event.reason !== "manual") return;
     runHook("session-start", "link-session", { session_id: sessionIdOf(ctx), source: "compact" });
   });
 
   // A compact that could not happen (e.g. "Nothing to compact") completes the node as not applied,
   // so the run carries on in the fuller session instead of waiting out the helper's cap.
-  pi.on("session_compact_failed", (_event, ctx) => {
-    if (!inYokRun) return;
+  pi.on("session_compact_failed", (event, ctx) => {
+    if (!inYokRun || event.reason !== "manual") return;
     runHook("session-start", "link-session", { session_id: sessionIdOf(ctx), source: "compact-failed" });
   });
 
   // Stop: the end-of-turn boundary. The shared stop handlers decide whether the agent may settle;
   // any block keeps it going with the reason as its next message.
-  pi.on("agent_before_settle", (_event, ctx) => {
+  pi.on("agent_before_settle", (event, ctx) => {
     if (!inYokRun) return undefined;
     const transcript = entriesToTranscript(ctx.sessionManager.getEntries());
     const input = {
@@ -168,7 +169,11 @@ export default function (pi: ExtensionAPI) {
       if (block !== undefined) {
         return {
           continue: true,
-          entries: [{ type: "custom_message", customType: "yok", content: block.reason, display: true }],
+          // the returned list replaces the event's, so entries other extensions added are kept
+          entries: [
+            ...event.entries,
+            { type: "custom_message", customType: "yok", content: block.reason, display: true },
+          ],
         };
       }
     }
@@ -194,11 +199,11 @@ export default function (pi: ExtensionAPI) {
       tool_input: event.input,
       tool_call_id: event.toolCallId,
       cwd: ctx.cwd,
-      subagent: event.parentToolCallId !== undefined,
     };
+    // pi runs a call only when the handler's result has no `block: true`
     for (const handler of handlers) {
       const block = parseBlock(runHook("pre-tool-use", handler, input));
-      if (block !== undefined) return block;
+      if (block !== undefined) return { block: true, reason: block.reason };
     }
     return undefined;
   });
