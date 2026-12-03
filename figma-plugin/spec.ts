@@ -20,7 +20,7 @@ export const CONVENTIONS = {
   nodes:
     "Each screen's `frame` is its Figma node tree, with Figma's node types and property names. x and y are as Figma gives them: relative to the nearest ancestor that is not a GROUP or BOOLEAN_OPERATION, so a child of a group is placed like its group, not inside it. Hidden layers are left out.",
   icons:
-    "A layer made only of vector shapes is an icon: it keeps its position and size, points to its SVG with `icon`, and its children are left out. Its `fills` and `strokes` list the paints its shapes draw with, once each, so an instance recolored from its component keeps its colors. One with nothing to show, which Figma cannot draw, has no `icon`.",
+    "A layer made only of vector shapes is an icon: it keeps its position and size, points to its SVG with `icon`, and its children are left out. Its `fills` and `strokes` are the paint style's reference when every shape draws with that one style, and otherwise list the paints its shapes draw with, once each, so an instance recolored from its component keeps its colors. One with nothing to show, which Figma cannot draw, has no `icon`.",
   components:
     "An instance points to its component with `component`; `properties` holds the instance's component property values. Its children are listed too, overrides included.",
   flows:

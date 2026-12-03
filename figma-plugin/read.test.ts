@@ -928,6 +928,57 @@ test("an icon used in two colours writes each instance's colours on its node, wi
   expect(files.filter((path) => path.endsWith(".svg"))).toEqual(["assets/icons/Close.svg"]);
 });
 
+test("an icon whose shapes all draw with one paint style points to the style; shapes mixing styled and raw paints list the raw paints", async () => {
+  const ink = { id: "S:ink", type: "PAINT", name: "Icon/Ink", paints: [solid(0, 0, 0)] };
+  const path = (id: string, styleId: string, r: number) =>
+    fake({
+      id,
+      type: "VECTOR",
+      name: "Path",
+      fills: [solid(r, 0, 0)],
+      fillStyleId: styleId,
+      strokes: [solid(r, 0, 0)],
+      strokeStyleId: styleId,
+    });
+  const icon = (id: string, paths: Fake[]) =>
+    fake({ id, type: "GROUP", name: `Icon ${id}`, exportAsync: svgOf(id) }, paths);
+  const api = oneFile(
+    [
+      screen("1:1", [
+        icon("1:2", [path("1:2a", "S:ink", 0), path("1:2b", "S:ink", 0)]),
+        icon("1:3", [path("1:3a", "S:ink", 0), path("1:3b", "", 1)]),
+      ]),
+    ],
+    { getStyleByIdAsync: findById([ink]) },
+  );
+
+  const result = await exportDesign(
+    api,
+    [],
+    { file: () => {}, progress: () => {} },
+    "2026-12-03T10:00:00.000Z",
+  );
+
+  const spec = SpecSchema.parse(result.spec);
+  expect(
+    spec.screens[0]?.frame.children?.map(({ fills, strokes }) => ({ fills, strokes })),
+  ).toEqual([
+    { fills: "$colors/Icon/Ink", strokes: "$colors/Icon/Ink" },
+    {
+      fills: [
+        { type: "SOLID", color: "#000000" },
+        { type: "SOLID", color: "#FF0000" },
+      ],
+      strokes: [
+        { type: "SOLID", color: "#000000" },
+        { type: "SOLID", color: "#FF0000" },
+      ],
+    },
+  ]);
+  expect(spec.properties.colors).toEqual({ "Icon/Ink": "#000000" });
+  expect(danglingRefs(spec)).toEqual([]);
+});
+
 test("icon files whose names differ only in case get distinct files, for a case-insensitive disk", async () => {
   const icon = (id: string, name: string) =>
     fake({ id, type: "GROUP", name, exportAsync: svgOf(id) }, [vector(`${id}a`)]);

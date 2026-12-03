@@ -686,24 +686,43 @@ const distinct = (paints: readonly SpecPaint[]): SpecPaint[] => {
   return paints.filter((_, index) => keys.indexOf(keys[index] ?? "") === index);
 };
 
-// The paints an icon's shapes draw with, once each: an instance recoloured from its component
-// keeps its colours, though its SVG is the component's.
+type ShapePaints = Readonly<{ paints: readonly Paint[] | symbol; styleId: string | symbol }>;
+
+// The style's reference when every painted shape draws with one paint style; otherwise the
+// shapes' paints, once each, since a list of paints has no place for a reference.
+const sharedPaints = async (
+  shapes: readonly ShapePaints[],
+  context: Context,
+): Promise<string | SpecPaint[]> => {
+  const painted = shapes.filter(({ paints }) => typeof paints === "symbol" || paints.length > 0);
+  const styleIds = new Set(painted.map(({ styleId }) => styleId));
+  const [only] = styleIds;
+  const style =
+    styleIds.size === 1 && only !== undefined ? await styleRef(only, context) : undefined;
+  if (style !== undefined) return style;
+  return distinct((await mapInOrder(painted, ({ paints }) => readPaints(paints, context))).flat());
+};
+
+// What an icon's shapes draw with: an instance recoloured from its component keeps its colours,
+// though its SVG is the component's.
 const iconPaints = async (
   node: SceneNode,
   context: Context,
 ): Promise<Pick<SpecNode, "fills" | "strokes">> => {
   const shapes = shownTree(node);
-  const none = async (): Promise<SpecPaint[]> => [];
-  const fills = await mapInOrder(shapes, (s) =>
-    "fills" in s ? readPaints(s.fills, context) : none(),
+  const fills = await sharedPaints(
+    shapes.flatMap((s) => ("fills" in s ? [{ paints: s.fills, styleId: s.fillStyleId }] : [])),
+    context,
   );
-  const strokes = await mapInOrder(shapes, (s) =>
-    "strokes" in s ? readPaints(s.strokes, context) : none(),
+  const strokes = await sharedPaints(
+    shapes.flatMap((s) =>
+      "strokes" in s ? [{ paints: s.strokes, styleId: s.strokeStyleId }] : [],
+    ),
+    context,
   );
-  const [fillList, strokeList] = [distinct(fills.flat()), distinct(strokes.flat())];
   return {
-    ...(fillList.length > 0 ? { fills: fillList } : {}),
-    ...(strokeList.length > 0 ? { strokes: strokeList } : {}),
+    ...(fills.length > 0 ? { fills } : {}),
+    ...(strokes.length > 0 ? { strokes } : {}),
   };
 };
 
