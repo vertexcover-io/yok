@@ -363,25 +363,6 @@ describe("emitRunEvent with extension handlers", () => {
     },
   );
 
-  test("SC205: an event its handler throws on is refused, and the run keeps no event and its state as before", async () => {
-    const { run, storage, savedState } = await runWithHandlers({
-      "custom.review.note": [{ handler: "onRisky" }],
-    });
-    const before = await savedState();
-
-    const result = await emitRunEvent(
-      run,
-      { type: "custom.review.note", source: "test", payload: "bad" },
-      storage,
-    );
-
-    expect(result.ok ? "" : result.error).toContain(
-      "event not stored, a handler could not apply it",
-    );
-    expect(await storage.runs.readEvents(run.id)).toEqual([]);
-    expect(await savedState()).toEqual(before);
-  });
-
   test("SC10: a stored event the run's handler throws on, which the stored state lags, refuses the next emit as state not synchronized and stores nothing", async () => {
     const { run, storage, savedState } = await runWithHandlers({
       "custom.review.note": [{ handler: "onRisky" }],

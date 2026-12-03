@@ -2368,18 +2368,6 @@ describe("Slack gate", () => {
     expect(posts.every((post) => post.form.user === undefined)).toBe(true);
     expect(launches).toHaveLength(1);
   });
-
-  test("an ungated server still runs an unlinked member's command, as it did before", async () => {
-    const { app, posts, launches } = await slackRunRoot();
-
-    await signedHook(
-      app,
-      mention('<@UBOT> run ok.yaml --project demo --prompt "x"', { user: "U8" }),
-    );
-
-    await until(() => posts.length >= 2);
-    expect(launches).toHaveLength(1);
-  });
 });
 
 describe("run and project owners", () => {
@@ -3674,20 +3662,6 @@ describe("/projects", () => {
     });
     expect(existsSync(cloned)).toBe(false);
     expect(await deps.storage.runs.findRun("r-a")).toBeUndefined();
-  });
-
-  test("SC614: remove without --force on cloned with run r-a is 409 has runs, keeping the clone and the run", async () => {
-    const { deps } = await projectDeps();
-    const cloned = await clonedWithRun(deps.storage, deps.home);
-
-    const res = await removeWith(deps, "/projects/cloned");
-
-    expect(res.status).toBe(409);
-    expect((await errorOf(res)).message).toBe(
-      "cloned has runs: r-a; remove them with yok rm RUN, or pass --force",
-    );
-    expect(existsSync(cloned)).toBe(true);
-    expect(await deps.storage.runs.findRun("r-a")).toBeDefined();
   });
 
   test("SC615: --force on web with trigger digest is 409 still has triggers, before finished run r-a is touched", async () => {

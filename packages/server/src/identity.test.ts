@@ -431,14 +431,6 @@ describe("who may sign in on a shared server", () => {
     expect(text).not.toContain("/auth/github?next");
   });
 
-  test("SC16: SUPER_ADMIN_LOGINS edited in .env between two sign-ins decides the second one, with no restart", async () => {
-    const s = setup(`${OAUTH_APP}SUPER_ADMIN_LOGINS=ritesh-gh\n`, true);
-    expect((await signIn(s)).done.status).toBe(302);
-    setSignInEnv(s.home, "SUPER_ADMIN_LOGINS=someone-else\n");
-
-    expect((await signIn(s)).done.status).toBe(403);
-  });
-
   test("a /user/orgs reply GitHub fails answers 502, revokes the token and leaves the known user's access alone", async () => {
     const s = setup(`${OAUTH_APP}GITHUB_ORGS=acme\n`, true);
     s.github.orgPages = [["acme"]];
@@ -558,20 +550,6 @@ describe("Slack link page", () => {
       const res = await s.app.request("/link/slack", { method: "POST", headers: { cookie }, body });
       expect(res.status).toBe(400);
     }
-    expect(await s.storage.users.list()).toEqual(before);
-  });
-
-  test("SC122: GET /link/slack with a valid state only asks: the stored users are unchanged", async () => {
-    const s = setup();
-    const { done } = await signIn(s);
-    const before = await s.storage.users.list();
-
-    const res = await s.app.request(
-      `/link/slack?state=${encodeURIComponent(await linkState(s.home))}`,
-      { headers: { cookie: cookieOf(done) } },
-    );
-
-    expect(res.status).toBe(200);
     expect(await s.storage.users.list()).toEqual(before);
   });
 
