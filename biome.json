@@ -25,6 +25,8 @@
       "skills/test-duplicates/**",
       "skills/audit-sort/**",
       "skills/audit-publish/**",
+      "figma-plugin/**",
+      "!figma-plugin/dist",
       "*.json",
       "!packages/cli/src/sdk-types.json",
       "!packages/sdk/src/migrations",

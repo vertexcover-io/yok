@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { font: 12px system-ui, sans-serif; margin: 16px; color: var(--figma-color-text); }
+      h1 { font-size: 13px; margin: 0 0 8px; }
+      progress { width: 100%; }
+      button { margin-top: 12px; }
+      [hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <h1>Export designs for yok</h1>
+    <p id="scope">Reading the file…</p>
+    <button id="export" type="button" disabled>Export</button>
+    <div id="progress" hidden>
+      <p id="progress-text"></p>
+      <progress id="bar" value="0" max="1"></progress>
+    </div>
+    <div id="ready" hidden>
+      <p id="counts"></p>
+      <button id="save" type="button">Save zip</button>
+    </div>
+    <p id="error" hidden></p>
+    <!-- ui.js -->
+  </body>
+</html>
