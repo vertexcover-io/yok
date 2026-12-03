@@ -387,6 +387,8 @@ describe("tmuxHost against a real tmux", () => {
 
     expect(await show(withBar, "status")).toBe("status on");
     expect(await show(withBar, "status-interval")).toBe("status-interval 5");
+    // a dark bar, so the status line's green, yellow and red stay readable on it
+    expect(await show(withBar, "status-style")).toBe("status-style bg=colour236,fg=colour250");
     expect(await show(withBar, "status-right")).toContain("#('echo' 'it'");
     expect(await show(without, "status")).toBe("");
   });
