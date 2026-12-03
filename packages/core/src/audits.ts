@@ -4,7 +4,7 @@ import {
   FixResultsSchema,
   type GitHostDeps,
   type IGit,
-  type IGitHost,
+  type IPullRequests,
   type IStorage,
   type JsonValue,
   NonEmptyStringSchema,
@@ -180,7 +180,7 @@ export type AuditWork = Readonly<{
 
 // A merged, closed or unreadable PR takes no more commits; the run then opens a new one. Nor
 // does a fork's PR: its head name (often main) would be pushed to as a branch of origin.
-const readOpenBranch = async (host: IGitHost | null, url: string): Promise<string | null> => {
+const readOpenBranch = async (host: IPullRequests | null, url: string): Promise<string | null> => {
   const viewed = host === null ? null : await host.view(url);
   if (viewed?.ok !== true || viewed.value.fromFork) return null;
   return viewed.value.state === "open" ? viewed.value.branch : null;

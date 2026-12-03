@@ -13,8 +13,8 @@ import {
   diffPullRequest,
   emitRunEvent,
   type HookDeps,
-  type IGitHost,
   type ILogger,
+  type IPullRequests,
   type IStorage,
   type JsonValue,
   loadRunConfig,
@@ -888,14 +888,14 @@ const readStdinJson = async (): Promise<Result<JsonValue>> =>
 const PR_HELP = "the pull request's number in origin's repo, or its URL";
 
 // Every action opens the host from the checkout the command runs in.
-const withHost = async (work: (host: IGitHost) => Promise<Result<unknown>>): Promise<void> => {
+const withHost = async (work: (host: IPullRequests) => Promise<Result<unknown>>): Promise<void> => {
   const host = await openGitHost(process.cwd());
   if (!host.ok) return fail(host.error);
   printResult(await work(host.value));
 };
 
 // The pull request with whether it conflicts with its base and everything said on it.
-const viewDiscussion = async (host: IGitHost, pr: string): Promise<Result<unknown>> => {
+const viewDiscussion = async (host: IPullRequests, pr: string): Promise<Result<unknown>> => {
   try {
     const viewed = unwrap(await host.view(pr));
     const discussion = unwrap(await host.discussion(pr));

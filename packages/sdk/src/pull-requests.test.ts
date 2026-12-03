@@ -4,17 +4,18 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Exec } from "./check.ts";
+import { execWithTimeout } from "./process.ts";
 import {
+  bitbucketAccount,
   callBitbucket,
   checkoutPullRequest,
-  type IGitHost,
+  type IPullRequests,
   openGitHost,
   openGitHostForUrl,
   parseBitbucketRemote,
   pullRequestConflicts,
   readBitbucketAuth,
-} from "./git-host.ts";
-import { execWithTimeout } from "./process.ts";
+} from "./pull-requests.ts";
 import { createState } from "./state.ts";
 import { memoryStorage } from "./storage.ts";
 
@@ -163,6 +164,75 @@ const openBitbucket = async (answer: (method: string, path: string, body: unknow
   return { host: host.value, sent: bitbucket.sent };
 };
 
+describe("bitbucketAccount", () => {
+  const answering = (status: number, body: unknown) => async (): Promise<Response> =>
+    new Response(JSON.stringify(body), { status });
+  const ORIGIN = "git@bitbucket.org:ws/repo.git";
+
+  test.each<[string, boolean, string, () => Promise<Response>, RegExp]>([
+    [
+      "no token says Bitbucket isn't connected",
+      false,
+      ORIGIN,
+      answering(200, { nickname: "aks" }),
+      /Bitbucket isn't connected for this project/,
+    ],
+    [
+      "a token Bitbucket answers 401 on was rejected",
+      true,
+      ORIGIN,
+      answering(401, {}),
+      /Bitbucket rejected the token.*BITBUCKET_API_TOKEN/,
+    ],
+    [
+      "an accepted token is the account's nickname",
+      true,
+      ORIGIN,
+      answering(200, { nickname: "aks", display_name: "A" }),
+      /^connected as aks$/,
+    ],
+    [
+      "an accepted token with only a display name is that name",
+      true,
+      ORIGIN,
+      answering(200, { display_name: "Aman K" }),
+      /^connected as Aman K$/,
+    ],
+    [
+      "an accepted token with no name in the reply is your account",
+      true,
+      ORIGIN,
+      answering(200, {}),
+      /^connected as your account$/,
+    ],
+    [
+      "an unreachable Bitbucket can be retried",
+      true,
+      ORIGIN,
+      () => Promise.reject(new Error("connect ECONNREFUSED")),
+      /Bitbucket didn't answer.*can be retried/,
+    ],
+    [
+      "an origin off Bitbucket gives the remote message",
+      true,
+      "git@github.com:o/r.git",
+      answering(200, { nickname: "aks" }),
+      /git remote origin points somewhere else/,
+    ],
+  ])("SC11: %s", async (label, token, origin, fetch, expected) => {
+    const repo = makeRepo("gitHost: bitbucket\n");
+    execFileSync("git", ["remote", "add", "origin", origin], { cwd: repo });
+    const home = tempDir();
+    if (token) {
+      writeFileSync(join(home, ".env"), "BITBUCKET_EMAIL=a@b.c\nBITBUCKET_API_TOKEN=tok\n");
+    }
+    const account = await bitbucketAccount(repo, { home, fetch });
+    const said = account.ok ? `connected as ${account.value}` : account.error;
+    expect(said).toMatch(expected);
+    if (label.startsWith("no token")) expect(said).toContain(join(home, ".env"));
+  });
+});
+
 describe("Bitbucket host", () => {
   test("SC3: open creates the pull request, then a second open updates the same one", async () => {
     let listed: unknown[] = [];
@@ -280,7 +350,7 @@ describe("Bitbucket host", () => {
     if (!posted.ok) throw new Error(posted.error);
     expect(posted.value).toBe(link);
     expect(sent.map((request) => request.body)).toEqual([
-      { content: { raw: "[//]: # (yok:pr-reply)\nDone" }, ...parent },
+      { content: { raw: "[yok]: Done" }, ...parent },
     ]);
   });
 
@@ -380,7 +450,7 @@ describe("GitHub host", () => {
       expect(posted.value).toBe(url);
       expect(calls).toHaveLength(1);
       expect(calls[0]?.args).toMatch(call);
-      expect(calls[0]?.body).toBe("<!-- yok:pr-reply -->\nDone");
+      expect(calls[0]?.body).toBe("[yok]: Done");
     },
   );
 });
@@ -564,10 +634,7 @@ describe("GitHub discussion", () => {
     },
   });
   const conversation = {
-    comments: [
-      ghNote("owner", "OWNER", "please rename"),
-      ghNote("bot", "NONE", "<!-- yok:pr-reply -->\nDone"),
-    ],
+    comments: [ghNote("owner", "OWNER", "please rename"), ghNote("bot", "NONE", "[yok]: Done")],
     reviews: [
       {
         author: { login: "lee" },
@@ -651,7 +718,7 @@ describe("Bitbucket discussion", () => {
     bbComment(5, { parent: { id: 2 }, deleted: true }),
     bbComment(6, { parent: { id: 5 } }),
     bbComment(7, { user: stranger }),
-    bbComment(8, { content: { raw: "[//]: # (yok:pr-reply)\nDone" } }),
+    bbComment(8, { content: { raw: "[yok]: Done" } }),
   ];
   // Bitbucket answering the two comment pages and each membership lookup with memberStatus(uuid)
   const openDiscussion = async (
@@ -794,8 +861,8 @@ describe("conflicts and checkout through git", () => {
   const fakeHost = (
     seed: string,
     fromFork = false,
-    name: IGitHost["name"] = "github",
-  ): IGitHost => {
+    name: IPullRequests["name"] = "github",
+  ): IPullRequests => {
     const fail = async () => ({ ok: false as const, error: "unused" });
     return {
       name,

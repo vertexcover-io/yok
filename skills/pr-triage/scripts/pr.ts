@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 import {
-  type Discussion,
+  type PRDiscussion,
   type GitHostDeps,
   NonEmptyStringSchema,
-  type Note,
+  type PRComment,
   openGitHost,
   type PullRequest,
   pullRequestConflicts,
@@ -54,13 +54,13 @@ const TRIGGER = /^[/@]yok(\s|$)/i;
 const isWork = (item: Readonly<{ byYok: boolean; body: string }>): boolean =>
   !item.byYok && !TRIGGER.test(item.body);
 
-const note = ({ author, body, url }: Note) => ({ author, body, url });
+const note = ({ author, body, url }: PRComment) => ({ author, body, url });
 
 // What triage reads: open threads only, yok's own replies and /yok triggers left out, reviews
 // that say something. A trigger is another run's request, so a thread one started and a review
 // summary that is one are left out too. Only someone who can start a run sets its work: a thread
 // counts once one of them has commented in it, and everything else goes to fromOthers.
-export const toFacts = (pr: PullRequest, discussion: Discussion, hasConflicts: boolean) => {
+export const toFacts = (pr: PullRequest, discussion: PRDiscussion, hasConflicts: boolean) => {
   const open = discussion.threads
     .filter((thread) => !thread.resolved)
     .filter((thread) => thread.comments[0] === undefined || isWork(thread.comments[0]))
