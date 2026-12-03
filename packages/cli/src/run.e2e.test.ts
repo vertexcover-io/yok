@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { DoctorJsonSchema } from "@yok/core";
+import { answerClaudeDialogs, DoctorJsonSchema } from "@yok/core";
 import { VERSION } from "@yok/sdk/internal";
 import { readPort } from "@yok/server";
 import { savedRun, savedRuns, savedState } from "./test-runs.ts";
@@ -1909,7 +1909,11 @@ describe("yok --remote beside a local server", () => {
     async () => {
       const repo = makeRepo();
       const server = makeEnv();
-      expect(yok(repo, server.env, "project", "add", "web", "--path", repo).code).toBe(0);
+      // The run's reply carries the server's doctor warnings to stderr, so the server gets a
+      // Claude config whose first-run dialogs are already answered.
+      const env = { ...server.env, CLAUDE_CONFIG_DIR: mkdtempSync(join(tmpdir(), "yok-claude-")) };
+      await answerClaudeDialogs(env);
+      expect(yok(repo, env, "project", "add", "web", "--path", repo).code).toBe(0);
       const proxy = bearerProxy(readPort(server.home) ?? 0);
 
       const remote = await remoteYok(proxy, [
@@ -1931,7 +1935,7 @@ describe("yok --remote beside a local server", () => {
       });
       expect(hasNoServer(remote.home)).toBe(true);
 
-      stopServer(repo, server.env);
+      stopServer(repo, env);
     },
     TIMEOUT_MS,
   );
