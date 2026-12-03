@@ -272,32 +272,35 @@ const zipRecord = (zip: Buffer, at: number) => {
 
 type ZipRecord = Omit<ReturnType<typeof zipRecord>, "next">;
 
-// Every file entry's record, checked from the central directory alone: nothing is inflated, so a
-// zip can be judged by its names and declared sizes before any of its bytes are unpacked.
-export const zipDirectory = (zip: Buffer): readonly ZipRecord[] => {
+// Every file entry's record, read from the central directory alone: nothing is inflated, so a
+// zip can be judged by its names before any of its bytes are unpacked.
+const zipDirectory = (zip: Buffer): readonly ZipRecord[] => {
   const end = zip.lastIndexOf(ZIP_END);
   if (end < 0 || end + 22 > zip.length) throw new Error("not a zip file");
   const records: ZipRecord[] = [];
   let at = zip.readUInt32LE(end + 16);
-  let unpacked = 0;
   for (let left = zip.readUInt16LE(end + 10); left > 0; left -= 1) {
     const { next, ...record } = zipRecord(zip, at);
-    const { method, packed, size, path } = record;
-    if (method !== 0 && method !== 8) {
-      throw new Error(`${path}: zip method ${method} is not supported`);
-    }
-    // A stored entry is sliced by its packed size, so its declared size must match to be capped.
-    if (method === 0 && packed !== size) {
-      throw new Error(
-        `${path}: a stored entry's sizes differ (${packed} packed, ${size} declared)`,
-      );
-    }
-    unpacked += size;
-    if (unpacked > MAX_UNPACKED_BYTES) throw new Error("the zip unpacks to more than 2 GiB");
-    if (!path.endsWith("/")) records.push(record);
+    if (!record.path.endsWith("/")) records.push(record);
     at = next;
   }
   return records;
+};
+
+// What yok unpacks, judged by declared sizes: stored and deflated entries, 2 GiB in all.
+const checkUnpackable = (records: readonly ZipRecord[]): void => {
+  const bad = records.find(({ method }) => method !== 0 && method !== 8);
+  if (bad !== undefined) throw new Error(`${bad.path}: zip method ${bad.method} is not supported`);
+  // A stored entry is sliced by its packed size, so its declared size must match to be capped.
+  const uneven = records.find(({ method, packed, size }) => method === 0 && packed !== size);
+  if (uneven !== undefined) {
+    throw new Error(
+      `${uneven.path}: a stored entry's sizes differ (${uneven.packed} packed, ${uneven.size} declared)`,
+    );
+  }
+  if (records.reduce((total, { size }) => total + size, 0) > MAX_UNPACKED_BYTES) {
+    throw new Error("the zip unpacks to more than 2 GiB");
+  }
 };
 
 const inflateEntry = (zip: Buffer, { method, packed, size, local }: ZipRecord): Buffer => {
@@ -306,8 +309,11 @@ const inflateEntry = (zip: Buffer, { method, packed, size, local }: ZipRecord): 
   return method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) });
 };
 
-export const readZip = (zip: Buffer): readonly ZipEntry[] =>
-  zipDirectory(zip).map((record) => ({ path: record.path, data: inflateEntry(zip, record) }));
+export const readZip = (zip: Buffer): readonly ZipEntry[] => {
+  const records = zipDirectory(zip);
+  checkUnpackable(records);
+  return records.map((record) => ({ path: record.path, data: inflateEntry(zip, record) }));
+};
 
 const isSafePath = (path: string): boolean =>
   path.split("/").every((part) => SafeFilenameSchema.safeParse(part).success);
@@ -343,10 +349,12 @@ const EXPORT_FILE =
   /^[^/]+\/(spec\.yaml|DEV_NOTES\.md|screens\/[^/]+\.png|assets\/icons\/[^/]+\.svg|assets\/images\/[^/]+\.(png|jpg|gif|webp|bin))$/;
 
 // A Figma design export holds one folder: spec.yaml, screens/, assets/ and DEV_NOTES.md. null for
-// a zip with no FOLDER/spec.yaml, which is some other attachment. Only spec.yaml is inflated here.
+// a zip with no FOLDER/spec.yaml, which is some other attachment, judged before any check on how
+// its entries are packed. Only spec.yaml is inflated here.
 const checkDesignZip = (zip: Buffer): Omit<DesignZip, "path"> | null => {
   const records = zipDirectory(zip);
   if (!records.some((record) => /^[^/]+\/spec\.yaml$/.test(record.path))) return null;
+  checkUnpackable(records);
   const roots = [...new Set(records.map((record) => record.path.split("/")[0] ?? ""))];
   const [root] = roots;
   if (roots.length !== 1 || root === undefined || !records.every((r) => isSafePath(r.path))) {

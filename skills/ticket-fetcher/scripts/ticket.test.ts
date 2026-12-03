@@ -765,6 +765,41 @@ describe("writeDesignIndex", () => {
     expect(result).toEqual({ index: null, mockups: [], figma: [], spec: null, exports: [] });
   });
 
+  test("ticket zips with no FOLDER/spec.yaml in a zip method or size yok does not unpack are left alone; passed with --zip they are refused", async () => {
+    const bzip2 = zipOf({ "logs/server.log": Buffer.from("boom") });
+    bzip2.writeUInt16LE(12, centralDirectory(bzip2) + 10);
+    const huge = declaring({ "dump/core": Buffer.from("x") }, [3 * 1024 ** 3]);
+    const list = png(1440);
+    arrange(
+      { "list.png": list, "logs.zip": bzip2, "dump.zip": huge },
+      {
+        assets: [
+          recorded("list.png", "image/png", list),
+          recorded("logs.zip", "application/zip", bzip2, "log"),
+          recorded("dump.zip", "application/zip", huge, "log"),
+        ],
+      },
+    );
+
+    const result = await writeDesignIndex(ticketDir, designDir, []);
+    const refused = await Promise.all(
+      ["logs.zip", "dump.zip"].map(async (name) =>
+        String(
+          await writeDesignIndex(null, designDir, [], [join(ticketDir, name)]).catch(
+            (e: unknown) => e,
+          ),
+        ),
+      ),
+    );
+
+    expect(tableRows()).toEqual(["|  | `design/list.png` | 1440 | attachment `list.png` |  |"]);
+    expect(result.exports).toEqual([]);
+    expect(refused.map((error) => error.includes("not a Figma design export"))).toEqual([
+      true,
+      true,
+    ]);
+  });
+
   test("two zips that together declare more than 2 GiB are refused before either is written", async () => {
     const big = (root: string) =>
       declaring(
