@@ -21,7 +21,7 @@ If no, **stop**: name the barrier from the table and suggest the refactoring tha
 
 | Problem | Why It's Hard to Test | Refactoring Direction |
 |---------|----------------------|----------------------|
-| Hidden dependencies (constructors create collaborators) | Can't substitute dependencies | Inject via constructor/function parameters |
+| Hidden dependencies (constructors create collaborators) | Can't substitute dependencies | Inject via a parameter of the function that uses it |
 | Global state or singletons | Tests interfere with each other | Pass state explicitly; dependency injection |
 | Large functions doing many things | Too many scenarios to cover | Extract smaller, single-purpose functions |
 | Deep inheritance hierarchies | Unclear what behavior belongs where | Favor composition over inheritance |
@@ -247,6 +247,10 @@ resort: let it run unless it reaches a boundary you cannot afford.
 **The practical test — delete the mock and run it.** If it now fails because of a network call,
 a spawned process, a file write, or a wall-clock read, that is a boundary: mock it. If it fails
 because of your own logic, you were mocking above the line.
+
+**Hand the fake only to the function that touches the boundary**, and test its edge cases
+there. The layers above take no test-only parameters: test them in one or two full-stack tests
+that stub the boundary for the whole test.
 
 ### Asserting across a boundary
 
