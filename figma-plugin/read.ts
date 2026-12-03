@@ -70,11 +70,13 @@ export const mapInOrder = async <T, R>(
 };
 
 const topFrames = (parent: PageNode | SectionNode): readonly FrameNode[] =>
-  parent.children.flatMap((child) => {
-    if (child.type === "FRAME") return child.visible ? [child] : [];
-    if (child.type === "SECTION") return topFrames(child);
-    return [];
-  });
+  parent.type === "SECTION" && !parent.visible
+    ? []
+    : parent.children.flatMap((child) => {
+        if (child.type === "FRAME") return child.visible ? [child] : [];
+        if (child.type === "SECTION") return topFrames(child);
+        return [];
+      });
 
 const isContainerOfScreens = (node: BaseNode | null): boolean =>
   node?.type === "PAGE" || node?.type === "SECTION";

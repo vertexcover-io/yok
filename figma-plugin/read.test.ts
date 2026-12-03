@@ -132,6 +132,18 @@ describe("SC4: the whole file is exported when nothing is selected, and only the
     expect((await screenIds((nodes) => [nodes.label])).screens).toEqual(["F4"]);
   });
 
+  test("a hidden section's frames are no screens, though each frame is visible itself", async () => {
+    const file = fileFixture();
+    const nested = file.nodes.s.children?.find((child) => child.id === "2:2");
+    if (nested !== undefined) nested.visible = false;
+    const names = async (selection: Fake[]) =>
+      (await findScreens(file.api, asNodes(selection))).screens.map((frame) => frame.name);
+
+    expect(await names([])).toEqual(["F1", "F2", "F4"]);
+    expect(await names([file.nodes.s])).toEqual(["F2"]);
+    expect(await names(nested === undefined ? [] : [nested])).toEqual([]);
+  });
+
   test("a frame selected with its own section: each screen once", async () => {
     expect((await screenIds((nodes) => [nodes.f2, nodes.s])).screens).toEqual(["F2", "F3"]);
   });
