@@ -71,6 +71,10 @@ const start = (): void => {
   const exportButton = element("export", HTMLButtonElement);
   // A second Export while one runs would mix two exports' files in one zip.
   let running = false;
+  let screens = 0;
+  const allowExport = (): void => {
+    exportButton.disabled = running || screens === 0;
+  };
   exportButton.onclick = () => {
     running = true;
     exportButton.disabled = true;
@@ -87,7 +91,8 @@ const start = (): void => {
       element("scope", HTMLElement).textContent = message.whole
         ? `This will export the whole file: ${message.pages} pages, ${message.screens} screens.`
         : `This will export the selection: ${message.screens} screens.`;
-      exportButton.disabled = running || message.screens === 0;
+      screens = message.screens;
+      allowExport();
     }
     if (message.type === "progress") {
       element("progress-text", HTMLElement).textContent =
@@ -106,13 +111,13 @@ const start = (): void => {
       element("ready", HTMLElement).hidden = false;
       element("save", HTMLElement).onclick = () => save(`${message.root}.zip`, zip);
       running = false;
-      exportButton.disabled = false;
+      allowExport();
     }
     if (message.type === "error") {
       element("error", HTMLElement).textContent = `Export failed: ${message.message}`;
       element("error", HTMLElement).hidden = false;
       running = false;
-      exportButton.disabled = false;
+      allowExport();
     }
   };
 };

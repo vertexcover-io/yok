@@ -236,6 +236,29 @@ describe("dist/ui.html in a browser", () => {
     );
   });
 
+  test("a selection with no screens made during an export leaves Export off after it ends, done or failed", async () => {
+    for (const end of [
+      { type: "done", root: "Logo-Maker", spec, notes: "" },
+      { type: "error", message: "exportAsync failed" },
+    ]) {
+      await open();
+      await send({ type: "scope", whole: true, pages: 1, screens: 3 });
+      await page.waitForFunction(
+        () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
+      );
+      await page.click("#export");
+      await send({ type: "scope", whole: false, pages: 1, screens: 0 });
+      await send({ type: "start", root: "Logo-Maker" });
+
+      await send(end);
+      await page.waitForSelector(
+        end.type === "done" ? "#ready:not([hidden])" : "#error:not([hidden])",
+      );
+
+      expect(await page.locator("#export").isDisabled()).toBe(true);
+    }
+  });
+
   test("a retry after a failed export clears the error and starts the progress bar again", async () => {
     await open();
     await send({ type: "scope", whole: true, pages: 1, screens: 2 });
