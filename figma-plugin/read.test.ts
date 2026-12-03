@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { NodeSchema, SpecSchema } from "./format.ts";
-import { exportDesign, findScreens, newCollect, readNode } from "./read.ts";
+import { exportDesign, findScreens, mapInOrder, newCollect, readNode } from "./read.ts";
 import { danglingRefs } from "./spec.ts";
 
 // Plain objects shaped like Figma nodes; each child gets its parent, as Figma's own nodes do, and
@@ -95,6 +95,16 @@ const fileFixture = () => {
   const root = fake({ id: "0:0", type: "DOCUMENT", name: "Logo Maker" }, [pageA, pageB]);
   return { api: asApi({ root }), exports, loads, nodes: { f1, f2, f3, f4, s, c, label } };
 };
+
+test("mapInOrder reads one item after another, in order, and takes time in step with the item count", async () => {
+  const items = Array.from({ length: 50_000 }, (_, index) => index);
+  const started = performance.now();
+
+  const read = await mapInOrder(items, async (item) => item * 2);
+
+  expect(performance.now() - started).toBeLessThan(1000);
+  expect(read).toEqual(items.map((item) => item * 2));
+});
 
 describe("SC4: the whole file is exported when nothing is selected, and only the selection otherwise", () => {
   const screenIds = async (pick: (nodes: ReturnType<typeof fileFixture>["nodes"]) => Fake[]) => {

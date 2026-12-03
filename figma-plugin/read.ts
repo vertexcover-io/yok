@@ -63,11 +63,11 @@ type Found = Readonly<{
 export const mapInOrder = async <T, R>(
   items: readonly T[],
   read: (item: T) => Promise<R>,
-): Promise<R[]> =>
-  items.reduce<Promise<R[]>>(
-    async (done, item) => [...(await done), await read(item)],
-    Promise.resolve([]),
-  );
+): Promise<R[]> => {
+  const results: R[] = [];
+  for (const item of items) results.push(await read(item));
+  return results;
+};
 
 const topFrames = (parent: PageNode | SectionNode): readonly FrameNode[] =>
   parent.children.flatMap((child) => {
