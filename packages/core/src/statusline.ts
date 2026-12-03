@@ -41,8 +41,10 @@ const TMUX_STYLES: Readonly<Record<string, string>> = {
 
 // tmux's status bar shows color codes as text, so its line carries tmux styles instead; a literal
 // # would start a style, so it is doubled.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
+const COLOR_CODE = /\x1b\[\d+m/g;
 export const toTmuxStyles = (line: string): string =>
-  line.replaceAll("#", "##").replace(/\x1b\[\d+m/g, (code) => TMUX_STYLES[code] ?? "");
+  line.replaceAll("#", "##").replace(COLOR_CODE, (code) => TMUX_STYLES[code] ?? "");
 
 const parseInput = (stdin: string): StatuslineInput => {
   const json = parseJson(stdin);
