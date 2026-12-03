@@ -58,16 +58,25 @@ const element = <T extends HTMLElement>(id: string, kind: new () => T): T => {
   return found;
 };
 
-const save = (name: string, chunks: readonly Uint8Array[]): void => {
-  const parts = chunks.map((chunk) => new Uint8Array(chunk));
+const zipUrl = (chunks: readonly Uint8Array[]): string =>
+  URL.createObjectURL(
+    new Blob(
+      chunks.map((chunk) => new Uint8Array(chunk)),
+      { type: "application/zip" },
+    ),
+  );
+
+const save = (name: string, url: string): void => {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob(parts, { type: "application/zip" }));
+  link.href = url;
   link.download = name;
   link.click();
 };
 
 const start = (): void => {
   let stream: ZipStream | null = null;
+  // The finished zip, held once however often it is saved, and let go when the next export starts.
+  let saved: string | null = null;
   const exportButton = element("export", HTMLButtonElement);
   // A second Export while one runs would mix two exports' files in one zip.
   let running = false;
@@ -100,16 +109,22 @@ const start = (): void => {
       element("bar", HTMLProgressElement).value =
         message.total === 0 ? 1 : message.done / message.total;
     }
-    if (message.type === "start") stream = openZip(message.root);
+    if (message.type === "start") {
+      if (saved !== null) URL.revokeObjectURL(saved);
+      saved = null;
+      stream = openZip(message.root);
+    }
     if (message.type === "file" && stream !== null) addToZip(stream, message.path, message.data);
     if (message.type === "done" && stream !== null) {
       const { paths } = stream;
-      const zip = closeZip(stream, message.spec, message.notes);
+      const url = zipUrl(closeZip(stream, message.spec, message.notes));
+      saved = url;
+      stream = null;
       element("counts", HTMLElement).textContent =
         `Export ready: ${countFiles(paths, "screens/")} screens, ${countFiles(paths, "assets/icons/")} icons, ${countFiles(paths, "assets/images/")} images.`;
       element("progress", HTMLElement).hidden = true;
       element("ready", HTMLElement).hidden = false;
-      element("save", HTMLElement).onclick = () => save(`${message.root}.zip`, zip);
+      element("save", HTMLElement).onclick = () => save(`${message.root}.zip`, url);
       running = false;
       allowExport();
     }

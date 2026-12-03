@@ -304,4 +304,48 @@ describe("dist/ui.html in a browser", () => {
     expect(download.suggestedFilename()).toBe("Logo-Maker.zip");
     expect(strFromU8(entries["Logo-Maker/DEV_NOTES.md"] ?? new Uint8Array())).toBe("# Dev notes\n");
   });
+
+  test("Save clicked twice holds one copy of the zip, and the next export lets that copy go", async () => {
+    await open();
+    await page.evaluate(() => {
+      const made: string[] = [];
+      const freed: string[] = [];
+      const create = URL.createObjectURL.bind(URL);
+      const revoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => {
+        const url = create(blob);
+        made.push(url);
+        return url;
+      };
+      URL.revokeObjectURL = (url) => {
+        freed.push(url);
+        revoke(url);
+      };
+      Object.assign(window, { made, freed });
+    });
+    const urls = () =>
+      page.evaluate(() => ({
+        made: Reflect.get(window, "made"),
+        freed: Reflect.get(window, "freed"),
+      }));
+    await send({ type: "scope", whole: true, pages: 1, screens: 1 });
+    await page.waitForFunction(
+      () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
+    );
+    await page.click("#export");
+    await send({ type: "start", root: "Logo-Maker" });
+    await send({ type: "done", root: "Logo-Maker", spec, notes: "" });
+    await page.waitForSelector("#ready:not([hidden])");
+
+    for (const _ of [1, 2]) {
+      await Promise.all([page.waitForEvent("download"), page.click("#save")]);
+    }
+    const saved = await urls();
+    expect(saved.made).toHaveLength(1);
+    await page.click("#export");
+    await send({ type: "start", root: "Logo-Maker" });
+    await page.waitForFunction(() => Reflect.get(window, "freed").length > 0);
+
+    expect((await urls()).freed).toEqual(saved.made);
+  });
 });
