@@ -194,13 +194,11 @@ const readLinks = async (
   screens: readonly FrameNode[],
   api: PluginAPI,
 ): Promise<Spec["flows"]["links"]> => {
-  const linked = screens.flatMap((screen) =>
-    [screen, ...screen.findAll((node) => "reactions" in node && node.reactions.length > 0)].map(
-      (node) => ({ screen, node }),
+  // Visible layers only: a hidden layer is left out of its screen's tree, so its links are too.
+  const reactions = screens.flatMap((screen) =>
+    shownTree(screen).flatMap((node) =>
+      "reactions" in node ? node.reactions.map((reaction) => ({ screen, node, reaction })) : [],
     ),
-  );
-  const reactions = linked.flatMap(({ screen, node }) =>
-    "reactions" in node ? node.reactions.map((reaction) => ({ screen, node, reaction })) : [],
   );
   return mapInOrder(reactions, async ({ screen, node, reaction }) => ({
     screen: screen.id,

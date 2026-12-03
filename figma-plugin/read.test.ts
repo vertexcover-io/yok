@@ -1343,6 +1343,24 @@ test("SC22: every prototype link on the exported screens is in flows, with its d
   expect(spec.flows.starts).toEqual([{ name: "Onboarding", screen: "1:1" }]);
 });
 
+test("a prototype link on a hidden layer, or on a layer under a hidden group, is not in flows", async () => {
+  const back = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }];
+  const hiddenBox = box("1:2", { fills: [], visible: false, reactions: back });
+  const inHiddenGroup = box("1:4", { fills: [], reactions: back });
+  const group = fake({ id: "1:3", type: "GROUP", name: "Menu", visible: false }, [inHiddenGroup]);
+  const shown = box("1:5", { fills: [], reactions: back });
+  const api = oneFile([screen("1:1", [hiddenBox, group, shown])]);
+
+  const result = await exportDesign(
+    api,
+    [],
+    { file: () => {}, progress: () => {} },
+    "2026-12-03T10:00:00.000Z",
+  );
+
+  expect(result.spec.flows.links.map((link) => link.node)).toEqual(["1:5"]);
+});
+
 test("SC23: a file with no prototype links still exports, with empty flows", async () => {
   const file = fileFixture();
 
