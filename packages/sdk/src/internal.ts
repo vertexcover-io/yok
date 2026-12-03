@@ -1,6 +1,38 @@
 // The engine's side of the sdk: core, server and cli import these. Extension code uses
 // @yok/sdk; a skill script never imports this file.
 export {
+  AUDIT_CLICK_TYPES,
+  AUDIT_RUN_START_TYPES,
+  type AuditAwaitingOutcome,
+  type AuditFix,
+  type AuditFixPatch,
+  AuditFixPatchSchema,
+  type AuditMetric,
+  AuditMetricSchema,
+  type AuditName,
+  type AuditPendingWork,
+  type AuditRecord,
+  type AuditReport,
+  AuditReportSchema,
+  type AuditResult,
+  type AuditResultEvent,
+  type AuditResultEventDraft,
+  AuditResultEventDraftSchema,
+  AuditResultEventSchema,
+  AuditResultSchema,
+  type AuditRun,
+  type AuditRunFilter,
+  AuditRunSchema,
+  type AuditStart,
+  AuditStartSchema,
+  type MetricInfo,
+  TEST_AUDIT_METRIC_NAMES,
+  TEST_AUDIT_METRICS,
+  TEST_AUDIT_PROBLEM_TYPES,
+  type TestAuditMetric,
+  type TestAuditProblemType,
+} from "./audits.ts";
+export {
   type AgentReply,
   type Comment,
   CommentSchema,
@@ -76,6 +108,13 @@ export type {
   UserAccount,
 } from "./repositories.ts";
 export { belongsTo } from "./runs.ts";
+export type {
+  ISessionStore,
+  SessionDetail,
+  SessionLog,
+  SessionRowsInput,
+  SessionSummary,
+} from "./session-store.ts";
 export {
   appendRunEvent,
   appendRunEventIf,
@@ -87,7 +126,14 @@ export {
   readGit,
   syncState,
 } from "./state.ts";
-export { memoryStorage, openStorage, useStorage, withStorage } from "./storage.ts";
+export {
+  memorySessionStore,
+  memoryStorage,
+  openSessionStore,
+  openStorage,
+  useStorage,
+  withStorage,
+} from "./storage.ts";
 export { callMode, runMode } from "./subscribers.ts";
 export {
   type Fire,

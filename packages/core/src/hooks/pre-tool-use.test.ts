@@ -31,7 +31,7 @@ describe("databaseFileOf", () => {
   const where = { cwd: "/repo", home: "/home/u", yokHome: "/home/u/.yok" };
   const recordAt = (path: string) => databaseFileOf(path, where);
 
-  test("SC7 — only yok.db and its -wal and -shm files are protected, however the home is spelled", () => {
+  test("SC7 — only yok.db, sessions.db and their -wal and -shm files are protected, however the home is spelled", () => {
     expect(recordAt("/home/u/.yok/yok.db")).toBe("/home/u/.yok/yok.db");
     expect(recordAt("~/.yok/yok.db")).toBe("/home/u/.yok/yok.db");
     expect(recordAt("$YOK_HOME/yok.db-wal")).toBe("/home/u/.yok/yok.db-wal");
@@ -140,6 +140,35 @@ describe("recordGuard through runPreToolUse", () => {
     const allowed = [
       use(cwd, write(join(home, "notes.txt"))),
       use(cwd, shell(`sqlite3 ${home}/yok.db 'select 1'`), { toolName: "Bash" }),
+    ];
+    for (const call of allowed) {
+      expect(await runPreToolUse(call, recordGuard, deps)).toEqual({ kind: "allow" });
+    }
+  });
+
+  test("SC11: a Write to sessions.db and rm of its -wal and -shm are refused with the record message; docs/sessions.db and a read of sessions.db are allowed", async () => {
+    const { cwd, home, deps } = await setUp();
+    const refused = [
+      use(cwd, write(join(home, "sessions.db"))),
+      use(cwd, shell(`rm ${home}/sessions.db-wal`), { toolName: "Bash" }),
+      use(cwd, shell(`rm ${home}/sessions.db-shm`), { toolName: "Bash" }),
+    ];
+    const paths = ["sessions.db", "sessions.db-wal", "sessions.db-shm"].map((file) =>
+      join(home, file),
+    );
+
+    const verdicts = await Promise.all(
+      refused.map((call) => runPreToolUse(call, recordGuard, deps)),
+    );
+
+    verdicts.forEach((verdict, index) => {
+      expect(verdict).toMatchObject({ kind: "deny", path: paths[index] });
+      const message = verdict.kind === "deny" ? verdict.message : "";
+      expect(message).toContain("Change a run only through `yok orchestrate`");
+    });
+    const allowed = [
+      use(cwd, write(join(cwd, "docs/sessions.db"))),
+      use(cwd, shell(`sqlite3 ${home}/sessions.db 'select 1'`), { toolName: "Bash" }),
     ];
     for (const call of allowed) {
       expect(await runPreToolUse(call, recordGuard, deps)).toEqual({ kind: "allow" });
@@ -463,7 +492,12 @@ describe("a question in a run", () => {
     const policies =
       interaction === undefined
         ? {}
-        : { policies: { values: { interaction }, sources: { interaction: "cli" as const } } };
+        : {
+            policies: {
+              values: { interaction, learning: true },
+              sources: { interaction: "cli" as const },
+            },
+          };
     const setup = await setUp((runDir, cwd) => ({
       ...running(runDir, cwd),
       nodeRuns,
@@ -563,6 +597,66 @@ describe("a question in a run", () => {
     expect(await applied(between.events)).toEqual([
       { policy: "interaction", effect: "question-refused" },
     ]);
+  });
+
+  describe("after the PR, with interaction off", () => {
+    const pr: NodeRun = { ...design, nodeRunId: "pr-1", status: "completed" };
+    // A run with interaction off whose pr node is in the given status, its log holding these events.
+    const runAfterPr = async (prStatus: NodeRun["status"], events: readonly string[]) => {
+      const setup = await runWithOpen({ pr: { ...pr, status: prStatus } }, false);
+      const run = { id: "r-1", cwd: setup.cwd, name: "feat-x" };
+      for (const type of events) {
+        await appendRunEvent(setup.deps.storage, run, {
+          type,
+          source: "hooks",
+          payload: { prompts: 2 },
+        });
+      }
+      return setup;
+    };
+    const asked = (cwd: string, subagent = false) =>
+      use(cwd, ask, { toolName: "AskUserQuestion", subagent });
+    const effects = async (events: () => Promise<readonly Event[]>) =>
+      (await events())
+        .filter((event) => event.type === "policy.applied")
+        .map((event) => event.payload);
+
+    test("SC6: the learn offer's question goes through after the PR, and the guard records it", async () => {
+      const { cwd, events, deps } = await runAfterPr("completed", ["learning.offered"]);
+      expect(await runPreToolUse(asked(cwd), questionGuard, deps)).toEqual({ kind: "allow" });
+      expect(await effects(events)).toEqual([
+        { policy: "interaction", effect: "learn-offer-asked" },
+      ]);
+    });
+
+    test("SC7: only one question passes per offer", async () => {
+      const { cwd, events, deps } = await runAfterPr("completed", ["learning.offered"]);
+      await runPreToolUse(asked(cwd), questionGuard, deps);
+      const second = await runPreToolUse(asked(cwd), questionGuard, deps);
+      expect(second.kind === "deny" ? second.message : "").toStartWith(
+        "No one will answer in this run.",
+      );
+      expect(await effects(events)).toEqual([
+        { policy: "interaction", effect: "learn-offer-asked" },
+        { policy: "interaction", effect: "question-refused" },
+      ]);
+    });
+
+    test("SC8: before the PR stage completes, an offer does not open the guard", async () => {
+      const { cwd, deps } = await runAfterPr("running", ["learning.offered"]);
+      expect((await runPreToolUse(asked(cwd), questionGuard, deps)).kind).toBe("deny");
+    });
+
+    test("SC9: after the PR with no offer pending, a question is refused", async () => {
+      const { cwd, deps } = await runAfterPr("completed", []);
+      expect((await runPreToolUse(asked(cwd), questionGuard, deps)).kind).toBe("deny");
+    });
+
+    test("SC10: a subagent's question never uses the exception", async () => {
+      const { cwd, deps } = await runAfterPr("completed", ["learning.offered"]);
+      const verdict = await runPreToolUse(asked(cwd, true), questionGuard, deps);
+      expect(verdict.kind === "deny" ? verdict.message : "").not.toContain("orchestrate");
+    });
   });
 
   test("SC521 (regression): with no saved policies, or from a session no run knows, questionGuard allows and records nothing, and questionNotice still records the question", async () => {

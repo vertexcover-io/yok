@@ -95,6 +95,16 @@ describe("a run's sessions", () => {
     const failed = await extractRun({ ...none, zone: "UTC" });
     expect(failed).toEqual({ ok: false, error: expect.stringContaining(none.projectsDir) });
   });
+
+  test("a run with no Claude session skips cleanly, saying retro for Codex runs is coming soon, and writes nothing", async () => {
+    const events = [started([{ agent: "codex", sessionId: "C" }]), stop(at(1), "codex", "C")];
+    const run = fixture(events, {});
+
+    const result = await extractRun({ ...run, zone: "UTC" });
+
+    expect(result).toEqual({ ok: true, value: "Retro for Codex runs is coming soon" });
+    expect(existsSync(run.out)).toBe(false);
+  });
 });
 
 const nodeEvent = (kind: string, ts: string, nodeId: string, payload: Row = {}): Event =>

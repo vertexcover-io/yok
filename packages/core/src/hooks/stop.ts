@@ -30,6 +30,7 @@ import { yokTerminalHost } from "../agents/tmux.ts";
 import { startContextStep, startModelStep } from "../context-step.ts";
 import { completeContextStep, findContextPlanNode, finishStep, orchestrateLine } from "../runs.ts";
 import { findSessionRun, noAnswerMessage, recordRunEvent } from "./common.ts";
+import { isLearnOfferOpen } from "./pre-tool-use.ts";
 
 const RUN_ENDED: ReadonlySet<string> = new Set(["workflow.completed", "workflow.failed"]);
 
@@ -436,6 +437,10 @@ const LEARN_OFFER =
   "learning session corrected you, reply only with: No new learnings from your messages. Otherwise ask the user one question: " +
   "start a learning session now, from their corrections since the last one? If they say yes, run " +
   `the learn skill (/yok:learn) with trigger auto. If they say no, end your turn. ${ASK_RULE}`;
+// With interaction off, the question guard lets only the offer's question through.
+const LEARN_OFFER_UNATTENDED =
+  " This run's interaction policy is off: only this one question may use the question tool. Ask " +
+  "the learn skill's questions in plain text, numbered, and wait for the user's reply.";
 const OfferedEvent = z.object({
   type: z.literal("learning.offered"),
   payload: z.object({ prompts: z.int() }),
@@ -475,10 +480,18 @@ const runLearnOffer = async (input: StopInput, deps: HookDeps): Promise<HookRepl
     if (run === undefined) return ALLOW;
     const state = await deps.storage.runs.readState(run.id);
     if (state?.nodeRuns.pr?.status !== "completed") return ALLOW;
+    const policies = readPolicies(state.policies);
+    if (!policies.learning) return ALLOW;
     const [events, entries] = await Promise.all([
       deps.storage.runs.readEvents(run.id),
       input.readTranscript(),
     ]);
+    // An offer is open only for the rest of the turn it was made in; read before this stop's own
+    // offer, so that one stays open.
+    if (!policies.interaction && isLearnOfferOpen(events)) {
+      const payload = { policy: "interaction", effect: "learn-offer-closed" };
+      await recordRunEvent(run, { type: "policy.applied", payload }, deps);
+    }
     // The stop that ends the run's finishing turn closes its session, so an offer there would be
     // cut off.
     if (!isRunLive(state.status) && finishedBySession(events, input.sessionId)) {
@@ -496,7 +509,8 @@ const runLearnOffer = async (input: StopInput, deps: HookDeps): Promise<HookRepl
       deps.log.warn({ error: stored.error }, "learn not offered: the offer was not recorded");
       return ALLOW;
     }
-    return { kind: "continue", message: LEARN_OFFER };
+    const unattended = policies.interaction ? "" : LEARN_OFFER_UNATTENDED;
+    return { kind: "continue", message: LEARN_OFFER + unattended };
   } catch (error) {
     deps.log.error({ err: error }, "learn not offered: the offer check failed");
     return ALLOW;

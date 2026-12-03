@@ -1,6 +1,6 @@
 // Builds the fake yok run a simulated learn session works in, in the yok home $YOK_HOME under
 // the run id $YOK_RUN_ID. run.mjs runs it with bun, since Node cannot open yok.db.
-//   seed.ts run NAME REPO [finished]       the run, its folder and its first state
+//   seed.ts run NAME REPO [finished] [POLICIES_JSON]   the run, its folder and its first state
 //   seed.ts session SESSION_ID             a Claude session the run started
 //   seed.ts comment FILE LINE QUOTE TEXT   a comment the viewer delivered; prints its id
 import { mkdirSync } from "node:fs";
@@ -13,7 +13,7 @@ const runId = process.env.YOK_RUN_ID ?? "";
 
 // A finished run is one whose PR is up while retro still runs: the Stop hook offers learn on a
 // push then.
-const simState = (name: string, repo: string, finished: boolean): State => {
+const simState = (name: string, repo: string, finished: boolean, policies: unknown): State => {
   const at = new Date().toISOString();
   const git = { branch: "feat/invoice-id", baseBranch: "main", startSha: "init" };
   const stage = (status: "completed" | "running") => ({
@@ -48,10 +48,16 @@ const simState = (name: string, repo: string, finished: boolean): State => {
     eventHandlers: {},
     subscribers: {},
     config: { path: null, root: repo },
+    ...(policies === undefined ? {} : { policies }),
   });
 };
 
-const createRun = async (name: string, repo: string, finished: boolean): Promise<void> => {
+const createRun = async (
+  name: string,
+  repo: string,
+  finished: boolean,
+  policies: unknown,
+): Promise<void> => {
   const run = {
     id: runId,
     project: "learn-sim",
@@ -66,7 +72,7 @@ const createRun = async (name: string, repo: string, finished: boolean): Promise
     tiers: null,
     createdAt: new Date().toISOString(),
   };
-  await seedRuns(yokHome(), [run], { [runId]: simState(name, repo, finished) });
+  await seedRuns(yokHome(), [run], { [runId]: simState(name, repo, finished, policies) });
   mkdirSync(runDirOf(repo, name), { recursive: true });
 };
 
@@ -95,7 +101,16 @@ const deliverComment = async (storage: IStorage, args: readonly string[]): Promi
 };
 
 const [command, ...args] = process.argv.slice(2);
-if (command === "run") await createRun(args[0] ?? "", args[1] ?? "", args[2] === "finished");
+if (command === "run") {
+  const rest = args.slice(2);
+  const policies = rest.find((arg) => arg.startsWith("{"));
+  await createRun(
+    args[0] ?? "",
+    args[1] ?? "",
+    rest.includes("finished"),
+    policies === undefined ? undefined : JSON.parse(policies),
+  );
+}
 else if (command === "session") {
   await withStorage(yokHome(), (storage) => startSession(storage, args[0] ?? ""));
 } else if (command === "comment") {

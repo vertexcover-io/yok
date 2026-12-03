@@ -92,14 +92,14 @@ The doctor prints one row per check marked `OK`, `WARN` or `FAIL`, with the firs
 
 ### 3. Codex only: merge the config
 
-Codex needs subagent concurrency and the yok permissions profile in its config:
+Codex needs subagent concurrency in its config:
 
 ```bash
 mkdir -p ~/.codex
 cat references/codex-config.toml >> ~/.codex/config.toml
 ```
 
-Tool names differ between Claude Code and Codex. The mapping is in [references/codex-tools.md](./references/codex-tools.md).
+yok launches Codex with approvals and the sandbox bypassed (`--dangerously-bypass-approvals-and-sandbox`), so a run can reach the network, `.git` and the yok home. A Codex session can write anywhere the user running it can, and any `sandbox_mode` or approval policy in `~/.codex/config.toml` is ignored.
 
 ### Upgrading
 
@@ -182,7 +182,7 @@ yok view RUN_NAME      # reopen the run's page in the browser
 
 ## Workflows
 
-A workflow is a YAML file of nodes. Yok ships five, `task`, `quick`, `regression`, `skill` and `pr-fix`. A bare name runs a shipped one, else one from the folder your config's `workflowPath` names; a path, or a name ending in `.yaml` or `.yml`, runs a file from your project. `yok orchestrate workflows` lists them all with their descriptions.
+A workflow is a YAML file of nodes. Yok ships seven, `task`, `quick`, `regression`, `skill`, `pr-fix`, `test-audit`, the weekly unattended test audit, and `test-audit-apply`, which applies the audit fixes people accept. A bare name runs a shipped one, else one from the folder your config's `workflowPath` names; a path, or a name ending in `.yaml` or `.yml`, runs a file from your project. `yok orchestrate workflows` lists them all with their descriptions.
 
 ### task: the full pipeline
 
@@ -315,6 +315,7 @@ yok run task --prompt "…" --config /tmp/yok-local.yaml
 | `yok run WORKFLOW` | Start a run. `--prompt TEXT` (when the workflow takes one), `--name`, `--input KEY=VALUE` (repeatable), `--config FILE`, `--no-attach`, `--no-open` |
 | `yok attach [NAME]` | Attach to a run's agent terminal. `--run-id ID`, `--print` |
 | `yok view [NAME]` | Open a run's page in the browser. `--run-id ID`, `--print` |
+| `yok pack [NAME]` | Zip a run's `.yok/NAME` folder into `.yok/NAME.zip` and print the zip's path. `--run-id ID` |
 | `yok ls` | List runs, newest 20 first, across every project. `--limit N`, `--all`, `--project NAME`, `--status S1,S2`, `--json`; works with `--remote` |
 | `yok verify WORKFLOW` | Compile a workflow and print the first error |
 | `yok doctor` | Check the tools, repository and config a run needs. `--json`, `--workflow NAME_OR_PATH` |
@@ -349,6 +350,10 @@ Each skill is a folder under `skills/`. In Claude Code every one is a slash comm
 | [pr-triage](./skills/pr-triage/README.md) | Reads an open pull request and turns the prompt into the work list pr-fix builds from |
 | [pr-reply](./skills/pr-reply/README.md) | Posts pr-fix's one free-text reply on the pull request: what was done, or which step failed |
 | [test-audit](./skills/test-audit/README.md) | Finds broken, flaky, slow and redundant tests, then proposes and applies a cleanup plan |
+| [run-tests](./skills/run-tests/README.md) | Runs each repo's suite three times and once with coverage for the weekly test audit |
+| [test-duplicates](./skills/test-duplicates/README.md) | Finds tests added in the audit's period that duplicate another test, each with its keeper |
+| [audit-sort](./skills/audit-sort/README.md) | Turns the test audit's findings into results with proof and a fix |
+| [audit-publish](./skills/audit-publish/README.md) | Builds the test audit's metrics and results and publishes them |
 | [learn](./skills/learn/README.md) | Turns a correction into a short learning in `docs/learnings/` after you pick between fixes, and logs every proposal |
 | [adr](./skills/adr/README.md) | Records one architecture decision in `docs/adr/` and adds it to the index |
 | [retro](./skills/retro/README.md) | Audits a finished run's transcripts and writes a ranked report of yok defects |

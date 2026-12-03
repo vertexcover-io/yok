@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkSqliteVersion, MIGRATIONS, openDatabase } from "./db.ts";
+import { checkSqliteVersion, MIGRATIONS, openDatabase, SESSION_MIGRATIONS } from "./db.ts";
 
 describe("checkSqliteVersion", () => {
   test("SC101: 3.37.2 is refused with Update macOS. on darwin and Update yok. on linux; 3.38.0, 3.43.2 and 3.100.0 pass", () => {
@@ -27,6 +27,17 @@ describe("migrations", () => {
       .sort();
     expect(files.length).toBeGreaterThan(0);
     expect(MIGRATIONS).toEqual(files.map((file) => readFileSync(join(folder, file), "utf8")));
+  });
+
+  test("SESSION_MIGRATIONS holds every .sql file in packages/sdk/src/sessions-migrations, in file-name order", () => {
+    const folder = join(import.meta.dir, "sessions-migrations");
+    const files = readdirSync(folder)
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    expect(files.length).toBeGreaterThan(0);
+    expect(SESSION_MIGRATIONS).toEqual(
+      files.map((file) => readFileSync(join(folder, file), "utf8")),
+    );
   });
 });
 
@@ -74,6 +85,26 @@ describe("schema checks", () => {
     );
     insertAccount("u_1", "U7");
     expect(() => insertAccount("u_2", "U7")).toThrow("UNIQUE");
+    db.close();
+  });
+
+  test("SC7210: the schema refuses a non-JSON audit metric and a metric for a missing audit run", () => {
+    const { db, insertRun } = seeded();
+    insertRun("r-1", "{}");
+    db.run(
+      "INSERT INTO audit_runs (id, run_id, project, audit, period_start, period_end, commits, status, created_at, updated_at) VALUES ('a-1', 'r-1', 'web', 'test', 's', 'e', '{}', 'running', 'x', 'x')",
+    );
+    const insertMetric = (auditRunId: string, how: string) =>
+      db.run(
+        "INSERT INTO audit_metrics (audit_run_id, repo, metric, scope, status, how, updated_at) VALUES (?, 'web', 'coverage', '', 'measured', ?, 'x')",
+        [auditRunId, how],
+      );
+    expect(() => insertMetric("a-1", "not json")).toThrow("audit_metrics_how_json");
+    expect(() => insertMetric("a-missing", "{}")).toThrow("FOREIGN KEY");
+    insertMetric("a-1", "{}");
+    expect(db.query("SELECT audit_run_id FROM audit_metrics").all()).toEqual([
+      { audit_run_id: "a-1" },
+    ]);
     db.close();
   });
 });

@@ -49,12 +49,27 @@ describe("codexArgs", () => {
     ]);
   });
 
+  test("every launch bypasses Codex's approvals and sandbox, so a run can reach the network, .git and the yok home", () => {
+    expect(codexArgs({}).slice(0, 2)).toEqual([
+      "--dangerously-bypass-hook-trust",
+      "--dangerously-bypass-approvals-and-sandbox",
+    ]);
+    expect(codexArgs({ orchestrateArgv: ARGV, model: "gpt-5", prompt: "go" })).toContain(
+      "--dangerously-bypass-approvals-and-sandbox",
+    );
+  });
+
   test("SC7: model, effort and developer instructions appear only when given", () => {
-    expect(codexArgs({ prompt: "go" })).toEqual(["--dangerously-bypass-hook-trust", "go"]);
+    expect(codexArgs({ prompt: "go" })).toEqual([
+      "--dangerously-bypass-hook-trust",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "go",
+    ]);
     expect(
       codexArgs({ model: "gpt-5", effort: "high", systemPrompt: 'be "terse"', prompt: "go" }),
     ).toEqual([
       "--dangerously-bypass-hook-trust",
+      "--dangerously-bypass-approvals-and-sandbox",
       "-m",
       "gpt-5",
       "-c",
@@ -234,6 +249,7 @@ describe("codexProvider.launch", () => {
       argv: [
         "codex-x",
         "--dangerously-bypass-hook-trust",
+        "--dangerously-bypass-approvals-and-sandbox",
         "-c",
         'projects={"/repo"={trust_level="trusted"}}',
         "go",
@@ -365,6 +381,7 @@ describe("codexProvider pane control", () => {
           argv: [
             "codex-x",
             "--dangerously-bypass-hook-trust",
+            "--dangerously-bypass-approvals-and-sandbox",
             "-c",
             'projects={"/repo"={trust_level="trusted"}}',
             "go",

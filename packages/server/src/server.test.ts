@@ -1,5 +1,8 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
+  chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,7 +18,7 @@ import type { WorkflowRun } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import { VERSION, withStorage } from "@yok/sdk/internal";
 import { createYokClient } from "./client.ts";
-import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedUser } from "./fake-host.ts";
+import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
 import { hashToken } from "./identity.ts";
 import { publicOrigin, readPort, serverDomain, updateHomeEnv } from "./protocol.ts";
 import { type CheckCheckout, runtimeChecks, startServer } from "./server.ts";
@@ -395,4 +398,84 @@ test("SC17: a client with no send reaches a real server over the network and rea
   } finally {
     await server.stop();
   }
+});
+
+test("SC17: a stop ends the Codex history process a session read started", async () => {
+  const fixtures = join(import.meta.dir, "../../agent-sessions/src/fixtures");
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  const codexHome = join(home, "codex");
+  cpSync(join(fixtures, "codex"), codexHome, { recursive: true });
+  const history = join(codexHome, "history.json");
+  writeFileSync(history, readFileSync(history, "utf8").replaceAll("__ROLLOUT_DIR__", codexHome));
+  // `codex` on PATH is the stand-in, tagged so this test finds its own process
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  const marker = `marker=${home}`;
+  const standIn = join(fixtures, "codex-app-server.ts");
+  writeFileSync(join(bin, "codex"), `#!/bin/sh\nexec bun ${standIn} ${marker} "$@"\n`);
+  chmodSync(join(bin, "codex"), 0o755);
+  const saved = { PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME };
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  process.env.CODEX_HOME = codexHome;
+  process.env.FAKE_CODEX_HISTORY = history;
+  const running = () => Bun.spawnSync(["pgrep", "-f", marker]).exitCode === 0;
+  const { host } = fakeHost(EMPTY_BOX);
+  try {
+    const server = await startServer({
+      home,
+      runtime: { host, providerFor: () => claudeOver(host), checkCheckout: readyCheckout },
+    });
+    const run: WorkflowRun = {
+      id: "r-codex",
+      project: "demo",
+      workflow: "w",
+      workflowPath: "/w.yaml",
+      inputs: {},
+      cwd: home,
+      sessions: [{ agent: "codex", sessionId: "019aaaaa-0000-7000-8000-000000000001" }],
+      name: "r-codex",
+      terminal: "t1",
+      config: null,
+      tiers: null,
+      createdAt: new Date().toISOString(),
+    };
+    await withStorage(home, (storage) =>
+      seedRun(storage, run, { ...seedState(home, {}), runId: run.id, runName: "r-codex" }),
+    );
+    const deadline = Date.now() + 10_000;
+    while (!running() && Date.now() < deadline) await Bun.sleep(100);
+    expect(running()).toBe(true);
+
+    await server.stop();
+
+    expect(running()).toBe(false);
+  } finally {
+    process.env.PATH = saved.PATH;
+    if (saved.CODEX_HOME === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = saved.CODEX_HOME;
+    delete process.env.FAKE_CODEX_HISTORY;
+  }
+}, 30_000);
+
+test("SC17: a start opens HOME/sessions.db and a stop frees it; a sessions.db from a newer yok stops the start naming it", async () => {
+  const runtime = () => {
+    const { host } = fakeHost(EMPTY_BOX);
+    return { host, providerFor: () => claudeOver(host), checkCheckout: readyCheckout };
+  };
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  const server = await startServer({ home, runtime: runtime() });
+  expect(existsSync(join(home, "sessions.db"))).toBe(true);
+  await server.stop();
+  const other = new Database(join(home, "sessions.db"));
+  other.run("PRAGMA busy_timeout = 0");
+  expect(() => other.run("BEGIN IMMEDIATE")).not.toThrow();
+  other.run("ROLLBACK");
+  other.close();
+
+  const newer = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  const file = new Database(join(newer, "sessions.db"), { create: true });
+  file.run("PRAGMA user_version = 999");
+  file.close();
+  await expect(startServer({ home: newer, runtime: runtime() })).rejects.toThrow("sessions.db");
+  expect(existsSync(join(newer, "server.port"))).toBe(false);
 });

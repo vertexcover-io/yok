@@ -2,9 +2,11 @@
 import { homedir } from "node:os";
 import { dirname, join, matchesGlob, resolve } from "node:path";
 import {
+  type Event,
   type HookDeps,
   type PreToolUseHandler,
   readPolicies,
+  type State,
   spawn,
   type ToolCall,
   type ToolUse,
@@ -12,6 +14,7 @@ import {
   yokHome,
 } from "@yok/sdk";
 import { findRunningLeaf } from "@yok/sdk/internal";
+import * as z from "zod";
 import BASH_ANTIPATTERNS from "../../vendor/bash-antipatterns.sh" with { type: "text" };
 import { orchestrateLine } from "../runs.ts";
 import {
@@ -32,7 +35,14 @@ import {
 
 const ALLOW: ToolVerdict = { kind: "allow" };
 // SQLite's write-ahead log and shared-memory files are the database as much as yok.db is.
-const DATABASE_FILES = ["yok.db", "yok.db-wal", "yok.db-shm"];
+const DATABASE_FILES = [
+  "yok.db",
+  "yok.db-wal",
+  "yok.db-shm",
+  "sessions.db",
+  "sessions.db-wal",
+  "sessions.db-shm",
+];
 const BASH_ANTIPATTERNS_TIMEOUT_MS = 10_000;
 
 const GLOB = /[*?[]/;
@@ -168,14 +178,39 @@ export const questionNotice: PreToolUseHandler = {
   },
 };
 
+const LEARN_OFFER_ASKED = "learn-offer-asked";
+const OfferEndedEvent = z.object({
+  type: z.literal("policy.applied"),
+  payload: z.object({ effect: z.enum([LEARN_OFFER_ASKED, "learn-offer-closed"]) }),
+});
+
+// The offer hook's latest learning.offered stays open until its question is asked or the next
+// stop closes it.
+export const isLearnOfferOpen = (events: readonly Event[]): boolean =>
+  events.findLast(
+    (event) => event.type === "learning.offered" || OfferEndedEvent.safeParse(event).success,
+  )?.type === "learning.offered";
+
+// Once the PR exists a person is reviewing, so with interaction off the one question asked while
+// the learn offer is open is the offer, and it may be asked.
+export const isLearnOfferQuestion = (state: State, events: readonly Event[]): boolean =>
+  state.nodeRuns.pr?.status === "completed" && isLearnOfferOpen(events);
+
 // With interaction off no one will answer, so the question is refused before it is shown and the
-// agent is told what to do instead. Outside a yok run it allows, as before.
+// agent is told what to do instead; the learn offer after the PR is the one exception. Outside a
+// yok run it allows, as before.
 export const questionGuard: PreToolUseHandler = {
   name: "question-guard",
   run: async (use, deps) => {
     if (use.call.kind !== "question") return ALLOW;
     const found = await findSessionState(use, deps);
     if (found === undefined || readPolicies(found.state.policies).interaction) return ALLOW;
+    const events = await deps.storage.runs.readEvents(found.run.id);
+    if (!use.subagent && isLearnOfferQuestion(found.state, events)) {
+      const payload = { policy: "interaction", effect: LEARN_OFFER_ASKED };
+      await recordRunEvent(found.run, { type: "policy.applied", payload }, deps);
+      return ALLOW;
+    }
     // done finishes only an agent node; a loop waiting between its children is not one. The
     // running leaf is the session's, so a subagent's question names none.
     const leaf = use.subagent ? undefined : findRunningLeaf(found.state.nodeRuns);

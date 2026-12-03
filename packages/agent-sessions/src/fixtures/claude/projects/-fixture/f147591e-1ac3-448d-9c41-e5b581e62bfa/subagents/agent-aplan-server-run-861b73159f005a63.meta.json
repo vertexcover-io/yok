@@ -1,0 +1,17 @@
+{
+  "agentType": "plan-server-run",
+  "isBuiltIn": false,
+  "description": "Plan test matrix: server-run",
+  "name": "plan-server-run",
+  "spawnDepth": 0,
+  "requestShape": "background",
+  "requestNonInteractive": true,
+  "model": "opus",
+  "pickedEffortModel": "opus",
+  "taskKind": "in_process_teammate",
+  "teamName": "session-f147591e",
+  "color": "green",
+  "planModeRequired": false,
+  "spawnedAgentType": "general-purpose",
+  "permissionMode": "auto"
+}

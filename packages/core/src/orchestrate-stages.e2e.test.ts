@@ -204,7 +204,7 @@ describe("SC26: orchestrate next and done with stages", () => {
       extension: join(repo, "docs/producer-ext.md"),
       input: { request: "hi" },
       variables: {},
-      policies: { interaction: true },
+      policies: { interaction: true, learning: true },
       done: `yok orchestrate done ${reply.nodeRunId} --run feat-x`,
     });
   });
@@ -218,7 +218,7 @@ nodes:
   - { id: plan, type: agent, prompt: plan it, dependsOn: [make], input: {} }
 `;
     const policies: SavedPolicies = {
-      values: { interaction: false },
+      values: { interaction: false, learning: true },
       sources: { interaction: "workflow" },
     };
     const run = await startedRun(POLICED, undefined, { policies });
@@ -482,7 +482,7 @@ nodes:
 
   test("SC516: with interaction off, done --error fails an allowFailure stage as needs-input and next ends the run failed", async () => {
     const policies: SavedPolicies = {
-      values: { interaction: false },
+      values: { interaction: false, learning: true },
       sources: { interaction: "cli" },
     };
     const { home, step, question } = await failMake({ policies });
@@ -991,7 +991,7 @@ nodes:
 
   test("SC9: retry refuses a needs-input failure, quoting the question, until --answered says a person dealt with it", async () => {
     const policies: SavedPolicies = {
-      values: { interaction: false },
+      values: { interaction: false, learning: true },
       sources: { interaction: "cli" },
     };
     const { repo, home } = await startedRun(

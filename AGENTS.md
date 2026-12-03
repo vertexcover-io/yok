@@ -29,6 +29,5 @@ Explain reasoning for non-obvious decisions
   - In a nested worktree, run `bun install --frozen-lockfile` before testing. Otherwise Bun may resolve workspace packages from the parent checkout and test stale code.
 
 ## Codex compatibility
-- Tool mapping: `references/codex-tools.md`
 - Config snippet for `~/.codex/config.toml`: `references/codex-config.toml`
 - Subagent roles: `.codex/agents/explore.toml`, `plan.toml`, `worker.toml`

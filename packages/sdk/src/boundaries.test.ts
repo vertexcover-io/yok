@@ -32,6 +32,8 @@ const PUBLIC_RUNTIME_NAMES = [
   "ApiErrorWaitingEvent",
   "ArtifactRefSchema",
   "AskedQuestionSchema",
+  "AuditMetricSchema",
+  "AuditResultSchema",
   "BlockerSchema",
   "CheckStatusSchema",
   "ConfigSchema",
@@ -50,6 +52,8 @@ const PUBLIC_RUNTIME_NAMES = [
   "FileArtifactSchema",
   "FindingSchema",
   "FixRequestSchema",
+  "FixResultSchema",
+  "FixResultsSchema",
   "GitStateSchema",
   "JsonObjectSchema",
   "LayoutSchema",
@@ -100,6 +104,9 @@ const PUBLIC_RUNTIME_NAMES = [
   "SubscriberRefSchema",
   "SubscriberRefsSchema",
   "SubscribersSchema",
+  "TEST_AUDIT_METRICS",
+  "TEST_AUDIT_METRIC_NAMES",
+  "TEST_AUDIT_PROBLEM_TYPES",
   "TicketSchema",
   "TierModelSchema",
   "TiersConfigSchema",
@@ -342,7 +349,7 @@ describe("source boundaries", () => {
     }
   });
 
-  test("SC105: only db.ts, schema.ts, storage.ts and storage/ import bun:sqlite or drizzle-orm", () => {
+  test("SC105: only db.ts, schema.ts, sessions-schema.ts, storage.ts and storage/ import bun:sqlite or drizzle-orm", () => {
     // Built from parts so this file's own needle text can't match itself.
     const storeImport = new RegExp(
       `from "(${["bun", "sqlite"].join(":")}|${["drizzle", "orm"].join("-")})`,
@@ -350,11 +357,14 @@ describe("source boundaries", () => {
     expect(filesContaining("packages/*/src/**/*.ts", storeImport, { excludeTests: true })).toEqual([
       "packages/sdk/src/db.ts",
       "packages/sdk/src/schema.ts",
+      "packages/sdk/src/sessions-schema.ts",
       "packages/sdk/src/storage.ts",
+      "packages/sdk/src/storage/audits.ts",
       "packages/sdk/src/storage/comments.ts",
       "packages/sdk/src/storage/common.ts",
       "packages/sdk/src/storage/projects.ts",
       "packages/sdk/src/storage/runs.ts",
+      "packages/sdk/src/storage/session-logs.ts",
       "packages/sdk/src/storage/triggers.ts",
       "packages/sdk/src/storage/users.ts",
     ]);

@@ -540,11 +540,18 @@ const ApprovalRequestedEvent = nodeEvent(
 );
 
 // A run policy changed what would have happened: a question refused, an approval given without a
-// person, or a node failed because its agent stopped with no one to answer.
+// person, a node failed because its agent stopped with no one to answer, or the learn offer's
+// question let through after the PR, or that offer closed at the stop after it.
 export const PolicyAppliedEvent = z.object({
   payload: z.strictObject({
     policy: PoliciesSchema.keyof(),
-    effect: z.enum(["question-refused", "auto-approved", "unanswered-stop"]),
+    effect: z.enum([
+      "question-refused",
+      "auto-approved",
+      "unanswered-stop",
+      "learn-offer-asked",
+      "learn-offer-closed",
+    ]),
     nodeId: NonEmptyStringSchema.optional(),
     path: FileArtifactSchema.shape.path.optional(),
   }),

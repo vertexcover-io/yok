@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Notifier, runDirOf, type Samskara } from "@yok/sdk";
+import { type Notifier, runDirOf, type Samskara, TEST_AUDIT_METRICS } from "@yok/sdk";
 import { noProjectConfig } from "../stage.ts";
-import { compileWorkflow, runStageDirs } from "./compile.ts";
+import { compileWorkflow, readWorkflowFile, runStageDirs } from "./compile.ts";
 import { evaluateBoolean, resolveValue, type Scope } from "./evaluate.ts";
 import { DEMO_STAGES, type DemoStage, writeStages } from "./test-stages.ts";
 import {
@@ -301,7 +301,7 @@ describe("workflow trigger", () => {
     });
   });
 
-  test("a trigger on a codex workflow is a schema error at trigger, since Codex has no permission mode to run it in", async () => {
+  test("a trigger on a codex workflow is a schema error at trigger, since Codex launches unsandboxed and must not run unattended", async () => {
     const error = await rejection(
       `agent: codex\n${triggered('  cron: "0 9 * * *"\n  inputs: { prompt: x }\n')}`,
     );
@@ -1409,6 +1409,104 @@ describe("the shipped pr-fix workflow", () => {
   });
 });
 
+describe("the shipped test-audit workflow", () => {
+  const TEST_AUDIT = join(import.meta.dir, "..", "..", "..", "..", "workflows", "test-audit.yaml");
+
+  test("SC22: fires on Saturday at 02:00 with interaction off, runs its nodes in order, and always closes its audit", async () => {
+    const plan = await compileWorkflow(TEST_AUDIT);
+
+    expect(plan.trigger).toMatchObject({ cron: "0 2 * * 6" });
+    expect(plan.policies).toMatchObject({ interaction: false });
+    expect(plan.nodes.map((node) => node.id)).toEqual([
+      "create-workspace",
+      "audit-start",
+      "run-tests",
+      "test-duplicates",
+      "audit-sort",
+      "autofix",
+      "audit-publish",
+      "audit-close",
+    ]);
+    expect(plan.nodes.find((node) => node.id === "audit-close")).toMatchObject({
+      always: true,
+      allowFailure: true,
+      input: {},
+    });
+  });
+
+  test("checks for python3 and gh before it starts, since its auto-fix opens a PR with gh", async () => {
+    const plan = await compileWorkflow(TEST_AUDIT);
+    expect(plan.doctor).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ check: "binary", key: "python3" }),
+        expect.objectContaining({ check: "binary", key: "gh" }),
+      ]),
+    );
+  });
+
+  test("the auto-fix stage gets run-tests' output and is told a test it found flaky or failing is no new failure", async () => {
+    const plan = await compileWorkflow(TEST_AUDIT);
+    const autofix = plan.nodes.find((node) => node.id === "autofix");
+    if (autofix?.type !== "switch") throw new Error("autofix is not a switch");
+    const fix = autofix.cases[0]?.nodes.find((node) => node.id === "fix");
+    if (fix?.type !== "agent") throw new Error("no fix agent");
+
+    expect(autofix.input).toMatchObject({ tests: "{{ nodes.run-tests.output }}" });
+    expect(fix.input).toMatchObject({ tests: "{{ inputs.tests }}" });
+    expect(fix.prompt).toContain("flaky or failing");
+  });
+
+  test("SC23: each limit input defaults to its metric's limit in TEST_AUDIT_METRICS", async () => {
+    const plan = await compileWorkflow(TEST_AUDIT);
+
+    const limits = Object.entries(TEST_AUDIT_METRICS).flatMap(([metric, info]) =>
+      info.limit === null ? [] : [[`${metric}Limit`, info.limit] as const],
+    );
+    expect(limits).not.toHaveLength(0);
+    for (const [input, limit] of limits) {
+      expect(plan.inputs[input]).toMatchObject({ type: "number", default: limit });
+    }
+  });
+});
+
+describe("the shipped test-audit-apply workflow", () => {
+  test("SC36: takes only project and results, both required, runs unattended with no trigger, and runs its nodes in order", async () => {
+    const plan = await compileWorkflow(
+      join(import.meta.dir, "..", "..", "..", "..", "workflows", "test-audit-apply.yaml"),
+    );
+
+    expect(Object.keys(plan.inputs).sort()).toEqual(["project", "results"]);
+    expect(plan.inputs).toMatchObject({ project: { required: true }, results: { required: true } });
+    expect(plan.policies).toMatchObject({ interaction: false });
+    expect(plan.trigger).toBeUndefined();
+    expect(plan.nodes.map((node) => node.id)).toEqual([
+      "audit-work",
+      "workspace",
+      "fix",
+      "visual-pr",
+      "audit-record",
+    ]);
+  });
+
+  test("the apply run's fix commits never share test-audit's fix(audit-1 …) subject, and an earlier run's commit is not taken as already fixed", async () => {
+    const apply = await compileWorkflow(
+      join(import.meta.dir, "..", "..", "..", "..", "workflows", "test-audit-apply.yaml"),
+    );
+    const audit = await compileWorkflow(
+      join(import.meta.dir, "..", "..", "..", "..", "workflows", "test-audit.yaml"),
+    );
+    const autofix = audit.nodes.find((node) => node.id === "autofix");
+    if (autofix?.type !== "switch") throw new Error("autofix is not a switch");
+    const auditFix = autofix.cases[0]?.nodes.find((node) => node.id === "fix");
+    const applyFix = apply.nodes.find((node) => node.id === "fix");
+    if (auditFix?.type !== "agent" || applyFix?.type !== "agent") throw new Error("no fix agent");
+
+    expect(auditFix.input).toMatchObject({ source: "audit" });
+    expect(applyFix.input).toMatchObject({ source: "audit-apply" });
+    expect(applyFix.prompt).toContain("startSha");
+  });
+});
+
 describe("the shipped regression workflow", () => {
   const REGRESSION_WORKFLOW = join(
     import.meta.dir,
@@ -1548,5 +1646,15 @@ describe("resolveWorkflowInputs", () => {
     expect(() => resolveWorkflowInputs(declarations, { prompt: "x", yok: "nope" })).toThrow(
       /^inputs\.yok:/,
     );
+  });
+});
+
+describe("the shipped task workflow", () => {
+  test("SC13: the task workflow runs learn as a subagent", async () => {
+    const task = await readWorkflowFile(
+      join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
+    );
+    const learn = task.nodes.find((node) => node.id === "learn");
+    expect(learn).toMatchObject({ stage: "learn", mode: "subagent" });
   });
 });

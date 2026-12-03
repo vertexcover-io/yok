@@ -12,9 +12,16 @@
         "typescript": "^7.0.2",
       },
     },
+    "packages/agent-sessions": {
+      "name": "@yok/agent-sessions",
+      "version": "0.0.13",
+      "dependencies": {
+        "zod": "^4",
+      },
+    },
     "packages/cli": {
       "name": "@yok/cli",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "bin": {
         "yok-dev": "./src/index.ts",
       },
@@ -29,7 +36,7 @@
     },
     "packages/core": {
       "name": "@yok/core",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "dependencies": {
         "@commander-js/extra-typings": "^15.0.0",
         "@yok/sdk": "workspace:*",
@@ -47,14 +54,14 @@
     },
     "packages/plugins": {
       "name": "@yok/plugins",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "dependencies": {
         "@yok/core": "workspace:*",
       },
     },
     "packages/sdk": {
       "name": "@yok/sdk",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "dependencies": {
         "drizzle-orm": "0.45.4",
         "yaml": "^2.9.1",
@@ -66,9 +73,10 @@
     },
     "packages/server": {
       "name": "@yok/server",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "dependencies": {
         "@hono/zod-validator": "^0.9.1",
+        "@yok/agent-sessions": "workspace:*",
         "@yok/core": "workspace:*",
         "@yok/sdk": "workspace:*",
         "croner": "^10.0.1",
@@ -229,6 +237,8 @@
     "@typescript/typescript-win32-arm64": ["@typescript/typescript-win32-arm64@7.0.2", "", { "os": "win32", "cpu": "arm64" }, "sha512-Gyl1Vy6OsWesLzmq+EP0Fb7b4Nid5232AvcA2SFcdYreldpNtYFFofPjnt62y9hQy7VTaZp65ICJjuAQRaVcIQ=="],
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
+
+    "@yok/agent-sessions": ["@yok/agent-sessions@workspace:packages/agent-sessions"],
 
     "@yok/cli": ["@yok/cli@workspace:packages/cli"],
 

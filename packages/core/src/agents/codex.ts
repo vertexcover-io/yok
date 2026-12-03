@@ -63,9 +63,11 @@ const trustFlags = (folder: string | undefined): string[] =>
     : configFlags([`projects={${JSON.stringify(folder)}={trust_level="trusted"}}`]);
 
 // Codex skips untrusted hooks, and the yok hooks arrive as -c overrides. The flag also covers
-// hooks in the repo's own .codex/ config.
+// hooks in the repo's own .codex/ config. Codex's default sandbox blocks the network, writes to
+// .git and writes to the yok home, all of which a run needs, so it is bypassed as well.
 export const codexArgs = (options: CodexArgOptions): string[] => [
   "--dangerously-bypass-hook-trust",
+  "--dangerously-bypass-approvals-and-sandbox",
   ...(options.orchestrateArgv !== undefined
     ? configFlags(codexHookOverrides(options.orchestrateArgv))
     : []),
