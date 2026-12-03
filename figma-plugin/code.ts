@@ -4,9 +4,16 @@ import type { ToUi } from "./ui.ts";
 
 const post = (message: ToUi): void => figma.ui.postMessage(message);
 
+// Reading the whole file's scope waits for every page, so a selection made meanwhile can be
+// read first: only the latest request's scope is shown.
+let scopeRequests = 0;
+
 const describeScope = async (): Promise<void> => {
+  scopeRequests += 1;
+  const request = scopeRequests;
   const selection = figma.currentPage.selection;
   const found = await findScreens(figma, selection);
+  if (request !== scopeRequests) return;
   post({
     type: "scope",
     whole: selection.length === 0,

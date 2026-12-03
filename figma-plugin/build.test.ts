@@ -73,7 +73,7 @@ const fakeFigma = (root: Node, selection: readonly Node[] = []) => {
     currentPage: { selection },
     ui,
     showUI: () => {},
-    on: () => {},
+    on: (_event: string, _handler: () => void) => {},
     base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
     getNodeByIdAsync: async (id: string) =>
       [root, ...(root.children ?? []), ...(root.children?.[0]?.children ?? [])].find(
@@ -105,6 +105,28 @@ describe("dist/code.js against a fake figma", () => {
       ["done", "Logo-Maker"],
     ]);
   });
+});
+
+test("a selection made while the whole file's scope is still being read is the scope the window shows last", async () => {
+  const root = homeFile();
+  const [page] = root.children ?? [];
+  const [home] = page?.children ?? [];
+  let pagesLoaded = () => {};
+  if (page !== undefined) {
+    page.loadAsync = () => new Promise<void>((resolve) => (pagesLoaded = resolve));
+  }
+  const { figma, posted } = fakeFigma(root);
+  const handlers = new Map<string, () => void>();
+  figma.on = (event: string, handler: () => void) => void handlers.set(event, handler);
+  vm.runInContext(await read("dist/code.js"), vm.createContext({ figma, __html__: "" }));
+
+  figma.currentPage.selection = home === undefined ? [] : [home];
+  handlers.get("selectionchange")?.();
+  await until(() => posted.length > 0);
+  pagesLoaded();
+  await Bun.sleep(20);
+
+  expect(posted.at(-1)).toEqual({ type: "scope", whole: false, pages: 1, screens: 1 });
 });
 
 test("both bundles set skipInvisibleInstanceChildren, so Design and Dev Mode read the same layers", async () => {
