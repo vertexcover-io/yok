@@ -158,6 +158,19 @@ describe("dist/run-code.js against a fake figma", () => {
       },
     ]);
   });
+
+  test("yokExport not asked for data encodes no file, and lists each file's path and size", async () => {
+    const { figma } = fakeFigma(homeFile());
+    const encoded: number[] = [];
+    figma.base64Encode = (bytes) => String(encoded.push(bytes.length));
+    const context = vm.createContext({ figma });
+    vm.runInContext(await read("dist/run-code.js"), context);
+
+    const result = await vm.runInContext("yokExport()", context);
+
+    expect(encoded).toEqual([]);
+    expect(result.files).toEqual([{ path: "screens/001-Home.png", bytes: 4 }]);
+  });
 });
 
 describe("dist/ui.html in a browser", () => {

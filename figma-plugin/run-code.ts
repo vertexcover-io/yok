@@ -20,9 +20,10 @@ const yokExport = async (nodeIds: readonly string[] = [], withData = false) => {
   await Promise.all([...new Set(selection.map(pageOf))].map((page) => page.loadAsync()));
   const files: Exported[] = [];
   const keep = (path: string, data: Uint8Array | string): void => {
+    if (!withData) return void files.push({ path, bytes: data.length });
     const contents =
       typeof data === "string" ? { text: data } : { base64: figma.base64Encode(data) };
-    files.push({ path, bytes: data.length, ...(withData ? contents : {}) });
+    files.push({ path, bytes: data.length, ...contents });
   };
   const result = await exportDesign(
     figma,
