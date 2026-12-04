@@ -130,15 +130,16 @@ this skill and the provider's reference list.
    use it. Any other failure finishes the stage with `--error -` and the script's message.
    The script leaves out, and lists in `skipped`, every dot file or folder and every
    agent instruction file such as `CLAUDE.md` or `AGENTS.md`.
-   Look at what each zip holds. A folder with a `spec.yaml` holding a `conventions` block and a
-   `screens` list is a Figma design export from the yok Figma plugin: move that folder into
-   `.yok/RUN/artifacts/design/`, and add to the table in `design/INDEX.md` one row for each
-   screen the task needs, and no others, as
-   ``|  | `design/FOLDER/IMAGE` | WIDTH | Figma export `FOLDER` |  |``, where IMAGE is the
-   screen's `image` and WIDTH the first number of its `size` in `spec.yaml`. When `INDEX.md`
-   does not exist, start it with `# Design index`, a blank line, and the table header
-   `| Screen | Local file | Width | Source | Source of truth for |` over `|---|---|---|---|---|`.
-   Every other zip's files stay where they were unpacked.
+   Look at what each zip holds. A folder whose `manifest.json` has `"format": "yok-figma-export"`
+   is a Figma export from the yok Figma plugin: write its design context with the
+   `figma-design-context` skill, with that folder as EXPORT, `.yok/RUN/artifacts/design/FOLDER`
+   as OUT, and the platform the task builds for. Then add to the table in `design/INDEX.md` one
+   row for each screen the task needs, and no others, as
+   ``|  | `design/FOLDER/FILE` | WIDTH | Figma export `FOLDER` |  |``, where FILE is the `file`
+   of the screen's first `frames` entry in OUT's `spec.yaml` and WIDTH the first number of its
+   `size`. When `INDEX.md` does not exist, start it with `# Design index`, a blank line, and the
+   table header `| Screen | Local file | Width | Source | Source of truth for |` over
+   `|---|---|---|---|---|`. Every other zip's files stay where they were unpacked.
 10. **Register the bundle and reply** with the `ticket-fetcher.output.v1` JSON:
 
    ```json

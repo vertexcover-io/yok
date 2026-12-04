@@ -1,25 +1,28 @@
 ---
 status: active
-date: 2026-12-03
+date: 2026-12-04
 source: docs/prd-figma-export-plugin.md
-tags: [figma-plugin]
+tags: [figma-plugin, figma-design-context]
 ---
 
-# The design zip's `spec.yaml` writes each screen as Figma's own layer tree, not as platform views
+# The Figma plugin exports raw Figma facts by id; the figma-design-context skill writes the design spec
 
 ## Context and Problem Statement
 
-The hand-made reference export described screens as UIKit views (button, label, stack, leading and trailing constraints), which a person mapped from Figma by judgment. The plugin must write layout that holds only what the Figma file says.
+The plugin's first format wrote one `spec.yaml` that both extracted the file and interpreted it: a `conventions` block, names it claimed for unnamed or clashing layers, `$GROUP/NAME` references, and every instance's full layer tree. On a real 119-screen file it came to 28 MB, more than any agent can read, and its interpretation competed with the spec a person or agent writes from the design: meaningful names, states, components with overrides, placed designer notes and open questions.
 
 ## Considered Options
 
-- Each layer under Figma's own node type and property names (FRAME, TEXT, INSTANCE; auto-layout, fills, strokes, effects, constraints)
-- Layers mapped to UIKit-style views and constraint keys, as the reference export did
+- The plugin exports raw facts keyed by Figma ids, as JSON split by kind and by screen; a skill reads them and writes the design spec
+- The plugin keeps writing the spec, slimmed down
+- The plugin maps layers to platform views itself
 
 ## Decision Outcome
 
-Chosen: Figma's own layer tree, because a mapping has to guess which layer is a button or a stack, which breaks the rule that nothing in the zip is guessed, and because Figma's names fit iOS, Android and web builds alike.
+Chosen: raw facts from the plugin and the spec from the `figma-design-context` skill, because naming, grouping frames into states, placing notes and choosing platform views are judgements that need the screen images and the task, while extraction must be exact and identical on every export.
 
 ## Consequences
 
-The agent that builds the screens maps Figma layers to its platform's views itself; a plugin change that renames or maps node properties is a `spec.yaml` format version bump (ADR 0051).
+The plugin writes only what Figma records, under Figma's own ids, types and property names; it names nothing. An instance carries its component id and its overrides, not its component's layers, and each component's layers are written once.
+
+The skill writes `spec.yaml` in the build platform's property vocabulary, with every designer note quoted in it and placed with its evidence, and checks it against the export with `scripts/check_spec.py`.
