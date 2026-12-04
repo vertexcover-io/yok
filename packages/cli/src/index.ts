@@ -8,6 +8,7 @@ import { buildPlanCommand } from "./build-plan.ts";
 import { checkRemoteFlag, commandPath, fail } from "./client.ts";
 import { doctorCommand } from "./doctor.ts";
 import { importFilesCommand } from "./import-files.ts";
+import { initCommand } from "./init.ts";
 import { uninstallCommand, updateCommand } from "./install.ts";
 import { loginCommand, logoutCommand } from "./login.ts";
 import { lsCommand } from "./ls.ts";
@@ -51,6 +52,7 @@ await new Command()
   .addCommand(agentCommand("claude"))
   .addCommand(agentCommand("codex"))
   .addCommand(doctorCommand())
+  .addCommand(initCommand())
   .addCommand(loginCommand())
   .addCommand(logoutCommand())
   .addCommand(lsCommand())

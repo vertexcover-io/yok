@@ -1245,6 +1245,18 @@ describe("the shipped quick workflow", () => {
   });
 });
 
+describe("the shipped setup workflow", () => {
+  const SETUP_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "setup.yaml");
+
+  test("SC4: compiles to one node, setup on the setup stage, with the Slack notifier off", async () => {
+    const plan = await compileWorkflow(SETUP_WORKFLOW);
+
+    expect(plan.nodes).toHaveLength(1);
+    expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
+    expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
+  });
+});
+
 describe("the shipped skill workflow", () => {
   const SKILL_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "skill.yaml");
 
