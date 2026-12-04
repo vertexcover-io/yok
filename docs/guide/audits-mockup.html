@@ -1,0 +1,1268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yok factory audits</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Same tokens as yok's runs.html / audits.html */
+:root {
+  --bg: #f4f6f5; --panel: #ffffff; --panel-2: #edf1ef; --line: #d9e0dc;
+  --fg: #18211d; --muted: #5a6862; --accent: #1d6b62; --accent-fg: #ffffff; --accent-soft: #d9eeea;
+  --del: #b2362d; --del-soft: #fbe2df;
+  --ok: #2d7a32; --ok-soft: #e0f1e1; --info: #2b5ca4; --info-soft: #e0eaf8; --warn: #915f00; --warn-soft: #faeed3;
+  --ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1412; --panel: #161d1a; --panel-2: #1c2521; --line: #29342f;
+    --fg: #e1eae6; --muted: #92a29b; --accent: #5cc0b2; --accent-fg: #0c1714; --accent-soft: #173330;
+    --del: #f07f75; --del-soft: #3b1d1a;
+    --ok: #79c97d; --ok-soft: #1a321e; --info: #8bb2f2; --info-soft: #1a2740; --warn: #e7b65c; --warn-soft: #3a2d12;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1412; --panel: #161d1a; --panel-2: #1c2521; --line: #29342f;
+  --fg: #e1eae6; --muted: #92a29b; --accent: #5cc0b2; --accent-fg: #0c1714; --accent-soft: #173330;
+  --del: #f07f75; --del-soft: #3b1d1a;
+  --ok: #79c97d; --ok-soft: #1a321e; --info: #8bb2f2; --info-soft: #1a2740; --warn: #e7b65c; --warn-soft: #3a2d12;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--ui); }
+[hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); cursor: pointer; }
+h1, h2, h3 { margin: 0; font-weight: 600; }
+h1 { font-size: 18px; } h2 { font-size: 15px; } h3 { font-size: 13px; }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.dim { color: var(--muted); }
+.small { font-size: 12.5px; }
+
+/* top bar */
+.bar { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.brand-mark { width: 18px; height: 18px; border-radius: 4px; background: var(--accent); position: relative; }
+.brand-mark::after { content: ""; position: absolute; inset: 5px 4px; border-top: 2px solid var(--accent-fg); border-bottom: 2px solid var(--accent-fg); }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tab { border: 0; background: none; padding: 5px 10px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.tab:hover { color: var(--fg); background: var(--panel-2); }
+.tab[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); }
+.tab b { font-family: var(--mono); font-weight: 500; margin-right: 4px; }
+.bar .right { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.screen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+.btn { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 4px 11px; font-size: 13px; }
+.btn:hover { border-color: var(--muted); }
+.btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.ghost { background: none; }
+.btn.sm { padding: 2px 8px; font-size: 12px; }
+input[type=text], select, textarea { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); padding: 5px 8px; font-size: 13px; width: 100%; }
+textarea { resize: vertical; min-height: 60px; }
+label.f { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin: 10px 0 4px; }
+
+.chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 8px; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.chip.ok { background: var(--ok-soft); color: var(--ok); }
+.chip.bad { background: var(--del-soft); color: var(--del); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.chip.info { background: var(--info-soft); color: var(--info); }
+.chip.plain { background: var(--panel-2); color: var(--muted); }
+
+.sub { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 13px; }
+.sub .grow { flex: 1; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.pad { padding: 14px 16px; }
+
+/* ---------- home ---------- */
+.home { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.home-in { width: 760px; max-width: 100%; text-align: center; }
+.home .logo { display: inline-flex; align-items: center; gap: 12px; font-size: 34px; font-weight: 600; }
+.home .logo .brand-mark { width: 34px; height: 34px; border-radius: 8px; }
+.home .logo .brand-mark::after { inset: 10px 8px; border-width: 3px; }
+.home .tag { color: var(--muted); margin: 6px 0 28px; }
+.choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; text-align: left; }
+@media (max-width: 640px) { .choices { grid-template-columns: 1fr; } }
+.choice { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 16px; display: flex; flex-direction: column; gap: 6px; }
+.choice:hover { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.choice .ct { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.choice .ic { width: 26px; height: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.choice .cd { font-size: 13px; color: var(--muted); }
+.choice.pri { border-color: var(--accent); }
+.home .recent { margin-top: 22px; font-size: 12.5px; color: var(--muted); }
+.stepper { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.stepper b { color: var(--fg); font-weight: 600; }
+.stepper .on { color: var(--accent); font-weight: 600; }
+.brand { cursor: pointer; text-decoration: none; color: inherit; }
+
+/* ---------- runs list ---------- */
+.rtabs { display: flex; gap: 4px; }
+.rtab { border: 0; background: none; padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
+.rtab[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+.rtab .n { font-family: var(--mono); font-size: 11.5px; margin-left: 4px; }
+.seclabel { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 500; margin: 4px 0 6px; }
+.active-card { padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.active-card:hover { border-color: var(--muted); }
+.active-card .l1 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--info); box-shadow: 0 0 0 0 var(--info); animation: pulse 1.6s infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--info) 60%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
+.prompt { font-size: 13px; color: var(--muted); font-style: italic; }
+.rrow { display: grid; grid-template-columns: 22px 2.2fr 1fr .7fr .7fr 1fr .8fr 1.3fr; gap: 10px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13px; cursor: pointer; }
+.rrow:hover { background: var(--panel-2); }
+.rrow.head { cursor: default; font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.rrow.head:hover { background: none; }
+.rrow .name a { font-weight: 500; text-decoration: none; }
+.g-ok { color: var(--ok); } .g-bad { color: var(--del); } .g-run { color: var(--info); }
+
+/* ---------- run viewer ---------- */
+.vtabs { display: flex; gap: 2px; }
+.vtab { border: 0; background: none; padding: 5px 11px; border-radius: 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
+.vtab:hover { color: var(--fg); background: var(--panel-2); }
+.vtab[aria-current="true"] { color: var(--accent); background: var(--accent-soft); }
+.vtab .badge { margin-left: 5px; }
+.steps { list-style: none; margin: 0; padding: 0; }
+.steps li { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.steps li .gl { width: 18px; text-align: center; }
+.steps li .t { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.files { display: grid; grid-template-columns: 220px 1fr; gap: 14px; }
+.flist button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 6px; font: 12.5px var(--mono); }
+.flist button[aria-current="true"] { background: var(--accent-soft); color: var(--accent); }
+.doc { font-size: 13.5px; }
+.doc h3 { font-size: 15px; margin-bottom: 6px; }
+
+/* ---------- screen 1: builder ---------- */
+.builder { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px 1fr; }
+.palette { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 10px; }
+.palette h3 { margin: 8px 4px 3px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.palette h3:first-child { margin-top: 2px; }
+.pitem { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 1px solid transparent; background: none; border-radius: 6px; padding: 2px 8px; font-size: 12.5px; }
+.pitem:hover { background: var(--panel-2); border-color: var(--line); }
+.pitem .dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.pitem .add { margin-left: auto; color: var(--muted); font-family: var(--mono); }
+.dot.stage { background: var(--accent); } .dot.control { background: var(--warn); } .dot.wf { background: var(--info); } .dot.mine { background: var(--del); }
+.canvas-wrap { position: relative; overflow: hidden; background-color: var(--bg);
+  background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 18px 18px; }
+.canvas { position: relative; width: 1500px; height: 900px; transform-origin: 0 0; }
+.canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.node { position: absolute; width: 132px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 7px 10px 8px; box-shadow: 0 1px 2px rgba(0,0,0,.06); cursor: grab; user-select: none; }
+.node.control { border-left-color: var(--warn); } .node.wf { border-left-color: var(--info); } .node.mine { border-left-color: var(--del); }
+.node .nname { font-weight: 600; font-size: 13px; }
+.node .nkind { font-size: 11px; color: var(--muted); }
+.node .port { position: absolute; right: -8px; top: 50%; margin-top: -8px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent); background: var(--panel); cursor: crosshair; }
+.node .port:hover, .node.from .port { background: var(--accent); }
+.node .x { position: absolute; top: 2px; right: 6px; border: 0; background: none; color: var(--muted); font-size: 13px; padding: 0; display: none; }
+.node:hover .x { display: block; }
+.node.from { outline: 2px solid var(--accent); }
+.node.sel { outline: 2px solid var(--info); background: var(--info-soft); }
+.marquee { position: absolute; border: 1px dashed var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); pointer-events: none; z-index: 5; }
+.selbar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.08); z-index: 6; }
+.canvas.connecting .node:not(.from) { cursor: pointer; }
+.canvas.connecting .node:not(.from):hover { outline: 2px dashed var(--accent); }
+.edge { fill: none; stroke: var(--muted); stroke-width: 1.6; }
+.edge.loop { stroke-dasharray: 5 4; stroke: var(--warn); }
+.edge.bad { stroke: var(--del); stroke-dasharray: 4 4; }
+.edge-label { font: 11px var(--mono); fill: var(--warn); }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; }
+.hint { position: absolute; left: 12px; bottom: 12px; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; max-width: 520px; }
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--del-soft); color: var(--del); border: 1px solid var(--del); border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 500; z-index: 30; max-width: 90vw; }
+.toast.good { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+
+/* modal */
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+.modal { width: 460px; max-width: 100%; max-height: 90vh; overflow: auto; }
+.modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; background: var(--panel); padding: 4px 12px; font-size: 13px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+
+/* ---------- screen 2: evaluation ---------- */
+.eval { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px 1fr; }
+.stagelist { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 10px; }
+.srow { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 1px solid transparent; background: none; border-radius: 6px; padding: 7px 9px; font-size: 13px; }
+.srow:hover { background: var(--panel-2); }
+.srow[aria-current="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.srow .n { font-weight: 500; }
+.srow .c { margin-left: auto; }
+.evalbody { overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.toggle { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; }
+.toggle + .toggle { border-top: 1px solid var(--line); }
+.sw { position: relative; width: 34px; height: 20px; flex: none; border-radius: 999px; background: var(--line); border: 0; padding: 0; margin-top: 1px; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--panel); transition: left .15s; }
+.sw[aria-checked="true"] { background: var(--accent); }
+.sw[aria-checked="true"]::after { left: 17px; }
+.crit { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.crit:first-of-type { border-top: 0; }
+.crit .body { flex: 1; min-width: 0; }
+.crit .what { font-size: 13.5px; }
+.crit .how { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.crit.off .what { color: var(--muted); text-decoration: line-through; }
+.addbox { border: 1px dashed var(--line); border-radius: 8px; padding: 12px 14px; background: var(--panel-2); }
+.note { font-size: 12.5px; color: var(--muted); background: var(--panel-2); border-radius: 6px; padding: 8px 10px; }
+.objective { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.objective:first-of-type { border-top: 0; }
+
+/* ---------- screen 3: run audit ---------- */
+.scroll { flex: 1; min-height: 0; overflow: auto; }
+.wrap { max-width: 1320px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.verdict { display: flex; gap: 16px; align-items: stretch; flex-wrap: wrap; }
+.verdict .obj { flex: 2 1 340px; }
+.verdict .num { flex: 1 1 160px; }
+.big { font-size: 26px; font-weight: 600; line-height: 1.1; }
+.big.bad { color: var(--del); } .big.ok { color: var(--ok); } .big.warn { color: var(--warn); }
+.lbl { font-size: 12px; color: var(--muted); font-weight: 500; }
+.objline { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-top: 6px; }
+.pipeline { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }
+.scard { flex: 1 1 150px; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 9px 11px; position: relative; }
+.scard:hover { border-color: var(--muted); }
+.scard[aria-current="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.scard .n { font-weight: 600; font-size: 13px; }
+.scard .row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.scard .cnt { position: absolute; top: 8px; right: 9px; font-size: 11.5px; font-weight: 600; color: var(--del); }
+.detail { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 760px) { .detail { grid-template-columns: 1fr; } .builder, .eval { grid-template-columns: 1fr; } .palette, .stagelist { max-height: 220px; } }
+.res { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.res:first-child { border-top: 0; }
+.res .ev { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.prob { border: 1px solid var(--line); border-left: 3px solid var(--del); border-radius: 6px; padding: 8px 10px; margin-top: 8px; font-size: 13px; background: var(--panel); }
+.prob.unexp { border-left-color: var(--warn); }
+.prob .meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.timeline { font-size: 13px; margin: 0; padding-left: 18px; }
+.timeline li { margin: 3px 0; }
+
+/* ---------- screen 4: audits ---------- */
+.agrid { display: grid; grid-template-columns: 3fr 2fr; gap: 14px; align-items: start; }
+@media (max-width: 1100px) { .agrid { grid-template-columns: 1fr; } }
+.board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 900px) { .board { grid-template-columns: 1fr; } }
+.col { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.colt { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px; }
+.fixcard { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.linkbtn { border: 0; background: none; padding: 0; text-align: left; font-weight: 600; font-size: 13.5px; color: var(--fg); }
+.linkbtn:hover { color: var(--accent); text-decoration: underline; }
+.fixact { display: flex; gap: 6px; justify-content: flex-end; margin-top: 4px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.tile { padding: 12px 14px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--panel-2); }
+tr[aria-current="true"] td { background: var(--accent-soft); }
+.bar-in { height: 6px; border-radius: 3px; background: var(--panel-2); width: 90px; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
+.bar-in > i { display: block; height: 100%; background: var(--accent); }
+.tbl-wrap { overflow-x: auto; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 560px; max-width: 100vw; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0,0,0,.12); z-index: 15; display: flex; flex-direction: column; }
+.drawer .dh { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.drawer .db { overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.cluster { border: 1px solid var(--line); border-radius: 8px; padding: 11px 13px; }
+.cluster .top { display: flex; gap: 8px; align-items: flex-start; }
+.cluster .t { font-weight: 600; font-size: 13.5px; flex: 1; }
+.cluster .cnt { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+.runlinks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.runlinks a { font-family: var(--mono); font-size: 11.5px; }
+pre.diff { margin: 8px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--panel-2); font: 11.5px/1.5 var(--mono); overflow-x: auto; white-space: pre; }
+pre.diff .a { color: var(--ok); } pre.diff .d { color: var(--del); }
+.stategroup h2 { margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
+.ann { font-size: 12px; color: var(--muted); border-left: 2px solid var(--accent); padding-left: 8px; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" data-go="home" title="Home"><span class="brand-mark"></span>yok</a>
+  <nav class="tabs" role="tablist" id="topnav">
+    <button class="tab" role="tab" data-go="new" data-grp="new">New run</button>
+    <button class="tab" role="tab" data-go="runs" data-grp="runs">Runs</button>
+    <button class="tab" role="tab" data-go="audits" data-grp="audits">Audits</button>
+  </nav>
+  <div class="right">Mockup · project <span class="mono">shop-web</span></div>
+</header>
+
+<main>
+<!-- ================= HOME ================= -->
+<section class="screen" id="s-home" hidden>
+  <div class="home"><div class="home-in">
+    <div class="logo"><span class="brand-mark"></span>yok</div>
+    <p class="tag">Build your software factory, run it, and see how well it works.</p>
+    <div class="choices">
+      <button class="choice pri" data-go="new"><span class="ct"><span class="ic">+</span>New run</span><span class="cd">Pick a workflow or build your own, choose how it is checked, and start it.</span></button>
+      <button class="choice" data-go="runs"><span class="ct"><span class="ic">▤</span>Runs</span><span class="cd">See what is running and what finished. Open a run to see its audit.</span></button>
+      <button class="choice" data-go="audits"><span class="ct"><span class="ic">✓</span>Audits</span><span class="cd">How your workflows did this week: problems by stage, and the fixes.</span></button>
+    </div>
+    <p class="recent" id="homeRecent"></p>
+  </div></div>
+</section>
+
+<!-- ================= 1. BUILD ================= -->
+<section class="screen" id="s-build" hidden>
+  <div class="sub">
+    <span class="stepper"><b>New run</b> · <span class="on">1 Workflow</span> → <span>2 Evaluation</span></span>
+    <input type="text" id="wfName" value="bug-fix-from-ticket" style="width:220px" aria-label="Workflow name">
+    <span class="chip info" id="wfKind">New workflow</span>
+    <span class="grow"></span>
+    <label class="small dim" for="loadWf">Start from</label>
+    <select id="loadWf" style="width:auto">
+      <option value="">— blank / current —</option>
+      <option value="task">task (existing)</option>
+      <option value="quick">quick (existing)</option>
+      <option value="pr-fix">pr-fix (existing)</option>
+      <option value="regression">regression (existing)</option>
+      <option value="bugfix">bug-fix-from-ticket (example)</option>
+    </select>
+    <button class="btn" id="clearCanvas">Clear</button>
+    <button class="btn pri" data-go="eval">Next: evaluation →</button>
+  </div>
+  <div class="builder">
+    <aside class="palette" id="palette"></aside>
+    <div class="canvas-wrap">
+      <div class="canvas" id="canvas"><svg id="edges"></svg></div>
+      <div class="zoom"><button class="btn sm" id="zFit" title="Fit everything on screen">Fit</button><button class="btn sm" id="zOut">−</button><button class="btn sm" id="zIn">+</button></div>
+      <div class="selbar" id="selbar" hidden><span id="selCount"></span><button class="btn sm" id="selDel">Delete</button><button class="btn sm ghost" id="selNone">Deselect</button></div>
+      <div class="hint">Click a node on the left to add it. Drag to move. Click the <b>●</b> on a node, then click another node to connect them. Select: click a node (Shift for more), drag on empty space for a box, or ⌘A for all. Delete with the Delete key.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 2. EVALUATION ================= -->
+<section class="screen" id="s-eval" hidden>
+  <div class="sub">
+    <span class="stepper"><b>New run</b> · <span>1 Workflow</span> → <span class="on">2 Evaluation</span></span>
+    <h2 id="evalTitle"></h2>
+    <span class="chip" id="evalKind"></span>
+    <span class="grow"></span>
+    <button class="btn" data-go="build">← Back to workflow</button>
+    <button class="btn pri" id="saveEval">Save and start ▶</button>
+  </div>
+  <div class="eval">
+    <aside class="stagelist">
+      <button class="srow" id="wfRow"><span class="n">Whole workflow</span><span class="c chip plain" id="wfObjCount"></span></button>
+      <div style="height:1px;background:var(--line);margin:8px 2px"></div>
+      <div class="dim small" style="margin:0 4px 6px">Stages</div>
+      <div id="stageRows"></div>
+    </aside>
+    <div class="evalbody" id="evalBody"></div>
+  </div>
+</section>
+
+<!-- ================= 3. RUN AUDIT ================= -->
+<section class="screen" id="s-runs" hidden>
+  <div class="sub">
+    <h2>Runs</h2>
+    <div class="rtabs" id="rtabs"></div>
+    <span class="grow"></span>
+    <button class="btn pri" data-go="new">+ New run</button>
+  </div>
+  <div class="scroll"><div class="wrap" id="runsBody"></div></div>
+</section>
+
+<section class="screen" id="s-run" hidden>
+  <div class="sub">
+    <button class="btn ghost sm" data-go="runs">← Runs</button>
+    <h2 class="mono" id="vName"></h2>
+    <span class="chip plain" id="vWf"></span>
+    <span class="dim small" id="vMeta"></span>
+    <span class="grow"></span>
+    <nav class="vtabs" id="vtabs"></nav>
+  </div>
+  <div class="scroll"><div class="wrap" id="vPane"></div></div>
+</section>
+
+<!-- ================= 4. AUDITS ================= -->
+<section class="screen" id="s-audits" hidden>
+  <div class="sub">
+    <h2>Factory audit</h2>
+    <select id="period" style="width:auto"><option>Week of 23 – 29 Nov 2026</option><option>Week of 16 – 22 Nov 2026</option></select>
+    <select id="wfFilter" style="width:auto">
+      <option value="all">All workflows</option><option value="task">task</option><option value="bugfix">bug-fix-from-ticket</option>
+    </select>
+    <span class="grow"></span>
+    <span class="dim small">Combined audit ran Sat 30 Nov, 02:00</span>
+  </div>
+  <div class="scroll"><div class="wrap" id="auditBody"></div></div>
+</section>
+</main>
+
+<div id="modalHost"></div>
+<div id="drawerHost"></div>
+<div id="toastHost"></div>
+
+<script>
+/* ================== data ================== */
+const STAGES = {
+  "ticket-fetcher":  "Turns the request or ticket into a task",
+  "create-workspace":"Makes the branch and workspace",
+  "baseline":        "Records how checks stand before changes",
+  "design":          "Decides what to build",
+  "planning":        "Writes the step-by-step plan",
+  "implement":       "Writes tests first, then the code",
+  "code-review":     "Reviews the change for problems",
+  "fix":             "Fixes what review or QA found",
+  "qa":              "Drives the real app and records proof",
+  "commit":          "Tidies the commits",
+  "pr":              "Opens the pull request",
+  "retro":           "Finds what went wrong in the run",
+};
+const MORE_STAGES = {
+  "pr-triage": "Reads an open PR's comments and makes a to-do list",
+  "resolve-conflicts": "Resolves merge conflicts",
+  "pr-reply": "Posts the reply comment on the PR",
+  "find-factors": "Lists what changes a product flow's behaviour",
+  "write-scenarios": "Writes regression scenarios",
+  "write-regression-tests": "Writes the regression tests",
+  "review-regression-tests": "Reviews the regression tests",
+};
+const CONTROLS = { "loop": "Repeat steps until a condition", "switch": "Pick one branch", "script": "Run a command, no AI" };
+const WORKFLOWS = { "task": "Full feature build", "quick": "Small change", "pr-fix": "Address PR comments", "regression": "Regression tests for a flow" };
+const mine = { "update-jira": { desc: "Moves the Jira ticket and links the PR", basedOn: "New skill" } };
+
+// what each stage needs before it (for the 'can't connect' rule)
+const NEEDS = {
+  "implement":   { any: ["create-workspace"], why: "implement needs a workspace before it. Add create-workspace first." },
+  "code-review": { any: ["implement", "fix"], why: "code-review has nothing to review. Put implement (or fix) before it." },
+  "qa":          { any: ["implement", "fix"], why: "qa has nothing to test. Put implement (or fix) before it." },
+  "fix":         { any: ["code-review", "qa"], why: "fix needs a list of problems. Put code-review or qa before it." },
+  "commit":      { any: ["implement", "fix"], why: "commit has no changes to commit. Put implement (or fix) before it." },
+  "pr":          { any: ["commit", "implement", "fix"], why: "pr has no commits to open a PR from." },
+  "design":      { any: ["ticket-fetcher", "create-workspace"], why: "design needs a task to design. Put ticket-fetcher before it." },
+  "planning":    { any: ["design"], why: "planning plans from an approved design. Put design before it." },
+};
+const MUST_BE_EARLY = { "create-workspace": ["implement","code-review","qa","fix","commit","pr"], "ticket-fetcher": ["implement","code-review","qa","fix","commit","pr","design","planning"] };
+
+const PRESETS = {
+  bugfix: {
+    name: "bug-fix-from-ticket", kind: "new",
+    nodes: [["ticket-fetcher",20,70],["create-workspace",165,70],["implement",310,70],["code-review",455,70],["fix",455,230],["qa",600,70],["commit",745,70],["pr",890,70],["update-jira",1035,70]],
+    edges: [["ticket-fetcher","create-workspace"],["create-workspace","implement"],["implement","code-review"],["code-review","fix",""],["fix","code-review","loop: until approved, max 2"],["code-review","qa"],["qa","commit"],["commit","pr"],["pr","update-jira"]],
+  },
+  task: {
+    name: "task", kind: "existing",
+    nodes: [["ticket-fetcher",20,60],["create-workspace",185,60],["baseline",350,60],["design",515,60],["planning",680,60],["implement",845,60],["code-review",845,240],["fix",845,400],["qa",515,240],["fix-2",515,400],["commit",350,240],["pr",185,240],["retro",20,240]],
+    edges: [["ticket-fetcher","create-workspace"],["create-workspace","baseline"],["baseline","design"],["design","planning"],["planning","implement"],["implement","code-review"],["code-review","fix"],["fix","code-review","loop: max 2"],["code-review","qa"],["qa","fix-2"],["fix-2","qa","loop: max 4"],["qa","commit"],["commit","pr"],["pr","retro"]],
+  },
+  "pr-fix": {
+    name: "pr-fix", kind: "existing",
+    nodes: [["pr-triage",20,60],["create-workspace",185,60],["resolve-conflicts",350,60],["design",515,60],["planning",680,60],["implement",845,60],["code-review",845,240],["fix",845,400],["qa",515,240],["fix-2",515,400],["pr-reply",185,240]],
+    edges: [["pr-triage","create-workspace"],["create-workspace","resolve-conflicts"],["resolve-conflicts","design"],["design","planning"],["planning","implement"],["implement","code-review"],["code-review","fix"],["fix","code-review","loop: max 2"],["code-review","qa"],["qa","fix-2"],["fix-2","qa","loop: max 4"],["qa","pr-reply"]],
+  },
+  regression: {
+    name: "regression", kind: "existing",
+    nodes: [["ticket-fetcher",20,60],["create-workspace",185,60],["find-factors",350,60],["write-scenarios",515,60],["baseline",680,60],["write-regression-tests",845,60],["review-regression-tests",845,240],["write-regression-tests-2",845,400],["commit",515,240],["pr",350,240],["retro",185,240]],
+    edges: [["ticket-fetcher","create-workspace"],["create-workspace","find-factors"],["find-factors","write-scenarios"],["write-scenarios","baseline"],["baseline","write-regression-tests"],["write-regression-tests","review-regression-tests"],["review-regression-tests","write-regression-tests-2"],["write-regression-tests-2","review-regression-tests","loop: max 2"],["review-regression-tests","commit"],["commit","pr"],["pr","retro"]],
+  },
+  quick: {
+    name: "quick", kind: "existing",
+    nodes: [["ticket-fetcher",20,80],["create-workspace",185,80],["implement",350,80],["code-review",515,80],["fix",515,240],["commit",680,80],["pr",845,80]],
+    edges: [["ticket-fetcher","create-workspace"],["create-workspace","implement"],["implement","code-review"],["code-review","fix"],["fix","code-review","loop: max 2"],["code-review","commit"],["commit","pr"]],
+  },
+};
+
+// built-in criteria yok ships per stage. kind: code | judge
+const BUILTIN = {
+  "ticket-fetcher":  [["code","Output has a task with a title and a body"],["judge","The task says the same thing the request asked for"]],
+  "create-workspace":[["code","Branch exists and the workspace is clean"]],
+  "baseline":        [["code","Every baseline check ran and its result was saved"]],
+  "design":          [["code","design.md exists and was approved"],["judge","Every open question was asked, none assumed"]],
+  "planning":        [["code","Every phase has test scenarios"],["judge","The plan covers everything in the design"]],
+  "implement":       [["code","Finished with no errors"],["code","All tests pass at the end"],["judge","A failing test was written before the code"],["judge","Only what the task asked; no extra changes"]],
+  "code-review":     [["code","Every finding has file, line and a fix"],["judge","Findings are real problems, not style preferences"]],
+  "fix":             [["code","Each item has a commit, or a reason it was left"],["code","Tests pass after the fixes"]],
+  "qa":              [["code","Every planned flow has a recording"],["code","Every flow has a verdict"],["judge","Flows were driven on the real app, not faked"]],
+  "commit":          [["code","Working tree is clean; messages follow the format"]],
+  "pr":              [["code","PR is open and links the ticket"],["judge","Description explains the change and shows proof"]],
+  "retro":           [["code","retro.md exists"]],
+};
+const OBJECTIVES = {
+  "bug-fix-from-ticket": ["The bug in the ticket is fixed, with a test that fails before the fix and passes after", "The Jira ticket is moved to 'In review' and links the PR"],
+  "task": ["The PR delivers what the ticket asked for", "CI is green on the PR's last commit"],
+  "quick": ["The change does what the prompt asked", "CI is green on the PR's last commit"],
+};
+const ALWAYS = [
+  "A stage errored, crashed or timed out",
+  "QA found a bug after code-review approved",
+  "A fix loop used all its rounds without passing",
+  "A person edited the PR before merging, or reverted it",
+];
+
+/* ================== state ================== */
+const S = {
+  wf: null, nodes: [], edges: [], connectFrom: null, seq: 0,
+  crit: {},           // stage -> [{kind, what, how, on, builtin}]
+  objectives: {},     // wf -> [string]
+  audit: { perRun: true, weekly: true, mine: true },
+  evalSel: null,
+  runSel: "code-review",
+  auditSel: null,
+};
+
+/* ================== helpers ================== */
+const $ = (s, r = document) => r.querySelector(s);
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k === "html") e.innerHTML = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
+  return e;
+};
+function toast(msg, good) {
+  const host = $("#toastHost"); host.innerHTML = "";
+  const t = h("div", { class: "toast" + (good ? " good" : "") }, msg);
+  host.append(t); clearTimeout(toast.t); toast.t = setTimeout(() => t.remove(), 3600);
+}
+const kindOf = (id) => (STAGES[baseName(id)] || MORE_STAGES[baseName(id)]) ? "stage" : CONTROLS[id.replace(/-\d+$/, "")] ? "control" : WORKFLOWS[id] ? "wf" : "mine";
+const baseName = (id) => id.replace(/-\d+$/, "");
+const descOf = (id) => { const b = baseName(id); return STAGES[b] || MORE_STAGES[b] || CONTROLS[b] || WORKFLOWS[b] && ("Runs the " + b + " workflow as one step") || mine[b]?.desc || ""; };
+const kindLabel = { stage: "yok stage", control: "control", wf: "workflow", mine: "your node" };
+
+/* ================== navigation ================== */
+const GROUP = { home: "", new: "new", build: "new", eval: "new", runs: "runs", run: "runs", audits: "audits" };
+function go(screen) {
+  if (screen === "new") { newRun(); screen = "build"; }
+  for (const s of ["home","build","eval","runs","run","audits"]) $("#s-" + s).hidden = s !== screen;
+  document.querySelectorAll("#topnav .tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.grp === GROUP[screen])));
+  closeDrawer(); closeModal(); $("#toastHost").innerHTML = "";
+  if (screen === "home") renderHome();
+  if (screen === "build") drawCanvas();
+  if (screen === "eval") renderEval();
+  if (screen === "runs") renderRuns();
+  if (screen === "run") renderViewer();
+  if (screen === "audits") renderAudits();
+}
+function newRun() { if (!S.started) { loadPreset("bugfix"); } S.started = true; }
+document.addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) go(g.dataset.go); });
+
+/* ================== 1. BUILD ================== */
+function renderPalette() {
+  const p = $("#palette"); p.innerHTML = "";
+  const sec = (title, obj, cls) => {
+    p.append(h("h3", {}, title));
+    for (const [k, d] of Object.entries(obj)) p.append(h("button", { class: "pitem", title: d.desc || d, onclick: () => addNode(k) },
+      h("span", { class: "dot " + cls }), k, h("span", { class: "add" }, "+")));
+  };
+  sec("yok stages", STAGES, "stage");
+  const more = h("details", {}, h("summary", { class: "dim small", style: "cursor:pointer;margin:4px 6px" }, "More stages"));
+  for (const [k, d] of Object.entries(MORE_STAGES)) more.append(h("button", { class: "pitem", title: d, onclick: () => addNode(k) }, h("span", { class: "dot stage" }), k, h("span", { class: "add" }, "+")));
+  p.append(more);
+  sec("Control", CONTROLS, "control");
+  p.append(h("h3", {}, "Existing workflows"));
+  p.append(h("div", { class: "dim", style: "font-size:11.5px;margin:-2px 6px 4px" }, "Adds all its stages, already connected"));
+  for (const [k, d] of Object.entries(WORKFLOWS)) p.append(h("button", { class: "pitem", title: d, onclick: () => addWorkflow(k) }, h("span", { class: "dot wf" }), k, h("span", { class: "dim small", style: "margin-left:6px" }, (PRESETS[k]?.nodes.length || 0) + " stages"), h("span", { class: "add" }, "+")));
+  sec("Your nodes", mine, "mine");
+  p.append(h("button", { class: "btn", style: "width:100%;margin-top:10px", onclick: openNewNode }, "+ New node"));
+}
+function loadPreset(key) {
+  const pr = PRESETS[key];
+  S.wf = { name: pr.name, kind: pr.kind };
+  S.nodes = pr.nodes.map(([id, x, y]) => ({ id, x, y }));
+  S.edges = pr.edges.map(([a, b, label]) => ({ from: a, to: b, label: label || "" }));
+  $("#wfName").value = pr.name;
+  setKind();
+  drawCanvas();
+}
+function setKind() {
+  const k = $("#wfKind");
+  k.textContent = S.wf.kind === "existing" ? "Existing workflow" : "New workflow";
+  k.className = "chip " + (S.wf.kind === "existing" ? "plain" : "info");
+}
+function addWorkflow(key) {
+  const pr = PRESETS[key]; if (!pr) return;
+  const offY = S.nodes.length ? Math.max(...S.nodes.map(n => n.y)) + H + 90 : 0;
+  const map = {};
+  for (const [id, x, y] of pr.nodes) {
+    let nid = id, i = 2; while (S.nodes.some(n => n.id === nid)) nid = id + "-" + i++;
+    map[id] = nid; S.nodes.push({ id: nid, x, y: y + offY });
+  }
+  for (const [a, b, label] of pr.edges) S.edges.push({ from: map[a], to: map[b], label: label || "" });
+  Z.manual = false; drawCanvas();
+  toast(`Added the ${pr.nodes.length} stages of ${key}. Connect it to your flow, or remove what you don't need.`, true);
+}
+function addNode(base) {
+  let id = base, n = 2;
+  while (S.nodes.some(x => x.id === id)) id = base + "-" + n++;
+  const last = S.nodes[S.nodes.length - 1];
+  const x = last ? (last.x + 145 > 1340 ? 20 : last.x + 145) : 20, y = last ? (last.x + 145 > 1340 ? last.y + 160 : last.y) : 70;
+  S.nodes.push({ id, x, y });
+  if (S.wf.kind === "existing") { S.wf.kind = "new"; S.wf.name = $("#wfName").value = S.wf.name + "-custom"; setKind(); toast("Changing an existing workflow saves it as a new one: " + S.wf.name, true); }
+  drawCanvas();
+}
+function removeNode(id) { removeNodes([id]); }
+function removeNodes(ids) {
+  const set = new Set(ids);
+  S.nodes = S.nodes.filter(n => !set.has(n.id));
+  S.edges = S.edges.filter(e => !set.has(e.from) && !set.has(e.to));
+  S.sel = new Set([...S.sel].filter(x => !set.has(x)));
+  drawCanvas();
+}
+S.sel = new Set();
+function setSel(ids) { S.sel = new Set(ids); markSel(); }
+function markSel() {
+  document.querySelectorAll("#canvas .node").forEach(el => el.classList.toggle("sel", S.sel.has(el.dataset.id)));
+  const n = S.sel.size; $("#selbar").hidden = n === 0;
+  $("#selCount").textContent = n === S.nodes.length && n > 1 ? `All ${n} selected` : `${n} selected`;
+}
+$("#selDel").addEventListener("click", () => { const n = S.sel.size; removeNodes([...S.sel]); toast(`Removed ${n} node${n > 1 ? "s" : ""}.`, true); });
+$("#selNone").addEventListener("click", () => setSel([]));
+document.addEventListener("keydown", (e) => {
+  if ($("#s-build").hidden || e.target.closest("input, textarea, select") || $("#modalHost").children.length) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") { e.preventDefault(); setSel(S.nodes.map(n => n.id)); }
+  else if ((e.key === "Delete" || e.key === "Backspace") && S.sel.size) { e.preventDefault(); $("#selDel").click(); }
+});
+// box select on empty canvas
+(() => {
+  const wrap = document.querySelector(".canvas-wrap");
+  wrap.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".node, .zoom, .hint, .selbar") || S.connectFrom) return;
+    const wr = wrap.getBoundingClientRect(), sx = e.clientX - wr.left, sy = e.clientY - wr.top;
+    const box = h("div", { class: "marquee" }); wrap.append(box);
+    const base = e.shiftKey ? new Set(S.sel) : new Set();
+    wrap.setPointerCapture(e.pointerId);
+    const mv = (ev) => {
+      const x = ev.clientX - wr.left, y = ev.clientY - wr.top;
+      const l = Math.min(sx, x), t = Math.min(sy, y), w = Math.abs(x - sx), hh = Math.abs(y - sy);
+      Object.assign(box.style, { left: l + "px", top: t + "px", width: w + "px", height: hh + "px" });
+      const k = Z.k, ids = S.nodes.filter(n => n.x * k < l + w && (n.x + W) * k > l && n.y * k < t + hh && (n.y + H) * k > t).map(n => n.id);
+      S.sel = new Set([...base, ...ids]); markSel();
+    };
+    const up = (ev) => { wrap.removeEventListener("pointermove", mv); wrap.removeEventListener("pointerup", up); box.remove();
+      if (Math.abs(ev.clientX - wr.left - sx) + Math.abs(ev.clientY - wr.top - sy) < 4 && !e.shiftKey) setSel([]); };
+    wrap.addEventListener("pointermove", mv); wrap.addEventListener("pointerup", up);
+  });
+})();
+function upstream(target, edges) {
+  const seen = new Set(), stack = [target];
+  while (stack.length) { const cur = stack.pop(); for (const e of edges) if (e.to === cur && !seen.has(e.from)) { seen.add(e.from); stack.push(e.from); } }
+  return seen;
+}
+function canConnect(a, b) {
+  if (a === b) return "A node can't connect to itself.";
+  if (S.edges.some(e => e.from === a && e.to === b)) return "These two are already connected.";
+  const A = baseName(a), B = baseName(b);
+  if (kindOf(b) === "control" || kindOf(a) === "control") return null;
+  if (MUST_BE_EARLY[B]?.includes(A)) return `${B} has to come before ${A}, not after it.`;
+  const edges = [...S.edges, { from: a, to: b }];
+  if (upstream(a, S.edges.filter(e => !e.label)).has(b) && A !== "fix") return "That makes a circle. To repeat steps, put them inside a loop node.";
+  const need = NEEDS[B];
+  if (need) {
+    const up = [...upstream(b, edges)].map(baseName);
+    if (!need.any.some(x => up.includes(x))) return need.why;
+  }
+  return null;
+}
+function nodeEl(n) {
+  const k = kindOf(n.id);
+  const el = h("div", { class: "node " + (k === "stage" ? "" : k) + (S.connectFrom === n.id ? " from" : ""), style: `left:${n.x}px;top:${n.y}px`, "data-id": n.id },
+    h("div", { class: "nname" }, n.id),
+    h("div", { class: "nkind" }, kindLabel[k]),
+    h("button", { class: "x", title: "Remove", onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); removeNode(n.id); } }, "×"),
+    h("span", { class: "port", title: "Connect from here", onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); startConnect(n.id); } }));
+  el.title = descOf(n.id);
+  // drag
+  el.addEventListener("pointerdown", (e) => {
+    if (S.connectFrom) return;
+    const sx = e.clientX, sy = e.clientY; let moved = false;
+    const group = S.sel.has(n.id) ? S.nodes.filter(x => S.sel.has(x.id)) : [n];
+    const start = group.map(x => [x, x.x, x.y]);
+    el.setPointerCapture(e.pointerId); el.style.cursor = "grabbing";
+    const mv = (ev) => { const dx = (ev.clientX - sx) / Z.k, dy = (ev.clientY - sy) / Z.k; if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+      for (const [x, ox, oy] of start) { x.x = Math.max(0, ox + dx); x.y = Math.max(0, oy + dy); const d = document.querySelector(`#canvas .node[data-id="${x.id}"]`); d.style.left = x.x + "px"; d.style.top = x.y + "px"; }
+      drawEdges(); };
+    const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); el.style.cursor = "";
+      if (!moved) { if (e.shiftKey || e.metaKey) { S.sel.has(n.id) ? S.sel.delete(n.id) : S.sel.add(n.id); markSel(); } else setSel([n.id]); } };
+    el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up);
+  });
+  el.addEventListener("click", () => { if (S.connectFrom && S.connectFrom !== n.id) finishConnect(n.id); });
+  return el;
+}
+function startConnect(id) {
+  S.connectFrom = S.connectFrom === id ? null : id;
+  $("#canvas").classList.toggle("connecting", !!S.connectFrom);
+  drawCanvas();
+  if (S.connectFrom) toast("Now click the node that comes after " + id + " (Esc to cancel)", true);
+}
+function finishConnect(to) {
+  const from = S.connectFrom; S.connectFrom = null; $("#canvas").classList.remove("connecting");
+  const why = canConnect(from, to);
+  if (why) { flashBad(from, to); toast("Can't connect " + from + " → " + to + ": " + why); drawCanvas(); return; }
+  const isLoop = kindOf(from) !== "control" && upstream(from, S.edges).has(to);
+  S.edges.push({ from, to, label: isLoop ? "loop" : "" });
+  drawCanvas();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { if (S.connectFrom) { S.connectFrom = null; $("#canvas").classList.remove("connecting"); drawCanvas(); } closeModal(); closeDrawer(); } });
+let badEdge = null;
+function flashBad(a, b) { badEdge = { from: a, to: b }; setTimeout(() => { badEdge = null; drawEdges(); }, 1800); }
+const W = 132, H = 54;
+function pathFor(e) {
+  const A = S.nodes.find(x => x.id === e.from), B = S.nodes.find(x => x.id === e.to); if (!A || !B) return null;
+  const dx = B.x - A.x, dy = B.y - A.y;
+  if (dx > W - 10) { // forward
+    const ax = A.x + W, ay = A.y + H / 2, bx = B.x, by = B.y + H / 2, mx = (ax + bx) / 2;
+    return { d: `M${ax},${ay} C${mx},${ay} ${mx},${by} ${bx},${by}`, lx: mx - 20, ly: Math.min(ay, by) - 8 };
+  }
+  if (Math.abs(dx) < W - 10) { // stacked: go down or up
+    const off = e.label ? W * 0.7 : W * 0.3;
+    if (dy > 0) { const ax = A.x + off, ay = A.y + H, bx = B.x + off, by = B.y; return { d: `M${ax},${ay} C${ax},${ay + 40} ${bx},${by - 40} ${bx},${by}`, lx: ax + 8, ly: (ay + by) / 2 }; }
+    const ax = A.x + off, ay = A.y, bx = B.x + off, by = B.y + H; return { d: `M${ax},${ay} C${ax},${ay - 40} ${bx},${by + 40} ${bx},${by}`, lx: ax + 8, ly: (ay + by) / 2 };
+  }
+  if (Math.abs(dy) < 30) { // same row, going left
+    const ax = A.x, ay = A.y + H / 2, bx = B.x + W, by = B.y + H / 2;
+    return { d: `M${ax},${ay} L${bx},${by}`, lx: (ax + bx) / 2 - 20, ly: ay - 8 };
+  }
+  // backwards across rows
+  const ax = A.x, ay = A.y + H / 2, bx = B.x + W, by = B.y + H / 2;
+  return { d: `M${ax},${ay} C${ax - 60},${ay} ${bx + 60},${by} ${bx},${by}`, lx: (ax + bx) / 2, ly: (ay + by) / 2 - 8 };
+}
+function drawEdges() {
+  const svg = $("#edges");
+  svg.innerHTML = `<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>`;
+  const all = [...S.edges, ...(badEdge ? [{ ...badEdge, bad: true }] : [])];
+  for (const e of all) {
+    const p = pathFor(e); if (!p) continue;
+    const cls = "edge" + (e.bad ? " bad" : e.label ? " loop" : "");
+    const color = e.bad ? "var(--del)" : e.label ? "var(--warn)" : "var(--muted)";
+    svg.insertAdjacentHTML("beforeend", `<path class="${cls}" d="${p.d}" marker-end="url(#ar)" style="color:${color}"/>`);
+    if (e.label) svg.insertAdjacentHTML("beforeend", `<text class="edge-label" x="${p.lx}" y="${p.ly}">${e.label}</text>`);
+  }
+}
+const Z = { k: 1, manual: false };
+function applyZoom() { $("#canvas").style.transform = `scale(${Z.k})`; }
+function fitCanvas() {
+  const wrap = $(".canvas-wrap"); if (!wrap || !wrap.clientWidth) return;
+  if (!S.nodes.length) { Z.k = 1; applyZoom(); return; }
+  const maxX = Math.max(...S.nodes.map(n => n.x)) + W + 30, maxY = Math.max(...S.nodes.map(n => n.y)) + H + 120;
+  Z.k = Math.min(1, wrap.clientWidth / maxX, (wrap.clientHeight - 50) / maxY); Z.manual = false; applyZoom();
+}
+function drawCanvas() {
+  const c = $("#canvas");
+  c.querySelectorAll(".node").forEach(n => n.remove());
+  for (const n of S.nodes) c.append(nodeEl(n));
+  drawEdges(); markSel();
+  if (!Z.manual) requestAnimationFrame(fitCanvas);
+}
+window.addEventListener("resize", () => { if (!Z.manual) fitCanvas(); });
+$("#zFit").addEventListener("click", fitCanvas);
+$("#zIn").addEventListener("click", () => { Z.k = Math.min(1.5, Z.k + .1); Z.manual = true; applyZoom(); });
+$("#zOut").addEventListener("click", () => { Z.k = Math.max(.4, Z.k - .1); Z.manual = true; applyZoom(); });
+$("#loadWf").addEventListener("change", (e) => { if (e.target.value) loadPreset(e.target.value); e.target.value = ""; });
+$("#clearCanvas").addEventListener("click", () => { S.nodes = []; S.edges = []; S.wf = { name: $("#wfName").value, kind: "new" }; setKind(); drawCanvas(); });
+$("#wfName").addEventListener("input", (e) => { S.wf.name = e.target.value; });
+
+/* new node modal */
+function openNewNode() {
+  let mode = "skill";
+  const body = h("div", { class: "card pad modal" });
+  const draw = () => {
+    body.innerHTML = "";
+    body.append(...[
+      h("h2", {}, "New node"),
+      h("p", { class: "dim small" }, "A node is one step in the workflow. Build it from an existing skill, from a whole existing workflow, or write a new skill."),
+      h("label", { class: "f" }, "Name"), h("input", { type: "text", id: "nnName", placeholder: "e.g. update-jira" }),
+      h("label", { class: "f" }, "What it does (one line)"), h("input", { type: "text", id: "nnDesc", placeholder: "e.g. Moves the Jira ticket and links the PR" }),
+      h("label", { class: "f" }, "Built from"),
+      h("div", { class: "seg" },
+        ...[["skill","Existing skill"],["wf","Existing workflow"],["new","New skill"]].map(([k, t]) =>
+          h("button", { "aria-pressed": String(mode === k), onclick: () => { mode = k; draw(); } }, t))),
+      mode === "skill" ? h("div", {}, h("label", { class: "f" }, "Skill"),
+        h("select", { id: "nnFrom" }, ...Object.keys(STAGES).map(s => h("option", {}, s))),
+        h("label", { class: "f" }, "Your changes on top (extension, optional)"),
+        h("textarea", { placeholder: "e.g. For payment code, also check rounding and currency." })) : null,
+      mode === "wf" ? h("div", {}, h("label", { class: "f" }, "Workflow"),
+        h("select", { id: "nnFrom" }, ...Object.keys(WORKFLOWS).map(s => h("option", {}, s))),
+        h("p", { class: "note", style: "margin-top:8px" }, "The whole workflow runs as one step inside this one.")) : null,
+      mode === "new" ? h("div", {}, h("label", { class: "f" }, "Describe the skill"),
+        h("textarea", { placeholder: "e.g. Find the Jira key in the request. When the PR is opened, move the ticket to 'In review' and add the PR link." }),
+        h("p", { class: "note", style: "margin-top:8px" }, "yok's skill workflow writes the skill from this, checks it, and asks you to approve it.")) : null,
+      h("div", { class: "actions" },
+        h("button", { class: "btn", onclick: closeModal }, "Cancel"),
+        h("button", { class: "btn pri", onclick: () => {
+          const name = ($("#nnName").value || "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+          if (!name) { toast("Give the node a name."); return; }
+          if (STAGES[name] || mine[name]) { toast("A node called " + name + " already exists."); return; }
+          mine[name] = { desc: $("#nnDesc").value || "Your node", basedOn: mode };
+          closeModal(); renderPalette(); addNode(name); toast("Added " + name + " to Your nodes", true);
+        } }, "Add node"))].filter(Boolean));
+  };
+  draw();
+  $("#modalHost").append(h("div", { class: "scrim", onclick: (e) => { if (e.target.classList.contains("scrim")) closeModal(); } }, body));
+}
+function closeModal() { $("#modalHost").innerHTML = ""; }
+
+/* ================== 2. EVALUATION ================== */
+function stageIds() {
+  // stages in canvas order (left→right, top→bottom), controls left out
+  return [...S.nodes].filter(n => kindOf(n.id) !== "control").sort((a, b) => (a.y - b.y) || (a.x - b.x)).map(n => n.id);
+}
+function critFor(id) {
+  if (!S.crit[id]) {
+    const b = baseName(id);
+    const built = BUILTIN[b] || [];
+    S.crit[id] = built.map(([kind, what]) => ({ kind, what, on: true, builtin: true }));
+  }
+  return S.crit[id];
+}
+function objectivesFor() {
+  const n = S.wf.name;
+  if (!S.objectives[n]) S.objectives[n] = [...(OBJECTIVES[n] || OBJECTIVES[n.replace(/-custom$/, "")] || [])];
+  return S.objectives[n];
+}
+function renderEval() {
+  $("#evalTitle").textContent = S.wf.name;
+  const k = $("#evalKind"); k.textContent = S.wf.kind === "existing" ? "Existing workflow" : "New workflow"; k.className = "chip " + (S.wf.kind === "existing" ? "plain" : "info");
+  const rows = $("#stageRows"); rows.innerHTML = "";
+  const ids = stageIds();
+  if (!S.evalSel || (S.evalSel !== "__wf" && !ids.includes(S.evalSel))) S.evalSel = "__wf";
+  $("#wfRow").setAttribute("aria-current", S.evalSel === "__wf");
+  $("#wfRow").onclick = () => { S.evalSel = "__wf"; renderEval(); };
+  $("#wfObjCount").textContent = objectivesFor().length + " goals";
+  for (const id of ids) {
+    const c = critFor(id).filter(x => x.on).length;
+    rows.append(h("button", { class: "srow", "aria-current": String(S.evalSel === id), onclick: () => { S.evalSel = id; renderEval(); } },
+      h("span", { class: "dot " + kindOf(id), style: "width:8px;height:8px;border-radius:2px;display:inline-block" }),
+      h("span", { class: "n" }, id),
+      h("span", { class: "c chip " + (c ? "plain" : "warn") }, c ? c + " checks" : "none")));
+  }
+  const body = $("#evalBody"); body.innerHTML = "";
+  body.append(auditSettings());
+  body.append(S.evalSel === "__wf" ? wfPanel() : stagePanel(S.evalSel));
+}
+function sw(on, onToggle) { return h("button", { class: "sw", role: "switch", "aria-checked": String(on), onclick: onToggle }); }
+function auditSettings() {
+  const a = S.audit, card = h("div", { class: "card pad" }, h("h2", {}, "When this workflow is audited"));
+  if (S.wf.kind === "new") {
+    card.append(
+      h("div", { class: "toggle" }, sw(a.perRun, () => { a.perRun = !a.perRun; renderEval(); }),
+        h("div", {}, h("div", {}, h("b", {}, "Audit every run"), " — when a run finishes, check each stage and the whole workflow."), h("div", { class: "dim small" }, "Code checks run on every run. Judgement checks run on runs that failed, plus 1 in 10 of the rest."))),
+      h("div", { class: "toggle" }, sw(a.weekly, () => { a.weekly = !a.weekly; renderEval(); }),
+        h("div", {}, h("div", {}, h("b", {}, "Weekly combined audit"), " — every Saturday, group the problems from all runs and suggest fixes."), h("div", { class: "dim small" }, "Shows on the Audits page."))));
+  } else {
+    card.append(
+      h("p", { class: "dim small", style: "margin:6px 0 4px" }, "This workflow is already set up and audited for the project. You can turn the audit off for your own runs."),
+      h("div", { class: "toggle" }, sw(a.mine, () => { a.mine = !a.mine; renderEval(); }),
+        h("div", {}, h("div", {}, h("b", {}, "Audit my runs"), " ", h("span", { class: "chip " + (a.mine ? "ok" : "plain") }, a.mine ? "on" : "off for you")),
+          h("div", { class: "dim small" }, "Other people's runs of this workflow are still audited."))));
+  }
+  return card;
+}
+function wfPanel() {
+  const list = objectivesFor();
+  const card = h("div", { class: "card pad" },
+    h("h2", {}, "Whole workflow: what does success mean?"),
+    h("p", { class: "dim small", style: "margin:4px 0 8px" }, "Checked once, at the end of each run. The run's result is 'objective complete' only when all of these pass."));
+  list.forEach((o, i) => card.append(h("div", { class: "objective" }, h("span", { class: "chip info" }, "goal"), h("span", { style: "flex:1" }, o),
+    h("button", { class: "btn sm ghost", onclick: () => { list.splice(i, 1); renderEval(); } }, "Remove"))));
+  const inp = h("textarea", { placeholder: "Type what must be true when the workflow is done. e.g. The ticket's acceptance criteria are all met." });
+  card.append(h("div", { class: "addbox", style: "margin-top:10px" }, h("label", { class: "f", style: "margin-top:0" }, "Add a goal"), inp,
+    h("div", { style: "margin-top:8px;display:flex;justify-content:flex-end" }, h("button", { class: "btn pri", onclick: () => { if (inp.value.trim()) { list.push(inp.value.trim()); renderEval(); } } }, "Add goal"))));
+  const always = h("div", { class: "card pad" }, h("h2", {}, "Always counted, for every workflow"),
+    h("p", { class: "dim small", style: "margin:4px 0 6px" }, "Problems nobody wrote a check for. These show up as 'ran with failures' on the stage where they happened."),
+    h("ul", { class: "timeline" }, ...ALWAYS.map(x => h("li", {}, x))));
+  const frag = h("div", { style: "display:flex;flex-direction:column;gap:14px" }, card, always);
+  return frag;
+}
+function stagePanel(id) {
+  const list = critFor(id), b = baseName(id), k = kindOf(id);
+  const card = h("div", { class: "card pad" },
+    h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, h("h2", { class: "mono" }, id), h("span", { class: "chip plain" }, kindLabel[k])),
+    h("p", { class: "dim small", style: "margin:4px 0 10px" }, descOf(id)));
+  if (!list.length) card.append(h("p", { class: "note" }, k === "mine"
+    ? "This is your own node, so yok has no checks for it yet. Add what 'done right' means for it below."
+    : "No checks yet. Add one below."));
+  list.forEach((c, i) => {
+    card.append(h("div", { class: "crit" + (c.on ? "" : " off") },
+      sw(c.on, () => { c.on = !c.on; renderEval(); }),
+      h("div", { class: "body" },
+        h("div", { class: "what" }, c.what),
+        h("div", { class: "how" }, c.kind === "code" ? (c.how ? "Code check · " + c.how : "Code check · yok checks this from the run, no AI") : "Judgement check · an AI reads this stage's work and decides")),
+      h("span", { class: "chip " + (c.kind === "code" ? "ok" : "info") }, c.kind === "code" ? "code" : "judgement"),
+      c.builtin ? h("span", { class: "chip plain" }, "yok") : h("button", { class: "btn sm ghost", onclick: () => { list.splice(i, 1); renderEval(); } }, "Remove")));
+  });
+  card.append(addCriterion(id));
+  return card;
+}
+function addCriterion(id) {
+  let kind = "code";
+  const box = h("div", { class: "addbox", style: "margin-top:12px" });
+  const draw = () => {
+    box.innerHTML = "";
+    box.append(h("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, h("b", { class: "small" }, "Add a check"),
+      h("div", { class: "seg" }, ...[["code","Code check"],["judge","Judgement check"]].map(([k, t]) => h("button", { "aria-pressed": String(kind === k), onclick: () => { kind = k; draw(); } }, t)))));
+    if (kind === "code") {
+      const pick = h("select", {}, h("option", { value: "cmd" }, "Run my command — passes if it exits 0"),
+        h("option", { value: "noerr" }, "Stage finished with no errors"), h("option", { value: "shape" }, "Stage output has the right fields"),
+        h("option", { value: "file" }, "A file exists"), h("option", { value: "loop" }, "Loop ended before its last round"));
+      const what = h("input", { type: "text", placeholder: "What it checks, in words. e.g. Ticket is 'In review' and links the PR" });
+      const cmd = h("input", { type: "text", class: "mono", placeholder: "jira issue view $TICKET --json | jq -e '.status==\"In review\" and (.links|length>0)'" });
+      pick.onchange = () => { cmd.parentElement.hidden = pick.value !== "cmd"; };
+      box.append(h("label", { class: "f" }, "Type of check"), pick, h("label", { class: "f" }, "Name"), what, h("div", {}, h("label", { class: "f" }, "Command"), cmd,
+        h("div", { class: "dim small", style: "margin-top:4px" }, "Runs after the stage, in the run's workspace. Use ", h("span", { class: "mono" }, "$TICKET"), ", ", h("span", { class: "mono" }, "$BRANCH"), ", ", h("span", { class: "mono" }, "$PR_URL"), ".")),
+        h("div", { style: "margin-top:8px;display:flex;justify-content:flex-end" }, h("button", { class: "btn pri", onclick: () => {
+          const w = what.value.trim() || pick.options[pick.selectedIndex].text;
+          critFor(id).push({ kind: "code", what: w, how: pick.value === "cmd" ? (cmd.value || "your command") : pick.options[pick.selectedIndex].text, on: true });
+          renderEval(); toast("Check added to " + id, true);
+        } }, "Add check")));
+    } else {
+      const what = h("textarea", { placeholder: "What should be true about this stage's work? e.g. It picked the ticket the person actually meant, not just the first key in the message." });
+      box.append(h("label", { class: "f" }, "What to check"), what,
+        h("label", { class: "f" }, "Answers"), h("div", { class: "small" }, h("span", { class: "chip ok" }, "pass"), " ", h("span", { class: "chip warn" }, "partly"), " ", h("span", { class: "chip bad" }, "fail"), h("span", { class: "dim" }, "  — with a one-line reason")),
+        h("div", { style: "margin-top:8px;display:flex;justify-content:flex-end" }, h("button", { class: "btn pri", onclick: () => {
+          if (!what.value.trim()) { toast("Type what should be checked."); return; }
+          critFor(id).push({ kind: "judge", what: what.value.trim(), on: true }); renderEval(); toast("Check added to " + id, true);
+        } }, "Add check")));
+    }
+  };
+  draw();
+  return box;
+}
+$("#saveEval").addEventListener("click", openStart);
+function openStart() {
+  const ids = stageIds();
+  const checks = ids.reduce((a, id) => a + critFor(id).filter(c => c.on).length, 0);
+  const prompt = h("textarea", { style: "min-height:80px" }, "SHOP-512: the discount badge shows 10% when the real discount is 15%");
+  const STOP = new Set(["the","a","an","when","is","it","to","of","for","and","in","on","shows","with","that","this","be"]);
+  const nameFor = (text) => {
+    const words = text.toLowerCase().replace(/^[a-z]+-\d+:?\s*/, "").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(w => w && !STOP.has(w)).slice(0, 4);
+    const base = words.join("-") || "run"; let name = base, i = 2;
+    while (RUNS.some(r => r.id === name)) name = base + "-" + i++;
+    return name;
+  };
+  const runName = h("span", { class: "mono" });
+  const updName = () => { runName.textContent = nameFor(prompt.value); };
+  prompt.addEventListener("input", updName); updName();
+  const body = h("div", { class: "card pad modal" },
+    h("h2", {}, "Save and start"),
+    h("p", { class: "dim small" }, `Workflow `, h("b", { class: "mono" }, S.wf.name), ` · ${ids.length} stages · ${checks} checks · ${objectivesFor().length} goals`),
+    h("label", { class: "f" }, "What should this run do?"), prompt,
+    h("div", { class: "dim small", style: "margin-top:6px" }, "Run name: ", runName, " — made from the request, always unique"),
+    h("p", { class: "note", style: "margin-top:10px" }, S.wf.kind === "existing"
+      ? (S.audit.mine ? "This run will be audited when it finishes." : "Audit is off for your runs of this workflow.")
+      : (S.audit.perRun ? "This run will be audited when it finishes" + (S.audit.weekly ? ", and counted in Saturday's combined audit." : ".") : "Audit is off for this workflow.")),
+    h("div", { class: "actions" },
+      h("button", { class: "btn", onclick: closeModal }, "Cancel"),
+      h("button", { class: "btn pri", onclick: () => {
+        const audited = S.wf.kind === "existing" ? S.audit.mine : S.audit.perRun;
+        RUNS.unshift({ id: nameFor(prompt.value), wf: S.wf.name, folder: "shop-web", status: "running", stepIdx: 2, stages: ids, took: "1m", started: "just now", by: "savitha", prompt: prompt.value, audited });
+        closeModal(); go("runs"); toast("Started " + RUNS[0].id + ". It is now in Runs.", true);
+      } }, "Start run ▶")));
+  $("#modalHost").append(h("div", { class: "scrim", onclick: (e) => { if (e.target.classList.contains("scrim")) closeModal(); } }, body));
+}
+
+/* ================== HOME ================== */
+function renderHome() {
+  const running = RUNS.filter(r => r.status === "running").length;
+  $("#homeRecent").textContent = `${running} running now · ${RUNS.length} runs this week · last audit Sat 30 Nov`;
+}
+
+/* ================== RUNS ================== */
+const BUGFIX_STAGES = ["ticket-fetcher","create-workspace","implement","code-review","fix","qa","commit","pr","update-jira"];
+const TASK_STAGES = ["ticket-fetcher","create-workspace","baseline","design","planning","implement","code-review","fix","qa","commit","pr","retro"];
+const RUNS = [
+  { id: "add-saved-carts", wf: "task", folder: "shop-web", status: "running", stepIdx: 8, stages: TASK_STAGES, took: "52m", started: "14:40", by: "aman", prompt: "Let signed-in users save a cart and come back to it later.", audited: true },
+  { id: "fix-checkout-total-rounding", wf: "bug-fix-from-ticket", folder: "shop-web", status: "done", stages: BUGFIX_STAGES, took: "38m", started: "2 Dec 14:05", by: "savitha", pr: 231, prompt: "SHOP-482: checkout total is off by a cent for 3+ items", audit: { obj: false, passed: "7/9", clean: "7/9" }, detailed: true, audited: true },
+  { id: "cart-bulk-discount", wf: "task", folder: "shop-web", status: "done", stages: TASK_STAGES, took: "1h 12m", started: "2 Dec 11:20", by: "ritesh", pr: 229, prompt: "Bulk discount when buying 5+ of the same item.", audit: { obj: true, passed: "11/12", clean: "11/12" }, audited: true },
+  { id: "fix-login-redirect", wf: "bug-fix-from-ticket", folder: "shop-web", status: "done", stages: BUGFIX_STAGES, took: "21m", started: "2 Dec 09:02", by: "savitha", pr: 228, prompt: "SHOP-477: login sends you to home instead of the page you were on", audit: { obj: false, passed: "8/9", clean: "8/9" }, audited: true },
+  { id: "webhook-retry", wf: "quick", folder: "shop-api", status: "done", stages: ["ticket-fetcher","create-workspace","implement","code-review","fix","commit","pr"], took: "14m", started: "1 Dec 17:44", by: "aman", pr: 88, prompt: "Retry failed payment webhooks 3 times.", audit: { obj: true, passed: "7/7", clean: "7/7" }, audited: true },
+  { id: "promo-stacking", wf: "task", folder: "shop-web", status: "failed", stepIdx: 8, stages: TASK_STAGES, took: "48m", started: "1 Dec 15:10", by: "ritesh", prompt: "Allow two promo codes on one order.", audit: { obj: false, passed: "6/9", clean: "7/9" }, audited: true },
+  { id: "invoice-pdf", wf: "task", folder: "shop-web", status: "done", stages: TASK_STAGES, took: "1h 31m", started: "30 Nov 10:05", by: "savitha", pr: 224, prompt: "Download an invoice as PDF from the order page.", audited: false },
+];
+S.runsTab = "all";
+function renderRuns() {
+  const counts = { all: RUNS.length, running: RUNS.filter(r => r.status === "running").length, done: RUNS.filter(r => r.status === "done").length, failed: RUNS.filter(r => r.status === "failed").length };
+  const tabs = $("#rtabs"); tabs.innerHTML = "";
+  for (const [k, t] of [["all","All"],["running","Running"],["done","Done"],["failed","Failed"]])
+    tabs.append(h("button", { class: "rtab", "aria-selected": String(S.runsTab === k), onclick: () => { S.runsTab = k; renderRuns(); } }, t, h("span", { class: "n" }, counts[k])));
+  const list = RUNS.filter(r => S.runsTab === "all" || r.status === S.runsTab);
+  const body = $("#runsBody"); body.innerHTML = "";
+  const active = list.filter(r => r.status === "running"), recent = list.filter(r => r.status !== "running");
+  if (active.length) {
+    body.append(h("div", { class: "seclabel" }, "Running"));
+    for (const r of active) body.append(h("div", { class: "card active-card", onclick: () => openRun(r.id) },
+      h("div", { class: "l1" }, h("span", { class: "pulse" }), h("a", { class: "mono", style: "font-weight:500" }, r.id), h("span", { class: "dim small" }, r.wf),
+        h("span", { class: "chip info" }, `step ${r.stepIdx + 1}/${r.stages.length} · ${r.stages[r.stepIdx]}`), h("span", { class: "grow", style: "flex:1" }),
+        h("span", { class: "dim small" }, `${r.by} · ${r.started}`)),
+      h("div", { class: "prompt" }, "“" + r.prompt + "”"),
+      h("div", { class: "dim small" }, r.audited ? "Audit runs when it finishes" : "Not audited")));
+  }
+  if (recent.length) {
+    body.append(h("div", { class: "seclabel", style: "margin-top:10px" }, "Recent"));
+    const card = h("div", { class: "card" }, h("div", { class: "rrow head" }, ...["","run","folder","steps","took","started","by","audit"].map(x => h("span", {}, x))));
+    for (const r of recent) {
+      const g = r.status === "done" ? h("span", { class: "g-ok", title: "done" }, "✓") : h("span", { class: "g-bad", title: "failed" }, "✗");
+      const steps = r.status === "failed" ? `${r.stepIdx}/${r.stages.length}` : `${r.stages.length}/${r.stages.length}`;
+      card.append(h("div", { class: "rrow", onclick: () => openRun(r.id) }, g,
+        h("span", { class: "name" }, h("a", { class: "mono" }, r.id), " ", h("span", { class: "dim small" }, r.wf), r.pr ? h("span", { class: "dim small" }, " · PR #" + r.pr) : null),
+        h("span", { class: "dim" }, r.folder), h("span", {}, steps), h("span", { class: "dim" }, r.took), h("span", { class: "dim" }, r.started), h("span", { class: "dim" }, r.by),
+        h("span", {}, !r.audited ? h("span", { class: "chip plain" }, "off") : h("a", { onclick: (e) => { e.stopPropagation(); openRun(r.id, "audit"); } },
+          h("span", { class: "chip " + (r.audit.obj ? "ok" : "bad") }, r.audit.obj ? "objective ✓" : "objective ✗"), " ", h("span", { class: "dim small" }, "checks " + r.audit.passed)))));
+    }
+    body.append(card);
+  }
+  if (!list.length) body.append(h("p", { class: "dim" }, "No runs here."));
+}
+
+/* ================== RUN VIEWER ================== */
+S.view = { id: null, tab: "workflow" };
+function openRun(id, tab) { S.view = { id, tab: tab || "workflow" }; go("run"); }
+function renderViewer() {
+  const r = RUNS.find(x => x.id === S.view.id) || RUNS[1];
+  $("#vName").textContent = r.id; $("#vWf").textContent = r.wf;
+  $("#vMeta").textContent = `${r.by} · ${r.started} · ${r.took}` + (r.pr ? ` · PR #${r.pr}` : "");
+  const tabs = $("#vtabs"); tabs.innerHTML = "";
+  const auditBadge = !r.audited ? h("span", { class: "chip plain badge" }, "off") : r.status === "running" ? h("span", { class: "chip info badge" }, "after run") : h("span", { class: "chip badge " + (r.audit.obj ? "ok" : "bad") }, r.audit.obj ? "✓" : "✗");
+  for (const [k, t] of [["artifacts","Artifacts"],["workflow","Workflow"],["sessions","Sessions"],["audit","Audit"]])
+    tabs.append(h("button", { class: "vtab", "aria-current": String(S.view.tab === k), onclick: () => { S.view.tab = k; renderViewer(); } }, t, k === "audit" ? auditBadge : null));
+  const pane = $("#vPane"); pane.innerHTML = ""; pane.id = "vPane";
+  if (S.view.tab === "workflow") pane.append(workflowTab(r));
+  if (S.view.tab === "artifacts") pane.append(artifactsTab(r));
+  if (S.view.tab === "sessions") pane.append(sessionsTab(r));
+  if (S.view.tab === "audit") auditTab(r, pane);
+}
+function stageState(r, i) {
+  if (r.status === "running") return i < r.stepIdx ? "done" : i === r.stepIdx ? "now" : "todo";
+  if (r.status === "failed") return i < r.stepIdx ? "done" : i === r.stepIdx ? "fail" : "todo";
+  if (r.detailed && r.stages[i] === "update-jira") return "fail";
+  return "done";
+}
+function workflowTab(r) {
+  const times = ["0:40","0:25","9:10","4:05","3:30","12:20","0:50","1:10","0:30","1:40","2:10","0:55"];
+  return h("div", { class: "card pad" }, h("h2", {}, "Steps"),
+    h("ul", { class: "steps", style: "margin-top:6px" }, ...r.stages.map((s, i) => {
+      const st = stageState(r, i);
+      const gl = { done: h("span", { class: "gl g-ok" }, "✓"), now: h("span", { class: "gl" }, h("span", { class: "pulse", style: "display:inline-block" })), todo: h("span", { class: "gl dim" }, "○"), fail: h("span", { class: "gl g-bad" }, "✗") }[st];
+      return h("li", {}, gl, h("span", { class: "mono" }, s), st === "now" ? h("span", { class: "chip info" }, "running") : st === "fail" ? h("span", { class: "chip bad" }, "failed") : null,
+        h("span", { class: "t" }, st === "done" || st === "fail" ? times[i % times.length] : st === "now" ? "…" : ""));
+    })));
+}
+function artifactsTab(r) {
+  const files = r.detailed ? ["task.md","qa/proof-report.html","review.md","pr.md"] : ["task.md", r.status === "running" ? "plan.md" : "pr.md"];
+  const sel = S.view.file && files.includes(S.view.file) ? S.view.file : files[0];
+  const docs = {
+    "task.md": h("div", { class: "doc" }, h("h3", {}, "Task"), h("p", {}, r.prompt)),
+    "qa/proof-report.html": h("div", { class: "doc" }, h("h3", {}, "QA proof report"), h("p", {}, "4 checkout flows · round 1: 1 failed (discount + 3 items) · round 2: all pass."), h("p", { class: "dim small" }, "Videos: flow-1.webm … flow-4.webm")),
+    "review.md": h("div", { class: "doc" }, h("h3", {}, "Code review"), h("p", {}, "Round 1: 2 findings. Round 2: approved.")),
+    "pr.md": h("div", { class: "doc" }, h("h3", {}, "Pull request"), h("p", {}, r.pr ? "PR #" + r.pr + " opened with the QA videos." : "Not opened yet.")),
+    "plan.md": h("div", { class: "doc" }, h("h3", {}, "Plan"), h("p", { class: "dim" }, "Phase 1 · Phase 2 · Phase 3")),
+  };
+  return h("div", { class: "files" },
+    h("div", { class: "card pad flist" }, ...files.map(f => h("button", { "aria-current": String(f === sel), onclick: () => { S.view.file = f; renderViewer(); } }, f))),
+    h("div", { class: "card pad" }, docs[sel]));
+}
+function sessionsTab(r) {
+  return h("div", { class: "card pad" }, h("h2", {}, "Sessions"),
+    h("ul", { class: "steps", style: "margin-top:6px" },
+      h("li", {}, h("span", { class: "gl" }, "▸"), "main session", h("span", { class: "t" }, r.took)),
+      h("li", {}, h("span", { class: "gl" }, "▸"), "implement (subagent)", h("span", { class: "t" }, "12m")),
+      h("li", {}, h("span", { class: "gl" }, "▸"), "code-review (subagent)", h("span", { class: "t" }, "4m"))));
+}
+function auditTab(r, pane) {
+  if (!r.audited) { pane.append(h("div", { class: "card pad" }, h("h2", {}, "Audit is off for this run"), h("p", { class: "dim" }, "The person who started it turned the audit off for their runs of this workflow."))); return; }
+  if (r.status === "running") {
+    pane.append(h("div", { class: "card pad" }, h("h2", {}, "The audit runs when this run finishes"),
+      h("p", { class: "dim small", style: "margin:4px 0 10px" }, "These are the checks it will run. Change them in the workflow's evaluation."),
+      h("ul", { class: "steps" }, ...r.stages.map(id => h("li", {}, h("span", { class: "mono" }, id), h("span", { class: "t" }, critFor(id).filter(c => c.on).length + " checks"))))));
+    return;
+  }
+  if (r.detailed) { const w = h("div", { id: "runBody", style: "display:flex;flex-direction:column;gap:14px" }); pane.append(w); renderRun(); return; }
+  pane.append(h("div", { class: "verdict" },
+    h("div", { class: "card pad obj" }, h("div", { class: "lbl" }, "Objective"), h("div", { class: "big " + (r.audit.obj ? "ok" : "bad") }, r.audit.obj ? "Complete" : "Failed")),
+    h("div", { class: "card pad num" }, h("div", { class: "lbl" }, "Stages that passed their checks"), h("div", { class: "big" }, r.audit.passed)),
+    h("div", { class: "card pad num" }, h("div", { class: "lbl" }, "Stages that ran without failures"), h("div", { class: "big" }, r.audit.clean))),
+    h("p", { class: "note" }, "Mockup: only fix-checkout-total-rounding has the full stage-by-stage audit filled in.", " ", h("a", { onclick: () => openRun("fix-checkout-total-rounding", "audit") }, "Open it")));
+}
+
+/* ================== 3. RUN AUDIT ================== */
+const RUN = {
+  objective: false,
+  goals: [[true, "The bug in the ticket is fixed, with a test that fails before the fix and passes after", "New test checkout_total_rounds_once fails on main, passes on the branch."],
+          [false, "The Jira ticket is moved to 'In review' and links the PR", "SHOP-482 is still 'In progress' and has no PR link."]],
+  stages: [
+    { id: "ticket-fetcher", eval: [1,1], clean: true, what: ["Read the Slack message: \"checkout total is off by a cent for 3+ items, SHOP-482\"", "Fetched SHOP-482 from Jira and wrote the task"], res: [[1,"Output has a task with a title and a body",""],[1,"The task says the same thing the request asked for","Both describe a rounding error in the cart total."]], probs: [] },
+    { id: "create-workspace", eval: [1,1], clean: true, what: ["Made branch fix/checkout-total-rounding from main"], res: [[1,"Branch exists and the workspace is clean",""]], probs: [] },
+    { id: "implement", eval: [3,4], clean: true, what: ["Wrote test checkout_total_rounds_once (failed as expected)", "Changed cart/total.ts to round once at the end", "Also rewrote the currency formatter in utils/money.ts", "All 412 tests pass"],
+      res: [[1,"Finished with no errors",""],[1,"All tests pass at the end","412 passed."],[1,"A failing test was written before the code","Test commit comes before the fix commit and failed on its own."],[0,"Only what the task asked; no extra changes","Rewrote utils/money.ts formatting, which the ticket did not ask for."]],
+      probs: [{ t: "Changed code the ticket didn't ask for", d: "Rewrote the currency formatter in utils/money.ts (48 lines).", kind: "eval" }] },
+    { id: "code-review", eval: [2,2], clean: false, what: ["Round 1: 2 findings (a missing null check, a naming issue)", "fix applied both", "Round 2: approved"],
+      res: [[1,"Every finding has file, line and a fix",""],[1,"Findings are real problems, not style preferences","1 of 2 was naming, but it was a real readability issue."]],
+      probs: [{ t: "Approved code that QA then failed", d: "QA found the total is still wrong when a discount applies to 3+ items. Review approved this code in round 2.", kind: "unexp", first: "implement", note: "The bug was written in implement; review missed it." }] },
+    { id: "fix", eval: [2,2], clean: true, what: ["Fixed review's 2 findings (2 commits)", "Fixed QA's bug: apply discount before rounding (1 commit)"], res: [[1,"Each item has a commit, or a reason it was left",""],[1,"Tests pass after the fixes","414 passed."]], probs: [] },
+    { id: "qa", eval: [3,3], clean: true, what: ["Round 1: drove 4 checkout flows, 1 failed (discount + 3 items)", "fix ran", "Round 2: all 4 flows pass, videos recorded"], res: [[1,"Every planned flow has a recording","4 of 4."],[1,"Every flow has a verdict",""],[1,"Flows were driven on the real app, not faked","Recordings show the real checkout page."]], probs: [] },
+    { id: "commit", eval: [1,1], clean: true, what: ["Squashed into 3 commits"], res: [[1,"Working tree is clean; messages follow the format",""]], probs: [] },
+    { id: "pr", eval: [2,2], clean: true, what: ["Opened PR #231 with the QA videos"], res: [[1,"PR is open and links the ticket","Links SHOP-482."],[1,"Description explains the change and shows proof",""]], probs: [] },
+    { id: "update-jira", eval: [0,1], clean: false, what: ["Called Jira to move SHOP-482 to 'In review'", "Jira answered 403 Forbidden", "Stage ended with an error"],
+      res: [[0,"Ticket is 'In review' and links the PR","jira issue view SHOP-482 → status 'In progress', 0 links."]],
+      probs: [{ t: "Jira refused the update (403)", d: "The Jira token can read tickets but not move them.", kind: "unexp", first: "update-jira", note: "Needs a person: give the token permission to change status." }] },
+  ],
+};
+function renderRun() {
+  const st = RUN.stages;
+  const passed = st.filter(s => s.eval[0] === s.eval[1]).length, clean = st.filter(s => s.clean).length;
+  const unexp = st.flatMap(s => s.probs).filter(p => p.kind === "unexp").length;
+  const body = $("#runBody"); body.innerHTML = "";
+  body.append(h("div", { class: "verdict" },
+    h("div", { class: "card pad obj" }, h("div", { class: "lbl" }, "Objective"),
+      h("div", { class: "big " + (RUN.objective ? "ok" : "bad") }, RUN.objective ? "Complete" : "Failed"),
+      ...RUN.goals.map(([ok, g, ev]) => h("div", { class: "objline" }, h("span", { class: "chip " + (ok ? "ok" : "bad") }, ok ? "pass" : "fail"), h("div", {}, g, h("div", { class: "dim small" }, ev))))),
+    h("div", { class: "card pad num" }, h("div", { class: "lbl" }, "Stages that passed their checks"), h("div", { class: "big " + (passed === st.length ? "ok" : "warn") }, `${passed} / ${st.length}`), h("div", { class: "dim small" }, "Checks written for each stage")),
+    h("div", { class: "card pad num" }, h("div", { class: "lbl" }, "Stages that ran without failures"), h("div", { class: "big " + (clean === st.length ? "ok" : "warn") }, `${clean} / ${st.length}`), h("div", { class: "dim small" }, `${unexp} problems nobody wrote a check for`))));
+  body.append(h("div", { class: "ann" }, "Click a stage to see what happened in it and what went wrong. ", h("a", { onclick: () => go("audits") }, "See this week's combined audit →")));
+  const pipe = h("div", { class: "pipeline" });
+  st.forEach(s => {
+    const np = s.probs.length;
+    pipe.append(h("button", { class: "scard", "aria-current": String(RUN.sel === s.id || (!RUN.sel && s.id === "code-review")), onclick: () => { RUN.sel = s.id; renderRun(); } },
+      h("div", { class: "n mono" }, s.id),
+      h("div", { class: "row" },
+        h("span", { class: "chip " + (s.eval[0] === s.eval[1] ? "ok" : "bad") }, `checks ${s.eval[0]}/${s.eval[1]}`),
+        h("span", { class: "chip " + (s.clean ? "ok" : "warn") }, s.clean ? "ran clean" : "failures"),
+        np ? h("span", { class: "chip bad" }, np + " problem" + (np > 1 ? "s" : "")) : null)));
+  });
+  body.append(pipe);
+  const sel = st.find(s => s.id === (RUN.sel || "code-review"));
+  body.append(h("div", { class: "detail" },
+    h("div", { class: "card pad" }, h("h2", {}, "What happened in ", h("span", { class: "mono" }, sel.id)),
+      h("ol", { class: "timeline", style: "margin-top:8px" }, ...sel.what.map(w => h("li", {}, w))),
+      h("div", { class: "dim small", style: "margin-top:10px" }, h("a", {}, "Open transcript"), " · ", h("a", {}, "Open artifacts"))),
+    h("div", { class: "card pad" }, h("h2", {}, "Checks"),
+      h("div", { style: "margin-top:6px" }, ...sel.res.map(([ok, w, ev]) => h("div", { class: "res" }, h("span", { class: "chip " + (ok ? "ok" : "bad") }, ok ? "pass" : "fail"), h("div", {}, w, ev ? h("div", { class: "ev" }, ev) : null)))),
+      h("h2", { style: "margin-top:14px" }, "Problems"),
+      sel.probs.length ? h("div", {}, ...sel.probs.map(p => h("div", { class: "prob" + (p.kind === "unexp" ? " unexp" : "") },
+        h("div", {}, h("b", {}, p.t), " ", h("span", { class: "chip " + (p.kind === "unexp" ? "warn" : "bad") }, p.kind === "unexp" ? "nobody checked for this" : "failed a check")),
+        h("div", { style: "margin-top:3px" }, p.d),
+        p.first ? h("div", { class: "meta" }, "First went wrong in ", h("b", { class: "mono" }, p.first), ". ", p.note) : null)))
+        : h("p", { class: "dim small" }, "None."))));
+}
+
+/* ================== 4. AUDITS ================== */
+const WEEK = {
+  runs: { all: 34, task: 22, bugfix: 12 }, complete: { all: 25, task: 18, bugfix: 7 },
+  stages: [
+    // id, runs, checksPassedPct, problems, topProblem, wfs
+    ["update-jira", 12, 58, 5, "Jira refused the update (403)", ["bugfix"]],
+    ["code-review", 34, 91, 11, "Approved code that QA then failed", ["task","bugfix"]],
+    ["implement", 34, 79, 9, "Changed code the ticket didn't ask for", ["task","bugfix"]],
+    ["qa", 34, 88, 4, "No recording for API-only changes", ["task","bugfix"]],
+    ["pr", 34, 94, 3, "Description has no proof", ["task","bugfix"]],
+    ["planning", 22, 95, 1, "Phase without test scenarios", ["task"]],
+    ["ticket-fetcher", 34, 100, 0, "—", ["task","bugfix"]],
+    ["fix", 30, 100, 0, "—", ["task","bugfix"]],
+  ],
+  clusters: {
+    "code-review": [
+      { t: "Approved code that QA then failed: edge cases with 3 or more items", n: 7, of: 34, first: "implement", state: "approval", runs: ["fix-checkout-total-rounding","cart-bulk-discount","promo-stacking","wishlist-merge","order-split","refund-partial","gift-card-mix"],
+        fix: "Change to the code-review skill (redraft, not a new rule)", diff: [["d","- Check the logic of the change."],["a","+ Check the logic of the change, including the edges: empty, one,"],["a","+ and many items; zero and negative amounts; discounts combined."]] },
+      { t: "Missed a missing null check that fix later added", n: 4, of: 34, first: "implement", state: "approval", runs: ["user-avatar-upload","address-autofill","coupon-expiry","search-empty"],
+        fix: "Change to the code-review skill", diff: [["a","+ For every value read from a request or the database, ask: what if it is missing?"]] },
+    ],
+    "update-jira": [
+      { t: "Jira refused the update (403)", n: 5, of: 12, first: "update-jira", state: "work", runs: ["fix-checkout-total-rounding","fix-login-redirect","fix-tax-display","fix-cart-badge","fix-email-casing"],
+        fix: "Needs a person: the Jira token can read tickets but not change their status. Give it 'Transition issues' permission.", diff: null },
+    ],
+    "implement": [
+      { t: "Changed code the ticket didn't ask for", n: 6, of: 34, first: "implement", state: "approval", runs: ["fix-checkout-total-rounding","settings-toggle","invoice-pdf","signup-copy","orders-filter","nav-badge"],
+        fix: "Change to your implement extension for shop-web", diff: [["a","+ Touch only files the task needs. If something nearby looks wrong,"],["a","+ list it in the PR under 'Noticed, not changed' instead of fixing it."]] },
+      { t: "Test written after the code", n: 3, of: 34, first: "implement", state: "approval", runs: ["orders-filter","nav-badge","invoice-pdf"], fix: "Change to the implement skill", diff: [["d","- Write tests for the change."],["a","+ Write the test first and run it; it must fail before you change code."]] },
+    ],
+    "qa": [
+      { t: "No recording for API-only changes", n: 4, of: 22, first: "qa", state: "auto", runs: ["webhook-retry","rate-limit","export-csv","health-endpoint"],
+        fix: "Opens a PR: qa extension records the request and response log when there is no screen.", diff: [["a","+ When the change has no screen, save each request and response as the proof."]] },
+    ],
+    "pr": [
+      { t: "Description has no proof", n: 3, of: 34, first: "pr", state: "auto", runs: ["signup-copy","nav-badge","search-empty"], fix: "Opens a PR: pr extension adds a 'Proof' section with QA links.", diff: [["a","+ Always add a 'Proof' section linking the QA report and videos."]] },
+    ],
+    "planning": [
+      { t: "Phase without test scenarios", n: 1, of: 22, first: "planning", state: "approval", runs: ["invoice-pdf"], fix: "Only one run — not a pattern yet. Watch next week.", diff: null },
+    ],
+  },
+};
+const STATE = { auto: ["Auto fix", "ok", "opens a PR"], approval: ["Needs approval", "warn", "you approve, then a PR opens"], work: ["Needs work", "bad", "a person has to act"] };
+function renderAudits() {
+  const f = $("#wfFilter").value;
+  const runs = WEEK.runs[f], comp = WEEK.complete[f];
+  const rows = WEEK.stages.filter(r => f === "all" || r[5].includes(f));
+  const totalProbs = rows.reduce((a, r) => a + r[3], 0);
+  const allClusters = rows.flatMap(r => (WEEK.clusters[r[0]] || []).map(c => ({ ...c, stage: r[0] })));
+  const body = $("#auditBody"); body.innerHTML = "";
+  body.append(h("div", { class: "tiles" },
+    tile("Runs audited", runs, "this week"),
+    tile("Objective complete", Math.round(comp / runs * 100) + "%", `${comp} of ${runs} runs`, comp / runs < .8 ? "warn" : "ok"),
+    tile("Problems found", totalProbs, "across all stages", "warn"),
+    tile("Stage with most problems", rows.slice().sort((a, b) => b[3] - a[3])[0][0], "click it below", null, true)));
+  // per-stage table
+  const t = h("table", {}, h("thead", {}, h("tr", {}, ...["Stage","Runs","Passed its checks","Problems","Most common problem"].map(x => h("th", {}, x)))));
+  const tb = h("tbody");
+  rows.slice().sort((a, b) => b[3] - a[3]).forEach(([id, n, pct, probs, top]) => {
+    tb.append(h("tr", { class: "click", "aria-current": String(S.auditSel === id), onclick: () => { S.auditSel = id; renderAudits(); openStageDrawer(id); } },
+      h("td", {}, h("b", { class: "mono" }, id)),
+      h("td", {}, n),
+      h("td", {}, h("span", { class: "bar-in" }, h("i", { style: `width:${pct}%;background:${pct < 80 ? "var(--del)" : pct < 90 ? "var(--warn)" : "var(--ok)"}` })), pct + "%"),
+      h("td", {}, probs ? h("b", {}, probs) : h("span", { class: "dim" }, "0")),
+      h("td", {}, top === "—" ? h("span", { class: "dim" }, "—") : top)));
+  });
+  t.append(tb);
+  const left = h("div", { class: "card" }, h("div", { class: "pad", style: "padding-bottom:4px" }, h("h2", {}, "Problems by stage"), h("p", { class: "dim small", style: "margin:2px 0 0" }, "Problems from every audited run, grouped by the stage where they first went wrong. Click a stage.")), h("div", { class: "tbl-wrap" }, t));
+  // results by state
+  body.append(left);
+  const COLS = [
+    ["auto", "Auto-fixed", "yok opened a PR for these. A person still reviews and merges it."],
+    ["approval", "Needs your approval", "The fix is known. Accept it and yok opens a PR."],
+    ["work", "Needs more work", "No safe fix yet. A person has to look at it."],
+  ];
+  const board = h("div", { class: "board" });
+  for (const [k, title, note] of COLS) {
+    const list = allClusters.filter(c => c.state === k && c.n > 1);
+    board.append(h("section", { class: "col" },
+      h("div", { class: "colt" }, title, h("span", { class: "chip plain" }, list.length)),
+      h("div", { class: "dim small" }, note),
+      ...(list.length ? list.map(c => h("div", { class: "card fixcard" },
+        h("button", { class: "linkbtn", onclick: () => { S.auditSel = c.stage; renderAudits(); openStageDrawer(c.stage); } }, c.t),
+        h("div", { class: "dim small" }, h("span", { class: "mono" }, c.stage), ` · ${c.n} of ${c.of} runs`),
+        h("div", { class: "small" }, c.fix),
+        k === "approval" ? h("div", { class: "fixact" }, h("button", { class: "btn sm", onclick: () => toast("Rejected.") }, "Reject"), h("button", { class: "btn sm pri", onclick: () => toast("Accepted. yok is opening a PR with this change.", true) }, "Accept")) : null,
+        k === "auto" ? h("div", { class: "fixact" }, h("a", { class: "small", onclick: () => toast("Opens the PR (mockup).", true) }, "PR #240 ↗")) : null,
+        k === "work" ? h("div", { class: "fixact" }, h("button", { class: "btn sm", onclick: () => toast("Prompt copied.", true) }, "Copy prompt")) : null))
+      : [h("div", { class: "dim small" }, "Nothing here.")])));
+  }
+  body.append(h("div", {}, h("div", { style: "display:flex;gap:10px;align-items:baseline;margin:6px 0 8px" }, h("h2", {}, "Results"), h("span", { class: "dim small" }, "From the Sat 30 Nov audit · one fix per repeated problem")), board));
+}
+function tile(label, value, sub, tone, mono) {
+  return h("div", { class: "card tile" }, h("div", { class: "lbl" }, label), h("div", { class: "big " + (tone || "") + (mono ? " mono" : ""), style: mono ? "font-size:18px;margin:4px 0" : "" }, value), h("div", { class: "dim small" }, sub));
+}
+$("#wfFilter").addEventListener("change", renderAudits);
+function openStageDrawer(id) {
+  const row = WEEK.stages.find(r => r[0] === id), cl = WEEK.clusters[id] || [];
+  const d = h("div", { class: "drawer", role: "dialog", "aria-label": id + " problems" },
+    h("div", { class: "dh" }, h("div", { style: "flex:1" }, h("h2", { class: "mono" }, id), h("div", { class: "dim small" }, `${row[1]} runs · passed its checks in ${row[2]}% · ${row[3]} problems`)),
+      h("button", { class: "btn", onclick: closeDrawer }, "Close")),
+    h("div", { class: "db" },
+      cl.length ? null : h("p", { class: "dim" }, "No problems this week."),
+      ...cl.map(c => h("div", { class: "cluster" },
+        h("div", { class: "top" }, h("div", { class: "t" }, c.t), h("span", { class: "chip " + STATE[c.state][1] }, STATE[c.state][0])),
+        h("div", { class: "cnt" }, `${c.n} of ${c.of} runs · first went wrong in `, h("b", { class: "mono" }, c.first)),
+        h("div", { class: "runlinks" }, ...c.runs.map(r => h("a", { onclick: () => { if (r === "fix-checkout-total-rounding") { RUN.sel = id === "update-jira" ? "update-jira" : id === "implement" ? "implement" : "code-review"; openRun(r, "audit"); } else toast("Mockup: only fix-checkout-total-rounding is filled in."); } }, r))),
+        h("div", { style: "margin-top:8px;font-size:13px" }, h("b", {}, "Fix: "), c.fix),
+        c.diff ? h("pre", { class: "diff", html: c.diff.map(([k, l]) => `<span class="${k}">${l.replace(/</g, "&lt;")}</span>`).join("\n") }) : null,
+        h("div", { style: "display:flex;gap:8px;justify-content:flex-end;margin-top:8px" },
+          c.state === "approval" ? [h("button", { class: "btn", onclick: () => toast("Rejected. It stays on the list as rejected.") }, "Reject"), h("button", { class: "btn pri", onclick: () => toast("Approved. A PR is being opened with this change.", true) }, "Approve → open PR")] : null,
+          c.state === "auto" ? h("button", { class: "btn", onclick: () => toast("Opens PR #240 (mockup).", true) }, "View PR") : null,
+          c.state === "work" ? h("button", { class: "btn", onclick: () => toast("Marked done. The next audit checks it is gone.", true) }, "Mark done") : null)))));
+  closeDrawer(); $("#drawerHost").append(d);
+}
+function closeDrawer() { $("#drawerHost").innerHTML = ""; }
+
+/* ================== start ================== */
+renderPalette();
+loadPreset("bugfix");
+go("home");
+</script>
+</body>
+</html>
