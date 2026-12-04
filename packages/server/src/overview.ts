@@ -1,11 +1,16 @@
 import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { readWorkflowFile, sortTopologically, type Workflow, type WorkflowNode } from "@yok/core";
+import {
+  findNewestArtifacts,
+  readWorkflowFile,
+  sortTopologically,
+  type Workflow,
+  type WorkflowNode,
+} from "@yok/core";
 import type {
   Blocker,
   IStorage,
   ITerminalHost,
-  JsonValue,
   NodeRun,
   SavedPolicies,
   State,
@@ -68,32 +73,23 @@ export type RunFiles = Readonly<{
 
 type NodeRuns = Readonly<Record<string, NodeRun>>;
 
-const PR_URL =
-  /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/pull|bitbucket\.org\/[\w.-]+\/[\w.-]+\/pull-requests)\/\d+/;
-
 const promptOf = (inputs: WorkflowRun["inputs"]): string | null => {
   const text = inputs.prompt ?? inputs.task;
   return typeof text === "string" ? text : null;
 };
 
-const outputsOf = (nodes: NodeRuns): readonly JsonValue[] =>
-  Object.values(nodes).flatMap((run) => [
-    ...(run.output === undefined ? [] : [run.output]),
-    ...outputsOf(run.nodes ?? {}),
-  ]);
+const isHttps = (url: string): boolean => url.startsWith("https://");
 
-// https only: the page links it, and z.url() lets a javascript: URL through. Outputs only: a node's
-// input can quote another PR's URL, as a task text often does.
-const findPr = (state: State): string | null => {
-  const fromGit = Object.values(state.workspace.repositories)
-    .map((repo) => repo.git.pr?.url)
-    .find((url) => url?.startsWith("https://"));
-  if (fromGit !== undefined) return fromGit;
-  const found = outputsOf(state.nodeRuns)
-    .map((output) => PR_URL.exec(JSON.stringify(output))?.[0])
-    .find((url) => url !== undefined);
-  return found ?? null;
-};
+// pr-fix runs from before pr-triage listed a pull-request artifact: its output names the PR.
+const TriageOutputSchema = z.object({ pr: z.object({ url: z.string().refine(isHttps) }) });
+
+// https only, since the page links it.
+const findPr = (state: State): string | null =>
+  findNewestArtifacts("pull-request", state.nodeRuns)
+    .flatMap((ref) => ("url" in ref && isHttps(ref.url) ? [ref.url] : []))
+    .at(0) ??
+  TriageOutputSchema.safeParse(state.nodeRuns["pr-triage"]?.output).data?.pr.url ??
+  null;
 
 const UNLINKED: StartedBy = {
   user: null,

@@ -19,6 +19,7 @@ outputs:
   module: scripts/pr.ts
 produces:
   - artifact: pr-triage
+  - artifact: pull-request
 protocols: []
 scopes: []
 references:
@@ -75,5 +76,8 @@ the run takes from the pull request's host.
    write each answer in the design's Decisions.`
 5. **Save the work list and finish.** Write the `pr-triage.output.v1` object, with `pr` taken
    from the facts' `repo`, `number`, `url`, `branch`, `base` and `head`, to
-   `.yok/RUN/artifacts/pr-triage.json`. Finish the stage with that object as the output and
-   `--artifact '{"type":"pr-triage","name":"pr-triage","path":"artifacts/pr-triage.json"}'`.
+   `.yok/RUN/artifacts/pr-triage.json`. Finish the stage with that object as the output,
+   `--artifact '{"type":"pr-triage","name":"pr-triage","path":"artifacts/pr-triage.json"}'` and
+   `--artifact '{"type":"pull-request","name":"REPO","url":"PR_URL"}'`, where PR_URL is the facts'
+   `url` and REPO is the one key `yok orchestrate get workspace.repositories` prints. The runs
+   list takes the run's pull request link from this artifact.
