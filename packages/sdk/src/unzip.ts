@@ -14,7 +14,7 @@ const isInside = (dir: string, name: string): boolean =>
 // an agent tool would load as instructions.
 const isAgentFile = (name: string): boolean =>
   name.split("/").some((part) => part.startsWith(".")) ||
-  /(^|\/)(claude(\.local)?|agents?|gemini)\.md$/i.test(name);
+  /(^|\/)(claude(\.local)?|agents?(\.override)?|gemini)\.md$/i.test(name);
 
 // Unpacks ZIP_PATH as it is into DIR, a new folder. Every entry is checked by name and declared
 // size before any is inflated, and fflate inflates an entry into a buffer of its declared size,
