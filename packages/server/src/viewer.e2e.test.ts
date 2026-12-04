@@ -2381,6 +2381,105 @@ describe("sessions tab in a browser", () => {
     expect(await text("#sesPanel")).toBe("No tool call failed.");
   }, 30000);
 
+  test("a question the agent asked shows with its options while tool calls are hidden, the picked options marked and a free answer quoted", async () => {
+    const asked = {
+      questions: [
+        {
+          header: "Scope",
+          question: "Which **parts** should change?",
+          multiSelect: true,
+          options: [
+            { label: "Server", description: "The Hono routes" },
+            { label: "Viewer", description: "The run page" },
+            { label: "CLI", description: "The <yok> binary" },
+          ],
+        },
+        {
+          header: "Tests",
+          question: "How should it be tested?",
+          multiSelect: false,
+          options: [
+            { label: "E2E", description: "In a browser" },
+            { label: "Unit", description: "With bun test" },
+          ],
+        },
+      ],
+    };
+    const codexAsked = {
+      questions: [
+        {
+          id: "ship",
+          header: "Ship",
+          question: "Open the PR now?",
+          options: [{ label: "Yes", description: "Push and open it" }],
+        },
+      ],
+    };
+    const answer =
+      'User has answered your questions: "Which **parts** should change?"="Server, Viewer", "How should it be tested?"="Both, please". You can now continue with the user\'s answers in mind.';
+    const env = await start(async (sessions) => {
+      await logged(
+        sessions,
+        SECOND,
+        [
+          entry("q-call", { msgType: "toolCall", content: null }),
+          entry("q-result", { msgType: "toolResult", role: "user", content: null }),
+          entry("q-open", { msgType: "toolCall", content: null }),
+        ],
+        {
+          toolCalls: [
+            { toolId: "tu-q", entryId: "q-call", toolName: "AskUserQuestion", toolInput: asked },
+            {
+              toolId: "tu-open",
+              entryId: "q-open",
+              toolName: "request_user_input",
+              toolInput: codexAsked,
+            },
+          ],
+          toolResults: [{ toolId: "tu-q", entryId: "q-result", status: "success", result: answer }],
+        },
+      );
+    });
+    await openTab(env);
+    await waitPanel("Open the PR now?");
+
+    expect(await count("details.ses-tool")).toBe(0);
+    expect(await count(".ses-ask")).toBe(2);
+    const first = "#ses-q-call";
+    expect(await text(`${first} .ses-actor`)).toContain("asked");
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("${first} .ses-qhead")].map((h) => h.textContent)`,
+      ),
+    ).toEqual(["Scope · pick any", "Tests"]);
+    expect(await text(`${first} .ses-qtext b`)).toBe("parts");
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("${first} .ses-opt")].map((o) => o.innerText.replace(/\\s+/g, " ").trim())`,
+      ),
+    ).toEqual([
+      "Server The Hono routes",
+      "Viewer The run page",
+      "CLI The <yok> binary",
+      "E2E In a browser",
+      "Unit With bun test",
+    ]);
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("${first} .ses-opt.chosen b")].map((b) => b.textContent)`,
+      ),
+    ).toEqual(["Server", "Viewer"]);
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("${first} .ses-answer")].map((a) => a.innerText)`,
+      ),
+    ).toEqual(["Answered: Server, Viewer", "Answered: Both, please"]);
+    expect(await text("#ses-q-open .ses-answer")).toBe("Waiting for an answer");
+
+    await page.click('[data-tab="tools"]');
+    expect(await text('[data-tab="tools"]')).toContain("2");
+  }, 30000);
+
   // codex-cli 0.162 sends no spawnAgent call: a subAgentActivity started item names the child.
   const SPAWN_ACTIVITY = {
     id: "s1",

@@ -314,6 +314,20 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-st.pending { color: var(--warn); background: var(--warn-soft); }
 .ses-tool .ses-part { border-top: 1px solid var(--line); padding: 8px 10px; }
 .ses-tool pre { margin: 4px 0 0; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
+.ses-ask { margin-top: 6px; max-width: 104ch; border: 1px solid var(--line); border-left: 2px solid var(--lane); border-radius: 4px; background: var(--panel); }
+.ses-answer { margin-top: 8px; font-size: 12.5px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ses-answer b { color: var(--fg); font-weight: 600; }
+.ses-q { padding: 10px 12px; }
+.ses-q + .ses-q, .ses-ask > .ses-answer { border-top: 1px solid var(--line); }
+.ses-qhead { display: inline-block; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--lane); }
+.ses-qtext { margin-top: 2px; font-weight: 600; }
+.ses-opts { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.ses-opt { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px; }
+.ses-opt b { font-weight: 600; }
+.ses-opt span { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.ses-opt.chosen { border-color: var(--ok); background: var(--ok-soft); }
+.ses-opt.chosen b::before { content: "✓ "; color: var(--ok); }
+.ses-ask > .ses-answer { margin: 0; padding: 8px 12px; }
 .ses-open-sub { margin: 8px 10px; border: 1px solid var(--lane); color: var(--lane); background: none; border-radius: 4px; padding: 3px 10px; font-size: 12px; }
 .ses-sysline { font-size: 12px; color: var(--muted); }
 .ses-divider { display: flex; align-items: center; gap: 10px; color: var(--warn); font-size: 12px; font-weight: 600; padding: 10px 0; }
@@ -2339,6 +2353,44 @@ function applySteps(body) {
     </div>`;
   };
 
+  // Claude's AskUserQuestion and Codex's request_user_input share one input: questions[] with
+  // header, question, multiSelect and options[] of label and description.
+  const QUESTION_TOOLS = ["AskUserQuestion", "request_user_input"];
+  const isQuestion = (it) => it.kind === "tool" && QUESTION_TOOLS.includes(it.name);
+  // Claude answers `"QUESTION"="ANSWER", …`, joining the options picked from one question with ", ".
+  const answerTo = (result, question) => {
+    const start = `"${question}"="`;
+    const at = String(result ?? "").indexOf(start);
+    if (at < 0) return undefined;
+    return /^([\s\S]*?)"(?:, "|\.|$)/.exec(result.slice(at + start.length))?.[1];
+  };
+  const questionBlock = (q, answer) => {
+    const picked = answer?.split(", ") ?? [];
+    const head = [q.header, q.multiSelect ? "pick any" : ""].filter(Boolean).join(" · ");
+    return `<div class="ses-q">
+      ${head ? `<div class="ses-qhead">${esc(head)}</div>` : ""}
+      <div class="ses-body ses-qtext">${md(q.question ?? "")}</div>
+      <ol class="ses-opts">${(q.options ?? [])
+        .map((o) => `<li class="ses-opt ${picked.includes(o.label) ? "chosen" : ""}"><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ""}</li>`)
+        .join("")}</ol>
+      ${answer === undefined ? "" : `<div class="ses-answer">Answered: <b>${esc(answer)}</b></div>`}
+    </div>`;
+  };
+  // what to say when no question's answer could be read: the call is still open, or its result
+  // was a refusal or a shape the questions cannot be read from
+  const unanswered = (it, answers) => {
+    if (answers.some((a) => a !== undefined)) return "";
+    if (it.result === undefined) return "Waiting for an answer";
+    return `No answer: ${it.result}`;
+  };
+  const askBlock = (it) => {
+    const questions = it.input?.questions ?? [];
+    const answers = questions.map((q) => answerTo(it.result, q.question));
+    const left = unanswered(it, answers);
+    return actor("Agent", "ses-agentname", `<span class="ses-m">asked</span>`, it.ts) +
+      `<div class="ses-ask">${questions.map((q, i) => questionBlock(q, answers[i])).join("")}${left ? `<div class="ses-answer">${esc(left)}</div>` : ""}</div>`;
+  };
+
   // yok's orchestrate writes one-line markers: "▶ name (stage skill)", "▶ name (subagent)",
   // "✓ name completed", "⇄ name: model".
   const marker = (a, it) => {
@@ -2375,6 +2427,7 @@ function applySteps(body) {
       case "thinking":
         return pill("Thinking", it.text, it.ts);
       case "tool":
+        if (isQuestion(it)) return askBlock(it);
         return SUBAGENT_TOOLS.includes(it.name) ? annex(it) : toolBlock(it);
       case "summary":
         return pill("Summary the agent wrote when compacting", it.text, it.ts);
@@ -2392,7 +2445,7 @@ function applySteps(body) {
   };
 
   const matches = (it) => !state.q.trim() || JSON.stringify(it).toLowerCase().includes(state.q.trim().toLowerCase());
-  const isCompact = (it, links) => (it.kind === "tool" && !links.has(it.id)) || ["thinking", "fold", "hook", "summary"].includes(it.kind);
+  const isCompact = (it, links) => (it.kind === "tool" && !links.has(it.id) && !isQuestion(it)) ||["thinking", "fold", "hook", "summary"].includes(it.kind);
 
   const renderPanel = () => {
     const a = current();
@@ -2405,8 +2458,8 @@ function applySteps(body) {
         : `<div class="ses-empty">${state.tab === "failures" ? "No tool call failed." : "No tool calls."}</div>`;
       return;
     }
-    // Hiding tool calls keeps subagent cards: they are how you reach a subagent's log.
-    const list = a.items.filter((it) => state.showTools || it.kind !== "tool" || links.has(it.id)).filter(matches);
+    // Hiding tool calls keeps subagent cards, the way into a subagent's log, and questions to the person.
+    const list = a.items.filter((it) => state.showTools || it.kind !== "tool" || links.has(it.id) || isQuestion(it)).filter(matches);
     const shown = list.slice(0, state.limit);
     $("#sesPanel").innerHTML = `<div class="ses-stream" style="--lane:${a.lane}">${
       shown
