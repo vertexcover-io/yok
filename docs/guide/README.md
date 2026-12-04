@@ -12,6 +12,7 @@ Onboarding for people who will work on Yok. Read the pages in order the first ti
 | 6 | [Concepts](06-concepts.md) | you met a word and want the full picture of it |
 | 7 | [Setup and first run](07-setup-and-first-run.md) | you are setting up your laptop |
 | 8 | [How to change it](08-how-to-change-it.md) | you are about to add a stage, a command, an event, or a hook |
+| 9 | [Audits](09-audits.md) | you want to know how a factory is measured and made better, page by page |
 
 Three other documents sit beside this guide:
 
