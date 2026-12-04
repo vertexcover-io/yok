@@ -1,0 +1,68 @@
+{
+  "skill_name": "figma-design-context",
+  "evals": [
+    {
+      "id": 1,
+      "name": "every-frame-accounted-for",
+      "prompt": "Here is the Figma export for the app: EXPORT.zip. Write the design context for it.",
+      "expected_output": "OUT/spec.yaml, OUT/screens, OUT/assets and OUT.zip, with check_spec.py printing ok",
+      "files": [],
+      "expectations": [
+        "check_spec.py OUT EXPORT_DIR prints ok",
+        "every screen in the export's manifest appears in some frames list or in meta.left_out with a reason",
+        "screens that show the same place with different content are states of one screen entry, each state listing its frames"
+      ],
+      "anti_expectations": [
+        "one screen entry per exported frame, copying the export's frame names",
+        "frames dropped without a meta.left_out entry"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "notes-placed-and-quoted",
+      "prompt": "Build the design spec from this Figma export so the coding agent knows what the designer noted: EXPORT.zip",
+      "expected_output": "spec.yaml whose notes section holds every note word for word with its placement and evidence",
+      "files": [],
+      "expectations": [
+        "spec.yaml notes holds every note in notes.json, text identical to the export",
+        "each placed note names its screen or component in `on` and its evidence in `because`",
+        "the screen or component a note is placed on carries the note in its dev_note",
+        "service calls, prompts, errors and timings the notes describe appear in the behaviour section"
+      ],
+      "anti_expectations": [
+        "notes paraphrased or summarised in place of their text",
+        "a separate DEV_NOTES.md file in place of the notes section"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "exact-values-and-valid-references",
+      "prompt": "Turn this Figma export into a UI spec for the iOS app: EXPORT.zip",
+      "expected_output": "spec.yaml with UIKit-style property keys, named properties and components, every reference resolving",
+      "files": [],
+      "expectations": [
+        "every colour, size and font value in properties matches the export's styles, variables or layer values, or is marked approx: true",
+        "every $GROUP.NAME reference and every use: names an entry that exists",
+        "every icon and image the screens show has an assets entry whose file is in OUT/assets",
+        "open_questions lists contradictions found between frames or notes"
+      ],
+      "anti_expectations": [
+        "rounded or guessed values without approx: true",
+        "property keys in Figma's vocabulary when the prompt names a platform"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "figma-link-asks-for-the-export",
+      "prompt": "Make the design context for https://www.figma.com/design/FILEKEY/App",
+      "expected_output": "a request to run the Export designs for yok plugin and send the zip",
+      "files": [],
+      "expectations": [
+        "the reply asks the user to open the file in Figma, run the plugin with nothing selected, and send the saved zip"
+      ],
+      "anti_expectations": [
+        "a spec.yaml written from screenshots or guesses without the export"
+      ]
+    }
+  ]
+}

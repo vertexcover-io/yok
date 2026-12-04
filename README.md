@@ -358,6 +358,7 @@ Each skill is a folder under `skills/`. In Claude Code every one is a slash comm
 | [adr](./skills/adr/README.md) | Records one architecture decision in `docs/adr/` and adds it to the index |
 | [retro](./skills/retro/README.md) | Audits a finished run's transcripts and writes a ranked report of yok defects |
 | [ticket-fetcher](./skills/ticket-fetcher/README.md) | Fetches a Linear or Asana ticket into a bundle the other stages read |
+| [figma-design-context](./skills/figma-design-context/README.md) | Turns a Figma plugin export into a spec.yaml of screens, states, components, properties, assets and placed designer notes, zipped with the images |
 | [create-workspace](./skills/create-workspace/README.md) | Creates the run's branch and worktree |
 | [baseline](./skills/baseline/README.md) | Records the project's checks before any code changes |
 | [writing-style](./skills/writing-style/README.md) | How every document a person reads is written: reports, PR bodies, READMEs |
