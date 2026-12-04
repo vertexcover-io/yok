@@ -33,6 +33,8 @@ workflow.
 
 ## The flow
 
+The screenshots below come from a clickable mockup: [audits-mockup.html](audits-mockup.html). GitHub shows its code, not the page, so download it and open it in a browser.
+
 ### 1. Home
 
 Three choices: start a new run, see the runs, or see the audits.
