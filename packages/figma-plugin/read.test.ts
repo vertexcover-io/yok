@@ -1585,3 +1585,63 @@ test("the component behind a nested icon is asked for once per export, however m
 
   expect([lookups, asked]).toEqual([1, 1]);
 });
+
+test("a component property Figma gives no default, such as a slot, is listed without one", async () => {
+  const card = fake(
+    {
+      id: "C:card",
+      type: "COMPONENT",
+      name: "Card",
+      remote: false,
+      description: "",
+      fills: [],
+      fillStyleId: "",
+      strokes: [],
+      componentPropertyDefinitions: { Content: { type: "SLOT" } },
+    },
+    [],
+  );
+  const placed = fake({
+    id: "1:2",
+    type: "INSTANCE",
+    name: "Card",
+    fills: [],
+    fillStyleId: "",
+    strokes: [],
+    getMainComponentAsync: async () => card,
+    componentProperties: {},
+  });
+
+  const result = await exportDesign(
+    oneFile([screen("1:1", [placed])]),
+    [],
+    { file: () => {}, progress: () => {} },
+    "2026-12-03T10:00:00.000Z",
+  );
+
+  expect(SpecSchema.parse(result.spec).components.Card?.properties).toEqual({
+    Content: { type: "SLOT" },
+  });
+});
+
+test("separate layers that draw the same SVG share one icon file", async () => {
+  const wifi = (id: string) =>
+    fake({ id, type: "VECTOR", name: "Wifi", exportAsync: async () => '<svg d="wifi"/>' });
+  const files: string[] = [];
+
+  const result = await exportDesign(
+    oneFile([screen("1:1", [wifi("1:2")]), screen("2:1", [wifi("2:2")])]),
+    [],
+    { file: (path) => files.push(path), progress: () => {} },
+    "2026-12-03T10:00:00.000Z",
+  );
+
+  const spec = SpecSchema.parse(result.spec);
+  expect(spec.screens.map((screen) => screen.frame.children?.[0]?.icon)).toEqual([
+    "$icons/Wifi",
+    "$icons/Wifi",
+  ]);
+  expect(Object.keys(spec.assets.icons)).toEqual(["Wifi"]);
+  expect(files.filter((path) => path.endsWith(".svg"))).toEqual(["assets/icons/Wifi.svg"]);
+  expect(danglingRefs(spec)).toEqual([]);
+});

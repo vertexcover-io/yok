@@ -1,5 +1,5 @@
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from "fflate";
-import { stringify } from "yaml";
+import { Document, visit } from "yaml";
 import type { Spec } from "./format.ts";
 
 // One screen the export would include, as the window lists it: under its section, else its page.
@@ -25,8 +25,32 @@ export type FromUi =
   | Readonly<{ type: "cancel" }>
   | Readonly<{ type: "height"; height: number }>;
 
-export const renderSpec = (spec: Spec): string =>
-  stringify(spec, { lineWidth: 0, aliasDuplicateObjects: false });
+// YAML 1.1 readers, PyYAML among them, end a line at these characters even inside a quoted
+// scalar. A string holding one is written double-quoted, and each is written as its \u escape,
+// which only a double-quoted scalar reads.
+const LINE_BREAKS_1_1 = /[\u0085\u2028\u2029]/;
+const LINE_BREAKS_1_1_ALL = /[\u0085\u2028\u2029]/g;
+
+export const renderSpec = (spec: Spec): string => {
+  const doc = new Document(spec, { aliasDuplicateObjects: false, version: "1.1" });
+  visit(doc, {
+    Scalar: (_, node) => {
+      // PyYAML also reads a lone = as a value token, which the library's 1.1 mode leaves plain.
+      if (
+        typeof node.value === "string" &&
+        (LINE_BREAKS_1_1.test(node.value) || node.value === "=")
+      ) {
+        node.type = "QUOTE_DOUBLE";
+      }
+    },
+  });
+  return doc
+    .toString({ lineWidth: 0 })
+    .replace(
+      LINE_BREAKS_1_1_ALL,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+};
 
 // A zip written as the files arrive, so a large file's raw screens never sit in the window at
 // once: only their zipped bytes do, in `chunks`.

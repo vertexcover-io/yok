@@ -147,7 +147,7 @@ export const ComponentSchema = z.strictObject({
     z.string(),
     z.strictObject({
       type: z.string(),
-      default: z.union([z.string(), z.boolean()]),
+      default: z.union([z.string(), z.boolean()]).optional(),
       options: z.array(z.string()).optional(),
     }),
   ),

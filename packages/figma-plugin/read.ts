@@ -36,6 +36,8 @@ export type Collect = Readonly<{
   // The component a nested icon shows in its component's own copy, by that copy's id: every
   // instance of the outer icon asks about the same copy.
   sources: Map<string, Promise<string | null>>;
+  // Each SVG drawn so far and the icon that holds it: another layer drawing the same shares it.
+  drawings: Map<string, string>;
   pending: { icons: { file: string; svg: string }[]; images: string[] };
 }>;
 
@@ -48,6 +50,7 @@ export const newCollect = (): Collect => ({
   images: new Map(),
   components: new Map(),
   sources: new Map(),
+  drawings: new Map(),
   pending: { icons: [], images: [] },
 });
 
@@ -813,10 +816,16 @@ const readIcon = async (node: SceneNode, context: Context): Promise<SpecNode> =>
   if (known !== undefined) return { ...geometry(node), ...paints, icon: known };
   const svg = await drawIcon(node);
   if (svg === null) return { ...geometry(node), ...paints };
+  const drawn = context.collect.drawings.get(svg);
+  if (drawn !== undefined) {
+    context.collect.icons.set(source.id, drawn);
+    return { ...geometry(node), ...paints, icon: drawn };
+  }
   const ref = claim(context, "icons", source.name, source.id);
   const name = ref.slice("$icons/".length);
   const file = iconFile(context, name, source.id);
   context.collect.icons.set(source.id, ref);
+  context.collect.drawings.set(svg, ref);
   context.collect.iconEntries.set(name, {
     file,
     node: source.id,
@@ -844,7 +853,8 @@ const readDefinitions = (owner: ComponentNode | ComponentSetNode): Component["pr
       name,
       {
         type: definition.type,
-        default: definition.defaultValue,
+        // Figma gives some types, such as a slot, no default.
+        ...(definition.defaultValue === undefined ? {} : { default: definition.defaultValue }),
         ...(definition.variantOptions === undefined
           ? {}
           : { options: [...definition.variantOptions] }),

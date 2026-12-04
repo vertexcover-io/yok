@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { parse } from "yaml";
 import { SpecSchema } from "./format.ts";
 import {
   buildSpec,
@@ -295,4 +296,30 @@ test("SC20: each note sits word for word, in order, on the screen that holds it,
     { layer: "Loose", node: "4:1", kind: "Dev_Note layer", text: "Dev_Note loose" },
   ]);
   expect(spec.meta.annotations).toBe("refused");
+});
+
+test("strings YAML 1.1 would misread (a line separator, =, No, on, an id like 1:30) are written so a YAML 1.1 reader such as PyYAML reads them back unchanged", () => {
+  const spec = {
+    ...buildSpec(DATA),
+    notes: [
+      ...["=", "No", "on", "yes", "1:30", "~", "<<", "2026-12-03"].map((word) => ({
+        layer: word,
+        node: "1:30",
+        kind: "Dev_Note layer" as const,
+        text: word,
+      })),
+      {
+        layer: "Why are you reporting\u2028this content?",
+        node: "9:9",
+        kind: "Dev_Note group" as const,
+        text: "Logo: [Image attached]\u2028Aspect ratio:\u2029\nAdditional\u0085details:",
+      },
+    ],
+  };
+
+  const written = renderSpec(spec);
+
+  expect(written).not.toMatch(/[\u2028\u2029\u0085]/);
+  expect(parse(written)).toEqual(spec);
+  expect(parse(written, { version: "1.1" })).toEqual(spec);
 });
