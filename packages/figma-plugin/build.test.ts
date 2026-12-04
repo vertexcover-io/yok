@@ -489,6 +489,40 @@ describe("dist/ui.html in a browser", () => {
     );
   });
 
+  test("folding a page back shrinks the window to its first height, even when the page is stretched to the window", async () => {
+    page = await browser.newPage({ viewport: { width: 320, height: 160 } });
+    const asked: number[] = [];
+    await page.exposeFunction("asked", async (height: number) => {
+      asked.push(height);
+      await page.setViewportSize({ width: 320, height: Math.min(Math.max(height, 100), 480) });
+    });
+    const html = (await read("dist/ui.html")).replace(
+      "</head>",
+      "<style>html, body { height: 100% }</style></head>",
+    );
+    await page.setContent(html);
+    await page.evaluate(() =>
+      window.addEventListener("message", (event) => {
+        if (event.data?.pluginMessage?.type === "height") {
+          Reflect.get(window, "asked")(event.data.pluginMessage.height);
+        }
+      }),
+    );
+    await send({ ...scope(20), screens: screens(20) });
+    const settled = async () => {
+      await page.waitForTimeout(150);
+      return asked.at(-1);
+    };
+    const folded = await settled();
+
+    await page.click(".toggle");
+    const open = await settled();
+    await page.click(".toggle");
+
+    expect(open).toBeGreaterThan(folded ?? 0);
+    expect(await settled()).toBe(folded);
+  });
+
   test("when done it saves the zip by itself, named for the file and day, and says what it holds", async () => {
     await open();
     await send(scope(3));

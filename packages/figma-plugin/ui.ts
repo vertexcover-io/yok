@@ -148,9 +148,18 @@ const CHEVRON =
 
 const post = (message: FromUi): void => parent.postMessage({ pluginMessage: message }, "*");
 
-// The window grows and shrinks with what it shows, so nothing is ever cut off.
+// The window grows and shrinks with what it shows, so nothing is ever cut off. It measures its
+// own parts, not the page: a page stretched to the window would only ever grow.
+const parts = (): readonly HTMLElement[] => [
+  byId("main", HTMLElement),
+  byId("footer", HTMLElement),
+];
+
 const askForHeight = (): void =>
-  post({ type: "height", height: Math.ceil(document.body.scrollHeight) });
+  post({
+    type: "height",
+    height: Math.ceil(parts().reduce((sum, part) => sum + part.getBoundingClientRect().height, 0)),
+  });
 
 const zipUrl = (chunks: readonly Uint8Array[]): string =>
   URL.createObjectURL(
@@ -170,7 +179,8 @@ const save = (name: string, url: string): void => {
 type View = "choose" | "exporting" | "ready";
 
 const start = (): void => {
-  new ResizeObserver(askForHeight).observe(document.body);
+  const observer = new ResizeObserver(askForHeight);
+  for (const part of parts()) observer.observe(part);
   let screens: readonly ScreenInfo[] = [];
   let whole = true;
   let pages = 0;
