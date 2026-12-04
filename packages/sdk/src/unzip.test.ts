@@ -73,6 +73,9 @@ describe("unzipTo", () => {
     "Export/screens/claude.md",
     "AGENTS.md",
     "Export/Agents.MD",
+    "Export/CLAUDE.local.md",
+    "Export/GEMINI.md",
+    "Export/agent.md",
   ])(
     "skips %p, a file an agent tool would load as instructions, and unpacks the rest",
     async (path) => {

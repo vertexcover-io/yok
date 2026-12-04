@@ -129,7 +129,7 @@ this skill and the provider's reference list.
    zip's file name without `.zip`. A folder that already exists was unpacked on an earlier try:
    use it. Any other failure finishes the stage with `--error -` and the script's message.
    The script leaves out, and lists in `skipped`, every dot file or folder and every
-   `CLAUDE.md` or `AGENTS.md`.
+   agent instruction file such as `CLAUDE.md` or `AGENTS.md`.
    Look at what each zip holds. A folder with a `spec.yaml` holding a `conventions` block and a
    `screens` list is a Figma design export from the yok Figma plugin: move that folder into
    `.yok/RUN/artifacts/design/`, and add to the table in `design/INDEX.md` one row for each

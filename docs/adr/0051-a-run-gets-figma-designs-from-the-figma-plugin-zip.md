@@ -23,7 +23,7 @@ Chosen: the Figma plugin's zip, because it needs no per-person Figma API token o
 
 ## Consequences
 
-Ticket-fetcher's `unzip` script unpacks any zip, from a ticket or named in the prompt, as it is, through `unzipTo` in `@yok/sdk`, which keeps `fflate` inside the SDK: it refuses an entry that would land outside its folder and a zip over 2 GiB unpacked, and leaves out dot files and folders and any `CLAUDE.md` or `AGENTS.md`, which an agent tool would load as instructions. It judges nothing else.
+Ticket-fetcher's `unzip` script unpacks any zip, from a ticket or named in the prompt, as it is, through `unzipTo` in `@yok/sdk`, which keeps `fflate` inside the SDK: it refuses an entry that would land outside its folder and a zip over 2 GiB unpacked, and leaves out dot files and folders and any agent instruction file (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENT.md`, `GEMINI.md`), which an agent tool would load as instructions. It judges nothing else.
 
 The ticket-fetcher agent decides whether an unpacked folder is a design export, moves it into `artifacts/design/`, and adds to `INDEX.md` only the screens the task needs, since planning and qa make the plan answer for every indexed frame. Later stages read `spec.yaml` as it is; its `conventions` block explains the format.
 
