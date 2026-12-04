@@ -287,7 +287,7 @@ yok doctor --workflow ./my-flow.yaml          # also run the checks it declares
 yok run ./my-flow.yaml --prompt "…"
 ```
 
-Every node has an `id`, an `input`, and optionally `dependsOn`, `when` (an expression that skips the node when false), `allowFailure` and `always`. The node types:
+Every node has an `id`, an `input`, and optionally `dependsOn`, `waitsFor`, `when` (an expression that skips the node when false), `allowFailure` and `always`. `waitsFor` lists nodes to wait for and read like `dependsOn`, but one that was skipped does not skip this node. A `when` that reads an output field that is not there is false, so `when: "{{ nodes.X.output.field != '' }}"` skips the node when X was skipped or left the field unset. The node types:
 
 - `agent`: the agent runs a `stage` (a shipped or project skill) or a free `prompt`. `tier` picks the model. `mode: subagent` hands it to a subagent on that tier, so its work stays out of the session's context. A stage that starts its own subagents (implement, code-review, design, planning) runs inline.
 - `exec`: runs a `script` with `runtime: sh` or `bun`, or calls `functionName` from a TypeScript `module`. `mode: background` lets it run alongside later nodes.

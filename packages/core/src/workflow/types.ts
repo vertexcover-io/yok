@@ -43,6 +43,8 @@ const baseFields = {
   id: NodeIdSchema,
   input: z.json(),
   dependsOn: z.array(NodeIdSchema).default([]),
+  // waits for these to end and may read their output, but is not skipped when one was skipped
+  waitsFor: z.array(NodeIdSchema).default([]),
   allowFailure: z.boolean().default(false),
   // starts even after an earlier node in its scope failed, and when a dependency was skipped
   always: z.boolean().default(false),
@@ -387,7 +389,7 @@ export type PlanStage = Readonly<{
 // Compiled nodes carry what they need: the ids of the containers around them (the path to their
 // entry in the run's state), a stage node its loaded SKILL.md, an include node the workflow it
 // includes, and loops and switches their compiled children. `after` names the node before it in
-// run order when it has no dependsOn: it waits for that node to end, but neither inherits its skip
+// run order when it has no dependsOn or waitsFor: it waits for that node to end, but neither inherits its skip
 // nor may read its output.
 export type PlanExecNode = ExecNode & {
   readonly parents: readonly string[];

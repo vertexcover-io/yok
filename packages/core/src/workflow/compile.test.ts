@@ -221,6 +221,51 @@ describe("compile", () => {
     expect(error.message).toContain('"a"');
   });
 
+  test("a waitsFor naming a node that does not exist is rejected", async () => {
+    const error = await rejection(workflow(script("b", "\n    waitsFor: [a]")));
+    expect(error.code).toBe("missing-dependency");
+    expect(error.message).toContain('waits for unknown "a"');
+  });
+
+  test("a node naming the same id in dependsOn and waitsFor is rejected", async () => {
+    const error = await rejection(
+      workflow(script("a") + script("b", "\n    dependsOn: [a]\n    waitsFor: [a]")),
+    );
+    expect(error.code).toBe("schema");
+    expect(error.message).toContain('"a" in both dependsOn and waitsFor');
+  });
+
+  test("a cycle through waitsFor is rejected", async () => {
+    const error = await rejection(
+      workflow(script("a", "\n    waitsFor: [b]") + script("b", "\n    dependsOn: [a]")),
+    );
+    expect(error.code).toBe("cycle");
+  });
+
+  test("a node may read the output of a node it waits for, and runs before it in run order", async () => {
+    const plan = await compile(
+      workflow(
+        script("b", "\n    waitsFor: [a]\n    when: \"{{ nodes.a.output.x != '' }}\"") +
+          script("a"),
+      ),
+    );
+    expect(plan.nodes.map((node) => [node.id, node.waitsFor, node.after])).toEqual([
+      ["a", [], []],
+      ["b", ["a"], []],
+    ]);
+  });
+
+  test("reading a node that waits for nothing it reads is still rejected", async () => {
+    const error = await rejection(
+      workflow(
+        script("a") +
+          script("b") +
+          script("c", "\n    waitsFor: [a]\n    when: \"{{ nodes.b.status == 'completed' }}\""),
+      ),
+    );
+    expect(error.code).toBe("invalid-reference");
+  });
+
   test("SC8 — a cycle is rejected and no module is imported", async () => {
     const dir = mkdtempSync(join(tmpdir(), "wf-sc8-"));
     const marker = join(dir, "imported");

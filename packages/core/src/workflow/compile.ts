@@ -50,7 +50,29 @@ const checkIds = (nodes: readonly WorkflowNode[], scope: string): void => {
       scope + missing.id,
     );
   }
+  const waiting = nodes.find((node) => node.waitsFor.some((id) => !ids.includes(id)));
+  if (waiting !== undefined) {
+    const id = waiting.waitsFor.find((w) => !ids.includes(w));
+    throw new WorkflowError(
+      "missing-dependency",
+      `${waiting.id} waits for unknown "${id}"`,
+      scope + waiting.id,
+    );
+  }
+  const doubled = nodes.find((node) => node.waitsFor.some((id) => node.dependsOn.includes(id)));
+  if (doubled !== undefined) {
+    const id = doubled.waitsFor.find((w) => doubled.dependsOn.includes(w));
+    throw new WorkflowError(
+      "schema",
+      `${doubled.id} names "${id}" in both dependsOn and waitsFor`,
+      scope + doubled.id,
+    );
+  }
 };
+
+const waitedOn = (
+  node: Readonly<{ dependsOn: readonly string[]; waitsFor: readonly string[] }>,
+) => [...node.dependsOn, ...node.waitsFor];
 
 export const sortTopologically = (
   nodes: readonly WorkflowNode[],
@@ -60,7 +82,7 @@ export const sortTopologically = (
   const remaining = [...nodes];
   while (remaining.length > 0) {
     const index = remaining.findIndex((node) =>
-      node.dependsOn.every((dep) => placed.some((p) => p.id === dep)),
+      waitedOn(node).every((dep) => placed.some((p) => p.id === dep)),
     );
     if (index === -1) {
       throw new WorkflowError(
@@ -74,12 +96,15 @@ export const sortTopologically = (
   return placed;
 };
 
-const ancestorsOf = (
-  sorted: readonly Readonly<{ id: string; dependsOn: readonly string[] }>[],
+// EDGES picks which nodes count: those a node waits on to read, or its dependsOn alone for the
+// artifacts it is sure to have, since a node it waits for may have been skipped.
+const ancestorsOf = <T extends Readonly<{ id: string }>>(
+  sorted: readonly T[],
+  edges: (node: T) => readonly string[],
 ): ReadonlyMap<string, ReadonlySet<string>> =>
   sorted.reduce(
     (map, node) =>
-      map.set(node.id, new Set(node.dependsOn.flatMap((dep) => [dep, ...(map.get(dep) ?? [])]))),
+      map.set(node.id, new Set(edges(node).flatMap((dep) => [dep, ...(map.get(dep) ?? [])]))),
     new Map<string, Set<string>>(),
   );
 
@@ -143,7 +168,7 @@ const collectExpressionPaths = (
 };
 
 const checkReferences = (sorted: readonly WorkflowNode[], scope: string, inLoop: boolean): void => {
-  const ancestors = ancestorsOf(sorted);
+  const ancestors = ancestorsOf(sorted, waitedOn);
   for (const node of sorted) {
     const allowed = ancestors.get(node.id) ?? new Set<string>();
     const bad = collectExpressionPaths(node, scope).find(
@@ -344,7 +369,7 @@ const compileNodes = (nodes: readonly WorkflowNode[], at: Compiling): Promise<Pl
   Promise.all(
     nodes.map((node, index) => {
       const previous = nodes[index - 1];
-      const after = node.dependsOn.length === 0 && previous !== undefined ? [previous.id] : [];
+      const after = waitedOn(node).length === 0 && previous !== undefined ? [previous.id] : [];
       return compileNode(node, at, after);
     }),
   );
@@ -545,7 +570,7 @@ const checkArtifacts = (
   scope: string,
   underAlways = false,
 ): void => {
-  const ancestors = ancestorsOf(nodes);
+  const ancestors = ancestorsOf(nodes, (node) => node.dependsOn);
   for (const node of nodes) {
     const always = underAlways || node.always;
     const deps = nodes.filter((candidate) => ancestors.get(node.id)?.has(candidate.id));
