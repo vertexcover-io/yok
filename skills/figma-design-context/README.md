@@ -17,12 +17,12 @@ Give it the export zip, and say the platform the UI is built for if the reposito
 
 ## What it does
 
-1. Unpacks the export and prints an index of its pages, screens, notes, links and components.
+1. Unpacks the export and maps where it keeps screens, layers, styles, notes, links and assets,
+   asking you about anything missing.
 2. Looks at every screen image and gives each frame a role: screen, state, context, or left out.
 3. Places each note on the part it describes and orders the screens into flows.
 4. Reads each screen's layers and writes `spec.yaml`: properties, assets, components, screens,
    integrations, flows and api, with each note's words in one place.
 5. Checks the folder against the export with `scripts/check_spec.py` and zips it.
 
-The export's format is in `references/figma-export.md`; the spec's format is in
-`references/spec-format.md`.
+The spec's format is in `references/spec-format.md`.

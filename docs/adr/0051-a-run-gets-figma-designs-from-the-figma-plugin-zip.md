@@ -27,4 +27,4 @@ Ticket-fetcher's `unzip` script unpacks any zip, from a ticket or named in the p
 
 The ticket-fetcher agent decides whether an unpacked folder is a Figma export, by its `manifest.json` `format`, and writes its design context into `artifacts/design/` with the `figma-design-context` skill (ADR 0052). It adds to `INDEX.md` only the screens the task needs, since planning and qa make the plan answer for every indexed frame.
 
-The export's layout is `skills/figma-design-context/references/figma-export.md`, implemented by `packages/figma-plugin/format.ts`: a change to a field there is a `manifest.json` `version` bump, and a change to the skill's scripts and that document together.
+The export's layout is `packages/figma-plugin/FORMAT.md`, implemented by `packages/figma-plugin/format.ts`: a change to a field there is a `manifest.json` `version` bump, and a change to the skill's scripts and that document together.

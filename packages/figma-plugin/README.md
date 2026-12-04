@@ -5,7 +5,7 @@ that a yok run builds screens from. The zip holds only facts read from the file,
 own ids, as JSON: a manifest of the exported screens, each screen's layer tree, the canvas, the
 styles, variables and components the screens use, designer notes and prototype links, beside
 each screen's 2x PNG, its icons as SVG and its image fills. The format is described in
-`skills/figma-design-context/references/figma-export.md`; its schemas are in `format.ts`.
+`FORMAT.md`; its schemas are in `format.ts`.
 
 ## Build
 

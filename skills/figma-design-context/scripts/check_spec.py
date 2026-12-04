@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Checks a design-context folder against the Figma export it was written from.
+"""Checks a design-context folder: its spec.yaml against the format, and its files against the spec.
 
-  check_spec.py OUT_DIR EXPORT_DIR
+  check_spec.py OUT_DIR
 
 Prints `ok`, or one problem per line and exits 1. Needs PyYAML.
 """
-import json
 import os
 import re
 import sys
@@ -14,7 +13,7 @@ import yaml
 
 REQUIRED = ("meta", "conventions", "properties", "assets", "components", "screens", "flows")
 SECTIONS = ("meta", "conventions", "properties", "assets", "components", "screens", "integrations", "flows", "api")
-NOTE_LINE_WORDS = 3
+POINTER = re.compile(r"^\s*(see\s+)?api\.[A-Za-z0-9_.]+\s*$")
 REF = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]+)")
 
 
@@ -44,25 +43,7 @@ def squash(text):
     return " ".join(text.split())
 
 
-def note_lines(text, label):
-    """The lines of a note worth finding, the note label dropped and the spacing collapsed."""
-    start = re.compile(rf"^\s*{re.escape(label)}\s*:?\s*", re.IGNORECASE)
-    lines = (squash(start.sub("", line)) for line in re.split(r"[\n\u2028\u2029]", text))
-    return [line for line in lines if len(line.split()) >= NOTE_LINE_WORDS]
-
-
-def note_homes(spec):
-    """Every string a note's words may live in: each dev_note, and each string under api."""
-    homes = [squash(v) for _, key, v in walk(spec) if key == "dev_note" and isinstance(v, str)]
-    return homes + [squash(v) for v in strings(spec.get("api"))]
-
-
-def load_json(path):
-    with open(path, encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def check(out, export):
+def check(out):
     problems = []
     try:
         with open(os.path.join(out, "spec.yaml"), encoding="utf-8") as handle:
@@ -110,11 +91,6 @@ def check(out, export):
             if not os.path.isfile(os.path.join(out, frame["file"])):
                 problems.append(f"{path}.frames[{i}]: {frame['file']} is missing")
 
-    manifest = load_json(os.path.join(export, "manifest.json"))
-    left_out = {str(item.get("node")) for item in (spec.get("meta") or {}).get("left_out") or [] if isinstance(item, dict)}
-    for screen in manifest["screens"]:
-        if screen["id"] not in framed and screen["id"] not in left_out:
-            problems.append(f"screen {screen['id']} \"{screen['name']}\" is in no frames list and not in meta.left_out")
     for name in sorted(os.listdir(os.path.join(out, "screens"))) if os.path.isdir(os.path.join(out, "screens")) else []:
         if f"screens/{name}" not in frame_files:
             problems.append(f"screens/{name} is in no frames list")
@@ -131,22 +107,22 @@ def check(out, export):
             if f"assets/{group}/{name}" not in listed:
                 problems.append(f"assets/{group}/{name} is in no assets.{group} entry")
 
-    homes = note_homes(spec)
-    for note in load_json(os.path.join(export, "notes.json"))["notes"]:
-        for line in note_lines(note["text"], manifest["note_label"]):
-            found = sum(1 for home in homes if line in home)
-            if found == 0:
-                problems.append(f"note {note['id']}: \"{line[:60]}\" is in no dev_note or api entry")
-            elif found > 1:
-                problems.append(f"note {note['id']}: \"{line[:60]}\" is written in {found} places")
+    # A note's words live in one place: the same dev_note or api text twice is a repeat.
+    seen = {}
+    for path, key, value in walk(spec):
+        if key == "dev_note" and isinstance(value, str) and not POINTER.match(value):
+            text = squash(value)
+            if text in seen:
+                problems.append(f"{path}: dev_note repeats the one at {seen[text]}")
+            seen.setdefault(text, path)
     return problems
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
-    problems = check(argv[1], argv[2])
+    problems = check(argv[1])
     print("\n".join(problems) if problems else "ok")
     return 1 if problems else 0
 

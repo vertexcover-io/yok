@@ -17,30 +17,28 @@ grouping and placement is your **judgement** from the export; and every fact app
 
 ## Input
 
-- **EXPORT:** the Figma export the "Export designs for yok" plugin saves: its zip, or the
-  folder it unpacks to. When the user offers a Figma link or a `.fig` file instead, ask them to
-  open the file in Figma, run the plugin with nothing selected, and send you the zip it saves.
+- **EXPORT:** the Figma export the user gives: a zip, or the folder it unpacks to. The "Export
+  designs for yok" plugin saves one; any export that holds the screens' images and layer data
+  will do. When the user offers only a Figma link or a `.fig` file, ask them for an export.
 - **OUT:** the folder to write. Default: a folder named after the Figma file, beside EXPORT.
 - **PLATFORM:** the platform the UI is built for, from the request or the target repository.
   When neither names one, use Figma's own property names.
 
-## 1. Unpack and index
+## 1. Unpack and explore
 
-Unpack EXPORT into an empty working folder unless it is already a folder. Then print the
-**index** and the styles, and read both in full:
+Unpack EXPORT into an empty working folder unless it is already a folder. List its files, read
+any file that describes the export itself, and **map** where it keeps each thing the spec needs:
+an image of each screen, each screen's layers with their exact values, styles and variables,
+components, designer notes with their place on the canvas, prototype links, icons and images.
+Read large data files a piece at a time, with short scripts of your own when that is quicker.
 
-```
-python3 scripts/facts.py index EXPORT_DIR
-python3 scripts/facts.py styles EXPORT_DIR
-```
-
-When the script says the folder is not an export it reads, ask the user for the plugin's
-export. Done when you have read both outputs.
+When the export lacks something the spec needs, tell the user what is missing and what the spec
+loses without it, and ask whether to go on. Done when every item above is either mapped or
+answered for by the user.
 
 ## 2. Survey every screen
 
-Open each screen's image, at the path the index gives, and look at it beside its index entry.
-Give each screen one **role**:
+Open each screen's image and look at it beside its layers. Give each screen one **role**:
 
 - **screen:** a distinct place in the product.
 - **state:** the same place as another screen with different content, selection, input or
@@ -50,14 +48,14 @@ Give each screen one **role**:
 - **left out:** a label, a board that repeats other screens, or anything that is not UI. Record
   it in `meta.left_out` with the reason.
 
-Done when every screen the index lists has a role and every state names its screen.
+Done when every screen in the export has a role and every state names its screen.
 
 ## 3. Place notes and order flows
 
-Decide where each note the index lists belongs: the most specific screen, state, element,
+Decide where each designer note in the export belongs: the most specific screen, state, element,
 action or component it describes. Weigh the evidence in this order: the note sits inside a
 screen; it is an annotation on a layer; what its text names matches what a screen shows; it sits
-nearest a screen on the same page, as the index measures. A note that applies to several screens
+nearest a screen on the same page. A note that applies to several screens
 belongs to the component they share, or to the screen where that flow starts. A note about
 service calls, prompts, fields, errors or timings belongs in `api`, with its place pointing there.
 
@@ -68,18 +66,11 @@ and every screen has its place in a flow.
 ## 4. Read the layers and draft
 
 Read [references/spec-format.md](references/spec-format.md). Then, screen by screen in flow
-order, print the layer outline of the screen and of each of its states, and read it beside its
-image:
-
-```
-python3 scripts/facts.py node EXPORT_DIR ID
-```
-
-Read each component an instance uses the same way, once, by the component id its outline
-gives. Right after reading a screen, **draft** its entry in spec-format's shape and gather the
-properties, assets and repeated pieces it uses, so each outline is read once. A value you take
-from an image rather than an outline gets `approx: true`. Done when every screen and state has a
-draft.
+order, read the layers of the screen and of each of its states beside its image, and the layers
+of each component an instance uses, once. Right after reading a screen, **draft** its entry in
+spec-format's shape and gather the properties, assets and repeated pieces it uses, so each
+screen is read once. A value you take from an image rather than the layer data gets
+`approx: true`. Done when every screen and state has a draft.
 
 ## 5. Write spec.yaml
 
@@ -99,14 +90,18 @@ PLATFORM's vocabulary, gathering each section from every draft before moving to 
 Each note's words go in the one place step 3 gave it: a `dev_note` field on that part, or its
 `api` key.
 
-Copy each screen image a `frames` entry uses, from the path the index gives, into
-`OUT/screens/`, and each icon and image an entry names, from the path its outline gives, into
-`OUT/assets/icons/` or `OUT/assets/images/`, under the file names the spec gives them.
+Copy each screen image a `frames` entry uses into `OUT/screens/`, and each icon and image an
+entry names into `OUT/assets/icons/` or `OUT/assets/images/`, under the file names the spec
+gives them.
 
 ## 6. Check and zip
 
+Confirm that every screen in the export sits in one `frames` list or in `meta.left_out`, and
+that every line of every designer note appears word for word in exactly one `dev_note` or `api`
+entry. Then run:
+
 ```
-python3 scripts/check_spec.py OUT EXPORT_DIR
+python3 scripts/check_spec.py OUT
 ```
 
 It needs PyYAML; install it with `python3 -m pip install pyyaml` when the import fails. Fix every

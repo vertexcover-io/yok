@@ -8,7 +8,6 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(__file__))
 import check_spec  # noqa: E402
-from export_fixture import make_export  # noqa: E402
 
 NOTE_WORDS = "call start api then open detail"
 
@@ -38,8 +37,6 @@ def good_spec():
 
 class CheckSpecTest(unittest.TestCase):
     def setUp(self):
-        self.export = tempfile.mkdtemp()
-        make_export(self.export)
         self.out = tempfile.mkdtemp()
         for path in ("screens/home.png", "screens/detail.png", "assets/icons/arrow.svg"):
             os.makedirs(os.path.join(self.out, os.path.dirname(path)), exist_ok=True)
@@ -47,7 +44,6 @@ class CheckSpecTest(unittest.TestCase):
                 handle.write(b"x")
 
     def tearDown(self):
-        shutil.rmtree(self.export)
         shutil.rmtree(self.out)
 
     def write(self, spec):
@@ -56,55 +52,42 @@ class CheckSpecTest(unittest.TestCase):
 
     def test_a_complete_folder_passes(self):
         self.write(good_spec())
-        self.assertEqual(check_spec.check(self.out, self.export), [])
+        self.assertEqual(check_spec.check(self.out), [])
 
-    def test_a_reference_or_use_that_names_nothing_is_reported(self):
+    def test_a_reference_or_use_that_names_nothing_is_reported_and_conventions_prose_is_not(self):
         spec = good_spec()
         spec["components"]["PrimaryButton"]["props"]["backgroundColor"] = "$colors.missing"
         spec["screens"]["HomeScreen"]["children"]["start"]["use"] = "Ghost"
         self.write(spec)
-        problems = check_spec.check(self.out, self.export)
+        problems = check_spec.check(self.out)
         self.assertIn("$colors.missing: no such entry", problems)
         self.assertTrue(any("use `Ghost` names no component" in p for p in problems))
-
-    def test_a_screen_in_no_frames_list_and_not_left_out_is_reported(self):
-        spec = good_spec()
-        del spec["screens"]["DetailScreen"]
-        os.remove(os.path.join(self.out, "screens/detail.png"))
-        self.write(spec)
-        self.assertEqual(check_spec.check(self.out, self.export),
-                         ['screen 2:1 "Detail" is in no frames list and not in meta.left_out'])
-        spec["meta"]["left_out"] = [{"node": "2:1", "because": "duplicate"}]
-        self.write(spec)
-        self.assertEqual(check_spec.check(self.out, self.export), [])
-
-    def test_a_note_line_in_no_dev_note_or_api_entry_is_reported(self):
-        spec = good_spec()
-        spec["screens"]["HomeScreen"]["children"]["start"]["dev_note"] = "call start api"
-        self.write(spec)
-        self.assertEqual(check_spec.check(self.out, self.export),
-                         ['note 3:1: "then open detail" is in no dev_note or api entry'])
-
-    def test_a_note_held_in_api_counts_once_and_a_note_written_twice_is_reported(self):
-        spec = good_spec()
-        spec["screens"]["HomeScreen"]["children"]["start"]["dev_note"] = "see api.start"
-        spec["api"] = {"start": NOTE_WORDS}
-        self.write(spec)
-        self.assertEqual(check_spec.check(self.out, self.export), [])
-        spec["screens"]["DetailScreen"]["dev_note"] = NOTE_WORDS
-        self.write(spec)
-        self.assertEqual(check_spec.check(self.out, self.export), [
-            'note 3:1: "call start api" is written in 2 places',
-            'note 3:1: "then open detail" is written in 2 places'])
+        self.assertFalse(any("GROUP" in p for p in problems))
 
     def test_a_frame_in_two_frames_lists_is_reported(self):
         spec = good_spec()
         spec["components"]["PrimaryButton"]["frames"] = [
             {"file": "screens/home.png", "node": "1:1", "size": [390, 844], "shows": "Home"}]
         self.write(spec)
-        problems = check_spec.check(self.out, self.export)
+        problems = check_spec.check(self.out)
         self.assertEqual(len(problems), 1)
         self.assertIn("frame 1:1 is in two frames lists", problems[0])
+
+    def test_a_dev_note_written_twice_is_reported(self):
+        spec = good_spec()
+        spec["screens"]["DetailScreen"]["dev_note"] = NOTE_WORDS
+        self.write(spec)
+        problems = check_spec.check(self.out)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("dev_note repeats the one at", problems[0])
+
+    def test_two_dev_notes_pointing_to_one_api_key_are_not_a_repeat(self):
+        spec = good_spec()
+        spec["api"] = {"start": NOTE_WORDS}
+        spec["screens"]["HomeScreen"]["children"]["start"]["dev_note"] = "see api.start"
+        spec["screens"]["DetailScreen"]["dev_note"] = "see api.start"
+        self.write(spec)
+        self.assertEqual(check_spec.check(self.out), [])
 
     def test_a_file_no_entry_names_and_an_entry_with_no_file_are_reported(self):
         spec = good_spec()
@@ -112,7 +95,7 @@ class CheckSpecTest(unittest.TestCase):
         with open(os.path.join(self.out, "screens/stray.png"), "wb") as handle:
             handle.write(b"x")
         self.write(spec)
-        problems = check_spec.check(self.out, self.export)
+        problems = check_spec.check(self.out)
         self.assertIn("assets.icons.extra: assets/icons/extra.svg is missing", problems)
         self.assertIn("screens/stray.png is in no frames list", problems)
 
@@ -121,12 +104,12 @@ class CheckSpecTest(unittest.TestCase):
         del spec["flows"]
         spec["open_questions"] = []
         self.write(spec)
-        self.assertEqual(check_spec.check(self.out, self.export), [
+        self.assertEqual(check_spec.check(self.out), [
             "spec.yaml has no `flows` section",
             "spec.yaml has a `open_questions` section the format does not define"])
         with open(os.path.join(self.out, "spec.yaml"), "w", encoding="utf-8") as handle:
             handle.write("a: [unclosed")
-        self.assertTrue(check_spec.check(self.out, self.export)[0].startswith("spec.yaml does not load"))
+        self.assertTrue(check_spec.check(self.out)[0].startswith("spec.yaml does not load"))
 
 
 if __name__ == "__main__":

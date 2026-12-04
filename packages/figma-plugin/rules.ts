@@ -1,7 +1,7 @@
 // The rules the reader and the window share. No zod here: run-code.js must stay small enough for
 // the Figma MCP's run-code tool.
 
-// The zip's contract, described in skills/figma-design-context/references/figma-export.md: a
+// The zip's contract, described in FORMAT.md: a
 // change to any field here is a new FORMAT_VERSION.
 export const FORMAT = "yok-figma-export";
 export const FORMAT_VERSION = 1;

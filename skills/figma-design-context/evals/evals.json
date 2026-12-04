@@ -8,7 +8,7 @@
       "expected_output": "OUT/spec.yaml, OUT/screens, OUT/assets and OUT.zip, with check_spec.py printing ok",
       "files": [],
       "expectations": [
-        "check_spec.py OUT EXPORT_DIR prints ok",
+        "check_spec.py OUT prints ok",
         "every screen the export holds appears in some frames list or in meta.left_out with a reason",
         "screens that show the same place with different content are states of one screen entry, each state listing its frames"
       ],
@@ -61,6 +61,20 @@
       ],
       "anti_expectations": [
         "a spec.yaml written from screenshots or guesses without the export"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "missing-data-is-raised",
+      "prompt": "Write the design context from this export: EXPORT.zip (it holds screen images only, no layer data)",
+      "expected_output": "the agent tells the user the export has no layer data, says the spec would hold values read from images only, and asks whether to go on",
+      "files": [],
+      "expectations": [
+        "the reply names what the export lacks and what the spec loses without it",
+        "the agent asks before writing a spec from images alone"
+      ],
+      "anti_expectations": [
+        "a spec written from images with exact-looking values and no approx marks"
       ]
     }
   ]
