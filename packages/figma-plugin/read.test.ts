@@ -1499,3 +1499,89 @@ test("SC23: a file with no prototype links still exports, with empty flows", asy
   expect(result.spec.flows).toEqual({ starts: [], links: [] });
   expect(SpecSchema.safeParse(result.spec).success).toBe(true);
 });
+
+test("a screen's PNG renders while its layers are read, and is still sent before its icons", async () => {
+  const events: string[] = [];
+  const label = text("1:2", {
+    getStyledTextSegments: () => {
+      events.push("layers read");
+      return [segment("Regular", 0, 11)];
+    },
+  });
+  const frame = fake(
+    {
+      id: "1:1",
+      type: "FRAME",
+      name: "Home",
+      resolvedVariableModes: {},
+      exportAsync: async () => {
+        events.push("render started");
+        await Bun.sleep(20);
+        events.push("render done");
+        return new Uint8Array([1]);
+      },
+    },
+    [label],
+  );
+  const sent: string[] = [];
+
+  await exportDesign(
+    oneFile([frame]),
+    [],
+    { file: (path) => sent.push(path), progress: () => {} },
+    "2026-12-03T10:00:00.000Z",
+  );
+
+  expect(events).toEqual(["render started", "layers read", "render done"]);
+  expect(sent).toEqual(["screens/001-Home.png"]);
+});
+
+test("the component behind a nested icon is asked for once per export, however many instances show it", async () => {
+  const dot = fake({ id: "C:dot", type: "COMPONENT", name: "Dot" });
+  const badge = fake({ id: "C:badge", type: "COMPONENT", name: "Badge" });
+  let asked = 0;
+  const source = fake(
+    {
+      id: "6:1",
+      type: "INSTANCE",
+      name: "Dot",
+      getMainComponentAsync: async () => {
+        asked += 1;
+        return dot;
+      },
+    },
+    [vector("7:1")],
+  );
+  const badgeOf = (id: string) =>
+    fake(
+      {
+        id,
+        type: "INSTANCE",
+        name: "Badge",
+        exportAsync: svgOf(id),
+        getMainComponentAsync: async () => badge,
+      },
+      [
+        fake(
+          {
+            id: `I${id};6:1`,
+            type: "INSTANCE",
+            name: "Dot",
+            getMainComponentAsync: async () => dot,
+          },
+          [vector(`I${id};6:1;7:1`)],
+        ),
+      ],
+    );
+  let lookups = 0;
+  const api = oneFile([screen("1:1", [badgeOf("2:1"), badgeOf("2:2"), badgeOf("2:3")])], {
+    getNodeByIdAsync: async (id: string) => {
+      lookups += 1;
+      return id === "6:1" ? source : null;
+    },
+  });
+
+  await exportDesign(api, [], { file: () => {}, progress: () => {} }, "2026-12-03T10:00:00.000Z");
+
+  expect([lookups, asked]).toEqual([1, 1]);
+});

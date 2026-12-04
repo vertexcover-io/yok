@@ -33,6 +33,9 @@ export type Collect = Readonly<{
   iconEntries: Map<string, Spec["assets"]["icons"][string]>;
   images: Map<string, string>;
   components: Map<string, Readonly<{ ref: string; entry: Component | null }>>;
+  // The component a nested icon shows in its component's own copy, by that copy's id: every
+  // instance of the outer icon asks about the same copy.
+  sources: Map<string, Promise<string | null>>;
   pending: { icons: { file: string; svg: string }[]; images: string[] };
 }>;
 
@@ -44,6 +47,7 @@ export const newCollect = (): Collect => ({
   iconEntries: new Map(),
   images: new Map(),
   components: new Map(),
+  sources: new Map(),
   pending: { icons: [], images: [] },
 });
 
@@ -684,19 +688,27 @@ const sourceId = (id: string): string | null => {
   return path.length === 1 ? only : `I${path.join(";")}`;
 };
 
-const isSwapped = async (nested: InstanceNode, api: PluginAPI): Promise<boolean> => {
+const sourcedComponent = async (id: string, api: PluginAPI): Promise<string | null> => {
+  const source = await api.getNodeByIdAsync(id);
+  if (source?.type !== "INSTANCE") return null;
+  return (await source.getMainComponentAsync())?.id ?? null;
+};
+
+const isSwapped = async (
+  nested: InstanceNode,
+  collect: Collect,
+  api: PluginAPI,
+): Promise<boolean> => {
   const id = sourceId(nested.id);
-  const source = id === null ? null : await api.getNodeByIdAsync(id);
-  if (source?.type !== "INSTANCE") return false;
-  const [shown, sourced] = [
-    await nested.getMainComponentAsync(),
-    await source.getMainComponentAsync(),
-  ];
-  return shown?.id !== sourced?.id;
+  if (id === null) return false;
+  const sourced = collect.sources.get(id) ?? sourcedComponent(id, api);
+  collect.sources.set(id, sourced);
+  if ((await sourced) === null) return false;
+  return (await nested.getMainComponentAsync())?.id !== (await sourced);
 };
 
 // A layer shown or hidden, a shape edited, or a nested instance swapped for another component.
-const overridesShape = async (node: InstanceNode, api: PluginAPI): Promise<boolean> => {
+const overridesShape = async (node: InstanceNode, context: Context): Promise<boolean> => {
   const edited = node.overrides.some(
     ({ id, overriddenFields }) =>
       id !== node.id && overriddenFields.some((field) => SHAPE_FIELDS.has(field)),
@@ -705,20 +717,22 @@ const overridesShape = async (node: InstanceNode, api: PluginAPI): Promise<boole
   const nested = shownTree(node).filter(
     (layer): layer is InstanceNode => layer !== node && layer.type === "INSTANCE",
   );
-  return (await mapInOrder(nested, (layer) => isSwapped(layer, api))).some(Boolean);
+  return (await mapInOrder(nested, (layer) => isSwapped(layer, context.collect, context.api))).some(
+    Boolean,
+  );
 };
 
 // An instance's icon is its component's, so every instance of one icon component shares a file,
 // unless the instance overrides its shape: then it is drawn on its own, as `NAME (instance id)`.
 const iconSource = async (
   node: SceneNode,
-  api: PluginAPI,
+  context: Context,
 ): Promise<Readonly<{ id: string; name: string }>> => {
   const main = node.type === "INSTANCE" ? await node.getMainComponentAsync() : null;
   if (node.type !== "INSTANCE" || main === null) return { id: node.id, name: node.name };
   const set = main.parent?.type === "COMPONENT_SET" ? main.parent : null;
   const name = set === null ? main.name : `${set.name}/${main.name}`;
-  return (await overridesShape(node, api))
+  return (await overridesShape(node, context))
     ? { id: node.id, name: `${name} (${node.id})` }
     : { id: main.id, name };
 };
@@ -793,7 +807,7 @@ const drawIcon = (node: SceneNode): Promise<string | null> =>
     .catch(() => null);
 
 const readIcon = async (node: SceneNode, context: Context): Promise<SpecNode> => {
-  const source = await iconSource(node, context.api);
+  const source = await iconSource(node, context);
   const known = context.collect.icons.get(source.id);
   const paints = await iconPaints(node, context);
   if (known !== undefined) return { ...geometry(node), ...paints, icon: known };
@@ -956,10 +970,13 @@ export const exportDesign = async (
   for (const [index, frame] of found.screens.entries()) {
     sink.progress(index, found.screens.length);
     const image = screenFile(index + 1, frame.name, frame.id);
-    sink.file(
-      image,
-      await frame.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } }),
-    );
+    // Figma renders the PNG while the layers are read, rather than one after the other.
+    const [png, modes, tree] = await Promise.all([
+      frame.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } }),
+      readModes(frame, api),
+      readNode(frame, { api, screen: frame.id, collect }),
+    ]);
+    sink.file(image, png);
     const section = sectionOf(frame);
     screens.push({
       name: frame.name,
@@ -968,8 +985,8 @@ export const exportDesign = async (
       ...(section === null ? {} : { section: section.name }),
       image,
       size: [round(frame.width), round(frame.height)],
-      ...(await readModes(frame, api)),
-      frame: await readNode(frame, { api, screen: frame.id, collect }),
+      ...modes,
+      frame: tree,
     });
     await flushAssets({ api, screen: frame.id, collect }, sink);
   }
