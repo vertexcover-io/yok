@@ -94,6 +94,8 @@ export const TicketFetcherOutputSchema = z.strictObject({
       complete: z.boolean(),
     })
     .optional(),
+  // The folder, relative to .yok/RUN/, a Figma design export was unpacked into.
+  figmaExport: NonEmptyStringSchema.optional(),
 });
 
 export const schemas = {

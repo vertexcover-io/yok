@@ -20,6 +20,7 @@ import {
   downloadFile,
   loadApiKey,
   runProviderCli,
+  TicketFetcherOutputSchema,
   TicketSchema,
   targetPath,
   validateTicketDir,
@@ -825,5 +826,15 @@ describe("yok orchestrate skill run ticket-fetcher.validate", () => {
     expect(JSON.parse(passed.stdout)).toEqual({ ok: true, path: join(good, "ticket.json") });
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain("m.png");
+  });
+});
+
+describe("the stage reply", () => {
+  test("names the unpacked Figma export's folder when the task brought one, and only then", () => {
+    const withExport = { task: "Build the screens", figmaExport: "artifacts/zips/App/App" };
+
+    expect(TicketFetcherOutputSchema.parse(withExport)).toEqual(withExport);
+    expect(TicketFetcherOutputSchema.parse({ task: "Fix a typo" })).toEqual({ task: "Fix a typo" });
+    expect(TicketFetcherOutputSchema.safeParse({ task: "x", figmaExport: "" }).success).toBe(false);
   });
 });
