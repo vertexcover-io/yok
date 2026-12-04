@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -14,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DoctorJsonSchema } from "@yok/core";
+import { loadConfigFile } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { readPort } from "@yok/server";
 import { savedRun, savedRuns, savedState } from "./test-runs.ts";
@@ -1982,6 +1984,147 @@ describe("yok --remote beside a local server", () => {
       const launched = readLines(fakeOut).find(isLaunch)?.env as Record<string, string>;
       expect(Object.keys(launched)).not.toContain("YOK_SERVER_URL");
       expect(launched.YOK_SERVER_TOKEN).toBe("");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("yok init", () => {
+  const INIT = ["init", "--no-open", "--no-attach"] as const;
+
+  // A git repo holding only the given files, committed on main when there are any.
+  const makeInitRepo = (files: Readonly<Record<string, string>>): string => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-repo-")));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+    git("init", "-q", "-b", "main");
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    if (Object.keys(files).length === 0) return dir;
+    git("add", ".");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+    return dir;
+  };
+
+  const startedRunId = (stdout: string): string => stdout.trim().split("\n")[0] ?? "";
+
+  test("SC5: outside a git repository init says to run git init and leaves the folder empty", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-nogit-")));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const { env } = makeEnv();
+
+    const result = yok(dir, env, ...INIT);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("run git init");
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  test("SC6: with the claude binary missing, init prints the claude row and its fix and writes no file", () => {
+    const repo = makeInitRepo({});
+    const { env } = makeEnv();
+    const missing = { ...env, YOK_CLAUDE_BIN: join(repo, "no-such-claude") };
+
+    const result = yok(repo, missing, ...INIT);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/^claude: /m);
+    expect(result.stderr).toMatch(/^ {2}fix: /m);
+    expect(result.stderr).toContain("stopped before writing anything");
+    expect(existsSync(join(repo, "orchestrate.config.yaml"))).toBe(false);
+    expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+  });
+
+  test("SC7: a config that does not load, with no terminal to answer, stops init and changes no file", () => {
+    const repo = makeInitRepo({ "orchestrate.config.yaml": "version: 3\n" });
+    const { env } = makeEnv();
+
+    const result = yok(repo, env, ...INIT);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("orchestrate.config.yaml does not load");
+    expect(result.stderr).toContain("no file was changed");
+    expect(readFileSync(join(repo, "orchestrate.config.yaml"), "utf8")).toBe("version: 3\n");
+    expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+  });
+
+  test("in a repo a multi-repo project's config claims, init names that config and writes nothing in the repo", () => {
+    const meta = realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-meta-")));
+    cleanups.push(() => rmSync(meta, { recursive: true, force: true }));
+    const parentConfig =
+      "version: 2\nworkspace:\n  layout: multi\npackages:\n  api:\n    path: api\n";
+    writeFileSync(join(meta, "orchestrate.config.yaml"), parentConfig);
+    const api = join(meta, "api");
+    mkdirSync(api);
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: api });
+    const { env } = makeEnv();
+
+    const result = yok(api, env, ...INIT);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`multi-repo config in ${meta}:`);
+    expect(readdirSync(api)).toEqual([".git"]);
+  });
+
+  test(
+    "in a new repo with no commit and no .gitignore, init creates .gitignore holding .yok/ and starts a setup run",
+    async () => {
+      const repo = makeInitRepo({});
+      const { env, home } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(0);
+      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe(".yok/\n");
+      const loaded = await loadConfigFile(repo);
+      expect(loaded.ok && loaded.value.config.workspace).toEqual({ layout: "mono" });
+      expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9: a config that loads starts the setup run with no question and is left byte for byte",
+    async () => {
+      const config = "version: 2\npackages:\n  app:\n    path: .\n";
+      const repo = makeInitRepo({ "orchestrate.config.yaml": config, ".gitignore": ".yok/\n" });
+      const { env, home } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(0);
+      expect(result.stderr).not.toContain("does not load");
+      expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup");
+      expect(readFileSync(join(repo, "orchestrate.config.yaml"), "utf8")).toBe(config);
+      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe(".yok/\n");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC8: run from src/ in a new project, init writes the starter files at the root and starts a setup run",
+    async () => {
+      const repo = makeInitRepo({ ".gitignore": "node_modules" });
+      mkdirSync(join(repo, "src"));
+      const { env, home } = makeEnv();
+
+      const result = yok(join(repo, "src"), env, ...INIT);
+
+      expect(result.code).toBe(0);
+      const loaded = await loadConfigFile(repo);
+      expect(loaded.ok && loaded.value.config.workspace.baseBranch).toBe("main");
+      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe("node_modules\n.yok/\n");
+      expect(spawnSync("git", ["check-ignore", "-q", ".yok/x"], { cwd: repo }).status).toBe(0);
+      expect(readdirSync(join(repo, "src"))).toEqual([]);
+      const runId = startedRunId(result.stdout);
+      expect(runId).toMatch(/^r-[0-9a-f]{8}$/);
+      expect(result.stdout).toContain("view: http");
+      expect((await savedRun(home, runId))?.workflow).toBe("setup");
 
       stopServer(repo, env);
     },
