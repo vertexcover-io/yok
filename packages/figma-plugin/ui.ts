@@ -7,7 +7,7 @@ export type ToUi =
   | Readonly<{ type: "start"; root: string }>
   | Readonly<{ type: "progress"; done: number; total: number }>
   | Readonly<{ type: "file"; path: string; data: Uint8Array | string }>
-  | Readonly<{ type: "done"; root: string; spec: Spec; notes: string }>
+  | Readonly<{ type: "done"; root: string; spec: Spec }>
   | Readonly<{ type: "error"; message: string }>;
 
 export const renderSpec = (spec: Spec): string =>
@@ -42,9 +42,8 @@ export const addToZip = (stream: ZipStream, path: string, data: Uint8Array | str
   stream.paths.push(path);
 };
 
-export const closeZip = (stream: ZipStream, spec: Spec, notes: string): readonly Uint8Array[] => {
+export const closeZip = (stream: ZipStream, spec: Spec): readonly Uint8Array[] => {
   addToZip(stream, "spec.yaml", renderSpec(spec));
-  addToZip(stream, "DEV_NOTES.md", notes);
   stream.zip.end();
   return stream.chunks;
 };
@@ -117,7 +116,7 @@ const start = (): void => {
     if (message.type === "file" && stream !== null) addToZip(stream, message.path, message.data);
     if (message.type === "done" && stream !== null) {
       const { paths } = stream;
-      const url = zipUrl(closeZip(stream, message.spec, message.notes));
+      const url = zipUrl(closeZip(stream, message.spec));
       saved = url;
       stream = null;
       element("counts", HTMLElement).textContent =

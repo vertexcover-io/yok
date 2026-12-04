@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import vm from "node:vm";
-import { strFromU8, unzipSync } from "fflate";
+import { unzipSync } from "fflate";
 import { type Browser, chromium, type Page } from "playwright";
 import { build } from "./build.ts";
 import { buildSpec } from "./spec.ts";
@@ -233,6 +233,8 @@ describe("dist/ui.html in a browser", () => {
     images: {},
     components: {},
     flows: { starts: [], links: [] },
+    notes: [],
+    annotations: "read",
   });
 
   test("a selection change during an export updates the scope text but leaves Export off until the export ends", async () => {
@@ -252,7 +254,7 @@ describe("dist/ui.html in a browser", () => {
     expect(await page.locator("#export").isDisabled()).toBe(true);
 
     await send({ type: "start", root: "Logo-Maker" });
-    await send({ type: "done", root: "Logo-Maker", spec, notes: "" });
+    await send({ type: "done", root: "Logo-Maker", spec });
     await page.waitForFunction(
       () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
     );
@@ -260,7 +262,7 @@ describe("dist/ui.html in a browser", () => {
 
   test("a selection with no screens made during an export leaves Export off after it ends, done or failed", async () => {
     for (const end of [
-      { type: "done", root: "Logo-Maker", spec, notes: "" },
+      { type: "done", root: "Logo-Maker", spec },
       { type: "error", message: "exportAsync failed" },
     ]) {
       await open();
@@ -311,7 +313,7 @@ describe("dist/ui.html in a browser", () => {
     await send({ type: "start", root: "Logo-Maker" });
     await send({ type: "progress", done: 0, total: 1 });
     await send({ type: "file", path: "screens/001-Home.png", data: new Uint8Array([1, 2, 3]) });
-    await send({ type: "done", root: "Logo-Maker", spec, notes: "# Dev notes\n" });
+    await send({ type: "done", root: "Logo-Maker", spec });
     await page.waitForSelector("#ready:not([hidden])");
     expect(await text("counts")).toBe("Export ready: 1 screens, 0 icons, 0 images.");
 
@@ -319,12 +321,10 @@ describe("dist/ui.html in a browser", () => {
     const path = await download.path();
     const entries = unzipSync(new Uint8Array(await Bun.file(path).arrayBuffer()));
     expect(Object.keys(entries).sort()).toEqual([
-      "Logo-Maker/DEV_NOTES.md",
       "Logo-Maker/screens/001-Home.png",
       "Logo-Maker/spec.yaml",
     ]);
     expect(download.suggestedFilename()).toBe("Logo-Maker.zip");
-    expect(strFromU8(entries["Logo-Maker/DEV_NOTES.md"] ?? new Uint8Array())).toBe("# Dev notes\n");
   });
 
   test("Save clicked twice holds one copy of the zip, and the next export lets that copy go", async () => {
@@ -356,7 +356,7 @@ describe("dist/ui.html in a browser", () => {
     );
     await page.click("#export");
     await send({ type: "start", root: "Logo-Maker" });
-    await send({ type: "done", root: "Logo-Maker", spec, notes: "" });
+    await send({ type: "done", root: "Logo-Maker", spec });
     await page.waitForSelector("#ready:not([hidden])");
 
     for (const _ of [1, 2]) {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Spec, SpecSchema } from "./format.ts";
+import { SpecSchema } from "./format.ts";
 import {
   buildSpec,
   claimName,
@@ -9,7 +9,6 @@ import {
   isDevNote,
   isIconShape,
   type Note,
-  renderDevNotes,
   type ShapeLike,
   screenFile,
   toColor,
@@ -106,6 +105,8 @@ const DATA: ExportData = {
   images: {},
   components: {},
   flows: { starts: [], links: [] },
+  notes: [],
+  annotations: "read",
 };
 
 test("SC3: a built spec has every fixed part, and two builds of the same data render byte-identical YAML with no anchors", () => {
@@ -114,9 +115,12 @@ test("SC3: a built spec has every fixed part, and two builds of the same data re
     screens: "screens/",
     icons: "assets/icons/",
     images: "assets/images/",
-    dev_notes: "DEV_NOTES.md",
   });
+  expect(spec.meta.annotations).toBe("read");
+  expect(spec.notes).toEqual([]);
   expect(spec.conventions.format_version).toBe(1);
+  expect(Object.keys(spec.conventions)).toContain("notes");
+  expect(Object.keys(spec.conventions)).not.toContain("dev_notes");
   expect(spec.properties).toEqual({
     blur: {},
     colors: { a: "#FFFFFF", b: "#000000" },
@@ -269,45 +273,26 @@ describe("SC19: a Dev_Note is recognized by its name or text", () => {
   });
 });
 
-test("SC20: DEV_NOTES.md lists each note word for word under its screen, and the rest without one", () => {
+test("SC20: each note sits word for word, in order, on the screen that holds it, the rest in the top-level notes", () => {
   const twoLines = "Dev_Note : tap the logo\n\nthen it opens the camera";
   const notes: readonly Note[] = [
-    { screen: "2:1669", node: "3:1", layer: "Dev_Note", kind: "Dev_Note layer", text: twoLines },
-    { screen: "2:1669", node: "3:2", layer: "Button", kind: "annotation", text: "**Tap** opens" },
+    { screen: "1:1", node: "3:1", layer: "Dev_Note", kind: "Dev_Note layer", text: twoLines },
     { screen: null, node: "4:1", layer: "Loose", kind: "Dev_Note layer", text: "Dev_Note loose" },
+    { screen: "1:1", node: "3:2", layer: "Button", kind: "annotation", text: "**Tap** opens" },
   ];
-  const screens: Spec["screens"] = [
-    { name: "Add Logo", node: "2:1669", image: "screens/001-Add-Logo.png" },
-    { name: "Chat", node: "2:9", image: "screens/002-Chat.png" },
-  ].map((screen) => ({
-    ...screen,
-    page: "Page",
-    size: [1, 1],
-    frame: { id: screen.node, type: "FRAME", name: screen.name, x: 0, y: 0, width: 1, height: 1 },
-  }));
 
-  const output = renderDevNotes(notes, screens, "read");
+  const spec = SpecSchema.parse(buildSpec({ ...DATA, notes, annotations: "refused" }));
 
-  expect(output.startsWith("# Dev notes\n")).toBe(true);
-  expect(output).not.toContain("Chat");
-  const headings = output.split("\n").filter((line) => line.startsWith("#"));
-  expect(headings).toEqual([
-    "# Dev notes",
-    "## Add Logo (`2:1669`) · screens/001-Add-Logo.png",
-    "### Dev_Note (`3:1`) · Dev_Note layer",
-    "### Button (`3:2`) · annotation",
-    "## Not on a screen",
-    "### Loose (`4:1`) · Dev_Note layer",
+  expect(spec.screens.map((screen) => screen.notes)).toEqual([
+    [
+      { layer: "Dev_Note", node: "3:1", kind: "Dev_Note layer", text: twoLines },
+      { layer: "Button", node: "3:2", kind: "annotation", text: "**Tap** opens" },
+    ],
+    undefined,
   ]);
-  const quoted = output
-    .split(/^###.*$/m)
-    .slice(1)
-    .map((block) =>
-      block
-        .split("\n")
-        .filter((line) => line.startsWith(">"))
-        .map((line) => line.replace(/^> ?/, ""))
-        .join("\n"),
-    );
-  expect(quoted).toEqual(notes.map((note) => note.text));
+  expect(Object.keys(spec.screens[0] ?? {}).slice(-2)).toEqual(["notes", "frame"]);
+  expect(spec.notes).toEqual([
+    { layer: "Loose", node: "4:1", kind: "Dev_Note layer", text: "Dev_Note loose" },
+  ]);
+  expect(spec.meta.annotations).toBe("refused");
 });

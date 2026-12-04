@@ -7,7 +7,6 @@ import {
   isDevNote,
   isIconShape,
   type Note,
-  renderDevNotes,
   round,
   screenFile,
   toColor,
@@ -19,7 +18,7 @@ export type Sink = Readonly<{
   progress: (done: number, total: number) => void;
 }>;
 
-export type ExportResult = Readonly<{ spec: Spec; notes: string }>;
+export type ExportResult = Readonly<{ spec: Spec }>;
 
 type PropertyValue = Spec["properties"][string][string];
 type Component = Spec["components"][string];
@@ -1002,8 +1001,8 @@ export const exportDesign = async (
       ),
     ),
     flows: { starts: readStarts(found), links },
+    notes: findNotes(found, selection.length === 0),
+    annotations: annotationsRefused(found) ? "refused" : "read",
   });
-  const notes = findNotes(found, selection.length === 0);
-  const annotations = annotationsRefused(found) ? "refused" : "read";
-  return { spec, notes: renderDevNotes(notes, spec.screens, annotations) };
+  return { spec };
 };

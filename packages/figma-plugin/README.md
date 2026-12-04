@@ -29,6 +29,6 @@ Enterprise plan. Designers then find the plugin in Figma's plugin list, in the w
 
 The Figma MCP's run-code tool can run `dist/run-code.js` on any file the MCP can open. Append
 `return await yokExport()` for the whole file, or `return await yokExport(["12:34"])` with the node
-ids to treat as the selection; an id that names no layer, frame or section is refused, naming it. It returns `{ spec, notes, files }`, where `files` lists each path
+ids to treat as the selection; an id that names no layer, frame or section is refused, naming it. It returns `{ spec, files }`, where `files` lists each path
 the zip would hold and its size in bytes. `yokExport(["12:34"], true)` also returns each file's
 contents (`base64` for images, `text` for SVGs), for a selection small enough to fit the reply.

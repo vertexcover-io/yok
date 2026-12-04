@@ -118,6 +118,14 @@ export type SpecNode = z.infer<typeof NodeSchema>;
 
 const SizeSchema = z.tuple([z.number(), z.number()]);
 
+export const NoteSchema = z.strictObject({
+  layer: z.string(),
+  node: z.string(),
+  kind: z.enum(["annotation", "Dev_Note layer", "Dev_Note group"]),
+  text: z.string(),
+});
+export type SpecNote = z.infer<typeof NoteSchema>;
+
 export const ScreenSchema = z.strictObject({
   name: z.string(),
   node: z.string(),
@@ -127,6 +135,7 @@ export const ScreenSchema = z.strictObject({
   size: SizeSchema,
   // Collection name to mode name, for each collection with more than one mode.
   modes: z.record(z.string(), z.string()).optional(),
+  notes: z.array(NoteSchema).optional(),
   frame: NodeSchema,
 });
 
@@ -162,11 +171,11 @@ export const SpecSchema = z.strictObject({
     scope: z.enum(["file", "selection"]),
     pages: z.array(z.strictObject({ id: z.string(), name: z.string() })),
     sections: z.array(z.strictObject({ id: z.string(), name: z.string(), page: z.string() })),
+    annotations: z.enum(["read", "refused"]),
     folders: z.strictObject({
       screens: z.literal(FOLDERS.screens),
       icons: z.literal(FOLDERS.icons),
       images: z.literal(FOLDERS.images),
-      dev_notes: z.literal(FOLDERS.dev_notes),
     }),
   }),
   conventions: z.looseObject({ format_version: z.literal(FORMAT_VERSION) }),
@@ -180,6 +189,7 @@ export const SpecSchema = z.strictObject({
   }),
   components: z.record(z.string(), ComponentSchema),
   screens: z.array(ScreenSchema),
+  notes: z.array(NoteSchema),
   flows: z.strictObject({
     starts: z.array(z.strictObject({ name: z.string(), screen: z.string() })),
     links: z.array(LinkSchema),

@@ -1,4 +1,4 @@
-import type { Color, Spec } from "./format.ts";
+import type { Color, Spec, SpecNote } from "./format.ts";
 
 // Bump when a change to spec.yaml would break a reader: yok's ticket-fetcher refuses a version
 // it does not know.
@@ -25,15 +25,14 @@ export const CONVENTIONS = {
     "An instance points to its component with `component`; `properties` holds the instance's component property values. Its children are listed too, overrides included.",
   flows:
     "flows.links lists the Figma prototype reactions on layers inside the exported screens; flows.starts lists the flow starting points among them.",
-  dev_notes:
-    "DEV_NOTES.md holds Dev Mode annotations and Dev_Note notes, word for word, under the screen that holds them. A text layer whose name or text starts with Dev_Note marks a note: when a group or frame other than a screen holds it, the note is every visible text layer in that group or frame, in layer order; otherwise it is that layer's text.",
+  notes:
+    "Designer notes, copied word for word from the Figma file: Dev Mode annotations and Dev_Note notes. A screen's `notes` lists the notes inside it, in layer order; the top-level `notes` lists the rest. A text layer whose name or text starts with Dev_Note marks a note: when a group or frame other than a screen holds it, the note is every visible text layer in that group or frame, in layer order; otherwise it is that layer's text. meta.annotations is `refused` when Figma did not let the account that exported the file view its Dev Mode annotations: any the file has are missing then.",
 } as const;
 
 export const FOLDERS = {
   screens: "screens/",
   icons: "assets/icons/",
   images: "assets/images/",
-  dev_notes: "DEV_NOTES.md",
 } as const;
 
 // Two decimals: Figma stores floats like 15.999999, and an export must not change with them.
@@ -131,48 +130,22 @@ export const isIconShape = (node: ShapeLike): boolean => {
   );
 };
 
-export type Note = Readonly<{
-  screen: string | null;
-  node: string;
-  layer: string;
-  kind: "annotation" | "Dev_Note layer" | "Dev_Note group";
-  text: string;
-}>;
+// A note as found, with the screen that holds it: null for one on no exported screen.
+export type Note = Readonly<SpecNote & { screen: string | null }>;
 
 // The team's convention for a note written on the canvas, as the user chose it (design D3).
 export const isDevNote = (text: string): boolean => /^dev_note/i.test(text.trim());
 
-const quote = (text: string): string =>
-  text
-    .split("\n")
-    .map((line) => (line === "" ? ">" : `> ${line}`))
-    .join("\n");
+const specNote = ({ layer, node, kind, text }: Note): SpecNote => ({ layer, node, kind, text });
 
-const noteBlock = (note: Note): string =>
-  `### ${note.layer} (\`${note.node}\`) · ${note.kind}\n\n${quote(note.text)}\n`;
-
-export const renderDevNotes = (
+// `notes` goes before `frame`, so a reader meets the designer's intent before the node tree.
+const withNotes = (
+  screen: Spec["screens"][number],
   notes: readonly Note[],
-  screens: Spec["screens"],
-  annotations: "read" | "refused",
-): string => {
-  const onScreens = screens.flatMap((screen) => {
-    const own = notes.filter((note) => note.screen === screen.node);
-    if (own.length === 0) return [];
-    return [`## ${screen.name} (\`${screen.node}\`) · ${screen.image}\n`, ...own.map(noteBlock)];
-  });
-  const loose = notes.filter((note) => note.screen === null);
-  return [
-    "# Dev notes\n",
-    "Designer notes copied word for word from the Figma file: Dev Mode annotations, and Dev_Note notes. A text layer whose name or text starts with Dev_Note marks a note; when a group or frame holds it, the note is every visible text in that group or frame, in layer order.\n",
-    ...(annotations === "refused"
-      ? [
-          "Dev Mode annotations could not be read: Figma does not let the account that exported this file view them, so any it has are missing here.\n",
-        ]
-      : []),
-    ...onScreens,
-    ...(loose.length === 0 ? [] : ["## Not on a screen\n", ...loose.map(noteBlock)]),
-  ].join("\n");
+): Spec["screens"][number] => {
+  const own = notes.filter((note) => note.screen === screen.node).map(specNote);
+  const { frame, ...rest } = screen;
+  return { ...rest, ...(own.length === 0 ? {} : { notes: own }), frame };
 };
 
 const refsIn = (value: unknown, key: string): readonly string[] => {
@@ -229,6 +202,8 @@ export type ExportData = Readonly<{
   images: Spec["assets"]["images"];
   components: Spec["components"];
   flows: Spec["flows"];
+  notes: readonly Note[];
+  annotations: Spec["meta"]["annotations"];
 }>;
 
 // Every group the PRD names is present, empty when the file has none, so a reader never has to
@@ -240,6 +215,7 @@ export const buildSpec = (data: ExportData): Spec => ({
     scope: data.scope,
     pages: data.pages,
     sections: data.sections,
+    annotations: data.annotations,
     folders: FOLDERS,
   },
   conventions: CONVENTIONS,
@@ -251,6 +227,7 @@ export const buildSpec = (data: ExportData): Spec => ({
   }),
   assets: { icons: sortRecord(data.icons), images: sortRecord(data.images) },
   components: sortRecord(data.components),
-  screens: data.screens,
+  screens: data.screens.map((screen) => withNotes(screen, data.notes)),
+  notes: data.notes.filter((note) => note.screen === null).map(specNote),
   flows: data.flows,
 });

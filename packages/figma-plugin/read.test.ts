@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { NodeSchema, SpecSchema } from "./format.ts";
+import { NodeSchema, type SpecNote, SpecSchema } from "./format.ts";
 import { exportDesign, findScreens, mapInOrder, newCollect, readNode } from "./read.ts";
 import { danglingRefs } from "./spec.ts";
 
@@ -1257,38 +1257,32 @@ describe("SC21: notes are found on the canvas, inside screens and beside them", 
     ]);
     return { api: oneFile([f1, beside]), f1 };
   };
-  const headings = (notes: string) => notes.split("\n").filter((line) => line.startsWith("#"));
-  const onF1 = [
-    "# Dev notes",
-    "## Screen 1:1 (`1:1`) · screens/001-Screen-1-1.png",
-    "### Dev_Note (`1:2`) · Dev_Note layer",
-    "### 1:3 (`1:3`) · annotation",
+  const onF1: SpecNote[] = [
+    { layer: "Dev_Note", node: "1:2", kind: "Dev_Note layer", text: "Logo max 2MB\n\nPNG only" },
+    { layer: "1:3", node: "1:3", kind: "annotation", text: "**Tap** opens camera" },
   ];
   const sink = { file: () => {}, progress: () => {} };
 
-  test("O28 case 1, nothing selected: F1's two notes under F1, the note beside it under Not on a screen, and no Title", async () => {
+  test("O28 case 1, nothing selected: F1's two notes on F1, the note beside it in the top-level notes, and no Title", async () => {
     const { api } = canvas();
 
-    const { notes } = await exportDesign(api, [], sink, "2026-12-03T10:00:00.000Z");
+    const { spec } = await exportDesign(api, [], sink, "2026-12-03T10:00:00.000Z");
 
-    expect(headings(notes)).toEqual([
-      ...onF1,
-      "## Not on a screen",
-      "### G (`2:1`) · Dev_Note group",
+    expect(spec.screens[0]?.notes).toEqual(onF1);
+    expect(spec.notes).toEqual([
+      { layer: "G", node: "2:1", kind: "Dev_Note group", text: "Dev_Note : beside F1" },
     ]);
-    expect(notes).toContain("> Logo max 2MB\n>\n> PNG only\n");
-    expect(notes).toContain("> **Tap** opens camera\n");
-    expect(notes).toContain("> Dev_Note : beside F1\n");
-    expect(notes).not.toContain("Hello world");
+    expect(spec.meta.annotations).toBe("read");
+    expect(SpecSchema.parse(spec)).toEqual(spec);
   });
 
   test("O28 case 2, F1 selected: only F1's two notes, not the one beside it", async () => {
     const { api, f1 } = canvas();
 
-    const { notes } = await exportDesign(api, asNodes([f1]), sink, "2026-12-03T10:00:00.000Z");
+    const { spec } = await exportDesign(api, asNodes([f1]), sink, "2026-12-03T10:00:00.000Z");
 
-    expect(headings(notes)).toEqual(onF1);
-    expect(notes).not.toContain("beside F1");
+    expect(spec.screens[0]?.notes).toEqual(onF1);
+    expect(spec.notes).toEqual([]);
   });
 });
 
@@ -1309,25 +1303,29 @@ test("a 'Dev_Note :' label in a group: the note is every visible text in that gr
   ]);
   const api = oneFile([f1, beside]);
 
-  const { notes } = await exportDesign(
+  const { spec } = await exportDesign(
     api,
     [],
     { file: () => {}, progress: () => {} },
     "2026-12-03T10:00:00.000Z",
   );
 
-  expect(notes.split("\n").filter((line) => line.startsWith("#"))).toEqual([
-    "# Dev notes",
-    "## Screen 1:1 (`1:1`) · screens/001-Screen-1-1.png",
-    "### Upload note (`1:2`) · Dev_Note group",
-    "## Not on a screen",
-    "### Group 52 (`2:1`) · Dev_Note group",
+  expect(spec.screens[0]?.notes).toEqual([
+    {
+      layer: "Upload note",
+      node: "1:2",
+      kind: "Dev_Note group",
+      text: "Dev_Note :\n\ncall uploadImage\nthen poll",
+    },
   ]);
-  expect(notes).toContain("> Dev_Note :\n>\n> call uploadImage\n> then poll\n");
-  expect(notes).toContain(
-    "> Dev_Note : -> first call\n>\n> call aiMockupChatbot after both uploads\n>\n> Dev_Note :\n",
-  );
-  expect(notes).not.toContain("old draft");
+  expect(spec.notes).toEqual([
+    {
+      layer: "Group 52",
+      node: "2:1",
+      kind: "Dev_Note group",
+      text: "Dev_Note : -> first call\n\ncall aiMockupChatbot after both uploads\n\nDev_Note :",
+    },
+  ]);
 });
 
 test("a selected section's notes: one beside its screen listed once, and a plain annotation label kept", async () => {
@@ -1338,24 +1336,22 @@ test("a selected section's notes: one beside its screen listed once, and a plain
   ]);
   const api = oneFile([section]);
 
-  const { notes } = await exportDesign(
+  const { spec } = await exportDesign(
     api,
     asNodes([f1, section]),
     { file: () => {}, progress: () => {} },
     "2026-12-03T10:00:00.000Z",
   );
 
-  expect(notes.split("\n").filter((line) => line.startsWith("#"))).toEqual([
-    "# Dev notes",
-    "## Screen 1:1 (`1:1`) · screens/001-Screen-1-1.png",
-    "### 1:2 (`1:2`) · annotation",
-    "## Not on a screen",
-    "### Dev_Note (`2:2`) · Dev_Note layer",
+  expect(spec.screens[0]?.notes).toEqual([
+    { layer: "1:2", node: "1:2", kind: "annotation", text: "Tap to retry" },
   ]);
-  expect(notes).toContain("> Tap to retry\n");
+  expect(spec.notes).toEqual([
+    { layer: "Dev_Note", node: "2:2", kind: "Dev_Note layer", text: "Dev_Note: beside F1" },
+  ]);
 });
 
-test("annotations Figma will not show: Dev_Note layers are still collected, and DEV_NOTES.md says annotations could not be read", async () => {
+test("annotations Figma will not show: Dev_Note layers are still collected, and spec.yaml says annotations were refused", async () => {
   const refuse = (node: Fake): Fake =>
     Object.defineProperty(node, "annotations", {
       get: () => {
@@ -1372,16 +1368,17 @@ test("annotations Figma will not show: Dev_Note layers are still collected, and 
   );
   const api = oneFile([f1]);
 
-  const { notes } = await exportDesign(
+  const { spec } = await exportDesign(
     api,
     asNodes([f1]),
     { file: () => {}, progress: () => {} },
     "2026-12-03T10:00:00.000Z",
   );
 
-  expect(notes).toContain("### Dev_Note (`1:2`) · Dev_Note layer");
-  expect(notes).toContain("> Logo max 2MB\n");
-  expect(notes).toContain("Dev Mode annotations could not be read");
+  expect(spec.screens[0]?.notes).toEqual([
+    { layer: "Dev_Note", node: "1:2", kind: "Dev_Note layer", text: "Logo max 2MB" },
+  ]);
+  expect(spec.meta.annotations).toBe("refused");
 });
 
 test("two icon names that make one file name: the later file takes its source's id", async () => {
