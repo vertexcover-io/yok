@@ -372,6 +372,7 @@ describe("source boundaries", () => {
       "packages/sdk/src/schema.ts",
       "packages/sdk/src/sessions-schema.ts",
       "packages/sdk/src/storage.ts",
+      "packages/sdk/src/storage/artifacts.ts",
       "packages/sdk/src/storage/audits.ts",
       "packages/sdk/src/storage/comments.ts",
       "packages/sdk/src/storage/common.ts",

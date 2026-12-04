@@ -112,6 +112,7 @@ export {
   NonEmptyStringSchema,
   type Notification,
   NotificationSchema,
+  type PullRequestPin,
   parseJson,
   type Repository,
   RepositorySchema,
@@ -292,6 +293,8 @@ export {
   yokHome,
 } from "./registry.ts";
 export type {
+  ArtifactRow,
+  IArtifactRepository,
   IAuditRepository,
   ICommentRepository,
   IProjectRepository,

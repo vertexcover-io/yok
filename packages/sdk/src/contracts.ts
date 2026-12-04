@@ -221,6 +221,17 @@ export const NodeRunSchema: z.ZodType<NodeRun> = NodeRunFieldsSchema.extend({
   }
 });
 
+export const ShaSchema = z
+  .string()
+  .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "Expected a full commit SHA");
+
+// The commits the run page's PR tab diffs for one pull request.
+export const PullRequestPinSchema = z.strictObject({
+  url: z.url(),
+  mergeBase: ShaSchema,
+  head: ShaSchema,
+});
+
 export const GitStateSchema = z.strictObject({
   branch: NonEmptyStringSchema,
   baseBranch: NonEmptyStringSchema,
@@ -287,7 +298,7 @@ export const EventTypeSchema = z
   .string()
   .refine(
     (value) =>
-      /^(workflow|artifact|hooks|workspace|forge|learning|agent|orchestrate|notification|subscriber|policy)(\.[a-z][a-z0-9_-]*)+$/.test(
+      /^(workflow|artifact|hooks|workspace|forge|learning|agent|orchestrate|notification|subscriber|policy|pull-request)(\.[a-z][a-z0-9_-]*)+$/.test(
         value,
       ) ||
       /^stage\.[a-z][a-z0-9-]*\.[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/.test(value) ||
@@ -359,6 +370,8 @@ export const StateSchema = z
     policies: SavedPoliciesSchema.optional(),
     // the files a run with interaction off approved with no one to review them
     autoApproved: z.array(ArtifactPathSchema).optional(),
+    // per workspace repository, the commits its PR tab diffs; absent in runs saved before it
+    pullRequestPins: z.record(SlugSchema, PullRequestPinSchema).optional(),
     custom: JsonObjectSchema.optional(),
     eventHandlers: EventHandlerRefsSchema.default({}),
     subscribers: SubscriberRefsSchema.default({}),
@@ -431,6 +444,7 @@ export type AgentState = z.infer<typeof AgentStateSchema>;
 export type GitState = z.infer<typeof GitStateSchema>;
 export type Repository = z.infer<typeof RepositorySchema>;
 export type Workspace = z.infer<typeof WorkspaceSchema>;
+export type PullRequestPin = z.infer<typeof PullRequestPinSchema>;
 export type Ticket = z.infer<typeof TicketSchema>;
 export type Notification = z.infer<typeof NotificationSchema>;
 export type FixRequest = z.infer<typeof FixRequestSchema>;

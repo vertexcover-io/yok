@@ -12,6 +12,7 @@ import {
   type IPullRequests,
   openGitHost,
   openGitHostForUrl,
+  type PullRequest,
   parseBitbucketRemote,
   pullRequestConflicts,
   readBitbucketAuth,
@@ -453,6 +454,42 @@ describe("GitHub host", () => {
       expect(calls[0]?.body).toBe("[yok]: Done");
     },
   );
+});
+
+describe("GitHub pull request author", () => {
+  const viewWith = async (reply: object) => {
+    const exec = async () => ({ code: 0, stdout: JSON.stringify(reply), stderr: "" });
+    const host = await openGitHost(makeRepo(""), { exec });
+    if (!host.ok) throw new Error(host.error);
+    const viewed = await host.value.view("7");
+    if (!viewed.ok) throw new Error(viewed.error);
+    return viewed.value;
+  };
+  const without: PullRequest = {
+    repo: "o/r",
+    number: 7,
+    url: "https://github.com/o/r/pull/7",
+    state: "open",
+    title: "T",
+    body: "",
+    branch: "feat",
+    base: "main",
+    head: FULL_HEAD,
+    draft: false,
+    fromFork: false,
+  };
+
+  test.each<[string, object, PullRequest]>([
+    [
+      "author ann gives author ann",
+      { ...GH_PR_7, author: { login: "ann" } },
+      { ...without, author: "ann" },
+    ],
+    ["author null gives no author", { ...GH_PR_7, author: null }, without],
+    ["no author key gives no author", GH_PR_7, without],
+  ])("SC9103: gh pr view with %s", async (_label, reply, expected) => {
+    expect(await viewWith(reply)).toEqual(expected);
+  });
 });
 
 describe("fork pull requests", () => {

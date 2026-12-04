@@ -28,6 +28,7 @@
       "*.json",
       "!packages/cli/src/sdk-types.json",
       "!packages/sdk/src/migrations",
+      "!packages/server/src/generated",
       "!!.worktrees"
     ]
   },

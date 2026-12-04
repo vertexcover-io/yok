@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -94,6 +97,29 @@ const nodeRun = (artifacts: readonly string[], nodes?: Record<string, unknown>) 
   completedAt: null,
   artifacts: artifacts.map((path) => ({ name: path, path })),
   ...(nodes === undefined ? {} : { nodes }),
+});
+
+describe("the PR tab's bundle", () => {
+  test("SC9105: the build writes one browser file under 2.5 MB, at a path git ignores", () => {
+    const repoRoot = join(import.meta.dir, "..", "..", "..");
+    const out = join(tempDir("bundle"), "pr-page.js");
+    const built = spawnSync("bun", ["scripts/build-pr-page.ts", out], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    });
+    expect([built.status, built.stderr]).toEqual([0, ""]);
+    expect(readdirSync(dirname(out))).toEqual(["pr-page.js"]);
+    expect(statSync(out).size).toBeLessThan(2.5 * 1024 * 1024);
+    expect(readdirSync(join(import.meta.dir, "generated"))).toEqual(["pr-page.js"]);
+    const ignored = spawnSync(
+      "git",
+      ["check-ignore", "-q", "packages/server/src/generated/pr-page.js"],
+      {
+        cwd: repoRoot,
+      },
+    );
+    expect(ignored.status).toBe(0);
+  }, 60_000);
 });
 
 describe("listArtifacts", () => {

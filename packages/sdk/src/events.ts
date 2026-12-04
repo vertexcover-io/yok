@@ -22,10 +22,12 @@ import {
   type NodeRun,
   NodeTypeSchema,
   NonEmptyStringSchema,
+  PullRequestPinSchema,
   pickTierModel,
   type ResolvedTiers,
   type Result,
   SessionRefSchema,
+  ShaSchema,
   SkipOutputSchema,
   SlugSchema,
   type State,
@@ -366,8 +368,6 @@ export const buildSubscriberCallId = (eventId: string, subscriber: string): stri
 
 const workspaceEvent = <P extends z.ZodType>(payload: P) => z.object({ payload });
 
-const ShaSchema = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "Expected a full commit SHA");
-
 const WorkspaceRepositorySchema = z.strictObject({
   name: NonEmptyStringSchema,
   worktreeDir: AbsolutePathSchema,
@@ -557,6 +557,11 @@ export const PolicyAppliedEvent = z.object({
   }),
 });
 
+// The run page pinned the commits its PR tab diffs for one repository's pull request.
+const PullRequestPinnedEvent = z.object({
+  payload: PullRequestPinSchema.extend({ repo: SlugSchema }),
+});
+
 const catalog: Readonly<Record<string, z.ZodType>> = {
   "workflow.started": WorkflowStartedEvent,
   "workflow.completed": WorkflowEndedEvent,
@@ -612,6 +617,7 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "artifact.comment.replied": CommentRepliedEvent,
   "artifact.approval.requested": ApprovalRequestedEvent,
   "policy.applied": PolicyAppliedEvent,
+  "pull-request.pinned": PullRequestPinnedEvent,
 };
 
 // An event before the emitter fills runId, ts and (when not given) id. Built from the shape,
@@ -973,6 +979,13 @@ const onPolicyApplied: EventHandler = (state, event) => {
   return { ...state, autoApproved: [...approved, path] };
 };
 
+const onPullRequestPinned: EventHandler = (state, event) => {
+  const parsed = PullRequestPinnedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { repo, ...pin } = parsed.data.payload;
+  return { ...state, pullRequestPins: { ...state.pullRequestPins, [repo]: pin } };
+};
+
 const onApprovalRequested: EventHandler = (state, event) => {
   const parsed = ApprovalRequestedEvent.safeParse(event);
   if (!parsed.success) return state;
@@ -1135,4 +1148,5 @@ export const builtInHandlers: EventHandlers = {
   "artifact.comment.added": onCommentAdded,
   "artifact.approval.requested": onApprovalRequested,
   "policy.applied": onPolicyApplied,
+  "pull-request.pinned": onPullRequestPinned,
 };

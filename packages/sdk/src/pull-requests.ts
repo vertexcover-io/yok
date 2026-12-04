@@ -27,6 +27,8 @@ export const PullRequestSchema = z.strictObject({
   head: z.string().regex(/^[0-9a-f]{40}$/),
   draft: z.boolean(),
   fromFork: z.boolean(),
+  // who opened it, on GitHub; absent on Bitbucket and for a deleted account
+  author: z.string().optional(),
 });
 export type PullRequest = z.infer<typeof PullRequestSchema>;
 
@@ -157,7 +159,7 @@ const exitCodeOf = async (
 // ---- GitHub, through gh
 
 const GH_FIELDS =
-  "number,url,state,title,body,headRefName,baseRefName,headRefOid,isDraft,isCrossRepository";
+  "number,url,state,title,body,headRefName,baseRefName,headRefOid,isDraft,isCrossRepository,author";
 const GH_STATES = { OPEN: "open", MERGED: "merged", CLOSED: "closed" } as const;
 const GITHUB_REPO = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+/;
 // A review-thread comment's link. A conversation comment or a review summary cannot take a reply.
@@ -176,6 +178,7 @@ const GhPullRequestSchema = z.looseObject({
   headRefOid: z.string(),
   isDraft: z.boolean(),
   isCrossRepository: z.boolean(),
+  author: z.looseObject({ login: z.string() }).nullish(),
 });
 
 const fromGh = (value: unknown): PullRequest => {
@@ -192,6 +195,7 @@ const fromGh = (value: unknown): PullRequest => {
     head: pr.headRefOid,
     draft: pr.isDraft,
     fromFork: pr.isCrossRepository,
+    ...(pr.author ? { author: pr.author.login } : {}),
   });
 };
 

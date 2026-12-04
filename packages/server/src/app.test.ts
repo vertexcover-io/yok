@@ -62,6 +62,7 @@ import {
   fakeHost,
   fakePane,
   fakeProvider,
+  fakePullRequests,
   seedState,
   seedUser,
   seedRun as storeRun,
@@ -139,6 +140,8 @@ const buildDeps = async (
     startedAt: 1_700_000_000_000,
     stopping: new AbortController().signal,
     git: createGit(),
+    gitHost: async () => ({ ok: false as const, error: "these tests read no pull request" }),
+    gitExec: async () => ({ code: 1, stdout: "", stderr: "these tests run no git" }),
     checkCheckout: readyCheckout,
     now: () => new Date(),
   };
@@ -1450,6 +1453,32 @@ describe("createRoot caller gate", () => {
     expect(await get("/api/auth/device", "POST")).toBe(400);
     expect(await get("/api/auth/device/token", "POST")).toBe(400);
     expect(await get("/device")).toBe(401);
+  });
+
+  test("SC9112: on a gated server the PR list refuses a signed-out caller with 401 before asking the git host, and answers a signed-in one", async () => {
+    const { deps, cookie } = await gatedRoot();
+    let asked = 0;
+    const app = createRoot({
+      ...deps,
+      port: 4000,
+      domain: DOMAIN,
+      gated: true,
+      openInEditor: () => ({ ok: true, value: null }),
+      gitHost: async () => {
+        asked += 1;
+        return { ok: true, value: fakePullRequests([]) };
+      },
+    });
+
+    const signedOut = await app.request("/runs/r-1/pull-requests", { headers: { host: DOMAIN } });
+    expect(signedOut.status).toBe(401);
+    expect(asked).toBe(0);
+
+    const signedIn = await app.request("/runs/r-1/pull-requests", {
+      headers: { ...SIGNED_IN, ...cookie },
+    });
+    expect(signedIn.status).toBe(200);
+    expect(await signedIn.json()).toEqual({ pullRequests: [] });
   });
 
   test("SC2: without SERVER_DOMAIN the dashboard, the API and a run start answer a bare request as before", async () => {

@@ -683,6 +683,63 @@ describe("runs, events and projects", () => {
     }
   });
 
+  test("SC9104: artifacts.list gives r1's file row then its pull-request link row, none of r2's, and nothing for a run with no rows", async () => {
+    storage = memoryStorage();
+    await seedRun(storage, "r1", "one");
+    await storage.runs.addRun(draft("r2"));
+    await storage.runs.initRun("r2", "two", state("r2", "two"));
+    await storage.runs.addRun(draft("r3"));
+    const nodeRun = (nodeRunId: string, artifacts: NodeRun["artifacts"]): NodeRun => ({
+      nodeRunId,
+      nodeType: "agent",
+      status: "completed",
+      startedAt: AT,
+      completedAt: AT,
+      artifacts,
+    });
+    const plan = nodeRun("plan", [{ type: "plan", name: "plan", path: "artifacts/plan.md" }]);
+    const pr = nodeRun("pr", [
+      { type: "pull-request", name: "app", url: "https://github.com/o/r/pull/7" },
+    ]);
+    const store = (
+      runId: string,
+      name: string,
+      seq: number,
+      ts: string,
+      nodeRuns: State["nodeRuns"],
+    ) =>
+      storage.runs.appendEvent(runId, {
+        event: { ...event(runId, seq), ts },
+        state: state(runId, name, { lastEventSeq: seq, nodeRuns }),
+        expectedSeq: seq - 1,
+      });
+    await store("r1", "one", 1, "2026-11-19T10:00:00.000Z", { plan });
+    await store("r1", "one", 2, "2026-11-19T10:05:00.000Z", { plan, pr });
+    await store("r2", "two", 1, "2026-11-19T10:01:00.000Z", { plan });
+
+    expect(await storage.artifacts.list("r1")).toEqual([
+      {
+        runId: "r1",
+        nodeRunId: "plan",
+        type: "plan",
+        name: "plan",
+        path: "artifacts/plan.md",
+        url: null,
+        createdAt: "2026-11-19T10:00:00.000Z",
+      },
+      {
+        runId: "r1",
+        nodeRunId: "pr",
+        type: "pull-request",
+        name: "app",
+        path: null,
+        url: "https://github.com/o/r/pull/7",
+        createdAt: "2026-11-19T10:05:00.000Z",
+      },
+    ]);
+    expect(await storage.artifacts.list("r3")).toEqual([]);
+  });
+
   test("SC720: importRun refuses run name fix that project app already holds, storing neither r-9 nor its 2 events", async () => {
     storage = memoryStorage();
     await storage.projects.add("app", PROJECT);

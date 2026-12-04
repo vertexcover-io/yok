@@ -1,16 +1,46 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { claudeProvider } from "@yok/core";
 import type {
+  Event,
   IAgentProvider,
+  IPullRequests,
   IStorage,
   ITerminal,
   ITerminalHost,
   LaunchOptions,
   NodeRun,
+  PullRequest,
   Result,
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import { noopLogger } from "@yok/sdk";
+import { noopLogger, runDirOf } from "@yok/sdk";
+
+// A git host that knows only these pull requests, found by their link, and writes nothing.
+export const fakePullRequests = (
+  prs: readonly PullRequest[],
+  name: IPullRequests["name"] = "github",
+): IPullRequests => {
+  const refuse = async () => ({ ok: false as const, error: "the fake host writes nothing" });
+  const view = async (pr: string): Promise<Result<PullRequest>> => {
+    const found = prs.find((item) => item.url === pr);
+    return found === undefined
+      ? { ok: false, error: `no pull request ${pr}` }
+      : { ok: true, value: found };
+  };
+  return {
+    name,
+    find: async () => ({ ok: true, value: null }),
+    open: refuse,
+    edit: refuse,
+    view,
+    comment: refuse,
+    discussion: refuse,
+  };
+};
 
 export const RULE = "─".repeat(40);
 export const EMPTY_BOX = `${RULE}\n❯\n${RULE}\n  Model: Opus`;
@@ -146,3 +176,123 @@ export const seedRun = async (
   const named = await storage.runs.initRun(run.id, run.name, state);
   if (!named.ok) throw new Error(named.error);
 };
+
+export const git = (cwd: string, ...args: string[]): string =>
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+    cwd,
+    encoding: "utf8",
+  }).trim();
+
+// Writes each file under root; a null text deletes the file.
+export const writeTree = (root: string, files: Readonly<Record<string, string | null>>): void => {
+  for (const [rel, text] of Object.entries(files)) {
+    if (text === null) {
+      rmSync(join(root, rel));
+      continue;
+    }
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), text);
+  }
+};
+
+// A bare origin whose main holds MAIN and whose feat changes it by FEAT. Commits are made in
+// source; clone is a checkout of origin on main, named NAME, as a run's workspace keeps one.
+export const gitOrigin = (
+  name: string,
+  main: Readonly<Record<string, string>>,
+  feat: Readonly<Record<string, string | null>>,
+) => {
+  const temp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), `yok-${prefix}-`)));
+  const source = temp("source");
+  git(source, "init", "-q", "-b", "main");
+  writeTree(source, main);
+  git(source, "add", ".");
+  git(source, "commit", "-qm", "first");
+  const mainSha = git(source, "rev-parse", "HEAD");
+  git(source, "checkout", "-q", "-b", "feat");
+  writeTree(source, feat);
+  git(source, "add", "-A");
+  git(source, "commit", "-qm", "feat");
+  const featSha = git(source, "rev-parse", "HEAD");
+  git(source, "checkout", "-q", "main");
+  const bare = join(temp("origin"), `${name}.git`);
+  execFileSync("git", ["clone", "-q", "--bare", source, bare]);
+  const clone = join(temp("clone"), name);
+  execFileSync("git", ["clone", "-q", bare, clone]);
+  return { source, bare, clone, mainSha, featSha };
+};
+
+// Stores named run RUN over REPOSITORIES (key → folder, in workspace order) and one pull-request
+// row per PRS entry ([repo, url]), each written by its own step a second after the one before.
+export const seedPullRequestRun = async (
+  storage: IStorage,
+  run: WorkflowRun,
+  repositories: Readonly<Record<string, string>>,
+  prs: readonly (readonly [string, string])[],
+): Promise<void> => {
+  const name = run.name ?? run.id;
+  const state: State = {
+    ...seedState(runDirOf(run.cwd, name), {}),
+    runId: run.id,
+    runName: name,
+    workspace: {
+      type: "multi",
+      path: run.cwd,
+      repositories: Object.fromEntries(
+        Object.entries(repositories).map(([repo, path]) => [
+          repo,
+          { path, git: { branch: "feat", baseBranch: "main", startSha: "s" } },
+        ]),
+      ),
+    },
+  };
+  await seedRun(storage, run, state);
+  const at = "2026-01-01T00:00:00.000Z";
+  const nodeRuns: Record<string, NodeRun> = {};
+  for (const [index, [repo, url]] of prs.entries()) {
+    const seq = index + 1;
+    nodeRuns[`pr-${seq}`] = {
+      nodeRunId: `pr-${seq}`,
+      nodeType: "agent",
+      status: "completed",
+      startedAt: at,
+      completedAt: at,
+      artifacts: [{ type: "pull-request", name: repo, url }],
+    };
+    const ts = `2026-01-01T00:00:0${seq}.000Z`;
+    const event: Event = {
+      schemaVersion: 1,
+      seq,
+      id: `e${seq}`,
+      ts,
+      type: "custom.test.pr",
+      source: "test",
+      runId: run.id,
+      payload: null,
+    };
+    await storage.runs.appendEvent(run.id, {
+      event,
+      state: { ...state, lastEventSeq: seq, nodeRuns: { ...nodeRuns } },
+      expectedSeq: seq - 1,
+    });
+  }
+};
+
+export const ALPHA_A_TS = Array.from(
+  { length: 40 },
+  (_, i) => `export const line${i + 1} = ${i + 1};`,
+);
+
+// The alpha repository the PR tests share: feat changes line 20 of src/a.ts and adds a line,
+// renames docs/x.md to docs/y.md, and adds a Ruby file.
+export const alphaOrigin = () =>
+  gitOrigin(
+    "alpha",
+    { "src/a.ts": `${ALPHA_A_TS.join("\n")}\n`, "docs/x.md": "# Notes\n\nSame text, moved.\n" },
+    {
+      "src/a.ts": `${[...ALPHA_A_TS.map((line, i) => (i === 19 ? "export const line20 = 2000;" : line)), "export const added = 1;"].join("\n")}\n`,
+      "docs/x.md": null,
+      "docs/y.md": "# Notes\n\nSame text, moved.\n",
+      "lib/tool.rb": "puts 'hi'\nputs 'there'\n",
+    },
+  );

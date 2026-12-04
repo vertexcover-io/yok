@@ -1529,3 +1529,45 @@ describe("foldModelSwitch", () => {
     expect(foldModelSwitch([], null)).toEqual({ current: null, pending: null, failed: null });
   });
 });
+
+describe("pull-request.pinned", () => {
+  const PR_ALPHA = "https://github.com/o/alpha/pull/3";
+  const PR_BETA = "https://github.com/o/beta/pull/9";
+  const pinned = (repo: string, url: string, head: string, mergeBase = SHA) => ({
+    type: "pull-request.pinned",
+    source: "viewer",
+    payload: { repo, url, mergeBase, head },
+  });
+  const twoRepos: State = {
+    ...seed,
+    workspace: {
+      type: "multi",
+      path: WS_DIR,
+      repositories: {
+        alpha: { path: `${WS_DIR}/alpha`, git: { branch: "b", baseBranch: "main", startSha: SHA } },
+        beta: { path: `${WS_DIR}/beta`, git: { branch: "b", baseBranch: "main", startSha: SHA } },
+      },
+    },
+  };
+
+  test("SC9102: pins fold per repository, a later pin replaces that repo's only, a short SHA is refused, and a state saved before pins reads as having none", async () => {
+    const { run, storage } = await storedRun(twoRepos);
+    const emit = async (event: ReturnType<typeof pinned>) => emitRunEvent(run, event, storage);
+
+    expect((await emit(pinned("alpha", PR_ALPHA, SHA_B))).ok).toBe(true);
+    expect((await emit(pinned("beta", PR_BETA, SHA_B, SHA_B))).ok).toBe(true);
+    const newHead = "1".repeat(40);
+    expect((await emit(pinned("alpha", PR_ALPHA, newHead))).ok).toBe(true);
+    expect((await storage.runs.readState(run.id))?.pullRequestPins).toEqual({
+      alpha: { url: PR_ALPHA, mergeBase: SHA, head: newHead },
+      beta: { url: PR_BETA, mergeBase: SHA_B, head: SHA_B },
+    });
+
+    const refused = await emit(pinned("alpha", PR_ALPHA, "abc123"));
+    expect(refused.ok).toBe(false);
+    expect(await storage.runs.readEvents(run.id)).toHaveLength(3);
+
+    const before = StateSchema.parse(JSON.parse(JSON.stringify(seed)));
+    expect(before.pullRequestPins).toBeUndefined();
+  });
+});

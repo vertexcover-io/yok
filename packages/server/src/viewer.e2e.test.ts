@@ -14,8 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeSessionReaders, readSession } from "@yok/agent-sessions";
 import { summarize, yokTerminalHost } from "@yok/core";
-import type { IStorage, State, WorkflowRun } from "@yok/sdk";
-import { createGit, noopLogger } from "@yok/sdk";
+import type { IStorage, PullRequest, State, WorkflowRun } from "@yok/sdk";
+import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
 import {
   type ISessionStore,
   memorySessionStore,
@@ -30,10 +30,14 @@ import { type Browser, chromium, type Page } from "playwright";
 import { createApi } from "./app.ts";
 import { stopDeliveries } from "./delivery.ts";
 import {
+  alphaOrigin,
   claudeOver,
   EMPTY_BOX,
   fakeHost,
   fakePane,
+  fakePullRequests,
+  gitOrigin,
+  seedPullRequestRun,
   seedRun,
   seedState,
   seedUser,
@@ -41,6 +45,7 @@ import {
 import { sessionSecret, signValue } from "./identity.ts";
 import { forgetFinishedRun } from "./overview.ts";
 import { readPort } from "./protocol.ts";
+import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.ts";
 import { startServer } from "./server.ts";
 import { terminalRoutes } from "./terminal.ts";
 import { viewerRoutes } from "./viewer.ts";
@@ -2666,5 +2671,278 @@ describe("sessions tab in a browser", () => {
     env.failList.on = true;
     await openTab(env);
     await waitPanel("Could not load this run's sessions");
+  }, 30000);
+});
+
+describe("PR tab in a browser", () => {
+  const ALPHA_URL = "https://github.com/o/alpha/pull/3";
+  const BETA_URL = "https://github.com/o/beta/pull/9";
+  const GONE_URL = "https://github.com/o/alpha/pull/5";
+  const ALPHA_BODY = [
+    "# Why this change",
+    "",
+    "<img src=x onerror=alert(1)>",
+    "",
+    "See [the plain page](http://example.com/plain) and [the secure page](https://example.com/secure).",
+  ].join("\n");
+  const pullRequest = (repo: string, url: string, head: string, body: string): PullRequest => ({
+    repo: `o/${repo}`,
+    number: Number(url.split("/").at(-1)),
+    url,
+    state: "open",
+    title: `Change ${repo}`,
+    body,
+    branch: "feat",
+    base: "main",
+    head,
+    draft: false,
+    fromFork: false,
+    author: "ann",
+  });
+  let origin = "";
+  let goneClone = "";
+  let stop: () => Promise<void> = async () => {};
+  const requests: string[] = [];
+
+  const pullRequestRun = (id: string): WorkflowRun => {
+    const cwd = tempDir();
+    mkdirSync(join(cwd, ".yok", id, "artifacts"), { recursive: true });
+    return {
+      id,
+      project: id,
+      workflow: "w",
+      workflowPath: "/w.yaml",
+      inputs: {},
+      cwd,
+      sessions: [],
+      name: id,
+      terminal: null,
+      config: null,
+      tiers: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+  };
+
+  beforeAll(async () => {
+    const storage = memoryStorage();
+    const alpha = alphaOrigin();
+    const beta = gitOrigin(
+      "beta",
+      { "web/index.html": "<p>hi</p>\n" },
+      { "web/page.css": "body { color: red; }\n" },
+    );
+    const gone = alphaOrigin();
+    goneClone = gone.clone;
+    const prs = [
+      pullRequest("alpha", ALPHA_URL, alpha.featSha, ALPHA_BODY),
+      pullRequest("beta", BETA_URL, beta.featSha, "Beta's change."),
+      pullRequest("alpha", GONE_URL, gone.featSha, ALPHA_BODY),
+    ];
+    const repos = { alpha: alpha.clone, beta: beta.clone };
+    await seedPullRequestRun(storage, pullRequestRun("none"), { alpha: alpha.clone }, []);
+    await seedPullRequestRun(storage, pullRequestRun("two"), repos, [
+      ["alpha", ALPHA_URL],
+      ["beta", BETA_URL],
+    ]);
+    await seedPullRequestRun(storage, pullRequestRun("gone"), { alpha: gone.clone }, [
+      ["alpha", GONE_URL],
+    ]);
+    const { host } = fakeHost("");
+    const deps: PullRequestDeps = {
+      providerFor: () => claudeOver(host),
+      host,
+      log: noopLogger,
+      now: () => new Date(),
+      storage,
+      stopping: new AbortController().signal,
+      openInEditor: () => ({ ok: true, value: null }),
+      gitHost: async () => ({ ok: true, value: fakePullRequests(prs) }),
+      gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
+      gated: false,
+    };
+    const app = new Hono()
+      .use("*", async (c, next) => {
+        requests.push(c.req.path);
+        await next();
+      })
+      .route("/", viewerRoutes(deps))
+      .route("/", pullRequestRoutes(deps));
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: app.fetch });
+    origin = `http://localhost:${server.port}`;
+    stop = async () => {
+      await server.stop(true);
+      await storage.close();
+    };
+  });
+
+  afterAll(() => stop());
+
+  const openTab = async (run: string): Promise<void> => {
+    await page.goto(`${origin}/runs/${run}`);
+    await page.locator("#tabPr").click();
+    await page.locator(".pr-bar").waitFor();
+  };
+
+  const diffBox = (path: string) =>
+    page.locator(".diffbox").filter({ has: page.locator(`[data-title] bdi:text-is("${path}")`) });
+
+  const titles = () => page.locator(".diffbox [data-title]").allTextContents();
+
+  test("SC9113: the PR tab shows for a run with pull requests, and draws either PR's description, tree and side-by-side diff with no request off the server", async () => {
+    const leaving: string[] = [];
+    page.on("request", (request) => {
+      if (!request.url().startsWith(origin)) leaving.push(request.url());
+    });
+
+    const noneList = page.waitForResponse((res) => res.url().endsWith("/runs/none/pull-requests"));
+    await page.goto(`${origin}/runs/none`);
+    expect((await noneList).status()).toBe(200);
+    expect(await page.locator("#tabPr").isHidden()).toBe(true);
+
+    await openTab("two");
+    const picker = page.locator(".repo-pick");
+    expect(await picker.locator("option").allTextContents()).toEqual([
+      "alpha · #3 · feat → main",
+      "beta · #9 · feat → main",
+    ]);
+    expect(await picker.inputValue()).toBe("alpha");
+
+    const description = page.locator(".pr-desc");
+    expect(await description.getAttribute("open")).not.toBeNull();
+    expect(await description.locator("summary").textContent()).toBe("Change alpha · opened by ann");
+    expect(await description.locator("h1").textContent()).toBe("Why this change");
+    expect(await description.locator("img").count()).toBe(0);
+    expect(await description.textContent()).toContain("<img src=x onerror=alert(1)>");
+    const plain = description.locator("a", { hasText: "the plain page" });
+    expect(await plain.getAttribute("href")).toBeNull();
+    const secure = description.locator("a", { hasText: "the secure page" });
+    expect(await secure.getAttribute("href")).toBe("https://example.com/secure");
+    expect(await secure.getAttribute("target")).toBe("_blank");
+
+    const tree = page.locator(".pr-files");
+    expect(await tree.locator("button.folder").allTextContents()).toEqual([
+      "▾ docs",
+      "▾ lib",
+      "▾ src",
+    ]);
+    expect(await tree.locator('.file-btn[title="src/a.ts"]').textContent()).toBe("a.ts+2−1");
+    expect(await tree.locator('.file-btn[title="docs/y.md"]').textContent()).toBe("y.md+0−0");
+    const src = tree.locator("button.folder", { hasText: "src" });
+    await src.click();
+    expect(await tree.locator('.file-btn[title="src/a.ts"]').isHidden()).toBe(true);
+    expect(await src.getAttribute("aria-expanded")).toBe("false");
+    await src.click();
+    expect(await tree.locator('.file-btn[title="src/a.ts"]').isVisible()).toBe(true);
+
+    await diffBox("src/a.ts").locator("[data-line]").first().waitFor();
+    expect(await titles()).toEqual(["docs/y.md", "lib/tool.rb", "src/a.ts"]);
+    const header = diffBox("src/a.ts").locator("[data-diffs-header]");
+    expect(await header.evaluate((node) => getComputedStyle(node).position)).toBe("sticky");
+    expect(await diffBox("src/a.ts").locator('pre[data-diff-type="split"] code').count()).toBe(2);
+    const tokens = '[data-line] span[style*="--diffs-token"]';
+    expect(await diffBox("src/a.ts").locator(tokens).count()).toBeGreaterThan(0);
+    await diffBox("lib/tool.rb").locator("[data-line]").first().waitFor();
+    expect(await diffBox("lib/tool.rb").locator(tokens).count()).toBe(0);
+
+    await picker.selectOption("beta");
+    await until("[...document.querySelectorAll('.diffbox')].length === 1");
+    expect(await titles()).toEqual(["web/page.css"]);
+
+    await page.reload();
+    await page.locator("#tabPr").click();
+    await page.locator(".diffbox").first().waitFor();
+    expect(await page.locator(".repo-pick").inputValue()).toBe("beta");
+    expect(await evaluate("localStorage.getItem('yok-viewer:pull-request:two')")).toBe("beta");
+    // the run page already loads its web fonts from Google; the PR tab adds no other origin
+    expect(
+      leaving.filter((url) => !/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(url)),
+    ).toEqual([]);
+  }, 30000);
+
+  test("SC9114: one column is remembered, folding and the tree open files, the panel icons switch, unchanged lines load, and a refresh draws one tab", async () => {
+    await openTab("two");
+    await diffBox("src/a.ts").locator("[data-line]").first().waitFor();
+    const aTs = diffBox("src/a.ts");
+    expect(await aTs.locator("pre").getAttribute("data-diff-type")).toBe("split");
+
+    const unified = page.locator('button[data-style="unified"]');
+    await unified.click();
+    await until(
+      "[...document.querySelectorAll('.diffbox diffs-container')].flatMap((box) => [...box.shadowRoot.querySelectorAll('pre')]).every((pre) => pre.dataset.diffType === 'single')",
+    );
+    expect(await unified.getAttribute("aria-pressed")).toBe("true");
+    await page.reload();
+    await page.locator("#tabPr").click();
+    await aTs.locator("[data-line]").first().waitFor();
+    expect(await aTs.locator("pre").getAttribute("data-diff-type")).toBe("single");
+    expect(await page.locator('button[data-style="unified"]').getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+
+    const foldAll = page.locator(".fold-all");
+    await foldAll.click();
+    await until(
+      "[...document.querySelectorAll('.diffbox')].every((box) => !box.querySelector('diffs-container').shadowRoot.querySelector('pre'))",
+    );
+    expect(await foldAll.getAttribute("aria-label")).toBe("Expand all");
+    await page.locator('button[aria-label="Expand src/a.ts"]').click();
+    await aTs.locator("pre").waitFor();
+    expect(await diffBox("lib/tool.rb").locator("pre").count()).toBe(0);
+
+    await page.locator('.file-btn[title="lib/tool.rb"]').click();
+    await diffBox("lib/tool.rb").locator("pre").waitFor();
+    await until(
+      "(() => { const box = [...document.querySelectorAll('.diffbox')][1].getBoundingClientRect(); const pane = document.querySelector('.pr-body').getBoundingClientRect(); return box.top >= pane.top - 1 && box.top < pane.bottom; })()",
+    );
+
+    // the bar's own icons after the layout pair: comments in code, fold all, files, comments panel
+    const barIcon = (index: number) => page.locator(".pr-bar > .icon-btn").nth(index);
+    for (const [index, name, panel] of [
+      [2, "files", ".pr-files"],
+      [3, "comments panel", ".pr-threads"],
+    ] as const) {
+      const button = barIcon(index);
+      expect(await button.getAttribute("aria-label")).toBe(`Hide ${name}`);
+      await button.click();
+      expect(await page.locator(panel).isHidden()).toBe(true);
+      expect(await button.getAttribute("aria-label")).toBe(`Show ${name}`);
+      await button.click();
+      expect(await page.locator(panel).isVisible()).toBe(true);
+      expect(await button.getAttribute("aria-label")).toBe(`Hide ${name}`);
+    }
+
+    const codeComments = barIcon(0);
+    expect(await codeComments.getAttribute("aria-label")).toBe("Hide comments in code");
+    await codeComments.click();
+    expect(await codeComments.getAttribute("aria-pressed")).toBe("true");
+    expect(await codeComments.getAttribute("aria-label")).toBe("Show comments in code");
+
+    requests.length = 0;
+    expect(await aTs.locator('[data-line="16"]').count()).toBe(0);
+    await aTs.locator("[data-expand-button]:visible").first().click();
+    await aTs.locator('[data-line="16"]').waitFor();
+    expect(requests.some((path) => path.startsWith("/runs/two/pull-requests/alpha/file"))).toBe(
+      true,
+    );
+
+    await evaluate("import('/assets/pr-page.js').then((m) => m.refreshPullRequestTab())");
+    await aTs.locator("[data-line]").first().waitFor();
+    expect(await page.locator(".pr-bar").count()).toBe(1);
+    expect(await page.locator(".repo-pick").inputValue()).toBe("alpha");
+    expect(await titles()).toEqual(["docs/y.md", "lib/tool.rb", "src/a.ts"]);
+  }, 30000);
+
+  test("SC9115: with the checkout gone, the tab shows the description and says why there is no diff", async () => {
+    await openTab("gone");
+    await diffBox("src/a.ts").locator("[data-line]").first().waitFor();
+    rmSync(goneClone, { recursive: true, force: true });
+
+    await page.reload();
+    await page.locator("#tabPr").click();
+    await page.locator(".pr-desc").waitFor();
+    expect(await page.locator(".pr-desc h1").textContent()).toBe("Why this change");
+    expect(await page.locator(".pr-diffs .empty").textContent()).toBe(
+      "The checkout of alpha is gone, so its changes cannot be shown.",
+    );
   }, 30000);
 });

@@ -36,6 +36,8 @@ import * as z from "zod";
 import ANCHOR_SOURCE from "./anchor.ts" with { type: "text" };
 import AUDITS_HTML from "./audits.html" with { type: "text" };
 import { isAgentAlive, lastDelivery, readStateOrNull, scheduleDelivery } from "./delivery.ts";
+// @ts-expect-error scripts/build-pr-page.ts writes this bundle before tests and builds; it has no types.
+import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
 import {
   listRunSummaries,
   listSteps,
@@ -275,7 +277,7 @@ const isFile = (path: string): Promise<boolean> =>
 const contentType = (path: string): string =>
   fileType(path) === "html" ? "text/html; charset=utf-8" : Bun.file(path).type;
 
-type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
+export type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 
 const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   const abs = resolveArtifactPath(page.runDir, entry.path);
@@ -299,7 +301,10 @@ const takesComments = (page: ReadyRun, state: State | null): boolean =>
 const refuseUnattended = (c: Context): Response =>
   c.text("this run takes no comments: its interaction policy is off", 409);
 
-const requireReadyRun = async (c: Context, deps: ViewerDeps): Promise<ReadyRun | Response> => {
+export const requireReadyRun = async (
+  c: Context,
+  deps: ViewerDeps,
+): Promise<ReadyRun | Response> => {
   const page = await findViewedRun(deps.storage, c.req.param("id") ?? "");
   if (page.kind === "missing") return notFound(c);
   if (page.kind === "starting") return c.text("run has no name yet", 409);
@@ -497,6 +502,9 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     )
     .get("/assets/shared.js", (c) =>
       c.body(SHARED_JS, 200, { "content-type": "text/javascript; charset=utf-8" }),
+    )
+    .get("/assets/pr-page.js", (c) =>
+      c.body(PR_PAGE_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
     .get("/runs/:id/files", async (c) => {
       const page = await findViewedRun(deps.storage, c.req.param("id"));

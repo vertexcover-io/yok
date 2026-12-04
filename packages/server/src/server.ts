@@ -15,7 +15,7 @@ import {
   yokTerminalHost,
 } from "@yok/core";
 import type { Check, IAgentProvider, ILogger, ITerminalHost, Result } from "@yok/sdk";
-import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
+import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
 import { openSessionStore, openStorage, VERSION } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
@@ -27,10 +27,11 @@ import { resumeDeliveries, stopDeliveries } from "./delivery.ts";
 import { identityRoutes, missingSignInKeys, requireCaller } from "./identity.ts";
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
 import { isGated, pidPath, portPath, publicOrigin, readPort, serverDomain } from "./protocol.ts";
+import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.ts";
 import { startSessionSync, stopSessionSync } from "./session-sync.ts";
 import { slackHookRoutes } from "./slack.ts";
 import { startScheduler, stopScheduler } from "./trigger.ts";
-import { hostGuard, openInEditor, type ViewerDeps, viewerRoutes } from "./viewer.ts";
+import { hostGuard, openInEditor, viewerRoutes } from "./viewer.ts";
 
 export type CheckCheckout = (
   // env: the env the session will get, checked instead of the checkout's when given
@@ -47,6 +48,9 @@ export type Runtime = Readonly<{
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   checkCheckout: CheckCheckout;
 }>;
+
+// The PR tab's gh calls, as long as pull-requests.ts gives its own.
+const GH_TIMEOUT_MS = 60_000;
 
 export const defaultRuntime = (log: ILogger = noopLogger): Runtime => {
   const host = yokTerminalHost(process.env, log);
@@ -83,7 +87,7 @@ const checkCheckout: CheckCheckout = (input) =>
   checkCheckoutWith(runtimeChecks(input.plan?.agent ?? "claude"), input);
 
 export type RootDeps = ApiDeps &
-  ViewerDeps &
+  PullRequestDeps &
   Readonly<{
     port: number;
     domain: string;
@@ -119,7 +123,11 @@ export const createRoot = (deps: RootDeps) => {
         log: deps.log.child({ component: "identity" }),
       }),
     )
-    .route("/", viewerRoutes({ ...deps, log: deps.log.child({ component: "viewer" }) }));
+    .route("/", viewerRoutes({ ...deps, log: deps.log.child({ component: "viewer" }) }))
+    .route(
+      "/",
+      pullRequestRoutes({ ...deps, log: deps.log.child({ component: "pull-requests" }) }),
+    );
 };
 
 // A port the caller names must be free: a service manager or a TLS proxy points at it. The saved
@@ -196,7 +204,16 @@ export const startServer = async ({
   void resumeDeliveries({ storage, providerFor, host, log: viewerLog });
   const triggersLog = log.child({ component: "triggers" });
   const stopping = new AbortController();
-  const git = createGit(execWithTimeout(CLONE_TIMEOUT_MS, { GIT_TERMINAL_PROMPT: "0" }));
+  const gitExec = execWithTimeout(CLONE_TIMEOUT_MS, { GIT_TERMINAL_PROMPT: "0" });
+  const git = createGit(gitExec);
+  const gitHost: PullRequestDeps["gitHost"] = (cwd, env = {}) => {
+    const exec = execWithTimeout(GH_TIMEOUT_MS, {
+      GIT_TERMINAL_PROMPT: "0",
+      GH_PROMPT_DISABLED: "1",
+      ...env,
+    });
+    return openGitHost(cwd, { storage, exec });
+  };
   startScheduler({
     storage,
     providerFor,
@@ -228,6 +245,8 @@ export const startServer = async ({
     startedAt: Date.now(),
     stopping: stopping.signal,
     git,
+    gitHost,
+    gitExec,
     checkCheckout,
     port: boundPort,
     domain,

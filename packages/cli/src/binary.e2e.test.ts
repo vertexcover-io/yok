@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import { DoctorJsonSchema } from "@yok/core";
 import type { WorkflowRun } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
+import { chromium } from "playwright";
 import { savedEvents, savedState, seedRuns } from "./test-runs.ts";
 
 const ENTRY = join(import.meta.dir, "index.ts");
@@ -168,11 +169,19 @@ export const record = ({ run }) => {
 };
 `;
 
-type RunOptions = Readonly<{ nodes: string; outModule?: string; files?: Record<string, string> }>;
+type RunOptions = Readonly<{
+  nodes: string;
+  outModule?: string;
+  files?: Record<string, string>;
+  // a checkout to run in, instead of a new repository
+  repo?: string;
+}>;
 
 // A registered run named feat-x whose stage comes only from the plugin folder.
 const registerRun = async (options: RunOptions) => {
-  const repo = tempRepo({ "alone.yaml": workflow(options.nodes), ...options.files });
+  const files = { "alone.yaml": workflow(options.nodes), ...options.files };
+  const repo = options.repo ?? tempRepo(files);
+  if (options.repo !== undefined) writeFiles(repo, { ".gitignore": ".yok/\n", ...files });
   const home = temp("yok-home-");
   await seedRuns(home, [savedRun(repo, join(repo, "alone.yaml"))]);
   const env = {
@@ -406,6 +415,100 @@ describe("the compiled yok binary", () => {
       expect(runBinary(["server", "stop"], { cwd: repo, env }).code).toBe(0);
     }
   }, 60_000);
+
+  test("SC9116: the binary's run page draws a pull request's diff from its own bundle, with no CDN request", async () => {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+        cwd,
+        encoding: "utf8",
+      }).trim();
+    const source = temp("yok-pr-source-");
+    git(source, "init", "-q", "-b", "main");
+    writeFiles(source, {
+      "src/app.ts": "export const greeting = 'hi';\n",
+      "lib/tool.rb": "puts 'hi'\n",
+    });
+    git(source, "add", ".");
+    git(source, "commit", "-qm", "first");
+    git(source, "checkout", "-q", "-b", "feat");
+    writeFiles(source, {
+      "src/app.ts": "export const greeting = 'hello';\n",
+      "lib/tool.rb": "puts 'hello'\n",
+    });
+    git(source, "commit", "-qam", "feat");
+    const head = git(source, "rev-parse", "HEAD");
+    git(source, "checkout", "-q", "main");
+    const bare = join(temp("yok-pr-origin-"), "app.git");
+    execFileSync("git", ["clone", "-q", "--bare", source, bare]);
+    const checkout = join(temp("yok-pr-"), "app");
+    execFileSync("git", ["clone", "-q", bare, checkout]);
+
+    const shim = temp("yok-gh-");
+    const pr = {
+      number: 7,
+      url: "https://github.com/o/r/pull/7",
+      state: "OPEN",
+      title: "Say hello",
+      body: "Greets better.",
+      headRefName: "feat",
+      baseRefName: "main",
+      headRefOid: head,
+      isDraft: false,
+      isCrossRepository: false,
+      author: { login: "ann" },
+    };
+    writeFileSync(join(shim, "gh"), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(pr)}\nEOF\n`);
+    chmodSync(join(shim, "gh"), 0o755);
+
+    const { repo, env: runEnv, step } = await startRun({ nodes: AGENT_NODE(""), repo: checkout });
+    const [write] = JSON.parse(step(["next"]).stdout).steps;
+    const done = step([
+      "done",
+      write.nodeRunId,
+      "--summary",
+      "Opened the pull request.",
+      "--output",
+      '{"title":"tea"}',
+      "--artifact",
+      JSON.stringify({ type: "pull-request", name: "app", url: pr.url }),
+    ]);
+    expect([done.code, done.stderr]).toEqual([0, ""]);
+    const env = { ...runEnv, PATH: `${shim}:${cleanPath()}` };
+    const browser = await chromium.launch();
+    try {
+      const view = runBinary(["view", "feat-x", "--print"], { cwd: repo, env });
+      expect([view.code, view.stderr]).toEqual([0, ""]);
+      const url = view.stdout.trim();
+      const bundle = await fetch(new URL("/assets/pr-page.js", url));
+      expect(bundle.status).toBe(200);
+      expect(bundle.headers.get("content-type")).toContain("javascript");
+
+      const page = await browser.newPage();
+      const leaving: string[] = [];
+      page.on("request", (request) => {
+        if (!request.url().startsWith(new URL(url).origin)) leaving.push(request.url());
+      });
+      await page.goto(url);
+      await page.locator("#tabPr").click();
+      const box = (path: string) =>
+        page
+          .locator(".diffbox")
+          .filter({ has: page.locator(`[data-title] bdi:text-is("${path}")`) });
+      const added = '[data-line][data-line-type="change-addition"]';
+      const token = 'span[style*="--diffs-token"]';
+      await box("src/app.ts").locator(added).first().waitFor();
+      expect(await box("src/app.ts").locator(`${added} ${token}`).count()).toBeGreaterThan(0);
+      await box("lib/tool.rb").locator(added).first().waitFor();
+      expect(await box("lib/tool.rb").locator(`[data-line] ${token}`).count()).toBe(0);
+      // the run page's own web fonts come from Google; nothing else leaves the binary's origin
+      expect(
+        leaving.filter((at) => !/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(at)),
+      ).toEqual([]);
+    } finally {
+      await browser.close();
+      expect(runBinary(["server", "stop"], { cwd: repo, env }).code).toBe(0);
+    }
+  }, 120_000);
 
   test("SC95: yok orchestrate script runs a file outside any project", () => {
     const dir = temp("yok-script-");

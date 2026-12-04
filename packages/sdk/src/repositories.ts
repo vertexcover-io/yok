@@ -136,6 +136,24 @@ export interface ICommentRepository {
   importComments(runId: string, comments: readonly Comment[]): Promise<void>;
 }
 
+// One row of the artifacts table: a file or link a step delivered.
+export type ArtifactRow = Readonly<{
+  runId: string;
+  nodeRunId: string | null;
+  type: string | null;
+  name: string | null;
+  // a file, relative to the run folder
+  path: string | null;
+  // or a link, such as a pull request
+  url: string | null;
+  createdAt: string;
+}>;
+
+export interface IArtifactRepository {
+  // the run's rows, oldest first
+  list(runId: string): Promise<readonly ArtifactRow[]>;
+}
+
 export interface ITriggerRepository {
   list(): Promise<readonly Trigger[]>;
   find(project: string, name: string): Promise<Trigger | undefined>;
@@ -195,6 +213,7 @@ export interface IStorage {
   runs: IRunRepository;
   projects: IProjectRepository;
   comments: ICommentRepository;
+  artifacts: IArtifactRepository;
   triggers: ITriggerRepository;
   audits: IAuditRepository;
   close(): Promise<void>;
