@@ -107,7 +107,7 @@ holds. Prompts, messages and field names are copied exactly as the notes write t
 
 ## dev_note
 
-A **dev_note** is a note's words, copied exactly, without its leading `Dev_Note` label, on the
+A **dev_note** is a note's words, copied exactly, without the export's `note_label` at its start, on the
 most specific part it describes: an element, an action, a state, a screen or a component. A note
 that applies to several screens sits on the component they share, or on the screen where the flow
 starts. Each note's words appear in one place only: when `api` holds a note's content, the part it

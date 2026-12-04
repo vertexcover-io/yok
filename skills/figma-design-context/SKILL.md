@@ -92,8 +92,10 @@ PLATFORM's vocabulary, gathering each section from every draft before moving to 
 5. **integrations:** the changes the design makes to existing app screens shown for context.
 6. **flows:** the flows from step 3.
 7. **api:** the service calls, prompts, fields, errors and timings the notes describe.
-8. **dev_note:** each note's words in the one place step 3 gave it.
-9. **header, meta and conventions:** last, so they describe the file as written.
+8. **header, meta and conventions:** last, so they describe the file as written.
+
+Each note's words go in the one place step 3 gave it: a `dev_note` field on that part, or its
+`api` key.
 
 Copy each screen image a `frames` entry uses into `OUT/screens/`, and each asset an entry names
 into `OUT/assets/icons/` or `OUT/assets/images/`, under the file names the spec gives them.

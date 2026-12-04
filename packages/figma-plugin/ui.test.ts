@@ -26,16 +26,16 @@ test("SC7: the zip holds every file under one folder named after the Figma file,
     ["manifest.json", manifest],
   ]);
 
-  const entries = unzipSync(zipOf("Logo-Maker", files));
+  const entries = unzipSync(zipOf("Sample-App", files));
 
   expect(Object.keys(entries).sort()).toEqual([
-    "Logo-Maker/icons/I1-2-3-4.svg",
-    "Logo-Maker/manifest.json",
-    "Logo-Maker/screens/1-1.png",
+    "Sample-App/icons/I1-2-3-4.svg",
+    "Sample-App/manifest.json",
+    "Sample-App/screens/1-1.png",
   ]);
-  expect(entries["Logo-Maker/screens/1-1.png"]).toEqual(png);
-  expect(strFromU8(entries["Logo-Maker/icons/I1-2-3-4.svg"] ?? new Uint8Array())).toBe(svg);
-  expect(strFromU8(entries["Logo-Maker/manifest.json"] ?? new Uint8Array())).toBe(manifest);
+  expect(entries["Sample-App/screens/1-1.png"]).toEqual(png);
+  expect(strFromU8(entries["Sample-App/icons/I1-2-3-4.svg"] ?? new Uint8Array())).toBe(svg);
+  expect(strFromU8(entries["Sample-App/manifest.json"] ?? new Uint8Array())).toBe(manifest);
 });
 
 test("a file is written into the zip as it arrives, before Export ends, and binary files are stored", () => {
@@ -101,7 +101,7 @@ const figmaFile = (): PluginAPI => {
     name: "Close",
     exportAsync: async () => "<svg/>",
   });
-  const frames = ["Add Logo", "Loading..."].map((name, index) =>
+  const frames = ["Add Photo", "Loading..."].map((name, index) =>
     node(
       {
         id: `1:${index + 1}`,
@@ -116,7 +116,7 @@ const figmaFile = (): PluginAPI => {
     { id: "0:1", type: "PAGE", name: "Page 1", flowStartingPoints: [], loadAsync: async () => {} },
     frames,
   );
-  return { root: node({ id: "0:0", type: "DOCUMENT", name: "Logo Maker.." }, [page]) } as never;
+  return { root: node({ id: "0:0", type: "DOCUMENT", name: "Sample App.." }, [page]) } as never;
 };
 
 // The zip format has two sides: this plugin writes it and yok's ticket-fetcher reads it.
@@ -128,7 +128,7 @@ test("the plugin's own zip unpacks through yok's unzip, every file in place and 
     { file: (path, data) => void files.set(path, data), progress: () => {} },
     "2026-12-03T10:00:00.000Z",
   );
-  const root = fileSafe("Logo Maker..", "figma-export");
+  const root = fileSafe("Sample App..", "figma-export");
   const dir = mkdtempSync(join(tmpdir(), "plugin-zip-"));
   const zipPath = join(dir, `${root}.zip`);
   writeFileSync(zipPath, zipOf(root, files));

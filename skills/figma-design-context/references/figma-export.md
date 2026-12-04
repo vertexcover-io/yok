@@ -15,7 +15,7 @@ A file name made from an id replaces each `:` and `;` with `-`.
 | `styles.json` | the paint, text, effect and grid styles the screens use |
 | `variables.json` | the variables the screens use, with their collections and modes |
 | `components.json` | the components the screens' instances use |
-| `notes.json` | Dev Mode annotations and Dev_Note text |
+| `notes.json` | Dev Mode annotations and labelled note text |
 | `links.json` | prototype reactions and flow starting points |
 | `screens/ID.png` | each screen drawn by Figma at 2x |
 | `icons/ID.svg` | each distinct icon drawing, named after the first layer that drew it |
@@ -31,6 +31,7 @@ A file name made from an id replaces each `:` and `;` with `-`.
 | `exported_at` | ISO 8601 time |
 | `scope` | `file` when nothing was selected, else `selection` |
 | `annotations` | `read`, or `refused` when Figma did not let the exporting account view Dev Mode annotations |
+| `note_label` | the text a designer starts a note on the canvas with |
 | `pages` | `{ id, name }` for each exported page, in file order |
 | `sections` | `{ id, name, page, parent }` for each section holding an exported screen; `parent` is the enclosing section's id or null |
 | `screens` | one entry per exported screen, in page order and then layer order: `{ id, name, page, section, width, height, png, nodes }`, where `section` is the nearest enclosing section's id or null, `png` is its `screens/` path and `nodes` its `nodes/` path |
@@ -88,8 +89,8 @@ layer tree, written the same way as a screen's.
 ## notes.json
 
 `{ notes: [{ id, kind, layer, text, page, screen, x, y, width, height }] }`, word for word.
-`kind` is `annotation`, `dev_note_layer` or `dev_note_group`. A **Dev_Note** is a text layer
-whose name or text starts with `Dev_Note`: when a group or frame other than a screen holds it,
+`kind` is `annotation`, `note_layer` or `note_group`. A **labelled note** is a text layer whose
+name or text starts with `manifest.note_label`: when a group or frame other than a screen holds it,
 the note is every visible text layer in that group or frame, in layer order, and `id` is that
 group's; otherwise the note is the text layer itself. `screen` is the id of the screen the note
 sits inside, or null. `x`, `y`, `width`, `height` are the note's absolute canvas box.

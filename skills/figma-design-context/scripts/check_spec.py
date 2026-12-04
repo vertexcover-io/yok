@@ -14,7 +14,6 @@ import yaml
 
 REQUIRED = ("meta", "conventions", "properties", "assets", "components", "screens", "flows")
 SECTIONS = ("meta", "conventions", "properties", "assets", "components", "screens", "integrations", "flows", "api")
-LABEL = re.compile(r"^\s*Dev_Note\s*:?\s*", re.IGNORECASE)
 NOTE_LINE_WORDS = 3
 REF = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]+)")
 
@@ -45,9 +44,10 @@ def squash(text):
     return " ".join(text.split())
 
 
-def note_lines(text):
-    """The lines of a note worth finding, its Dev_Note label dropped and its spacing collapsed."""
-    lines = (squash(LABEL.sub("", line)) for line in re.split(r"[\n\u2028\u2029]", text))
+def note_lines(text, label):
+    """The lines of a note worth finding, the note label dropped and the spacing collapsed."""
+    start = re.compile(rf"^\s*{re.escape(label)}\s*:?\s*", re.IGNORECASE)
+    lines = (squash(start.sub("", line)) for line in re.split(r"[\n\u2028\u2029]", text))
     return [line for line in lines if len(line.split()) >= NOTE_LINE_WORDS]
 
 
@@ -133,7 +133,7 @@ def check(out, export):
 
     homes = note_homes(spec)
     for note in load_json(os.path.join(export, "notes.json"))["notes"]:
-        for line in note_lines(note["text"]):
+        for line in note_lines(note["text"], manifest["note_label"]):
             found = sum(1 for home in homes if line in home)
             if found == 0:
                 problems.append(f"note {note['id']}: \"{line[:60]}\" is in no dev_note or api entry")

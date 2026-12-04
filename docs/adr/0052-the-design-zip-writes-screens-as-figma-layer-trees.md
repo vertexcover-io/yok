@@ -9,7 +9,7 @@ tags: [figma-plugin, figma-design-context]
 
 ## Context and Problem Statement
 
-The plugin's first format wrote one `spec.yaml` that both extracted the file and interpreted it: a `conventions` block, names it claimed for unnamed or clashing layers, `$GROUP/NAME` references, and every instance's full layer tree. On a real 119-screen file it came to 28 MB, more than any agent can read, and its interpretation competed with the spec a person or agent writes from the design: meaningful names, states, components with overrides, placed designer notes and open questions.
+The plugin's first format wrote one `spec.yaml` that both extracted the file and interpreted it: a `conventions` block, names it claimed for unnamed or clashing layers, `$GROUP/NAME` references, and every instance's full layer tree. On a real file of over a hundred screens it came to tens of megabytes, more than any agent can read, and its interpretation competed with the spec a person or agent writes from the design: meaningful names, states, components with overrides, placed designer notes and open questions.
 
 ## Considered Options
 

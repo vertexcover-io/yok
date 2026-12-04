@@ -152,6 +152,7 @@ export const ManifestSchema = z.strictObject({
   exported_at: z.iso.datetime(),
   scope: z.enum(["file", "selection"]),
   annotations: z.enum(["read", "refused"]),
+  note_label: z.string(),
   pages: z.array(PageRefSchema),
   sections: z.array(
     z.strictObject({
@@ -267,7 +268,7 @@ export const ComponentsSchema = z.record(z.string(), ComponentSchema);
 
 export const NoteSchema = z.strictObject({
   id: z.string(),
-  kind: z.enum(["annotation", "dev_note_layer", "dev_note_group"]),
+  kind: z.enum(["annotation", "note_layer", "note_group"]),
   layer: z.string(),
   text: z.string(),
   page: z.string(),

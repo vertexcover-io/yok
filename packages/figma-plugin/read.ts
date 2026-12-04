@@ -18,8 +18,9 @@ import {
   FORMAT_VERSION,
   idFile,
   imageExtension,
-  isDevNote,
   isIconShape,
+  isNoteLabel,
+  NOTE_LABEL,
   opacityOf,
   round,
   stableSvgIds,
@@ -184,7 +185,7 @@ const absoluteBox = (node: SceneNode): Box => {
 };
 
 // Figma throws on reading annotations for an account it does not let view them on the file;
-// they are read as none then, so Dev_Note layers are still found. null marks the refusal.
+// they are read as none then, so labelled note layers are still found. null marks the refusal.
 const annotationsOf = (node: SceneNode): readonly Annotation[] | null => {
   if (!("annotations" in node)) return [];
   try {
@@ -202,10 +203,10 @@ const annotationNotes = (node: SceneNode): readonly NoteText[] =>
     return text === "" ? [] : [{ kind: "annotation" as const, text }];
   });
 
-const isDevNoteLayer = (node: SceneNode): node is TextNode =>
-  node.type === "TEXT" && (isDevNote(node.name) || isDevNote(node.characters));
+const isNoteLayer = (node: SceneNode): node is TextNode =>
+  node.type === "TEXT" && (isNoteLabel(node.name) || isNoteLabel(node.characters));
 
-// A designer writes a 'Dev_Note' label beside the note's own text layers in one group or frame,
+// A designer writes the note label beside the note's own text layers in one group or frame,
 // so that group or frame is the note. A label straight on a screen, section or page is its own.
 const noteHolder = (layer: TextNode, screenIds: ReadonlySet<string>): SceneNode => {
   const { parent } = layer;
@@ -219,10 +220,10 @@ const visibleTexts = (node: SceneNode): readonly string[] => {
   return "children" in node ? node.children.flatMap(visibleTexts) : [];
 };
 
-const devNoteOf = (holder: SceneNode): NoteText =>
+const labelledNoteOf = (holder: SceneNode): NoteText =>
   holder.type === "TEXT"
-    ? { kind: "dev_note_layer", text: holder.characters }
-    : { kind: "dev_note_group", text: visibleTexts(holder).join("\n\n") };
+    ? { kind: "note_layer", text: holder.characters }
+    : { kind: "note_group", text: visibleTexts(holder).join("\n\n") };
 
 // The permission is the file's, so the exported screens and sections tell for every node.
 const annotationsRefused = (found: Found): boolean =>
@@ -230,7 +231,7 @@ const annotationsRefused = (found: Found): boolean =>
 
 // Whole file: every page, so notes beside the screens count. Selection: the exported screens and
 // the selected sections. A node met twice (a screen inside a selected section) is kept once, and
-// a group holding several Dev_Note labels is one note.
+// a group holding several note labels is one note.
 const findNotes = (found: Found, wholeFile: boolean): readonly Note[] => {
   const screenIds = new Set(found.screens.map((screen) => screen.id));
   const roots: readonly (PageNode | FrameNode | SectionNode)[] = wholeFile
@@ -238,12 +239,12 @@ const findNotes = (found: Found, wholeFile: boolean): readonly Note[] => {
     : [...found.screens, ...found.sections];
   const nodes = roots.flatMap((root) => [
     ...(root.type === "PAGE" ? [] : [root]),
-    ...root.findAll((node) => isDevNoteLayer(node) || annotationNotes(node).length > 0),
+    ...root.findAll((node) => isNoteLayer(node) || annotationNotes(node).length > 0),
   ]);
   const unique = nodes.filter((node, index) => nodes.findIndex((n) => n.id === node.id) === index);
   const entries = unique.flatMap((node) => [
     ...annotationNotes(node).map((note) => ({ node, note })),
-    ...(isDevNoteLayer(node) ? [{ node: noteHolder(node, screenIds), note: null }] : []),
+    ...(isNoteLayer(node) ? [{ node: noteHolder(node, screenIds), note: null }] : []),
   ]);
   const once = entries.filter(
     ({ node, note }, index) =>
@@ -251,7 +252,7 @@ const findNotes = (found: Found, wholeFile: boolean): readonly Note[] => {
       entries.findIndex((other) => other.note === null && other.node.id === node.id) === index,
   );
   return once.map(({ node, note }) => {
-    const { kind, text } = note ?? devNoteOf(node);
+    const { kind, text } = note ?? labelledNoteOf(node);
     return {
       id: node.id,
       kind,
@@ -1077,6 +1078,7 @@ export const exportDesign = async (
     exported_at: exportedAt,
     scope: selection.length === 0 ? "file" : "selection",
     annotations: annotationsRefused(found) ? "refused" : "read",
+    note_label: NOTE_LABEL,
     pages: found.pages.map((page) => ({ id: page.id, name: page.name })),
     sections: readSections(found.screens),
     screens,

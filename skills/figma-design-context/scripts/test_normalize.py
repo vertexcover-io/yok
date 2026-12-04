@@ -203,7 +203,7 @@ class NormalizeTest(unittest.TestCase):
     def test_index_ties_counts_tokens_catalogue_groups_and_evidence_together(self):
         for expected in ("screens 7", "## Tokens", "$raw.color.3366FF_a50×3", '5:1 "Button" ×1 on 1 screens',
                          'FRAME "Card" 5 nodes, 3 screens in 2 groups', "members 40:1 Δ1", "BOARD",
-                         "3:1 dev_note_group inside None near 56px below 1:1", "8:1 LINE 1:1 (5px) — 2:1 (5px)",
+                         "3:1 note_group inside None near 56px below 1:1", "8:1 LINE 1:1 (5px) — 2:1 (5px)",
                          "1:1/1:3 ON_CLICK None -> 2:1 (screen 2:1)", "groups/ID.txt"):
             self.assertIn(expected, self.index)
 

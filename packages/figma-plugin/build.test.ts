@@ -59,7 +59,7 @@ const homeFile = (names: readonly string[] = ["Home"]): Node => {
     { id: "0:1", type: "PAGE", name: "Page 1", flowStartingPoints: [], loadAsync: async () => {} },
     frames,
   );
-  return tree({ id: "0:0", type: "DOCUMENT", name: "Logo Maker" }, [page]);
+  return tree({ id: "0:0", type: "DOCUMENT", name: "Sample App" }, [page]);
 };
 
 // A `figma` global for a bundle: it records what the bundle posts to its window and the
@@ -120,7 +120,7 @@ describe("dist/code.js against a fake figma", () => {
     await until(() => posted.some((m) => m.type === "done" || m.type === "error"));
 
     expect(posted.slice(1).map((m) => [m.type, m.path ?? m.root ?? m.done])).toEqual([
-      ["start", "Logo-Maker"],
+      ["start", "Sample-App"],
       ["progress", 0],
       ["file", "screens/1-1.png"],
       ["file", "nodes/1-1.json"],
@@ -134,10 +134,10 @@ describe("dist/code.js against a fake figma", () => {
         "links.json",
         "manifest.json",
       ].map((path) => ["file", path]),
-      ["done", "Logo-Maker"],
+      ["done", "Sample-App"],
     ]);
     expect(posted.at(-1)).toMatchObject({
-      manifest: { file: "Logo Maker", screens: [{ id: "1:1" }] },
+      manifest: { file: "Sample App", screens: [{ id: "1:1" }] },
       counts: { screens: 1 },
     });
   });
@@ -320,10 +320,11 @@ describe("dist/ui.html in a browser", () => {
     const manifest: Manifest = {
       format: "yok-figma-export",
       version: 1,
-      file: "Logo Maker",
+      file: "Sample App",
       exported_at: "2026-12-03T10:00:00.000Z",
       scope: "file",
       annotations,
+      note_label: "Note",
       pages: [{ id: "0:1", name: "Page 1" }],
       sections: [],
       screens: [],
@@ -339,7 +340,7 @@ describe("dist/ui.html in a browser", () => {
       reactions: 0,
       notes: 0,
     };
-    return { type: "done", root: "Logo-Maker", manifest, counts };
+    return { type: "done", root: "Sample-App", manifest, counts };
   };
   const done = doneWith("read");
 
@@ -347,7 +348,7 @@ describe("dist/ui.html in a browser", () => {
   const exportAndFinish = async (message: unknown = done) => {
     await exportOn();
     await page.click("#export");
-    await send({ type: "start", root: "Logo-Maker" });
+    await send({ type: "start", root: "Sample-App" });
     const [download] = await Promise.all([page.waitForEvent("download"), send(message)]);
     return download;
   };
@@ -414,7 +415,7 @@ describe("dist/ui.html in a browser", () => {
     await send(scope(3));
     await exportOn();
     await page.click("#export");
-    await send({ type: "start", root: "Logo-Maker" });
+    await send({ type: "start", root: "Sample-App" });
     await send({ type: "progress", done: 1, total: 3 });
     await page.waitForFunction(
       () => document.querySelector("#progress-text")?.textContent !== "Starting",
@@ -445,7 +446,7 @@ describe("dist/ui.html in a browser", () => {
     );
     expect(await page.locator("#export").isDisabled()).toBe(true);
 
-    await send({ type: "start", root: "Logo-Maker" });
+    await send({ type: "start", root: "Sample-App" });
     await Promise.all([page.waitForEvent("download"), send(done)]);
     await exportOn();
   });
@@ -457,7 +458,7 @@ describe("dist/ui.html in a browser", () => {
       await exportOn();
       await page.click("#export");
       await send(scope(0, false));
-      await send({ type: "start", root: "Logo-Maker" });
+      await send({ type: "start", root: "Sample-App" });
 
       await send(end);
       await page.waitForSelector(
@@ -548,19 +549,19 @@ describe("dist/ui.html in a browser", () => {
     await send(scope(3));
     await exportOn();
     await page.click("#export");
-    await send({ type: "start", root: "Logo-Maker" });
+    await send({ type: "start", root: "Sample-App" });
     await send({ type: "progress", done: 0, total: 1 });
     await send({ type: "file", path: "screens/1-1.png", data: new Uint8Array([1, 2, 3]) });
     await send({ type: "file", path: "manifest.json", data: JSON.stringify(done.manifest) });
     const [download] = await Promise.all([page.waitForEvent("download"), send(done)]);
 
-    expect(download.suggestedFilename()).toBe("Logo-Maker-2026-12-03.zip");
+    expect(download.suggestedFilename()).toBe("Sample-App-2026-12-03.zip");
     const entries = unzipSync(new Uint8Array(await Bun.file(await download.path()).arrayBuffer()));
     expect(Object.keys(entries).sort()).toEqual([
-      "Logo-Maker/manifest.json",
-      "Logo-Maker/screens/1-1.png",
+      "Sample-App/manifest.json",
+      "Sample-App/screens/1-1.png",
     ]);
-    expect(await text("#file-name")).toBe("Logo-Maker-2026-12-03.zip");
+    expect(await text("#file-name")).toBe("Sample-App-2026-12-03.zip");
     expect(await text("#file-meta")).toMatch(/^\d+ KB$/);
     expect(await page.locator("#counts dt").allTextContents()).toEqual([
       "Screens",
@@ -625,7 +626,7 @@ describe("dist/ui.html in a browser", () => {
     expect(saved.made).toHaveLength(1);
     await page.click("#again");
     await page.click("#export");
-    await send({ type: "start", root: "Logo-Maker" });
+    await send({ type: "start", root: "Sample-App" });
     await page.waitForFunction(() => Reflect.get(window, "freed").length > 0);
 
     expect((await urls()).freed).toEqual(saved.made);

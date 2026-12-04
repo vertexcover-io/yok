@@ -3,8 +3,9 @@ import {
   fileSafe,
   idFile,
   imageExtension,
-  isDevNote,
   isIconShape,
+  isNoteLabel,
+  NOTE_LABEL,
   opacityOf,
   type ShapeLike,
   stableSvgIds,
@@ -13,12 +14,12 @@ import {
 
 describe("SC1: the zip's root folder is the Figma file's name, made safe for a path", () => {
   test.each([
-    ["spaces become dashes", "Logo Maker", "Logo-Maker"],
-    ["a run of spaces and slashes is one dash", "AI  Logo / Chat", "AI-Logo-Chat"],
+    ["spaces become dashes", "Sample App", "Sample-App"],
+    ["a run of spaces and slashes is one dash", "AI  Photo / Chat", "AI-Photo-Chat"],
     ["a name with nothing file-safe takes the fallback", "✨✨", "figma-export"],
     ["a trailing ellipsis is dropped", "Loading...", "Loading"],
     ["a run of dots inside is one dot", "Step 1..2", "Step-1.2"],
-    ["a single inner dot stays", "Logo v1.2", "Logo-v1.2"],
+    ["a single inner dot stays", "App v1.2", "App-v1.2"],
     ["a name past 120 characters is cut there", `${"A".repeat(119)} B`, `${"A".repeat(119)}`],
   ])("%s", (_case, name, expected) => {
     expect(fileSafe(name, "figma-export")).toBe(expected);
@@ -95,14 +96,14 @@ describe("SC11: vector-only layers are icons; anything with text, an image or on
   });
 });
 
-describe("SC19: a Dev_Note is recognized by its name or text", () => {
+describe("SC19: a note label is recognized by its name or text", () => {
   test.each([
-    ["the convention with a colon", "Dev_Note : total time…", true],
-    ["lower case after spaces", "  dev_note", true],
+    ["the convention with a colon", `${NOTE_LABEL} : total time…`, true],
+    ["lower case after spaces", `  ${NOTE_LABEL.toLowerCase()}`, true],
     ["a space instead of the underscore", "Dev Note", false],
     ["another word", "Notes", false],
   ])("%s: %p is a note: %p", (_case, text, expected) => {
-    expect(isDevNote(text)).toBe(expected);
+    expect(isNoteLabel(text)).toBe(expected);
   });
 });
 

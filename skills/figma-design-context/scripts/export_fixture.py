@@ -90,7 +90,7 @@ def make_export(root, extended=False):
     extra = [(cards, "0:1"), (cards_again, "0:1"), (profile, "0:1"), (devices, "0:1"), (settings, "0:2")] if extended else []
     write(root, "manifest.json", {
         "format": "yok-figma-export", "version": 1, "file": "Sample", "exported_at": "2026-12-04T00:00:00.000Z",
-        "scope": "file", "annotations": "read", "pages": [{"id": "0:1", "name": "Flows"}] + ([{"id": "0:2", "name": "Other"}] if extended else []), "sections": [],
+        "scope": "file", "annotations": "read", "note_label": "Note", "pages": [{"id": "0:1", "name": "Flows"}] + ([{"id": "0:2", "name": "Other"}] if extended else []), "sections": [],
         "screens": [
             {"id": "1:1", "name": "Home", "page": "0:1", "section": None, "width": 390, "height": 844,
              "png": "screens/1-1.png", "nodes": "nodes/1-1.json"},
@@ -125,9 +125,9 @@ def make_export(root, extended=False):
     write(root, "components.json", {"5:1": {"name": "Button", "key": "k1", "remote": False, "description": "",
                                             "set": None, "properties": {}, "node": button}})
     write(root, "notes.json", {"notes": [
-        {"id": "3:1", "kind": "dev_note_group", "layer": "Group 7", "text": "Dev_Note : call start api\nthen open detail",
+        {"id": "3:1", "kind": "note_group", "layer": "Group 7", "text": "Note : call start api\nthen open detail",
          "page": "0:1", "screen": None, "x": 0, "y": 900, "width": 300, "height": 80}] + ([
-        {"id": "3:2", "kind": "dev_note_layer", "layer": "Dev_Note card", "text": "Dev_Note : each card shows its body",
+        {"id": "3:2", "kind": "note_layer", "layer": "Note card", "text": "Note : each card shows its body",
          "page": "0:1", "screen": None, "x": 1000, "y": 900, "width": 300, "height": 80}] if extended else [])})
     write(root, "links.json", {"starts": [{"name": "Main", "node": "1:1"}],
                                "reactions": [{"screen": "1:1", "node": "1:3", "trigger": {"type": "ON_CLICK"},

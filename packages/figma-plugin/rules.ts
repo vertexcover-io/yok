@@ -87,8 +87,12 @@ export const isIconShape = (node: ShapeLike): boolean => {
   );
 };
 
-// The team's convention for a note written on the canvas (design D3).
-export const isDevNote = (text: string): boolean => /^dev_note/i.test(text.trim());
+// The text a designer starts a note on the canvas with. The export records it as
+// manifest.note_label, so whatever reads the export takes the label from there.
+export const NOTE_LABEL = "Dev_Note";
+
+export const isNoteLabel = (text: string): boolean =>
+  text.trim().toLowerCase().startsWith(NOTE_LABEL.toLowerCase());
 
 // An id an SVG defines, or a reference to one: `id="x"`, `url(#x)`, `href="#x"` (`xlink:` too).
 const SVG_ID = /(\bid="|url\(#|href="#)([^")]+)/g;

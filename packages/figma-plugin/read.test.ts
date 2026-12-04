@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { danglingIds, type ExportFiles, NodeSchema, type Note, parseExport } from "./format.ts";
 import { exportDesign, findScreens, mapInOrder, newCollect, readNode } from "./read.ts";
+import { NOTE_LABEL } from "./rules.ts";
 
 // Plain objects shaped like Figma nodes; each child gets its parent, as Figma's own nodes do, and
 // findAll and findOne walk the descendants in document order.
@@ -119,7 +120,7 @@ const fileFixture = () => {
   const f4 = frame("5:1", "F4", [label]);
   const pageA = page("0:1", "A", [f1, s, c, g]);
   const pageB = page("0:2", "B", [f4]);
-  const root = fake({ id: "0:0", type: "DOCUMENT", name: "Logo Maker" }, [pageA, pageB]);
+  const root = fake({ id: "0:0", type: "DOCUMENT", name: "Sample App" }, [pageA, pageB]);
   return { api: asApi({ root }), exports, loads, nodes: { f1, f2, f3, f4, s, c, g, label } };
 };
 
@@ -250,10 +251,11 @@ test("SC5: each screen is sent as a 2x PNG and its layer tree before the next sc
   expect(result.manifest).toMatchObject({
     format: "yok-figma-export",
     version: 1,
-    file: "Logo Maker",
+    file: "Sample App",
     exported_at: AT,
     scope: "file",
     annotations: "read",
+    note_label: NOTE_LABEL,
     pages: [
       { id: "0:1", name: "A" },
       { id: "0:2", name: "B" },
@@ -1230,7 +1232,7 @@ test("a hidden top-level frame is no screen, and a component set whose property 
 describe("SC21: notes are found on the canvas, inside screens and beside them", () => {
   const canvas = () => {
     const f1 = screen("1:1", [
-      text("1:2", { name: "Dev_Note", characters: "Logo max 2MB\n\nPNG only" }),
+      text("1:2", { name: `${NOTE_LABEL}`, characters: "Image max 2MB\n\nPNG only" }),
       box("1:3", { fills: [], annotations: [{ labelMarkdown: "**Tap** opens camera" }] }),
       text("1:4"),
     ]);
@@ -1241,7 +1243,7 @@ describe("SC21: notes are found on the canvas, inside screens and beside them", 
         name: "G",
         absoluteBoundingBox: { x: 500, y: 40, width: 120, height: 60 },
       },
-      [text("2:2", { name: "Label", characters: "Dev_Note : beside F1" })],
+      [text("2:2", { name: "Label", characters: `${NOTE_LABEL} : beside F1` })],
     );
     return { api: oneFile([f1, beside]), f1 };
   };
@@ -1249,9 +1251,9 @@ describe("SC21: notes are found on the canvas, inside screens and beside them", 
   const onF1: Note[] = [
     {
       id: "1:2",
-      kind: "dev_note_layer",
-      layer: "Dev_Note",
-      text: "Logo max 2MB\n\nPNG only",
+      kind: "note_layer",
+      layer: `${NOTE_LABEL}`,
+      text: "Image max 2MB\n\nPNG only",
       screen: "1:1",
       ...at,
     },
@@ -1272,9 +1274,9 @@ describe("SC21: notes are found on the canvas, inside screens and beside them", 
       ...onF1,
       {
         id: "2:1",
-        kind: "dev_note_group",
+        kind: "note_group",
         layer: "G",
-        text: "Dev_Note : beside F1",
+        text: `${NOTE_LABEL} : beside F1`,
         page: "0:1",
         screen: null,
         x: 500,
@@ -1294,20 +1296,23 @@ describe("SC21: notes are found on the canvas, inside screens and beside them", 
   });
 });
 
-test("a 'Dev_Note :' label in a group: the note is every visible text in that group, in layer order, listed once", async () => {
+test(`a '${NOTE_LABEL} :' label in a group: the note is every visible text in that group, in layer order, listed once`, async () => {
   const f1 = screen("1:1", [
     fake({ id: "1:2", type: "GROUP", name: "Upload note" }, [
-      text("1:3", { name: "Dev_Note :", characters: "Dev_Note :" }),
+      text("1:3", { name: `${NOTE_LABEL} :`, characters: `${NOTE_LABEL} :` }),
       text("1:4", { name: "call api", characters: "call uploadImage\nthen poll" }),
     ]),
   ]);
   const beside = fake({ id: "2:1", type: "GROUP", name: "Group 52" }, [
-    text("2:2", { name: "Dev_Note : first call", characters: "Dev_Note : -> first call" }),
+    text("2:2", {
+      name: `${NOTE_LABEL} : first call`,
+      characters: `${NOTE_LABEL} : -> first call`,
+    }),
     text("2:3", { name: "hidden", characters: "old draft", visible: false }),
     fake({ id: "2:4", type: "FRAME", name: "Body" }, [
-      text("2:5", { name: "body", characters: "call aiMockupChatbot after both uploads" }),
+      text("2:5", { name: "body", characters: "call createItem after both uploads" }),
     ]),
-    text("2:6", { name: "Dev_Note :", characters: "Dev_Note :" }),
+    text("2:6", { name: `${NOTE_LABEL} :`, characters: `${NOTE_LABEL} :` }),
   ]);
 
   const { notes } = await run(oneFile([f1, beside]));
@@ -1317,16 +1322,16 @@ test("a 'Dev_Note :' label in a group: the note is every visible text in that gr
   ).toEqual([
     {
       id: "1:2",
-      kind: "dev_note_group",
+      kind: "note_group",
       layer: "Upload note",
-      text: "Dev_Note :\n\ncall uploadImage\nthen poll",
+      text: `${NOTE_LABEL} :\n\ncall uploadImage\nthen poll`,
       screen: "1:1",
     },
     {
       id: "2:1",
-      kind: "dev_note_group",
+      kind: "note_group",
       layer: "Group 52",
-      text: "Dev_Note : -> first call\n\ncall aiMockupChatbot after both uploads\n\nDev_Note :",
+      text: `${NOTE_LABEL} : -> first call\n\ncall createItem after both uploads\n\n${NOTE_LABEL} :`,
       screen: null,
     },
   ]);
@@ -1336,18 +1341,18 @@ test("a selected section's notes: one beside its screen listed once, and a plain
   const f1 = screen("1:1", [box("1:2", { fills: [], annotations: [{ label: "Tap to retry" }] })]);
   const section = fake({ id: "2:1", type: "SECTION", name: "S" }, [
     f1,
-    text("2:2", { name: "Dev_Note", characters: "Dev_Note: beside F1" }),
+    text("2:2", { name: `${NOTE_LABEL}`, characters: `${NOTE_LABEL}: beside F1` }),
   ]);
 
   const { notes } = await run(oneFile([section]), [f1, section]);
 
   expect(notes.map(({ id, kind, text, screen }) => [id, kind, text, screen])).toEqual([
     ["1:2", "annotation", "Tap to retry", "1:1"],
-    ["2:2", "dev_note_layer", "Dev_Note: beside F1", null],
+    ["2:2", "note_layer", `${NOTE_LABEL}: beside F1`, null],
   ]);
 });
 
-test("annotations Figma will not show: Dev_Note layers are still collected, and the manifest says annotations were refused", async () => {
+test(`annotations Figma will not show: ${NOTE_LABEL} layers are still collected, and the manifest says annotations were refused`, async () => {
   const refuse = (node: Fake): Fake =>
     Object.defineProperty(node, "annotations", {
       get: () => {
@@ -1358,7 +1363,7 @@ test("annotations Figma will not show: Dev_Note layers are still collected, and 
     });
   const f1 = refuse(
     screen("1:1", [
-      refuse(text("1:2", { name: "Dev_Note", characters: "Logo max 2MB" })),
+      refuse(text("1:2", { name: `${NOTE_LABEL}`, characters: "Image max 2MB" })),
       refuse(box("1:3", { fills: [] })),
     ]),
   );
@@ -1366,7 +1371,7 @@ test("annotations Figma will not show: Dev_Note layers are still collected, and 
   const exported = await run(oneFile([f1]), [f1]);
 
   expect(exported.notes.map(({ id, kind, text }) => [id, kind, text])).toEqual([
-    ["1:2", "dev_note_layer", "Logo max 2MB"],
+    ["1:2", "note_layer", "Image max 2MB"],
   ]);
   expect(exported.manifest.annotations).toBe("refused");
 });

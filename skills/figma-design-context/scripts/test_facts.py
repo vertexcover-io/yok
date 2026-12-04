@@ -22,7 +22,7 @@ class FactsTest(unittest.TestCase):
 
     def test_index_gives_each_note_its_text_word_for_word_and_the_nearest_screens(self):
         out = facts.index(self.root)
-        self.assertIn("text: Dev_Note : call start api\n          then open detail", out)
+        self.assertIn("text: Note : call start api\n          then open detail", out)
         self.assertIn('nearest: 56px below 1:1 "Home", 208px left of 2:1 "Detail"', out)
 
     def test_index_lists_prototype_links_and_canvas_items(self):
