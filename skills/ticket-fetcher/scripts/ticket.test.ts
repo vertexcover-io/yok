@@ -14,12 +14,11 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Zip, ZipPassThrough, zipSync } from "fflate";
+import { zipSync } from "fflate";
 import {
   assertPublic,
   downloadFile,
   loadApiKey,
-  readZip,
   runProviderCli,
   TicketSchema,
   targetPath,
@@ -215,49 +214,24 @@ const asset = (path: string, mimeType: string, type = "mockup") => ({
   type,
 });
 
-// A Figma plugin export of two 375-wide screens, drawn at 2x, with an icon and the designer's notes.
-const logoMakerZip = (formatVersion = 1): Buffer =>
-  zipOf({
-    "Logo-Maker/spec.yaml": Buffer.from(
-      [
-        "conventions:",
-        `  format_version: ${formatVersion}`,
-        "screens:",
-        "  - image: screens/001-Add-Logo.png",
-        "    size: [375, 812]",
-        "  - image: screens/002-Chat.png",
-        "    size: [375, 812]",
-        "",
-      ].join("\n"),
-    ),
-    "Logo-Maker/screens/001-Add-Logo.png": png(750),
-    "Logo-Maker/screens/002-Chat.png": png(750),
-    "Logo-Maker/assets/icons/x.svg": Buffer.from("<svg/>"),
-    "Logo-Maker/DEV_NOTES.md": Buffer.from("# Dev notes\n"),
-  });
+// A zip holding FILES, PNGs stored and the rest deflated, with a directory entry for screens/.
+const zipOf = (files: Readonly<Record<string, string>>): Buffer =>
+  Buffer.from(
+    zipSync({
+      "Export/screens/": new Uint8Array(),
+      ...Object.fromEntries(
+        Object.entries(files).map(([path, text]) => [
+          path,
+          [Buffer.from(text), { level: path.endsWith(".png") ? 0 : 6 }] as const,
+        ]),
+      ),
+    }),
+  );
 
-// An export of ROOT holding one 375-wide screen, IMAGE.
-const oneScreenZip = (root: string, image: string): Buffer =>
-  zipOf({
-    [`${root}/spec.yaml`]: Buffer.from(
-      `conventions:\n  format_version: 1\nscreens:\n  - image: screens/${image}\n    size: [375, 812]\n`,
-    ),
-    [`${root}/screens/${image}`]: png(750),
-    [`${root}/DEV_NOTES.md`]: Buffer.from("# Dev notes\n"),
-  });
-
-const LOGO_MAKER_ROWS = [
-  "|  | `design/Logo-Maker/screens/001-Add-Logo.png` | 375 | Figma export `Logo-Maker` |  |",
-  "|  | `design/Logo-Maker/screens/002-Chat.png` | 375 | Figma export `Logo-Maker` |  |",
-];
-
-const LOGO_MAKER_FILES = [
-  "DEV_NOTES.md",
-  "assets/icons/x.svg",
-  "screens/001-Add-Logo.png",
-  "screens/002-Chat.png",
-  "spec.yaml",
-];
+const EXPORT_FILES = {
+  "Export/spec.yaml": "conventions:\n  format_version: 1\n",
+  "Export/screens/001-A.png": "png bytes",
+};
 
 describe("writeDesignIndex", () => {
   let ticketDir: string;
@@ -299,9 +273,7 @@ describe("writeDesignIndex", () => {
       mockups: [join(designDir, "invoices", "index.html")],
       figma: [],
       spec: null,
-      exports: [],
     });
-    expect(readIndex()).not.toContain("Figma export");
   });
 
   test("an image and an HTML mockup leave the ticket folder: each exists once, under design/", async () => {
@@ -487,7 +459,7 @@ describe("writeDesignIndex", () => {
 
     const result = await writeDesignIndex(ticketDir, designDir, []);
 
-    expect(result).toEqual({ index: null, mockups: [], figma: [], spec: null, exports: [] });
+    expect(result).toEqual({ index: null, mockups: [], figma: [], spec: null });
     expect(existsSync(designDir)).toBe(false);
   });
 
@@ -556,551 +528,6 @@ describe("writeDesignIndex", () => {
       "## Unavailable\n\n- x.png — 403\n- figma.com/file/x — no Figma MCP\n",
     );
   });
-
-  const exportLine =
-    "Figma export `Logo-Maker`: `design/Logo-Maker/spec.yaml` · `design/Logo-Maker/DEV_NOTES.md`";
-
-  const recorded = (path: string, mimeType: string, body: Buffer, type = "mockup") => ({
-    ...asset(path, mimeType, type),
-    bytes: body.length,
-    sha256: createHash("sha256").update(body).digest("hex"),
-  });
-
-  test("a ticket zip with no FOLDER/spec.yaml is left in the ticket folder and the rest is indexed; passed with --zip it is refused", async () => {
-    const [list, logs] = [png(1440), zipOf({ "logs/server.log": Buffer.from("boom") })];
-    arrange(
-      { "list.png": list, "logs.zip": logs },
-      {
-        assets: [
-          recorded("list.png", "image/png", list),
-          recorded("logs.zip", "application/zip", logs, "log"),
-        ],
-      },
-    );
-
-    const result = await writeDesignIndex(ticketDir, designDir, []);
-    const refused = String(
-      await writeDesignIndex(null, designDir, [], [join(ticketDir, "logs.zip")]).catch(
-        (e: unknown) => e,
-      ),
-    );
-
-    expect(tableRows()).toEqual(["|  | `design/list.png` | 1440 | attachment `list.png` |  |"]);
-    expect(result.exports).toEqual([]);
-    expect(readdirSync(designDir).sort()).toEqual(["INDEX.md", "list.png"]);
-    expect(existsSync(join(ticketDir, "logs.zip"))).toBe(true);
-    expect(refused).toContain("logs.zip");
-    expect(refused).toContain("not a Figma design export");
-  });
-
-  test("SC27: a ticket's design zip is unpacked whole and its screens indexed at their frame width, the same on a second run", async () => {
-    const [list, zip] = [png(1440), logoMakerZip()];
-    arrange(
-      { "list.png": list, "export.zip": zip },
-      {
-        assets: [
-          recorded("list.png", "image/png", list),
-          recorded("export.zip", "application/zip", zip),
-        ],
-      },
-    );
-
-    const result = await writeDesignIndex(ticketDir, designDir, []);
-    const first = readIndex();
-    await writeDesignIndex(ticketDir, designDir, []);
-
-    const unpacked = readdirSync(join(designDir, "Logo-Maker"), {
-      recursive: true,
-      withFileTypes: true,
-    })
-      .filter((entry) => entry.isFile())
-      .map((entry) =>
-        join(entry.parentPath, entry.name).slice(join(designDir, "Logo-Maker/").length),
-      )
-      .sort();
-    expect(unpacked).toEqual(LOGO_MAKER_FILES);
-    expect(existsSync(join(ticketDir, "export.zip"))).toBe(true);
-    expect(await validateTicketDir(ticketDir)).toEqual({
-      ok: true,
-      path: join(ticketDir, "ticket.json"),
-    });
-    expect(tableRows()).toEqual([
-      "|  | `design/list.png` | 1440 | attachment `list.png` |  |",
-      ...LOGO_MAKER_ROWS,
-    ]);
-    expect(first).toContain(`\n\n${exportLine}\n`);
-    expect(result.exports).toEqual([join(designDir, "Logo-Maker", "spec.yaml")]);
-    expect(readIndex()).toBe(first);
-  });
-
-  test("an EXPORT.ZIP on the ticket and a second export passed with --zip are both unpacked and indexed", async () => {
-    const zip = logoMakerZip();
-    arrange({ "EXPORT.ZIP": zip }, { assets: [recorded("EXPORT.ZIP", "application/zip", zip)] });
-    const onboarding = join(ticketDir, "..", "onboarding.zip");
-    writeFileSync(onboarding, oneScreenZip("Onboarding", "001-Welcome.png"));
-
-    const result = await writeDesignIndex(ticketDir, designDir, [], [onboarding]);
-
-    expect(result.exports).toEqual([
-      join(designDir, "Logo-Maker", "spec.yaml"),
-      join(designDir, "Onboarding", "spec.yaml"),
-    ]);
-    expect(tableRows()).toEqual([
-      ...LOGO_MAKER_ROWS,
-      "|  | `design/Onboarding/screens/001-Welcome.png` | 375 | Figma export `Onboarding` |  |",
-    ]);
-  });
-
-  test("two exports of one Figma file each get a folder, the later one suffixed -2, the same on a second run", async () => {
-    const [older, newer] = [logoMakerZip(), oneScreenZip("Logo-Maker", "003-Settings.png")];
-    arrange(
-      { "export.zip": older, "export-2.zip": newer },
-      {
-        assets: [
-          recorded("export.zip", "application/zip", older),
-          recorded("export-2.zip", "application/zip", newer),
-        ],
-      },
-    );
-
-    const result = await writeDesignIndex(ticketDir, designDir, []);
-    const first = readIndex();
-    await writeDesignIndex(ticketDir, designDir, []);
-
-    expect(result.exports).toEqual([
-      join(designDir, "Logo-Maker", "spec.yaml"),
-      join(designDir, "Logo-Maker-2", "spec.yaml"),
-    ]);
-    expect(readdirSync(join(designDir, "Logo-Maker-2", "screens"))).toEqual(["003-Settings.png"]);
-    expect(tableRows()).toEqual([
-      ...LOGO_MAKER_ROWS,
-      "|  | `design/Logo-Maker-2/screens/003-Settings.png` | 375 | Figma export `Logo-Maker-2` |  |",
-    ]);
-    expect(readIndex()).toBe(first);
-  });
-
-  test("a zip passed with --zip keeps its own folder name; a ticket attachment of the same export goes to -2", async () => {
-    const attached = logoMakerZip();
-    arrange(
-      { "export.zip": attached },
-      { assets: [recorded("export.zip", "application/zip", attached)] },
-    );
-    const named = join(ticketDir, "..", "named.zip");
-    writeFileSync(named, oneScreenZip("Logo-Maker", "003-Settings.png"));
-
-    await writeDesignIndex(ticketDir, designDir, [], [named]);
-
-    expect(readdirSync(join(designDir, "Logo-Maker", "screens"))).toEqual(["003-Settings.png"]);
-    expect(readdirSync(join(designDir, "Logo-Maker-2", "screens")).sort()).toEqual([
-      "001-Add-Logo.png",
-      "002-Chat.png",
-    ]);
-  });
-
-  test("a -2 suffix never takes another zip's own folder: the second copy of an export goes to -3", async () => {
-    const zips = {
-      "a.zip": oneScreenZip("Logo-Maker", "001-A.png"),
-      "b.zip": oneScreenZip("Logo-Maker", "001-B.png"),
-      "c.zip": oneScreenZip("Logo-Maker-2", "001-C.png"),
-    };
-    arrange(zips, {
-      assets: Object.entries(zips).map(([name, body]) => recorded(name, "application/zip", body)),
-    });
-
-    await writeDesignIndex(ticketDir, designDir, []);
-
-    const screens = (folder: string) => readdirSync(join(designDir, folder, "screens"));
-    expect([screens("Logo-Maker"), screens("Logo-Maker-2"), screens("Logo-Maker-3")]).toEqual([
-      ["001-A.png"],
-      ["001-C.png"],
-      ["001-B.png"],
-    ]);
-  });
-
-  test("a zip whose folder would land on a mockup or on a folder added by hand is refused, and nothing is deleted", async () => {
-    const page = "<html></html>";
-    arrange({ "invoices.html": page }, { assets: [asset("invoices.html", "text/html")] });
-    const onMockup = join(ticketDir, "..", "invoices.zip");
-    writeFileSync(onMockup, oneScreenZip("invoices", "001-A.png"));
-    mkdirSync(join(designDir, "notes"), { recursive: true });
-    writeFileSync(join(designDir, "notes", "keep.md"), "mine");
-    const onNotes = join(ticketDir, "..", "notes.zip");
-    writeFileSync(onNotes, oneScreenZip("notes", "001-A.png"));
-
-    const mockupRefused = String(
-      await writeDesignIndex(ticketDir, designDir, [], [onMockup]).catch((e: unknown) => e),
-    );
-    const notesRefused = String(
-      await writeDesignIndex(null, designDir, [], [onNotes]).catch((e: unknown) => e),
-    );
-
-    expect(mockupRefused).toContain(`${onMockup}: its folder invoices`);
-    expect(notesRefused).toContain(`${onNotes}: its folder notes`);
-    expect(readFileSync(join(designDir, "notes", "keep.md"), "utf8")).toBe("mine");
-    expect(existsSync(join(designDir, "invoices"))).toBe(false);
-  });
-
-  test("a folder added by hand that holds its own spec.yaml is no export: a zip of that name is refused, nothing is deleted, and a run with no zip still indexes", async () => {
-    mkdirSync(join(designDir, "notes"), { recursive: true });
-    writeFileSync(join(designDir, "notes", "spec.yaml"), "title: my notes\n");
-    const onNotes = join(ticketDir, "..", "notes.zip");
-    writeFileSync(onNotes, oneScreenZip("notes", "001-A.png"));
-
-    const refused = String(
-      await writeDesignIndex(null, designDir, [], [onNotes]).catch((e: unknown) => e),
-    );
-    const rerun = await writeDesignIndex(null, designDir, [], []);
-
-    expect(refused).toContain(`${onNotes}: its folder notes`);
-    expect(readdirSync(join(designDir, "notes"))).toEqual(["spec.yaml"]);
-    expect(rerun.exports).toEqual([]);
-  });
-
-  test("a zip that fails part way leaves the earlier export whole, and a half-written folder left by a crash is no export", async () => {
-    const older = join(ticketDir, "older.zip");
-    writeFileSync(older, logoMakerZip());
-    await writeDesignIndex(null, designDir, [], [older]);
-    const before = readIndex();
-    const broken = declaring(
-      {
-        "Logo-Maker/spec.yaml": Buffer.from(SPEC_YAML),
-        "Logo-Maker/DEV_NOTES.md": Buffer.from("x".repeat(100)),
-      },
-      [SPEC_YAML.length, 2],
-    );
-    const brokenPath = join(ticketDir, "broken.zip");
-    writeFileSync(brokenPath, broken);
-    mkdirSync(join(designDir, ".Other.partial"), { recursive: true });
-    writeFileSync(join(designDir, ".Other.partial", "spec.yaml"), SPEC_YAML);
-
-    const refused = String(
-      await writeDesignIndex(null, designDir, [], [brokenPath]).catch((e: unknown) => e),
-    );
-    const rerun = await writeDesignIndex(null, designDir, [], []);
-
-    expect(refused).toContain("larger than 2 bytes");
-    expect(readdirSync(join(designDir, "Logo-Maker", "screens")).sort()).toEqual([
-      "001-Add-Logo.png",
-      "002-Chat.png",
-    ]);
-    expect(rerun.exports).toEqual([join(designDir, "Logo-Maker", "spec.yaml")]);
-    expect(readIndex()).toBe(before);
-  });
-
-  test("a newer zip of one export replaces its folder, leaving no stale screen, and a run with no zip keeps it", async () => {
-    const [older, newer] = [join(ticketDir, "older.zip"), join(ticketDir, "newer.zip")];
-    writeFileSync(older, logoMakerZip());
-    writeFileSync(newer, oneScreenZip("Logo-Maker", "003-Settings.png"));
-
-    await writeDesignIndex(null, designDir, [], [older]);
-    await writeDesignIndex(null, designDir, [], [newer]);
-    const replaced = readIndex();
-    await writeDesignIndex(null, designDir, [], []);
-
-    expect(readdirSync(join(designDir, "Logo-Maker", "screens"))).toEqual(["003-Settings.png"]);
-    expect(readIndex()).toBe(replaced);
-  });
-
-  test("a ticket zip with no FOLDER/spec.yaml is skipped by its names alone, never inflated", async () => {
-    const logs = declaring({ "logs/server.log": Buffer.from("x".repeat(100)) }, [2]);
-    arrange(
-      { "logs.zip": logs },
-      { assets: [recorded("logs.zip", "application/zip", logs, "log")] },
-    );
-
-    const result = await writeDesignIndex(ticketDir, designDir, []);
-
-    expect(result).toEqual({ index: null, mockups: [], figma: [], spec: null, exports: [] });
-  });
-
-  test("ticket zips with no FOLDER/spec.yaml in a zip method or size yok does not unpack are left alone; passed with --zip they are refused", async () => {
-    const bzip2 = zipOf({ "logs/server.log": Buffer.from("boom") });
-    bzip2.writeUInt16LE(12, centralDirectory(bzip2) + 10);
-    const huge = declaring({ "dump/core": Buffer.from("x") }, [3 * 1024 ** 3]);
-    const list = png(1440);
-    arrange(
-      { "list.png": list, "logs.zip": bzip2, "dump.zip": huge },
-      {
-        assets: [
-          recorded("list.png", "image/png", list),
-          recorded("logs.zip", "application/zip", bzip2, "log"),
-          recorded("dump.zip", "application/zip", huge, "log"),
-        ],
-      },
-    );
-
-    const result = await writeDesignIndex(ticketDir, designDir, []);
-    const refused = await Promise.all(
-      ["logs.zip", "dump.zip"].map(async (name) =>
-        String(
-          await writeDesignIndex(null, designDir, [], [join(ticketDir, name)]).catch(
-            (e: unknown) => e,
-          ),
-        ),
-      ),
-    );
-
-    expect(tableRows()).toEqual(["|  | `design/list.png` | 1440 | attachment `list.png` |  |"]);
-    expect(result.exports).toEqual([]);
-    expect(refused.map((error) => error.includes("not a Figma design export"))).toEqual([
-      true,
-      true,
-    ]);
-  });
-
-  test("two zips that together declare more than 2 GiB are refused before either is written", async () => {
-    const big = (root: string) =>
-      declaring(
-        {
-          [`${root}/spec.yaml`]: Buffer.from(SPEC_YAML),
-          [`${root}/DEV_NOTES.md`]: Buffer.from("x"),
-        },
-        [SPEC_YAML.length, 1.5 * 1024 ** 3],
-      );
-    const [one, two] = [join(ticketDir, "one.zip"), join(ticketDir, "two.zip")];
-    writeFileSync(one, big("One"));
-    writeFileSync(two, big("Two"));
-
-    const refused = String(
-      await writeDesignIndex(null, designDir, [], [one, two]).catch((e: unknown) => e),
-    );
-
-    expect(refused).toContain("more than 2 GiB");
-    expect(existsSync(designDir)).toBe(false);
-  });
-
-  test("SC28: a zip from a plain prompt is indexed with no ticket, and format version 2 is refused naming the zip's spec.yaml, before any file is written", async () => {
-    const zipPath = join(ticketDir, "export.zip");
-    writeFileSync(zipPath, logoMakerZip());
-    const newerZip = join(ticketDir, "newer.zip");
-    writeFileSync(newerZip, logoMakerZip(2));
-    const newerDesignDir = join(ticketDir, "..", "newer-design");
-
-    const result = await writeDesignIndex(null, designDir, [], [zipPath]);
-    const refused = String(
-      await writeDesignIndex(null, newerDesignDir, [], [newerZip]).catch((e: unknown) => e),
-    );
-
-    expect(tableRows()).toEqual(LOGO_MAKER_ROWS);
-    expect(result.figma).toEqual([]);
-    expect(result.mockups).toEqual([]);
-    expect(refused).toContain(`${newerZip}: Logo-Maker/spec.yaml`);
-    expect(refused).toContain("format_version");
-    expect(existsSync(newerDesignDir)).toBe(false);
-  });
-});
-
-const SPEC_YAML = "conventions:\n  format_version: 1\nscreens: []\n";
-
-// fflate is the zip library the Figma plugin writes its zip with. Level 0 stores an entry and
-// any other level deflates it.
-const zipOf = (files: Record<string, Uint8Array | [Uint8Array, { level: 0 | 6 }]>): Buffer =>
-  Buffer.from(zipSync(files));
-
-// A zip holding ENTRIES in order, a path listed twice included, as zipSync cannot write.
-const zipOfEntries = (entries: readonly (readonly [string, Uint8Array])[]): Buffer => {
-  const chunks: Uint8Array[] = [];
-  const zip = new Zip((error, chunk) => {
-    if (error !== null) throw error;
-    chunks.push(chunk);
-  });
-  for (const [path, data] of entries) {
-    const entry = new ZipPassThrough(path);
-    zip.add(entry);
-    entry.push(data, true);
-  }
-  zip.end();
-  return Buffer.concat(chunks);
-};
-
-// The central directory starts at the offset its end record holds at byte 16.
-const centralDirectory = (zip: Buffer): number =>
-  zip.readUInt32LE(zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 16);
-
-// The zip of FILES whose central-directory records declare SIZES unpacked bytes, in order.
-const declaring = (
-  files: Record<string, Uint8Array | [Uint8Array, { level: 0 | 6 }]>,
-  sizes: readonly number[],
-): Buffer => {
-  const zip = zipOf(files);
-  const next = (offset: number): number =>
-    offset + 46 + zip.readUInt16LE(offset + 28) + zip.readUInt16LE(offset + 30);
-  sizes.reduce((offset, size) => {
-    zip.writeUInt32LE(size, offset + 24);
-    return next(offset);
-  }, centralDirectory(zip));
-  return zip;
-};
-
-describe("readZip", () => {
-  const spec = Buffer.from(SPEC_YAML);
-  const image = png(750);
-  const pluginZip = () =>
-    zipOf({
-      "Root/spec.yaml": [spec, { level: 6 }],
-      "Root/screens/001-A.png": [image, { level: 0 }],
-      "Root/assets/": new Uint8Array(0),
-    });
-
-  test("SC25: a deflated and a stored entry read back byte for byte with no directory entry; other bytes or an unknown method are refused", () => {
-    expect([...readZip(pluginZip())].map((e) => [e.path, e.data])).toEqual([
-      ["Root/spec.yaml", spec],
-      ["Root/screens/001-A.png", image],
-    ]);
-
-    expect(() => [...readZip(Buffer.from("not a zip"))]).toThrow("not a zip file");
-
-    const patched = pluginZip();
-    patched.writeUInt16LE(12, centralDirectory(patched) + 10);
-    expect(() => [...readZip(patched)]).toThrow("method 12");
-  });
-
-  test("entries are inflated one at a time, as they are read, so a zip is never held unpacked whole", () => {
-    const zip = declaring(
-      { "Root/spec.yaml": [spec, { level: 6 }], "Root/DEV_NOTES.md": Buffer.from("x".repeat(100)) },
-      [spec.length, 2],
-    );
-    const entries = readZip(zip);
-
-    expect(entries.next().value).toEqual({ path: "Root/spec.yaml", data: spec });
-    expect(() => entries.next()).toThrow("larger than 2 bytes");
-  });
-
-  test("a zip of 60,000 entries reads every one, not a stack overflow", () => {
-    const files = Object.fromEntries(
-      Array.from({ length: 60_000 }, (_, i) => [`Root/screens/${i}.png`, new Uint8Array([1])]),
-    );
-
-    expect([...readZip(zipOf(files))]).toHaveLength(60_000);
-  });
-});
-
-describe("writeDesignIndex with --zip", () => {
-  const spec = Buffer.from(SPEC_YAML);
-  const text = Buffer.from("x");
-
-  test("every kind of file the plugin writes is unpacked", async () => {
-    const files = [
-      "spec.yaml",
-      "DEV_NOTES.md",
-      "screens/001-A.png",
-      "assets/icons/x.svg",
-      ...["png", "jpg", "gif", "webp", "bin"].map((ext) => `assets/images/abc.${ext}`),
-    ];
-    const root = mkdtempSync(join(tmpdir(), "unpack-"));
-    const zipPath = join(root, "export.zip");
-    writeFileSync(
-      zipPath,
-      zipOf(Object.fromEntries(files.map((f) => [`Root/${f}`, f === "spec.yaml" ? spec : text]))),
-    );
-
-    await writeDesignIndex(null, join(root, "design"), [], [zipPath]);
-
-    expect(files.filter((f) => !existsSync(join(root, "design", "Root", f)))).toEqual([]);
-  });
-
-  const oversized = () =>
-    declaring(
-      { "Root/spec.yaml": spec, "Root/a.txt": text, "Root/b.txt": text },
-      [0xffffffff, 0xffffffff, 0xffffffff],
-    );
-
-  test.each([
-    [
-      "a path that climbs out",
-      () => zipOf({ "Root/spec.yaml": spec, "Root/../../evil.txt": text }),
-      "one folder of plain file names",
-    ],
-    [
-      "two top folders",
-      () => zipOf({ "A/spec.yaml": spec, "B/spec.yaml": spec }),
-      "one folder of plain file names",
-    ],
-    ["no spec.yaml", () => zipOf({ "Root/readme.txt": text }), "not a Figma design export"],
-    [
-      "a hidden file",
-      () => zipOf({ "Root/spec.yaml": spec, "Root/.hidden": text }),
-      "one folder of plain file names",
-    ],
-    [
-      "a CLAUDE.md a later agent could load",
-      () => zipOf({ "Root/spec.yaml": spec, "Root/CLAUDE.md": text }),
-      "holds only spec.yaml, DEV_NOTES.md",
-    ],
-    [
-      "a script among the images",
-      () => zipOf({ "Root/spec.yaml": spec, "Root/assets/images/run.sh": text }),
-      "holds only spec.yaml, DEV_NOTES.md",
-    ],
-    ["declared sizes past 2 GiB", oversized, "the zip unpacks to more than 2 GiB"],
-    ["no DEV_NOTES.md", () => zipOf({ "Root/spec.yaml": spec }), "Root/DEV_NOTES.md is missing"],
-    [
-      "a screen its spec.yaml names but does not hold",
-      () =>
-        zipOf({
-          "Root/spec.yaml": Buffer.from(
-            "conventions:\n  format_version: 1\nscreens:\n  - image: screens/001-A.png\n    size: [375, 812]\n",
-          ),
-          "Root/DEV_NOTES.md": text,
-        }),
-      "Root/screens/001-A.png: spec.yaml names this screen",
-    ],
-    [
-      "one path twice",
-      () =>
-        zipOfEntries([
-          ["Root/spec.yaml", spec],
-          ["Root/DEV_NOTES.md", text],
-          ["Root/DEV_NOTES.md", Buffer.from("other")],
-        ]),
-      "Root/DEV_NOTES.md: the zip holds this path twice",
-    ],
-    [
-      "three 1 GiB entries, each under the cap alone",
-      () =>
-        declaring({ "Root/spec.yaml": spec, "Root/a.txt": text, "Root/b.txt": text }, [
-          1024 ** 3,
-          1024 ** 3,
-          1024 ** 3,
-        ]),
-      "the zip unpacks to more than 2 GiB",
-    ],
-    [
-      "a deflated entry that inflates past its declared size",
-      () =>
-        declaring({ "Root/spec.yaml": spec, "Root/DEV_NOTES.md": Buffer.from("x".repeat(100)) }, [
-          spec.length,
-          2,
-        ]),
-      "larger than 2 bytes",
-    ],
-    [
-      "a stored entry declaring more bytes than it holds",
-      () =>
-        declaring({ "Root/spec.yaml": spec, "Root/screens/a.png": [png(10), { level: 0 }] }, [
-          spec.length,
-          1_000_000,
-        ]),
-      "a stored entry's sizes differ",
-    ],
-  ])(
-    "SC26: a zip with %s is refused, naming the zip, and nothing is written",
-    async (_, build, reason) => {
-      const root = mkdtempSync(join(tmpdir(), "unpack-"));
-      const zipPath = join(root, "export.zip");
-      writeFileSync(zipPath, build());
-      const designDir = join(root, "run", "design");
-      mkdirSync(designDir, { recursive: true });
-
-      const error = await writeDesignIndex(null, designDir, [], [zipPath]).catch((e: unknown) => e);
-
-      expect(String(error)).toContain(zipPath);
-      expect(String(error)).toContain(reason);
-      expect(readdirSync(designDir)).toEqual([]);
-      expect(readdirSync(root).sort()).toEqual(["export.zip", "run"]);
-      expect(readdirSync(join(root, "run"))).toEqual(["design"]);
-    },
-  );
 });
 
 describe("assertPublic", () => {
@@ -1348,46 +775,30 @@ describe("yok orchestrate skill run ticket-fetcher.design", () => {
       mockups: [],
       figma: [],
       spec: null,
-      exports: [],
     });
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain("usage:");
   });
+});
 
-  test("SC30: design takes --zip with or without a ticket folder, refuses one folder with no zip, and names a missing zip", () => {
-    const root = mkdtempSync(join(tmpdir(), "design-cli-"));
+describe("yok orchestrate skill run ticket-fetcher.unzip", () => {
+  test("unzip ZIP DIR prints the folder and its files and exits 0; a missing DIR prints the usage and exits 1", () => {
+    const root = mkdtempSync(join(tmpdir(), "unzip-cli-"));
     const zipPath = join(root, "export.zip");
-    writeFileSync(zipPath, logoMakerZip());
-    const ticketDir = join(root, "ticket");
-    mkdirSync(ticketDir);
-    writeFileSync(join(ticketDir, "list.png"), png(1440));
-    writeFileSync(
-      join(ticketDir, "ticket.json"),
-      JSON.stringify(ticket({ assets: [asset("list.png", "image/png")] })),
-    );
-    const [promptDesign, ticketDesign] = [join(root, "prompt-design"), join(root, "ticket-design")];
-    const run = (...args: readonly string[]) =>
-      runSkillScript("ticket-fetcher.design", ["design", ...args]);
+    writeFileSync(zipPath, zipOf(EXPORT_FILES));
+    const dir = join(root, "out");
 
-    const zipOnly = run(promptDesign, "--zip", zipPath);
-    const noZip = run(promptDesign);
-    const withTicket = run(ticketDir, ticketDesign, "--zip", zipPath);
-    const missing = run(join(root, "missing-design"), "--zip", join(root, "missing.zip"));
+    const passed = runSkillScript("ticket-fetcher.unzip", ["unzip", zipPath, dir]);
+    const failed = runSkillScript("ticket-fetcher.unzip", ["unzip", zipPath]);
 
-    expect(zipOnly.status).toBe(0);
-    expect(JSON.parse(zipOnly.stdout).exports).toEqual([
-      join(promptDesign, "Logo-Maker", "spec.yaml"),
-    ]);
-    expect(noZip.status).toBe(1);
-    expect(noZip.stderr).toContain("usage:");
-    expect(withTicket.status).toBe(0);
-    expect(
-      readFileSync(join(ticketDesign, "INDEX.md"), "utf8")
-        .split("\n")
-        .filter((line) => line.startsWith("|  |")),
-    ).toEqual(["|  | `design/list.png` | 1440 | attachment `list.png` |  |", ...LOGO_MAKER_ROWS]);
-    expect(missing.status).toBe(1);
-    expect(missing.stderr).toContain("missing.zip");
+    expect(passed.status).toBe(0);
+    expect(JSON.parse(passed.stdout)).toEqual({
+      dir,
+      files: expect.arrayContaining(Object.keys(EXPORT_FILES)),
+      skipped: [],
+    });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("usage:");
   });
 });
 
