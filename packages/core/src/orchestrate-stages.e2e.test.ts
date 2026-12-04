@@ -641,14 +641,15 @@ describe("SC26: orchestrate statusline", () => {
     );
   });
 
-  test("SC14, SC17: --run-id prints the running node of that run with empty stdin and no YOK_RUN_ID", async () => {
+  test("SC14, SC17: --run-id prints the running node of that run with empty stdin and no YOK_RUN_ID, in tmux styles", async () => {
     const { repo, home } = await runWithRunningNode();
 
     const result = orchestrate(repo, home, ["statusline", "--run-id", "r-1"], {}, "");
 
     expect(result.code).toBe(0);
-    expect(stripVTControlCharacters(result.stdout)).toMatch(
-      /^yok feat-x ▸ design \[░░░░░░░░░░\] 0\/2 · \d+s\n$/,
+    expect(result.stdout).not.toContain("\x1b");
+    expect(result.stdout).toMatch(
+      /^yok feat-x ▸ #\[fg=green\]design#\[default\] \[░░░░░░░░░░\] 0\/2 · \d+s\n$/,
     );
   });
 

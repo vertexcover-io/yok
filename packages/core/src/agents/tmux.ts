@@ -142,10 +142,12 @@ const showStatusLine = async (
   const options: readonly (readonly [string, string])[] = [
     ["status", "on"],
     ["status-interval", "5"],
+    // tmux's default bar is green, which would hide the status line's green text
+    ["status-style", "bg=colour236,fg=colour250"],
     ["status-right-length", "120"],
     ["status-right", `#(${command.map(shellQuote).join(" ")})`],
   ];
-  // A lone ";" argument separates tmux commands, so all four go in one tmux call.
+  // A lone ";" argument separates tmux commands, so they all go in one tmux call.
   const commands = options.flatMap(([name, value], i) => [
     ...(i === 0 ? [] : [";"]),
     ...["set-option", "-t", target, name, value],

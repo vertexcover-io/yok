@@ -432,11 +432,12 @@ export const continueWorkflow: StopHandler = { name: "continue-workflow", run: r
 const PUSH = /(?:^|[\s;&|(])git\s+(?:-[Cc]\s+\S+\s+|-\S+\s+)*push\b/;
 // the command learn runs last, which marks everything said so far as looked at
 const LEARN_MARK = /\bemit\s+learning\.reviewed\b/;
-const LEARN_OFFER =
+// pi loads yok's skills with --skill, so it invokes them as /skill:NAME, not through the plugin.
+const learnOffer = (agent: AgentType): string =>
   "You pushed changes after the run's PR was created. If nothing the user said since the last " +
   "learning session corrected you, reply only with: No new learnings from your messages. Otherwise ask the user one question: " +
   "start a learning session now, from their corrections since the last one? If they say yes, run " +
-  `the learn skill (/yok:learn) with trigger auto. If they say no, end your turn. ${ASK_RULE}`;
+  `the learn skill (${agent === "pi" ? "/skill:learn" : "/yok:learn"}) with trigger auto. If they say no, end your turn. ${ASK_RULE}`;
 // With interaction off, the question guard lets only the offer's question through.
 const LEARN_OFFER_UNATTENDED =
   " This run's interaction policy is off: only this one question may use the question tool. Ask " +
@@ -510,7 +511,7 @@ const runLearnOffer = async (input: StopInput, deps: HookDeps): Promise<HookRepl
       return ALLOW;
     }
     const unattended = policies.interaction ? "" : LEARN_OFFER_UNATTENDED;
-    return { kind: "continue", message: LEARN_OFFER + unattended };
+    return { kind: "continue", message: learnOffer(input.agent) + unattended };
   } catch (error) {
     deps.log.error({ err: error }, "learn not offered: the offer check failed");
     return ALLOW;
@@ -519,7 +520,7 @@ const runLearnOffer = async (input: StopInput, deps: HookDeps): Promise<HookRepl
 
 // Runs when the agent finishes a reply. If the run's `pr` stage has completed, the agent ran
 // `git push` since the user's last message, and that message came after the last learning
-// session, it sends the agent LEARN_OFFER. The agent asks the user if it can start a learning
+// session, it sends the agent learnOffer. The agent asks the user if it can start a learning
 // session only if there are user corrections since the previous learning session.
 export const offerLearn: StopHandler = { name: "offer-learn", run: runLearnOffer };
 
