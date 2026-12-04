@@ -22,6 +22,7 @@ import {
   isIconShape,
   opacityOf,
   round,
+  stableSvgIds,
   toHex,
 } from "./rules.ts";
 
@@ -805,6 +806,7 @@ const drawIcon = (node: SceneNode): Promise<string | null> =>
   node
     .exportAsync({ format: "SVG_STRING" })
     .catch(() => node.exportAsync({ format: "SVG_STRING", useAbsoluteBounds: true }))
+    .then(stableSvgIds)
     .catch(() => null);
 
 const readSvg = async (node: SceneNode, context: Context): Promise<Pick<Node, "svg">> => {

@@ -7,6 +7,7 @@ import {
   isIconShape,
   opacityOf,
   type ShapeLike,
+  stableSvgIds,
   toHex,
 } from "./rules.ts";
 
@@ -102,5 +103,35 @@ describe("SC19: a Dev_Note is recognized by its name or text", () => {
     ["another word", "Notes", false],
   ])("%s: %p is a note: %p", (_case, text, expected) => {
     expect(isDevNote(text)).toBe(expected);
+  });
+});
+
+describe("stableSvgIds", () => {
+  const drawing = (node: string) =>
+    `<svg><g clip-path="url(#clip0_${node})"><path fill="url(#paint0_linear_${node})" filter="url(#filter0_${node})"/></g><defs><filter id="filter0_${node}"/><linearGradient id="paint0_linear_${node}"/><clipPath id="clip0_${node}"><use href="#paint0_linear_${node}" xlink:href="#clip0_${node}"/></clipPath></defs></svg>`;
+
+  test("two drawings that differ only by the node ids Figma embeds become the same text", () => {
+    expect(stableSvgIds(drawing("335_15816"))).toBe(stableSvgIds(drawing("12_7")));
+  });
+
+  test("names each id by first appearance and rewrites every reference to it", () => {
+    expect(stableSvgIds(drawing("1_2"))).toBe(
+      '<svg><g clip-path="url(#i0)"><path fill="url(#i1)" filter="url(#i2)"/></g><defs><filter id="i2"/><linearGradient id="i1"/><clipPath id="i0"><use href="#i1" xlink:href="#i0"/></clipPath></defs></svg>',
+    );
+  });
+
+  test("leaves an SVG without ids as it is", () => {
+    const plain = '<svg viewBox="0 0 24 24"><path d="M0 0h24" fill="#000"/></svg>';
+    expect(stableSvgIds(plain)).toBe(plain);
+  });
+
+  test("does not mangle an id that is a prefix of another", () => {
+    expect(
+      stableSvgIds(
+        '<svg><path fill="url(#a_10)" stroke="url(#a_1)"/><linearGradient id="a_1"/><linearGradient id="a_10"/></svg>',
+      ),
+    ).toBe(
+      '<svg><path fill="url(#i0)" stroke="url(#i1)"/><linearGradient id="i1"/><linearGradient id="i0"/></svg>',
+    );
   });
 });

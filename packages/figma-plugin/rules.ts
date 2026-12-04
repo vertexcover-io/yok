@@ -89,3 +89,23 @@ export const isIconShape = (node: ShapeLike): boolean => {
 
 // The team's convention for a note written on the canvas (design D3).
 export const isDevNote = (text: string): boolean => /^dev_note/i.test(text.trim());
+
+// An id an SVG defines, or a reference to one: `id="x"`, `url(#x)`, `href="#x"` (`xlink:` too).
+const SVG_ID = /(\bid="|url\(#|href="#)([^")]+)/g;
+
+// Figma's SVG export puts the layer's node id in every id it defines (`paint0_linear_335_15816`),
+// so the same drawing on two layers reads as two. Each defined id becomes `i0`, `i1`, … in order
+// of first mention, references with it, in one pass so no id is matched inside a longer one.
+export const stableSvgIds = (svg: string): string => {
+  const mentions = Array.from(svg.matchAll(SVG_ID), ([, kind, id]) => ({ kind, id }));
+  const defined = new Set(mentions.filter(({ kind }) => kind === 'id="').map(({ id }) => id));
+  const names = new Map(
+    [...new Set(mentions.map(({ id }) => id))]
+      .filter((id) => defined.has(id))
+      .map((id, index) => [id, `i${index}`]),
+  );
+  return svg.replace(SVG_ID, (whole, kind: string, id: string) => {
+    const name = names.get(id);
+    return name === undefined ? whole : `${kind}${name}`;
+  });
+};

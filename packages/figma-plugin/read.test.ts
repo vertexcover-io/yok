@@ -908,7 +908,7 @@ test("a layer's strokes, gradient, constraints, opacity, rotation, raw shadow an
   });
 });
 
-const svgOf = (id: string) => async () => `<svg id="${id}"/>`;
+const svgOf = (id: string) => async () => `<svg data-node="${id}"/>`;
 const vector = (id: string, props: Record<string, unknown> = {}) =>
   fake({ id, type: "VECTOR", name: "Path", exportAsync: svgOf(id), ...props });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -951,10 +951,10 @@ test("SC16: icons are written once per source after their screen's PNG, named af
 
   expect([...exported.files].filter(([path]) => !path.endsWith(".json"))).toEqual([
     ["screens/1-1.png", new Uint8Array([1])],
-    ["icons/1-2.svg", '<svg id="1:2"/>'],
-    ["icons/1-4.svg", '<svg id="1:4"/>'],
+    ["icons/1-2.svg", '<svg data-node="1:2"/>'],
+    ["icons/1-4.svg", '<svg data-node="1:4"/>'],
     ["screens/2-1.png", new Uint8Array([1])],
-    ["icons/2-2.svg", '<svg id="2:2"/>'],
+    ["icons/2-2.svg", '<svg data-node="2:2"/>'],
     ["images/abc.png", PNG],
   ]);
   expect(
@@ -1171,7 +1171,7 @@ test("an icon Figma cannot draw where it sits: a clipped one is drawn whole, one
       name: "Clipped",
       exportAsync: async (settings: { useAbsoluteBounds?: boolean }) => {
         if (settings.useAbsoluteBounds !== true) throw undrawable;
-        return '<svg id="1:2"/>';
+        return '<svg data-node="1:2"/>';
       },
     },
     [vector("1:2a")],
@@ -1561,6 +1561,29 @@ test("separate layers that draw the same SVG share one icon file", async () => {
   ]);
   expect([...exported.files.keys()].filter((path) => path.endsWith(".svg"))).toEqual([
     "icons/1-2.svg",
+  ]);
+});
+
+test("layers whose SVGs differ only by the node ids Figma embeds share one icon file", async () => {
+  const fade = (id: string) => {
+    const node = id.replace(":", "_");
+    return fake({
+      id,
+      type: "VECTOR",
+      name: "Fade",
+      exportAsync: async () =>
+        `<svg><path fill="url(#paint0_linear_${node})"/><linearGradient id="paint0_linear_${node}"/></svg>`,
+    });
+  };
+
+  const exported = await run(oneFile([screen("1:1", [fade("1:2")]), screen("2:1", [fade("2:2")])]));
+
+  expect(Object.values(exported.nodes).map((tree) => tree.children?.[0]?.svg)).toEqual([
+    "icons/1-2.svg",
+    "icons/1-2.svg",
+  ]);
+  expect([...exported.files].filter(([path]) => path.endsWith(".svg"))).toEqual([
+    ["icons/1-2.svg", '<svg><path fill="url(#i0)"/><linearGradient id="i0"/></svg>'],
   ]);
 });
 
