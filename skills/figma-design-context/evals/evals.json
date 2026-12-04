@@ -21,17 +21,16 @@
       "id": 2,
       "name": "notes-placed-and-quoted",
       "prompt": "Build the design spec from this Figma export so the coding agent knows what the designer noted: EXPORT.zip",
-      "expected_output": "spec.yaml whose notes section holds every note word for word with its placement and evidence",
+      "expected_output": "spec.yaml with each note's words once, as a dev_note on the part it describes or in api",
       "files": [],
       "expectations": [
-        "spec.yaml notes holds every note in notes.json, text identical to the export",
-        "each placed note names its screen or component in `on` and its evidence in `because`",
-        "the screen or component a note is placed on carries the note in its dev_note",
-        "service calls, prompts, errors and timings the notes describe appear in the behaviour section"
+        "every line of every note in notes.json appears word for word in exactly one dev_note or api entry",
+        "each dev_note sits on the most specific screen, state, element, action or component its note describes",
+        "service calls, prompts, errors and timings the notes describe appear in api, and the part they apply to points to the api key"
       ],
       "anti_expectations": [
         "notes paraphrased or summarised in place of their text",
-        "a separate DEV_NOTES.md file in place of the notes section"
+        "a separate notes list, DEV_NOTES.md, or a note's words repeated in two places"
       ]
     },
     {
@@ -44,7 +43,7 @@
         "every colour, size and font value in properties matches the export's styles, variables or layer values, or is marked approx: true",
         "every $GROUP.NAME reference and every use: names an entry that exists",
         "every icon and image the screens show has an assets entry whose file is in OUT/assets",
-        "open_questions lists contradictions found between frames or notes"
+        "spec.yaml has the sections meta, conventions, properties, assets, components, screens, flows and api in that order, and no open_questions"
       ],
       "anti_expectations": [
         "rounded or guessed values without approx: true",

@@ -12,7 +12,10 @@ import sys
 
 import yaml
 
-SECTIONS = ("meta", "conventions", "properties", "assets", "components", "screens", "notes", "open_questions")
+REQUIRED = ("meta", "conventions", "properties", "assets", "components", "screens", "flows")
+SECTIONS = ("meta", "conventions", "properties", "assets", "components", "screens", "integrations", "flows", "api")
+LABEL = re.compile(r"^\s*Dev_Note\s*:?\s*", re.IGNORECASE)
+NOTE_LINE_WORDS = 3
 REF = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]+)")
 
 
@@ -38,6 +41,22 @@ def strings(value):
             yield from strings(child)
 
 
+def squash(text):
+    return " ".join(text.split())
+
+
+def note_lines(text):
+    """The lines of a note worth finding, its Dev_Note label dropped and its spacing collapsed."""
+    lines = (squash(LABEL.sub("", line)) for line in re.split(r"[\n\u2028\u2029]", text))
+    return [line for line in lines if len(line.split()) >= NOTE_LINE_WORDS]
+
+
+def note_homes(spec):
+    """Every string a note's words may live in: each dev_note, and each string under api."""
+    homes = [squash(v) for _, key, v in walk(spec) if key == "dev_note" and isinstance(v, str)]
+    return homes + [squash(v) for v in strings(spec.get("api"))]
+
+
 def load_json(path):
     with open(path, encoding="utf-8") as handle:
         return json.load(handle)
@@ -52,14 +71,17 @@ def check(out, export):
         return [f"spec.yaml does not load: {error}"]
     if not isinstance(spec, dict):
         return ["spec.yaml is not a mapping"]
-    problems += [f"spec.yaml has no `{s}` section" for s in SECTIONS if s not in spec]
+    problems += [f"spec.yaml has no `{s}` section" for s in REQUIRED if s not in spec]
+    problems += [f"spec.yaml has a `{s}` section the format does not define" for s in spec if s not in SECTIONS]
+    # conventions describes the syntax in prose, so its placeholders are not references.
+    body = {k: v for k, v in spec.items() if k != "conventions"}
 
     properties = spec.get("properties") or {}
     assets = spec.get("assets") or {}
     targets = {group: set((properties.get(group) or {}).keys()) for group in properties}
     targets["icons"] = set((assets.get("icons") or {}).keys())
     targets["images"] = set((assets.get("images") or {}).keys())
-    for text in strings(spec):
+    for text in strings(body):
         for group, name in REF.findall(text):
             if group not in targets:
                 problems.append(f"${group}.{name}: no group `{group}` in properties or assets")
@@ -67,11 +89,11 @@ def check(out, export):
                 problems.append(f"${group}.{name}: no such entry")
 
     components = set((spec.get("components") or {}).keys())
-    for path, key, value in walk(spec):
+    for path, key, value in walk(body):
         if key == "use" and isinstance(value, str) and value not in components:
             problems.append(f"{path}: use `{value}` names no component")
 
-    framed = set()
+    framed = {}
     frame_files = set()
     for path, key, value in walk(spec):
         if key != "frames" or not isinstance(value, list):
@@ -80,7 +102,10 @@ def check(out, export):
             if not isinstance(frame, dict) or not {"file", "node", "size", "shows"} <= frame.keys():
                 problems.append(f"{path}.frames[{i}]: needs file, node, size and shows")
                 continue
-            framed.add(str(frame["node"]))
+            node = str(frame["node"])
+            if node in framed:
+                problems.append(f"frame {node} is in two frames lists: {framed[node]} and {path}")
+            framed[node] = path
             frame_files.add(frame["file"])
             if not os.path.isfile(os.path.join(out, frame["file"])):
                 problems.append(f"{path}.frames[{i}]: {frame['file']} is missing")
@@ -106,14 +131,14 @@ def check(out, export):
             if f"assets/{group}/{name}" not in listed:
                 problems.append(f"assets/{group}/{name} is in no assets.{group} entry")
 
-    notes = load_json(os.path.join(export, "notes.json"))["notes"]
-    written = {str(n.get("id")): n for n in spec.get("notes") or [] if isinstance(n, dict)}
-    for note in notes:
-        entry = written.get(note["id"])
-        if entry is None:
-            problems.append(f"note {note['id']} is not in spec.yaml notes")
-        elif entry.get("text") != note["text"]:
-            problems.append(f"note {note['id']}: text differs from the export")
+    homes = note_homes(spec)
+    for note in load_json(os.path.join(export, "notes.json"))["notes"]:
+        for line in note_lines(note["text"]):
+            found = sum(1 for home in homes if line in home)
+            if found == 0:
+                problems.append(f"note {note['id']}: \"{line[:60]}\" is in no dev_note or api entry")
+            elif found > 1:
+                problems.append(f"note {note['id']}: \"{line[:60]}\" is written in {found} places")
     return problems
 
 

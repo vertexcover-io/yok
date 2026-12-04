@@ -4,15 +4,18 @@
   score.py OUT_DIR REFERENCE_DIR [--frames NODE,...]
 
 Prints JSON: frame coverage, colour, typography and radius overlap, screen, component, `use`,
-`approx` and open question counts, the share of literal values in screens and components, and
-how many notes are placed and word for word. `--frames` keeps only the screens and components
+`approx` and `dev_note` counts, the share of literal values in screens and components, and how
+many of the reference's dev_notes the written spec holds word for word. `--frames` keeps only the screens and components
 whose frames include one of those nodes, in both specs. Needs PyYAML.
 """
 import json
+import re
 import os
 import sys
 
 import yaml
+
+from check_spec import note_homes, squash
 
 
 def load(folder):
@@ -63,10 +66,29 @@ def colours(spec):
     return found
 
 
+WEIGHTS = {"thin": 100, "hairline": 100, "extralight": 200, "ultralight": 200, "light": 300, "regular": 400,
+           "normal": 400, "book": 400, "medium": 500, "semibold": 600, "demibold": 600, "bold": 700,
+           "extrabold": 800, "ultrabold": 800, "heavy": 900, "black": 900}
+
+
+def weight(value):
+    """A weight as its number, whether written as 600 or as a name such as Semi Bold."""
+    if isinstance(value, (int, float)):
+        return int(value)
+    return WEIGHTS.get(re.sub(r"[^a-z]", "", str(value).lower()), str(value).lower())
+
+
+def size(value):
+    try:
+        return round(float(value), 2)
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def typography(spec):
     group = (spec.get("properties") or {}).get("typography") or {}
     styles = [group] + [v for _, v in walk(group)]
-    return {(str(s["fontFamily"]), str(s.get("fontWeight")), str(s.get("fontSize")))
+    return {(str(s["fontFamily"]), weight(s.get("fontWeight")), size(s.get("fontSize")))
             for s in styles if isinstance(s, dict) and "fontFamily" in s}
 
 
@@ -96,16 +118,15 @@ def counts(spec, screens, components):
     return {"screens": len(screens), "components": len(components),
             "use": sum(1 for part in parts for key, _ in walk(part) if key == "use"),
             "approx": sum(1 for key, _ in walk(spec) if key == "approx"),
-            "open_questions": len(spec.get("open_questions") or [])}
+            "dev_notes": sum(1 for key, _ in walk(spec) if key == "dev_note")}
 
 
 def notes(out, reference):
-    mine = {str(n.get("id")): n for n in out.get("notes") or [] if isinstance(n, dict)}
-    theirs = {str(n.get("id")): n for n in reference.get("notes") or [] if isinstance(n, dict)}
-    return {"reference": len(theirs), "out": len(mine),
-            "placed": sum(1 for n in mine.values() if n.get("on")),
-            "word_for_word": sum(1 for i, n in theirs.items() if i in mine and mine[i].get("text") == n.get("text")),
-            "same_place": sum(1 for i, n in theirs.items() if i in mine and n.get("on") and mine[i].get("on") == n.get("on"))}
+    """How many of the reference's dev_note texts the written spec holds word for word."""
+    theirs = [squash(v) for key, v in walk(reference) if key == "dev_note" and isinstance(v, str)]
+    mine = note_homes(out)
+    held = sum(1 for text in theirs if any(text in home or home in text for home in mine if home))
+    return {"reference": len(theirs), "held": held}
 
 
 def score(out_dir, reference_dir, only=frozenset()):

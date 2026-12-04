@@ -1,9 +1,9 @@
 # figma-design-context
 
 Turns the zip the "Export designs for yok" Figma plugin saves into the design context a coding
-agent builds from: one `spec.yaml` naming every screen, state, component, property and asset,
-with each designer note placed and quoted, the open questions listed, and the screen images and
-assets beside it, zipped.
+agent builds from: one `spec.yaml`, in the same shape as a hand-written UI spec, naming every
+screen, state, component, property, asset, flow and service call, with each designer note on the
+part it describes, and the screen images and assets beside it, zipped.
 
 ## When it runs
 
@@ -22,7 +22,7 @@ Give it the export zip, and say the platform the UI is built for if the reposito
 3. Places each note on the screen or component it describes, with the evidence, and orders the
    screens into flows.
 4. Reads each screen's layers and writes `spec.yaml`: properties, assets, components, screens,
-   behaviour, notes and open questions.
+   integrations, flows and api, with each note's words in one place.
 5. Checks the folder against the export with `scripts/check_spec.py` and zips it.
 
 The export's format is in `references/figma-export.md`; the spec's format is in

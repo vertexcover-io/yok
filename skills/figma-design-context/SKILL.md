@@ -2,8 +2,8 @@
 name: figma-design-context
 description: >
   Turn a Figma export into the design context a coding agent builds from: one spec.yaml that
-  names every screen, state, component, property and asset, places each designer note, and lists
-  open questions, with the screen images and assets beside it, zipped. Use it whenever a Figma
+  names every screen, state, component, property, asset, flow and service call, with each
+  designer note on the part it describes, and the screen images and assets beside it, zipped. Use it whenever a Figma
   export zip from the "Export designs for yok" plugin arrives, when a ticket or prompt brings a
   Figma design to build, or when someone asks for a design spec, UI spec or design handoff.
 ---
@@ -11,8 +11,8 @@ description: >
 # Figma design context
 
 Write the **design context** for one Figma file: a folder an agent reads to build the UI
-faithfully, and a zip of it. Everything in it is either an **exact** value read from the
-export, or a **judgement** you made from the export with its **evidence** written beside it.
+faithfully, and a zip of it. Every value in it is **exact**, read from the export; every name,
+grouping and placement is your **judgement** from the export; and every fact appears **once**.
 
 ## Input
 
@@ -51,16 +51,18 @@ screen one **role**:
 
 Done when every screen in the manifest has a role and every state names its screen.
 
-## 3. Link notes and flows
+## 3. Place notes and order flows
 
-Place every note in `notes.json` on the screen or component it describes. Weigh the evidence in
-this order: the note sits inside a screen; it is an annotation on a layer; what its text names
-matches what a screen shows; it sits nearest a screen on the canvas, as the index measures.
-Write the strongest evidence as the note's `because`. A note that fits nothing stays unplaced.
+Decide where each note in `notes.json` belongs: the most specific screen, state, element,
+action or component it describes. Weigh the evidence in this order: the note sits inside a
+screen; it is an annotation on a layer; what its text names matches what a screen shows; it sits
+nearest a screen on the same page, as the index measures. A note that applies to several screens
+belongs to the component they share, or to the screen where that flow starts. A note about
+service calls, prompts, fields, errors or timings belongs in `api`, with its place pointing there.
 
 Then order the screens into **flows**: prototype reactions first, then what notes say leads
-where, then the canvas order of the screens and states. Done when every note is placed or
-unplaced with a reason, and every screen has its place in a flow or stands alone.
+where, then the canvas order of the screens and states. Done when every note has its one place
+and every screen has its place in a flow.
 
 ## 4. Read the layers and draft
 
@@ -80,20 +82,18 @@ rather than an outline gets `approx: true`. Done when every screen and state has
 ## 5. Write spec.yaml
 
 Assemble `OUT/spec.yaml` from the drafts in spec-format's section order, with property keys in
-PLATFORM's vocabulary:
+PLATFORM's vocabulary, gathering each section from every draft before moving to the next:
 
 1. **properties:** every Figma style and variable the screens use, named by its role, then every
    repeated raw value a component or screen relies on.
 2. **assets:** every icon and image the screens show, named by what it shows.
-3. **components:** every UI piece found on more than one screen, or named by a note, with its
-   states.
-4. **screens:** every screen from step 2, with its frames, children, states and actions from
-   step 3.
-5. **behaviour:** everything the notes and frames say about services, data, errors, timings and
-   limits.
-6. **notes:** every note, word for word, with its placement.
-7. **open_questions:** every gap, contradiction and doubt met along the way.
-8. **meta** and **conventions:** last, so they describe the file as written.
+3. **components:** every UI piece found on more than one screen, with its states.
+4. **screens:** every screen from step 2, with its frames, children, states and actions.
+5. **integrations:** the changes the design makes to existing app screens shown for context.
+6. **flows:** the flows from step 3.
+7. **api:** the service calls, prompts, fields, errors and timings the notes describe.
+8. **dev_note:** each note's words in the one place step 3 gave it.
+9. **header, meta and conventions:** last, so they describe the file as written.
 
 Copy each screen image a `frames` entry uses into `OUT/screens/`, and each asset an entry names
 into `OUT/assets/icons/` or `OUT/assets/images/`, under the file names the spec gives them.
@@ -106,5 +106,5 @@ python3 scripts/check_spec.py OUT EXPORT_DIR
 
 It needs PyYAML; install it with `python3 -m pip install pyyaml` when the import fails. Fix every
 problem it prints and run it again until it prints `ok`. Then zip OUT into `OUT.zip`
-with the folder at the zip's root, and reply with both paths and the counts of screens,
-components, notes placed, notes unplaced and open questions.
+with the folder at the zip's root, and reply with both paths and the counts of screens, states,
+components, properties and dev_notes.

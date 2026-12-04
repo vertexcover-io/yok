@@ -19,11 +19,11 @@ REFERENCE = {
                             "props": {"background": "$colors.ink", "cornerRadius": "$radius.card"}}},
     "screens": {
         "home": {"frames": [{"file": "a", "node": "1:1", "size": "1x1", "shows": "home"}],
-                 "children": {"a": {"use": "card"}, "b": {"use": "card"}}, "props": {"background": "$colors.ink"}},
+                 "children": {"a": {"use": "card", "dev_note": "call api first"}, "b": {"use": "card"}},
+                 "props": {"background": "$colors.ink"}, "dev_note": "tap opens detail"},
         "detail": {"frames": [{"file": "b", "node": "2:1", "size": "1x1", "shows": "detail"}],
                    "states": {"empty": {"frames": [{"file": "c", "node": "2:9", "size": "1x1", "shows": "empty"}]}}}},
-    "notes": [{"id": "3:1", "on": "home", "text": "Dev_Note : call api"}, {"id": "3:2", "on": "detail", "text": "Dev_Note : two"}],
-    "open_questions": ["a", "b", "c"],
+    "api": {"start": "call api first"},
     "flows": {"extra": "sections the format does not have are ignored"},
 }
 OUT = {
@@ -35,8 +35,7 @@ OUT = {
         "home": {"frames": [{"file": "a", "node": "1:1", "size": "1x1", "shows": "home"}],
                  "children": {"a": {"use": "card", "props": {"width": 100, "color": "#FFFFFF"}}},
                  "props": {"background": "$colors.white", "height": {"value": 40, "approx": True}}}},
-    "notes": [{"id": "3:1", "on": "home", "text": "Dev_Note : call api"}, {"id": "3:2", "on": None, "text": "Dev_Note : 2"}],
-    "open_questions": ["a"],
+    "api": {"start": "call api first"},
 }
 
 
@@ -60,16 +59,16 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(self.result["typography"]["shared"], 1)
         self.assertEqual(self.result["radius"], {"reference": 2, "out": 2, "shared": 1, "recall": 0.5, "precision": 0.5})
 
-    def test_counts_screens_components_use_approx_and_open_questions(self):
-        self.assertEqual(self.result["counts"]["out"], {"screens": 1, "components": 0, "use": 1, "approx": 1, "open_questions": 1})
-        self.assertEqual(self.result["counts"]["reference"], {"screens": 2, "components": 1, "use": 2, "approx": 0, "open_questions": 3})
+    def test_counts_screens_components_use_approx_and_dev_notes(self):
+        self.assertEqual(self.result["counts"]["out"], {"screens": 1, "components": 0, "use": 1, "approx": 1, "dev_notes": 0})
+        self.assertEqual(self.result["counts"]["reference"], {"screens": 2, "components": 1, "use": 2, "approx": 0, "dev_notes": 2})
 
     def test_literal_ratio_counts_prop_values_that_are_not_refs(self):
         self.assertEqual(self.result["literals"]["out"], {"literal": 3, "ref": 1, "ratio": 0.75})
         self.assertEqual(self.result["literals"]["reference"], {"literal": 0, "ref": 3, "ratio": 0.0})
 
-    def test_notes_are_scored_for_placement_and_exact_text(self):
-        self.assertEqual(self.result["notes"], {"reference": 2, "out": 2, "placed": 1, "word_for_word": 1, "same_place": 1})
+    def test_a_reference_dev_note_counts_as_held_when_the_spec_has_its_words_in_a_dev_note_or_api(self):
+        self.assertEqual(self.result["notes"], {"reference": 2, "held": 1})
 
     def test_frames_option_keeps_only_entries_showing_those_nodes(self):
         result = score.score(self.out, self.reference, frozenset({"2:9"}))
@@ -86,3 +85,9 @@ class ScoreTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeightTest(unittest.TestCase):
+    def test_a_weight_written_as_a_number_or_a_name_is_the_same_weight(self):
+        for name, number in (("semibold", 600), ("Semi Bold", 600), ("Regular", 400), ("bold", 700), (500, 500)):
+            self.assertEqual(score.weight(name), number)
