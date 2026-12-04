@@ -351,8 +351,9 @@ const start = (): void => {
     view = "ready";
     byId("took", HTMLElement).textContent = `· ${formatDuration(Date.now() - startedAt)}`;
     byId("file-name", HTMLElement).textContent = name;
-    byId("file-meta", HTMLElement).textContent =
-      `${formatBytes(chunks.reduce((sum, chunk) => sum + chunk.length, 0))} · saved to your downloads`;
+    byId("file-meta", HTMLElement).textContent = formatBytes(
+      chunks.reduce((sum, chunk) => sum + chunk.length, 0),
+    );
     byId("counts", HTMLElement).replaceChildren(
       ...summarize(message.spec).flatMap(([label, value]) => [
         make("dt", { textContent: label }),

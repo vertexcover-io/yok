@@ -509,7 +509,7 @@ describe("dist/ui.html in a browser", () => {
       "Logo-Maker/spec.yaml",
     ]);
     expect(await text("#file-name")).toBe("Logo-Maker-2026-12-03.zip");
-    expect(await text("#file-meta")).toMatch(/^\d+ KB · saved to your downloads$/);
+    expect(await text("#file-meta")).toMatch(/^\d+ KB$/);
     expect(await page.locator("#counts dt").allTextContents()).toEqual([
       "Screens",
       "Icons",
