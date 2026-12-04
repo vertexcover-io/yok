@@ -12,18 +12,6 @@
         "typescript": "^7.0.2",
       },
     },
-    "figma-plugin": {
-      "name": "@yok/figma-plugin",
-      "version": "0.0.13",
-      "dependencies": {
-        "fflate": "^0.8.3",
-        "yaml": "^2.9.1",
-        "zod": "^4",
-      },
-      "devDependencies": {
-        "@figma/plugin-typings": "^1.143.0",
-      },
-    },
     "packages/agent-sessions": {
       "name": "@yok/agent-sessions",
       "version": "0.0.13",
@@ -62,6 +50,18 @@
       },
       "devDependencies": {
         "@types/markdown-it": "^14.1.2",
+      },
+    },
+    "packages/figma-plugin": {
+      "name": "@yok/figma-plugin",
+      "version": "0.0.13",
+      "dependencies": {
+        "fflate": "^0.8.3",
+        "yaml": "^2.9.1",
+        "zod": "^4",
+      },
+      "devDependencies": {
+        "@figma/plugin-typings": "^1.143.0",
       },
     },
     "packages/plugins": {
@@ -258,7 +258,7 @@
 
     "@yok/core": ["@yok/core@workspace:packages/core"],
 
-    "@yok/figma-plugin": ["@yok/figma-plugin@workspace:figma-plugin"],
+    "@yok/figma-plugin": ["@yok/figma-plugin@workspace:packages/figma-plugin"],
 
     "@yok/plugins": ["@yok/plugins@workspace:packages/plugins"],
 

@@ -23,4 +23,4 @@ Chosen: the Figma plugin's zip, because it needs no per-person Figma API token o
 
 ## Consequences
 
-`spec.yaml`'s `conventions.format_version`, `screens[].image` and `screens[].size` are a contract between `figma-plugin/format.ts` and `skills/ticket-fetcher/scripts/ticket.ts`: changing them is a version bump and a ticket-fetcher change together.
+`spec.yaml`'s `conventions.format_version`, `screens[].image` and `screens[].size` are a contract between `packages/figma-plugin/format.ts` and `skills/ticket-fetcher/scripts/ticket.ts`: changing them is a version bump and a ticket-fetcher change together.

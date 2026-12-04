@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import { parse } from "yaml";
-import { writeDesignIndex } from "../skills/ticket-fetcher/scripts/ticket.ts";
+import { writeDesignIndex } from "../../skills/ticket-fetcher/scripts/ticket.ts";
 import { buildSpec, fileSafe, screenFile } from "./spec.ts";
 import { addToZip, closeZip, openZip } from "./ui.ts";
 

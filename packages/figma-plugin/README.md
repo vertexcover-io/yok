@@ -14,7 +14,7 @@ This writes `dist/code.js`, `dist/ui.html` and `dist/run-code.js`.
 
 ## Try it in Figma desktop
 
-Plugins → Development → Import plugin from manifest, then pick `figma-plugin/manifest.json`. The
+Plugins → Development → Import plugin from manifest, then pick `packages/figma-plugin/manifest.json`. The
 web app cannot import a plugin from a manifest. Open the file, select frames or sections (or
 nothing, for the whole file), run "Export designs for yok", click Export, then Save zip. It runs
 in Design mode and in Dev Mode.
