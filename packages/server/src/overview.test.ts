@@ -176,48 +176,121 @@ const repoWithPr = (url: string): State["workspace"] => ({
   },
 });
 
+const pullRequest = (url: string, name = "acme") => ({ type: "pull-request", name, url });
+
+const triageOutput = (url: string) => ({ task: "fix it", pr: { repo: "o/r", number: 6, url } });
+
 describe("summarizeRun PR link", () => {
   test.each([
     {
-      given: "a pr node's output names pull/3 and another node's input quotes pull/9",
+      given: "a pr node lists a pull-request artifact for pull/3",
       state: stateOf({
         nodeRuns: {
-          ticket: nodeRun("completed", { input: { task: "see https://github.com/o/r/pull/9" } }),
-          pr: nodeRun("completed", {
-            output: "PR_ACTION: created\nPR_URL: https://github.com/o/r/pull/3\nPR_NUMBER: 3",
-          }),
+          pr: nodeRun("completed", { artifacts: [pullRequest("https://github.com/o/r/pull/3")] }),
         },
       }),
       pr: "https://github.com/o/r/pull/3",
     },
     {
-      given: "a pr node's output names a Bitbucket pull-requests/1 link",
+      given: "a loop's child lists a Bitbucket pull-requests/1 artifact",
       state: stateOf({
         nodeRuns: {
-          pr: nodeRun("completed", {
-            output: "PR_URL: https://bitbucket.org/ws/r/pull-requests/1",
+          loop: nodeRun("running", {
+            nodes: {
+              triage: nodeRun("completed", {
+                artifacts: [pullRequest("https://bitbucket.org/ws/r/pull-requests/1")],
+              }),
+            },
           }),
         },
       }),
       pr: "https://bitbucket.org/ws/r/pull-requests/1",
     },
     {
-      given: "a repository's git.pr is pull/5",
-      state: stateOf({ workspace: repoWithPr("https://github.com/o/r/pull/5") }),
-      pr: "https://github.com/o/r/pull/5",
-    },
-    {
-      given: "a repository's git.pr is a javascript: URL and a pr node's output names pull/3",
+      given: "pr-triage lists pull/2 and a later pr node lists pull/3",
       state: stateOf({
-        workspace: repoWithPr("javascript:alert(1)"),
-        nodeRuns: { pr: nodeRun("completed", { output: "PR_URL: https://github.com/o/r/pull/3" }) },
+        nodeRuns: {
+          triage: nodeRun("completed", {
+            completedAt: "2026-01-01T00:02:00.000Z",
+            artifacts: [pullRequest("https://github.com/o/r/pull/2")],
+          }),
+          pr: nodeRun("completed", {
+            completedAt: "2026-01-01T00:09:00.000Z",
+            artifacts: [pullRequest("https://github.com/o/r/pull/3")],
+          }),
+        },
       }),
       pr: "https://github.com/o/r/pull/3",
     },
     {
-      given: "a repository's git.pr is a javascript: URL and nothing else names a PR",
-      state: stateOf({ workspace: repoWithPr("javascript:alert(1)") }),
+      given: "a pr node's output names pull/3 but it lists no pull-request artifact",
+      state: stateOf({
+        nodeRuns: { pr: nodeRun("completed", { output: "PR_URL: https://github.com/o/r/pull/3" }) },
+      }),
       pr: null,
+    },
+    {
+      given: "a repository's git.pr is pull/5 and no node lists a pull-request artifact",
+      state: stateOf({ workspace: repoWithPr("https://github.com/o/r/pull/5") }),
+      pr: null,
+    },
+    {
+      given: "the only pull-request artifact is an http link",
+      state: stateOf({
+        nodeRuns: {
+          pr: nodeRun("completed", { artifacts: [pullRequest("http://github.com/o/r/pull/3")] }),
+        },
+      }),
+      pr: null,
+    },
+    {
+      given: "one pr node lists an http link, then https pull/4 and pull/5",
+      state: stateOf({
+        nodeRuns: {
+          pr: nodeRun("completed", {
+            artifacts: [
+              pullRequest("http://x/pull/1"),
+              pullRequest("https://github.com/o/r/pull/4", "web"),
+              pullRequest("https://github.com/o/r/pull/5", "api"),
+            ],
+          }),
+        },
+      }),
+      pr: "https://github.com/o/r/pull/4",
+    },
+    {
+      given: "a pr-fix run from before pr-triage listed a pull-request artifact",
+      state: stateOf({
+        nodeRuns: {
+          "pr-triage": nodeRun("completed", {
+            output: triageOutput("https://github.com/o/r/pull/6"),
+          }),
+        },
+      }),
+      pr: "https://github.com/o/r/pull/6",
+    },
+    {
+      given: "an old pr-triage output with an http link",
+      state: stateOf({
+        nodeRuns: {
+          "pr-triage": nodeRun("completed", {
+            output: triageOutput("http://github.com/o/r/pull/6"),
+          }),
+        },
+      }),
+      pr: null,
+    },
+    {
+      given: "pr-triage's output names pull/6 and a pr node lists pull/3",
+      state: stateOf({
+        nodeRuns: {
+          "pr-triage": nodeRun("completed", {
+            output: triageOutput("https://github.com/o/r/pull/6"),
+          }),
+          pr: nodeRun("completed", { artifacts: [pullRequest("https://github.com/o/r/pull/3")] }),
+        },
+      }),
+      pr: "https://github.com/o/r/pull/3",
     },
     { given: "no PR anywhere", state: stateOf(), pr: null },
   ])("SC103: $given → pr is $pr", ({ state, pr }) => {

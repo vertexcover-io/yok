@@ -30,6 +30,7 @@ import type {
   IAgentProvider,
   ITerminal,
   LaunchOptions,
+  NodeRun,
   Result,
   State,
   WorkflowRun,
@@ -2604,6 +2605,29 @@ describe("GET /runs", () => {
     for (const valid of ["running", "blocked", "unreadable"]) {
       expect(!bogus.ok && bogus.error.message).toContain(valid);
     }
+  });
+
+  test("SC103: a finished run whose pr node listed a pull-request artifact for pull/7 lists pr pull/7", async () => {
+    const { deps } = await chatDeps();
+    const cwd = gitRepo();
+    const runDir = runDirOf(cwd, "pr-run");
+    mkdirSync(runDir, { recursive: true });
+    await addRunAt(deps.storage, { id: "r-pr", cwd, createdAt: minute(1) });
+    const url = "https://github.com/o/r/pull/7";
+    const pr: NodeRun = {
+      nodeRunId: "nr-pr",
+      nodeType: "agent",
+      status: "completed",
+      startedAt: minute(2),
+      completedAt: minute(3),
+      artifacts: [{ type: "pull-request", name: "r", url }],
+    };
+    const state = { ...seedState(runDir, {}), status: "completed" as const, nodeRuns: { pr } };
+    unwrap(await deps.storage.runs.initRun("r-pr", "pr-run", state));
+
+    const listed = await deps.client.runs({});
+
+    expect(listed.ok && listed.value.runs.map((run) => run.pr)).toEqual([url]);
   });
 });
 
