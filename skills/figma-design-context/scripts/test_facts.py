@@ -32,7 +32,8 @@ class FactsTest(unittest.TestCase):
 
     def test_node_outline_names_styles_variables_components_and_overrides(self):
         out = facts.node(self.root, "1:1")
-        self.assertIn('fills=var "ink"', out)
+        self.assertIn('opacity=var "ink"', out)
+        self.assertIn('fills=[{"type":"SOLID","color":"#FFFFFF","boundVariables":{"color":"var ink"}}]', out)
         self.assertIn('instance of "Button" (5:1)', out)
         self.assertIn('overrides=[{"id":"I1:3;5:2","fields":{"characters":"Start"}}]', out)
         self.assertIn("svg=icons/1-4.svg", out)

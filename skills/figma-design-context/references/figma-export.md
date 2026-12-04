@@ -54,17 +54,17 @@ layers are absent. A field Figma leaves at its default is absent.
 | `id`, `name`, `type` | as Figma gives them |
 | `x`, `y`, `width`, `height` | `x` and `y` relative to the parent the way Figma gives them |
 | `opacity`, `rotation`, `blendMode` | when not the default |
-| `fills`, `strokes` | paint lists; a solid paint's colour is `#RRGGBB` with `opacity` beside it when below 1; an image paint carries `imageHash` and `scaleMode`; a gradient carries its stops and transform |
-| `strokeWeight`, `strokeAlign`, `dashPattern`, `cornerRadius`, `rectangleCornerRadii` | as Figma gives them |
-| `effects` | shadow and blur effects |
+| `fills`, `strokes` | paint lists; a solid paint's colour is `#RRGGBB` with `opacity` beside it when below 1; an image paint carries `imageHash` and `scaleMode`; a gradient carries its stops and transform; a paint or stop bound to a variable carries its own `boundVariables` |
+| `strokeWeight`, `strokeTopWeight`, `strokeRightWeight`, `strokeBottomWeight`, `strokeLeftWeight`, `strokeAlign`, `dashPattern`, `cornerRadius`, `rectangleCornerRadii` | as Figma gives them; the per-side weights when the sides differ |
+| `effects` | shadow and blur effects, each with its own `boundVariables` when bound |
 | `fillStyleId`, `strokeStyleId`, `effectStyleId`, `textStyleId`, `gridStyleId` | the style a property uses, an id in `styles.json` |
-| `boundVariables` | `{ FIELD: variable id }` for each property bound to a variable in `variables.json` |
+| `boundVariables` | `{ FIELD: variable id }` for each single-value property bound to a variable in `variables.json`; paints, effects and text segments carry their own |
 | `layoutMode`, `itemSpacing`, `counterAxisSpacing`, `padding*`, `primaryAxisAlignItems`, `counterAxisAlignItems`, `layoutWrap` | auto layout, when the frame has it |
 | `layoutSizingHorizontal`, `layoutSizingVertical`, `layoutPositioning`, `constraints` | how the layer sizes and sits in its parent |
 | `clipsContent` | for a frame that clips |
-| `characters`, `segments`, `textAlignHorizontal`, `textAlignVertical`, `textAutoResize` | for text; each segment covers a character range with its font, size, weight, line height, letter spacing, case, decoration, fills and style ids |
-| `svg` | for an **icon**, a layer made only of vector shapes: its `icons/` path; its children are absent |
-| `componentId`, `componentProperties`, `overrides` | for an **instance**: the component in `components.json`, its property values, and each overridden layer as `{ id, fields }` with every overridden field's value read from that layer; its children are absent |
+| `characters`, `segments`, `textAlignHorizontal`, `textAlignVertical`, `textAutoResize` | for text; each segment covers a character range with its font, size, weight, line height, letter spacing, case, decoration, fills, style ids and `boundVariables` |
+| `svg` | for an **icon**, a layer made only of vector shapes: its `icons/` path; its children are absent. An instance or a component can be an icon too, and keeps its instance or component fields |
+| `componentId`, `componentProperties`, `overrides` | for an **instance**: the component in `components.json`, its property values, and each overridden layer as `{ id, fields }` with every overridden field's value read from that layer, in the node field shapes above (font settings under `segments`); a nested instance swapped for another component has `fields.componentId`; an overridden layer that is hidden is `{ visible: false }`. Its children are absent |
 | `reactions` | the layer's prototype reactions, also listed in `links.json` |
 
 ## styles.json
@@ -75,14 +75,14 @@ effects or grids in the same shapes a node uses.
 ## variables.json
 
 `{ collections: { ID: { name, modes: [{ id, name }], defaultMode } }, variables: { ID: { name,
-collection, type, valuesByMode: { MODE ID: value } } } }`. A value that points to another
-variable is `{ alias: ID }`.
+collection, type, valuesByMode: { MODE ID: value } } } }`. A colour value is `{ color, opacity }`
+shaped as a paint's; a value that points to another variable is `{ alias: ID }`.
 
 ## components.json
 
 `{ ID: { name, key, remote, description, set, properties, node } }` for each component an
 instance uses. `set` is the component set's `{ id, name, properties }` when the component is a
-variant, where `properties` are the set's property definitions. `node` is the component's own
+variant and null otherwise, where `properties` are Figma's property definitions. `node` is the component's own
 layer tree, written the same way as a screen's.
 
 ## notes.json

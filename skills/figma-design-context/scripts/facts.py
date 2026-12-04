@@ -86,8 +86,9 @@ def index(root):
     for start in links["starts"]:
         out.append(f"start \"{start['name']}\" at {start['node']}")
     for reaction in links["reactions"]:
-        targets = [a.get("destinationId") for a in reaction["actions"]]
-        out.append(f"{reaction['screen']} / {reaction['node']}  {reaction['trigger'].get('type')} -> {targets}")
+        targets = [a.get("destinationId") for a in reaction["actions"] if isinstance(a, dict)]
+        trigger = reaction["trigger"].get("type") if isinstance(reaction["trigger"], dict) else reaction["trigger"]
+        out.append(f"{reaction['screen']} / {reaction['node']}  {trigger} -> {targets}")
     out += ["", "## Components (id, name, set, remote, instances in screens)"]
     counts = {}
     for screen in manifest["screens"]:
@@ -108,7 +109,7 @@ def describe(node, styles, variables, components):
         parts.append(f"{field}=var \"{variables.get(var, {}).get('name', var)}\"")
     for key in ("fills", "strokes", "effects"):
         if node.get(key):
-            parts.append(f"{key}={json.dumps(node[key], separators=(',', ':'))}")
+            parts.append(f"{key}={compact(node[key], styles, variables)}")
     for key in ("cornerRadius", "rectangleCornerRadii", "strokeWeight", "opacity", "layoutMode", "itemSpacing",
                 "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "primaryAxisAlignItems",
                 "counterAxisAlignItems", "layoutSizingHorizontal", "layoutSizingVertical", "constraints", "clipsContent"):
@@ -116,7 +117,7 @@ def describe(node, styles, variables, components):
             parts.append(f"{key}={json.dumps(node[key], separators=(',', ':'))}")
     if node.get("characters"):
         parts.append(f"text={json.dumps(node['characters'], ensure_ascii=False)}")
-        parts.append(f"segments={json.dumps(node.get('segments', []), separators=(',', ':'), ensure_ascii=False)}")
+        parts.append(f"segments={compact(node.get('segments', []), styles, variables)}")
     if node.get("svg"):
         parts.append(f"svg={node['svg']}")
     if node.get("componentId"):
@@ -124,10 +125,25 @@ def describe(node, styles, variables, components):
         if node.get("componentProperties"):
             parts.append(f"props={json.dumps(node['componentProperties'], separators=(',', ':'), ensure_ascii=False)}")
         if node.get("overrides"):
-            parts.append(f"overrides={json.dumps(node['overrides'], separators=(',', ':'), ensure_ascii=False)}")
+            parts.append(f"overrides={compact(node['overrides'], styles, variables)}")
     if node.get("reactions"):
         parts.append(f"reactions={json.dumps(node['reactions'], separators=(',', ':'))}")
     return f"{node['id']}  " + "  ".join(parts)
+
+
+def named(value, styles, variables):
+    """The value with each variable and style id inside it replaced by `var NAME` or `style NAME`."""
+    if isinstance(value, dict):
+        return {k: (f"var {variables[v]['name']}" if k != "id" and isinstance(v, str) and v in variables
+                    else f"style {styles[v]['name']}" if k.endswith("StyleId") and isinstance(v, str) and v in styles
+                    else named(v, styles, variables)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [named(v, styles, variables) for v in value]
+    return value
+
+
+def compact(value, styles, variables):
+    return json.dumps(named(value, styles, variables), separators=(",", ":"), ensure_ascii=False)
 
 
 def outline(node, styles, variables, components, depth=0):

@@ -23,7 +23,8 @@ def make_export(root):
             "fills": [{"type": "SOLID", "color": "#101010"}],
             "children": [
                 {"id": "1:2", "name": "Title", "type": "TEXT", "x": 16, "y": 60, "width": 200, "height": 30,
-                 "characters": "Welcome", "boundVariables": {"fills": "V:ink"}},
+                 "characters": "Welcome", "boundVariables": {"opacity": "V:ink"},
+                 "fills": [{"type": "SOLID", "color": "#FFFFFF", "boundVariables": {"color": "V:ink"}}]},
                 {"id": "1:3", "name": "Start", "type": "INSTANCE", "x": 16, "y": 700, "width": 120, "height": 44,
                  "componentId": "5:1", "overrides": [{"id": "I1:3;5:2", "fields": {"characters": "Start"}}],
                  "reactions": [{"trigger": {"type": "ON_CLICK"}, "actions": [{"type": "NODE", "destinationId": "2:1"}]}]},
