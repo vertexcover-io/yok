@@ -16,30 +16,31 @@ grouping and placement is your **judgement** from the export; and every fact app
 
 ## Input
 
-- **EXPORT:** the zip the "Export designs for yok" Figma plugin saves, or the folder it unpacks
-  to. When the user offers a Figma link or a `.fig` file instead, ask them to open the file in
-  Figma, run the plugin with nothing selected, and send you the zip it saves.
+- **EXPORT:** the Figma export the "Export designs for yok" plugin saves: its zip, or the
+  folder it unpacks to. When the user offers a Figma link or a `.fig` file instead, ask them to
+  open the file in Figma, run the plugin with nothing selected, and send you the zip it saves.
 - **OUT:** the folder to write. Default: a folder named after the export's file, beside it.
 - **PLATFORM:** the platform the UI is built for, from the request or the target repository.
   When neither names one, use Figma's own property names.
 
 ## 1. Unpack and index
 
-Unpack EXPORT into an empty working folder unless it is already a folder. Read
-[references/figma-export.md](references/figma-export.md) for what each file holds. Then print
-the index and read all of it:
+Unpack EXPORT into an empty working folder unless it is already a folder. Then print the
+**index** and the styles, and read both in full:
 
 ```
 python3 scripts/facts.py index EXPORT_DIR
 python3 scripts/facts.py styles EXPORT_DIR
 ```
 
-Done when `manifest.json` reads `format: yok-figma-export` and you have read both outputs.
+The index lists every screen with its image, every note with its text and canvas place, the
+canvas, the prototype links and the components. When the script says the folder is not an
+export it reads, ask the user for the plugin's export. Done when you have read both outputs.
 
 ## 2. Survey every screen
 
-Open every image under `screens/` and look at it beside its index entry. Give each exported
-screen one **role**:
+Open each screen's image, at the path the index gives, and look at it beside its index entry.
+Give each screen one **role**:
 
 - **screen:** a distinct place in the product.
 - **state:** the same place as another screen with different content, selection, input or
@@ -49,11 +50,11 @@ screen one **role**:
 - **left out:** a label, a board that repeats other screens, or anything that is not UI. Record
   it in `meta.left_out` with the reason.
 
-Done when every screen in the manifest has a role and every state names its screen.
+Done when every screen the index lists has a role and every state names its screen.
 
 ## 3. Place notes and order flows
 
-Decide where each note in `notes.json` belongs: the most specific screen, state, element,
+Decide where each note the index lists belongs: the most specific screen, state, element,
 action or component it describes. Weigh the evidence in this order: the note sits inside a
 screen; it is an annotation on a layer; what its text names matches what a screen shows; it sits
 nearest a screen on the same page, as the index measures. A note that applies to several screens
@@ -71,10 +72,10 @@ order, print the layer outline of the screen and of each of its states, and read
 image:
 
 ```
-python3 scripts/facts.py node EXPORT_DIR NODE_ID
+python3 scripts/facts.py node EXPORT_DIR ID
 ```
 
-Read each component an instance uses the same way, once, by its component id. Right after
+Read each component an instance uses the same way, once, by the component id its outline gives. Right after
 reading a screen, **draft** its entry in spec-format's shape and gather the properties, assets
 and repeated pieces it uses, so each outline is read once. A value you take from an image
 rather than an outline gets `approx: true`. Done when every screen and state has a draft.
@@ -97,8 +98,9 @@ PLATFORM's vocabulary, gathering each section from every draft before moving to 
 Each note's words go in the one place step 3 gave it: a `dev_note` field on that part, or its
 `api` key.
 
-Copy each screen image a `frames` entry uses into `OUT/screens/`, and each asset an entry names
-into `OUT/assets/icons/` or `OUT/assets/images/`, under the file names the spec gives them.
+Copy each screen image a `frames` entry uses, from the path the index gives, into
+`OUT/screens/`, and each icon and image an entry names, from the path its outline gives, into
+`OUT/assets/icons/` or `OUT/assets/images/`, under the file names the spec gives them.
 
 ## 6. Check and zip
 

@@ -71,7 +71,9 @@ def make_export(root, extended=False):
                  "componentId": "5:1", "overrides": [{"id": "I1:3;5:2", "fields": {"characters": "Start"}}],
                  "reactions": [{"trigger": {"type": "ON_CLICK"}, "actions": [{"type": "NODE", "destinationId": "2:1"}]}]},
                 {"id": "1:4", "name": "Arrow", "type": "VECTOR", "x": 340, "y": 60, "width": 24, "height": 24,
-                 "svg": "icons/1-4.svg"}]}
+                 "svg": "icons/1-4.svg"},
+                {"id": "1:5", "name": "Hero", "type": "RECTANGLE", "x": 0, "y": 100, "width": 390, "height": 200,
+                 "fills": [{"type": "IMAGE", "imageHash": "abc123", "scaleMode": "FILL"}]}]}
     detail = {"id": "2:1", "name": "Detail", "type": "FRAME", "x": 0, "y": 0, "width": 390, "height": 844}
     cards = cards_screen()
     cards_again = renumbered(cards, 4, 40)
@@ -137,6 +139,7 @@ def make_export(root, extended=False):
     write(root, "screens/1-1.png", b"\x89PNG")
     write(root, "screens/2-1.png", b"\x89PNG")
     write(root, "icons/1-4.svg", b"<svg/>")
+    write(root, "images/abc123.png", b"\x89PNG")
     write(root, "icons/4-15.svg", b'<svg><path id="p_4_15"/><use href="#p_4_15"/></svg>')
     write(root, "icons/6-9.svg", b'<svg><path id="p_6_9"/><use href="#p_6_9"/></svg>')
     write(root, "images/abc.png", b"\x89PNG")

@@ -11,6 +11,21 @@ import os
 import sys
 
 TEXT_PREVIEW = 160
+FORMAT = "yok-figma-export"
+
+
+class NotAnExport(Exception):
+    """EXPORT_DIR holds no export these scripts read."""
+
+
+def manifest_of(root):
+    path = os.path.join(root, "manifest.json")
+    if not os.path.isfile(path):
+        raise NotAnExport(f"{root} has no manifest.json: it is not a Figma export from the plugin")
+    manifest = load(root, "manifest.json")
+    if manifest.get("format") != FORMAT:
+        raise NotAnExport(f"{root} holds a {manifest.get('format')!r} export, not {FORMAT!r}")
+    return manifest
 
 
 def load(root, name):
@@ -46,7 +61,7 @@ def gap(a, b):
 
 
 def index(root):
-    manifest = load(root, "manifest.json")
+    manifest = manifest_of(root)
     canvas = load(root, "canvas.json")
     notes = load(root, "notes.json")["notes"]
     links = load(root, "links.json")
@@ -54,6 +69,7 @@ def index(root):
     out = [
         f"file: {manifest['file']}",
         f"exported_at: {manifest['exported_at']}  scope: {manifest['scope']}  annotations: {manifest['annotations']}",
+        f"note label: {manifest.get('note_label', '-')}",
         f"screens: {len(manifest['screens'])}  notes: {len(notes)}  reactions: {len(links['reactions'])}  starts: {len(links['starts'])}",
         "",
         "## Canvas (per page, layer order; x,y is the absolute position)",
@@ -100,7 +116,14 @@ def index(root):
     return "\n".join(out)
 
 
-def describe(node, styles, variables, components):
+def image_files(root):
+    """Each image fill's file, by its Figma hash, so an outline can name the file to copy."""
+    folder = os.path.join(root, "images")
+    names = os.listdir(folder) if os.path.isdir(folder) else []
+    return {os.path.splitext(name)[0]: f"images/{name}" for name in names}
+
+
+def describe(node, styles, variables, components, images=None):
     parts = [node["type"], f"\"{node['name']}\"", f"{round(node['width'])}x{round(node['height'])}", f"@{round(node['x'])},{round(node['y'])}"]
     for key in ("fillStyleId", "strokeStyleId", "effectStyleId", "textStyleId"):
         if key in node:
@@ -120,6 +143,9 @@ def describe(node, styles, variables, components):
         parts.append(f"segments={compact(node.get('segments', []), styles, variables)}")
     if node.get("svg"):
         parts.append(f"svg={node['svg']}")
+    for paint in node.get("fills") or []:
+        if isinstance(paint, dict) and paint.get("imageHash") in (images or {}):
+            parts.append(f"image={images[paint['imageHash']]}")
     if node.get("componentId"):
         parts.append(f"instance of \"{components.get(node['componentId'], {}).get('name', node['componentId'])}\" ({node['componentId']})")
         if node.get("componentProperties"):
@@ -146,10 +172,10 @@ def compact(value, styles, variables):
     return json.dumps(named(value, styles, variables), separators=(",", ":"), ensure_ascii=False)
 
 
-def outline(node, styles, variables, components, depth=0):
-    lines = ["  " * depth + describe(node, styles, variables, components)]
+def outline(node, styles, variables, components, depth=0, images=None):
+    lines = ["  " * depth + describe(node, styles, variables, components, images)]
     for child in node.get("children", []):
-        lines += outline(child, styles, variables, components, depth + 1)
+        lines += outline(child, styles, variables, components, depth + 1, images)
     return lines
 
 
@@ -161,7 +187,7 @@ def node(root, id_):
         tree = components[id_]["node"]
     else:
         tree = load(root, os.path.join("nodes", f"{safe(id_)}.json"))
-    return "\n".join(outline(tree, styles, variables, components))
+    return "\n".join(outline(tree, styles, variables, components, images=image_files(root)))
 
 
 def styles_and_variables(root):
@@ -182,6 +208,14 @@ def styles_and_variables(root):
 
 
 def main(argv):
+    try:
+        return run(argv)
+    except NotAnExport as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+def run(argv):
     if len(argv) >= 3 and argv[1] == "index":
         print(index(argv[2]))
     elif len(argv) >= 4 and argv[1] == "node":

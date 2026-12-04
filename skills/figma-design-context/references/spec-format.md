@@ -16,12 +16,12 @@ and that every `frames:` path is relative to this file.
 
 | Field | Value |
 |---|---|
-| `figma_file` | the export's `file` |
+| `figma_file` | the Figma file's name |
 | `base_frame` | `{ width, height }` of the frame size most screens share |
 | `theme` | the theme or themes the screens show |
 | `data_source` | each data source a note or frame relies on that the export does not hold, with where it lives |
 | `export` | `{ screens, icons, images }`: the folders this file's paths point into |
-| `left_out` | `{ node, name, because }` for every exported frame no `frames` list uses |
+| `left_out` | `{ node, name, because }` for every screen the index lists that no `frames` list uses |
 
 ## conventions
 
@@ -107,7 +107,7 @@ holds. Prompts, messages and field names are copied exactly as the notes write t
 
 ## dev_note
 
-A **dev_note** is a note's words, copied exactly, without the export's `note_label` at its start, on the
+A **dev_note** is a note's words, copied exactly, without the note label the index names at its start, on the
 most specific part it describes: an element, an action, a state, a screen or a component. A note
 that applies to several screens sits on the component they share, or on the screen where the flow
 starts. Each note's words appear in one place only: when `api` holds a note's content, the part it

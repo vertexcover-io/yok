@@ -9,7 +9,7 @@
       "files": [],
       "expectations": [
         "check_spec.py OUT EXPORT_DIR prints ok",
-        "every screen in the export's manifest appears in some frames list or in meta.left_out with a reason",
+        "every screen the export holds appears in some frames list or in meta.left_out with a reason",
         "screens that show the same place with different content are states of one screen entry, each state listing its frames"
       ],
       "anti_expectations": [
@@ -24,7 +24,7 @@
       "expected_output": "spec.yaml with each note's words once, as a dev_note on the part it describes or in api",
       "files": [],
       "expectations": [
-        "every line of every note in notes.json appears word for word in exactly one dev_note or api entry",
+        "every line of every note the export holds appears word for word in exactly one dev_note or api entry",
         "each dev_note sits on the most specific screen, state, element, action or component its note describes",
         "service calls, prompts, errors and timings the notes describe appear in api, and the part they apply to points to the api key"
       ],
