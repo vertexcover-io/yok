@@ -11,8 +11,9 @@ import sys
 
 import yaml
 
-REQUIRED = ("meta", "conventions", "properties", "assets", "components", "screens", "flows")
-SECTIONS = ("meta", "conventions", "properties", "assets", "components", "screens", "integrations", "flows", "api")
+# The format's sections in order; a design with nothing for an optional one leaves it out.
+SECTIONS = {"meta": True, "conventions": True, "properties": True, "assets": True, "components": True,
+            "screens": True, "integrations": False, "flows": True, "api": False}
 POINTER = re.compile(r"^\s*(see\s+)?api\.[A-Za-z0-9_.]+\s*$")
 REF = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]+)")
 
@@ -52,7 +53,7 @@ def check(out):
         return [f"spec.yaml does not load: {error}"]
     if not isinstance(spec, dict):
         return ["spec.yaml is not a mapping"]
-    problems += [f"spec.yaml has no `{s}` section" for s in REQUIRED if s not in spec]
+    problems += [f"spec.yaml has no `{s}` section" for s, required in SECTIONS.items() if required and s not in spec]
     problems += [f"spec.yaml has a `{s}` section the format does not define" for s in spec if s not in SECTIONS]
     # conventions describes the syntax in prose, so its placeholders are not references.
     body = {k: v for k, v in spec.items() if k != "conventions"}
