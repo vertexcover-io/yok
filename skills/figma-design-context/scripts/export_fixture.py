@@ -14,6 +14,10 @@ def write(root, name, data):
             json.dump(data, handle)
 
 
+GLOW = {"type": "GRADIENT_LINEAR", "stops": [{"position": 0, "color": "#FF0000"}, {"position": 1, "color": "#0000FF"}],
+        "transform": [[1, 0, 0], [0, 1, 0]]}
+
+
 def node(id_, type_, name, x, y, width, height, **fields):
     return {"id": id_, "name": name, "type": type_, "x": x, "y": y, "width": width, "height": height, **fields}
 
@@ -56,7 +60,7 @@ def renumbered(tree, old, new):
 
 
 def make_export(root, extended=False):
-    """The base export; `extended` adds layout, repeat, state, board, connector and second-page cases."""
+    """The base export; `extended` adds layout, same-name, rotation, gradient, board, connector and second-page cases."""
     button = {"id": "5:1", "name": "Button", "type": "COMPONENT", "x": 0, "y": 0, "width": 120, "height": 44,
               "cornerRadius": 12, "fillStyleId": "S:fill",
               "children": [{"id": "5:2", "name": "Label", "type": "TEXT", "x": 10, "y": 12, "width": 100, "height": 20,
@@ -80,11 +84,15 @@ def make_export(root, extended=False):
     cards_again["name"] = "Cards"
     cards_again["children"][0]["children"][0]["children"][1]["characters"] = "Other card"
     cards_again["children"][0]["children"][0]["children"][1]["segments"][0]["end"] = 10
+    cards_again["children"].append(node("40:16", "RECTANGLE", "Extra", 0, 820, 390, 24))
     profile = node("6:1", "FRAME", "Profile", 0, 0, 390, 844, children=[
         card("6", "Your name", "Bio"),
         node("6:8", "RECTANGLE", "Avatar", 20, 200, 64, 64, fills=[{"type": "IMAGE", "imageHash": "abc", "scaleMode": "FILL"}]),
         node("6:9", "VECTOR", "Star", 10, 10, 16, 16, svg="icons/6-9.svg",
-             reactions=[{"trigger": {"type": "ON_CLICK"}, "actions": [{"type": "NODE", "destinationId": "4:5"}]}])])
+             reactions=[{"trigger": {"type": "ON_CLICK"}, "actions": [{"type": "NODE", "destinationId": "4:5"}]}]),
+        node("6:10", "RECTANGLE", "Tilt", 100, 100, 40, 20, rotation=90),
+        node("6:11", "RECTANGLE", "Glow", 0, 300, 390, 100, fills=[GLOW]),
+        node("6:12", "RECTANGLE", "Ghost", 0, 400, 390, 100, fills=[{**GLOW, "visible": False, "stops": []}])])
     devices = node("7:1", "FRAME", "Devices", 0, 0, 1600, 1000, children=[
         node("7:2", "FRAME", "Phone", 40, 40, 390, 844, children=[node("7:3", "TEXT", "Hi", 10, 10, 50, 20, characters="Hi")]),
         node("7:4", "FRAME", "Tablet", 500, 40, 600, 900, children=[node("7:5", "TEXT", "Hi", 10, 10, 50, 20, characters="Hi")])])
