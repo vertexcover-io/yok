@@ -30,6 +30,17 @@ nodes:
     input:
       request: "{{ nodes.ticket-fetcher.output.task }}"
 
+  # Writes the design spec from the Figma export ticket-fetcher unpacked, beside create-workspace
+  # and baseline. Skipped when the task brought no export.
+  - id: design-context
+    type: agent
+    stage: figma-design-context
+    dependsOn: [ticket-fetcher]
+    when: "{{ nodes.ticket-fetcher.output.figmaExport != '' }}"
+    input:
+      export: "{{ nodes.ticket-fetcher.output.figmaExport }}"
+      task: "{{ nodes.ticket-fetcher.output.task }}"
+
   # Runs in a subagent beside design: nothing reads baseline.json before implement.
   - id: baseline
     type: agent
@@ -38,10 +49,12 @@ nodes:
     dependsOn: [create-workspace]
     input: {}
 
+  # waitsFor: design starts once design-context has ended, and runs when it was skipped.
   - id: design
     type: agent
     stage: design
     dependsOn: [create-workspace]
+    waitsFor: [design-context]
     input:
       task: "{{ nodes.ticket-fetcher.output.task }}"
 

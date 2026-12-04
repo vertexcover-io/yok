@@ -16,6 +16,7 @@ import { z } from "zod";
 import { type AgentMode, own } from "../stage.ts";
 import { findConsumedArtifacts } from "./done.ts";
 import {
+  AbsentValue,
   evaluateBoolean,
   evaluateScalar,
   type NodeResult,
@@ -254,13 +255,13 @@ const isSettled = (
   return !node.always && findBlockingFailure(nodes, nodeRuns) !== undefined;
 };
 
-// Every node a node waits for, its dependsOn and the node before it, is settled.
+// Every node a node waits for, its dependsOn, waitsFor and the node before it, is settled.
 const isReady = (
   node: PlanNode,
   nodes: readonly PlanNode[],
   nodeRuns: Readonly<Record<string, NodeRun>>,
 ): boolean =>
-  [...node.dependsOn, ...node.after].every((id) => {
+  [...node.dependsOn, ...node.waitsFor, ...node.after].every((id) => {
     const waitedOn = nodes.find((sibling) => sibling.id === id);
     return waitedOn === undefined || isSettled(waitedOn, nodes, nodeRuns);
   });
@@ -272,8 +273,9 @@ const isScopeOver = (
 ): boolean => nodes.every((node) => isSettled(node, nodes, nodeRuns));
 
 // Whether an unstarted node runs: skipped when a dependency was skipped (unless it is `always`)
-// or its `when` is false, failed when its input or variables cannot be worked out. The walk starts
-// it only once isReady holds, so its dependencies have ended or will never start.
+// or its `when` is false or reads a value that is not there, failed when its input or variables
+// cannot be worked out. The walk starts it only once isReady holds, so its dependencies have ended
+// or will never start.
 const decideStart = (node: PlanNode, walk: Walk, state: State): Start => {
   const results = findNodeRuns(state.nodeRuns, node.parents);
   const skipped = node.dependsOn.filter((id) => own(results, id)?.status === "skipped");
@@ -287,7 +289,7 @@ const decideStart = (node: PlanNode, walk: Walk, state: State): Start => {
     ...(walk.loop === undefined ? {} : { iteration: { ...walk.loop, nodes: {} } }),
   };
   try {
-    if (node.type !== "switch" && node.when !== undefined && !evaluateBoolean(node.when, scope)) {
+    if (node.type !== "switch" && node.when !== undefined && !holds(node.when, scope)) {
       const ending: Ending = {
         reason: "when-false",
         proof: { expression: node.when, value: false },
@@ -298,6 +300,17 @@ const decideStart = (node: PlanNode, walk: Walk, state: State): Start => {
     return { kind: "start", input, variables: resolveVariables(node, scope), scope };
   } catch (error) {
     if (error instanceof NodeFailure) return { kind: "end", ending: error };
+    throw error;
+  }
+};
+
+// A `when` reading a field the output lacks, or the output of a node that did not complete, is
+// false, so `{{ nodes.X.output.field != '' }}` skips the node when X never set the field.
+const holds = (when: string, scope: Scope): boolean => {
+  try {
+    return evaluateBoolean(when, scope);
+  } catch (error) {
+    if (error instanceof AbsentValue) return false;
     throw error;
   }
 };

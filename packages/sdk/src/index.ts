@@ -342,6 +342,7 @@ export {
   parseTime,
   type Rec,
 } from "./transcript.ts";
+export { type Unzipped, unzipTo } from "./unzip.ts";
 export {
   type Finding,
   FindingSchema,

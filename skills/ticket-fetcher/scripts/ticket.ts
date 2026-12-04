@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { NonEmptyStringSchema, readProjectEnv } from "@yok/sdk";
+import { NonEmptyStringSchema, readProjectEnv, unzipTo } from "@yok/sdk";
 import * as z from "zod";
 
 // Backticks, pipes and control characters would break the design index's table row.
@@ -94,6 +94,8 @@ export const TicketFetcherOutputSchema = z.strictObject({
       complete: z.boolean(),
     })
     .optional(),
+  // The folder, relative to .yok/RUN/, a Figma design export was unpacked into.
+  figmaExport: NonEmptyStringSchema.optional(),
 });
 
 export const schemas = {
@@ -536,7 +538,16 @@ export const runProviderCli = async (
 };
 
 const USAGE =
-  "usage: ticket.ts validate DIR | ticket.ts design TICKET_DIR DESIGN_DIR [--unavailable TEXT]...";
+  "usage: ticket.ts validate DIR | ticket.ts design TICKET_DIR DESIGN_DIR [--unavailable TEXT]... | ticket.ts unzip ZIP DIR";
+
+const runUnzip = async (zipPath: string, dir: string): Promise<void> => {
+  try {
+    console.log(JSON.stringify({ dir, ...(await unzipTo(zipPath, dir)) }));
+  } catch (error) {
+    console.error(`${zipPath}: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  }
+};
 
 const runDesign = async (argv: readonly string[]): Promise<void> => {
   const { values, positionals } = parseArgs({
@@ -560,8 +571,12 @@ const runDesign = async (argv: readonly string[]): Promise<void> => {
 };
 
 export const main = async (argv: readonly string[]): Promise<void> => {
-  const [command, dir] = argv;
+  const [command, dir, unzipDir] = argv;
   if (command === "design") return runDesign(argv.slice(1));
+  // For unzip, DIR is the zip and the folder follows it.
+  if (command === "unzip" && dir !== undefined && unzipDir !== undefined) {
+    return runUnzip(dir, unzipDir);
+  }
   if (command !== "validate" || dir === undefined) {
     console.error(USAGE);
     process.exitCode = 1;

@@ -14,11 +14,13 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { zipSync } from "fflate";
 import {
   assertPublic,
   downloadFile,
   loadApiKey,
   runProviderCli,
+  TicketFetcherOutputSchema,
   TicketSchema,
   targetPath,
   validateTicketDir,
@@ -212,6 +214,25 @@ const asset = (path: string, mimeType: string, type = "mockup") => ({
   mimeType,
   type,
 });
+
+// A zip holding FILES, PNGs stored and the rest deflated, with a directory entry for screens/.
+const zipOf = (files: Readonly<Record<string, string>>): Buffer =>
+  Buffer.from(
+    zipSync({
+      "Export/screens/": new Uint8Array(),
+      ...Object.fromEntries(
+        Object.entries(files).map(([path, text]) => [
+          path,
+          [Buffer.from(text), { level: path.endsWith(".png") ? 0 : 6 }] as const,
+        ]),
+      ),
+    }),
+  );
+
+const EXPORT_FILES = {
+  "Export/spec.yaml": "conventions:\n  format_version: 1\n",
+  "Export/screens/001-A.png": "png bytes",
+};
 
 describe("writeDesignIndex", () => {
   let ticketDir: string;
@@ -761,6 +782,27 @@ describe("yok orchestrate skill run ticket-fetcher.design", () => {
   });
 });
 
+describe("yok orchestrate skill run ticket-fetcher.unzip", () => {
+  test("unzip ZIP DIR prints the folder and its files and exits 0; a missing DIR prints the usage and exits 1", () => {
+    const root = mkdtempSync(join(tmpdir(), "unzip-cli-"));
+    const zipPath = join(root, "export.zip");
+    writeFileSync(zipPath, zipOf(EXPORT_FILES));
+    const dir = join(root, "out");
+
+    const passed = runSkillScript("ticket-fetcher.unzip", ["unzip", zipPath, dir]);
+    const failed = runSkillScript("ticket-fetcher.unzip", ["unzip", zipPath]);
+
+    expect(passed.status).toBe(0);
+    expect(JSON.parse(passed.stdout)).toEqual({
+      dir,
+      files: expect.arrayContaining(Object.keys(EXPORT_FILES)),
+      skipped: [],
+    });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("usage:");
+  });
+});
+
 describe("yok orchestrate skill run ticket-fetcher.validate", () => {
   const validate = (dir: string) => runSkillScript("ticket-fetcher.validate", ["validate", dir]);
 
@@ -784,5 +826,15 @@ describe("yok orchestrate skill run ticket-fetcher.validate", () => {
     expect(JSON.parse(passed.stdout)).toEqual({ ok: true, path: join(good, "ticket.json") });
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain("m.png");
+  });
+});
+
+describe("the stage reply", () => {
+  test("names the unpacked Figma export's folder when the task brought one, and only then", () => {
+    const withExport = { task: "Build the screens", figmaExport: "artifacts/zips/App/App" };
+
+    expect(TicketFetcherOutputSchema.parse(withExport)).toEqual(withExport);
+    expect(TicketFetcherOutputSchema.parse({ task: "Fix a typo" })).toEqual({ task: "Fix a typo" });
+    expect(TicketFetcherOutputSchema.safeParse({ task: "x", figmaExport: "" }).success).toBe(false);
   });
 });
