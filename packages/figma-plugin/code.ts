@@ -41,11 +41,20 @@ const runExport = async (): Promise<void> => {
   }
 };
 
+const WIDTH = 320;
+
 // Figma defaults this differently in Design and Dev Mode; hidden layers are left out either way.
 figma.skipInvisibleInstanceChildren = true;
-figma.showUI(__html__, { width: 320, height: 220, themeColors: true });
+figma.showUI(__html__, { width: WIDTH, height: 148, themeColors: true });
 figma.on("selectionchange", () => void describeScope());
+const isHeight = (message: unknown): message is { type: "height"; height: number } =>
+  typeof message === "object" &&
+  message !== null &&
+  Reflect.get(message, "type") === "height" &&
+  typeof Reflect.get(message, "height") === "number";
+
 figma.ui.onmessage = (message: unknown) => {
   if (message === "export") void runExport();
+  if (isHeight(message)) figma.ui.resize(WIDTH, Math.min(Math.max(message.height, 100), 480));
 };
 void describeScope();

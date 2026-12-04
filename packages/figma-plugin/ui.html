@@ -3,26 +3,71 @@
   <head>
     <meta charset="utf-8" />
     <style>
-      body { font: 12px system-ui, sans-serif; margin: 16px; color: var(--figma-color-text); }
-      h1 { font-size: 13px; margin: 0 0 8px; }
-      progress { width: 100%; }
-      button { margin-top: 12px; }
+      * { box-sizing: border-box; }
       [hidden] { display: none; }
+      body {
+        margin: 0;
+        font: 11px/16px Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: var(--figma-color-text);
+        background: var(--figma-color-bg);
+        -webkit-font-smoothing: antialiased;
+      }
+      main { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+      p { margin: 0; }
+      #scope { color: var(--figma-color-text-secondary); }
+      #scope b { font-weight: 500; color: var(--figma-color-text); }
+      #progress:not([hidden]) { display: flex; align-items: center; gap: 8px; }
+      .track { flex: 1; height: 4px; border-radius: 2px; background: var(--figma-color-bg-tertiary, var(--figma-color-border)); overflow: hidden; }
+      .fill { height: 100%; width: 0; border-radius: 2px; background: var(--figma-color-bg-brand); transition: width 160ms cubic-bezier(0.2, 0, 0, 1); }
+      #progress-text { color: var(--figma-color-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      #counts { color: var(--figma-color-text-secondary); font-variant-numeric: tabular-nums; }
+      #counts b { font-weight: 500; color: var(--figma-color-text-success); }
+      #error {
+        padding: 8px 12px;
+        border-radius: 6px;
+        color: var(--figma-color-text-danger);
+        background: var(--figma-color-bg-danger-tertiary, var(--figma-color-bg-secondary));
+        overflow-wrap: anywhere;
+      }
+      footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 12px 16px;
+        border-top: 1px solid var(--figma-color-border);
+      }
+      button {
+        height: 32px;
+        padding: 0 16px;
+        border-radius: 6px;
+        font: inherit;
+        font-weight: 500;
+        cursor: default;
+        transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), border-color 120ms cubic-bezier(0.2, 0, 0, 1);
+      }
+      button:focus-visible { outline: 2px solid var(--figma-color-border-selected); outline-offset: 1px; }
+      .primary { border: 0; color: var(--figma-color-text-onbrand); background: var(--figma-color-bg-brand); }
+      .primary:hover:not(:disabled) { background: var(--figma-color-bg-brand-hover); }
+      .primary:active:not(:disabled) { background: var(--figma-color-bg-brand-pressed, var(--figma-color-bg-brand-hover)); }
+      .secondary { border: 1px solid var(--figma-color-border-strong); color: var(--figma-color-text); background: transparent; }
+      .secondary:hover:not(:disabled) { background: var(--figma-color-bg-hover, var(--figma-color-bg-secondary)); }
+      button:disabled { color: var(--figma-color-text-disabled, var(--figma-color-text-tertiary)); background: var(--figma-color-bg-disabled, var(--figma-color-bg-secondary)); border-color: transparent; }
     </style>
   </head>
   <body>
-    <h1>Export designs for yok</h1>
-    <p id="scope">Reading the file…</p>
-    <button id="export" type="button" disabled>Export</button>
-    <div id="progress" hidden>
-      <p id="progress-text"></p>
-      <progress id="bar" value="0" max="1"></progress>
-    </div>
-    <div id="ready" hidden>
-      <p id="counts"></p>
-      <button id="save" type="button">Save zip</button>
-    </div>
-    <p id="error" hidden></p>
+    <main>
+      <p id="scope">Reading the file</p>
+      <div id="progress" hidden>
+        <div class="track"><div class="fill" id="bar"></div></div>
+        <span id="progress-text"></span>
+      </div>
+      <p id="ready" hidden><span id="counts"></span></p>
+      <p id="error" role="alert" hidden></p>
+    </main>
+    <footer>
+      <button id="export" class="primary" type="button" disabled>Export</button>
+      <button id="save" class="primary" type="button" hidden>Save zip</button>
+    </footer>
     <!-- ui.js -->
   </body>
 </html>

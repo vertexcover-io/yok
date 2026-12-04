@@ -57,6 +57,15 @@ const element = <T extends HTMLElement>(id: string, kind: new () => T): T => {
   return found;
 };
 
+const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+// A status line: its label in the text color, then the figures after it.
+const setStatus = (target: HTMLElement, label: string, figures: readonly string[]): void => {
+  const strong = document.createElement("b");
+  strong.textContent = label;
+  target.replaceChildren(strong, figures.map((figure) => ` · ${figure}`).join(""));
+};
+
 const zipUrl = (chunks: readonly Uint8Array[]): string =>
   URL.createObjectURL(
     new Blob(
@@ -72,7 +81,15 @@ const save = (name: string, url: string): void => {
   link.click();
 };
 
+// The window grows and shrinks with what it shows, so a long error is never cut off.
+const askForHeight = (): void =>
+  parent.postMessage(
+    { pluginMessage: { type: "height", height: Math.ceil(document.body.scrollHeight) } },
+    "*",
+  );
+
 const start = (): void => {
+  new ResizeObserver(askForHeight).observe(document.body);
   let stream: ZipStream | null = null;
   // The finished zip, held once however often it is saved, and let go when the next export starts.
   let saved: string | null = null;
@@ -87,26 +104,32 @@ const start = (): void => {
     running = true;
     exportButton.disabled = true;
     element("progress", HTMLElement).hidden = false;
-    element("bar", HTMLProgressElement).value = 0;
+    element("bar", HTMLElement).style.width = "0%";
     element("progress-text", HTMLElement).textContent = "";
     element("ready", HTMLElement).hidden = true;
+    element("save", HTMLElement).hidden = true;
+    exportButton.className = "primary";
     element("error", HTMLElement).hidden = true;
     parent.postMessage({ pluginMessage: "export" }, "*");
   };
   window.onmessage = (event: MessageEvent<{ pluginMessage: ToUi }>) => {
     const message = event.data.pluginMessage;
     if (message.type === "scope") {
-      element("scope", HTMLElement).textContent = message.whole
-        ? `This will export the whole file: ${message.pages} pages, ${message.screens} screens.`
-        : `This will export the selection: ${message.screens} screens.`;
+      setStatus(
+        element("scope", HTMLElement),
+        message.whole ? "Whole file" : "Selection",
+        message.whole
+          ? [plural(message.pages, "page"), plural(message.screens, "screen")]
+          : [plural(message.screens, "screen")],
+      );
       screens = message.screens;
       allowExport();
     }
     if (message.type === "progress") {
       element("progress-text", HTMLElement).textContent =
-        `Exporting screen ${Math.min(message.done + 1, message.total)} of ${message.total}`;
-      element("bar", HTMLProgressElement).value =
-        message.total === 0 ? 1 : message.done / message.total;
+        `${Math.min(message.done + 1, message.total)} of ${message.total}`;
+      element("bar", HTMLElement).style.width =
+        `${message.total === 0 ? 100 : (message.done / message.total) * 100}%`;
     }
     if (message.type === "start") {
       if (saved !== null) URL.revokeObjectURL(saved);
@@ -119,10 +142,15 @@ const start = (): void => {
       const url = zipUrl(closeZip(stream, message.spec));
       saved = url;
       stream = null;
-      element("counts", HTMLElement).textContent =
-        `Export ready: ${countFiles(paths, "screens/")} screens, ${countFiles(paths, "assets/icons/")} icons, ${countFiles(paths, "assets/images/")} images.`;
+      setStatus(element("counts", HTMLElement), "Ready", [
+        plural(countFiles(paths, "screens/"), "screen"),
+        plural(countFiles(paths, "assets/icons/"), "icon"),
+        plural(countFiles(paths, "assets/images/"), "image"),
+      ]);
       element("progress", HTMLElement).hidden = true;
       element("ready", HTMLElement).hidden = false;
+      element("save", HTMLElement).hidden = false;
+      exportButton.className = "secondary";
       element("save", HTMLElement).onclick = () => save(`${message.root}.zip`, url);
       running = false;
       allowExport();
@@ -130,6 +158,7 @@ const start = (): void => {
     if (message.type === "error") {
       element("error", HTMLElement).textContent = `Export failed: ${message.message}`;
       element("error", HTMLElement).hidden = false;
+      element("progress", HTMLElement).hidden = true;
       running = false;
       allowExport();
     }

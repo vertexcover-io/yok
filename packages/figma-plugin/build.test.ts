@@ -64,10 +64,15 @@ const homeFile = (): Node => {
 // handlers it registers.
 const fakeFigma = (root: Node, selection: readonly Node[] = []) => {
   const posted: Record<string, unknown>[] = [];
+  const sizes: [number, number][] = [];
   const ui: {
     postMessage: (m: Record<string, unknown>) => void;
+    resize: (width: number, height: number) => void;
     onmessage?: (m: unknown) => void;
-  } = { postMessage: (message) => posted.push(message) };
+  } = {
+    postMessage: (message) => posted.push(message),
+    resize: (width, height) => sizes.push([width, height]),
+  };
   const figma = {
     root,
     currentPage: { selection },
@@ -80,7 +85,7 @@ const fakeFigma = (root: Node, selection: readonly Node[] = []) => {
         (node) => node.id === id,
       ) ?? null,
   };
-  return { figma, posted, ui };
+  return { figma, posted, ui, sizes };
 };
 
 const until = async (check: () => boolean): Promise<void> => {
@@ -88,6 +93,19 @@ const until = async (check: () => boolean): Promise<void> => {
 };
 
 describe("dist/code.js against a fake figma", () => {
+  test("it sizes the window to the height its content asks for, within 100 to 480", async () => {
+    const { figma, ui, sizes } = fakeFigma(homeFile());
+    vm.runInContext(await read("dist/code.js"), vm.createContext({ figma, __html__: "" }));
+
+    for (const height of [137, 20, 2000]) ui.onmessage?.({ type: "height", height });
+
+    expect(sizes).toEqual([
+      [320, 137],
+      [320, 100],
+      [320, 480],
+    ]);
+  });
+
   test("it posts the scope on start, and on Export the progress, the screen's file and the result", async () => {
     const { figma, posted, ui } = fakeFigma(homeFile());
     vm.runInContext(await read("dist/code.js"), vm.createContext({ figma, __html__: "" }));
@@ -247,9 +265,7 @@ describe("dist/ui.html in a browser", () => {
 
     await send({ type: "scope", whole: false, pages: 1, screens: 1 });
     await page.waitForFunction(
-      () =>
-        document.querySelector("#scope")?.textContent ===
-        "This will export the selection: 1 screens.",
+      () => document.querySelector("#scope")?.textContent === "Selection · 1 screen",
     );
     expect(await page.locator("#export").isDisabled()).toBe(true);
 
@@ -283,6 +299,27 @@ describe("dist/ui.html in a browser", () => {
     }
   });
 
+  test("it asks for a taller window when a long error appears", async () => {
+    await open();
+    await page.evaluate(() => {
+      Object.assign(window, { heights: [] });
+      window.addEventListener("message", (event) => {
+        if (event.data?.pluginMessage?.type === "height") {
+          (Reflect.get(window, "heights") as number[]).push(event.data.pluginMessage.height);
+        }
+      });
+    });
+    await send({ type: "scope", whole: true, pages: 1, screens: 2 });
+    const idle = await page.evaluate(() => document.body.scrollHeight);
+
+    await send({ type: "error", message: "Figma could not export a layer. ".repeat(6) });
+
+    await page.waitForFunction(
+      (start) => ((Reflect.get(window, "heights") as number[]).at(-1) ?? 0) > start + 40,
+      idle,
+    );
+  });
+
   test("a retry after a failed export clears the error and starts the progress bar again", async () => {
     await open();
     await send({ type: "scope", whole: true, pages: 1, screens: 2 });
@@ -297,7 +334,7 @@ describe("dist/ui.html in a browser", () => {
     await page.click("#export");
 
     expect(await page.locator("#error").isHidden()).toBe(true);
-    expect(await page.locator("#bar").evaluate((bar: HTMLProgressElement) => bar.value)).toBe(0);
+    expect(await page.locator("#bar").evaluate((bar: HTMLElement) => bar.style.width)).toBe("0%");
   });
 
   test("it shows the scope, asks the plugin to export, and saves a zip of the files it was sent", async () => {
@@ -306,7 +343,7 @@ describe("dist/ui.html in a browser", () => {
     await page.waitForFunction(
       () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
     );
-    expect(await text("scope")).toBe("This will export the whole file: 2 pages, 3 screens.");
+    expect(await text("scope")).toBe("Whole file · 2 pages · 3 screens");
 
     await page.click("#export");
     await page.waitForFunction(() => Reflect.get(window, "exportsSent") === 1);
@@ -315,7 +352,7 @@ describe("dist/ui.html in a browser", () => {
     await send({ type: "file", path: "screens/001-Home.png", data: new Uint8Array([1, 2, 3]) });
     await send({ type: "done", root: "Logo-Maker", spec });
     await page.waitForSelector("#ready:not([hidden])");
-    expect(await text("counts")).toBe("Export ready: 1 screens, 0 icons, 0 images.");
+    expect(await text("counts")).toBe("Ready · 1 screen · 0 icons · 0 images");
 
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save")]);
     const path = await download.path();
