@@ -1,6 +1,6 @@
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from "fflate";
-import { Document, visit } from "yaml";
-import type { Spec } from "./format.ts";
+import type { Manifest } from "./format.ts";
+import type { ExportResult } from "./read.ts";
 
 // One screen the export would include, as the window lists it: under its section, else its page.
 export type ScreenInfo = Readonly<{
@@ -16,7 +16,7 @@ export type ToUi =
   | Readonly<{ type: "start"; root: string }>
   | Readonly<{ type: "progress"; done: number; total: number }>
   | Readonly<{ type: "file"; path: string; data: Uint8Array | string }>
-  | Readonly<{ type: "done"; root: string; spec: Spec }>
+  | (Readonly<{ type: "done"; root: string }> & ExportResult)
   | Readonly<{ type: "error"; message: string }>
   | Readonly<{ type: "cancelled" }>;
 
@@ -24,33 +24,6 @@ export type FromUi =
   | Readonly<{ type: "export"; exclude: readonly string[] }>
   | Readonly<{ type: "cancel" }>
   | Readonly<{ type: "height"; height: number }>;
-
-// YAML 1.1 readers, PyYAML among them, end a line at these characters even inside a quoted
-// scalar. A string holding one is written double-quoted, and each is written as its \u escape,
-// which only a double-quoted scalar reads.
-const LINE_BREAKS_1_1 = /[\u0085\u2028\u2029]/;
-const LINE_BREAKS_1_1_ALL = /[\u0085\u2028\u2029]/g;
-
-export const renderSpec = (spec: Spec): string => {
-  const doc = new Document(spec, { aliasDuplicateObjects: false, version: "1.1" });
-  visit(doc, {
-    Scalar: (_, node) => {
-      // PyYAML also reads a lone = as a value token, which the library's 1.1 mode leaves plain.
-      if (
-        typeof node.value === "string" &&
-        (LINE_BREAKS_1_1.test(node.value) || node.value === "=")
-      ) {
-        node.type = "QUOTE_DOUBLE";
-      }
-    },
-  });
-  return doc
-    .toString({ lineWidth: 0 })
-    .replace(
-      LINE_BREAKS_1_1_ALL,
-      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-    );
-};
 
 // A zip written as the files arrive, so a large file's raw screens never sit in the window at
 // once: only their zipped bytes do, in `chunks`.
@@ -70,19 +43,17 @@ export const openZip = (root: string): ZipStream => {
   return { zip, root, chunks, paths: [] };
 };
 
-// PNGs are already compressed, so they are stored; text is deflated.
+// Screens and images are already compressed, so they are stored; text is deflated.
 export const addToZip = (stream: ZipStream, path: string, data: Uint8Array | string): void => {
   const name = `${stream.root}/${path}`;
-  const entry = path.endsWith(".png")
-    ? new ZipPassThrough(name)
-    : new ZipDeflate(name, { level: 6 });
+  const entry =
+    typeof data === "string" ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
   stream.zip.add(entry);
   entry.push(typeof data === "string" ? strToU8(data) : data, true);
   stream.paths.push(path);
 };
 
-export const closeZip = (stream: ZipStream, spec: Spec): readonly Uint8Array[] => {
-  addToZip(stream, "spec.yaml", renderSpec(spec));
+export const closeZip = (stream: ZipStream): readonly Uint8Array[] => {
   stream.zip.end();
   return stream.chunks;
 };
@@ -107,33 +78,26 @@ export const formatDuration = (ms: number): string => {
 };
 
 // The zip's name says which file it holds and when it was made, so it is easy to find later.
-export const zipName = (root: string, spec: Spec): string =>
-  `${root}-${spec.meta.exported_at.slice(0, 10)}.zip`;
+export const zipName = (root: string, manifest: Manifest): string =>
+  `${root}-${manifest.exported_at.slice(0, 10)}.zip`;
 
 // What yok gets, one line each.
-export const summarize = (spec: Spec): readonly (readonly [string, string])[] => {
-  const notes =
-    spec.notes.length + spec.screens.reduce((sum, screen) => sum + (screen.notes?.length ?? 0), 0);
-  const styles = Object.values(spec.properties).reduce(
-    (sum, group) => sum + Object.keys(group).length,
-    0,
-  );
-  const { starts, links } = spec.flows;
-  return [
-    ["Screens", String(spec.screens.length)],
-    ["Icons", String(Object.keys(spec.assets.icons).length)],
-    ["Images", String(Object.keys(spec.assets.images).length)],
-    ["Components", String(Object.keys(spec.components).length)],
-    ["Styles and variables", String(styles)],
-    [
-      "Prototype flows",
-      starts.length + links.length === 0
-        ? "None"
-        : `${plural(starts.length, "start")} · ${plural(links.length, "link")}`,
-    ],
-    ["Designer notes", String(notes)],
-  ];
-};
+export const summarize = ({
+  counts,
+}: Pick<ExportResult, "counts">): readonly (readonly [string, string])[] => [
+  ["Screens", String(counts.screens)],
+  ["Icons", String(counts.icons)],
+  ["Images", String(counts.images)],
+  ["Components", String(counts.components)],
+  ["Styles and variables", String(counts.styles + counts.variables)],
+  [
+    "Prototype flows",
+    counts.starts + counts.reactions === 0
+      ? "None"
+      : `${plural(counts.starts, "start")} · ${plural(counts.reactions, "reaction")}`,
+  ],
+  ["Notes", String(counts.notes)],
+];
 
 // The screens in the order the plugin sent them, gathered under their page or section.
 export const groupScreens = (
@@ -377,9 +341,9 @@ const start = (): void => {
 
   const done = (message: Extract<ToUi, { type: "done" }>, open: ZipStream): void => {
     stopTimer();
-    const chunks = closeZip(open, message.spec);
+    const chunks = closeZip(open);
     const url = zipUrl(chunks);
-    const name = zipName(message.root, message.spec);
+    const name = zipName(message.root, message.manifest);
     saved = url;
     stream = null;
     view = "ready";
@@ -389,12 +353,12 @@ const start = (): void => {
       chunks.reduce((sum, chunk) => sum + chunk.length, 0),
     );
     byId("counts", HTMLElement).replaceChildren(
-      ...summarize(message.spec).flatMap(([label, value]) => [
+      ...summarize(message).flatMap(([label, value]) => [
         make("dt", { textContent: label }),
         make("dd", { textContent: value }),
       ]),
     );
-    show("warning", message.spec.meta.annotations === "refused");
+    show("warning", message.manifest.annotations === "refused");
     byId("save", HTMLButtonElement).onclick = () => save(name, url);
     renderView();
     save(name, url);

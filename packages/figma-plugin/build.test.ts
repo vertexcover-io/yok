@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { unzipSync } from "fflate";
 import { type Browser, chromium, type Page } from "playwright";
 import { build } from "./build.ts";
-import { buildSpec } from "./spec.ts";
+import type { Manifest } from "./format.ts";
 
 const read = (path: string): Promise<string> => readFile(join(import.meta.dir, path), "utf8");
 
@@ -122,10 +122,24 @@ describe("dist/code.js against a fake figma", () => {
     expect(posted.slice(1).map((m) => [m.type, m.path ?? m.root ?? m.done])).toEqual([
       ["start", "Logo-Maker"],
       ["progress", 0],
-      ["file", "screens/001-Home.png"],
+      ["file", "screens/1-1.png"],
+      ["file", "nodes/1-1.json"],
       ["progress", 1],
+      ...[
+        "canvas.json",
+        "styles.json",
+        "variables.json",
+        "components.json",
+        "notes.json",
+        "links.json",
+        "manifest.json",
+      ].map((path) => ["file", path]),
       ["done", "Logo-Maker"],
     ]);
+    expect(posted.at(-1)).toMatchObject({
+      manifest: { file: "Logo Maker", screens: [{ id: "1:1" }] },
+      counts: { screens: 1 },
+    });
   });
 
   test("a screen left out of the list is not exported, and the rest are", async () => {
@@ -136,9 +150,9 @@ describe("dist/code.js against a fake figma", () => {
     ui.onmessage?.({ type: "export", exclude: ["1:1"] });
     await until(() => posted.some((m) => m.type === "done" || m.type === "error"));
 
-    expect(posted.filter((m) => m.type === "file").map((m) => m.path)).toEqual([
-      "screens/001-Profile.png",
-    ]);
+    expect(
+      posted.filter((m) => m.type === "file" && String(m.path).startsWith("screens/")),
+    ).toMatchObject([{ path: "screens/1-2.png" }]);
   });
 
   test("leaving every screen out exports nothing, rather than the whole file", async () => {
@@ -218,7 +232,7 @@ describe("dist/run-code.js against a fake figma", () => {
 
     expect(unknown).toContain("9:9");
     expect(pageId).toContain("0:1");
-    expect(home.spec.screens.map((screen: { node: string }) => screen.node)).toEqual(["1:1"]);
+    expect(home.manifest.screens.map((screen: { id: string }) => screen.id)).toEqual(["1:1"]);
     expect(loads).toEqual(["0:1"]);
   });
 
@@ -229,14 +243,14 @@ describe("dist/run-code.js against a fake figma", () => {
 
     const result = await vm.runInContext("yokExport([], true)", context);
 
-    expect(result.spec.meta.scope).toBe("file");
-    expect(result.files).toEqual([
-      {
-        path: "screens/001-Home.png",
-        bytes: 4,
-        base64: Buffer.from([137, 80, 78, 71]).toString("base64"),
-      },
-    ]);
+    expect(result.manifest.scope).toBe("file");
+    expect(result.files[0]).toEqual({
+      path: "screens/1-1.png",
+      bytes: 4,
+      base64: Buffer.from([137, 80, 78, 71]).toString("base64"),
+    });
+    const manifest = result.files.find((file: { path: string }) => file.path === "manifest.json");
+    expect(JSON.parse(manifest.text)).toEqual(result.manifest);
   });
 
   test("yokExport not asked for data encodes no file, and lists each file's path and size", async () => {
@@ -249,7 +263,10 @@ describe("dist/run-code.js against a fake figma", () => {
     const result = await vm.runInContext("yokExport()", context);
 
     expect(encoded).toEqual([]);
-    expect(result.files).toEqual([{ path: "screens/001-Home.png", bytes: 4 }]);
+    expect(result.files[0]).toEqual({ path: "screens/1-1.png", bytes: 4 });
+    expect(result.files.map((file: object) => Object.keys(file))).toEqual(
+      result.files.map(() => ["path", "bytes"]),
+    );
   });
 });
 
@@ -299,26 +316,35 @@ describe("dist/ui.html in a browser", () => {
     screens: screens(count),
   });
 
-  const specWith = (annotations: "read" | "refused") =>
-    buildSpec({
+  const doneWith = (annotations: Manifest["annotations"]) => {
+    const manifest: Manifest = {
+      format: "yok-figma-export",
+      version: 1,
       file: "Logo Maker",
-      exportedAt: "2026-12-03T10:00:00.000Z",
+      exported_at: "2026-12-03T10:00:00.000Z",
       scope: "file",
+      annotations,
       pages: [{ id: "0:1", name: "Page 1" }],
       sections: [],
       screens: [],
-      properties: {},
-      icons: {},
-      images: {},
-      components: {},
-      flows: { starts: [], links: [] },
-      notes: [],
-      annotations,
-    });
-  const spec = specWith("read");
+    };
+    const counts = {
+      screens: 1,
+      icons: 0,
+      images: 0,
+      components: 0,
+      styles: 0,
+      variables: 0,
+      starts: 0,
+      reactions: 0,
+      notes: 0,
+    };
+    return { type: "done", root: "Logo-Maker", manifest, counts };
+  };
+  const done = doneWith("read");
 
   // Export pressed and finished; the zip saves itself, so the download is awaited with it.
-  const exportAndFinish = async (message: unknown = { type: "done", root: "Logo-Maker", spec }) => {
+  const exportAndFinish = async (message: unknown = done) => {
     await exportOn();
     await page.click("#export");
     await send({ type: "start", root: "Logo-Maker" });
@@ -420,18 +446,12 @@ describe("dist/ui.html in a browser", () => {
     expect(await page.locator("#export").isDisabled()).toBe(true);
 
     await send({ type: "start", root: "Logo-Maker" });
-    await Promise.all([
-      page.waitForEvent("download"),
-      send({ type: "done", root: "Logo-Maker", spec }),
-    ]);
+    await Promise.all([page.waitForEvent("download"), send(done)]);
     await exportOn();
   });
 
   test("a selection with no screens made during an export leaves Export off after it ends, done or failed", async () => {
-    for (const end of [
-      { type: "done", root: "Logo-Maker", spec },
-      { type: "error", message: "exportAsync failed" },
-    ]) {
+    for (const end of [done, { type: "error", message: "exportAsync failed" }]) {
       await open();
       await send(scope(3));
       await exportOn();
@@ -530,17 +550,15 @@ describe("dist/ui.html in a browser", () => {
     await page.click("#export");
     await send({ type: "start", root: "Logo-Maker" });
     await send({ type: "progress", done: 0, total: 1 });
-    await send({ type: "file", path: "screens/001-Home.png", data: new Uint8Array([1, 2, 3]) });
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      send({ type: "done", root: "Logo-Maker", spec }),
-    ]);
+    await send({ type: "file", path: "screens/1-1.png", data: new Uint8Array([1, 2, 3]) });
+    await send({ type: "file", path: "manifest.json", data: JSON.stringify(done.manifest) });
+    const [download] = await Promise.all([page.waitForEvent("download"), send(done)]);
 
     expect(download.suggestedFilename()).toBe("Logo-Maker-2026-12-03.zip");
     const entries = unzipSync(new Uint8Array(await Bun.file(await download.path()).arrayBuffer()));
     expect(Object.keys(entries).sort()).toEqual([
-      "Logo-Maker/screens/001-Home.png",
-      "Logo-Maker/spec.yaml",
+      "Logo-Maker/manifest.json",
+      "Logo-Maker/screens/1-1.png",
     ]);
     expect(await text("#file-name")).toBe("Logo-Maker-2026-12-03.zip");
     expect(await text("#file-meta")).toMatch(/^\d+ KB$/);
@@ -551,7 +569,16 @@ describe("dist/ui.html in a browser", () => {
       "Components",
       "Styles and variables",
       "Prototype flows",
-      "Designer notes",
+      "Notes",
+    ]);
+    expect(await page.locator("#counts dd").allTextContents()).toEqual([
+      "1",
+      "0",
+      "0",
+      "0",
+      "0",
+      "None",
+      "0",
     ]);
     expect(await page.locator("#warning").isHidden()).toBe(true);
     expect(await page.locator("#again").isVisible()).toBe(true);
@@ -560,7 +587,7 @@ describe("dist/ui.html in a browser", () => {
   test("when Dev Mode annotations could not be read, the done view warns that they are missing", async () => {
     await open();
     await send(scope(1));
-    await exportAndFinish({ type: "done", root: "Logo-Maker", spec: specWith("refused") });
+    await exportAndFinish(doneWith("refused"));
 
     expect(await page.locator("#warning").isVisible()).toBe(true);
   });

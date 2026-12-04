@@ -1,9 +1,11 @@
 # Export designs for yok
 
 A Figma plugin that exports a Figma file, or the frames and sections selected in it, as one zip
-that a yok run builds screens from. Everything in the zip is read from the file: screen images,
-icons, images, styles, variables, components, prototype links and designer notes. The format is
-described in `spec.yaml`'s own `conventions` block and in `format.ts`.
+that a yok run builds screens from. The zip holds only facts read from the file, keyed by Figma's
+own ids, as JSON: a manifest of the exported screens, each screen's layer tree, the canvas, the
+styles, variables and components the screens use, designer notes and prototype links, beside
+each screen's 2x PNG, its icons as SVG and its image fills. The format is described in
+`skills/figma-design-context/references/figma-export.md`; its schemas are in `format.ts`.
 
 ## Build
 
@@ -29,6 +31,7 @@ Enterprise plan. Designers then find the plugin in Figma's plugin list, in the w
 
 The Figma MCP's run-code tool can run `dist/run-code.js` on any file the MCP can open. Append
 `return await yokExport()` for the whole file, or `return await yokExport(["12:34"])` with the node
-ids to treat as the selection; an id that names no layer, frame or section is refused, naming it. It returns `{ spec, files }`, where `files` lists each path
-the zip would hold and its size in bytes. `yokExport(["12:34"], true)` also returns each file's
-contents (`base64` for images, `text` for SVGs), for a selection small enough to fit the reply.
+ids to treat as the selection; an id that names no layer, frame or section is refused, naming it.
+It returns `{ manifest, files }`, where `files` lists each path the zip would hold and its size in
+bytes. `yokExport(["12:34"], true)` also returns each file's contents (`base64` for PNGs and
+images, `text` for JSON and SVG), for a selection small enough to fit the reply.

@@ -1,5 +1,5 @@
 import { exportDesign, findScreens, pageOf, sectionOf } from "./read.ts";
-import { fileSafe } from "./spec.ts";
+import { fileSafe } from "./rules.ts";
 import type { FromUi, ScreenInfo, ToUi } from "./ui.ts";
 
 const WIDTH = 320;

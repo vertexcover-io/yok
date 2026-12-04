@@ -1,16 +1,29 @@
-import type { Spec, SpecEffect, SpecNode, SpecPaint } from "./format.ts";
+import type {
+  Canvas,
+  Component,
+  Effect as EffectJson,
+  Json,
+  Links,
+  Manifest,
+  Node,
+  Note,
+  Paint as PaintJson,
+  Segment,
+  Style,
+  VariableValue as ValueJson,
+  Variables,
+} from "./format.ts";
 import {
-  buildSpec,
-  claimName,
-  fileSafe,
+  FORMAT,
+  FORMAT_VERSION,
+  idFile,
   imageExtension,
   isDevNote,
   isIconShape,
-  type Note,
+  opacityOf,
   round,
-  screenFile,
-  toColor,
-} from "./spec.ts";
+  toHex,
+} from "./rules.ts";
 
 export type Sink = Readonly<{
   // A string is UTF-8 text: the sandbox has no TextEncoder, so the window encodes it.
@@ -18,45 +31,58 @@ export type Sink = Readonly<{
   progress: (done: number, total: number) => void;
 }>;
 
-export type ExportResult = Readonly<{ spec: Spec }>;
+// What the done view counts, so the window need not unpack the files it zipped.
+export type Counts = Readonly<{
+  screens: number;
+  icons: number;
+  images: number;
+  components: number;
+  styles: number;
+  variables: number;
+  starts: number;
+  reactions: number;
+  notes: number;
+}>;
 
-type PropertyValue = Spec["properties"][string][string];
-type Component = Spec["components"][string];
+export type ExportResult = Readonly<{ manifest: Manifest; counts: Counts }>;
 
-// What the screens use, filled while their trees are read. The maps are keyed by Figma id, so a
-// style, variable, icon or component met twice is read and exported once.
+type Variable = Variables["variables"][string];
+type Collection = Variables["collections"][string];
+
+// What the screens use, filled while their trees are read and keyed by Figma id, so a style,
+// variable, icon or component met twice is read and exported once.
 export type Collect = Readonly<{
-  properties: Map<string, Map<string, PropertyValue>>;
-  refs: Map<string, string | null>;
-  names: Map<string, Map<string, string>>;
+  styles: Map<string, Promise<Style | null>>;
+  variables: Map<string, Promise<Variable | null>>;
+  collections: Map<string, Promise<Collection | null>>;
+  // null while the component's own tree is read: one that holds an instance of itself ends.
+  components: Map<string, Component | null>;
+  // The icon file each icon source draws as.
   icons: Map<string, string>;
-  iconEntries: Map<string, Spec["assets"]["icons"][string]>;
-  images: Map<string, string>;
-  components: Map<string, Readonly<{ ref: string; entry: Component | null }>>;
-  // The component a nested icon shows in its component's own copy, by that copy's id: every
-  // instance of the outer icon asks about the same copy.
-  sources: Map<string, Promise<string | null>>;
-  // Each SVG drawn so far and the icon that holds it: another layer drawing the same shares it.
+  // Each SVG drawn so far and its file: another layer drawing the same shares it.
   drawings: Map<string, string>;
+  // The component a nested instance shows in its component's own copy, by that copy's id: every
+  // instance of the outer component asks about the same copy.
+  sources: Map<string, Promise<string | null>>;
+  images: Map<string, string>;
   pending: { icons: { file: string; svg: string }[]; images: string[] };
 }>;
 
 export const newCollect = (): Collect => ({
-  properties: new Map(),
-  refs: new Map(),
-  names: new Map(),
-  icons: new Map(),
-  iconEntries: new Map(),
-  images: new Map(),
+  styles: new Map(),
+  variables: new Map(),
+  collections: new Map(),
   components: new Map(),
-  sources: new Map(),
+  icons: new Map(),
   drawings: new Map(),
+  sources: new Map(),
+  images: new Map(),
   pending: { icons: [], images: [] },
 });
 
-// What every reader needs: Figma's API, the id of the screen whose tree is being read, and the
-// record of what the screens use.
-export type Context = Readonly<{ api: PluginAPI; screen: string; collect: Collect }>;
+// Figma's API, the id of the tree's root (a screen is never an icon itself) and what the screens
+// use.
+export type Context = Readonly<{ api: PluginAPI; root: string; collect: Collect }>;
 
 type Found = Readonly<{
   pages: readonly PageNode[];
@@ -64,8 +90,8 @@ type Found = Readonly<{
   screens: readonly FrameNode[];
 }>;
 
-// One item after another: the order a later phase names things in must not depend on which of
-// Figma's async lookups answers first.
+// One item after another: what a later phase records must not depend on which of Figma's async
+// lookups answers first.
 export const mapInOrder = async <T, R>(
   items: readonly T[],
   read: (item: T) => Promise<R>,
@@ -73,6 +99,17 @@ export const mapInOrder = async <T, R>(
   const results: R[] = [];
   for (const item of items) results.push(await read(item));
   return results;
+};
+
+// A Figma object as plain JSON, so nothing Figma attaches (symbols, getters) reaches a file. A
+// value JSON cannot hold, such as figma.mixed, is null.
+const toJson = (value: unknown): Json => {
+  try {
+    const text: string | undefined = JSON.stringify(value);
+    return JSON.parse(text ?? "null");
+  } catch {
+    return null;
+  }
 };
 
 const topFrames = (parent: PageNode | SectionNode): readonly FrameNode[] =>
@@ -109,121 +146,6 @@ const findScreenId = (node: BaseNode, screenIds: ReadonlySet<string>): string | 
   return node.parent === null ? null : findScreenId(node.parent, screenIds);
 };
 
-// Figma throws on reading annotations for an account it does not let view them on the file;
-// they are read as none then, so Dev_Note layers are still found. null marks the refusal.
-const annotationsOf = (node: SceneNode): readonly Annotation[] | null => {
-  if (!("annotations" in node)) return [];
-  try {
-    return node.annotations;
-  } catch {
-    return null;
-  }
-};
-
-const annotationNotes = (node: SceneNode): readonly Pick<Note, "kind" | "text">[] =>
-  (annotationsOf(node) ?? []).flatMap((annotation) => {
-    const text = annotation.labelMarkdown ?? annotation.label ?? "";
-    return text === "" ? [] : [{ kind: "annotation" as const, text }];
-  });
-
-const isDevNoteLayer = (node: SceneNode): node is TextNode =>
-  node.type === "TEXT" && (isDevNote(node.name) || isDevNote(node.characters));
-
-// A designer writes a 'Dev_Note' label beside the note's own text layers in one group or frame,
-// so that group or frame is the note. A label straight on a screen, section or page is its own.
-const noteHolder = (layer: TextNode, screenIds: ReadonlySet<string>): SceneNode => {
-  const { parent } = layer;
-  if (parent === null || (parent.type !== "GROUP" && parent.type !== "FRAME")) return layer;
-  return screenIds.has(parent.id) ? layer : parent;
-};
-
-const visibleTexts = (node: SceneNode): readonly string[] => {
-  if (!node.visible) return [];
-  if (node.type === "TEXT") return [node.characters];
-  return "children" in node ? node.children.flatMap(visibleTexts) : [];
-};
-
-const devNoteOf = (holder: SceneNode): Pick<Note, "kind" | "text"> =>
-  holder.type === "TEXT"
-    ? { kind: "Dev_Note layer", text: holder.characters }
-    : { kind: "Dev_Note group", text: visibleTexts(holder).join("\n\n") };
-
-// The permission is the file's, so the exported screens and sections tell for every node.
-const annotationsRefused = (found: Found): boolean =>
-  [...found.screens, ...found.sections].some((node) => annotationsOf(node) === null);
-
-// Whole file: every page, so notes beside the screens count. Selection: the exported screens and
-// the selected sections. A node met twice (a screen inside a selected section) is kept once, and
-// a group holding several Dev_Note labels is one note.
-const findNotes = (found: Found, wholeFile: boolean): readonly Note[] => {
-  const screenIds = new Set(found.screens.map((screen) => screen.id));
-  const roots: readonly (PageNode | FrameNode | SectionNode)[] = wholeFile
-    ? found.pages
-    : [...found.screens, ...found.sections];
-  const nodes = roots.flatMap((root) => [
-    ...(root.type === "PAGE" ? [] : [root]),
-    ...root.findAll((node) => isDevNoteLayer(node) || annotationNotes(node).length > 0),
-  ]);
-  const unique = nodes.filter((node, index) => nodes.findIndex((n) => n.id === node.id) === index);
-  const entries = unique.flatMap((node) => [
-    ...annotationNotes(node).map((note) => ({ node, note })),
-    ...(isDevNoteLayer(node) ? [{ node: noteHolder(node, screenIds), note: null }] : []),
-  ]);
-  const once = entries.filter(
-    ({ node, note }, index) =>
-      note !== null ||
-      entries.findIndex((other) => other.note === null && other.node.id === node.id) === index,
-  );
-  return once.map(({ node, note }) => ({
-    screen: findScreenId(node, screenIds),
-    node: node.id,
-    layer: node.name,
-    ...(note ?? devNoteOf(node)),
-  }));
-};
-
-type Json = Spec["flows"]["links"][number]["trigger"][string];
-
-// A Figma object as plain JSON, so nothing Figma attaches (symbols, getters) reaches the spec.
-const toJson = (value: object): Record<string, Json> => JSON.parse(JSON.stringify(value));
-
-const readAction = async (action: Action, api: PluginAPI): Promise<Record<string, Json>> => {
-  if (action.type !== "NODE" || action.destinationId === null) return toJson(action);
-  const destination = await api.getNodeByIdAsync(action.destinationId);
-  return {
-    ...toJson(action),
-    ...(destination === null ? {} : { destination_name: destination.name }),
-  };
-};
-
-const readLinks = async (
-  screens: readonly FrameNode[],
-  api: PluginAPI,
-): Promise<Spec["flows"]["links"]> => {
-  // Visible layers only: a hidden layer is left out of its screen's tree, so its links are too.
-  const reactions = screens.flatMap((screen) =>
-    shownTree(screen).flatMap((node) =>
-      "reactions" in node ? node.reactions.map((reaction) => ({ screen, node, reaction })) : [],
-    ),
-  );
-  return mapInOrder(reactions, async ({ screen, node, reaction }) => ({
-    screen: screen.id,
-    node: node.id,
-    name: node.name,
-    trigger: reaction.trigger === null ? {} : toJson(reaction.trigger),
-    actions: await mapInOrder(reaction.actions ?? [], (action) => readAction(action, api)),
-  }));
-};
-
-const readStarts = (found: Found): Spec["flows"]["starts"] => {
-  const screenIds = new Set(found.screens.map((screen) => screen.id));
-  return found.pages.flatMap((page) =>
-    page.flowStartingPoints
-      .filter((start) => screenIds.has(start.nodeId))
-      .map((start) => ({ name: start.name, screen: start.nodeId })),
-  );
-};
-
 export const findScreens = async (
   api: PluginAPI,
   selection: readonly SceneNode[],
@@ -251,201 +173,237 @@ export const findScreens = async (
   };
 };
 
-// The reference a Figma source gets, `$GROUP/NAME`, claimed once per source id.
-const claim = (context: Context, group: string, name: string, id: string): string => {
-  const claimed = context.collect.names.get(group) ?? new Map<string, string>();
-  const unique = claimName(claimed, name, id);
-  context.collect.names.set(group, claimed.set(unique, id));
-  const ref = `$${group}/${unique}`;
-  context.collect.refs.set(id, ref);
-  return ref;
+type Box = Readonly<{ x: number; y: number; width: number; height: number }>;
+
+// The layer's place on the canvas; a node Figma gives no absolute box sits where its own x and y
+// say, which is the canvas for a layer straight on a page.
+const absoluteBox = (node: SceneNode): Box => {
+  const box = ("absoluteBoundingBox" in node ? node.absoluteBoundingBox : null) ?? node;
+  return { x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) };
 };
 
-const setProperty = (context: Context, ref: string, value: PropertyValue): void => {
-  const [group = "", ...rest] = ref.slice(1).split("/");
-  const values = context.collect.properties.get(group) ?? new Map<string, PropertyValue>();
-  context.collect.properties.set(group, values.set(rest.join("/"), value));
+// Figma throws on reading annotations for an account it does not let view them on the file;
+// they are read as none then, so Dev_Note layers are still found. null marks the refusal.
+const annotationsOf = (node: SceneNode): readonly Annotation[] | null => {
+  if (!("annotations" in node)) return [];
+  try {
+    return node.annotations;
+  } catch {
+    return null;
+  }
 };
 
-const variableGroup = (variable: Variable): string => {
-  if (variable.resolvedType === "COLOR") return "colors";
-  if (variable.resolvedType === "STRING") return "strings";
-  if (variable.resolvedType === "BOOLEAN") return "booleans";
-  const only = (scope: VariableScope) =>
-    variable.scopes.length > 0 && variable.scopes.every((s) => s === scope);
-  if (only("CORNER_RADIUS")) return "radius";
-  if (only("GAP")) return "spacing";
-  return "numbers";
+type NoteText = Pick<Note, "kind" | "text">;
+
+const annotationNotes = (node: SceneNode): readonly NoteText[] =>
+  (annotationsOf(node) ?? []).flatMap((annotation) => {
+    const text = annotation.labelMarkdown ?? annotation.label ?? "";
+    return text === "" ? [] : [{ kind: "annotation" as const, text }];
+  });
+
+const isDevNoteLayer = (node: SceneNode): node is TextNode =>
+  node.type === "TEXT" && (isDevNote(node.name) || isDevNote(node.characters));
+
+// A designer writes a 'Dev_Note' label beside the note's own text layers in one group or frame,
+// so that group or frame is the note. A label straight on a screen, section or page is its own.
+const noteHolder = (layer: TextNode, screenIds: ReadonlySet<string>): SceneNode => {
+  const { parent } = layer;
+  if (parent === null || (parent.type !== "GROUP" && parent.type !== "FRAME")) return layer;
+  return screenIds.has(parent.id) ? layer : parent;
 };
 
-// Figma's value types this format writes: an alias, a color, a number, a string or a boolean.
-// Anything else (motion easings, composed colors) is null rather than a guess.
+const visibleTexts = (node: SceneNode): readonly string[] => {
+  if (!node.visible) return [];
+  if (node.type === "TEXT") return [node.characters];
+  return "children" in node ? node.children.flatMap(visibleTexts) : [];
+};
+
+const devNoteOf = (holder: SceneNode): NoteText =>
+  holder.type === "TEXT"
+    ? { kind: "dev_note_layer", text: holder.characters }
+    : { kind: "dev_note_group", text: visibleTexts(holder).join("\n\n") };
+
+// The permission is the file's, so the exported screens and sections tell for every node.
+const annotationsRefused = (found: Found): boolean =>
+  [...found.screens, ...found.sections].some((node) => annotationsOf(node) === null);
+
+// Whole file: every page, so notes beside the screens count. Selection: the exported screens and
+// the selected sections. A node met twice (a screen inside a selected section) is kept once, and
+// a group holding several Dev_Note labels is one note.
+const findNotes = (found: Found, wholeFile: boolean): readonly Note[] => {
+  const screenIds = new Set(found.screens.map((screen) => screen.id));
+  const roots: readonly (PageNode | FrameNode | SectionNode)[] = wholeFile
+    ? found.pages
+    : [...found.screens, ...found.sections];
+  const nodes = roots.flatMap((root) => [
+    ...(root.type === "PAGE" ? [] : [root]),
+    ...root.findAll((node) => isDevNoteLayer(node) || annotationNotes(node).length > 0),
+  ]);
+  const unique = nodes.filter((node, index) => nodes.findIndex((n) => n.id === node.id) === index);
+  const entries = unique.flatMap((node) => [
+    ...annotationNotes(node).map((note) => ({ node, note })),
+    ...(isDevNoteLayer(node) ? [{ node: noteHolder(node, screenIds), note: null }] : []),
+  ]);
+  const once = entries.filter(
+    ({ node, note }, index) =>
+      note !== null ||
+      entries.findIndex((other) => other.note === null && other.node.id === node.id) === index,
+  );
+  return once.map(({ node, note }) => {
+    const { kind, text } = note ?? devNoteOf(node);
+    return {
+      id: node.id,
+      kind,
+      layer: node.name,
+      text,
+      page: pageOf(node).id,
+      screen: findScreenId(node, screenIds),
+      ...absoluteBox(node),
+    };
+  });
+};
+
+const shownTree = (node: SceneNode): readonly SceneNode[] => [
+  node,
+  ...("children" in node ? node.children.filter((c) => c.visible).flatMap(shownTree) : []),
+];
+
+// Visible layers only: a hidden layer is left out of its screen's tree, so its reactions are too.
+const readReactions = (screens: readonly FrameNode[]): Links["reactions"] =>
+  screens.flatMap((screen) =>
+    shownTree(screen).flatMap((node) =>
+      "reactions" in node
+        ? node.reactions.map((reaction) => ({
+            screen: screen.id,
+            node: node.id,
+            trigger: toJson(reaction.trigger),
+            actions: (reaction.actions ?? []).map(toJson),
+          }))
+        : [],
+    ),
+  );
+
+const readStarts = (pages: readonly PageNode[]): Links["starts"] =>
+  pages.flatMap((page) =>
+    page.flowStartingPoints.map((start) => ({ name: start.name, node: start.nodeId })),
+  );
+
+const isAlias = (value: unknown): value is VariableAlias =>
+  typeof value === "object" &&
+  value !== null &&
+  Reflect.get(value, "type") === "VARIABLE_ALIAS" &&
+  typeof Reflect.get(value, "id") === "string";
+
+const readCollection = (id: string, context: Context): Promise<Collection | null> => {
+  const known = context.collect.collections.get(id);
+  if (known !== undefined) return known;
+  const read = context.api.variables.getVariableCollectionByIdAsync(id).then((collection) =>
+    collection === null
+      ? null
+      : {
+          name: collection.name,
+          modes: collection.modes.map((mode) => ({ id: mode.modeId, name: mode.name })),
+          defaultMode: collection.defaultModeId,
+        },
+  );
+  context.collect.collections.set(id, read);
+  return read;
+};
+
+// Figma's value types this format writes: an alias, a colour, a number, a string or a boolean.
+// Anything else is null rather than a guess.
 const variableValue = async (
   value: VariableValue | undefined,
   context: Context,
-): Promise<PropertyValue> => {
+): Promise<ValueJson> => {
   if (typeof value === "number") return round(value);
   if (typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value !== "object") return null;
-  if ("type" in value && value.type === "VARIABLE_ALIAS") {
-    return (await variableRef(value.id, context)) ?? null;
+  if (typeof value !== "object" || value === null) return null;
+  if (isAlias(value)) {
+    return (await readVariable(value.id, context)) === null ? null : { alias: value.id };
   }
   if ("r" in value && "g" in value && "b" in value) {
-    return toColor(value, "a" in value ? value.a : 1);
+    return { color: toHex(value), ...opacityOf("a" in value ? value.a : 1) };
   }
   return null;
 };
 
-// undefined when Figma cannot find the variable: the caller keeps the raw value.
-const variableRef = async (id: string, context: Context): Promise<string | undefined> => {
-  if (context.collect.refs.has(id)) return context.collect.refs.get(id) ?? undefined;
+const loadVariable = async (id: string, context: Context): Promise<Variable | null> => {
   const variable = await context.api.variables.getVariableByIdAsync(id);
-  const collection =
-    variable === null
-      ? null
-      : await context.api.variables.getVariableCollectionByIdAsync(variable.variableCollectionId);
-  if (variable === null || collection === null) {
-    context.collect.refs.set(id, null);
-    return undefined;
-  }
-  const ref = claim(context, variableGroup(variable), `${collection.name}/${variable.name}`, id);
+  if (variable === null) return null;
+  if ((await readCollection(variable.variableCollectionId, context)) === null) return null;
   const values = await mapInOrder(
-    collection.modes,
-    async (mode): Promise<[string, PropertyValue]> => [
-      mode.name,
-      await variableValue(variable.valuesByMode[mode.modeId], context),
+    Object.entries(variable.valuesByMode),
+    async ([mode, value]): Promise<[string, ValueJson]> => [
+      mode,
+      await variableValue(value, context),
     ],
   );
-  const [only] = values;
-  setProperty(
-    context,
-    ref,
-    values.length === 1 && only !== undefined ? only[1] : { modes: Object.fromEntries(values) },
+  return {
+    name: variable.name,
+    collection: variable.variableCollectionId,
+    type: variable.resolvedType,
+    valuesByMode: Object.fromEntries(values),
+  };
+};
+
+const readVariable = (id: string, context: Context): Promise<Variable | null> => {
+  const known = context.collect.variables.get(id);
+  if (known !== undefined) return known;
+  const read = loadVariable(id, context);
+  context.collect.variables.set(id, read);
+  return read;
+};
+
+// `{ boundVariables: { FIELD: variable id } }` for each field bound to a variable Figma finds.
+// Lists of aliases (a node's fills, strokes, effects) are written on each paint and effect.
+const readBound = async (
+  bound: object | undefined,
+  context: Context,
+): Promise<Pick<Node, "boundVariables">> => {
+  const aliases = Object.entries(bound ?? {}).filter((entry): entry is [string, VariableAlias] =>
+    isAlias(entry[1]),
   );
-  return ref;
+  const found = await mapInOrder(aliases, async ([field, alias]) =>
+    (await readVariable(alias.id, context)) === null ? [] : [[field, alias.id] as const],
+  );
+  const fields = found.flat();
+  return fields.length === 0 ? {} : { boundVariables: Object.fromEntries(fields) };
 };
 
-const boundRef = async (
-  alias: VariableAlias | undefined,
-  context: Context,
-): Promise<string | undefined> =>
-  alias === undefined ? undefined : variableRef(alias.id, context);
+const visiblePaints = (paints: readonly Paint[] | symbol): readonly Paint[] =>
+  typeof paints === "symbol" ? [] : paints.filter((paint) => paint.visible !== false);
 
-const effectGroup = (effects: readonly SpecEffect[]): string => {
-  if (effects.every((e) => e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW")) {
-    return "shadows";
-  }
-  if (effects.every((e) => e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR")) return "blur";
-  return "effects";
+const collectImage = (hash: string, context: Context): void => {
+  if (context.collect.images.has(hash)) return;
+  context.collect.images.set(hash, "");
+  context.collect.pending.images.push(hash);
 };
 
-const paintStyleValue = async (
-  style: PaintStyle,
-  context: Context,
-): Promise<Readonly<{ group: string; value: PropertyValue }> | null> => {
-  const paints = await readPaints(style.paints, context);
-  if (paints.length === 0) return null;
-  const [only] = paints;
-  if (paints.length === 1 && only?.type === "SOLID" && only.opacity === undefined) {
-    return { group: "colors", value: only.color };
-  }
-  if (paints.length === 1 && only !== undefined && only.type.startsWith("GRADIENT_")) {
-    return { group: "gradients", value: toJson(only) };
-  }
-  return { group: "paints", value: paints.map(toJson) };
-};
-
-const textStyleValue = (style: TextStyle): PropertyValue => ({
-  fontFamily: style.fontName.family,
-  fontStyle: style.fontName.style,
-  fontSize: round(style.fontSize),
-  lineHeight:
-    style.lineHeight.unit === "AUTO"
-      ? { unit: "AUTO" }
-      : { unit: style.lineHeight.unit, value: round(style.lineHeight.value) },
-  letterSpacing: { unit: style.letterSpacing.unit, value: round(style.letterSpacing.value) },
-  textCase: style.textCase,
-  textDecoration: style.textDecoration,
-  paragraphSpacing: round(style.paragraphSpacing),
-});
-
-const styleValue = async (
-  style: BaseStyle,
-  context: Context,
-): Promise<Readonly<{ group: string; value: PropertyValue }> | null> => {
-  if (style.type === "PAINT") return paintStyleValue(style, context);
-  if (style.type === "TEXT") return { group: "typography", value: textStyleValue(style) };
-  if (style.type === "EFFECT") {
-    const effects = await readEffectList(style.effects, context);
-    if (effects.length === 0) return null;
-    // SpecEffect's optional keys may be `undefined`, which a JSON value may not; copying only
-    // the keys that hold a value gives the same effect as a JSON object, with no cast.
-    const value = effects.map((effect) =>
-      Object.fromEntries(
-        Object.entries(effect).flatMap(([key, field]): [string, PropertyValue][] =>
-          field === undefined ? [] : [[key, field]],
-        ),
-      ),
-    );
-    return { group: effectGroup(effects), value };
-  }
-  return null;
-};
-
-// undefined for no style, or a style Figma cannot find, has no group for, or holds nothing this
-// format reads: the caller keeps the raw value.
-const styleRef = async (id: string | symbol, context: Context): Promise<string | undefined> => {
-  if (typeof id !== "string" || id === "") return undefined;
-  if (context.collect.refs.has(id)) return context.collect.refs.get(id) ?? undefined;
-  const style = await context.api.getStyleByIdAsync(id);
-  const read = style === null ? null : await styleValue(style, context);
-  if (style === null || read === null) {
-    context.collect.refs.set(id, null);
-    return undefined;
-  }
-  const ref = claim(context, read.group, style.name, id);
-  setProperty(context, ref, read.value);
-  return ref;
-};
-
-const styleRefField = async (
-  id: string | symbol,
-  context: Context,
-): Promise<{ style?: string }> => {
-  const style = await styleRef(id, context);
-  return style === undefined ? {} : { style };
-};
-
-const readPaint = async (paint: Paint, context: Context): Promise<readonly SpecPaint[]> => {
-  if (paint.visible === false) return [];
-  const opacity = paint.opacity ?? 1;
-  const translucent = round(opacity) === 1 ? {} : { opacity: round(opacity) };
+const readPaint = async (paint: Paint, context: Context): Promise<readonly PaintJson[]> => {
+  const alpha = opacityOf(paint.opacity ?? 1);
   if (paint.type === "SOLID") {
-    const bound = await boundRef(paint.boundVariables?.color, context);
-    if (bound === undefined) return [{ type: "SOLID", color: toColor(paint.color, opacity) }];
-    return [{ type: "SOLID", color: bound, ...translucent }];
+    const bound = await readBound(paint.boundVariables, context);
+    return [{ type: "SOLID", color: toHex(paint.color), ...alpha, ...bound }];
   }
   if (paint.type === "IMAGE") {
     if (paint.imageHash === null) return [];
-    if (!context.collect.images.has(paint.imageHash)) {
-      context.collect.images.set(paint.imageHash, "");
-      context.collect.pending.images.push(paint.imageHash);
-    }
-    const image = `$images/${paint.imageHash}`;
-    return [{ type: "IMAGE", image, scaleMode: paint.scaleMode, ...translucent }];
+    collectImage(paint.imageHash, context);
+    return [{ type: "IMAGE", imageHash: paint.imageHash, scaleMode: paint.scaleMode, ...alpha }];
   }
   if (!("gradientStops" in paint)) return [];
+  const stops = await mapInOrder(paint.gradientStops, async (stop) => ({
+    position: round(stop.position),
+    color: toHex(stop.color),
+    ...opacityOf(stop.color.a),
+    ...(await readBound(stop.boundVariables, context)),
+  }));
   return [
     {
       type: paint.type,
-      stops: await mapInOrder(paint.gradientStops, async (stop) => ({
-        color:
-          (await boundRef(stop.boundVariables?.color, context)) ??
-          toColor(stop.color, stop.color.a),
-        position: round(stop.position),
-      })),
+      stops,
       transform: paint.gradientTransform.map((row) => row.map(round)),
-      ...translucent,
+      ...alpha,
     },
   ];
 };
@@ -453,105 +411,157 @@ const readPaint = async (paint: Paint, context: Context): Promise<readonly SpecP
 const readPaints = async (
   paints: readonly Paint[] | symbol,
   context: Context,
-): Promise<SpecPaint[]> =>
-  typeof paints === "symbol"
-    ? []
-    : (await mapInOrder(paints, (paint) => readPaint(paint, context))).flat();
+): Promise<PaintJson[]> =>
+  (await mapInOrder(visiblePaints(paints), (paint) => readPaint(paint, context))).flat();
 
-// Paints set from a style become the style's reference; any other paints are read one by one.
-const readStyledPaints = async (
-  paints: readonly Paint[] | symbol,
-  styleId: string | symbol,
-  context: Context,
-): Promise<string | SpecPaint[]> =>
-  (await styleRef(styleId, context)) ?? readPaints(paints, context);
-
-const readEffect = async (effect: Effect, context: Context): Promise<readonly SpecEffect[]> => {
+const readEffect = async (effect: Effect, context: Context): Promise<readonly EffectJson[]> => {
   if (!effect.visible) return [];
-  const isShadow = effect.type === "DROP_SHADOW" || effect.type === "INNER_SHADOW";
-  if (!isShadow && effect.type !== "LAYER_BLUR" && effect.type !== "BACKGROUND_BLUR") return [];
-  const radius = (await boundRef(effect.boundVariables?.radius, context)) ?? round(effect.radius);
-  if (isShadow) {
+  if (effect.type === "DROP_SHADOW" || effect.type === "INNER_SHADOW") {
+    const bound = await readBound(effect.boundVariables, context);
+    const spread = round(effect.spread ?? 0);
     return [
       {
         type: effect.type,
-        radius,
-        color:
-          (await boundRef(effect.boundVariables?.color, context)) ??
-          toColor(effect.color, effect.color.a),
+        radius: round(effect.radius),
+        color: toHex(effect.color),
+        ...opacityOf(effect.color.a),
         offset: { x: round(effect.offset.x), y: round(effect.offset.y) },
-        spread: round(effect.spread ?? 0),
+        ...(spread === 0 ? {} : { spread }),
+        ...bound,
       },
     ];
   }
-  return [{ type: effect.type, radius }];
+  if (effect.type === "LAYER_BLUR" || effect.type === "BACKGROUND_BLUR") {
+    const bound = await readBound(effect.boundVariables, context);
+    return [{ type: effect.type, radius: round(effect.radius), ...bound }];
+  }
+  return [];
 };
 
 const readEffectList = async (
   effects: readonly Effect[],
   context: Context,
-): Promise<SpecEffect[]> =>
+): Promise<EffectJson[]> =>
   (await mapInOrder(effects, (effect) => readEffect(effect, context))).flat();
 
-const readEffects = async (
-  node: SceneNode,
-  context: Context,
-): Promise<Pick<SpecNode, "effects">> => {
-  const style = "effectStyleId" in node ? await styleRef(node.effectStyleId, context) : undefined;
-  if (style !== undefined) return { effects: style };
-  const effects = "effects" in node ? await readEffectList(node.effects, context) : [];
-  return effects.length > 0 ? { effects } : {};
-};
+const lineHeightOf = (lineHeight: LineHeight): Segment["lineHeight"] =>
+  lineHeight.unit === "AUTO"
+    ? { unit: "AUTO" }
+    : { unit: lineHeight.unit, value: round(lineHeight.value) };
 
-// A number Figma may bind to a variable: the variable's reference when bound, else the value.
-const readNumber = async (
-  node: SceneNode,
-  field: VariableBindableNodeField,
-  value: number,
-  context: Context,
-): Promise<number | string> => {
-  const bound = "boundVariables" in node ? node.boundVariables?.[field] : undefined;
-  return (await boundRef(bound, context)) ?? round(value);
-};
+const textCaseAndDecoration = (
+  textCase: string,
+  textDecoration: string,
+): Pick<Segment, "textCase" | "textDecoration"> => ({
+  ...(textCase === "ORIGINAL" ? {} : { textCase }),
+  ...(textDecoration === "NONE" ? {} : { textDecoration }),
+});
 
-const readCorners = async (
-  node: SceneNode,
-  context: Context,
-): Promise<Pick<SpecNode, "cornerRadius">> => {
-  if (!("cornerRadius" in node)) return {};
-  if (typeof node.cornerRadius === "number") {
-    if (node.cornerRadius === 0) return {};
-    return { cornerRadius: await readNumber(node, "topLeftRadius", node.cornerRadius, context) };
+// TypeScript widens a computed key to string, so a one-key object is typed here, once.
+const keyed = <K extends string, V>(key: K, value: V): { [P in K]: V } =>
+  ({ [key]: value }) as { [P in K]: V };
+
+const nonZero = <K extends string>(key: K, value: number): { [P in K]?: number } =>
+  round(value) === 0 ? {} : keyed(key, round(value));
+
+const readStyleValue = async (style: BaseStyle, context: Context): Promise<Style | null> => {
+  const base = { name: style.name, description: style.description };
+  if (style.type === "PAINT") {
+    const value = await readPaints(style.paints, context);
+    return value.length === 0 ? null : { ...base, type: "PAINT", value };
   }
-  if (!("topLeftRadius" in node)) return {};
+  if (style.type === "EFFECT") {
+    const value = await readEffectList(style.effects, context);
+    return value.length === 0 ? null : { ...base, type: "EFFECT", value };
+  }
+  if (style.type === "GRID") {
+    return { ...base, type: "GRID", value: style.layoutGrids.map((grid) => toJsonRecord(grid)) };
+  }
+  if (style.type !== "TEXT") return null;
   return {
-    cornerRadius: [
-      await readNumber(node, "topLeftRadius", node.topLeftRadius, context),
-      await readNumber(node, "topRightRadius", node.topRightRadius, context),
-      await readNumber(node, "bottomRightRadius", node.bottomRightRadius, context),
-      await readNumber(node, "bottomLeftRadius", node.bottomLeftRadius, context),
-    ],
+    ...base,
+    type: "TEXT",
+    value: {
+      fontFamily: style.fontName.family,
+      fontStyle: style.fontName.style,
+      fontSize: round(style.fontSize),
+      lineHeight: lineHeightOf(style.lineHeight),
+      letterSpacing: { unit: style.letterSpacing.unit, value: round(style.letterSpacing.value) },
+      ...textCaseAndDecoration(style.textCase, style.textDecoration),
+      ...nonZero("paragraphSpacing", style.paragraphSpacing),
+      ...nonZero("paragraphIndent", style.paragraphIndent),
+      ...(await readBound(style.boundVariables, context)),
+    },
   };
 };
 
-const readStrokes = async (
+const toJsonRecord = (value: object): Record<string, Json> => {
+  const json = toJson(value);
+  return typeof json === "object" && json !== null && !Array.isArray(json) ? json : {};
+};
+
+const readStyle = (id: string, context: Context): Promise<Style | null> => {
+  const known = context.collect.styles.get(id);
+  if (known !== undefined) return known;
+  const read = context.api
+    .getStyleByIdAsync(id)
+    .then((style) => (style === null ? null : readStyleValue(style, context)));
+  context.collect.styles.set(id, read);
+  return read;
+};
+
+type StyleField = "fillStyleId" | "strokeStyleId" | "effectStyleId" | "textStyleId" | "gridStyleId";
+
+// The style id when Figma finds a style this format reads; a layer keeps its raw values either way.
+const readStyleId = async <K extends StyleField>(
+  field: K,
+  id: string | symbol,
+  context: Context,
+): Promise<{ [P in K]?: string }> => {
+  if (typeof id !== "string" || id === "") return {};
+  return (await readStyle(id, context)) === null ? {} : keyed(field, id);
+};
+
+const readFills = async (
   node: SceneNode,
   context: Context,
-): Promise<Pick<SpecNode, "strokes" | "strokeWeight" | "strokeAlign" | "dashPattern">> => {
-  if (!("strokes" in node) || node.strokes.length === 0) return {};
-  const sides: [number, number, number, number] | null =
-    typeof node.strokeWeight === "number" || !("strokeTopWeight" in node)
-      ? null
-      : [
-          round(node.strokeTopWeight),
-          round(node.strokeRightWeight),
-          round(node.strokeBottomWeight),
-          round(node.strokeLeftWeight),
-        ];
+): Promise<Pick<Node, "fills" | "fillStyleId">> => {
+  if (!("fills" in node)) return {};
+  const fills = await readPaints(node.fills, context);
   return {
-    strokes: await readStyledPaints(node.strokes, node.strokeStyleId, context),
-    strokeWeight:
-      sides ?? (await readNumber(node, "strokeWeight", Number(node.strokeWeight), context)),
+    ...(fills.length === 0 ? {} : { fills }),
+    ...(await readStyleId("fillStyleId", node.fillStyleId, context)),
+  };
+};
+
+const readStrokeWeight = (
+  node: SceneNode & MinimalStrokesMixin,
+): Pick<
+  Node,
+  | "strokeWeight"
+  | "strokeTopWeight"
+  | "strokeRightWeight"
+  | "strokeBottomWeight"
+  | "strokeLeftWeight"
+> => {
+  if (typeof node.strokeWeight === "number") return { strokeWeight: round(node.strokeWeight) };
+  if (!("strokeTopWeight" in node)) return {};
+  return {
+    strokeTopWeight: round(node.strokeTopWeight),
+    strokeRightWeight: round(node.strokeRightWeight),
+    strokeBottomWeight: round(node.strokeBottomWeight),
+    strokeLeftWeight: round(node.strokeLeftWeight),
+  };
+};
+
+const readStrokes = async (node: SceneNode, context: Context): Promise<Partial<Node>> => {
+  if (!("strokes" in node)) return {};
+  const strokes = await readPaints(node.strokes, context);
+  if (strokes.length === 0) return {};
+  return {
+    strokes,
+    ...(await readStyleId("strokeStyleId", node.strokeStyleId, context)),
+    ...readStrokeWeight(node),
     strokeAlign: node.strokeAlign,
     ...("dashPattern" in node && node.dashPattern.length > 0
       ? { dashPattern: node.dashPattern.map(round) }
@@ -559,53 +569,92 @@ const readStrokes = async (
   };
 };
 
-const readLayout = async (node: SceneNode, context: Context): Promise<Pick<SpecNode, "layout">> => {
-  if (!("layoutMode" in node) || node.layoutMode === "NONE") return {};
+const readCorners = (node: SceneNode): Pick<Node, "cornerRadius" | "rectangleCornerRadii"> => {
+  if (!("cornerRadius" in node)) return {};
+  if (typeof node.cornerRadius === "number") return nonZero("cornerRadius", node.cornerRadius);
+  if (!("topLeftRadius" in node)) return {};
   return {
-    layout: {
-      mode: node.layoutMode,
-      wrap: node.layoutWrap,
-      itemSpacing: await readNumber(node, "itemSpacing", node.itemSpacing, context),
-      ...(node.counterAxisSpacing === null
-        ? {}
-        : {
-            counterAxisSpacing: await readNumber(
-              node,
-              "counterAxisSpacing",
-              node.counterAxisSpacing,
-              context,
-            ),
-          }),
-      padding: [
-        await readNumber(node, "paddingTop", node.paddingTop, context),
-        await readNumber(node, "paddingRight", node.paddingRight, context),
-        await readNumber(node, "paddingBottom", node.paddingBottom, context),
-        await readNumber(node, "paddingLeft", node.paddingLeft, context),
-      ],
-      primaryAxisAlignItems: node.primaryAxisAlignItems,
-      counterAxisAlignItems: node.counterAxisAlignItems,
-    },
+    rectangleCornerRadii: [
+      round(node.topLeftRadius),
+      round(node.topRightRadius),
+      round(node.bottomRightRadius),
+      round(node.bottomLeftRadius),
+    ],
   };
 };
 
-// A child of an auto-layout frame sizes and places itself by the parent's rules; any other child
-// by its constraints.
-const readPlacement = (
+const readEffects = async (
   node: SceneNode,
-): Pick<SpecNode, "sizing" | "positioning" | "constraints"> => {
-  const parent = node.parent;
-  const inAutoLayout = parent !== null && "layoutMode" in parent && parent.layoutMode !== "NONE";
-  if (inAutoLayout && "layoutSizingHorizontal" in node) {
-    return {
-      sizing: { horizontal: node.layoutSizingHorizontal, vertical: node.layoutSizingVertical },
-      ...(node.layoutPositioning === "ABSOLUTE" ? { positioning: "ABSOLUTE" as const } : {}),
-    };
-  }
-  return "constraints" in node ? { constraints: { ...node.constraints } } : {};
+  context: Context,
+): Promise<Pick<Node, "effects" | "effectStyleId">> => {
+  if (!("effects" in node)) return {};
+  const effects = await readEffectList(node.effects, context);
+  return {
+    ...(effects.length === 0 ? {} : { effects }),
+    ...(await readStyleId("effectStyleId", node.effectStyleId, context)),
+  };
+};
+
+const readLook = (node: SceneNode): Pick<Node, "opacity" | "rotation" | "blendMode"> => ({
+  ...("opacity" in node && node.opacity !== 1 ? { opacity: round(node.opacity) } : {}),
+  ...nonZero("rotation", "rotation" in node ? node.rotation : 0),
+  ...("blendMode" in node && node.blendMode !== "PASS_THROUGH" && node.blendMode !== "NORMAL"
+    ? { blendMode: node.blendMode }
+    : {}),
+});
+
+const readLayout = (node: SceneNode): Partial<Node> => {
+  if (!("layoutMode" in node) || node.layoutMode === "NONE") return {};
+  return {
+    layoutMode: node.layoutMode,
+    ...nonZero("itemSpacing", node.itemSpacing),
+    ...nonZero("counterAxisSpacing", node.counterAxisSpacing ?? 0),
+    ...nonZero("paddingTop", node.paddingTop),
+    ...nonZero("paddingRight", node.paddingRight),
+    ...nonZero("paddingBottom", node.paddingBottom),
+    ...nonZero("paddingLeft", node.paddingLeft),
+    ...(node.primaryAxisAlignItems === "MIN"
+      ? {}
+      : { primaryAxisAlignItems: node.primaryAxisAlignItems }),
+    ...(node.counterAxisAlignItems === "MIN"
+      ? {}
+      : { counterAxisAlignItems: node.counterAxisAlignItems }),
+    ...(node.layoutWrap === "NO_WRAP" ? {} : { layoutWrap: node.layoutWrap }),
+  };
+};
+
+const inAutoLayout = (node: SceneNode): boolean =>
+  node.parent !== null && "layoutMode" in node.parent && node.parent.layoutMode !== "NONE";
+
+// A child of an auto-layout frame places itself by the parent's rules, unless it is absolute;
+// any other layer by its constraints.
+const readPlacement = (node: SceneNode): Partial<Node> => {
+  const absolute = "layoutPositioning" in node && node.layoutPositioning === "ABSOLUTE";
+  const sizing =
+    "layoutSizingHorizontal" in node
+      ? {
+          ...(node.layoutSizingHorizontal === "FIXED"
+            ? {}
+            : { layoutSizingHorizontal: node.layoutSizingHorizontal }),
+          ...(node.layoutSizingVertical === "FIXED"
+            ? {}
+            : { layoutSizingVertical: node.layoutSizingVertical }),
+        }
+      : {};
+  const constrained =
+    "constraints" in node &&
+    (!inAutoLayout(node) || absolute) &&
+    (node.constraints.horizontal !== "MIN" || node.constraints.vertical !== "MIN");
+  return {
+    ...sizing,
+    ...(absolute ? { layoutPositioning: "ABSOLUTE" } : {}),
+    ...(constrained ? { constraints: { ...node.constraints } } : {}),
+  };
 };
 
 const SEGMENT_FIELDS = [
   "fontName",
+  "fontWeight",
   "fontSize",
   "lineHeight",
   "letterSpacing",
@@ -614,54 +663,102 @@ const SEGMENT_FIELDS = [
   "fills",
   "textStyleId",
   "fillStyleId",
+  "boundVariables",
 ] as const;
 
-type Segment = Pick<StyledTextSegment, (typeof SEGMENT_FIELDS)[number] | "start" | "end">;
+type FigmaSegment = Pick<StyledTextSegment, (typeof SEGMENT_FIELDS)[number] | "start" | "end">;
 
-const readSegment = async (
-  segment: Segment,
-  context: Context,
-): Promise<NonNullable<SpecNode["text"]>["segments"][number]> => ({
-  start: segment.start,
-  end: segment.end,
-  ...(await styleRefField(segment.textStyleId, context)),
-  fontFamily: segment.fontName.family,
-  fontStyle: segment.fontName.style,
-  fontSize: round(segment.fontSize),
-  lineHeight:
-    segment.lineHeight.unit === "AUTO"
-      ? { unit: "AUTO" as const }
-      : { unit: segment.lineHeight.unit, value: round(segment.lineHeight.value) },
-  letterSpacing: { unit: segment.letterSpacing.unit, value: round(segment.letterSpacing.value) },
-  textCase: segment.textCase,
-  textDecoration: segment.textDecoration,
-  fills: await readStyledPaints(segment.fills, segment.fillStyleId, context),
-});
+const readSegment = async (segment: FigmaSegment, context: Context): Promise<Segment> => {
+  const fills = await readPaints(segment.fills, context);
+  return {
+    start: segment.start,
+    end: segment.end,
+    fontFamily: segment.fontName.family,
+    fontStyle: segment.fontName.style,
+    fontWeight: segment.fontWeight,
+    fontSize: round(segment.fontSize),
+    lineHeight: lineHeightOf(segment.lineHeight),
+    letterSpacing: { unit: segment.letterSpacing.unit, value: round(segment.letterSpacing.value) },
+    ...textCaseAndDecoration(segment.textCase, segment.textDecoration),
+    ...(await readBound(segment.boundVariables, context)),
+    ...(fills.length === 0 ? {} : { fills }),
+    ...(await readStyleId("textStyleId", segment.textStyleId, context)),
+    ...(await readStyleId("fillStyleId", segment.fillStyleId, context)),
+  };
+};
 
-const readText = async (
-  node: TextNode,
-  context: Context,
-): Promise<NonNullable<SpecNode["text"]>> => ({
-  characters: node.characters,
-  alignHorizontal: node.textAlignHorizontal,
-  alignVertical: node.textAlignVertical,
-  autoResize: node.textAutoResize,
-  segments: await mapInOrder(node.getStyledTextSegments([...SEGMENT_FIELDS]), (segment) =>
-    readSegment(segment, context),
-  ),
-});
+const readText = async (node: SceneNode, context: Context): Promise<Partial<Node>> => {
+  if (node.type !== "TEXT") return {};
+  return {
+    characters: node.characters,
+    segments: await mapInOrder(node.getStyledTextSegments([...SEGMENT_FIELDS]), (segment) =>
+      readSegment(segment, context),
+    ),
+    ...(node.textAlignHorizontal === "LEFT"
+      ? {}
+      : { textAlignHorizontal: node.textAlignHorizontal }),
+    ...(node.textAlignVertical === "TOP" ? {} : { textAlignVertical: node.textAlignVertical }),
+    ...(node.textAutoResize === "NONE" ? {} : { textAutoResize: node.textAutoResize }),
+    ...(await readStyleId("textStyleId", node.textStyleId, context)),
+  };
+};
 
-const geometry = (
-  node: SceneNode,
-): Pick<SpecNode, "id" | "type" | "name" | "x" | "y" | "width" | "height"> => ({
+// A layer's own fields, without what it holds: its children, its icon file, its component.
+const readFields = async (node: SceneNode, context: Context): Promise<Node> => ({
   id: node.id,
-  type: node.type,
   name: node.name,
+  type: node.type,
   x: round(node.x),
   y: round(node.y),
   width: round(node.width),
   height: round(node.height),
+  ...readLook(node),
+  ...(await readFills(node, context)),
+  ...(await readStrokes(node, context)),
+  ...readCorners(node),
+  ...(await readEffects(node, context)),
+  ...("gridStyleId" in node ? await readStyleId("gridStyleId", node.gridStyleId, context) : {}),
+  ...(await readBound("boundVariables" in node ? node.boundVariables : undefined, context)),
+  ...readLayout(node),
+  ...readPlacement(node),
+  ...("clipsContent" in node && node.clipsContent ? { clipsContent: true } : {}),
+  ...(await readText(node, context)),
+  ...("reactions" in node && node.reactions.length > 0
+    ? { reactions: node.reactions.map(toJson) }
+    : {}),
 });
+
+// The layer of the main component an instance's layer stands for: Figma ids it
+// `I<instance>;<layer>`, with one more `;<id>` for each instance nested on the way.
+const sourceId = (id: string): string | null => {
+  const [, ...path] = id.split(";");
+  const [only] = path;
+  if (only === undefined) return null;
+  return path.length === 1 ? only : `I${path.join(";")}`;
+};
+
+const sourcedComponent = async (id: string, api: PluginAPI): Promise<string | null> => {
+  const source = await api.getNodeByIdAsync(id);
+  if (source?.type !== "INSTANCE") return null;
+  return (await source.getMainComponentAsync())?.id ?? null;
+};
+
+// The component a nested instance was swapped to, or null when it shows its component's own.
+const swappedTo = async (nested: InstanceNode, context: Context): Promise<ComponentNode | null> => {
+  const id = sourceId(nested.id);
+  if (id === null) return null;
+  const sourced = context.collect.sources.get(id) ?? sourcedComponent(id, context.api);
+  context.collect.sources.set(id, sourced);
+  const original = await sourced;
+  if (original === null) return null;
+  const main = await nested.getMainComponentAsync();
+  return main !== null && main.id !== original ? main : null;
+};
+
+const nestedInstances = (node: SceneNode): readonly InstanceNode[] =>
+  shownTree(node).filter(
+    (layer): layer is InstanceNode => layer !== node && layer.type === "INSTANCE",
+  );
 
 // The overrides on an instance's layers that change what it draws, not just its colours. The
 // instance's own size is left out: its SVG is drawn at whatever size it is placed.
@@ -682,34 +779,6 @@ const SHAPE_FIELDS: ReadonlySet<NodeChangeProperty> = new Set<NodeChangeProperty
   "cornerRadius",
 ]);
 
-// The layer of the main component an instance's layer stands for: Figma ids it
-// `I<instance>;<layer>`, with one more `;<id>` for each instance nested on the way.
-const sourceId = (id: string): string | null => {
-  const [, ...path] = id.split(";");
-  const [only] = path;
-  if (only === undefined) return null;
-  return path.length === 1 ? only : `I${path.join(";")}`;
-};
-
-const sourcedComponent = async (id: string, api: PluginAPI): Promise<string | null> => {
-  const source = await api.getNodeByIdAsync(id);
-  if (source?.type !== "INSTANCE") return null;
-  return (await source.getMainComponentAsync())?.id ?? null;
-};
-
-const isSwapped = async (
-  nested: InstanceNode,
-  collect: Collect,
-  api: PluginAPI,
-): Promise<boolean> => {
-  const id = sourceId(nested.id);
-  if (id === null) return false;
-  const sourced = collect.sources.get(id) ?? sourcedComponent(id, api);
-  collect.sources.set(id, sourced);
-  if ((await sourced) === null) return false;
-  return (await nested.getMainComponentAsync())?.id !== (await sourced);
-};
-
 // A layer shown or hidden, a shape edited, or a nested instance swapped for another component.
 const overridesShape = async (node: InstanceNode, context: Context): Promise<boolean> => {
   const edited = node.overrides.some(
@@ -717,88 +786,17 @@ const overridesShape = async (node: InstanceNode, context: Context): Promise<boo
       id !== node.id && overriddenFields.some((field) => SHAPE_FIELDS.has(field)),
   );
   if (edited) return true;
-  const nested = shownTree(node).filter(
-    (layer): layer is InstanceNode => layer !== node && layer.type === "INSTANCE",
-  );
-  return (await mapInOrder(nested, (layer) => isSwapped(layer, context.collect, context.api))).some(
-    Boolean,
-  );
+  const swaps = await mapInOrder(nestedInstances(node), (layer) => swappedTo(layer, context));
+  return swaps.some((swap) => swap !== null);
 };
 
-// An instance's icon is its component's, so every instance of one icon component shares a file,
-// unless the instance overrides its shape: then it is drawn on its own, as `NAME (instance id)`.
-const iconSource = async (
-  node: SceneNode,
-  context: Context,
-): Promise<Readonly<{ id: string; name: string }>> => {
-  const main = node.type === "INSTANCE" ? await node.getMainComponentAsync() : null;
-  if (node.type !== "INSTANCE" || main === null) return { id: node.id, name: node.name };
-  const set = main.parent?.type === "COMPONENT_SET" ? main.parent : null;
-  const name = set === null ? main.name : `${set.name}/${main.name}`;
-  return (await overridesShape(node, context))
-    ? { id: node.id, name: `${name} (${node.id})` }
-    : { id: main.id, name };
-};
-
-// Compared in lower case: on a case-insensitive disk Close.svg and close.svg are one file.
-const iconFile = (context: Context, name: string, id: string): string => {
-  const taken = new Set(
-    [...context.collect.iconEntries.values()].map((entry) => entry.file.toLowerCase()),
-  );
-  const file = `assets/icons/${fileSafe(name, id)}.svg`;
-  return taken.has(file.toLowerCase())
-    ? `assets/icons/${fileSafe(name, id)}-${fileSafe(id, id)}.svg`
-    : file;
-};
-
-const shownTree = (node: SceneNode): readonly SceneNode[] => [
-  node,
-  ...("children" in node ? node.children.filter((c) => c.visible).flatMap(shownTree) : []),
-];
-
-const distinct = (paints: readonly SpecPaint[]): SpecPaint[] => {
-  const keys = paints.map((paint) => JSON.stringify(paint));
-  return paints.filter((_, index) => keys.indexOf(keys[index] ?? "") === index);
-};
-
-type ShapePaints = Readonly<{ paints: readonly Paint[] | symbol; styleId: string | symbol }>;
-
-// The style's reference when every painted shape draws with one paint style; otherwise the
-// shapes' paints, once each, since a list of paints has no place for a reference.
-const sharedPaints = async (
-  shapes: readonly ShapePaints[],
-  context: Context,
-): Promise<string | SpecPaint[]> => {
-  const painted = shapes.filter(({ paints }) => typeof paints === "symbol" || paints.length > 0);
-  const styleIds = new Set(painted.map(({ styleId }) => styleId));
-  const [only] = styleIds;
-  const style =
-    styleIds.size === 1 && only !== undefined ? await styleRef(only, context) : undefined;
-  if (style !== undefined) return style;
-  return distinct((await mapInOrder(painted, ({ paints }) => readPaints(paints, context))).flat());
-};
-
-// What an icon's shapes draw with: an instance recoloured from its component keeps its colours,
-// though its SVG is the component's.
-const iconPaints = async (
-  node: SceneNode,
-  context: Context,
-): Promise<Pick<SpecNode, "fills" | "strokes">> => {
-  const shapes = shownTree(node);
-  const fills = await sharedPaints(
-    shapes.flatMap((s) => ("fills" in s ? [{ paints: s.fills, styleId: s.fillStyleId }] : [])),
-    context,
-  );
-  const strokes = await sharedPaints(
-    shapes.flatMap((s) =>
-      "strokes" in s ? [{ paints: s.strokes, styleId: s.strokeStyleId }] : [],
-    ),
-    context,
-  );
-  return {
-    ...(fills.length > 0 ? { fills } : {}),
-    ...(strokes.length > 0 ? { strokes } : {}),
-  };
+// An instance draws its component's icon, so every instance of one icon component shares a file,
+// unless the instance overrides its shape.
+const iconSource = async (node: SceneNode, context: Context): Promise<string> => {
+  if (node.type !== "INSTANCE") return node.id;
+  const main = await node.getMainComponentAsync();
+  if (main === null || (await overridesShape(node, context))) return node.id;
+  return main.id;
 };
 
 // Figma draws an icon within what shows of it, so one clipped out of view by an ancestor fails;
@@ -809,150 +807,146 @@ const drawIcon = (node: SceneNode): Promise<string | null> =>
     .catch(() => node.exportAsync({ format: "SVG_STRING", useAbsoluteBounds: true }))
     .catch(() => null);
 
-const readIcon = async (node: SceneNode, context: Context): Promise<SpecNode> => {
+const readSvg = async (node: SceneNode, context: Context): Promise<Pick<Node, "svg">> => {
   const source = await iconSource(node, context);
-  const known = context.collect.icons.get(source.id);
-  const paints = await iconPaints(node, context);
-  if (known !== undefined) return { ...geometry(node), ...paints, icon: known };
+  const known = context.collect.icons.get(source);
+  if (known !== undefined) return { svg: known };
   const svg = await drawIcon(node);
-  if (svg === null) return { ...geometry(node), ...paints };
-  const drawn = context.collect.drawings.get(svg);
-  if (drawn !== undefined) {
-    context.collect.icons.set(source.id, drawn);
-    return { ...geometry(node), ...paints, icon: drawn };
+  if (svg === null) return {};
+  const file = context.collect.drawings.get(svg) ?? `icons/${idFile(node.id)}.svg`;
+  context.collect.icons.set(source, file);
+  if (!context.collect.drawings.has(svg)) {
+    context.collect.drawings.set(svg, file);
+    context.collect.pending.icons.push({ file, svg });
   }
-  const ref = claim(context, "icons", source.name, source.id);
-  const name = ref.slice("$icons/".length);
-  const file = iconFile(context, name, source.id);
-  context.collect.icons.set(source.id, ref);
-  context.collect.drawings.set(svg, ref);
-  context.collect.iconEntries.set(name, {
-    file,
-    node: source.id,
-    size: [round(node.width), round(node.height)],
-  });
-  context.collect.pending.icons.push({ file, svg });
-  return { ...geometry(node), ...paints, icon: ref };
+  return { svg: file };
 };
 
-// Figma throws on reading the definitions of a component set with errors; the component is
-// still exported, with no properties.
-const definitionsOf = (
-  owner: ComponentNode | ComponentSetNode,
-): ComponentPropertyDefinitions | null => {
+// Figma throws on reading the definitions of a variant, which live on its set, and of a set with
+// errors; the component is still exported then, with none.
+const definitionsOf = (owner: ComponentNode | ComponentSetNode): Component["properties"] => {
   try {
-    return owner.componentPropertyDefinitions;
+    return toJsonRecord(owner.componentPropertyDefinitions);
   } catch {
-    return null;
+    return {};
   }
 };
 
-const readDefinitions = (owner: ComponentNode | ComponentSetNode): Component["properties"] =>
+// The component is claimed before its tree is read, so one whose tree holds an instance of
+// itself ends instead of looping.
+const readComponent = async (main: ComponentNode, context: Context): Promise<string> => {
+  if (context.collect.components.has(main.id)) return main.id;
+  context.collect.components.set(main.id, null);
+  const set = main.parent?.type === "COMPONENT_SET" ? main.parent : null;
+  context.collect.components.set(main.id, {
+    name: main.name,
+    key: main.key,
+    remote: main.remote,
+    description: main.description,
+    set: set === null ? null : { id: set.id, name: set.name, properties: definitionsOf(set) },
+    properties: set === null ? definitionsOf(main) : {},
+    node: await readNode(main, { ...context, root: "" }),
+  });
+  return main.id;
+};
+
+const propertyValues = (node: InstanceNode): Record<string, string | boolean> =>
   Object.fromEntries(
-    Object.entries(definitionsOf(owner) ?? {}).map(([name, definition]) => [
-      name,
-      {
-        type: definition.type,
-        // Figma gives some types, such as a slot, no default.
-        ...(definition.defaultValue === undefined ? {} : { default: definition.defaultValue }),
-        ...(definition.variantOptions === undefined
-          ? {}
-          : { options: [...definition.variantOptions] }),
-      },
-    ]),
+    Object.entries(node.componentProperties).map(([name, property]) => [name, property.value]),
   );
 
-// A component met for the first time is claimed before its variants are read, so a component
-// whose variants hold an instance of itself ends instead of looping.
-const componentRef = async (
-  owner: ComponentNode | ComponentSetNode,
-  context: Context,
-): Promise<string> => {
-  const known = context.collect.components.get(owner.id);
-  if (known !== undefined) return known.ref;
-  const ref = claim(context, "components", owner.name, owner.id);
-  context.collect.components.set(owner.id, { ref, entry: null });
-  const members =
-    owner.type === "COMPONENT_SET"
-      ? owner.children.filter((child): child is ComponentNode => child.type === "COMPONENT")
-      : [owner];
-  const variants = await mapInOrder(
-    members,
-    async (member): Promise<Component["variants"][number]> => ({
-      name: member.name,
-      node: member.id,
-      size: [round(member.width), round(member.height)],
-      frame: await readNode(member, { ...context, screen: member.id }),
-    }),
-  );
-  const entry: Component = {
-    node: owner.id,
-    remote: owner.remote,
-    ...(owner.description === "" ? {} : { description: owner.description }),
-    properties: readDefinitions(owner),
-    variants,
-  };
-  context.collect.components.set(owner.id, { ref, entry });
-  return ref;
+// The node field an override's value is written under, when it is not the overridden field's own
+// name: a text layer's font settings live in its segments, a corner in the four radii.
+const FIELD_SOURCES: Readonly<Record<string, keyof Node>> = {
+  fontName: "segments",
+  fontSize: "segments",
+  lineHeight: "segments",
+  letterSpacing: "segments",
+  textCase: "segments",
+  textDecoration: "segments",
+  styledTextSegments: "segments",
+  hyperlink: "segments",
+  topLeftRadius: "rectangleCornerRadii",
+  topRightRadius: "rectangleCornerRadii",
+  bottomLeftRadius: "rectangleCornerRadii",
+  bottomRightRadius: "rectangleCornerRadii",
+  stokeTopWeight: "strokeTopWeight",
 };
+
+type Override = NonNullable<Node["overrides"]>[number];
+
+// Each overridden field's value as the layer now holds it: through the node's own readers where
+// it has one, else Figma's raw value.
+const readOverride = async (
+  instance: InstanceNode,
+  { id, overriddenFields }: { id: string; overriddenFields: readonly string[] },
+  context: Context,
+): Promise<readonly Override[]> => {
+  const layer = id === instance.id ? instance : instance.findOne((node) => node.id === id);
+  // skipInvisibleInstanceChildren hides a hidden layer from the search too.
+  if (layer === null)
+    return overriddenFields.includes("visible") ? [{ id, fields: { visible: false } }] : [];
+  const own: Partial<Node> = {
+    ...(await readFields(layer, context)),
+    ...(layer.type === "INSTANCE" ? { componentProperties: propertyValues(layer) } : {}),
+  };
+  const fields = overriddenFields.map((field): [string, Json] => {
+    const key = FIELD_SOURCES[field] ?? field;
+    return [key, toJson(key in own ? Reflect.get(own, key) : Reflect.get(layer, field))];
+  });
+  return [{ id, fields: Object.fromEntries(fields) }];
+};
+
+// A nested instance swapped for another component records the component it shows now.
+const readSwaps = async (node: InstanceNode, context: Context): Promise<readonly Override[]> => {
+  const swaps = await mapInOrder(nestedInstances(node), async (layer) => {
+    const main = await swappedTo(layer, context);
+    if (main === null) return [];
+    return [{ id: layer.id, fields: { componentId: await readComponent(main, context) } }];
+  });
+  return swaps.flat();
+};
+
+const mergeOverrides = (overrides: readonly Override[]): Override[] =>
+  [...new Set(overrides.map((override) => override.id))].map((id) => ({
+    id,
+    fields: Object.assign(
+      {},
+      ...overrides.filter((override) => override.id === id).map((override) => override.fields),
+    ),
+  }));
 
 const readInstance = async (
   node: SceneNode,
   context: Context,
-): Promise<Pick<SpecNode, "component" | "properties">> => {
+): Promise<Pick<Node, "componentId" | "componentProperties" | "overrides">> => {
   if (node.type !== "INSTANCE") return {};
   const main = await node.getMainComponentAsync();
   if (main === null) return {};
-  const owner = main.parent?.type === "COMPONENT_SET" ? main.parent : main;
-  return {
-    component: await componentRef(owner, context),
-    properties: Object.fromEntries(
-      Object.entries(node.componentProperties).map(([name, property]) => [name, property.value]),
-    ),
-  };
-};
-
-export const readNode = async (node: SceneNode, context: Context): Promise<SpecNode> => {
-  if (node.id !== context.screen && isIconShape(node)) return readIcon(node, context);
-  const fills =
-    "fills" in node ? await readStyledPaints(node.fills, node.fillStyleId, context) : [];
-  const children = "children" in node ? node.children.filter((child) => child.visible) : [];
-  return {
-    ...geometry(node),
-    ...("opacity" in node && node.opacity !== 1 ? { opacity: round(node.opacity) } : {}),
-    ...("rotation" in node && node.rotation !== 0 ? { rotation: round(node.rotation) } : {}),
-    ...(fills.length > 0 ? { fills } : {}),
-    ...(await readStrokes(node, context)),
-    ...(await readCorners(node, context)),
-    ...(await readEffects(node, context)),
-    ...("clipsContent" in node ? { clipsContent: node.clipsContent } : {}),
-    ...(await readLayout(node, context)),
-    ...readPlacement(node),
-    ...(node.type === "TEXT" ? { text: await readText(node, context) } : {}),
-    ...(await readInstance(node, context)),
-    ...(children.length > 0
-      ? { children: await mapInOrder(children, (child) => readNode(child, context)) }
-      : {}),
-  };
-};
-
-// The mode a screen shows for each collection with more than one, by name: a variable's value
-// differs by mode, so a builder needs the screen's to pick it.
-const readModes = async (
-  frame: FrameNode,
-  api: PluginAPI,
-): Promise<Pick<Spec["screens"][number], "modes">> => {
-  const named = await mapInOrder(
-    Object.entries(frame.resolvedVariableModes),
-    async ([collectionId, modeId]): Promise<readonly [string, string][]> => {
-      const collection = await api.variables.getVariableCollectionByIdAsync(collectionId);
-      if (collection === null || collection.modes.length < 2) return [];
-      const mode = collection.modes.find((m) => m.modeId === modeId);
-      return mode === undefined ? [] : [[collection.name, mode.name]];
-    },
+  const componentId = await readComponent(main, context);
+  const properties = propertyValues(node);
+  const read = await mapInOrder(node.overrides, (override) =>
+    readOverride(node, override, context),
   );
-  const modes = Object.fromEntries(named.flat());
-  return Object.keys(modes).length > 0 ? { modes } : {};
+  const overrides = mergeOverrides([...read.flat(), ...(await readSwaps(node, context))]);
+  return {
+    componentId,
+    ...(Object.keys(properties).length === 0 ? {} : { componentProperties: properties }),
+    ...(overrides.length === 0 ? {} : { overrides }),
+  };
+};
+
+// A layer and what it holds. An icon points to its SVG and an instance to its component instead
+// of listing children; an instance whose component Figma cannot find keeps them.
+export const readNode = async (node: SceneNode, context: Context): Promise<Node> => {
+  const fields = await readFields(node, context);
+  const icon = node.id !== context.root && isIconShape(node);
+  const svg = icon ? await readSvg(node, context) : {};
+  const instance = await readInstance(node, context);
+  if (icon || instance.componentId !== undefined) return { ...fields, ...svg, ...instance };
+  const children = "children" in node ? node.children.filter((child) => child.visible) : [];
+  if (children.length === 0) return fields;
+  return { ...fields, children: await mapInOrder(children, (child) => readNode(child, context)) };
 };
 
 // Hands on the icons and images the last screen found, then lets them go, as for its PNG.
@@ -962,11 +956,84 @@ const flushAssets = async (context: Context, sink: Sink): Promise<void> => {
   await mapInOrder(images.splice(0), async (hash) => {
     const bytes = await context.api.getImageByHash(hash)?.getBytesAsync();
     if (bytes === undefined) throw new Error(`image ${hash} is missing from the file`);
-    const file = `assets/images/${hash}.${imageExtension(bytes)}`;
+    const file = `images/${hash}.${imageExtension(bytes)}`;
     context.collect.images.set(hash, file);
     sink.file(file, bytes);
   });
 };
+
+const sectionChain = (node: BaseNode): readonly SectionNode[] => {
+  const section = sectionOf(node);
+  return section === null ? [] : [...sectionChain(section), section];
+};
+
+// Every section around an exported screen, outer before inner, once each.
+const readSections = (screens: readonly FrameNode[]): Manifest["sections"] => [
+  ...new Map(
+    screens.flatMap(sectionChain).map((section) => [
+      section.id,
+      {
+        id: section.id,
+        name: section.name,
+        page: pageOf(section).id,
+        parent: sectionOf(section)?.id ?? null,
+      },
+    ]),
+  ).values(),
+];
+
+type CanvasItem = Canvas["pages"][number]["items"][number];
+
+const canvasItems = (
+  parent: PageNode | SectionNode,
+  section: string | null,
+  screenIds: ReadonlySet<string>,
+): CanvasItem[] =>
+  parent.children
+    .filter((child) => child.visible)
+    .flatMap((child) => [
+      {
+        id: child.id,
+        name: child.name,
+        type: child.type,
+        ...absoluteBox(child),
+        section,
+        screen: screenIds.has(child.id),
+      },
+      ...(child.type === "SECTION" ? canvasItems(child, child.id, screenIds) : []),
+    ]);
+
+const readCanvas = (found: Found): Canvas => {
+  const screenIds = new Set(found.screens.map((screen) => screen.id));
+  return {
+    pages: found.pages.map((page) => ({
+      id: page.id,
+      name: page.name,
+      items: canvasItems(page, null, screenIds),
+    })),
+  };
+};
+
+// The entries Figma found, in the order the screens first used them.
+const settled = async <T>(
+  entries: ReadonlyMap<string, Promise<T | null> | T | null>,
+): Promise<Record<string, T>> => {
+  const read = await mapInOrder([...entries], async ([id, entry]) => [id, await entry] as const);
+  return Object.fromEntries(
+    read.flatMap(([id, entry]): [string, T][] => (entry === null ? [] : [[id, entry]])),
+  );
+};
+
+const screenEntry = (frame: FrameNode): Manifest["screens"][number] => ({
+  id: frame.id,
+  name: frame.name,
+  page: pageOf(frame).id,
+  section: sectionOf(frame)?.id ?? null,
+  width: round(frame.width),
+  height: round(frame.height),
+  png: `screens/${idFile(frame.id)}.png`,
+  nodes: `nodes/${idFile(frame.id)}.json`,
+});
 
 export const exportDesign = async (
   api: PluginAPI,
@@ -976,60 +1043,61 @@ export const exportDesign = async (
 ): Promise<ExportResult> => {
   const found = await findScreens(api, selection);
   const collect = newCollect();
-  const screens: Spec["screens"] = [];
+  const screens = found.screens.map(screenEntry);
   for (const [index, frame] of found.screens.entries()) {
     sink.progress(index, found.screens.length);
-    const image = screenFile(index + 1, frame.name, frame.id);
+    const context = { api, root: frame.id, collect };
     // Figma renders the PNG while the layers are read, rather than one after the other.
-    const [png, modes, tree] = await Promise.all([
+    const [png, tree] = await Promise.all([
       frame.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } }),
-      readModes(frame, api),
-      readNode(frame, { api, screen: frame.id, collect }),
+      readNode(frame, context),
     ]);
-    sink.file(image, png);
-    const section = sectionOf(frame);
-    screens.push({
-      name: frame.name,
-      node: frame.id,
-      page: pageOf(frame).name,
-      ...(section === null ? {} : { section: section.name }),
-      image,
-      size: [round(frame.width), round(frame.height)],
-      ...modes,
-      frame: tree,
-    });
-    await flushAssets({ api, screen: frame.id, collect }, sink);
+    const entry = screens[index];
+    if (entry === undefined) throw new Error(`screen ${frame.id} has no manifest entry`);
+    sink.file(entry.png, png);
+    sink.file(entry.nodes, JSON.stringify(tree));
+    await flushAssets(context, sink);
   }
   sink.progress(found.screens.length, found.screens.length);
-  const links = await readLinks(found.screens, api);
-  const spec = buildSpec({
+
+  const styles = await settled<Style>(collect.styles);
+  const variables: Variables = {
+    collections: await settled<Collection>(collect.collections),
+    variables: await settled<Variable>(collect.variables),
+  };
+  const components = await settled<Component>(collect.components);
+  const notes = findNotes(found, selection.length === 0);
+  const links: Links = { starts: readStarts(found.pages), reactions: readReactions(found.screens) };
+  const manifest: Manifest = {
+    format: FORMAT,
+    version: FORMAT_VERSION,
     file: api.root.name,
-    exportedAt,
+    exported_at: exportedAt,
     scope: selection.length === 0 ? "file" : "selection",
-    pages: found.pages.map((page) => ({ id: page.id, name: page.name })),
-    sections: [
-      ...new Map(
-        found.screens.flatMap((screen) => {
-          const section = sectionOf(screen);
-          if (section === null) return [];
-          return [[section.id, { id: section.id, name: section.name, page: pageOf(section).name }]];
-        }),
-      ).values(),
-    ],
-    screens,
-    properties: Object.fromEntries(
-      [...collect.properties].map(([group, values]) => [group, Object.fromEntries(values)]),
-    ),
-    icons: Object.fromEntries(collect.iconEntries),
-    images: Object.fromEntries([...collect.images].map(([hash, file]) => [hash, { file }])),
-    components: Object.fromEntries(
-      [...collect.components.values()].flatMap(({ ref, entry }) =>
-        entry === null ? [] : [[ref.slice("$components/".length), entry]],
-      ),
-    ),
-    flows: { starts: readStarts(found), links },
-    notes: findNotes(found, selection.length === 0),
     annotations: annotationsRefused(found) ? "refused" : "read",
-  });
-  return { spec };
+    pages: found.pages.map((page) => ({ id: page.id, name: page.name })),
+    sections: readSections(found.screens),
+    screens,
+  };
+  sink.file("canvas.json", JSON.stringify(readCanvas(found)));
+  sink.file("styles.json", JSON.stringify(styles));
+  sink.file("variables.json", JSON.stringify(variables));
+  sink.file("components.json", JSON.stringify(components));
+  sink.file("notes.json", JSON.stringify({ notes }));
+  sink.file("links.json", JSON.stringify(links));
+  sink.file("manifest.json", JSON.stringify(manifest));
+  return {
+    manifest,
+    counts: {
+      screens: screens.length,
+      icons: collect.drawings.size,
+      images: collect.images.size,
+      components: Object.keys(components).length,
+      styles: Object.keys(styles).length,
+      variables: Object.keys(variables.variables).length,
+      starts: links.starts.length,
+      reactions: links.reactions.length,
+      notes: notes.length,
+    },
+  };
 };

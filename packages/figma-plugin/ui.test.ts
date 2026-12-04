@@ -4,111 +4,150 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipTo } from "@yok/sdk";
 import { strFromU8, unzipSync } from "fflate";
-import { parse } from "yaml";
-import { buildSpec, fileSafe, screenFile } from "./spec.ts";
-import { addToZip, closeZip, openZip } from "./ui.ts";
+import { danglingIds, parseExport } from "./format.ts";
+import { exportDesign } from "./read.ts";
+import { fileSafe } from "./rules.ts";
+import { addToZip, closeZip, openZip, summarize } from "./ui.ts";
 
 // A whole zip from the window's three steps: open, add each file as it arrives, close.
-const zipOf = (
-  root: string,
-  files: ReadonlyMap<string, Uint8Array | string>,
-  spec: Parameters<typeof closeZip>[1],
-): Uint8Array => {
+const zipOf = (root: string, files: ReadonlyMap<string, Uint8Array | string>): Uint8Array => {
   const zip = openZip(root);
   for (const [path, data] of files) addToZip(zip, path, data);
-  return new Uint8Array(Buffer.concat(closeZip(zip, spec)));
+  return new Uint8Array(Buffer.concat(closeZip(zip)));
 };
 
 test("SC7: the zip holds every file under one folder named after the Figma file, contents unchanged", () => {
   const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1"/></svg>';
-  const spec = buildSpec({
-    file: "Logo Maker",
-    exportedAt: "2026-12-03T10:00:00.000Z",
-    scope: "file",
-    pages: [{ id: "0:1", name: "Page 1" }],
-    sections: [],
-    screens: [],
-    properties: {},
-    icons: {},
-    images: {},
-    components: {},
-    flows: { starts: [], links: [] },
-    notes: [],
-    annotations: "read",
-  });
+  const manifest = JSON.stringify({ format: "yok-figma-export", note: "Why this" });
   const files = new Map<string, Uint8Array | string>([
-    ["screens/001-A.png", png],
-    ["assets/icons/x.svg", svg],
+    ["screens/1-1.png", png],
+    ["icons/I1-2-3-4.svg", svg],
+    ["manifest.json", manifest],
   ]);
 
-  const entries = unzipSync(zipOf("Logo-Maker", files, spec));
+  const entries = unzipSync(zipOf("Logo-Maker", files));
 
   expect(Object.keys(entries).sort()).toEqual([
-    "Logo-Maker/assets/icons/x.svg",
-    "Logo-Maker/screens/001-A.png",
-    "Logo-Maker/spec.yaml",
+    "Logo-Maker/icons/I1-2-3-4.svg",
+    "Logo-Maker/manifest.json",
+    "Logo-Maker/screens/1-1.png",
   ]);
-  expect(entries["Logo-Maker/screens/001-A.png"]).toEqual(png);
-  expect(strFromU8(entries["Logo-Maker/assets/icons/x.svg"] ?? new Uint8Array())).toBe(svg);
-  expect(parse(strFromU8(entries["Logo-Maker/spec.yaml"] ?? new Uint8Array()))).toEqual(spec);
+  expect(entries["Logo-Maker/screens/1-1.png"]).toEqual(png);
+  expect(strFromU8(entries["Logo-Maker/icons/I1-2-3-4.svg"] ?? new Uint8Array())).toBe(svg);
+  expect(strFromU8(entries["Logo-Maker/manifest.json"] ?? new Uint8Array())).toBe(manifest);
 });
 
-test("a file is written into the zip as it arrives, before Export ends, and PNGs are stored", () => {
+test("a file is written into the zip as it arrives, before Export ends, and binary files are stored", () => {
   const png = new Uint8Array(1000).fill(7);
   const zip = openZip("Root");
 
-  addToZip(zip, "screens/001-A.png", png);
+  addToZip(zip, "screens/1-1.png", png);
 
   expect(zip.chunks.reduce((total, chunk) => total + chunk.length, 0)).toBeGreaterThan(png.length);
 });
 
-// The zip format has two sides: this plugin writes it and yok's ticket-fetcher reads it.
-test("the plugin's own zip unpacks through yok's ticket-fetcher, every file in place, dotted names included", async () => {
-  const frames = [
-    { name: "Add Logo", node: "1:1" },
-    { name: "Loading...", node: "1:2" },
-  ];
-  const screens = frames.map(({ name, node }, index) => ({
-    name,
-    node,
-    page: "Page 1",
-    image: screenFile(index + 1, name, node),
-    size: [375, 812] satisfies [number, number],
-    frame: { id: node, type: "FRAME", name, x: 0, y: 0, width: 375, height: 812 },
-  }));
-  const icon = `assets/icons/${fileSafe("Step 1..2", "3:1")}.svg`;
-  const spec = buildSpec({
-    file: "Logo Maker",
-    exportedAt: "2026-12-03T10:00:00.000Z",
-    scope: "file",
-    pages: [{ id: "0:1", name: "Page 1" }],
-    sections: [],
-    screens,
-    properties: {},
-    icons: { "Icons/Close": { file: icon, node: "3:1", size: [24, 24] } },
-    images: {},
-    components: {},
-    flows: { starts: [], links: [] },
-    notes: [],
-    annotations: "read",
-  });
-  const files = new Map<string, Uint8Array | string>([
-    ...screens.map(({ image }): [string, Uint8Array] => [image, new Uint8Array([137, 80, 78, 71])]),
-    [icon, "<svg/>"],
+test("the done view's rows count what the export holds", () => {
+  const counts = {
+    screens: 2,
+    icons: 3,
+    images: 1,
+    components: 4,
+    styles: 5,
+    variables: 6,
+    starts: 1,
+    reactions: 7,
+    notes: 0,
+  };
+
+  expect(summarize({ counts })).toEqual([
+    ["Screens", "2"],
+    ["Icons", "3"],
+    ["Images", "1"],
+    ["Components", "4"],
+    ["Styles and variables", "11"],
+    ["Prototype flows", "1 start · 7 reactions"],
+    ["Notes", "0"],
   ]);
-  const root = fileSafe("Logo Maker", "figma-export");
+  expect(summarize({ counts: { ...counts, starts: 0, reactions: 0 } })[5]).toEqual([
+    "Prototype flows",
+    "None",
+  ]);
+});
+
+type Fake = { [key: string]: unknown; parent: Fake | null; children?: Fake[] };
+
+// A Figma file whose screen holds an icon nested in an instance, so its file name comes from an
+// id with `;` in it, and whose file name needs making safe for a folder.
+const figmaFile = (): PluginAPI => {
+  const node = (props: Record<string, unknown>, children: Fake[] = []): Fake => {
+    const made: Fake = {
+      visible: true,
+      x: 0,
+      y: 0,
+      width: 375,
+      height: 812,
+      ...props,
+      parent: null,
+    };
+    made.children = children;
+    made.findAll = () => [];
+    for (const child of children) child.parent = made;
+    return made;
+  };
+  const icon = node({
+    id: "I1:2;3:4",
+    type: "VECTOR",
+    name: "Close",
+    exportAsync: async () => "<svg/>",
+  });
+  const frames = ["Add Logo", "Loading..."].map((name, index) =>
+    node(
+      {
+        id: `1:${index + 1}`,
+        type: "FRAME",
+        name,
+        exportAsync: async () => new Uint8Array([137, 80, 78, 71]),
+      },
+      index === 0 ? [icon] : [],
+    ),
+  );
+  const page = node(
+    { id: "0:1", type: "PAGE", name: "Page 1", flowStartingPoints: [], loadAsync: async () => {} },
+    frames,
+  );
+  return { root: node({ id: "0:0", type: "DOCUMENT", name: "Logo Maker.." }, [page]) } as never;
+};
+
+// The zip format has two sides: this plugin writes it and yok's ticket-fetcher reads it.
+test("the plugin's own zip unpacks through yok's unzip, every file in place and every JSON file still valid", async () => {
+  const files = new Map<string, Uint8Array | string>();
+  await exportDesign(
+    figmaFile(),
+    [],
+    { file: (path, data) => void files.set(path, data), progress: () => {} },
+    "2026-12-03T10:00:00.000Z",
+  );
+  const root = fileSafe("Logo Maker..", "figma-export");
   const dir = mkdtempSync(join(tmpdir(), "plugin-zip-"));
   const zipPath = join(dir, `${root}.zip`);
-  writeFileSync(zipPath, zipOf(root, files, spec));
-
+  writeFileSync(zipPath, zipOf(root, files));
   const out = join(dir, "unpacked");
 
   const { files: written, skipped } = await unzipTo(zipPath, out);
 
   expect(skipped).toEqual([]);
-  expect([...written].sort()).toEqual(
-    [...screens.map(({ image }) => image), icon, "spec.yaml"].map((p) => `${root}/${p}`).sort(),
+  expect([...written].sort()).toEqual([...files.keys()].map((path) => `${root}/${path}`).sort());
+  expect(written).toContain(`${root}/icons/I1-2-3-4.svg`);
+  const unpacked = new Map(
+    [...files].map(([path, data]): [string, Uint8Array | string] => [
+      path,
+      typeof data === "string"
+        ? readFileSync(join(out, root, path), "utf8")
+        : readFileSync(join(out, root, path)),
+    ]),
   );
-  expect(parse(readFileSync(join(out, root, "spec.yaml"), "utf8"))).toEqual(spec);
+  const parsed = parseExport(unpacked);
+  expect(parsed).toEqual(parseExport(files));
+  expect(danglingIds(parsed, unpacked)).toEqual([]);
 });

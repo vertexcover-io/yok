@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { NodeSchema, type SpecNote, SpecSchema } from "./format.ts";
+import { danglingIds, type ExportFiles, NodeSchema, type Note, parseExport } from "./format.ts";
 import { exportDesign, findScreens, mapInOrder, newCollect, readNode } from "./read.ts";
-import { danglingRefs } from "./spec.ts";
 
 // Plain objects shaped like Figma nodes; each child gets its parent, as Figma's own nodes do, and
-// findAll walks the descendants in document order.
+// findAll and findOne walk the descendants in document order.
 type Fake = { [key: string]: unknown; parent: Fake | null; children?: Fake[] };
 
 const descendants = (node: Fake): Fake[] =>
@@ -18,10 +17,15 @@ const fake = (props: Record<string, unknown>, children?: Fake[]): Fake => {
     width: 100,
     height: 200,
     overrides: [],
+    componentProperties: {},
+    key: "",
+    remote: false,
+    description: "",
     ...props,
     parent: null,
   };
   node.findAll = (match: (node: Fake) => boolean = () => true) => descendants(node).filter(match);
+  node.findOne = (match: (node: Fake) => boolean) => descendants(node).find(match) ?? null;
   if (children === undefined) return node;
   node.children = children;
   for (const child of children) child.parent = node;
@@ -32,6 +36,7 @@ const segment = (style: string, start: number, end: number) => ({
   start,
   end,
   fontName: { family: "Inter", style },
+  fontWeight: style === "Bold" ? 700 : 400,
   fontSize: 14,
   lineHeight: { unit: "AUTO" },
   letterSpacing: { unit: "PERCENT", value: 0 },
@@ -59,6 +64,20 @@ const asApi = (value: unknown): PluginAPI => value as PluginAPI;
 const asNodes = (value: readonly Fake[]): readonly SceneNode[] =>
   value as unknown as readonly SceneNode[];
 
+const AT = "2026-12-03T10:00:00.000Z";
+
+// The export of a fake file, every file it wrote checked against its schema.
+const run = async (api: PluginAPI, selection: readonly Fake[] = []) => {
+  const files = new Map<string, Uint8Array | string>();
+  const result = await exportDesign(
+    api,
+    asNodes(selection),
+    { file: (path, data) => void files.set(path, data), progress: () => {} },
+    AT,
+  );
+  return { result, files: files as ExportFiles, ...parseExport(files) };
+};
+
 const fileFixture = () => {
   const exports: unknown[] = [];
   const loads: string[] = [];
@@ -68,7 +87,6 @@ const fileFixture = () => {
         id,
         type: "FRAME",
         name,
-        resolvedVariableModes: {},
         exportAsync: async (settings: unknown) => {
           exports.push(settings);
           return new Uint8Array([1, 2, 3, 4]);
@@ -102,7 +120,7 @@ const fileFixture = () => {
   const pageA = page("0:1", "A", [f1, s, c, g]);
   const pageB = page("0:2", "B", [f4]);
   const root = fake({ id: "0:0", type: "DOCUMENT", name: "Logo Maker" }, [pageA, pageB]);
-  return { api: asApi({ root }), exports, loads, nodes: { f1, f2, f3, f4, s, c, label } };
+  return { api: asApi({ root }), exports, loads, nodes: { f1, f2, f3, f4, s, c, g, label } };
 };
 
 test("mapInOrder reads one item after another, in order, and takes time in step with the item count", async () => {
@@ -165,78 +183,123 @@ describe("SC4: the whole file is exported when nothing is selected, and only the
     expect((await screenIds((nodes) => [nodes.f2, nodes.s])).screens).toEqual(["F2", "F3"]);
   });
 
-  test("O53: a selected component holds no frame, so no screens and still a valid spec", async () => {
+  test("O53: a selected component holds no frame, so no screens and still a valid export", async () => {
     expect((await screenIds((nodes) => [nodes.c])).screens).toEqual([]);
     const file = fileFixture();
-    const sink = { file: () => {}, progress: () => {} };
-    const result = await exportDesign(
-      file.api,
-      asNodes([file.nodes.c]),
-      sink,
-      "2026-12-03T10:00:00.000Z",
-    );
-    expect(result.spec.screens).toEqual([]);
-    expect(SpecSchema.safeParse(result.spec).success).toBe(true);
+
+    const exported = await run(file.api, [file.nodes.c]);
+
+    expect(exported.manifest.screens).toEqual([]);
+    expect(exported.manifest.scope).toBe("selection");
   });
 });
 
-test("meta.sections lists the section around each exported screen, for the whole file and for a frame selected inside one", async () => {
-  const sink = { file: () => {}, progress: () => {} };
+test("manifest.sections lists every section around an exported screen, with its page and parent", async () => {
   const sectionsOf = async (pick: (nodes: ReturnType<typeof fileFixture>["nodes"]) => Fake[]) => {
     const file = fileFixture();
-    const { spec } = await exportDesign(
-      file.api,
-      asNodes(pick(file.nodes)),
-      sink,
-      "2026-12-03T10:00:00.000Z",
-    );
-    return spec.meta.sections;
+    return (await run(file.api, pick(file.nodes))).manifest.sections;
   };
 
   expect(await sectionsOf(() => [])).toEqual([
-    { id: "2:1", name: "S", page: "A" },
-    { id: "2:2", name: "N", page: "A" },
+    { id: "2:1", name: "S", page: "0:1", parent: null },
+    { id: "2:2", name: "N", page: "0:1", parent: "2:1" },
   ]);
-  expect(await sectionsOf((nodes) => [nodes.f2])).toEqual([{ id: "2:1", name: "S", page: "A" }]);
+  expect(await sectionsOf((nodes) => [nodes.f3])).toEqual([
+    { id: "2:1", name: "S", page: "0:1", parent: null },
+    { id: "2:2", name: "N", page: "0:1", parent: "2:1" },
+  ]);
+  expect(await sectionsOf((nodes) => [nodes.f2])).toEqual([
+    { id: "2:1", name: "S", page: "0:1", parent: null },
+  ]);
 });
 
-test("SC5: each screen is sent as a 2x PNG before the next screen is read, with progress", async () => {
+test("SC5: each screen is sent as a 2x PNG and its layer tree before the next screen is read, with progress", async () => {
   const file = fileFixture();
   const calls: unknown[] = [];
   const sink = {
-    file: (path: string, data: Uint8Array | string) => calls.push(["file", path, data.length]),
+    file: (path: string) => calls.push(["file", path]),
     progress: (done: number, total: number) => calls.push(["progress", done, total]),
   };
-  const result = await exportDesign(file.api, [], sink, "2026-12-03T10:00:00.000Z");
+
+  const result = await exportDesign(file.api, [], sink, AT);
 
   expect(calls).toEqual([
     ["progress", 0, 4],
-    ["file", "screens/001-F1.png", 4],
+    ["file", "screens/1-1.png"],
+    ["file", "nodes/1-1.json"],
     ["progress", 1, 4],
-    ["file", "screens/002-F2.png", 4],
+    ["file", "screens/1-2.png"],
+    ["file", "nodes/1-2.json"],
     ["progress", 2, 4],
-    ["file", "screens/003-F3.png", 4],
+    ["file", "screens/1-3.png"],
+    ["file", "nodes/1-3.json"],
     ["progress", 3, 4],
-    ["file", "screens/004-F4.png", 4],
+    ["file", "screens/5-1.png"],
+    ["file", "nodes/5-1.json"],
     ["progress", 4, 4],
+    ["file", "canvas.json"],
+    ["file", "styles.json"],
+    ["file", "variables.json"],
+    ["file", "components.json"],
+    ["file", "notes.json"],
+    ["file", "links.json"],
+    ["file", "manifest.json"],
   ]);
   const twoX = { format: "PNG", constraint: { type: "SCALE", value: 2 } };
   expect(file.exports).toEqual([twoX, twoX, twoX, twoX]);
-
-  const spec = SpecSchema.parse(result.spec);
-  expect(spec.meta.scope).toBe("file");
-  expect(
-    spec.screens.map(({ name, image, size, section }) => ({ name, image, size, section })),
-  ).toEqual([
-    { name: "F1", image: "screens/001-F1.png", size: [100, 200], section: undefined },
-    { name: "F2", image: "screens/002-F2.png", size: [100, 200], section: "S" },
-    { name: "F3", image: "screens/003-F3.png", size: [100, 200], section: "N" },
-    { name: "F4", image: "screens/004-F4.png", size: [100, 200], section: undefined },
+  expect(result.manifest).toMatchObject({
+    format: "yok-figma-export",
+    version: 1,
+    file: "Logo Maker",
+    exported_at: AT,
+    scope: "file",
+    annotations: "read",
+    pages: [
+      { id: "0:1", name: "A" },
+      { id: "0:2", name: "B" },
+    ],
+  });
+  const entry = (id: string, name: string, page: string, section: string | null) => ({
+    id,
+    name,
+    page,
+    section,
+    width: 100,
+    height: 200,
+    png: `screens/${id.replace(":", "-")}.png`,
+    nodes: `nodes/${id.replace(":", "-")}.json`,
+  });
+  expect(result.manifest.screens).toEqual([
+    entry("1:1", "F1", "0:1", null),
+    entry("1:2", "F2", "0:1", "2:1"),
+    entry("1:3", "F3", "0:1", "2:2"),
+    entry("5:1", "F4", "0:2", null),
   ]);
-  expect(spec.screens.map((screen) => screen.frame.id)).toEqual(["1:1", "1:2", "1:3", "5:1"]);
 });
 
-test("SC6: a layer is written with Figma's own properties and raw values, hidden layers left out", async () => {
+test("canvas.json places every visible top-level item of each exported page and its sections on the canvas", async () => {
+  const file = fileFixture();
+  file.nodes.s.absoluteBoundingBox = { x: 1000, y: 0, width: 800, height: 900 };
+  file.nodes.f2.absoluteBoundingBox = { x: 1040, y: 60, width: 100, height: 200 };
+  file.nodes.g.visible = false;
+
+  const { canvas } = await run(file.api);
+
+  const [pageA, pageB] = canvas.pages;
+  expect(
+    pageA?.items.map(({ id, type, x, y, section, screen }) => [id, type, x, y, section, screen]),
+  ).toEqual([
+    ["1:1", "FRAME", 0, 0, null, true],
+    ["2:1", "SECTION", 1000, 0, null, false],
+    ["1:2", "FRAME", 1040, 60, "2:1", true],
+    ["2:2", "SECTION", 0, 0, "2:1", false],
+    ["1:3", "FRAME", 0, 0, "2:2", true],
+    ["3:1", "COMPONENT", 0, 0, null, false],
+  ]);
+  expect(pageB?.items.map((item) => item.id)).toEqual(["5:1"]);
+});
+
+test("SC6: a layer is written with Figma's own field names and raw values, defaults and hidden layers left out", async () => {
   const MIXED = Symbol("mixed");
   const inAutoLayout = {
     layoutSizingHorizontal: "FILL",
@@ -271,10 +334,16 @@ test("SC6: a layer is written with Figma's own properties and raw values, hidden
     type: "RECTANGLE",
     name: "Badge",
     ...inAutoLayout,
+    layoutSizingHorizontal: "FIXED",
+    layoutSizingVertical: "FIXED",
     layoutPositioning: "ABSOLUTE",
+    constraints: { horizontal: "MAX", vertical: "MIN" },
     fills: [],
     strokes: [],
     cornerRadius: 0,
+    opacity: 1,
+    rotation: 0,
+    blendMode: "PASS_THROUGH",
   });
   const frame = fake(
     {
@@ -289,7 +358,7 @@ test("SC6: a layer is written with Figma's own properties and raw values, hidden
       paddingTop: 16,
       paddingRight: 12,
       paddingBottom: 16,
-      paddingLeft: 12,
+      paddingLeft: 0,
       primaryAxisAlignItems: "MIN",
       counterAxisAlignItems: "CENTER",
       constraints: { horizontal: "MIN", vertical: "MIN" },
@@ -300,28 +369,52 @@ test("SC6: a layer is written with Figma's own properties and raw values, hidden
   if (node === undefined) throw new Error("no node");
 
   const read = NodeSchema.parse(
-    await readNode(node, { api: asApi({}), screen: "9:1", collect: newCollect() }),
+    await readNode(node, { api: asApi({}), root: "9:1", collect: newCollect() }),
   );
 
-  expect(read.layout).toEqual({
-    mode: "VERTICAL",
-    wrap: "NO_WRAP",
+  const { children, ...own } = read;
+  expect(own).toEqual({
+    id: "9:1",
+    name: "List",
+    type: "FRAME",
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 200,
+    layoutMode: "VERTICAL",
     itemSpacing: 8,
-    padding: [16, 12, 16, 12],
-    primaryAxisAlignItems: "MIN",
+    paddingTop: 16,
+    paddingRight: 12,
+    paddingBottom: 16,
     counterAxisAlignItems: "CENTER",
+    clipsContent: true,
   });
-  expect(read.children?.map((child) => child.name)).toEqual(["Title", "Card", "Badge"]);
-  const [readTitle, readCard, readBadge] = read.children ?? [];
-  expect(readTitle?.sizing).toEqual({ horizontal: "FILL", vertical: "HUG" });
-  expect(readTitle?.positioning).toBeUndefined();
-  expect(readBadge?.positioning).toBe("ABSOLUTE");
-  expect(readTitle?.text?.segments.map((s) => [s.fontFamily, s.fontStyle, s.fontSize])).toEqual([
-    ["Inter", "Regular", 14],
-    ["Inter", "Bold", 14],
+  expect(children?.map((child) => child.name)).toEqual(["Title", "Card", "Badge"]);
+  const [readTitle, readCard, readBadge] = children ?? [];
+  expect(readTitle).toMatchObject({ layoutSizingHorizontal: "FILL", layoutSizingVertical: "HUG" });
+  expect(readTitle?.layoutPositioning).toBeUndefined();
+  expect(readTitle?.textAlignHorizontal).toBeUndefined();
+  expect(readTitle).toMatchObject({ characters: "Hello world", textAutoResize: "HEIGHT" });
+  expect(
+    readTitle?.segments?.map((s) => [s.start, s.end, s.fontFamily, s.fontStyle, s.fontWeight]),
+  ).toEqual([
+    [0, 6, "Inter", "Regular", 400],
+    [6, 11, "Inter", "Bold", 700],
   ]);
-  expect(readCard?.fills).toEqual([{ type: "SOLID", color: { hex: "#2F2F2F", alpha: 0.5 } }]);
-  expect(readCard?.cornerRadius).toEqual([4, 4, 0, 0]);
+  expect(readTitle?.segments?.[0]).not.toHaveProperty("textCase");
+  expect(readCard?.fills).toEqual([{ type: "SOLID", color: "#2F2F2F", opacity: 0.5 }]);
+  expect(readCard?.rectangleCornerRadii).toEqual([4, 4, 0, 0]);
+  expect(readBadge).toEqual({
+    id: "9:5",
+    name: "Badge",
+    type: "RECTANGLE",
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 200,
+    layoutPositioning: "ABSOLUTE",
+    constraints: { horizontal: "MAX", vertical: "MIN" },
+  });
 });
 
 // One page holding the given screens, inside a file whose API answers the given lookups.
@@ -344,7 +437,6 @@ const screen = (id: string, children: Fake[]) =>
       id,
       type: "FRAME",
       name: `Screen ${id}`,
-      resolvedVariableModes: {},
       exportAsync: async () => new Uint8Array([1]),
     },
     children,
@@ -374,13 +466,42 @@ const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
 const findById = (records: readonly { id: string }[]) => async (id: string) =>
   records.find((record) => record.id === id) ?? null;
 
-test("SC15: styled and variable-bound values point to properties, and unstyled values stay raw", async () => {
+const variable = (
+  id: string,
+  name: string,
+  resolvedType: string,
+  valuesByMode: Record<string, unknown>,
+  variableCollectionId = "C:1",
+) => ({ id, name, variableCollectionId, resolvedType, scopes: ["ALL_SCOPES"], valuesByMode });
+
+const tokens = {
+  id: "C:1",
+  name: "Tokens",
+  defaultModeId: "m",
+  modes: [{ modeId: "m", name: "M" }],
+};
+
+const firstScreen = (exported: Awaited<ReturnType<typeof run>>) => {
+  const [first] = exported.manifest.screens;
+  const node = first === undefined ? undefined : exported.nodes[first.id];
+  if (node === undefined) throw new Error("the export has no screen");
+  return node;
+};
+
+test("SC15: a layer names the styles and variables it uses by id; styles.json and variables.json hold only those", async () => {
   const styles = [
-    { id: "S:card", type: "PAINT", name: "Surface/Card", paints: [solid(0.11, 0.11, 0.11)] },
+    {
+      id: "S:card",
+      type: "PAINT",
+      name: "Surface/Card",
+      description: "Cards",
+      paints: [solid(0.11, 0.11, 0.11)],
+    },
     {
       id: "S:body",
       type: "TEXT",
       name: "Body/Regular",
+      description: "",
       fontName: { family: "Inter", style: "Regular" },
       fontSize: 14,
       lineHeight: { unit: "AUTO" },
@@ -388,32 +509,33 @@ test("SC15: styled and variable-bound values point to properties, and unstyled v
       textCase: "ORIGINAL",
       textDecoration: "NONE",
       paragraphSpacing: 0,
+      paragraphIndent: 0,
     },
-    { id: "S:elev", type: "EFFECT", name: "Elevation/1", effects: [shadow] },
+    { id: "S:elev", type: "EFFECT", name: "Elevation/1", description: "", effects: [shadow] },
+    { id: "S:unused", type: "EFFECT", name: "Unused", description: "", effects: [shadow] },
   ];
   const variables = [
-    {
-      id: "V:space",
-      name: "Space/md",
-      variableCollectionId: "C:tokens",
-      resolvedType: "FLOAT",
-      scopes: ["GAP"],
-      valuesByMode: { m1: 16 },
-    },
-    {
-      id: "V:brand",
-      name: "Brand/Primary",
-      variableCollectionId: "C:brand",
-      resolvedType: "COLOR",
-      scopes: ["ALL_SCOPES"],
-      valuesByMode: { light: { r: 1, g: 1, b: 1, a: 1 }, dark: { r: 0, g: 0, b: 0, a: 1 } },
-    },
+    variable("V:space", "Space/md", "FLOAT", { m1: 16 }, "C:tokens"),
+    variable(
+      "V:brand",
+      "Brand/Primary",
+      "COLOR",
+      { light: { r: 1, g: 1, b: 1, a: 1 }, dark: { r: 0, g: 0, b: 0, a: 0.5 } },
+      "C:brand",
+    ),
+    variable("V:unused", "Unused", "FLOAT", { m1: 1 }, "C:tokens"),
   ];
   const collections = [
-    { id: "C:tokens", name: "Tokens", modes: [{ modeId: "m1", name: "Mode 1" }] },
+    {
+      id: "C:tokens",
+      name: "Tokens",
+      defaultModeId: "m1",
+      modes: [{ modeId: "m1", name: "Mode 1" }],
+    },
     {
       id: "C:brand",
-      name: "Tokens",
+      name: "Brand",
+      defaultModeId: "light",
       modes: [
         { modeId: "light", name: "Light" },
         { modeId: "dark", name: "Dark" },
@@ -423,6 +545,7 @@ test("SC15: styled and variable-bound values point to properties, and unstyled v
   const styleLookups: string[] = [];
   const card = box("1:2", { fillStyleId: "S:card", fills: [solid(0.11, 0.11, 0.11)] });
   const label = text("1:3", {
+    textStyleId: "S:body",
     getStyledTextSegments: () => [{ ...segment("Regular", 0, 11), textStyleId: "S:body" }],
   });
   const row = fake({
@@ -442,7 +565,7 @@ test("SC15: styled and variable-bound values point to properties, and unstyled v
     paddingLeft: 0,
     primaryAxisAlignItems: "MIN",
     counterAxisAlignItems: "MIN",
-    boundVariables: { itemSpacing: alias("V:space") },
+    boundVariables: { itemSpacing: alias("V:space"), fills: [alias("V:brand")] },
   });
   const brand = box("1:5", {
     fills: [solid(1, 1, 1, { boundVariables: { color: alias("V:brand") } })],
@@ -466,51 +589,93 @@ test("SC15: styled and variable-bound values point to properties, and unstyled v
     },
   });
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(api);
 
-  const spec = SpecSchema.parse(result.spec);
   const [readCard, readLabel, readRow, readBrand, readRaw, ...readLost] =
-    spec.screens[0]?.frame.children ?? [];
-  expect(readCard?.fills).toBe("$colors/Surface/Card");
-  expect(spec.properties.colors?.["Surface/Card"]).toBe("#1C1C1C");
-  expect(readLabel?.text?.segments[0]?.style).toBe("$typography/Body/Regular");
-  expect(readLabel?.text?.segments[0]?.fills).toEqual([{ type: "SOLID", color: "#000000" }]);
-  expect(spec.properties.typography?.["Body/Regular"]).toMatchObject({
-    fontFamily: "Inter",
-    fontStyle: "Regular",
-    fontSize: 14,
+    firstScreen(exported).children ?? [];
+  expect(readCard).toMatchObject({
+    fills: [{ type: "SOLID", color: "#1C1C1C" }],
+    fillStyleId: "S:card",
   });
-  expect(readRow?.layout?.itemSpacing).toBe("$spacing/Tokens/Space/md");
-  expect(spec.properties.spacing?.["Tokens/Space/md"]).toBe(16);
-  expect(readBrand?.fills).toEqual([{ type: "SOLID", color: "$colors/Tokens/Brand/Primary" }]);
-  expect(spec.properties.colors?.["Tokens/Brand/Primary"]).toEqual({
-    modes: { Light: "#FFFFFF", Dark: "#000000" },
+  expect(readLabel?.textStyleId).toBe("S:body");
+  expect(readLabel?.segments?.[0]?.textStyleId).toBe("S:body");
+  expect(readRow?.boundVariables).toEqual({ itemSpacing: "V:space" });
+  expect(readBrand?.fills).toEqual([
+    { type: "SOLID", color: "#FFFFFF", boundVariables: { color: "V:brand" } },
+  ]);
+  expect(readRaw).toMatchObject({
+    fills: [{ type: "SOLID", color: "#FF6969" }],
+    effectStyleId: "S:elev",
   });
-  expect(readRaw?.fills).toEqual([{ type: "SOLID", color: "#FF6969" }]);
-  expect(Object.values(spec.properties.colors ?? {})).not.toContain("#FF6969");
-  expect(readRaw?.effects).toBe("$shadows/Elevation/1");
-  expect(readLost.map((node) => node.fills)).toEqual([
-    [{ type: "SOLID", color: "#00FF00" }],
-    [{ type: "SOLID", color: "#00FF00" }],
+  expect(readRaw?.effects).toEqual([
+    { type: "DROP_SHADOW", radius: 4, color: "#000000", opacity: 0.25, offset: { x: 0, y: 2 } },
+  ]);
+  expect(readLost.map((node) => [node.fills, node.fillStyleId])).toEqual([
+    [[{ type: "SOLID", color: "#00FF00" }], undefined],
+    [[{ type: "SOLID", color: "#00FF00" }], undefined],
   ]);
   expect(styleLookups.filter((id) => id === "S:gone")).toEqual(["S:gone"]);
+
+  expect(exported.styles).toEqual({
+    "S:card": {
+      name: "Surface/Card",
+      type: "PAINT",
+      description: "Cards",
+      value: [{ type: "SOLID", color: "#1C1C1C" }],
+    },
+    "S:body": {
+      name: "Body/Regular",
+      type: "TEXT",
+      description: "",
+      value: {
+        fontFamily: "Inter",
+        fontStyle: "Regular",
+        fontSize: 14,
+        lineHeight: { unit: "AUTO" },
+        letterSpacing: { unit: "PERCENT", value: 0 },
+      },
+    },
+    "S:elev": {
+      name: "Elevation/1",
+      type: "EFFECT",
+      description: "",
+      value: [
+        { type: "DROP_SHADOW", radius: 4, color: "#000000", opacity: 0.25, offset: { x: 0, y: 2 } },
+      ],
+    },
+  });
+  expect(exported.variables).toEqual({
+    collections: {
+      "C:tokens": { name: "Tokens", modes: [{ id: "m1", name: "Mode 1" }], defaultMode: "m1" },
+      "C:brand": {
+        name: "Brand",
+        modes: [
+          { id: "light", name: "Light" },
+          { id: "dark", name: "Dark" },
+        ],
+        defaultMode: "light",
+      },
+    },
+    variables: {
+      "V:space": {
+        name: "Space/md",
+        collection: "C:tokens",
+        type: "FLOAT",
+        valuesByMode: { m1: 16 },
+      },
+      "V:brand": {
+        name: "Brand/Primary",
+        collection: "C:brand",
+        type: "COLOR",
+        valuesByMode: { light: { color: "#FFFFFF" }, dark: { color: "#000000", opacity: 0.5 } },
+      },
+    },
+  });
+  expect(exported.result.counts).toMatchObject({ styles: 3, variables: 2 });
 });
 
 test("a translucent paint keeps its opacity beside a variable, an image or a gradient; an opaque one writes none", async () => {
-  const brand = {
-    id: "V:brand",
-    name: "Brand",
-    variableCollectionId: "C:1",
-    resolvedType: "COLOR",
-    scopes: ["ALL_SCOPES"],
-    valuesByMode: { m: { r: 1, g: 0, b: 0, a: 1 } },
-  };
-  const tokens = { id: "C:1", name: "Tokens", modes: [{ modeId: "m", name: "M" }] };
+  const brand = variable("V:brand", "Brand", "COLOR", { m: { r: 1, g: 0, b: 0, a: 1 } });
   const bound = { boundVariables: { color: alias("V:brand") } };
   const layer = box("1:2", {
     fills: [
@@ -522,7 +687,7 @@ test("a translucent paint keeps its opacity beside a variable, an image or a gra
         opacity: 0.5,
         gradientStops: [
           { position: 0, color: { r: 1, g: 0, b: 0, a: 1 }, ...bound },
-          { position: 1, color: { r: 1, g: 1, b: 1, a: 1 } },
+          { position: 1, color: { r: 1, g: 1, b: 1, a: 0.4 } },
         ],
         gradientTransform: [
           [1, 0, 0],
@@ -530,6 +695,7 @@ test("a translucent paint keeps its opacity beside a variable, an image or a gra
         ],
       },
       solid(1, 0, 0, bound),
+      solid(0, 0, 1, { visible: false }),
     ],
   });
   const api = oneFile([screen("1:1", [layer])], {
@@ -540,22 +706,16 @@ test("a translucent paint keeps its opacity beside a variable, an image or a gra
     },
   });
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(api);
 
-  const spec = SpecSchema.parse(result.spec);
-  expect(spec.screens[0]?.frame.children?.[0]?.fills).toEqual([
-    { type: "SOLID", color: "$colors/Tokens/Brand", opacity: 0.2 },
-    { type: "IMAGE", image: "$images/abc", scaleMode: "FILL", opacity: 0.5 },
+  expect(firstScreen(exported).children?.[0]?.fills).toEqual([
+    { type: "SOLID", color: "#FF0000", opacity: 0.2, boundVariables: { color: "V:brand" } },
+    { type: "IMAGE", imageHash: "abc", scaleMode: "FILL", opacity: 0.5 },
     {
       type: "GRADIENT_LINEAR",
       stops: [
-        { color: "$colors/Tokens/Brand", position: 0 },
-        { color: "#FFFFFF", position: 1 },
+        { position: 0, color: "#FF0000", boundVariables: { color: "V:brand" } },
+        { position: 1, color: "#FFFFFF", opacity: 0.4 },
       ],
       transform: [
         [1, 0, 0],
@@ -563,39 +723,34 @@ test("a translucent paint keeps its opacity beside a variable, an image or a gra
       ],
       opacity: 0.5,
     },
-    { type: "SOLID", color: "$colors/Tokens/Brand" },
+    { type: "SOLID", color: "#FF0000", boundVariables: { color: "V:brand" } },
   ]);
 });
 
-test("a shadow's colour and a blur's radius bound to variables point to them, on a layer and in an effect style; an unbound shadow stays raw", async () => {
-  const variable = (id: string, name: string, resolvedType: string, value: unknown) => ({
-    id,
-    name,
-    variableCollectionId: "C:1",
-    resolvedType,
-    scopes: ["ALL_SCOPES"],
-    valuesByMode: { m: value },
-  });
+test("a shadow's colour and a blur's radius bound to variables name them, on a layer and in an effect style", async () => {
   const variables = [
-    variable("V:ink", "Shadow", "COLOR", { r: 0, g: 0, b: 0, a: 0.25 }),
-    variable("V:blur", "Blur", "FLOAT", 8),
+    variable("V:ink", "Shadow", "COLOR", { m: { r: 0, g: 0, b: 0, a: 0.25 } }),
+    variable("V:blur", "Blur", "FLOAT", { m: 8 }),
   ];
-  const tokens = { id: "C:1", name: "Tokens", modes: [{ modeId: "m", name: "M" }] };
   const blur = {
     type: "LAYER_BLUR",
     visible: true,
     radius: 8,
     boundVariables: { radius: alias("V:blur") },
   };
-  const styles = [{ id: "S:soft", type: "EFFECT", name: "Soft", effects: [blur] }];
+  const styles = [{ id: "S:soft", type: "EFFECT", name: "Soft", description: "", effects: [blur] }];
   const api = oneFile(
     [
       screen("1:1", [
         box("1:2", {
           fills: [],
           effects: [
-            { ...shadow, boundVariables: { color: alias("V:ink"), radius: alias("V:blur") } },
-            shadow,
+            {
+              ...shadow,
+              spread: 2,
+              boundVariables: { color: alias("V:ink"), radius: alias("V:blur") },
+            },
+            { ...shadow, visible: false },
           ],
         }),
         box("1:3", { fills: [], effectStyleId: "S:soft", effects: [blur] }),
@@ -610,42 +765,31 @@ test("a shadow's colour and a blur's radius bound to variables point to them, on
     },
   );
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(api);
 
-  const spec = SpecSchema.parse(result.spec);
-  const [layer] = spec.screens[0]?.frame.children ?? [];
-  expect(layer?.effects).toEqual([
-    {
-      type: "DROP_SHADOW",
-      radius: "$numbers/Tokens/Blur",
-      color: "$colors/Tokens/Shadow",
-      offset: { x: 0, y: 2 },
-      spread: 0,
-    },
+  expect(firstScreen(exported).children?.[0]?.effects).toEqual([
     {
       type: "DROP_SHADOW",
       radius: 4,
-      color: { hex: "#000000", alpha: 0.25 },
+      color: "#000000",
+      opacity: 0.25,
       offset: { x: 0, y: 2 },
-      spread: 0,
+      spread: 2,
+      boundVariables: { color: "V:ink", radius: "V:blur" },
     },
   ]);
-  expect(spec.properties.blur?.Soft).toEqual([
-    { type: "LAYER_BLUR", radius: "$numbers/Tokens/Blur" },
+  expect(exported.styles["S:soft"]?.value).toEqual([
+    { type: "LAYER_BLUR", radius: 8, boundVariables: { radius: "V:blur" } },
   ]);
+  expect(Object.keys(exported.variables.variables)).toEqual(["V:ink", "V:blur"]);
 });
 
-test("a style made only of effects or paints this format cannot read gets no entry, and its layers no reference", async () => {
+test("a style made only of effects or paints this format cannot read gets no entry, and its layers no style id", async () => {
   const noise = { type: "NOISE", visible: true, noiseType: "MONOTONE" };
   const video = { type: "VIDEO", visible: true, videoHash: "v1", scaleMode: "FILL" };
   const styles = [
-    { id: "S:grain", type: "EFFECT", name: "Grain", effects: [noise] },
-    { id: "S:clip", type: "PAINT", name: "Clip", paints: [video] },
+    { id: "S:grain", type: "EFFECT", name: "Grain", description: "", effects: [noise] },
+    { id: "S:clip", type: "PAINT", name: "Clip", description: "", paints: [video] },
   ];
   const api = oneFile(
     [
@@ -661,38 +805,30 @@ test("a style made only of effects or paints this format cannot read gets no ent
     { getStyleByIdAsync: findById(styles) },
   );
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(api);
 
-  const spec = SpecSchema.parse(result.spec);
-  const [layer] = spec.screens[0]?.frame.children ?? [];
-  expect(layer?.effects).toBeUndefined();
-  expect(layer?.fills).toBeUndefined();
-  expect(spec.properties.shadows).toEqual({});
-  expect(spec.properties.paints).toBeUndefined();
+  const [layer] = firstScreen(exported).children ?? [];
+  expect(layer).toEqual({
+    id: "1:2",
+    name: "1:2",
+    type: "RECTANGLE",
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 200,
+  });
+  expect(exported.styles).toEqual({});
 });
 
 test("a layer's strokes, gradient, constraints, opacity, rotation, raw shadow and aliased corner radius are all written", async () => {
-  const variable = (id: string, name: string, value: unknown) => ({
-    id,
-    name,
-    variableCollectionId: "C:1",
-    resolvedType: "FLOAT",
-    scopes: ["CORNER_RADIUS"],
-    valuesByMode: { m: value },
-  });
   const variables = [
-    variable("V:card", "Radius/Card", alias("V:md")),
-    variable("V:md", "Radius/md", 8),
+    variable("V:card", "Radius/Card", "FLOAT", { m: alias("V:md") }),
+    variable("V:md", "Radius/md", "FLOAT", { m: 8 }),
   ];
-  const tokens = { id: "C:1", name: "Tokens", modes: [{ modeId: "m", name: "M" }] };
   const layer = box("1:2", {
     opacity: 0.5,
     rotation: 45,
+    blendMode: "MULTIPLY",
     constraints: { horizontal: "STRETCH", vertical: "TOP" },
     fills: [
       {
@@ -724,30 +860,25 @@ test("a layer's strokes, gradient, constraints, opacity, rotation, raw shadow an
     },
   });
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(api);
 
-  const spec = SpecSchema.parse(result.spec);
-  expect(spec.screens[0]?.frame.children?.[0]).toEqual({
+  expect(firstScreen(exported).children?.[0]).toEqual({
     id: "1:2",
-    type: "RECTANGLE",
     name: "1:2",
+    type: "RECTANGLE",
     x: 0,
     y: 0,
     width: 100,
     height: 200,
     opacity: 0.5,
     rotation: 45,
+    blendMode: "MULTIPLY",
     fills: [
       {
         type: "GRADIENT_LINEAR",
         stops: [
-          { color: "#FF0000", position: 0 },
-          { color: { hex: "#0000FF", alpha: 0.5 }, position: 1 },
+          { position: 0, color: "#FF0000" },
+          { position: 1, color: "#0000FF", opacity: 0.5 },
         ],
         transform: [
           [1, 0, 0],
@@ -759,66 +890,32 @@ test("a layer's strokes, gradient, constraints, opacity, rotation, raw shadow an
     strokeWeight: 2,
     strokeAlign: "INSIDE",
     dashPattern: [4, 2],
-    cornerRadius: "$radius/Tokens/Radius/Card",
+    cornerRadius: 8,
     effects: [
-      {
-        type: "DROP_SHADOW",
-        radius: 4,
-        color: { hex: "#000000", alpha: 0.25 },
-        offset: { x: 0, y: 2 },
-        spread: 0,
-      },
+      { type: "DROP_SHADOW", radius: 4, color: "#000000", opacity: 0.25, offset: { x: 0, y: 2 } },
     ],
+    boundVariables: { topLeftRadius: "V:card" },
     constraints: { horizontal: "STRETCH", vertical: "TOP" },
   });
-  expect(spec.properties.radius).toEqual({
-    "Tokens/Radius/Card": "$radius/Tokens/Radius/md",
-    "Tokens/Radius/md": 8,
-  });
-});
-
-test("each screen names the mode it shows for every collection with more than one mode", async () => {
-  const collections = [
-    {
-      id: "C:theme",
-      name: "Theme",
-      modes: [
-        { modeId: "light", name: "Light" },
-        { modeId: "dark", name: "Dark" },
-      ],
+  expect(exported.variables.variables).toEqual({
+    "V:card": {
+      name: "Radius/Card",
+      collection: "C:1",
+      type: "FLOAT",
+      valuesByMode: { m: { alias: "V:md" } },
     },
-    { id: "C:space", name: "Spacing", modes: [{ modeId: "m", name: "Mode 1" }] },
-  ];
-  const light = fake({
-    ...screen("1:1", []),
-    resolvedVariableModes: { "C:theme": "light", "C:space": "m" },
+    "V:md": { name: "Radius/md", collection: "C:1", type: "FLOAT", valuesByMode: { m: 8 } },
   });
-  const dark = fake({
-    ...screen("1:2", []),
-    resolvedVariableModes: { "C:theme": "dark", "C:space": "m" },
-  });
-  const api = oneFile([light, dark], {
-    variables: { getVariableCollectionByIdAsync: findById(collections) },
-  });
-
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
-
-  const spec = SpecSchema.parse(result.spec);
-  expect(spec.screens.map((s) => s.modes)).toEqual([{ Theme: "Light" }, { Theme: "Dark" }]);
 });
 
 const svgOf = (id: string) => async () => `<svg id="${id}"/>`;
-const vector = (id: string) => fake({ id, type: "VECTOR", name: "Path", exportAsync: svgOf(id) });
+const vector = (id: string, props: Record<string, unknown> = {}) =>
+  fake({ id, type: "VECTOR", name: "Path", exportAsync: svgOf(id), ...props });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-test("SC16: icons are exported once per source after their screen's PNG, and image fills by their Figma id", async () => {
+test("SC16: icons are written once per source after their screen's PNG, named after the first layer that drew them, and image fills by hash", async () => {
   const set = fake({ id: "C:set", type: "COMPONENT_SET", name: "Icons" });
-  const left = fake({ id: "C:left", type: "COMPONENT", name: "Direction=Left" });
+  const left = fake({ id: "C:left", type: "COMPONENT", name: "Direction=Left", key: "k-left" });
   left.parent = set;
   const chevron = (id: string) =>
     fake(
@@ -849,92 +946,34 @@ test("SC16: icons are exported once per source after their screen's PNG, and ima
         hash === "abc" ? { getBytesAsync: async () => PNG } : null,
     },
   );
-  const files: [string, Uint8Array | string][] = [];
-  const sink = {
-    file: (path: string, data: Uint8Array | string) => files.push([path, data]),
-    progress: () => {},
-  };
 
-  const result = await exportDesign(api, [], sink, "2026-12-03T10:00:00.000Z");
+  const exported = await run(api);
 
-  const spec = SpecSchema.parse(result.spec);
-  expect(spec.assets.icons).toEqual({
-    "Icons/Direction=Left": {
-      file: "assets/icons/Icons-Direction-Left.svg",
-      node: "C:left",
-      size: [100, 200],
-    },
-    Vector: { file: "assets/icons/Vector.svg", node: "1:4", size: [100, 200] },
-    "Vector (2:2)": { file: "assets/icons/Vector-2-2.svg", node: "2:2", size: [100, 200] },
-  });
-  expect(files).toEqual([
-    ["screens/001-Screen-1-1.png", new Uint8Array([1])],
-    ["assets/icons/Icons-Direction-Left.svg", '<svg id="1:2"/>'],
-    ["assets/icons/Vector.svg", '<svg id="1:4"/>'],
-    ["screens/002-Screen-2-1.png", new Uint8Array([1])],
-    ["assets/icons/Vector-2-2.svg", '<svg id="2:2"/>'],
-    ["assets/images/abc.png", PNG],
+  expect([...exported.files].filter(([path]) => !path.endsWith(".json"))).toEqual([
+    ["screens/1-1.png", new Uint8Array([1])],
+    ["icons/1-2.svg", '<svg id="1:2"/>'],
+    ["icons/1-4.svg", '<svg id="1:4"/>'],
+    ["screens/2-1.png", new Uint8Array([1])],
+    ["icons/2-2.svg", '<svg id="2:2"/>'],
+    ["images/abc.png", PNG],
   ]);
-  const [one, two] = spec.screens;
-  expect(one?.frame.children?.map((node) => [node.id, node.icon, node.children])).toEqual([
-    ["1:2", "$icons/Icons/Direction=Left", undefined],
-    ["1:3", "$icons/Icons/Direction=Left", undefined],
-    ["1:4", "$icons/Vector", undefined],
-  ]);
-  expect(two?.frame.children?.[0]?.icon).toBe("$icons/Vector (2:2)");
-  expect(spec.assets.images).toEqual({ abc: { file: "assets/images/abc.png" } });
-  expect(two?.frame.children?.[1]?.fills).toEqual([
-    { type: "IMAGE", image: "$images/abc", scaleMode: "FILL" },
-  ]);
-});
-
-test("an icon used in two colours writes each instance's colours on its node, with one SVG", async () => {
-  const main = fake({ id: "C:close", type: "COMPONENT", name: "Close" });
-  const close = (id: string, r: number, b: number) =>
-    fake(
-      {
-        id,
-        type: "INSTANCE",
-        name: "Close",
-        exportAsync: svgOf(id),
-        getMainComponentAsync: async () => main,
-      },
-      [
-        fake({
-          id: `${id}v`,
-          type: "VECTOR",
-          name: "Path",
-          fills: [solid(r, 0, b)],
-          strokes: [solid(r, 0, b)],
-        }),
-      ],
-    );
-  const files: string[] = [];
-  const api = oneFile([screen("1:1", [close("1:2", 1, 0), close("1:3", 0, 1)])]);
-
-  const result = await exportDesign(
-    api,
-    [],
-    { file: (path) => files.push(path), progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
-
-  const spec = SpecSchema.parse(result.spec);
   expect(
-    spec.screens[0]?.frame.children?.map(({ icon, fills, strokes }) => ({ icon, fills, strokes })),
+    firstScreen(exported).children?.map((node) => [
+      node.id,
+      node.svg,
+      node.componentId,
+      node.children,
+    ]),
   ).toEqual([
-    {
-      icon: "$icons/Close",
-      fills: [{ type: "SOLID", color: "#FF0000" }],
-      strokes: [{ type: "SOLID", color: "#FF0000" }],
-    },
-    {
-      icon: "$icons/Close",
-      fills: [{ type: "SOLID", color: "#0000FF" }],
-      strokes: [{ type: "SOLID", color: "#0000FF" }],
-    },
+    ["1:2", "icons/1-2.svg", "C:left", undefined],
+    ["1:3", "icons/1-2.svg", "C:left", undefined],
+    ["1:4", "icons/1-4.svg", undefined, undefined],
   ]);
-  expect(files.filter((path) => path.endsWith(".svg"))).toEqual(["assets/icons/Close.svg"]);
+  const second = exported.nodes["2:1"]?.children ?? [];
+  expect(second[0]?.svg).toBe("icons/2-2.svg");
+  expect(second[1]?.fills).toEqual([{ type: "IMAGE", imageHash: "abc", scaleMode: "FILL" }]);
+  expect(exported.result.counts).toMatchObject({ icons: 3, images: 1, components: 1 });
+  expect(danglingIds(exported, exported.files)).toEqual([]);
 });
 
 test("instances of one icon share its SVG unless an override changes their shape: a layer hidden or a nested icon swapped gets the instance's own SVG", async () => {
@@ -968,14 +1007,13 @@ test("instances of one icon share its SVG unless an override changes their shape
     instance(id, badge, [instance(`I${id};6:1`, shows, [vector(`I${id};6:1;7:1`)])]);
   // The nested icon inside Badge, as the component holds it: a Dot.
   const source = instance("6:1", dot, [vector("7:1")]);
-  const files: string[] = [];
   const api = oneFile(
     [
       screen("1:1", [
         closeOf("1:2"),
         closeOf("1:3", [
           { id: "1:3", overriddenFields: ["width"] },
-          { id: "I1:3;5:2", overriddenFields: ["visible"] },
+          { id: "I1:3;5:2", overriddenFields: ["vectorNetwork"] },
         ]),
         closeOf("1:4", [{ id: "I1:4;5:1", overriddenFields: ["fills"] }]),
         badgeOf("2:1", dot),
@@ -985,93 +1023,143 @@ test("instances of one icon share its SVG unless an override changes their shape
     { getNodeByIdAsync: async (id: string) => (id === "6:1" ? source : null) },
   );
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: (path) => files.push(path), progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(api);
 
-  const spec = SpecSchema.parse(result.spec);
-  expect(spec.screens[0]?.frame.children?.map((child) => child.icon)).toEqual([
-    "$icons/Close",
-    "$icons/Close (1:3)",
-    "$icons/Close",
-    "$icons/Badge",
-    "$icons/Badge (2:2)",
+  const nodes = firstScreen(exported).children ?? [];
+  expect(nodes.map((child) => child.svg)).toEqual([
+    "icons/1-2.svg",
+    "icons/1-3.svg",
+    "icons/1-2.svg",
+    "icons/2-1.svg",
+    "icons/2-2.svg",
   ]);
-  expect(spec.assets.icons["Close (1:3)"]?.node).toBe("1:3");
-  expect(files.filter((path) => path.endsWith(".svg"))).toHaveLength(4);
-  expect(danglingRefs(spec)).toEqual([]);
+  expect(nodes[4]?.overrides).toEqual([{ id: "I2:2;6:1", fields: { componentId: "C:star" } }]);
+  expect(Object.keys(exported.components)).toEqual(["C:close", "C:badge", "C:star"]);
+  expect([...exported.files.keys()].filter((path) => path.endsWith(".svg"))).toHaveLength(4);
+  expect(danglingIds(exported, exported.files)).toEqual([]);
 });
 
-test("an icon whose shapes all draw with one paint style points to the style; shapes mixing styled and raw paints list the raw paints", async () => {
-  const ink = { id: "S:ink", type: "PAINT", name: "Icon/Ink", paints: [solid(0, 0, 0)] };
-  const path = (id: string, styleId: string, r: number) =>
-    fake({
-      id,
-      type: "VECTOR",
-      name: "Path",
-      fills: [solid(r, 0, 0)],
-      fillStyleId: styleId,
-      strokes: [solid(r, 0, 0)],
-      strokeStyleId: styleId,
+describe("an instance writes its component, its property values and its overrides, not its children", () => {
+  const button = () => {
+    const variant = (id: string, name: string) =>
+      fake(
+        { id, type: "COMPONENT", name, key: `key-${id}`, fills: [], fillStyleId: "", strokes: [] },
+        [text(`${id}t`)],
+      );
+    return fake(
+      {
+        id: "C:btn",
+        type: "COMPONENT_SET",
+        name: "Button",
+        description: "Primary action",
+        componentPropertyDefinitions: {
+          State: {
+            type: "VARIANT",
+            defaultValue: "Default",
+            variantOptions: ["Default", "Pressed"],
+          },
+          Label: { type: "TEXT", defaultValue: "OK" },
+        },
+      },
+      [variant("C:d", "State=Default"), variant("C:p", "State=Pressed")],
+    );
+  };
+  const instance = (id: string, main: Fake | null, props: Record<string, unknown> = {}) =>
+    fake(
+      {
+        id,
+        type: "INSTANCE",
+        name: "Buy",
+        fills: [],
+        fillStyleId: "",
+        strokes: [],
+        getMainComponentAsync: async () => main,
+        componentProperties: {
+          State: { type: "VARIANT", value: "Pressed" },
+          Label: { type: "TEXT", value: "Go" },
+        },
+        ...props,
+      },
+      [text(`I${id};C:pt`, { characters: "Go", fills: [solid(0, 0, 1)] })],
+    );
+
+  test("SC17, O23 and O49: the instance names its variant and values; components.json holds only the variant used, with its set's definitions; one with no main component keeps its children", async () => {
+    const set = button();
+    const exported = await run(
+      oneFile([screen("1:1", [instance("1:2", set.children?.[1] ?? null), instance("1:3", null)])]),
+    );
+
+    const [buy, orphan] = firstScreen(exported).children ?? [];
+    expect(buy).toMatchObject({
+      componentId: "C:p",
+      componentProperties: { State: "Pressed", Label: "Go" },
     });
-  const icon = (id: string, paths: Fake[]) =>
-    fake({ id, type: "GROUP", name: `Icon ${id}`, exportAsync: svgOf(id) }, paths);
-  const api = oneFile(
-    [
-      screen("1:1", [
-        icon("1:2", [path("1:2a", "S:ink", 0), path("1:2b", "S:ink", 0)]),
-        icon("1:3", [path("1:3a", "S:ink", 0), path("1:3b", "", 1)]),
-      ]),
-    ],
-    { getStyleByIdAsync: findById([ink]) },
-  );
+    expect(buy?.children).toBeUndefined();
+    expect(buy?.overrides).toBeUndefined();
+    expect(orphan?.componentId).toBeUndefined();
+    expect(orphan?.children?.map((child) => child.id)).toEqual(["I1:3;C:pt"]);
+    expect(Object.keys(exported.components)).toEqual(["C:p"]);
+    const { node, ...component } = exported.components["C:p"] ?? {};
+    expect(component).toEqual({
+      name: "State=Pressed",
+      key: "key-C:p",
+      remote: false,
+      description: "",
+      set: {
+        id: "C:btn",
+        name: "Button",
+        properties: {
+          State: {
+            type: "VARIANT",
+            defaultValue: "Default",
+            variantOptions: ["Default", "Pressed"],
+          },
+          Label: { type: "TEXT", defaultValue: "OK" },
+        },
+      },
+      properties: {},
+    });
+    expect(node).toMatchObject({ id: "C:p", type: "COMPONENT" });
+    expect(node?.children?.map((child) => child.type)).toEqual(["TEXT"]);
+  });
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
-
-  const spec = SpecSchema.parse(result.spec);
-  expect(
-    spec.screens[0]?.frame.children?.map(({ fills, strokes }) => ({ fills, strokes })),
-  ).toEqual([
-    { fills: "$colors/Icon/Ink", strokes: "$colors/Icon/Ink" },
-    {
-      fills: [
-        { type: "SOLID", color: "#000000" },
-        { type: "SOLID", color: "#FF0000" },
+  test("each override names its layer and every overridden field's value as that layer holds it; a hidden layer is visible false", async () => {
+    const set = button();
+    const buy = instance("1:2", set.children?.[1] ?? null, {
+      overrides: [
+        { id: "1:2", overriddenFields: ["width"] },
+        { id: "I1:2;C:pt", overriddenFields: ["characters", "fills", "fontSize", "fontName"] },
+        { id: "I1:2;gone", overriddenFields: ["visible", "fills"] },
+        { id: "I1:2;also-gone", overriddenFields: ["fills"] },
       ],
-      strokes: [
-        { type: "SOLID", color: "#000000" },
-        { type: "SOLID", color: "#FF0000" },
-      ],
-    },
-  ]);
-  expect(spec.properties.colors).toEqual({ "Icon/Ink": "#000000" });
-  expect(danglingRefs(spec)).toEqual([]);
-});
+      width: 160,
+    });
 
-test("icon files whose names differ only in case get distinct files, for a case-insensitive disk", async () => {
-  const icon = (id: string, name: string) =>
-    fake({ id, type: "GROUP", name, exportAsync: svgOf(id) }, [vector(`${id}a`)]);
-  const api = oneFile([screen("1:1", [icon("1:2", "icon/Close"), icon("1:3", "icon/close")])]);
+    const exported = await run(oneFile([screen("1:1", [buy])]));
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+    const overrides = firstScreen(exported).children?.[0]?.overrides;
+    expect(overrides?.map((override) => [override.id, Object.keys(override.fields)])).toEqual([
+      ["1:2", ["width"]],
+      ["I1:2;C:pt", ["characters", "fills", "segments"]],
+      ["I1:2;gone", ["visible"]],
+    ]);
+    expect(overrides?.[0]?.fields.width).toBe(160);
+    expect(overrides?.[1]?.fields).toMatchObject({
+      characters: "Go",
+      fills: [{ type: "SOLID", color: "#0000FF" }],
+    });
+    expect(overrides?.[2]?.fields).toEqual({ visible: false });
+    expect(danglingIds(exported, exported.files)).toEqual([]);
+  });
 
-  expect(Object.values(result.spec.assets.icons).map((entry) => entry.file)).toEqual([
-    "assets/icons/icon-Close.svg",
-    "assets/icons/icon-close-1-3.svg",
-  ]);
+  test("O23: an image fill whose bytes Figma cannot return fails the export, naming its hash", async () => {
+    const photo = box("1:2", {
+      fills: [{ type: "IMAGE", visible: true, imageHash: "gone1", scaleMode: "FILL" }],
+    });
+    const api = oneFile([screen("1:1", [photo])], { getImageByHash: () => null });
+
+    await expect(run(api)).rejects.toThrow("gone1");
+  });
 });
 
 test("an icon Figma cannot draw where it sits: a clipped one is drawn whole, one with nothing to show stays a plain node, and the export finishes", async () => {
@@ -1099,124 +1187,25 @@ test("an icon Figma cannot draw where it sits: a clipped one is drawn whole, one
     },
     [vector("1:3a")],
   );
-  const files: [string, Uint8Array | string][] = [];
-  const api = oneFile([screen("1:1", [clipped, blank])]);
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: (path, data) => files.push([path, data]), progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
+  const exported = await run(oneFile([screen("1:1", [clipped, blank])]));
+
+  expect([...exported.files.keys()].filter((path) => path.endsWith(".svg"))).toEqual([
+    "icons/1-2.svg",
+  ]);
+  expect(firstScreen(exported).children?.map((node) => [node.id, node.svg, node.children])).toEqual(
+    [
+      ["1:2", "icons/1-2.svg", undefined],
+      ["1:3", undefined, undefined],
+    ],
   );
-
-  const spec = SpecSchema.parse(result.spec);
-  expect(Object.keys(spec.assets.icons)).toEqual(["Clipped"]);
-  expect(files).toEqual([
-    ["screens/001-Screen-1-1.png", new Uint8Array([1])],
-    ["assets/icons/Clipped.svg", '<svg id="1:2"/>'],
-  ]);
-  expect(spec.screens[0]?.frame.children?.map((node) => [node.id, node.icon])).toEqual([
-    ["1:2", "$icons/Clipped"],
-    ["1:3", undefined],
-  ]);
-  expect(danglingRefs(spec)).toEqual([]);
-});
-
-describe("SC17: an instance points to its component, which lists its variants and properties", () => {
-  const button = () => {
-    const variant = (id: string, name: string) =>
-      fake({ id, type: "COMPONENT", name, fills: [], fillStyleId: "", strokes: [] }, [
-        text(`${id}t`),
-      ]);
-    const pressed = variant("C:p", "State=Pressed");
-    return fake(
-      {
-        id: "C:btn",
-        type: "COMPONENT_SET",
-        name: "Button",
-        description: "Primary action",
-        remote: false,
-        componentPropertyDefinitions: {
-          State: {
-            type: "VARIANT",
-            defaultValue: "Default",
-            variantOptions: ["Default", "Pressed"],
-          },
-          Label: { type: "TEXT", defaultValue: "OK" },
-        },
-      },
-      [variant("C:d", "State=Default"), pressed],
-    );
-  };
-  const instance = (id: string, main: Fake | null) =>
-    fake(
-      {
-        id,
-        type: "INSTANCE",
-        name: "Buy",
-        fills: [],
-        fillStyleId: "",
-        strokes: [],
-        getMainComponentAsync: async () => main,
-        componentProperties: {
-          State: { type: "VARIANT", value: "Pressed" },
-          Label: { type: "TEXT", value: "Go" },
-        },
-      },
-      [text(`${id}t`)],
-    );
-  const sink = { file: () => {}, progress: () => {} };
-
-  test("O23 and O49: the instance names its component and values; one with no main component keeps its children and no component", async () => {
-    const set = button();
-    const api = oneFile([
-      screen("1:1", [instance("1:2", set.children?.[1] ?? null), instance("1:3", null)]),
-    ]);
-
-    const spec = SpecSchema.parse(
-      (await exportDesign(api, [], sink, "2026-12-03T10:00:00.000Z")).spec,
-    );
-
-    const [buy, orphan] = spec.screens[0]?.frame.children ?? [];
-    expect(buy?.component).toBe("$components/Button");
-    expect(buy?.properties).toEqual({ State: "Pressed", Label: "Go" });
-    expect(buy?.children?.map((child) => child.id)).toEqual(["1:2t"]);
-    expect(orphan?.component).toBeUndefined();
-    expect(orphan?.children?.map((child) => child.id)).toEqual(["1:3t"]);
-    const component = spec.components.Button;
-    expect(component?.description).toBe("Primary action");
-    expect(component?.remote).toBe(false);
-    expect(component?.properties.State?.options).toEqual(["Default", "Pressed"]);
-    expect(component?.properties.Label).toEqual({ type: "TEXT", default: "OK" });
-    expect(
-      component?.variants.map(({ name, node, size, frame }) => [
-        name,
-        node,
-        size,
-        frame.children?.[0]?.type,
-      ]),
-    ).toEqual([
-      ["State=Default", "C:d", [100, 200], "TEXT"],
-      ["State=Pressed", "C:p", [100, 200], "TEXT"],
-    ]);
-  });
-
-  test("O23: an image fill whose bytes Figma cannot return fails the export, naming its hash", async () => {
-    const photo = box("1:2", {
-      fills: [{ type: "IMAGE", visible: true, imageHash: "gone1", scaleMode: "FILL" }],
-    });
-    const api = oneFile([screen("1:1", [photo])], { getImageByHash: () => null });
-
-    await expect(exportDesign(api, [], sink, "2026-12-03T10:00:00.000Z")).rejects.toThrow("gone1");
-  });
 });
 
 test("a hidden top-level frame is no screen, and a component set whose property definitions Figma refuses still exports", async () => {
   const hidden = fake({ ...screen("1:9", []), visible: false });
-  const set = fake(
-    { id: "C:set", type: "COMPONENT_SET", name: "Broken", remote: false, description: "" },
-    [fake({ id: "C:a", type: "COMPONENT", name: "A", fills: [], fillStyleId: "", strokes: [] })],
-  );
+  const set = fake({ id: "C:set", type: "COMPONENT_SET", name: "Broken" }, [
+    fake({ id: "C:a", type: "COMPONENT", name: "A", fills: [], fillStyleId: "", strokes: [] }),
+  ]);
   Object.defineProperty(set, "componentPropertyDefinitions", {
     get: () => {
       throw new Error("Component set has existing errors");
@@ -1229,20 +1218,13 @@ test("a hidden top-level frame is no screen, and a component set whose property 
     fills: [],
     fillStyleId: "",
     strokes: [],
-    componentProperties: {},
     getMainComponentAsync: async () => set.children?.[0] ?? null,
   });
-  const api = oneFile([screen("1:1", [instance]), hidden]);
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(oneFile([screen("1:1", [instance]), hidden]));
 
-  expect(result.spec.screens.map((s) => s.node)).toEqual(["1:1"]);
-  expect(result.spec.components.Broken?.properties).toEqual({});
+  expect(exported.manifest.screens.map((s) => s.id)).toEqual(["1:1"]);
+  expect(exported.components["C:a"]?.set).toEqual({ id: "C:set", name: "Broken", properties: {} });
 });
 
 describe("SC21: notes are found on the canvas, inside screens and beside them", () => {
@@ -1252,37 +1234,63 @@ describe("SC21: notes are found on the canvas, inside screens and beside them", 
       box("1:3", { fills: [], annotations: [{ labelMarkdown: "**Tap** opens camera" }] }),
       text("1:4"),
     ]);
-    const beside = fake({ id: "2:1", type: "GROUP", name: "G" }, [
-      text("2:2", { name: "Label", characters: "Dev_Note : beside F1" }),
-    ]);
+    const beside = fake(
+      {
+        id: "2:1",
+        type: "GROUP",
+        name: "G",
+        absoluteBoundingBox: { x: 500, y: 40, width: 120, height: 60 },
+      },
+      [text("2:2", { name: "Label", characters: "Dev_Note : beside F1" })],
+    );
     return { api: oneFile([f1, beside]), f1 };
   };
-  const onF1: SpecNote[] = [
-    { layer: "Dev_Note", node: "1:2", kind: "Dev_Note layer", text: "Logo max 2MB\n\nPNG only" },
-    { layer: "1:3", node: "1:3", kind: "annotation", text: "**Tap** opens camera" },
+  const at = { page: "0:1", x: 0, y: 0, width: 100, height: 200 };
+  const onF1: Note[] = [
+    {
+      id: "1:2",
+      kind: "dev_note_layer",
+      layer: "Dev_Note",
+      text: "Logo max 2MB\n\nPNG only",
+      screen: "1:1",
+      ...at,
+    },
+    {
+      id: "1:3",
+      kind: "annotation",
+      layer: "1:3",
+      text: "**Tap** opens camera",
+      screen: "1:1",
+      ...at,
+    },
   ];
-  const sink = { file: () => {}, progress: () => {} };
 
-  test("O28 case 1, nothing selected: F1's two notes on F1, the note beside it in the top-level notes, and no Title", async () => {
-    const { api } = canvas();
+  test("O28 case 1, nothing selected: F1's two notes, the note beside it with its canvas box, and no Title", async () => {
+    const exported = await run(canvas().api);
 
-    const { spec } = await exportDesign(api, [], sink, "2026-12-03T10:00:00.000Z");
-
-    expect(spec.screens[0]?.notes).toEqual(onF1);
-    expect(spec.notes).toEqual([
-      { layer: "G", node: "2:1", kind: "Dev_Note group", text: "Dev_Note : beside F1" },
+    expect(exported.notes).toEqual([
+      ...onF1,
+      {
+        id: "2:1",
+        kind: "dev_note_group",
+        layer: "G",
+        text: "Dev_Note : beside F1",
+        page: "0:1",
+        screen: null,
+        x: 500,
+        y: 40,
+        width: 120,
+        height: 60,
+      },
     ]);
-    expect(spec.meta.annotations).toBe("read");
-    expect(SpecSchema.parse(spec)).toEqual(spec);
+    expect(exported.manifest.annotations).toBe("read");
+    expect(exported.result.counts.notes).toBe(3);
   });
 
   test("O28 case 2, F1 selected: only F1's two notes, not the one beside it", async () => {
     const { api, f1 } = canvas();
 
-    const { spec } = await exportDesign(api, asNodes([f1]), sink, "2026-12-03T10:00:00.000Z");
-
-    expect(spec.screens[0]?.notes).toEqual(onF1);
-    expect(spec.notes).toEqual([]);
+    expect((await run(api, [f1])).notes).toEqual(onF1);
   });
 });
 
@@ -1301,29 +1309,25 @@ test("a 'Dev_Note :' label in a group: the note is every visible text in that gr
     ]),
     text("2:6", { name: "Dev_Note :", characters: "Dev_Note :" }),
   ]);
-  const api = oneFile([f1, beside]);
 
-  const { spec } = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const { notes } = await run(oneFile([f1, beside]));
 
-  expect(spec.screens[0]?.notes).toEqual([
+  expect(
+    notes.map(({ id, kind, layer, text, screen }) => ({ id, kind, layer, text, screen })),
+  ).toEqual([
     {
+      id: "1:2",
+      kind: "dev_note_group",
       layer: "Upload note",
-      node: "1:2",
-      kind: "Dev_Note group",
       text: "Dev_Note :\n\ncall uploadImage\nthen poll",
+      screen: "1:1",
     },
-  ]);
-  expect(spec.notes).toEqual([
     {
+      id: "2:1",
+      kind: "dev_note_group",
       layer: "Group 52",
-      node: "2:1",
-      kind: "Dev_Note group",
       text: "Dev_Note : -> first call\n\ncall aiMockupChatbot after both uploads\n\nDev_Note :",
+      screen: null,
     },
   ]);
 });
@@ -1334,24 +1338,16 @@ test("a selected section's notes: one beside its screen listed once, and a plain
     f1,
     text("2:2", { name: "Dev_Note", characters: "Dev_Note: beside F1" }),
   ]);
-  const api = oneFile([section]);
 
-  const { spec } = await exportDesign(
-    api,
-    asNodes([f1, section]),
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const { notes } = await run(oneFile([section]), [f1, section]);
 
-  expect(spec.screens[0]?.notes).toEqual([
-    { layer: "1:2", node: "1:2", kind: "annotation", text: "Tap to retry" },
-  ]);
-  expect(spec.notes).toEqual([
-    { layer: "Dev_Note", node: "2:2", kind: "Dev_Note layer", text: "Dev_Note: beside F1" },
+  expect(notes.map(({ id, kind, text, screen }) => [id, kind, text, screen])).toEqual([
+    ["1:2", "annotation", "Tap to retry", "1:1"],
+    ["2:2", "dev_note_layer", "Dev_Note: beside F1", null],
   ]);
 });
 
-test("annotations Figma will not show: Dev_Note layers are still collected, and spec.yaml says annotations were refused", async () => {
+test("annotations Figma will not show: Dev_Note layers are still collected, and the manifest says annotations were refused", async () => {
   const refuse = (node: Fake): Fake =>
     Object.defineProperty(node, "annotations", {
       get: () => {
@@ -1366,51 +1362,23 @@ test("annotations Figma will not show: Dev_Note layers are still collected, and 
       refuse(box("1:3", { fills: [] })),
     ]),
   );
-  const api = oneFile([f1]);
 
-  const { spec } = await exportDesign(
-    api,
-    asNodes([f1]),
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(oneFile([f1]), [f1]);
 
-  expect(spec.screens[0]?.notes).toEqual([
-    { layer: "Dev_Note", node: "1:2", kind: "Dev_Note layer", text: "Logo max 2MB" },
+  expect(exported.notes.map(({ id, kind, text }) => [id, kind, text])).toEqual([
+    ["1:2", "dev_note_layer", "Logo max 2MB"],
   ]);
-  expect(spec.meta.annotations).toBe("refused");
+  expect(exported.manifest.annotations).toBe("refused");
 });
 
-test("two icon names that make one file name: the later file takes its source's id", async () => {
-  const icon = (id: string, name: string) =>
-    fake({ id, type: "GROUP", name, exportAsync: svgOf(id) }, [vector(`${id}a`)]);
-  const api = oneFile([screen("1:1", [icon("1:2", "arrow/left"), icon("1:3", "arrow left")])]);
-
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
-
-  expect(result.spec.assets.icons).toEqual({
-    "arrow left": { file: "assets/icons/arrow-left-1-3.svg", node: "1:3", size: [100, 200] },
-    "arrow/left": { file: "assets/icons/arrow-left.svg", node: "1:2", size: [100, 200] },
-  });
-});
-
-test("SC22: every prototype link on the exported screens is in flows, with its destination, icons included", async () => {
+test("SC22: every prototype reaction on the exported screens is in links.json and on its layer, icons included, and every flow start of the page", async () => {
   const onClick = { type: "ON_CLICK" };
   const f2 = screen("1:9", []);
+  const navigate = { type: "NODE", destinationId: "1:9", navigation: "NAVIGATE" };
   const button = box("1:2", {
     name: "Next",
     fills: [],
-    reactions: [
-      {
-        trigger: onClick,
-        actions: [{ type: "NODE", destinationId: "1:9", navigation: "NAVIGATE" }],
-      },
-    ],
+    reactions: [{ trigger: onClick, actions: [navigate] }],
   });
   const icon = fake(
     {
@@ -1423,81 +1391,46 @@ test("SC22: every prototype link on the exported screens is in flows, with its d
     [vector("1:3a"), vector("1:3b")],
   );
   const f1 = screen("1:1", [button, icon]);
-  const api = oneFile(
-    [f1, f2],
-    { getNodeByIdAsync: async (id: string) => (id === "1:9" ? f2 : null) },
-    [
-      { nodeId: "1:1", name: "Onboarding" },
-      { nodeId: "9:9", name: "Other" },
-    ],
-  );
-
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
-
-  const spec = SpecSchema.parse(result.spec);
-  expect(spec.flows.links).toEqual([
-    {
-      screen: "1:1",
-      node: "1:2",
-      name: "Next",
-      trigger: { type: "ON_CLICK" },
-      actions: [
-        {
-          type: "NODE",
-          destinationId: "1:9",
-          navigation: "NAVIGATE",
-          destination_name: "Screen 1:9",
-        },
-      ],
-    },
-    {
-      screen: "1:1",
-      node: "1:3",
-      name: "Back",
-      trigger: { type: "ON_CLICK" },
-      actions: [{ type: "BACK" }],
-    },
+  const api = oneFile([f1, f2], {}, [
+    { nodeId: "1:1", name: "Onboarding" },
+    { nodeId: "9:9", name: "Other" },
   ]);
-  expect(spec.screens[0]?.frame.children?.[1]).toMatchObject({ icon: "$icons/Back" });
-  expect(spec.screens[0]?.frame.children?.[1]?.children).toBeUndefined();
-  expect(spec.flows.starts).toEqual([{ name: "Onboarding", screen: "1:1" }]);
+
+  const exported = await run(api);
+
+  expect(exported.links).toEqual({
+    starts: [
+      { name: "Onboarding", node: "1:1" },
+      { name: "Other", node: "9:9" },
+    ],
+    reactions: [
+      { screen: "1:1", node: "1:2", trigger: onClick, actions: [navigate] },
+      { screen: "1:1", node: "1:3", trigger: onClick, actions: [{ type: "BACK" }] },
+    ],
+  });
+  const [readButton, readIcon] = firstScreen(exported).children ?? [];
+  expect(readButton?.reactions).toEqual([{ trigger: onClick, actions: [navigate] }]);
+  expect(readIcon).toMatchObject({ svg: "icons/1-3.svg" });
+  expect(readIcon?.children).toBeUndefined();
+  expect(exported.result.counts).toMatchObject({ starts: 2, reactions: 2 });
 });
 
-test("a prototype link on a hidden layer, or on a layer under a hidden group, is not in flows", async () => {
+test("a prototype reaction on a hidden layer, or on a layer under a hidden group, is not in links.json", async () => {
   const back = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }];
   const hiddenBox = box("1:2", { fills: [], visible: false, reactions: back });
   const inHiddenGroup = box("1:4", { fills: [], reactions: back });
   const group = fake({ id: "1:3", type: "GROUP", name: "Menu", visible: false }, [inHiddenGroup]);
   const shown = box("1:5", { fills: [], reactions: back });
-  const api = oneFile([screen("1:1", [hiddenBox, group, shown])]);
 
-  const result = await exportDesign(
-    api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const { links } = await run(oneFile([screen("1:1", [hiddenBox, group, shown])]));
 
-  expect(result.spec.flows.links.map((link) => link.node)).toEqual(["1:5"]);
+  expect(links.reactions.map((reaction) => reaction.node)).toEqual(["1:5"]);
 });
 
-test("SC23: a file with no prototype links still exports, with empty flows", async () => {
-  const file = fileFixture();
+test("SC23: a file with no prototype links still exports, with empty links", async () => {
+  const { links } = await run(fileFixture().api);
 
-  const result = await exportDesign(
-    file.api,
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
-
-  expect(result.spec.flows).toEqual({ starts: [], links: [] });
-  expect(SpecSchema.safeParse(result.spec).success).toBe(true);
+  expect(links).toEqual({ starts: [], reactions: [] });
 });
 
 test("a screen's PNG renders while its layers are read, and is still sent before its icons", async () => {
@@ -1513,7 +1446,6 @@ test("a screen's PNG renders while its layers are read, and is still sent before
       id: "1:1",
       type: "FRAME",
       name: "Home",
-      resolvedVariableModes: {},
       exportAsync: async () => {
         events.push("render started");
         await Bun.sleep(20);
@@ -1521,7 +1453,7 @@ test("a screen's PNG renders while its layers are read, and is still sent before
         return new Uint8Array([1]);
       },
     },
-    [label],
+    [label, vector("1:3")],
   );
   const sent: string[] = [];
 
@@ -1529,14 +1461,14 @@ test("a screen's PNG renders while its layers are read, and is still sent before
     oneFile([frame]),
     [],
     { file: (path) => sent.push(path), progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
+    AT,
   );
 
   expect(events).toEqual(["render started", "layers read", "render done"]);
-  expect(sent).toEqual(["screens/001-Home.png"]);
+  expect(sent.slice(0, 3)).toEqual(["screens/1-1.png", "nodes/1-1.json", "icons/1-3.svg"]);
 });
 
-test("the component behind a nested icon is asked for once per export, however many instances show it", async () => {
+test("the component behind a nested instance is asked for once per export, however many instances show it", async () => {
   const dot = fake({ id: "C:dot", type: "COMPONENT", name: "Dot" });
   const badge = fake({ id: "C:badge", type: "COMPONENT", name: "Badge" });
   let asked = 0;
@@ -1581,7 +1513,7 @@ test("the component behind a nested icon is asked for once per export, however m
     },
   });
 
-  await exportDesign(api, [], { file: () => {}, progress: () => {} }, "2026-12-03T10:00:00.000Z");
+  await run(api);
 
   expect([lookups, asked]).toEqual([1, 1]);
 });
@@ -1592,8 +1524,6 @@ test("a component property Figma gives no default, such as a slot, is listed wit
       id: "C:card",
       type: "COMPONENT",
       name: "Card",
-      remote: false,
-      description: "",
       fills: [],
       fillStyleId: "",
       strokes: [],
@@ -1609,39 +1539,109 @@ test("a component property Figma gives no default, such as a slot, is listed wit
     fillStyleId: "",
     strokes: [],
     getMainComponentAsync: async () => card,
-    componentProperties: {},
   });
 
-  const result = await exportDesign(
-    oneFile([screen("1:1", [placed])]),
-    [],
-    { file: () => {}, progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(oneFile([screen("1:1", [placed])]));
 
-  expect(SpecSchema.parse(result.spec).components.Card?.properties).toEqual({
-    Content: { type: "SLOT" },
+  expect(exported.components["C:card"]).toMatchObject({
+    set: null,
+    properties: { Content: { type: "SLOT" } },
   });
 });
 
 test("separate layers that draw the same SVG share one icon file", async () => {
   const wifi = (id: string) =>
     fake({ id, type: "VECTOR", name: "Wifi", exportAsync: async () => '<svg d="wifi"/>' });
-  const files: string[] = [];
 
-  const result = await exportDesign(
-    oneFile([screen("1:1", [wifi("1:2")]), screen("2:1", [wifi("2:2")])]),
-    [],
-    { file: (path) => files.push(path), progress: () => {} },
-    "2026-12-03T10:00:00.000Z",
-  );
+  const exported = await run(oneFile([screen("1:1", [wifi("1:2")]), screen("2:1", [wifi("2:2")])]));
 
-  const spec = SpecSchema.parse(result.spec);
-  expect(spec.screens.map((screen) => screen.frame.children?.[0]?.icon)).toEqual([
-    "$icons/Wifi",
-    "$icons/Wifi",
+  expect(Object.values(exported.nodes).map((tree) => tree.children?.[0]?.svg)).toEqual([
+    "icons/1-2.svg",
+    "icons/1-2.svg",
   ]);
-  expect(Object.keys(spec.assets.icons)).toEqual(["Wifi"]);
-  expect(files.filter((path) => path.endsWith(".svg"))).toEqual(["assets/icons/Wifi.svg"]);
-  expect(danglingRefs(spec)).toEqual([]);
+  expect([...exported.files.keys()].filter((path) => path.endsWith(".svg"))).toEqual([
+    "icons/1-2.svg",
+  ]);
+});
+
+test("every file of an export parses with its schema and every id it names resolves: styles, variables, aliases, components, icons and images", async () => {
+  const styles = [
+    {
+      id: "S:ink",
+      type: "PAINT",
+      name: "Ink",
+      description: "",
+      paints: [solid(0, 0, 0, { boundVariables: { color: alias("V:ink") } })],
+    },
+    {
+      id: "S:hero",
+      type: "PAINT",
+      name: "Hero",
+      description: "",
+      paints: [{ type: "IMAGE", visible: true, imageHash: "hero", scaleMode: "FILL" }],
+    },
+  ];
+  const variables = [
+    variable("V:ink", "Ink", "COLOR", { m: alias("V:base") }),
+    variable("V:base", "Base", "COLOR", { m: { r: 0, g: 0, b: 0, a: 1 } }),
+    variable("V:gap", "Gap", "FLOAT", { m: 8 }),
+  ];
+  const icon = fake(
+    { id: "C:icon", type: "COMPONENT", name: "Icon", exportAsync: svgOf("C:icon") },
+    [vector("C:iconv")],
+  );
+  const card = fake(
+    {
+      id: "C:card",
+      type: "COMPONENT",
+      name: "Card",
+      fills: [solid(1, 1, 1)],
+      fillStyleId: "S:hero",
+      boundVariables: { itemSpacing: alias("V:gap") },
+    },
+    [
+      fake(
+        {
+          id: "C:card-icon",
+          type: "INSTANCE",
+          name: "Icon",
+          exportAsync: svgOf("C:card-icon"),
+          getMainComponentAsync: async () => icon,
+        },
+        [vector("C:card-iconv")],
+      ),
+      text("C:card-title"),
+    ],
+  );
+  const placed = fake({
+    id: "1:2",
+    type: "INSTANCE",
+    name: "Card",
+    getMainComponentAsync: async () => card,
+  });
+  const ink = box("1:3", { fills: [solid(0, 0, 0)], fillStyleId: "S:ink" });
+  const section = fake({ id: "3:1", type: "SECTION", name: "Flow" }, [
+    screen("1:1", [placed, ink]),
+  ]);
+  const api = oneFile([section], {
+    getStyleByIdAsync: findById(styles),
+    getImageByHash: () => ({ getBytesAsync: async () => new Uint8Array([0xff, 0xd8, 0xff]) }),
+    variables: {
+      getVariableByIdAsync: findById(variables),
+      getVariableCollectionByIdAsync: findById([tokens]),
+    },
+  });
+
+  const exported = await run(api);
+
+  expect(Object.keys(exported.components)).toEqual(["C:card", "C:icon"]);
+  expect(Object.keys(exported.variables.variables)).toEqual(["V:gap", "V:ink", "V:base"]);
+  expect([...exported.files.keys()]).toContain("images/hero.jpg");
+  expect(danglingIds(exported, exported.files)).toEqual([]);
+  expect(
+    danglingIds(
+      exported,
+      new Map([...exported.files].filter(([path]) => !path.startsWith("icons/"))),
+    ),
+  ).not.toEqual([]);
 });
