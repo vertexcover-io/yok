@@ -26,8 +26,8 @@ test("SC8: the build writes the plugin bundle the manifest names, the window wit
 
 type Node = { [key: string]: unknown; parent: Node | null; children?: Node[] };
 
-// A file with one page holding one 375 x 812 frame, Home, shaped like Figma's nodes.
-const homeFile = (): Node => {
+// A file with one page holding 375 x 812 frames (Home by default), shaped like Figma's nodes.
+const homeFile = (names: readonly string[] = ["Home"]): Node => {
   const tree = (props: Record<string, unknown>, children: Node[] = []): Node => {
     const node: Node = {
       visible: true,
@@ -43,19 +43,21 @@ const homeFile = (): Node => {
     for (const child of children) child.parent = node;
     return node;
   };
-  const home = tree({
-    id: "1:1",
-    type: "FRAME",
-    name: "Home",
-    resolvedVariableModes: {},
-    fills: [],
-    fillStyleId: "",
-    strokes: [],
-    exportAsync: async () => new Uint8Array([137, 80, 78, 71]),
-  });
+  const frames = names.map((name, index) =>
+    tree({
+      id: `1:${index + 1}`,
+      type: "FRAME",
+      name,
+      resolvedVariableModes: {},
+      fills: [],
+      fillStyleId: "",
+      strokes: [],
+      exportAsync: async () => new Uint8Array([137, 80, 78, 71]),
+    }),
+  );
   const page = tree(
     { id: "0:1", type: "PAGE", name: "Page 1", flowStartingPoints: [], loadAsync: async () => {} },
-    [home],
+    frames,
   );
   return tree({ id: "0:0", type: "DOCUMENT", name: "Logo Maker" }, [page]);
 };
@@ -88,6 +90,8 @@ const fakeFigma = (root: Node, selection: readonly Node[] = []) => {
   return { figma, posted, ui, sizes };
 };
 
+const HOME = [{ id: "1:1", name: "Home", group: "Page 1", width: 375, height: 812 }];
+
 const until = async (check: () => boolean): Promise<void> => {
   for (let tries = 0; tries < 200 && !check(); tries += 1) await Bun.sleep(5);
 };
@@ -110,9 +114,9 @@ describe("dist/code.js against a fake figma", () => {
     const { figma, posted, ui } = fakeFigma(homeFile());
     vm.runInContext(await read("dist/code.js"), vm.createContext({ figma, __html__: "" }));
     await until(() => posted.length > 0);
-    expect(posted).toEqual([{ type: "scope", whole: true, pages: 1, screens: 1 }]);
+    expect(posted).toEqual([{ type: "scope", whole: true, pages: 1, screens: HOME }]);
 
-    ui.onmessage?.("export");
+    ui.onmessage?.({ type: "export", exclude: [] });
     await until(() => posted.some((m) => m.type === "done" || m.type === "error"));
 
     expect(posted.slice(1).map((m) => [m.type, m.path ?? m.root ?? m.done])).toEqual([
@@ -122,6 +126,42 @@ describe("dist/code.js against a fake figma", () => {
       ["progress", 1],
       ["done", "Logo-Maker"],
     ]);
+  });
+
+  test("a screen left out of the list is not exported, and the rest are", async () => {
+    const { figma, posted, ui } = fakeFigma(homeFile(["Home", "Profile"]));
+    vm.runInContext(await read("dist/code.js"), vm.createContext({ figma, __html__: "" }));
+    await until(() => posted.length > 0);
+
+    ui.onmessage?.({ type: "export", exclude: ["1:1"] });
+    await until(() => posted.some((m) => m.type === "done" || m.type === "error"));
+
+    expect(posted.filter((m) => m.type === "file").map((m) => m.path)).toEqual([
+      "screens/001-Profile.png",
+    ]);
+  });
+
+  test("leaving every screen out exports nothing, rather than the whole file", async () => {
+    const { figma, posted, ui } = fakeFigma(homeFile());
+    vm.runInContext(await read("dist/code.js"), vm.createContext({ figma, __html__: "" }));
+    await until(() => posted.length > 0);
+
+    ui.onmessage?.({ type: "export", exclude: ["1:1"] });
+    await until(() => posted.some((m) => m.type === "error"));
+
+    expect(posted.map((m) => m.type)).toEqual(["scope", "error"]);
+  });
+
+  test("Cancel stops the export before its next screen and says so", async () => {
+    const { figma, posted, ui } = fakeFigma(homeFile());
+    vm.runInContext(await read("dist/code.js"), vm.createContext({ figma, __html__: "" }));
+    await until(() => posted.length > 0);
+
+    ui.onmessage?.({ type: "export", exclude: [] });
+    ui.onmessage?.({ type: "cancel" });
+    await until(() => posted.some((m) => ["done", "error", "cancelled"].includes(String(m.type))));
+
+    expect(posted.map((m) => m.type)).toEqual(["scope", "start", "cancelled"]);
   });
 });
 
@@ -144,7 +184,7 @@ test("a selection made while the whole file's scope is still being read is the s
   pagesLoaded();
   await Bun.sleep(20);
 
-  expect(posted.at(-1)).toEqual({ type: "scope", whole: false, pages: 1, screens: 1 });
+  expect(posted.at(-1)).toEqual({ type: "scope", whole: false, pages: 1, screens: HOME });
 });
 
 test("both bundles set skipInvisibleInstanceChildren, so Design and Dev Mode read the same layers", async () => {
@@ -223,57 +263,168 @@ describe("dist/ui.html in a browser", () => {
 
   const send = (message: unknown) =>
     page.evaluate((m) => window.postMessage({ pluginMessage: m }, "*"), message);
-  const text = (id: string) => page.locator(`#${id}`).textContent();
+  const text = (selector: string) => page.locator(selector).textContent();
+  const exportOn = () =>
+    page.waitForFunction(() => !document.querySelector<HTMLButtonElement>("#export")?.disabled);
 
-  // A fresh window that counts the Export requests it sends to the plugin.
+  // A fresh window that records every message it sends to the plugin.
   const open = async (): Promise<void> => {
     page = await browser.newPage();
     await page.setContent(await read("dist/ui.html"));
     await page.evaluate(() => {
-      Object.assign(window, { exportsSent: 0 });
+      Object.assign(window, { sent: [] });
       window.addEventListener("message", (event) => {
-        if (event.data?.pluginMessage === "export") {
-          Object.assign(window, { exportsSent: Number(Reflect.get(window, "exportsSent")) + 1 });
+        const message = event.data?.pluginMessage;
+        if (message?.type === "export" || message?.type === "cancel") {
+          (Reflect.get(window, "sent") as unknown[]).push(message);
         }
       });
     });
   };
+  const sent = () =>
+    page.evaluate(() => Reflect.get(window, "sent") as { type: string; exclude?: string[] }[]);
 
-  const spec = buildSpec({
-    file: "Logo Maker",
-    exportedAt: "2026-12-03T10:00:00.000Z",
-    scope: "file",
-    pages: [{ id: "0:1", name: "Page 1" }],
-    sections: [],
-    screens: [],
-    properties: {},
-    icons: {},
-    images: {},
-    components: {},
-    flows: { starts: [], links: [] },
-    notes: [],
-    annotations: "read",
+  const screens = (count: number, group = "Page 1") =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `1:${index + 1}`,
+      name: `Screen ${index + 1}`,
+      group,
+      width: 390,
+      height: 844,
+    }));
+  const scope = (count: number, whole = true) => ({
+    type: "scope",
+    whole,
+    pages: 2,
+    screens: screens(count),
   });
 
-  test("a selection change during an export updates the scope text but leaves Export off until the export ends", async () => {
+  const specWith = (annotations: "read" | "refused") =>
+    buildSpec({
+      file: "Logo Maker",
+      exportedAt: "2026-12-03T10:00:00.000Z",
+      scope: "file",
+      pages: [{ id: "0:1", name: "Page 1" }],
+      sections: [],
+      screens: [],
+      properties: {},
+      icons: {},
+      images: {},
+      components: {},
+      flows: { starts: [], links: [] },
+      notes: [],
+      annotations,
+    });
+  const spec = specWith("read");
+
+  // Export pressed and finished; the zip saves itself, so the download is awaited with it.
+  const exportAndFinish = async (message: unknown = { type: "done", root: "Logo-Maker", spec }) => {
+    await exportOn();
+    await page.click("#export");
+    await send({ type: "start", root: "Logo-Maker" });
+    const [download] = await Promise.all([page.waitForEvent("download"), send(message)]);
+    return download;
+  };
+
+  test("it lists the screens under their page with their size, and says how many will be exported", async () => {
     await open();
-    await send({ type: "scope", whole: true, pages: 1, screens: 3 });
+    await send(scope(3));
+    await exportOn();
+
+    expect(await text("#scope")).toBe("Whole file · 2 pages · 3 screens");
+    expect(await text(".group-row")).toBe("Page 13");
+    expect(await page.locator(".screen").allTextContents()).toEqual([
+      "Screen 1390×844",
+      "Screen 2390×844",
+      "Screen 3390×844",
+    ]);
+    expect(await text("#selected")).toBe("All 3 screens");
+  });
+
+  test("a screen unticked is left out of the export, and a page unticked leaves out all of its screens", async () => {
+    await open();
+    await send(scope(3));
+    await exportOn();
+
+    await page.locator('.screen input[data-id="1:2"]').uncheck();
+    expect(await text("#selected")).toBe("2 of 3 screens");
+    await page.click("#export");
+    await page.waitForFunction(() => (Reflect.get(window, "sent") as unknown[]).length === 1);
+    expect((await sent()).at(-1)).toEqual({ type: "export", exclude: ["1:2"] });
+
+    await send({ type: "cancelled" });
+    await page.waitForSelector("#notice:not([hidden])");
+    // Half ticked while one screen is out: the first click takes the whole page back in.
+    await page.locator(".group-row input").check();
+    expect(await text("#selected")).toBe("All 3 screens");
+    await page.locator(".group-row input").uncheck();
+    expect(await text("#selected")).toBe("0 of 3 screens");
+    expect(await page.locator("#export").isDisabled()).toBe(true);
+  });
+
+  test("a file with many screens opens with its pages folded, and a page opens on a click", async () => {
+    await open();
+    await send(scope(20));
+    await exportOn();
+    expect(await page.locator(".screen").count()).toBe(0);
+
+    await page.click(".toggle");
+
+    expect(await page.locator(".screen").count()).toBe(20);
+  });
+
+  test("a selection with no screens explains what to select instead of showing an error", async () => {
+    await open();
+    await send(scope(0, false));
+
+    await page.waitForSelector("#hint:not([hidden])");
+    expect(await text("#hint")).toContain("Select frames or sections");
+    expect(await page.locator("#error").isHidden()).toBe(true);
+    expect(await page.locator("#export").isDisabled()).toBe(true);
+  });
+
+  test("while it exports it names the screen it is on, shows the time, and offers Cancel", async () => {
+    await open();
+    await send(scope(3));
+    await exportOn();
+    await page.click("#export");
+    await send({ type: "start", root: "Logo-Maker" });
+    await send({ type: "progress", done: 1, total: 3 });
     await page.waitForFunction(
-      () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
+      () => document.querySelector("#progress-text")?.textContent !== "Starting",
     );
+
+    expect(await text("#progress-text")).toBe("2 of 3 · Page 1 / Screen 2");
+    expect(await text("#elapsed")).toBe("0:00");
+    expect(await page.locator("#export").isVisible()).toBe(false);
+
+    await page.click("#cancel");
+    await page.waitForFunction(() => (Reflect.get(window, "sent") as unknown[]).length === 2);
+    expect((await sent()).at(-1)).toEqual({ type: "cancel" });
+    await send({ type: "cancelled" });
+    await page.waitForSelector("#notice:not([hidden])");
+    expect(await text("#notice")).toBe("Export cancelled. Nothing was saved.");
+    expect(await page.locator("#export").isEnabled()).toBe(true);
+  });
+
+  test("a selection change during an export updates the scope but leaves Export off until it ends", async () => {
+    await open();
+    await send(scope(3));
+    await exportOn();
     await page.click("#export");
 
-    await send({ type: "scope", whole: false, pages: 1, screens: 1 });
+    await send(scope(1, false));
     await page.waitForFunction(
       () => document.querySelector("#scope")?.textContent === "Selection · 1 screen",
     );
     expect(await page.locator("#export").isDisabled()).toBe(true);
 
     await send({ type: "start", root: "Logo-Maker" });
-    await send({ type: "done", root: "Logo-Maker", spec });
-    await page.waitForFunction(
-      () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
-    );
+    await Promise.all([
+      page.waitForEvent("download"),
+      send({ type: "done", root: "Logo-Maker", spec }),
+    ]);
+    await exportOn();
   });
 
   test("a selection with no screens made during an export leaves Export off after it ends, done or failed", async () => {
@@ -282,12 +433,10 @@ describe("dist/ui.html in a browser", () => {
       { type: "error", message: "exportAsync failed" },
     ]) {
       await open();
-      await send({ type: "scope", whole: true, pages: 1, screens: 3 });
-      await page.waitForFunction(
-        () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
-      );
+      await send(scope(3));
+      await exportOn();
       await page.click("#export");
-      await send({ type: "scope", whole: false, pages: 1, screens: 0 });
+      await send(scope(0, false));
       await send({ type: "start", root: "Logo-Maker" });
 
       await send(end);
@@ -297,6 +446,26 @@ describe("dist/ui.html in a browser", () => {
 
       expect(await page.locator("#export").isDisabled()).toBe(true);
     }
+  });
+
+  test("a failure names the screen it stopped at, says nothing was saved, and Export retries it", async () => {
+    await open();
+    await send(scope(2));
+    await exportOn();
+    await page.click("#export");
+    await send({ type: "progress", done: 1, total: 2 });
+    await send({ type: "error", message: "exportAsync failed" });
+    await page.waitForSelector("#error:not([hidden])");
+
+    expect(await text("#error")).toContain("Nothing was saved");
+    expect(await text("#error-text")).toBe(
+      "Stopped at screen 2 of 2, Page 1 / Screen 2: exportAsync failed. Untick that screen to export the rest.",
+    );
+
+    await page.click("#export");
+
+    expect(await page.locator("#error").isHidden()).toBe(true);
+    expect(await page.locator("#bar").evaluate((bar: HTMLElement) => bar.style.width)).toBe("0%");
   });
 
   test("it asks for a taller window when a long error appears", async () => {
@@ -309,7 +478,7 @@ describe("dist/ui.html in a browser", () => {
         }
       });
     });
-    await send({ type: "scope", whole: true, pages: 1, screens: 2 });
+    await send(scope(2));
     const idle = await page.evaluate(() => document.body.scrollHeight);
 
     await send({ type: "error", message: "Figma could not export a layer. ".repeat(6) });
@@ -320,51 +489,49 @@ describe("dist/ui.html in a browser", () => {
     );
   });
 
-  test("a retry after a failed export clears the error and starts the progress bar again", async () => {
+  test("when done it saves the zip by itself, named for the file and day, and says what it holds", async () => {
     await open();
-    await send({ type: "scope", whole: true, pages: 1, screens: 2 });
-    await page.waitForFunction(
-      () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
-    );
+    await send(scope(3));
+    await exportOn();
     await page.click("#export");
-    await send({ type: "progress", done: 1, total: 2 });
-    await send({ type: "error", message: "exportAsync failed" });
-    await page.waitForSelector("#error:not([hidden])");
-
-    await page.click("#export");
-
-    expect(await page.locator("#error").isHidden()).toBe(true);
-    expect(await page.locator("#bar").evaluate((bar: HTMLElement) => bar.style.width)).toBe("0%");
-  });
-
-  test("it shows the scope, asks the plugin to export, and saves a zip of the files it was sent", async () => {
-    await open();
-    await send({ type: "scope", whole: true, pages: 2, screens: 3 });
-    await page.waitForFunction(
-      () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
-    );
-    expect(await text("scope")).toBe("Whole file · 2 pages · 3 screens");
-
-    await page.click("#export");
-    await page.waitForFunction(() => Reflect.get(window, "exportsSent") === 1);
     await send({ type: "start", root: "Logo-Maker" });
     await send({ type: "progress", done: 0, total: 1 });
     await send({ type: "file", path: "screens/001-Home.png", data: new Uint8Array([1, 2, 3]) });
-    await send({ type: "done", root: "Logo-Maker", spec });
-    await page.waitForSelector("#ready:not([hidden])");
-    expect(await text("counts")).toBe("Ready · 1 screen · 0 icons · 0 images");
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      send({ type: "done", root: "Logo-Maker", spec }),
+    ]);
 
-    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save")]);
-    const path = await download.path();
-    const entries = unzipSync(new Uint8Array(await Bun.file(path).arrayBuffer()));
+    expect(download.suggestedFilename()).toBe("Logo-Maker-2026-12-03.zip");
+    const entries = unzipSync(new Uint8Array(await Bun.file(await download.path()).arrayBuffer()));
     expect(Object.keys(entries).sort()).toEqual([
       "Logo-Maker/screens/001-Home.png",
       "Logo-Maker/spec.yaml",
     ]);
-    expect(download.suggestedFilename()).toBe("Logo-Maker.zip");
+    expect(await text("#file-name")).toBe("Logo-Maker-2026-12-03.zip");
+    expect(await text("#file-meta")).toMatch(/^\d+ KB · saved to your downloads$/);
+    expect(await page.locator("#counts dt").allTextContents()).toEqual([
+      "Screens",
+      "Icons",
+      "Images",
+      "Components",
+      "Styles and variables",
+      "Prototype flows",
+      "Designer notes",
+    ]);
+    expect(await page.locator("#warning").isHidden()).toBe(true);
+    expect(await page.locator("#again").isVisible()).toBe(true);
   });
 
-  test("Save clicked twice holds one copy of the zip, and the next export lets that copy go", async () => {
+  test("when Dev Mode annotations could not be read, the done view warns that they are missing", async () => {
+    await open();
+    await send(scope(1));
+    await exportAndFinish({ type: "done", root: "Logo-Maker", spec: specWith("refused") });
+
+    expect(await page.locator("#warning").isVisible()).toBe(true);
+  });
+
+  test("Download again holds one copy of the zip, and the next export lets that copy go", async () => {
     await open();
     await page.evaluate(() => {
       const made: string[] = [];
@@ -387,20 +554,15 @@ describe("dist/ui.html in a browser", () => {
         made: Reflect.get(window, "made"),
         freed: Reflect.get(window, "freed"),
       }));
-    await send({ type: "scope", whole: true, pages: 1, screens: 1 });
-    await page.waitForFunction(
-      () => !document.querySelector<HTMLButtonElement>("#export")?.disabled,
-    );
-    await page.click("#export");
-    await send({ type: "start", root: "Logo-Maker" });
-    await send({ type: "done", root: "Logo-Maker", spec });
-    await page.waitForSelector("#ready:not([hidden])");
+    await send(scope(1));
+    await exportAndFinish();
 
     for (const _ of [1, 2]) {
       await Promise.all([page.waitForEvent("download"), page.click("#save")]);
     }
     const saved = await urls();
     expect(saved.made).toHaveLength(1);
+    await page.click("#again");
     await page.click("#export");
     await send({ type: "start", root: "Logo-Maker" });
     await page.waitForFunction(() => Reflect.get(window, "freed").length > 0);

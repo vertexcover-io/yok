@@ -92,7 +92,7 @@ export const pageOf = (node: BaseNode): PageNode => {
   return pageOf(node.parent);
 };
 
-const sectionOf = (node: BaseNode): SectionNode | null => {
+export const sectionOf = (node: BaseNode): SectionNode | null => {
   if (node.parent === null || node.parent.type === "PAGE") return null;
   return node.parent.type === "SECTION" ? node.parent : sectionOf(node.parent);
 };
