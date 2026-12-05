@@ -33,6 +33,9 @@ export const PullRequestSchema = z.strictObject({
 export type PullRequest = z.infer<typeof PullRequestSchema>;
 
 export const PRCommentSchema = z.strictObject({
+  // GitHub: a review-thread comment's database id, which a reply names, or a conversation
+  // comment's or review's node id. Bitbucket: the comment's id.
+  id: NonEmptyStringSchema,
   author: z.string(),
   // may set a run's work: a GitHub owner, member or collaborator, or a Bitbucket workspace member
   trusted: z.boolean(),
@@ -40,14 +43,26 @@ export const PRCommentSchema = z.strictObject({
   byYok: z.boolean(),
   body: z.string(),
   url: z.string(),
+  createdAt: z.iso.datetime({ offset: true }),
 });
 export type PRComment = z.infer<typeof PRCommentSchema>;
 
 export const PRDiscussionSchema = z.strictObject({
   threads: z.array(
     z.strictObject({
+      // GitHub's node id, which resolving names
+      id: NonEmptyStringSchema,
       path: z.string(),
+      // the line on GitHub's current head; null once GitHub takes the thread off it
       line: z.number().int().nullable(),
+      // first and last line in originalCommit: startLine is null on one line, both on a whole file
+      startLine: z.number().int().nullable(),
+      originalLine: z.number().int().nullable(),
+      side: z.enum(["old", "new"]),
+      onFile: z.boolean(),
+      // the commit the thread was made on, and GitHub's hunk there ending at its last line
+      originalCommit: z.string(),
+      diffHunk: z.string(),
       outdated: z.boolean(),
       resolved: z.boolean(),
       comments: z.array(PRCommentSchema),
@@ -57,6 +72,7 @@ export const PRDiscussionSchema = z.strictObject({
   reviews: z.array(PRCommentSchema.omit({ url: true }).extend({ state: z.string() })),
 });
 export type PRDiscussion = z.infer<typeof PRDiscussionSchema>;
+type PRThread = PRDiscussion["threads"][number];
 
 export type OpenRequest = Readonly<{
   branch: string;
@@ -204,10 +220,19 @@ const GhCommentSchema = z.looseObject({
   authorAssociation: z.string().optional(),
   body: z.string(),
   url: z.string(),
+  createdAt: z.string(),
 });
+type GhComment = z.infer<typeof GhCommentSchema>;
 const GhConversationSchema = z.looseObject({
-  comments: z.array(GhCommentSchema),
-  reviews: z.array(GhCommentSchema.omit({ url: true }).extend({ state: z.string() })),
+  comments: z.array(GhCommentSchema.extend({ id: z.string() })),
+  // submittedAt is null on the reader's own review, not yet submitted
+  reviews: z.array(
+    GhCommentSchema.omit({ url: true, createdAt: true }).extend({
+      id: z.string(),
+      state: z.string(),
+      submittedAt: z.string().nullable(),
+    }),
+  ),
 });
 const GhThreadsReplySchema = z.looseObject({
   data: z.looseObject({
@@ -217,13 +242,25 @@ const GhThreadsReplySchema = z.looseObject({
           pageInfo: z.looseObject({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
           nodes: z.array(
             z.looseObject({
+              id: z.string(),
               isResolved: z.boolean(),
               isOutdated: z.boolean(),
               path: z.string(),
               line: z.number().int().nullable(),
+              originalStartLine: z.number().int().nullable(),
+              originalLine: z.number().int().nullable(),
+              diffSide: z.enum(["LEFT", "RIGHT"]),
+              subjectType: z.enum(["LINE", "FILE"]),
               comments: z.looseObject({
                 pageInfo: z.looseObject({ hasNextPage: z.boolean() }),
-                nodes: z.array(GhCommentSchema),
+                // GitHub keeps the commit and hunk on each comment; a thread's are its first one's
+                nodes: z.array(
+                  GhCommentSchema.extend({
+                    databaseId: z.number().int(),
+                    originalCommit: z.looseObject({ oid: z.string() }),
+                    diffHunk: z.string(),
+                  }),
+                ),
               }),
             }),
           ),
@@ -239,10 +276,13 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $af
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          isResolved isOutdated path line
+          id isResolved isOutdated path line originalStartLine originalLine diffSide subjectType
           comments(first: 100) {
             pageInfo { hasNextPage }
-            nodes { author { login } authorAssociation body url }
+            nodes {
+              databaseId author { login } authorAssociation body url createdAt
+              originalCommit { oid } diffHunk
+            }
           }
         }
       }
@@ -250,12 +290,14 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $af
   }
 }`;
 
-const ghComment = (item: z.infer<typeof GhCommentSchema>): PRComment => ({
+const ghComment = (item: GhComment, id: string): PRComment => ({
+  id,
   author: item.author?.login ?? "ghost",
   trusted: GITHUB_WRITERS.has(item.authorAssociation ?? ""),
   byYok: item.body.startsWith(YOK_PREFIX),
   body: item.body,
   url: item.url,
+  createdAt: item.createdAt,
 });
 
 // gh reads a body from a file, so no length limit or shell quoting touches the text.
@@ -358,13 +400,24 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
         throw new Error(`the review thread on ${long.path} has more comments than yok reads (100)`);
       }
       threads.push(
-        ...nodes.map((thread) => ({
-          path: thread.path,
-          line: thread.line,
-          outdated: thread.isOutdated,
-          resolved: thread.isResolved,
-          comments: thread.comments.nodes.map(ghComment),
-        })),
+        ...nodes.map(
+          ({ comments, ...thread }): PRThread => ({
+            id: thread.id,
+            path: thread.path,
+            line: thread.line,
+            startLine: thread.originalStartLine,
+            originalLine: thread.originalLine,
+            side: thread.diffSide === "LEFT" ? "old" : "new",
+            onFile: thread.subjectType === "FILE",
+            originalCommit: comments.nodes[0]?.originalCommit.oid ?? "",
+            diffHunk: comments.nodes[0]?.diffHunk ?? "",
+            outdated: thread.isOutdated,
+            resolved: thread.isResolved,
+            comments: comments.nodes.map((comment) =>
+              ghComment(comment, String(comment.databaseId)),
+            ),
+          }),
+        ),
       );
       if (!pageInfo.hasNextPage || pageInfo.endCursor === null) return threads;
       after = pageInfo.endCursor;
@@ -376,10 +429,14 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     const { comments, reviews } = GhConversationSchema.parse(JSON.parse(read));
     return {
       threads: await readThreads(viewed),
-      comments: comments.map(ghComment),
-      reviews: reviews.map(({ state, ...review }) => {
-        const { url: _, ...comment } = ghComment({ ...review, url: "" });
-        return { ...comment, state };
+      comments: comments.map((comment) => ghComment(comment, comment.id)),
+      reviews: reviews.flatMap(({ id, state, submittedAt, ...review }) => {
+        if (submittedAt === null) return [];
+        const { url: _, ...comment } = ghComment(
+          { ...review, url: "", createdAt: submittedAt },
+          id,
+        );
+        return [{ ...comment, state }];
       }),
     };
   };
@@ -533,6 +590,7 @@ const CommentLinkSchema = z.looseObject({
 const BbCommentSchema = CommentLinkSchema.extend({
   id: z.number().int(),
   content: z.looseObject({ raw: z.string() }),
+  created_on: z.string(),
   user: z
     .looseObject({ uuid: z.string(), display_name: z.string(), nickname: z.string().optional() })
     .nullish(),
@@ -700,24 +758,37 @@ const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPull
       return known;
     };
     const toComment = async (comment: BbComment): Promise<PRComment> => ({
+      id: String(comment.id),
       author: comment.user?.nickname ?? comment.user?.display_name ?? "ghost",
       trusted: comment.user == null ? false : await isMember(comment.user.uuid),
       byYok: comment.content.raw.startsWith(YOK_PREFIX),
       body: comment.content.raw,
       url: comment.links.html.href,
+      createdAt: comment.created_on,
     });
     const live = [...all].sort((a, b) => a.id - b.id).filter((comment) => comment.deleted !== true);
     const roots = all.filter(
       (comment) => comment.parent === undefined && comment.inline !== undefined,
     );
+    // Bitbucket gives no commit, hunk or line range: the PR tab, which reads them, is GitHub only.
     const threads = await Promise.all(
-      roots.map(async (root) => ({
-        path: root.inline?.path ?? "",
-        line: root.inline?.to ?? root.inline?.from ?? null,
-        outdated: root.inline?.outdated === true,
-        resolved: root.resolution != null,
-        comments: await Promise.all(live.filter((c) => rootOf(c).id === root.id).map(toComment)),
-      })),
+      roots.map(async (root): Promise<PRThread> => {
+        const line = root.inline?.to ?? root.inline?.from ?? null;
+        return {
+          id: String(root.id),
+          path: root.inline?.path ?? "",
+          line,
+          startLine: null,
+          originalLine: line,
+          side: "new",
+          onFile: false,
+          originalCommit: "",
+          diffHunk: "",
+          outdated: root.inline?.outdated === true,
+          resolved: root.resolution != null,
+          comments: await Promise.all(live.filter((c) => rootOf(c).id === root.id).map(toComment)),
+        };
+      }),
     );
     const comments = await Promise.all(
       live.filter((comment) => rootOf(comment).inline === undefined).map(toComment),

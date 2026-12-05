@@ -10,6 +10,14 @@ import {
 } from "@pierre/diffs";
 import { fetchSignedIn } from "./page-shared.ts";
 import { bundledLanguages } from "./pr-page-languages.ts";
+import {
+  annotateLines,
+  createThreadsView,
+  el,
+  loadThreads,
+  type ThreadAnnotation,
+  type ThreadsView,
+} from "./pr-threads.ts";
 import type { PullRequestEntry, PullRequestFile, PullRequestView } from "./pull-request-routes.ts";
 
 // The bundle carries these two themes only; scripts/build-pr-page.ts leaves the catalog out.
@@ -17,9 +25,13 @@ registerCustomTheme("github-light", () => import("@shikijs/themes/github-light")
 registerCustomTheme("github-dark", () => import("@shikijs/themes/github-dark"));
 
 type DiffStyle = "split" | "unified";
-type DrawnFile = Readonly<{ instance: FileDiff; fileDiff: FileDiffMetadata; box: HTMLElement }>;
+type DrawnFile = Readonly<{
+  instance: FileDiff<ThreadAnnotation["metadata"]>;
+  fileDiff: FileDiffMetadata;
+  box: HTMLElement;
+}>;
 
-// The picked pull request as drawn: its FileDiff per path, and what the person folded.
+// The picked pull request as drawn: its FileDiff per path, what the person folded, and its threads.
 type Tab = {
   readonly root: HTMLElement;
   readonly runId: string;
@@ -27,6 +39,7 @@ type Tab = {
   readonly shown: PullRequestView;
   readonly files: Map<string, DrawnFile>;
   readonly closed: Set<string>;
+  readonly threads: ThreadsView;
   diffStyle: DiffStyle;
 };
 
@@ -35,17 +48,6 @@ const pickedKey = (runId: string): string => `yok-viewer:pull-request:${runId}`;
 
 let mounted: Readonly<{ root: HTMLElement; runId: string }> | null = null;
 let current: Tab | null = null;
-
-const el = <K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = "",
-  ...children: (Node | string)[]
-): HTMLElementTagNameMap[K] => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children);
-  return node;
-};
 
 const ICONS = {
   split: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M8 2.5v11"/>',
@@ -175,6 +177,7 @@ const redraw = (tab: Tab, path: string): void => {
     fileDiff: drawn.fileDiff,
     containerWrapper: drawn.box,
     forceRender: true,
+    lineAnnotations: annotateLines(tab.threads, path),
   });
 };
 
@@ -242,8 +245,10 @@ const drawFile = (
   diffs: HTMLElement,
 ): void => {
   const box = el("section", "diffbox");
-  diffs.append(box);
-  const instance = new FileDiff({
+  const fileSlot = el("div", "file-threads");
+  tab.threads.fileSlots.set(fileDiff.name, fileSlot);
+  diffs.append(fileSlot, box);
+  const instance = new FileDiff<ThreadAnnotation["metadata"]>({
     theme: { light: "github-light", dark: "github-dark" },
     themeType: "system",
     diffStyle: tab.diffStyle,
@@ -255,9 +260,15 @@ const drawFile = (
     loadDiffFiles: (diff) => loadWholeFiles(tab, mergeBase, diff),
     renderHeaderPrefix: (diff) => foldButton(tab, diff.name),
     renderHeaderMetadata: () => commentOnFileButton(),
+    renderAnnotation: (annotation) => annotation.metadata.node,
   });
   tab.files.set(fileDiff.name, { instance, fileDiff, box });
-  instance.render({ fileDiff, containerWrapper: box });
+  tab.threads.redrawFile.set(fileDiff.name, () => redraw(tab, fileDiff.name));
+  instance.render({
+    fileDiff,
+    containerWrapper: box,
+    lineAnnotations: annotateLines(tab.threads, fileDiff.name),
+  });
 };
 
 // ---- the top bar
@@ -297,17 +308,6 @@ const styleButtons = (tab: Tab): HTMLElement => {
   return group;
 };
 
-const codeCommentsButton = (root: HTMLElement): HTMLButtonElement => {
-  const button = iconButton("comments", "Hide comments in code");
-  button.setAttribute("aria-pressed", "false");
-  button.addEventListener("click", () => {
-    const hidden = root.classList.toggle("no-code-comments");
-    button.setAttribute("aria-pressed", String(hidden));
-    setTip(button, hidden ? "Show comments in code" : "Hide comments in code");
-  });
-  return button;
-};
-
 const foldAllButton = (tab: Tab): HTMLButtonElement => {
   const button = iconButton("fold", "Collapse all");
   button.classList.add("fold-all");
@@ -334,11 +334,22 @@ const panelButton = (
   return button;
 };
 
+// Refresh draws the PR again the way the picker does, so a new head is pinned before its threads
+// are read and those made on the old head move to Outdated.
+const refreshButton = (tab: Tab, entries: readonly PullRequestEntry[]): HTMLButtonElement => {
+  const button = el("button", "btn", "Refresh");
+  button.type = "button";
+  button.title = "Read the pull request and its comments from GitHub again";
+  button.addEventListener("click", () => {
+    void showPullRequest(tab.root, tab.runId, entries, tab.entry);
+  });
+  return button;
+};
+
 const drawToolbar = (
   tab: Tab,
   entries: readonly PullRequestEntry[],
   layout: HTMLElement,
-  toggleComments: HTMLButtonElement,
 ): HTMLElement => {
   const { pr, files } = tab.shown;
   const added = files.reduce((sum, file) => sum + file.additions, 0);
@@ -355,10 +366,11 @@ const drawToolbar = (
     el("span", "hint", counts),
     el("span", "spacer"),
     styleButtons(tab),
-    toggleComments,
+    tab.threads.toggle,
     foldAllButton(tab),
     panelButton(layout, "no-files", "files", "files"),
     panelButton(layout, "no-threads", "threads", "comments panel"),
+    refreshButton(tab, entries),
   );
 };
 
@@ -376,34 +388,44 @@ const showPullRequest = async (
   if (!res.ok) return showMessage(root, await res.text());
   const shown = (await res.json()) as PullRequestView;
   const diffStyle = localStorage.getItem(DIFF_STYLE_KEY) === "unified" ? "unified" : "split";
-  const tab: Tab = { root, runId, entry, shown, files: new Map(), closed: new Set(), diffStyle };
+  const threads = createThreadsView({
+    runId,
+    repo: entry.repo,
+    root,
+    toggle: iconButton("comments", "Hide comments in code"),
+    openFile: (path) => setOpen(tab, path, true),
+  });
+  const tab: Tab = {
+    root,
+    runId,
+    entry,
+    shown,
+    files: new Map(),
+    closed: new Set(),
+    threads,
+    diffStyle,
+  };
+  root.classList.remove("no-code-comments");
   current = tab;
-  const description = drawDescription(shown);
   const diffs = el("div", "pr-diffs");
-  const content = el("div", "pr-body", description, diffs);
+  const content = el("div", "pr-body", drawDescription(shown), threads.prSlot, diffs);
   const tree = el("ul", "file-list", ...treeItems(tab, buildTree(shown.files)));
   const files = el("nav", "pr-files", el("div", "side-label", "Files changed"), tree);
-  const threads = el(
-    "aside",
-    "pr-threads",
-    el("div", "threads-head", el("h2", "", "Comments")),
-    el("div", "threads-body"),
-  );
-  const layout = el("div", "pr-layout", files, content, threads);
-  const toggleComments = codeCommentsButton(root);
-  root.replaceChildren(drawToolbar(tab, entries, layout, toggleComments), layout);
+  const layout = el("div", "pr-layout", files, content, threads.panel);
+  root.replaceChildren(drawToolbar(tab, entries, layout), layout);
   if (!shown.checkout || shown.mergeBase === null) {
     diffs.append(
       el("p", "empty", `The checkout of ${entry.repo} is gone, so its changes cannot be shown.`),
     );
-    return;
-  }
-  const mergeBase = shown.mergeBase;
-  for (const patch of parsePatchFiles(shown.patch)) {
-    for (const fileDiff of patch.files) {
-      drawFile(tab, mergeBase, withKnownLanguage(fileDiff), diffs);
+  } else {
+    const mergeBase = shown.mergeBase;
+    for (const patch of parsePatchFiles(shown.patch)) {
+      for (const fileDiff of patch.files) {
+        drawFile(tab, mergeBase, withKnownLanguage(fileDiff), diffs);
+      }
     }
   }
+  await loadThreads(threads);
 };
 
 // Re-reads the run's pull requests and the picked one into the mounted root.

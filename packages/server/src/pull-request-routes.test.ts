@@ -2,8 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { IPullRequests, IStorage, PullRequest, WorkflowRun } from "@yok/sdk";
-import { execWithTimeout, noopLogger } from "@yok/sdk";
+import type {
+  Event,
+  IPullRequests,
+  IStorage,
+  PRComment,
+  PRDiscussion,
+  PullRequest,
+  WorkflowRun,
+} from "@yok/sdk";
+import { emitRunEvent, execWithTimeout, noopLogger } from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
 import {
   ALPHA_A_TS,
@@ -16,7 +24,12 @@ import {
   seedRun,
   writeTree,
 } from "./fake-host.ts";
-import { type PullRequestDeps, parseNumstat, pullRequestRoutes } from "./pull-request-routes.ts";
+import {
+  type PullRequestDeps,
+  parseNumstat,
+  pullRequestRoutes,
+  type ThreadsBody,
+} from "./pull-request-routes.ts";
 
 const tempDir = (prefix: string): string =>
   realpathSync(mkdtempSync(join(tmpdir(), `yok-${prefix}-`)));
@@ -308,5 +321,261 @@ describe("GET /runs/:id/pull-requests/:repo/file", () => {
     expect((await read(origin.featSha, "docs/x.md")).status).toBe(404);
     const other = git(origin.clone, "rev-parse", "origin/main^{tree}");
     expect((await read(other, "src/a.ts")).status).toBe(404);
+  });
+});
+
+describe("GET /runs/:id/pull-requests/:repo/threads", () => {
+  const H1 = "1".repeat(40);
+  const H2 = "2".repeat(40);
+  const AT = "2026-11-30T10:00:00Z";
+  const HUNK = "@@ -1,4 +1,5 @@\n line1\n-line2\n+line2b\n+line3\n line4";
+  const comment = (id: string, body = `comment ${id}`): PRComment => ({
+    id,
+    author: "sam",
+    trusted: true,
+    byYok: false,
+    body,
+    url: `${ALPHA_URL}#discussion_r${id}`,
+    createdAt: AT,
+  });
+  type Thread = PRDiscussion["threads"][number];
+  const thread = (fields: Partial<Thread>): Thread => ({
+    id: "PRRT_1",
+    path: "src/a.ts",
+    line: 5,
+    startLine: 3,
+    originalLine: 5,
+    side: "new",
+    onFile: false,
+    originalCommit: H2,
+    diffHunk: HUNK,
+    outdated: false,
+    resolved: false,
+    comments: [comment("11")],
+    ...fields,
+  });
+  const review = (id: string, state: string, body: string) => {
+    const { url: _, ...rest } = comment(id, body);
+    return { ...rest, state };
+  };
+
+  // Run r-1 with alpha's pull request pinned at H2 (unless pin is false), its host answering read().
+  const threadsSetup = async (
+    read: () => PRDiscussion,
+    options: Readonly<{ pin?: boolean; hostName?: IPullRequests["name"] }> = {},
+  ) => {
+    const storage = memoryStorage();
+    const cwd = tempDir("run");
+    await seedPullRequestRun(storage, runRecord("r-1", cwd, "r-1"), { alpha: tempDir("alpha") }, [
+      ["alpha", ALPHA_URL],
+    ]);
+    if (options.pin !== false) {
+      const pinned = await emitRunEvent(
+        { id: "r-1", cwd, name: "r-1" },
+        {
+          type: "pull-request.pinned",
+          source: "viewer",
+          payload: { repo: "alpha", url: ALPHA_URL, mergeBase: H1, head: H2 },
+        },
+        storage,
+      );
+      if (!pinned.ok) throw new Error(pinned.error);
+    }
+    let reads = 0;
+    const app = buildApp(storage, () =>
+      fakePullRequests([], options.hostName ?? "github", () => {
+        reads += 1;
+        return read();
+      }),
+    );
+    const get = () => app.request("/runs/r-1/pull-requests/alpha/threads");
+    const commentEvents = async (): Promise<readonly Event[]> =>
+      (await storage.runs.readEvents("r-1")).filter((event) =>
+        event.type.startsWith("artifact.comment."),
+      );
+    return { storage, cwd, get, commentEvents, reads: () => reads };
+  };
+
+  test("SC9205: marks Outdated against the pinned head, escapes raw HTML, drops wrapper reviews, and refuses Bitbucket and an unpinned PR without reading GitHub", async () => {
+    const discussion: PRDiscussion = {
+      threads: [
+        thread({ id: "PRRT_NOW", originalCommit: H2 }),
+        thread({ id: "PRRT_OLD", originalCommit: H1, comments: [comment("31")] }),
+      ],
+      comments: [comment("IC_1", "**bold** <script>alert(1)</script>")],
+      reviews: [review("PRR_1", "COMMENTED", ""), review("PRR_2", "APPROVED", "")],
+    };
+    const { get } = await threadsSetup(() => discussion);
+    const res = await get();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ThreadsBody;
+    expect(body.threads.map(({ id, outdated }) => ({ id, outdated }))).toEqual([
+      { id: "PRRT_NOW", outdated: false },
+      { id: "PRRT_OLD", outdated: true },
+    ]);
+    const html = body.comments[0]?.html ?? "";
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toContain("<script>");
+    expect(body.reviews.map((item) => item.id)).toEqual(["PRR_2"]);
+
+    const bitbucket = await threadsSetup(() => discussion, { hostName: "bitbucket" });
+    const refused = await bitbucket.get();
+    expect(refused.status).toBe(404);
+    expect(await refused.text()).toBe("pull requests are shown for GitHub only");
+    expect(bitbucket.reads()).toBe(0);
+
+    const unpinned = await threadsSetup(() => discussion, { pin: false });
+    expect((await unpinned.get()).status).toBe(409);
+    expect(unpinned.reads()).toBe(0);
+  });
+
+  const discussed = (lineComments: readonly PRComment[]): PRDiscussion => ({
+    threads: [
+      thread({ comments: [...lineComments] }),
+      thread({
+        id: "PRRT_2",
+        path: "src/b.ts",
+        line: null,
+        startLine: null,
+        originalLine: null,
+        onFile: true,
+        diffHunk: "",
+        comments: [comment("21")],
+      }),
+    ],
+    comments: [comment("IC_1")],
+    reviews: [review("PRR_1", "APPROVED", "ship it")],
+  });
+
+  test("SC9206: the first read logs each GitHub comment once, with its place and never its words, and writes no comment row", async () => {
+    const { get, commentEvents, storage } = await threadsSetup(() =>
+      discussed([comment("11"), comment("12")]),
+    );
+    expect((await get()).status).toBe(200);
+    const events = await commentEvents();
+    const shared = {
+      platform: "github",
+      audience: "team",
+      file: ALPHA_URL,
+      author: "sam",
+      createdAt: AT,
+    };
+    const payloads = events.map((event) => ({ type: event.type, payload: event.payload }));
+    expect(payloads).toEqual([
+      {
+        type: "artifact.comment.added",
+        payload: {
+          comments: [
+            {
+              id: "11",
+              kind: "comment",
+              ...shared,
+              url: `${ALPHA_URL}#discussion_r11`,
+              anchor: {
+                repo: "alpha",
+                path: "src/a.ts",
+                side: "new",
+                startLine: 3,
+                endLine: 5,
+                commit: H2,
+                snippet: "+line2b\n+line3\n line4",
+              },
+            },
+          ],
+        },
+      },
+      {
+        type: "artifact.comment.replied",
+        payload: {
+          id: "12",
+          by: "user",
+          ...shared,
+          url: `${ALPHA_URL}#discussion_r12`,
+          anchor: {
+            repo: "alpha",
+            path: "src/a.ts",
+            side: "new",
+            startLine: 3,
+            endLine: 5,
+            commit: H2,
+            snippet: "+line2b\n+line3\n line4",
+          },
+        },
+      },
+      {
+        type: "artifact.comment.added",
+        payload: {
+          comments: [
+            {
+              id: "21",
+              kind: "global",
+              ...shared,
+              url: `${ALPHA_URL}#discussion_r21`,
+              anchor: { repo: "alpha", path: "src/b.ts", commit: H2 },
+            },
+          ],
+        },
+      },
+      {
+        type: "artifact.comment.added",
+        payload: {
+          comments: [
+            { id: "IC_1", kind: "global", ...shared, url: `${ALPHA_URL}#discussion_rIC_1` },
+          ],
+        },
+      },
+      {
+        type: "artifact.comment.added",
+        payload: { comments: [{ id: "PRR_1", kind: "global", ...shared }] },
+      },
+    ]);
+    expect(JSON.stringify(payloads)).not.toContain('"text"');
+    expect(await storage.comments.list("r-1")).toEqual([]);
+  });
+
+  const loggedIds = (events: readonly Event[]): readonly string[] =>
+    events.flatMap((event) => {
+      const payload = event.payload as { comments?: { id: string }[]; id?: string };
+      return payload.comments?.map((item) => item.id) ?? [payload.id ?? ""];
+    });
+
+  test("SC9207: a GitHub comment already logged is never logged again", async () => {
+    let lineComments = [comment("11"), comment("12")];
+    const again = await threadsSetup(() => discussed(lineComments));
+    await again.get();
+    const first = (await again.commentEvents()).length;
+    await again.get();
+    expect((await again.commentEvents()).length).toBe(first);
+
+    lineComments = [...lineComments, comment("13")];
+    await again.get();
+    const added = (await again.commentEvents()).slice(first);
+    expect(added.map((event) => [event.type, loggedIds([event])])).toEqual([
+      ["artifact.comment.replied", ["13"]],
+    ]);
+
+    const other = await threadsSetup(() => discussed([comment("11")]));
+    const prior = await emitRunEvent(
+      { id: "r-1", cwd: other.cwd, name: "r-1" },
+      {
+        type: "artifact.comment.added",
+        source: "viewer",
+        payload: {
+          comments: [
+            { id: "IC_1", kind: "global", platform: "github", audience: "team", file: ALPHA_URL },
+          ],
+        },
+      },
+      other.storage,
+    );
+    if (!prior.ok) throw new Error(prior.error);
+    await other.get();
+    expect(loggedIds(await other.commentEvents()).filter((id) => id === "IC_1")).toHaveLength(1);
+
+    const racing = await threadsSetup(() => discussed([comment("11"), comment("12")]));
+    await Promise.all([racing.get(), racing.get()]);
+    const ids = loggedIds(await racing.commentEvents());
+    expect([...ids].sort()).toEqual(["11", "12", "21", "IC_1", "PRR_1"]);
   });
 });

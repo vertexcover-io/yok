@@ -501,6 +501,24 @@ export const AnchorSchema = z.strictObject({
 });
 export type Anchor = z.infer<typeof AnchorSchema>;
 
+// Lines of a pull request's code on one side of its diff at commit, with the code as it read then;
+// or a whole file of it. repo is the repository's key in workspace.repositories.
+const CodeLinesAnchorSchema = z.strictObject({
+  repo: NonEmptyStringSchema,
+  path: NonEmptyStringSchema,
+  side: z.enum(["old", "new"]),
+  startLine: z.int().positive(),
+  endLine: z.int().positive(),
+  commit: z.string().regex(/^[0-9a-f]{40}$/),
+  snippet: z.string(),
+});
+const CodeFileAnchorSchema = CodeLinesAnchorSchema.pick({ repo: true, path: true, commit: true });
+export const CommentAnchorSchema = z.union([
+  AnchorSchema,
+  CodeLinesAnchorSchema,
+  CodeFileAnchorSchema,
+]);
+
 export const CommentStatusSchema = z.enum(["sent", "delivered", "answered", "changed", "declined"]);
 export const AgentStatusSchema = CommentStatusSchema.extract(["answered", "changed", "declined"]);
 
@@ -518,20 +536,48 @@ export const CommentDraftSchema = CommentFieldsSchema.refine(
 ).refine((c) => c.kind === "delete" || c.text.trim() !== "", "the comment has no text");
 export type CommentDraft = z.infer<typeof CommentDraftSchema>;
 
+// What a comment event says beyond a yok comment's own fields. platform is where the comment lives
+// (yok when missing); audience is who it is for (agent when missing, always team on GitHub). A
+// GitHub event holds GitHub's id, link, author and time, never the words. file is the PR's url for
+// a PR comment and missing for the whole run.
+const commentEventFields = {
+  file: NonEmptyStringSchema.optional(),
+  anchor: CommentAnchorSchema.optional(),
+  platform: z.enum(["github", "yok"]).optional(),
+  audience: z.enum(["agent", "team"]).optional(),
+  url: z.url().optional(),
+  author: z.string().optional(),
+  createdAt: z.iso.datetime({ offset: true }).optional(),
+  userId: NonEmptyStringSchema.optional(),
+  sessions: z.array(SessionRefSchema).optional(),
+};
+
 const CommentAddedEvent = z.object({
   payload: z.strictObject({
-    comments: z.array(CommentFieldsSchema.extend({ id: NonEmptyStringSchema })).min(1),
+    comments: z
+      .array(
+        CommentFieldsSchema.extend({
+          id: NonEmptyStringSchema,
+          text: z.string().optional(),
+          ...commentEventFields,
+        }),
+      )
+      .min(1),
   }),
 });
 const CommentDeliveredEvent = z.object({
-  payload: z.strictObject({ ids: z.array(NonEmptyStringSchema).min(1) }),
+  payload: z.strictObject({
+    ids: z.array(NonEmptyStringSchema).min(1),
+    sessions: z.array(SessionRefSchema).optional(),
+  }),
 });
 const CommentRepliedEvent = z.object({
-  payload: CommentFieldsSchema.omit({ kind: true, text: true }).extend({
+  payload: z.strictObject({
     id: NonEmptyStringSchema,
     by: z.enum(["user", "agent"]),
-    status: CommentStatusSchema.exclude(["delivered"]),
-    text: NonEmptyStringSchema,
+    status: CommentStatusSchema.exclude(["delivered"]).optional(),
+    text: NonEmptyStringSchema.optional(),
+    ...commentEventFields,
   }),
 });
 
@@ -1020,7 +1066,9 @@ const onCommentAdded: EventHandler = (state, event) => {
   const parsed = CommentAddedEvent.safeParse(event);
   if (!parsed.success) return state;
   const approved = new Set(
-    parsed.data.payload.comments.filter((c) => c.kind === "approve").map((c) => c.file),
+    parsed.data.payload.comments.flatMap((c) =>
+      c.kind === "approve" && c.file !== undefined ? [c.file] : [],
+    ),
   );
   if (approved.size === 0) return state;
   return { ...state, nodeRuns: withoutWaitOn(state.nodeRuns, approved) };

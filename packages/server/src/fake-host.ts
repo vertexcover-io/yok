@@ -12,6 +12,7 @@ import type {
   ITerminalHost,
   LaunchOptions,
   NodeRun,
+  PRDiscussion,
   PullRequest,
   Result,
   State,
@@ -19,10 +20,12 @@ import type {
 } from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
 
-// A git host that knows only these pull requests, found by their link, and writes nothing.
+// A git host that knows only these pull requests, found by their link, and writes nothing. Its
+// discussion, for any pull request, is what readDiscussion returns when it is given.
 export const fakePullRequests = (
   prs: readonly PullRequest[],
   name: IPullRequests["name"] = "github",
+  readDiscussion?: () => PRDiscussion,
 ): IPullRequests => {
   const refuse = async () => ({ ok: false as const, error: "the fake host writes nothing" });
   const view = async (pr: string): Promise<Result<PullRequest>> => {
@@ -38,7 +41,8 @@ export const fakePullRequests = (
     edit: refuse,
     view,
     comment: refuse,
-    discussion: refuse,
+    discussion: async () =>
+      readDiscussion === undefined ? refuse() : { ok: true, value: readDiscussion() },
   };
 };
 

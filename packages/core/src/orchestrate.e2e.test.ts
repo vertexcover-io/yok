@@ -1686,6 +1686,8 @@ describe("orchestrate pr", () => {
       authorAssociation: "MEMBER",
       body: "please rename",
       url: "https://github.com/o/r/pull/7#issuecomment-1",
+      createdAt: "2026-11-30T10:00:00Z",
+      id: "IC_1",
     };
     const threads = {
       data: {

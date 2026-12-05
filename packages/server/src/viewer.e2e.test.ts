@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeSessionReaders, readSession } from "@yok/agent-sessions";
 import { summarize, yokTerminalHost } from "@yok/core";
-import type { IStorage, PullRequest, State, WorkflowRun } from "@yok/sdk";
+import type { IStorage, PRComment, PRDiscussion, PullRequest, State, WorkflowRun } from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
 import {
   type ISessionStore,
@@ -36,11 +36,13 @@ import {
   fakeHost,
   fakePane,
   fakePullRequests,
+  git,
   gitOrigin,
   seedPullRequestRun,
   seedRun,
   seedState,
   seedUser,
+  writeTree,
 } from "./fake-host.ts";
 import { sessionSecret, signValue } from "./identity.ts";
 import { forgetFinishedRun } from "./overview.ts";
@@ -2699,10 +2701,16 @@ describe("PR tab in a browser", () => {
     fromFork: false,
     author: "ann",
   });
+  const THREADS_URL = "https://github.com/o/alpha/pull/7";
+  const H0 = "0".repeat(40);
   let origin = "";
   let goneClone = "";
   let stop: () => Promise<void> = async () => {};
   const requests: string[] = [];
+  let prs: PullRequest[] = [];
+  let threadsOrigin: ReturnType<typeof alphaOrigin> | null = null;
+  let discussion: PRDiscussion = { threads: [], comments: [], reviews: [] };
+  let discussionReads = 0;
 
   const pullRequestRun = (id: string): WorkflowRun => {
     const cwd = tempDir();
@@ -2733,10 +2741,12 @@ describe("PR tab in a browser", () => {
     );
     const gone = alphaOrigin();
     goneClone = gone.clone;
-    const prs = [
+    threadsOrigin = alphaOrigin();
+    prs = [
       pullRequest("alpha", ALPHA_URL, alpha.featSha, ALPHA_BODY),
       pullRequest("beta", BETA_URL, beta.featSha, "Beta's change."),
       pullRequest("alpha", GONE_URL, gone.featSha, ALPHA_BODY),
+      pullRequest("alpha", THREADS_URL, threadsOrigin.featSha, "Threads."),
     ];
     const repos = { alpha: alpha.clone, beta: beta.clone };
     await seedPullRequestRun(storage, pullRequestRun("none"), { alpha: alpha.clone }, []);
@@ -2747,6 +2757,9 @@ describe("PR tab in a browser", () => {
     await seedPullRequestRun(storage, pullRequestRun("gone"), { alpha: gone.clone }, [
       ["alpha", GONE_URL],
     ]);
+    await seedPullRequestRun(storage, pullRequestRun("threads"), { alpha: threadsOrigin.clone }, [
+      ["alpha", THREADS_URL],
+    ]);
     const { host } = fakeHost("");
     const deps: PullRequestDeps = {
       providerFor: () => claudeOver(host),
@@ -2756,7 +2769,13 @@ describe("PR tab in a browser", () => {
       storage,
       stopping: new AbortController().signal,
       openInEditor: () => ({ ok: true, value: null }),
-      gitHost: async () => ({ ok: true, value: fakePullRequests(prs) }),
+      gitHost: async () => ({
+        ok: true,
+        value: fakePullRequests(prs, "github", () => {
+          discussionReads += 1;
+          return discussion;
+        }),
+      }),
       gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
       gated: false,
     };
@@ -2899,7 +2918,7 @@ describe("PR tab in a browser", () => {
     const barIcon = (index: number) => page.locator(".pr-bar > .icon-btn").nth(index);
     for (const [index, name, panel] of [
       [2, "files", ".pr-files"],
-      [3, "comments panel", ".pr-threads"],
+      [3, "comments panel", ".pr-panel"],
     ] as const) {
       const button = barIcon(index);
       expect(await button.getAttribute("aria-label")).toBe(`Hide ${name}`);
@@ -2943,6 +2962,206 @@ describe("PR tab in a browser", () => {
     expect(await page.locator(".pr-desc h1").textContent()).toBe("Why this change");
     expect(await page.locator(".pr-diffs .empty").textContent()).toBe(
       "The checkout of alpha is gone, so its changes cannot be shown.",
+    );
+  }, 30000);
+
+  const prComment = (id: string, body: string, minutesAgo: number): PRComment => ({
+    id,
+    author: id === "IC_1" ? "eve" : "sam",
+    trusted: true,
+    byYok: false,
+    body,
+    url: `${THREADS_URL}#discussion_r${id}`,
+    createdAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+  });
+  type Thread = PRDiscussion["threads"][number];
+  const prThread = (fields: Partial<Thread>): Thread => ({
+    id: "PRRT_RANGE",
+    path: "src/a.ts",
+    line: 20,
+    startLine: 18,
+    originalLine: 20,
+    side: "new",
+    onFile: false,
+    originalCommit: threadsOrigin?.featSha ?? "",
+    diffHunk:
+      "@@ -17,4 +17,4 @@\n export const line17 = 17;\n export const line18 = 18;\n export const line19 = 19;\n-export const line20 = 20;\n+export const line20 = 2000;",
+    outdated: false,
+    resolved: false,
+    comments: [prComment("11", "Why **2000**?", 90), prComment("12", "It is the new limit.", 30)],
+    ...fields,
+  });
+  const rangeThread = () => prThread({});
+  const cardIn = (slot: string) => diffBox("src/a.ts").locator(`[slot="${slot}"] .card.thread`);
+  const humansCount = () => page.locator('.pr-panel button[data-tab="humans"] .count');
+
+  test("SC9208: GitHub threads sit under their lines, above their file and above the changes, with a Humans/Agent panel and a folded Outdated section", async () => {
+    let dialogs = 0;
+    page.on("dialog", (dialog) => {
+      dialogs += 1;
+      void dialog.dismiss();
+    });
+    discussion = {
+      threads: [
+        rangeThread(),
+        prThread({
+          id: "PRRT_ONE",
+          line: 41,
+          startLine: null,
+          originalLine: 41,
+          resolved: true,
+          comments: [prComment("21", "Fine.", 60)],
+        }),
+        prThread({
+          id: "PRRT_FILE",
+          path: "lib/tool.rb",
+          line: null,
+          startLine: null,
+          originalLine: null,
+          onFile: true,
+          diffHunk: "",
+          comments: [prComment("31", "Move this into src.", 50)],
+        }),
+        prThread({
+          id: "PRRT_OLD",
+          originalCommit: H0,
+          comments: [prComment("41", "Old remark.", 300)],
+        }),
+      ],
+      comments: [
+        prComment(
+          "IC_1",
+          "<img src=x onerror=alert(1)> [bad](javascript:alert(1)) [good](https://example.com)",
+          120,
+        ),
+      ],
+      reviews: [{ ...prComment("PRR_1", "Looks right.", 100), state: "APPROVED" }],
+    };
+    await openTab("threads");
+
+    const range = cardIn("annotation-additions-20");
+    await range.waitFor();
+    expect(await range.locator(".card-head").textContent()).toBe("Lines 18–20");
+    expect(await range.locator(".avatar").first().textContent()).toBe("S");
+    expect(await range.locator(".who").allTextContents()).toEqual(["sam", "sam"]);
+    expect(await range.locator(".when").first().textContent()).toBe("1h ago");
+    expect(await range.locator(".md strong").textContent()).toBe("2000");
+    expect(await range.locator(".msg .md p").textContent()).toBe("It is the new limit.");
+    expect(await range.locator(".card-foot button").textContent()).toBe("Resolve comment");
+
+    const one = cardIn("annotation-additions-41");
+    expect(await one.locator(".card-head").count()).toBe(0);
+    expect(await one.locator(".md").count()).toBe(0);
+    expect(await one.locator(".who").textContent()).toBe("sam");
+    expect(await one.locator(".card-foot").textContent()).toBe("UnresolveResolved");
+
+    const fileThread = page.locator(".file-threads .card.thread");
+    expect(await fileThread.locator(".md p").textContent()).toBe("Move this into src.");
+    const above = await diffBox("lib/tool.rb").evaluate(
+      (box) => box.previousElementSibling?.querySelector(".card.thread .md")?.textContent ?? "",
+    );
+    expect(above.trim()).toBe("Move this into src.");
+
+    const top = page.locator(".pr-body > .pr-threads .card.thread");
+    expect(await top.count()).toBe(2);
+    expect(await top.locator(".card-foot").count()).toBe(0);
+    const review = top.filter({ has: page.locator(".chip", { hasText: "Approved" }) });
+    expect(await review.locator(".md p").textContent()).toBe("Looks right.");
+    const unsafe = top.filter({ has: page.locator(".who", { hasText: "eve" }) });
+    expect(await unsafe.locator("img").count()).toBe(0);
+    expect(await unsafe.textContent()).toContain("<img src=x onerror=alert(1)>");
+    expect(await unsafe.locator("a", { hasText: "bad" }).count()).toBe(0);
+    expect(await unsafe.textContent()).toContain("bad");
+    expect(await unsafe.locator("a", { hasText: "good" }).getAttribute("href")).toBe(
+      "https://example.com",
+    );
+
+    const panel = page.locator(".pr-panel");
+    expect(await humansCount().textContent()).toBe("5");
+    const entries = panel.locator(".threads-body > .item");
+    expect(await entries.locator(".card-head").allTextContents()).toEqual([
+      "Whole PR",
+      "Whole PR",
+      "lib/tool.rb · whole file",
+      "src/a.ts:18-20",
+      "src/a.ts:41",
+    ]);
+    const rangeEntry = entries.filter({ hasText: "src/a.ts:18-20" });
+    expect(await rangeEntry.locator(".who").textContent()).toBe("sam");
+    expect(await rangeEntry.locator(".words").textContent()).toBe("Why 2000?");
+    expect(await rangeEntry.locator(".meta").textContent()).toBe("1 reply · last 30m ago");
+    expect(await entries.filter({ hasText: "src/a.ts:41" }).locator(".meta").textContent()).toBe(
+      "Resolved · No replies yet",
+    );
+
+    const outdated = panel.locator("details.outdated");
+    expect(await outdated.locator("summary").textContent()).toBe("Outdated (1)");
+    expect(await outdated.getAttribute("open")).toBeNull();
+    await outdated.locator("summary").click();
+    const old = outdated.locator(".card.thread");
+    expect(await old.locator(".card-head").textContent()).toBe(
+      `src/a.ts:18-20 · commit ${H0.slice(0, 7)}`,
+    );
+    expect(await old.locator(".snippet").textContent()).toContain("+export const line20 = 2000;");
+    expect(await old.locator(".md p").textContent()).toBe("Old remark.");
+
+    await panel.locator('button[data-tab="agent"]').click();
+    expect(await panel.locator('button[data-tab="agent"] .count').textContent()).toBe("0");
+    expect(await panel.locator(".threads-body .empty").textContent()).toBe(
+      "No agent comments yet.",
+    );
+    await panel.locator('button[data-tab="humans"]').click();
+
+    const toggle = page.locator(".pr-bar > .icon-btn").nth(0);
+    await toggle.click();
+    await until("!document.querySelector('.diffbox [data-annotation-slot] .card.thread')");
+    expect(await fileThread.isHidden()).toBe(true);
+    expect(await top.first().isHidden()).toBe(true);
+    expect(await humansCount().textContent()).toBe("5");
+
+    await panel.locator(".threads-body > .item", { hasText: "src/a.ts:18-20" }).click();
+    await range.waitFor();
+    expect(await toggle.getAttribute("aria-label")).toBe("Hide comments in code");
+    expect(await top.first().isVisible()).toBe(true);
+    await until(
+      "(() => { const card = document.querySelector('.diffbox [slot=\"annotation-additions-20\"] .card'); const pane = document.querySelector('.pr-body').getBoundingClientRect(); const box = card.getBoundingClientRect(); return box.top >= pane.top && box.bottom <= pane.bottom; })()",
+    );
+    expect(dialogs).toBe(0);
+  }, 30000);
+
+  test("SC9209: Refresh reads GitHub again and never polls, and a thread on the old head moves to Outdated", async () => {
+    const source = threadsOrigin;
+    if (source === null) throw new Error("no threads origin");
+    discussion = { threads: [rangeThread()], comments: [], reviews: [] };
+    await openTab("threads");
+    discussionReads = 0;
+    await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+    await cardIn("annotation-additions-20").waitFor();
+    expect(await humansCount().textContent()).toBe("1");
+    await page.waitForTimeout(3000);
+    expect(discussionReads).toBe(1);
+
+    git(source.source, "checkout", "-q", "feat");
+    writeTree(source.source, { "src/b.ts": "export const b = 1;\n" });
+    git(source.source, "add", ".");
+    git(source.source, "commit", "-qm", "more");
+    git(source.source, "push", "-q", source.bare, "feat");
+    const newHead = git(source.source, "rev-parse", "HEAD");
+    prs = prs.map((pr) => (pr.url === THREADS_URL ? { ...pr, head: newHead } : pr));
+
+    await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+    await until("document.querySelector('.pr-panel details.outdated') !== null");
+    expect(discussionReads).toBe(2);
+    expect(await page.locator(".diffbox [data-annotation-slot] .card.thread").count()).toBe(0);
+    expect(await humansCount().textContent()).toBe("0");
+    const outdated = page.locator(".pr-panel details.outdated");
+    expect(await outdated.locator("summary").textContent()).toBe("Outdated (1)");
+    await outdated.locator("summary").click();
+    expect(await outdated.locator(".card-head").textContent()).toBe(
+      `src/a.ts:18-20 · commit ${source.featSha.slice(0, 7)}`,
+    );
+    expect(await outdated.locator(".snippet").textContent()).toContain(
+      "+export const line20 = 2000;",
     );
   }, 30000);
 });

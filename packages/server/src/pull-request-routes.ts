@@ -1,9 +1,21 @@
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { renderMarkdown, unwrap } from "@yok/core";
-import type { Exec, IPullRequests, PullRequest, PullRequestPin, Result, State } from "@yok/sdk";
+import type {
+  EmitInput,
+  Event,
+  Exec,
+  IPullRequests,
+  PRComment,
+  PRDiscussion,
+  PullRequest,
+  PullRequestPin,
+  Result,
+  State,
+} from "@yok/sdk";
 import { emitRunEvent } from "@yok/sdk";
 import { type Context, Hono } from "hono";
+import * as z from "zod";
 import type { Vars } from "./api.ts";
 import { readStateOrNull } from "./delivery.ts";
 import { type ReadyRun, requireReadyRun, type ViewerDeps } from "./viewer.ts";
@@ -164,6 +176,165 @@ const pinPullRequest = async (
   return pin;
 };
 
+type PRThread = PRDiscussion["threads"][number];
+type PRReview = PRDiscussion["reviews"][number];
+type WithHtml<T> = T & Readonly<{ html: string }>;
+type PullRequestPlace = Readonly<{ repo: string; url: string }>;
+
+// The threads route's reply: the discussion with each thread's outdated set against the pinned head
+// and each comment's markdown rendered with HTML off.
+export type ThreadsBody = Readonly<{
+  threads: readonly (Omit<PRThread, "comments"> &
+    Readonly<{ comments: readonly WithHtml<PRComment>[] }>)[];
+  comments: readonly WithHtml<PRComment>[];
+  reviews: readonly WithHtml<PRReview>[];
+}>;
+
+// A thread is current only while the pinned head is the commit it was made on: any new commit moves
+// it to Outdated, even one that leaves its lines alone. A review with no words and no verdict only
+// wraps line comments, so it is not a summary.
+const markOutdated = (discussion: PRDiscussion, head: string): PRDiscussion => ({
+  threads: discussion.threads.map((thread) => ({
+    ...thread,
+    outdated: thread.originalCommit !== head,
+  })),
+  comments: discussion.comments,
+  reviews: discussion.reviews.filter(
+    (review) => review.body.trim() !== "" || review.state !== "COMMENTED",
+  ),
+});
+
+const withHtml = <T extends Readonly<{ body: string }>>(comment: T): WithHtml<T> => ({
+  ...comment,
+  html: renderMarkdown(comment.body),
+});
+
+const renderDiscussion = (discussion: PRDiscussion): ThreadsBody => ({
+  threads: discussion.threads.map((thread) => ({
+    ...thread,
+    comments: thread.comments.map(withHtml),
+  })),
+  comments: discussion.comments.map(withHtml),
+  reviews: discussion.reviews.map(withHtml),
+});
+
+const LoggedItemsSchema = z.looseObject({ comments: z.array(z.unknown()) });
+const LoggedGitHubSchema = z.looseObject({ platform: z.literal("github"), id: z.string() });
+
+// The GitHub comment ids the run's events hold already, logged by a read or by a post.
+const listLoggedGitHubIds = (events: readonly Event[]): ReadonlySet<string> => {
+  const items = events.flatMap((event): readonly unknown[] => {
+    if (event.type === "artifact.comment.replied") return [event.payload];
+    if (event.type !== "artifact.comment.added") return [];
+    const added = LoggedItemsSchema.safeParse(event.payload);
+    return added.success ? added.data.comments : [];
+  });
+  return new Set(
+    items.flatMap((item) => {
+      const logged = LoggedGitHubSchema.safeParse(item);
+      return logged.success ? [logged.data.id] : [];
+    }),
+  );
+};
+
+// A thread's place: its lines in the commit it was made on, with the code there, or its whole file.
+// GitHub's hunk opens with its @@ line and ends at the thread's last line.
+const anchorThread = (repo: string, thread: PRThread) => {
+  const { path, originalCommit: commit, originalLine: endLine } = thread;
+  if (thread.onFile || endLine === null) return { repo, path, commit };
+  const startLine = thread.startLine ?? endLine;
+  const span = endLine - startLine + 1;
+  const snippet = thread.diffHunk.split("\n").slice(1).slice(-span).join("\n");
+  return { repo, path, side: thread.side, startLine, endLine, commit, snippet };
+};
+type ThreadAnchor = ReturnType<typeof anchorThread>;
+type GitHubEntry = Readonly<{ id: string; author: string; createdAt: string; url?: string }>;
+
+const describeGitHubComment = (
+  place: PullRequestPlace,
+  comment: GitHubEntry,
+  anchor?: ThreadAnchor,
+) => ({
+  id: comment.id,
+  platform: "github" as const,
+  audience: "team" as const,
+  file: place.url,
+  author: comment.author,
+  createdAt: comment.createdAt,
+  ...(comment.url === undefined ? {} : { url: comment.url }),
+  ...(anchor === undefined ? {} : { anchor }),
+});
+
+// An event's id is made from GitHub's, so two reads at once store a comment once.
+const addedEvent = (
+  place: PullRequestPlace,
+  comment: GitHubEntry,
+  anchor?: ThreadAnchor,
+): EmitInput => ({
+  type: "artifact.comment.added",
+  source: "viewer",
+  id: `github-${comment.id}`,
+  payload: {
+    comments: [
+      {
+        ...describeGitHubComment(place, comment, anchor),
+        kind: anchor !== undefined && "side" in anchor ? "comment" : "global",
+      },
+    ],
+  },
+});
+
+const repliedEvent = (
+  place: PullRequestPlace,
+  comment: GitHubEntry,
+  anchor: ThreadAnchor,
+): EmitInput => ({
+  type: "artifact.comment.replied",
+  source: "viewer",
+  id: `github-${comment.id}`,
+  payload: { ...describeGitHubComment(place, comment, anchor), by: "user" },
+});
+
+// A thread's first comment, a conversation comment and a review summary each open a thread in the
+// log; every later comment of a thread is a reply in it.
+const listUnloggedEvents = (
+  place: PullRequestPlace,
+  discussion: PRDiscussion,
+  logged: ReadonlySet<string>,
+): readonly EmitInput[] => {
+  const unlogged = (comment: GitHubEntry): boolean => !logged.has(comment.id);
+  const threads = discussion.threads.flatMap((thread) => {
+    const anchor = anchorThread(place.repo, thread);
+    const [first, ...replies] = thread.comments;
+    const opened = first !== undefined && unlogged(first) ? [addedEvent(place, first, anchor)] : [];
+    return [
+      ...opened,
+      ...replies.filter(unlogged).map((reply) => repliedEvent(place, reply, anchor)),
+    ];
+  });
+  const overall = [...discussion.comments, ...discussion.reviews]
+    .filter(unlogged)
+    .map((comment) => addedEvent(place, comment));
+  return [...threads, ...overall];
+};
+
+// GitHub stays the one copy of its comments: the run's log gets each one's id and link, once.
+export const logGitHubComments = async (
+  deps: PullRequestDeps,
+  page: ReadyRun,
+  place: PullRequestPlace,
+  discussion: PRDiscussion,
+): Promise<void> => {
+  const logged = listLoggedGitHubIds(await deps.storage.runs.readEvents(page.run.id));
+  const run = { id: page.run.id, cwd: page.run.cwd, name: basename(page.runDir) };
+  for (const event of listUnloggedEvents(place, discussion, logged)) {
+    const stored = await emitRunEvent(run, event, deps.storage);
+    if (!stored.ok) {
+      deps.log.error({ runId: run.id, error: stored.error }, "GitHub comment event not logged");
+    }
+  }
+};
+
 // createRoot (server.ts) puts hostGuard and requireCaller in front of these routes.
 export const pullRequestRoutes = (deps: PullRequestDeps) =>
   new Hono<{ Variables: Vars }>()
@@ -224,4 +395,14 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       }
       const shown = await deps.gitExec("git", ["show", `${commit}:${path}`], found.entry.folder);
       return shown.code === 0 ? c.text(shown.stdout) : c.text("not found", 404);
+    })
+    .get("/runs/:id/pull-requests/:repo/threads", async (c) => {
+      const found = await findPullRequest(c, deps);
+      if (found instanceof Response) return found;
+      const { repo } = found.entry;
+      const pin = found.state?.pullRequestPins?.[repo];
+      if (pin === undefined) return c.text(`no pull request is pinned for ${repo}`, 409);
+      const discussion = markOutdated(unwrap(await found.host.discussion(pin.url)), pin.head);
+      await logGitHubComments(deps, found.page, { repo, url: pin.url }, discussion);
+      return c.json(renderDiscussion(discussion));
     });
