@@ -270,6 +270,8 @@ export {
   type GitHostDeps,
   type IPullRequests,
   missingBitbucketAuth,
+  type NewThread,
+  NewThreadSchema,
   type Opened,
   type OpenRequest,
   openGitHost,

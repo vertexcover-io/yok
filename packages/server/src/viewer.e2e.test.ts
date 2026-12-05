@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { closeSessionReaders, readSession } from "@yok/agent-sessions";
 import { summarize, yokTerminalHost } from "@yok/core";
 import type { IStorage, PRComment, PRDiscussion, PullRequest, State, WorkflowRun } from "@yok/sdk";
-import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
+import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
 import {
   type ISessionStore,
   memorySessionStore,
@@ -3163,5 +3163,357 @@ describe("PR tab in a browser", () => {
     expect(await outdated.locator(".snippet").textContent()).toContain(
       "+export const line20 = 2000;",
     );
+  }, 30000);
+});
+
+// gh as the PR tab's posts reach it: a bun script that logs each call (and the body file it names)
+// to calls.jsonl, answers reads from state.json in the shapes discussion() parses, and stores each
+// post there. A fail-next file holding N makes the next N REST posts fail as GitHub refuses one.
+const GH_SHIM = `#!${process.execPath}
+const fs = require("node:fs");
+const dir = process.env.GH_SHIM_DIR;
+const args = process.argv.slice(2);
+const state = JSON.parse(fs.readFileSync(dir + "/state.json", "utf8"));
+const fields = {};
+args.forEach((arg, i) => {
+  if (args[i - 1] !== "-f" && args[i - 1] !== "-F") return;
+  const at = arg.indexOf("=");
+  fields[arg.slice(0, at)] = arg.slice(at + 1);
+});
+const body = fields.body?.startsWith("@") ? fs.readFileSync(fields.body.slice(1), "utf8") : null;
+fs.appendFileSync(dir + "/calls.jsonl", JSON.stringify({ args, fields, body }) + "\\n");
+const say = (value) => { process.stdout.write(JSON.stringify(value)); process.exit(0); };
+const save = () => fs.writeFileSync(dir + "/state.json", JSON.stringify(state));
+const who = { author: { login: "pat" }, authorAssociation: "MEMBER" };
+const url = state.pr.url;
+if (args[0] === "pr") {
+  if (!args.includes("comments,reviews")) say(state.pr);
+  say({ comments: state.comments.map((c) => ({ ...who, ...c, url: url + "#" + c.id })), reviews: [] });
+}
+if (args[1] === "graphql") {
+  if (fields.query.startsWith("query")) {
+    const nodes = state.threads.map((t) => ({
+      ...t,
+      isOutdated: false,
+      comments: {
+        pageInfo: { hasNextPage: false },
+        nodes: t.comments.map((c) => ({ ...who, ...c, url: url + "#discussion_r" + c.databaseId })),
+      },
+    }));
+    say({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } } });
+  }
+  const thread = state.threads.find((t) => t.id === fields.id);
+  thread.isResolved = !fields.query.includes("unresolveReviewThread");
+  save();
+  say({ data: {} });
+}
+if (fs.existsSync(dir + "/fail-next")) {
+  const left = Number(fs.readFileSync(dir + "/fail-next", "utf8")) - 1;
+  if (left > 0) fs.writeFileSync(dir + "/fail-next", String(left));
+  else fs.rmSync(dir + "/fail-next");
+  process.stderr.write("gh: Validation Failed (HTTP 422)");
+  process.exit(1);
+}
+const id = state.next++;
+const createdAt = new Date().toISOString();
+const posted = { id, node_id: "IC_" + id, user: { login: "pat" }, author_association: "MEMBER", body, html_url: url + "#c" + id, created_at: createdAt };
+const replyTo = /comments\\/(\\d+)\\/replies$/.exec(args[1]);
+if (args[1].endsWith("/issues/7/comments")) {
+  state.comments.push({ id: "IC_" + id, body, createdAt });
+} else if (replyTo !== null) {
+  state.threads.find((t) => t.comments[0].databaseId === Number(replyTo[1])).comments.push({ databaseId: id, body, createdAt, originalCommit: { oid: state.pr.headRefOid }, diffHunk: "" });
+} else {
+  const onFile = fields.subject_type === "file";
+  const line = onFile ? null : Number(fields.line);
+  state.threads.push({
+    id: "PRRT_" + id, isResolved: false, path: fields.path, line,
+    originalStartLine: fields.start_line === undefined ? null : Number(fields.start_line),
+    originalLine: line, diffSide: fields.side ?? "RIGHT", subjectType: onFile ? "FILE" : "LINE",
+    comments: [{ databaseId: id, body, createdAt, originalCommit: { oid: fields.commit_id }, diffHunk: "" }],
+  });
+}
+save();
+say(posted);
+`;
+
+describe("posting on the PR tab in a browser", () => {
+  const PR_URL = "https://github.com/o/alpha/pull/7";
+  type ShimCall = Readonly<{ args: string[]; fields: Record<string, string>; body: string | null }>;
+  type ShimThread = Readonly<{
+    id: string;
+    path: string;
+    line: number;
+    databaseId: number;
+    body: string;
+  }>;
+  let origin = "";
+  let shim = "";
+  let featSha = "";
+  let stop: () => Promise<void> = async () => {};
+
+  // Resets GitHub as the shim holds it: PR 7 at feat's head with these threads and comments.
+  const seedGitHub = (
+    threads: readonly ShimThread[] = [],
+    comments: readonly { id: string; body: string }[] = [],
+  ): void => {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const state = {
+      pr: {
+        number: 7,
+        url: PR_URL,
+        state: "OPEN",
+        title: "Posting",
+        body: "",
+        headRefName: "feat",
+        baseRefName: "main",
+        headRefOid: featSha,
+        isDraft: false,
+        isCrossRepository: false,
+        author: { login: "ann" },
+      },
+      threads: threads.map((t) => ({
+        id: t.id,
+        isResolved: false,
+        path: t.path,
+        line: t.line,
+        originalStartLine: null,
+        originalLine: t.line,
+        diffSide: "RIGHT",
+        subjectType: "LINE",
+        comments: [
+          {
+            databaseId: t.databaseId,
+            body: t.body,
+            createdAt: at,
+            originalCommit: { oid: featSha },
+            diffHunk: "",
+          },
+        ],
+      })),
+      comments: comments.map((c) => ({ ...c, createdAt: at })),
+      next: 1000,
+    };
+    writeFileSync(join(shim, "state.json"), JSON.stringify(state));
+    writeFileSync(join(shim, "calls.jsonl"), "");
+    rmSync(join(shim, "fail-next"), { force: true });
+  };
+
+  const shimCalls = (): readonly ShimCall[] =>
+    readFileSync(join(shim, "calls.jsonl"), "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as ShimCall);
+  const posts = () => shimCalls().filter((call) => call.args[0] === "api");
+  const lastMutation = () =>
+    posts().findLast((call) => call.fields.query?.startsWith("mutation") === true)?.fields;
+
+  beforeAll(async () => {
+    const storage = memoryStorage();
+    const alpha = alphaOrigin();
+    featSha = alpha.featSha;
+    shim = tempDir();
+    writeFileSync(join(shim, "gh"), GH_SHIM, { mode: 0o755 });
+    const cwd = tempDir();
+    mkdirSync(join(cwd, ".yok", "posting", "artifacts"), { recursive: true });
+    const run: WorkflowRun = {
+      id: "posting",
+      project: "posting",
+      workflow: "w",
+      workflowPath: "/w.yaml",
+      inputs: {},
+      cwd,
+      sessions: [],
+      name: "posting",
+      terminal: null,
+      config: null,
+      tiers: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    await seedPullRequestRun(storage, run, { alpha: alpha.clone }, [["alpha", PR_URL]]);
+    const { host } = fakeHost("");
+    const deps: PullRequestDeps = {
+      providerFor: () => claudeOver(host),
+      host,
+      log: noopLogger,
+      now: () => new Date(),
+      storage,
+      stopping: new AbortController().signal,
+      openInEditor: () => ({ ok: true, value: null }),
+      gitHost: (dir, env = {}) =>
+        openGitHost(dir, {
+          env: {},
+          exec: execWithTimeout(10_000, {
+            PATH: `${shim}:${process.env.PATH ?? ""}`,
+            GH_SHIM_DIR: shim,
+            ...env,
+          }),
+        }),
+      gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
+      gated: false,
+    };
+    const app = new Hono().route("/", viewerRoutes(deps)).route("/", pullRequestRoutes(deps));
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: app.fetch });
+    origin = `http://localhost:${server.port}`;
+    stop = async () => {
+      await server.stop(true);
+      await storage.close();
+    };
+  });
+
+  afterAll(() => stop());
+
+  const openTab = async (): Promise<void> => {
+    await page.goto(`${origin}/runs/posting`);
+    await page.locator("#tabPr").click();
+    await page.locator(".pr-bar").waitFor();
+  };
+
+  const aTs = () =>
+    page.locator(".diffbox").filter({ has: page.locator('[data-title] bdi:text-is("src/a.ts")') });
+
+  const lineNumber = (line: number) =>
+    aTs().locator(`code[data-additions] [data-column-number="${line}"]`);
+
+  const dragLines = async (from: number, to: number): Promise<void> => {
+    const start = await lineNumber(from).boundingBox();
+    const end = await lineNumber(to).boundingBox();
+    if (start === null || end === null) throw new Error("line numbers are not on screen");
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 5 });
+    await page.mouse.up();
+  };
+
+  const menu = () => page.locator("#prChoices");
+  const composer = () => page.locator("#prComposer");
+  const codeCommentsToggle = () => page.locator(".pr-bar > .icon-btn").nth(0);
+
+  test('SC9311: dragging line numbers or pressing a line\'s + offers "Comment on GitHub", which posts the words as typed against the head shown and draws the thread under the lines', async () => {
+    seedGitHub();
+    await openTab();
+    await lineNumber(20).waitFor();
+    await codeCommentsToggle().click();
+    expect(await codeCommentsToggle().getAttribute("aria-label")).toBe("Show comments in code");
+
+    // with nothing picked yet, a line's + offers that one line
+    const one = await lineNumber(19).boundingBox();
+    if (one === null) throw new Error("line 19 is not on screen");
+    await page.mouse.move(one.x + one.width / 2, one.y + one.height / 2);
+    await aTs().locator("[data-utility-button]").click();
+    expect(await menu().getAttribute("aria-label")).toBe("src/a.ts, line 19");
+    await page.keyboard.press("Escape");
+
+    await dragLines(18, 20);
+    await menu().waitFor();
+    expect(await menu().getByRole("menuitem").allTextContents()).toEqual(["Comment on GitHub"]);
+    await page.keyboard.press("Escape");
+    expect(await menu().count()).toBe(0);
+
+    await dragLines(18, 20);
+    await menu().waitFor();
+    await page.locator(".pr-bar .hint").click();
+    expect(await menu().count()).toBe(0);
+
+    await dragLines(18, 20);
+    await menu().getByRole("menuitem", { name: "Comment on GitHub" }).click();
+    expect(await composer().locator(".hint").textContent()).toBe("src/a.ts, lines 18–20");
+    await composer().locator("textarea").fill("Rename this");
+    await page.keyboard.press("ControlOrMeta+Enter");
+
+    const card = aTs().locator('[slot="annotation-additions-20"] .card.thread');
+    await card.waitFor();
+    expect(await composer().count()).toBe(0);
+    expect(await card.locator(".card-head").textContent()).toBe("Lines 18–20");
+    expect(await card.locator(".md p").textContent()).toBe("Rename this");
+    expect(await codeCommentsToggle().getAttribute("aria-label")).toBe("Hide comments in code");
+    const threadPosts = posts().filter((call) => call.args[1] === "repos/o/alpha/pulls/7/comments");
+    expect(threadPosts).toHaveLength(1);
+    expect(threadPosts[0]?.fields).toMatchObject({
+      commit_id: featSha,
+      path: "src/a.ts",
+      start_line: "18",
+      line: "20",
+      side: "RIGHT",
+    });
+    expect(threadPosts[0]?.body).toBe("Rename this");
+  }, 30000);
+
+  test("SC9312: a refused post stays in the composer with GitHub's error, and sending again posts the file thread above its file", async () => {
+    seedGitHub();
+    await openTab();
+    await lineNumber(20).waitFor();
+    // the file thread and the conversation comment it falls back to are both refused
+    writeFileSync(join(shim, "fail-next"), "2");
+
+    await aTs().locator("button", { hasText: "Comment on file" }).click();
+    await menu().getByRole("menuitem", { name: "Comment on GitHub" }).click();
+    expect(await composer().locator(".hint").textContent()).toBe("src/a.ts");
+    await composer().locator("textarea").fill("Whole file note");
+    await composer().locator("button", { hasText: "Send" }).click();
+    await composer().locator(".send-error", { hasText: "HTTP 422" }).waitFor();
+    expect(await composer().locator("textarea").inputValue()).toBe("Whole file note");
+    expect(await page.locator(".file-threads .card.thread").count()).toBe(0);
+
+    await composer().locator("button", { hasText: "Send" }).click();
+    const fileCard = page.locator(".file-threads .card.thread");
+    await fileCard.waitFor();
+    expect(await composer().count()).toBe(0);
+    expect(await fileCard.locator(".md p").textContent()).toBe("Whole file note");
+    const above = await aTs().evaluate(
+      (box) => box.previousElementSibling?.querySelector(".card.thread .md")?.textContent ?? "",
+    );
+    expect(above.trim()).toBe("Whole file note");
+    const filePosts = posts().filter((call) => call.fields.subject_type === "file");
+    expect(filePosts).toHaveLength(2);
+    expect(filePosts.every((call) => call.fields.line === undefined)).toBe(true);
+    const restPosts = posts().filter((call) => call.args[1] !== "graphql");
+    expect(restPosts.at(-1)?.fields.subject_type).toBe("file");
+  }, 30000);
+
+  test("SC9313: a person replies to, resolves and unresolves a review thread, and answers a whole-PR comment", async () => {
+    seedGitHub(
+      [{ id: "PRRT_1", path: "src/a.ts", line: 18, databaseId: 55, body: "Why?" }],
+      [{ id: "IC_1", body: "Ship it?" }],
+    );
+    await openTab();
+    const card = aTs().locator('[slot="annotation-additions-18"] .card.thread');
+    await card.waitFor();
+    const box = card.locator(".reply-box");
+    const widths = await card.evaluate((node) => ({
+      card: node.clientWidth,
+      box: node.querySelector(".reply-box")?.getBoundingClientRect().width ?? 0,
+    }));
+    expect(Math.abs(widths.box - widths.card)).toBeLessThanOrEqual(1);
+
+    await box.locator("input").fill("Because");
+    await box.locator("input").press("Enter");
+    await card.locator(".msg .md p", { hasText: "Because" }).waitFor();
+    const replies = posts().filter(
+      (call) => call.args[1] === "repos/o/alpha/pulls/7/comments/55/replies",
+    );
+    expect(replies.map((call) => call.body)).toEqual(["Because"]);
+
+    await card.locator(".card-foot button", { hasText: "Resolve comment" }).click();
+    await card.locator(".card-foot button", { hasText: "Unresolve" }).waitFor();
+    expect(lastMutation()?.id).toBe("PRRT_1");
+    expect(lastMutation()?.query).toContain("resolveReviewThread");
+    expect(lastMutation()?.query).not.toContain("unresolveReviewThread");
+    expect(await card.locator(".who").allTextContents()).toEqual(["pat"]);
+    expect(await card.locator(".md").count()).toBe(0);
+    expect(await card.locator(".reply-box").count()).toBe(0);
+
+    await card.locator(".card-foot button", { hasText: "Unresolve" }).click();
+    await card.locator(".reply-box").waitFor();
+    expect(lastMutation()?.query).toContain("unresolveReviewThread");
+    expect(await card.locator(".md p").allTextContents()).toEqual(["Why?", "Because"]);
+
+    const shipIt = page.locator(".pr-body > .pr-threads .card.thread", { hasText: "Ship it?" });
+    await shipIt.locator(".reply-box input").fill("Yes");
+    await shipIt.locator(".reply-box input").press("Enter");
+    const yes = page.locator(".pr-body > .pr-threads .card.thread", { hasText: "Yes" });
+    await yes.waitFor();
+    const issuePosts = posts().filter((call) => call.args[1] === "repos/o/alpha/issues/7/comments");
+    expect(issuePosts.map((call) => call.body)).toEqual(["Yes"]);
+    expect(await page.locator(".pr-body > .pr-threads .card.thread .card-foot").count()).toBe(0);
   }, 30000);
 });

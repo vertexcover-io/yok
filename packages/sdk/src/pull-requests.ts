@@ -11,6 +11,8 @@ import { yokHome } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
 import { findConfigRoot, loadRunConfig, pickRun } from "./runs.ts";
 
+const CommitShaSchema = z.string().regex(/^[0-9a-f]{40}$/);
+
 // One pull request as every yok step sees it, on either host.
 export const PullRequestSchema = z.strictObject({
   // OWNER/NAME on GitHub, WORKSPACE/SLUG on Bitbucket
@@ -24,7 +26,7 @@ export const PullRequestSchema = z.strictObject({
   branch: NonEmptyStringSchema,
   base: NonEmptyStringSchema,
   // the head commit, full length
-  head: z.string().regex(/^[0-9a-f]{40}$/),
+  head: CommitShaSchema,
   draft: z.boolean(),
   fromFork: z.boolean(),
   // who opened it, on GitHub; absent on Bitbucket and for a deleted account
@@ -84,8 +86,22 @@ export type OpenRequest = Readonly<{
 export type Opened = Readonly<{ action: "created" | "updated"; pr: PullRequest }>;
 export type PrEdit = Readonly<{ title?: string | undefined; body?: string | undefined }>;
 
-// Every comment yok posts starts with this, on both hosts. yok posts under the person's own
-// login, so readers see who wrote it and triage leaves yok's own replies out by it.
+// A review thread to start on lines startLine..line of one side, or on the whole file when line
+// is null. commit is the head the person was shown, which may be older than the PR's head now.
+export const NewThreadSchema = z.strictObject({
+  path: NonEmptyStringSchema,
+  commit: CommitShaSchema,
+  side: z.enum(["old", "new"]),
+  // null for a single line
+  startLine: z.number().int().positive().nullable(),
+  line: z.number().int().positive().nullable(),
+  body: z.string().trim().min(1),
+});
+export type NewThread = z.infer<typeof NewThreadSchema>;
+
+// Every comment yok's agents post starts with this, on both hosts; words a person types on the
+// PR tab go out as typed. Every post goes out under a person's own login, so readers see who
+// wrote it and triage leaves yok's own replies out by it.
 export const YOK_PREFIX = "[yok]: ";
 
 // PR is a pull request's number in origin's repo, or its URL on the project's host.
@@ -102,6 +118,15 @@ export interface IPullRequests {
   comment(pr: string, body: string, replyTo?: string): Promise<Result<string>>;
   // every review thread, conversation comment and review, resolved ones included
   discussion(pr: string): Promise<Result<PRDiscussion>>;
+  // The next three post a person's words as typed, with no YOK_PREFIX, and give the new comment.
+  // GitHub refusing a file thread (thread.line null) gets a conversation comment naming the file.
+  startThread(pr: string, thread: NewThread): Promise<Result<PRComment>>;
+  // into the review thread whose first comment is commentId
+  reply(pr: string, commentId: string, body: string): Promise<Result<PRComment>>;
+  // a conversation comment on the whole pull request
+  post(pr: string, body: string): Promise<Result<PRComment>>;
+  // threadId is the review thread's GraphQL node id
+  setResolved(threadId: string, resolved: boolean): Promise<Result<void>>;
 }
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -300,6 +325,35 @@ const ghComment = (item: GhComment, id: string): PRComment => ({
   createdAt: item.createdAt,
 });
 
+const GH_SIDES = { old: "LEFT", new: "RIGHT" } as const;
+
+// What GitHub's REST API answers for a comment it has just stored.
+const GhPostedSchema = z.looseObject({
+  id: z.number().int(),
+  node_id: z.string(),
+  user: z.looseObject({ login: z.string() }).nullable(),
+  author_association: z.string().optional(),
+  body: z.string(),
+  html_url: z.string(),
+  created_at: z.string(),
+});
+
+// A review-thread comment goes by its database id, which replies name; a conversation comment by
+// its node id, as discussion() reads it, so the run's log matches the two.
+const parsePosted = (reply: string, by: "id" | "node_id"): PRComment => {
+  const posted = GhPostedSchema.parse(JSON.parse(reply));
+  return ghComment(
+    {
+      author: posted.user,
+      authorAssociation: posted.author_association,
+      body: posted.body,
+      url: posted.html_url,
+      createdAt: posted.created_at,
+    },
+    String(posted[by]),
+  );
+};
+
 // gh reads a body from a file, so no length limit or shell quoting touches the text.
 const withBodyFile = async <T>(body: string, work: (file: string) => Promise<T>): Promise<T> => {
   const dir = mkdtempSync(join(tmpdir(), "yok-pr-"));
@@ -384,6 +438,51 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
       const path = `repos/${repo}/pulls/${number}/comments/${id}/replies`;
       return (await gh(["api", path, "-F", `body=@${file}`, "--jq", ".html_url"])).trim();
     });
+  // gh api reads the body from its file and, given fields, sends a POST; -F sends a number and
+  // -f a plain string, so a path starting with @ is never read as a file.
+  const postComment = async (
+    path: string,
+    body: string,
+    fields: readonly string[],
+  ): Promise<string> =>
+    withBodyFile(body, (file) => gh(["api", path, "-F", `body=@${file}`, ...fields]));
+  // An issue comment, since gh pr comment prints only a link and the log needs GitHub's id.
+  const post = async (pr: string, body: string): Promise<PRComment> => {
+    const { repo, number } = await view(pr);
+    return parsePosted(
+      await postComment(`repos/${repo}/issues/${number}/comments`, body, []),
+      "node_id",
+    );
+  };
+  const reply = async (pr: string, commentId: string, body: string): Promise<PRComment> => {
+    const { repo, number } = await view(pr);
+    const path = `repos/${repo}/pulls/${number}/comments/${commentId}/replies`;
+    return parsePosted(await postComment(path, body, []), "id");
+  };
+  // GitHub refuses a file comment on some files; the words then go to the conversation.
+  const startThread = async (pr: string, thread: NewThread): Promise<PRComment> => {
+    const { repo, number } = await view(pr);
+    const path = `repos/${repo}/pulls/${number}/comments`;
+    const place = ["-f", `commit_id=${thread.commit}`, "-f", `path=${thread.path}`];
+    if (thread.line === null) {
+      return postComment(path, thread.body, [...place, "-f", "subject_type=file"]).then(
+        (posted) => parsePosted(posted, "id"),
+        () => post(pr, `On \`${thread.path}\`:\n\n${thread.body}`),
+      );
+    }
+    const side = GH_SIDES[thread.side];
+    const range =
+      thread.startLine === null
+        ? []
+        : ["-F", `start_line=${thread.startLine}`, "-f", `start_side=${side}`];
+    const lines = ["-F", `line=${thread.line}`, "-f", `side=${side}`, ...range];
+    return parsePosted(await postComment(path, thread.body, [...place, ...lines]), "id");
+  };
+  const setResolved = async (threadId: string, resolved: boolean): Promise<void> => {
+    const mutation = resolved ? "resolveReviewThread" : "unresolveReviewThread";
+    const query = `mutation($id: ID!) { ${mutation}(input: { threadId: $id }) { thread { isResolved } } }`;
+    await gh(["api", "graphql", "-f", `query=${query}`, "-f", `id=${threadId}`]);
+  };
   // Every review thread, page by page: resolved threads fill pages too, so one page misses open ones.
   const readThreads = async ({ repo, number }: PullRequest): Promise<PRDiscussion["threads"]> => {
     const [owner, name] = repo.split("/");
@@ -448,6 +547,10 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     view: (pr) => attempt(() => view(pr)),
     comment: (pr, body, replyTo) => attempt(() => comment(pr, body, replyTo)),
     discussion: (pr) => attempt(() => discussion(pr)),
+    startThread: (pr, thread) => attempt(() => startThread(pr, thread)),
+    reply: (pr, commentId, body) => attempt(() => reply(pr, commentId, body)),
+    post: (pr, body) => attempt(() => post(pr, body)),
+    setResolved: (threadId, resolved) => attempt(() => setResolved(threadId, resolved)),
   };
 };
 
@@ -607,6 +710,11 @@ const BbCommentSchema = CommentLinkSchema.extend({
   resolution: z.unknown().nullish(),
 });
 type BbComment = z.infer<typeof BbCommentSchema>;
+
+const notOnBitbucket = async <T>(): Promise<Result<T>> => ({
+  ok: false,
+  error: "not supported on Bitbucket: yok posts from the PR tab to GitHub only",
+});
 
 const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPullRequests => {
   const base = `/repositories/${repo.workspace}/${repo.slug}`;
@@ -803,6 +911,10 @@ const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPull
     view: (pr) => attempt(() => view(pr)),
     comment: (pr, body, replyTo) => attempt(() => comment(pr, body, replyTo)),
     discussion: (pr) => attempt(() => discussion(pr)),
+    startThread: notOnBitbucket,
+    reply: notOnBitbucket,
+    post: notOnBitbucket,
+    setResolved: notOnBitbucket,
   };
 };
 

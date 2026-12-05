@@ -41,6 +41,10 @@ export const fakePullRequests = (
     edit: refuse,
     view,
     comment: refuse,
+    startThread: refuse,
+    reply: refuse,
+    post: refuse,
+    setResolved: refuse,
     discussion: async () =>
       readDiscussion === undefined ? refuse() : { ok: true, value: readDiscussion() },
   };

@@ -6,6 +6,7 @@ import {
   getFiletypeFromFileName,
   parsePatchFiles,
   registerCustomTheme,
+  type SelectedLineRange,
   setLanguageOverride,
 } from "@pierre/diffs";
 import { fetchSignedIn } from "./page-shared.ts";
@@ -14,7 +15,11 @@ import {
   annotateLines,
   createThreadsView,
   el,
+  errorLine,
   loadThreads,
+  pullRequestPath,
+  sendPost,
+  showCodeComments,
   type ThreadAnnotation,
   type ThreadsView,
 } from "./pr-threads.ts";
@@ -201,18 +206,9 @@ const foldButton = (tab: Tab, path: string): HTMLButtonElement => {
   return button;
 };
 
-const commentOnFileButton = (): HTMLButtonElement => {
-  const button = el("button", "btn ghost", "Comment on file");
-  button.type = "button";
-  button.disabled = true;
-  button.title = "Commenting on a file is not available yet";
-  return button;
-};
-
 const readFileAt = async (tab: Tab, commit: string, path: string): Promise<string> => {
   const query = new URLSearchParams({ commit, path });
-  const repo = encodeURIComponent(tab.entry.repo);
-  const res = await fetchSignedIn(`/runs/${tab.runId}/pull-requests/${repo}/file?${query}`);
+  const res = await fetchSignedIn(`${pullRequestPath(tab.runId, tab.entry.repo)}/file?${query}`);
   if (!res.ok) throw new Error(`${path} at ${commit.slice(0, 7)}: ${await res.text()}`);
   return res.text();
 };
@@ -257,9 +253,11 @@ const drawFile = (
     expansionLineCount: 20,
     enableLineSelection: true,
     enableGutterUtility: true,
+    onLineSelectionEnd: (range) => offerLines(tab, fileDiff.name, range),
+    onGutterUtilityClick: (range) => offerLines(tab, fileDiff.name, range),
     loadDiffFiles: (diff) => loadWholeFiles(tab, mergeBase, diff),
     renderHeaderPrefix: (diff) => foldButton(tab, diff.name),
-    renderHeaderMetadata: () => commentOnFileButton(),
+    renderHeaderMetadata: () => commentOnFileButton(tab, fileDiff.name),
     renderAnnotation: (annotation) => annotation.metadata.node,
   });
   tab.files.set(fileDiff.name, { instance, fileDiff, box });
@@ -270,6 +268,164 @@ const drawFile = (
     lineAnnotations: annotateLines(tab.threads, fileDiff.name),
   });
 };
+
+// ---- posting to GitHub as the person
+
+// A file thread has line null; a single line has startLine null.
+type CodePlace = Readonly<{
+  path: string;
+  side: "old" | "new";
+  startLine: number | null;
+  line: number | null;
+}>;
+
+const CHOICES_ID = "prChoices";
+const COMPOSER_ID = "prComposer";
+const SIDES = { deletions: "old", additions: "new" } as const;
+
+// @pierre/diffs reports a picked range but not where it is on screen, so menus open at the pointer.
+const pointer = { x: 0, y: 0 };
+
+const describePlace = (place: CodePlace): string => {
+  if (place.line === null) return place.path;
+  const lines =
+    place.startLine === null ? `line ${place.line}` : `lines ${place.startLine}–${place.line}`;
+  return `${place.path}, ${lines}${place.side === "old" ? " (before the change)" : ""}`;
+};
+
+// The picked lines as they read on their side of the diff, kept in the post's event.
+const readSnippet = async (tab: Tab, place: CodePlace): Promise<string> => {
+  const commit = place.side === "new" ? tab.shown.head : tab.shown.mergeBase;
+  if (place.line === null || commit === null) return "";
+  const text = await readFileAt(tab, commit, place.path).catch(() => "");
+  return text
+    .split("\n")
+    .slice((place.startLine ?? place.line) - 1, place.line)
+    .join("\n");
+};
+
+// The post goes against the head the diff was drawn from, even after someone pushes.
+const startThread = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> =>
+  sendPost(`${pullRequestPath(tab.runId, tab.entry.repo)}/threads`, {
+    ...place,
+    commit: tab.shown.head,
+    body,
+    snippet: await readSnippet(tab, place),
+  });
+
+const openComposer = (tab: Tab, place: CodePlace): void => {
+  document.getElementById(COMPOSER_ID)?.remove();
+  showCodeComments(tab.threads, true);
+  const text = el("textarea");
+  text.setAttribute("aria-label", "Your comment");
+  const error = errorLine();
+  const cancel = el("button", "btn ghost", "Cancel");
+  cancel.type = "button";
+  const send = el("button", "btn primary", "Send");
+  send.type = "submit";
+  const form = el(
+    "form",
+    "composer",
+    el("h3", "", "Comment on GitHub"),
+    el("p", "hint", describePlace(place)),
+    text,
+    error,
+    el("div", "row", cancel, send),
+  );
+  form.id = COMPOSER_ID;
+  cancel.onclick = () => form.remove();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const body = text.value.trim();
+    if (body === "") return;
+    send.disabled = true;
+    const failed = await startThread(tab, place, body);
+    send.disabled = false;
+    if (failed !== null) {
+      error.textContent = failed;
+      return;
+    }
+    form.remove();
+    await loadThreads(tab.threads);
+  };
+  text.onkeydown = (event) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) form.requestSubmit();
+  };
+  form.style.left = `${Math.max(16, Math.min(pointer.x, innerWidth - 376))}px`;
+  form.style.top = `${Math.max(16, Math.min(pointer.y, innerHeight - 240))}px`;
+  document.body.append(form);
+  text.focus();
+};
+
+type Choice = Readonly<{ label: string; act: (tab: Tab, place: CodePlace) => void }>;
+
+// What picked lines and "Comment on file" offer; the button pressed decides who reads the comment.
+const CODE_CHOICES: readonly Choice[] = [{ label: "Comment on GitHub", act: openComposer }];
+
+const closeChoices = (): void => document.getElementById(CHOICES_ID)?.remove();
+
+const offerChoices = (tab: Tab, place: CodePlace): void => {
+  closeChoices();
+  const buttons = CODE_CHOICES.map(({ label, act }) => {
+    const button = el("button", "", label);
+    button.type = "button";
+    button.setAttribute("role", "menuitem");
+    button.onclick = () => {
+      closeChoices();
+      act(tab, place);
+    };
+    return button;
+  });
+  const menu = el("div", "selbar", ...buttons);
+  menu.id = CHOICES_ID;
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", describePlace(place));
+  menu.style.left = `${pointer.x}px`;
+  menu.style.top = `${pointer.y}px`;
+  document.body.append(menu);
+  buttons[0]?.focus();
+};
+
+// A drag can run upward, so the range's ends come in either order.
+const offerLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
+  if (range === null) return;
+  const first = Math.min(range.start, range.end);
+  const line = Math.max(range.start, range.end);
+  const side = SIDES[range.side ?? "additions"];
+  offerChoices(tab, { path, side, startLine: first === line ? null : first, line });
+};
+
+const commentOnFileButton = (tab: Tab, path: string): HTMLButtonElement => {
+  const button = el("button", "btn ghost", "Comment on file");
+  button.type = "button";
+  button.onclick = () => offerChoices(tab, { path, side: "new", startLine: null, line: null });
+  return button;
+};
+
+// Capture phase: @pierre/diffs reports a selection from its own pointerup on document, which a
+// bubbling listener would follow, opening the menu where the press before was.
+document.addEventListener(
+  "pointerup",
+  (event) => {
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+  },
+  true,
+);
+// The menu closes on a press anywhere outside it; composedPath reaches into the diff's shadow root.
+document.addEventListener(
+  "pointerdown",
+  (event) => {
+    const menu = document.getElementById(CHOICES_ID);
+    if (menu !== null && !event.composedPath().includes(menu)) menu.remove();
+  },
+  true,
+);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  closeChoices();
+  document.getElementById(COMPOSER_ID)?.remove();
+});
 
 // ---- the top bar
 

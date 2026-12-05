@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
   Event,
+  Exec,
   IPullRequests,
   IStorage,
   PRComment,
@@ -11,8 +12,10 @@ import type {
   PullRequest,
   WorkflowRun,
 } from "@yok/sdk";
-import { emitRunEvent, execWithTimeout, noopLogger } from "@yok/sdk";
+import { emitRunEvent, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
+import { Hono } from "hono";
+import type { Vars } from "./api.ts";
 import {
   ALPHA_A_TS,
   alphaOrigin,
@@ -24,6 +27,7 @@ import {
   seedRun,
   writeTree,
 } from "./fake-host.ts";
+import type { Caller } from "./identity.ts";
 import {
   type PullRequestDeps,
   parseNumstat,
@@ -577,5 +581,320 @@ describe("GET /runs/:id/pull-requests/:repo/threads", () => {
     await Promise.all([racing.get(), racing.get()]);
     const ids = loggedIds(await racing.commentEvents());
     expect([...ids].sort()).toEqual(["11", "12", "21", "IC_1", "PRR_1"]);
+  });
+});
+
+describe("posting to GitHub", () => {
+  const H1 = "1".repeat(40);
+  const H2 = "2".repeat(40);
+  const PR_URL = "https://github.com/o/r/pull/7";
+  const AT = "2026-12-04T10:00:00Z";
+  const GH_PR = {
+    number: 7,
+    url: PR_URL,
+    state: "OPEN",
+    title: "T",
+    body: "",
+    headRefName: "feat",
+    baseRefName: "main",
+    headRefOid: H2,
+    isDraft: false,
+    isCrossRepository: false,
+  };
+  const posted = (id: number, body: string) => ({
+    id,
+    node_id: `IC_${id}`,
+    user: { login: "pat" },
+    author_association: "MEMBER",
+    body,
+    html_url: `${PR_URL}#discussion_r${id}`,
+    created_at: AT,
+  });
+  // GitHub's read of PR 7: one review thread whose first comment is 901
+  const threadsPage = {
+    data: {
+      repository: {
+        pullRequest: {
+          reviewThreads: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [
+              {
+                id: "PRRT_1",
+                isResolved: false,
+                isOutdated: false,
+                path: "src/a.ts",
+                line: 12,
+                originalStartLine: null,
+                originalLine: 12,
+                diffSide: "RIGHT",
+                subjectType: "LINE",
+                comments: {
+                  pageInfo: { hasNextPage: false },
+                  nodes: [
+                    {
+                      databaseId: 901,
+                      author: { login: "pat" },
+                      authorAssociation: "MEMBER",
+                      body: "Rename this",
+                      url: `${PR_URL}#discussion_r901`,
+                      createdAt: AT,
+                      originalCommit: { oid: H1 },
+                      diffHunk: "@@ -10,3 +10,3 @@\n a\n b\n+const a = 1;",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+
+  type Options = Readonly<{
+    gated: boolean;
+    github?: { id: number; login: string; token?: string } | null;
+    hostName?: IPullRequests["name"];
+    refuse?: boolean;
+  }>;
+
+  // Run r1 with app's PR 7 pinned at H2, behind a middleware that signs in u1 (unless github is
+  // null and the server is ungated); gh is a fake that records every call it is given.
+  const postSetup = async (options: Options) => {
+    const storage = memoryStorage();
+    const cwd = tempDir("run");
+    const folder = tempDir("app");
+    await seedPullRequestRun(storage, runRecord("r1", cwd, "r1"), { app: folder }, [
+      ["app", PR_URL],
+    ]);
+    const pinned = await emitRunEvent(
+      { id: "r1", cwd, name: "r1" },
+      {
+        type: "pull-request.pinned",
+        source: "viewer",
+        payload: { repo: "app", url: PR_URL, mergeBase: H1, head: H2 },
+      },
+      storage,
+    );
+    if (!pinned.ok) throw new Error(pinned.error);
+    const calls: string[] = [];
+    const exec: Exec = async (_command, args) => {
+      const joined = args.join(" ");
+      calls.push(joined);
+      const answer = (reply: unknown) => ({ code: 0, stdout: JSON.stringify(reply), stderr: "" });
+      if (args[0] === "pr") {
+        return answer(joined.includes("comments,reviews") ? { comments: [], reviews: [] } : GH_PR);
+      }
+      if (joined.includes("query=query")) return answer(threadsPage);
+      if (args[1] === "graphql") return answer({ data: {} });
+      if (options.refuse === true) {
+        return { code: 1, stdout: "", stderr: "gh: Validation Failed (HTTP 422)" };
+      }
+      return answer(
+        args[1]?.endsWith("/replies") ? posted(903, "Thanks") : posted(901, "Rename this"),
+      );
+    };
+    const envs: (Record<string, string> | undefined)[] = [];
+    const { host } = fakeHost("");
+    const deps: PullRequestDeps = {
+      log: noopLogger,
+      providerFor: () => claudeOver(host),
+      host,
+      now: () => new Date(),
+      storage,
+      stopping: new AbortController().signal,
+      openInEditor: () => ({ ok: true, value: null }),
+      gitHost: async (dir, env) => {
+        envs.push(env);
+        if (options.hostName === "bitbucket")
+          return { ok: true, value: fakePullRequests([], "bitbucket") };
+        return openGitHost(dir, { exec, env: {} });
+      },
+      gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
+      gated: options.gated,
+    };
+    const github =
+      options.github === undefined ? { id: 1, login: "u1", token: "tok-u1" } : options.github;
+    const caller: Caller | undefined =
+      github === null && !options.gated
+        ? undefined
+        : {
+            userId: "u1",
+            via: "cookie",
+            user: { name: "U", email: "", accounts: github === null ? {} : { github } },
+          };
+    const app = new Hono<{ Variables: Vars }>()
+      .use(async (c, next) => {
+        c.set("caller", caller);
+        await next();
+      })
+      .route("/", pullRequestRoutes(deps));
+    const post = (path: string, body: unknown) =>
+      app.request(`/runs/r1/pull-requests/app${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const commentEvents = async (): Promise<readonly Event[]> =>
+      (await storage.runs.readEvents("r1")).filter((event) =>
+        event.type.startsWith("artifact.comment."),
+      );
+    const posts = () =>
+      calls.filter((call) => !call.startsWith("pr ") && !call.includes("query=query"));
+    return { app, storage, post, calls, posts, envs, commentEvents };
+  };
+
+  const LINE_THREAD = {
+    path: "src/a.ts",
+    commit: H1,
+    side: "new",
+    startLine: null,
+    line: 12,
+    body: "Rename this",
+    snippet: "const a = 1;",
+  };
+
+  test("SC9307: a gated server posts a line thread as the signed-in person, against the commit they saw, and logs it once", async () => {
+    const { app, storage, post, calls, envs, commentEvents } = await postSetup({ gated: true });
+
+    const res = await post("/threads", LINE_THREAD);
+
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { comment: PRComment }).comment.id).toBe("901");
+    expect(envs).toEqual([{ GH_TOKEN: "tok-u1", GITHUB_TOKEN: "tok-u1" }]);
+    expect(calls.find((call) => call.startsWith("api repos/o/r/pulls/7/comments"))).toContain(
+      `-f commit_id=${H1}`,
+    );
+    const events = await commentEvents();
+    expect(events.map((event) => [event.type, event.payload])).toEqual([
+      [
+        "artifact.comment.added",
+        {
+          comments: [
+            {
+              id: "901",
+              kind: "comment",
+              platform: "github",
+              audience: "team",
+              file: PR_URL,
+              userId: "u1",
+              url: `${PR_URL}#discussion_r901`,
+              author: "pat",
+              createdAt: AT,
+              anchor: {
+                repo: "app",
+                path: "src/a.ts",
+                side: "new",
+                startLine: 12,
+                endLine: 12,
+                commit: H1,
+                snippet: "const a = 1;",
+              },
+            },
+          ],
+        },
+      ],
+    ]);
+    expect(await storage.comments.list("r1")).toEqual([]);
+
+    expect((await app.request("/runs/r1/pull-requests/app/threads")).status).toBe(200);
+    expect(await commentEvents()).toHaveLength(1);
+  });
+
+  test.each<[string, NonNullable<Options["github"]> | null]>([
+    ["no GitHub account", null],
+    ["a GitHub account with no token", { id: 1, login: "u1" }],
+  ])(
+    "SC9308: a gated server refuses a caller with %s, without gh or an event",
+    async (_l, github) => {
+      const { post, calls, envs, commentEvents } = await postSetup({ gated: true, github });
+      const replies = await Promise.all([
+        post("/threads", LINE_THREAD),
+        post("/comments/55/replies", { body: "Thanks" }),
+        post("/comments", { body: "Looks good" }),
+        post("/threads/PRRT_1/resolve", { resolved: true }),
+      ]);
+      for (const res of replies) {
+        expect(res.status).toBe(403);
+        expect(await res.text()).toBe("connect your GitHub account to post");
+      }
+      expect(envs).toEqual([]);
+      expect(calls).toEqual([]);
+      expect(await commentEvents()).toEqual([]);
+    },
+  );
+
+  test("SC9309: an ungated server posts with its own gh login and logs no userId", async () => {
+    const { post, envs, commentEvents } = await postSetup({ gated: false, github: null });
+
+    const res = await post("/comments", { body: "Looks good" });
+
+    expect(res.status).toBe(201);
+    expect(envs).toEqual([undefined]);
+    const [event] = await commentEvents();
+    expect(event?.payload).toEqual({
+      comments: [
+        {
+          id: "IC_901",
+          kind: "global",
+          platform: "github",
+          audience: "team",
+          file: PR_URL,
+          url: `${PR_URL}#discussion_r901`,
+          author: "pat",
+          createdAt: AT,
+        },
+      ],
+    });
+  });
+
+  test("SC9310: replies log a replied event, resolving logs nothing, and bad input, refusals and Bitbucket get clear answers", async () => {
+    const a = await postSetup({ gated: true });
+    const replied = await a.post("/comments/55/replies", { body: "Thanks" });
+    expect(replied.status).toBe(201);
+    expect((await a.commentEvents()).map((event) => [event.type, event.payload])).toEqual([
+      [
+        "artifact.comment.replied",
+        {
+          id: "903",
+          by: "user",
+          platform: "github",
+          audience: "team",
+          file: PR_URL,
+          userId: "u1",
+          url: `${PR_URL}#discussion_r903`,
+          author: "pat",
+          createdAt: AT,
+        },
+      ],
+    ]);
+
+    const b = await postSetup({ gated: true });
+    const resolved = await b.post("/threads/PRRT_1/resolve", { resolved: true });
+    expect(resolved.status).toBe(200);
+    expect(await resolved.json()).toEqual({ resolved: true });
+    expect(b.posts()).toEqual([expect.stringMatching(/resolveReviewThread.* -f id=PRRT_1$/s)]);
+    expect(b.posts()[0]).not.toContain("unresolveReviewThread");
+    expect(await b.commentEvents()).toEqual([]);
+
+    const bad = await postSetup({ gated: true });
+    const refused = await Promise.all([
+      bad.post("/comments/abc/replies", { body: "Thanks" }),
+      bad.post("/comments", { body: "  " }),
+      bad.post("/threads", { ...LINE_THREAD, commit: "abc" }),
+    ]);
+    expect(refused.map((res) => res.status)).toEqual([400, 400, 400]);
+    expect(bad.posts()).toEqual([]);
+
+    const f = await postSetup({ gated: true, refuse: true });
+    const failed = await f.post("/threads", LINE_THREAD);
+    expect(failed.status).toBe(502);
+    expect(await failed.text()).toContain("HTTP 422");
+    expect(await f.commentEvents()).toEqual([]);
+
+    const g = await postSetup({ gated: true, hostName: "bitbucket" });
+    const bitbucket = await g.post("/comments", { body: "Looks good" });
+    expect(bitbucket.status).toBe(404);
+    expect(await bitbucket.text()).toBe("pull requests are shown for GitHub only");
   });
 });

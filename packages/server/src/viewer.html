@@ -184,6 +184,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .composer { position: fixed; z-index: 21; width: min(360px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .composer h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .composer textarea { width: 100%; min-height: 76px; resize: vertical; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 7px 9px; font-size: 13.5px; }
+.composer > .hint { margin: 0; overflow-wrap: anywhere; }
 .composer .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 .composer .row .hint { margin-right: auto; }
 .toast { position: fixed; z-index: 30; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 9px; font-size: 13px; box-shadow: var(--shadow); max-width: calc(100vw - 32px); }
@@ -447,6 +448,8 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 .card.thread .md img { max-width: 100%; }
 .card.thread .msg { gap: 6px; margin: 4px -12px 0; padding: 10px 12px 6px; border-left: 0; border-top: 1px solid var(--line); }
 .card-foot { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); margin: 2px -12px -10px; padding: 8px 12px; }
+.reply-box { display: flex; flex-direction: column; gap: 4px; margin: 4px -12px 0; padding: 10px 12px 0; border-top: 1px solid var(--line); }
+.reply-box input { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 7px; padding: 7px 10px; font: inherit; }
 .snippet { margin: 0; padding: 8px; overflow-x: auto; white-space: pre; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; font: 11px/1.5 var(--mono); }
 .no-code-comments :is(.pr-threads, .file-threads) { display: none; }
 </style>

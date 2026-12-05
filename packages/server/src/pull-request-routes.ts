@@ -6,6 +6,7 @@ import type {
   Event,
   Exec,
   IPullRequests,
+  NewThread,
   PRComment,
   PRDiscussion,
   PullRequest,
@@ -13,12 +14,13 @@ import type {
   Result,
   State,
 } from "@yok/sdk";
-import { emitRunEvent } from "@yok/sdk";
+import { emitRunEvent, NewThreadSchema } from "@yok/sdk";
+import { personEnv } from "@yok/sdk/internal";
 import { type Context, Hono } from "hono";
 import * as z from "zod";
 import type { Vars } from "./api.ts";
 import { readStateOrNull } from "./delivery.ts";
-import { type ReadyRun, requireReadyRun, type ViewerDeps } from "./viewer.ts";
+import { logEvent, type ReadyRun, requireReadyRun, type ViewerDeps } from "./viewer.ts";
 
 export type PullRequestDeps = ViewerDeps &
   Readonly<{
@@ -26,6 +28,7 @@ export type PullRequestDeps = ViewerDeps &
     gitHost: (cwd: string, env?: Record<string, string>) => Promise<Result<IPullRequests>>;
     // runs git in a repository's folder
     gitExec: Exec;
+    // SERVER_DOMAIN was set when the server started: posts go out only as the signed-in person
     gated: boolean;
   }>;
 
@@ -248,7 +251,14 @@ const anchorThread = (repo: string, thread: PRThread) => {
   return { repo, path, side: thread.side, startLine, endLine, commit, snippet };
 };
 type ThreadAnchor = ReturnType<typeof anchorThread>;
-type GitHubEntry = Readonly<{ id: string; author: string; createdAt: string; url?: string }>;
+// userId is the yok user who posted the comment from the PR tab
+type GitHubEntry = Readonly<{
+  id: string;
+  author: string;
+  createdAt: string;
+  url?: string;
+  userId?: string;
+}>;
 
 const describeGitHubComment = (
   place: PullRequestPlace,
@@ -262,6 +272,7 @@ const describeGitHubComment = (
   author: comment.author,
   createdAt: comment.createdAt,
   ...(comment.url === undefined ? {} : { url: comment.url }),
+  ...(comment.userId === undefined ? {} : { userId: comment.userId }),
   ...(anchor === undefined ? {} : { anchor }),
 });
 
@@ -287,7 +298,7 @@ const addedEvent = (
 const repliedEvent = (
   place: PullRequestPlace,
   comment: GitHubEntry,
-  anchor: ThreadAnchor,
+  anchor?: ThreadAnchor,
 ): EmitInput => ({
   type: "artifact.comment.replied",
   source: "viewer",
@@ -335,11 +346,66 @@ export const logGitHubComments = async (
   }
 };
 
-// createRoot (server.ts) puts hostGuard and requireCaller in front of these routes.
+const PostSchema = z.strictObject({ body: z.string().trim().min(1) });
+const ThreadPostSchema = NewThreadSchema.extend({ snippet: z.string() });
+const ResolveSchema = z.strictObject({ resolved: z.boolean() });
+const GITHUB_COMMENT_ID = /^\d+$/;
+
+// Who a post goes out as: env is laid over the server's own, and is absent for its gh login.
+type Poster = Readonly<{ userId?: string; env?: Record<string, string> }>;
+
+// A gated server posts only with the caller's own token, never its own gh login (ADR 0052); an
+// ungated server is one person's and posts with its gh login. null: the caller has no token.
+const findPoster = (c: Context<{ Variables: Vars }>, gated: boolean): Poster | null => {
+  const caller = c.get("caller");
+  const who = caller === undefined ? {} : { userId: caller.userId };
+  if (!gated) return who;
+  const token = caller?.user.accounts.github?.token;
+  return token === undefined ? null : { ...who, env: personEnv({}, token) };
+};
+
+type PostTarget = Readonly<{
+  page: ReadyRun;
+  place: PullRequestPlace;
+  host: IPullRequests;
+  userId?: string;
+}>;
+
+// The picked pull request's host, opened as the poster, or the reply that refuses the post.
+const openPostTarget = async (
+  c: Context<{ Variables: Vars }>,
+  deps: PullRequestDeps,
+): Promise<PostTarget | Response> => {
+  const page = await requireReadyRun(c, deps);
+  if (page instanceof Response) return page;
+  const poster = findPoster(c, deps.gated);
+  if (poster === null) return c.text("connect your GitHub account to post", 403);
+  const entry = (await listPullRequests(deps, page)).find((pr) => pr.repo === c.req.param("repo"));
+  if (entry === undefined) return c.text("not found", 404);
+  const host = unwrap(await deps.gitHost(page.run.cwd, poster.env));
+  if (host.name !== "github") return c.text(GITHUB_ONLY, 404);
+  const place = { repo: entry.repo, url: entry.url };
+  return { page, place, host, ...(poster.userId === undefined ? {} : { userId: poster.userId }) };
+};
+
+const byPoster = (target: PostTarget, comment: PRComment): GitHubEntry => ({
+  ...comment,
+  ...(target.userId === undefined ? {} : { userId: target.userId }),
+});
+
+// The new thread's place as its lines read at the commit the person saw, or its whole file.
+const anchorNewThread = (repo: string, thread: NewThread, snippet: string): ThreadAnchor => {
+  const { path, commit, side, startLine, line } = thread;
+  if (line === null) return { repo, path, commit };
+  return { repo, path, side, startLine: startLine ?? line, endLine: line, commit, snippet };
+};
+
+// createRoot (server.ts) puts hostGuard and requireCaller in front of these routes. A post is
+// logged only after GitHub stores it, so the log never names a comment that does not exist.
 export const pullRequestRoutes = (deps: PullRequestDeps) =>
   new Hono<{ Variables: Vars }>()
     .onError((error, c) => {
-      deps.log.warn({ err: error, path: c.req.path }, "reading a pull request failed");
+      deps.log.warn({ err: error, path: c.req.path }, "a pull request call failed");
       return c.text(error.message, 502);
     })
     .get("/runs/:id/pull-requests", async (c) => {
@@ -405,4 +471,51 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const discussion = markOutdated(unwrap(await found.host.discussion(pin.url)), pin.head);
       await logGitHubComments(deps, found.page, { repo, url: pin.url }, discussion);
       return c.json(renderDiscussion(discussion));
+    })
+    .post("/runs/:id/pull-requests/:repo/threads", async (c) => {
+      const target = await openPostTarget(c, deps);
+      if (target instanceof Response) return target;
+      const parsed = ThreadPostSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.text("invalid thread", 400);
+      const { snippet, ...thread } = parsed.data;
+      const comment = unwrap(await target.host.startThread(target.place.url, thread));
+      const anchor = anchorNewThread(target.place.repo, thread, snippet);
+      await logEvent(
+        deps,
+        target.page,
+        addedEvent(target.place, byPoster(target, comment), anchor),
+      );
+      return c.json({ comment }, 201);
+    })
+    .post("/runs/:id/pull-requests/:repo/comments/:commentId/replies", async (c) => {
+      const target = await openPostTarget(c, deps);
+      if (target instanceof Response) return target;
+      const parsed = PostSchema.safeParse(await c.req.json().catch(() => null));
+      const commentId = c.req.param("commentId");
+      if (!parsed.success || !GITHUB_COMMENT_ID.test(commentId)) {
+        return c.text("invalid reply", 400);
+      }
+      const comment = unwrap(
+        await target.host.reply(target.place.url, commentId, parsed.data.body),
+      );
+      await logEvent(deps, target.page, repliedEvent(target.place, byPoster(target, comment)));
+      return c.json({ comment }, 201);
+    })
+    .post("/runs/:id/pull-requests/:repo/comments", async (c) => {
+      const target = await openPostTarget(c, deps);
+      if (target instanceof Response) return target;
+      const parsed = PostSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.text("invalid comment", 400);
+      const comment = unwrap(await target.host.post(target.place.url, parsed.data.body));
+      await logEvent(deps, target.page, addedEvent(target.place, byPoster(target, comment)));
+      return c.json({ comment }, 201);
+    })
+    .post("/runs/:id/pull-requests/:repo/threads/:threadId/resolve", async (c) => {
+      const target = await openPostTarget(c, deps);
+      if (target instanceof Response) return target;
+      const parsed = ResolveSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.text("invalid resolve", 400);
+      const { resolved } = parsed.data;
+      unwrap(await target.host.setResolved(c.req.param("threadId"), resolved));
+      return c.json({ resolved });
     });

@@ -10,6 +10,7 @@ import {
   callBitbucket,
   checkoutPullRequest,
   type IPullRequests,
+  type NewThread,
   openGitHost,
   openGitHostForUrl,
   type PullRequest,
@@ -831,6 +832,173 @@ describe("GitHub discussion", () => {
   });
 });
 
+describe("GitHub posting", () => {
+  const H1 = "1".repeat(40);
+  const H2 = "2".repeat(40);
+  const AT = "2026-12-04T10:00:00Z";
+  const posted = (id: number, body: string) => ({
+    id,
+    node_id: `IC_${id}`,
+    user: { login: "pat" },
+    author_association: "MEMBER",
+    body,
+    html_url: `https://github.com/o/r/pull/7#discussion_r${id}`,
+    created_at: AT,
+  });
+  type Call = Readonly<{ args: string; body: string | null }>;
+  // gh answering pr view with PR 7 at H2 and each api call with reply(path, args); a reply of
+  // null exits 1 with GitHub's refusal. Each call's body file is read while it still exists.
+  const openPoster = async (
+    reply: (path: string, args: string) => object | null,
+    refusal = "gh: Validation Failed (HTTP 422)",
+  ) => {
+    const calls: Call[] = [];
+    const exec = async (_command: string, args: readonly string[]) => {
+      if (args[0] === "pr") {
+        return { code: 0, stdout: JSON.stringify({ ...GH_PR_7, headRefOid: H2 }), stderr: "" };
+      }
+      const file = args.find((arg) => arg.startsWith("body=@"))?.slice("body=@".length);
+      calls.push({
+        args: args.join(" "),
+        body: file === undefined ? null : readFileSync(file, "utf8"),
+      });
+      const answer = reply(args[1] ?? "", args.join(" "));
+      if (answer === null) return { code: 1, stdout: "", stderr: refusal };
+      return { code: 0, stdout: JSON.stringify(answer), stderr: "" };
+    };
+    const host = await openGitHost(makeRepo(""), { exec });
+    if (!host.ok) throw new Error(host.error);
+    return { host: host.value, calls };
+  };
+  const thread = (fields: Partial<NewThread>): NewThread => ({
+    path: "src/a.ts",
+    commit: H1,
+    side: "new",
+    startLine: null,
+    line: 12,
+    body: "Rename this",
+    ...fields,
+  });
+  const BODY = /-F body=@\S+/;
+
+  test.each<[string, Partial<NewThread>, RegExp]>([
+    [
+      "a new-side line",
+      {},
+      /^api repos\/o\/r\/pulls\/7\/comments -F body=@\S+ -f commit_id=1{40} -f path=src\/a\.ts -F line=12 -f side=RIGHT$/,
+    ],
+    [
+      "an old-side range",
+      { side: "old", startLine: 3, line: 5 },
+      /^api repos\/o\/r\/pulls\/7\/comments -F body=@\S+ -f commit_id=1{40} -f path=src\/a\.ts -F line=5 -f side=LEFT -F start_line=3 -f start_side=LEFT$/,
+    ],
+    [
+      "a whole file",
+      { line: null },
+      /^api repos\/o\/r\/pulls\/7\/comments -F body=@\S+ -f commit_id=1{40} -f path=src\/a\.ts -f subject_type=file$/,
+    ],
+  ])(
+    "SC9301: startThread on %s posts the words as typed against the commit given",
+    async (_l, fields, call) => {
+      const { host, calls } = await openPoster(() => posted(901, "Rename this"));
+      const started = await host.startThread("7", thread(fields));
+      if (!started.ok) throw new Error(started.error);
+      expect(calls).toEqual([{ args: expect.stringMatching(call), body: "Rename this" }]);
+      expect(calls[0]?.args).not.toContain(H2);
+      expect(started.value).toEqual({
+        id: "901",
+        author: "pat",
+        trusted: true,
+        byYok: false,
+        body: "Rename this",
+        url: "https://github.com/o/r/pull/7#discussion_r901",
+        createdAt: AT,
+      });
+    },
+  );
+
+  test("SC9302: a refused file thread becomes a conversation comment naming the file; a refused line thread fails with GitHub's words", async () => {
+    const file = await openPoster((path, args) => {
+      if (args.includes("subject_type=file")) return null;
+      return path === "repos/o/r/issues/7/comments" ? posted(902, "") : null;
+    });
+    const fallback = await file.host.startThread("7", thread({ line: null }));
+    if (!fallback.ok) throw new Error(fallback.error);
+    expect(file.calls[1]?.args).toMatch(/^api repos\/o\/r\/issues\/7\/comments -F body=@\S+$/);
+    expect(file.calls[1]?.body).toBe("On `src/a.ts`:\n\nRename this");
+    expect(fallback.value.id).toBe("IC_902");
+
+    const line = await openPoster((path) =>
+      path === "repos/o/r/issues/7/comments" ? posted(902, "") : null,
+    );
+    const refused = await line.host.startThread("7", thread({}));
+    if (refused.ok) throw new Error("expected a failure");
+    expect(refused.error).toContain("HTTP 422");
+    expect(line.calls.map((call) => call.args).join("\n")).not.toContain("issues");
+  });
+
+  test("SC9303: reply and post send the words as typed to the replies and issue-comments endpoints", async () => {
+    const { host, calls } = await openPoster((path) =>
+      path.endsWith("/replies") ? posted(903, "Thanks") : posted(904, "Looks good"),
+    );
+    const replied = await host.reply("7", "55", "Thanks");
+    const said = await host.post("7", "Looks good");
+    if (!replied.ok || !said.ok) throw new Error("expected both to post");
+    expect(calls).toEqual([
+      {
+        args: expect.stringMatching(
+          /^api repos\/o\/r\/pulls\/7\/comments\/55\/replies -F body=@\S+$/,
+        ),
+        body: "Thanks",
+      },
+      {
+        args: expect.stringMatching(/^api repos\/o\/r\/issues\/7\/comments -F body=@\S+$/),
+        body: "Looks good",
+      },
+    ]);
+    expect(calls.every((call) => BODY.test(call.args))).toBe(true);
+    expect(replied.value.id).toBe("903");
+    expect(said.value.id).toBe("IC_904");
+  });
+
+  test("SC9304: setResolved runs GitHub's resolve and unresolve mutations, and fails with GitHub's words", async () => {
+    let refuse = false;
+    const { host, calls } = await openPoster(
+      () => (refuse ? null : { data: {} }),
+      "GraphQL: Could not resolve to a node with the global id of 'PRRT_1'",
+    );
+    expect(await host.setResolved("PRRT_1", true)).toEqual({ ok: true, value: undefined });
+    expect(await host.setResolved("PRRT_1", false)).toEqual({ ok: true, value: undefined });
+    expect(calls[0]?.args).toMatch(
+      /^api graphql -f query=mutation.*resolveReviewThread.* -f id=PRRT_1$/s,
+    );
+    expect(calls[0]?.args).not.toContain("unresolveReviewThread");
+    expect(calls[1]?.args).toContain("unresolveReviewThread");
+
+    refuse = true;
+    const failed = await host.setResolved("PRRT_1", true);
+    if (failed.ok) throw new Error("expected a failure");
+    expect(failed.error).toContain("Could not resolve to a node");
+  });
+
+  test("SC9305: Bitbucket refuses every PR-tab post without a request", async () => {
+    const { host, sent } = await openBitbucket(() => ({}));
+    const results = await Promise.all([
+      host.startThread("5", thread({})),
+      host.reply("5", "55", "Thanks"),
+      host.post("5", "Looks good"),
+      host.setResolved("PRRT_1", true),
+    ]);
+    for (const result of results) {
+      expect(result).toEqual({
+        ok: false,
+        error: expect.stringContaining("not supported on Bitbucket"),
+      });
+    }
+    expect(sent).toHaveLength(0);
+  });
+});
+
 describe("Bitbucket discussion", () => {
   const MEMBER = { uuid: "{m}", display_name: "Mia", nickname: "mia" };
   const STRANGER = { uuid: "{s}", display_name: "Stan", nickname: "stan" };
@@ -1011,6 +1179,10 @@ describe("conflicts and checkout through git", () => {
       edit: fail,
       comment: fail,
       discussion: fail,
+      startThread: fail,
+      reply: fail,
+      post: fail,
+      setResolved: fail,
       view: async (branch) => ({
         ok: true,
         value: {

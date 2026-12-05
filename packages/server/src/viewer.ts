@@ -318,7 +318,11 @@ const OpenSchema = z.strictObject({
   line: z.number().int().positive().optional(),
 });
 
-const logEvent = async (deps: ViewerDeps, page: ReadyRun, event: EmitInput): Promise<void> => {
+export const logEvent = async (
+  deps: ViewerDeps,
+  page: ReadyRun,
+  event: EmitInput,
+): Promise<void> => {
   const { id, cwd } = page.run;
   const logged = await emitRunEvent({ id, cwd, name: basename(page.runDir) }, event, deps.storage);
   if (!logged.ok) deps.log.error({ runId: id, error: logged.error }, "comment event not logged");

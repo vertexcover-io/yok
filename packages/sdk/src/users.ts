@@ -71,19 +71,27 @@ const authorEnv = ({ id, login }: NonNullable<Accounts["github"]>): Record<strin
   };
 };
 
+// GitHub as one person: their token under both keys gh and git read, or both empty for none.
+// Set, never dropped, because this env is laid over a process env that may hold either key.
+export const personEnv = (
+  env: Readonly<Record<string, string>>,
+  token: string | undefined,
+): Record<string, string> => {
+  const { GH_TOKEN: _gh, GITHUB_TOKEN: _github, ...rest } = env;
+  return { ...rest, GH_TOKEN: token ?? "", GITHUB_TOKEN: token ?? "" };
+};
+
 // What an owned run's session sees of GitHub: its owner's token and name, or nothing at all,
-// never the server's own gh login. Both token keys are always set, empty without a token,
-// because the session's env is laid over the server's own, which may export either.
+// never the server's own gh login.
 export const ownerEnv = (
   env: Readonly<Record<string, string>>,
   home: string,
   owner: User | undefined,
 ): Record<string, string> => {
-  const { GH_TOKEN: _gh, GITHUB_TOKEN: _github, ...rest } = env;
   const github = owner?.accounts.github;
   const token = github?.token;
   return {
-    ...rest,
+    ...personEnv(env, token),
     GH_CONFIG_DIR: join(home, "gh-owned"),
     GH_PROMPT_DISABLED: "1",
     GIT_TERMINAL_PROMPT: "0",
@@ -92,8 +100,6 @@ export const ownerEnv = (
     GIT_ASKPASS: "",
     SSH_ASKPASS: "",
     ...gitConfigEnv(ISOLATED_GIT),
-    ...(github === undefined || token === undefined
-      ? { GH_TOKEN: "", GITHUB_TOKEN: "" }
-      : { GH_TOKEN: token, GITHUB_TOKEN: token, ...authorEnv(github) }),
+    ...(github === undefined || token === undefined ? {} : authorEnv(github)),
   };
 };

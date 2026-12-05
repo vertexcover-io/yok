@@ -67,6 +67,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "NOTIFIER_SUBSCRIBER",
   "NOT_FOUND",
   "NameSchema",
+  "NewThreadSchema",
   "NodeIteratedEvent",
   "NodeRunSchema",
   "NodeStartedEvent",

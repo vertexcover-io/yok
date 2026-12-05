@@ -64,6 +64,30 @@ export const el = <K extends keyof HTMLElementTagNameMap>(
   return node;
 };
 
+export const pullRequestPath = (runId: string, repo: string): string =>
+  `/runs/${encodeURIComponent(runId)}/pull-requests/${encodeURIComponent(repo)}`;
+
+export const errorLine = (): HTMLParagraphElement => {
+  const line = el("p", "send-error");
+  line.setAttribute("role", "alert");
+  return line;
+};
+
+// null when the post went out; otherwise the words to show, GitHub's own when it refused.
+export const sendPost = async (url: string, body: unknown): Promise<string | null> => {
+  try {
+    const res = await fetchSignedIn(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return null;
+    return (await res.text()) || `the server answered ${res.status}`;
+  } catch {
+    return "the yok server did not answer; press Send again";
+  }
+};
+
 const byPlace = (a: ShownThread, b: ShownThread): number =>
   a.path === b.path ? (a.originalLine ?? 0) - (b.originalLine ?? 0) : a.path.localeCompare(b.path);
 
@@ -146,24 +170,66 @@ const drawByline = (comment: Readonly<{ author: string; createdAt: string }>): H
   return el("span", "byline", avatar, el("span", "who", comment.author), when);
 };
 
-// GitHub resolves review threads only. The button is wired when posting comes.
-const drawResolveFoot = (thread: ShownThread): HTMLElement => {
-  const button = el("button", "btn", thread.resolved ? "Unresolve" : "Resolve comment");
-  button.type = "button";
-  button.disabled = true;
-  const note = thread.resolved ? [el("span", "hint", "Resolved")] : [];
-  return el("div", "card-foot", button, ...note);
+// The full-width box under a GitHub card. replyTo is the id of the comment that opened a review
+// thread; null answers a whole-PR comment with a new conversation comment, since GitHub has no
+// replies there.
+const drawReplyBox = (view: ThreadsView, replyTo: string | null): HTMLFormElement => {
+  const input = el("input");
+  input.placeholder = "Write a reply";
+  input.setAttribute("aria-label", "Write a reply");
+  const error = errorLine();
+  const form = el("form", "reply-box", input, error);
+  const base = pullRequestPath(view.runId, view.repo);
+  const url =
+    replyTo === null
+      ? `${base}/comments`
+      : `${base}/comments/${encodeURIComponent(replyTo)}/replies`;
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const body = input.value.trim();
+    if (body === "") return;
+    input.disabled = true;
+    const failed = await sendPost(url, { body });
+    input.disabled = false;
+    if (failed !== null) {
+      error.textContent = failed;
+      return;
+    }
+    await loadThreads(view);
+  };
+  return form;
 };
 
-// A resolved thread folds to its author line.
+// GitHub resolves review threads only.
+const drawResolveFoot = (view: ThreadsView, thread: ShownThread): HTMLElement => {
+  const button = el("button", "btn", thread.resolved ? "Unresolve" : "Resolve comment");
+  button.type = "button";
+  const error = errorLine();
+  button.onclick = async () => {
+    button.disabled = true;
+    const url = `${pullRequestPath(view.runId, view.repo)}/threads/${encodeURIComponent(thread.id)}/resolve`;
+    const failed = await sendPost(url, { resolved: !thread.resolved });
+    button.disabled = false;
+    if (failed !== null) {
+      error.textContent = failed;
+      return;
+    }
+    await loadThreads(view);
+  };
+  const note = thread.resolved ? [el("span", "hint", "Resolved")] : [];
+  return el("div", "card-foot", button, ...note, error);
+};
+
+// A resolved thread folds to its author line, with no reply box.
 const drawThreadCard = (
+  view: ThreadsView,
   thread: ShownThread,
   head: string | null,
   above: readonly HTMLElement[] = [],
 ): HTMLElement => {
   const [first, ...replies] = thread.comments;
   const top = [...(head === null ? [] : [el("div", "card-head", head)]), ...above];
-  const foot = drawResolveFoot(thread);
+  const foot = drawResolveFoot(view, thread);
   if (first === undefined) return el("div", "card thread", ...top, foot);
   if (thread.resolved) return el("div", "card thread", ...top, drawByline(first), foot);
   return el(
@@ -173,25 +239,34 @@ const drawThreadCard = (
     drawByline(first),
     drawMarkdown(first.html),
     ...replies.map((reply) => el("div", "msg", drawByline(reply), drawMarkdown(reply.html))),
+    drawReplyBox(view, first.id),
     foot,
   );
 };
 
-const drawCurrentCard = (thread: ShownThread): HTMLElement => {
-  const card = drawThreadCard(thread, thread.onFile ? null : rangeLabel(thread));
+const drawCurrentCard = (view: ThreadsView, thread: ShownThread): HTMLElement => {
+  const card = drawThreadCard(view, thread, thread.onFile ? null : rangeLabel(thread));
   card.classList.add("inline");
   return card;
 };
 
-const drawCommentCard = (comment: ShownComment | ShownReview): HTMLElement => {
+const drawCommentCard = (view: ThreadsView, comment: ShownComment | ShownReview): HTMLElement => {
   const verdict = "state" in comment ? REVIEW_VERDICTS[comment.state] : undefined;
   const chip = verdict === undefined ? [] : [el("span", "chip", verdict)];
-  return el("div", "card thread inline", drawByline(comment), ...chip, drawMarkdown(comment.html));
+  return el(
+    "div",
+    "card thread inline",
+    drawByline(comment),
+    ...chip,
+    drawMarkdown(comment.html),
+    drawReplyBox(view, null),
+  );
 };
 
-const drawOutdatedCard = (thread: ShownThread): HTMLElement => {
+const drawOutdatedCard = (view: ThreadsView, thread: ShownThread): HTMLElement => {
   const code = thread.diffHunk === "" ? [] : [el("pre", "snippet", thread.diffHunk)];
   return drawThreadCard(
+    view,
     thread,
     `${placeLabel(thread)} · commit ${thread.originalCommit.slice(0, 7)}`,
     code,
@@ -256,7 +331,7 @@ const drawOutdated = (view: ThreadsView, threads: readonly ShownThread[]): HTMLE
     "details",
     "outdated",
     el("summary", "", `Outdated (${threads.length})`),
-    ...threads.map(drawOutdatedCard),
+    ...threads.map((thread) => drawOutdatedCard(view, thread)),
   );
   section.open = view.outdatedOpen;
   section.ontoggle = () => {
@@ -315,8 +390,12 @@ const drawPanel = (view: ThreadsView, placed: Placed): void => {
 
 export const drawThreads = (view: ThreadsView): void => {
   const placed = placeThreads(view.body);
-  const overall = placed.overall.map((comment) => [comment.id, drawCommentCard(comment)] as const);
-  const current = placed.current.map((thread) => [thread.id, drawCurrentCard(thread)] as const);
+  const overall = placed.overall.map(
+    (comment) => [comment.id, drawCommentCard(view, comment)] as const,
+  );
+  const current = placed.current.map(
+    (thread) => [thread.id, drawCurrentCard(view, thread)] as const,
+  );
   view.cards.clear();
   for (const [id, card] of [...overall, ...current]) view.cards.set(id, card);
   view.prSlot.replaceChildren(...overall.map(([, card]) => card));
@@ -371,7 +450,7 @@ export const createThreadsView = (
 
 // Reads on tab open, on Refresh and after a post; never on a timer.
 export const loadThreads = async (view: ThreadsView): Promise<void> => {
-  const path = `/runs/${encodeURIComponent(view.runId)}/pull-requests/${encodeURIComponent(view.repo)}/threads`;
+  const path = `${pullRequestPath(view.runId, view.repo)}/threads`;
   const res = await fetchSignedIn(path).catch(() => null);
   if (res === null || !res.ok) {
     view.error = res === null ? "the yok server did not answer" : await res.text();
