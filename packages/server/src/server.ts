@@ -14,7 +14,14 @@ import {
   workflowChecks,
   yokTerminalHost,
 } from "@yok/core";
-import type { Check, IAgentProvider, ILogger, ITerminalHost, Result } from "@yok/sdk";
+import type {
+  Check,
+  IAgentProvider,
+  ILogger,
+  IStorage,
+  ITerminalHost,
+  Result,
+} from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
 import { openSessionStore, openStorage, VERSION } from "@yok/sdk/internal";
 import { Hono } from "hono";
@@ -52,6 +59,21 @@ export type Runtime = Readonly<{
 
 // The PR tab's gh calls, as long as pull-requests.ts gives its own.
 const GH_TIMEOUT_MS = 60_000;
+
+// The PR tab's GitHub: as the server's own gh login, or as one person when env carries their token,
+// which is laid over the server's env.
+export const openPullRequestHost = (
+  cwd: string,
+  env: Readonly<Record<string, string>>,
+  storage: IStorage,
+) => {
+  const exec = execWithTimeout(GH_TIMEOUT_MS, {
+    GIT_TERMINAL_PROMPT: "0",
+    GH_PROMPT_DISABLED: "1",
+    ...env,
+  });
+  return openGitHost(cwd, { storage, exec });
+};
 
 export const defaultRuntime = (log: ILogger = noopLogger): Runtime => {
   const host = yokTerminalHost(process.env, log);
@@ -213,14 +235,8 @@ export const startServer = async ({
   const stopping = new AbortController();
   const gitExec = execWithTimeout(CLONE_TIMEOUT_MS, { GIT_TERMINAL_PROMPT: "0" });
   const git = createGit(gitExec);
-  const gitHost: PullRequestDeps["gitHost"] = (cwd, env = {}) => {
-    const exec = execWithTimeout(GH_TIMEOUT_MS, {
-      GIT_TERMINAL_PROMPT: "0",
-      GH_PROMPT_DISABLED: "1",
-      ...env,
-    });
-    return openGitHost(cwd, { storage, exec });
-  };
+  const gitHost: PullRequestDeps["gitHost"] = (cwd, env = {}) =>
+    openPullRequestHost(cwd, env, storage);
   startScheduler({
     storage,
     providerFor,

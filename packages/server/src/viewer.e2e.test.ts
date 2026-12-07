@@ -24,7 +24,7 @@ import type {
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
+import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
 import {
   type ISessionStore,
   memorySessionStore,
@@ -36,6 +36,7 @@ import {
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
 import { type Browser, chromium, type Page } from "playwright";
+import type { Vars } from "./api.ts";
 import { createApi } from "./app.ts";
 import { stopDeliveries } from "./delivery.ts";
 import {
@@ -53,11 +54,11 @@ import {
   seedUser,
   writeTree,
 } from "./fake-host.ts";
-import { sessionSecret, signValue } from "./identity.ts";
+import { type Caller, sessionSecret, signValue } from "./identity.ts";
 import { forgetFinishedRun } from "./overview.ts";
 import { readPort } from "./protocol.ts";
 import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.ts";
-import { startServer } from "./server.ts";
+import { openPullRequestHost, startServer } from "./server.ts";
 import { terminalRoutes } from "./terminal.ts";
 import { viewerRoutes } from "./viewer.ts";
 
@@ -3596,7 +3597,8 @@ args.forEach((arg, i) => {
   fields[arg.slice(0, at)] = arg.slice(at + 1);
 });
 const body = fields.body?.startsWith("@") ? fs.readFileSync(fields.body.slice(1), "utf8") : null;
-fs.appendFileSync(dir + "/calls.jsonl", JSON.stringify({ args, fields, body }) + "\\n");
+const tokens = [process.env.GH_TOKEN, process.env.GITHUB_TOKEN];
+fs.appendFileSync(dir + "/calls.jsonl", JSON.stringify({ args, fields, body, tokens }) + "\\n");
 const say = (value) => { process.stdout.write(JSON.stringify(value)); process.exit(0); };
 const save = () => fs.writeFileSync(dir + "/state.json", JSON.stringify(state));
 const who = { author: { login: "pat" }, authorAssociation: "MEMBER" };
@@ -3653,7 +3655,15 @@ say(posted);
 
 describe("posting on the PR tab in a browser", () => {
   const PR_URL = "https://github.com/o/alpha/pull/7";
-  type ShimCall = Readonly<{ args: string[]; fields: Record<string, string>; body: string | null }>;
+  type ShimCall = Readonly<{
+    args: string[];
+    fields: Record<string, string>;
+    body: string | null;
+    tokens: readonly (string | null)[];
+  }>;
+  const SERVER_GH = "server-gh-login";
+  const PERSON_TOKEN = "tok-pat";
+  const shellEnv = { ...process.env };
   type ShimThread = Readonly<{
     id: string;
     path: string;
@@ -3790,19 +3800,33 @@ describe("posting on the PR tab in a browser", () => {
       storage,
       stopping: new AbortController().signal,
       openInEditor: () => ({ ok: true, value: null }),
-      gitHost: (dir, env = {}) =>
-        openGitHost(dir, {
-          env: {},
-          exec: execWithTimeout(10_000, {
-            PATH: `${shim}:${process.env.PATH ?? ""}`,
-            GH_SHIM_DIR: shim,
-            ...env,
-          }),
-        }),
+      // the server's own gitHost, over a server env whose gh is the shim, signed in as SERVER_GH
+      gitHost: (dir, env = {}) => openPullRequestHost(dir, env, storage),
       gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
-      gated: false,
+      gated: true,
     };
-    const app = new Hono().route("/", viewerRoutes(deps)).route("/", pullRequestRoutes(deps));
+    Object.assign(process.env, {
+      PATH: `${shim}:${process.env.PATH ?? ""}`,
+      GH_SHIM_DIR: shim,
+      GH_TOKEN: SERVER_GH,
+      GITHUB_TOKEN: SERVER_GH,
+    });
+    const caller: Caller = {
+      userId: "u1",
+      via: "cookie",
+      user: {
+        name: "Pat",
+        email: "",
+        accounts: { github: { id: 1, login: "pat", token: PERSON_TOKEN } },
+      },
+    };
+    const app = new Hono<{ Variables: Vars }>()
+      .use(async (c, next) => {
+        c.set("caller", caller);
+        await next();
+      })
+      .route("/", viewerRoutes(deps))
+      .route("/", pullRequestRoutes(deps));
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: app.fetch });
     origin = `http://localhost:${server.port}`;
     stop = async () => {
@@ -3813,6 +3837,11 @@ describe("posting on the PR tab in a browser", () => {
 
   afterAll(() => {
     stopDeliveries();
+    for (const key of ["PATH", "GH_SHIM_DIR", "GH_TOKEN", "GITHUB_TOKEN"]) {
+      const value = shellEnv[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     return stop();
   });
 
@@ -3893,6 +3922,10 @@ describe("posting on the PR tab in a browser", () => {
       side: "RIGHT",
     });
     expect(threadPosts[0]?.body).toBe("Rename this");
+    expect(threadPosts[0]?.tokens).toEqual([PERSON_TOKEN, PERSON_TOKEN]);
+    const reads = shimCalls().filter((call) => call.args.includes("comments,reviews"));
+    expect(reads.length).toBeGreaterThan(0);
+    expect(new Set(reads.flatMap((call) => call.tokens))).toEqual(new Set([SERVER_GH]));
   }, 30000);
 
   test("SC9312: a refused post stays in the composer with GitHub's error, and sending again posts the file thread above its file", async () => {
