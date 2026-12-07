@@ -23,9 +23,12 @@ import type {
 } from "@yok/sdk";
 import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
 import {
+  type Comment,
   CommentDraftSchema,
   commentRepliedEvent,
   commentsAddedEvent,
+  type ISessionStore,
+  type SessionDetail,
   VERSION,
 } from "@yok/sdk/internal";
 import type { Context, MiddlewareHandler } from "hono";
@@ -69,6 +72,8 @@ export type ViewerDeps = Readonly<{
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   host: ITerminalHost;
   now: () => Date;
+  // the agent session logs (sessions.db), whose text the Sessions tab shows rendered
+  sessions: ISessionStore;
   // Aborted when the server stops, so the live streams end instead of holding it open.
   stopping: AbortSignal;
 }>;
@@ -277,6 +282,21 @@ const contentType = (path: string): string =>
 
 type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 
+// a session entry's content when it is text, the only kind the Sessions tab renders as markdown
+const TextContentSchema = z.object({ type: z.literal("text"), value: z.string() });
+
+// Every message text in a session log as HTML, by entry id, so the Sessions tab shows the agent's
+// and the person's words through the renderer the document pane uses (ADR 0029).
+const renderSessionText = (entries: SessionDetail["entries"]): Record<string, string> =>
+  Object.fromEntries(
+    entries.flatMap((entry) => {
+      const content = TextContentSchema.safeParse(entry.content);
+      return entry.msgType === "message" && content.success
+        ? [[entry.id, renderMarkdown(content.data.value)] as const]
+        : [];
+    }),
+  );
+
 const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   const abs = resolveArtifactPath(page.runDir, entry.path);
   if (abs === null || !(await isFile(abs))) return notFound(c);
@@ -341,7 +361,7 @@ type FilesBody = Readonly<{
   run: Readonly<{ id: string; name: string | null }>;
   files: readonly StagedFile[];
 }>;
-type CommentsBody = Readonly<{ comments: readonly unknown[]; delivery: unknown }>;
+type CommentsBody = Readonly<{ comments: readonly Comment[]; delivery: unknown }>;
 
 const flatSteps = (steps: readonly Step[]): readonly Step[] =>
   steps.flatMap((step) => [step, ...flatSteps(step.children)]);
@@ -382,9 +402,22 @@ const commentsBody = async (
   page: Exclude<ViewedRun, { kind: "missing" }>,
 ): Promise<CommentsBody> => {
   if (page.kind === "starting") return { comments: [], delivery: null };
-  const comments = await deps.storage.comments.list(page.run.id);
-  return { comments, delivery: lastDelivery(page.run.id) ?? null };
+  return {
+    comments: await deps.storage.comments.list(page.run.id),
+    delivery: lastDelivery(page.run.id) ?? null,
+  };
 };
+
+// An agent reply carries its markdown rendered; a person's comment stays plain text.
+const withReplyHtml = (body: CommentsBody) => ({
+  ...body,
+  comments: body.comments.map((comment) => ({
+    ...comment,
+    thread: comment.thread.map((m) =>
+      m.by === "agent" ? { ...m, html: renderMarkdown(m.text) } : m,
+    ),
+  })),
+});
 
 export type AgentStatus = Readonly<{
   state: "starting" | "running" | "waiting" | "stopped";
@@ -465,7 +498,14 @@ const streamRun = async (stream: SSEStreamingApi, deps: ViewerDeps, id: string):
       summarizeRun(page.run, runFiles, agentAlive, await usersById(deps.storage)),
     );
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
-    await sendChanged(stream, sent, "comments", await commentsBody(deps, page));
+    await sendChanged(stream, sent, "sessions", { sessions: await deps.sessions.listForRun(id) });
+    // compared before rendering, so an unchanged run's replies are not rendered again every poll
+    const comments = await commentsBody(deps, page);
+    const plain = JSON.stringify(comments);
+    if (sent.get("plain comments") !== plain) {
+      sent.set("plain comments", plain);
+      await sendEvent(stream, "comments", withReplyHtml(comments));
+    }
     await stream.sleep(POLL_MS);
   }
 };
@@ -508,6 +548,15 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
       return streamSSE(c, (stream) => streamRun(stream, deps, id));
     })
+    // the Sessions tab's rendered text; the API's log route stays JSON data only
+    .get("/runs/:id/sessions/:sid/html", async (c) => {
+      const { id, sid } = c.req.param();
+      if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
+      const detail = await deps.sessions.readLog(id, sid);
+      return detail === undefined
+        ? notFound(c)
+        : c.json({ html: renderSessionText(detail.entries) });
+    })
     .get("/runs/:id/file", async (c) => {
       const id = c.req.param("id");
       const page = await findViewedRun(deps.storage, id);
@@ -540,7 +589,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/comments", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
-      return c.json(await commentsBody(deps, page));
+      return c.json(withReplyHtml(await commentsBody(deps, page)));
     })
     .post("/runs/:id/comments", async (c) => {
       const id = c.req.param("id");
