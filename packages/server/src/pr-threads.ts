@@ -356,7 +356,9 @@ const drawQuestionReply = (view: ThreadsView, q: AgentQuestion): HTMLFormElement
     const text = input.value.trim();
     if (text === "") return;
     const url = `/runs/${encodeURIComponent(view.runId)}/comments/${encodeURIComponent(q.id)}/reply`;
+    input.disabled = true;
     const failed = await sendPost(url, { text });
+    input.disabled = false;
     if (failed !== null) {
       error.textContent = failed;
       return;

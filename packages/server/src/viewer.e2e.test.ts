@@ -4028,6 +4028,16 @@ describe("posting on the PR tab in a browser", () => {
     await answer.waitFor();
     expect(await answer.locator(".words-full").textContent()).toBe("Because.");
     expect(await card.locator(".status").textContent()).toBe("Answered");
+
+    const followUp = card.getByRole("textbox", { name: "Reply to c1" });
+    await followUp.fill("And why not a map?");
+    await followUp.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await until("document.querySelector('[aria-label=\"Reply to c1\"]')?.value === ''");
+    const [asked] = await storage.comments.list("asking");
+    const followUps = asked?.thread.filter((entry) => entry.text === "And why not a map?");
+    expect(followUps).toHaveLength(1);
   }, 60000);
 
   test("SC9417: on an unattended going run, asking and commenting to the agent are off with the reason, and team and GitHub comments work", async () => {
