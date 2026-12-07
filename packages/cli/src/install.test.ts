@@ -796,10 +796,10 @@ const fromSource = (args: readonly string[]) => {
 };
 
 describe("the plugin, update and uninstall commands from source", () => {
-  test("SC137: yok-dev refuses plugin install, update and uninstall, points at the checkout and runs no claude", () => {
+  test("SC137: yok-dev refuses plugin install, update and uninstall, points at yok-dev claude and runs no claude", () => {
     const install = fromSource(["plugin", "install", "--agent", "claude"]);
     expect(install.code).toBe(1);
-    expect(install.output).toContain("claude --plugin-dir");
+    expect(install.output).toContain("yok-dev claude");
     expect(install.calls).toEqual([]);
 
     const update = fromSource(["update", "--agent", "claude"]);
@@ -830,7 +830,7 @@ describe("the plugin, update and uninstall commands from source", () => {
 
     const install = fromSource(["plugin", "install"]);
     expect(install.code).toBe(1);
-    expect(install.output).toContain("claude --plugin-dir");
+    expect(install.output).toContain("yok-dev claude");
     expect(install.calls).toEqual([]);
   }, 30_000);
 });
