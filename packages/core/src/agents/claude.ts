@@ -197,14 +197,33 @@ export type QuestionAgentArgOptions = Readonly<{
   prompt?: string;
 }>;
 
+// Files that usually hold credentials: the same kinds as SECRET_FILE in markdown.ts, kept in step.
+const SECRET_FILE_RULES = [
+  "Read(**/.env*)",
+  "Read(**/.npmrc)",
+  "Read(**/.netrc)",
+  "Read(**/id_rsa)",
+  "Read(**/id_dsa)",
+  "Read(**/id_ecdsa)",
+  "Read(**/id_ed25519)",
+  "Read(**/credentials*)",
+  "Read(**/*.pem)",
+  "Read(**/*.key)",
+  "Read(**/*.p12)",
+  "Read(**/*.pfx)",
+  "Read(**/.ssh/**)",
+  "Read(**/.aws/**)",
+  "Read(**/.gnupg/**)",
+];
+
 // The read-only agent that answers questions after a run. dontAsk refuses every call no rule
 // allows, and no setting source loads, so only these rules and the one guard hook apply. The deny
-// rules keep yok's home (its tokens, yok.db) and every .env from the read tools, which Claude
-// applies to Grep and Glob too; the last one refuses a reply that names a second run. The guard
-// hook refuses any Bash command but this run's history and reply ones, so Claude's own read-only
-// shell commands cannot read past those rules. Each list flag is followed by another flag, and
-// only the prompt comes after the system prompt: a list flag takes every argument up to the next
-// flag.
+// rules keep yok's home (its tokens, yok.db) and every secret file from the read tools, which
+// Claude applies to Grep and Glob too; the last one refuses a reply that names a second run. The
+// guard hook refuses any Bash command but this run's history and reply ones, so Claude's own
+// read-only shell commands cannot read past those rules. Each list flag is followed by another
+// flag, and only the prompt comes after the system prompt: a list flag takes every argument up to
+// the next flag.
 export const questionAgentArgs = (options: QuestionAgentArgOptions): string[] => [
   options.resume ? "--resume" : "--session-id",
   options.sessionId,
@@ -220,7 +239,7 @@ export const questionAgentArgs = (options: QuestionAgentArgOptions): string[] =>
   "Edit",
   "NotebookEdit",
   `Read(/${options.yokHome}/**)`,
-  "Read(**/.env*)",
+  ...SECRET_FILE_RULES,
   `Bash(yok orchestrate comments reply --run-id ${options.runId} * --run*)`,
   "--add-dir",
   options.runDir,

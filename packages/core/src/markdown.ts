@@ -250,7 +250,8 @@ export const resolveRepoPath = (cwd: string, relPath: string): string | null => 
 };
 
 // A file that usually holds credentials is never read for the viewer or the plan page, which is
-// uploaded to chat: its diff still renders, but it gets no "show more lines".
+// uploaded to chat: its diff still renders, but it gets no "show more lines". The question agent's
+// deny rules (SECRET_FILE_RULES in agents/claude.ts) name the same kinds.
 const SECRET_FILE =
   /(^|\/)(\.env($|\.)|\.npmrc$|\.netrc$|id_(rsa|dsa|ecdsa|ed25519)$|credentials)|\.(pem|key|p12|pfx)$|(^|\/)\.(ssh|aws|gnupg)\//i;
 const isSecretFile = (path: string): boolean => SECRET_FILE.test(path);
