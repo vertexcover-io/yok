@@ -3008,6 +3008,8 @@ describe("PR tab in a browser", () => {
     "",
     "<img src=x onerror=alert(1)>",
     "",
+    "![a chart](https://images.example/chart.png)",
+    "",
     "See [the plain page](http://example.com/plain) and [the secure page](https://example.com/secure).",
   ].join("\n");
   const pullRequest = (repo: string, url: string, head: string, body: string): PullRequest => ({
@@ -3187,8 +3189,10 @@ describe("PR tab in a browser", () => {
     expect(await description.locator("h1").textContent()).toBe("Why this change");
     expect(await description.locator("img").count()).toBe(0);
     expect(await description.textContent()).toContain("<img src=x onerror=alert(1)>");
-    const plain = description.locator("a", { hasText: "the plain page" });
-    expect(await plain.getAttribute("href")).toBeNull();
+    const chart = description.locator("a", { hasText: "a chart" });
+    expect(await chart.getAttribute("href")).toBe("https://images.example/chart.png");
+    expect(await description.locator("a", { hasText: "the plain page" }).count()).toBe(0);
+    expect(await description.textContent()).toContain("the plain page");
     const secure = description.locator("a", { hasText: "the secure page" });
     expect(await secure.getAttribute("href")).toBe("https://example.com/secure");
     expect(await secure.getAttribute("target")).toBe("_blank");
@@ -3399,6 +3403,10 @@ describe("PR tab in a browser", () => {
   }, 30000);
 
   test("SC9208: GitHub threads sit under their lines, above their file and above the changes, with a Humans/Agent panel and a folded Outdated section", async () => {
+    const imageRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().startsWith("https://images.example/")) imageRequests.push(request.url());
+    });
     let dialogs = 0;
     page.on("dialog", (dialog) => {
       dialogs += 1;
@@ -3434,7 +3442,7 @@ describe("PR tab in a browser", () => {
       comments: [
         prComment(
           "IC_1",
-          "<img src=x onerror=alert(1)> [bad](javascript:alert(1)) [good](https://example.com)",
+          "<img src=x onerror=alert(1)> [bad](javascript:alert(1)) [good](https://example.com) ![a chart](https://images.example/chart.png)",
           120,
         ),
       ],
@@ -3473,6 +3481,10 @@ describe("PR tab in a browser", () => {
     const unsafe = top.filter({ has: page.locator(".who", { hasText: "eve" }) });
     expect(await unsafe.locator("img").count()).toBe(0);
     expect(await unsafe.textContent()).toContain("<img src=x onerror=alert(1)>");
+    expect(await unsafe.locator("a", { hasText: "a chart" }).getAttribute("href")).toBe(
+      "https://images.example/chart.png",
+    );
+    expect(imageRequests).toEqual([]);
     expect(await unsafe.locator("a", { hasText: "bad" }).count()).toBe(0);
     expect(await unsafe.textContent()).toContain("bad");
     expect(await unsafe.locator("a", { hasText: "good" }).getAttribute("href")).toBe(

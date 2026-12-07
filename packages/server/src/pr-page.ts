@@ -17,6 +17,7 @@ import {
   el,
   errorLine,
   loadThreads,
+  parseGitHubHtml,
   pullRequestPath,
   readAgentRefusal,
   sendPost,
@@ -98,12 +99,9 @@ const drawDescription = ({ pr, descriptionHtml }: PullRequestView): HTMLElement 
   body.tabIndex = 0;
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", "Pull request description");
-  // rendered by the server with HTML off
-  body.innerHTML = descriptionHtml || '<p class="hint">No description.</p>';
-  for (const link of body.querySelectorAll("a")) {
-    if (link.protocol === "https:") Object.assign(link, { target: "_blank", rel: "noreferrer" });
-    else link.removeAttribute("href");
-  }
+  body.append(
+    descriptionHtml === "" ? el("p", "hint", "No description.") : parseGitHubHtml(descriptionHtml),
+  );
   const summary = el("summary", "", `${pr.title} · opened by ${pr.author ?? "ghost"}`);
   const box = el("details", "card pr-desc", summary, body);
   box.open = true;

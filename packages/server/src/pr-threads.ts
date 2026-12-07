@@ -203,11 +203,17 @@ export const describeReplies = (comments: readonly ShownComment[], now: Date): s
 
 const isHttps = (value: string | null): boolean => /^https:\/\//i.test(value ?? "");
 
-// The server renders markdown with HTML off. A template parses it inert, so nothing loads before
-// every link and picture that is not https is taken out.
-const drawMarkdown = (html: string): HTMLElement => {
+// GitHub text the server rendered as markdown with HTML off. A template parses it inert, so nothing
+// loads: a link that is not https becomes its text, and a picture becomes a link to it, since the
+// page makes no request off the yok server.
+export const parseGitHubHtml = (html: string): DocumentFragment => {
   const template = el("template");
   template.innerHTML = html;
+  for (const image of template.content.querySelectorAll("img")) {
+    const src = image.getAttribute("src");
+    const words = image.getAttribute("alt") || src || "";
+    image.replaceWith(isHttps(src) ? Object.assign(el("a", "", words), { href: src }) : words);
+  }
   for (const link of template.content.querySelectorAll("a")) {
     if (isHttps(link.getAttribute("href"))) {
       Object.assign(link, { target: "_blank", rel: "noreferrer" });
@@ -215,11 +221,10 @@ const drawMarkdown = (html: string): HTMLElement => {
     }
     link.replaceWith(link.textContent ?? "");
   }
-  for (const image of template.content.querySelectorAll("img")) {
-    if (!isHttps(image.getAttribute("src"))) image.remove();
-  }
-  return el("div", "md", template.content);
+  return template.content;
 };
+
+const drawMarkdown = (html: string): HTMLElement => el("div", "md", parseGitHubHtml(html));
 
 const drawByline = (comment: Readonly<{ author: string; createdAt: string }>): HTMLElement => {
   const when = el("span", "when", timeAgo(comment.createdAt, new Date()));
