@@ -25,6 +25,7 @@ const seedFinishedRun = async (
   id: string,
   overrides: Partial<WorkflowRun> = {},
   status: State["status"] | "no state" = "completed",
+  storage: IStorage = memoryStorage(),
 ) => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-")));
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-home-")));
@@ -45,7 +46,6 @@ const seedFinishedRun = async (
   };
   const runDir = runDirOf(cwd, "demo");
   mkdirSync(runDir, { recursive: true });
-  const storage = memoryStorage();
   const blocker = { reason: "stuck", since: run.createdAt, details: { message: null } } as const;
   const state: State | undefined =
     status === "no state"
@@ -154,6 +154,44 @@ describe("delivering questions after a run", () => {
     expect(fake.typed.map((t) => t.name)).toEqual([terminal]);
     expect(fake.typed[0]?.text).toContain("And the second file?");
     expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["delivered"]);
+  });
+
+  test("SC9502: the question agent's env blanks the run owner's GitHub token, the server's GitHub and Slack tokens, the Slack thread and the run id", async () => {
+    const storage = memoryStorage();
+    const owner = { id: 1, login: "owner", name: "O", email: "", token: "gho_owner" };
+    const [userId] = await storage.users.saveGitHubUser(owner);
+    const { run, home, artifactId } = await seedFinishedRun(
+      "r-9502",
+      { source: "slack", user: userId },
+      "completed",
+      storage,
+    );
+    await ask(storage, run.id, artifactId, "Why?");
+    const serverEnv = {
+      GH_TOKEN: "server-gh",
+      GITHUB_TOKEN: "server-github",
+      SLACK_BOT_TOKEN: "xoxb-server",
+      SLACK_SIGNING_SECRET: "slack-secret",
+      YOK_SLACK_THREAD: "C1/1.2",
+    };
+    const saved = Object.fromEntries(Object.keys(serverEnv).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, serverEnv);
+    const fake = fakeHost(EMPTY_BOX, false);
+    try {
+      await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+
+    const env = fake.created[0]?.env ?? {};
+    const blanked = [...Object.keys(serverEnv), "YOK_RUN_ID"];
+    expect(Object.fromEntries(blanked.map((key) => [key, env[key]]))).toEqual(
+      Object.fromEntries(blanked.map((key) => [key, ""])),
+    );
+    expect(Object.values(env)).not.toContain("gho_owner");
   });
 
   test("SC9508: a closed question agent resumes its chat; a failed resume goes on in a recorded new session given the whole thread", async () => {
