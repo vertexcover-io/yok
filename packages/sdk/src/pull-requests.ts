@@ -459,7 +459,8 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     const path = `repos/${repo}/pulls/${number}/comments/${commentId}/replies`;
     return parsePosted(await postComment(path, body, []), "id");
   };
-  // GitHub refuses a file comment on some files; the words then go to the conversation.
+  // GitHub refuses a file comment on some files with a validation error; the words then go to the
+  // conversation. Any other failure may come after GitHub stored the thread, so it is not retried.
   const startThread = async (pr: string, thread: NewThread): Promise<PRComment> => {
     const { repo, number } = await view(pr);
     const path = `repos/${repo}/pulls/${number}/comments`;
@@ -467,7 +468,10 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     if (thread.line === null) {
       return postComment(path, thread.body, [...place, "-f", "subject_type=file"]).then(
         (posted) => parsePosted(posted, "id"),
-        () => post(pr, `On \`${thread.path}\`:\n\n${thread.body}`),
+        (error: unknown) => {
+          if (!(error instanceof Error && error.message.includes("(HTTP 422)"))) throw error;
+          return post(pr, `On \`${thread.path}\`:\n\n${thread.body}`);
+        },
       );
     }
     const side = GH_SIDES[thread.side];

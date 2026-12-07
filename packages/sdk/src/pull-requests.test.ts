@@ -937,6 +937,17 @@ describe("GitHub posting", () => {
     expect(line.calls.map((call) => call.args).join("\n")).not.toContain("issues");
   });
 
+  test("SC9302: a file thread that fails for any reason but GitHub's validation refusal fails with that error and posts no conversation comment", async () => {
+    const file = await openPoster(
+      (path) => (path === "repos/o/r/issues/7/comments" ? posted(902, "") : null),
+      "gh: Bad Gateway (HTTP 502)",
+    );
+    const failed = await file.host.startThread("7", thread({ line: null }));
+    if (failed.ok) throw new Error("expected a failure");
+    expect(failed.error).toContain("HTTP 502");
+    expect(file.calls.map((call) => call.args).join("\n")).not.toContain("issues");
+  });
+
   test("SC9303: reply and post send the words as typed to the replies and issue-comments endpoints", async () => {
     const { host, calls } = await openPoster((path) =>
       path.endsWith("/replies") ? posted(903, "Thanks") : posted(904, "Looks good"),
