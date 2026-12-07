@@ -33,7 +33,7 @@ Take the project in this checkout to one `yok run task` starts on.
    and keep each value it holds until a later step proves that value wrong.
 2. **Record the user's own edits** once per run, in `.yok/RUN/setup-user-edits.md`, RUN being the
    run's name; when that file exists, read it instead. Yok init's changes are CONFIG, written new
-   or whole, and the `.yok/` line in `.gitignore`. Every other line of CONFIG or `.gitignore`
+   or whole, and the `.yok/` and `.worktrees/` lines in `.gitignore`. Every other line of CONFIG or `.gitignore`
    that is new since the last commit is the user's own, and in a repository with no commit every
    such line is. Write each one down, or write "none". Outside a run, keep the record in the
    conversation.

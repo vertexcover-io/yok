@@ -10,7 +10,7 @@ import {
   blockingRows,
   configAction,
   confirmReplace,
-  ignoreYokFolder,
+  ignoreRunFolders,
   pickBaseBranch,
   starterConfig,
   symlinkedFiles,
@@ -172,17 +172,30 @@ describe("pickBaseBranch", () => {
   });
 });
 
-describe("ignoreYokFolder", () => {
+describe("ignoreRunFolders", () => {
   test("with .yok/ ignored only by .git/info/exclude, it is still added to .gitignore, which a clone gets", async () => {
     const dir = mkdtempSync(join(tmpdir(), "yok-init-ignore-"));
     execFileSync("git", ["init", "-q"], { cwd: dir });
     writeFileSync(join(dir, ".git", "info", "exclude"), ".yok/\n");
 
-    await ignoreYokFolder(dir);
+    await ignoreRunFolders(dir);
     const text = readFileSync(join(dir, ".gitignore"), "utf8");
     rmSync(dir, { recursive: true, force: true });
 
-    expect(text).toBe(".yok/\n");
+    expect(text).toBe(".yok/\n.worktrees/\n");
+  });
+
+  test("adds only the folders .gitignore does not ignore yet, the worktree folder included", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "yok-init-ignore-"));
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    writeFileSync(join(dir, ".gitignore"), "node_modules\n.yok/\n");
+
+    await ignoreRunFolders(dir);
+    await ignoreRunFolders(dir);
+    const text = readFileSync(join(dir, ".gitignore"), "utf8");
+    rmSync(dir, { recursive: true, force: true });
+
+    expect(text).toBe("node_modules\n.yok/\n.worktrees/\n");
   });
 
   test("a .gitignore it cannot read stops it, so .yok/ is never glued onto an unseen last line", async () => {
@@ -191,7 +204,7 @@ describe("ignoreYokFolder", () => {
     writeFileSync(join(dir, ".gitignore"), "node_modules");
     chmodSync(join(dir, ".gitignore"), 0o200);
 
-    const appended = await ignoreYokFolder(dir).then(
+    const appended = await ignoreRunFolders(dir).then(
       () => "appended",
       () => "stopped",
     );

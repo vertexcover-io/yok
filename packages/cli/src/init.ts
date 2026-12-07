@@ -7,7 +7,6 @@ import { type DoctorReport, runDoctor, type WorkflowAgent, WorkflowAgentSchema }
 import {
   type ConfigError,
   createGit,
-  findConfigRoot,
   type IGit,
   type LoadedConfig,
   loadConfigFile,
@@ -89,19 +88,26 @@ export const pickBaseBranch = async (git: IGit, root: string): Promise<string | 
   return current.ok && current.value !== "HEAD" ? current.value : null;
 };
 
+// Run output, and the worktrees a task run creates at the starter config's default path; the
+// workspace step refuses a worktree folder git does not ignore.
+const RUN_FOLDERS = [".yok/", ".worktrees/"] as const;
+
 // Only the root .gitignore reaches a teammate's clone; a global or .git/info/exclude rule stays
 // on this machine. -v names the rule that decided, and a "!" rule un-ignores.
-const gitignoreIgnoresYok = async (root: string): Promise<boolean> => {
-  const { code, stdout } = await spawn("git", ["check-ignore", "-v", ".yok/probe"], { cwd: root });
+const gitignoreIgnores = async (root: string, folder: string): Promise<boolean> => {
+  const probe = `${folder}probe`;
+  const { code, stdout } = await spawn("git", ["check-ignore", "-v", probe], { cwd: root });
   return code === 0 && /^\.gitignore:\d+:[^!]/.test(stdout);
 };
 
-export const ignoreYokFolder = async (root: string): Promise<void> => {
-  if (await gitignoreIgnoresYok(root)) return;
+export const ignoreRunFolders = async (root: string): Promise<void> => {
+  const ignored = await Promise.all(RUN_FOLDERS.map((folder) => gitignoreIgnores(root, folder)));
+  const missing = RUN_FOLDERS.filter((_, i) => !ignored[i]);
+  if (missing.length === 0) return;
   const path = join(root, ".gitignore");
   const text = (await readIfExists(path)) ?? "";
   const gap = text === "" || text.endsWith("\n") ? "" : "\n";
-  await appendFile(path, `${gap}.yok/\n`);
+  await appendFile(path, `${gap}${missing.join("\n")}\n`);
 };
 
 // With no terminal there is nobody to answer, so the config stays as it is.
@@ -181,12 +187,6 @@ export const initCommand = () =>
       const git = createGit();
       const root = await git.repoRoot(cwd);
       if (root === null) return fail("not inside a git repository: run git init, then yok init");
-      const configRoot = await findConfigRoot(root);
-      if (configRoot.ok && configRoot.value !== root) {
-        return fail(
-          `runs here read the multi-repo config in ${configRoot.value}: change that one; yok init writes nothing in this repo`,
-        );
-      }
 
       // Machine rows only: compiling a workflow loads the very config the redo question is
       // about. The server's check at launch adds the setup workflow's own rows.
@@ -229,6 +229,6 @@ export const initCommand = () =>
         const text = starterConfig(await pickBaseBranch(git, root), plan.file);
         await writeFile(join(root, plan.file), text);
       }
-      await ignoreYokFolder(root);
+      await ignoreRunFolders(root);
       await startSetupRun(target.value, cwd, opts);
     });
