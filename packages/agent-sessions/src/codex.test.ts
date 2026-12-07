@@ -387,6 +387,19 @@ describe("readSession on a Codex session", () => {
     expect(second.rows.subagents).toEqual([]);
   });
 
+  test("SC27: a subagent thread updated while the main thread is idle moves the log's lastMessageAt to its time", async () => {
+    const s = setup();
+    const first = await read(MAIN, undefined, s);
+    const history = loadHistory(s.dir);
+    const sub = history.threads[SUB];
+    if (sub === undefined) throw new Error("fixture lost its subagent thread");
+    sub.thread.updatedAt = 1700000300;
+    saveHistory(s.dir, history);
+
+    const second = await read(MAIN, first.cursor, s);
+    expect(second.rows.log.lastMessageAt).toBe(new Date(1700000300 * 1000).toISOString());
+  });
+
   test("SC27: a reply read before its token record lands on the response the record fills later", async () => {
     const s = setup();
     const first = await read(MAIN, undefined, s);
