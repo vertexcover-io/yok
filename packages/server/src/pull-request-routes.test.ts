@@ -266,6 +266,28 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(merged.files).toEqual(moved.files);
   });
 
+  test("SC9107: a PR merged with a merge commit before its first show pins the merge base it branched from, so its diff is not empty", async () => {
+    const origin = alphaOrigin();
+    git(origin.source, "checkout", "-q", "main");
+    writeTree(origin.source, { "later.md": "on main after feat branched\n" });
+    git(origin.source, "add", ".");
+    git(origin.source, "commit", "-qm", "later");
+    git(origin.source, "merge", "-q", "--no-ff", "-m", "merge", "feat");
+    git(origin.source, "push", "-q", origin.bare, "main");
+    git(origin.source, "push", "-q", origin.bare, "--delete", "feat");
+    const storage = memoryStorage();
+    await storeRun(storage, "r-1", { alpha: origin.clone }, [["alpha", ALPHA_URL]]);
+    const merged: PullRequest = { ...alphaPr(origin.featSha), state: "merged" };
+    const app = buildApp(storage, () => fakePullRequests([merged]));
+
+    const res = await app.request("/runs/r-1/pull-requests/alpha");
+    const shown = (await res.json()) as Shown;
+
+    expect(shown.mergeBase).toBe(origin.mainSha);
+    expect(shown.patch).toContain("+export const line20 = 2000;");
+    expect(shown.patch).not.toContain("later.md");
+  });
+
   test("SC9108: a new head that cannot be fetched keeps the old pin and diff", async () => {
     const { origin, show, pins, setHead } = await pinnedSetup();
     const first = await show();

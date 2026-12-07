@@ -149,6 +149,28 @@ export const parseNumstat = (output: string): readonly PullRequestFile[] => {
   return files;
 };
 
+// Once a merge commit has merged the PR, the base branch holds its head, so their merge base is the
+// head itself; the PR's base is then where the head branched from the merge commit's first parent,
+// the oldest commit on the base's first-parent line that comes after the head.
+const findMergeBase = async (
+  deps: PullRequestDeps,
+  folder: string,
+  pr: PullRequest,
+): Promise<string> => {
+  const base = (await runGit(deps, folder, ["merge-base", `origin/${pr.base}`, pr.head])).trim();
+  if (base !== pr.head || pr.state !== "merged") return base;
+  const range = `${pr.head}..origin/${pr.base}`;
+  const after = await runGit(deps, folder, [
+    "rev-list",
+    "--first-parent",
+    "--ancestry-path",
+    range,
+  ]);
+  const merge = after.trim().split("\n").at(-1);
+  if (merge === undefined || merge === "") return base;
+  return (await runGit(deps, folder, ["merge-base", `${merge}^1`, pr.head])).trim();
+};
+
 // The tab diffs the commits pinned on first show. A new head GitHub reports moves the pin once it
 // can be fetched; a merge keeps GitHub's head, so the diff stays after the branch is gone.
 const pinPullRequest = async (
@@ -165,9 +187,7 @@ const pinPullRequest = async (
   );
   if (fetched.code !== 0 && pinned?.url === entry.url) return pinned;
   if (fetched.code !== 0) throw new Error(`git fetch failed: ${fetched.stderr.trim()}`);
-  const mergeBase = (
-    await runGit(deps, entry.folder, ["merge-base", `origin/${pr.base}`, pr.head])
-  ).trim();
+  const mergeBase = await findMergeBase(deps, entry.folder, pr);
   const pin = { url: entry.url, mergeBase, head: pr.head };
   const run = { id: page.run.id, cwd: page.run.cwd, name: basename(page.runDir) };
   const event = {
