@@ -402,11 +402,11 @@ type FilesBody = Readonly<{
   run: Readonly<{ id: string; name: string | null }>;
   files: readonly StagedFile[];
 }>;
-// askingOff: why agent questions are refused now that the run has ended, or null
+// askRefusal: why the run takes no agent comment now, or null; the page shows it on Ask agent
 type CommentsBody = Readonly<{
   comments: readonly unknown[];
   delivery: unknown;
-  askingOff: string | null;
+  askRefusal: string | null;
 }>;
 
 const flatSteps = (steps: readonly Step[]): readonly Step[] =>
@@ -447,13 +447,18 @@ const commentsBody = async (
   deps: ViewerDeps,
   page: Exclude<ViewedRun, { kind: "missing" }>,
 ): Promise<CommentsBody> => {
-  if (page.kind === "starting") return { comments: [], delivery: null, askingOff: null };
+  if (page.kind === "starting") {
+    return { comments: [], delivery: null, askRefusal: "run has no name yet" };
+  }
   const [comments, state] = await Promise.all([
     deps.storage.comments.list(page.run.id),
     readStateOrNull(deps.storage, page.run.id),
   ]);
-  const askingOff = hasRunEnded(state) ? findAfterRunRefusal(page.run) : null;
-  return { comments, delivery: lastDelivery(page.run.id) ?? null, askingOff };
+  return {
+    comments,
+    delivery: lastDelivery(page.run.id) ?? null,
+    askRefusal: findAskRefusal(page, state),
+  };
 };
 
 export type AgentStatus = Readonly<{

@@ -1787,6 +1787,91 @@ describe("agent and team comments", () => {
   const commentEvents = async (storage: IStorage, runId: string) =>
     (await storage.runs.readEvents(runId)).filter((e) => e.type.startsWith("artifact.comment."));
 
+  const askRefusalOf = async (get: (path: string) => Promise<Response> | Response, id: string) =>
+    ((await (await get(`/runs/${id}/comments`)).json()) as { askRefusal: unknown }).askRefusal;
+  const wholeRun = {
+    place: { run: true },
+    audience: "agent",
+    kind: "global",
+    text: "Why two repos?",
+  };
+
+  test("SC9603: a whole-run question on a going run is stored with no artifact, logs an event with no file, and is listed with no refusal", async () => {
+    const { post, get, storage } = await seedPrRun("r-whole", "whole", {
+      interaction: true,
+      status: "running",
+    });
+
+    const res = await post("/runs/r-whole/comments", { comments: [wholeRun] });
+
+    expect(res.status).toBe(201);
+    const [stored] = await storage.comments.list("r-whole");
+    expect(stored).toEqual(
+      expect.objectContaining({
+        artifactId: null,
+        file: "",
+        audience: "agent",
+        kind: "global",
+        status: "sent",
+      }),
+    );
+    const added = (await commentEvents(storage, "r-whole")).filter(
+      (e) => e.type === "artifact.comment.added",
+    );
+    expect(added).toHaveLength(1);
+    expect(added[0]?.payload).toEqual({
+      comments: [expect.not.objectContaining({ file: expect.anything() })],
+    });
+    const body = (await (await get("/runs/r-whole/comments")).json()) as {
+      comments: readonly unknown[];
+      askRefusal: unknown;
+    };
+    expect([body.comments.length, body.askRefusal]).toEqual([1, null]);
+  });
+
+  test.each([
+    ["a: a going run with interaction off", { interaction: false, status: "running" }, AGENT_OFF],
+    [
+      "b: a finished Codex run",
+      { interaction: true, status: "completed", agent: "codex" },
+      "asking after the run is not available for Codex runs",
+    ],
+    [
+      "c: a finished Claude run whose folder is gone",
+      { interaction: true, status: "completed" },
+      "asking after the run is off: this run's folder is gone",
+    ],
+  ] as const)(
+    "SC9604 %s refuses a whole-run question with the reason the comments body carries, storing and logging nothing",
+    async (label, run, reason) => {
+      const id = `r-9604-${label[0]}`;
+      const seeded = await seedPrRun(id, id, run);
+      if (label.startsWith("c")) rmSync(seeded.runDir, { recursive: true, force: true });
+
+      const res = await seeded.post(`/runs/${id}/comments`, { comments: [wholeRun] });
+
+      expect([res.status, await res.text()]).toEqual([409, reason]);
+      expect(await seeded.storage.comments.list(id)).toEqual([]);
+      expect(await commentEvents(seeded.storage, id)).toEqual([]);
+      expect(await askRefusalOf(seeded.get, id)).toBe(reason);
+    },
+  );
+
+  test("SC9604 d and e: a finished unattended Claude run takes a whole-run question, and a going unattended run takes a team comment", async () => {
+    const done = await seedPrRun("r-9604-d", "d", { interaction: false, status: "completed" });
+    const asked = await done.post("/runs/r-9604-d/comments", { comments: [wholeRun] });
+    expect(asked.status).toBe(201);
+    expect((await done.storage.comments.list("r-9604-d")).map((c) => c.artifactId)).toEqual([null]);
+    expect(await askRefusalOf(done.get, "r-9604-d")).toBeNull();
+
+    const going = await seedPrRun("r-9604-e", "e", { interaction: false, status: "running" });
+    const team = await going.post("/runs/r-9604-e/comments", { comments: [teamNote] });
+    expect(team.status).toBe(201);
+    expect((await going.storage.comments.list("r-9604-e")).map((c) => c.audience)).toEqual([
+      "team",
+    ]);
+  });
+
   test("SC9408: on a going run with interaction off, agent comments and replies are refused, and team comments and replies are taken", async () => {
     const { post, storage, calls } = await seedPrRun("r-off", "off", {
       interaction: false,
@@ -1853,8 +1938,6 @@ describe("agent and team comments", () => {
   test("SC9509: after the run, Codex runs and runs with no folder refuse agent comments with the reason; going runs, finished Claude runs and team comments do not", async () => {
     const CODEX = "asking after the run is not available for Codex runs";
     const GONE = "asking after the run is off: this run's folder is gone";
-    const askingOff = async (get: (path: string) => Promise<Response> | Response, id: string) =>
-      ((await (await get(`/runs/${id}/comments`)).json()) as { askingOff: unknown }).askingOff;
 
     const codex = await seedPrRun("r-cx", "cx", {
       interaction: true,
@@ -1873,13 +1956,13 @@ describe("agent and team comments", () => {
       1, 1,
     ]);
     expect((await codex.post("/runs/r-cx/comments", { comments: [teamNote] })).status).toBe(201);
-    expect(await askingOff(codex.get, "r-cx")).toBe(CODEX);
+    expect(await askRefusalOf(codex.get, "r-cx")).toBe(CODEX);
 
     const gone = await seedPrRun("r-gone", "gone", { interaction: true, status: "completed" });
     rmSync(gone.runDir, { recursive: true, force: true });
     const goneRes = await gone.post("/runs/r-gone/comments", { comments: [question] });
     expect([goneRes.status, await goneRes.text()]).toEqual([409, GONE]);
-    expect(await askingOff(gone.get, "r-gone")).toBe(GONE);
+    expect(await askRefusalOf(gone.get, "r-gone")).toBe(GONE);
 
     for (const [id, run] of [
       ["r-cx-live", { interaction: true, status: "running", agent: "codex" }],
@@ -1888,7 +1971,7 @@ describe("agent and team comments", () => {
       const taken = await seedPrRun(id, id, run);
       const res = await taken.post(`/runs/${id}/comments`, { comments: [question] });
       expect({ id, status: res.status }).toEqual({ id, status: 201 });
-      expect(await askingOff(taken.get, id)).toBeNull();
+      expect(await askRefusalOf(taken.get, id)).toBeNull();
     }
   });
 

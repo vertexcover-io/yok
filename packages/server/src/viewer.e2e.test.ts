@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -14,7 +15,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeSessionReaders, readSession } from "@yok/agent-sessions";
 import { summarize, yokTerminalHost } from "@yok/core";
-import type { IStorage, PRComment, PRDiscussion, PullRequest, State, WorkflowRun } from "@yok/sdk";
+import type {
+  IStorage,
+  PRComment,
+  PRDiscussion,
+  PullRequest,
+  Result,
+  State,
+  WorkflowRun,
+} from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
 import {
   type ISessionStore,
@@ -459,6 +468,146 @@ describe("viewer in a browser", () => {
     const [c1] = await storage.comments.list("r1");
     expect(c1?.thread.at(-1)).toMatchObject({ by: "agent", text: "Simpler to review." });
   }, 30000);
+
+  const askMenuShown = "!document.querySelector('#askMenu').hidden";
+  const wholeRunCard = (text: string): string =>
+    `[...document.querySelectorAll('#threads .whole-run .card')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
+
+  test("SC9606: a person asks about the whole run from the top bar of any view and reads the agent's answer under Whole run", async () => {
+    await page.goto(`${url}#artifacts/design.md`);
+    await until("!!document.querySelector('#docRoot')");
+    for (const tab of ["#tabWorkflow", "#tabSessions", "#tabArtifacts"]) {
+      await page.click(tab);
+      expect(await page.locator("#askBtn").isVisible()).toBe(true);
+    }
+
+    await page.click("#askBtn");
+    await until(askMenuShown);
+    expect(await page.locator("#askAgentBtn").isEnabled()).toBe(true);
+    expect(await page.locator("#askGitHubBtn").isVisible()).toBe(false);
+    await page.keyboard.press("Escape");
+    await until(`!(${askMenuShown})`);
+    await page.click("#askBtn");
+    await until(askMenuShown);
+    await page.click("#docHost");
+    await until(`!(${askMenuShown})`);
+    await page.click("#askBtn");
+    await until(askMenuShown);
+
+    await page.click("#askAgentBtn");
+    await page.fill("#askFormText", "What did this run change?");
+    await page.keyboard.press("Control+Enter");
+    await until("document.querySelector('#askForm').hidden");
+    await until(`!!${wholeRunCard("What did this run change?")}`);
+    expect(
+      await evaluate(
+        "document.querySelector('#threadsTabs [data-tab=agent]').getAttribute('aria-selected')",
+      ),
+    ).toBe("true");
+    expect(
+      await evaluate("document.querySelector('#threads .whole-run .group-label').textContent"),
+    ).toBe("Whole run");
+    const card = wholeRunCard("What did this run change?");
+    expect(await evaluate(`${card}.querySelector('.loc').textContent`)).toBe("Whole run");
+    expect(await evaluate(`!!${card}.querySelector('.reply-row input')`)).toBe(true);
+    expect(await evaluate("document.querySelector('#agentCount').textContent")).toBe("1");
+
+    await until(`${card}.querySelector('.status').textContent === 'With the agent'`);
+    const message = typed.find((call) => call.includes("What did this run change?")) ?? "";
+    expect(message).toContain("c1 · whole run\n  What did this run change?");
+    expect(message).toContain("This is a question, not a request for a change.");
+
+    // Not spawnSync: that would freeze this process, whose server may hold a run lock the command waits for.
+    const reply = Bun.spawn(
+      [
+        "bun",
+        ...ORCHESTRATE,
+        "comments",
+        "reply",
+        "--run",
+        "demo",
+        "--id",
+        "c1",
+        "--status",
+        "answered",
+        "--text",
+        "It added the PR tab.",
+      ],
+      {
+        cwd,
+        env: { ...process.env, YOK_RUN_ID: undefined, YOK_HOME: home },
+        stdout: "ignore",
+        stderr: "inherit",
+      },
+    );
+    expect(await reply.exited).toBe(0);
+    await until(
+      `${card}.textContent.includes('It added the PR tab.') && ${card}.querySelector('.status').textContent === 'Answered'`,
+      3500,
+    );
+  }, 60000);
+
+  const UNATTENDED = {
+    values: { interaction: false, learning: true },
+    sources: { interaction: "cli" as const },
+  };
+  test.each([
+    [
+      "a: a going run with interaction off",
+      "this run takes no agent comments while it is going: its interaction policy is off",
+    ],
+    ["b: a finished Codex run", "asking after the run is not available for Codex runs"],
+    [
+      "c: a finished Claude run whose folder is gone",
+      "asking after the run is off: this run's folder is gone",
+    ],
+  ])(
+    "SC9607 %s: Ask agent in the top bar is disabled with the reason, and a whole-run reply box too",
+    async (label, reason) => {
+      const finished = {
+        ...seedState(runDir, {}),
+        runId: "r1",
+        runName: "demo",
+        status: "completed" as const,
+      };
+      if (label.startsWith("a")) await storeRun(storage, { ...run, policies: UNATTENDED });
+      if (label.startsWith("b")) {
+        await storeRun(
+          storage,
+          { ...run, sessions: [{ agent: "codex", sessionId: "s1" }] },
+          finished,
+        );
+      }
+      if (label.startsWith("c")) await putState(finished);
+      await storage.comments.add(
+        "r1",
+        [{ artifactId: null, audience: "agent", kind: "global", text: "Asked before" }],
+        { runState: "running" },
+      );
+      const away = `${runDir}-away`;
+      if (label.startsWith("c")) renameSync(runDir, away);
+      try {
+        await page.goto(url);
+        await until(`!!${wholeRunCard("Asked before")}`);
+        await page.click("#askBtn");
+        await until(askMenuShown);
+        expect(await page.locator("#askAgentBtn").isDisabled()).toBe(true);
+        expect(await page.locator("#askWhy").textContent()).toBe(reason);
+        await page.locator("#askAgentBtn").click({ force: true });
+        expect(await page.locator("#askForm").isHidden()).toBe(true);
+        expect(
+          await evaluate(
+            `${wholeRunCard("Asked before")}.querySelector('.reply-row input').disabled`,
+          ),
+        ).toBe(true);
+      } finally {
+        if (label.startsWith("c")) renameSync(away, runDir);
+        // the server keeps a finished run's state; the next test's run is going again
+        forgetFinishedRun(runDir);
+      }
+    },
+    30000,
+  );
 
   test("SC35: text selected inside an HTML artifact becomes a comment with an element path", async () => {
     await page.goto(`${url}#artifacts/mock.html`);
@@ -2885,6 +3034,11 @@ describe("PR tab in a browser", () => {
   let threadsOrigin: ReturnType<typeof alphaOrigin> | null = null;
   let discussion: PRDiscussion = { threads: [], comments: [], reviews: [] };
   let discussionReads = 0;
+  let storage: IStorage;
+  let postComment = async (_pr: string, _body: string): Promise<Result<PRComment>> => ({
+    ok: false,
+    error: "the fake host writes nothing",
+  });
 
   const pullRequestRun = (id: string): WorkflowRun => {
     const cwd = tempDir();
@@ -2906,7 +3060,7 @@ describe("PR tab in a browser", () => {
   };
 
   beforeAll(async () => {
-    const storage = memoryStorage();
+    storage = memoryStorage();
     const alpha = alphaOrigin();
     const beta = gitOrigin(
       "beta",
@@ -2934,6 +3088,29 @@ describe("PR tab in a browser", () => {
     await seedPullRequestRun(storage, pullRequestRun("threads"), { alpha: threadsOrigin.clone }, [
       ["alpha", THREADS_URL],
     ]);
+    // a going run with interaction off and a whole-run question asked before it was turned off
+    await seedPullRequestRun(
+      storage,
+      {
+        ...pullRequestRun("whole"),
+        sessions: [{ agent: "claude", sessionId: "s1" }],
+        terminal: "s1",
+        policies: {
+          values: { interaction: false, learning: true },
+          sources: { interaction: "cli" },
+        },
+      },
+      repos,
+      [
+        ["alpha", ALPHA_URL],
+        ["beta", BETA_URL],
+      ],
+    );
+    await storage.comments.add(
+      "whole",
+      [{ artifactId: null, audience: "agent", kind: "global", text: "Why two repos?" }],
+      { runState: "running" },
+    );
     const { host } = fakeHost("");
     const deps: PullRequestDeps = {
       providerFor: () => claudeOver(host),
@@ -2946,10 +3123,13 @@ describe("PR tab in a browser", () => {
       openInEditor: () => ({ ok: true, value: null }),
       gitHost: async () => ({
         ok: true,
-        value: fakePullRequests(prs, "github", () => {
-          discussionReads += 1;
-          return discussion;
-        }),
+        value: {
+          ...fakePullRequests(prs, "github", () => {
+            discussionReads += 1;
+            return discussion;
+          }),
+          post: (pr, body) => postComment(pr, body),
+        },
       }),
       gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
       gated: false,
@@ -3169,6 +3349,54 @@ describe("PR tab in a browser", () => {
   const rangeThread = () => prThread({});
   const cardIn = (slot: string) => diffBox("src/a.ts").locator(`[slot="${slot}"] .card.thread`);
   const humansCount = () => page.locator('.pr-panel button[data-tab="humans"] .count');
+
+  test("SC9608: Comment on GitHub from the top bar posts as typed to the picked repository's PR, which the open tab shows, and the whole-run question stays under Whole run", async () => {
+    const posted: (readonly [string, string])[] = [];
+    let refuse = true;
+    postComment = async (pr, body) => {
+      posted.push([pr, body]);
+      if (refuse) return { ok: false, error: "Resource not accessible by integration" };
+      const comment = { ...prComment("IC_9", body, 0), url: `${BETA_URL}#issuecomment-9` };
+      discussion = { ...discussion, comments: [...discussion.comments, comment] };
+      return { ok: true, value: comment };
+    };
+    discussion = { threads: [], comments: [], reviews: [] };
+    await page.goto(`${origin}/runs/whole`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:whole", "beta"));
+    await openTab("whole");
+    await page.locator(".diffbox").first().waitFor();
+
+    await page.locator("#askBtn").click();
+    await page.locator("#askMenu").waitFor();
+    expect(await page.locator("#askGitHubPr").textContent()).toBe("#9 · beta");
+    expect(await page.locator("#askAgentBtn").isDisabled()).toBe(true);
+    await page.locator("#askGitHubBtn").click();
+    expect(await page.locator("#askFormTitle").textContent()).toBe("Comment on GitHub · #9 · beta");
+    await page.locator("#askFormText").fill("Looks good overall.");
+    await page.locator("#askForm button[type=submit]").click();
+    await page
+      .locator("#askFormError", { hasText: "Resource not accessible by integration" })
+      .waitFor();
+    expect(await page.locator("#askFormText").inputValue()).toBe("Looks good overall.");
+
+    refuse = false;
+    await page.locator("#askForm button[type=submit]").click();
+    await page.locator("#askForm").waitFor({ state: "hidden" });
+    expect(posted).toEqual([
+      [BETA_URL, "Looks good overall."],
+      [BETA_URL, "Looks good overall."],
+    ]);
+    expect((await storage.comments.list("whole")).map((c) => c.text)).toEqual(["Why two repos?"]);
+    await page
+      .locator(".pr-body > .pr-threads .card.thread", { hasText: "Looks good overall." })
+      .waitFor();
+
+    await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+    await page.locator("#tabArtifacts").click();
+    await page.locator("#threads .whole-run .card", { hasText: "Why two repos?" }).waitFor();
+    expect(await page.locator("#agentCount").textContent()).toBe("1");
+    expect(await page.locator("#threads details.outdated").count()).toBe(0);
+  }, 30000);
 
   test("SC9208: GitHub threads sit under their lines, above their file and above the changes, with a Humans/Agent panel and a folded Outdated section", async () => {
     let dialogs = 0;

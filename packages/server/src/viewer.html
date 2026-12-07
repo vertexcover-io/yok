@@ -129,6 +129,7 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 .threads-head { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 12px 16px 10px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 8px; }
 .threads-head h2 { font-size: 14px; margin: 0; font-weight: 600; }
 .threads-body { padding: 12px 12px 24px; display: flex; flex-direction: column; gap: 12px; }
+.whole-run { display: flex; flex-direction: column; gap: 8px; }
 .group-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 4px 4px 0; display: flex; align-items: center; gap: 8px; }
 .batch { border: 1px dashed var(--accent); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: var(--accent-soft); }
 .batch-foot { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
@@ -187,6 +188,14 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .composer > .hint { margin: 0; overflow-wrap: anywhere; }
 .composer .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 .composer .row .hint { margin-right: auto; }
+.ask-menu { position: fixed; z-index: 20; display: flex; flex-direction: column; gap: 2px; min-width: 240px; max-width: 320px; padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: var(--shadow); }
+/* the buttons' own display would beat the browser's [hidden] rule */
+.ask-menu[hidden], .ask-menu [hidden] { display: none; }
+.ask-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; background: transparent; padding: 7px 10px; border-radius: 6px; font-size: 13px; text-align: left; color: var(--fg); }
+.ask-menu button:hover:not(:disabled) { background: var(--panel-2); }
+.ask-menu button:disabled { color: var(--muted); cursor: default; }
+.ask-menu small { font-size: 12px; color: var(--muted); }
+.ask-why { margin: 0 10px 6px; font-size: 12px; color: var(--warn); }
 .toast { position: fixed; z-index: 30; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 9px; font-size: 13px; box-shadow: var(--shadow); max-width: calc(100vw - 32px); }
 .empty { font-size: 13px; color: var(--muted); padding: 14px 6px; }
 
@@ -475,6 +484,7 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
     </nav>
     <div class="spacer"></div>
     <div class="run-actions">
+      <button class="btn" type="button" id="askBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="askMenu">Ask or comment</button>
       <button class="btn" type="button" id="resumeBtn" title="Start a new agent session where the run stopped" hidden>Resume</button>
       <button class="btn primary" type="button" id="retryBtn" title="Run the failed step again in a new agent session" hidden>Retry</button>
       <span class="pill" id="agentPill" data-state="starting" role="status" hidden><span class="dot"></span><span id="pillText">Agent starting</span></span>
@@ -569,6 +579,23 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
   </div>
 </form>
 
+<div class="ask-menu" id="askMenu" role="menu" hidden>
+  <button type="button" role="menuitem" id="askAgentBtn">Ask agent<small>about the whole run</small></button>
+  <p class="ask-why" id="askWhy" hidden></p>
+  <button type="button" role="menuitem" id="askGitHubBtn" hidden>Comment on GitHub<small id="askGitHubPr"></small></button>
+</div>
+
+<form class="composer" id="askForm" hidden>
+  <h3 id="askFormTitle">Ask the agent about the whole run</h3>
+  <textarea id="askFormText" aria-label="Your words"></textarea>
+  <p class="send-error" id="askFormError" role="alert" hidden></p>
+  <div class="row">
+    <span class="hint">⌘↵ to send</span>
+    <button class="btn ghost" type="button" id="askFormCancel">Cancel</button>
+    <button class="btn primary" type="submit">Send</button>
+  </div>
+</form>
+
 <div class="toast" id="toast" hidden></div>
 
 <script type="module">
@@ -600,32 +627,19 @@ let current = null;
 let currentReply = null;
 let comments = [];
 let delivery = null;
-// why questions to an agent are refused now that the run has ended (a Codex run, or its folder
-// is gone), or null
-let askingOff = null;
+// why the server takes no agent comment on this run now, or null; Ask agent, Comment to agent,
+// Add to batch, Delete, Replace, Approve and replies on agent threads all read it, team comments never
+let askRefusal = null;
 let drafts = [];
 let nextDraft = 1;
 let commentMode = readMode();
 let focusId = null;
 let sendError = "";
 let blockKeys = new Set();
-// the run as the summary last described it; findAgentRefusal reads its status and policies
-let runSummary = null;
 // the comments panel's open tab: "humans" lists team comments, "agent" agent comments
 let threadsTab = "agent";
 // the PR tab's bundle once it has loaded; it gets the run's comments and the refusal
 let prModule = null;
-
-const AGENT_OFF = "this run takes no agent comments while it is going: its interaction policy is off";
-const RUN_ENDED = ["completed", "failed", "cancelled"];
-
-// Why the agent takes no comment now, or null. The PR tab's Ask agent, Comment to agent, Add to
-// batch, Delete, Replace, Approve and replies on agent threads all read it; team comments never do.
-function findAgentRefusal() {
-  if (askingOff !== null) return askingOff;
-  if (runSummary === null || RUN_ENDED.includes(runSummary.status)) return null;
-  return runSummary.policies.values.interaction === false ? AGENT_OFF : null;
-}
 
 
 const base = (path) => path.split("/").pop();
@@ -720,7 +734,7 @@ function renderHead() {
   modeBtn.setAttribute("aria-pressed", String(commentMode && ok));
   $("#globalBtn").hidden = !(commentMode && ok);
   $("#docPane").classList.toggle("commenting", commentMode && ok);
-  $("#approveBtn").hidden = findAgentRefusal() !== null || !file.awaitingApproval;
+  $("#approveBtn").hidden = askRefusal !== null || !file.awaitingApproval;
 }
 
 function emptyState(starting) {
@@ -1202,6 +1216,7 @@ function statusLabel(c) {
 }
 
 function locationText(c) {
+  if (c.artifactId === null) return "Whole run";
   const name = base(c.file);
   if (!c.anchor) return `${name} · whole file`;
   if (c.anchor.selector) return `${name} · ${c.anchor.selector}`;
@@ -1235,7 +1250,8 @@ function card(c) {
   if (focusId === c.id) node.classList.add("focus");
   const top = el("div", "card-top");
   top.append(el("span", "cid", c.draft ? "draft" : c.id));
-  if (c.kind !== "comment") top.append(el("span", `chip k-${c.kind}`, { delete: "Delete", replace: "Replace", global: "Whole file", approve: "Approved" }[c.kind]));
+  const globalLabel = c.artifactId === null ? "Whole run" : "Whole file";
+  if (c.kind !== "comment") top.append(el("span", `chip k-${c.kind}`, { delete: "Delete", replace: "Replace", global: globalLabel, approve: "Approved" }[c.kind]));
   // A team comment reaches no agent, so it has no delivery status.
   const [cls, label] = c.audience === "team" ? ["s-team", "For the team"] : statusLabel(c);
   top.append(el("span", `status ${cls}`, label));
@@ -1269,7 +1285,7 @@ function card(c) {
     input.setAttribute("aria-label", `Reply to ${c.id}`);
     const go = el("button", "btn", "Reply");
     go.type = "submit";
-    const refusal = tabFor(c) === "agent" ? findAgentRefusal() : null;
+    const refusal = tabFor(c) === "agent" ? askRefusal : null;
     input.disabled = refusal !== null;
     go.disabled = refusal !== null;
     input.title = refusal ?? "";
@@ -1335,6 +1351,7 @@ function renderThreads() {
     body.append(el("div", "group-label", "Text no longer in the file"));
     for (const c of gone) body.append(card(c));
   }
+  renderWholeRun();
   for (const [id, value] of typed) {
     const input = document.getElementById(id);
     if (input) input.value = value;
@@ -1342,9 +1359,20 @@ function renderThreads() {
   if (activeId) document.getElementById(activeId)?.focus();
 }
 
+// A whole-run question has no place in a file, so its full thread sits in the Agent tab.
+function renderWholeRun() {
+  const wholeRun = comments.filter((c) => c.artifactId === null);
+  if (threadsTab !== "agent" || !wholeRun.length) return;
+  const body = $("#threads");
+  body.querySelector(":scope > p.empty")?.remove();
+  const section = el("section", "whole-run");
+  section.append(el("div", "group-label", "Whole run"), ...wholeRun.map(card));
+  body.append(section);
+}
+
 function refresh() {
   // setAgentRefusal returns early when the reason is unchanged, so the PR tab is not redrawn here.
-  prModule?.setAgentRefusal(findAgentRefusal());
+  prModule?.setAgentRefusal(askRefusal);
   applyTasks();
   applyHighlights();
   $("#approveBtn").textContent = drafts.length ? `Send ${drafts.length} and approve` : "Approve";
@@ -1390,7 +1418,7 @@ async function refreshComments() {
 function applyComments(body) {
   comments = body.comments;
   delivery = body.delivery;
-  askingOff = body.askingOff ?? null;
+  askRefusal = body.askRefusal;
   prModule?.showAgentComments(comments);
   refresh();
   renderHead();
@@ -1543,8 +1571,8 @@ function showSelbar() {
   const bar = $("#selbar");
   for (const kind of ["delete", "replace"]) {
     const button = bar.querySelector(`[data-kind=${kind}]`);
-    button.disabled = findAgentRefusal() !== null;
-    button.title = findAgentRefusal() ?? "";
+    button.disabled = askRefusal !== null;
+    button.title = askRefusal ?? "";
   }
   const r = captured.rect;
   bar.style.left = `${Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120)}px`;
@@ -1583,13 +1611,12 @@ function openComposer(kind, anchor, rect) {
   ta.value = kind === "replace" ? anchor.quote : "";
   // Delete and replace ask the agent for a change; only a plain comment can be for the team.
   $("#sendTeamBtn").hidden = kind !== "comment" && kind !== "global";
-  const refusal = findAgentRefusal();
   for (const id of ["#sendNowBtn", "#batchBtn"]) {
-    $(id).disabled = refusal !== null;
-    $(id).title = refusal ?? "";
+    $(id).disabled = askRefusal !== null;
+    $(id).title = askRefusal ?? "";
   }
-  $("#composerAgentOff").hidden = refusal === null;
-  $("#composerAgentOff").textContent = refusal ?? "";
+  $("#composerAgentOff").hidden = askRefusal === null;
+  $("#composerAgentOff").textContent = askRefusal ?? "";
   const box = $("#composer");
   box.hidden = false;
   const top = rect ? rect.bottom + 10 : 120;
@@ -1634,7 +1661,7 @@ $("#composer").addEventListener("submit", async (e) => {
   const { kind, anchor } = composing;
   if (kind !== "delete" && !text) return;
   // ⌘↵ submits with no button: to the agent, or to the team while the agent takes no comments.
-  const toTeam = e.submitter?.id === "sendTeamBtn" || (!e.submitter && findAgentRefusal() !== null);
+  const toTeam = e.submitter?.id === "sendTeamBtn" || (!e.submitter && askRefusal !== null);
   const audience = toTeam ? "team" : "agent";
   const draft = { id: `d${nextDraft++}`, draft: true, file: current, audience, kind, text, anchor: anchor ?? null, thread: [] };
   closeComposer();
@@ -1684,6 +1711,108 @@ function toggleMode() {
 $("#modeBtn").addEventListener("click", toggleMode);
 
 $("#docHost").addEventListener("click", onMarkClick);
+
+/* ---------- ask or comment on the whole run ---------- */
+
+// The PR tab remembers the repository it shows under this key; Comment on GitHub posts to its PR.
+const PICKED_PR_KEY = `yok-viewer:pull-request:${runId}`;
+let menuPullRequest = null;
+// where the open form sends: { kind: "agent" } or { kind: "github", repo, number }
+let askTarget = null;
+
+// Read each time the menu opens: a run's pull request is recorded while it goes.
+async function findPickedPullRequest() {
+  const res = await fetchSignedIn(`/runs/${runId}/pull-requests`).catch(() => null);
+  const pullRequests = res?.ok ? (await res.json()).pullRequests : [];
+  let picked = null;
+  try { picked = localStorage.getItem(PICKED_PR_KEY); } catch {}
+  return pullRequests.find((pr) => pr.repo === picked) ?? pullRequests[0] ?? null;
+}
+
+function closeAskMenu() {
+  $("#askMenu").hidden = true;
+  $("#askBtn").setAttribute("aria-expanded", "false");
+}
+
+async function openAskMenu() {
+  menuPullRequest = await findPickedPullRequest();
+  $("#askAgentBtn").disabled = askRefusal !== null;
+  $("#askWhy").textContent = askRefusal ?? "";
+  $("#askWhy").hidden = askRefusal === null;
+  $("#askGitHubBtn").hidden = menuPullRequest === null;
+  $("#askGitHubPr").textContent = menuPullRequest === null ? "" : `#${menuPullRequest.number} · ${menuPullRequest.repo}`;
+  const box = $("#askBtn").getBoundingClientRect();
+  const menu = $("#askMenu");
+  menu.style.top = `${box.bottom + 6}px`;
+  menu.style.right = `${Math.max(16, innerWidth - box.right)}px`;
+  menu.hidden = false;
+  $("#askBtn").setAttribute("aria-expanded", "true");
+}
+
+function openAskForm(target) {
+  closeAskMenu();
+  askTarget = target;
+  $("#askFormTitle").textContent = target.kind === "agent"
+    ? "Ask the agent about the whole run"
+    : `Comment on GitHub · #${target.number} · ${target.repo}`;
+  $("#askFormText").value = "";
+  $("#askFormError").hidden = true;
+  const form = $("#askForm");
+  form.hidden = false;
+  form.style.left = `${Math.max(16, (innerWidth - form.offsetWidth) / 2)}px`;
+  form.style.top = "30vh";
+  $("#askFormText").focus();
+}
+
+function sendAsk(target, text) {
+  const post = { method: "POST", headers: { "content-type": "application/json" } };
+  if (target.kind === "agent") {
+    const comment = { place: { run: true }, audience: "agent", kind: "global", text };
+    return fetchSignedIn(`/runs/${runId}/comments`, { ...post, body: JSON.stringify({ comments: [comment] }) });
+  }
+  const route = `/runs/${runId}/pull-requests/${encodeURIComponent(target.repo)}/comments`;
+  return fetchSignedIn(route, { ...post, body: JSON.stringify({ body: text }) });
+}
+
+$("#askForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("#askFormText").value.trim();
+  if (!text) return;
+  const target = askTarget;
+  const res = await sendAsk(target, text).catch(() => null);
+  if (!res?.ok) {
+    $("#askFormError").textContent = res
+      ? `Could not send: ${(await res.text()) || res.status}`
+      : "Could not send: the server is not reachable.";
+    $("#askFormError").hidden = false;
+    return;
+  }
+  $("#askForm").hidden = true;
+  if (target.kind === "github") return prModule?.refreshPullRequestTab();
+  threadsTab = "agent";
+  await refreshComments();
+});
+$("#askFormText").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    $("#askForm").requestSubmit();
+  }
+});
+$("#askBtn").addEventListener("click", () => ($("#askMenu").hidden ? openAskMenu() : closeAskMenu()));
+$("#askAgentBtn").addEventListener("click", () => openAskForm({ kind: "agent" }));
+$("#askGitHubBtn").addEventListener("click", () =>
+  openAskForm({ kind: "github", repo: menuPullRequest.repo, number: menuPullRequest.number }));
+$("#askFormCancel").addEventListener("click", () => { $("#askForm").hidden = true; });
+// A click elsewhere closes the menu but never the form, so typed words are not thrown away.
+addEventListener("pointerdown", (e) => {
+  const path = e.composedPath();
+  if (!path.includes($("#askMenu")) && !path.includes($("#askBtn"))) closeAskMenu();
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  closeAskMenu();
+  $("#askForm").hidden = true;
+});
 
 /* ---------- live stream ---------- */
 
@@ -2103,8 +2232,6 @@ function applySummary(run) {
   ago.dataset.since = String(started.getTime());
   const startedValue = el("div", "v", `${time} · `);
   startedValue.append(ago, " ago");
-  const wasRefused = findAgentRefusal();
-  runSummary = run;
   const policies = Object.entries(run.policies.values)
     .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`)
     .join(" · ");
@@ -2115,11 +2242,6 @@ function applySummary(run) {
     summaryCell("pr", prCell(run.pr)),
     summaryCell("policies", policies),
   );
-  // The summary can arrive after the files, which then still show their comment controls.
-  if (findAgentRefusal() !== wasRefused) {
-    renderHead();
-    refresh();
-  }
   runStatus = run.status;
   renderRelaunch();
   if (steps.length === 0) renderSteps();
@@ -2696,7 +2818,7 @@ function openPullRequest() {
   pullRequestTab ??= import("/assets/pr-page.js")
     .then((loaded) => {
       prModule = loaded;
-      loaded.setAgentRefusal(findAgentRefusal());
+      loaded.setAgentRefusal(askRefusal);
       loaded.showAgentComments(comments);
       return loaded.mountPullRequestTab($("#prPane"), runId);
     })

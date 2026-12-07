@@ -223,6 +223,36 @@ describe("delivering questions after a run", () => {
     expect(fake.created).toEqual([]);
   });
 
+  test.each([
+    ["a: while the run goes it is typed into the run's agent", "running"],
+    ["b: after a Claude run it goes to the question agent, never the run's agent", "completed"],
+  ] as const)("SC9605 %s, reading whole run", async (label, status) => {
+    const { run, home, storage } = await seedFinishedRun(`r-9605-${label[0]}`, {}, status);
+    await storage.comments.add(
+      run.id,
+      [{ artifactId: null, audience: "agent", kind: "global", text: "What did this run change?" }],
+      { runState: status === "running" ? "running" : "finished" },
+    );
+    const fake = fakeHost(EMPTY_BOX, (name) => status === "running" && name === "s1");
+
+    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+
+    const message = status === "running" ? fake.typed[0]?.text : fake.created[0]?.argv.at(-1);
+    expect(message).toContain("c1 · whole run\n  What did this run change?");
+    expect(message?.includes("This is a question, not a request for a change")).toBe(
+      status === "running",
+    );
+    expect(fake.typed.map((t) => t.name)).toEqual(status === "running" ? ["s1"] : []);
+    expect(fake.created.map((spec) => spec.name)).toEqual(
+      status === "running" ? [] : [questionTerminal(run.id)],
+    );
+    expect((await storage.comments.list(run.id))[0]?.status).toBe("delivered");
+    const delivered = (await storage.runs.readEvents(run.id)).filter(
+      (e) => e.type === "artifact.comment.delivered",
+    );
+    expect(delivered.map((e) => e.payload)).toEqual([expect.objectContaining({ ids: ["c1"] })]);
+  });
+
   test("SC9515: a question left waiting across a server restart reaches the question agent", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9515");
     const c1 = await ask(storage, run.id, artifactId, "Why?");
