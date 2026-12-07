@@ -14,9 +14,10 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DoctorJsonSchema } from "@yok/core";
+import { type State, StateSchema, type WorkflowRun } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { readPort } from "@yok/server";
-import { savedRun, savedRuns, savedState } from "./test-runs.ts";
+import { savedRun, savedRuns, savedState, seedRuns } from "./test-runs.ts";
 
 const TIMEOUT_MS = 40_000;
 // Bun would load the repo's .env into the CLI, and from there the server and tmux, by itself.
@@ -1160,6 +1161,173 @@ describe("yok retry", () => {
   );
 });
 
+type SeededRun = Readonly<{
+  id: string;
+  name: string;
+  status: State["status"];
+  cwd: string;
+  project: string;
+}>;
+
+// The runs as yok run and init leave them, each one minute older than the one before it, so the
+// first is the newest. A running run has no terminal, so the server reports it gone.
+const seedListedRuns = (home: string, runs: readonly SeededRun[]): Promise<void> => {
+  const newest = Date.now();
+  const stored = runs.map((run, index) => {
+    const at = new Date(newest - index * 60_000).toISOString();
+    const record: WorkflowRun = {
+      id: run.id,
+      project: run.project,
+      workflow: "ok",
+      workflowPath: join(run.cwd, "ok.yaml"),
+      inputs: {},
+      cwd: run.cwd,
+      sessions: [],
+      name: run.name,
+      terminal: null,
+      config: null,
+      tiers: null,
+      createdAt: at,
+    };
+    const state = StateSchema.parse({
+      schemaVersion: 1,
+      lastEventSeq: 0,
+      runId: run.id,
+      runName: run.name,
+      runDir: join(run.cwd, ".yok", run.name),
+      version: "1",
+      workflow: { name: "ok", path: "artifacts/ok.yaml" },
+      input: {},
+      scope: null,
+      startedAt: at,
+      completedAt: run.status === "running" ? null : at,
+      status: run.status,
+      workspace: {
+        type: "mono",
+        path: run.cwd,
+        repositories: {
+          r: { path: run.cwd, git: { branch: "b", baseBranch: "main", startSha: "s" } },
+        },
+      },
+      nodeRuns: {},
+      activeSessions: [],
+      tiers: null,
+      eventHandlers: {},
+      subscribers: {},
+    });
+    return { record, state };
+  });
+  return seedRuns(
+    home,
+    stored.map(({ record }) => record),
+    Object.fromEntries(stored.map(({ record, state }) => [record.id, state])),
+  );
+};
+
+// Repo A with a completed, a cancelled, a gone and 9 failed runs; a linked worktree of A, its own
+// project, with a failed run newer than all of A's; repo B with a failed run newer than all of them.
+const seedCheckouts = async () => {
+  const a = makeRepo();
+  const b = makeRepo();
+  const worktree = join(realpathSync(mkdtempSync(join(tmpdir(), "yok-run-e2e-wt-"))), "a-wt");
+  execFileSync("git", ["worktree", "add", "-q", worktree], { cwd: a });
+  const base = makeEnv();
+  const { YOK_RUN_ID: _session, ...env } = base.env;
+  const inA = (id: string, name: string, status: State["status"]): SeededRun => ({
+    id,
+    name,
+    status,
+    cwd: a,
+    project: "a",
+  });
+  const failedInA = Array.from({ length: 9 }, (_, index) =>
+    inA(`r-failed-${index + 1}`, `failed-${index + 1}`, "failed"),
+  );
+  await seedListedRuns(base.home, [
+    { id: "r-b-failed", name: "b-failed", status: "failed", cwd: b, project: "b" },
+    { id: "r-wt-failed", name: "wt-failed", status: "failed", cwd: worktree, project: "a-wt" },
+    inA("r-completed", "done", "completed"),
+    inA("r-cancelled", "stopped", "cancelled"),
+    inA("r-gone", "lost", "running"),
+    ...failedInA,
+  ]);
+  return { a, env, home: base.home, fakeOut: base.fakeOut };
+};
+
+// The lines between the heading's blank line and the hint's, each row's cells split apart.
+const listedRows = (stderr: string): readonly (readonly string[])[] =>
+  stderr
+    .split("\n")
+    .slice(2, -3)
+    .map((line) => line.trim().split(/\s{2,}/));
+
+describe("yok resume and yok retry with no run", () => {
+  test(
+    "SC6: yok resume with no run lists this checkout's 10 newest completed, cancelled, gone and failed runs, worktree included, on stderr with exit 1 and no launch",
+    async () => {
+      const { a, env, fakeOut } = await seedCheckouts();
+
+      const listed = yok(a, env, "resume");
+
+      expect(listed.stdout).toBe("");
+      expect(listed.code).toBe(1);
+      expect(listedRows(listed.stderr).map(([name, status]) => [name, status])).toEqual([
+        ["wt-failed", "failed"],
+        ["done", "completed"],
+        ["stopped", "cancelled"],
+        ["lost", "gone"],
+        ...[1, 2, 3, 4, 5, 6].map((n) => [`failed-${n}`, "failed"]),
+      ]);
+      expect(listed.stderr).not.toContain("b-failed");
+      expect(readLines(fakeOut).filter(isLaunch)).toEqual([]);
+      stopServer(a, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC7: yok retry with no run lists only this checkout's failed runs with no status column, and in a repo with none prints only that there are none",
+    async () => {
+      const { a, env } = await seedCheckouts();
+      const c = makeRepo();
+
+      const listed = yok(a, env, "retry");
+
+      expect(listed.code).toBe(1);
+      expect(listedRows(listed.stderr).map((row) => row.slice(0, 2))).toEqual([
+        ["wt-failed", "ok"],
+        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`failed-${n}`, "ok"]),
+      ]);
+      expect(listed.stderr.trimEnd().split("\n").at(-1)).toBe(
+        "Retry one with: yok-dev retry NAME  (or: yok-dev retry --run-id ID)",
+      );
+
+      const none = yok(c, env, "retry");
+
+      expect(none.code).toBe(1);
+      expect(none.stderr).toBe("no failed runs to retry in this repo\n");
+      stopServer(a, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC8: outside a git repo, yok resume with no run says it needs one and starts no server",
+    () => {
+      const folder = realpathSync(mkdtempSync(join(tmpdir(), "yok-run-e2e-nogit-")));
+      const base = makeEnv();
+      const { YOK_RUN_ID: _session, ...env } = base.env;
+
+      const refused = yok(folder, env, "resume");
+
+      expect(refused.stderr).toContain("not inside a git repo; run from one");
+      expect(refused.code).toBe(1);
+      expect(existsSync(join(base.home, "server.pid"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+});
+
 describe("server ownership", () => {
   // Stands in for another local user's process on the port in server.port, while this home's
   // server is down. It claims to be a current yok server with the given pid.
@@ -1633,6 +1801,77 @@ describe("yok --remote", () => {
       expect(resumed.stderr).toContain("LINEAR_API_KEY: not set");
       expect(resumed.stderr).toContain("  fix: add LINEAR_API_KEY to .env");
       expect(resumed.code).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  // The query of the one GET /api/runs the CLI sent, as key and value pairs.
+  const runsQuery = (seen: readonly SeenRequest[]): Readonly<Record<string, string>> => {
+    const listed = routeCalls(seen).map(({ request }) => request);
+    expect(listed).toEqual([expect.stringMatching(/^GET \/api\/runs\?/)]);
+    const search = (listed[0] ?? "").split("?")[1] ?? "";
+    return Object.fromEntries(new URLSearchParams(search));
+  };
+
+  test(
+    "SC9: with --remote and no run, yok resume and yok retry list the remote server's GET /runs on stderr, and an unknown project prints the server's error",
+    async () => {
+      const startedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+      const listedRun = (id: string, name: string, status: string, project: string) => ({
+        id,
+        name,
+        workflow: "task",
+        status,
+        startedAt,
+        cwd: `/srv/yok/projects/${project}`,
+        project,
+      });
+      const answers = {
+        "GET /api/runs": () =>
+          Response.json({
+            runs: [
+              listedRun("r-3f2a91c0", "add-rate-limiting", "failed", "web"),
+              listedRun("r-bb4bc8f8", "hello", "completed", "api"),
+            ],
+            total: 2,
+          }),
+      };
+
+      const everyServer = fakeRemote(answers);
+      const every = await remoteYok(everyServer.url, ["resume"]);
+      expect(runsQuery(everyServer.seen)).toEqual({
+        status: "completed,failed,cancelled,gone",
+        limit: "10",
+      });
+      expect(every.stderr).toContain(
+        "  add-rate-limiting  failed     web  task  2 hours ago  r-3f2a91c0",
+      );
+      expect(every.stderr).toContain(
+        "  hello              completed  api  task  2 hours ago  r-bb4bc8f8",
+      );
+      expect(every.stderr.trimEnd().split("\n").at(-1)).toBe(
+        "Resume one with: yok-dev resume --remote --project PROJECT NAME  (or: yok-dev resume --remote --run-id ID)",
+      );
+      expect(every.code).toBe(1);
+
+      const webServer = fakeRemote(answers);
+      const web = await remoteYok(webServer.url, ["retry", "--project", "web"]);
+      expect(runsQuery(webServer.seen)).toEqual({ status: "failed", limit: "10", project: "web" });
+      expect(web.stderr.trimEnd().split("\n").at(-1)).toBe(
+        "Retry one with: yok-dev retry --remote --project web NAME  (or: yok-dev retry --remote --run-id ID)",
+      );
+      expect(web.code).toBe(1);
+
+      const unknownServer = fakeRemote({
+        "GET /api/runs": () =>
+          Response.json(
+            { error: { code: "not-found", message: "no project named nope" } },
+            { status: 404 },
+          ),
+      });
+      const unknown = await remoteYok(unknownServer.url, ["resume", "--project", "nope"]);
+      expect(unknown.stderr).toContain("no project named nope");
+      expect(unknown.code).toBe(1);
     },
     TIMEOUT_MS,
   );
