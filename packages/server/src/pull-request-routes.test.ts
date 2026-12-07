@@ -181,7 +181,11 @@ describe("GET /runs/:id/pull-requests", () => {
     await storeRun(storage, "r-2", { alpha }, []);
     await seedRun(storage, runRecord("r-3", tempDir("starting"), null));
     let hostName: IPullRequests["name"] = "github";
-    const app = buildApp(storage, () => fakePullRequests([], hostName));
+    let opened = 0;
+    const app = buildApp(storage, () => {
+      opened += 1;
+      return fakePullRequests([], hostName);
+    });
 
     const listed = await app.request("/runs/r-1/pull-requests");
     expect(await listed.json()).toEqual({
@@ -214,6 +218,11 @@ describe("GET /runs/:id/pull-requests", () => {
     const bitbucket = await app.request("/runs/r-1/pull-requests");
     expect(bitbucket.status).toBe(404);
     expect(await bitbucket.text()).toBe("pull requests are shown for GitHub only");
+
+    opened = 0;
+    const noRows = await app.request("/runs/r-2/pull-requests");
+    expect(await noRows.json()).toEqual({ pullRequests: [] });
+    expect(opened).toBe(0);
   });
 });
 

@@ -431,8 +431,11 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
     .get("/runs/:id/pull-requests", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
+      // The page asks on every step while it has no PR tab; with no PR stored, no host is opened.
+      const pullRequests = await listPullRequests(deps, page);
+      if (pullRequests.length === 0) return c.json({ pullRequests });
       if ((await openGitHub(deps, page)) === null) return c.text(GITHUB_ONLY, 404);
-      return c.json({ pullRequests: await listPullRequests(deps, page) });
+      return c.json({ pullRequests });
     })
     .get("/runs/:id/pull-requests/:repo", async (c) => {
       const found = await findPullRequest(c, deps);
