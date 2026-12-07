@@ -39,7 +39,10 @@ export {
   commentRepliedEvent,
   commentsAddedEvent,
   deliveryMessage,
+  type ImportedComment,
+  ImportedCommentSchema,
   isOpen,
+  type RunState,
 } from "./comments.ts";
 export { resolveTiers, uniqueNames } from "./config.ts";
 export { AgentModeSchema, isRunLive, pickTierModel } from "./contracts.ts";
@@ -60,6 +63,8 @@ export {
   type CommentDraft,
   CommentDraftSchema,
   CommentFieldsSchema,
+  type CommentPlace,
+  CommentPlaceSchema,
   CommentStatusSchema,
   type DoneStatus,
   DoneStatusSchema,
@@ -97,6 +102,7 @@ export {
 export type {
   Appended,
   AppendInput,
+  CommentAuthor,
   EventDraft,
   GitHubSignIn,
   ImportedRun,
@@ -105,6 +111,7 @@ export type {
   IRunRepository,
   IStorage,
   IUserRepository,
+  StoredDraft,
   UserAccount,
 } from "./repositories.ts";
 export { belongsTo } from "./runs.ts";

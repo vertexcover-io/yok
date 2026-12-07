@@ -12,7 +12,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runDirOf } from "@yok/sdk";
-import { type Fire, type IStorage, memoryStorage } from "@yok/sdk/internal";
+import {
+  type Comment,
+  type Fire,
+  type ImportedComment,
+  type IStorage,
+  memoryStorage,
+} from "@yok/sdk/internal";
 import { importFiles } from "./import-files.ts";
 import {
   gitCheckout,
@@ -140,6 +146,14 @@ const oldHome = async () => {
 
 const filesIn = (dir: string): readonly string[] => readdirSync(dir).toSorted();
 
+// An old comment as storage reads it back: on an artifacts row, for the agent.
+const stored = (comments: readonly ImportedComment[]): readonly Comment[] =>
+  comments.map((c) => ({
+    ...c,
+    artifactId: expect.stringMatching(/^a[0-9a-f]{16}$/),
+    audience: "agent",
+  }));
+
 const rowsIn = async (storage: IStorage) => ({
   users: await storage.users.list(),
   projects: await storage.projects.list(),
@@ -226,7 +240,33 @@ describe("importFiles", () => {
     expect(await storage.runs.findRun("r-1")).toEqual({ ...run, project: "app", cwd: checkout });
     expect(await storage.runs.readEvents("r-1")).toEqual(events);
     expect(await storage.runs.readState("r-1")).toEqual(state);
-    expect(await storage.comments.list("r-1")).toEqual(comments);
+    expect(await storage.comments.list("r-1")).toEqual(stored(comments));
+  });
+
+  test("SC9407: an old comment imports with its id, words and thread onto its file's artifacts row, and importing again adds no comment and no row", async () => {
+    const { home, comments } = await fixLoginHome();
+    const storage = memoryStorage();
+
+    await importFiles(storage, home);
+    const planRows = async () =>
+      (await storage.artifacts.list("r-1")).filter((r) => r.path === "artifacts/plan.md");
+    const [row] = await planRows();
+    const [c1] = await storage.comments.list("r-1");
+    expect(c1).toEqual(
+      expect.objectContaining({
+        id: "c1",
+        text: "about c1",
+        thread: comments[0]?.thread,
+        audience: "agent",
+        file: "artifacts/plan.md",
+        artifactId: row?.id,
+      }),
+    );
+
+    await importFiles(storage, home);
+    await storage.comments.importComments("r-1", comments);
+    expect(await storage.comments.list("r-1")).toHaveLength(2);
+    expect(await planRows()).toHaveLength(1);
   });
 
   test("SC705: a run at checkout D with no projects.yaml gets a folder project at D, added by the server", async () => {
@@ -349,7 +389,7 @@ describe("importFiles", () => {
 
     expect(again.failed).toEqual([]);
     expect(await storage.runs.readEvents("r-1")).toEqual(events);
-    expect(await storage.comments.list("r-1")).toEqual(comments);
+    expect(await storage.comments.list("r-1")).toEqual(stored(comments));
   });
 
   test("SC712: r-1 with no state.json is skipped whole, and its event.jsonl and comments.json keep their names", async () => {
@@ -665,7 +705,7 @@ describe("importFiles", () => {
     const again = await importFiles(storage, home);
 
     expect(again.failed).toEqual([]);
-    expect(await real.comments.list("r-1")).toEqual(comments);
+    expect(await real.comments.list("r-1")).toEqual(stored(comments));
     expect(filesIn(dir)).toEqual([
       "comments.json.imported",
       "event.jsonl.imported",

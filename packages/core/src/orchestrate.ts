@@ -847,7 +847,9 @@ const commentsCommand = () => {
       const run = await requireRun(runInputFromFlags(opts));
       if (!run.ok) return fail(run.error);
       const comments = await storage().comments.list(run.value.id);
-      printJson({ comments: comments.filter((c) => opts.all || isOpen(c)) });
+      // A team comment is for people, so the agent never lists it.
+      const forAgent = comments.filter((c) => c.audience === "agent");
+      printJson({ comments: forAgent.filter((c) => opts.all || isOpen(c)) });
     });
   comments
     .command("reply")
@@ -871,9 +873,10 @@ const commentsCommand = () => {
         text,
       });
       if (!replied.ok) return fail(replied.error);
+      const sessions = (await storage().runs.findRun(run.id))?.sessions ?? [];
       const logged = await emitRunEvent(
         run,
-        commentRepliedEvent("orchestrate", replied.value),
+        commentRepliedEvent("orchestrate", replied.value, sessions),
         storage(),
       );
       if (!logged.ok) return fail(logged.error);

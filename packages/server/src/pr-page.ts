@@ -18,12 +18,16 @@ import {
   errorLine,
   loadThreads,
   pullRequestPath,
+  readAgentRefusal,
   sendPost,
   showCodeComments,
   type ThreadAnnotation,
   type ThreadsView,
 } from "./pr-threads.ts";
 import type { PullRequestEntry, PullRequestFile, PullRequestView } from "./pull-request-routes.ts";
+
+// viewer.html hands the PR tab the run's comments and why its agent takes none.
+export { setAgentRefusal, showAgentComments } from "./pr-threads.ts";
 
 // The bundle carries these two themes only; scripts/build-pr-page.ts leaves the catalog out.
 registerCustomTheme("github-light", () => import("@shikijs/themes/github-light"));
@@ -313,7 +317,46 @@ const startThread = async (tab: Tab, place: CodePlace, body: string): Promise<st
     snippet: await readSnippet(tab, place),
   });
 
-const openComposer = (tab: Tab, place: CodePlace): void => {
+// A GitHub post reads the threads again; a question shows through the live stream instead.
+const postThread = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> => {
+  const failed = await startThread(tab, place, body);
+  if (failed === null) await loadThreads(tab.threads);
+  return failed;
+};
+
+// The question keeps the head it was asked on, so a later commit makes it outdated, and the code
+// as it read then.
+const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> => {
+  const at = { repo: tab.entry.repo, path: place.path, commit: tab.shown.head };
+  const anchor =
+    place.line === null
+      ? at
+      : {
+          ...at,
+          side: place.side,
+          startLine: place.startLine ?? place.line,
+          endLine: place.line,
+          snippet: await readSnippet(tab, place),
+        };
+  const comment = {
+    place: { pullRequest: tab.entry.repo },
+    audience: "agent",
+    kind: place.line === null ? "global" : "comment",
+    text: body,
+    anchor,
+  };
+  return sendPost(`/runs/${encodeURIComponent(tab.runId)}/comments`, { comments: [comment] });
+};
+
+type ComposerForm = Readonly<{
+  title: string;
+  send: (tab: Tab, place: CodePlace, body: string) => Promise<string | null>;
+}>;
+
+const GITHUB_FORM: ComposerForm = { title: "Comment on GitHub", send: postThread };
+const ASK_FORM: ComposerForm = { title: "Ask the agent", send: askAgent };
+
+const openComposer = (tab: Tab, place: CodePlace, kind: ComposerForm): void => {
   document.getElementById(COMPOSER_ID)?.remove();
   showCodeComments(tab.threads, true);
   const text = el("textarea");
@@ -326,7 +369,7 @@ const openComposer = (tab: Tab, place: CodePlace): void => {
   const form = el(
     "form",
     "composer",
-    el("h3", "", "Comment on GitHub"),
+    el("h3", "", kind.title),
     el("p", "hint", describePlace(place)),
     text,
     error,
@@ -339,14 +382,13 @@ const openComposer = (tab: Tab, place: CodePlace): void => {
     const body = text.value.trim();
     if (body === "") return;
     send.disabled = true;
-    const failed = await startThread(tab, place, body);
+    const failed = await kind.send(tab, place, body);
     send.disabled = false;
     if (failed !== null) {
       error.textContent = failed;
       return;
     }
     form.remove();
-    await loadThreads(tab.threads);
   };
   text.onkeydown = (event) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) form.requestSubmit();
@@ -357,33 +399,56 @@ const openComposer = (tab: Tab, place: CodePlace): void => {
   text.focus();
 };
 
-type Choice = Readonly<{ label: string; act: (tab: Tab, place: CodePlace) => void }>;
+// refusal: why the choice is off now, or null.
+type Choice = Readonly<{
+  label: string;
+  refusal: () => string | null;
+  act: (tab: Tab, place: CodePlace) => void;
+}>;
 
 // What picked lines and "Comment on file" offer; the button pressed decides who reads the comment.
-const CODE_CHOICES: readonly Choice[] = [{ label: "Comment on GitHub", act: openComposer }];
+const CODE_CHOICES: readonly Choice[] = [
+  {
+    label: "Ask agent",
+    refusal: readAgentRefusal,
+    act: (tab, place) => openComposer(tab, place, ASK_FORM),
+  },
+  {
+    label: "Comment on GitHub",
+    refusal: () => null,
+    act: (tab, place) => openComposer(tab, place, GITHUB_FORM),
+  },
+];
 
 const closeChoices = (): void => document.getElementById(CHOICES_ID)?.remove();
 
 const offerChoices = (tab: Tab, place: CodePlace): void => {
   closeChoices();
-  const buttons = CODE_CHOICES.map(({ label, act }) => {
+  const buttons = CODE_CHOICES.map(({ label, refusal, act }) => {
     const button = el("button", "", label);
     button.type = "button";
     button.setAttribute("role", "menuitem");
+    const reason = refusal();
+    button.disabled = reason !== null;
+    button.title = reason ?? "";
     button.onclick = () => {
       closeChoices();
       act(tab, place);
     };
     return button;
   });
-  const menu = el("div", "selbar", ...buttons);
+  // A disabled button shows no tooltip in every browser, so the reason is also written out.
+  const reasons = CODE_CHOICES.flatMap(({ refusal }) => refusal() ?? []).map((reason) =>
+    el("small", "selbar-why", reason),
+  );
+  const menu = el("div", "selbar", ...buttons, ...reasons);
   menu.id = CHOICES_ID;
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", describePlace(place));
   menu.style.left = `${pointer.x}px`;
   menu.style.top = `${pointer.y}px`;
   document.body.append(menu);
-  buttons[0]?.focus();
+  buttons.find((button) => !button.disabled)?.focus();
 };
 
 // A drag can run upward, so the range's ends come in either order.
@@ -547,6 +612,7 @@ const showPullRequest = async (
   const threads = createThreadsView({
     runId,
     repo: entry.repo,
+    head: shown.head,
     root,
     toggle: iconButton("comments", "Hide comments in code"),
     openFile: (path) => setOpen(tab, path, true),

@@ -5,7 +5,13 @@ import { join } from "node:path";
 import type { NodeRun, WorkflowRun } from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
 import { type IStorage, memoryStorage } from "@yok/sdk/internal";
-import { deliverComments, lastDelivery, scheduleDelivery, stopDeliveries } from "./delivery.ts";
+import {
+  deliverComments,
+  lastDelivery,
+  resumeDeliveries,
+  scheduleDelivery,
+  stopDeliveries,
+} from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, RULE, seedRun, seedState } from "./fake-host.ts";
 
 const MENU = `${RULE}\n Which colour?\n ❯ 1. Red\n   2. Blue\n Enter to select · Esc to cancel`;
@@ -34,10 +40,16 @@ const setup = async (
   mkdirSync(runDir, { recursive: true });
   const storage = memoryStorage();
   await seedRun(storage, run, seedState(runDir, nodeRuns));
-  await storage.comments.add(run.id, [
-    { file: "artifacts/a.md", kind: "global", text: "one" },
-    { file: "artifacts/a.md", kind: "global", text: "two" },
-  ]);
+  const { id: artifactId } = await storage.artifacts.ensureForPath(run.id, "artifacts/a.md");
+  const comment = { artifactId, audience: "agent", kind: "global" } as const;
+  await storage.comments.add(
+    run.id,
+    [
+      { ...comment, text: "one" },
+      { ...comment, text: "two" },
+    ],
+    { runState: "running" },
+  );
   return { run, runDir, storage };
 };
 
@@ -68,7 +80,9 @@ describe("deliverComments", () => {
     const delivered = (await storage.runs.readEvents(run.id)).filter(
       (e) => e.type === "artifact.comment.delivered",
     );
-    expect(delivered.map((e) => e.payload)).toEqual([{ ids: ["c1", "c2"] }]);
+    expect(delivered.map((e) => e.payload)).toEqual([
+      { ids: ["c1", "c2"], sessions: [{ agent: "claude", sessionId: "s1" }] },
+    ]);
   });
 
   test("comments are typed into an empty box while Claude works under a spinner", async () => {
@@ -173,5 +187,54 @@ describe("scheduleDelivery", () => {
 
     expect(calls.filter((c) => c.startsWith("text:"))).toHaveLength(1);
     expect(await statuses(storage, run.id)).toEqual(["delivered", "delivered"]);
+  });
+});
+
+describe("team comments", () => {
+  afterEach(stopDeliveries);
+
+  const addTeamComment = async (storage: IStorage, runId: string, text: string) => {
+    const { id } = await storage.artifacts.ensureForPath(runId, "artifacts/a.md");
+    await storage.comments.add(
+      runId,
+      [{ artifactId: id, audience: "team", kind: "global", text }],
+      { runState: "running" },
+    );
+  };
+
+  test("SC9413: delivery types only the agent comments, and the team comment stays sent and untyped", async () => {
+    const { run, storage } = await setup();
+    await addTeamComment(storage, run.id, "for the team");
+    const { host, calls } = fakeHost(EMPTY_BOX);
+
+    const outcome = await deliverComments(run, {
+      storage,
+      providerFor: () => claudeOver(host),
+      host,
+      log: noopLogger,
+    });
+
+    expect(outcome).toEqual({ kind: "delivered", ids: ["c1", "c2"] });
+    expect(calls[0]).toContain("2 new comments");
+    expect(calls[0]).not.toContain("for the team");
+    expect(await statuses(storage, run.id)).toEqual(["delivered", "delivered", "sent"]);
+  });
+
+  test("SC9413: after a restart only the run with an agent comment waiting is typed into", async () => {
+    const { run, runDir, storage } = await setup();
+    const teamOnly: WorkflowRun = { ...run, id: "r-2", name: "two", terminal: "s2" };
+    await seedRun(storage, teamOnly, { ...seedState(runDir, {}), runId: "r-2", runName: "two" });
+    await addTeamComment(storage, teamOnly.id, "for the team");
+    const { host, calls } = fakeHost(EMPTY_BOX);
+    const deps = { storage, providerFor: () => claudeOver(host), host, log: noopLogger };
+
+    await resumeDeliveries(deps);
+    for (let i = 0; i < 40 && (await statuses(storage, run.id))[0] !== "delivered"; i++)
+      await Bun.sleep(50);
+
+    expect(await statuses(storage, run.id)).toEqual(["delivered", "delivered"]);
+    expect(await statuses(storage, teamOnly.id)).toEqual(["sent"]);
+    expect(calls.filter((c) => c.startsWith("text:"))).toHaveLength(1);
+    expect(lastDelivery(teamOnly.id)).toBeUndefined();
   });
 });

@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import type { Comment } from "@yok/sdk/internal";
 import { fetchSignedIn } from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
@@ -6,6 +7,9 @@ type ShownThread = ThreadsBody["threads"][number];
 type ShownComment = ThreadsBody["comments"][number];
 type ShownReview = ThreadsBody["reviews"][number];
 type Tab = "humans" | "agent";
+type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { repo: string }>;
+// An agent comment on the pull request's code: a question asked from the PR tab.
+export type AgentQuestion = Comment & Readonly<{ anchor: CodeAnchor }>;
 
 // One line thread under its line, as FileDiff's lineAnnotations take it.
 export type ThreadAnnotation = {
@@ -19,6 +23,8 @@ export type ThreadAnnotation = {
 export type ThreadsView = {
   readonly runId: string;
   readonly repo: string;
+  // the PR head the diff on screen was drawn from; a question asked on another commit is outdated
+  readonly head: string;
   readonly root: HTMLElement;
   readonly toggle: HTMLButtonElement;
   readonly openFile: (path: string) => void;
@@ -51,6 +57,58 @@ const REVIEW_VERDICTS: Readonly<Record<string, string>> = {
 const TAB_NOTES: Readonly<Record<Tab, string>> = {
   humans: "Posted on GitHub. Your team can read these.",
   agent: "Between you and the agent. Never posted to GitHub.",
+};
+const QUESTION_STATUS: Readonly<Record<Comment["status"], string>> = {
+  sent: "Sent",
+  delivered: "With the agent",
+  answered: "Answered",
+  changed: "Changed",
+  declined: "Declined",
+};
+
+// The run's comments come from viewer.html's live stream and the refusal from the page, not from
+// GitHub, so they outlive a repository pick; the view on screen redraws when either changes.
+let agentComments: readonly Comment[] = [];
+let agentRefusal: string | null = null;
+let shownView: ThreadsView | null = null;
+
+export type PlacedQuestions = Readonly<{
+  current: readonly AgentQuestion[];
+  lines: ReadonlyMap<string, readonly AgentQuestion[]>;
+  files: ReadonlyMap<string, readonly AgentQuestion[]>;
+  outdated: readonly AgentQuestion[];
+}>;
+
+const isAgentQuestion = (c: Comment): c is AgentQuestion =>
+  c.audience === "agent" && c.anchor !== undefined && "repo" in c.anchor;
+
+// A question is current only while the PR head is the commit it was asked on. After any new commit
+// it moves to Outdated, even when its lines did not change; nothing moves to a new line.
+export const placeQuestions = (
+  comments: readonly Comment[],
+  repo: string,
+  head: string,
+): PlacedQuestions => {
+  const mine = comments.filter(isAgentQuestion).filter((q) => q.anchor.repo === repo);
+  const current = mine.filter((q) => q.anchor.commit === head);
+  return {
+    current,
+    lines: Map.groupBy(
+      current.filter((q) => "startLine" in q.anchor),
+      (q) => q.anchor.path,
+    ),
+    files: Map.groupBy(
+      current.filter((q) => !("startLine" in q.anchor)),
+      (q) => q.anchor.path,
+    ),
+    outdated: mine.filter((q) => q.anchor.commit !== head),
+  };
+};
+
+export const questionLabel = (anchor: CodeAnchor): string => {
+  if (!("startLine" in anchor)) return `${anchor.path} · whole file`;
+  const { startLine, endLine } = anchor;
+  return `${anchor.path}:${startLine === endLine ? endLine : `${startLine}-${endLine}`}`;
 };
 
 export const el = <K extends keyof HTMLElementTagNameMap>(
@@ -273,6 +331,73 @@ const drawOutdatedCard = (view: ThreadsView, thread: ShownThread): HTMLElement =
   );
 };
 
+const drawQuestionByline = (entry: AgentQuestion["thread"][number]): HTMLElement => {
+  const byline = drawByline({
+    author: entry.by === "agent" ? "Agent" : "You",
+    createdAt: entry.at,
+  });
+  if (entry.by === "agent") byline.querySelector(".avatar")?.classList.add("agent");
+  return byline;
+};
+
+// Words typed into yok, by a person or the agent: shown as text, never parsed as HTML.
+const drawWords = (text: string): HTMLElement => el("div", "md words-full", text);
+
+const drawQuestionReply = (view: ThreadsView, q: AgentQuestion): HTMLFormElement => {
+  const input = el("input");
+  input.placeholder = "Ask a follow-up";
+  input.setAttribute("aria-label", `Reply to ${q.id}`);
+  input.disabled = agentRefusal !== null;
+  input.title = agentRefusal ?? "";
+  const error = errorLine();
+  const form = el("form", "reply-box", input, error);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (text === "") return;
+    const url = `/runs/${encodeURIComponent(view.runId)}/comments/${encodeURIComponent(q.id)}/reply`;
+    const failed = await sendPost(url, { text });
+    if (failed !== null) {
+      error.textContent = failed;
+      return;
+    }
+    input.value = "";
+  };
+  return form;
+};
+
+// Purple, each agent reply on its own background. A current card sits under its lines (naming a
+// range only when it covers more than one) or above its file; an outdated one shows its place, the
+// commit and the code as it was asked about.
+const drawQuestionCard = (view: ThreadsView, q: AgentQuestion, outdated: boolean): HTMLElement => {
+  const range =
+    "startLine" in q.anchor && q.anchor.startLine !== q.anchor.endLine
+      ? `Lines ${q.anchor.startLine}–${q.anchor.endLine}`
+      : null;
+  const head = outdated
+    ? `${questionLabel(q.anchor)} · commit ${q.anchor.commit.slice(0, 7)}`
+    : range;
+  const code =
+    outdated && "snippet" in q.anchor && q.anchor.snippet !== ""
+      ? [el("pre", "snippet", q.anchor.snippet)]
+      : [];
+  const [first, ...replies] = q.thread;
+  const card = el(
+    "div",
+    outdated ? "card thread agent" : "card thread agent inline",
+    ...(head === null ? [] : [el("div", "card-head", head)]),
+    ...code,
+    ...(first === undefined ? [] : [drawQuestionByline(first), drawWords(first.text)]),
+    ...replies.map((entry) =>
+      el("div", `msg ${entry.by}`, drawQuestionByline(entry), drawWords(entry.text)),
+    ),
+    el("span", `status s-${q.status}`, QUESTION_STATUS[q.status]),
+    drawQuestionReply(view, q),
+  );
+  card.dataset.question = q.id;
+  return card;
+};
+
 const markToggle = (view: ThreadsView): void => {
   const tip = view.codeComments ? "Hide comments in code" : "Show comments in code";
   view.toggle.dataset.tip = tip;
@@ -326,12 +451,31 @@ const drawThreadEntry = (view: ThreadsView, thread: ShownThread): HTMLElement =>
   return item;
 };
 
-const drawOutdated = (view: ThreadsView, threads: readonly ShownThread[]): HTMLElement => {
+const drawQuestionEntry = (view: ThreadsView, q: AgentQuestion): HTMLElement => {
+  const replies = q.thread.length - 1;
+  const last = q.thread.at(-1);
+  const meta =
+    replies < 1 || last === undefined
+      ? QUESTION_STATUS[q.status]
+      : `${replies} ${replies === 1 ? "reply" : "replies"} · last ${timeAgo(last.at, new Date())}`;
+  const item = el(
+    "button",
+    "card item agent",
+    el("span", "card-head", questionLabel(q.anchor)),
+    el("span", "words", flatten(q.text)),
+    el("span", "meta", meta),
+  );
+  item.type = "button";
+  item.onclick = () => goToCard(view, q.id, q.anchor.path);
+  return item;
+};
+
+const drawOutdated = (view: ThreadsView, cards: readonly HTMLElement[]): HTMLElement => {
   const section = el(
     "details",
     "outdated",
-    el("summary", "", `Outdated (${threads.length})`),
-    ...threads.map((thread) => drawOutdatedCard(view, thread)),
+    el("summary", "", `Outdated (${cards.length})`),
+    ...cards,
   );
   section.open = view.outdatedOpen;
   section.ontoggle = () => {
@@ -340,17 +484,42 @@ const drawOutdated = (view: ThreadsView, threads: readonly ShownThread[]): HTMLE
   return section;
 };
 
+// Tab counts cover current questions only.
+const listQuestions = (view: ThreadsView): readonly HTMLElement[] => {
+  const { current, outdated } = placeQuestions(agentComments, view.repo, view.head);
+  const entries = current.map((q) => drawQuestionEntry(view, q));
+  const shown =
+    entries.length === 0
+      ? [el("p", "empty", "Nothing current. Pick some code and press Ask agent.")]
+      : entries;
+  if (outdated.length === 0) return shown;
+  return [
+    ...shown,
+    drawOutdated(
+      view,
+      outdated.map((q) => drawQuestionCard(view, q, true)),
+    ),
+  ];
+};
+
 const listEntries = (view: ThreadsView, placed: Placed): readonly HTMLElement[] => {
+  if (view.tab === "agent") return listQuestions(view);
   if (view.error !== null) {
     return [el("p", "send-error", `Could not read the pull request's comments: ${view.error}`)];
   }
-  if (view.tab === "agent") return [el("p", "empty", "No agent comments yet.")];
   const entries = [
     ...placed.overall.map((comment) => drawCommentEntry(view, comment)),
     ...placed.current.map((thread) => drawThreadEntry(view, thread)),
   ];
   const shown = entries.length === 0 ? [el("p", "empty", "No current comments.")] : entries;
-  return placed.outdated.length === 0 ? shown : [...shown, drawOutdated(view, placed.outdated)];
+  if (placed.outdated.length === 0) return shown;
+  return [
+    ...shown,
+    drawOutdated(
+      view,
+      placed.outdated.map((thread) => drawOutdatedCard(view, thread)),
+    ),
+  ];
 };
 
 const drawTab = (
@@ -372,13 +541,13 @@ const drawTab = (
   return button;
 };
 
-// The Agent tab stays empty until agent comments come; its count is 0.
 const drawPanel = (view: ThreadsView, placed: Placed): void => {
+  const asked = placeQuestions(agentComments, view.repo, view.head).current.length;
   const tabs = el(
     "div",
     "threads-tabs",
     drawTab(view, placed, "humans", "Humans", countHumans(placed)),
-    drawTab(view, placed, "agent", "Agent", 0),
+    drawTab(view, placed, "agent", "Agent", asked),
   );
   tabs.setAttribute("role", "tablist");
   view.panel.replaceChildren(
@@ -396,12 +565,15 @@ export const drawThreads = (view: ThreadsView): void => {
   const current = placed.current.map(
     (thread) => [thread.id, drawCurrentCard(view, thread)] as const,
   );
+  // A question's id (c3) never collides with GitHub's ids, which are numbers or node ids.
+  const questions = placeQuestions(agentComments, view.repo, view.head);
+  const asked = questions.current.map((q) => [q.id, drawQuestionCard(view, q, false)] as const);
   view.cards.clear();
-  for (const [id, card] of [...overall, ...current]) view.cards.set(id, card);
+  for (const [id, card] of [...overall, ...current, ...asked]) view.cards.set(id, card);
   view.prSlot.replaceChildren(...overall.map(([, card]) => card));
   for (const [path, slot] of view.fileSlots) {
-    const onFile = placed.files.get(path) ?? [];
-    slot.replaceChildren(...onFile.flatMap((thread) => view.cards.get(thread.id) ?? []));
+    const onFile = [...(placed.files.get(path) ?? []), ...(questions.files.get(path) ?? [])];
+    slot.replaceChildren(...onFile.flatMap(({ id }) => view.cards.get(id) ?? []));
   }
   drawPanel(view, placed);
   for (const redraw of view.redrawFile.values()) redraw();
@@ -411,18 +583,27 @@ export const drawThreads = (view: ThreadsView): void => {
 export const annotateLines = (view: ThreadsView, path: string): ThreadAnnotation[] => {
   if (!view.codeComments) return [];
   const threads = placeThreads(view.body).lines.get(path) ?? [];
-  return threads.flatMap((thread): ThreadAnnotation[] => {
+  const fromGitHub = threads.flatMap((thread): ThreadAnnotation[] => {
     const node = view.cards.get(thread.id);
     if (node === undefined || thread.originalLine === null) return [];
     const side = thread.side === "old" ? "deletions" : "additions";
     return [{ side, lineNumber: thread.originalLine, metadata: { node } }];
   });
+  const asked = placeQuestions(agentComments, view.repo, view.head).lines.get(path) ?? [];
+  const fromYok = asked.flatMap((q): ThreadAnnotation[] => {
+    const node = view.cards.get(q.id);
+    if (node === undefined || !("endLine" in q.anchor)) return [];
+    const side = q.anchor.side === "old" ? "deletions" : "additions";
+    return [{ side, lineNumber: q.anchor.endLine, metadata: { node } }];
+  });
+  return [...fromGitHub, ...fromYok];
 };
 
 export const createThreadsView = (
   parts: Readonly<{
     runId: string;
     repo: string;
+    head: string;
     root: HTMLElement;
     toggle: HTMLButtonElement;
     openFile: (path: string) => void;
@@ -445,6 +626,7 @@ export const createThreadsView = (
   view.toggle.disabled = false;
   view.toggle.onclick = () => showCodeComments(view, !view.codeComments);
   markToggle(view);
+  shownView = view;
   return view;
 };
 
@@ -461,3 +643,17 @@ export const loadThreads = async (view: ThreadsView): Promise<void> => {
   }
   drawThreads(view);
 };
+
+export const showAgentComments = (comments: readonly Comment[]): void => {
+  agentComments = comments;
+  if (shownView !== null) drawThreads(shownView);
+};
+
+// Why the agent takes no comment now, or null: Ask agent and the follow-up boxes read it.
+export const setAgentRefusal = (reason: string | null): void => {
+  if (reason === agentRefusal) return;
+  agentRefusal = reason;
+  if (shownView !== null) drawThreads(shownView);
+};
+
+export const readAgentRefusal = (): string | null => agentRefusal;

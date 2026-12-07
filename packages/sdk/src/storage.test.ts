@@ -1,12 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event, NodeRun, State } from "./contracts.ts";
-import type { CommentDraft } from "./events.ts";
+import { MIGRATIONS, openDatabase } from "./db.ts";
 import type { Project, RunDraft } from "./registry.ts";
-import type { IStorage } from "./repositories.ts";
+import type { CommentAuthor, IStorage, StoredDraft } from "./repositories.ts";
 import { memoryStorage, openStorage } from "./storage.ts";
 
 const TABLES = [
@@ -80,7 +80,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(3);
+    expect(readPragma(db, "user_version")).toBe(4);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -108,22 +108,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(3);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(4);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 4 is refused as written by a newer yok and left at 4", async () => {
+  test("SC110: a yok.db at user_version 5 is refused as written by a newer yok and left at 5", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 4");
+    raw.run("PRAGMA user_version = 5");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 4); update yok",
+      "yok.db was written by a newer yok (schema 5); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(4);
+    expect(readPragma(path, "user_version")).toBe(5);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -134,7 +134,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(3);
+    expect(readPragma(path, "user_version")).toBe(4);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -719,6 +719,7 @@ describe("runs, events and projects", () => {
 
     expect(await storage.artifacts.list("r1")).toEqual([
       {
+        id: expect.stringMatching(/^a[0-9a-f]{16}$/),
         runId: "r1",
         nodeRunId: "plan",
         type: "plan",
@@ -728,6 +729,7 @@ describe("runs, events and projects", () => {
         createdAt: "2026-11-19T10:00:00.000Z",
       },
       {
+        id: expect.stringMatching(/^a[0-9a-f]{16}$/),
         runId: "r1",
         nodeRunId: "pr",
         type: "pull-request",
@@ -764,14 +766,17 @@ describe("runs, events and projects", () => {
 });
 
 const ANCHOR = { quote: "After saving a batch", before: "b", after: "a" };
-const partComment = (text: string): CommentDraft => ({
-  file: "artifacts/design.md",
+const BY: CommentAuthor = { runState: "running" };
+const partComment = (text: string): StoredDraft => ({
+  artifactId: null,
+  audience: "agent",
   kind: "comment",
   text,
   anchor: { ...ANCHOR, lines: [14, 16], heading: "Approach" },
 });
-const wholeComment = (text: string): CommentDraft => ({
-  file: "artifacts/review.md",
+const wholeComment = (text: string): StoredDraft => ({
+  artifactId: null,
+  audience: "agent",
   kind: "global",
   text,
 });
@@ -779,7 +784,7 @@ const wholeComment = (text: string): CommentDraft => ({
 const seedCommented = async (): Promise<IStorage> => {
   const storage = memoryStorage();
   await seedRun(storage);
-  await storage.comments.add("r-1", [partComment("one"), wholeComment("two")]);
+  await storage.comments.add("r-1", [partComment("one"), wholeComment("two")], BY);
   return storage;
 };
 
@@ -792,7 +797,7 @@ describe("comments", () => {
   test("SC301: a batch of a part-of-file and a whole-file comment reads back exactly as add returned it", async () => {
     storage = memoryStorage();
     await seedRun(storage);
-    const added = await storage.comments.add("r-1", [partComment("one"), wholeComment("two")]);
+    const added = await storage.comments.add("r-1", [partComment("one"), wholeComment("two")], BY);
     expect(added.map((c) => [c.id, c.status, c.thread.map((t) => [t.by, t.text])])).toEqual([
       ["c1", "sent", [["user", "one"]]],
       ["c2", "sent", [["user", "two"]]],
@@ -811,9 +816,10 @@ describe("comments", () => {
     await storage.comments.add(
       "r-1",
       Array.from({ length: 11 }, (_, i) => wholeComment(`w${i}`)),
+      BY,
     );
-    await storage.comments.add("r-1", [wholeComment("last")]);
-    await storage.comments.add("r-2", [wholeComment("other")]);
+    await storage.comments.add("r-1", [wholeComment("last")], BY);
+    await storage.comments.add("r-2", [wholeComment("other")], BY);
     expect((await storage.comments.list("r-1")).map((c) => c.id)).toEqual(
       Array.from({ length: 12 }, (_, i) => `c${i + 1}`),
     );
@@ -824,16 +830,17 @@ describe("comments", () => {
     const home = freshHome();
     storage = openStorage(home);
     await seedRun(storage);
-    await storage.comments.add("r-1", [wholeComment("first")]);
+    await storage.comments.add("r-1", [wholeComment("first")], BY);
     const writer = (index: number) => `
       import { openStorage } from ${JSON.stringify(join(import.meta.dir, "storage.ts"))};
       const storage = openStorage(${JSON.stringify(home)});
-      const draft = { file: "artifacts/review.md", kind: "global", text: "p${index}" };
+      const draft = { artifactId: null, audience: "agent", kind: "global", text: "p${index}" };
+      const by = { runState: "running" };
       for (let i = 0; i < 10; i++) {
-        await storage.comments.add("r-1", [draft, draft]);
+        await storage.comments.add("r-1", [draft, draft], by);
         const answered = ${index % 2 === 0}
           ? await storage.comments.reply("r-1", "c1", { status: "answered", text: "p${index}" })
-          : await storage.comments.addUserReply("r-1", "c1", "p${index}");
+          : await storage.comments.addUserReply("r-1", "c1", "p${index}", by);
         if (!answered.ok) { console.error(answered.error); process.exit(1); }
       }
       await storage.close();
@@ -856,11 +863,21 @@ describe("comments", () => {
     storage = memoryStorage();
     await seedRun(storage);
     const place = { ...ANCHOR, lines: [3, 3] as [number, number] };
-    const added = await storage.comments.add("r-1", [
-      { file: "artifacts/a.md", kind: "delete", text: "", anchor: place },
-      { file: "artifacts/a.md", kind: "delete", text: "It is stale.", anchor: place },
-      { file: "artifacts/a.md", kind: "replace", text: "twice", anchor: place },
-    ]);
+    const added = await storage.comments.add(
+      "r-1",
+      [
+        { artifactId: null, audience: "agent", kind: "delete", text: "", anchor: place },
+        {
+          artifactId: null,
+          audience: "agent",
+          kind: "delete",
+          text: "It is stale.",
+          anchor: place,
+        },
+        { artifactId: null, audience: "agent", kind: "replace", text: "twice", anchor: place },
+      ],
+      BY,
+    );
     expect(added.map((c) => c.thread[0]?.text)).toEqual([
       "Delete this.",
       "Delete this. It is stale.",
@@ -871,7 +888,7 @@ describe("comments", () => {
   test("SC305: an agent reply makes c1 changed and a user follow-up keeps c2 sent, each growing its thread", async () => {
     storage = await seedCommented();
     const replied = await storage.comments.reply("r-1", "c1", { status: "changed", text: "fixed" });
-    const followed = await storage.comments.addUserReply("r-1", "c2", "and also");
+    const followed = await storage.comments.addUserReply("r-1", "c2", "and also", BY);
     expect(replied.ok && [replied.value.status, replied.value.thread.at(-1)]).toEqual([
       "changed",
       expect.objectContaining({ by: "agent", text: "fixed" }),
@@ -891,7 +908,7 @@ describe("comments", () => {
     const before = await storage.comments.list("r-1");
     const results = [
       await storage.comments.reply("r-1", "c9", { status: "answered", text: "x" }),
-      await storage.comments.addUserReply("r-1", "c9", "x"),
+      await storage.comments.addUserReply("r-1", "c9", "x", BY),
     ];
     expect(results).toEqual([
       { ok: false, error: "no comment c9" },
@@ -921,7 +938,7 @@ describe("comments", () => {
   test("SC309: a follow-up posted after the batch was read keeps c2 sent when the typed batch is marked delivered", async () => {
     storage = await seedCommented();
     const typed = await storage.comments.list("r-1");
-    await storage.comments.addUserReply("r-1", "c2", "one more thing");
+    await storage.comments.addUserReply("r-1", "c2", "one more thing", BY);
     await storage.comments.markDelivered("r-1", typed);
     expect((await storage.comments.list("r-1")).map((c) => c.status)).toEqual([
       "delivered",
@@ -933,5 +950,199 @@ describe("comments", () => {
     storage = await seedCommented();
     await storage.runs.removeRun("r-1");
     expect(await storage.comments.list("r-1")).toEqual([]);
+  });
+});
+
+describe("comment places", () => {
+  let storage: IStorage;
+  afterEach(async () => {
+    await storage.close();
+  });
+
+  test("SC9405: migration 0003 keeps every comment, each on its file's newest artifacts row, gives every row an id, and keeps old events", async () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const before = openDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 3));
+    const T1 = "2026-11-19T10:00:00.000Z";
+    const T2 = "2026-11-19T11:00:00.000Z";
+    const n1: NodeRun = {
+      nodeRunId: "n1",
+      nodeType: "agent",
+      status: "completed",
+      startedAt: T1,
+      completedAt: T1,
+      artifacts: [{ type: "design", name: "design", path: "artifacts/design.md" }],
+    };
+    const runState = state("r1", "one", { lastEventSeq: 2, nodeRuns: { n1 } });
+    before.run(
+      "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('repo', '/abs/repo', 'cli', ?, ?)",
+      [T1, T1],
+    );
+    before.run(
+      "INSERT INTO runs (id, project, name, workflow, workflow_path, inputs, sessions, state, last_event_seq, created_at, updated_at) VALUES ('r1', 'repo', 'one', 'feature', '/w.yaml', '{}', '[]', ?, 2, ?, ?)",
+      [JSON.stringify(runState), T1, T1],
+    );
+    const artifact = (
+      row: Readonly<{ node: string; type: string; path?: string; url?: string; at: string }>,
+    ) =>
+      before.run(
+        "INSERT INTO artifacts (run_id, node_run_id, type, name, path, url, created_at) VALUES ('r1', ?, ?, ?, ?, ?, ?)",
+        [row.node, row.type, row.type, row.path ?? null, row.url ?? null, row.at],
+      );
+    artifact({ node: "n1", type: "design", path: "artifacts/design.md", at: T1 });
+    artifact({ node: "n2", type: "design", path: "artifacts/design.md", at: T2 });
+    artifact({ node: "n1", type: "plan", path: "artifacts/plan.md", at: T1 });
+    artifact({ node: "n3", type: "plan", path: "artifacts/plan.md", at: T1 });
+    artifact({ node: "pr", type: "pull-request", url: "https://github.com/o/r/pull/7", at: T2 });
+    const anchor = { quote: "q", before: "b", after: "a", lines: [2, 3] };
+    const comment = (id: string, file: string, status: string) =>
+      before.run(
+        "INSERT INTO comments (run_id, id, file, kind, text, status, delivered_at, anchor, thread, created_at, updated_at) VALUES ('r1', ?, ?, 'comment', ?, ?, NULL, ?, ?, ?, ?)",
+        [
+          id,
+          file,
+          `words ${id}`,
+          status,
+          JSON.stringify(anchor),
+          JSON.stringify([{ by: "user", text: `words ${id}`, at: T1 }]),
+          T1,
+          T1,
+        ],
+      );
+    comment("c1", "artifacts/design.md", "sent");
+    comment("c2", "artifacts/plan.md", "answered");
+    comment("c3", "artifacts/phases/phase-1.md", "sent");
+    comment("c4", "artifacts/phases/phase-1.md", "delivered");
+    const oldEvent = (seq: number, id: string) =>
+      before.run(
+        "INSERT INTO events (run_id, seq, id, ts, type, source, schema_version, payload) VALUES ('r1', ?, ?, ?, 'artifact.comment.added', 'viewer', 1, ?)",
+        [
+          seq,
+          `e${seq}`,
+          T1,
+          JSON.stringify({
+            comments: [{ id, file: "artifacts/design.md", kind: "global", text: "x" }],
+          }),
+        ],
+      );
+    oldEvent(1, "c1");
+    oldEvent(2, "c2");
+    before.close();
+
+    storage = openStorage(home);
+    const comments = await storage.comments.list("r1");
+    expect(
+      comments.map(({ id, kind, text, status, anchor, thread, createdAt }) => ({
+        id,
+        kind,
+        text,
+        status,
+        anchor,
+        thread,
+        createdAt,
+      })),
+    ).toEqual(
+      (
+        [
+          ["c1", "sent"],
+          ["c2", "answered"],
+          ["c3", "sent"],
+          ["c4", "delivered"],
+        ] as const
+      ).map(([id, status]) => ({
+        id,
+        kind: "comment" as const,
+        text: `words ${id}`,
+        status,
+        anchor: { ...anchor, lines: [2, 3] as [number, number] },
+        thread: [{ by: "user", text: `words ${id}`, at: T1 }],
+        createdAt: T1,
+      })),
+    );
+    const rows = await storage.artifacts.list("r1");
+    const findRow = (node: string, path: string) =>
+      rows.find((r) => r.nodeRunId === node && r.path === path)?.id;
+    const [c1, c2, c3, c4] = comments;
+    expect(c1?.artifactId).toBe(findRow("n2", "artifacts/design.md"));
+    expect(c2?.artifactId).toBe(findRow("n3", "artifacts/plan.md"));
+    expect(comments.map((c) => c.file)).toEqual([
+      "artifacts/design.md",
+      "artifacts/plan.md",
+      "artifacts/phases/phase-1.md",
+      "artifacts/phases/phase-1.md",
+    ]);
+    const made = rows.filter((r) => r.path === "artifacts/phases/phase-1.md");
+    expect(made).toEqual([
+      expect.objectContaining({ nodeRunId: null, type: null, name: null, url: null }),
+    ]);
+    expect([c3?.artifactId, c4?.artifactId]).toEqual([made[0]?.id, made[0]?.id]);
+    expect(comments.every((c) => c.audience === "agent" && c.userId === undefined)).toBe(true);
+    expect(rows.every((r) => /^a[0-9a-f]{16}$/.test(r.id))).toBe(true);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length);
+    expect((await storage.runs.readEvents("r1")).map((e) => e.id)).toEqual(["e1", "e2"]);
+
+    await storage.runs.appendEvent("r1", {
+      event: event("r1", 3),
+      state: { ...runState, lastEventSeq: 3 },
+      expectedSeq: 2,
+    });
+    const n1Design = (await storage.artifacts.list("r1")).filter(
+      (r) => r.nodeRunId === "n1" && r.path === "artifacts/design.md",
+    );
+    expect(n1Design).toHaveLength(1);
+  });
+
+  test("SC9406: comments on an artifact, the pull request and the whole run read back with their place, audience and writer", async () => {
+    storage = memoryStorage();
+    await seedRun(storage, "r1", "one");
+    const pr: NodeRun = {
+      nodeRunId: "pr",
+      nodeType: "agent",
+      status: "completed",
+      startedAt: AT,
+      completedAt: AT,
+      artifacts: [{ type: "pull-request", name: "app", url: "https://github.com/o/r/pull/7" }],
+    };
+    await storage.runs.appendEvent("r1", {
+      event: event("r1", 1),
+      state: state("r1", "one", { lastEventSeq: 1, nodeRuns: { pr } }),
+      expectedSeq: 0,
+    });
+    const notes = await storage.artifacts.ensureForPath("r1", "artifacts/notes.md");
+    expect(await storage.artifacts.ensureForPath("r1", "artifacts/notes.md")).toEqual(notes);
+    expect(notes).toEqual(expect.objectContaining({ nodeRunId: null, type: null, name: null }));
+    const prRow = (await storage.artifacts.list("r1")).find((r) => r.type === "pull-request");
+
+    await storage.comments.add(
+      "r1",
+      [
+        { artifactId: notes.id, audience: "agent", kind: "global", text: "on notes" },
+        { artifactId: prRow?.id ?? null, audience: "agent", kind: "global", text: "on the PR" },
+        { artifactId: null, audience: "agent", kind: "global", text: "on the run" },
+      ],
+      { userId: "u_1", runState: "running" },
+    );
+    const replied = await storage.comments.addUserReply("r1", "c1", "more", {
+      runState: "finished",
+    });
+
+    const listed = await storage.comments.list("r1");
+    expect(listed.map((c) => [c.file, c.artifactId])).toEqual([
+      ["artifacts/notes.md", notes.id],
+      ["https://github.com/o/r/pull/7", prRow?.id ?? null],
+      ["", null],
+    ]);
+    expect(listed.map((c) => [c.userId, c.thread[0]?.runState, c.thread[0]?.userId])).toEqual([
+      ["u_1", "running", "u_1"],
+      ["u_1", "running", "u_1"],
+      ["u_1", "running", "u_1"],
+    ]);
+    expect(listed[0]?.thread[1]).toEqual({
+      by: "user",
+      text: "more",
+      at: expect.any(String),
+      runState: "finished",
+    });
+    expect(replied.ok && replied.value.status).toBe("sent");
   });
 });

@@ -19,10 +19,10 @@ import {
 } from "@yok/sdk";
 import {
   builtInHandlers,
-  type Comment,
-  CommentSchema,
   type Fire,
   FireSchema,
+  type ImportedComment,
+  ImportedCommentSchema,
   type ImportedUser,
   type IStorage,
   type LegacyTrigger,
@@ -74,7 +74,7 @@ const RegistryFileSchema = z.strictObject({
 });
 const CommentsFileSchema = z.strictObject({
   version: z.literal(1),
-  comments: z.array(CommentSchema),
+  comments: z.array(ImportedCommentSchema),
 });
 const TriggersFileSchema = z.strictObject({
   version: z.literal(1),
@@ -258,7 +258,7 @@ const importProjects = (storage: IStorage, home: string): Promise<FileImport> =>
 type RunFolder = Readonly<{
   state: State;
   events: readonly Event[];
-  comments: readonly Comment[];
+  comments: readonly ImportedComment[];
   read: readonly string[];
 }>;
 

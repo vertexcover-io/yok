@@ -24,7 +24,7 @@ import {
   TEST_AUDIT_METRICS,
   VERSION,
 } from "@yok/sdk/internal";
-import { stopDeliveries } from "./delivery.ts";
+import { lastDelivery, stopDeliveries } from "./delivery.ts";
 import {
   claudeOver,
   EMPTY_BOX,
@@ -501,12 +501,15 @@ describe("viewer routes", () => {
 
 afterEach(stopDeliveries);
 
+const anchor = { quote: "one file", before: "a", after: "b", lines: [14, 16], heading: "Approach" };
 const draft = {
-  file: "artifacts/design.md",
+  place: { artifact: "artifacts/design.md" },
+  audience: "agent",
   kind: "comment",
   text: "Why one file?",
-  anchor: { quote: "one file", before: "a", after: "b", lines: [14, 16], heading: "Approach" },
+  anchor,
 };
+const SESSIONS = [{ agent: "claude", sessionId: "s1" }];
 
 const eventsOf = async (storage: IStorage, runId: string, type: string) =>
   (await storage.runs.readEvents(runId)).filter((event) => event.type === type);
@@ -515,7 +518,15 @@ describe("comment routes", () => {
   test("SC316 (SC25): a posted batch is saved, logged with its places, typed into the session with no comments.json written, and bad bodies are refused", async () => {
     const { post, runDir, calls, storage } = await setup(EMPTY_BOX);
     const res = await post("/runs/r-named/comments", {
-      comments: [draft, { file: "artifacts/a.md", kind: "global", text: "Ship it" }],
+      comments: [
+        draft,
+        {
+          place: { artifact: "artifacts/a.md" },
+          audience: "agent",
+          kind: "global",
+          text: "Ship it",
+        },
+      ],
     });
 
     expect(res.status).toBe(201);
@@ -525,8 +536,25 @@ describe("comment routes", () => {
     expect(added).toHaveLength(1);
     expect(added[0]?.payload).toEqual({
       comments: [
-        { id: "c1", ...draft },
-        { id: "c2", file: "artifacts/a.md", kind: "global", text: "Ship it" },
+        {
+          id: "c1",
+          kind: "comment",
+          text: "Why one file?",
+          anchor,
+          platform: "yok",
+          audience: "agent",
+          file: "artifacts/design.md",
+          sessions: SESSIONS,
+        },
+        {
+          id: "c2",
+          kind: "global",
+          text: "Ship it",
+          platform: "yok",
+          audience: "agent",
+          file: "artifacts/a.md",
+          sessions: SESSIONS,
+        },
       ],
     });
     await until(async () => (await statusesOf(storage)).every((s) => s === "delivered"));
@@ -538,7 +566,9 @@ describe("comment routes", () => {
       await post("/runs/r-named/comments", { comments: [{ ...draft, kind: "shout" }] }),
       await post("/runs/r-missing/comments", { comments: [draft] }),
       await post("/runs/r-starting/comments", { comments: [draft] }),
-      await post("/runs/r-named/comments", { comments: [{ ...draft, file: "../state.json" }] }),
+      await post("/runs/r-named/comments", {
+        comments: [{ ...draft, place: { artifact: "../state.json" } }],
+      }),
     ];
     expect(bad.map((r) => r.status)).toEqual([400, 404, 409, 400]);
   });
@@ -558,7 +588,11 @@ describe("comment routes", () => {
     };
     await putState(storage, "r-named", seedState(runDir, { design }));
     const approve = (file: string) =>
-      post("/runs/r-named/comments", { comments: [{ file, kind: "approve", text: "Approved" }] });
+      post("/runs/r-named/comments", {
+        comments: [
+          { place: { artifact: file }, audience: "agent", kind: "approve", text: "Approved" },
+        ],
+      });
 
     const refused = await approve("artifacts/notes.md");
     expect(refused.status).toBe(409);
@@ -607,9 +641,15 @@ describe("comment routes", () => {
     await seedRun(storage, { ...runRecord("r-off", cwd, "off"), policies: offPolicies });
     const runDir = join(cwd, ".yok", "off");
     put(runDir, "artifacts/design.md", "# d");
-    await storage.comments.add("r-off", [
-      { file: "artifacts/design.md", kind: "global", text: "Why one file?" },
-    ]);
+    const { id: artifactId } = await storage.artifacts.ensureForPath(
+      "r-off",
+      "artifacts/design.md",
+    );
+    await storage.comments.add(
+      "r-off",
+      [{ artifactId, audience: "agent", kind: "global", text: "Why one file?" }],
+      { runState: "running" },
+    );
     const before = await storage.comments.list("r-off");
 
     const refused = await post("/runs/r-off/comments/c1/reply", { text: "one more thing" });
@@ -634,7 +674,12 @@ describe("comment routes", () => {
     await putState(ctx.storage, "r-named", seedState(ctx.runDir, { design }));
     return ctx;
   };
-  const approveDraft = { file: "artifacts/design.md", kind: "approve", text: "Approved" };
+  const approveDraft = {
+    place: { artifact: "artifacts/design.md" },
+    audience: "agent",
+    kind: "approve",
+    text: "Approved",
+  };
 
   test("SC318 (SC10): two approvals of the waiting design.md posted at once - one is accepted with 201, the other refused with 409, and only one approval is stored and logged", async () => {
     const { post, storage } = await seedWaitingDesign();
@@ -769,9 +814,11 @@ describe("run stream", () => {
         (e) => e.event === "file" && (e.data as { path: string }).path === "artifacts/design.md",
       );
 
-      await storage.comments.add("r-late", [
-        { file: "artifacts/design.md", kind: "global", text: "hi" },
-      ]);
+      await storage.comments.add(
+        "r-late",
+        [{ artifactId: null, audience: "agent", kind: "global", text: "hi" }],
+        { runState: "running" },
+      );
       await storage.comments.reply("r-late", "c1", { status: "answered", text: "Because." });
       await sse.waitFor(
         (e) => e.event === "comments" && JSON.stringify(e.data).includes("Because."),
@@ -818,7 +865,9 @@ describe("agent status on the stream", () => {
     const busyBox = `${RULE}\n❯ half typed\n${RULE}\n  Model: Opus`;
     const data = await agentOf(busyBox, true, "named", async ({ post, namedId }) => {
       await post(`/runs/${namedId}/comments`, {
-        comments: [{ file: "artifacts/a.md", kind: "global", text: "hi" }],
+        comments: [
+          { place: { artifact: "artifacts/a.md" }, audience: "agent", kind: "global", text: "hi" },
+        ],
       });
     });
     expect(data).toEqual({
@@ -1631,4 +1680,226 @@ describe("summary on the run stream", () => {
       await sse.close();
     }
   }, 10000);
+});
+
+describe("agent and team comments", () => {
+  const PR_URL = "https://github.com/o/r/pull/7";
+  const COMMIT = "a".repeat(40);
+  const AGENT_OFF =
+    "this run takes no agent comments while it is going: its interaction policy is off";
+  const code = {
+    repo: "app",
+    path: "src/a.ts",
+    side: "new",
+    startLine: 3,
+    endLine: 5,
+    commit: COMMIT,
+    snippet: "let i = 0;\nwhile (i < 3) i++;\nreturn i;",
+  };
+  const question = {
+    place: { pullRequest: "app" },
+    audience: "agent",
+    kind: "comment",
+    text: "Why a loop?",
+    anchor: code,
+  };
+  const teamNote = {
+    place: { artifact: "artifacts/design.md" },
+    audience: "team",
+    kind: "global",
+    text: "Looks right",
+  };
+
+  // A run with design.md on disk and a pull-request row for app, its pane alive on an empty box.
+  const seedPrRun = async (
+    id: string,
+    name: string,
+    run: Readonly<{ interaction: boolean; status: State["status"] }>,
+  ) => {
+    const ctx = await setup(EMPTY_BOX);
+    const runDir = join(ctx.cwd, ".yok", name);
+    put(runDir, "artifacts/design.md", "# d\n\nStart small.\n");
+    put(runDir, "artifacts/phases/phase-1.md", "# phase 1\n");
+    const policies = {
+      values: { interaction: run.interaction, learning: true },
+      sources: { interaction: "cli" },
+    } as const;
+    const pr: NodeRun = {
+      nodeRunId: "pr",
+      nodeType: "agent",
+      status: "completed",
+      startedAt: null,
+      completedAt: null,
+      artifacts: [{ type: "pull-request", name: "app", url: PR_URL }],
+    };
+    const state: State = {
+      ...seedState(runDir, { pr }),
+      runId: id,
+      runName: name,
+      status: run.status,
+      policies,
+    };
+    await seedRun(
+      ctx.storage,
+      { ...runRecord(id, ctx.cwd, name), terminal: "s1", policies },
+      state,
+    );
+    await ctx.storage.runs.appendEvent(id, {
+      event: {
+        schemaVersion: 1,
+        seq: 1,
+        id: "e-seed",
+        ts: "2026-01-01T00:00:00.000Z",
+        type: "custom.demo.ping",
+        source: "test",
+        runId: id,
+        payload: null,
+      },
+      state: { ...state, lastEventSeq: 1 },
+      expectedSeq: 0,
+    });
+    return { ...ctx, runDir };
+  };
+
+  const seedComment = async (
+    storage: IStorage,
+    runId: string,
+    audience: "agent" | "team",
+    text: string,
+  ) => {
+    const { id } = await storage.artifacts.ensureForPath(runId, "artifacts/design.md");
+    await storage.comments.add(runId, [{ artifactId: id, audience, kind: "global", text }], {
+      runState: "running",
+    });
+  };
+
+  const commentEvents = async (storage: IStorage, runId: string) =>
+    (await storage.runs.readEvents(runId)).filter((e) => e.type.startsWith("artifact.comment."));
+
+  test("SC9408: on a going run with interaction off, agent comments and replies are refused, and team comments and replies are taken", async () => {
+    const { post, storage, calls } = await seedPrRun("r-off", "off", {
+      interaction: false,
+      status: "running",
+    });
+    await seedComment(storage, "r-off", "team", "team thread");
+    await seedComment(storage, "r-off", "agent", "agent thread");
+    const comments = (body: unknown) => post("/runs/r-off/comments", { comments: [body] });
+
+    const refused = [
+      await comments({ ...draft, place: { artifact: "artifacts/design.md" } }),
+      await comments(question),
+      await comments({ place: { run: true }, audience: "agent", kind: "global", text: "How?" }),
+      await post("/runs/r-off/comments/c2/reply", { text: "and?" }),
+    ];
+    expect(refused.map((r) => r.status)).toEqual([409, 409, 409, 409]);
+    expect(await Promise.all(refused.map((r) => r.text()))).toEqual(Array(4).fill(AGENT_OFF));
+    expect(await statusesOf(storage, "r-off")).toEqual(["sent", "sent"]);
+    expect((await storage.comments.list("r-off"))[1]?.thread).toHaveLength(1);
+    expect(await commentEvents(storage, "r-off")).toEqual([]);
+
+    const team = await comments(teamNote);
+    expect(team.status).toBe(201);
+    const [added] = await commentEvents(storage, "r-off");
+    expect(added?.payload).toEqual({
+      comments: [
+        {
+          id: "c3",
+          kind: "global",
+          text: "Looks right",
+          platform: "yok",
+          audience: "team",
+          file: "artifacts/design.md",
+        },
+      ],
+    });
+    expect((await storage.comments.list("r-off"))[2]?.audience).toBe("team");
+
+    const reply = await post("/runs/r-off/comments/c1/reply", { text: "agreed" });
+    expect(reply.status).toBe(200);
+    expect((await storage.comments.list("r-off"))[0]?.thread.map((t) => t.text)).toEqual([
+      "team thread",
+      "agreed",
+    ]);
+    await Bun.sleep(200);
+    expect(calls).toEqual([]);
+  });
+
+  test("SC9409: after an unattended run ends, a PR question is taken and waits, and the run's own agent is never typed into", async () => {
+    const { post, storage, calls } = await seedPrRun("r-done", "done", {
+      interaction: false,
+      status: "completed",
+    });
+
+    const res = await post("/runs/r-done/comments", { comments: [question] });
+
+    expect(res.status).toBe(201);
+    await until(async () => lastDelivery("r-done") !== undefined);
+    expect(lastDelivery("r-done")).toEqual({ kind: "nothing" });
+    const [asked] = await storage.comments.list("r-done");
+    expect([asked?.status, asked?.thread[0]?.runState]).toEqual(["sent", "finished"]);
+    expect(calls).toEqual([]);
+    expect(await eventsOf(storage, "r-done", "artifact.comment.delivered")).toEqual([]);
+  });
+
+  test("SC9410: on a going run with interaction on, a PR question reaches the run's agent with its code and the question rules", async () => {
+    const { post, storage, calls } = await seedPrRun("r-pr", "pr", {
+      interaction: true,
+      status: "running",
+    });
+
+    const res = await post("/runs/r-pr/comments", { comments: [question] });
+
+    expect(res.status).toBe(201);
+    const prRow = (await storage.artifacts.list("r-pr")).find((r) => r.type === "pull-request");
+    const [stored] = await storage.comments.list("r-pr");
+    expect([stored?.artifactId, stored?.file]).toEqual([prRow?.id, PR_URL]);
+    await until(async () => (await statusesOf(storage, "r-pr"))[0] === "delivered");
+    expect(await statusesOf(storage, "r-pr")).toEqual(["delivered"]);
+    const typed = calls.find((c) => c.startsWith("text:")) ?? "";
+    expect(typed).toContain(`app:src/a.ts:3-5 (new side) at ${COMMIT}`);
+    expect(typed).toContain("    while (i < 3) i++;");
+    expect(typed).toContain(
+      "This is a question, not a request for a change. Do not edit files, commit, push or post because of it.",
+    );
+    const [delivered] = await eventsOf(storage, "r-pr", "artifact.comment.delivered");
+    expect(delivered?.payload).toEqual({ ids: ["c1"], sessions: SESSIONS });
+    const [added] = await eventsOf(storage, "r-pr", "artifact.comment.added");
+    expect(added?.payload).toMatchObject({ comments: [{ sessions: SESSIONS, file: PR_URL }] });
+  });
+
+  test("SC9411: a place the run does not have is refused, and a file with no row gets one that its next comment reuses", async () => {
+    const { post, storage } = await seedPrRun("r-pr", "pr", {
+      interaction: true,
+      status: "running",
+    });
+    const comments = (body: unknown) => post("/runs/r-pr/comments", { comments: [body] });
+    const onPlace = (place: unknown) => ({
+      place,
+      audience: "agent",
+      kind: "global",
+      text: "x",
+    });
+
+    const refused = [
+      await comments(onPlace({ artifact: "../state.json" })),
+      await comments({ ...question, place: { pullRequest: "nope" } }),
+    ];
+    expect(refused.map((r) => r.status)).toEqual([400, 400]);
+    expect(await Promise.all(refused.map((r) => r.text()))).toEqual([
+      "invalid comments",
+      "invalid comments",
+    ]);
+    expect(await storage.comments.list("r-pr")).toEqual([]);
+
+    const phase = onPlace({ artifact: "artifacts/phases/phase-1.md" });
+    expect([(await comments(phase)).status, (await comments(phase)).status]).toEqual([201, 201]);
+    const rows = (await storage.artifacts.list("r-pr")).filter(
+      (r) => r.path === "artifacts/phases/phase-1.md",
+    );
+    expect(rows).toEqual([
+      expect.objectContaining({ nodeRunId: null, type: null, name: null, url: null }),
+    ]);
+    const rowId = rows[0]?.id ?? "no row";
+    expect((await storage.comments.list("r-pr")).map((c) => c.artifactId)).toEqual([rowId, rowId]);
+  });
 });

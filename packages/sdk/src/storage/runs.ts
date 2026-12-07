@@ -15,6 +15,7 @@ import {
 } from "../registry.ts";
 import type { Appended, AppendInput, ImportedRun, IRunRepository } from "../repositories.ts";
 import * as tables from "../schema.ts";
+import { newArtifactId } from "./artifacts.ts";
 import { type Db, IMMEDIATE, now } from "./common.ts";
 
 const runColumns = { ...getTableColumns(tables.runs), cwd: tables.projects.path };
@@ -216,6 +217,7 @@ const collectNodeRuns = (runs: Readonly<Record<string, NodeRun>>): readonly Node
 const toArtifactRows = (runId: string, state: State | null, createdAt: string) =>
   collectNodeRuns(state?.nodeRuns ?? {}).flatMap((nodeRun) =>
     nodeRun.artifacts.map((artifact) => ({
+      id: newArtifactId(),
       runId,
       nodeRunId: nodeRun.nodeRunId,
       type: artifact.type,

@@ -13,7 +13,7 @@ import type {
   AuditRunFilter,
   AuditStart,
 } from "./audits.ts";
-import type { AgentReply, Comment } from "./comments.ts";
+import type { AgentReply, Comment, ImportedComment, RunState } from "./comments.ts";
 import type { Event, EventSchema, Result, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
 import type { Project, RunDraft, SessionRef, WorkflowRun } from "./registry.ts";
@@ -122,22 +122,39 @@ export interface IProjectRepository {
   remove(name: string): Promise<boolean>;
 }
 
+// A draft once the server has turned its place into an artifacts row: null for the whole run.
+export type StoredDraft = Omit<CommentDraft, "place"> & Readonly<{ artifactId: string | null }>;
+
+// Who wrote a comment or a reply from the page, and whether the run was going then.
+export type CommentAuthor = Readonly<{ userId?: string | undefined; runState: RunState }>;
+
 // Ids run c1, c2, … within a run, one past the highest stored. Each write reads and writes in one
 // transaction, so the server and an orchestrate command can change a run's comments at once.
 export interface ICommentRepository {
   list(runId: string): Promise<readonly Comment[]>;
-  add(runId: string, drafts: readonly CommentDraft[]): Promise<readonly Comment[]>;
-  addUserReply(runId: string, id: string, text: string): Promise<Result<Comment>>;
+  add(
+    runId: string,
+    drafts: readonly StoredDraft[],
+    by: CommentAuthor,
+  ): Promise<readonly Comment[]>;
+  addUserReply(
+    runId: string,
+    id: string,
+    text: string,
+    by: CommentAuthor,
+  ): Promise<Result<Comment>>;
   // refuses a reply with no text
   reply(runId: string, id: string, reply: AgentReply): Promise<Result<Comment>>;
   // marks the comments still sent as typed, and returns them; one whose thread grew since stays sent
   markDelivered(runId: string, delivered: readonly Comment[]): Promise<readonly Comment[]>;
-  // Only for `yok import-files`: keeps the old comment ids, skipping one already stored.
-  importComments(runId: string, comments: readonly Comment[]): Promise<void>;
+  // Only for `yok import-files`: keeps the old comment ids, skipping one already stored; each goes
+  // on its file's newest artifacts row, made when there is none.
+  importComments(runId: string, comments: readonly ImportedComment[]): Promise<void>;
 }
 
 // One row of the artifacts table: a file or link a step delivered.
 export type ArtifactRow = Readonly<{
+  id: string;
   runId: string;
   nodeRunId: string | null;
   type: string | null;
@@ -152,6 +169,8 @@ export type ArtifactRow = Readonly<{
 export interface IArtifactRepository {
   // the run's rows, oldest first
   list(runId: string): Promise<readonly ArtifactRow[]>;
+  // The newest row for the path, or a new one with no step when the run has none for it.
+  ensureForPath(runId: string, path: string): Promise<ArtifactRow>;
 }
 
 export interface ITriggerRepository {

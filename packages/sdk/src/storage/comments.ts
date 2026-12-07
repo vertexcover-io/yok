@@ -1,17 +1,29 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, type SQL } from "drizzle-orm";
 import { type Comment, CommentSchema } from "../comments.ts";
 import type { Result } from "../contracts.ts";
-import type { CommentDraft } from "../events.ts";
-import type { ICommentRepository } from "../repositories.ts";
+import type { CommentAuthor, ICommentRepository, StoredDraft } from "../repositories.ts";
 import * as tables from "../schema.ts";
+import { ensureArtifactRow } from "./artifacts.ts";
 import { type Db, IMMEDIATE, now } from "./common.ts";
 
-type CommentRow = typeof tables.comments.$inferSelect;
+// A comment row with the path or url of the artifacts row it is on.
+const commentColumns = {
+  ...getTableColumns(tables.comments),
+  path: tables.artifacts.path,
+  url: tables.artifacts.url,
+};
+type CommentRow = typeof tables.comments.$inferSelect &
+  Readonly<{ path: string | null; url: string | null }>;
+type ThreadEntry = Comment["thread"][number];
 
+// A whole-run comment has no artifacts row, so its file is "".
 const toComment = (row: CommentRow): Comment =>
   CommentSchema.parse({
     id: row.id,
-    file: row.file,
+    artifactId: row.artifactId,
+    file: row.path ?? row.url ?? "",
+    audience: row.audience,
+    ...(row.userId === null ? {} : { userId: row.userId }),
     kind: row.kind,
     text: row.text,
     status: row.status,
@@ -23,44 +35,64 @@ const toComment = (row: CommentRow): Comment =>
 
 const commentNumber = (id: string): number => Number.parseInt(id.slice(1), 10) || 0;
 
-const selectComments = (db: Db, runId: string): readonly Comment[] =>
+const selectCommentsWhere = (db: Db, where: SQL | undefined): readonly Comment[] =>
   db
-    .select()
+    .select(commentColumns)
     .from(tables.comments)
-    .where(eq(tables.comments.runId, runId))
+    .leftJoin(tables.artifacts, eq(tables.comments.artifactId, tables.artifacts.id))
+    .where(where)
     .all()
     .map(toComment)
     .toSorted((a, b) => commentNumber(a.id) - commentNumber(b.id));
 
-const userWords = (draft: CommentDraft): string => {
+const selectComments = (db: Db, runId: string): readonly Comment[] =>
+  selectCommentsWhere(db, eq(tables.comments.runId, runId));
+
+const userWords = (draft: StoredDraft): string => {
   if (draft.kind === "delete")
     return `Delete this.${draft.text.trim() === "" ? "" : ` ${draft.text}`}`;
   if (draft.kind === "replace") return `Replace with “${draft.text}”`;
   return draft.text;
 };
 
+const userEntry = (text: string, at: string, by: CommentAuthor): ThreadEntry => ({
+  by: "user",
+  text,
+  at,
+  runState: by.runState,
+  ...(by.userId === undefined ? {} : { userId: by.userId }),
+});
+
 // Numbered from the highest cN, not the row count, so ids match the ones comments.json held.
 const insertComments = (
   db: Db,
   runId: string,
-  drafts: readonly CommentDraft[],
+  drafts: readonly StoredDraft[],
+  by: CommentAuthor,
   at: string,
 ): readonly Comment[] =>
   db.transaction((tx) => {
     const first = Math.max(0, ...selectComments(tx, runId).map((c) => commentNumber(c.id))) + 1;
-    const added = drafts.map(
-      (draft, i): Comment => ({
-        ...draft,
-        id: `c${first + i}`,
-        status: "sent",
-        createdAt: at,
-        thread: [{ by: "user", text: userWords(draft), at }],
-      }),
+    const rows = drafts.map((draft, i) => ({
+      runId,
+      id: `c${first + i}`,
+      artifactId: draft.artifactId,
+      audience: draft.audience,
+      userId: by.userId ?? null,
+      kind: draft.kind,
+      text: draft.text,
+      anchor: draft.anchor ?? null,
+      status: "sent",
+      thread: [userEntry(userWords(draft), at, by)],
+      createdAt: at,
+      updatedAt: at,
+    }));
+    tx.insert(tables.comments).values(rows).run();
+    const ids = rows.map((row) => row.id);
+    return selectCommentsWhere(
+      tx,
+      and(eq(tables.comments.runId, runId), inArray(tables.comments.id, ids)),
     );
-    tx.insert(tables.comments)
-      .values(added.map((comment) => ({ ...comment, runId, updatedAt: at })))
-      .run();
-    return added;
   }, IMMEDIATE);
 
 const updateComment = (
@@ -71,9 +103,9 @@ const updateComment = (
 ): Result<Comment> =>
   db.transaction((tx): Result<Comment> => {
     const where = and(eq(tables.comments.runId, runId), eq(tables.comments.id, id));
-    const row = tx.select().from(tables.comments).where(where).get();
-    if (row === undefined) return { ok: false, error: `no comment ${id}` };
-    const updated = change(toComment(row));
+    const [comment] = selectCommentsWhere(tx, where);
+    if (comment === undefined) return { ok: false, error: `no comment ${id}` };
+    const updated = change(comment);
     tx.update(tables.comments)
       .set({ status: updated.status, thread: updated.thread })
       .where(where)
@@ -109,14 +141,14 @@ const markCommentsDelivered = (
 // The time is read before each transaction: its callback is synchronous and must await nothing.
 export const commentRepository = (db: Db): ICommentRepository => ({
   list: async (runId) => selectComments(db, runId),
-  add: async (runId, drafts) =>
-    drafts.length === 0 ? [] : insertComments(db, runId, drafts, now()),
-  addUserReply: async (runId, id, text) => {
+  add: async (runId, drafts, by) =>
+    drafts.length === 0 ? [] : insertComments(db, runId, drafts, by, now()),
+  addUserReply: async (runId, id, text, by) => {
     const at = now();
     return updateComment(db, runId, id, (comment) => ({
       ...comment,
       status: "sent",
-      thread: [...comment.thread, { by: "user", text, at }],
+      thread: [...comment.thread, userEntry(text, at, by)],
     }));
   },
   reply: async (runId, id, reply) => {
@@ -132,9 +164,14 @@ export const commentRepository = (db: Db): ICommentRepository => ({
   importComments: async (runId, imported) => {
     const at = now();
     db.transaction((tx) => {
-      for (const comment of imported) {
+      for (const { file, ...comment } of imported) {
         tx.insert(tables.comments)
-          .values({ ...comment, runId, updatedAt: at })
+          .values({
+            ...comment,
+            runId,
+            artifactId: ensureArtifactRow(tx, runId, file, at).id,
+            updatedAt: at,
+          })
           .onConflictDoNothing()
           .run();
       }

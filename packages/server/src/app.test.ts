@@ -1481,6 +1481,43 @@ describe("createRoot caller gate", () => {
     expect(await signedIn.json()).toEqual({ pullRequests: [] });
   });
 
+  test("SC9412: a signed-in person's id is stored with their comment, its first entry, their reply and both events", async () => {
+    const { app, deps, cookie, userId } = await gatedRoot();
+    const runDir = runDirOf((await deps.storage.runs.findRun("r-1"))?.cwd ?? "", "named");
+    mkdirSync(join(runDir, "artifacts"), { recursive: true });
+    writeFileSync(join(runDir, "artifacts", "design.md"), "# d");
+    const post = (path: string, body: unknown) =>
+      app.request(path, {
+        method: "POST",
+        headers: { ...SIGNED_IN, ...cookie, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const team = {
+      place: { artifact: "artifacts/design.md" },
+      audience: "team",
+      kind: "global",
+      text: "Looks right",
+    };
+
+    expect((await post("/runs/r-1/comments", { comments: [team] })).status).toBe(201);
+    expect((await post("/runs/r-1/comments/c1/reply", { text: "agreed" })).status).toBe(200);
+
+    const [comment] = await deps.storage.comments.list("r-1");
+    expect([comment?.userId, ...(comment?.thread.map((t) => t.userId) ?? [])]).toEqual([
+      userId,
+      userId,
+      userId,
+    ]);
+    const events = await deps.storage.runs.readEvents("r-1");
+    const payloads = events
+      .filter((e) => e.type.startsWith("artifact.comment."))
+      .map((e) => e.payload);
+    expect(payloads).toEqual([
+      { comments: [expect.objectContaining({ id: "c1", userId })] },
+      expect.objectContaining({ id: "c1", by: "user", userId }),
+    ]);
+  });
+
   test("SC2: without SERVER_DOMAIN the dashboard, the API and a run start answer a bare request as before", async () => {
     const { app, deps } = await rootApp("localhost:4000");
     const headers = { host: "localhost:4000", "content-type": "application/json" };
@@ -3081,9 +3118,13 @@ describe("DELETE /runs/:id", () => {
     });
     await appendEvent(deps.storage, runEvent("r-done", "e-1"));
     await appendEvent(deps.storage, runEvent("r-done", "e-2"));
-    await deps.storage.comments.add("r-done", [
-      { file: "artifacts/a.md", kind: "global", text: "done?" },
-    ]);
+    await deps.storage.comments.add(
+      "r-done",
+      [{ artifactId: null, audience: "agent", kind: "global", text: "done?" }],
+      {
+        runState: "running",
+      },
+    );
 
     const res = await deleteRun({ ...deps, host }, "r-done");
 
@@ -4280,9 +4321,13 @@ describe("POST /runs/resume", () => {
       }),
     };
     const run = await seedRun(deps.storage);
-    await deps.storage.comments.add(run.id, [
-      { file: "artifacts/a.md", kind: "global", text: "while away" },
-    ]);
+    await deps.storage.comments.add(
+      run.id,
+      [{ artifactId: null, audience: "agent", kind: "global", text: "while away" }],
+      {
+        runState: "running",
+      },
+    );
 
     const res = await resume(deps, run.id);
     for (let i = 0; i < 20 && typed.length === 0; i++) await Bun.sleep(25);

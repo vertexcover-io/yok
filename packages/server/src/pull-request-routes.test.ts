@@ -656,6 +656,7 @@ describe("posting to GitHub", () => {
     github?: { id: number; login: string; token?: string } | null;
     hostName?: IPullRequests["name"];
     refuse?: boolean;
+    interaction?: boolean;
   }>;
 
   // Run r1 with app's PR 7 pinned at H2, behind a middleware that signs in u1 (unless github is
@@ -664,9 +665,16 @@ describe("posting to GitHub", () => {
     const storage = memoryStorage();
     const cwd = tempDir("run");
     const folder = tempDir("app");
-    await seedPullRequestRun(storage, runRecord("r1", cwd, "r1"), { app: folder }, [
-      ["app", PR_URL],
-    ]);
+    const policies = {
+      values: { interaction: options.interaction ?? true, learning: true },
+      sources: { interaction: "cli" },
+    } as const;
+    await seedPullRequestRun(
+      storage,
+      { ...runRecord("r1", cwd, "r1"), policies },
+      { app: folder },
+      [["app", PR_URL]],
+    );
     const pinned = await emitRunEvent(
       { id: "r1", cwd, name: "r1" },
       {
@@ -823,6 +831,15 @@ describe("posting to GitHub", () => {
       expect(await commentEvents()).toEqual([]);
     },
   );
+
+  test("SC9414: on a going run with interaction off, a GitHub line thread is still posted", async () => {
+    const { post, posts } = await postSetup({ gated: true, interaction: false });
+
+    const res = await post("/threads", LINE_THREAD);
+
+    expect(res.status).toBe(201);
+    expect(posts().some((call) => call.startsWith("api repos/o/r/pulls/7/comments"))).toBe(true);
+  });
 
   test("SC9309: an ungated server posts with its own gh login and logs no userId", async () => {
     const { post, envs, commentEvents } = await postSetup({ gated: false, github: null });

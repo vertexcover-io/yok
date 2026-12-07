@@ -60,8 +60,8 @@ describe("schema checks", () => {
       );
     const insertArtifact = (name: string, path: string | null, url: string | null) =>
       db.run(
-        "INSERT INTO artifacts (run_id, node_run_id, type, name, path, url, created_at) VALUES ('r-1', 'n-1', 'plan', ?, ?, ?, ?)",
-        [name, path, url, at],
+        "INSERT INTO artifacts (id, run_id, node_run_id, type, name, path, url, created_at) VALUES (?, 'r-1', 'n-1', 'plan', ?, ?, ?, ?)",
+        [`a-${name}`, name, path, url, at],
       );
     const insertAccount = (userId: string, providerId: string) =>
       db.run(

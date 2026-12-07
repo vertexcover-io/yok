@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { runDirOf, type SavedPolicies, type WorkflowRun } from "@yok/sdk";
-import { appendRunEvent, type CommentDraft, createState, withStorage } from "@yok/sdk/internal";
+import { appendRunEvent, createState, type StoredDraft, withStorage } from "@yok/sdk/internal";
 import { validateTicketDir } from "../../../skills/ticket-fetcher/scripts/ticket.ts";
 import {
   eventsOf,
@@ -675,14 +675,16 @@ describe("SC26: orchestrate comments", () => {
     await initializedRun(home, repo);
     const lines: [number, number] = [14, 16];
     const anchor = { quote: "one file", before: "a", after: "b", lines };
-    const base: CommentDraft = {
-      file: "artifacts/design.md",
-      kind: "comment",
-      text: "Why?",
-      anchor,
-    };
     await withStorage(home, async (storage) => {
-      const added = await storage.comments.add("r-1", [base, base]);
+      const { id } = await storage.artifacts.ensureForPath("r-1", "artifacts/design.md");
+      const base: StoredDraft = {
+        artifactId: id,
+        audience: "agent",
+        kind: "comment",
+        text: "Why?",
+        anchor,
+      };
+      const added = await storage.comments.add("r-1", [base, base], { runState: "running" });
       await storage.comments.markDelivered("r-1", added.slice(0, 1));
       await storage.comments.reply("r-1", "c2", { status: "answered", text: "Because." });
     });
@@ -735,11 +737,50 @@ describe("SC26: orchestrate comments", () => {
         text: "Bundled it.",
         file: "artifacts/design.md",
         anchor,
+        platform: "yok",
+        audience: "agent",
+        sessions: [],
       },
     ]);
     expect(missing.code).toBe(1);
     expect(missing.stderr).toContain("c9");
     expect(badStatus.code).toBe(1);
+  });
+
+  test("SC9415: the agent lists only agent comments, and its reply's event names the run's sessions", async () => {
+    const repo = tempRepo();
+    const home = tempDir();
+    const sessions = [{ agent: "claude" as const, sessionId: "s1" }];
+    await seedRuns(home, [savedRun(repo, { name: "feat-x", sessions })]);
+    mkdirSync(runDirOf(repo, "feat-x"), { recursive: true });
+    await withStorage(home, async (storage) => {
+      const { id } = await storage.artifacts.ensureForPath("r-1", "artifacts/design.md");
+      const note = { artifactId: id, kind: "global", text: "x" } as const;
+      await storage.comments.add(
+        "r-1",
+        [
+          { ...note, audience: "team" },
+          { ...note, audience: "agent" },
+        ],
+        { runState: "running" },
+      );
+    });
+
+    const listed = orchestrate(repo, home, ["comments", "list", "--run", "feat-x", "--all"]);
+    const reply = orchestrate(
+      repo,
+      home,
+      ["comments", "reply", "--run", "feat-x", "--id", "c2", "--status", "answered", "--text", "-"],
+      {},
+      "Done.\n",
+    );
+
+    expect(JSON.parse(listed.stdout).comments.map((c: { id: string }) => c.id)).toEqual(["c2"]);
+    expect(reply.code).toBe(0);
+    const replied = (await eventsOf(home)).filter((e) => e.type === "artifact.comment.replied");
+    expect(replied.map((e) => e.payload)).toEqual([
+      expect.objectContaining({ id: "c2", platform: "yok", audience: "agent", sessions }),
+    ]);
   });
 });
 

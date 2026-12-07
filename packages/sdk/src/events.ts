@@ -530,10 +530,38 @@ export const CommentFieldsSchema = z.strictObject({
   anchor: AnchorSchema.optional(),
 });
 
-export const CommentDraftSchema = CommentFieldsSchema.refine(
-  (c) => c.kind === "global" || c.kind === "approve" || c.anchor !== undefined,
-  "a comment on part of a file needs an anchor",
-).refine((c) => c.kind === "delete" || c.text.trim() !== "", "the comment has no text");
+// Where a comment is written: an artifact by its path under artifacts/, a pull request by its
+// repository's key in workspace.repositories, or the whole run.
+export const CommentPlaceSchema = z.union([
+  z.strictObject({ artifact: NonEmptyStringSchema }),
+  z.strictObject({ pullRequest: NonEmptyStringSchema }),
+  z.strictObject({ run: z.literal(true) }),
+]);
+export type CommentPlace = z.infer<typeof CommentPlaceSchema>;
+
+export const CommentDraftSchema = z
+  .strictObject({
+    place: CommentPlaceSchema,
+    audience: z.enum(["agent", "team"]),
+    kind: CommentFieldsSchema.shape.kind,
+    text: z.string(),
+    anchor: CommentAnchorSchema.optional(),
+  })
+  .refine(
+    (c) => c.kind === "global" || c.kind === "approve" || c.anchor !== undefined,
+    "a comment on part of a file needs an anchor",
+  )
+  .refine((c) => c.kind === "delete" || c.text.trim() !== "", "the comment has no text")
+  .refine(
+    (c) =>
+      c.audience === "agent" || ("artifact" in c.place && ["comment", "global"].includes(c.kind)),
+    "a comment for the team is a plain comment on an artifact",
+  )
+  .refine((c) => c.kind !== "approve" || "artifact" in c.place, "an approval is on an artifact")
+  .refine(
+    (c) => !("pullRequest" in c.place) || (c.anchor !== undefined && "repo" in c.anchor),
+    "a question on a pull request names its code",
+  );
 export type CommentDraft = z.infer<typeof CommentDraftSchema>;
 
 // What a comment event says beyond a yok comment's own fields. platform is where the comment lives

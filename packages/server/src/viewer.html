@@ -159,8 +159,8 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 .orphan .quote { text-decoration: line-through; opacity: .7; }
 .msg { display: flex; flex-direction: column; gap: 1px; font-size: 13.5px; overflow-wrap: anywhere; }
 .msg .who { font-size: 11px; font-weight: 600; color: var(--muted); }
-.msg.agent .who { color: var(--accent); }
-.msg.agent { padding-left: 9px; border-left: 2px solid var(--accent-soft); }
+.msg.agent .who { color: var(--rep); }
+.msg.agent { padding: 4px 9px; border-radius: 6px; background: var(--rep-soft); }
 .reply-row { display: flex; gap: 6px; }
 .reply-row input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 5px 8px; font-size: 13px; }
 .x { margin-left: auto; border: 0; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 4px; }
@@ -423,10 +423,10 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 }
 
 /* PR tab threads: GitHub's comments under their lines, above their files and above the changes */
-.pr-panel .threads-tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; background: var(--panel); border-bottom: 1px solid var(--line); }
-.pr-panel .threads-tabs button { display: flex; justify-content: center; align-items: center; gap: 6px; padding: 11px 8px; border: 0; border-bottom: 2px solid transparent; background: none; font-size: 13px; font-weight: 500; color: var(--muted); }
-.pr-panel .threads-tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
-.pr-panel .threads-tabs button[data-tab="agent"][aria-selected="true"] { border-bottom-color: var(--rep); }
+:is(.pr-panel, .threads) .threads-tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; background: var(--panel); border-bottom: 1px solid var(--line); }
+:is(.pr-panel, .threads) .threads-tabs button { display: flex; justify-content: center; align-items: center; gap: 6px; padding: 11px 8px; border: 0; border-bottom: 2px solid transparent; background: none; font-size: 13px; font-weight: 500; color: var(--muted); }
+:is(.pr-panel, .threads) .threads-tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+:is(.pr-panel, .threads) .threads-tabs button[data-tab="agent"][aria-selected="true"] { border-bottom-color: var(--rep); }
 .pr-panel .tab-note { margin: 0; padding: 10px 14px 0; font-size: 12px; color: var(--muted); }
 .pr-panel .item { text-align: left; width: 100%; border-left: 3px solid var(--accent); gap: 5px; }
 .pr-panel .item:hover { border-color: var(--muted); }
@@ -452,6 +452,14 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 .reply-box input { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 7px; padding: 7px 10px; font: inherit; }
 .snippet { margin: 0; padding: 8px; overflow-x: auto; white-space: pre; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; font: 11px/1.5 var(--mono); }
 .no-code-comments :is(.pr-threads, .file-threads) { display: none; }
+/* agent threads are purple; a team thread keeps the plain card */
+.card.agent, .card.thread.agent, .pr-panel .item.agent { border-left: 3px solid var(--rep); }
+.avatar.agent { background: var(--rep); color: var(--panel); }
+.card.thread .words-full { white-space: pre-wrap; }
+.s-team { color: var(--muted); }
+.composer .row { flex-wrap: wrap; }
+.composer .agent-off, .selbar-why { margin: 0; font-size: 12px; color: var(--warn); white-space: normal; }
+.selbar-why { display: block; max-width: 260px; padding: 4px 8px; }
 </style>
 
 <div class="app">
@@ -532,7 +540,10 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
   <main class="pr-pane" id="prPane" hidden></main>
 
   <aside class="threads" aria-label="Comments">
-    <div class="threads-head"><h2>Comments</h2><span class="hint" id="threadCount"></span></div>
+    <div class="threads-tabs" id="threadsTabs" role="tablist">
+      <button type="button" role="tab" data-tab="humans" aria-selected="false">Humans <span class="count" id="humanCount">0</span></button>
+      <button type="button" role="tab" data-tab="agent" aria-selected="true">Agent <span class="count" id="agentCount">0</span></button>
+    </div>
     <div class="threads-body" id="threads"></div>
   </aside>
 </div>
@@ -548,11 +559,13 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
   <blockquote class="quote" id="composerQuote"></blockquote>
   <label class="hint" for="composerText" id="composerLabel">Your comment</label>
   <textarea id="composerText"></textarea>
+  <p class="agent-off" id="composerAgentOff" hidden></p>
   <div class="row">
     <span class="hint">⌘↵ to send</span>
     <button class="btn ghost" type="button" id="composerCancel">Cancel</button>
     <button class="btn" type="submit" id="batchBtn">Add to batch</button>
-    <button class="btn primary" type="submit" id="sendNowBtn">Send</button>
+    <button class="btn" type="submit" id="sendTeamBtn">Comment for team</button>
+    <button class="btn primary" type="submit" id="sendNowBtn">Comment to agent</button>
   </div>
 </form>
 
@@ -593,14 +606,30 @@ let commentMode = readMode();
 let focusId = null;
 let sendError = "";
 let blockKeys = new Set();
-// true when the run's interaction policy is off: no one reviews, so the page takes no comments
-let readOnly = false;
+// the run as the summary last described it; findAgentRefusal reads its status and policies
+let runSummary = null;
+// the comments panel's open tab: "humans" lists team comments, "agent" agent comments
+let threadsTab = "agent";
+// the PR tab's bundle once it has loaded; it gets the run's comments and the refusal
+let prModule = null;
+
+const AGENT_OFF = "this run takes no agent comments while it is going: its interaction policy is off";
+const RUN_ENDED = ["completed", "failed", "cancelled"];
+
+// Why the agent takes no comment now, or null. The PR tab's Ask agent, Comment to agent, Add to
+// batch, Delete, Replace, Approve and replies on agent threads all read it; team comments never do.
+function findAgentRefusal() {
+  if (runSummary === null || RUN_ENDED.includes(runSummary.status)) return null;
+  return runSummary.policies.values.interaction === false ? AGENT_OFF : null;
+}
+
 
 const base = (path) => path.split("/").pop();
 const rel = (path) => path.replace(/^artifacts\//, "");
-const canComment = (type) => !readOnly && (type === "md" || type === "html");
+const canComment = (type) => type === "md" || type === "html";
 const currentFile = () => files.find((f) => f.path === current);
 const forFile = (path) => [...comments, ...drafts].filter((c) => c.file === path);
+const tabFor = (c) => (c.audience === "team" ? "humans" : "agent");
 
 /* ---------- file tree ---------- */
 
@@ -683,12 +712,11 @@ function renderHead() {
   const ok = canComment(file.type);
   const modeBtn = $("#modeBtn");
   modeBtn.disabled = !ok;
-  modeBtn.hidden = readOnly;
   modeBtn.title = ok ? "Turn on to select text and comment" : "Comments work on Markdown and HTML files";
   modeBtn.setAttribute("aria-pressed", String(commentMode && ok));
   $("#globalBtn").hidden = !(commentMode && ok);
   $("#docPane").classList.toggle("commenting", commentMode && ok);
-  $("#approveBtn").hidden = readOnly || !file.awaitingApproval;
+  $("#approveBtn").hidden = findAgentRefusal() !== null || !file.awaitingApproval;
 }
 
 function emptyState(starting) {
@@ -1197,13 +1225,15 @@ async function sendReply(c, input) {
 
 function card(c) {
   const node = el("div", "card");
+  node.classList.add(tabFor(c) === "humans" ? "team" : "agent");
   node.dataset.cid = c.id;
   if (c.orphan) node.classList.add("orphan");
   if (focusId === c.id) node.classList.add("focus");
   const top = el("div", "card-top");
   top.append(el("span", "cid", c.draft ? "draft" : c.id));
   if (c.kind !== "comment") top.append(el("span", `chip k-${c.kind}`, { delete: "Delete", replace: "Replace", global: "Whole file", approve: "Approved" }[c.kind]));
-  const [cls, label] = statusLabel(c);
+  // A team comment reaches no agent, so it has no delivery status.
+  const [cls, label] = c.audience === "team" ? ["s-team", "For the team"] : statusLabel(c);
   top.append(el("span", `status ${cls}`, label));
   if (c.draft) {
     const x = el("button", "x", "×");
@@ -1235,6 +1265,10 @@ function card(c) {
     input.setAttribute("aria-label", `Reply to ${c.id}`);
     const go = el("button", "btn", "Reply");
     go.type = "submit";
+    const refusal = tabFor(c) === "agent" ? findAgentRefusal() : null;
+    input.disabled = refusal !== null;
+    go.disabled = refusal !== null;
+    input.title = refusal ?? "";
     row.append(input, go);
     row.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -1250,8 +1284,8 @@ function card(c) {
 }
 
 function threadsEmptyText(file) {
-  if (readOnly) return "This run takes no comments: its interaction policy is off.";
   if (file && !canComment(file.type)) return "This file is view only. Comments work on Markdown and HTML files.";
+  if (threadsTab === "humans") return "No team comments on this file yet. Select text, then press Comment for team.";
   if (!commentMode) return "No comments on this file yet. Turn on Comment mode (press C), then select text to add one.";
   return "No comments on this file yet. Select text in the page to add one, or comment on the whole file.";
 }
@@ -1281,10 +1315,16 @@ function renderThreads() {
     if (sendError) batch.append(el("p", "send-error", sendError));
     body.append(batch);
   }
-  const mine = comments.filter((c) => c.file === current);
+  const onFile = comments.filter((c) => c.file === current);
+  const wholeRun = comments.filter((c) => c.artifactId === null);
+  $("#humanCount").textContent = String(onFile.filter((c) => tabFor(c) === "humans").length);
+  $("#agentCount").textContent = String(onFile.filter((c) => tabFor(c) === "agent").length + wholeRun.length);
+  for (const button of $("#threadsTabs").querySelectorAll("[data-tab]")) {
+    button.setAttribute("aria-selected", String(button.dataset.tab === threadsTab));
+  }
+  const mine = onFile.filter((c) => tabFor(c) === threadsTab);
   const live = mine.filter((c) => !c.orphan).sort((a, b) => a.pos - b.pos);
   const gone = mine.filter((c) => c.orphan);
-  $("#threadCount").textContent = current ? `${mine.length} on ${base(current)}` : "";
   if (!mine.length && !drafts.length) body.append(el("p", "empty", threadsEmptyText(currentFile())));
   for (const c of live) body.append(card(c));
   if (gone.length) {
@@ -1299,6 +1339,8 @@ function renderThreads() {
 }
 
 function refresh() {
+  // setAgentRefusal returns early when the reason is unchanged, so the PR tab is not redrawn here.
+  prModule?.setAgentRefusal(findAgentRefusal());
   applyTasks();
   applyHighlights();
   $("#approveBtn").textContent = drafts.length ? `Send ${drafts.length} and approve` : "Approve";
@@ -1308,7 +1350,8 @@ function refresh() {
 
 async function postComments(list) {
   const batch = list.map((d) => ({
-    file: d.file,
+    place: { artifact: d.file },
+    audience: d.audience ?? "agent",
     kind: d.kind,
     text: d.text,
     ...(d.anchor ? { anchor: d.anchor } : {}),
@@ -1343,6 +1386,7 @@ async function refreshComments() {
 function applyComments(body) {
   comments = body.comments;
   delivery = body.delivery;
+  prModule?.showAgentComments(comments);
   refresh();
   renderHead();
 }
@@ -1492,6 +1536,11 @@ function showSelbar() {
   }
   pending = captured;
   const bar = $("#selbar");
+  for (const kind of ["delete", "replace"]) {
+    const button = bar.querySelector(`[data-kind=${kind}]`);
+    button.disabled = findAgentRefusal() !== null;
+    button.title = findAgentRefusal() ?? "";
+  }
   const r = captured.rect;
   bar.style.left = `${Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120)}px`;
   bar.style.top = `${Math.max(r.top - 8, 52)}px`;
@@ -1527,6 +1576,15 @@ function openComposer(kind, anchor, rect) {
   q.textContent = anchor ? short(anchor.quote, 160) : "";
   const ta = $("#composerText");
   ta.value = kind === "replace" ? anchor.quote : "";
+  // Delete and replace ask the agent for a change; only a plain comment can be for the team.
+  $("#sendTeamBtn").hidden = kind !== "comment" && kind !== "global";
+  const refusal = findAgentRefusal();
+  for (const id of ["#sendNowBtn", "#batchBtn"]) {
+    $(id).disabled = refusal !== null;
+    $(id).title = refusal ?? "";
+  }
+  $("#composerAgentOff").hidden = refusal === null;
+  $("#composerAgentOff").textContent = refusal ?? "";
   const box = $("#composer");
   box.hidden = false;
   const top = rect ? rect.bottom + 10 : 120;
@@ -1570,18 +1628,30 @@ $("#composer").addEventListener("submit", async (e) => {
   const text = $("#composerText").value.trim();
   const { kind, anchor } = composing;
   if (kind !== "delete" && !text) return;
-  const draft = { id: `d${nextDraft++}`, draft: true, file: current, kind, text, anchor: anchor ?? null, thread: [] };
+  // ⌘↵ submits with no button: to the agent, or to the team while the agent takes no comments.
+  const toTeam = e.submitter?.id === "sendTeamBtn" || (!e.submitter && findAgentRefusal() !== null);
+  const audience = toTeam ? "team" : "agent";
+  const draft = { id: `d${nextDraft++}`, draft: true, file: current, audience, kind, text, anchor: anchor ?? null, thread: [] };
   closeComposer();
   const batching = e.submitter?.id === "batchBtn";
   if (!batching) {
     sendError = await postComments([draft]);
-    if (!sendError) return refreshComments();
+    if (!sendError) {
+      threadsTab = tabFor(draft);
+      return refreshComments();
+    }
   }
   drafts.push(draft);
   refresh();
 });
 
 $("#globalBtn").addEventListener("click", (e) => openComposer("global", null, e.currentTarget.getBoundingClientRect()));
+for (const button of $("#threadsTabs").querySelectorAll("[data-tab]")) {
+  button.addEventListener("click", () => {
+    threadsTab = button.dataset.tab;
+    renderThreads();
+  });
+}
 $("#editBtn").addEventListener("click", () => current && openInEditor(current, null));
 // Approve sends the drafts not sent yet with it; the agent reads the approval last.
 $("#approveBtn").addEventListener("click", async () => {
@@ -2028,8 +2098,8 @@ function applySummary(run) {
   ago.dataset.since = String(started.getTime());
   const startedValue = el("div", "v", `${time} · `);
   startedValue.append(ago, " ago");
-  const wasReadOnly = readOnly;
-  readOnly = run.policies.values.interaction === false;
+  const wasRefused = findAgentRefusal();
+  runSummary = run;
   const policies = Object.entries(run.policies.values)
     .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`)
     .join(" · ");
@@ -2041,7 +2111,7 @@ function applySummary(run) {
     summaryCell("policies", policies),
   );
   // The summary can arrive after the files, which then still show their comment controls.
-  if (readOnly !== wasReadOnly) {
+  if (findAgentRefusal() !== wasRefused) {
     renderHead();
     refresh();
   }
@@ -2619,7 +2689,12 @@ async function findPullRequests() {
 function openPullRequest() {
   showView("pr");
   pullRequestTab ??= import("/assets/pr-page.js")
-    .then(({ mountPullRequestTab }) => mountPullRequestTab($("#prPane"), runId))
+    .then((loaded) => {
+      prModule = loaded;
+      loaded.setAgentRefusal(findAgentRefusal());
+      loaded.showAgentComments(comments);
+      return loaded.mountPullRequestTab($("#prPane"), runId);
+    })
     .catch(() => {
       pullRequestTab = null;
       $("#prPane").replaceChildren(el("p", "empty", "Could not load the pull request page. Open the tab again to retry."));

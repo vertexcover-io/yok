@@ -8,7 +8,7 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { emitRunEvent } from "@yok/sdk";
-import { deliveryMessage, isRunLive } from "@yok/sdk/internal";
+import { type Comment, deliveryMessage, isRunLive } from "@yok/sdk/internal";
 
 export type DeliveryOutcome =
   | Readonly<{ kind: "delivered"; ids: readonly string[] }>
@@ -27,9 +27,20 @@ const RETRY_MS = 2000;
 
 const waiting = (reason: string): DeliveryOutcome => ({ kind: "waiting", reason });
 
+// Team comments are for people; only an agent comment is typed into an agent.
+const isWaitingForAgent = (c: Comment): boolean => c.audience === "agent" && c.status === "sent";
+
 // A stored state that does not parse reads as no state, so one bad engine write blanks nothing.
 export const readStateOrNull = (storage: IStorage, runId: string): Promise<State | null> =>
   storage.runs.readState(runId).catch(() => null);
+
+// A run has ended when its state says completed, failed or cancelled. A blocked run is still going
+// (ADR 0013), and a run with no readable state counts as going.
+export const hasRunEnded = (state: State | null): boolean =>
+  state !== null && !isRunLive(state.status);
+
+export const isAfterRun = async (storage: IStorage, runId: string): Promise<boolean> =>
+  hasRunEnded(await readStateOrNull(storage, runId));
 
 export const isAgentAlive = async (run: WorkflowRun, host: ITerminalHost): Promise<boolean> =>
   run.terminal !== null && (await host.find(run.terminal).isAlive());
@@ -55,8 +66,10 @@ export const deliverComments = async (
   deps: DeliveryDeps,
 ): Promise<DeliveryOutcome> => {
   if (run.name === null) return waiting("run has no name yet");
-  const sent = (await deps.storage.comments.list(run.id)).filter((c) => c.status === "sent");
+  const sent = (await deps.storage.comments.list(run.id)).filter(isWaitingForAgent);
   if (sent.length === 0) return { kind: "nothing" };
+  // An ended run's own agent is never typed into; its questions wait for another answerer.
+  if (await isAfterRun(deps.storage, run.id)) return { kind: "nothing" };
 
   // Not retried: yok resume schedules a delivery once the session is back, and the next comment
   // or reply on the run tries again.
@@ -73,7 +86,7 @@ export const deliverComments = async (
   const agent = WorkflowAgentSchema.safeParse(run.sessions[0]?.agent);
   if (!agent.success) return waiting("agent session is not linked yet");
   const provider = deps.providerFor(agent.data);
-  const message = deliveryMessage(sent, run.name);
+  const message = deliveryMessage(sent, run.name, { question: true });
   const typed = await provider.promptWhenReady(pane, message, { whileBusy: true });
   if (!typed.ok) return waiting(typed.error);
   if (typed.value === "not-ready") return waiting("agent has a menu open or text in its input box");
@@ -81,7 +94,11 @@ export const deliverComments = async (
   await deps.storage.comments.markDelivered(run.id, sent);
   const logged = await emitRunEvent(
     { id: run.id, cwd: run.cwd, name: run.name },
-    { type: "artifact.comment.delivered", source: "viewer", payload: { ids } },
+    {
+      type: "artifact.comment.delivered",
+      source: "viewer",
+      payload: { ids, sessions: run.sessions },
+    },
     deps.storage,
   );
   if (!logged.ok)
@@ -130,7 +147,7 @@ export const resumeDeliveries = async (deps: DeliveryDeps): Promise<void> => {
   for (const run of await deps.storage.runs.listRuns()) {
     if (run.name === null) continue;
     const comments = await deps.storage.comments.list(run.id);
-    if (comments.some((c) => c.status === "sent")) void scheduleDelivery(run.id, deps);
+    if (comments.some(isWaitingForAgent)) void scheduleDelivery(run.id, deps);
   }
 };
 

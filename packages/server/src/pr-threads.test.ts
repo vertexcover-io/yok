@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import type { Comment as YokComment } from "@yok/sdk/internal";
 import {
   countHumans,
   describeReplies,
   placeLabel,
+  placeQuestions,
   placeThreads,
   rangeLabel,
   timeAgo,
@@ -87,5 +89,60 @@ describe("placing a PR's threads", () => {
     expect(timeAgo(hoursBefore(0), NOW)).toBe("just now");
     expect(timeAgo(hoursBefore(0.5), NOW)).toBe("30m ago");
     expect(timeAgo(hoursBefore(50), NOW)).toBe("2d ago");
+  });
+});
+
+describe("placeQuestions", () => {
+  const H = "a".repeat(40);
+  const G = "b".repeat(40);
+  const ask = (
+    id: string,
+    fields: Readonly<{ repo?: string; path: string; commit: string; lines?: boolean }>,
+  ): YokComment => ({
+    id,
+    artifactId: "apr",
+    file: "https://github.com/o/r/pull/7",
+    audience: "agent",
+    kind: fields.lines === false ? "global" : "comment",
+    text: id,
+    anchor:
+      fields.lines === false
+        ? { repo: fields.repo ?? "app", path: fields.path, commit: fields.commit }
+        : {
+            repo: fields.repo ?? "app",
+            path: fields.path,
+            side: "new",
+            startLine: 3,
+            endLine: 5,
+            commit: fields.commit,
+            snippet: "x",
+          },
+    status: "sent",
+    createdAt: NOW.toISOString(),
+    thread: [{ by: "user", text: id, at: NOW.toISOString() }],
+  });
+
+  test("SC9404: a question on the head is current under its lines or above its file, one on an older commit is outdated, and other repositories, team and artifact comments are left out", () => {
+    const q1 = ask("q1", { path: "src/a.ts", commit: H });
+    const q2 = ask("q2", { path: "src/b.ts", commit: H, lines: false });
+    const q3 = ask("q3", { path: "src/a.ts", commit: G });
+    const q4 = ask("q4", { repo: "web", path: "src/a.ts", commit: H });
+    const team: YokComment = { ...q1, id: "t1", audience: "team" };
+    const artifact: YokComment = {
+      ...q1,
+      id: "a1",
+      anchor: { quote: "q", before: "", after: "" },
+    };
+
+    const placed = placeQuestions([q1, q2, q3, q4, team, artifact], "app", H);
+
+    expect(placed.current.map((q) => q.id)).toEqual(["q1", "q2"]);
+    expect([...placed.lines].map(([path, qs]) => [path, qs.map((q) => q.id)])).toEqual([
+      ["src/a.ts", ["q1"]],
+    ]);
+    expect([...placed.files].map(([path, qs]) => [path, qs.map((q) => q.id)])).toEqual([
+      ["src/b.ts", ["q2"]],
+    ]);
+    expect(placed.outdated.map((q) => q.id)).toEqual(["q3"]);
   });
 });

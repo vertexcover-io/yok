@@ -397,7 +397,15 @@ describe("viewer in a browser", () => {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        comments: [{ file: "artifacts/design.md", kind: "comment", text: "Why one?", anchor }],
+        comments: [
+          {
+            place: { artifact: "artifacts/design.md" },
+            audience: "agent",
+            kind: "comment",
+            text: "Why one?",
+            anchor,
+          },
+        ],
       }),
     });
     expect(posted.status).toBe(201);
@@ -686,7 +694,7 @@ describe("viewer in a browser", () => {
     }
   }, 30000);
 
-  test("SC531: an unattended run's page draws no Comment mode button", async () => {
+  test("SC531: an unattended going run's page keeps Comment mode for team comments, with Delete and Replace off", async () => {
     const policies = {
       values: { interaction: false, learning: true },
       sources: { interaction: "cli" as const },
@@ -694,10 +702,20 @@ describe("viewer in a browser", () => {
     await putState({ ...seedState(runDir, {}), policies });
     try {
       await page.goto(`${url}#artifacts/design.md`);
-      await until("document.querySelector('#modeBtn').hidden === true");
-      expect(await evaluate("getComputedStyle(document.querySelector('#modeBtn')).display")).toBe(
-        "none",
-      );
+      await until("!!document.querySelector('#docRoot')");
+      expect(await evaluate("document.querySelector('#modeBtn').hidden")).toBe(false);
+      await ensureCommentMode();
+      await selectText(false, "Start small");
+      await until(barShown);
+      expect(
+        await evaluate(
+          "[...document.querySelectorAll('#selbar button')].map((b) => [b.dataset.kind, b.disabled])",
+        ),
+      ).toEqual([
+        ["comment", false],
+        ["delete", true],
+        ["replace", true],
+      ]);
     } finally {
       await storeRun(storage, run);
     }
@@ -734,7 +752,7 @@ describe("viewer in a browser", () => {
     expect(
       stored
         .filter((c) => ["Say how small.", "Cut the second sentence."].includes(c.text))
-        .map((c) => Array.isArray(c.anchor?.lines)),
+        .map((c) => c.anchor !== undefined && "lines" in c.anchor && Array.isArray(c.anchor.lines)),
     ).toEqual([true, true]);
   }, 30000);
 
@@ -746,7 +764,13 @@ describe("viewer in a browser", () => {
       lines: [7, 7],
       heading: "Approach",
     };
-    const comment = { file: "artifacts/design.md", kind: "comment", text: "Trim it.", anchor };
+    const comment = {
+      place: { artifact: "artifacts/design.md" },
+      audience: "agent",
+      kind: "comment",
+      text: "Trim it.",
+      anchor,
+    };
     const posted = await fetch(`${url}/comments`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -3108,7 +3132,7 @@ describe("PR tab in a browser", () => {
     await panel.locator('button[data-tab="agent"]').click();
     expect(await panel.locator('button[data-tab="agent"] .count').textContent()).toBe("0");
     expect(await panel.locator(".threads-body .empty").textContent()).toBe(
-      "No agent comments yet.",
+      "Nothing current. Pick some code and press Ask agent.",
     );
     await panel.locator('button[data-tab="humans"]').click();
 
@@ -3249,6 +3273,10 @@ describe("posting on the PR tab in a browser", () => {
   let origin = "";
   let shim = "";
   let featSha = "";
+  let home = "";
+  let alpha: ReturnType<typeof alphaOrigin>;
+  let storage: IStorage;
+  let typed: readonly string[] = [];
   let stop: () => Promise<void> = async () => {};
 
   // Resets GitHub as the shim holds it: PR 7 at feat's head with these threads and comments.
@@ -3308,8 +3336,10 @@ describe("posting on the PR tab in a browser", () => {
     posts().findLast((call) => call.fields.query?.startsWith("mutation") === true)?.fields;
 
   beforeAll(async () => {
-    const storage = memoryStorage();
-    const alpha = alphaOrigin();
+    // a file storage: the orchestrate command SC9416 spawns opens the same home's yok.db
+    home = tempDir();
+    storage = openStorage(home);
+    alpha = alphaOrigin();
     featSha = alpha.featSha;
     shim = tempDir();
     writeFileSync(join(shim, "gh"), GH_SHIM, { mode: 0o755 });
@@ -3330,7 +3360,36 @@ describe("posting on the PR tab in a browser", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
     };
     await seedPullRequestRun(storage, run, { alpha: alpha.clone }, [["alpha", PR_URL]]);
-    const { host } = fakeHost("");
+    // asking's agent is alive and takes comments; quiet's interaction policy is off
+    const live = { sessions: [{ agent: "claude" as const, sessionId: "s1" }], terminal: "s1" };
+    await seedPullRequestRun(
+      storage,
+      { ...run, ...live, id: "asking", name: "asking" },
+      { alpha: alpha.clone },
+      [["alpha", PR_URL]],
+    );
+    mkdirSync(join(cwd, ".yok", "asking"), { recursive: true });
+    const quietDir = join(cwd, ".yok", "quiet", "artifacts");
+    mkdirSync(quietDir, { recursive: true });
+    writeFileSync(join(quietDir, "design.md"), DESIGN);
+    const policies = {
+      values: { interaction: false, learning: true },
+      sources: { interaction: "cli" as const },
+    };
+    await seedPullRequestRun(
+      storage,
+      { ...run, ...live, id: "quiet", name: "quiet", policies },
+      { alpha: alpha.clone },
+      [["alpha", PR_URL]],
+    );
+    const { id: designRow } = await storage.artifacts.ensureForPath("quiet", "artifacts/design.md");
+    await storage.comments.add(
+      "quiet",
+      [{ artifactId: designRow, audience: "agent", kind: "global", text: "Why so short?" }],
+      { runState: "running" },
+    );
+    const { host, calls } = fakeHost(EMPTY_BOX);
+    typed = calls;
     const deps: PullRequestDeps = {
       providerFor: () => claudeOver(host),
       host,
@@ -3360,10 +3419,13 @@ describe("posting on the PR tab in a browser", () => {
     };
   });
 
-  afterAll(() => stop());
+  afterAll(() => {
+    stopDeliveries();
+    return stop();
+  });
 
-  const openTab = async (): Promise<void> => {
-    await page.goto(`${origin}/runs/posting`);
+  const openTab = async (runId = "posting"): Promise<void> => {
+    await page.goto(`${origin}/runs/${runId}`);
     await page.locator("#tabPr").click();
     await page.locator(".pr-bar").waitFor();
   };
@@ -3405,7 +3467,10 @@ describe("posting on the PR tab in a browser", () => {
 
     await dragLines(18, 20);
     await menu().waitFor();
-    expect(await menu().getByRole("menuitem").allTextContents()).toEqual(["Comment on GitHub"]);
+    expect(await menu().getByRole("menuitem").allTextContents()).toEqual([
+      "Ask agent",
+      "Comment on GitHub",
+    ]);
     await page.keyboard.press("Escape");
     expect(await menu().count()).toBe(0);
 
@@ -3516,4 +3581,176 @@ describe("posting on the PR tab in a browser", () => {
     expect(issuePosts.map((call) => call.body)).toEqual(["Yes"]);
     expect(await page.locator(".pr-body > .pr-threads .card.thread .card-foot").count()).toBe(0);
   }, 30000);
+
+  const agentTab = () => page.locator(".pr-panel .threads-tabs [data-tab=agent]");
+  const AGENT_OFF =
+    "this run takes no agent comments while it is going: its interaction policy is off";
+
+  test("SC9416: a person asks the run's agent about picked lines and reads its answer under them", async () => {
+    seedGitHub();
+    await openTab("asking");
+    await lineNumber(20).waitFor();
+
+    await dragLines(18, 20);
+    await menu().waitFor();
+    expect(await menu().getByRole("menuitem").allTextContents()).toEqual([
+      "Ask agent",
+      "Comment on GitHub",
+    ]);
+    await menu().getByRole("menuitem", { name: "Ask agent" }).click();
+    expect(await composer().locator("h3").textContent()).toBe("Ask the agent");
+    await composer().locator("textarea").fill("Why a loop?");
+    await page.keyboard.press("ControlOrMeta+Enter");
+
+    const card = aTs().locator('[slot="annotation-additions-20"] .card.thread.agent');
+    await card.waitFor();
+    expect(await card.locator(".words-full").first().textContent()).toBe("Why a loop?");
+    expect(await card.locator(".card-head").textContent()).toBe("Lines 18–20");
+    expect(await agentTab().locator(".count").textContent()).toBe("1");
+    await agentTab().click();
+    expect(await page.locator(".pr-panel .item.agent .card-head").textContent()).toBe(
+      "src/a.ts:18-20",
+    );
+    expect(posts().filter((call) => call.args[1]?.endsWith("/comments"))).toEqual([]);
+
+    await until(
+      "document.querySelector('.card.thread.agent .status')?.textContent === 'With the agent'",
+    );
+    const question = typed.find((call) => call.includes("Why a loop?")) ?? "";
+    expect(question).toContain(`alpha:src/a.ts:18-20 (new side) at ${featSha}`);
+    expect(question).toContain("    export const line20 = 2000;");
+    expect(question).toContain("This is a question, not a request for a change.");
+
+    const reply = Bun.spawn(
+      [
+        "bun",
+        ...ORCHESTRATE,
+        "comments",
+        "reply",
+        "--run-id",
+        "asking",
+        "--id",
+        "c1",
+        "--status",
+        "answered",
+        "--text",
+        "Because.",
+      ],
+      {
+        cwd: alpha.clone,
+        env: { ...process.env, YOK_RUN_ID: undefined, YOK_HOME: home },
+        stdout: "ignore",
+        stderr: "inherit",
+      },
+    );
+    expect(await reply.exited).toBe(0);
+    const answer = card.locator(".msg.agent");
+    await answer.waitFor();
+    expect(await answer.locator(".words-full").textContent()).toBe("Because.");
+    expect(await card.locator(".status").textContent()).toBe("Answered");
+  }, 60000);
+
+  test("SC9417: on an unattended going run, asking and commenting to the agent are off with the reason, and team and GitHub comments work", async () => {
+    seedGitHub();
+    await openTab("quiet");
+    await lineNumber(20).waitFor();
+    await dragLines(18, 20);
+    await menu().waitFor();
+    const ask = menu().getByRole("menuitem", { name: "Ask agent" });
+    expect(await ask.isDisabled()).toBe(true);
+    expect(await menu().locator(".selbar-why").textContent()).toBe(AGENT_OFF);
+    expect(await menu().getByRole("menuitem", { name: "Comment on GitHub" }).isEnabled()).toBe(
+      true,
+    );
+    await page.keyboard.press("Escape");
+
+    // the same page with another hash stays on the PR view, so the Artifacts tab is pressed
+    await page.goto(`${origin}/runs/quiet#artifacts/design.md`);
+    await page.locator("#tabArtifacts").click();
+    await until("!!document.querySelector('#docRoot')");
+    await ensureCommentMode();
+    await selectText(false, "Start small");
+    await until(barShown);
+    await page.click("#selbar button[data-kind=comment]");
+    expect(await evaluate("document.querySelector('#sendNowBtn').disabled")).toBe(true);
+    expect(await evaluate("document.querySelector('#batchBtn').disabled")).toBe(true);
+    expect(await evaluate("document.querySelector('#sendTeamBtn').disabled")).toBe(false);
+    expect(await evaluate("document.querySelector('#composerAgentOff').hidden")).toBe(false);
+    expect(await evaluate("document.querySelector('#composerAgentOff').textContent")).toBe(
+      AGENT_OFF,
+    );
+
+    await page.fill("#composerText", "Looks right");
+    await page.click("#sendTeamBtn");
+    await until(
+      "document.querySelector('#threadsTabs [data-tab=humans]').getAttribute('aria-selected') === 'true'",
+    );
+    await until("document.querySelector('#humanCount').textContent === '1'");
+    const team = page.locator("#threads .card", { hasText: "Looks right" });
+    expect(await team.getAttribute("class")).toContain("team");
+    expect(await team.getAttribute("class")).not.toContain("agent");
+    expect(await team.locator(".status").textContent()).toBe("For the team");
+
+    await page.click("#threadsTabs [data-tab=agent]");
+    const agentCard = page.locator("#threads .card", { hasText: "Why so short?" });
+    expect(await agentCard.locator(".reply-row input").isDisabled()).toBe(true);
+  }, 60000);
+
+  // Last in the suite: it pushes a new head to feat in the origin every test here reads.
+  test("SC9418: after a new head commit, a question leaves the diff for the Agent tab's Outdated with the code as asked", async () => {
+    seedGitHub();
+    const { id: prRow } = (await storage.artifacts.list("asking")).find(
+      (row) => row.type === "pull-request",
+    ) ?? { id: null };
+    await storage.comments.add(
+      "asking",
+      [
+        {
+          artifactId: prRow,
+          audience: "agent",
+          kind: "comment",
+          text: "Is this needed?",
+          anchor: {
+            repo: "alpha",
+            path: "src/a.ts",
+            side: "new",
+            startLine: 18,
+            endLine: 20,
+            commit: featSha,
+            snippet: "export const line20 = 2000;",
+          },
+        },
+      ],
+      { runState: "finished" },
+    );
+    await openTab("asking");
+    const onLine = aTs().locator('[slot="annotation-additions-20"] .card.thread.agent', {
+      hasText: "Is this needed?",
+    });
+    await onLine.waitFor();
+
+    git(alpha.source, "checkout", "-q", "feat");
+    writeTree(alpha.source, { "src/b.ts": "export const b = 1;\n" });
+    git(alpha.source, "add", ".");
+    git(alpha.source, "commit", "-qm", "more");
+    git(alpha.source, "push", "-q", alpha.bare, "feat");
+    const state = JSON.parse(readFileSync(join(shim, "state.json"), "utf8"));
+    state.pr.headRefOid = git(alpha.source, "rev-parse", "HEAD");
+    writeFileSync(join(shim, "state.json"), JSON.stringify(state));
+
+    await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+    await until("document.querySelector('.pr-panel [data-tab=agent] .count')?.textContent === '0'");
+    expect(await page.locator(".diffbox .card.thread.agent").count()).toBe(0);
+    expect(await agentTab().locator(".count").textContent()).toBe("0");
+    await agentTab().click();
+    const outdated = page.locator(".pr-panel details.outdated");
+    const asking = (await storage.comments.list("asking")).length;
+    expect(await outdated.locator("summary").textContent()).toBe(`Outdated (${asking})`);
+    await outdated.locator("summary").click();
+    const asked = outdated.locator(".card.thread.agent", { hasText: "Is this needed?" });
+    expect(await asked.locator(".card-head").textContent()).toBe(
+      `src/a.ts:18-20 · commit ${featSha.slice(0, 7)}`,
+    );
+    expect(await asked.locator(".snippet").textContent()).toBe("export const line20 = 2000;");
+  }, 60000);
 });

@@ -109,7 +109,13 @@ test("SC314 (SC26): a restarted server types the comments an earlier one left be
   mkdirSync(runDirOf(cwd, "demo"), { recursive: true });
   await withStorage(home, async (storage) => {
     await seedRun(storage, run);
-    await storage.comments.add("r-1", [{ file: "artifacts/a.md", kind: "global", text: "hi" }]);
+    await storage.comments.add(
+      "r-1",
+      [{ artifactId: null, audience: "agent", kind: "global", text: "hi" }],
+      {
+        runState: "running",
+      },
+    );
   });
   const { host, calls } = fakeHost(EMPTY_BOX);
 
