@@ -679,6 +679,11 @@ describe("viewer in a browser", () => {
     }
   }, 30000);
 
+  test("the browser tab is titled with the run's name", async () => {
+    await page.goto(`${url}#artifacts/design.md`);
+    await until("document.title === 'demo · yok'");
+  }, 30000);
+
   test("SC531: an unattended run's page draws no Comment mode button", async () => {
     const policies = {
       values: { interaction: false, learning: true },
