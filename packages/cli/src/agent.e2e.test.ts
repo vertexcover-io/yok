@@ -33,7 +33,7 @@ const openAgent = (agent: "claude" | "codex", args: readonly string[]) => {
 };
 
 describe("yok claude|codex", () => {
-  test("SC68: yok claude --resume abc --help opens Claude with a shim under YOK_HOME/shims first on PATH, the repo as --plugin-dir, the user's arguments, and its exit code", () => {
+  test("SC68: yok claude --resume abc --help opens Claude with a shim under YOK_HOME/shims first on PATH, a folder under YOK_HOME/plugin as --plugin-dir, the user's arguments, and its exit code", () => {
     const ran = openAgent("claude", ["--resume", "abc", "--help"]);
     expect(ran.code).toBe(3);
     expect(dirname(ran.firstPath)).toBe(join(ran.home, "shims"));
@@ -43,11 +43,12 @@ describe("yok claude|codex", () => {
         enabledPlugins: { "yok@yok": false },
       }),
       "--plugin-dir",
-      realpathSync(REPO_ROOT),
+      expect.any(String),
       "--resume",
       "abc",
       "--help",
     ]);
+    expect(dirname(ran.argv[3] ?? "")).toBe(join(ran.home, "plugin"));
     const version = spawnSync(join(ran.firstPath, "yok"), ["--version"], { encoding: "utf8" });
     expect(version.stdout.trim()).toBe(String(SDK_VERSION));
   });

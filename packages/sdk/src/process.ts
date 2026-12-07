@@ -1,7 +1,18 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, openSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import * as z from "zod";
 import type { Exec } from "./check.ts";
@@ -235,9 +246,9 @@ export const execWithTimeout =
     return { code, stdout, stderr };
   };
 
-// When run from source, the repo three folders above the CLI entry. Claude gets it as
-// --plugin-dir, so the agent reads the same skills as the source it runs.
-export const devPluginDir = (): string | undefined => {
+// When run from source, the repo three folders above the CLI entry: the checkout whose skills and
+// workflows the agent reads, so it runs the same ones as the source.
+export const devCheckout = (): string | undefined => {
   if (isCompiled) return undefined;
   const argv = selfArgv();
   return resolve(dirname(argv[argv.length - 1] ?? argv[0]), "..", "..", "..");
@@ -248,6 +259,39 @@ export const prependPath = (dir: string, base: string | undefined): string =>
 
 const quote = (arg: string): string => `'${arg.replaceAll("'", `'\\''`)}'`;
 
+export const shortHash = (text: string): string =>
+  createHash("sha256").update(text).digest("hex").slice(0, 12);
+
+export const isDanglingLink = (path: string): boolean =>
+  lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true && !existsSync(path);
+
+// A folder whose program is gone has no session left that can use it, so removing it breaks no run.
+export const removeDeadFolders = (
+  parent: string,
+  keep: string,
+  isDead: (dir: string) => boolean,
+): void => {
+  for (const entry of readdirSync(parent, { withFileTypes: true })) {
+    const dir = join(parent, entry.name);
+    if (entry.isDirectory() && dir !== keep && isDead(dir))
+      rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// The absolute paths a source shim execs: the quoted words of its script, unquoted.
+const execPaths = (script: string): string[] =>
+  [...script.matchAll(/'((?:[^']|'\\'')*)'/g)]
+    .map((match) => (match[1] ?? "").replaceAll(`'\\''`, "'"))
+    .filter(isAbsolute);
+
+const isDeadShim = (dir: string): boolean => {
+  const shim = join(dir, "yok");
+  const stat = lstatSync(shim, { throwIfNoEntry: false });
+  if (stat === undefined) return false;
+  if (stat.isSymbolicLink()) return !existsSync(shim);
+  return execPaths(readFileSync(shim, "utf8")).some((path) => !existsSync(path));
+};
+
 // A session's `yok` is the program that started it. The folder is keyed by that program, so a
 // release binary and each source checkout get their own; the file is replaced whole, never edited.
 export const writeShim = (
@@ -255,13 +299,13 @@ export const writeShim = (
   home: string,
   compiled: boolean = isCompiled,
 ): string => {
-  const hash = createHash("sha256").update(argv.join("\0")).digest("hex").slice(0, 12);
-  const dir = join(home, "shims", hash);
+  const dir = join(home, "shims", shortHash(argv.join("\0")));
   const shim = join(dir, "yok");
   const temp = `${shim}.${process.pid}`;
   mkdirSync(dir, { recursive: true });
   if (compiled) symlinkSync(argv[0] ?? process.execPath, temp);
   else writeFileSync(temp, `#!/bin/sh\nexec ${argv.map(quote).join(" ")} "$@"\n`, { mode: 0o755 });
   renameSync(temp, shim);
+  removeDeadFolders(join(home, "shims"), dir, isDeadShim);
   return dir;
 };

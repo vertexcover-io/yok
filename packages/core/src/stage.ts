@@ -17,7 +17,7 @@ import {
   SlugSchema,
   spawnDetached,
 } from "@yok/sdk";
-import { AgentModeSchema, devPluginDir, selfArgv, VERSION } from "@yok/sdk/internal";
+import { AgentModeSchema, devCheckout, selfArgv, VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
 
 const UniqueSlugsSchema = z
@@ -127,9 +127,9 @@ export const findPluginSkills = (
   };
 };
 
-// From source the repo is the plugin; a compiled binary reads the installed one.
+// From source the checkout is the plugin; a compiled binary reads the installed one.
 const pluginRoot = (env: NodeJS.ProcessEnv): string => {
-  const repo = devPluginDir();
+  const repo = devCheckout();
   if (repo !== undefined) return repo;
   const found = findPluginSkills(env, VERSION);
   if (!found.ok) throw new Error(found.error);
