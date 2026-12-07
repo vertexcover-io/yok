@@ -99,18 +99,19 @@ const updateComment = (
   db: Db,
   runId: string,
   id: string,
-  change: (comment: Comment) => Comment,
+  change: (comment: Comment) => Result<Comment>,
 ): Result<Comment> =>
   db.transaction((tx): Result<Comment> => {
     const where = and(eq(tables.comments.runId, runId), eq(tables.comments.id, id));
     const [comment] = selectCommentsWhere(tx, where);
     if (comment === undefined) return { ok: false, error: `no comment ${id}` };
     const updated = change(comment);
+    if (!updated.ok) return updated;
     tx.update(tables.comments)
-      .set({ status: updated.status, thread: updated.thread })
+      .set({ status: updated.value.status, thread: updated.value.thread })
       .where(where)
       .run();
-    return { ok: true, value: updated };
+    return updated;
   }, IMMEDIATE);
 
 // `typed` is the comments as they were when typed into the session. One that gained a thread
@@ -146,19 +147,20 @@ export const commentRepository = (db: Db): ICommentRepository => ({
   addUserReply: async (runId, id, text, by) => {
     const at = now();
     return updateComment(db, runId, id, (comment) => ({
-      ...comment,
-      status: "sent",
-      thread: [...comment.thread, userEntry(text, at, by)],
+      ok: true,
+      value: { ...comment, status: "sent", thread: [...comment.thread, userEntry(text, at, by)] },
     }));
   },
   reply: async (runId, id, reply) => {
     if (reply.text.trim() === "") return { ok: false, error: "the reply has no text" };
     const at = now();
-    return updateComment(db, runId, id, (comment) => ({
-      ...comment,
-      status: reply.status,
-      thread: [...comment.thread, { by: "agent", text: reply.text, at }],
-    }));
+    return updateComment(db, runId, id, (comment) => {
+      if (comment.audience !== "agent") {
+        return { ok: false, error: `${id} is a comment for the team, not the agent` };
+      }
+      const thread = [...comment.thread, { by: "agent" as const, text: reply.text, at }];
+      return { ok: true, value: { ...comment, status: reply.status, thread } };
+    });
   },
   markDelivered: async (runId, typed) => markCommentsDelivered(db, runId, typed, now()),
   importComments: async (runId, imported) => {

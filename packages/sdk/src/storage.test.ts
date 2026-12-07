@@ -917,6 +917,17 @@ describe("comments", () => {
     expect(await storage.comments.list("r-1")).toEqual(before);
   });
 
+  test("SC306: an agent reply to a comment for the team is refused and changes nothing", async () => {
+    storage = await seedCommented();
+    await storage.comments.add("r-1", [{ ...wholeComment("for people"), audience: "team" }], BY);
+    const before = await storage.comments.list("r-1");
+
+    const replied = await storage.comments.reply("r-1", "c3", { status: "answered", text: "x" });
+
+    expect(replied).toEqual({ ok: false, error: "c3 is a comment for the team, not the agent" });
+    expect(await storage.comments.list("r-1")).toEqual(before);
+  });
+
   test("SC307: an agent reply of blank text is refused and c1 stays sent with one entry", async () => {
     storage = await seedCommented();
     const replied = await storage.comments.reply("r-1", "c1", { status: "answered", text: "  " });
