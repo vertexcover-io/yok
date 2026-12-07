@@ -1568,9 +1568,11 @@ const tabIcon = (dot) =>
     }</svg>`,
   )}`;
 
-// A run waits on the person while it is blocked or one of its files waits for their approval.
+// A run waits on the person while it is blocked, its agent is gone (only they can resume it), or one
+// of its files waits for their approval.
 function renderTab() {
-  const waiting = runStatus === "blocked" || files.some((file) => file.awaitingApproval);
+  const waiting =
+    runStatus === "blocked" || runStatus === "gone" || files.some((file) => file.awaitingApproval);
   document.title = `${waiting ? "● " : ""}${runName ?? "starting"} · yok`;
   $("#tabIcon").href = tabIcon(waiting);
 }

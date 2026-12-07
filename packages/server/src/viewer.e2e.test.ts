@@ -1685,6 +1685,20 @@ describe("resume and retry buttons in a browser", () => {
     30000,
   );
 
+  test("SC1: a blocked run whose agent has died shows as gone and keeps the tab's dot", async () => {
+    const blocker = {
+      reason: "question" as const,
+      since: "2026-01-01T00:01:00.000Z",
+      details: { questions: [{ question: "Which store?", options: ["a", "b"] }] },
+    };
+    await storeRun(storage, run, { ...seedState(runDir, {}), status: "blocked", blocker });
+    forgetFinishedRun(runDir);
+
+    await open();
+
+    await until("document.title === '● demo · yok'");
+  }, 30000);
+
   test("SC7116: Retry reads Retrying… with both buttons disabled while the request runs, then toasts and hands over to the running agent", async () => {
     await seedStatus("failed");
     const held = Promise.withResolvers<void>();
