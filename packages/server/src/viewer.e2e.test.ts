@@ -679,9 +679,23 @@ describe("viewer in a browser", () => {
     }
   }, 30000);
 
-  test("the browser tab is titled with the run's name", async () => {
+  test("SC1: the browser tab is titled with the run's name, and marked with a dot while the run is blocked", async () => {
+    const icon = "document.querySelector('#tabIcon').href";
+    await putState(seedState(runDir, {}));
     await page.goto(`${url}#artifacts/design.md`);
     await until("document.title === 'demo · yok'");
+    const plain = await evaluate(icon);
+    const blocker = {
+      reason: "question" as const,
+      since: "2026-01-01T00:01:00.000Z",
+      details: { questions: [{ question: "Which store?", options: ["a", "b"] }] },
+    };
+    await putState({ ...seedState(runDir, {}), status: "blocked", blocker });
+    await until("document.title === '● demo · yok'");
+    expect(await evaluate(icon)).not.toBe(plain);
+    await putState(seedState(runDir, {}));
+    await until("document.title === 'demo · yok'");
+    expect(await evaluate(icon)).toBe(plain);
   }, 30000);
 
   test("SC531: an unattended run's page draws no Comment mode button", async () => {
