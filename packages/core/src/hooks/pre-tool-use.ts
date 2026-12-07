@@ -231,12 +231,73 @@ export const questionGuard: PreToolUseHandler = {
   },
 };
 
+// One shell word with nothing the shell expands: a plain word, a single-quoted string, or a
+// double-quoted one with no $, backtick, backslash or !.
+const SHELL_WORD = / (?:([A-Za-z0-9_./:=@%+,-]+)|'([^']*)'|"([^"$`\\!]*)")/y;
+const QUOTED_HEREDOC = / <<'([A-Za-z_][A-Za-z0-9_]*)'$/;
+
+const shellWords = (line: string): readonly string[] | null => {
+  const words: string[] = [];
+  SHELL_WORD.lastIndex = 0;
+  while (SHELL_WORD.lastIndex < line.length) {
+    const match = SHELL_WORD.exec(line);
+    if (match === null) return null;
+    words.push(match[1] ?? match[2] ?? match[3] ?? "");
+  }
+  return words;
+};
+
+// The command's words, or null when it is more than one simple command. Its only multi-line form
+// is a quoted heredoc, whose body the shell passes on as it is, ending at the one line that
+// closes it.
+const simpleCommandWords = (command: string): readonly string[] | null => {
+  const [head = "", ...body] = command.split("\n");
+  const heredoc = QUOTED_HEREDOC.exec(head);
+  if (heredoc === null) return body.length === 0 ? shellWords(` ${head}`) : null;
+  const tag = heredoc[1];
+  if (body.at(-1) !== tag || body.slice(0, -1).includes(tag ?? "")) return null;
+  return shellWords(` ${head.slice(0, heredoc.index)}`);
+};
+
+const QUESTION_AGENT_COMMANDS: readonly (readonly string[])[] = [
+  ["yok", "orchestrate", "history", "show"],
+  ["yok", "orchestrate", "history", "search"],
+  ["yok", "orchestrate", "history", "read"],
+  ["yok", "orchestrate", "comments", "reply"],
+];
+
+// One of its commands, naming its run once with --run-id and no other run flag.
+const isQuestionAgentCommand = (command: string): boolean => {
+  const words = simpleCommandWords(command);
+  if (words === null) return false;
+  const known = QUESTION_AGENT_COMMANDS.some((prefix) => prefix.every((w, i) => words[i] === w));
+  const runFlags = words.filter((word) => word.startsWith("--run"));
+  return known && runFlags.length === 1 && runFlags[0] === "--run-id";
+};
+
+const QUESTION_AGENT_REFUSAL =
+  "Refused: from here you may run only `yok orchestrate history show|search|read ... --run-id RUN` and `yok orchestrate comments reply --run-id RUN --id ID --status answered|declined --text -` with the answer in a quoted heredoc (<<'ANSWER'), one command per call, with no pipes, redirections or $. Use the Read, Grep and Glob tools to read files.";
+
+// Bash for the agent that answers questions after a run: only its history and reply commands, so
+// no shell command can change a file or read past the Read tool's deny rules.
+export const questionAgentGuard: PreToolUseHandler = {
+  name: "question-agent-guard",
+  run: async ({ call }) =>
+    call.kind === "shell" && isQuestionAgentCommand(call.command)
+      ? ALLOW
+      : { kind: "deny", message: QUESTION_AGENT_REFUSAL },
+};
+
 // The handlers an agent can register, by the name `orchestrate hook pre-tool-use --handler` takes.
 export const preToolUseHandlers: Readonly<Record<string, PreToolUseHandler>> = Object.fromEntries(
-  [recordGuard, recordResumed, bashAntipatterns, questionNotice, questionGuard].map((handler) => [
-    handler.name,
-    handler,
-  ]),
+  [
+    recordGuard,
+    recordResumed,
+    bashAntipatterns,
+    questionNotice,
+    questionGuard,
+    questionAgentGuard,
+  ].map((handler) => [handler.name, handler]),
 );
 
 const calledEvent = (use: ToolUse, handler: string, verdict: ToolVerdict) => ({

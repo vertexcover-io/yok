@@ -16,6 +16,7 @@ import type {
   PullRequest,
   Result,
   State,
+  TerminalSpec,
   WorkflowRun,
 } from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
@@ -53,11 +54,20 @@ export const fakePullRequests = (
 export const RULE = "─".repeat(40);
 export const EMPTY_BOX = `${RULE}\n❯\n${RULE}\n  Model: Opus`;
 
-export const fakeHost = (screen: string | (() => string), alive = true) => {
+// alive: one answer for every tmux session, or an answer per session name
+export const fakeHost = (
+  screen: string | (() => string),
+  alive: boolean | ((name: string) => boolean) = true,
+) => {
   const calls: string[] = [];
-  const pane: ITerminal = {
+  // every session create was asked for, and the session each text and kill went to
+  const created: TerminalSpec[] = [];
+  const typed: { name: string; text: string }[] = [];
+  const killed: string[] = [];
+  const paneFor = (name: string): ITerminal => ({
     sendText: async (text) => {
       calls.push(`text:${text}`);
+      typed.push({ name, text });
       return { ok: true, value: undefined };
     },
     sendKeys: async (keys) => {
@@ -65,22 +75,26 @@ export const fakeHost = (screen: string | (() => string), alive = true) => {
       return { ok: true, value: undefined };
     },
     capture: async () => ({ ok: true, value: typeof screen === "string" ? screen : screen() }),
-    isAlive: async () => alive,
+    isAlive: async () => (typeof alive === "boolean" ? alive : alive(name)),
     kill: async () => {
       calls.push("kill");
+      killed.push(name);
       return { ok: true, value: undefined };
     },
     rename: async () => ({ ok: true, value: undefined }),
     respawn: async () => ({ ok: true, value: undefined }),
     attachCommand: () => ["true"],
-  };
+  });
   const host: ITerminalHost = {
     checks: [],
-    create: async () => ({ ok: true, value: pane }),
-    find: () => pane,
+    create: async (spec) => {
+      created.push(spec);
+      return { ok: true, value: paneFor(spec.name) };
+    },
+    find: (name) => paneFor(name),
     list: async () => [],
   };
-  return { host, calls };
+  return { host, calls, created, typed, killed };
 };
 
 const done = () => Promise.resolve({ ok: true as const, value: undefined });

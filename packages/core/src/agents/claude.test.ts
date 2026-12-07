@@ -16,6 +16,7 @@ import {
   claudeProvider,
   claudeRunArgs,
   interpretOutput,
+  questionAgentArgs,
   readClaudeScreen,
 } from "./claude.ts";
 import { claudeSettings } from "./claude-hooks.ts";
@@ -222,6 +223,90 @@ const sixFlags = (cwd: string): unknown => ({
       hasClaudeMdExternalIncludesWarningShown: true,
     },
   },
+});
+
+describe("questionAgentArgs", () => {
+  const options = {
+    runId: "r-7",
+    sessionId: "s-1",
+    resume: false,
+    systemPrompt: "P",
+    yokHome: "/h/.yok",
+    runDir: "/w/.yok/demo",
+    orchestrateArgv: ["/b/yok", "orchestrate"],
+  };
+  const guard = {
+    hooks: {
+      PreToolUse: [
+        {
+          matcher: "Bash",
+          hooks: [
+            {
+              type: "command",
+              command:
+                "'/b/yok' 'orchestrate' 'hook' 'pre-tool-use' '--agent' 'claude' '--handler' 'question-agent-guard'",
+              timeout: 30,
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  test("SC9501: read tools, Bash allowed only for history and the run's own reply and guarded by a hook, dontAsk, no MCP and no setting source", () => {
+    expect(questionAgentArgs(options)).toEqual([
+      "--session-id",
+      "s-1",
+      "--tools",
+      "Read,Grep,Glob,Bash",
+      "--allowedTools",
+      "Bash(yok orchestrate history:*)",
+      "Bash(yok orchestrate comments reply --run-id r-7:*)",
+      "--disallowedTools",
+      "WebFetch",
+      "WebSearch",
+      "Write",
+      "Edit",
+      "NotebookEdit",
+      "Read(//h/.yok/**)",
+      "Read(**/.env*)",
+      "Bash(yok orchestrate comments reply --run-id r-7 * --run*)",
+      "--add-dir",
+      "/w/.yok/demo",
+      "--permission-mode",
+      "dontAsk",
+      "--strict-mcp-config",
+      "--mcp-config",
+      '{"mcpServers":{}}',
+      "--setting-sources",
+      "",
+      "--settings",
+      JSON.stringify(guard),
+      "--append-system-prompt",
+      "P",
+    ]);
+    expect(questionAgentArgs({ ...options, resume: true }).slice(0, 2)).toEqual([
+      "--resume",
+      "s-1",
+    ]);
+    expect(questionAgentArgs({ ...options, prompt: "[question] Q" }).slice(-3)).toEqual([
+      "--append-system-prompt",
+      "P",
+      "[question] Q",
+    ]);
+  });
+
+  test("SC9501: no plugin dir, no permission bypass, and the settings hold the guard hook alone", () => {
+    const args = questionAgentArgs(options);
+    for (const flag of [
+      "--plugin-dir",
+      "--dangerously-skip-permissions",
+      "--allow-dangerously-skip-permissions",
+    ]) {
+      expect(args).not.toContain(flag);
+    }
+    expect(args.filter((arg) => arg === "--settings")).toHaveLength(1);
+  });
 });
 
 describe("claudeProvider.prompt", () => {

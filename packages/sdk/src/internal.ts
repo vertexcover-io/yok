@@ -42,6 +42,7 @@ export {
   type ImportedComment,
   ImportedCommentSchema,
   isOpen,
+  questionMessage,
   type RunState,
 } from "./comments.ts";
 export { resolveTiers, uniqueNames } from "./config.ts";
@@ -119,6 +120,7 @@ export type {
   ISessionStore,
   SessionDetail,
   SessionLog,
+  SessionMatch,
   SessionRowsInput,
   SessionSummary,
 } from "./session-store.ts";
@@ -133,10 +135,12 @@ export {
   readGit,
   syncState,
 } from "./state.ts";
+export { messageText } from "./storage/session-logs.ts";
 export {
   memorySessionStore,
   memoryStorage,
   openSessionStore,
+  openSessionStoreReadOnly,
   openStorage,
   useStorage,
   withStorage,

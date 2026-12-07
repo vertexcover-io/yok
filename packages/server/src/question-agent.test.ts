@@ -1,0 +1,385 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ITerminalHost, State, WorkflowRun } from "@yok/sdk";
+import { noopLogger, runDirOf } from "@yok/sdk";
+import { appendRunEvent, type IStorage, memoryStorage } from "@yok/sdk/internal";
+import { lastDelivery, resumeDeliveries, scheduleDelivery, stopDeliveries } from "./delivery.ts";
+import { claudeOver, EMPTY_BOX, fakeHost, RULE, seedRun, seedState } from "./fake-host.ts";
+import {
+  CODEX_REFUSAL,
+  closeIdleQuestionAgents,
+  NO_ANSWER,
+  questionTerminal,
+} from "./question-agent.ts";
+
+afterEach(stopDeliveries);
+
+const MINUTE = 60 * 1000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// A run whose own session s1 is gone and whose state says STATUS; each test takes its own id,
+// since the question agent remembers a resumed session per run.
+const seedFinishedRun = async (
+  id: string,
+  overrides: Partial<WorkflowRun> = {},
+  status: State["status"] = "completed",
+) => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-")));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-home-")));
+  const run: WorkflowRun = {
+    id,
+    project: "demo",
+    workflow: "w",
+    workflowPath: "/w.yaml",
+    inputs: {},
+    cwd,
+    sessions: [{ agent: "claude", sessionId: "s1" }],
+    name: "demo",
+    terminal: "s1",
+    config: null,
+    tiers: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+  const runDir = runDirOf(cwd, "demo");
+  mkdirSync(runDir, { recursive: true });
+  const storage = memoryStorage();
+  await seedRun(storage, run, { ...seedState(runDir, {}), runId: id, status });
+  const { id: artifactId } = await storage.artifacts.ensureForPath(id, "artifacts/design.md");
+  return { run, runDir, home, storage, artifactId };
+};
+
+const ask = async (storage: IStorage, runId: string, artifactId: string, text: string) => {
+  const [added] = await storage.comments.add(
+    runId,
+    [{ artifactId, audience: "agent", kind: "global", text }],
+    { runState: "finished" },
+  );
+  if (added === undefined) throw new Error("no comment stored");
+  return added;
+};
+
+const startedQuestionAgent = async (storage: IStorage, run: WorkflowRun, sessionId: string) => {
+  const ref = { id: run.id, cwd: run.cwd, name: run.name ?? "" };
+  const payload = { agent: "claude", terminal: questionTerminal(run.id), sessionId };
+  const logged = await appendRunEvent(storage, ref, {
+    type: "question-agent.started",
+    source: "question-agent",
+    payload,
+  });
+  if (!logged.ok) throw new Error(logged.error);
+};
+
+const deliveryDeps = (storage: IStorage, host: ITerminalHost, home: string) => ({
+  storage,
+  providerFor: () => claudeOver(host),
+  host,
+  home,
+  log: noopLogger,
+});
+
+// One delivery attempt, with no retry left waiting behind it.
+const attemptOnce = async (runId: string, deps: ReturnType<typeof deliveryDeps>) => {
+  await scheduleDelivery(runId, deps);
+  stopDeliveries();
+};
+
+const argAfter = (argv: readonly string[], flag: string) => argv[argv.indexOf(flag) + 1];
+
+describe("delivering questions after a run", () => {
+  test("SC9507: the first question after a Claude run starts the question agent with it as its first message, never the run's agent, and a team comment is never sent", async () => {
+    const { run, runDir, home, storage, artifactId } = await seedFinishedRun("r-9507");
+    const c1 = await ask(storage, run.id, artifactId, "Why one file per run?");
+    await storage.comments.add(
+      run.id,
+      [{ artifactId, audience: "team", kind: "global", text: "for the team" }],
+      { runState: "finished" },
+    );
+    const terminal = questionTerminal(run.id);
+    const fake = fakeHost(EMPTY_BOX, false);
+
+    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+
+    expect(fake.created.map((spec) => [spec.name, spec.cwd])).toEqual([[terminal, runDir]]);
+    const [spec] = fake.created;
+    const argv = spec?.argv ?? [];
+    expect(argv[0]).toBe("claude");
+    const sessionId = argAfter(argv, "--session-id") ?? "";
+    expect(sessionId).toMatch(UUID);
+    expect(argv).toContain("dontAsk");
+    expect(argv.at(-1)).toContain("Why one file per run?");
+    expect(argv.at(-1)).not.toContain("for the team");
+    expect(spec?.env.YOK_RUN_ID).toBe("");
+    expect(fake.typed).toEqual([]);
+    const started = (await storage.runs.readEvents(run.id)).filter(
+      (e) => e.type === "question-agent.started",
+    );
+    expect(started.map((e) => e.payload)).toEqual([{ agent: "claude", terminal, sessionId }]);
+    const stored = await storage.comments.list(run.id);
+    expect(stored.map((c) => [c.id, c.status])).toEqual([
+      [c1.id, "delivered"],
+      ["c2", "sent"],
+    ]);
+    const delivered = (await storage.runs.readEvents(run.id)).filter(
+      (e) => e.type === "artifact.comment.delivered",
+    );
+    expect(delivered.map((e) => e.payload)).toEqual([
+      { ids: [c1.id], sessions: [{ agent: "claude", sessionId }] },
+    ]);
+    expect(lastDelivery(run.id)).toEqual({ kind: "delivered", ids: [c1.id] });
+  });
+
+  test("SC9507: a later question is typed into the live question agent, never the run's own session", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9507-live");
+    await startedQuestionAgent(storage, run, "s-q");
+    await ask(storage, run.id, artifactId, "And the second file?");
+    const terminal = questionTerminal(run.id);
+    const fake = fakeHost(EMPTY_BOX, (name) => name === terminal);
+
+    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+
+    expect(fake.created).toEqual([]);
+    expect(fake.typed.map((t) => t.name)).toEqual([terminal]);
+    expect(fake.typed[0]?.text).toContain("And the second file?");
+    expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["delivered"]);
+  });
+
+  test("SC9508: a closed question agent resumes its chat; a failed resume goes on in a recorded new session given the whole thread", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9508");
+    await startedQuestionAgent(storage, run, "s-old");
+    const c3 = await ask(storage, run.id, artifactId, "Why one file per run?");
+    await storage.comments.reply(run.id, c3.id, {
+      status: "answered",
+      text: "It keeps it simple.",
+    });
+    await storage.comments.addUserReply(run.id, c3.id, "And for big runs?", {
+      runState: "finished",
+    });
+    const fake = fakeHost(EMPTY_BOX, false);
+    const deps = deliveryDeps(storage, fake.host, home);
+    const questionEvents = async () =>
+      (await storage.runs.readEvents(run.id)).filter((e) => e.type.startsWith("question-agent."));
+
+    await attemptOnce(run.id, deps);
+    const resumedArgv = fake.created[0]?.argv ?? [];
+    expect(argAfter(resumedArgv, "--resume")).toBe("s-old");
+    expect(resumedArgv.at(-2)).toBe("--append-system-prompt");
+    expect(await questionEvents()).toHaveLength(1);
+    expect(lastDelivery(run.id)).toEqual({
+      kind: "waiting",
+      reason: "the question agent is starting",
+    });
+
+    await attemptOnce(run.id, deps);
+    const freshArgv = fake.created[1]?.argv ?? [];
+    const fresh = argAfter(freshArgv, "--session-id") ?? "";
+    expect(fresh).toMatch(UUID);
+    expect((await questionEvents()).at(-1)?.payload).toEqual({ sessionId: fresh });
+    expect((await storage.runs.readState(run.id))?.questionAgent?.sessionIds).toEqual([
+      "s-old",
+      fresh,
+    ]);
+    const message = freshArgv.at(-1) ?? "";
+    const order = [
+      "Why one file per run?",
+      "agent: It keeps it simple.",
+      "user: And for big runs?",
+    ];
+    const at = order.map((words) => message.indexOf(words));
+    expect(at.every((index) => index >= 0)).toBe(true);
+    expect(at).toEqual(at.toSorted((a, b) => a - b));
+    expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["delivered"]);
+  });
+
+  test("SC9510: a Codex run's question left waiting when it ended is declined, and no agent starts", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9510", {
+      sessions: [{ agent: "codex", sessionId: "s1" }],
+    });
+    const c1 = await ask(storage, run.id, artifactId, "Why?");
+    const fake = fakeHost(EMPTY_BOX, false);
+
+    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+
+    const [stored] = await storage.comments.list(run.id);
+    expect([stored?.status, stored?.thread.at(-1)?.text]).toEqual(["declined", CODEX_REFUSAL]);
+    const replied = (await storage.runs.readEvents(run.id)).filter(
+      (e) => e.type === "artifact.comment.replied",
+    );
+    expect(replied.map((e) => e.payload)).toEqual([expect.objectContaining({ id: c1.id })]);
+    expect(fake.created).toEqual([]);
+  });
+
+  test("SC9514 (regression): while a run goes, its agent comment reaches the run's own agent and no question agent starts", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9514", {}, "running");
+    await ask(storage, run.id, artifactId, "Why?");
+    const fake = fakeHost(EMPTY_BOX, (name) => name === "s1");
+
+    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+
+    expect(fake.typed.map((t) => t.name)).toEqual(["s1"]);
+    expect(fake.typed[0]?.text).toContain("[review] 1 new comment");
+    expect(fake.created).toEqual([]);
+  });
+
+  test("SC9515: a question left waiting across a server restart reaches the question agent", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9515");
+    const c1 = await ask(storage, run.id, artifactId, "Why?");
+    const terminal = questionTerminal(run.id);
+    const fake = fakeHost(EMPTY_BOX, false);
+
+    await resumeDeliveries(deliveryDeps(storage, fake.host, home));
+    for (let i = 0; i < 60 && (await storage.comments.list(run.id))[0]?.status !== "delivered"; i++)
+      await Bun.sleep(100);
+
+    expect(fake.created.map((spec) => spec.name)).toEqual([terminal]);
+    expect((await storage.comments.list(run.id)).map((c) => [c.id, c.status])).toEqual([
+      [c1.id, "delivered"],
+    ]);
+  }, 10_000);
+});
+
+describe("closing question agents", () => {
+  const ANSWERED_ONLY = "answered";
+  const TYPING = `${RULE}\n❯ half a question\n${RULE}\n  Model: Opus`;
+  const BUSY = `· Ionizing… (6s · ↓ 359 tokens)\n${EMPTY_BOX}`;
+
+  const liveAgent = async (id: string, state: typeof ANSWERED_ONLY | "delivered") => {
+    const made = await seedFinishedRun(id);
+    await startedQuestionAgent(made.storage, made.run, "s-q");
+    const c1 = await ask(made.storage, id, made.artifactId, "Why?");
+    if (state === "answered") {
+      await made.storage.comments.reply(id, c1.id, { status: "answered", text: "Because." });
+    } else {
+      await made.storage.comments.markDelivered(id, [c1]);
+    }
+    return made;
+  };
+
+  const close = async (
+    made: Awaited<ReturnType<typeof liveAgent>>,
+    screen: string,
+    afterMinutes: number,
+  ) => {
+    const fake = fakeHost(screen, (name) => name === questionTerminal(made.run.id));
+    const now = () => new Date(Date.now() + afterMinutes * MINUTE);
+    await closeIdleQuestionAgents({ storage: made.storage, host: fake.host, now, log: noopLogger });
+    return fake;
+  };
+
+  test("SC9511 idle: a question agent with nothing open, quiet 6 minutes at an empty box, is killed", async () => {
+    const made = await liveAgent("r-9511-idle", "answered");
+    expect((await close(made, EMPTY_BOX, 6)).killed).toEqual([questionTerminal(made.run.id)]);
+  });
+
+  test("SC9511 recent, typing, busy and slow: the question agent is left running", async () => {
+    const cases = [
+      ["r-9511-recent", "answered", EMPTY_BOX, 4],
+      ["r-9511-typing", "answered", TYPING, 6],
+      ["r-9511-busy", "answered", BUSY, 6],
+      ["r-9511-slow", "delivered", EMPTY_BOX, 9],
+    ] as const;
+    for (const [id, state, screen, minutes] of cases) {
+      const fake = await close(await liveAgent(id, state), screen, minutes);
+      expect({ id, killed: fake.killed }).toEqual({ id, killed: [] });
+    }
+  });
+
+  test("SC9511 stuck: a question delivered 11 minutes ago with no answer kills the agent and is declined", async () => {
+    const made = await liveAgent("r-9511-stuck", "delivered");
+
+    const fake = await close(made, EMPTY_BOX, 11);
+
+    expect(fake.killed).toEqual([questionTerminal(made.run.id)]);
+    const [stored] = await made.storage.comments.list(made.run.id);
+    expect([stored?.status, stored?.thread.at(-1)?.text]).toEqual(["declined", NO_ANSWER]);
+    const replied = (await made.storage.runs.readEvents(made.run.id)).filter(
+      (e) => e.type === "artifact.comment.replied",
+    );
+    expect(replied).toHaveLength(1);
+  });
+
+  test("SC9511 stuck and gone: a question delivered 11 minutes ago into an agent whose session died is declined", async () => {
+    const made = await liveAgent("r-9511-gone", "delivered");
+    const fake = fakeHost(EMPTY_BOX, false);
+    const now = () => new Date(Date.now() + 11 * MINUTE);
+
+    await closeIdleQuestionAgents({ storage: made.storage, host: fake.host, now, log: noopLogger });
+
+    expect(fake.killed).toEqual([]);
+    const [stored] = await made.storage.comments.list(made.run.id);
+    expect([stored?.status, stored?.thread.at(-1)?.text]).toEqual(["declined", NO_ANSWER]);
+  });
+
+  test("SC9511 none: a run with no question agent is not touched", async () => {
+    const made = await seedFinishedRun("r-9511-none");
+    let captured = 0;
+    const fake = fakeHost(() => {
+      captured++;
+      return EMPTY_BOX;
+    });
+    await closeIdleQuestionAgents({
+      storage: made.storage,
+      host: fake.host,
+      now: () => new Date(Date.now() + 60 * MINUTE),
+      log: noopLogger,
+    });
+    expect([fake.killed, captured]).toEqual([[], 0]);
+  });
+
+  test("SC9512: closing and delivering for one run take turns, so nothing is typed into a closing agent", async () => {
+    const made = await liveAgent("r-9512", "answered");
+    const terminal = questionTerminal(made.run.id);
+    const order: string[] = [];
+    const fake = fakeHost(
+      EMPTY_BOX,
+      (name) => name === terminal && fake.killed.length <= fake.created.length,
+    );
+    let release = () => {};
+    const captureGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let capturing = false;
+    const host: ITerminalHost = {
+      ...fake.host,
+      create: async (spec) => {
+        order.push("create");
+        return fake.host.create(spec);
+      },
+      find: (name) => {
+        const pane = fake.host.find(name);
+        return {
+          ...pane,
+          capture: async () => {
+            capturing = true;
+            await captureGate;
+            return pane.capture();
+          },
+          kill: async () => {
+            order.push("kill");
+            return pane.kill();
+          },
+          sendText: async (text) => {
+            order.push("text");
+            return pane.sendText(text);
+          },
+        };
+      },
+    };
+    const now = () => new Date(Date.now() + 6 * MINUTE);
+
+    const closing = closeIdleQuestionAgents({ storage: made.storage, host, now, log: noopLogger });
+    for (let i = 0; i < 50 && !capturing; i++) await Bun.sleep(10);
+    const c5 = await ask(made.storage, made.run.id, made.artifactId, "One more?");
+    const delivering = scheduleDelivery(made.run.id, deliveryDeps(made.storage, host, made.home));
+    release();
+    await Promise.all([closing, delivering]);
+    stopDeliveries();
+    await attemptOnce(made.run.id, deliveryDeps(made.storage, host, made.home));
+
+    expect(order).toEqual(["kill", "create", "text"]);
+    const stored = (await made.storage.comments.list(made.run.id)).find((c) => c.id === c5.id);
+    expect(stored?.status).toBe("delivered");
+  });
+});

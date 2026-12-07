@@ -1,9 +1,15 @@
-export { type ClaudeProviderOptions, claudeArgs, claudeProvider } from "./agents/claude.ts";
+export {
+  type ClaudeProviderOptions,
+  claudeArgs,
+  claudeProvider,
+  questionAgentArgs,
+  readClaudeScreen,
+} from "./agents/claude.ts";
 export { type CodexProviderOptions, codexProvider } from "./agents/codex.ts";
 export { unwrap } from "./agents/common.ts";
 export { type AgentProviderOptions, agentBinary, agentProvider } from "./agents/index.ts";
 export { yokTerminalHost } from "./agents/tmux.ts";
-export { answerClaudeDialogs } from "./agents/trust.ts";
+export { answerClaudeDialogs, trustLaunchFolder } from "./agents/trust.ts";
 export { clearDeadSwitchLocks, findOpenContextRun } from "./context-step.ts";
 export {
   buildNotifierCheck,

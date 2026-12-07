@@ -301,6 +301,7 @@ export const EventTypeSchema = z
       /^(workflow|artifact|hooks|workspace|forge|learning|agent|orchestrate|notification|subscriber|policy|pull-request)(\.[a-z][a-z0-9_-]*)+$/.test(
         value,
       ) ||
+      /^question-agent(\.[a-z][a-z0-9_-]*)+$/.test(value) ||
       /^stage\.[a-z][a-z0-9-]*\.[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/.test(value) ||
       /^custom\.[a-z][a-z0-9-]*\.[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/.test(value),
     "Unknown event namespace or invalid event name",
@@ -363,6 +364,15 @@ export const StateSchema = z
       .optional(),
     // agent sessions working on the run now; a context node's new session replaces the old one
     activeSessions: z.array(SessionRefSchema).default([]),
+    // The read-only agent that answers questions once the run has ended: its tmux session and its
+    // chat ids, newest last. Absent until the first question after the run.
+    questionAgent: z
+      .strictObject({
+        agent: AgentTypeSchema,
+        terminal: NonEmptyStringSchema,
+        sessionIds: z.array(NonEmptyStringSchema).min(1),
+      })
+      .optional(),
     // Written once by init; null when the run's agent has no tiers.
     tiers: ResolvedTiersSchema.nullable(),
     // Written once by init from the registry entry. Absent in runs saved before policies; read it

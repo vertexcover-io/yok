@@ -18,7 +18,7 @@ import {
 import { VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
 import { pluginCheck } from "../plugin.ts";
-import { claudeSettings } from "./claude-hooks.ts";
+import { claudeSettings, questionAgentSettings } from "./claude-hooks.ts";
 import { limitMenuKeys, readResetWait } from "./claude-limit.ts";
 import {
   parseJsonAnswer,
@@ -182,6 +182,60 @@ export const claudeArgs = (options: ClaudeArgOptions): string[] => {
     ...(options.prompt !== undefined ? [options.prompt] : []),
   ];
 };
+
+export type QuestionAgentArgOptions = Readonly<{
+  runId: string;
+  sessionId: string;
+  // continue the session's chat (--resume) instead of starting a new one on that id
+  resume: boolean;
+  systemPrompt: string;
+  yokHome: string;
+  // the run's folder (.yok/NAME); it lies outside the workspace the agent starts in
+  runDir: string;
+  orchestrateArgv: readonly string[];
+  // the first message of a new session
+  prompt?: string;
+}>;
+
+// The read-only agent that answers questions after a run. dontAsk refuses every call no rule
+// allows, and no setting source loads, so only these rules and the one guard hook apply. The deny
+// rules keep yok's home (its tokens, yok.db) and every .env from the read tools, which Claude
+// applies to Grep and Glob too; the last one refuses a reply that names a second run. The guard
+// hook refuses any Bash command but the history and reply ones, so Claude's own read-only shell
+// commands cannot read past those rules. Each list flag is followed by another flag, and only the
+// prompt comes after the system prompt: a list flag takes every argument up to the next flag.
+export const questionAgentArgs = (options: QuestionAgentArgOptions): string[] => [
+  options.resume ? "--resume" : "--session-id",
+  options.sessionId,
+  "--tools",
+  "Read,Grep,Glob,Bash",
+  "--allowedTools",
+  "Bash(yok orchestrate history:*)",
+  `Bash(yok orchestrate comments reply --run-id ${options.runId}:*)`,
+  "--disallowedTools",
+  "WebFetch",
+  "WebSearch",
+  "Write",
+  "Edit",
+  "NotebookEdit",
+  `Read(/${options.yokHome}/**)`,
+  "Read(**/.env*)",
+  `Bash(yok orchestrate comments reply --run-id ${options.runId} * --run*)`,
+  "--add-dir",
+  options.runDir,
+  "--permission-mode",
+  "dontAsk",
+  "--strict-mcp-config",
+  "--mcp-config",
+  '{"mcpServers":{}}',
+  "--setting-sources",
+  "",
+  "--settings",
+  JSON.stringify(questionAgentSettings(options.orchestrateArgv)),
+  "--append-system-prompt",
+  options.systemPrompt,
+  ...(options.prompt === undefined ? [] : [options.prompt]),
+];
 
 export const claudeRunArgs = <T>(request: RunRequest<T>): string[] => [
   "-p",

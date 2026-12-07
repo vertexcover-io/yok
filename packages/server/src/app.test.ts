@@ -46,6 +46,7 @@ import {
   WorkflowRunSchema,
 } from "@yok/sdk";
 import {
+  appendRunEvent,
   type EventDraft,
   memorySessionStore,
   memoryStorage,
@@ -3141,6 +3142,36 @@ describe("DELETE /runs/:id", () => {
       ok: true,
       value: undefined,
     });
+  });
+
+  test("SC9513: removing a finished run kills its question agent, and its rows and folder go", async () => {
+    const { deps } = await projectDeps();
+    const { host, killed } = fakeHost(EMPTY_BOX, true);
+    const root = gitRepo();
+    const runDir = await storeNamedRun(deps.storage, {
+      project: "demo",
+      root,
+      id: "r-asked",
+      name: "asked-run",
+      status: "completed",
+    });
+    const started = await appendRunEvent(
+      deps.storage,
+      { id: "r-asked", cwd: root, name: "asked-run" },
+      {
+        type: "question-agent.started",
+        source: "question-agent",
+        payload: { agent: "claude", terminal: "ask-r-asked", sessionId: "q1" },
+      },
+    );
+    expect(started.ok).toBe(true);
+
+    const res = await deleteRun({ ...deps, host }, "r-asked");
+
+    expect(res.status).toBe(200);
+    expect(killed).toContain("ask-r-asked");
+    expect(await deps.storage.runs.findRun("r-asked")).toBeUndefined();
+    expect(existsSync(runDir)).toBe(false);
   });
 
   test("SC606: running run r-live with its session alive is refused with 409 and keeps its row, events and folder, killing nothing", async () => {

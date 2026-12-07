@@ -28,6 +28,7 @@ import { identityRoutes, missingSignInKeys, requireCaller } from "./identity.ts"
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
 import { isGated, pidPath, portPath, publicOrigin, readPort, serverDomain } from "./protocol.ts";
 import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.ts";
+import { CLOSE_CHECK_MS, closeIdleQuestionAgents } from "./question-agent.ts";
 import { startSessionSync, stopSessionSync } from "./session-sync.ts";
 import { slackHookRoutes } from "./slack.ts";
 import { startScheduler, stopScheduler } from "./trigger.ts";
@@ -201,7 +202,13 @@ export const startServer = async ({
   const { host, providerFor, checkCheckout } = runtime ?? defaultRuntime(log);
   const version = VERSION;
   const viewerLog = log.child({ component: "viewer" });
-  void resumeDeliveries({ storage, providerFor, host, log: viewerLog });
+  const deliveryDeps = { storage, providerFor, host, home, log: viewerLog };
+  void resumeDeliveries(deliveryDeps);
+  const questionAgentCheck = setInterval(() => {
+    closeIdleQuestionAgents({ ...deliveryDeps, now: () => new Date() }).catch((error: unknown) =>
+      viewerLog.error({ err: error }, "question agents not checked"),
+    );
+  }, CLOSE_CHECK_MS);
   const triggersLog = log.child({ component: "triggers" });
   const stopping = new AbortController();
   const gitExec = execWithTimeout(CLONE_TIMEOUT_MS, { GIT_TERMINAL_PROMPT: "0" });
@@ -261,6 +268,7 @@ export const startServer = async ({
 
   const stop = async (): Promise<void> => {
     stopDeliveries();
+    clearInterval(questionAgentCheck);
     await stopScheduler();
     await stopSessionSync();
     await closeSessionReaders();

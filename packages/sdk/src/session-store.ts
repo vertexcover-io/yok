@@ -51,6 +51,9 @@ export type SessionRowsInput = Readonly<{
 export type SessionSummary = Omit<SessionLog, "cursor"> &
   Readonly<{ subagents: readonly SessionSubagent[] }>;
 
+// One message line a search found: its session, when it was written, and who wrote it.
+export type SessionMatch = Readonly<{ sessionId: string; at: string; role: string; line: string }>;
+
 // One session's whole log: its entries in line order within each agent, and its model calls.
 // Raw lines never leave the store.
 export type SessionDetail = Readonly<{
@@ -80,7 +83,7 @@ export type SessionDetail = Readonly<{
   subagents: readonly SessionSubagent[];
 }>;
 
-// sessions.db: the server's alone. Hooks and orchestrate commands never open it.
+// sessions.db: the server writes it; yok orchestrate history only reads it. Hooks never open it.
 export interface ISessionStore {
   // a live row for the session; nothing when its id is stored already
   linkLog(log: Readonly<{ id: string; runId: string; agent: SessionLog["agent"] }>): Promise<void>;
@@ -96,6 +99,9 @@ export interface ISessionStore {
   // the run's sessions in the order they were linked, each with its subagents
   listForRun(runId: string): Promise<readonly SessionSummary[]>;
   readLog(runId: string, sessionId: string): Promise<SessionDetail | undefined>;
+  // up to `limit` message lines of the run's sessions that hold `text`, oldest first; % and _ in
+  // it match only themselves
+  search(runId: string, text: string, limit: number): Promise<readonly SessionMatch[]>;
   removeForRun(runId: string): Promise<void>;
   close(): Promise<void>;
 }

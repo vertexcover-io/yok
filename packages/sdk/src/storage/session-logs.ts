@@ -1,7 +1,14 @@
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { AgentResponse, ISessionStore, SessionRowsInput } from "../session-store.ts";
+import * as z from "zod";
+import type { JsonValue } from "../contracts.ts";
+import type {
+  AgentResponse,
+  ISessionStore,
+  SessionMatch,
+  SessionRowsInput,
+} from "../session-store.ts";
 import * as tables from "../sessions-schema.ts";
 import { IMMEDIATE, now } from "./common.ts";
 
@@ -299,6 +306,59 @@ const readLogIn = (db: SessionsDb, runId: string, sessionId: string) => {
   };
 };
 
+const LINE_LIMIT = 300;
+
+// LIKE reads % and _ as wildcards; a backslash before each makes it match only itself.
+const likePattern = (words: string): string =>
+  `%${words.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+
+// A message entry's words; null for reasoning, images and every other kind of entry.
+export const messageText = (content: JsonValue | null): string | null => {
+  const parsed = z.object({ type: z.literal("text"), value: z.string() }).safeParse(content);
+  return parsed.success ? parsed.data.value : null;
+};
+
+// The line of a message that holds the words, cut short; null when LIKE matched only the JSON
+// around the words. LIKE matches ASCII letters in either case, so this does too.
+const matchingLine = (text: string, words: string): string | null => {
+  const wanted = words.toLowerCase();
+  const line = text.split("\n").find((candidate) => candidate.toLowerCase().includes(wanted));
+  if (line === undefined) return null;
+  return line.length > LINE_LIMIT ? `${line.slice(0, LINE_LIMIT)}…` : line;
+};
+
+const searchIn = (
+  db: SessionsDb,
+  runId: string,
+  words: string,
+  limit: number,
+): readonly SessionMatch[] =>
+  db
+    .select({
+      sessionId: tables.sessionEntries.sessionId,
+      at: tables.sessionEntries.timestamp,
+      role: tables.sessionEntries.role,
+      content: tables.sessionEntries.content,
+    })
+    .from(tables.sessionEntries)
+    .innerJoin(tables.sessions, eq(tables.sessions.id, tables.sessionEntries.sessionId))
+    .where(
+      and(
+        eq(tables.sessions.runId, runId),
+        eq(tables.sessionEntries.msgType, "message"),
+        sql`${tables.sessionEntries.content} like ${likePattern(words)} escape '\\'`,
+      ),
+    )
+    .orderBy(asc(tables.sessionEntries.timestamp))
+    .limit(limit)
+    .all()
+    .flatMap((row) => {
+      const line = matchingLine(messageText(row.content ?? null) ?? "", words);
+      return line === null
+        ? []
+        : [{ sessionId: row.sessionId, at: row.at ?? "", role: row.role, line }];
+    });
+
 export const sessionLogStore = (db: SessionsDb, close: () => void): ISessionStore => ({
   linkLog: async ({ id, runId, agent }) => {
     db.insert(tables.sessions)
@@ -326,6 +386,7 @@ export const sessionLogStore = (db: SessionsDb, close: () => void): ISessionStor
   },
   listForRun: async (runId) => listForRunIn(db, runId),
   readLog: async (runId, sessionId) => readLogIn(db, runId, sessionId),
+  search: async (runId, text, limit) => searchIn(db, runId, text, limit),
   // every row under the sessions goes by cascade
   removeForRun: async (runId) => {
     db.delete(tables.sessions).where(eq(tables.sessions.runId, runId)).run();

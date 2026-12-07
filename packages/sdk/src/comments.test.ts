@@ -5,6 +5,7 @@ import {
   commentsAddedEvent,
   deliveryMessage,
   isOpen,
+  questionMessage,
 } from "./comments.ts";
 import { buildEvent, CommentDraftSchema, type EmitInput } from "./events.ts";
 
@@ -160,6 +161,54 @@ describe("deliveryMessage", () => {
     const message = deliveryMessage(questions, "feat-x", { question: false });
     expect(message).not.toContain("This is a question");
     expect(message).toContain(`c2 · app:src/a.ts:3-5 (new side) at ${COMMIT}`);
+  });
+});
+
+describe("questionMessage", () => {
+  test("SC9503: questions go by place, each with its whole thread in order, and the message carries no reply command and no run's-agent preface", () => {
+    const base = { status: "sent", createdAt: AT } as const;
+    const onLines: Comment = {
+      ...base,
+      id: "c2",
+      artifactId: "a9",
+      audience: "agent",
+      file: "https://github.com/o/r/pull/7",
+      kind: "comment",
+      text: "Why X?",
+      anchor: {
+        repo: "app",
+        path: "src/a.ts",
+        side: "new",
+        startLine: 3,
+        endLine: 3,
+        commit: COMMIT,
+        snippet: "x()",
+      },
+      thread: [user("Why X?"), { by: "agent", text: "Because Y.", at: AT }, user("And Z?")],
+    };
+    const onQuote: Comment = {
+      ...base,
+      ...comment("Why here?"),
+      id: "c1",
+      thread: [user("Why here?")],
+    };
+    const message = questionMessage([onLines, onQuote]);
+    const lines = message.split("\n");
+    expect(lines[0]).toBe("[question] 2 questions from the run's page; reply to each by its id:");
+    expect(
+      lines.indexOf('c1 · artifacts/design.md:14-16 (Approach) on "After saving a batch"'),
+    ).toBe(1);
+    const c2 = lines.findIndex((line) => line.startsWith("c2 · app:src/a.ts:3"));
+    expect(c2).toBeGreaterThan(1);
+    expect(lines.slice(c2 + 1)).toEqual([
+      "  Why X?",
+      "  code:",
+      "    x()",
+      "  agent: Because Y.",
+      "  user: And Z?",
+    ]);
+    expect(message).not.toContain("yok orchestrate comments reply");
+    expect(message).not.toContain("Then carry on with your work");
   });
 });
 

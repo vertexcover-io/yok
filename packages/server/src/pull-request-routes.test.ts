@@ -37,6 +37,8 @@ import {
 
 const tempDir = (prefix: string): string =>
   realpathSync(mkdtempSync(join(tmpdir(), `yok-${prefix}-`)));
+// The yok home a question agent started by a test writes its shim into.
+const QUESTION_HOME = tempDir("question-home");
 
 const runRecord = (id: string, cwd: string, name: string | null): WorkflowRun => ({
   id,
@@ -70,6 +72,7 @@ const buildApp = (
     log: noopLogger,
     providerFor: () => claudeOver(host),
     host,
+    home: QUESTION_HOME,
     now: () => new Date(),
     storage,
     stopping: new AbortController().signal,
@@ -708,6 +711,7 @@ describe("posting to GitHub", () => {
       log: noopLogger,
       providerFor: () => claudeOver(host),
       host,
+      home: QUESTION_HOME,
       now: () => new Date(),
       storage,
       stopping: new AbortController().signal,

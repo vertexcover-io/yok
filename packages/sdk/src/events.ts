@@ -206,6 +206,21 @@ export const SessionReplacedEvent = z.object({
   }),
 });
 
+// The server started the read-only agent that answers a finished run's questions, in a tmux
+// session of its own, on a session id it chose.
+const QuestionAgentStartedEvent = z.object({
+  payload: z.strictObject({
+    agent: AgentTypeSchema,
+    terminal: NonEmptyStringSchema,
+    sessionId: NonEmptyStringSchema,
+  }),
+});
+
+// Resuming the question agent's newest session failed, so it went on in this new one.
+const QuestionAgentSessionAddedEvent = z.object({
+  payload: z.strictObject({ sessionId: NonEmptyStringSchema }),
+});
+
 // next asks for the model a stage's tier maps to; node is the stage's path (nodePath).
 const ModelRequestSchema = TierModelSchema.extend({ node: NonEmptyStringSchema });
 export const ModelRequestedEvent = z.object({ payload: ModelRequestSchema });
@@ -683,6 +698,8 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "agent.stuck": AgentStuckEvent,
   "agent.input.unreachable": AgentInputUnreachableEvent,
   "agent.resumed": AgentResumedEvent,
+  "question-agent.started": QuestionAgentStartedEvent,
+  "question-agent.session-added": QuestionAgentSessionAddedEvent,
   "subscriber.called": SubscriberCalledEvent,
   "notification.thread.started": NotificationThreadStartedEvent,
   "custom.state.updated": CustomStateUpdatedEvent,
@@ -1025,6 +1042,21 @@ const onSessionReplaced: EventHandler = (state, event) => {
   return { ...state, activeSessions };
 };
 
+const onQuestionAgentStarted: EventHandler = (state, event) => {
+  const parsed = QuestionAgentStartedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { agent, terminal, sessionId } = parsed.data.payload;
+  return { ...state, questionAgent: { agent, terminal, sessionIds: [sessionId] } };
+};
+
+const onQuestionAgentSessionAdded: EventHandler = (state, event) => {
+  const parsed = QuestionAgentSessionAddedEvent.safeParse(event);
+  const { questionAgent } = state;
+  if (!parsed.success || questionAgent === undefined) return state;
+  const sessionIds = [...questionAgent.sessionIds, parsed.data.payload.sessionId];
+  return { ...state, questionAgent: { ...questionAgent, sessionIds } };
+};
+
 const onThreadStarted: EventHandler = (state, event) => {
   const parsed = NotificationThreadStartedEvent.safeParse(event);
   if (!parsed.success) return state;
@@ -1219,6 +1251,8 @@ export const builtInHandlers: EventHandlers = {
   "workspace.repository.removed": onRepositoryRemoved,
   "hooks.stop.called": onStopCalled,
   "workflow.session.replaced": onSessionReplaced,
+  "question-agent.started": onQuestionAgentStarted,
+  "question-agent.session-added": onQuestionAgentSessionAdded,
   "notification.thread.started": onThreadStarted,
   "custom.state.updated": onCustomStateUpdated,
   "artifact.comment.added": onCommentAdded,

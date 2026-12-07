@@ -25,6 +25,7 @@ import {
   type Project,
   type ProjectView,
 } from "./protocol.ts";
+import { closeQuestionAgent } from "./question-agent.ts";
 
 export const CLONE_TIMEOUT_MS = 10 * 60_000;
 
@@ -189,6 +190,8 @@ export const deleteRun = async (
 ): Promise<void> => {
   const pane = run.terminal === null ? null : host.find(run.terminal);
   if (pane !== null && (await pane.isAlive())) await pane.kill();
+  // before the state that names its terminal goes with the run
+  await closeQuestionAgent(run, { storage, host });
   // Sessions first: should their removal fail, the run is still there for yok rm to retry.
   await sessions.removeForRun(run.id);
   await storage.runs.removeRun(run.id);

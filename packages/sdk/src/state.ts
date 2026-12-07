@@ -309,6 +309,7 @@ const ENGINE_OWNED: readonly (readonly [prefix: string, reason: string])[] = [
   ["hooks.", "is written only by the agent's hooks"],
   ["subscriber.", "is written only by the run's subscribers"],
   ["policy.", "is written only by the engine and the agent's hooks, as a policy applies"],
+  ["question-agent.", "is written only by the yok server, as it starts the question agent"],
 ];
 
 export const emitRunEvent = async (

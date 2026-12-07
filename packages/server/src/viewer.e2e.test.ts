@@ -58,6 +58,8 @@ const ORCHESTRATE = [
 ] as const;
 
 const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "yok-viewer-e2e-")));
+// The yok home a question agent started by a test writes its shim into.
+const QUESTION_HOME = tempDir();
 
 const DESIGN = [
   "# Design",
@@ -312,6 +314,7 @@ describe("viewer in a browser", () => {
       fetch: viewerRoutes({
         providerFor: () => claudeOver(host),
         host,
+        home: QUESTION_HOME,
         log: noopLogger,
         now: () => new Date(),
         storage,
@@ -1008,6 +1011,149 @@ describe("viewer in a browser", () => {
 
 // The runs page reads the run list from /stream, so this suite seeds the runs and the users
 // and drives that page.
+describe("asking after the run in a browser", () => {
+  const CODEX = "asking after the run is not available for Codex runs";
+  let home: string;
+  let cwd: string;
+  let origin: string;
+  let stop: () => void;
+  let storage: IStorage;
+  let fake: ReturnType<typeof fakeHost>;
+
+  const seedFinished = async (id: string, name: string, agent: "claude" | "codex") => {
+    const runDir = join(cwd, ".yok", name);
+    mkdirSync(join(runDir, "artifacts"), { recursive: true });
+    writeFileSync(join(runDir, "artifacts", "design.md"), DESIGN);
+    const run: WorkflowRun = {
+      id,
+      project: "demo",
+      workflow: "w",
+      workflowPath: "/w.yaml",
+      inputs: {},
+      cwd,
+      sessions: [{ agent, sessionId: "s1" }],
+      name,
+      terminal: "s1",
+      config: null,
+      tiers: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const state: State = {
+      ...seedState(runDir, {}),
+      runId: id,
+      runName: name,
+      status: "completed",
+    };
+    await seedRun(storage, run, state);
+  };
+
+  beforeAll(async () => {
+    home = tempDir();
+    // a file storage: the reply command SC9516 spawns opens the same home's yok.db
+    storage = openStorage(home);
+    cwd = tempDir();
+    execFileSync("git", ["init", "-q"], { cwd });
+    await seedFinished("r-asked", "asked", "claude");
+    await seedFinished("r-codex", "codex-run", "codex");
+    // the runs' own sessions are gone; a question agent's session lives once it is created
+    fake = fakeHost(
+      EMPTY_BOX,
+      (name) => name.startsWith("ask-") && fake.created.some((spec) => spec.name === name),
+    );
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch: viewerRoutes({
+        providerFor: () => claudeOver(fake.host),
+        host: fake.host,
+        home,
+        log: noopLogger,
+        now: () => new Date(),
+        storage,
+        stopping: new AbortController().signal,
+        openInEditor: () => ({ ok: true, value: null }),
+      }).fetch,
+    });
+    origin = `http://localhost:${server.port}`;
+    stop = () => server.stop(true);
+  });
+
+  afterAll(async () => {
+    stopDeliveries();
+    stop();
+    await storage.close();
+  });
+
+  const openComposer = async (runName: string) => {
+    const runId = runName === "asked" ? "r-asked" : "r-codex";
+    await page.goto(`${origin}/runs/${runId}#artifacts/design.md`);
+    await until("!!document.querySelector('#docRoot')");
+    await ensureCommentMode();
+    await selectText(false, "one file per run");
+    await until(barShown);
+    await page.click("#selbar button[data-kind=comment]");
+  };
+
+  test("SC9516: after a Claude run ends, a person asks on an artifact, the question agent starts, and its answer appears under the question", async () => {
+    await openComposer("asked");
+    await page.fill("#composerText", "Why one file per run?");
+    await page.click("#sendNowBtn");
+    const card = cardWith("Why one file per run?");
+    await until(`${card}?.querySelector('.status').textContent === 'With the agent'`);
+
+    const asks = fake.created.filter((spec) => spec.name.startsWith("ask-"));
+    expect(asks.map((spec) => spec.name)).toEqual(["ask-r-asked"]);
+    expect(asks[0]?.argv.join(" ")).toContain("--permission-mode dontAsk");
+    expect(asks[0]?.argv.at(-1)).toContain("Why one file per run?");
+    expect(fake.typed).toEqual([]);
+
+    // Not spawnSync: that would freeze this process, whose server may hold a run lock the command waits for.
+    const reply = Bun.spawn(
+      [
+        "bun",
+        ...ORCHESTRATE,
+        "comments",
+        "reply",
+        "--run-id",
+        "r-asked",
+        "--id",
+        "c1",
+        "--status",
+        "answered",
+        "--text",
+        "One file per run keeps the page simple.",
+      ],
+      {
+        cwd,
+        env: { ...process.env, YOK_RUN_ID: undefined, YOK_HOME: home },
+        stdout: "ignore",
+        stderr: "inherit",
+      },
+    );
+    expect(await reply.exited).toBe(0);
+    await until(
+      `${card}.textContent.includes('One file per run keeps the page simple.') && ${card}.querySelector('.status').textContent === 'Answered'`,
+      3500,
+    );
+  }, 60000);
+
+  test("SC9517: a finished Codex run's page turns Comment to agent off with the reason, and a team comment still sends", async () => {
+    await openComposer("codex-run");
+    await until("!document.querySelector('#composerAgentOff').hidden");
+    expect(await evaluate("document.querySelector('#composerAgentOff').textContent")).toBe(CODEX);
+    expect(await evaluate("document.querySelector('#sendNowBtn').disabled")).toBe(true);
+    expect(await evaluate("document.querySelector('#sendTeamBtn').disabled")).toBe(false);
+
+    await page.fill("#composerText", "Noted for the team");
+    await page.click("#sendTeamBtn");
+    await until(
+      `${cardWith("Noted for the team")}?.querySelector('.status').textContent === 'For the team'`,
+    );
+    expect(fake.created.filter((spec) => spec.name === "ask-r-codex")).toEqual([]);
+  }, 60000);
+});
+
 describe("runs page in a browser", () => {
   let viewer: Readonly<{ origin: string; stop: () => Promise<void> }>;
   const storage: IStorage = memoryStorage();
@@ -1088,6 +1234,7 @@ describe("runs page in a browser", () => {
       fetch: viewerRoutes({
         providerFor: () => claudeOver(host),
         host,
+        home: QUESTION_HOME,
         log: noopLogger,
         now: () => new Date(),
         storage,
@@ -1293,6 +1440,7 @@ describe("terminal tab in a browser", () => {
         viewerRoutes({
           providerFor: () => claudeOver(host),
           host,
+          home: QUESTION_HOME,
           log: noopLogger,
           now: () => new Date(),
           storage,
@@ -1632,6 +1780,7 @@ describe("resume and retry buttons in a browser", () => {
     const views = viewerRoutes({
       providerFor: () => claudeOver(host),
       host,
+      home: QUESTION_HOME,
       log: noopLogger,
       now: () => new Date(),
       storage,
@@ -2136,6 +2285,7 @@ describe("sessions tab in a browser", () => {
         viewerRoutes({
           providerFor: () => claudeOver(host),
           host,
+          home: QUESTION_HOME,
           log: noopLogger,
           now: () => new Date(),
           storage,
@@ -2788,6 +2938,7 @@ describe("PR tab in a browser", () => {
     const deps: PullRequestDeps = {
       providerFor: () => claudeOver(host),
       host,
+      home: QUESTION_HOME,
       log: noopLogger,
       now: () => new Date(),
       storage,
@@ -3393,6 +3544,7 @@ describe("posting on the PR tab in a browser", () => {
     const deps: PullRequestDeps = {
       providerFor: () => claudeOver(host),
       host,
+      home: QUESTION_HOME,
       log: noopLogger,
       now: () => new Date(),
       storage,

@@ -1,11 +1,16 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SESSION_MIGRATIONS } from "./db.ts";
 import type { ISessionStore, SessionRowsInput } from "./session-store.ts";
-import { memorySessionStore, openSessionStore, openStorage } from "./storage.ts";
+import {
+  memorySessionStore,
+  openSessionStore,
+  openSessionStoreReadOnly,
+  openStorage,
+} from "./storage.ts";
 
 const homes: string[] = [];
 const freshHome = (): string => {
@@ -368,5 +373,60 @@ describe("sessions.db", () => {
     expect(() => insertEntry("message", "assistant")).toThrow("session_entries_role");
     insertEntry("message", "harness");
     db.close();
+  });
+});
+
+describe("read-only sessions.db", () => {
+  const message = (n: number, value: string) => ({
+    ...entry(n, `m${n}`),
+    content: { type: "text", value },
+  });
+  const say = (entries: readonly ReturnType<typeof message>[]): SessionRowsInput => ({
+    ...nothing,
+    log: {},
+    entries,
+  });
+
+  test("SC9505: a missing sessions.db opens as null and stays missing", () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    expect(openSessionStoreReadOnly(home)).toBeNull();
+    expect(existsSync(join(home, "sessions.db"))).toBe(false);
+  });
+
+  test("SC9505: search finds the run's literal words only, honours its limit and skips the JSON wrapper; the store refuses writes and changes nothing", async () => {
+    const home = freshHome();
+    const writer = openSessionStore(home);
+    await link(writer, "s1", "r-7");
+    await writer.save(
+      "s1",
+      say([message(1, "50%_off price"), message(2, "50Xoff"), message(3, "intro\na Value here")]),
+      "C",
+    );
+    await link(writer, "s9", "r-8");
+    await writer.save("s9", say([{ ...message(1, "50%_off"), id: "other" }]), "C");
+    await writer.close();
+    const pragmas = () => {
+      const db = new Database(join(home, "sessions.db"), { readonly: true });
+      const values = ["user_version", "journal_mode"].map((name) =>
+        db.query(`PRAGMA ${name}`).get(),
+      );
+      db.close();
+      return values;
+    };
+    const before = pragmas();
+
+    const store = openSessionStoreReadOnly(home);
+    if (store === null) throw new Error("expected a store");
+    expect(await store.search("r-7", "50%_off", 10)).toEqual([
+      { sessionId: "s1", at: at(1), role: "user", line: "50%_off price" },
+    ]);
+    expect(await store.search("r-7", "value", 10)).toEqual([
+      { sessionId: "s1", at: at(3), role: "user", line: "a Value here" },
+    ]);
+    expect(await store.search("r-7", "50", 1)).toHaveLength(1);
+    expect(store.linkLog({ id: "s2", runId: "r-7", agent: "claude" })).rejects.toThrow("readonly");
+    await store.close();
+    expect(pragmas()).toEqual(before);
   });
 });

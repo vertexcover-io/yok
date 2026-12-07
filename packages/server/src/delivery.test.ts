@@ -14,6 +14,8 @@ import {
 } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, RULE, seedRun, seedState } from "./fake-host.ts";
 
+// A home no question agent reaches: these runs are all still going.
+const HOME = join(tmpdir(), "yok-delivery-home");
 const MENU = `${RULE}\n Which colour?\n ❯ 1. Red\n   2. Blue\n Enter to select · Esc to cancel`;
 
 const setup = async (
@@ -65,6 +67,7 @@ describe("deliverComments", () => {
       storage,
       providerFor: () => claudeOver(host),
       host,
+      home: HOME,
       log: noopLogger,
     });
 
@@ -93,6 +96,7 @@ describe("deliverComments", () => {
       storage,
       providerFor: () => claudeOver(host),
       host,
+      home: HOME,
       log: noopLogger,
     });
 
@@ -122,6 +126,7 @@ describe("deliverComments", () => {
         storage,
         providerFor: () => claudeOver(host),
         host,
+        home: HOME,
         log: noopLogger,
       });
       expect(outcome).toEqual({ kind: "waiting", reason });
@@ -140,6 +145,7 @@ describe("deliverComments", () => {
         storage: made.storage,
         providerFor: () => claudeOver(host),
         host,
+        home: HOME,
         log: noopLogger,
       };
       const outcome = await deliverComments(made.run, deps);
@@ -160,6 +166,7 @@ describe("scheduleDelivery", () => {
       storage: made.storage,
       providerFor: () => claudeOver(host),
       host,
+      home: HOME,
       log: noopLogger,
     };
     return { ...made, deps, calls };
@@ -211,6 +218,7 @@ describe("team comments", () => {
       storage,
       providerFor: () => claudeOver(host),
       host,
+      home: HOME,
       log: noopLogger,
     });
 
@@ -226,7 +234,13 @@ describe("team comments", () => {
     await seedRun(storage, teamOnly, { ...seedState(runDir, {}), runId: "r-2", runName: "two" });
     await addTeamComment(storage, teamOnly.id, "for the team");
     const { host, calls } = fakeHost(EMPTY_BOX);
-    const deps = { storage, providerFor: () => claudeOver(host), host, log: noopLogger };
+    const deps = {
+      storage,
+      providerFor: () => claudeOver(host),
+      host,
+      home: HOME,
+      log: noopLogger,
+    };
 
     await resumeDeliveries(deps);
     for (let i = 0; i < 40 && (await statuses(storage, run.id))[0] !== "delivered"; i++)

@@ -1,6 +1,7 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ERROR_MESSAGE_LIMIT,
@@ -11,7 +12,7 @@ import {
   SubscriberCalledEvent,
   type WorkflowRun,
 } from "@yok/sdk";
-import { withStorage, writeShim } from "@yok/sdk/internal";
+import { openSessionStore, withStorage, writeShim } from "@yok/sdk/internal";
 import * as z from "zod";
 import {
   CLI,
@@ -554,6 +555,132 @@ describe("reading a run through orchestrate get, sessions and events", () => {
     expect(byEnv.stdout).toBe(byName.stdout);
     expect(none.code).toBe(1);
     expect(none.stderr).toContain("no run: pass --run or --run-id, or run inside a yok session");
+  });
+});
+
+describe("orchestrate history", () => {
+  const OK_WORKFLOW =
+    'name: ok\nnodes:\n  - { id: a, type: exec, input: null, runtime: sh, script: "true" }\n';
+  const AT = "2026-12-01T10:00:00.000Z";
+  const PR = "https://github.com/o/r/pull/7";
+
+  const message = (n: number, role: "user" | "agent", value: string) => ({
+    id: `e${n}`,
+    lineUuid: `u${n}`,
+    subIndex: 0,
+    agentId: "main",
+    lineNumber: n,
+    timestamp: `2026-12-01T10:00:0${n}.000Z`,
+    msgType: "message" as const,
+    role,
+    content: { type: "text", value },
+    sourceSchemaVersion: 1,
+  });
+
+  const seedHistory = async () => {
+    const { repo, home } = await startedRun(OK_WORKFLOW, undefined, {
+      inputs: { task: "add login" },
+    });
+    expect(
+      orchestrate(repo, home, [
+        "link-session",
+        "--agent",
+        "claude",
+        "--session-id",
+        "s1",
+        "--run-id",
+        "r-1",
+      ]).code,
+    ).toBe(0);
+    await withStorage(home, async (storage) => {
+      await storage.artifacts.ensureForPath("r-1", "artifacts/design.md");
+    });
+    const db = new Database(join(home, "yok.db"));
+    db.run(
+      "INSERT INTO artifacts (id, run_id, node_run_id, type, name, path, url, created_at) VALUES ('a00000000000000pr', 'r-1', 'n-pr', 'pull-request', 'pr', NULL, ?, ?)",
+      [PR, AT],
+    );
+    db.close();
+    const sessions = openSessionStore(home);
+    await sessions.linkLog({ id: "s1", runId: "r-1", agent: "claude" });
+    await sessions.save(
+      "s1",
+      {
+        log: {},
+        entries: [
+          message(1, "user", "make it 50%_off"),
+          message(2, "agent", "Done: 50Xoff is not it"),
+          message(3, "agent", "All set."),
+        ],
+        raw: [],
+        toolCalls: [],
+        toolResults: [],
+        responses: [],
+        subagents: [],
+      },
+      "C",
+    );
+    await sessions.close();
+    return { repo, home };
+  };
+
+  test("SC9506: show prints the inputs, sessions, folder, design.md's absolute path and the PR's url", async () => {
+    const { repo, home } = await seedHistory();
+
+    const shown = orchestrate(tempDir(), home, ["history", "show", "--run-id", "r-1"]);
+
+    expect(shown.code).toBe(0);
+    const body = JSON.parse(shown.stdout);
+    expect(body.inputs).toEqual({ task: "add login" });
+    expect(body.sessions).toEqual([{ agent: "claude", sessionId: "s1" }]);
+    expect(body.folder).toBe(repo);
+    expect(body.artifacts).toEqual([
+      { type: "pull-request", name: "pr", url: PR },
+      { type: null, name: null, path: join(runDirOf(repo, "feat-x"), "artifacts", "design.md") },
+    ]);
+  });
+
+  test("SC9506: search prints the matching line, read prints s1 oldest first with its total, and an unknown session exits 1 naming it", async () => {
+    const { home } = await seedHistory();
+    const run = (args: readonly string[]) =>
+      orchestrate(tempDir(), home, ["history", ...args, "--run-id", "r-1"]);
+
+    const searched = run(["search", "50%_off"]);
+    expect(searched.code).toBe(0);
+    expect(JSON.parse(searched.stdout)).toEqual({
+      matches: [
+        { sessionId: "s1", at: "2026-12-01T10:00:01.000Z", role: "user", line: "make it 50%_off" },
+      ],
+    });
+
+    const read = run(["read", "s1", "--from", "1"]);
+    expect(read.code).toBe(0);
+    const body = JSON.parse(read.stdout);
+    expect(body).toMatchObject({ sessionId: "s1", agent: "claude", total: 3, from: 1 });
+    expect(body.messages.map((m: { text: string }) => m.text)).toEqual([
+      "Done: 50Xoff is not it",
+      "All set.",
+    ]);
+
+    const missing = run(["read", "s404"]);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("s404");
+  });
+
+  test("SC9506: with no sessions.db, search and read print no sessions recorded, exit 0 and create no file", async () => {
+    const { home } = await seedHistory();
+    for (const suffix of ["", "-wal", "-shm"]) {
+      rmSync(join(home, `sessions.db${suffix}`), { force: true });
+    }
+
+    for (const args of [
+      ["search", "x"],
+      ["read", "s1"],
+    ]) {
+      const out = orchestrate(tempDir(), home, ["history", ...args, "--run-id", "r-1"]);
+      expect([out.code, out.stdout.trim()]).toEqual([0, "no sessions recorded"]);
+    }
+    expect(existsSync(join(home, "sessions.db"))).toBe(false);
   });
 });
 

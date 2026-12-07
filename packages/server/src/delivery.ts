@@ -9,6 +9,7 @@ import type {
 } from "@yok/sdk";
 import { emitRunEvent } from "@yok/sdk";
 import { type Comment, deliveryMessage, isRunLive } from "@yok/sdk/internal";
+import { deliverQuestions } from "./question-agent.ts";
 
 export type DeliveryOutcome =
   | Readonly<{ kind: "delivered"; ids: readonly string[] }>
@@ -20,6 +21,8 @@ export type DeliveryDeps = Readonly<{
   storage: IStorage;
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   host: ITerminalHost;
+  // the yok home a question agent's env, shim and deny rules name
+  home: string;
   log: ILogger;
 }>;
 
@@ -115,7 +118,10 @@ export const lastDelivery = (runId: string): DeliveryOutcome | undefined => outc
 const attempt = async (runId: string, deps: DeliveryDeps): Promise<void> => {
   const run = await deps.storage.runs.findRun(runId);
   if (run === undefined) return;
-  const outcome = await deliverComments(run, deps);
+  // An ended run's questions go to the question agent, never to the run's own agent.
+  const outcome = (await isAfterRun(deps.storage, runId))
+    ? await deliverQuestions(run, deps)
+    : await deliverComments(run, deps);
   outcomes.set(runId, outcome);
   if (outcome.kind === "failed")
     deps.log.error({ runId, reason: outcome.reason }, "delivery failed");
@@ -129,18 +135,25 @@ const attempt = async (runId: string, deps: DeliveryDeps): Promise<void> => {
   );
 };
 
-// Attempts for one run queue behind each other so a batch posted mid-delivery is not typed twice;
-// a run already waiting on a retry needs no second one. The last attempt in line clears the entry.
+// Work on one run's agents queues behind the run's earlier work, so a batch posted mid-delivery is
+// not typed twice and nothing is typed into a question agent while it closes. The last piece of
+// work in line clears the entry; a failure reaches the caller and the queue goes on.
+export const inDeliveryQueue = (runId: string, work: () => Promise<void>): Promise<void> => {
+  const next = (attempts.get(runId) ?? Promise.resolve()).then(work);
+  const settled = next.catch(() => undefined);
+  attempts.set(runId, settled);
+  void settled.then(() => {
+    if (attempts.get(runId) === settled) attempts.delete(runId);
+  });
+  return next;
+};
+
+// A run already waiting on a retry needs no second attempt.
 export const scheduleDelivery = (runId: string, deps: DeliveryDeps): Promise<void> => {
   if (retries.has(runId)) return Promise.resolve();
-  const next: Promise<void> = (attempts.get(runId) ?? Promise.resolve())
-    .then(() => attempt(runId, deps))
-    .catch((error: unknown) => deps.log.error({ runId, err: error }, "delivery threw"))
-    .finally(() => {
-      if (attempts.get(runId) === next) attempts.delete(runId);
-    });
-  attempts.set(runId, next);
-  return next;
+  return inDeliveryQueue(runId, () => attempt(runId, deps)).catch((error: unknown) =>
+    deps.log.error({ runId, err: error }, "delivery threw"),
+  );
 };
 
 export const resumeDeliveries = async (deps: DeliveryDeps): Promise<void> => {

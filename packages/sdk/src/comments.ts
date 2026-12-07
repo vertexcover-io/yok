@@ -149,6 +149,17 @@ export const deliveryMessage = (
     `Reply to each: yok orchestrate comments reply --run ${runName} --id ID --status answered|changed|declined --text -`,
   ].join("\n");
 
+// What the question agent is sent: each question with every later message on its thread, so a new
+// session still has the whole conversation. Its rules and reply command are in its system prompt.
+const threadBlock = (c: Comment): string =>
+  [firstBlock(c), ...c.thread.slice(1).map((entry) => `  ${entry.by}: ${entry.text}`)].join("\n");
+
+export const questionMessage = (comments: readonly Comment[]): string =>
+  [
+    `[question] ${comments.length} question${comments.length === 1 ? "" : "s"} from the run's page; reply to each by its id:`,
+    ...[...comments].sort(byPlace).map(threadBlock),
+  ].join("\n");
+
 // JSON.stringify drops the optional fields a comment leaves undefined, which a payload may not hold.
 const toJson = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value));
 

@@ -213,6 +213,8 @@ The helper (`yok orchestrate auto-resume`) skips the retry when the session move
 
 A note you leave on an artifact in the viewer at `http://127.0.0.1:PORT/runs/RUN_ID`. The server stores it in `yok.db`, then types it into the run's tmux session the next time Claude's input box is empty. The agent answers with `yok orchestrate comments reply`. Nothing in a skill watches for comments. [ADR 0004](../adr/0004-harness-server-types-review-comments-into-the-run-tmux-session.md). A design or plan page that waits for approval leaves the input box empty, so comments reach the agent while it waits.
 
+Once a Claude run has ended, its questions go to a question agent instead: a read-only Claude in a tmux session of its own (`ask-RUN_ID`) that can read files and run only `yok orchestrate history show|search|read` and `yok orchestrate comments reply` for that run. The server closes it after 5 idle minutes, or 10 minutes stuck on a question, and resumes it on the next question. A Codex run, or a run whose folder is gone, refuses questions after it ends. [ADR 0055](../adr/0055-a-finished-runs-questions-go-to-a-read-only-question-agent.md).
+
 ## Workspace
 
 Where a run writes code. `layout: mono` means one repo: a worktree at `.worktrees/RUN_NAME` on a new branch off `baseBranch`. `layout: multi` means a folder with one worktree per repo the task touches. The create-workspace stage makes it and reports it as output. Every later stage reads `workspace` from its input and works in the `worktreeDir`.

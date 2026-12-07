@@ -11,6 +11,7 @@ import {
   StateSchema,
 } from "./contracts.ts";
 import {
+  buildEvent,
   builtInHandlers,
   findRunningLeaf,
   foldModelSwitch,
@@ -1569,6 +1570,63 @@ describe("pull-request.pinned", () => {
 
     const before = StateSchema.parse(JSON.parse(JSON.stringify(seed)));
     expect(before.pullRequestPins).toBeUndefined();
+  });
+});
+
+describe("question agent events", () => {
+  const started = {
+    type: "question-agent.started",
+    source: "question-agent",
+    payload: { agent: "claude", terminal: "ask-r-7", sessionId: "s1" },
+  };
+  const added = (sessionId: string) => ({
+    type: "question-agent.session-added",
+    source: "question-agent",
+    payload: { sessionId },
+  });
+  const finished: State = { ...seed, status: "completed", completedAt: "2026-09-26T11:00:00Z" };
+
+  test("SC9504: started then session-added fold into questionAgent, newest last, and the run stays finished", async () => {
+    const { run, storage } = await storedRun(finished);
+    expect((await appendRunEvent(storage, run, started)).ok).toBe(true);
+    expect((await appendRunEvent(storage, run, added("s2"))).ok).toBe(true);
+    const state = await storage.runs.readState(run.id);
+    expect(state?.questionAgent).toEqual({
+      agent: "claude",
+      terminal: "ask-r-7",
+      sessionIds: ["s1", "s2"],
+    });
+    expect(state?.status).toBe("completed");
+  });
+
+  test("SC9504 case orphan: a session-added with no question agent leaves the state without one", async () => {
+    const { run, storage } = await storedRun(finished);
+    expect((await appendRunEvent(storage, run, added("s2"))).ok).toBe(true);
+    expect((await storage.runs.readState(run.id))?.questionAgent).toBeUndefined();
+  });
+
+  test("SC9504: a run's agent cannot emit a question agent event, so it cannot name the terminal one is typed into", async () => {
+    const { run, storage } = await storedRun(finished);
+    const refused = await emitRunEvent(run, started, storage);
+    expect(refused.ok).toBe(false);
+    expect((await storage.runs.readState(run.id))?.questionAgent).toBeUndefined();
+  });
+
+  test("SC9504 case old: a stored state with no questionAgent parses and has none", () => {
+    expect(StateSchema.parse(JSON.parse(JSON.stringify(finished))).questionAgent).toBeUndefined();
+  });
+
+  test("SC9504 case delivered: artifact.comment.delivered builds with and without sessions", () => {
+    const delivered = (payload: Record<string, JsonValue>) =>
+      buildEvent(
+        "r-7",
+        { id: "e1", type: "artifact.comment.delivered", source: "question-agent", payload },
+        1,
+      );
+    expect(delivered({ ids: ["c1"] }).ok).toBe(true);
+    expect(delivered({ ids: ["c1"], sessions: [{ agent: "claude", sessionId: "s1" }] }).ok).toBe(
+      true,
+    );
   });
 });
 

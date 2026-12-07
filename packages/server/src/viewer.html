@@ -600,6 +600,9 @@ let current = null;
 let currentReply = null;
 let comments = [];
 let delivery = null;
+// why questions to an agent are refused now that the run has ended (a Codex run, or its folder
+// is gone), or null
+let askingOff = null;
 let drafts = [];
 let nextDraft = 1;
 let commentMode = readMode();
@@ -619,6 +622,7 @@ const RUN_ENDED = ["completed", "failed", "cancelled"];
 // Why the agent takes no comment now, or null. The PR tab's Ask agent, Comment to agent, Add to
 // batch, Delete, Replace, Approve and replies on agent threads all read it; team comments never do.
 function findAgentRefusal() {
+  if (askingOff !== null) return askingOff;
   if (runSummary === null || RUN_ENDED.includes(runSummary.status)) return null;
   return runSummary.policies.values.interaction === false ? AGENT_OFF : null;
 }
@@ -1386,6 +1390,7 @@ async function refreshComments() {
 function applyComments(body) {
   comments = body.comments;
   delivery = body.delivery;
+  askingOff = body.askingOff ?? null;
   prModule?.showAgentComments(comments);
   refresh();
   renderHead();

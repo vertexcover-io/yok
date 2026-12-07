@@ -20,6 +20,7 @@ import { parseStdin, preToolUseReply, runNoReplyHook, stopReply } from "../hooks
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import {
   bashAntipatterns,
+  questionAgentGuard,
   questionGuard,
   questionNotice,
   recordGuard,
@@ -431,3 +432,16 @@ export const claudeSettings = (orchestrateArgv: readonly string[]) => {
     },
   };
 };
+
+// Settings for the agent that answers questions after a run: only the hook that keeps its Bash to
+// its history and reply commands. None of the run's hooks or its status line.
+export const questionAgentSettings = (orchestrateArgv: readonly string[]) => ({
+  hooks: {
+    PreToolUse: [
+      {
+        matcher: "Bash",
+        hooks: [hookEntry(orchestrateArgv, "pre-tool-use", questionAgentGuard.name)],
+      },
+    ],
+  },
+});

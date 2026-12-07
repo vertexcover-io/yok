@@ -61,6 +61,7 @@ import {
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
 import { publicOrigin } from "./protocol.ts";
+import { findAfterRunRefusal } from "./question-agent.ts";
 import RUNS_HTML from "./runs.html" with { type: "text" };
 import VIEWER_HTML from "./viewer.html" with { type: "text" };
 
@@ -81,6 +82,8 @@ export type ViewerDeps = Readonly<{
   log: ILogger;
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   host: ITerminalHost;
+  // the yok home a question agent's env, shim and deny rules name
+  home: string;
   now: () => Date;
   // Aborted when the server stops, so the live streams end instead of holding it open.
   stopping: AbortSignal;
@@ -304,15 +307,17 @@ const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   return c.json(entry);
 };
 
-// Only an agent comment waits on the interaction policy, and only while the run goes: a team
-// comment reaches no agent, and an ended run's own agent is never typed into. The run row keeps
-// the policies the run launched with, so a missing or unreadable state cannot open an unattended
-// run; the state covers runs saved before policies.
-const takesAgentComments = (page: ReadyRun, state: State | null): boolean =>
-  hasRunEnded(state) || readPolicies(page.run.policies ?? state?.policies).interaction;
+const INTERACTION_OFF =
+  "this run takes no agent comments while it is going: its interaction policy is off";
 
-const refuseAgentComments = (c: Context): Response =>
-  c.text("this run takes no agent comments while it is going: its interaction policy is off", 409);
+// Why an agent comment is refused now, or null; a team comment reaches no agent and is never
+// refused. While the run goes it waits on the interaction policy; after the run, on whether a
+// question agent can answer. The run row keeps the policies the run launched with, so a missing or
+// unreadable state cannot open an unattended run; the state covers runs saved before policies.
+const findAskRefusal = (page: ReadyRun, state: State | null): string | null => {
+  if (hasRunEnded(state)) return findAfterRunRefusal(page.run);
+  return readPolicies(page.run.policies ?? state?.policies).interaction ? null : INTERACTION_OFF;
+};
 
 // The signed-in person, on a server with sign-in, and whether the run was going as they wrote.
 const readAuthor = (c: Context<{ Variables: Vars }>, state: State | null): CommentAuthor => ({
@@ -397,7 +402,12 @@ type FilesBody = Readonly<{
   run: Readonly<{ id: string; name: string | null }>;
   files: readonly StagedFile[];
 }>;
-type CommentsBody = Readonly<{ comments: readonly unknown[]; delivery: unknown }>;
+// askingOff: why agent questions are refused now that the run has ended, or null
+type CommentsBody = Readonly<{
+  comments: readonly unknown[];
+  delivery: unknown;
+  askingOff: string | null;
+}>;
 
 const flatSteps = (steps: readonly Step[]): readonly Step[] =>
   steps.flatMap((step) => [step, ...flatSteps(step.children)]);
@@ -437,9 +447,13 @@ const commentsBody = async (
   deps: ViewerDeps,
   page: Exclude<ViewedRun, { kind: "missing" }>,
 ): Promise<CommentsBody> => {
-  if (page.kind === "starting") return { comments: [], delivery: null };
-  const comments = await deps.storage.comments.list(page.run.id);
-  return { comments, delivery: lastDelivery(page.run.id) ?? null };
+  if (page.kind === "starting") return { comments: [], delivery: null, askingOff: null };
+  const [comments, state] = await Promise.all([
+    deps.storage.comments.list(page.run.id),
+    readStateOrNull(deps.storage, page.run.id),
+  ]);
+  const askingOff = hasRunEnded(state) ? findAfterRunRefusal(page.run) : null;
+  return { comments, delivery: lastDelivery(page.run.id) ?? null, askingOff };
 };
 
 export type AgentStatus = Readonly<{
@@ -617,7 +631,8 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       return inRunQueue(id, async () => {
         const state = await readStateOrNull(deps.storage, id);
         const toAgent = drafts.some((d) => d.audience === "agent");
-        if (toAgent && !takesAgentComments(page, state)) return refuseAgentComments(c);
+        const refusal = toAgent ? findAskRefusal(page, state) : null;
+        if (refusal !== null) return c.text(refusal, 409);
         const awaited = new Set(findAwaitedFiles(state));
         const unawaited = approved.find((file) => !awaited.has(file));
         if (unawaited !== undefined) {
@@ -660,7 +675,8 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       if (comment === undefined) return notFound(c);
       const state = await readStateOrNull(deps.storage, id);
       const toAgent = comment.audience === "agent";
-      if (toAgent && !takesAgentComments(page, state)) return refuseAgentComments(c);
+      const refusal = toAgent ? findAskRefusal(page, state) : null;
+      if (refusal !== null) return c.text(refusal, 409);
       const replied = await deps.storage.comments.addUserReply(
         id,
         cid,
