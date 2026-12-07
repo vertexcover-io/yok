@@ -225,7 +225,7 @@ The release binary's home is `~/.yok`. The dev build's is `~/.yok-dev`. Each has
 
 ## Doctor
 
-`yok doctor` checks what a run needs: git and a repo, jq, curl, tmux 3.3 or newer, the agent binary, the plugin at the binary's version, `.yok/` in `.gitignore`, exactly one `orchestrate.config.yaml`, and for QA `agent-browser` and `ffmpeg`. `gh`, `samskara` and `agent-device` (which the qa stage uses to drive iOS and Android apps) are optional, but while `samskara` is on, the `samskara-upload` row requires a paired CLI that has `artifacts upload`. A workflow adds its own `doctor` block. The server runs the same checks when a run starts, and refuses the run on any failure. Adding a project runs no checks. The list is [CHECKS](../../packages/core/src/doctor.ts#L194).
+`yok doctor` checks what a run needs: git and a repo, jq, curl, tmux 3.3 or newer, the agent binary, the plugin at the binary's version, `.yok/` in `.gitignore`, and exactly one `orchestrate.config.yaml`. A stage adds the tools it runs through `requires` in its frontmatter, as the qa stage does for `agent-browser` and `ffmpeg`, so a workflow without qa never needs them ([ADR 0051](../adr/0051-a-run-checks-only-the-tools-its-workflow-stages-require.md)). `gh`, `samskara` and `agent-device` (which the qa stage uses to drive iOS and Android apps) are optional, but while `samskara` is on, the `samskara-upload` row requires a paired CLI that has `artifacts upload`. A workflow adds its own `doctor` block. `yok doctor --workflow NAME` adds NAME's checks and its stages' tools. The server runs the same checks when a run starts, and refuses the run on any failure. Adding a project runs no checks. The list is [CHECKS](../../packages/core/src/doctor.ts#L194).
 
 ## Trigger
 

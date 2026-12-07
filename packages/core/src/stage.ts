@@ -19,6 +19,7 @@ import {
 } from "@yok/sdk";
 import { AgentModeSchema, devPluginDir, selfArgv, VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
+import { DoctorDeclarationSchema } from "./workflow/types.ts";
 
 const UniqueSlugsSchema = z
   .array(SlugSchema)
@@ -98,6 +99,8 @@ export const StageSchema = z.strictObject({
     )
     .default([]),
   variables: z.record(SlugSchema, VariableSchema).default({}),
+  // the tools the stage runs; a run of a workflow holding it checks them before it starts
+  requires: z.array(DoctorDeclarationSchema).default([]),
 });
 export type Stage = z.infer<typeof StageSchema>;
 export type ArtifactDeclaration = z.infer<typeof ArtifactDeclarationSchema>;

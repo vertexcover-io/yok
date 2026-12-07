@@ -33,6 +33,7 @@ what to do in both cases.
 | `references` | no | `NAME: { path, description }` for each bundled file, `path` relative to the skill folder. A script is a reference too, described as a script. |
 | `verifiers` | no | checks `done` runs before it accepts the work. See "Schema and verifier modules". |
 | `variables` | no | `NAME: { description, default }`: values the workflow's node can set with `variables:`. |
+| `requires` | no | `[{ check, key, fix }]`: the tools the stage runs, each a `binary`, `package`, `env` or `file` check. A run of any workflow holding the stage checks them before it starts. |
 
 Slugs (artifact names, reference names, tags) are lowercase letters, digits and hyphens. A
 schema key is dotted lowercase ending in a version: `my-stage.output.v1`.
@@ -49,6 +50,8 @@ Read the whole skill first. Then answer each question; the answer is the field.
   when the skill can work without it.
 - **Is there a promise a script can check** (a file exists and parses, every item has a status,
   a count matches)? That is a `verifiers` entry. Leave judgment calls to the body.
+- **Does it run a tool the machine may lack** (a browser driver, a media encoder)? That is a
+  `requires` entry, with the install command as its `fix`.
 - **Does the caller need to steer it with a setting** (a provider, a mode)? That is a
   `variables` entry with a default.
 - **Does it start subagents?** Then `mode: inline`.

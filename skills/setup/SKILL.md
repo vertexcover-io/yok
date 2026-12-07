@@ -128,10 +128,12 @@ A skipped key leaves its tool off.
 Run `yok doctor --workflow task --json`. A row is **open** while it fails, and the `git-host` row
 is also open while it warns. For each open row:
 
-- **Checkout fix:** a change to CONFIG or `.gitignore`, or a command setup runs with its own
-  access. Apply it.
-- **User fix:** a step that needs the user's machine or accounts. Ask the user, naming the row,
-  its detail and its fix, and wait until they say it is done.
+- **Checkout fix:** a change to CONFIG or `.gitignore`. Apply it.
+- **Missing tool:** install it, following the row's fix with the package manager this machine
+  has, and check the tool answers on the PATH runs use.
+- **User fix:** a sign-in, a password or admin rights. Ask the user, naming the row, its detail
+  and its fix, and wait until they say it is done. An install that asks for a password or admin
+  rights is a user fix.
 
 Run the doctor again after each fix.
 

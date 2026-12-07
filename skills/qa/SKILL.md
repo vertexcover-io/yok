@@ -32,6 +32,9 @@ produces:
     optional: true
 protocols: []
 scopes: []
+requires:
+  - { check: binary, key: agent-browser, fix: npm i -g agent-browser && agent-browser install }
+  - { check: binary, key: ffmpeg, fix: "brew install ffmpeg, or apt install ffmpeg, or dnf install ffmpeg" }
 verifiers:
   - { id: design-coverage, module: scripts/qa.ts, functionName: checkDesignCoverage }
   - { id: report-shape, module: scripts/qa.ts, functionName: checkReportShape }

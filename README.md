@@ -48,7 +48,7 @@ Yok runs on macOS and Linux, arm64 and x64. The `yok` binary has no runtime of i
 | tmux 3.3 or newer | every agent session lives in a tmux window | `brew install tmux` | `sudo apt install tmux` on Ubuntu 24.04 or newer; 22.04 ships 3.2a, so build from source there |
 | Bun | the scripts the `task` workflow's skills run | `brew install oven-sh/bun/bun` | `curl -fsSL https://bun.sh/install \| bash` |
 | jq, curl | shell steps inside skills | `brew install jq curl` | `sudo apt install jq curl` |
-| ffmpeg, agent-browser | the QA stage films proof of the feature | `brew install ffmpeg`, then `npm i -g agent-browser && agent-browser install` | `sudo apt install ffmpeg`, then the same npm commands |
+| ffmpeg, agent-browser | the QA stage films proof of the feature; only workflows with a qa stage need them, and `yok init`'s setup run installs them | `brew install ffmpeg`, then `npm i -g agent-browser && agent-browser install` | `sudo apt install ffmpeg`, then the same npm commands |
 | agent-device (optional) | the QA stage drives iOS and Android apps | `npm i -g agent-device@latest && agent-device doctor` | same |
 
 ## Installation
@@ -88,7 +88,7 @@ yok --version
 yok doctor
 ```
 
-The doctor prints one row per check marked `OK`, `WARN` or `FAIL`, with the first fix step beside each. Fix every `FAIL`. A `WARN` costs you the one stage it unblocks (for example, no `ffmpeg` means no filmed QA proof).
+The doctor prints one row per check marked `OK`, `WARN` or `FAIL`, with the first fix step beside each. Fix every `FAIL`. A `WARN` costs you the one stage it unblocks. `agent-browser` and `ffmpeg` show up only with `--workflow` for a workflow whose qa stage needs them, such as `task`.
 
 ### 3. Codex only: merge the config
 

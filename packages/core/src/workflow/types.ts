@@ -382,6 +382,7 @@ export type PlanStage = Readonly<{
   // The schema the stage's SKILL.md names for its output; without one, its output is plain text.
   output?: Readonly<{ name: string; schema: z.ZodType }>;
   verifiers: readonly PlanVerifier[];
+  requires: Stage["requires"];
 }>;
 
 // Compiled nodes carry what they need: the ids of the containers around them (the path to their
