@@ -432,7 +432,10 @@ export const resumeCommand = () =>
     .description("Bring back a run whose agent session is gone, after a reboot or a crash")
     .argument("[name]", "run name in this repo (default: $YOK_RUN_ID, else list runs to resume)")
     .option("--run-id <id>", "resume by run id instead of name")
-    .option("--project <name>", "project the named run is in (required with --remote)")
+    .option(
+      "--project <name>",
+      "project the named run is in (required with --remote when naming a run)",
+    )
     .option("--no-attach", "do not attach to the session's terminal once it starts")
     .option("--no-open", "do not open the run's page in the browser")
     .action((name, opts, command) => relaunch("resume", name, opts, command));
@@ -442,7 +445,10 @@ export const retryCommand = () =>
     .description("Bring back a failed run from the step that failed, in a new agent session")
     .argument("[name]", "run name in this repo (default: $YOK_RUN_ID, else list failed runs)")
     .option("--run-id <id>", "retry by run id instead of name")
-    .option("--project <name>", "project the named run is in (required with --remote)")
+    .option(
+      "--project <name>",
+      "project the named run is in (required with --remote when naming a run)",
+    )
     .option("--answered", "retry a step that failed waiting on a person, once it is dealt with")
     .option("--no-attach", "do not attach to the session's terminal once it starts")
     .option("--no-open", "do not open the run's page in the browser")
