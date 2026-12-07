@@ -370,21 +370,28 @@ const keepCheckoutRuns = async (
 
 // No run given: list the runs this command can act on, on stderr, and exit 1 as a usage error
 // does, since nothing was relaunched. A checkout's runs are filtered here, not by the server's
-// project, so runs started in a linked worktree are listed too.
+// project, so runs started in a linked worktree are listed too. A gated remote server relaunches
+// a run only for its owner, so GET /me names the caller and only its runs and unowned ones stay;
+// both filters run after the server's cut, so they ask for every match.
 const listRunChoices = async (action: Relaunch, scope: ChoiceScope): Promise<void> => {
   const { remote, project } = scope;
   const root = remote || project !== undefined ? null : await findRoot(process.cwd());
   if (root !== null && !root.ok) return fail(root.error);
   const client = await resolveClient(remote, "stop");
-  const status = CHOICE_STATUSES[action];
-  const listed = await client.runs(
-    root === null
-      ? { status, limit: String(CHOICES_SHOWN), ...(project === undefined ? {} : { project }) }
-      : { status, all: "true" },
-  );
+  const me = remote ? await client.me() : null;
+  if (me !== null && !me.ok) return fail(apiErrorText(me.error));
+  const caller = me?.value.user?.id ?? null;
+  const listed = await client.runs({
+    status: CHOICE_STATUSES[action],
+    ...(root === null && caller === null ? { limit: String(CHOICES_SHOWN) } : { all: "true" }),
+    ...(project === undefined ? {} : { project }),
+  });
   if (!listed.ok) return fail(apiErrorText(listed.error));
-  const runs =
-    root === null ? listed.value.runs : await keepCheckoutRuns(listed.value.runs, root.value);
+  const actionable =
+    caller === null
+      ? listed.value.runs
+      : listed.value.runs.filter((run) => [null, caller].includes(run.startedBy?.user ?? null));
+  const runs = root === null ? actionable : await keepCheckoutRuns(actionable, root.value);
   fail(renderRunChoices(action, runs.slice(0, CHOICES_SHOWN), scope, new Date()));
 };
 

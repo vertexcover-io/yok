@@ -1807,7 +1807,9 @@ describe("yok --remote", () => {
 
   // The query of the one GET /api/runs the CLI sent, as key and value pairs.
   const runsQuery = (seen: readonly SeenRequest[]): Readonly<Record<string, string>> => {
-    const listed = routeCalls(seen).map(({ request }) => request);
+    const listed = routeCalls(seen)
+      .map(({ request }) => request)
+      .filter((request) => request !== "GET /api/me");
     expect(listed).toEqual([expect.stringMatching(/^GET \/api\/runs\?/)]);
     const search = (listed[0] ?? "").split("?")[1] ?? "";
     return Object.fromEntries(new URLSearchParams(search));
@@ -1827,6 +1829,7 @@ describe("yok --remote", () => {
         project,
       });
       const answers = {
+        "GET /api/me": () => Response.json({ user: null }),
         "GET /api/runs": () =>
           Response.json({
             runs: [
@@ -1863,6 +1866,7 @@ describe("yok --remote", () => {
       expect(web.code).toBe(1);
 
       const unknownServer = fakeRemote({
+        "GET /api/me": () => Response.json({ user: null }),
         "GET /api/runs": () =>
           Response.json(
             { error: { code: "not-found", message: "no project named nope" } },
@@ -1872,6 +1876,51 @@ describe("yok --remote", () => {
       const unknown = await remoteYok(unknownServer.url, ["resume", "--project", "nope"]);
       expect(unknown.stderr).toContain("no project named nope");
       expect(unknown.code).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9: on a gated remote server, yok retry with no run lists only the caller's runs and runs with no owner, the newest 10 of every match",
+    async () => {
+      const startedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+      const failedRun = (id: string, name: string, user: string | null) => ({
+        id,
+        name,
+        workflow: "task",
+        status: "failed",
+        startedAt,
+        cwd: "/srv/yok/projects/web",
+        project: "web",
+        startedBy:
+          user === null ? null : { user, name: user, login: user, githubId: null, email: null },
+      });
+      const theirs = Array.from({ length: 10 }, (_, index) =>
+        failedRun(`r-theirs-${index}`, `theirs-${index}`, "u-anita"),
+      );
+      const server = fakeRemote({
+        "GET /api/me": () =>
+          Response.json({
+            user: { id: "u-ritesh", name: "Ritesh", email: "ritesh@example.com", login: "ritesh" },
+          }),
+        "GET /api/runs": () =>
+          Response.json({
+            runs: [
+              ...theirs,
+              failedRun("r-mine", "mine", "u-ritesh"),
+              failedRun("r-unowned", "unowned", null),
+            ],
+            total: 12,
+          }),
+      });
+
+      const listed = await remoteYok(server.url, ["retry"]);
+
+      expect(runsQuery(server.seen)).toEqual({ status: "failed", all: "true" });
+      expect(listed.stderr).toContain("  mine     web  task  2 hours ago  r-mine");
+      expect(listed.stderr).toContain("  unowned  web  task  2 hours ago  r-unowned");
+      expect(listed.stderr).not.toContain("theirs-");
+      expect(listed.code).toBe(1);
     },
     TIMEOUT_MS,
   );
