@@ -1743,6 +1743,15 @@ describe("agent and team comments", () => {
       runId: id,
       runName: name,
       status: run.status,
+      ...(run.status === "blocked"
+        ? {
+            blocker: {
+              reason: "stuck",
+              since: "2026-01-01T00:00:00.000Z",
+              details: { message: null },
+            },
+          }
+        : {}),
       policies,
     };
     await seedRun(
@@ -1963,17 +1972,37 @@ describe("agent and team comments", () => {
     const goneRes = await gone.post("/runs/r-gone/comments", { comments: [question] });
     expect([goneRes.status, await goneRes.text()]).toEqual([409, GONE]);
     expect(await askRefusalOf(gone.get, "r-gone")).toBe(GONE);
-
-    for (const [id, run] of [
-      ["r-cx-live", { interaction: true, status: "running", agent: "codex" }],
-      ["r-cl-done", { interaction: true, status: "completed" }],
-    ] as const) {
-      const taken = await seedPrRun(id, id, run);
-      const res = await taken.post(`/runs/${id}/comments`, { comments: [question] });
-      expect({ id, status: res.status }).toEqual({ id, status: 201 });
-      expect(await askRefusalOf(taken.get, id)).toBeNull();
-    }
   });
+
+  test.each([
+    ["running", false],
+    ["blocked", false],
+    ["completed", true],
+    ["failed", true],
+    ["cancelled", true],
+  ] as const)(
+    "SC9509: a %s run counts as ended: %p, which decides the Codex refusal and the question's run state",
+    async (status, ended) => {
+      const codexId = `r-cx-${status}`;
+      const codex = await seedPrRun(codexId, codexId, {
+        interaction: true,
+        status,
+        agent: "codex",
+      });
+      const asked = await codex.post(`/runs/${codexId}/comments`, { comments: [question] });
+      const refusal = "asking after the run is not available for Codex runs";
+      expect([asked.status, await askRefusalOf(codex.get, codexId)]).toEqual(
+        ended ? [409, refusal] : [201, null],
+      );
+
+      const claudeId = `r-cl-${status}`;
+      const claude = await seedPrRun(claudeId, claudeId, { interaction: true, status });
+      const taken = await claude.post(`/runs/${claudeId}/comments`, { comments: [question] });
+      expect([taken.status, await askRefusalOf(claude.get, claudeId)]).toEqual([201, null]);
+      const [stored] = await claude.storage.comments.list(claudeId);
+      expect(stored?.thread[0]?.runState).toBe(ended ? "finished" : "running");
+    },
+  );
 
   test("SC9410: on a going run with interaction on, a PR question reaches the run's agent with its code and the question rules", async () => {
     const { post, storage, calls } = await seedPrRun("r-pr", "pr", {

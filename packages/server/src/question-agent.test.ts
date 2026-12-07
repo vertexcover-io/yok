@@ -19,12 +19,12 @@ afterEach(stopDeliveries);
 const MINUTE = 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-// A run whose own session s1 is gone and whose state says STATUS; each test takes its own id,
-// since the question agent remembers a resumed session per run.
+// A run whose own session s1 is gone and whose state says STATUS, or that has no state; each test
+// takes its own id, since the question agent remembers a resumed session per run.
 const seedFinishedRun = async (
   id: string,
   overrides: Partial<WorkflowRun> = {},
-  status: State["status"] = "completed",
+  status: State["status"] | "no state" = "completed",
 ) => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-")));
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-home-")));
@@ -46,7 +46,17 @@ const seedFinishedRun = async (
   const runDir = runDirOf(cwd, "demo");
   mkdirSync(runDir, { recursive: true });
   const storage = memoryStorage();
-  await seedRun(storage, run, { ...seedState(runDir, {}), runId: id, status });
+  const blocker = { reason: "stuck", since: run.createdAt, details: { message: null } } as const;
+  const state: State | undefined =
+    status === "no state"
+      ? undefined
+      : {
+          ...seedState(runDir, {}),
+          runId: id,
+          status,
+          ...(status === "blocked" ? { blocker } : {}),
+        };
+  await seedRun(storage, run, state);
   const { id: artifactId } = await storage.artifacts.ensureForPath(id, "artifacts/design.md");
   return { run, runDir, home, storage, artifactId };
 };
@@ -224,28 +234,29 @@ describe("delivering questions after a run", () => {
   });
 
   test.each([
-    ["a: while the run goes it is typed into the run's agent", "running"],
-    ["b: after a Claude run it goes to the question agent, never the run's agent", "completed"],
-  ] as const)("SC9605 %s, reading whole run", async (label, status) => {
-    const { run, home, storage } = await seedFinishedRun(`r-9605-${label[0]}`, {}, status);
+    ["running", "the run's agent"],
+    ["blocked", "the run's agent"],
+    ["no state", "the run's agent"],
+    ["completed", "the question agent"],
+    ["failed", "the question agent"],
+    ["cancelled", "the question agent"],
+  ] as const)("SC9605: a whole-run question on a run with %s goes to %s", async (status, to) => {
+    const going = to === "the run's agent";
+    const { run, home, storage } = await seedFinishedRun(`r-9605-${status}`, {}, status);
     await storage.comments.add(
       run.id,
       [{ artifactId: null, audience: "agent", kind: "global", text: "What did this run change?" }],
-      { runState: status === "running" ? "running" : "finished" },
+      { runState: going ? "running" : "finished" },
     );
-    const fake = fakeHost(EMPTY_BOX, (name) => status === "running" && name === "s1");
+    const fake = fakeHost(EMPTY_BOX, (name) => going && name === "s1");
 
     await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
 
-    const message = status === "running" ? fake.typed[0]?.text : fake.created[0]?.argv.at(-1);
+    const message = going ? fake.typed[0]?.text : fake.created[0]?.argv.at(-1);
     expect(message).toContain("c1 · whole run\n  What did this run change?");
-    expect(message?.includes("This is a question, not a request for a change")).toBe(
-      status === "running",
-    );
-    expect(fake.typed.map((t) => t.name)).toEqual(status === "running" ? ["s1"] : []);
-    expect(fake.created.map((spec) => spec.name)).toEqual(
-      status === "running" ? [] : [questionTerminal(run.id)],
-    );
+    expect(message?.includes("This is a question, not a request for a change")).toBe(going);
+    expect(fake.typed.map((t) => t.name)).toEqual(going ? ["s1"] : []);
+    expect(fake.created.map((spec) => spec.name)).toEqual(going ? [] : [questionTerminal(run.id)]);
     expect((await storage.comments.list(run.id))[0]?.status).toBe("delivered");
     const delivered = (await storage.runs.readEvents(run.id)).filter(
       (e) => e.type === "artifact.comment.delivered",
