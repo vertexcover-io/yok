@@ -390,6 +390,36 @@ describe("SC26: orchestrate hook pre-tool-use", () => {
     expect(state).not.toHaveProperty("blocker");
   });
 
+  test("SC9501: the question agent's guard, given its run with --run-id while YOK_RUN_ID is blank, lets that run's history through and refuses another run's", async () => {
+    const run = await startedRun(ONE_AGENT);
+    const guard = (command: string) =>
+      orchestrate(
+        run.repo,
+        run.home,
+        [
+          "hook",
+          "pre-tool-use",
+          "--agent",
+          "claude",
+          "--handler",
+          "question-agent-guard",
+          "--run-id",
+          "r-1",
+        ],
+        { YOK_RUN_ID: "" },
+        JSON.stringify({ session_id: "q1", tool_name: "Bash", tool_input: { command } }),
+      );
+
+    expect(guard("yok orchestrate history show --run-id r-1")).toMatchObject({
+      code: 0,
+      stdout: "",
+    });
+    const foreign = guard("yok orchestrate history show --run-id r-2");
+    expect(JSON.parse(foreign.stdout)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
+  });
+
   test("an unknown handler prints nothing, so no agent is ever trapped", async () => {
     const run = await openNodeRun();
 

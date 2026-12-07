@@ -620,6 +620,7 @@ const addHookCommand = <H>(hook: Command, spec: HookSpec<H>): void => {
         .makeOptionMandatory(),
     )
     .requiredOption("--handler <name>", `one of: ${Object.keys(spec.handlers).join(", ")}`)
+    .option("--run-id <id>", "the run the handler acts for (default: $YOK_RUN_ID)")
     .action(async (opts) => {
       const answer = spec.answer(agentAdapters[opts.agent]);
       const handler = Object.hasOwn(spec.handlers, opts.handler)
@@ -627,9 +628,11 @@ const addHookCommand = <H>(hook: Command, spec: HookSpec<H>): void => {
         : undefined;
       if (answer === undefined || handler === undefined) return;
       const stdin = await Bun.stdin.text();
+      const env =
+        opts.runId === undefined ? process.env : { ...process.env, YOK_RUN_ID: opts.runId };
       // A yok.db that cannot open, like any other failure here, must not trap the session.
       const reply = await Promise.resolve()
-        .then(() => answer(stdin, { storage: storage(), env: process.env, log }, handler))
+        .then(() => answer(stdin, { storage: storage(), env, log }, handler))
         .catch((error: unknown) => {
           log.error({ err: error }, `hook ${spec.name} failed`);
           return "";

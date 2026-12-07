@@ -388,9 +388,23 @@ const claudeHooks = () =>
     PostToolUse: [{ matcher: "AskUserQuestion", handlers: [answerNotice] }],
   }) as const;
 
-const hookEntry = (orchestrateArgv: readonly string[], event: string, handler: string) => ({
+const hookEntry = (
+  orchestrateArgv: readonly string[],
+  event: string,
+  handler: string,
+  extraArgs: readonly string[] = [],
+) => ({
   type: "command",
-  command: [...orchestrateArgv, "hook", event, "--agent", "claude", "--handler", handler]
+  command: [
+    ...orchestrateArgv,
+    "hook",
+    event,
+    "--agent",
+    "claude",
+    "--handler",
+    handler,
+    ...extraArgs,
+  ]
     .map(shellQuote)
     .join(" "),
   timeout: HOOK_TIMEOUT_S,
@@ -434,13 +448,15 @@ export const claudeSettings = (orchestrateArgv: readonly string[]) => {
 };
 
 // Settings for the agent that answers questions after a run: only the hook that keeps its Bash to
-// its history and reply commands. None of the run's hooks or its status line.
-export const questionAgentSettings = (orchestrateArgv: readonly string[]) => ({
+// its history and reply commands on its own run. None of the run's hooks or its status line.
+export const questionAgentSettings = (orchestrateArgv: readonly string[], runId: string) => ({
   hooks: {
     PreToolUse: [
       {
         matcher: "Bash",
-        hooks: [hookEntry(orchestrateArgv, "pre-tool-use", questionAgentGuard.name)],
+        hooks: [
+          hookEntry(orchestrateArgv, "pre-tool-use", questionAgentGuard.name, ["--run-id", runId]),
+        ],
       },
     ],
   },

@@ -201,9 +201,10 @@ export type QuestionAgentArgOptions = Readonly<{
 // allows, and no setting source loads, so only these rules and the one guard hook apply. The deny
 // rules keep yok's home (its tokens, yok.db) and every .env from the read tools, which Claude
 // applies to Grep and Glob too; the last one refuses a reply that names a second run. The guard
-// hook refuses any Bash command but the history and reply ones, so Claude's own read-only shell
-// commands cannot read past those rules. Each list flag is followed by another flag, and only the
-// prompt comes after the system prompt: a list flag takes every argument up to the next flag.
+// hook refuses any Bash command but this run's history and reply ones, so Claude's own read-only
+// shell commands cannot read past those rules. Each list flag is followed by another flag, and
+// only the prompt comes after the system prompt: a list flag takes every argument up to the next
+// flag.
 export const questionAgentArgs = (options: QuestionAgentArgOptions): string[] => [
   options.resume ? "--resume" : "--session-id",
   options.sessionId,
@@ -231,7 +232,7 @@ export const questionAgentArgs = (options: QuestionAgentArgOptions): string[] =>
   "--setting-sources",
   "",
   "--settings",
-  JSON.stringify(questionAgentSettings(options.orchestrateArgv)),
+  JSON.stringify(questionAgentSettings(options.orchestrateArgv, options.runId)),
   "--append-system-prompt",
   options.systemPrompt,
   ...(options.prompt === undefined ? [] : [options.prompt]),

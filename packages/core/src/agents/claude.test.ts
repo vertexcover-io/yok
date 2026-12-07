@@ -244,7 +244,7 @@ describe("questionAgentArgs", () => {
             {
               type: "command",
               command:
-                "'/b/yok' 'orchestrate' 'hook' 'pre-tool-use' '--agent' 'claude' '--handler' 'question-agent-guard'",
+                "'/b/yok' 'orchestrate' 'hook' 'pre-tool-use' '--agent' 'claude' '--handler' 'question-agent-guard' '--run-id' 'r-7'",
               timeout: 30,
             },
           ],

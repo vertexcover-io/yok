@@ -735,7 +735,7 @@ describe("bashAntipatterns", () => {
 });
 
 describe("questionAgentGuard", () => {
-  const deps = { env: {}, log: noopLogger, storage: memoryStorage() };
+  const deps = { env: { YOK_RUN_ID: "r-7" }, log: noopLogger, storage: memoryStorage() };
   const verdict = (command: string) =>
     questionAgentGuard.run(use(tmpdir(), shell(command), { toolName: "Bash" }), deps);
   const reply = "yok orchestrate comments reply --run-id r-7 --id c1 --status answered --text -";
@@ -777,11 +777,25 @@ describe("questionAgentGuard", () => {
       `${reply} <<'ANSWER'\nhi`,
       "yok orchestrate history search ~/x --run-id r-7",
       "yok orchestrate history search * --run-id r-7",
+      "yok orchestrate history show --run-id r-8",
+      "yok orchestrate history search 'x' --run-id r-8 --limit 20",
+      "yok orchestrate history read 0b1c-22 --run-id r-8",
+      "yok orchestrate history show --run-id 'x --run-id r-7'",
+      reply.replace("--run-id r-7", "--run-id r-8"),
     ];
     for (const command of refused) {
       const answer = await verdict(command);
       expect({ command, kind: answer.kind }).toEqual({ command, kind: "deny" });
       expect(answer.kind === "deny" && answer.message).toContain("yok orchestrate history");
+    }
+  });
+
+  test("SC9501 guard: with no run id given to the hook, even a run's own history command is refused", async () => {
+    const call = use(tmpdir(), shell("yok orchestrate history show --run-id r-7"), {
+      toolName: "Bash",
+    });
+    for (const env of [{}, { YOK_RUN_ID: "" }]) {
+      expect((await questionAgentGuard.run(call, { ...deps, env })).kind).toBe("deny");
     }
   });
 

@@ -266,24 +266,26 @@ const QUESTION_AGENT_COMMANDS: readonly (readonly string[])[] = [
   ["yok", "orchestrate", "comments", "reply"],
 ];
 
-// One of its commands, naming its run once with --run-id and no other run flag.
-const isQuestionAgentCommand = (command: string): boolean => {
+// One of its commands, naming its own run once with --run-id and no other run flag.
+const isQuestionAgentCommand = (command: string, runId: string): boolean => {
   const words = simpleCommandWords(command);
-  if (words === null) return false;
+  if (words === null || runId === "") return false;
   const known = QUESTION_AGENT_COMMANDS.some((prefix) => prefix.every((w, i) => words[i] === w));
   const runFlags = words.filter((word) => word.startsWith("--run"));
-  return known && runFlags.length === 1 && runFlags[0] === "--run-id";
+  const named = words[words.indexOf("--run-id") + 1];
+  return known && runFlags.length === 1 && runFlags[0] === "--run-id" && named === runId;
 };
 
 const QUESTION_AGENT_REFUSAL =
   "Refused: from here you may run only `yok orchestrate history show|search|read ... --run-id RUN` and `yok orchestrate comments reply --run-id RUN --id ID --status answered|declined --text -` with the answer in a quoted heredoc (<<'ANSWER'), one command per call, with no pipes, redirections or $. Use the Read, Grep and Glob tools to read files.";
 
 // Bash for the agent that answers questions after a run: only its history and reply commands, so
-// no shell command can change a file or read past the Read tool's deny rules.
+// no shell command can change a file or read past the Read tool's deny rules. Its run is the one
+// the hook command names with --run-id; the agent's own YOK_RUN_ID is blank.
 export const questionAgentGuard: PreToolUseHandler = {
   name: "question-agent-guard",
-  run: async ({ call }) =>
-    call.kind === "shell" && isQuestionAgentCommand(call.command)
+  run: async ({ call }, { env }) =>
+    call.kind === "shell" && isQuestionAgentCommand(call.command, env.YOK_RUN_ID ?? "")
       ? ALLOW
       : { kind: "deny", message: QUESTION_AGENT_REFUSAL },
 };
