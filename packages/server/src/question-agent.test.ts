@@ -253,6 +253,29 @@ describe("delivering questions after a run", () => {
     expect(delivered.map((e) => e.payload)).toEqual([expect.objectContaining({ ids: ["c1"] })]);
   });
 
+  test("SC9515: after a restart, an agent comment written while the run went that never reached its agent starts no question agent and stays sent; a question asked after the run still goes", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-old");
+    await storage.comments.add(
+      run.id,
+      [{ artifactId, audience: "agent", kind: "global", text: "Left while it ran" }],
+      { runState: "running" },
+    );
+    const fake = fakeHost(EMPTY_BOX, false);
+    const deps = deliveryDeps(storage, fake.host, home);
+
+    await attemptOnce(run.id, deps);
+
+    expect(fake.created).toEqual([]);
+    expect(lastDelivery(run.id)).toEqual({ kind: "nothing" });
+    const c2 = await ask(storage, run.id, artifactId, "Asked after it ended");
+    await attemptOnce(run.id, deps);
+    expect(fake.created[0]?.argv.at(-1)).not.toContain("Left while it ran");
+    expect((await storage.comments.list(run.id)).map((c) => [c.id, c.status])).toEqual([
+      ["c1", "sent"],
+      [c2.id, "delivered"],
+    ]);
+  });
+
   test("SC9515: a question left waiting across a server restart reaches the question agent", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9515");
     const c1 = await ask(storage, run.id, artifactId, "Why?");
