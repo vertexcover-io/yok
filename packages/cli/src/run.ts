@@ -3,6 +3,7 @@ import { Command, type CommandUnknownOpts } from "@commander-js/extra-typings";
 import { isWorkflowFile } from "@yok/core";
 import {
   createGit,
+  findRoot,
   type ILogger,
   type JsonObject,
   POLICY_NAMES,
@@ -12,8 +13,8 @@ import {
   spawnInteractive,
   yokHome,
 } from "@yok/sdk";
-import { isCompiled, parsePolicyFlags, VERSION, withStorage } from "@yok/sdk/internal";
-import { folderSlug, type RunPick, startError } from "@yok/server";
+import { belongsTo, isCompiled, parsePolicyFlags, VERSION, withStorage } from "@yok/sdk/internal";
+import { alignRows, folderSlug, type RunPick, startError, timeAgo } from "@yok/server";
 import type { YokClient } from "@yok/server/client";
 import {
   apiErrorText,
@@ -89,13 +90,13 @@ const printRemoteRun = ({ run, view }: StartedRun): void => console.log(`${run.i
 type RunFlags = Readonly<{ runId?: string; project?: string }>;
 
 // The run as the server is asked for it, or a bare name, which only this checkout's runs can
-// resolve, together with any --run-id. Otherwise --run-id wins over a name.
+// resolve, together with any --run-id. Otherwise --run-id wins over a name. Null: no run given.
 export const runPick = (
   name: string | undefined,
   flags: RunFlags,
   env: Readonly<Record<string, string | undefined>>,
   remote: boolean,
-): Result<RunPick | string> => {
+): Result<RunPick | string | null> => {
   if (name !== undefined && flags.project === undefined && !remote) {
     return { ok: true, value: name };
   }
@@ -103,7 +104,7 @@ export const runPick = (
   const sessionRun = name === undefined && !remote ? env.YOK_RUN_ID || undefined : undefined;
   const id = flags.runId ?? sessionRun;
   if (id !== undefined) return { ok: true, value: { id } };
-  if (name === undefined) return { ok: false, error: "no run: pass a run name or --run-id" };
+  if (name === undefined) return { ok: true, value: null };
   if (flags.project !== undefined) return { ok: true, value: { project: flags.project, name } };
   return { ok: false, error: PROJECT_REQUIRED };
 };
@@ -261,6 +262,120 @@ export const runCommand = () => {
   return command;
 };
 
+type Relaunch = "resume" | "retry";
+
+// gone: the run is marked running, but its agent session is dead, as after a crash.
+const RELAUNCHABLE: Readonly<Record<Relaunch, string>> = {
+  resume: "completed,failed,cancelled,gone",
+  retry: "failed",
+};
+const LISTED = 10;
+
+// Where the listed runs come from: --project names one project; without it, this checkout, or
+// every project with --remote.
+type ListScope = Readonly<{ remote: boolean; project: string | undefined }>;
+
+type RelaunchRow = Readonly<{
+  id: string;
+  name: string | null;
+  project: string | null;
+  workflow: string;
+  status: string;
+  startedAt: string;
+}>;
+
+// With a checkout's root, only the runs a bare name finds from here; the 10 newest either way.
+export const pickRelaunchable = async <Run extends Readonly<{ cwd: string }>>(
+  runs: readonly Run[],
+  root: string | null,
+): Promise<readonly Run[]> => {
+  if (root === null) return runs.slice(0, LISTED);
+  // one git lookup per folder: many runs start in the same one
+  const folders = [...new Set(runs.map((run) => run.cwd))];
+  const owned = await Promise.all(folders.map((cwd) => belongsTo({ cwd }, root)));
+  const ownedFolders = new Set(folders.filter((_, index) => owned[index]));
+  return runs.filter((run) => ownedFolders.has(run.cwd)).slice(0, LISTED);
+};
+
+const scopeText = ({ remote, project }: ListScope): string => {
+  if (project !== undefined) return `in project ${project}`;
+  return remote ? "in any project" : "in this repo";
+};
+
+// The flags that make a bare name resolve where the list came from.
+const nameFlags = ({ remote, project }: ListScope): string => {
+  const where = project ?? (remote ? "PROJECT" : undefined);
+  return [...(remote ? ["--remote"] : []), ...(where === undefined ? [] : ["--project", where])]
+    .map((flag) => ` ${flag}`)
+    .join("");
+};
+
+// The names more than one listed run carries: a bare name finds only the newest of them. Across
+// every project, --project tells one project's run from another's.
+const sharedNames = (runs: readonly RelaunchRow[], withProject: boolean): readonly string[] => {
+  const keyed = runs.flatMap((run) =>
+    run.name === null
+      ? []
+      : [{ name: run.name, key: withProject ? `${run.project}/${run.name}` : run.name }],
+  );
+  const repeated = keyed.filter(
+    ({ key }, index) => keyed.findIndex((other) => other.key === key) !== index,
+  );
+  return [...new Set(repeated.map(({ name }) => name))];
+};
+
+// What yok resume or yok retry prints when no run is given: the runs it can act on, and the
+// command that acts on one.
+export const relaunchList = (
+  action: Relaunch,
+  runs: readonly RelaunchRow[],
+  scope: ListScope,
+  cli: string,
+  now: Date,
+): string => {
+  const failed = action === "retry" ? "failed " : "";
+  if (runs.length === 0) return `no ${failed}runs to ${action} ${scopeText(scope)}`;
+  const withProject = scope.remote && scope.project === undefined;
+  const rows = runs.map((run) => [
+    run.name ?? "-",
+    ...(action === "resume" ? [run.status] : []),
+    ...(withProject ? [run.project ?? "-"] : []),
+    run.workflow,
+    timeAgo(run.startedAt, now),
+    run.id,
+  ]);
+  const verb = `${action[0]?.toUpperCase()}${action.slice(1)}`;
+  const byId = `${cli} ${action}${scope.remote ? " --remote" : ""} --run-id ID`;
+  return [
+    `No run given. Recent runs you can ${action}:`,
+    "",
+    ...alignRows(rows).map((line) => `  ${line}`),
+    "",
+    `${verb} one with: ${cli} ${action}${nameFlags(scope)} NAME  (or: ${byId})`,
+    ...sharedNames(runs, withProject).map(
+      (name) =>
+        `More than one run is named ${name}: the name finds the newest, --run-id ID picks any.`,
+    ),
+  ].join("\n");
+};
+
+// A usage message on stderr: nothing is relaunched, so the command exits 1.
+const listRelaunchable = async (action: Relaunch, scope: ListScope): Promise<void> => {
+  const root = scope.remote || scope.project !== undefined ? null : await findRoot(process.cwd());
+  if (root !== null && !root.ok) return fail(`${root.error}, or pass --run-id ID`);
+  const client = await resolveClient(scope.remote);
+  const listed = await client.runs({
+    status: RELAUNCHABLE[action],
+    ...(scope.project === undefined ? {} : { project: scope.project }),
+    // the checkout is filtered for here, so the server cannot cut the list first
+    ...(root === null ? { limit: String(LISTED) } : { all: "true" }),
+  });
+  if (!listed.ok) return fail(apiErrorText(listed.error));
+  const runs = await pickRelaunchable(listed.value.runs, root?.value ?? null);
+  console.error(relaunchList(action, runs, scope, isCompiled ? "yok" : "yok-dev", new Date()));
+  process.exitCode = 1;
+};
+
 type RelaunchFlags = Readonly<{
   runId?: string;
   project?: string;
@@ -272,7 +387,7 @@ type RelaunchFlags = Readonly<{
 // Starts a new agent session on a run that has none: resume as it stopped, or retry its failed
 // steps first. The server loads the run's env and runs the doctor, as it does for yok run.
 const relaunch = async (
-  action: "resume" | "retry",
+  action: Relaunch,
   name: string | undefined,
   opts: RelaunchFlags,
   command: CommandUnknownOpts,
@@ -281,6 +396,7 @@ const relaunch = async (
   const remote = isRemote(command);
   const typed = runPick(name, opts, process.env, remote);
   if (!typed.ok) return fail(typed.error);
+  if (typed.value === null) return listRelaunchable(action, { remote, project: opts.project });
   // An id goes to the server as it is: one that never ran orchestrate init has no folder here,
   // and the server says how to start it again.
   const pick =

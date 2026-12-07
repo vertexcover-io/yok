@@ -31,6 +31,7 @@ export {
   updateHomeEnv,
 } from "./protocol.ts";
 export {
+  alignRows,
   blockedText,
   describeFire,
   describeSchedule,
@@ -40,6 +41,7 @@ export {
   renderProjects,
   renderRuns,
   startError,
+  timeAgo,
 } from "./render.ts";
 export {
   defaultRuntime,

@@ -1158,6 +1158,113 @@ describe("yok retry", () => {
     },
     TIMEOUT_MS,
   );
+
+  test(
+    "SC7208: with no run given, yok resume lists the gone run demo on stderr and yok retry says no failed runs, relaunching nothing; with $YOK_RUN_ID set, yok resume relaunches it",
+    () => {
+      const { repo, env, runId, launches } = startGoneRun();
+      const noSession = { ...env, YOK_RUN_ID: "" };
+
+      const listed = yok(repo, noSession, "resume", "--no-attach", "--no-open");
+      const none = yok(repo, noSession, "retry", "--no-attach", "--no-open");
+
+      expect(listed.code).toBe(1);
+      expect(listed.stdout).toBe("");
+      const lines = listed.stderr.trim().split("\n");
+      expect(lines[0]).toBe("No run given. Recent runs you can resume:");
+      expect(lines[2]?.trim().split(/\s{2,}/)).toEqual(["demo", "gone", "fail", "just now", runId]);
+      expect(lines.at(-1)).toBe(
+        "Resume one with: yok-dev resume NAME  (or: yok-dev resume --run-id ID)",
+      );
+      expect(none.code).toBe(1);
+      expect(none.stderr.trim()).toBe("no failed runs to retry in this repo");
+      expect(launches()).toHaveLength(1);
+
+      const resumed = yok(
+        repo,
+        { ...env, YOK_RUN_ID: runId },
+        "resume",
+        "--no-attach",
+        "--no-open",
+      );
+      expect(resumed.code).toBe(0);
+      expect(resumed.stdout.trim().split("\n")[0]).toBe(runId);
+      waitFor(() => launches().length === 2);
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test.each(["resume", "retry"])(
+    "SC7213: yok %s with no run, outside any git repo, says to run from one or pass --run-id",
+    (action) => {
+      const { env } = makeEnv();
+      const outside = realpathSync(mkdtempSync(join(tmpdir(), "yok-no-repo-")));
+
+      const bare = yok(outside, { ...env, YOK_RUN_ID: "" }, action);
+
+      expect(bare.code).toBe(1);
+      expect(bare.stderr.trim()).toBe("not inside a git repo; run from one, or pass --run-id ID");
+    },
+    TIMEOUT_MS,
+  );
+
+  // A local server stand-in this home trusts: its pid is in server.pid, so yok sends it the key.
+  const fakeLocalServer = (home: string, runs: readonly object[]): string[] => {
+    const seen: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const url = new URL(request.url);
+        if (url.pathname === "/api/health") {
+          return Response.json({
+            pid: process.pid,
+            version: VERSION,
+            startedAt: Date.now() + 3_600_000,
+          });
+        }
+        seen.push(`${request.method} ${url.pathname}${url.search}`);
+        return Response.json({ runs, total: runs.length });
+      },
+    });
+    cleanups.push(() => void server.stop(true));
+    writeFileSync(join(home, "server.port"), String(server.port));
+    writeFileSync(join(home, "server.pid"), String(process.pid));
+    return seen;
+  };
+
+  test(
+    "SC7214: locally, a bare yok retry asks for every failed run, with no limit, and lists this checkout's from past another checkout's newer ones",
+    async () => {
+      const repo = makeRepo();
+      const { env, home } = makeEnv();
+      const startedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+      const failedRun = (id: string, cwd: string) => ({
+        id,
+        name: id.replace("r-", "run-"),
+        project: "web",
+        workflow: "task",
+        status: "failed",
+        cwd,
+        startedAt,
+      });
+      const elsewhere = Array.from({ length: 12 }, (_, index) =>
+        failedRun(`r-${20 - index}`, "/not-a-repo/other"),
+      );
+      const seen = fakeLocalServer(home, [...elsewhere, failedRun("r-1", repo)]);
+
+      const bare = await spawnHarness(repo, { ...env, YOK_RUN_ID: "" }, ["retry"]);
+
+      expect(seen).toEqual(["GET /api/runs?status=failed&all=true"]);
+      expect(bare.code).toBe(1);
+      const lines = bare.stderr.trim().split("\n");
+      expect(lines.slice(2, -2).map((line) => line.trim().split(/\s{2,}/))).toEqual([
+        ["run-1", "task", "2 hours ago", "r-1"],
+      ]);
+    },
+    TIMEOUT_MS,
+  );
 });
 
 describe("server ownership", () => {
@@ -1633,6 +1740,55 @@ describe("yok --remote", () => {
       expect(resumed.stderr).toContain("LINEAR_API_KEY: not set");
       expect(resumed.stderr).toContain("  fix: add LINEAR_API_KEY to .env");
       expect(resumed.code).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  const listedRun = (id: string, name: string, project: string) => ({
+    id,
+    name,
+    project,
+    workflow: "task",
+    status: "failed",
+    cwd: `/srv/yok/projects/${project}`,
+    startedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  });
+
+  test.each([
+    {
+      label: "--project web lists web's failed runs and hints at --remote --project web",
+      args: ["retry", "--project", "web"],
+      query: "?status=failed&project=web&limit=10",
+      runs: [listedRun("r-2", "fix-login", "web")],
+      row: ["fix-login", "task", "2 hours ago", "r-2"],
+      hint: "Retry one with: yok-dev retry --remote --project web NAME  (or: yok-dev retry --remote --run-id ID)",
+    },
+    {
+      label:
+        "no project lists every project's runs with a project column and hints at --project PROJECT",
+      args: ["resume"],
+      query: "?status=completed%2Cfailed%2Ccancelled%2Cgone&limit=10",
+      runs: [listedRun("r-3", "add-cache", "api")],
+      row: ["add-cache", "failed", "api", "task", "2 hours ago", "r-3"],
+      hint: "Resume one with: yok-dev resume --remote --project PROJECT NAME  (or: yok-dev resume --remote --run-id ID)",
+    },
+  ])(
+    "SC7209: yok --remote $args.0 with no run and $label, ignoring $YOK_RUN_ID",
+    async ({ args, query, runs, row, hint }) => {
+      const server = fakeRemote({
+        "GET /api/runs": () => Response.json({ runs, total: runs.length }),
+      });
+      process.env.YOK_RUN_ID = "r-session";
+      const result = await remoteYok(server.url, args).finally(() => {
+        delete process.env.YOK_RUN_ID;
+      });
+
+      expect(routeCalls(server.seen)).toEqual([{ request: `GET /api/runs${query}`, body: null }]);
+      expect(result.code).toBe(1);
+      expect(result.stdout).toBe("");
+      const lines = result.stderr.trim().split("\n");
+      expect(lines[2]?.trim().split(/\s{2,}/)).toEqual([...row]);
+      expect(lines.at(-1)).toBe(hint);
     },
     TIMEOUT_MS,
   );

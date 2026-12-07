@@ -30,11 +30,16 @@ const alignRow = (values: readonly string[], widths: readonly number[]): string 
     .join("  ")
     .trimEnd();
 
-// The table as aligned text: a header line, then one line per row.
-export const renderTable = ({ headers, rows }: Table): string => {
-  const widths = columnWidths(headers, rows);
-  return [headers, ...rows].map((row) => alignRow(row, widths)).join("\n");
+// Each row as a line, its cells padded to their column's widest cell.
+export const alignRows = (rows: readonly (readonly string[])[]): readonly string[] => {
+  const [first = [], ...rest] = rows;
+  const widths = columnWidths(first, rest);
+  return rows.map((row) => alignRow(row, widths));
 };
+
+// The table as aligned text: a header line, then one line per row.
+export const renderTable = ({ headers, rows }: Table): string =>
+  alignRows([headers, ...rows]).join("\n");
 
 // The reply as plain lines: its text, then its table aligned as the CLI prints one.
 export const replyText = ({ text, table }: Reply): string =>
@@ -44,6 +49,22 @@ export const replyText = ({ text, table }: Reply): string =>
 
 // 2026-10-30T05:52:11.000Z → 10-30 05:52, short enough for a table column; the time is UTC.
 export const shortTime = (iso: string): string => iso.slice(5, 16).replace("T", " ");
+
+const UNITS = [
+  ["day", 86_400],
+  ["hour", 3_600],
+  ["minute", 60],
+] as const;
+
+// How long before now: "just now", "1 minute ago", "2 hours ago", "3 days ago".
+export const timeAgo = (iso: string, now: Date): string => {
+  const seconds = (now.getTime() - Date.parse(iso)) / 1000;
+  const unit = UNITS.find(([, size]) => seconds >= size);
+  if (unit === undefined) return "just now";
+  const [name, size] = unit;
+  const count = Math.floor(seconds / size);
+  return `${count} ${name}${count === 1 ? "" : "s"} ago`;
+};
 
 // Only the columns the table shows: a run read back from the API is JSON, whose type is looser
 // than ListedRun's.
