@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { appendFile, lstat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { Command } from "@commander-js/extra-typings";
-import { type DoctorReport, runDoctor } from "@yok/core";
+import { Command, Option } from "@commander-js/extra-typings";
+import { type DoctorReport, runDoctor, type WorkflowAgent, WorkflowAgentSchema } from "@yok/core";
 import {
   type ConfigError,
   createGit,
@@ -12,10 +12,12 @@ import {
   type LoadedConfig,
   loadConfigFile,
   type Result,
+  readIfExists,
   spawn,
   stopRunningOnSignal,
 } from "@yok/sdk";
 import { runtimeChecks, startError } from "@yok/server";
+import type { YokClient } from "@yok/server/client";
 import { cliLog, commandLog, fail, resolveClient } from "./client.ts";
 import { localTarget, printWarnings, showStartedRun } from "./run.ts";
 
@@ -25,6 +27,12 @@ const CONFIG_FILES = [
   "orchestrate.config.yml",
   "orchestrate.config.json",
 ] as const;
+
+// The shipped setup workflow each agent runs; the agent is fixed per workflow.
+const SETUP_WORKFLOWS: Readonly<Record<WorkflowAgent, string>> = {
+  claude: "setup",
+  codex: "setup-codex",
+};
 
 // The doctor rows init makes pass by writing the starter files; any other failed row stops it.
 const INIT_FIXES: readonly string[] = ["orchestrate-config", "yok-gitignored"];
@@ -91,7 +99,7 @@ const gitignoreIgnoresYok = async (root: string): Promise<boolean> => {
 export const ignoreYokFolder = async (root: string): Promise<void> => {
   if (await gitignoreIgnoresYok(root)) return;
   const path = join(root, ".gitignore");
-  const text = await readFile(path, "utf8").catch(() => "");
+  const text = (await readIfExists(path)) ?? "";
   const gap = text === "" || text.endsWith("\n") ? "" : "\n";
   await appendFile(path, `${gap}.yok/\n`);
 };
@@ -112,15 +120,41 @@ export const confirmReplace = async (
   return /^y(es)?$/i.test(answer.trim());
 };
 
+// A repository can point a file init writes at any path on this machine; init writes only to
+// regular files it can see.
+export const symlinkedFiles = async (root: string): Promise<readonly string[]> => {
+  const names = [...CONFIG_FILES, ".gitignore"];
+  const linked = await Promise.all(
+    names.map(async (name) => (await lstat(join(root, name)).catch(() => null))?.isSymbolicLink()),
+  );
+  return names.filter((_, i) => linked[i] === true);
+};
+
+type RunTarget = Extract<Awaited<ReturnType<typeof localTarget>>, { ok: true }>["value"];
+type SetupTarget = Readonly<{ client: YokClient; target: RunTarget }>;
+
+// Resolved before init writes anything, so a project it cannot name leaves the checkout as it was.
+const setupTarget = async (
+  cwd: string,
+  agent: WorkflowAgent,
+  project: string | undefined,
+): Promise<Result<SetupTarget>> => {
+  const client = await resolveClient(false, "stop");
+  const target = await localTarget(client, {
+    workflow: SETUP_WORKFLOWS[agent],
+    opts: { input: {}, ...(project === undefined ? {} : { project }) },
+    cwd,
+  });
+  return target.ok ? { ok: true, value: { client, target: target.value } } : target;
+};
+
 const startSetupRun = async (
+  { client, target }: SetupTarget,
   cwd: string,
   flags: Readonly<{ open: boolean; attach: boolean }>,
 ): Promise<void> => {
   const log = commandLog("init");
-  const client = await resolveClient(false, "stop");
-  const target = await localTarget(client, { workflow: "setup", opts: { input: {} }, cwd });
-  if (!target.ok) return fail(target.error);
-  const result = await client.run({ ...target.value, inputs: {}, policies: {} });
+  const result = await client.run({ ...target, inputs: {}, policies: {} });
   if (!result.ok) return fail(startError(result.error));
   log.info({ runId: result.value.run.id, cwd }, "setup run started");
   printWarnings(result.value.warnings);
@@ -132,6 +166,15 @@ export const initCommand = () =>
     .description("Set this project up for yok: write a starter config, then start the setup run")
     .option("--no-attach", "do not attach to the setup session's terminal once it starts")
     .option("--no-open", "do not open the setup run's page in the browser")
+    .option(
+      "--project <name>",
+      "the project this checkout is registered as, when its folder name cannot name one",
+    )
+    .addOption(
+      new Option("--agent <agent>", "the agent the setup run works on")
+        .choices(WorkflowAgentSchema.options)
+        .default("claude" as const),
+    )
     .action(async (opts) => {
       stopRunningOnSignal();
       const cwd = process.cwd();
@@ -149,7 +192,7 @@ export const initCommand = () =>
       // about. The server's check at launch adds the setup workflow's own rows.
       const report = await runDoctor({
         cwd: root,
-        extraChecks: runtimeChecks("claude"),
+        extraChecks: runtimeChecks(opts.agent),
         log: cliLog(),
       });
       const blockers = blockingRows(report);
@@ -163,6 +206,13 @@ export const initCommand = () =>
         );
       }
 
+      const linked = await symlinkedFiles(root);
+      if (linked.length > 0) {
+        return fail(
+          `${linked.join(", ")}: a symbolic link; yok init writes only regular files. Replace it with a regular file, then run yok init again`,
+        );
+      }
+
       const loaded = await loadConfigFile(root);
       const present = CONFIG_FILES.filter((name) => existsSync(join(root, name)));
       const plan = configAction(loaded, present);
@@ -173,10 +223,12 @@ export const initCommand = () =>
       if (plan.action === "ask" && !(await confirmReplace(plan.file, plan.problem))) {
         return fail("stopped: no file was changed");
       }
+      const target = await setupTarget(cwd, opts.agent, opts.project);
+      if (!target.ok) return fail(`${target.error}; no file was changed`);
       if (plan.action !== "keep") {
         const text = starterConfig(await pickBaseBranch(git, root), plan.file);
         await writeFile(join(root, plan.file), text);
       }
       await ignoreYokFolder(root);
-      await startSetupRun(cwd, opts);
+      await startSetupRun(target.value, cwd, opts);
     });

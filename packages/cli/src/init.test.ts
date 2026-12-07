@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -13,6 +13,7 @@ import {
   ignoreYokFolder,
   pickBaseBranch,
   starterConfig,
+  symlinkedFiles,
 } from "./init.ts";
 
 describe("configAction", () => {
@@ -182,6 +183,39 @@ describe("ignoreYokFolder", () => {
     rmSync(dir, { recursive: true, force: true });
 
     expect(text).toBe(".yok/\n");
+  });
+
+  test("a .gitignore it cannot read stops it, so .yok/ is never glued onto an unseen last line", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "yok-init-ignore-"));
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    writeFileSync(join(dir, ".gitignore"), "node_modules");
+    chmodSync(join(dir, ".gitignore"), 0o200);
+
+    const appended = await ignoreYokFolder(dir).then(
+      () => "appended",
+      () => "stopped",
+    );
+    chmodSync(join(dir, ".gitignore"), 0o600);
+    const text = readFileSync(join(dir, ".gitignore"), "utf8");
+    rmSync(dir, { recursive: true, force: true });
+
+    expect(appended).toBe("stopped");
+    expect(text).toBe("node_modules");
+  });
+});
+
+describe("symlinkedFiles", () => {
+  test("names a config file and a .gitignore that are symbolic links, a dangling one included", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "yok-init-links-"));
+    writeFileSync(join(dir, "elsewhere"), "");
+    symlinkSync(join(dir, "elsewhere"), join(dir, ".gitignore"));
+    symlinkSync(join(dir, "missing"), join(dir, "orchestrate.config.yaml"));
+    writeFileSync(join(dir, "orchestrate.config.json"), "{}");
+
+    const linked = await symlinkedFiles(dir);
+    rmSync(dir, { recursive: true, force: true });
+
+    expect(linked).toEqual(["orchestrate.config.yaml", ".gitignore"]);
   });
 });
 

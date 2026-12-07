@@ -121,7 +121,7 @@ The binary and the plugin always ship at the same version, and `yok doctor` and 
 
 Do this once per repository.
 
-Run `yok init` in the repository. It writes a starter `orchestrate.config.yaml`, adds `.yok/` to `.gitignore`, and starts a setup run whose agent fills in your packages' commands, runs each one, asks which ticket tracker, chat and git host you use, and runs the doctor until the project is ready. It then commits the config on your current branch. The steps below are what it does, for doing it by hand.
+Run `yok init` in the repository. It writes a starter `orchestrate.config.yaml`, adds `.yok/` to `.gitignore`, and starts a setup run whose agent fills in your packages' commands, runs each one, asks which ticket tracker, chat and git host you use, and runs the doctor until the project is ready. It then commits the config on your current branch. The setup run works on Claude; `yok init --agent codex` runs it on Codex instead, though the `task` workflow the project is readied for still runs on Claude. The steps below are what it does, for doing it by hand.
 
 1. **Add the config.** Create `orchestrate.config.yaml` at the repository root. It names the baseline command, the worktree layout, and each package's typecheck, lint and test commands. This repo's own [orchestrate.config.yaml](./orchestrate.config.yaml) is a working example.
 
@@ -184,7 +184,7 @@ yok view RUN_NAME      # reopen the run's page in the browser
 
 ## Workflows
 
-A workflow is a YAML file of nodes. Yok ships eight, `task`, `quick`, `regression`, `skill`, `pr-fix`, `setup`, which `yok init` starts, `test-audit`, the weekly unattended test audit, and `test-audit-apply`, which applies the audit fixes people accept. A bare name runs a shipped one, else one from the folder your config's `workflowPath` names; a path, or a name ending in `.yaml` or `.yml`, runs a file from your project. `yok orchestrate workflows` lists them all with their descriptions.
+A workflow is a YAML file of nodes. Yok ships nine, `task`, `quick`, `regression`, `skill`, `pr-fix`, `setup`, which `yok init` starts, `setup-codex`, the same setup on Codex, `test-audit`, the weekly unattended test audit, and `test-audit-apply`, which applies the audit fixes people accept. A bare name runs a shipped one, else one from the folder your config's `workflowPath` names; a path, or a name ending in `.yaml` or `.yml`, runs a file from your project. `yok orchestrate workflows` lists them all with their descriptions.
 
 ### task: the full pipeline
 
@@ -315,7 +315,7 @@ yok run task --prompt "…" --config /tmp/yok-local.yaml
 | Command | What it does |
 |---|---|
 | `yok run WORKFLOW` | Start a run. `--prompt TEXT` (when the workflow takes one), `--name`, `--input KEY=VALUE` (repeatable), `--config FILE`, `--no-attach`, `--no-open` |
-| `yok init` | Set this project up: write a starter config, ignore `.yok/`, and start the setup run that finishes the config and commits it. `--no-attach`, `--no-open` |
+| `yok init` | Set this project up: write a starter config, ignore `.yok/`, and start the setup run that finishes the config and commits it. `--agent claude\|codex`, `--no-attach`, `--no-open` |
 | `yok attach [NAME]` | Attach to a run's agent terminal. `--run-id ID`, `--print` |
 | `yok view [NAME]` | Open a run's page in the browser. `--run-id ID`, `--print` |
 | `yok pack [NAME]` | Zip a run's `.yok/NAME` folder into `.yok/NAME.zip` and print the zip's path. `--run-id ID` |

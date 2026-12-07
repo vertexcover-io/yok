@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Notifier, runDirOf, type Samskara, TEST_AUDIT_METRICS } from "@yok/sdk";
 import { noProjectConfig } from "../stage.ts";
 import { compileWorkflow, readWorkflowFile, runStageDirs } from "./compile.ts";
@@ -1251,6 +1251,15 @@ describe("the shipped setup workflow", () => {
   test("SC4: compiles to one node, setup on the setup stage, with the Slack notifier off", async () => {
     const plan = await compileWorkflow(SETUP_WORKFLOW);
 
+    expect(plan.nodes).toHaveLength(1);
+    expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
+    expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
+  });
+
+  test("its Codex twin runs the same setup stage on Codex, with the Slack notifier off", async () => {
+    const plan = await compileWorkflow(join(dirname(SETUP_WORKFLOW), "setup-codex.yaml"));
+
+    expect(plan.agent).toBe("codex");
     expect(plan.nodes).toHaveLength(1);
     expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
     expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
