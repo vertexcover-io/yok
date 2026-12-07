@@ -155,7 +155,7 @@ const HELLO: RunChoice = {
 const LOCAL = { remote: false, project: undefined };
 
 describe("renderRunChoices", () => {
-  test("SC3: the local list shows each run's details and ends with the command to run next", () => {
+  test("SC3: the local list opens with a header row, leads each row with the run id and ends with the --run-id hint", () => {
     const runs = [ADD_RATE_LIMITING, HELLO];
     const cases = [
       [
@@ -163,10 +163,11 @@ describe("renderRunChoices", () => {
         [
           "No run given. Recent runs you can resume:",
           "",
-          "  add-rate-limiting  failed     task       2 hours ago  r-3f2a91c0",
-          "  hello              completed  step-demo  1 day ago    r-bb4bc8f8",
+          "  ID          NAME               STATUS     WORKFLOW   STARTED",
+          "  r-3f2a91c0  add-rate-limiting  failed     task       2 hours ago",
+          "  r-bb4bc8f8  hello              completed  step-demo  1 day ago",
           "",
-          "Resume one with: yok-dev resume NAME  (or: yok-dev resume --run-id ID)",
+          "Resume one with: yok-dev resume --run-id ID  (or: yok-dev resume NAME)",
         ],
       ],
       [
@@ -174,10 +175,11 @@ describe("renderRunChoices", () => {
         [
           "No run given. Recent runs you can retry:",
           "",
-          "  add-rate-limiting  task       2 hours ago  r-3f2a91c0",
-          "  hello              step-demo  1 day ago    r-bb4bc8f8",
+          "  ID          NAME               STATUS     WORKFLOW   STARTED",
+          "  r-3f2a91c0  add-rate-limiting  failed     task       2 hours ago",
+          "  r-bb4bc8f8  hello              completed  step-demo  1 day ago",
           "",
-          "Retry one with: yok-dev retry NAME  (or: yok-dev retry --run-id ID)",
+          "Retry one with: yok-dev retry --run-id ID  (or: yok-dev retry NAME)",
         ],
       ],
     ] as const;
@@ -206,31 +208,34 @@ describe("renderRunChoices", () => {
       "every project, with --remote",
       { remote: true, project: undefined },
       [
-        "  add-rate-limiting  failed     web  task       2 hours ago  r-3f2a91c0",
-        "  hello              completed  api  step-demo  1 day ago    r-bb4bc8f8",
+        "  ID          NAME               STATUS     PROJECT  WORKFLOW   STARTED",
+        "  r-3f2a91c0  add-rate-limiting  failed     web      task       2 hours ago",
+        "  r-bb4bc8f8  hello              completed  api      step-demo  1 day ago",
       ],
-      "Resume one with: yok-dev resume --remote --project PROJECT NAME  (or: yok-dev resume --remote --run-id ID)",
+      "Resume one with: yok-dev resume --remote --run-id ID  (or: yok-dev resume --remote --project PROJECT NAME)",
     ],
     [
       "project web, with --remote",
       { remote: true, project: "web" },
       [
-        "  add-rate-limiting  failed     task       2 hours ago  r-3f2a91c0",
-        "  hello              completed  step-demo  1 day ago    r-bb4bc8f8",
+        "  ID          NAME               STATUS     WORKFLOW   STARTED",
+        "  r-3f2a91c0  add-rate-limiting  failed     task       2 hours ago",
+        "  r-bb4bc8f8  hello              completed  step-demo  1 day ago",
       ],
-      "Resume one with: yok-dev resume --remote --project web NAME  (or: yok-dev resume --remote --run-id ID)",
+      "Resume one with: yok-dev resume --remote --run-id ID  (or: yok-dev resume --remote --project web NAME)",
     ],
     [
       "project web, without --remote",
       { remote: false, project: "web" },
       [
-        "  add-rate-limiting  failed     task       2 hours ago  r-3f2a91c0",
-        "  hello              completed  step-demo  1 day ago    r-bb4bc8f8",
+        "  ID          NAME               STATUS     WORKFLOW   STARTED",
+        "  r-3f2a91c0  add-rate-limiting  failed     task       2 hours ago",
+        "  r-bb4bc8f8  hello              completed  step-demo  1 day ago",
       ],
-      "Resume one with: yok-dev resume --project web NAME  (or: yok-dev resume --run-id ID)",
+      "Resume one with: yok-dev resume --run-id ID  (or: yok-dev resume --project web NAME)",
     ],
   ] as const)(
-    "SC5: for %s, the rows show a project only across every project and the hint names the scope",
+    "SC5: for %s, the header names PROJECT only across every project and the hint names --run-id first with the scope's flags",
     (_label, scope, rows, hint) => {
       const text = renderRunChoices("resume", [ADD_RATE_LIMITING, HELLO], scope, NOW);
       expect(text.split("\n").slice(2)).toEqual([...rows, "", hint]);

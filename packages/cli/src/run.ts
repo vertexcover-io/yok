@@ -14,7 +14,7 @@ import {
   yokHome,
 } from "@yok/sdk";
 import { belongsTo, isCompiled, parsePolicyFlags, VERSION, withStorage } from "@yok/sdk/internal";
-import { folderSlug, type RunPick, renderRows, startError } from "@yok/server";
+import { folderSlug, type RunPick, renderTable, startError } from "@yok/server";
 import type { YokClient } from "@yok/server/client";
 import {
   apiErrorText,
@@ -322,22 +322,30 @@ const describePlace = ({ remote, project }: ChoiceScope): string => {
   return remote ? "" : " in this repo";
 };
 
-const formatChoice = (
-  run: RunChoice,
-  action: Relaunch,
-  scope: ChoiceScope,
-  now: Date,
-): readonly string[] => [
+// A list across every remote project names each run's project; any other list is one place.
+const showsProject = ({ remote, project }: ChoiceScope): boolean => remote && project === undefined;
+
+// yok ls's column names, led by the id as there.
+const choiceHeaders = (scope: ChoiceScope): readonly string[] => [
+  "ID",
+  "NAME",
+  "STATUS",
+  ...(showsProject(scope) ? ["PROJECT"] : []),
+  "WORKFLOW",
+  "STARTED",
+];
+
+const formatChoice = (run: RunChoice, scope: ChoiceScope, now: Date): readonly string[] => [
+  run.id,
   run.name ?? "-",
-  ...(action === "resume" ? [run.status] : []),
-  ...(scope.remote && scope.project === undefined ? [run.project ?? "-"] : []),
+  run.status,
+  ...(showsProject(scope) ? [run.project ?? "-"] : []),
   run.workflow,
   timeAgo(run.startedAt, now),
-  run.id,
 ];
 
 // What yok resume or yok retry prints when it is given no run: the runs it can act on, then the
-// command that acts on one.
+// command that acts on one, by its id first, since two listed runs can share a name.
 export const renderRunChoices = (
   action: Relaunch,
   runs: readonly RunChoice[],
@@ -349,13 +357,16 @@ export const renderRunChoices = (
   const cli = isCompiled ? "yok" : "yok-dev";
   const byName = [cli, action, ...listNameFlags(scope), "NAME"].join(" ");
   const byId = [cli, action, ...(scope.remote ? ["--remote"] : []), "--run-id", "ID"].join(" ");
-  const table = renderRows(runs.map((run) => formatChoice(run, action, scope, now)));
+  const table = renderTable({
+    headers: choiceHeaders(scope),
+    rows: runs.map((run) => formatChoice(run, scope, now)),
+  });
   return [
     `No run given. Recent runs you can ${action}:`,
     "",
     ...table.split("\n").map((line) => `  ${line}`),
     "",
-    `${action === "resume" ? "Resume" : "Retry"} one with: ${byName}  (or: ${byId})`,
+    `${action === "resume" ? "Resume" : "Retry"} one with: ${byId}  (or: ${byName})`,
   ].join("\n");
 };
 

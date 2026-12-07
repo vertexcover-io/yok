@@ -1254,16 +1254,16 @@ const seedCheckouts = async () => {
   return { a, env, home: base.home, fakeOut: base.fakeOut };
 };
 
-// The lines between the heading's blank line and the hint's, each row's cells split apart.
+// The lines between the header row and the hint's blank line, each row's cells split apart.
 const listedRows = (stderr: string): readonly (readonly string[])[] =>
   stderr
     .split("\n")
-    .slice(2, -3)
+    .slice(3, -3)
     .map((line) => line.trim().split(/\s{2,}/));
 
 describe("yok resume and yok retry with no run", () => {
   test(
-    "SC6: yok resume with no run lists this checkout's 10 newest completed, cancelled, gone and failed runs, worktree included, on stderr with exit 1 and no launch",
+    "SC6: yok resume with no run lists, id first under a header row, this checkout's 10 newest completed, cancelled, gone and failed runs, worktree included, on stderr with exit 1 and no launch",
     async () => {
       const { a, env, fakeOut } = await seedCheckouts();
 
@@ -1271,12 +1271,12 @@ describe("yok resume and yok retry with no run", () => {
 
       expect(listed.stdout).toBe("");
       expect(listed.code).toBe(1);
-      expect(listedRows(listed.stderr).map(([name, status]) => [name, status])).toEqual([
-        ["wt-failed", "failed"],
-        ["done", "completed"],
-        ["stopped", "cancelled"],
-        ["lost", "gone"],
-        ...[1, 2, 3, 4, 5, 6].map((n) => [`failed-${n}`, "failed"]),
+      expect(listedRows(listed.stderr).map((row) => row.slice(0, 3))).toEqual([
+        ["r-wt-failed", "wt-failed", "failed"],
+        ["r-completed", "done", "completed"],
+        ["r-cancelled", "stopped", "cancelled"],
+        ["r-gone", "lost", "gone"],
+        ...[1, 2, 3, 4, 5, 6].map((n) => [`r-failed-${n}`, `failed-${n}`, "failed"]),
       ]);
       expect(listed.stderr).not.toContain("b-failed");
       expect(readLines(fakeOut).filter(isLaunch)).toEqual([]);
@@ -1286,7 +1286,7 @@ describe("yok resume and yok retry with no run", () => {
   );
 
   test(
-    "SC7: yok retry with no run lists only this checkout's failed runs with no status column, and in a repo with none prints only that there are none",
+    "SC7: yok retry with no run lists only this checkout's failed runs, id first and each reading failed, ends with the --run-id hint, and in a repo with none prints only that there are none",
     async () => {
       const { a, env } = await seedCheckouts();
       const c = makeRepo();
@@ -1294,12 +1294,19 @@ describe("yok resume and yok retry with no run", () => {
       const listed = yok(a, env, "retry");
 
       expect(listed.code).toBe(1);
-      expect(listedRows(listed.stderr).map((row) => row.slice(0, 2))).toEqual([
-        ["wt-failed", "ok"],
-        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`failed-${n}`, "ok"]),
+      expect(
+        listed.stderr
+          .split("\n")[2]
+          ?.trim()
+          .split(/\s{2,}/),
+      ).toEqual(["ID", "NAME", "STATUS", "WORKFLOW", "STARTED"]);
+      expect(listedRows(listed.stderr).map((row) => row.slice(0, 3))).toEqual([
+        ["r-wt-failed", "wt-failed", "failed"],
+        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`r-failed-${n}`, `failed-${n}`, "failed"]),
       ]);
+      expect(listed.stderr).not.toContain("b-failed");
       expect(listed.stderr.trimEnd().split("\n").at(-1)).toBe(
-        "Retry one with: yok-dev retry NAME  (or: yok-dev retry --run-id ID)",
+        "Retry one with: yok-dev retry --run-id ID  (or: yok-dev retry NAME)",
       );
 
       const none = yok(c, env, "retry");
@@ -1847,13 +1854,13 @@ describe("yok --remote", () => {
         limit: "10",
       });
       expect(every.stderr).toContain(
-        "  add-rate-limiting  failed     web  task  2 hours ago  r-3f2a91c0",
+        "  r-3f2a91c0  add-rate-limiting  failed     web      task      2 hours ago",
       );
       expect(every.stderr).toContain(
-        "  hello              completed  api  task  2 hours ago  r-bb4bc8f8",
+        "  r-bb4bc8f8  hello              completed  api      task      2 hours ago",
       );
       expect(every.stderr.trimEnd().split("\n").at(-1)).toBe(
-        "Resume one with: yok-dev resume --remote --project PROJECT NAME  (or: yok-dev resume --remote --run-id ID)",
+        "Resume one with: yok-dev resume --remote --run-id ID  (or: yok-dev resume --remote --project PROJECT NAME)",
       );
       expect(every.code).toBe(1);
 
@@ -1861,7 +1868,7 @@ describe("yok --remote", () => {
       const web = await remoteYok(webServer.url, ["retry", "--project", "web"]);
       expect(runsQuery(webServer.seen)).toEqual({ status: "failed", limit: "10", project: "web" });
       expect(web.stderr.trimEnd().split("\n").at(-1)).toBe(
-        "Retry one with: yok-dev retry --remote --project web NAME  (or: yok-dev retry --remote --run-id ID)",
+        "Retry one with: yok-dev retry --remote --run-id ID  (or: yok-dev retry --remote --project web NAME)",
       );
       expect(web.code).toBe(1);
 
@@ -1917,8 +1924,12 @@ describe("yok --remote", () => {
       const listed = await remoteYok(server.url, ["retry"]);
 
       expect(runsQuery(server.seen)).toEqual({ status: "failed", all: "true" });
-      expect(listed.stderr).toContain("  mine     web  task  2 hours ago  r-mine");
-      expect(listed.stderr).toContain("  unowned  web  task  2 hours ago  r-unowned");
+      expect(listed.stderr).toContain(
+        "  r-mine     mine     failed  web      task      2 hours ago",
+      );
+      expect(listed.stderr).toContain(
+        "  r-unowned  unowned  failed  web      task      2 hours ago",
+      );
       expect(listed.stderr).not.toContain("theirs-");
       expect(listed.code).toBe(1);
     },

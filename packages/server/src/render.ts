@@ -30,14 +30,11 @@ const alignRow = (values: readonly string[], widths: readonly number[]): string 
     .join("  ")
     .trimEnd();
 
-// Rows as aligned text, each column as wide as its widest cell.
-export const renderRows = (rows: readonly (readonly string[])[]): string => {
-  const widths = columnWidths(rows[0] ?? [], rows);
-  return rows.map((row) => alignRow(row, widths)).join("\n");
-};
-
 // The table as aligned text: a header line, then one line per row.
-export const renderTable = ({ headers, rows }: Table): string => renderRows([headers, ...rows]);
+export const renderTable = ({ headers, rows }: Table): string => {
+  const widths = columnWidths(headers, rows);
+  return [headers, ...rows].map((row) => alignRow(row, widths)).join("\n");
+};
 
 // The reply as plain lines: its text, then its table aligned as the CLI prints one.
 export const replyText = ({ text, table }: Reply): string =>
