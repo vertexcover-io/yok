@@ -400,7 +400,12 @@ describe("read-only sessions.db", () => {
     await link(writer, "s1", "r-7");
     await writer.save(
       "s1",
-      say([message(1, "50%_off price"), message(2, "50Xoff"), message(3, "intro\na Value here")]),
+      say([
+        message(1, "50%_off price"),
+        message(2, "50Xoff"),
+        message(3, "intro\na Value here"),
+        message(4, "the text it wrote"),
+      ]),
       "C",
     );
     await link(writer, "s9", "r-8");
@@ -425,6 +430,9 @@ describe("read-only sessions.db", () => {
       { sessionId: "s1", at: at(3), role: "user", line: "a Value here" },
     ]);
     expect(await store.search("r-7", "50", 1)).toHaveLength(1);
+    expect(await store.search("r-7", "text", 1)).toEqual([
+      { sessionId: "s1", at: at(4), role: "user", line: "the text it wrote" },
+    ]);
     expect(store.linkLog({ id: "s2", runId: "r-7", agent: "claude" })).rejects.toThrow("readonly");
     await store.close();
     expect(pragmas()).toEqual(before);

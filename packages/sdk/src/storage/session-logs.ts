@@ -318,8 +318,8 @@ export const messageText = (content: JsonValue | null): string | null => {
   return parsed.success ? parsed.data.value : null;
 };
 
-// The line of a message that holds the words, cut short; null when LIKE matched only the JSON
-// around the words. LIKE matches ASCII letters in either case, so this does too.
+// The line of a message that holds the words, cut short; null when the words span two lines or
+// the entry is not text. LIKE matches ASCII letters in either case, so this does too.
 const matchingLine = (text: string, words: string): string | null => {
   const wanted = words.toLowerCase();
   const line = text.split("\n").find((candidate) => candidate.toLowerCase().includes(wanted));
@@ -346,7 +346,7 @@ const searchIn = (
       and(
         eq(tables.sessions.runId, runId),
         eq(tables.sessionEntries.msgType, "message"),
-        sql`${tables.sessionEntries.content} like ${likePattern(words)} escape '\\'`,
+        sql`json_extract(${tables.sessionEntries.content}, '$.value') like ${likePattern(words)} escape '\\'`,
       ),
     )
     .orderBy(asc(tables.sessionEntries.timestamp))
