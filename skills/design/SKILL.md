@@ -24,6 +24,9 @@ references:
   design-doc:
     path: references/design-doc.md
     description: The one-page design.md format, its caps, and the diagram it may draw.
+  screen-search:
+    path: references/screen-search.md
+    description: How a search agent finds the existing screens that could show one design, by layout and job, not by words.
 ---
 
 # Design
@@ -83,9 +86,29 @@ Read the two references with `yok orchestrate skill ref design.coverage` and
      answers. When the task goes against one, that conflict is a question.
    - when the repo has fewer than 3 examples of the pattern this needs, one **research** agent
      for prior art, known failure modes and current API facts, with source URLs.
+   - when `design/INDEX.md` exists or the task asks for new or changed screens, one read-only
+     **screen search** agent per screen: per `INDEX.md` row, else per screen the task describes.
+     Give each the frame's path (or the screen's description), the repo, and the instruction to
+     read `yok orchestrate skill ref design.screen-search` and follow it. Do this on every such
+     run, whether or not the task names an existing screen; the task's words are not how a match
+     is found.
 5. While they run, start `design.md` per `references/design-doc.md` with `status: draft` and the
    problem as you understand it, so nothing lives only in the conversation.
 6. The agents locate; you read. Open every file a decision will turn on.
+7. **Decide each searched screen: reuse, extend or build new.** Open the search's top
+   candidates and weigh each against a new screen. Choose **reuse** (configure it as is) or
+   **extend** (add a mode or state) only when it is clearly less work and less risk; when the
+   costs are close, or adapting would change the screen's job or put its other users at risk,
+   choose **new**. The search is built to find a match, so a high score is not a reason to
+   reuse. For "new", the closest candidate is still the one shown.
+8. **Picture each decision.** Read the project's instructions for this stage with
+   `yok orchestrate skill extension design` (in a run, the extension path on the stage's card).
+   When they say how to start the app and reach a screen, open the named existing screen and
+   save a screenshot to `.yok/RUN/artifacts/design/reuse/SCREEN.png`, where SCREEN is the
+   screen's name in kebab case. When they give no way, or the screen cannot be opened, take no
+   screenshot and say why in the entry. Write each decision into `design.md`'s
+   `Screen reuse` block per `references/design-doc.md`, and add it to the decision tree: open
+   for step 3, or `inferred` and tagged *(agent)* when the interaction policy is off.
 
 If the task holds several subsystems that ship on their own, say so now and ask which one to
 design first. Design one.
@@ -94,10 +117,11 @@ design first. Design one.
 one obvious edit · no new behavior a user or caller sees · nothing stored or shared changes.
 Then there is no shape to approve. Write `design.md` with `Problem`, `Approach` and
 `Done when`, set `status: approved` and `route: atomic` in the front matter, tell the
-user in one line why it is atomic, and go to step 8. A doubt means the full route.
+user in one line why it is atomic, and go to step 8 (Finish). A doubt means the full route.
 
 **Done when:** you can state the problem, who has it, the outcome they want, and what exists in
-the code today, each cited or labeled an assumption.
+the code today, each cited or labeled an assumption, and every searched screen has a
+`Screen reuse` entry.
 
 ## Step 2 — Map what is unknown
 
@@ -132,6 +156,10 @@ Asking mechanics:
   description.
 - Use an option's `preview` when a choice is faster judged by seeing.
 - Ask open-ended only when you cannot write 2-4 distinct, plausible options.
+- Put each `Screen reuse` decision to the user, one question per screen, the stage's choice
+  first as `(Recommended)`, with the frame's and the screenshot's paths in the question so the
+  user can open them side by side. When the user's answer or a review comment changes one,
+  change its entry: the decision, the reason and the adjustment list.
 - A decision with little impact gets no question. Decide it, mark it `inferred` in the tree,
   and write it as a `Decisions` line tagged *(agent)*.
 
@@ -203,7 +231,7 @@ entry in a `[review]` message, or the user typing approve, is the approval; repl
 comment as `answered`. Outside a run, ask with `AskUserQuestion`: header `Approve?`, options
 `Approve the design (Recommended)` and `Revise`.
 
-If `await-approval` says the design was approved automatically, go to step 8.
+If `await-approval` says the design was approved automatically, go to step 8 (Finish).
 
 A revision is not an approval: apply it to `design.md`, re-check steps 5 and 6, show what
 changed and ask again. When the same decision is revised twice, stop and ask about that decision

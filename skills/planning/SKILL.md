@@ -148,6 +148,8 @@ These rules bind every step:
   mapping: every element the frame shows, the existing component that draws it with its file or
   the new one the step creates, and whether it is reused, extended or new. Step 1's sweep supplies
   the components.
+- **Follow `design.md`'s `Screen reuse` block.** Reuse or extend exactly the screens it names,
+  with the adjustments it lists, and build new only the screens it marks new.
 - **Every spec rule gets a pointer.** A step that builds a surface `design/spec.md` governs
   names the parts that hold its rules on its Spec line, `design/spec.md — PART · PART`, in the
   spec's own words. The rule text stays in spec.md. A rule about a screen, viewport or state no
@@ -167,7 +169,8 @@ outcome has a home, and no `ask:` home is left.
 
 **Self-review.** Each check is a lookup. Fix what fails:
 
-- **Inputs.** Every decision in `design.md` appears in a step · every correction in
+- **Inputs.** Every decision in `design.md` appears in a step · every `Screen reuse` entry is
+  built as it decides · every correction in
   `## Decisions` is applied in `design.md` · every point of its `Approach` is built by a phase · every `Done
   when` check is the source of an outcome · every row in `## ADRs` points to an
   active ADR · every path in `## Project Docs` exists.
