@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SESSION_MIGRATIONS } from "./db.ts";
+import { openDatabase, SESSION_MIGRATIONS } from "./db.ts";
 import type { ISessionStore, SessionRowsInput } from "./session-store.ts";
 import { memorySessionStore, openSessionStore, openStorage } from "./storage.ts";
 
@@ -197,6 +197,25 @@ describe("session store", () => {
     ]);
   });
 
+  test("SC1: each save raises the session's revision by one, a save that only adds a call's token count included, while end and reopen leave it", async () => {
+    const store = memorySessionStore();
+    await link(store);
+    const revision = async () => (await store.listForRun("r1"))[0]?.revision;
+    expect(await revision()).toBe(0);
+
+    const rows = sessionRows();
+    const uncounted = { ...rows, responses: rows.responses.map(({ tokens: _, ...r }) => r) };
+    await store.save("s1", uncounted, "C1");
+    expect(await revision()).toBe(1);
+    await store.save("s1", rows, "C2");
+    expect(await revision()).toBe(2);
+    expect((await store.readLog("r1", "s1"))?.responses[0]?.tokens).toEqual(tokens(3));
+
+    await store.end("s1");
+    await store.reopen("s1");
+    expect(await revision()).toBe(2);
+  });
+
   test("SC7: 500 entries saved at once all read back, and a batch with one bad row stores none of its rows and keeps the cursor", async () => {
     const store = memorySessionStore();
     await link(store);
@@ -345,6 +364,30 @@ describe("sessions.db", () => {
     const storage = openStorage(third);
     await storage.close();
     expect(await Bun.file(join(third, "sessions.db")).exists()).toBe(false);
+  });
+
+  test("SC2: a sessions.db written before the revision column opens with its session at revision 0 and every other field kept", async () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const old = openDatabase(join(home, "sessions.db"), SESSION_MIGRATIONS.slice(0, 1));
+    old.run(
+      "INSERT INTO sessions (session_id, run_id, agent, status, title, last_message_at, created_at) VALUES ('s1', 'r1', 'claude', 'ended', 'Old', ?, ?)",
+      [at(4), at(1)],
+    );
+    old.close();
+
+    const store = openSessionStore(home);
+    const [session] = await store.listForRun("r1");
+    await store.close();
+    expect(session).toMatchObject({
+      id: "s1",
+      agent: "claude",
+      status: "ended",
+      title: "Old",
+      lastMessageAt: at(4),
+      createdAt: at(1),
+      revision: 0,
+    });
   });
 
   test("SC10: the schema refuses an unknown agent, status, entry type or role", async () => {

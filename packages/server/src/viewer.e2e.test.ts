@@ -2704,6 +2704,31 @@ describe("sessions tab in a browser", () => {
     expect(detail(SECOND).length).toBe(settled);
   }, 40000);
 
+  test("SC3: an open live session fetches its log again and shows the tokens when a save adds only a call's token count", async () => {
+    const reply = [{ ...say("s2-say", "agent", "there are 7"), responseId: "call-1" }];
+    const env = await start((sessions) =>
+      logged(sessions, SECOND, reply, { responses: [{ id: "call-1", agentId: "main" }] }),
+    );
+    const detail = () => env.requests.filter((r) => r === `/api/runs/r1/sessions/${SECOND}`);
+    await openTab(env);
+    await goTo(SECOND);
+    await waitPanel("there are 7");
+    expect(await text("#ses-s2-say")).not.toContain("out");
+    const before = detail().length;
+
+    const tokens = { input: 10, output: 42, cacheRead: 100, cacheWrite: 0, thinking: 0 };
+    await env.sessions.save(
+      SECOND,
+      { ...rowsOf(reply), responses: [{ id: "call-1", agentId: "main", tokens }] },
+      "cursor-tokens",
+    );
+    await until(
+      `document.querySelector("#ses-s2-say")?.innerText.includes("110 in · 42 out")`,
+      4500,
+    );
+    expect(detail().length).toBeGreaterThan(before);
+  }, 30000);
+
   test("SC22: with every log ended each detail is requested once, and a tab left fetches nothing more", async () => {
     const ended = await start(async (sessions) => {
       await standard(sessions);

@@ -32,6 +32,7 @@ const updateSession = (tx: Tx, sessionId: string, rows: SessionRowsInput, cursor
     .set({
       ...definedOnly(facts),
       cursor,
+      revision: sql`${tables.sessions.revision} + 1`,
       // the first read's start stands; later reads only move last_message_at
       startedAt: sql`coalesce(${tables.sessions.startedAt}, ${startedAt ?? null})`,
     })

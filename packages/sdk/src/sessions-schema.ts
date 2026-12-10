@@ -75,6 +75,8 @@ export const sessions = sqliteTable(
     // why the session has no token counts, as for a Codex too old to record them
     tokensUnavailable: text("tokens_unavailable"),
     createdAt: text("created_at").notNull(),
+    // raised by every save, so a change to any detail changes the session's summary
+    revision: integer("revision").notNull().default(0),
   },
   (t) => [
     index("sessions_run").on(t.runId),
