@@ -102,7 +102,7 @@ const toRunRef = (run: WorkflowRun, name: string): Result<RunRef> => {
 
 // yok run saves the folder it started in, which can be a linked worktree or a multi-layout
 // sub-repo, so a run belongs to the root its own folder resolves to.
-export const belongsTo = async (run: WorkflowRun, root: string): Promise<boolean> => {
+export const belongsTo = async (run: Pick<WorkflowRun, "cwd">, root: string): Promise<boolean> => {
   if (run.cwd === root) return true;
   const runRoot = await findRoot(run.cwd);
   return runRoot.ok && runRoot.value === root;

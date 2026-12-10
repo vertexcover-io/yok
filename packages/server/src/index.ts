@@ -39,6 +39,7 @@ export {
   renderDoctorTable,
   renderProjects,
   renderRuns,
+  renderTable,
   startError,
 } from "./render.ts";
 export {

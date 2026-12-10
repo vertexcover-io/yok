@@ -3,6 +3,7 @@ import { Command, type CommandUnknownOpts } from "@commander-js/extra-typings";
 import { isWorkflowFile } from "@yok/core";
 import {
   createGit,
+  findRoot,
   type ILogger,
   type JsonObject,
   POLICY_NAMES,
@@ -12,8 +13,8 @@ import {
   spawnInteractive,
   yokHome,
 } from "@yok/sdk";
-import { isCompiled, parsePolicyFlags, VERSION, withStorage } from "@yok/sdk/internal";
-import { folderSlug, type RunPick, startError } from "@yok/server";
+import { belongsTo, isCompiled, parsePolicyFlags, VERSION, withStorage } from "@yok/sdk/internal";
+import { folderSlug, type RunPick, renderTable, startError } from "@yok/server";
 import type { YokClient } from "@yok/server/client";
 import {
   apiErrorText,
@@ -89,13 +90,13 @@ const printRemoteRun = ({ run, view }: StartedRun): void => console.log(`${run.i
 type RunFlags = Readonly<{ runId?: string; project?: string }>;
 
 // The run as the server is asked for it, or a bare name, which only this checkout's runs can
-// resolve, together with any --run-id. Otherwise --run-id wins over a name.
+// resolve, together with any --run-id. Otherwise --run-id wins over a name. null: no run given.
 export const runPick = (
   name: string | undefined,
   flags: RunFlags,
   env: Readonly<Record<string, string | undefined>>,
   remote: boolean,
-): Result<RunPick | string> => {
+): Result<RunPick | string | null> => {
   if (name !== undefined && flags.project === undefined && !remote) {
     return { ok: true, value: name };
   }
@@ -103,7 +104,7 @@ export const runPick = (
   const sessionRun = name === undefined && !remote ? env.YOK_RUN_ID || undefined : undefined;
   const id = flags.runId ?? sessionRun;
   if (id !== undefined) return { ok: true, value: { id } };
-  if (name === undefined) return { ok: false, error: "no run: pass a run name or --run-id" };
+  if (name === undefined) return { ok: true, value: null };
   if (flags.project !== undefined) return { ok: true, value: { project: flags.project, name } };
   return { ok: false, error: PROJECT_REQUIRED };
 };
@@ -269,10 +270,146 @@ type RelaunchFlags = Readonly<{
   open: boolean;
 }>;
 
+type Relaunch = "resume" | "retry";
+
+// What each command can bring back: retry only a failed run, resume any whose session is over.
+const CHOICE_STATUSES: Readonly<Record<Relaunch, string>> = {
+  resume: "completed,failed,cancelled,gone",
+  retry: "failed",
+};
+const CHOICES_SHOWN = 10;
+
+// Only what the list shows and filters on: GET /runs's JSON type is looser than ListedRun.
+export type RunChoice = Readonly<{
+  id: string;
+  name: string | null;
+  workflow: string;
+  status: string;
+  startedAt: string;
+  cwd: string;
+  project: string | null;
+}>;
+
+// Where the list came from: this checkout when neither is set, one project, or with --remote
+// and no project, every project.
+export type ChoiceScope = Readonly<{ remote: boolean; project: string | undefined }>;
+
+const AGE_UNITS = [
+  ["day", 86_400],
+  ["hour", 3_600],
+  ["minute", 60],
+] as const;
+
+// "2 hours ago", "1 day ago"; under a minute, "just now".
+export const timeAgo = (iso: string, now: Date): string => {
+  const seconds = Math.floor((now.getTime() - Date.parse(iso)) / 1000);
+  const unit = AGE_UNITS.find(([, size]) => seconds >= size);
+  if (unit === undefined) return "just now";
+  const [label, size] = unit;
+  const count = Math.floor(seconds / size);
+  return `${count} ${label}${count === 1 ? "" : "s"} ago`;
+};
+
+// The flags that find a listed run again by its name: a bare name resolves only in this checkout.
+const listNameFlags = ({ remote, project }: ChoiceScope): readonly string[] => {
+  const where = remote ? ["--remote"] : [];
+  if (project !== undefined) return [...where, "--project", project];
+  return remote ? [...where, "--project", "PROJECT"] : [];
+};
+
+const describePlace = ({ remote, project }: ChoiceScope): string => {
+  if (project !== undefined) return ` in project ${project}`;
+  return remote ? "" : " in this repo";
+};
+
+// A list across every remote project names each run's project; any other list is one place.
+const showsProject = ({ remote, project }: ChoiceScope): boolean => remote && project === undefined;
+
+// yok ls's column names, led by the id as there.
+const choiceHeaders = (scope: ChoiceScope): readonly string[] => [
+  "ID",
+  "NAME",
+  "STATUS",
+  ...(showsProject(scope) ? ["PROJECT"] : []),
+  "WORKFLOW",
+  "STARTED",
+];
+
+const formatChoice = (run: RunChoice, scope: ChoiceScope, now: Date): readonly string[] => [
+  run.id,
+  run.name ?? "-",
+  run.status,
+  ...(showsProject(scope) ? [run.project ?? "-"] : []),
+  run.workflow,
+  timeAgo(run.startedAt, now),
+];
+
+// What yok resume or yok retry prints when it is given no run: the runs it can act on, then the
+// command that acts on one, by its id first, since two listed runs can share a name.
+export const renderRunChoices = (
+  action: Relaunch,
+  runs: readonly RunChoice[],
+  scope: ChoiceScope,
+  now: Date,
+): string => {
+  const noun = action === "retry" ? "failed runs" : "runs";
+  if (runs.length === 0) return `no ${noun} to ${action}${describePlace(scope)}`;
+  const cli = isCompiled ? "yok" : "yok-dev";
+  const byName = [cli, action, ...listNameFlags(scope), "NAME"].join(" ");
+  const byId = [cli, action, ...(scope.remote ? ["--remote"] : []), "--run-id", "ID"].join(" ");
+  const table = renderTable({
+    headers: choiceHeaders(scope),
+    rows: runs.map((run) => formatChoice(run, scope, now)),
+  });
+  return [
+    `No run given. Recent runs you can ${action}:`,
+    "",
+    ...table.split("\n").map((line) => `  ${line}`),
+    "",
+    `${action === "resume" ? "Resume" : "Retry"} one with: ${byId}  (or: ${byName})`,
+  ].join("\n");
+};
+
+// The runs a bare name finds from this checkout, decided as yok resume NAME decides it.
+const keepCheckoutRuns = async (
+  runs: readonly RunChoice[],
+  root: string,
+): Promise<readonly RunChoice[]> => {
+  const owned = await Promise.all(runs.map((run) => belongsTo(run, root)));
+  return runs.filter((_run, index) => owned[index]);
+};
+
+// No run given: list the runs this command can act on, on stderr, and exit 1 as a usage error
+// does, since nothing was relaunched. A checkout's runs are filtered here, not by the server's
+// project, so runs started in a linked worktree are listed too. A gated remote server relaunches
+// a run only for its owner, so GET /me names the caller and only its runs and unowned ones stay;
+// both filters run after the server's cut, so they ask for every match.
+const listRunChoices = async (action: Relaunch, scope: ChoiceScope): Promise<void> => {
+  const { remote, project } = scope;
+  const root = remote || project !== undefined ? null : await findRoot(process.cwd());
+  if (root !== null && !root.ok) return fail(root.error);
+  const client = await resolveClient(remote, "stop");
+  const me = remote ? await client.me() : null;
+  if (me !== null && !me.ok) return fail(apiErrorText(me.error));
+  const caller = me?.value.user?.id ?? null;
+  const listed = await client.runs({
+    status: CHOICE_STATUSES[action],
+    ...(root === null && caller === null ? { limit: String(CHOICES_SHOWN) } : { all: "true" }),
+    ...(project === undefined ? {} : { project }),
+  });
+  if (!listed.ok) return fail(apiErrorText(listed.error));
+  const actionable =
+    caller === null
+      ? listed.value.runs
+      : listed.value.runs.filter((run) => [null, caller].includes(run.startedBy?.user ?? null));
+  const runs = root === null ? actionable : await keepCheckoutRuns(actionable, root.value);
+  fail(renderRunChoices(action, runs.slice(0, CHOICES_SHOWN), scope, new Date()));
+};
+
 // Starts a new agent session on a run that has none: resume as it stopped, or retry its failed
 // steps first. The server loads the run's env and runs the doctor, as it does for yok run.
 const relaunch = async (
-  action: "resume" | "retry",
+  action: Relaunch,
   name: string | undefined,
   opts: RelaunchFlags,
   command: CommandUnknownOpts,
@@ -281,6 +418,7 @@ const relaunch = async (
   const remote = isRemote(command);
   const typed = runPick(name, opts, process.env, remote);
   if (!typed.ok) return fail(typed.error);
+  if (typed.value === null) return listRunChoices(action, { remote, project: opts.project });
   // An id goes to the server as it is: one that never ran orchestrate init has no folder here,
   // and the server says how to start it again.
   const pick =
@@ -303,9 +441,12 @@ const relaunch = async (
 export const resumeCommand = () =>
   new Command("resume")
     .description("Bring back a run whose agent session is gone, after a reboot or a crash")
-    .argument("[name]", "run name in this repo (default: $YOK_RUN_ID)")
+    .argument("[name]", "run name in this repo (default: $YOK_RUN_ID, else list runs to resume)")
     .option("--run-id <id>", "resume by run id instead of name")
-    .option("--project <name>", "project the named run is in (required with --remote)")
+    .option(
+      "--project <name>",
+      "project the named run is in (required with --remote when naming a run)",
+    )
     .option("--no-attach", "do not attach to the session's terminal once it starts")
     .option("--no-open", "do not open the run's page in the browser")
     .action((name, opts, command) => relaunch("resume", name, opts, command));
@@ -313,9 +454,12 @@ export const resumeCommand = () =>
 export const retryCommand = () =>
   new Command("retry")
     .description("Bring back a failed run from the step that failed, in a new agent session")
-    .argument("[name]", "run name in this repo (default: $YOK_RUN_ID)")
+    .argument("[name]", "run name in this repo (default: $YOK_RUN_ID, else list failed runs)")
     .option("--run-id <id>", "retry by run id instead of name")
-    .option("--project <name>", "project the named run is in (required with --remote)")
+    .option(
+      "--project <name>",
+      "project the named run is in (required with --remote when naming a run)",
+    )
     .option("--answered", "retry a step that failed waiting on a person, once it is dealt with")
     .option("--no-attach", "do not attach to the session's terminal once it starts")
     .option("--no-open", "do not open the run's page in the browser")
