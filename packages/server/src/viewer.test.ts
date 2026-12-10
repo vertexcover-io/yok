@@ -20,6 +20,7 @@ import {
   type AuditResultEvent,
   memorySessionStore,
   memoryStorage,
+  type SessionDetail,
   TEST_AUDIT_METRICS,
   VERSION,
 } from "@yok/sdk/internal";
@@ -52,7 +53,13 @@ import {
   trendRange,
 } from "./page-shared.ts";
 import { folderSlug } from "./protocol.ts";
-import { editorCommand, listArtifacts, resolveArtifactPath, viewerRoutes } from "./viewer.ts";
+import {
+  editorCommand,
+  listArtifacts,
+  renderSessionText,
+  resolveArtifactPath,
+  viewerRoutes,
+} from "./viewer.ts";
 
 const tempDir = (prefix: string): string =>
   realpathSync(mkdtempSync(join(tmpdir(), `yok-${prefix}-`)));
@@ -172,13 +179,14 @@ const setup = async (screen?: string, alive = true, namedId = "r-named") => {
   const { host, calls } = fakeHost(screen ?? "", alive);
   const now = () => new Date("2026-01-01T00:00:00.000Z");
   const opened: { file: string; line: number | null }[] = [];
+  const sessions = memorySessionStore();
   const app = viewerRoutes({
     log: noopLogger,
     providerFor: () => claudeOver(host),
     host,
     now,
     storage,
-    sessions: memorySessionStore(),
+    sessions,
     stopping: new AbortController().signal,
     openInEditor: (target) => {
       opened.push(target);
@@ -197,6 +205,7 @@ const setup = async (screen?: string, alive = true, namedId = "r-named") => {
     namedId,
     cwd,
     storage,
+    sessions,
     app,
     get,
     post,
@@ -780,6 +789,93 @@ describe("run stream", () => {
       await sse.close();
     }
   }, 10000);
+});
+
+describe("session message html", () => {
+  const message = (id: string, value: string): SessionDetail["entries"][number] => ({
+    id,
+    lineUuid: id,
+    subIndex: 0,
+    agentId: "main",
+    lineNumber: 1,
+    timestamp: null,
+    msgType: "message",
+    subType: null,
+    role: "agent",
+    responseId: null,
+    parentUuid: null,
+    model: null,
+    content: { type: "text", value },
+    details: null,
+    sourceSchemaVersion: 1,
+  });
+
+  test("SC4: a message is rendered once while its text stays the same, and again only when its text changes", () => {
+    const render = spyOn(core, "renderMarkdown");
+    try {
+      const cache = new Map();
+      const first = renderSessionText([message("a", "**one**"), message("b", "two")], cache);
+      expect(render).toHaveBeenCalledTimes(2);
+      expect(renderSessionText([message("a", "**one**"), message("b", "two")], cache)).toEqual(
+        first,
+      );
+      expect(render).toHaveBeenCalledTimes(2);
+
+      const changed = renderSessionText([message("a", "**one**"), message("b", "*two*")], cache);
+      expect(render).toHaveBeenCalledTimes(3);
+      expect(render).toHaveBeenLastCalledWith("*two*");
+      expect(changed.a).toBe(first.a);
+      expect(changed.b).toContain("<em>two</em>");
+    } finally {
+      render.mockRestore();
+    }
+  });
+
+  test("SC5: past its limit the cache drops the least recently used message, and one log longer than the limit still renders whole", () => {
+    const cache = new Map();
+    renderSessionText([message("a", "A"), message("b", "B")], cache, 2);
+    renderSessionText([message("a", "A")], cache, 2);
+    renderSessionText([message("c", "C")], cache, 2);
+    expect([...cache.keys()].sort()).toEqual(["a", "c"]);
+
+    const whole = renderSessionText(
+      [message("x", "X"), message("y", "Y"), message("z", "Z")],
+      new Map(),
+      2,
+    );
+    expect(Object.keys(whole)).toEqual(["x", "y", "z"]);
+  });
+
+  test("SC6: the html route renders only the message saved since its last request", async () => {
+    const { get, sessions } = await setup();
+    const rows = (entries: readonly SessionDetail["entries"][number][]) => ({
+      log: {},
+      entries,
+      raw: [],
+      toolCalls: [],
+      toolResults: [],
+      responses: [],
+      subagents: [],
+    });
+    const first = [message("sc6-a", "first"), message("sc6-b", "second")];
+    await sessions.linkLog({ id: "sc6", runId: "r-named", agent: "claude" });
+    await sessions.save("sc6", rows(first), "c1");
+    const html = async () =>
+      ((await (await get("/runs/r-named/sessions/sc6/html")).json()) as { html: object }).html;
+    const render = spyOn(core, "renderMarkdown");
+    try {
+      expect(Object.keys(await html())).toEqual(["sc6-a", "sc6-b"]);
+      const rendered = render.mock.calls.length;
+      await html();
+      expect(render).toHaveBeenCalledTimes(rendered);
+
+      await sessions.save("sc6", rows([...first, message("sc6-c", "third")]), "c2");
+      expect(Object.keys(await html())).toEqual(["sc6-a", "sc6-b", "sc6-c"]);
+      expect(render).toHaveBeenCalledTimes(rendered + 1);
+    } finally {
+      render.mockRestore();
+    }
+  });
 });
 
 describe("agent status on the stream", () => {

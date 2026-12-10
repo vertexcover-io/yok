@@ -285,17 +285,49 @@ type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 // a session entry's content when it is text, the only kind the Sessions tab renders as markdown
 const TextContentSchema = z.object({ type: z.literal("text"), value: z.string() });
 
+// a message's rendered HTML, with the text it was rendered from
+type RenderedText = Readonly<{ text: string; html: string }>;
+// how many messages' HTML the cache keeps across every viewer; the least recently used go first
+const SESSION_HTML_LIMIT = 50_000;
+const sessionHtml = new Map<string, RenderedText>();
+
+// A Map iterates in insertion order, so moving a hit to the end makes the first keys the least
+// recently used.
+const cachedRender = (cache: Map<string, RenderedText>, id: string, text: string): string => {
+  const hit = cache.get(id);
+  cache.delete(id);
+  const html = hit?.text === text ? hit.html : renderMarkdown(text);
+  cache.set(id, { text, html });
+  return html;
+};
+
+const evictOldest = (cache: Map<string, RenderedText>, limit: number): void => {
+  for (const id of cache.keys()) {
+    if (cache.size <= limit) return;
+    cache.delete(id);
+  }
+};
+
 // Every message text in a session log as HTML, by entry id, so the Sessions tab shows the agent's
-// and the person's words through the renderer the document pane uses (ADR 0029).
-const renderSessionText = (entries: SessionDetail["entries"]): Record<string, string> =>
-  Object.fromEntries(
+// and the person's words through the renderer the document pane uses (ADR 0029). A message is
+// rendered once: a live session's refreshes render only what arrived since the last one.
+export const renderSessionText = (
+  entries: SessionDetail["entries"],
+  cache: Map<string, RenderedText> = sessionHtml,
+  limit: number = SESSION_HTML_LIMIT,
+): Record<string, string> => {
+  const html = Object.fromEntries(
     entries.flatMap((entry) => {
       const content = TextContentSchema.safeParse(entry.content);
       return entry.msgType === "message" && content.success
-        ? [[entry.id, renderMarkdown(content.data.value)] as const]
+        ? [[entry.id, cachedRender(cache, entry.id, content.data.value)] as const]
         : [];
     }),
   );
+  // after the whole log, so a log longer than the limit never evicts its own messages mid-render
+  evictOldest(cache, limit);
+  return html;
+};
 
 const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   const abs = resolveArtifactPath(page.runDir, entry.path);
