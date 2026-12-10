@@ -353,6 +353,39 @@ describe("readSession on the line shapes Claude Code writes", () => {
     ]);
   });
 
+  test("a question's result keeps the person's answers by question, with their notes; another result keeps none", async () => {
+    const questions = [
+      { question: "Which parts?", options: [{ label: "Server" }, { label: "Viewer" }] },
+      { question: "How tested?", options: [{ label: "E2E" }] },
+    ];
+    const asked = said(1, "user", [{ type: "tool_result", tool_use_id: "t1", content: "text" }], {
+      toolUseResult: {
+        questions,
+        answers: { "Which parts?": ["Server", "Viewer"], "How tested?": "In Chromium, please" },
+        annotations: { "How tested?": { notes: "headless", preview: "x" }, "Which parts?": {} },
+      },
+    });
+    const refused = said(2, "user", [{ type: "tool_result", tool_use_id: "t2", content: "no" }], {
+      toolUseResult: "User rejected tool use",
+    });
+    const { rows } = await logOf([asked, refused]);
+    const [answered, other] = rows.entries
+      .filter((e) => e.msgType === "toolResult")
+      .map((e) => e.details);
+    expect(answered).toMatchObject({
+      callId: "t1",
+      metadata: {
+        type: "answers",
+        answers: {
+          "Which parts?": { answer: ["Server", "Viewer"] },
+          "How tested?": { answer: "In Chromium, please", notes: "headless" },
+        },
+      },
+    });
+    expect(other).toMatchObject({ callId: "t2" });
+    expect(other).not.toHaveProperty("metadata");
+  });
+
   test("the title is the person's custom title, else the latest AI title", async () => {
     const ai = (aiTitle: string) => JSON.stringify({ type: "ai-title", aiTitle, sessionId: ID });
     const onlyAi = await logOf([ai("first"), said(2, "user", "hi"), ai("second")]);

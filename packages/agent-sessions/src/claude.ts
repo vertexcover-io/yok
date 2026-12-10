@@ -708,6 +708,25 @@ const wroteMetadataFor = (toolUseResult: unknown): ToolResultMetadata | undefine
   };
 };
 
+// AskUserQuestion's result: the questions, the answer to each by its text, and any notes or picked
+// preview the person added.
+const AskedResultSchema = z.looseObject({
+  questions: z.array(z.unknown()),
+  answers: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+  annotations: z.record(z.string(), z.looseObject({ notes: z.string().optional() })).optional(),
+});
+
+const answersMetadataFor = (toolUseResult: unknown): ToolResultMetadata | undefined => {
+  const parsed = AskedResultSchema.safeParse(toolUseResult);
+  if (!parsed.success) return undefined;
+  const { answers, annotations = {} } = parsed.data;
+  const withNotes = Object.entries(answers).map(([question, answer]) => {
+    const notes = annotations[question]?.notes;
+    return [question, notes ? { answer, notes } : { answer }] as const;
+  });
+  return { type: "answers", answers: Object.fromEntries(withNotes) };
+};
+
 type BlockContext = {
   readonly line: Record<string, unknown>;
   readonly role: ReturnType<typeof roleFor>;
@@ -808,7 +827,7 @@ const handleContentBlock = (block: unknown, ctx: BlockContext): NormalizedMessag
           callId,
           output: block.content,
           status,
-          metadata: wroteMetadataFor(line.toolUseResult),
+          metadata: wroteMetadataFor(line.toolUseResult) ?? answersMetadataFor(line.toolUseResult),
         },
       });
     }
