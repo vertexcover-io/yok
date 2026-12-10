@@ -308,6 +308,7 @@ describe("viewer in a browser", () => {
         log: noopLogger,
         now: () => new Date(),
         storage,
+        sessions: memorySessionStore(),
         stopping: new AbortController().signal,
         openInEditor: (target) => {
           opened.push(target);
@@ -440,6 +441,114 @@ describe("viewer in a browser", () => {
     );
     const [c1] = await storage.comments.list("r1");
     expect(c1?.thread.at(-1)).toMatchObject({ by: "agent", text: "Simpler to review." });
+  }, 30000);
+
+  test("SC9002: a markdown agent reply shows paragraphs, bold, code and a list with its long code line scrolling inside the card, and a person's comment keeps its line break", async () => {
+    const posted = await fetch(`${url}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        comments: [
+          { file: "artifacts/design.md", kind: "global", text: "first line\nsecond line" },
+        ],
+      }),
+    });
+    expect(posted.status).toBe(201);
+    const [comment] = await storage.comments.list("r1");
+    const text = `First paragraph.\n\nSecond with **bold** and \`code\`:\n\n- a\n- b\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\``;
+    await storage.comments.reply("r1", comment?.id ?? "", { status: "answered", text });
+    await page.goto(`${url}#artifacts/design.md`);
+    const reply = "#threads .card .msg.agent";
+    await until(`!!document.querySelector(${JSON.stringify(`${reply} pre`)})`);
+
+    // O12
+    const reads = (selector: string): Promise<unknown> =>
+      evaluate(
+        `[...document.querySelectorAll(${JSON.stringify(`${reply} ${selector}`)})].map((e) => e.innerText)`,
+      );
+    expect(await reads("p")).toHaveLength(2);
+    expect(await reads("strong")).toEqual(["bold"]);
+    expect(await reads("p code")).toEqual(["code"]);
+    expect(await reads("li")).toEqual(["a", "b"]);
+    // O13
+    expect(
+      await evaluate("document.querySelector('#threads .card .msg.user .msg-text').innerText"),
+    ).toBe("first line\nsecond line");
+    // O14
+    const pre = `document.querySelector(${JSON.stringify(`${reply} pre`)})`;
+    expect(await evaluate(`${pre}.scrollWidth > ${pre}.clientWidth`)).toBe(true);
+    expect(
+      await evaluate(
+        "document.querySelector('#threads .card').offsetWidth <= document.querySelector('#threads').clientWidth",
+      ),
+    ).toBe(true);
+  }, 30000);
+
+  test("SC9004: dragging the comments panel's edge widens it within 280px and 60% of the window, the width survives a reload in a narrower window, and a double-click resets it", async () => {
+    const width = (selector: string): string =>
+      `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`;
+    const untilWide = (px: number): Promise<void> =>
+      until(`Math.abs(${width(".threads")} - ${px}) <= 2`);
+    const grip = async (): Promise<Readonly<{ x: number; y: number }>> => {
+      const box = await page.locator("#threadsGrip").boundingBox({ timeout: 5000 });
+      if (box === null) throw new Error("#threadsGrip is not displayed");
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const dragTo = async (x: number): Promise<void> => {
+      const from = await grip();
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(x, from.y, { steps: 5 });
+      await page.mouse.up();
+    };
+    const dblclickGrip = async (): Promise<void> => {
+      const at = await grip();
+      await page.mouse.dblclick(at.x, at.y);
+    };
+    const docShown = "!!document.querySelector('#docRoot')";
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${url}#artifacts/design.md`);
+    await until(docShown);
+    await untilWide(360);
+    const docBefore = Number(await evaluate(width(".doc-pane")));
+
+    // O16
+    await dragTo((await grip()).x - 200);
+    await untilWide(560);
+    expect(Number(await evaluate(width(".doc-pane")))).toBeCloseTo(docBefore - 200, 0);
+    // O17
+    await page.reload();
+    await until(docShown);
+    await untilWide(560);
+    // O18
+    await dblclickGrip();
+    await untilWide(360);
+    await page.reload();
+    await until(docShown);
+    await untilWide(360);
+    // O19
+    await dragTo(0);
+    await untilWide(768);
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await page.reload();
+    await until(docShown);
+    await untilWide(600);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await untilWide(768);
+    await dragTo(1280);
+    await untilWide(280);
+    // O20
+    await dblclickGrip();
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await untilWide(320);
+    // O21
+    await page.setViewportSize({ width: 800, height: 800 });
+    await until("getComputedStyle(document.querySelector('#threadsGrip')).display === 'none'");
+    expect(
+      await evaluate(
+        "document.querySelector('.threads').getBoundingClientRect().top >= document.querySelector('.doc-pane').getBoundingClientRect().bottom",
+      ),
+    ).toBe(true);
   }, 30000);
 
   test("SC35: text selected inside an HTML artifact becomes a comment with an element path", async () => {
@@ -1079,6 +1188,7 @@ describe("runs page in a browser", () => {
         log: noopLogger,
         now: () => new Date(),
         storage,
+        sessions: memorySessionStore(),
         stopping: new AbortController().signal,
         openInEditor: () => ({ ok: true, value: null }),
       }).fetch,
@@ -1284,6 +1394,7 @@ describe("terminal tab in a browser", () => {
           log: noopLogger,
           now: () => new Date(),
           storage,
+          sessions: memorySessionStore(),
           stopping: new AbortController().signal,
           openInEditor: () => ({ ok: true, value: null }),
         }),
@@ -1623,6 +1734,7 @@ describe("resume and retry buttons in a browser", () => {
       log: noopLogger,
       now: () => new Date(),
       storage,
+      sessions: memorySessionStore(),
       openInEditor: () => ({ ok: true, value: null }),
       stopping: new AbortController().signal,
     });
@@ -2015,7 +2127,8 @@ describe("sessions tab in a browser", () => {
   const say = (id: string, role: "user" | "agent", value: string): EntryInput =>
     entry(id, { role, content: { type: "text", value } });
   const rowsOf = (entries: readonly EntryInput[]): SessionRowsInput => ({
-    log: {},
+    // as the copy loop does: the newest line's time, so a save changes the session's summary
+    log: { lastMessageAt: entries.at(-1)?.timestamp ?? undefined },
     entries,
     raw: [],
     toolCalls: [],
@@ -2129,7 +2242,7 @@ describe("sessions tab in a browser", () => {
     const app = new Hono()
       .use("/api/*", async (c, next) => {
         requests.push(c.req.path);
-        if (failList.on && c.req.path.endsWith("/sessions")) return c.text("boom", 500);
+        if (failList.on && c.req.path.includes("/sessions/")) return c.text("boom", 500);
         await next();
       })
       .route("/api", api)
@@ -2141,6 +2254,7 @@ describe("sessions tab in a browser", () => {
           log: noopLogger,
           now: () => new Date(),
           storage,
+          sessions,
           stopping: new AbortController().signal,
           openInEditor: () => ({ ok: true, value: null }),
         }),
@@ -2244,13 +2358,41 @@ describe("sessions tab in a browser", () => {
     expect(await text("#sesPanel")).toContain("[image]");
     expect(await count("#sesPanel [onclick]")).toBe(0);
     expect(await text("#sesPanel")).toContain("<b onclick=alert(1)>x</b>");
-    expect(await text("#sesPanel .ses-body pre")).toBe("const fenced = 1;");
-    expect(await text("#sesPanel .ses-body b")).toBe("bold");
+    expect((await text("#sesPanel .ses-body pre")).trim()).toBe("const fenced = 1;");
+    expect(await text("#sesPanel .ses-body strong")).toBe("bold");
     expect(await count(".ses-stage")).toBe(1);
     expect(await text(".ses-stage")).toContain("runs here, skill planning");
     const reply = await text("#ses-s2-two");
     expect(reply).toContain("Agent");
     expect(reply).toContain("▶ first line");
+  }, 30000);
+
+  test("SC9001: an agent message's heading, list, table and link render as those elements, an <img onerror> in it shows as text, and the link opens in a new tab", async () => {
+    const markdown =
+      "## Plan\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nSee [docs](https://example.com) and <img src=x onerror=alert(1)>";
+    const env = await start((sessions) =>
+      logged(sessions, SECOND, [say("s9-md", "agent", markdown)]),
+    );
+    await openTab(env);
+    await waitPanel("See docs");
+
+    // O8
+    expect(await text("#ses-s9-md h2")).toBe("Plan");
+    expect(await count("#ses-s9-md li")).toBe(2);
+    expect(
+      await evaluate(`[...document.querySelectorAll("#ses-s9-md td")].map((td) => td.innerText)`),
+    ).toEqual(["1", "2"]);
+    expect(await evaluate(`document.querySelector("#ses-s9-md a").getAttribute("href")`)).toBe(
+      "https://example.com",
+    );
+    // O9
+    expect(await count("#sesPanel [onerror]")).toBe(0);
+    expect(await text("#ses-s9-md")).toContain("<img src=x onerror=alert(1)>");
+
+    await page.context().route("https://example.com/**", (route) => route.fulfill({ body: "ok" }));
+    const viewer = page.url();
+    const [opened] = await Promise.all([page.waitForEvent("popup"), page.click("#ses-s9-md a")]);
+    expect([opened.url(), page.url()]).toEqual(["https://example.com/", viewer]);
   }, 30000);
 
   test("SC19, SC31: each kind of handed-in context folds under its own label, never as the person", async () => {
@@ -2491,18 +2633,21 @@ describe("sessions tab in a browser", () => {
     30000,
   );
 
-  test("SC21: a log keeps its search, tab and scroll; nothing matching says so; long logs page by 150", async () => {
+  test("SC21: a log keeps its search, tab and scroll; nothing matching says so; long logs page by 150; a message is searched past 12,000 characters", async () => {
     const env = await start(async (sessions) => {
       await standard(sessions);
       await logged(
         sessions,
         THIRD,
-        Array.from({ length: 400 }, (_, i) => say(`s3-${i}`, "agent", `reply ${i}`)),
+        Array.from({ length: 400 }, (_, i) =>
+          say(`s3-${i}`, "agent", i === 0 ? `${"x ".repeat(6001)}past-the-clip` : `reply ${i}`),
+        ),
       );
     });
     await page.setViewportSize({ width: 1280, height: 300 });
     await openTab(env);
     await waitPanel("I want you to run");
+    expect(await evaluate("document.querySelector('#sessionsPane').scrollTop")).toBe(0);
 
     await page.fill("#sesQ", "Tests");
     await until("document.querySelectorAll('#sesPanel .ses-rec').length === 1");
@@ -2533,6 +2678,8 @@ describe("sessions tab in a browser", () => {
     await page.click("#sesMore");
     expect(await count("#sesPanel .ses-rec")).toBe(300);
     expect(await text("#sesMore")).toBe("Show more (100 left)");
+    await page.fill("#sesQ", "past-the-clip");
+    await until("document.querySelectorAll('#sesPanel .ses-rec').length === 1");
   }, 30000);
 
   test("SC22: a live session fills in while open and keeps the search box; an ended one stops being fetched", async () => {
@@ -2557,7 +2704,7 @@ describe("sessions tab in a browser", () => {
     expect(detail(SECOND).length).toBe(settled);
   }, 40000);
 
-  test("SC22: with every log ended each detail is requested once, and leaving the tab stops the polling", async () => {
+  test("SC22: with every log ended each detail is requested once, and a tab left fetches nothing more", async () => {
     const ended = await start(async (sessions) => {
       await standard(sessions);
       await sessions.end(SECOND);
@@ -2603,22 +2750,61 @@ describe("sessions tab in a browser", () => {
     await waitPanel("copied-late", 8000);
   }, 30000);
 
-  test("SC22: a request that fails on the network does not stop the tab asking again", async () => {
+  test("SC22: a log fetch that fails on the network is tried again on the next change", async () => {
     const env = await start(standard);
-    await openTab(env, "r2");
-    await waitPanel("a few seconds after its agent starts");
     let aborted = 0;
-    await page.route("**/api/runs/r2/sessions", async (route) => {
+    await page.route("**/api/runs/r2/sessions/*", async (route) => {
       aborted += 1;
       await route.abort("connectionreset");
     });
+    await openTab(env, "r2");
+    await env.sessions.linkLog({ id: THIRD, runId: "r2", agent: "claude" });
+    await env.sessions.save(THIRD, rowsOf([say("s3-first", "agent", "first-try")]), "c-3");
     await until("document.querySelector('#sesPanel').innerText.includes('Could not load')", 8000);
-    await page.unroute("**/api/runs/r2/sessions");
+    await page.unroute("**/api/runs/r2/sessions/*");
     expect(aborted).toBeGreaterThan(0);
 
-    await env.sessions.linkLog({ id: THIRD, runId: "r2", agent: "claude" });
     await env.sessions.save(THIRD, rowsOf([say("s3-back", "agent", "back-online")]), "c-3");
     await waitPanel("back-online", 8000);
+  }, 30000);
+
+  test("SC9003: as records arrive an opened tool call stays open, a closed thinking block stays closed, the scroll holds, and a reader at the bottom stays there as the log passes 150 records", async () => {
+    await page.setViewportSize({ width: 1280, height: 300 });
+    const replies = Array.from({ length: 141 }, (_, i) => say(`s2-r${i}`, "agent", `reply ${i}`));
+    const env = await start((sessions) =>
+      logged(sessions, SECOND, [...SECOND_ENTRIES, ...replies]),
+    );
+    await openTab(env);
+    await waitPanel("reply 39");
+    await page.click("#sesToolsT");
+    await page.click("#ses-s2-call summary");
+    await page.click("#ses-s2-think summary");
+    await page.click("#ses-s2-think summary");
+    await evaluate("document.querySelector('#sessionsPane').scrollTop = 40");
+
+    await env.sessions.save(SECOND, rowsOf([say("s2-new1", "agent", "new-one")]), "cursor-2");
+    await waitPanel("new-one", 4000);
+    expect(
+      await evaluate(`[
+        document.querySelector('#ses-s2-call details').open,
+        document.querySelector('#ses-s2-think details').open,
+        document.querySelector('#sessionsPane').scrollTop,
+      ]`),
+    ).toEqual([true, false, 40]);
+
+    await evaluate(
+      "(() => { const p = document.querySelector('#sessionsPane'); p.scrollTop = p.scrollHeight; })()",
+    );
+    await env.sessions.save(SECOND, rowsOf([say("s2-new2", "agent", "new-two")]), "cursor-2");
+    await waitPanel("new-two", 4000);
+    expect(
+      await evaluate(`(() => {
+        const p = document.querySelector('#sessionsPane');
+        const pane = p.getBoundingClientRect();
+        const newest = document.querySelector('#ses-s2-new2').getBoundingClientRect();
+        return { atBottom: p.scrollHeight - p.scrollTop - p.clientHeight < 8, inView: newest.top >= pane.top && newest.bottom <= pane.bottom };
+      })()`),
+    ).toEqual({ atBottom: true, inView: true });
   }, 30000);
 
   test("SC23: each tab shows only its own pane, and Sessions stays when the terminal is gone", async () => {

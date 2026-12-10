@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import * as core from "@yok/core";
 import type { IStorage, ITerminalHost, NodeRun, State, WorkflowRun } from "@yok/sdk";
 import { noopLogger, StateSchema } from "@yok/sdk";
 import {
@@ -17,6 +18,7 @@ import {
   type AuditMetric,
   type AuditResult,
   type AuditResultEvent,
+  memorySessionStore,
   memoryStorage,
   TEST_AUDIT_METRICS,
   VERSION,
@@ -176,6 +178,7 @@ const setup = async (screen?: string, alive = true, namedId = "r-named") => {
     host,
     now,
     storage,
+    sessions: memorySessionStore(),
     stopping: new AbortController().signal,
     openInEditor: (target) => {
       opened.push(target);
@@ -754,6 +757,29 @@ describe("run stream", () => {
       await sse.close();
     }
   }, 20000);
+
+  test("an agent reply's markdown is rendered once, not again on each poll of an unchanged run", async () => {
+    const { app, storage } = await setup();
+    await storage.comments.add("r-named", [
+      { file: "artifacts/design.md", kind: "global", text: "hi" },
+    ]);
+    await storage.comments.reply("r-named", "c1", { status: "answered", text: "**Because.**" });
+    const render = spyOn(core, "renderMarkdown");
+    const sse = sseReader(
+      await app.request("/runs/r-named/stream", { headers: { host: "localhost:4000" } }),
+    );
+    try {
+      await sse.waitFor(
+        (e) =>
+          e.event === "comments" && JSON.stringify(e.data).includes("<strong>Because.</strong>"),
+      );
+      await Bun.sleep(2500);
+      expect(render).toHaveBeenCalledTimes(1);
+    } finally {
+      render.mockRestore();
+      await sse.close();
+    }
+  }, 10000);
 });
 
 describe("agent status on the stream", () => {
@@ -1323,6 +1349,7 @@ const listRoutes = (storage: IStorage, host: ITerminalHost = fakeHost("").host) 
     host,
     now: () => new Date(),
     storage,
+    sessions: memorySessionStore(),
     stopping: new AbortController().signal,
     openInEditor: () => ({ ok: true, value: null }),
   });
@@ -1591,6 +1618,7 @@ describe("summary on the run stream", () => {
       host,
       now: () => new Date(),
       storage,
+      sessions: memorySessionStore(),
       stopping: new AbortController().signal,
       openInEditor: () => ({ ok: true, value: null }),
     });
