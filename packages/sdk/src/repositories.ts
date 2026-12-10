@@ -85,8 +85,8 @@ export interface IRunRepository {
   releaseRun(runId: string): Promise<void>;
   setTerminal(runId: string, terminal: string): Promise<void>;
   linkSession(runId: string, session: SessionRef): Promise<void>;
-  // in seq order
-  readEvents(runId: string): Promise<readonly Event[]>;
+  // in seq order; only those after afterSeq when given
+  readEvents(runId: string, afterSeq?: number): Promise<readonly Event[]>;
   readEvent(runId: string, eventId: string): Promise<Event | undefined>;
   // null before init
   readState(runId: string): Promise<State | null>;

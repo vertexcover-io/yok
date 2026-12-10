@@ -596,6 +596,23 @@ describe("runs, events and projects", () => {
     expect(await storage.runs.readEvent("r-2", "evt-2")).toBeUndefined();
   });
 
+  test("SC1: of r-1's five events, readEvents after seq 3 returns seq 4 and 5, and with no seq all five", async () => {
+    storage = memoryStorage();
+    await seedRun(storage);
+    for (const seq of [1, 2, 3, 4, 5]) {
+      await storage.runs.appendEvent("r-1", {
+        event: event("r-1", seq),
+        state: null,
+        expectedSeq: seq - 1,
+      });
+    }
+
+    expect(await storage.runs.readEvents("r-1", 3)).toEqual([event("r-1", 4), event("r-1", 5)]);
+    expect((await storage.runs.readEvents("r-1")).map((stored) => stored.seq)).toEqual([
+      1, 2, 3, 4, 5,
+    ]);
+  });
+
   test("SC211: folders get today's project names, and a taken name, git URL or path is refused", async () => {
     storage = memoryStorage();
     expect(await storage.projects.findOrAddFolder("/w/My App")).toBe("my-app");
