@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, readdirSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  devPluginDir,
+  devCheckout,
   execWithTimeout,
   isCompiled,
   killRunning,
@@ -71,10 +71,10 @@ describe("selfArgv", () => {
     expect(() => withSelf("not json", selfArgv)).toThrow();
   });
 
-  test("SC71: from source, devPluginDir is the repo three folders above the CLI entry YOK_SELF names, and the real entry gives the folder holding the plugin manifest", () => {
+  test("SC71: from source, devCheckout is the repo three folders above the CLI entry YOK_SELF names, and the real entry gives the folder holding the plugin manifest", () => {
     const fake = JSON.stringify(["/b", "--no-env-file", "/r/packages/cli/src/index.ts"]);
-    expect(withSelf(fake, devPluginDir)).toBe("/r");
-    const repo = devPluginDir();
+    expect(withSelf(fake, devCheckout)).toBe("/r");
+    const repo = devCheckout();
     expect(repo).toBeDefined();
     expect(existsSync(join(repo ?? "", ".claude-plugin", "plugin.json"))).toBe(true);
   });
@@ -83,9 +83,9 @@ describe("selfArgv", () => {
 describe("writeShim", () => {
   test("SC60: the same program reuses its shim folder, holding only yok and no temp file; another program gets another folder under HOME/shims", async () => {
     const home = await mkdtemp(join(tmpdir(), "shim-"));
-    const first = writeShim(["/b", "--no-env-file", "/one/index.ts"], home);
-    const again = writeShim(["/b", "--no-env-file", "/one/index.ts"], home);
-    const other = writeShim(["/b", "--no-env-file", "/two/index.ts"], home);
+    const first = writeShim([process.execPath, "--no-env-file", "one/index.ts"], home);
+    const again = writeShim([process.execPath, "--no-env-file", "one/index.ts"], home);
+    const other = writeShim([process.execPath, "--no-env-file", "two/index.ts"], home);
     expect(again).toBe(first);
     expect(other).not.toBe(first);
     expect(dirname(first)).toBe(join(home, "shims"));
@@ -112,6 +112,24 @@ describe("writeShim", () => {
     const result = await spawn(shim, ["a", "b c"], { cwd });
     expect(result.stdout.trim()).toBe(JSON.stringify(["a", "b c"]));
     expect(result.code).toBe(7);
+  });
+
+  test("removes another shim folder whose program is gone, and keeps a live one, one with no yok file yet and a stray file", async () => {
+    const home = await mkdtemp(join(tmpdir(), "shim-"));
+    const live = writeShim([process.execPath, import.meta.path], home);
+    const pending = join(home, "shims", "pending");
+    mkdirSync(pending);
+    await writeFile(join(home, "shims", ".DS_Store"), "");
+    const deadLink = writeShim(["/gone/yok"], home, true);
+    const deadScript = writeShim([process.execPath, "/gone/index.ts"], home);
+
+    writeShim([process.execPath], home, true);
+    expect([live, pending, deadLink, deadScript].map((dir) => existsSync(dir))).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 });
 

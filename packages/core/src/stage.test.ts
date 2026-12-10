@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type CheckoutConfig, type ConfigInput, ConfigSchema } from "@yok/sdk";
-import { devPluginDir, VERSION } from "@yok/sdk/internal";
+import { devCheckout, VERSION } from "@yok/sdk/internal";
 import { claudeSettings } from "./agents/claude-hooks.ts";
 import {
   findPluginSkills,
@@ -91,7 +91,7 @@ describe("the skills folder", () => {
   test("SC83: from source, the repo's skills folder is used even when a plugin folder exists", async () => {
     const claude = await emptyDir();
     await pluginSkills(claude, VERSION);
-    const repo = devPluginDir();
+    const repo = devCheckout();
     if (repo === undefined) throw new Error("expected a source run");
 
     expect(yokSkillsDir({ CLAUDE_CONFIG_DIR: claude })).toBe(join(repo, "skills"));
