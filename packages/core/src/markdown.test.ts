@@ -214,6 +214,19 @@ describe("SC701 (regression): renderMarkdown", () => {
       '<li data-lines="1-4" class="task">\n<p data-lines="1-1"><input type="checkbox" class="task-box" disabled checked><strong>R1 Title</strong></p>\n<p data-lines="3-3">Given a cart, Then 25.</p>',
     );
   });
+  test("a relative image loads from the image base, so two images in a table row sit side by side, and an absolute one is left as written", () => {
+    const html = renderMarkdown(
+      "| Design | Existing |\n|---|---|\n| ![frame](design/a.png) | ![now](design/reuse/b.png) |\n\n![web](https://example.com/c.png) ![root](/d.png)\n",
+      undefined,
+      "/runs/r1/raw/artifacts/",
+    );
+    expect(html).toContain('<td><img src="/runs/r1/raw/artifacts/design/a.png" alt="frame"></td>');
+    expect(html).toContain(
+      '<td><img src="/runs/r1/raw/artifacts/design/reuse/b.png" alt="now"></td>',
+    );
+    expect(html).toContain('<img src="https://example.com/c.png" alt="web">');
+    expect(html).toContain('<img src="/d.png" alt="root">');
+  });
 });
 
 describe("renderHostMarkdown", () => {

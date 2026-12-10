@@ -233,8 +233,21 @@ markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
   return defaultFence(tokens, index, options, env, self).replace(/^<pre>/, `<pre${lines}>`);
 };
 
-export const renderMarkdown = (source: string, repo: RepoFiles = NO_REPO): string =>
-  markdown.render(source, { repo });
+// A page that shows a markdown file does not live where the file does, so an image written relative
+// to the file loads from imageBase, the URL the file's folder is served at.
+const ABSOLUTE_URL = /^([a-z][a-z0-9+.-]*:|\/|#)/i;
+const defaultImage = markdown.renderer.rules.image;
+markdown.renderer.rules.image = (tokens, index, options, env, self) => {
+  const token = tokens[index];
+  const src = token?.attrGet("src") ?? "";
+  if (token !== undefined && env.imageBase && !ABSOLUTE_URL.test(src)) {
+    token.attrSet("src", env.imageBase + src);
+  }
+  return defaultImage === undefined ? "" : defaultImage(tokens, index, options, env, self);
+};
+
+export const renderMarkdown = (source: string, repo: RepoFiles = NO_REPO, imageBase = ""): string =>
+  markdown.render(source, { repo, imageBase });
 
 // A git host's text keeps the raw HTML GitHub shows: these tags, each rebuilt with only the listed
 // attributes, a link or picture only with an https address. Any other tag stays text, and an HTML

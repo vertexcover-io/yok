@@ -395,6 +395,29 @@ describe("viewer routes", () => {
     expect([e.html, e.text, e.raw]).toEqual([undefined, undefined, undefined]);
   });
 
+  test("an image in design.md loads from the run's artifacts, so the design frame and the existing screen show side by side", async () => {
+    const { get, runDir } = await setup();
+    put(
+      runDir,
+      "artifacts/design.md",
+      "| Design | Existing |\n|---|---|\n| ![](design/a.png) | ![](design/reuse/b.png) |\n",
+    );
+    put(runDir, "artifacts/design/a.png", new Uint8Array([137, 80]));
+    put(runDir, "artifacts/design/reuse/b.png", new Uint8Array([137, 80]));
+
+    const file = (await (await get("/runs/r-named/file?path=artifacts/design.md")).json()) as {
+      html: string;
+    };
+    const srcs = [...file.html.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1] ?? "");
+    expect(srcs).toEqual([
+      "/runs/r-named/raw/artifacts/design/a.png",
+      "/runs/r-named/raw/artifacts/design/reuse/b.png",
+    ]);
+    for (const src of srcs) {
+      expect((await get(src)).headers.get("content-type")).toBe("image/png");
+    }
+  });
+
   test("SC709: the run page carries core's document styles in place of their slot, and a markdown diff still comes back placed in the repo", async () => {
     const { get, cwd, runDir } = await setup();
     put(cwd, "src/a.ts", "const a = 1;\nconst b = 2;\n");

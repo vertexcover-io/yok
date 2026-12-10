@@ -242,6 +242,10 @@ button {
 .doc img {
   max-width: 100%;
 }
+/* a design frame and a screenshot side by side in a table row: a tall phone screen stays in view */
+.doc td img {
+  max-height: 480px;
+}
 .doc hr {
   border: 0;
   height: 2px;
