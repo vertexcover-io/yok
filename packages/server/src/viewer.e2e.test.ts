@@ -2381,6 +2381,250 @@ describe("sessions tab in a browser", () => {
     expect(await text("#sesPanel")).toBe("No tool call failed.");
   }, 30000);
 
+  test("a question the agent asked shows with its options while tool calls are hidden, the picked options marked and each answer with its notes", async () => {
+    const asked = {
+      questions: [
+        {
+          header: "Scope",
+          question: "Which **parts** should change?",
+          multiSelect: true,
+          options: [
+            { label: "Server", description: "The Hono routes" },
+            { label: "Viewer", description: "The run page" },
+            { label: "CLI", description: "The <yok> binary" },
+          ],
+        },
+        {
+          header: "Tests",
+          question: "How should it be tested?",
+          multiSelect: false,
+          options: [
+            { label: "E2E", description: "In a browser" },
+            { label: "Unit", description: "With bun test" },
+          ],
+        },
+      ],
+    };
+    const openAsked = {
+      questions: [
+        {
+          header: "Ship",
+          question: "Open the PR now?",
+          options: [{ label: "Yes", description: "Push and open it" }],
+        },
+      ],
+    };
+    // the answers the reader kept apart from the result's text, on the result's entry
+    const answered = (
+      callId: string,
+      answers: Record<string, Record<string, string | string[]>>,
+    ) => ({
+      msgType: "toolResult" as const,
+      role: "user" as const,
+      content: null,
+      details: { callId, output: "", status: "success", metadata: { type: "answers", answers } },
+    });
+    const parts = "Which **parts** should change?";
+    const tested = "How should it be tested?";
+    // a result read before the reader kept answers has only its text
+    const unread = 'Your questions have been answered: "Which **parts** should change?"="CLI".';
+    const refused =
+      "PreToolUse:AskUserQuestion hook error: No one will answer in this run; record an assumption instead.";
+    const commaAsked = {
+      questions: [
+        {
+          question: "Ship it?",
+          options: [{ label: "Yes, ship it" }, { label: "Wait" }],
+        },
+        { question: "Name it?", options: [{ label: "yok" }] },
+        {
+          question: "Labels?",
+          multiSelect: true,
+          options: [{ label: "Red, green" }, { label: "Blue" }, { label: "Grey" }],
+        },
+      ],
+    };
+    const env = await start(async (sessions) => {
+      await logged(
+        sessions,
+        SECOND,
+        [
+          entry("q-call", { msgType: "toolCall", content: null }),
+          entry(
+            "q-result",
+            answered("tu-q", {
+              [parts]: { answer: ["Server", "Viewer"] },
+              [tested]: { answer: "Both, please" },
+            }),
+          ),
+          entry("q-noted", { msgType: "toolCall", content: null }),
+          entry(
+            "q-noted-result",
+            answered("tu-noted", {
+              [parts]: { answer: "Server", notes: "only the routes" },
+              [tested]: { answer: "E2E", notes: "in Chromium" },
+            }),
+          ),
+          entry("q-unread", { msgType: "toolCall", content: null }),
+          entry("q-unread-result", { msgType: "toolResult", role: "user", content: null }),
+          entry("q-open", { msgType: "toolCall", content: null }),
+          entry("q-comma", { msgType: "toolCall", content: null }),
+          entry(
+            "q-comma-result",
+            answered("tu-comma", {
+              "Ship it?": { answer: "Yes, ship it" },
+              "Name it?": { answer: 'Call it "yok", "y". Short.' },
+              "Labels?": { answer: "Red, green, Blue" },
+            }),
+          ),
+          entry("q-refused", { msgType: "toolCall", content: null }),
+          entry("q-refused-result", { msgType: "toolResult", role: "user", content: null }),
+          entry("q-null", { msgType: "toolCall", content: null }),
+          entry("q-no-options", { msgType: "toolCall", content: null }),
+        ],
+        {
+          toolCalls: [
+            { toolId: "tu-q", entryId: "q-call", toolName: "AskUserQuestion", toolInput: asked },
+            {
+              toolId: "tu-noted",
+              entryId: "q-noted",
+              toolName: "AskUserQuestion",
+              toolInput: asked,
+            },
+            {
+              toolId: "tu-unread",
+              entryId: "q-unread",
+              toolName: "AskUserQuestion",
+              toolInput: asked,
+            },
+            {
+              toolId: "tu-open",
+              entryId: "q-open",
+              toolName: "AskUserQuestion",
+              toolInput: openAsked,
+            },
+            {
+              toolId: "tu-comma",
+              entryId: "q-comma",
+              toolName: "AskUserQuestion",
+              toolInput: commaAsked,
+            },
+            {
+              toolId: "tu-refused",
+              entryId: "q-refused",
+              toolName: "AskUserQuestion",
+              toolInput: asked,
+            },
+            // the model's input is stored as it came, so it may not have the shape asked for
+            {
+              toolId: "tu-null",
+              entryId: "q-null",
+              toolName: "AskUserQuestion",
+              toolInput: { questions: [null] },
+            },
+            {
+              toolId: "tu-no-options",
+              entryId: "q-no-options",
+              toolName: "AskUserQuestion",
+              toolInput: { questions: [{ question: "Malformed?", options: null }] },
+            },
+          ],
+          toolResults: [
+            { toolId: "tu-q", entryId: "q-result", status: "success", result: "text" },
+            { toolId: "tu-noted", entryId: "q-noted-result", status: "success", result: "text" },
+            { toolId: "tu-unread", entryId: "q-unread-result", status: "success", result: unread },
+            { toolId: "tu-comma", entryId: "q-comma-result", status: "success", result: "text" },
+            {
+              toolId: "tu-refused",
+              entryId: "q-refused-result",
+              status: "failure",
+              result: refused,
+            },
+          ],
+        },
+      );
+    });
+    await openTab(env);
+    await waitPanel("Open the PR now?");
+
+    expect(await count("details.ses-tool")).toBe(0);
+    expect(await count(".ses-ask")).toBe(6);
+    const first = "#ses-q-call";
+    expect(await text(`${first} .ses-actor`)).toContain("asked");
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("${first} .ses-qhead")].map((h) => h.textContent)`,
+      ),
+    ).toEqual(["Scope · pick any", "Tests"]);
+    expect(await text(`${first} .ses-qtext b`)).toBe("parts");
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("${first} .ses-opt")].map((o) => o.innerText.replace(/\\s+/g, " ").trim())`,
+      ),
+    ).toEqual([
+      "Server The Hono routes",
+      "Viewer The run page",
+      "CLI The <yok> binary",
+      "E2E In a browser",
+      "Unit With bun test",
+    ]);
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("${first} .ses-opt.chosen b")].map((b) => b.textContent)`,
+      ),
+    ).toEqual(["Server", "Viewer"]);
+    expect(
+      await evaluate(
+        `[...document.querySelectorAll("${first} .ses-answer")].map((a) => a.innerText)`,
+      ),
+    ).toEqual(["Answered: Server, Viewer", "Answered: Both, please"]);
+    const shown = (card: string, what: string) =>
+      evaluate(
+        `[...document.querySelectorAll("${card} ${what}")].map((e) => e.innerText.replace(/\\s+/g, " ").trim())`,
+      );
+    expect(await shown("#ses-q-noted", ".ses-opt.chosen b")).toEqual(["Server", "E2E"]);
+    expect(await shown("#ses-q-noted", ".ses-answer")).toEqual([
+      "Answered: Server · only the routes",
+      "Answered: E2E · in Chromium",
+    ]);
+    expect(await shown("#ses-q-unread", ".ses-opt.chosen")).toEqual([]);
+    expect(await shown("#ses-q-unread", ".ses-answer")).toEqual([unread]);
+    expect(await text("#ses-q-open .ses-answer")).toBe("Waiting for an answer");
+    // a label holding ", " is marked whole, picked alone or among others
+    expect(await shown("#ses-q-comma", ".ses-opt.chosen b")).toEqual([
+      "Yes, ship it",
+      "Red, green",
+      "Blue",
+    ]);
+    // a refused call has no answer to read, so the card quotes the refusal and marks nothing
+    expect(await shown("#ses-q-refused", ".ses-opt.chosen")).toEqual([]);
+    expect(await shown("#ses-q-refused", ".ses-answer")).toEqual([`No answer: ${refused}`]);
+    // an answer is shown whole, whatever quotes or commas it holds
+    expect(await shown("#ses-q-comma", ".ses-answer")).toEqual([
+      "Answered: Yes, ship it",
+      'Answered: Call it "yok", "y". Short.',
+      "Answered: Red, green, Blue",
+    ]);
+
+    // a malformed question is an ordinary tool call: hidden with the others, shown as one
+    await page.check("#sesToolsT");
+    await until(`document.querySelectorAll("details.ses-tool").length === 2`);
+    expect(await count("#ses-q-null details.ses-tool")).toBe(1);
+    expect(await count("#ses-q-no-options details.ses-tool")).toBe(1);
+    expect(await count(".ses-ask")).toBe(6);
+
+    await page.click('[data-tab="tools"]');
+    expect(await text('[data-tab="tools"]')).toBe("Tool calls8");
+
+    // once the session has ended, no one can answer the open question any more
+    await page.click('[data-tab="conversation"]');
+    await env.sessions.end(SECOND);
+    await until(
+      `document.querySelector("#ses-q-open .ses-answer")?.innerText === "No answer before the session ended"`,
+      8000,
+    );
+  }, 30000);
+
   // codex-cli 0.162 sends no spawnAgent call: a subAgentActivity started item names the child.
   const SPAWN_ACTIVITY = {
     id: "s1",
