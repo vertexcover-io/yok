@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, sql } from "drizzle-orm";
 import {
   type Event,
   EventSchema,
@@ -170,7 +170,7 @@ export const runRepository = (db: Db): IRunRepository => ({
     db.update(tables.runs).set({ terminal }).where(eq(tables.runs.id, runId)).run();
   },
   linkSession: async (runId, session) => linkSessionIn(db, runId, session),
-  readEvents: async (runId) => toEvents(db, runId),
+  readEvents: async (runId, afterSeq = 0) => toEvents(db, runId, undefined, afterSeq),
   readEvent: async (runId, eventId) => toEvents(db, runId, eventId)[0],
   readState: async (runId) => readStateIn(db, runId),
   appendEvent: async (runId, input) => appendIn(db, runId, input),
@@ -255,13 +255,13 @@ const appendIn = (db: Db, runId: string, { event, state, expectedSeq }: AppendIn
     return { kind: "stored", event };
   }, IMMEDIATE);
 
-const toEvents = (db: Db, runId: string, eventId?: string): readonly Event[] =>
+const toEvents = (db: Db, runId: string, eventId?: string, afterSeq = 0): readonly Event[] =>
   db
     .select()
     .from(tables.events)
     .where(
       eventId === undefined
-        ? eq(tables.events.runId, runId)
+        ? and(eq(tables.events.runId, runId), gt(tables.events.seq, afterSeq))
         : and(eq(tables.events.runId, runId), eq(tables.events.id, eventId)),
     )
     .orderBy(asc(tables.events.seq))

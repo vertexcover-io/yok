@@ -628,6 +628,60 @@ describe("storing events through storage", () => {
     expect(await readdir(cwd)).not.toContain("called");
   });
 
+  test("SC2: a retry after a lost reply whose try had stored the event returns that event, stores no copy and calls no subscriber", async () => {
+    const real = memoryStorage();
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), "lost-reply-")));
+    const run = { id: "r-1", cwd, name: "fix-login" };
+    const marker = join(cwd, "called");
+    const listener = {
+      name: "listener",
+      blocking: true,
+      timeoutSeconds: 5,
+      command: `touch ${marker}`,
+      cwd,
+    };
+    await seedRun(real, run, {
+      ...seed,
+      runId: run.id,
+      subscribers: { "custom.demo.ping": [listener] },
+    });
+    let appends = 0;
+    const storage: IStorage = {
+      ...real,
+      runs: {
+        ...real.runs,
+        appendEvent: async (runId, append) => {
+          appends += 1;
+          const reply = await real.runs.appendEvent(runId, append);
+          return appends === 1 ? { kind: "conflict" } : reply;
+        },
+      },
+    };
+
+    const result = await appendRunEvent(storage, run, PING);
+
+    const events = await real.runs.readEvents(run.id);
+    expect(events).toHaveLength(1);
+    expect(result).toMatchObject({ ok: true, value: { event: events[0] } });
+    expect(events[0]?.seq).toBe(1);
+    expect(await readdir(cwd)).not.toContain("called");
+  });
+
+  test("SC3: one more event on a run holding 300 gets seq 301, and the saved state's lastEventSeq follows it", async () => {
+    const storage = memoryStorage();
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), "long-run-")));
+    const run = { id: "r-1", cwd, name: "fix-login" };
+    await seedRun(storage, run, { ...seed, runId: run.id });
+    for (let i = 0; i < 300; i++) await appendRunEvent(storage, run, PING);
+
+    const result = await appendRunEvent(storage, run, PING);
+
+    expect(result).toMatchObject({ ok: true, value: { event: { seq: 301 } } });
+    const state = await storage.runs.readState(run.id);
+    expect(state?.lastEventSeq).toBe(301);
+    expect(await syncState(storage, run.id)).toEqual(state);
+  });
+
   test.each([
     ["SC201: five processes each storing five events on one run", 5, 5, 0],
     ["twenty processes each storing ten events on a run already holding 300", 20, 10, 300],

@@ -224,23 +224,23 @@ const MAX_PAUSE_GROWTH = 5;
 
 // One try against the run as it reads now. "conflict": another writer stored an event since the
 // read, so nothing was written. fresh: this try stored the event, rather than finding it stored.
+// Only the events after the saved state are read, so a try stays short however long the run is.
 const tryAppend = async (
   runs: IRunRepository,
   runId: string,
   draft: EmitInput & Readonly<{ id: string }>,
   allowed: (state: State | null) => boolean,
 ): Promise<Result<Saved> | "conflict"> => {
-  const [current, events] = await Promise.all([runs.readState(runId), runs.readEvents(runId)]);
+  const current = await runs.readState(runId);
+  const savedSeq = current?.lastEventSeq ?? 0;
+  const tail = await runs.readEvents(runId, savedSeq);
   const extensions = await loadRunHandlers(current);
   if (!extensions.ok) return extensions;
-  const latest = fold(current, events, extensions.value);
+  const latest = fold(current, tail, extensions.value);
   if (!latest.ok) return { ok: false, error: `state not synchronized: ${latest.error}` };
   if (!allowed(latest.value)) return { ok: false, error: "condition-failed" };
-  const stored = events.find((event) => event.id === draft.id);
-  if (stored !== undefined) {
-    return { ok: true, value: { event: stored, state: latest.value, fresh: false } };
-  }
-  const event = buildEvent(runId, draft, events.length + 1);
+  const lastSeq = savedSeq + tail.length;
+  const event = buildEvent(runId, draft, lastSeq + 1);
   if (!event.ok) return event;
   // A stored event no handler can apply would stall the run's state for good.
   const next = fold(latest.value, [event.value], extensions.value);
@@ -250,8 +250,11 @@ const tryAppend = async (
   const appended = await runs.appendEvent(runId, {
     event: event.value,
     state: next.value,
-    expectedSeq: events.length,
+    expectedSeq: lastSeq,
   });
+  if (appended.kind === "exists") {
+    return { ok: true, value: { event: appended.event, state: latest.value, fresh: false } };
+  }
   if (appended.kind !== "stored") return "conflict";
   return { ok: true, value: { event: event.value, state: next.value, fresh: true } };
 };
