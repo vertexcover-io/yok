@@ -107,8 +107,9 @@ Read the two references with `yok orchestrate skill ref design.coverage` and
    save a screenshot to `.yok/RUN/artifacts/design/reuse/SCREEN.png`, where SCREEN is the
    screen's name in kebab case. When they give no way, or the screen cannot be opened, take no
    screenshot and say why in the entry. Write each decision into `design.md`'s
-   `Screen reuse` block per `references/design-doc.md`, and add it to the decision tree: open
-   for step 3, or `inferred` and tagged *(agent)* when the interaction policy is off.
+   `Screen reuse` block per `references/design-doc.md` as your own decision, tagged *(agent)*,
+   and mark it `inferred` in the decision tree. Never ask about it in step 3: the user judges it
+   from the two images on the approval page and changes it there (step 7).
 
 If the task holds several subsystems that ship on their own, say so now and ask which one to
 design first. Design one.
@@ -156,10 +157,6 @@ Asking mechanics:
   description.
 - Use an option's `preview` when a choice is faster judged by seeing.
 - Ask open-ended only when you cannot write 2-4 distinct, plausible options.
-- Put each `Screen reuse` decision to the user, one question per screen, the stage's choice
-  first as `(Recommended)`, with the frame's and the screenshot's paths in the question so the
-  user can open them side by side. When the user's answer or a review comment changes one,
-  change its entry: the decision, the reason and the adjustment list.
 - A decision with little impact gets no question. Decide it, mark it `inferred` in the tree,
   and write it as a `Decisions` line tagged *(agent)*.
 
@@ -232,6 +229,10 @@ comment as `answered`. Outside a run, ask with `AskUserQuestion`: header `Approv
 `Approve the design (Recommended)` and `Revise`.
 
 If `await-approval` says the design was approved automatically, go to step 8 (Finish).
+
+A review comment that changes a `Screen reuse` decision changes its whole entry: the decision,
+its tag to *(user)*, the reason, the screenshot when the existing screen named changes, and the
+adjustment list. A `Decisions` line or plan step that depends on it changes with it.
 
 A revision is not an approval: apply it to `design.md`, re-check steps 5 and 6, show what
 changed and ask again. When the same decision is revised twice, stop and ask about that decision
