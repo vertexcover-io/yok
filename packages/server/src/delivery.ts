@@ -74,8 +74,8 @@ export const deliverComments = async (
   // An ended run's own agent is never typed into; its questions wait for another answerer.
   if (await isAfterRun(deps.storage, run.id)) return { kind: "nothing" };
 
-  // Not retried: yok resume schedules a delivery once the session is back, and the next comment
-  // or reply on the run tries again.
+  // Not retried: yok resume schedules a delivery once the session is back, the next comment or
+  // reply on the run tries again, and once the run ends the minute check hands it on.
   if (run.terminal === null || !(await isAgentAlive(run, deps.host))) {
     return { kind: "failed", reason: "agent session is not running" };
   }
@@ -161,6 +161,17 @@ export const resumeDeliveries = async (deps: DeliveryDeps): Promise<void> => {
     if (run.name === null) continue;
     const comments = await deps.storage.comments.list(run.id);
     if (comments.some(isWaitingForAgent)) void scheduleDelivery(run.id, deps);
+  }
+};
+
+// Checked once a minute by the server: nothing else schedules a delivery when a run ends, so a
+// question the run's stopped agent never got would wait for the next comment or restart.
+export const deliverEndedRunQuestions = async (deps: DeliveryDeps): Promise<void> => {
+  for (const run of await deps.storage.runs.listRuns()) {
+    if (run.name === null) continue;
+    const comments = await deps.storage.comments.list(run.id);
+    if (!comments.some(isWaitingForAgent)) continue;
+    if (await isAfterRun(deps.storage, run.id)) void scheduleDelivery(run.id, deps);
   }
 };
 

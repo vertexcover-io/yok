@@ -23,7 +23,7 @@ import prettyFactory from "pino-pretty";
 import type { Vars } from "./api.ts";
 import { type ApiDeps, createApi } from "./app.ts";
 import { createYokClient } from "./client.ts";
-import { resumeDeliveries, stopDeliveries } from "./delivery.ts";
+import { deliverEndedRunQuestions, resumeDeliveries, stopDeliveries } from "./delivery.ts";
 import { identityRoutes, missingSignInKeys, requireCaller } from "./identity.ts";
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
 import { isGated, pidPath, portPath, publicOrigin, readPort, serverDomain } from "./protocol.ts";
@@ -220,6 +220,9 @@ export const startServer = async ({
   const deliveryDeps = { storage, providerFor, host, home, log: viewerLog };
   void resumeDeliveries(deliveryDeps);
   const questionAgentCheck = setInterval(() => {
+    deliverEndedRunQuestions(deliveryDeps).catch((error: unknown) =>
+      viewerLog.error({ err: error }, "ended runs' questions not checked"),
+    );
     closeIdleQuestionAgents({ ...deliveryDeps, now: () => new Date() }).catch((error: unknown) =>
       viewerLog.error({ err: error }, "question agents not checked"),
     );

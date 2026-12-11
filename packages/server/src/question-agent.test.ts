@@ -6,7 +6,13 @@ import { join } from "node:path";
 import type { ITerminalHost, State, WorkflowRun } from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
 import { appendRunEvent, type IStorage, memoryStorage, openStorage } from "@yok/sdk/internal";
-import { lastDelivery, resumeDeliveries, scheduleDelivery, stopDeliveries } from "./delivery.ts";
+import {
+  deliverEndedRunQuestions,
+  lastDelivery,
+  resumeDeliveries,
+  scheduleDelivery,
+  stopDeliveries,
+} from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, RULE, seedRun, seedState } from "./fake-host.ts";
 import {
   CODEX_REFUSAL,
@@ -104,7 +110,14 @@ const forgetRunState = (home: string, id: string) => {
   db.close();
 };
 
-const argAfter = (argv: readonly string[], flag: string) => argv[argv.indexOf(flag) + 1];
+const endRun = async (storage: IStorage, run: WorkflowRun) => {
+  const ref = { id: run.id, cwd: run.cwd, name: run.name ?? "" };
+  const input = { type: "workflow.completed", source: "test", payload: {} } as const;
+  const logged = await appendRunEvent(storage, ref, input);
+  if (!logged.ok) throw new Error(logged.error);
+};
+
+const argAfter =(argv: readonly string[], flag: string) => argv[argv.indexOf(flag) + 1];
 
 describe("delivering questions after a run", () => {
   test("SC9507: the first question after a Claude run starts the question agent with it as its first message, never the run's agent, and a team comment is never sent", async () => {
@@ -338,6 +351,46 @@ describe("delivering questions after a run", () => {
       ["c1", "delivered"],
       ["c2", "sent"],
     ]);
+  });
+
+  test("SC9515: a question that failed to reach the run's stopped agent goes to the question agent on the minute check after the run ends, with no other trigger", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-down", {}, "running");
+    await storage.comments.add(
+      run.id,
+      [{ artifactId, audience: "agent", kind: "global", text: "Why?" }],
+      { runState: "running" },
+    );
+    const fake = fakeHost(EMPTY_BOX, false);
+    const deps = deliveryDeps(storage, fake.host, home);
+    await attemptOnce(run.id, deps);
+    expect(lastDelivery(run.id)).toEqual({
+      kind: "failed",
+      reason: "agent session is not running",
+    });
+    await endRun(storage, run);
+
+    await deliverEndedRunQuestions(deps);
+    for (let i = 0; i < 30 && fake.created.length === 0; i++) await Bun.sleep(10);
+
+    expect(fake.created.map((spec) => spec.name)).toEqual([questionTerminal(run.id)]);
+    expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["delivered"]);
+    const started = (await storage.runs.readEvents(run.id)).filter(
+      (e) => e.type === "question-agent.started",
+    );
+    expect(started).toHaveLength(1);
+  });
+
+  test("SC9515: the minute check leaves a going run's question that failed to reach its stopped agent alone", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-going", {}, "running");
+    await ask(storage, run.id, artifactId, "Why?");
+    const fake = fakeHost(EMPTY_BOX, false);
+
+    await deliverEndedRunQuestions(deliveryDeps(storage, fake.host, home));
+    await Bun.sleep(50);
+
+    expect(lastDelivery(run.id)).toBeUndefined();
+    expect(fake.created).toEqual([]);
+    expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["sent"]);
   });
 
   test("SC9515: a question left waiting across a server restart reaches the question agent", async () => {
