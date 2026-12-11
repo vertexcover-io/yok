@@ -5,15 +5,18 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DoctorJsonSchema } from "@yok/core";
+import { loadConfigFile } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { readPort } from "@yok/server";
 import { savedRun, savedRuns, savedState } from "./test-runs.ts";
@@ -1982,6 +1985,240 @@ describe("yok --remote beside a local server", () => {
       const launched = readLines(fakeOut).find(isLaunch)?.env as Record<string, string>;
       expect(Object.keys(launched)).not.toContain("YOK_SERVER_URL");
       expect(launched.YOK_SERVER_TOKEN).toBe("");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("yok init", () => {
+  const INIT = ["init", "--no-open", "--no-attach"] as const;
+
+  // A git repo holding only the given files, committed on main when there are any.
+  const makeInitRepo = (files: Readonly<Record<string, string>>): string => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-repo-")));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+    git("init", "-q", "-b", "main");
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    if (Object.keys(files).length === 0) return dir;
+    git("add", ".");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+    return dir;
+  };
+
+  const startedRunId = (stdout: string): string => stdout.trim().split("\n")[0] ?? "";
+
+  test(
+    "SC5: outside a git repository init says to run git init and leaves the folder empty",
+    () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-nogit-")));
+      cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+      const { env } = makeEnv();
+
+      const result = yok(dir, env, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("run git init");
+      expect(readdirSync(dir)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC6: with the claude binary missing, init prints the claude row and its fix and writes no file",
+    () => {
+      const repo = makeInitRepo({});
+      const { env } = makeEnv();
+      const missing = { ...env, YOK_CLAUDE_BIN: join(repo, "no-such-claude") };
+
+      const result = yok(repo, missing, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toMatch(/^claude: /m);
+      expect(result.stderr).toMatch(/^ {2}fix: /m);
+      expect(result.stderr).toContain("stopped before writing anything");
+      expect(existsSync(join(repo, "orchestrate.config.yaml"))).toBe(false);
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "with --agent codex and the codex binary missing, init prints the codex row and its fix and writes no file",
+    () => {
+      const repo = makeInitRepo({});
+      const { env } = makeEnv();
+      const missing = { ...env, YOK_CODEX_BIN: join(repo, "no-such-codex") };
+
+      const result = yok(repo, missing, ...INIT, "--agent", "codex");
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toMatch(/^codex: /m);
+      expect(result.stderr).not.toMatch(/^claude: /m);
+      expect(existsSync(join(repo, "orchestrate.config.yaml"))).toBe(false);
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "an --agent yok cannot run a workflow on is refused before any file is written",
+    () => {
+      const repo = makeInitRepo({});
+      const { env } = makeEnv();
+
+      const result = yok(repo, env, ...INIT, "--agent", "pi");
+
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("claude, codex");
+      expect(existsSync(join(repo, "orchestrate.config.yaml"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "with --agent codex, init starts the setup-codex run",
+    async () => {
+      const repo = makeInitRepo({});
+      const { env, home } = makeEnv();
+
+      const result = yok(repo, { ...env, YOK_CODEX_BIN: FAKE_AGENT }, ...INIT, "--agent", "codex");
+
+      expect(result.stderr).toBe("");
+      expect(result.code).toBe(0);
+      expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup-codex");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "in a folder whose name cannot name a project, init says to pass --project and writes no file",
+    () => {
+      const parent = realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-name-")));
+      cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
+      const repo = join(parent, "123-app");
+      mkdirSync(repo);
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+      const { env } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("--project NAME");
+      expect(result.stderr).toContain("no file was changed");
+      expect(existsSync(join(repo, "orchestrate.config.yaml"))).toBe(false);
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a config file that is a symbolic link stops init before it writes through the link",
+    () => {
+      const repo = makeInitRepo({});
+      const outside = join(
+        realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-out-"))),
+        "x.yaml",
+      );
+      cleanups.push(() => rmSync(dirname(outside), { recursive: true, force: true }));
+      symlinkSync(outside, join(repo, "orchestrate.config.yaml"));
+      const { env } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("orchestrate.config.yaml: a symbolic link");
+      expect(existsSync(outside)).toBe(false);
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC7: a config that does not load, with no terminal to answer, stops init and changes no file",
+    () => {
+      const repo = makeInitRepo({ "orchestrate.config.yaml": "version: 3\n" });
+      const { env } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("orchestrate.config.yaml does not load");
+      expect(result.stderr).toContain("no file was changed");
+      expect(readFileSync(join(repo, "orchestrate.config.yaml"), "utf8")).toBe("version: 3\n");
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "in a new repo with no commit and no .gitignore, init creates .gitignore holding .yok/ and starts a setup run",
+    async () => {
+      const repo = makeInitRepo({});
+      const { env, home } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(0);
+      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe(".yok/\n.worktrees/\n");
+      const loaded = await loadConfigFile(repo);
+      expect(loaded.ok && loaded.value.config.workspace).toEqual({ layout: "mono" });
+      expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9: a config that loads starts the setup run with no question and is left byte for byte",
+    async () => {
+      const config = "version: 2\npackages:\n  app:\n    path: .\n";
+      const ignored = ".yok/\n.worktrees/\n";
+      const repo = makeInitRepo({ "orchestrate.config.yaml": config, ".gitignore": ignored });
+      const { env, home } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(0);
+      expect(result.stderr).not.toContain("does not load");
+      expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup");
+      expect(readFileSync(join(repo, "orchestrate.config.yaml"), "utf8")).toBe(config);
+      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe(ignored);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC8: run from src/ in a new project, init writes the starter files at the root and starts a setup run",
+    async () => {
+      const repo = makeInitRepo({ ".gitignore": "node_modules" });
+      mkdirSync(join(repo, "src"));
+      const { env, home } = makeEnv();
+
+      const result = yok(join(repo, "src"), env, ...INIT);
+
+      expect(result.code).toBe(0);
+      const loaded = await loadConfigFile(repo);
+      expect(loaded.ok && loaded.value.config.workspace.baseBranch).toBe("main");
+      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe(
+        "node_modules\n.yok/\n.worktrees/\n",
+      );
+      expect(spawnSync("git", ["check-ignore", "-q", ".yok/x"], { cwd: repo }).status).toBe(0);
+      expect(spawnSync("git", ["check-ignore", "-q", ".worktrees/x"], { cwd: repo }).status).toBe(
+        0,
+      );
+      expect(readdirSync(join(repo, "src"))).toEqual([]);
+      const runId = startedRunId(result.stdout);
+      expect(runId).toMatch(/^r-[0-9a-f]{8}$/);
+      expect(result.stdout).toContain("view: http");
+      expect((await savedRun(home, runId))?.workflow).toBe("setup");
 
       stopServer(repo, env);
     },

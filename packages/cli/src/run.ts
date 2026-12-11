@@ -59,7 +59,7 @@ export const printWarnings = (warnings: StartedRun["warnings"] = []): void => {
   }
 };
 
-const showStartedRun = async (
+export const showStartedRun = async (
   { run, attach, view }: StartedRun,
   flags: Readonly<{ open: boolean; attach: boolean }>,
   cwd: string,
@@ -180,7 +180,7 @@ type RunTarget = Readonly<{ project: string; workflow: string; config?: string }
 
 // The checkout's project, added if new, with its .yok/types written. Paths go absolute, which
 // the server's resolve against the project root leaves as they are.
-const localTarget = async (
+export const localTarget = async (
   client: YokClient,
   { workflow, opts, cwd }: Readonly<{ workflow: string; opts: RunOptions; cwd: string }>,
 ): Promise<Result<RunTarget>> => {

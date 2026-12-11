@@ -83,9 +83,7 @@ const BUILT_IN_NAMES = [
   "sqlite",
   "yok-gitignored",
   "orchestrate-config",
-  "agent-browser",
   "agent-device",
-  "ffmpeg",
   "samskara",
 ];
 
@@ -121,7 +119,7 @@ describe("runDoctor", () => {
       cwd: cleanRoot,
       exec: fakeExec({
         ...allToolsOk(cleanRoot),
-        "ffmpeg -version": { code: 127, stdout: "" },
+        "jq --version": { code: 127, stdout: "" },
         "git --version": { code: 0, stdout: "git version 2.43.0\nsecond line" },
       }),
     });
@@ -131,11 +129,11 @@ describe("runDoctor", () => {
       status: "ok",
       detail: "git version 2.43.0",
     });
-    expect(report.results.find((row) => row.name === "ffmpeg")).toMatchObject({
-      name: "ffmpeg",
+    expect(report.results.find((row) => row.name === "jq")).toMatchObject({
+      name: "jq",
       status: "fail",
       detail: "not on PATH",
-      fix: ["brew install ffmpeg", "apt install ffmpeg", "dnf install ffmpeg"],
+      fix: ["brew install jq", "apt install jq", "dnf install jq"],
     });
   });
 
