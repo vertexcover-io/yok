@@ -53,6 +53,17 @@ const runCoverage = (repo: string, coverage: Coverage): string | null => {
   }
 };
 
+// The lines BASE..HEAD changed, or null with git's error when the diff failed.
+const diffChangedLines = (path: string, base: string) => {
+  const diff = spawnSync("git", ["diff", "-U0", base, "HEAD"], {
+    cwd: path,
+    encoding: "utf8",
+    maxBuffer: GIT_OUTPUT_LIMIT,
+  });
+  if (diff.status !== 0) return { error: `git diff failed: ${diff.stderr.trim()}` } as const;
+  return { changed: parseChangedLines(diff.stdout) } as const;
+};
+
 const measureRepo = async ({ name, path, base }: Checkout): Promise<MetricRow> => {
   const config = await loadConfig(path);
   const commands = config.ok ? findCoverageCommands(config.value) : new Map<string, Coverage>();
@@ -60,16 +71,24 @@ const measureRepo = async ({ name, path, base }: Checkout): Promise<MetricRow> =
   const reports = [...commands].map(
     ([pkg, coverage]) => [pkg, runCoverage(path, coverage)] as const,
   );
-  const lcov = parseLcov(reports.flatMap(([, report]) => report ?? []).join("\n"), path);
-  const diff = spawnSync("git", ["diff", "-U0", base, "HEAD"], {
-    cwd: path,
-    encoding: "utf8",
-    maxBuffer: GIT_OUTPUT_LIMIT,
-  }).stdout;
-  const { coverageChanged, changedLines } = measureCoverage(lcov, parseChangedLines(diff));
-  const packages = Object.fromEntries(
-    reports.map(([pkg, report]) => [pkg, report === null ? "wrote no lcov report" : "measured"]),
-  );
+  const uncovered = config.ok
+    ? Object.keys(config.value.packages).filter((pkg) => !commands.has(pkg))
+    : [];
+  const packages = Object.fromEntries([
+    ...reports.map(([pkg, report]) => [pkg, report === null ? "wrote no lcov report" : "measured"]),
+    ...uncovered.map((pkg) => [pkg, "no coverage command"]),
+  ]);
+  const missing = reports.flatMap(([pkg, report]) => (report === null ? [pkg] : []));
+  if (missing.length > 0) {
+    const reason = `${missing.join(", ")} wrote no lcov report`;
+    return { repo: name, value: null, reason, details: { packages } };
+  }
+  const diff = diffChangedLines(path, base);
+  if ("error" in diff) {
+    return { repo: name, value: null, reason: diff.error, details: { packages } };
+  }
+  const lcov = parseLcov(reports.map(([, report]) => report).join("\n"), path);
+  const { coverageChanged, changedLines } = measureCoverage(lcov, diff.changed);
   const details = { changedLines, packages };
   if (coverageChanged === null) {
     return { repo: name, value: null, reason: "no changed lines", details };

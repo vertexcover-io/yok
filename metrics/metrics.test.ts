@@ -145,9 +145,39 @@ describe("coverage", () => {
     ]);
   });
 
-  test("SC17: a command that writes no report reads wrote no lcov report in details", async () => {
-    expect(await measureRepo(changedRepo("true", "src/a.ts"))).toMatchObject([
-      { repo: "app", details: { packages: { app: "wrote no lcov report" } } },
+  test("SC17: a command that writes no report is not measured, naming the package", async () => {
+    expect(await measureRepo(changedRepo("true", "src/a.ts"))).toEqual([
+      {
+        repo: "app",
+        value: null,
+        reason: "app wrote no lcov report",
+        details: { packages: { app: "wrote no lcov report" } },
+      },
+    ]);
+  });
+
+  test("SC17: one package of two writing no report is not measured, though the other scored", async () => {
+    const repo = changedRepo(COPY_FIXTURE, "src/a.ts");
+    writeFileSync(
+      join(repo.path, "orchestrate.config.yaml"),
+      `version: 2\nworkspace:\n  layout: mono\n  path: .worktrees/{{ branch }}\n  baseBranch: main\npackages:\n  app:\n    path: .\n    runner: bun\n    commands:\n      coverage: ${JSON.stringify(COPY_FIXTURE)}\n  api:\n    path: .\n    runner: bun\n    commands:\n      coverage: "exit 1"\n  docs:\n    path: .\n    runner: bun\n`,
+    );
+    expect(await measureRepo(repo)).toEqual([
+      {
+        repo: "app",
+        value: null,
+        reason: "api wrote no lcov report",
+        details: {
+          packages: { app: "measured", api: "wrote no lcov report", docs: "no coverage command" },
+        },
+      },
+    ]);
+  });
+
+  test("SC17: a git diff that fails is not measured, not no changed lines", async () => {
+    const repo = { ...changedRepo(COPY_FIXTURE, "src/a.ts"), base: "0".repeat(40) };
+    expect(await measureRepo(repo)).toMatchObject([
+      { repo: "app", value: null, reason: expect.stringContaining("git diff failed") },
     ]);
   });
 });
