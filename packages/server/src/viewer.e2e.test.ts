@@ -3443,7 +3443,7 @@ describe("PR tab in a browser", () => {
       comments: [
         prComment(
           "IC_1",
-          "<img src=x onerror=alert(1)> [bad](javascript:alert(1)) [good](https://example.com) ![a chart](https://images.example/chart.png)",
+          "<img src=x onerror=alert(1)> [bad](javascript:alert(1)) [good](https://example.com) ![a chart](https://images.example/chart.png) [![a shield](https://images.example/shield.svg)](https://ci.example/run)",
           120,
         ),
       ],
@@ -3485,6 +3485,8 @@ describe("PR tab in a browser", () => {
     expect(await unsafe.locator("a", { hasText: "a chart" }).getAttribute("href")).toBe(
       "https://images.example/chart.png",
     );
+    expect(await unsafe.locator('a[href="https://ci.example/run"]').textContent()).toBe("a shield");
+    expect(await unsafe.locator('a[href="https://images.example/shield.svg"]').count()).toBe(0);
     expect(imageRequests).toEqual([]);
     expect(await unsafe.locator("a", { hasText: "bad" }).count()).toBe(0);
     expect(await unsafe.textContent()).toContain("bad");

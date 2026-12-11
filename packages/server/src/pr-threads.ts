@@ -205,14 +205,16 @@ const isHttps = (value: string | null): boolean => /^https:\/\//i.test(value ?? 
 
 // GitHub text the server rendered as markdown with HTML off. A template parses it inert, so nothing
 // loads: a link that is not https becomes its text, and a picture becomes a link to it, since the
-// page makes no request off the yok server.
+// page makes no request off the yok server. A picture inside a link becomes its words, so the
+// link still goes where it pointed.
 export const parseGitHubHtml = (html: string): DocumentFragment => {
   const template = el("template");
   template.innerHTML = html;
   for (const image of template.content.querySelectorAll("img")) {
     const src = image.getAttribute("src");
     const words = image.getAttribute("alt") || src || "";
-    image.replaceWith(isHttps(src) ? Object.assign(el("a", "", words), { href: src }) : words);
+    const linked = isHttps(src) && image.closest("a") === null;
+    image.replaceWith(linked ? Object.assign(el("a", "", words), { href: src }) : words);
   }
   for (const link of template.content.querySelectorAll("a")) {
     if (isHttps(link.getAttribute("href"))) {
