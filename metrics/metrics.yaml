@@ -1,0 +1,32 @@
+# yok's own metrics. A project's metrics/metrics.yaml adds its own; one with the same name wins.
+- name: duration
+  scope: { type: stage, name: "*" }
+  description: Minutes the stage took, all its passes together
+  category: time
+  kind: code
+  limit: 30
+  prefer: lower
+  implementation: metrics/duration.ts
+
+- name: qa-cycles
+  scope: { type: stage, name: qa }
+  description: How many times qa ran before the run moved on
+  category: quality
+  kind: code
+  limit: 2
+  prefer: lower
+  implementation: metrics/qa-cycles.ts
+
+- name: coverage
+  scope: { type: workflow, name: "*" }
+  description: Percent of the lines the run changed that its tests run, per repo
+  category: quality
+  kind: code
+  limit: 80
+  prefer: higher
+  implementation: metrics/coverage.ts
+  needs:
+    - stage: audit-workspace
+      input:
+        branch: "{{ inputs.run.nodes.create-workspace.output.branch }}"
+        repos: "{{ inputs.run.nodes.create-workspace.output.repos }}"

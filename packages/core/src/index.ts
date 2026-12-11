@@ -10,6 +10,16 @@ export {
 } from "./agents/pi.ts";
 export { yokTerminalHost } from "./agents/tmux.ts";
 export { answerClaudeDialogs } from "./agents/trust.ts";
+export * as auditHooks from "./audits.ts";
+export {
+  auditRunName,
+  buildAuditWorkflow,
+  type LoadedAudit,
+  listRunEndAudits,
+  loadAudit,
+  readMeasuredRun,
+  writeAuditWorkflow,
+} from "./audits.ts";
 export { clearDeadSwitchLocks, findOpenContextRun } from "./context-step.ts";
 export {
   buildNotifierCheck,
@@ -63,6 +73,7 @@ export {
   loadProjectConfig,
   locateWorkflow,
   orchestrateArgv,
+  pluginRoot,
   projectWorkflowsDir,
   type Stage,
   StageSchema,

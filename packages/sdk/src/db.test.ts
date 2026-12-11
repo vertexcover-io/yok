@@ -92,16 +92,16 @@ describe("schema checks", () => {
     const { db, insertRun } = seeded();
     insertRun("r-1", "{}");
     db.run(
-      "INSERT INTO audit_runs (id, run_id, project, audit, period_start, period_end, commits, status, created_at, updated_at) VALUES ('a-1', 'r-1', 'web', 'test', 's', 'e', '{}', 'running', 'x', 'x')",
+      "INSERT INTO audit_runs (id, run_id, project, audit, for_run, period_start, period_end, status, created_at, updated_at) VALUES ('a-1', 'r-1', 'web', 'standard', 'r-m', 's', 'e', 'running', 'x', 'x')",
     );
-    const insertMetric = (auditRunId: string, how: string) =>
+    const insertMetric = (auditRunId: string, details: string | null) =>
       db.run(
-        "INSERT INTO audit_metrics (audit_run_id, repo, metric, scope, status, how, updated_at) VALUES (?, 'web', 'coverage', '', 'measured', ?, 'x')",
-        [auditRunId, how],
+        "INSERT INTO audit_metrics (id, audit_run_id, repo, metric, workflow, stage, status, details, created_at) VALUES (?, ?, '', 'duration', 'task', 'qa', 'passed', ?, 'x')",
+        [`m-${Math.random()}`, auditRunId, details],
       );
-    expect(() => insertMetric("a-1", "not json")).toThrow("audit_metrics_how_json");
+    expect(() => insertMetric("a-1", "not json")).toThrow("audit_metrics_details_json");
     expect(() => insertMetric("a-missing", "{}")).toThrow("FOREIGN KEY");
-    insertMetric("a-1", "{}");
+    insertMetric("a-1", null);
     expect(db.query("SELECT audit_run_id FROM audit_metrics").all()).toEqual([
       { audit_run_id: "a-1" },
     ]);

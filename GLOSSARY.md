@@ -264,6 +264,29 @@ The built-in subscriber that posts a run's progress to a chat thread.
 The stage that audits a finished run for yok defects.
 _Avoid_: Post-mortem
 
+## Audits
+
+**Audit**:
+A file in `audits/` that names the metrics to take of a finished run and the workflows it applies to.
+
+**Audit run**:
+The run an audit starts, with one exec node per metric; it stores its rows in `audit_metrics` while it goes and is never audited itself.
+
+**Measured run**:
+The finished run an audit measures, handed to every metric as `inputs.run` with its nodes and its passes.
+
+**Metric**:
+A named measurement, defined in `metrics/metrics.yaml`, with a limit, a preferred direction and a module whose `measure` function returns its rows.
+
+**Metric row**:
+One value a metric returns for a stage or repo, stored with its status in `audit_metrics`.
+
+**Needed stage**:
+A stage an audit run runs first because a metric reads its output through `needs`.
+
+**not_measured**:
+The status of a metric row that has no value, with the reason why.
+
 ## Relationships
 
 - A **Workflow** has many **Nodes**; a **Run** executes one **Workflow** and holds one **Node run** per node it reaches.

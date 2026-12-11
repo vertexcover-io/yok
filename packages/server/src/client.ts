@@ -12,6 +12,7 @@ import {
   type ListRunsQuery,
   type ResumeRunBody,
   type RetryRunBody,
+  type StartAuditBody,
   type StartRunBody,
   type TriggerRef,
 } from "./protocol.ts";
@@ -133,6 +134,7 @@ export const createYokClient = ({
     fireTrigger: (ref: TriggerRef) => call(api.triggers.fire.$post({ json: ref })),
     triggerLog: (ref: TriggerRef) => call(api.triggers.log.$get({ query: ref })),
     removeTrigger: (ref: TriggerRef) => call(api.triggers.$delete({ query: ref })),
+    startAudit: (body: StartAuditBody) => call(api.audits.runs.$post({ json: body })),
   };
 };
 

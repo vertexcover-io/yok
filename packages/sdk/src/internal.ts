@@ -1,6 +1,19 @@
 // The engine's side of the sdk: core, server and cli import these. Extension code uses
 // @yok/sdk; a skill script never imports this file.
 export {
+  type AuditMetric,
+  AuditMetricSchema,
+  type AuditRun,
+  type AuditRunDraft,
+  type AuditRunInput,
+  AuditRunInputSchema,
+  AuditRunSchema,
+  type JudgedMetric,
+  judgeValue,
+  MeasuredRunSchema,
+  MetricsFileSchema,
+} from "./audits.ts";
+export {
   type AgentReply,
   type Comment,
   CommentSchema,

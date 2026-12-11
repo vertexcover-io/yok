@@ -7,6 +7,7 @@ import { Cron } from "croner";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
+import { startRunEndAudits } from "./audits.ts";
 import { isRunGoing } from "./delivery.ts";
 import { pickProject } from "./projects.ts";
 import {
@@ -173,6 +174,9 @@ export const fireTrigger = async (
   return recordFire(trigger, slot, outcome, deps);
 };
 
+// The runs the tick has looked at for run-end audits since this server started.
+const auditedRuns = new Set<string>();
+
 export const tick = async (deps: TriggerDeps): Promise<void> => {
   const now = deps.now();
   for (const trigger of await deps.storage.triggers.list()) {
@@ -192,6 +196,9 @@ export const tick = async (deps: TriggerDeps): Promise<void> => {
     }
     await fireTrigger(trigger, due.slot, deps);
   }
+  await startRunEndAudits(deps, auditedRuns).catch((error: unknown) =>
+    deps.log.error({ err: error }, "run-end audits failed"),
+  );
 };
 
 // One check every 15s for what is due, rather than a timer per trigger, so slots missed while

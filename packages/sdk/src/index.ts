@@ -16,6 +16,17 @@ export {
   type TerminalSpec,
 } from "./agent.ts";
 export {
+  type Audit,
+  AuditSchema,
+  type MeasuredRun,
+  type Metric,
+  type MetricInput,
+  MetricOutputSchema,
+  type MetricRow,
+  MetricSchema,
+  type Pass,
+} from "./audits.ts";
+export {
   type Check,
   type CheckContext,
   type CheckStatus,
@@ -29,6 +40,7 @@ export {
   warn,
 } from "./check.ts";
 export {
+  AUDITS_SUBSCRIBER,
   type Config,
   type ConfigError,
   type ConfigInput,
@@ -280,6 +292,7 @@ export {
   yokHome,
 } from "./registry.ts";
 export type {
+  IAuditRepository,
   ICommentRepository,
   IProjectRepository,
   IRunRepository,

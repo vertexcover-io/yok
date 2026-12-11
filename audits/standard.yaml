@@ -1,0 +1,9 @@
+# Measures every task run that passes or fails.
+type: per-run
+trigger:
+  on: run-end
+workflows: [task]
+metrics:
+  - duration
+  - qa-cycles
+  - coverage

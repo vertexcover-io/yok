@@ -11,8 +11,8 @@
     "bun": ">=1.4.3"
   },
   "scripts": {
-    "typecheck": "bun run --filter '@yok/*' typecheck && tsc -p skills/create-workspace && tsc -p skills/ticket-fetcher && tsc -p skills/baseline && tsc -p skills/qa && tsc -p skills/retro && tsc -p skills/fix && tsc -p skills/code-review && tsc -p skills/review-regression-tests && tsc -p skills/learn && tsc -p skills/skill-author && tsc -p skills/skill-audit && tsc -p skills/planning && tsc -p skills/pr-triage && tsc -p skills/run-tests && tsc -p skills/test-duplicates",
-    "test": "bun test --parallel --timeout 20000 ./packages ./skills ./hooks ./pi",
+    "typecheck": "bun run --filter '@yok/*' typecheck && tsc -p skills/create-workspace && tsc -p skills/ticket-fetcher && tsc -p skills/baseline && tsc -p skills/qa && tsc -p skills/retro && tsc -p skills/fix && tsc -p skills/code-review && tsc -p skills/review-regression-tests && tsc -p skills/learn && tsc -p skills/skill-author && tsc -p skills/skill-audit && tsc -p skills/planning && tsc -p skills/pr-triage && tsc -p skills/run-tests && tsc -p skills/test-duplicates && tsc -p skills/audit-workspace && tsc -p metrics",
+    "test": "bun test --parallel --timeout 20000 ./packages ./skills ./hooks ./pi ./metrics",
     "lint": "biome check",
     "check": "bun scripts/check.ts",
     "sdk-types": "bun scripts/sdk-types.ts",

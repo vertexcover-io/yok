@@ -190,7 +190,7 @@ export type LaunchRequest = Readonly<{
   register: (add: () => Promise<void>) => Promise<Result<null, string>>;
 }>;
 
-const refused = (
+export const refused = (
   status: LaunchError["status"],
   code: LaunchError["code"],
   message: string,

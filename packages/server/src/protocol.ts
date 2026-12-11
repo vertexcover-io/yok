@@ -126,6 +126,14 @@ export const StartRunBodySchema = z.strictObject({
 });
 export type StartRunBody = z.infer<typeof StartRunBodySchema>;
 
+export const StartAuditBodySchema = z.strictObject({
+  // the run to measure: its id, or its name
+  run: NonEmptyStringSchema,
+  // an audit file's name, e.g. standard
+  audit: SlugSchema,
+});
+export type StartAuditBody = z.infer<typeof StartAuditBodySchema>;
+
 export const DoctorBodySchema = z.strictObject({
   project: SlugSchema,
   // a shipped workflow's name, or a workflow file resolved against the project's checkout
