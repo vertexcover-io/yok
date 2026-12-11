@@ -109,3 +109,18 @@ test.each<[string, (clone: string) => void]>([
     expect(result).toEqual({ name: "app", path: join(dir, "app"), base: mainCommit, head });
   },
 );
+
+test("a repo whose worktree and project folders are both missing fails naming the folder and the branch", async () => {
+  const { root, worktree } = setUp();
+  const missing = join(root, "no-project");
+
+  const checking = checkOut({
+    dir: join(root, "checkout"),
+    branch: "feat",
+    repo: { name: "app", worktreeDir: join(worktree, "gone") },
+    projectDir: missing,
+  });
+
+  await expect(checking).rejects.toThrow(`could not run in ${missing}`);
+  await expect(checking).rejects.toThrow("feat");
+});

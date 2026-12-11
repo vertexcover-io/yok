@@ -29,6 +29,9 @@ export const schemas = {
 
 const git = (cwd: string, args: readonly string[]): string => {
   const ran = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (ran.error !== undefined) {
+    throw new Error(`git ${args.join(" ")} could not run in ${cwd}: ${ran.error.message}`);
+  }
   if (ran.status !== 0) {
     throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${ran.stderr.trim()}`);
   }
