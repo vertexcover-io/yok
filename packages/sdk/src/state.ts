@@ -239,6 +239,10 @@ const tryAppend = async (
   const latest = fold(current, tail, extensions.value);
   if (!latest.ok) return { ok: false, error: `state not synchronized: ${latest.error}` };
   if (!allowed(latest.value)) return { ok: false, error: "condition-failed" };
+  const stored = await runs.readEvent(runId, draft.id);
+  if (stored !== undefined) {
+    return { ok: true, value: { event: stored, state: latest.value, fresh: false } };
+  }
   const lastSeq = savedSeq + tail.length;
   const event = buildEvent(runId, draft, lastSeq + 1);
   if (!event.ok) return event;
