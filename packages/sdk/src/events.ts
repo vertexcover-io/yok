@@ -5,6 +5,7 @@ import {
   AbsolutePathSchema,
   AgentModeSchema,
   AgentStateSchema,
+  type ArtifactRef,
   ArtifactRefSchema,
   AskedQuestionSchema,
   type Blocker,
@@ -717,6 +718,22 @@ export const findNodeRuns = (nodeRuns: Nodes, parents: readonly string[]): Nodes
     (runs, id) => (Object.hasOwn(runs, id) ? (runs[id]?.nodes ?? {}) : {}),
     nodeRuns,
   );
+
+const completedRuns = (runs: Nodes): readonly NodeRun[] =>
+  Object.values(runs).flatMap((run) => [
+    ...(run.status === "completed" ? [run] : []),
+    ...completedRuns(run.nodes ?? {}),
+  ]);
+
+// Every artifact of TYPE that the newest completed node listing one listed, such as visual-pr's
+// pull-request for each repo; an older node's refs of that type are superseded.
+export const findNewestArtifacts = (type: string, nodeRuns: Nodes): readonly ArtifactRef[] => {
+  const newestFirst = [...completedRuns(nodeRuns)].sort((a, b) =>
+    (b.completedAt ?? "").localeCompare(a.completedAt ?? ""),
+  );
+  const owner = newestFirst.find((run) => run.artifacts.some((ref) => ref.type === type));
+  return owner === undefined ? [] : owner.artifacts.filter((ref) => ref.type === type);
+};
 
 // Rewrites the entry for `nodeId` inside the containers named by `parents`, rebuilding each
 // container on the way down. A container missing from state means an event came before the event
