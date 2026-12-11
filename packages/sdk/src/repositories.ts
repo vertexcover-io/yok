@@ -85,7 +85,8 @@ export interface IRunRepository {
   releaseRun(runId: string): Promise<void>;
   setTerminal(runId: string, terminal: string): Promise<void>;
   linkSession(runId: string, session: SessionRef): Promise<void>;
-  // in seq order; only those after afterSeq when given
+  // In seq order. When afterSeq is given, only the events with a higher seq: storing an event
+  // relies on this, so an implementation must not return the whole log instead.
   readEvents(runId: string, afterSeq?: number): Promise<readonly Event[]>;
   readEvent(runId: string, eventId: string): Promise<Event | undefined>;
   // null before init
@@ -109,7 +110,8 @@ export type Appended =
   | Readonly<{ kind: "exists"; event: Event }>
   | Readonly<{ kind: "conflict" }>;
 
-// expectedSeq is the number of events the caller read
+// expectedSeq is the run's last stored seq that the caller folded its state from; the append is
+// a conflict when the run's last seq is anything else.
 export type AppendInput = Readonly<{ event: Event; state: State | null; expectedSeq: number }>;
 
 export interface IProjectRepository {
