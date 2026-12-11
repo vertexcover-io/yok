@@ -6,3 +6,4 @@ workflows: [task]
 metrics:
   - duration
   - qa-cycles
+  - coverage

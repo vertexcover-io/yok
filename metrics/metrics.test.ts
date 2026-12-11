@@ -1,5 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { MetricInput, Pass } from "@yok/sdk";
+import { measure as coverage } from "./coverage.ts";
 import { measure as duration } from "./duration.ts";
 import { measure as qaCycles } from "./qa-cycles.ts";
 
@@ -66,5 +71,83 @@ describe("qa-cycles", () => {
       ]),
     );
     expect(row).toEqual({ value: 2 });
+  });
+});
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+const git = (cwd: string, ...args: string[]): string => {
+  const ran = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.com",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.com",
+    },
+  });
+  if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`);
+  return ran.stdout.trim();
+};
+
+// src/a.ts, lines 1-3, hit twice and missed once
+const FIXTURE_LCOV = "SF:src/a.ts\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n";
+
+// A repo whose one package has COMMAND as its coverage command, and a change on top of its base
+// commit that adds the lines of FILE.
+const changedRepo = (command: string | null, file: string) => {
+  const path = mkdtempSync(join(tmpdir(), "yok-coverage-metric-"));
+  dirs.push(path);
+  const commands =
+    command === null ? "" : `    commands:\n      coverage: ${JSON.stringify(command)}\n`;
+  git(path, "init", "-b", "main");
+  writeFileSync(
+    join(path, "orchestrate.config.yaml"),
+    `version: 2\nworkspace:\n  layout: mono\n  path: .worktrees/{{ branch }}\n  baseBranch: main\npackages:\n  app:\n    path: .\n    runner: bun\n${commands}`,
+  );
+  writeFileSync(join(path, "fixture.lcov"), FIXTURE_LCOV);
+  git(path, "add", ".");
+  git(path, "commit", "-m", "base");
+  const base = git(path, "rev-parse", "HEAD");
+  mkdirSync(join(path, "src"));
+  writeFileSync(join(path, file), "one\ntwo\nthree\n");
+  git(path, "add", ".");
+  git(path, "commit", "-m", "change");
+  return { name: "app", path, base };
+};
+
+const measureRepo = (repo: ReturnType<typeof changedRepo>) =>
+  coverage({ ...input([]), needs: { "audit-workspace": { repos: [repo] } } });
+
+const COPY_FIXTURE = "cp fixture.lcov {COVERAGE_DIR}/lcov.info";
+
+describe("coverage", () => {
+  test("SC17: a repo's changed lines are scored, 2 of 3 hit is 66.7, with the package measured", async () => {
+    expect(await measureRepo(changedRepo(COPY_FIXTURE, "src/a.ts"))).toEqual([
+      { repo: "app", value: 66.7, details: { changedLines: 3, packages: { app: "measured" } } },
+    ]);
+  });
+
+  test("SC17: no package coverage command gives a null value with the reason", async () => {
+    expect(await measureRepo(changedRepo(null, "src/a.ts"))).toEqual([
+      { repo: "app", value: null, reason: "no coverage command" },
+    ]);
+  });
+
+  test("SC17: a change to docs alone gives no changed lines, not 0%", async () => {
+    expect(await measureRepo(changedRepo(COPY_FIXTURE, "README.md"))).toMatchObject([
+      { repo: "app", value: null, reason: "no changed lines" },
+    ]);
+  });
+
+  test("SC17: a command that writes no report reads wrote no lcov report in details", async () => {
+    expect(await measureRepo(changedRepo("true", "src/a.ts"))).toMatchObject([
+      { repo: "app", details: { packages: { app: "wrote no lcov report" } } },
+    ]);
   });
 });

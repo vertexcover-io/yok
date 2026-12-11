@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   AUDITS_SUBSCRIBER,
   type Audit,
@@ -248,16 +248,59 @@ const findMisfit = (metric: Metric, run: MeasuredRun): string | null => {
 const findNamedStage = (metric: Metric): Readonly<{ stage?: string }> =>
   metric.scope.type === "stage" && metric.scope.name !== "*" ? { stage: metric.scope.name } : {};
 
-const metricNode = (metric: Metric, schemasModule: string): JsonObject => ({
+// A needed stage's node id: the stage's last path part, so .yok/stages/build-app is build-app.
+const findNeedId = (stage: string): string => basename(stage);
+
+const metricNode = (
+  metric: Metric,
+  schemasModule: string,
+  dependsOn: readonly string[] = [],
+): JsonObject => ({
   id: metric.name,
   type: "exec",
   module: metric.implementation,
   functionName: METRIC_FUNCTION,
-  input: { run: "{{ inputs.run }}", needs: {} },
+  input: {
+    run: "{{ inputs.run }}",
+    needs: Object.fromEntries(
+      metric.needs.map(({ stage }) => [
+        findNeedId(stage),
+        `{{ nodes.${findNeedId(stage)}.output }}`,
+      ]),
+    ),
+  },
+  // a metric after a needed stage runs test suites: longer than the 10 minutes an inline exec gets
+  ...(metric.needs.length > 0 ? { mode: "background" } : {}),
+  ...(dependsOn.length > 0 ? { dependsOn: [...dependsOn] } : {}),
   output: { module: schemasModule, zodSchema: METRIC_OUTPUT_SCHEMA },
   // one metric that fails leaves the others to run
   allowFailure: true,
 });
+
+// The metrics that read a stage's output depend on it, which a reference requires, and on the one
+// before them, so they still run one at a time.
+const needyNodes = (metrics: readonly Metric[], schemasModule: string): readonly JsonObject[] =>
+  metrics.map((metric, index) =>
+    metricNode(metric, schemasModule, [
+      ...metric.needs.map(({ stage }) => findNeedId(stage)),
+      ...(index > 0 ? [metrics[index - 1]?.name ?? ""] : []),
+    ]),
+  );
+
+// One agent node per needed stage, the first metric's input winning when two give one.
+const needNodes = (metrics: readonly Metric[]): readonly JsonObject[] => {
+  const needs = metrics.flatMap((metric) => metric.needs);
+  const first = needs.filter(
+    (need, index) => needs.findIndex((other) => other.stage === need.stage) === index,
+  );
+  return first.map(({ stage, input }) => ({
+    id: findNeedId(stage),
+    type: "agent",
+    stage,
+    input,
+    allowFailure: true,
+  }));
+};
 
 const STRING_INPUTS = ["audit", "forRun", "workflow", "periodStart", "periodEnd"] as const;
 
@@ -302,7 +345,14 @@ export const buildAuditWorkflow = (
       skipped: { type: "array", required: true },
       run: { type: "object", default: run },
     },
-    nodes: fitted.map((metric) => metricNode(metric, schemasModule)),
+    nodes: [
+      ...fitted.filter((m) => m.needs.length === 0).map((m) => metricNode(m, schemasModule)),
+      ...needNodes(fitted),
+      ...needyNodes(
+        fitted.filter((m) => m.needs.length > 0),
+        schemasModule,
+      ),
+    ],
   });
   return { workflow, input };
 };

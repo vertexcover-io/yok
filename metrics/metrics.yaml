@@ -16,3 +16,17 @@
   limit: 2
   prefer: lower
   implementation: metrics/qa-cycles.ts
+
+- name: coverage
+  scope: { type: workflow, name: "*" }
+  description: Percent of the lines the run changed that its tests run, per repo
+  category: quality
+  kind: code
+  limit: 80
+  prefer: higher
+  implementation: metrics/coverage.ts
+  needs:
+    - stage: audit-workspace
+      input:
+        branch: "{{ inputs.run.nodes.create-workspace.output.branch }}"
+        repos: "{{ inputs.run.nodes.create-workspace.output.repos }}"

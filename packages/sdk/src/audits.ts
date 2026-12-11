@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { NonEmptyStringSchema, SlugSchema } from "./contracts.ts";
+import { JsonObjectSchema, NonEmptyStringSchema, SlugSchema } from "./contracts.ts";
 
 const ScopeNameSchema = z.union([z.literal("*"), SlugSchema]);
 
@@ -25,6 +25,11 @@ export const MetricSchema = z.strictObject({
   // a code metric's module, relative to the folder holding metrics/ and audits/; the builder runs
   // its `measure` export
   implementation: NonEmptyStringSchema,
+  // stages that run before this metric, each added once to the audit run however many metrics
+  // need it: a bare name is yok's skill, a path the project's own; input templates read inputs.run
+  needs: z
+    .array(z.strictObject({ stage: NonEmptyStringSchema, input: JsonObjectSchema }))
+    .default([]),
 });
 export type Metric = z.infer<typeof MetricSchema>;
 

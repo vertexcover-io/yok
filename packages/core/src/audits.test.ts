@@ -2,8 +2,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Event, IStorage, JsonObject, MeasuredRun, Metric, State } from "@yok/sdk";
+import {
+  type Event,
+  type IStorage,
+  type JsonObject,
+  JsonObjectSchema,
+  type MeasuredRun,
+  type Metric,
+  type State,
+} from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
+import * as z from "zod";
 import {
   buildAuditWorkflow,
   type LoadedAudit,
@@ -268,9 +277,10 @@ describe("readMeasuredRun", () => {
   });
 });
 
-const metric = (name: string, scope: Metric["scope"]): Metric => ({
+const metric = (name: string, scope: Metric["scope"], needs: Metric["needs"] = []): Metric => ({
   name,
   scope,
+  needs,
   description: name,
   category: "time",
   kind: "code",
@@ -338,5 +348,40 @@ describe("buildAuditWorkflow", () => {
     });
     const only = { ...LOADED, metrics: [LOADED.metrics[2] as Metric] };
     expect(buildAuditWorkflow(only, measured(["design"]), "/yok/metrics/schemas.ts")).toBeNull();
+  });
+
+  test("SC15: a stage two metrics need is added once, before them, and their node waits in the background", () => {
+    const need = {
+      stage: "audit-workspace",
+      input: { branch: "{{ inputs.run.nodes.create-workspace.output.branch }}" },
+    };
+    const workflowScope = { type: "workflow", name: "*" } as const;
+    const loaded: LoadedAudit = {
+      ...LOADED,
+      metrics: [
+        metric("cov-a", workflowScope, [need]),
+        metric("duration", { type: "stage", name: "*", limit: [] }),
+        metric("cov-b", workflowScope, [need]),
+      ],
+    };
+    const built = buildAuditWorkflow(loaded, measured(["design"]), "/yok/metrics/schemas.ts");
+    const nodes = z.array(JsonObjectSchema).parse(built?.workflow.nodes);
+    expect(nodes.map((node) => node.id)).toEqual(["duration", "audit-workspace", "cov-a", "cov-b"]);
+    expect(nodes[1]).toEqual({
+      id: "audit-workspace",
+      type: "agent",
+      stage: "audit-workspace",
+      input: need.input,
+      allowFailure: true,
+    });
+    expect(nodes[2]).toMatchObject({
+      input: { needs: { "audit-workspace": "{{ nodes.audit-workspace.output }}" } },
+      mode: "background",
+      dependsOn: ["audit-workspace"],
+    });
+    // the metrics that read a stage's output still run one at a time
+    expect(nodes[3]).toMatchObject({ dependsOn: ["audit-workspace", "cov-a"] });
+    expect(nodes[0]).toMatchObject({ input: { needs: {} } });
+    expect(nodes[0]).not.toHaveProperty("mode");
   });
 });
