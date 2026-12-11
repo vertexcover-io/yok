@@ -1,8 +1,4 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { unzipTo } from "@yok/sdk";
 import { strFromU8, unzipSync } from "fflate";
 import { danglingIds, parseExport } from "./format.ts";
 import { exportDesign } from "./read.ts";
@@ -119,8 +115,7 @@ const figmaFile = (): PluginAPI => {
   return { root: node({ id: "0:0", type: "DOCUMENT", name: "Sample App.." }, [page]) } as never;
 };
 
-// The zip format has two sides: this plugin writes it and yok's ticket-fetcher reads it.
-test("the plugin's own zip unpacks through yok's unzip, every file in place and every JSON file still valid", async () => {
+test("a whole export's zip unpacks with every file in place and every JSON file still valid", async () => {
   const files = new Map<string, Uint8Array | string>();
   await exportDesign(
     figmaFile(),
@@ -129,23 +124,18 @@ test("the plugin's own zip unpacks through yok's unzip, every file in place and 
     "2026-12-03T10:00:00.000Z",
   );
   const root = fileSafe("Sample App..", "figma-export");
-  const dir = mkdtempSync(join(tmpdir(), "plugin-zip-"));
-  const zipPath = join(dir, `${root}.zip`);
-  writeFileSync(zipPath, zipOf(root, files));
-  const out = join(dir, "unpacked");
 
-  const { files: written, skipped } = await unzipTo(zipPath, out);
+  const entries = unzipSync(zipOf(root, files));
 
-  expect(skipped).toEqual([]);
-  expect([...written].sort()).toEqual([...files.keys()].map((path) => `${root}/${path}`).sort());
-  expect(written).toContain(`${root}/icons/I1-2-3-4.svg`);
+  expect(Object.keys(entries).sort()).toEqual(
+    [...files.keys()].map((path) => `${root}/${path}`).sort(),
+  );
+  expect(Object.keys(entries)).toContain(`${root}/icons/I1-2-3-4.svg`);
   const unpacked = new Map(
-    [...files].map(([path, data]): [string, Uint8Array | string] => [
-      path,
-      typeof data === "string"
-        ? readFileSync(join(out, root, path), "utf8")
-        : readFileSync(join(out, root, path)),
-    ]),
+    [...files].map(([path, data]): [string, Uint8Array | string] => {
+      const entry = entries[`${root}/${path}`] ?? new Uint8Array();
+      return [path, typeof data === "string" ? strFromU8(entry) : entry];
+    }),
   );
   const parsed = parseExport(unpacked);
   expect(parsed).toEqual(parseExport(files));

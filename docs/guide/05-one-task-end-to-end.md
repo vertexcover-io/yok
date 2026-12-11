@@ -175,7 +175,7 @@ This is the heart of the engine, so slow down here.
 
 [walkToNextStep](../../packages/core/src/runs.ts#L592) reads the run's state and events from `yok.db`, recompiles `workflow.yaml`, and hands all of it to [decideNext](../../packages/core/src/workflow/next.ts#L706). `decideNext` walks the nodes top to bottom. For each one, [decideStart](../../packages/core/src/workflow/next.ts#L299) asks three questions:
 
-1. Has every node it waits for (its `dependsOn` and `waitsFor`, or with neither the node before it) ended?
+1. Has every node it waits for (its `dependsOn`, or with none the node before it) ended?
 2. Is its `when:` expression true, or absent?
 3. If it is a stage, does every artifact it `consumes` exist from an earlier node?
 

@@ -26,17 +26,6 @@ const fail = (message: string): never => {
   throw new NodeFailure("resolution", message);
 };
 
-// A path that names a field, item or output that is not there.
-export class AbsentValue extends NodeFailure {
-  constructor(message: string) {
-    super("resolution", message);
-  }
-}
-
-const absent = (message: string): never => {
-  throw new AbsentValue(message);
-};
-
 export const expressionsIn = (text: string): string[] =>
   [...text.matchAll(EXPRESSION)].map((match) => match[1] ?? "");
 
@@ -69,7 +58,7 @@ export const parsePath = (expression: string): string[] => {
 };
 
 const present = (value: JsonValue | undefined, message: string): JsonValue =>
-  value === undefined ? absent(message) : value;
+  value === undefined ? fail(message) : value;
 
 const descend = (value: JsonValue, keys: readonly string[], label: string): JsonValue =>
   keys.reduce<JsonValue>((current, key) => {
@@ -84,7 +73,7 @@ const descend = (value: JsonValue, keys: readonly string[], label: string): Json
     ) {
       return present(current[key], `${label}: missing field "${key}"`);
     }
-    return absent(`${label}: missing field "${key}"`);
+    return fail(`${label}: missing field "${key}"`);
   }, value);
 
 const readNode = (
@@ -98,7 +87,7 @@ const readNode = (
   if (field === "input")
     return descend(present(view.input, `${label}: "${id}" has no input`), rest, label);
   if (view.status !== "completed")
-    return absent(`${label}: "${id}" ${view.status} and has no output`);
+    return fail(`${label}: "${id}" ${view.status} and has no output`);
   return descend(present(view.output, `${label}: "${id}" has no output`), rest, label);
 };
 

@@ -201,7 +201,6 @@ const PUBLIC_RUNTIME_NAMES = [
   "tierLaunch",
   "toRepoId",
   "unknownPackage",
-  "unzipTo",
   "warn",
   "withLock",
   "yokHome",
