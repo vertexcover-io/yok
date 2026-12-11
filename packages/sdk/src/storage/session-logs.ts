@@ -346,6 +346,7 @@ const searchIn = (
       and(
         eq(tables.sessions.runId, runId),
         eq(tables.sessionEntries.msgType, "message"),
+        sql`json_extract(${tables.sessionEntries.content}, '$.type') = 'text'`,
         sql`json_extract(${tables.sessionEntries.content}, '$.value') like ${likePattern(words)} escape '\\'`,
       ),
     )

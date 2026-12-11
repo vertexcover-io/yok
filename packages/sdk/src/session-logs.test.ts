@@ -394,7 +394,7 @@ describe("read-only sessions.db", () => {
     expect(existsSync(join(home, "sessions.db"))).toBe(false);
   });
 
-  test("SC9505: search finds the run's literal words only, honours its limit and skips the JSON wrapper; the store refuses writes and changes nothing", async () => {
+  test("SC9505: search finds the run's literal words only, honours its limit after skipping reasoning and the JSON wrapper; the store refuses writes and changes nothing", async () => {
     const home = freshHome();
     const writer = openSessionStore(home);
     await link(writer, "s1", "r-7");
@@ -404,7 +404,8 @@ describe("read-only sessions.db", () => {
         message(1, "50%_off price"),
         message(2, "50Xoff"),
         message(3, "intro\na Value here"),
-        message(4, "the text it wrote"),
+        { ...message(4, ""), content: { type: "reasoning", value: "the text it thought" } },
+        message(5, "the text it wrote"),
       ]),
       "C",
     );
@@ -431,7 +432,7 @@ describe("read-only sessions.db", () => {
     ]);
     expect(await store.search("r-7", "50", 1)).toHaveLength(1);
     expect(await store.search("r-7", "text", 1)).toEqual([
-      { sessionId: "s1", at: at(4), role: "user", line: "the text it wrote" },
+      { sessionId: "s1", at: at(5), role: "user", line: "the text it wrote" },
     ]);
     expect(store.linkLog({ id: "s2", runId: "r-7", agent: "claude" })).rejects.toThrow("readonly");
     await store.close();
