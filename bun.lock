@@ -14,14 +14,14 @@
     },
     "packages/agent-sessions": {
       "name": "@yok/agent-sessions",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "dependencies": {
         "zod": "^4",
       },
     },
     "packages/cli": {
       "name": "@yok/cli",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "bin": {
         "yok-dev": "./src/index.ts",
       },
@@ -36,7 +36,7 @@
     },
     "packages/core": {
       "name": "@yok/core",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "dependencies": {
         "@commander-js/extra-typings": "^15.0.0",
         "@yok/sdk": "workspace:*",
@@ -54,14 +54,14 @@
     },
     "packages/plugins": {
       "name": "@yok/plugins",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "dependencies": {
         "@yok/core": "workspace:*",
       },
     },
     "packages/sdk": {
       "name": "@yok/sdk",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "dependencies": {
         "drizzle-orm": "0.45.4",
         "yaml": "^2.9.1",
@@ -73,7 +73,7 @@
     },
     "packages/server": {
       "name": "@yok/server",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "dependencies": {
         "@hono/zod-validator": "^0.9.1",
         "@yok/agent-sessions": "workspace:*",
