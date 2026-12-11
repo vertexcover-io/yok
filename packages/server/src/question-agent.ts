@@ -89,12 +89,10 @@ export const questionAgentEnv = (
   YOK_SLACK_THREAD: "",
 });
 
-const isQuestion = (comment: Comment): boolean => comment.audience === "agent";
-
-// Asked, or followed up, after the run ended. An agent comment left while the run went, or before
-// yok recorded the run's state on comments, was for the run's own agent.
-const isAfterRunQuestion = (comment: Comment): boolean =>
-  isQuestion(comment) && comment.thread.at(-1)?.runState === "finished";
+// Every agent comment of an ended run, including one still waiting from while it went. One no
+// person has written on since yok recorded the run's state on comments is left alone.
+const isQuestion = (comment: Comment): boolean =>
+  comment.audience === "agent" && comment.thread.some((entry) => entry.runState !== undefined);
 
 // Why a finished run's questions cannot reach a question agent, or null when they can.
 export const findAfterRunRefusal = (run: WorkflowRun): string | null => {
@@ -207,7 +205,7 @@ export const deliverQuestions = async (
   if (run.name === null) return { kind: "nothing" };
   const ref: RunRef = { id: run.id, cwd: run.cwd, name: run.name };
   const comments = await deps.storage.comments.list(run.id);
-  const questions = comments.filter((c) => isAfterRunQuestion(c) && c.status === "sent");
+  const questions = comments.filter((c) => isQuestion(c) && c.status === "sent");
   if (questions.length === 0) return { kind: "nothing" };
   const refusal = findAfterRunRefusal(run);
   if (refusal !== null) {

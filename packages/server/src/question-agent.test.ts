@@ -1,10 +1,11 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ITerminalHost, State, WorkflowRun } from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
-import { appendRunEvent, type IStorage, memoryStorage } from "@yok/sdk/internal";
+import { appendRunEvent, type IStorage, memoryStorage, openStorage } from "@yok/sdk/internal";
 import { lastDelivery, resumeDeliveries, scheduleDelivery, stopDeliveries } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, RULE, seedRun, seedState } from "./fake-host.ts";
 import {
@@ -94,6 +95,13 @@ const deliveryDeps = (storage: IStorage, host: ITerminalHost, home: string) => (
 const attemptOnce = async (runId: string, deps: ReturnType<typeof deliveryDeps>) => {
   await scheduleDelivery(runId, deps);
   stopDeliveries();
+};
+
+// Makes comment ID read as written before yok recorded the run's state on comments.
+const forgetRunState = (home: string, id: string) => {
+  const db = new Database(join(home, "yok.db"));
+  db.run("UPDATE comments SET thread = json_remove(thread, '$[0].runState') WHERE id = ?", [id]);
+  db.close();
 };
 
 const argAfter = (argv: readonly string[], flag: string) => argv[argv.indexOf(flag) + 1];
@@ -245,7 +253,11 @@ describe("delivering questions after a run", () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9510", {
       sessions: [{ agent: "codex", sessionId: "s1" }],
     });
-    const c1 = await ask(storage, run.id, artifactId, "Why?");
+    const [c1] = await storage.comments.add(
+      run.id,
+      [{ artifactId, audience: "agent", kind: "global", text: "Why?" }],
+      { runState: "running" },
+    );
     const fake = fakeHost(EMPTY_BOX, false);
 
     await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
@@ -255,7 +267,7 @@ describe("delivering questions after a run", () => {
     const replied = (await storage.runs.readEvents(run.id)).filter(
       (e) => e.type === "artifact.comment.replied",
     );
-    expect(replied.map((e) => e.payload)).toEqual([expect.objectContaining({ id: c1.id })]);
+    expect(replied.map((e) => e.payload)).toEqual([expect.objectContaining({ id: c1?.id })]);
     expect(fake.created).toEqual([]);
   });
 
@@ -302,26 +314,29 @@ describe("delivering questions after a run", () => {
     expect(delivered.map((e) => e.payload)).toEqual([expect.objectContaining({ ids: ["c1"] })]);
   });
 
-  test("SC9515: after a restart, an agent comment written while the run went that never reached its agent starts no question agent and stays sent; a question asked after the run still goes", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-old");
+  test("SC9515: after a restart, an agent comment written while the run went that never reached its agent goes to the question agent; one from before yok recorded the run's state stays sent", async () => {
+    const dbHome = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-db-")));
+    const made = await seedFinishedRun("r-9515-old", {}, "completed", openStorage(dbHome));
+    const { run, home, storage, artifactId } = made;
     await storage.comments.add(
       run.id,
-      [{ artifactId, audience: "agent", kind: "global", text: "Left while it ran" }],
+      [
+        { artifactId, audience: "agent", kind: "global", text: "Left while it ran" },
+        { artifactId, audience: "agent", kind: "global", text: "Left before the upgrade" },
+      ],
       { runState: "running" },
     );
+    forgetRunState(dbHome, "c2");
     const fake = fakeHost(EMPTY_BOX, false);
-    const deps = deliveryDeps(storage, fake.host, home);
 
-    await attemptOnce(run.id, deps);
+    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
 
-    expect(fake.created).toEqual([]);
-    expect(lastDelivery(run.id)).toEqual({ kind: "nothing" });
-    const c2 = await ask(storage, run.id, artifactId, "Asked after it ended");
-    await attemptOnce(run.id, deps);
-    expect(fake.created[0]?.argv.at(-1)).not.toContain("Left while it ran");
+    const message = fake.created[0]?.argv.at(-1);
+    expect(message).toContain("Left while it ran");
+    expect(message).not.toContain("Left before the upgrade");
     expect((await storage.comments.list(run.id)).map((c) => [c.id, c.status])).toEqual([
-      ["c1", "sent"],
-      [c2.id, "delivered"],
+      ["c1", "delivered"],
+      ["c2", "sent"],
     ]);
   });
 
@@ -412,6 +427,23 @@ describe("closing question agents", () => {
     expect(fake.killed).toEqual([]);
     const [stored] = await made.storage.comments.list(made.run.id);
     expect([stored?.status, stored?.thread.at(-1)?.text]).toEqual(["declined", NO_ANSWER]);
+  });
+
+  test("SC9511 old: an agent comment from before yok recorded the run's state is never declined and holds back no idle close", async () => {
+    const dbHome = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-db-")));
+    const made = await seedFinishedRun("r-9511-old", {}, "completed", openStorage(dbHome));
+    await startedQuestionAgent(made.storage, made.run, "s-q");
+    await made.storage.comments.add(
+      made.run.id,
+      [{ artifactId: made.artifactId, audience: "agent", kind: "global", text: "Old" }],
+      { runState: "running" },
+    );
+    forgetRunState(dbHome, "c1");
+
+    const fake = await close(made, EMPTY_BOX, 11);
+
+    expect(fake.killed).toEqual([questionTerminal(made.run.id)]);
+    expect((await made.storage.comments.list(made.run.id)).map((c) => c.status)).toEqual(["sent"]);
   });
 
   test("SC9511 none: a run with no question agent is not touched", async () => {
