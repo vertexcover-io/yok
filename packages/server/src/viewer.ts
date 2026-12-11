@@ -289,7 +289,8 @@ const TextContentSchema = z.object({ type: z.literal("text"), value: z.string() 
 // so the cache holds only the HTML
 type RenderedText = Readonly<{ textHash: ReturnType<typeof Bun.hash>; html: string }>;
 type HtmlCacheLimit = Readonly<{ count: number; chars: number }>;
-// how many messages, and how many characters of their HTML, the cache keeps across every viewer
+// The cache is shared by every viewer and holds at most 50,000 messages and 16M characters of
+// HTML (16-32 MB); past either, the least recently used messages go first.
 const SESSION_HTML_LIMIT: HtmlCacheLimit = { count: 50_000, chars: 16 * 1024 * 1024 };
 const sessionHtml = new Map<string, RenderedText>();
 
@@ -315,7 +316,8 @@ const evictOldest = (cache: Map<string, RenderedText>, limit: HtmlCacheLimit): v
 
 // Every message text in a session log as HTML, by entry id, so the Sessions tab shows the agent's
 // and the person's words through the renderer the document pane uses (ADR 0029). A message is
-// rendered once: a live session's refreshes render only what arrived since the last one.
+// rendered again only after its text changes or the cache drops it, so a live session's refreshes
+// render only what arrived since the last one.
 export const renderSessionText = (
   entries: SessionDetail["entries"],
   cache: Map<string, RenderedText> = sessionHtml,
