@@ -15,6 +15,7 @@ export {
   auditRunName,
   buildAuditWorkflow,
   type LoadedAudit,
+  listRunEndAudits,
   loadAudit,
   readMeasuredRun,
   writeAuditWorkflow,

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   AUDITS_SUBSCRIBER,
@@ -149,6 +149,42 @@ export const loadAudit = async (
     };
   }
   return { ok: true, value: { name, audit: audit.value, metrics: list } };
+};
+
+// The names of ROOT/audits/*.yaml; none when the folder is absent.
+const listAuditNames = async (root: string): Promise<readonly string[]> => {
+  const dir = join(root, "audits");
+  if (!existsSync(dir)) return [];
+  const files = await readdir(dir);
+  return files.filter((file) => file.endsWith(".yaml")).map((file) => file.slice(0, -5));
+};
+
+const describeBadName = (name: string): string =>
+  `audit file audits/${name}.yaml is not started: its name must be lowercase words joined by -`;
+
+export type RunEndAudits = Readonly<{ names: readonly string[]; errors: readonly string[] }>;
+
+// Every per-run audit that starts on run-end for a run of WORKFLOW, and an error for each audit
+// file that does not load.
+export const listRunEndAudits = async (
+  workflow: string,
+  roots: readonly string[],
+  yokRoot: string,
+): Promise<RunEndAudits> => {
+  const found = await Promise.all([...roots, yokRoot].map(listAuditNames));
+  const all = [...new Set(found.flat())];
+  // an audit's name is part of its runs' names, which must be slugs
+  const names = all.filter((name) => SlugSchema.safeParse(name).success);
+  const badNames = all.filter((name) => !names.includes(name)).map(describeBadName);
+  const loaded = await Promise.all(names.map((name) => loadAudit(name, roots, yokRoot)));
+  const starts = loaded.flatMap((result) => {
+    if (!result.ok) return [];
+    const { type, trigger, workflows } = result.value.audit;
+    const fits = type === "per-run" && trigger?.on === "run-end" && workflows.includes(workflow);
+    return fits ? [result.value.name] : [];
+  });
+  const errors = loaded.flatMap((result) => (result.ok ? [] : [result.error]));
+  return { names: starts, errors: [...badNames, ...errors] };
 };
 
 const ENDINGS: Readonly<Record<string, string>> = {

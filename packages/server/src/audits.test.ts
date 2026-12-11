@@ -22,6 +22,7 @@ import {
 } from "@yok/sdk";
 import { memorySessionStore, memoryStorage } from "@yok/sdk/internal";
 import { createApi } from "./app.ts";
+import { startRunEndAudits } from "./audits.ts";
 import { fakeHost, fakePane, fakeProvider, seedRun, seedState } from "./fake-host.ts";
 import type { CheckCheckout } from "./server.ts";
 
@@ -182,5 +183,105 @@ describe("POST /audits/runs", () => {
     const res = await post(app, { run: "r-101", audit });
     expect(res.status).toBe(400);
     expect(await errorOf(res)).toContain(message);
+  });
+});
+
+type Ended = Readonly<{
+  id: string;
+  workflow?: string;
+  status: State["status"];
+  endedMinutesAgo: number;
+  source?: WorkflowRun["source"];
+}>;
+
+// A project whose standard audit runs on run-end, and one run per ENDED row.
+const setupEnded = async (rows: readonly Ended[]) => {
+  const storage = memoryStorage();
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-run-end-")));
+  execFileSync("git", ["init", "-q"], { cwd });
+  mkdirSync(join(cwd, "audits"));
+  writeFileSync(
+    join(cwd, "audits", "standard.yaml"),
+    "type: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration, qa-cycles]\n",
+  );
+  const now = new Date();
+  for (const row of rows) {
+    const workflow = row.workflow ?? "task";
+    const state: State = {
+      ...seedState(cwd, {}),
+      runId: row.id,
+      runName: row.id,
+      workflow: { name: workflow, path: "workflow.yaml" },
+      startedAt: AT,
+      status: row.status,
+      completedAt:
+        row.status === "running"
+          ? null
+          : new Date(now.getTime() - row.endedMinutesAgo * 60_000).toISOString(),
+    };
+    await seedRun(
+      storage,
+      { ...run(cwd, { workflow, source: row.source }), id: row.id, name: row.id },
+      state,
+    );
+    if (row.status === "running") continue;
+    for (const [index, event] of EVENTS.entries()) {
+      await storage.runs.appendEvent(row.id, {
+        event: { ...event, runId: row.id },
+        state,
+        expectedSeq: index,
+      });
+    }
+  }
+  return { storage, now };
+};
+
+describe("startRunEndAudits", () => {
+  test("SC21: starts the run-end audit of a run that passed or failed, once, and none for any other run", async () => {
+    const { storage, now } = await setupEnded([
+      { id: "r-done", status: "completed", endedMinutesAgo: 10 },
+      { id: "r-failed", status: "failed", endedMinutesAgo: 10 },
+      { id: "r-going", status: "running", endedMinutesAgo: 0 },
+      { id: "r-cancelled", status: "cancelled", endedMinutesAgo: 10 },
+      { id: "r-old", status: "completed", endedMinutesAgo: 7 * 60 },
+      { id: "r-quick", workflow: "quick", status: "completed", endedMinutesAgo: 10 },
+      { id: "r-audit", status: "completed", endedMinutesAgo: 10, source: "audit" },
+    ]);
+    const stateReads: string[] = [];
+    const watched: IStorage = {
+      ...storage,
+      runs: {
+        ...storage.runs,
+        readState: (id: string) => {
+          stateReads.push(id);
+          return storage.runs.readState(id);
+        },
+      },
+    };
+    const deps = { ...buildDeps(watched), now: () => now };
+    const auditRuns = async () =>
+      (await storage.runs.listRuns()).filter(
+        (each) => each.source === "audit" && each.id !== "r-audit",
+      );
+
+    const seen = new Set<string>();
+    await startRunEndAudits(deps, seen);
+    const first = await auditRuns();
+    expect(
+      first
+        .map((each) => each.inputs)
+        .sort((a, b) => String(a.forRun).localeCompare(String(b.forRun))),
+    ).toMatchObject([
+      { audit: "standard", forRun: "r-done" },
+      { audit: "standard", forRun: "r-failed" },
+    ]);
+
+    stateReads.length = 0;
+    await startRunEndAudits(deps, seen);
+    expect(await auditRuns()).toHaveLength(2);
+    expect(stateReads).toEqual(["r-going"]);
+
+    await startRunEndAudits(deps, new Set());
+    expect(await auditRuns()).toHaveLength(2);
   });
 });
