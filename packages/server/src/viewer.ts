@@ -285,26 +285,31 @@ type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 // a session entry's content when it is text, the only kind the Sessions tab renders as markdown
 const TextContentSchema = z.object({ type: z.literal("text"), value: z.string() });
 
-// a message's rendered HTML, with the text it was rendered from
-type RenderedText = Readonly<{ text: string; html: string }>;
-// how many messages' HTML the cache keeps across every viewer; the least recently used go first
-const SESSION_HTML_LIMIT = 50_000;
+// a message's rendered HTML, with a hash of the text it was rendered from: a hash, not the text,
+// so the cache holds only the HTML
+type RenderedText = Readonly<{ textHash: ReturnType<typeof Bun.hash>; html: string }>;
+type HtmlCacheLimit = Readonly<{ count: number; chars: number }>;
+// how many messages, and how many characters of their HTML, the cache keeps across every viewer
+const SESSION_HTML_LIMIT: HtmlCacheLimit = { count: 50_000, chars: 16 * 1024 * 1024 };
 const sessionHtml = new Map<string, RenderedText>();
 
 // A Map iterates in insertion order, so moving a hit to the end makes the first keys the least
 // recently used.
 const cachedRender = (cache: Map<string, RenderedText>, id: string, text: string): string => {
+  const textHash = Bun.hash(text);
   const hit = cache.get(id);
   cache.delete(id);
-  const html = hit?.text === text ? hit.html : renderMarkdown(text);
-  cache.set(id, { text, html });
+  const html = hit?.textHash === textHash ? hit.html : renderMarkdown(text);
+  cache.set(id, { textHash, html });
   return html;
 };
 
-const evictOldest = (cache: Map<string, RenderedText>, limit: number): void => {
-  for (const id of cache.keys()) {
-    if (cache.size <= limit) return;
+const evictOldest = (cache: Map<string, RenderedText>, limit: HtmlCacheLimit): void => {
+  let chars = [...cache.values()].reduce((sum, entry) => sum + entry.html.length, 0);
+  for (const [id, entry] of cache) {
+    if (cache.size <= limit.count && chars <= limit.chars) return;
     cache.delete(id);
+    chars -= entry.html.length;
   }
 };
 
@@ -314,7 +319,7 @@ const evictOldest = (cache: Map<string, RenderedText>, limit: number): void => {
 export const renderSessionText = (
   entries: SessionDetail["entries"],
   cache: Map<string, RenderedText> = sessionHtml,
-  limit: number = SESSION_HTML_LIMIT,
+  limit: HtmlCacheLimit = SESSION_HTML_LIMIT,
 ): Record<string, string> => {
   const html = Object.fromEntries(
     entries.flatMap((entry) => {

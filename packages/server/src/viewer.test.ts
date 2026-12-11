@@ -832,16 +832,33 @@ describe("session message html", () => {
   });
 
   test("SC5: past its limit the cache drops the least recently used message, and one log longer than the limit still renders whole", () => {
+    const limit = { count: 2, chars: Number.POSITIVE_INFINITY };
     const cache = new Map();
-    renderSessionText([message("a", "A"), message("b", "B")], cache, 2);
-    renderSessionText([message("a", "A")], cache, 2);
-    renderSessionText([message("c", "C")], cache, 2);
+    renderSessionText([message("a", "A"), message("b", "B")], cache, limit);
+    renderSessionText([message("a", "A")], cache, limit);
+    renderSessionText([message("c", "C")], cache, limit);
     expect([...cache.keys()].sort()).toEqual(["a", "c"]);
 
     const whole = renderSessionText(
       [message("x", "X"), message("y", "Y"), message("z", "Z")],
       new Map(),
-      2,
+      limit,
+    );
+    expect(Object.keys(whole)).toEqual(["x", "y", "z"]);
+  });
+
+  test("past its character budget the cache drops the least recently used messages until their html fits, and one log bigger than the budget still renders whole", () => {
+    const limit = { count: 100, chars: 2 * core.renderMarkdown("A").length };
+    const cache = new Map();
+    renderSessionText([message("a", "A"), message("b", "B")], cache, limit);
+    renderSessionText([message("a", "A")], cache, limit);
+    renderSessionText([message("c", "C")], cache, limit);
+    expect([...cache.keys()].sort()).toEqual(["a", "c"]);
+
+    const whole = renderSessionText(
+      [message("x", "X"), message("y", "Y"), message("z", "Z")],
+      new Map(),
+      limit,
     );
     expect(Object.keys(whole)).toEqual(["x", "y", "z"]);
   });
