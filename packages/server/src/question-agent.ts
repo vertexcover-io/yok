@@ -10,6 +10,7 @@ import {
 } from "@yok/core";
 import type {
   EmitInput,
+  Event,
   ILogger,
   IStorage,
   ITerminal,
@@ -29,6 +30,7 @@ import {
   selfArgv,
   writeShim,
 } from "@yok/sdk/internal";
+import * as z from "zod";
 import {
   type DeliveryDeps,
   type DeliveryOutcome,
@@ -93,6 +95,21 @@ export const questionAgentEnv = (
 // person has written on since yok recorded the run's state on comments is left alone.
 const isQuestion = (comment: Comment): boolean =>
   comment.audience === "agent" && comment.thread.some((entry) => entry.runState !== undefined);
+
+const DeliveredIdsSchema = z.object({ ids: z.array(z.string()) });
+
+// The comments whose latest delivery was typed into the run's own agent, not a question agent:
+// once the run ends, that agent answers nothing more.
+const findHeldByRunAgent = (events: readonly Event[]): ReadonlySet<string> => {
+  const lastSource = new Map(
+    events
+      .filter((e) => e.type === "artifact.comment.delivered")
+      .flatMap((e) =>
+        (DeliveredIdsSchema.safeParse(e.payload).data?.ids ?? []).map((id) => [id, e.source]),
+      ),
+  );
+  return new Set([...lastSource].filter(([, source]) => source !== SOURCE).map(([id]) => id));
+};
 
 // Why a finished run's questions cannot reach a question agent, or null when they can.
 export const findAfterRunRefusal = (run: WorkflowRun): string | null => {
@@ -205,7 +222,10 @@ export const deliverQuestions = async (
   if (run.name === null) return { kind: "nothing" };
   const ref: RunRef = { id: run.id, cwd: run.cwd, name: run.name };
   const comments = await deps.storage.comments.list(run.id);
-  const questions = comments.filter((c) => isQuestion(c) && c.status === "sent");
+  const held = findHeldByRunAgent(await deps.storage.runs.readEvents(run.id));
+  const questions = comments.filter(
+    (c) => isQuestion(c) && (c.status === "sent" || (c.status === "delivered" && held.has(c.id))),
+  );
   if (questions.length === 0) return { kind: "nothing" };
   const refusal = findAfterRunRefusal(run);
   if (refusal !== null) {

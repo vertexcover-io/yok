@@ -1,5 +1,5 @@
 import { and, eq, getTableColumns, inArray, type SQL } from "drizzle-orm";
-import { type Comment, CommentSchema } from "../comments.ts";
+import { type Comment, CommentSchema, isOpen } from "../comments.ts";
 import type { Result } from "../contracts.ts";
 import type { CommentAuthor, ICommentRepository, StoredDraft } from "../repositories.ts";
 import * as tables from "../schema.ts";
@@ -126,7 +126,7 @@ const markCommentsDelivered = (
     const marked = selectComments(tx, runId)
       .filter(
         (comment) =>
-          comment.status === "sent" &&
+          isOpen(comment) &&
           typed.some((t) => t.id === comment.id && t.thread.length === comment.thread.length),
       )
       .map((comment): Comment => ({ ...comment, status: "delivered", deliveredAt: at }));

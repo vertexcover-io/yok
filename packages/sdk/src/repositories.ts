@@ -145,7 +145,8 @@ export interface ICommentRepository {
   ): Promise<Result<Comment>>;
   // refuses a reply with no text
   reply(runId: string, id: string, reply: AgentReply): Promise<Result<Comment>>;
-  // marks the comments still sent as typed, and returns them; one whose thread grew since stays sent
+  // marks the comments still open as typed now, and returns them; one whose thread grew since stays
+  // as it was
   markDelivered(runId: string, delivered: readonly Comment[]): Promise<readonly Comment[]>;
   // Only for `yok import-files`: keeps the old comment ids, skipping one already stored; each goes
   // on its file's newest artifacts row, made when there is none.

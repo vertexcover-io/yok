@@ -8,7 +8,7 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { emitRunEvent } from "@yok/sdk";
-import { type Comment, deliveryMessage, isRunLive } from "@yok/sdk/internal";
+import { type Comment, deliveryMessage, isOpen, isRunLive } from "@yok/sdk/internal";
 import { deliverQuestions } from "./question-agent.ts";
 
 export type DeliveryOutcome =
@@ -165,12 +165,13 @@ export const resumeDeliveries = async (deps: DeliveryDeps): Promise<void> => {
 };
 
 // Checked once a minute by the server: nothing else schedules a delivery when a run ends, so a
-// question the run's stopped agent never got would wait for the next comment or restart.
+// question the run's agent never got, or never answered, would wait for the next comment or
+// restart. deliverQuestions picks which open ones the question agent takes.
 export const deliverEndedRunQuestions = async (deps: DeliveryDeps): Promise<void> => {
   for (const run of await deps.storage.runs.listRuns()) {
     if (run.name === null) continue;
     const comments = await deps.storage.comments.list(run.id);
-    if (!comments.some(isWaitingForAgent)) continue;
+    if (!comments.some((c) => c.audience === "agent" && isOpen(c))) continue;
     if (await isAfterRun(deps.storage, run.id)) void scheduleDelivery(run.id, deps);
   }
 };

@@ -117,7 +117,7 @@ const endRun = async (storage: IStorage, run: WorkflowRun) => {
   if (!logged.ok) throw new Error(logged.error);
 };
 
-const argAfter =(argv: readonly string[], flag: string) => argv[argv.indexOf(flag) + 1];
+const argAfter = (argv: readonly string[], flag: string) => argv[argv.indexOf(flag) + 1];
 
 describe("delivering questions after a run", () => {
   test("SC9507: the first question after a Claude run starts the question agent with it as its first message, never the run's agent, and a team comment is never sent", async () => {
@@ -378,6 +378,36 @@ describe("delivering questions after a run", () => {
       (e) => e.type === "question-agent.started",
     );
     expect(started).toHaveLength(1);
+  });
+
+  test("SC9515: a question typed into the run's agent but not answered before the run ended goes to the question agent on the minute check, once", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-held", {}, "running");
+    await storage.comments.add(
+      run.id,
+      [{ artifactId, audience: "agent", kind: "global", text: "Why?" }],
+      { runState: "running" },
+    );
+    const going = fakeHost(EMPTY_BOX, (name) => name === "s1");
+    await attemptOnce(run.id, deliveryDeps(storage, going.host, home));
+    expect(going.typed.map((t) => t.name)).toEqual(["s1"]);
+    const typedAt = (await storage.comments.list(run.id))[0]?.deliveredAt ?? "";
+    await endRun(storage, run);
+    await Bun.sleep(5);
+
+    const fake = fakeHost(EMPTY_BOX, false);
+    await deliverEndedRunQuestions(deliveryDeps(storage, fake.host, home));
+    for (let i = 0; i < 30 && fake.created.length === 0; i++) await Bun.sleep(10);
+    stopDeliveries();
+
+    expect(fake.created.map((spec) => spec.name)).toEqual([questionTerminal(run.id)]);
+    expect(fake.created[0]?.argv.at(-1)).toContain("Why?");
+    const [handed] = await storage.comments.list(run.id);
+    expect(handed?.status).toBe("delivered");
+    expect(Date.parse(handed?.deliveredAt ?? "")).toBeGreaterThan(Date.parse(typedAt));
+
+    const live = fakeHost(EMPTY_BOX, (name) => name === questionTerminal(run.id));
+    await attemptOnce(run.id, deliveryDeps(storage, live.host, home));
+    expect([live.created, live.typed]).toEqual([[], []]);
   });
 
   test("SC9515: the minute check leaves a going run's question that failed to reach its stopped agent alone", async () => {
