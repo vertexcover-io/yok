@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   auditRunName,
@@ -47,6 +47,10 @@ export const startAudit = async (
   }
   const name = auditRunName(audit, run.value.name, new Date());
   const runDir = runDirOf(project.path, name);
+  // names have one-second resolution: a folder that is already there is another start's to keep
+  if ((await mkdir(runDir, { recursive: true })) === undefined) {
+    return refused(409, "conflict", `audit run name ${name} is taken; try again in a second`);
+  }
   const workflow = await writeAuditWorkflow(runDir, built.workflow);
   // the run is never stored when its start is refused or throws, so nothing else owns its folder
   const removeRunDir = () => rm(runDir, { recursive: true, force: true });

@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadStartEnv, summarize } from "@yok/core";
+import { auditRunName, loadStartEnv, summarize } from "@yok/core";
 import {
   createGit,
   type Event,
@@ -160,6 +160,27 @@ describe("POST /audits/runs", () => {
       expect(written.inputs.run.default.id).toBe("r-101");
     },
   );
+
+  test("a start whose run name is taken this second is 409 and leaves the other run's folder", async () => {
+    const { app, cwd } = await setup();
+    // the names of the next few seconds, so the start's own second is among them
+    const start = Date.now();
+    const taken = [0, 1, 2, 3, 4, 5].map((s) =>
+      runDirOf(cwd, auditRunName("standard", "feat-x", new Date(start + s * 1000))),
+    );
+    for (const dir of taken) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "workflow.yaml"), "the other run's\n");
+    }
+
+    const res = await post(app, { run: "r-101", audit: "standard" });
+
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toContain("is taken");
+    for (const dir of taken) {
+      expect(readFileSync(join(dir, "workflow.yaml"), "utf8")).toBe("the other run's\n");
+    }
+  });
 
   test("SC12: an unknown run is 404 naming it", async () => {
     const { app } = await setup();
