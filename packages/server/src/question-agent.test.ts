@@ -410,6 +410,30 @@ describe("delivering questions after a run", () => {
     expect([live.created, live.typed]).toEqual([[], []]);
   });
 
+  test("SC9515: a question typed into the run's agent waits while that agent's terminal is still up after the run ended, and goes to the question agent once it is gone", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun(
+      "r-9515-ending",
+      {},
+      "running",
+    );
+    await storage.comments.add(
+      run.id,
+      [{ artifactId, audience: "agent", kind: "global", text: "Why?" }],
+      { runState: "running" },
+    );
+    const runAgentUp = fakeHost(EMPTY_BOX, (name) => name === "s1");
+    await attemptOnce(run.id, deliveryDeps(storage, runAgentUp.host, home));
+    await endRun(storage, run);
+
+    await attemptOnce(run.id, deliveryDeps(storage, runAgentUp.host, home));
+    expect(runAgentUp.created).toEqual([]);
+    expect(lastDelivery(run.id)).toEqual({ kind: "nothing" });
+
+    const runAgentGone = fakeHost(EMPTY_BOX, false);
+    await attemptOnce(run.id, deliveryDeps(storage, runAgentGone.host, home));
+    expect(runAgentGone.created.map((spec) => spec.name)).toEqual([questionTerminal(run.id)]);
+  });
+
   test("SC9515: the minute check leaves a going run's question that failed to reach its stopped agent alone", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-going", {}, "running");
     await ask(storage, run.id, artifactId, "Why?");

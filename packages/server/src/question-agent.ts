@@ -35,6 +35,7 @@ import {
   type DeliveryDeps,
   type DeliveryOutcome,
   inDeliveryQueue,
+  isAgentAlive,
   readStateOrNull,
 } from "./delivery.ts";
 
@@ -222,7 +223,11 @@ export const deliverQuestions = async (
   if (run.name === null) return { kind: "nothing" };
   const ref: RunRef = { id: run.id, cwd: run.cwd, name: run.name };
   const comments = await deps.storage.comments.list(run.id);
-  const held = findHeldByRunAgent(await deps.storage.runs.readEvents(run.id));
+  // The run ends inside its agent's last turn, and that agent may still answer until its terminal
+  // closes; the next minute check takes what it left.
+  const held = (await isAgentAlive(run, deps.host))
+    ? new Set<string>()
+    : findHeldByRunAgent(await deps.storage.runs.readEvents(run.id));
   const questions = comments.filter(
     (c) => isQuestion(c) && (c.status === "sent" || (c.status === "delivered" && held.has(c.id))),
   );
