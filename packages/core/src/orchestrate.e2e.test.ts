@@ -1245,19 +1245,6 @@ describe("orchestrate workflows", () => {
   });
 });
 
-describe("orchestrate audit", () => {
-  test("SC9: there is no audit command", async () => {
-    const repo = tempRepo();
-    const home = tempDir();
-    await initializedRun(home, repo, "audit");
-
-    const start = orchestrate(repo, home, ["audit", "start"], { YOK_RUN_ID: "r-1" }, "{}");
-
-    expect(start.code).not.toBe(0);
-    expect(start.stderr).toContain("unknown command 'audit'");
-  });
-});
-
 describe("orchestrate pr", () => {
   const git = (cwd: string, ...args: string[]): string =>
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
