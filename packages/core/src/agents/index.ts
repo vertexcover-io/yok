@@ -4,12 +4,15 @@ import { claudeProvider } from "./claude.ts";
 import { claudeAdapter } from "./claude-hooks.ts";
 import { codexProvider } from "./codex.ts";
 import { codexAdapter } from "./codex-hooks.ts";
+import { piProvider } from "./pi.ts";
+import { piAdapter } from "./pi-hooks.ts";
 
 export const HOOK_AGENTS = WorkflowAgentSchema.options;
 export type HookAgent = WorkflowAgent;
 export const agentAdapters: Readonly<Record<WorkflowAgent, AgentAdapter>> = {
   claude: claudeAdapter,
   codex: codexAdapter,
+  pi: piAdapter,
 };
 
 export type AgentProviderOptions = Readonly<{
@@ -21,15 +24,23 @@ export type AgentProviderOptions = Readonly<{
 
 type ProviderBuild = (options: Omit<AgentProviderOptions, "agent">) => IAgentProvider;
 
+// One env override per agent, so `pi` never falls through to another binary's flag.
 export const agentBinary = (
   agent: WorkflowAgent,
   env: Readonly<Record<string, string | undefined>>,
-): string =>
-  agent === "claude" ? (env.YOK_CLAUDE_BIN ?? "claude") : (env.YOK_CODEX_BIN ?? "codex");
+): string => {
+  const overrides: Readonly<Record<WorkflowAgent, string | undefined>> = {
+    claude: env.YOK_CLAUDE_BIN,
+    codex: env.YOK_CODEX_BIN,
+    pi: env.YOK_PI_BIN,
+  };
+  return overrides[agent] ?? agent;
+};
 
 const providers: Readonly<Record<WorkflowAgent, ProviderBuild>> = {
   claude: ({ host, env, log }) => claudeProvider({ host, binary: agentBinary("claude", env), log }),
   codex: ({ host, env, log }) => codexProvider({ host, binary: agentBinary("codex", env), log }),
+  pi: ({ host, env, log }) => piProvider({ host, binary: agentBinary("pi", env), log }),
 };
 
 export const agentProvider = ({ agent, ...options }: AgentProviderOptions): IAgentProvider =>

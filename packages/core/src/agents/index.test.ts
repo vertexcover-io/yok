@@ -8,13 +8,15 @@ describe("findSessionAgent", () => {
     { agent: "claude" as const, sessionId: "c1" },
     { agent: "codex" as const, sessionId: "x1" },
     { agent: "pi" as const, sessionId: "p1" },
+    { agent: "opencode" as const, sessionId: "o1" },
   ];
 
   test.each([
     ["a linked codex session", "x1", "codex"],
     ["a linked claude session", "c1", "claude"],
+    ["a linked pi session", "p1", "pi"],
     ["an unlinked session", "nope", undefined],
-    ["a session whose agent has no provider", "p1", undefined],
+    ["a session whose agent has no provider", "o1", undefined],
   ] as const)("%s gives %p", (_label, sessionId, agent) => {
     expect(findSessionAgent(sessions, sessionId)).toBe(agent);
   });
@@ -23,7 +25,7 @@ describe("findSessionAgent", () => {
 describe("agentProvider", () => {
   test("each workflow agent gets a provider of its own type", () => {
     const host = yokTerminalHost({}, noopLogger);
-    for (const agent of ["claude", "codex"] as const) {
+    for (const agent of ["claude", "codex", "pi"] as const) {
       expect(agentProvider({ agent, host, env: {}, log: noopLogger }).type).toBe(agent);
     }
   });
@@ -43,11 +45,16 @@ const recordingHost = (argvs: (readonly string[])[]): ITerminalHost => ({
 });
 
 describe("agentProvider binaries", () => {
-  test("SC5: YOK_CLAUDE_BIN and YOK_CODEX_BIN choose the program each provider checks and launches", async () => {
-    const env = { YOK_CLAUDE_BIN: "/bin/fake-claude", YOK_CODEX_BIN: "/bin/fake-codex" };
+  test("SC5: YOK_CLAUDE_BIN, YOK_CODEX_BIN and YOK_PI_BIN choose the program each provider checks and launches", async () => {
+    const env = {
+      YOK_CLAUDE_BIN: "/bin/fake-claude",
+      YOK_CODEX_BIN: "/bin/fake-codex",
+      YOK_PI_BIN: "/bin/fake-pi",
+    };
     const cases = [
       { agent: "claude", binary: "/bin/fake-claude" },
       { agent: "codex", binary: "/bin/fake-codex" },
+      { agent: "pi", binary: "/bin/fake-pi" },
     ] as const;
     for (const { agent, binary } of cases) {
       const checked: string[] = [];

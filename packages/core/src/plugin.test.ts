@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { Exec, ExecResult } from "@yok/sdk";
-import { installPlugin, pluginCheck, uninstallPlugin } from "./plugin.ts";
+import {
+  installPiPlugin,
+  installPlugin,
+  piPluginCheck,
+  pluginCheck,
+  uninstallPiPlugin,
+  uninstallPlugin,
+} from "./plugin.ts";
 import type { WorkflowAgent } from "./workflow/types.ts";
 
 type Replies = Readonly<Record<string, Partial<ExecResult>>>;
@@ -270,5 +280,121 @@ describe("uninstallPlugin", () => {
         removed,
       ]);
     }
+  });
+});
+
+// pi has no plugin command: yok clones the tag into pi's cache and points pi at it at launch.
+describe("the pi plugin", () => {
+  const tempRoot = () => mkdtempSync(join(tmpdir(), "pi-plugin-"));
+  const EXTENSION = join("pi", "yok-extension.ts");
+
+  // Answers `git clone` by writing the files the tag would hold; withExtension false is a tag that
+  // predates pi support.
+  const cloningExec = (
+    withExtension = true,
+    code = 0,
+  ): { readonly exec: Exec; readonly calls: string[] } => {
+    const calls: string[] = [];
+    const exec: Exec = (command, args) => {
+      calls.push([command, ...args].join(" "));
+      const target = args.at(-1) ?? "";
+      // A git that makes no leading folders, so the install must create them itself.
+      if (args[0] === "clone" && !existsSync(dirname(target))) {
+        return Promise.resolve({
+          code: 128,
+          stdout: "",
+          stderr: "fatal: could not create work tree dir",
+        });
+      }
+      if (code === 0 && args[0] === "clone") {
+        mkdirSync(join(target, "skills", "orchestrate"), { recursive: true });
+        if (withExtension) {
+          mkdirSync(join(target, "pi"), { recursive: true });
+          writeFileSync(join(target, EXTENSION), "");
+        }
+      }
+      return Promise.resolve({ code, stdout: "", stderr: code === 0 ? "" : "network down" });
+    };
+    return { exec, calls };
+  };
+
+  test("install clones the version's tag into the cache folder for that version", async () => {
+    const dir = join(tempRoot(), "0.0.2");
+    const { exec, calls } = cloningExec();
+
+    const result = await installPiPlugin(dir, "0.0.2", exec);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toStartWith(
+      "git clone --depth 1 --branch v0.0.2 https://github.com/vertexcover-io/yok.git",
+    );
+    expect(existsSync(join(dir, EXTENSION))).toBe(true);
+    expect(result).toEqual({ ok: true, value: "installed yok 0.0.2 for pi" });
+  });
+
+  test("SC1: a first install into an empty pi folder creates the cache folders before it clones", async () => {
+    const dir = join(tempRoot(), "plugins", "cache", "yok", "yok", "0.0.2");
+    const { exec } = cloningExec();
+
+    const result = await installPiPlugin(dir, "0.0.2", exec);
+
+    expect(result).toEqual({ ok: true, value: "installed yok 0.0.2 for pi" });
+    expect(existsSync(join(dir, EXTENSION))).toBe(true);
+  });
+
+  test("install does nothing when the version is already in the cache", async () => {
+    const dir = join(tempRoot(), "0.0.2");
+    mkdirSync(join(dir, "pi"), { recursive: true });
+    writeFileSync(join(dir, EXTENSION), "");
+    const { exec, calls } = cloningExec();
+
+    const result = await installPiPlugin(dir, "0.0.2", exec);
+
+    expect(calls).toEqual([]);
+    expect(result).toEqual({ ok: true, value: "yok 0.0.2 is already installed for pi" });
+  });
+
+  test("a failed clone reports git's error and leaves no folder behind", async () => {
+    const dir = join(tempRoot(), "0.0.2");
+    const { exec } = cloningExec(true, 128);
+
+    const result = await installPiPlugin(dir, "0.0.2", exec);
+
+    expect(!result.ok && result.error).toContain("network down");
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  test("a tag with no pi extension is refused and removed", async () => {
+    const dir = join(tempRoot(), "0.0.1");
+    const { exec } = cloningExec(false);
+
+    const result = await installPiPlugin(dir, "0.0.1", exec);
+
+    expect(result).toEqual({ ok: false, error: "yok 0.0.1 has no pi support" });
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  test("uninstall removes every cached version, and says so when there is none", async () => {
+    const root = tempRoot();
+    mkdirSync(join(root, "0.0.1", "pi"), { recursive: true });
+
+    expect(await uninstallPiPlugin(root)).toEqual({
+      ok: true,
+      value: "removed the yok plugin from pi",
+    });
+    expect(existsSync(root)).toBe(false);
+    expect(await uninstallPiPlugin(root)).toEqual({ ok: true, value: "pi has no yok plugin" });
+  });
+
+  test("the check fails with the install command until the version is cached", async () => {
+    const dir = join(tempRoot(), "0.0.2");
+    const check = piPluginCheck(dir, "0.0.2", true);
+    const context = { root: "/p", exec: cloningExec().exec };
+
+    expect(check.fix).toEqual(["yok plugin install --agent pi"]);
+    expect((await check.run(context)).status).toBe("fail");
+    mkdirSync(join(dir, "pi"), { recursive: true });
+    writeFileSync(join(dir, EXTENSION), "");
+    expect((await check.run(context)).status).toBe("ok");
   });
 });

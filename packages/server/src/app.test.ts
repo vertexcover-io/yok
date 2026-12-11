@@ -4125,10 +4125,10 @@ describe("POST /runs/resume", () => {
     [string, Partial<WorkflowRun>, (storage: IStorage, run: WorkflowRun) => Promise<void>, string]
   >([
     [
-      "a last session on pi",
-      { sessions: [{ agent: "pi", sessionId: "s-1" }] },
+      "a last session on opencode",
+      { sessions: [{ agent: "opencode", sessionId: "s-1" }] },
       async () => {},
-      "run demo ran on pi, which yok cannot resume",
+      "run demo ran on opencode, which yok cannot resume",
     ],
     [
       "no stored state",
