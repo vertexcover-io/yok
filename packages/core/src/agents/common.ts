@@ -14,6 +14,11 @@ import * as z from "zod";
 // An agent's TUI never returns while it is waiting for Enter to submit; the spike found 150ms reliable.
 const SUBMIT_DELAY_MS = 150;
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
+export const DIM_TEXT = /\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m[^\x1b]*/g;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
+export const COLOR_CODE = /\x1b\[[\d;]*m/g;
+
 export const shellQuote = (arg: string): string => `'${arg.replaceAll("'", `'\\''`)}'`;
 
 // A Result's value, or its error thrown: for a path that handles every failure in one catch.

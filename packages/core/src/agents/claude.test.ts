@@ -668,6 +668,8 @@ const PROMPT = `${RULE}\n❯\n${RULE}\n  Model: Opus | Ctx Used: 8.0%`;
 // After /name, Claude Code 2.1.310 draws the session's name into the rule above its input box.
 const NAMED_RULE = `${RULE} fix-login ─`;
 const NAMED_PROMPT = `${NAMED_RULE}\n❯\n${RULE}\n  Model: Opus | Ctx Used: 8.0%`;
+// Claude Code 2.1.345's empty box captured with colors: a dim suggested prompt after the cursor.
+const SUGGESTION_PROMPT = `\x1b[38;5;244m${RULE}\n\x1b[39m❯\u00a0\x1b[2mTry "fix lint errors"\x1b[0m\n\x1b[38;5;244m${RULE}\n\x1b[39m  Model: Opus`;
 const LIMIT_MENU = [
   "What do you want to do?",
   "❯ 1. Upgrade your plan",
@@ -707,6 +709,7 @@ describe("claudeProvider.promptWhenReady", () => {
 
   test.each([
     ["an empty input box", [`● Done.\n${PROMPT}`]],
+    ["an empty input box showing Claude's dim suggestion", [SUGGESTION_PROMPT]],
     [
       "a numbered list in Claude's reply above the input box",
       [`1. Fixed the bug\n2. Added a test\n${PROMPT}`],
@@ -758,6 +761,8 @@ describe("claudeProvider.promptWhenReady", () => {
     ],
     ["a named session's empty box under a spinner", "sent", `· Ionizing… (6s)\n${NAMED_PROMPT}`],
     ["half-typed text", "not-ready", box("❯ half a sentence")],
+    ["Claude's dim suggestion in an empty box", "sent", SUGGESTION_PROMPT],
+    ["the suggestion's words typed undimmed", "not-ready", box('❯ Try "fix lint errors"')],
     ["the queued-messages hint", "not-ready", box("❯ Press up to edit queued messages")],
     [
       "an empty ❯ between rules above the bottom box, which holds text",

@@ -497,6 +497,12 @@ describe("closing question agents", () => {
     expect((await close(made, EMPTY_BOX, 6)).killed).toEqual([questionTerminal(made.run.id)]);
   });
 
+  test("SC9511 idle: a question agent quiet 6 minutes with only Claude's dim suggestion in its box is killed", async () => {
+    const made = await liveAgent("r-9511-suggestion", "answered");
+    const suggestion = `${RULE}\n❯\u00a0\x1b[2mTry "fix lint errors"\x1b[0m\n${RULE}\n  Model: Opus`;
+    expect((await close(made, suggestion, 6)).killed).toEqual([questionTerminal(made.run.id)]);
+  });
+
   test("SC9511 recent, typing, busy and slow: the question agent is left running", async () => {
     const cases = [
       ["r-9511-recent", "answered", EMPTY_BOX, 4],

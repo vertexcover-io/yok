@@ -21,6 +21,8 @@ import * as z from "zod";
 import { pluginCheck } from "../plugin.ts";
 import { codexHookOverrides } from "./codex-hooks.ts";
 import {
+  COLOR_CODE,
+  DIM_TEXT,
   parseJsonAnswer,
   promptTerminal,
   respawnAgent,
@@ -160,10 +162,6 @@ export const redactCodexRunArgs = (args: readonly string[]): string[] =>
 // captured with colors drops dim text, then every other color code, leaving what was typed.
 const EMPTY_INPUT = /^\s*›\s*$/;
 const BUSY = /esc to interrupt/i;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
-const DIM_TEXT = /\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m[^\x1b]*/g;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
-const COLOR_CODE = /\x1b\[[\d;]*m/g;
 
 const hasEmptyInput = (screen: string): boolean =>
   screen

@@ -4,7 +4,7 @@ import {
   agentBinary,
   orchestrateArgv,
   questionAgentArgs,
-  readClaudeScreen,
+  readClaudePane,
   trustLaunchFolder,
   unwrap,
 } from "@yok/core";
@@ -263,9 +263,9 @@ const lastActivity = (questions: readonly Comment[]): number =>
   );
 
 const isIdleAtInput = async (pane: ITerminal): Promise<boolean> => {
-  const screen = await pane.capture();
+  const screen = await pane.capture(undefined, { colors: true });
   if (!screen.ok) return false;
-  const box = readClaudeScreen(screen.value);
+  const box = readClaudePane(screen.value);
   return box.kind === "ready" && box.text === "";
 };
 

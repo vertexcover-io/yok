@@ -21,6 +21,8 @@ import { pluginCheck } from "../plugin.ts";
 import { claudeSettings, questionAgentSettings } from "./claude-hooks.ts";
 import { limitMenuKeys, readResetWait } from "./claude-limit.ts";
 import {
+  COLOR_CODE,
+  DIM_TEXT,
   parseJsonAnswer,
   promptTerminal,
   respawnAgent,
@@ -101,6 +103,21 @@ export const readClaudeScreen = (screen: string): ClaudeScreen => {
   return busy ? { kind: "busy" } : box;
 };
 
+// tmux keeps hyperlinks (OSC 8) in a capture with colors.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal escape codes
+const LINK_CODE = /\x1b\]8;[^\x1b\x07]*(?:\x1b\\|\x07)/g;
+const plainScreen = (colored: string): string =>
+  colored.replace(LINK_CODE, "").replace(COLOR_CODE, "");
+
+// Claude draws a suggested prompt dim in its empty box, so the box's text is read with dim text
+// dropped; busy signs such as the queued-messages hint are read before, with it kept.
+const withTypedText = (colored: string, box: ClaudeScreen): ClaudeScreen =>
+  box.kind === "ready" ? readClaudeBox(plainScreen(colored.replace(DIM_TEXT, ""))) : box;
+
+// For a screen captured with colors.
+export const readClaudePane = (colored: string): ClaudeScreen =>
+  withTypedText(colored, readClaudeScreen(plainScreen(colored)));
+
 // Some Claude versions preselect "Upgrade your plan" in the limit menu, so a bare Enter would buy
 // an upgrade; this picks "Stop and wait". Returns the screen to judge next, or null for a menu it
 // cannot answer safely. It answers once: a menu still open leaves no empty box, so nothing is typed.
@@ -108,12 +125,12 @@ const answerLimitMenu = async (
   terminal: ITerminal,
   screen: string,
 ): Promise<Result<string | null>> => {
-  const keys = limitMenuKeys(screen);
+  const keys = limitMenuKeys(plainScreen(screen));
   if (keys === null) return { ok: true, value: null };
   if (keys.length === 0) return { ok: true, value: screen };
   const answered = await terminal.sendKeys(keys);
   if (!answered.ok) return answered;
-  return terminal.capture();
+  return terminal.capture(undefined, { colors: true });
 };
 
 const limitResetWait = async (terminal: ITerminal, message: string, now: Date) => {
@@ -129,12 +146,14 @@ const promptWhenReady = async (
   options: Readonly<{ whileBusy?: boolean }> = {},
 ): Promise<Result<"sent" | "not-ready">> => {
   const whileBusy = options.whileBusy === true;
-  const captured = await terminal.capture();
+  const captured = await terminal.capture(undefined, { colors: true });
   if (!captured.ok) return captured;
   const screen = await answerLimitMenu(terminal, captured.value);
   if (!screen.ok) return screen;
   if (screen.value === null) return { ok: true, value: "not-ready" };
-  const box = whileBusy ? readClaudeBox(screen.value) : readClaudeScreen(screen.value);
+  const box = whileBusy
+    ? withTypedText(screen.value, readClaudeBox(plainScreen(screen.value)))
+    : readClaudePane(screen.value);
   if (box.kind !== "ready" || box.text !== "") return { ok: true, value: "not-ready" };
   if (!whileBusy) {
     const cleared = await terminal.sendKeys([CLAUDE_CLEAR_INPUT_KEY]);

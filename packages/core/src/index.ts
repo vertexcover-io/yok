@@ -3,7 +3,7 @@ export {
   claudeArgs,
   claudeProvider,
   questionAgentArgs,
-  readClaudeScreen,
+  readClaudePane,
 } from "./agents/claude.ts";
 export { type CodexProviderOptions, codexProvider } from "./agents/codex.ts";
 export { unwrap } from "./agents/common.ts";
