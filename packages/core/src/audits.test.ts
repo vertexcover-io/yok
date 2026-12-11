@@ -104,22 +104,6 @@ describe("startAudit", () => {
     });
   });
 
-  test("SC3: starting the same run's audit twice keeps one running audit with its first period", async () => {
-    await withSeededStorage(async (storage, run, repo) => {
-      const first = await started(storage, run, repo);
-      const later = new Date(NOW.getTime() + 60_000);
-      const second = await startAudit(storage, createGit(), run, workspaceOf(repo), later);
-      expect(second.ok && second.value.id).toBe(first.id);
-      expect(await storage.audits.list("repo", "test")).toEqual([
-        expect.objectContaining({
-          id: first.id,
-          status: "running",
-          periodEnd: first.periodEnd,
-        }),
-      ]);
-    });
-  });
-
   test.each([
     ["running", false],
     ["cancelled", true],

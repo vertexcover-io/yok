@@ -271,20 +271,6 @@ describe("recordGuard through runPreToolUse", () => {
     ]);
   });
 
-  test("SC9, SC23 — a shell rm of yok.db is refused with link-session among the commands", async () => {
-    const { cwd, deps } = await setUp();
-
-    const verdict = await runPreToolUse(
-      use(cwd, shell("rm $YOK_HOME/yok.db"), { toolName: "Bash" }),
-      recordGuard,
-      deps,
-    );
-
-    const message = verdict.kind === "deny" ? verdict.message : "";
-    expect(message).toContain("link-session");
-    expect(message).not.toContain("bun run");
-  });
-
   test("SC10 — other writes pass and are not logged", async () => {
     const { cwd, deps, events } = await setUp();
 

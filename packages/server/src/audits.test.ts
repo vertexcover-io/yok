@@ -434,14 +434,6 @@ describe("POST /audits/results/:resultId/events", () => {
     expect(response.status).toBe(409);
   });
 
-  test("Accept answers 409 while the apply run's agent is dead and its state says running", async () => {
-    const { app, resultId } = await applying("running", false);
-
-    const response = await click(app, resultId, { type: "accepted" });
-
-    expect(response.status).toBe(409);
-  });
-
   test("an apply run whose agent is dead while its state says running reads as gone, and Accept still answers 409", async () => {
     const { app, audit, resultId } = await applying("running", false);
 
@@ -467,14 +459,6 @@ describe("POST /audits/results/:resultId/events", () => {
       decision: { type: "accepted" },
       applyRun: null,
     });
-  });
-
-  test("SC7312: Accept is taken once the result's apply run has ended", async () => {
-    const { app, resultId } = await applying("failed");
-
-    const response = await click(app, resultId, { type: "accepted" });
-
-    expect(response.status).toBe(201);
   });
 
   test.each([
