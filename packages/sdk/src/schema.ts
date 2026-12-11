@@ -216,8 +216,8 @@ export const triggerFires = sqliteTable(
   (t) => [index("trigger_fires_by_trigger").on(t.triggerId, t.at)],
 );
 
-// One periodic audit of a project. The row is written when the audit starts and updated when it
-// publishes; its run holds the project, audit and period until the run is removed.
+// One audit of a project. A per-run audit names the run it measured in for_run, and its period is
+// that run's start and end; a weekly audit's for_run is ''. Its own run holds it until removed.
 export const auditRuns = sqliteTable(
   "audit_runs",
   {
@@ -229,45 +229,44 @@ export const auditRuns = sqliteTable(
     project: text("project")
       .notNull()
       .references(() => projects.name, { onDelete: "restrict" }),
-    // test, qa or review
+    // the audit file's name, e.g. standard
     audit: text("audit").notNull(),
+    forRun: text("for_run").notNull(),
     // the window the audit looks at
     periodStart: text("period_start").notNull(),
     periodEnd: text("period_end").notNull(),
-    // repo name to the commit audited
-    commits: json("commits").notNull(),
     // running, complete, partial or failed
     status: text("status").notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [
-    unique().on(t.project, t.audit, t.periodStart, t.periodEnd),
-    check("audit_runs_commits_json", jsonValid(t.commits)),
-  ],
+  (t) => [unique().on(t.project, t.audit, t.periodStart, t.periodEnd, t.forRun)],
 );
 
-// No limit column: a metric's limit is defined in code, not per measurement.
+// No limit column: the status already says how the value stood against the metric's limit.
 export const auditMetrics = sqliteTable(
   "audit_metrics",
   {
+    id: text("id").primaryKey(),
     auditRunId: text("audit_run_id")
       .notNull()
       .references(() => auditRuns.id, { onDelete: "cascade" }),
+    // '' when the metric is not per repo
     repo: text("repo").notNull(),
     metric: text("metric").notNull(),
-    // '' for the whole suite
-    scope: text("scope").notNull(),
-    // measured or not_measured
+    workflow: text("workflow").notNull(),
+    // '' for a workflow metric
+    stage: text("stage").notNull(),
+    value: real("value"),
+    // passed, failed or not_measured
     status: text("status").notNull(),
     reason: text("reason"),
-    value: real("value"),
-    how: json("how").notNull(),
-    updatedAt: updatedAt(),
+    details: json("details"),
+    createdAt: createdAt(),
   },
   (t) => [
-    primaryKey({ columns: [t.auditRunId, t.repo, t.metric, t.scope] }),
-    check("audit_metrics_how_json", jsonValid(t.how)),
+    unique().on(t.auditRunId, t.repo, t.metric, t.workflow, t.stage),
+    check("audit_metrics_details_json", jsonValid(t.details)),
   ],
 );
 

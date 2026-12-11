@@ -44,7 +44,8 @@ export const WorkflowRunSchema = z.strictObject({
   permissionMode: PermissionModeSchema.optional(),
   // where it was started; absent on runs saved before this field, which all came through the API.
   // Only a Slack run is held to its starter's GitHub access; any other keeps the server's login.
-  source: z.enum(["api", "slack", "trigger"]).optional(),
+  // An audit's own run is "audit": it records the audit's rows and is never audited itself.
+  source: z.enum(["api", "slack", "trigger", "audit"]).optional(),
   // the yok user who started it; absent when no yok user did (yok run, a trigger, an unlinked
   // Slack member)
   user: NonEmptyStringSchema.optional(),

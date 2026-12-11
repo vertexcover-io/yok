@@ -4,6 +4,7 @@ import { orchestrateCommand } from "@yok/core";
 import { isCompiled, VERSION } from "@yok/sdk/internal";
 import { agentCommand } from "./agent.ts";
 import { attachCommand } from "./attach.ts";
+import { auditCommand } from "./audit.ts";
 import { buildPlanCommand } from "./build-plan.ts";
 import { checkRemoteFlag, commandPath, fail } from "./client.ts";
 import { doctorCommand } from "./doctor.ts";
@@ -47,6 +48,7 @@ await new Command()
     checkRemoteFlag(root.opts().remote === true, commandPath(action)),
   )
   .addCommand(attachCommand())
+  .addCommand(auditCommand())
   .addCommand(buildPlanCommand())
   .addCommand(agentCommand("claude"))
   .addCommand(agentCommand("codex"))

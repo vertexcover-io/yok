@@ -1,0 +1,342 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { Event, IStorage, JsonObject, MeasuredRun, Metric, State } from "@yok/sdk";
+import { memoryStorage } from "@yok/sdk/internal";
+import {
+  buildAuditWorkflow,
+  type LoadedAudit,
+  listPasses,
+  loadAudit,
+  readMeasuredRun,
+} from "./audits.ts";
+
+const dirs: string[] = [];
+const tmp = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "yok-audits-"));
+  dirs.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const write = (root: string, file: string, text: string): void => {
+  mkdirSync(dirname(join(root, file)), { recursive: true });
+  writeFileSync(join(root, file), text);
+};
+
+const METRICS = `
+- name: duration
+  scope: { type: stage, name: "*" }
+  description: Minutes the stage took
+  category: time
+  kind: code
+  limit: 30
+  prefer: lower
+  implementation: metrics/duration.ts
+- name: qa-cycles
+  scope: { type: stage, name: qa }
+  description: How many times qa ran
+  category: quality
+  kind: code
+  limit: 2
+  prefer: lower
+  implementation: metrics/qa-cycles.ts
+`;
+
+const yokRoot = (): string => {
+  const root = tmp();
+  write(root, "metrics/metrics.yaml", METRICS);
+  write(root, "metrics/duration.ts", "export const measure = () => ({ value: 1 });");
+  write(root, "metrics/qa-cycles.ts", "export const measure = () => ({ value: 1 });");
+  write(
+    root,
+    "audits/standard.yaml",
+    "type: per-run\nworkflows: [task]\nmetrics:\n  - duration\n  - qa-cycles\n",
+  );
+  return root;
+};
+
+const projectDuration = (limit: number): string =>
+  METRICS.split("- name: qa-cycles")[0]?.replace("limit: 30", `limit: ${limit}`) ?? "";
+
+describe("loadAudit", () => {
+  test("SC5: an { id, limit } reference overrides the limit and keeps yok's absolute implementation", async () => {
+    const yok = yokRoot();
+    const project = tmp();
+    write(
+      project,
+      "audits/standard.yaml",
+      "type: per-run\nworkflows: [task]\nmetrics:\n  - { id: duration, limit: 45 }\n",
+    );
+    const loaded = await loadAudit("standard", [project], yok);
+    if (!loaded.ok) throw new Error(loaded.error);
+    const [duration] = loaded.value.metrics;
+    expect(duration).toMatchObject({ name: "duration", limit: 45 });
+    expect(duration?.implementation.startsWith(join(yok, "metrics"))).toBe(true);
+  });
+
+  test("SC5: a project metric of the same name wins over yok's, with the project's implementation", async () => {
+    const yok = yokRoot();
+    const project = tmp();
+    write(project, "metrics/metrics.yaml", projectDuration(10));
+    write(project, "metrics/duration.ts", "export const measure = () => ({ value: 2 });");
+    const loaded = await loadAudit("standard", [project], yok);
+    if (!loaded.ok) throw new Error(loaded.error);
+    const duration = loaded.value.metrics.find((metric) => metric.name === "duration");
+    expect(duration?.limit).toBe(10);
+    expect(duration?.implementation.startsWith(join(project, "metrics"))).toBe(true);
+  });
+
+  test("SC6: an audit naming an unknown metric is refused with its name", async () => {
+    const yok = yokRoot();
+    write(yok, "audits/standard.yaml", "type: per-run\nworkflows: [task]\nmetrics: [nope]\n");
+    const loaded = await loadAudit("standard", [tmp()], yok);
+    expect(loaded).toEqual({ ok: false, error: "audit standard names unknown metric nope" });
+  });
+
+  test("SC6: a metric with no implementation file is refused", async () => {
+    const yok = yokRoot();
+    rmSync(join(yok, "metrics/duration.ts"));
+    const loaded = await loadAudit("standard", [tmp()], yok);
+    expect(loaded.ok).toBe(false);
+    if (!loaded.ok) {
+      expect(loaded.error).toStartWith("metric duration has no implementation at ");
+    }
+  });
+
+  test("SC6: one metric defined in two project roots is refused", async () => {
+    const yok = yokRoot();
+    const [a, b] = [tmp(), tmp()];
+    for (const root of [a, b]) write(root, "metrics/metrics.yaml", projectDuration(10));
+    const loaded = await loadAudit("standard", [a, b], yok);
+    expect(loaded.ok).toBe(false);
+    if (!loaded.ok) {
+      expect(loaded.error).toStartWith("metric duration is defined in both ");
+    }
+  });
+
+  test("SC6: a missing audit file is refused naming the audit", async () => {
+    const loaded = await loadAudit("ghost", [tmp()], yokRoot());
+    expect(loaded.ok).toBe(false);
+    if (!loaded.ok) expect(loaded.error).toStartWith("no audit ghost: ");
+  });
+});
+
+const AT = "2026-11-19T10:00:00.000Z";
+const at = (minutes: number): string => new Date(Date.parse(AT) + minutes * 60_000).toISOString();
+
+const started = (
+  seq: number,
+  nodeId: string,
+  nodeRunId: string,
+  minutes: number,
+  payload: JsonObject,
+): Event => ({
+  schemaVersion: 1,
+  seq,
+  id: `e${seq}`,
+  ts: at(minutes),
+  type: "workflow.node.started",
+  source: "test",
+  runId: "r-m",
+  nodeId,
+  nodeRunId,
+  payload,
+});
+const ended = (
+  seq: number,
+  type: string,
+  nodeId: string,
+  nodeRunId: string,
+  minutes: number,
+): Event => ({
+  ...started(seq, nodeId, nodeRunId, minutes, {}),
+  type: type as Event["type"],
+});
+
+describe("listPasses", () => {
+  test("SC7: loop passes become one pass each, with path, stage, times and how each ended", () => {
+    const events = [
+      started(1, "review-loop", "n1", 0, { nodeType: "loop" }),
+      started(2, "code-review", "n2", 1, {
+        nodeType: "agent",
+        stage: "code-review",
+        parents: ["review-loop"],
+      }),
+      ended(3, "workflow.node.completed", "code-review", "n2", 6),
+      started(4, "code-review", "n3", 7, {
+        nodeType: "agent",
+        stage: "code-review",
+        parents: ["review-loop"],
+      }),
+      ended(5, "workflow.node.completed", "code-review", "n3", 11),
+      started(6, "qa", "n4", 12, { nodeType: "agent", stage: "qa", parents: ["qa-loop"] }),
+      ended(7, "workflow.node.interrupted", "qa", "n4", 13),
+      started(8, "qa", "n5", 14, { nodeType: "agent", stage: "qa", parents: ["qa-loop"] }),
+      ended(9, "workflow.node.completed", "qa", "n5", 30),
+    ];
+    const passes = listPasses(events);
+    expect(passes.filter((pass) => pass.path === "review-loop.code-review")).toHaveLength(2);
+    expect(passes.filter((pass) => pass.path === "qa-loop.qa").map((pass) => pass.status)).toEqual([
+      "interrupted",
+      "completed",
+    ]);
+    expect(passes.find((pass) => pass.path === "review-loop.code-review")).toEqual({
+      path: "review-loop.code-review",
+      stage: "code-review",
+      status: "completed",
+      start: at(1),
+      end: at(6),
+    });
+    expect(passes.find((pass) => pass.path === "review-loop")).toMatchObject({
+      status: "running",
+      end: null,
+    });
+  });
+});
+
+const stateOf = (runId: string, name: string, status: State["status"]): State => ({
+  schemaVersion: 1,
+  lastEventSeq: 0,
+  runId,
+  runName: name,
+  runDir: `/abs/repo/.yok/${name}`,
+  version: "2.0.0",
+  workflow: { name: "task", path: "workflow.yaml" },
+  input: {},
+  scope: null,
+  startedAt: AT,
+  completedAt: status === "completed" || status === "failed" ? at(40) : null,
+  status,
+  workspace: {
+    type: "mono",
+    path: "/abs/repo",
+    repositories: {
+      app: { path: "/abs/repo", git: { branch: "b", baseBranch: "main", startSha: "a" } },
+    },
+  },
+  tiers: null,
+  nodeRuns: {},
+  activeSessions: [],
+  eventHandlers: {},
+  subscribers: {},
+});
+
+const seed = async (storage: IStorage, id: string, name: string, status: State["status"]) => {
+  await storage.runs.addRun({
+    id,
+    project: "repo",
+    workflow: "task",
+    workflowPath: "/abs/repo/workflow.yaml",
+    inputs: {},
+    sessions: [],
+    name: null,
+    terminal: null,
+    config: null,
+    tiers: null,
+    createdAt: AT,
+  });
+  await storage.runs.initRun(id, name, stateOf(id, name, status));
+};
+
+describe("readMeasuredRun", () => {
+  test("SC8: a completed or failed run is read, a running or cancelled one is refused by name", async () => {
+    const storage = memoryStorage();
+    await storage.projects.add("repo", {
+      path: "/abs/repo",
+      addedBy: { channel: "cli" },
+      addedAt: AT,
+    });
+    const statuses = ["completed", "failed", "running", "cancelled"] as const;
+    for (const status of statuses) await seed(storage, `r-${status}`, `run-${status}`, status);
+    const results = await Promise.all(
+      statuses.map((status) => readMeasuredRun(storage, `r-${status}`)),
+    );
+    expect(results.map((result) => result.ok)).toEqual([true, true, false, false]);
+    expect(results[0]).toMatchObject({
+      ok: true,
+      value: { id: "r-completed", workflow: "task", status: "completed" },
+    });
+    expect(results[2]).toEqual({
+      ok: false,
+      error: "run run-running is running: only a run that passed or failed is audited",
+    });
+    expect(results[3]).toMatchObject({ ok: false });
+  });
+});
+
+const metric = (name: string, scope: Metric["scope"]): Metric => ({
+  name,
+  scope,
+  description: name,
+  category: "time",
+  kind: "code",
+  limit: 5,
+  prefer: "lower",
+  implementation: `/yok/metrics/${name}.ts`,
+});
+
+const measured = (stages: readonly string[]): MeasuredRun => ({
+  id: "r-m",
+  name: "feat",
+  workflow: "task",
+  status: "completed",
+  startedAt: AT,
+  completedAt: at(40),
+  nodes: {},
+  passes: stages.map((stage) => ({
+    path: stage,
+    stage,
+    status: "completed",
+    start: AT,
+    end: at(1),
+  })),
+});
+
+const LOADED: LoadedAudit = {
+  name: "standard",
+  audit: { type: "per-run", workflows: ["task"], metrics: ["duration"] },
+  metrics: [
+    metric("duration", { type: "stage", name: "*", limit: [] }),
+    metric("qa-cycles", { type: "stage", name: "qa", limit: [] }),
+    metric("quick-only", { type: "workflow", name: "quick" }),
+  ],
+};
+
+describe("buildAuditWorkflow", () => {
+  test("SC9: one exec node per fitting metric, the rest skipped with why, the run as the input default", () => {
+    const built = buildAuditWorkflow(LOADED, measured(["design", "qa"]), "/yok/metrics/schemas.ts");
+    expect(built?.workflow).toMatchObject({
+      nodes: [
+        {
+          id: "duration",
+          type: "exec",
+          module: "/yok/metrics/duration.ts",
+          functionName: "measure",
+          input: { run: "{{ inputs.run }}", needs: {} },
+          output: { module: "/yok/metrics/schemas.ts", zodSchema: "metric.output.v1" },
+          allowFailure: true,
+        },
+        { id: "qa-cycles" },
+      ],
+      inputs: { run: { default: measured(["design", "qa"]) } },
+    });
+    expect(built?.input.skipped).toEqual([
+      { metric: "quick-only", reason: "it measures quick runs, and this run is task" },
+    ]);
+  });
+
+  test("SC9: without a qa pass qa-cycles is skipped, and with nothing fitting there is no workflow", () => {
+    const built = buildAuditWorkflow(LOADED, measured(["design"]), "/yok/metrics/schemas.ts");
+    expect(built?.input.skipped).toContainEqual({
+      metric: "qa-cycles",
+      stage: "qa",
+      reason: "stage qa did not run",
+    });
+    const only = { ...LOADED, metrics: [LOADED.metrics[2] as Metric] };
+    expect(buildAuditWorkflow(only, measured(["design"]), "/yok/metrics/schemas.ts")).toBeNull();
+  });
+});

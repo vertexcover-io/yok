@@ -245,11 +245,14 @@ const SubscriberTypeSchema = EventTypeSchema.refine(
 export const NOTIFIER_SUBSCRIBER = "notifier";
 // The built-in samskara upload's subscriber name, which no project subscriber may take.
 export const SAMSKARA_SUBSCRIBER = "samskara";
+// The built-in subscriber that writes an audit run's rows, which no project subscriber may take.
+export const AUDITS_SUBSCRIBER = "audits";
 
 // Each built-in subscriber's name, which no project subscriber may take, and what it is.
 const BUILT_IN_SUBSCRIBERS: Readonly<Record<string, string>> = {
   [NOTIFIER_SUBSCRIBER]: "notifier",
   [SAMSKARA_SUBSCRIBER]: "samskara upload",
+  [AUDITS_SUBSCRIBER]: "audit recorder",
 };
 
 export const uniqueNames = (entries: readonly Readonly<{ name: string }>[]): boolean =>

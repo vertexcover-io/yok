@@ -19,6 +19,7 @@ const filesContaining = (
 };
 
 const PUBLIC_RUNTIME_NAMES = [
+  "AUDITS_SUBSCRIBER",
   "AbsolutePathSchema",
   "AgentInputUnreachableEvent",
   "AgentResumedEvent",
@@ -32,6 +33,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "ApiErrorWaitingEvent",
   "ArtifactRefSchema",
   "AskedQuestionSchema",
+  "AuditSchema",
   "BlockerSchema",
   "CheckStatusSchema",
   "ConfigSchema",
@@ -60,6 +62,8 @@ const PUBLIC_RUNTIME_NAMES = [
   "LimitWaitingEvent",
   "LinkArtifactSchema",
   "LogLevelSchema",
+  "MetricOutputSchema",
+  "MetricSchema",
   "ModelAppliedEvent",
   "ModelRequestedEvent",
   "NOTIFIER_SUBSCRIBER",
@@ -359,6 +363,7 @@ describe("source boundaries", () => {
       "packages/sdk/src/schema.ts",
       "packages/sdk/src/sessions-schema.ts",
       "packages/sdk/src/storage.ts",
+      "packages/sdk/src/storage/audits.ts",
       "packages/sdk/src/storage/comments.ts",
       "packages/sdk/src/storage/common.ts",
       "packages/sdk/src/storage/projects.ts",

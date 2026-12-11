@@ -1,4 +1,5 @@
 import type * as z from "zod";
+import type { AuditMetric, AuditRun, AuditRunDraft } from "./audits.ts";
 import type { AgentReply, Comment } from "./comments.ts";
 import type { Event, EventSchema, Result, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
@@ -144,11 +145,24 @@ export interface ITriggerRepository {
 
 export type EventDraft = Omit<z.input<typeof EventSchema>, "schemaVersion" | "seq">;
 
+export interface IAuditRepository {
+  // Stores the audit as running. An earlier audit with the same project, audit, measured run and
+  // period is deleted first, its metrics with it. Rejects when the run or the project has no row.
+  start(draft: AuditRunDraft): Promise<AuditRun>;
+  // the audit this run records; undefined once a later audit of the same run replaced it
+  findByRun(runId: string): Promise<AuditRun | undefined>;
+  // a metric already stored for the same repo, metric, workflow and stage is replaced
+  saveMetrics(auditRunId: string, metrics: readonly AuditMetric[]): Promise<void>;
+  finish(auditRunId: string, status: AuditRun["status"]): Promise<void>;
+  listMetrics(auditRunId: string): Promise<readonly AuditMetric[]>;
+}
+
 export interface IStorage {
   users: IUserRepository;
   runs: IRunRepository;
   projects: IProjectRepository;
   comments: ICommentRepository;
   triggers: ITriggerRepository;
+  audits: IAuditRepository;
   close(): Promise<void>;
 }

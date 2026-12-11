@@ -1,0 +1,182 @@
+import * as z from "zod";
+import { NonEmptyStringSchema, SlugSchema } from "./contracts.ts";
+
+const ScopeNameSchema = z.union([z.literal("*"), SlugSchema]);
+
+// Where a metric applies: one stage ("*" for every stage) or the whole workflow ("*" for any).
+const ScopeSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("stage"),
+    name: ScopeNameSchema,
+    // only in these workflows; empty means every workflow
+    limit: z.array(SlugSchema).default([]),
+  }),
+  z.strictObject({ type: z.literal("workflow"), name: ScopeNameSchema }),
+]);
+
+export const MetricSchema = z.strictObject({
+  name: SlugSchema,
+  scope: ScopeSchema,
+  description: NonEmptyStringSchema,
+  category: z.enum(["quality", "human", "time", "cost"]),
+  kind: z.enum(["code", "skill"]),
+  limit: z.number(),
+  prefer: z.enum(["higher", "lower"]),
+  // a code metric's module, relative to the folder holding metrics/ and audits/; the builder runs
+  // its `measure` export
+  implementation: NonEmptyStringSchema,
+});
+export type Metric = z.infer<typeof MetricSchema>;
+
+// metrics/metrics.yaml
+export const MetricsFileSchema = z.array(MetricSchema);
+
+// audits/NAME.yaml
+export const AuditSchema = z.strictObject({
+  type: z.enum(["per-run", "weekly"]),
+  trigger: z.strictObject({ on: z.literal("run-end") }).optional(),
+  workflows: z.array(SlugSchema).min(1),
+  // a metric by name, one by name with its own limit, or one written here in full
+  metrics: z
+    .array(
+      z.union([SlugSchema, z.strictObject({ id: SlugSchema, limit: z.number() }), MetricSchema]),
+    )
+    .min(1),
+});
+export type Audit = z.infer<typeof AuditSchema>;
+
+const MetricRowSchema = z
+  .strictObject({
+    // the stage a "*" stage metric measured, e.g. implement
+    stage: SlugSchema.optional(),
+    // the repo a per-repo metric measured, e.g. web
+    repo: NonEmptyStringSchema.optional(),
+    // null when this row could not be measured; reason says why
+    value: z.number().nullable(),
+    reason: NonEmptyStringSchema.optional(),
+    details: z.json().optional(),
+  })
+  .refine((row) => (row.value === null) === (row.reason !== undefined), {
+    path: ["reason"],
+    message: "a row has a value, or a null value and a reason",
+  });
+export type MetricRow = z.infer<typeof MetricRowSchema>;
+
+// What a metric's measure export returns: one row, or one per stage or repo.
+export const MetricOutputSchema = z.union([MetricRowSchema, z.array(MetricRowSchema)]);
+
+// One pass of one node of the measured run: a node inside a loop has one per pass.
+const PassSchema = z.strictObject({
+  // the node's ids from the top of the workflow, joined by ".", e.g. qa-loop.qa
+  path: NonEmptyStringSchema,
+  stage: SlugSchema.optional(),
+  // how the pass ended, or running when no end was recorded
+  status: NonEmptyStringSchema,
+  start: z.iso.datetime(),
+  end: z.iso.datetime().nullable(),
+});
+export type Pass = z.infer<typeof PassSchema>;
+
+// The run an audit measures, handed to every metric as inputs.run.
+export const MeasuredRunSchema = z.strictObject({
+  id: NonEmptyStringSchema,
+  name: SlugSchema,
+  workflow: NonEmptyStringSchema,
+  status: z.enum(["completed", "failed"]),
+  startedAt: z.iso.datetime(),
+  completedAt: z.iso.datetime(),
+  // each top-level node by its id: how it ended and what it returned
+  nodes: z.record(
+    NonEmptyStringSchema,
+    z.strictObject({
+      status: NonEmptyStringSchema,
+      stage: SlugSchema.optional(),
+      output: z.json().optional(),
+    }),
+  ),
+  // from the events, since the state keeps only a loop's last pass
+  passes: z.array(PassSchema),
+});
+export type MeasuredRun = z.infer<typeof MeasuredRunSchema>;
+
+// What a metric's measure export receives.
+export const MetricInputSchema = z.strictObject({
+  run: MeasuredRunSchema,
+  // each needed stage's output, by its node id
+  needs: z.record(NonEmptyStringSchema, z.json()),
+});
+export type MetricInput = z.infer<typeof MetricInputSchema>;
+
+// What the recording subscriber needs to judge one metric's rows.
+const JudgedMetricSchema = z.strictObject({
+  name: SlugSchema,
+  limit: z.number(),
+  prefer: z.enum(["higher", "lower"]),
+  // the stage a metric scoped to one named stage measures; absent for "*" and workflow metrics
+  stage: SlugSchema.optional(),
+});
+export type JudgedMetric = z.infer<typeof JudgedMetricSchema>;
+
+// An audit run's inputs. The measured run itself is the workflow's `run` input default, so the
+// agent's first prompt, which carries these inputs, stays small.
+export const AuditRunInputSchema = z.strictObject({
+  audit: SlugSchema,
+  forRun: NonEmptyStringSchema,
+  // the measured run's workflow
+  workflow: NonEmptyStringSchema,
+  periodStart: z.iso.datetime(),
+  periodEnd: z.iso.datetime(),
+  metrics: z.array(JudgedMetricSchema),
+  // the audit's metrics the builder left out, each with why
+  skipped: z.array(
+    z.strictObject({
+      metric: SlugSchema,
+      stage: SlugSchema.optional(),
+      reason: NonEmptyStringSchema,
+    }),
+  ),
+});
+export type AuditRunInput = z.infer<typeof AuditRunInputSchema>;
+
+export const AuditRunSchema = z.strictObject({
+  id: NonEmptyStringSchema,
+  // the audit's own run
+  runId: NonEmptyStringSchema,
+  project: SlugSchema,
+  audit: SlugSchema,
+  // the run a per-run audit measured; '' for a weekly audit
+  forRun: z.string(),
+  periodStart: z.iso.datetime(),
+  periodEnd: z.iso.datetime(),
+  status: z.enum(["running", "complete", "partial", "failed"]),
+  createdAt: z.iso.datetime(),
+});
+export type AuditRun = z.infer<typeof AuditRunSchema>;
+
+export const AuditRunDraftSchema = AuditRunSchema.omit({ id: true, status: true, createdAt: true });
+export type AuditRunDraft = z.infer<typeof AuditRunDraftSchema>;
+
+export const AuditMetricSchema = z.strictObject({
+  // '' when the metric is not per repo
+  repo: z.string(),
+  metric: SlugSchema,
+  workflow: NonEmptyStringSchema,
+  // '' for a workflow metric
+  stage: z.string(),
+  value: z.number().nullable(),
+  status: z.enum(["passed", "failed", "not_measured"]),
+  reason: z.string().nullable(),
+  details: z.json().nullable(),
+});
+export type AuditMetric = z.infer<typeof AuditMetricSchema>;
+
+// A value equal to the limit passes.
+export const judgeValue = (
+  value: number | null,
+  limit: number,
+  prefer: JudgedMetric["prefer"],
+): AuditMetric["status"] => {
+  if (value === null) return "not_measured";
+  const passed = prefer === "higher" ? value >= limit : value <= limit;
+  return passed ? "passed" : "failed";
+};

@@ -1,4 +1,4 @@
-import { notifierHooks, samskaraHooks } from "@yok/core";
+import { auditHooks, notifierHooks, samskaraHooks } from "@yok/core";
 import * as sdk from "@yok/sdk";
 import { plugin } from "bun";
 import * as zod from "zod";
@@ -10,6 +10,7 @@ export const SERVED_MODULES: Readonly<Record<string, Record<string, unknown>>> =
   zod,
   "yok:notifier": notifierHooks,
   "yok:samskara": samskaraHooks,
+  "yok:audits": auditHooks,
 };
 
 export const serveModules = (): void => {

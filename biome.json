@@ -3,6 +3,8 @@
   "files": {
     "includes": [
       "packages/**",
+      "metrics/**",
+      "audits/**",
       "skills/create-workspace/**",
       "skills/ticket-fetcher/**",
       "skills/baseline/**",

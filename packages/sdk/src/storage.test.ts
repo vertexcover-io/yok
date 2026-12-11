@@ -80,7 +80,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(3);
+    expect(readPragma(db, "user_version")).toBe(4);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -108,22 +108,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(3);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(4);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 4 is refused as written by a newer yok and left at 4", async () => {
+  test("SC110: a yok.db at user_version 5 is refused as written by a newer yok and left at 5", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 4");
+    raw.run("PRAGMA user_version = 5");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 4); update yok",
+      "yok.db was written by a newer yok (schema 5); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(4);
+    expect(readPragma(path, "user_version")).toBe(5);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -134,7 +134,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(3);
+    expect(readPragma(path, "user_version")).toBe(4);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -893,5 +893,55 @@ describe("comments", () => {
     storage = await seedCommented();
     await storage.runs.removeRun("r-1");
     expect(await storage.comments.list("r-1")).toEqual([]);
+  });
+});
+
+describe("audits", () => {
+  const PERIOD = { periodStart: AT, periodEnd: "2026-11-19T11:00:00.000Z" };
+  const auditDraft = (runId: string) => ({
+    runId,
+    project: "repo",
+    audit: "standard",
+    forRun: "r-m",
+    ...PERIOD,
+  });
+  const metricRow = (value: number) => ({
+    repo: "",
+    metric: "qa-cycles",
+    workflow: "task",
+    stage: "qa",
+    value,
+    status: "passed" as const,
+    reason: null,
+    details: null,
+  });
+  const seedAudits = async (): Promise<IStorage> => {
+    const storage = memoryStorage();
+    await seedRun(storage, "r-m", "measured");
+    await storage.runs.addRun(draft("r-a1"));
+    await storage.runs.addRun(draft("r-a2"));
+    return storage;
+  };
+
+  test("SC3: a second audit of the same run and period replaces the first audit and its rows", async () => {
+    const storage = await seedAudits();
+    const first = await storage.audits.start(auditDraft("r-a1"));
+    await storage.audits.saveMetrics(first.id, [metricRow(1), { ...metricRow(2), stage: "fix" }]);
+    const second = await storage.audits.start(auditDraft("r-a2"));
+    expect(await storage.audits.findByRun("r-a1")).toBeUndefined();
+    expect(await storage.audits.listMetrics(first.id)).toEqual([]);
+    expect(await storage.audits.findByRun("r-a2")).toMatchObject({
+      id: second.id,
+      status: "running",
+    });
+    expect(await storage.audits.listMetrics(second.id)).toEqual([]);
+  });
+
+  test("SC4: a metric saved twice for one repo, metric, workflow and stage keeps one row with the later value", async () => {
+    const storage = await seedAudits();
+    const started = await storage.audits.start(auditDraft("r-a1"));
+    await storage.audits.saveMetrics(started.id, [metricRow(1)]);
+    await storage.audits.saveMetrics(started.id, [metricRow(3)]);
+    expect(await storage.audits.listMetrics(started.id)).toEqual([metricRow(3)]);
   });
 });

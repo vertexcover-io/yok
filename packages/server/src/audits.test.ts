@@ -1,0 +1,186 @@
+import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadStartEnv, summarize } from "@yok/core";
+import {
+  createGit,
+  type Event,
+  type IStorage,
+  noopLogger,
+  runDirOf,
+  type State,
+  type WorkflowRun,
+} from "@yok/sdk";
+import { memorySessionStore, memoryStorage } from "@yok/sdk/internal";
+import { createApi } from "./app.ts";
+import { fakeHost, fakePane, fakeProvider, seedRun, seedState } from "./fake-host.ts";
+import type { CheckCheckout } from "./server.ts";
+
+const AT = "2026-11-19T10:00:00.000Z";
+const at = (minutes: number): string => new Date(Date.parse(AT) + minutes * 60_000).toISOString();
+
+const readyCheckout: CheckCheckout = async ({ cwd, config, plan }) => ({
+  env: await loadStartEnv(config ?? null, cwd, plan ?? { env: {}, agent: "claude" }),
+  report: summarize([]),
+});
+
+const buildDeps = (storage: IStorage) => ({
+  providerFor: (agent: "claude" | "codex" | "pi") =>
+    fakeProvider(agent, () =>
+      Promise.resolve({ ok: true, value: { terminalName: "s1", terminal: fakePane("s1") } }),
+    ),
+  host: fakeHost("", false).host,
+  log: noopLogger,
+  home: mkdtempSync(join(tmpdir(), "yok-home-")),
+  storage,
+  sessions: memorySessionStore(),
+  publicOrigin: "http://localhost:1",
+  pid: 4242,
+  version: "0.0.0-test",
+  startedAt: 1_700_000_000_000,
+  stopping: new AbortController().signal,
+  git: createGit(),
+  checkCheckout: readyCheckout,
+  now: () => new Date(),
+});
+
+const node = (
+  seq: number,
+  type: Event["type"],
+  nodeRunId: string,
+  minutes: number,
+  payload: Event["payload"],
+): Event => ({
+  schemaVersion: 1,
+  seq,
+  id: `e${seq}`,
+  ts: at(minutes),
+  type,
+  source: "test",
+  runId: "r-101",
+  nodeId: nodeRunId.startsWith("d") ? "design" : "qa",
+  nodeRunId,
+  payload,
+});
+
+const EVENTS: readonly Event[] = [
+  node(1, "workflow.node.started", "d1", 0, { nodeType: "agent", stage: "design" }),
+  node(2, "workflow.node.completed", "d1", 5, { nodeType: "agent", attempts: 1 }),
+  node(3, "workflow.node.started", "q1", 6, { nodeType: "agent", stage: "qa" }),
+  node(4, "workflow.node.completed", "q1", 9, { nodeType: "agent", attempts: 1 }),
+];
+
+const run = (cwd: string, extra: Partial<WorkflowRun>): WorkflowRun => ({
+  id: "r-101",
+  project: "demo",
+  workflow: "task",
+  workflowPath: join(cwd, "task.yaml"),
+  inputs: {},
+  cwd,
+  sessions: [],
+  name: "feat-x",
+  terminal: null,
+  config: null,
+  tiers: null,
+  createdAt: AT,
+  ...extra,
+});
+
+// A project with its own standard audit and a measured run r-101 with a design and a qa pass.
+const setup = async (extra: Partial<WorkflowRun> = {}, status: State["status"] = "completed") => {
+  const storage = memoryStorage();
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-audit-app-")));
+  execFileSync("git", ["init", "-q"], { cwd });
+  mkdirSync(join(cwd, "audits"));
+  writeFileSync(
+    join(cwd, "audits", "standard.yaml"),
+    "type: per-run\nworkflows: [task]\nmetrics: [duration, qa-cycles]\n",
+  );
+  const state: State = {
+    ...seedState(cwd, {}),
+    runId: "r-101",
+    runName: "feat-x",
+    workflow: { name: extra.workflow ?? "task", path: "workflow.yaml" },
+    startedAt: AT,
+    status,
+    completedAt: status === "running" ? null : at(10),
+  };
+  await seedRun(storage, run(cwd, extra), state);
+  if (status !== "running") {
+    for (const [index, event] of EVENTS.entries()) {
+      await storage.runs.appendEvent("r-101", { event, state, expectedSeq: index });
+    }
+  }
+  return { app: createApi(buildDeps(storage)), storage, cwd };
+};
+
+const post = (app: ReturnType<typeof createApi>, body: unknown) =>
+  app.request("/audits/runs", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+const errorOf = async (res: Response): Promise<string> =>
+  ((await res.json()) as { error: { message: string } }).error.message;
+
+describe("POST /audits/runs", () => {
+  test.each([["r-101"], ["feat-x"]])(
+    "SC12: auditing a completed task run by %s starts an audit run with its workflow written",
+    async (ref) => {
+      const { app, storage, cwd } = await setup();
+
+      const res = await post(app, { run: ref, audit: "standard" });
+
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as { runId: string; name: string; view: string };
+      expect(body.name).toMatch(/^standard-feat-x-\d{8}-\d{6}$/);
+      expect(body.view).toContain("http");
+      const stored = await storage.runs.findRun(body.runId);
+      expect(stored).toMatchObject({
+        source: "audit",
+        policies: { values: { interaction: false } },
+        inputs: { audit: "standard", forRun: "r-101", workflow: "task" },
+      });
+      const file = join(runDirOf(cwd, body.name), "workflow.yaml");
+      expect(existsSync(file)).toBe(true);
+      const written = JSON.parse(readFileSync(file, "utf8"));
+      expect(written.nodes.map((n: { id: string }) => n.id)).toEqual(["duration", "qa-cycles"]);
+      expect(written.inputs.run.default.id).toBe("r-101");
+    },
+  );
+
+  test("SC12: an unknown run is 404 naming it", async () => {
+    const { app } = await setup();
+    const res = await post(app, { run: "r-nope", audit: "standard" });
+    expect(res.status).toBe(404);
+    expect(await errorOf(res)).toBe("no run r-nope");
+  });
+
+  test.each([
+    ["a running run", {}, "running" as const, "standard", "only a run that passed or failed"],
+    [
+      "an audit run",
+      { source: "audit" as const },
+      "completed" as const,
+      "standard",
+      "is an audit run",
+    ],
+    ["a quick run", { workflow: "quick" }, "completed" as const, "standard", "measures task runs"],
+    ["an unknown audit", {}, "completed" as const, "nope", "no audit nope"],
+  ])("SC12: %s is 400 and says why", async (_label, extra, status, audit, message) => {
+    const { app } = await setup(extra, status);
+    const res = await post(app, { run: "r-101", audit });
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toContain(message);
+  });
+});
