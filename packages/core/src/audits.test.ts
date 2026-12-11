@@ -584,3 +584,50 @@ describe("buildAuditSubscribers", () => {
     },
   );
 });
+
+describe("buildAuditWorkflow scopes", () => {
+  const anyWorkflow = metric("any-run", { type: "workflow", name: "*" });
+
+  test.each<[string, Metric["scope"], readonly string[], string | null]>([
+    [
+      "a stage metric limited to other workflows",
+      { type: "stage", name: "qa", limit: ["quick"] },
+      ["qa"],
+      "it measures only quick runs",
+    ],
+    [
+      "a stage metric limited to this workflow",
+      { type: "stage", name: "qa", limit: ["task"] },
+      ["qa"],
+      null,
+    ],
+    ["any stage when no stage ran", { type: "stage", name: "*", limit: [] }, [], "no stage ran"],
+    ["any stage when one ran", { type: "stage", name: "*", limit: [] }, ["design"], null],
+    ["any workflow", { type: "workflow", name: "*" }, [], null],
+    [
+      "another workflow",
+      { type: "workflow", name: "quick" },
+      [],
+      "it measures quick runs, and this run is task",
+    ],
+  ])("%s", (_label, scope, stages, reason) => {
+    const loaded = { ...LOADED, metrics: [anyWorkflow, metric("probe", scope)] };
+    const built = buildAuditWorkflow(loaded, measured(stages), "/yok/metrics/schemas.ts");
+    const skipped = built?.input.skipped.find((entry) => entry.metric === "probe");
+    expect(skipped?.reason ?? null).toBe(reason);
+  });
+});
+
+describe("listPasses endings", () => {
+  test.each([
+    ["workflow.node.skipped", "skipped"],
+    ["workflow.node.cancelled", "cancelled"],
+    ["workflow.node.failed", "failed"],
+  ])("a pass ended by %s is %s", (type, status) => {
+    const passes = listPasses([
+      started(1, "qa", "n1", 0, { nodeType: "agent", stage: "qa" }),
+      ended(2, type, "qa", "n1", 3),
+    ]);
+    expect(passes).toEqual([{ path: "qa", stage: "qa", status, start: at(0), end: at(3) }]);
+  });
+});
