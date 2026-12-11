@@ -525,6 +525,24 @@ const FAKE_AGENT = join(import.meta.dir, "agents", "fixtures", "fake-agent.ts");
 
 const RESUME = "/yok:orchestrate --resume feat-x";
 
+// The fake agent's records in OUT. A last line it is still writing is left for the next read.
+const readRecords = (out: string): Array<Record<string, unknown>> => {
+  if (!existsSync(out)) return [];
+  const text = readFileSync(out, "utf8");
+  return text
+    .slice(0, text.lastIndexOf("\n") + 1)
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line));
+};
+
+test("the fake agent's records leave out a last line it is still writing", () => {
+  const out = join(tempDir(), "agent.jsonl");
+  writeFileSync(out, `${JSON.stringify({ line: "one" })}\n{"line":"tw`);
+
+  expect(readRecords(out)).toEqual([{ line: "one" }]);
+});
+
 // A run whose agent is the fake agent in a private tmux pane, on session A; ENV goes to every call.
 const runInPane = async (
   source: string,
@@ -552,13 +570,7 @@ const runInPane = async (
   const step = (args: readonly string[], extra: Env = {}, input = "") =>
     orchestrate(run.repo, run.home, args, { YOK_RUN_ID: "r-1", ...env, ...extra }, input);
   const next = () => parseStep(step(["next", "--run", "feat-x"]).stdout);
-  const records = (): Array<Record<string, unknown>> =>
-    existsSync(out)
-      ? readFileSync(out, "utf8")
-          .split("\n")
-          .filter((line) => line !== "")
-          .map((line) => JSON.parse(line))
-      : [];
+  const records = () => readRecords(out);
   const typed = () =>
     records()
       .map((record) => record.line)
