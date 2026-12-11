@@ -30,12 +30,13 @@ export const renderJson = (report: DoctorReport): string => {
 
 export const exitCodeFor = (report: DoctorReport): number => (report.failed.length > 0 ? 1 : 0);
 
-// Without a workflow, the env a run would get from the .env and the config alone.
+// Without a workflow, the env a run would get from the .env and the config alone, and Claude's
+// checks; a workflow brings its own agent's.
 const declaredChecks = async (workflow: string | undefined) => {
   const cwd = process.cwd();
   if (workflow === undefined) {
     const env = await loadStartEnv(null, cwd, { env: {}, agent: "claude" });
-    return builtInChecks(undefined, env);
+    return [...runtimeChecks("claude"), ...builtInChecks(undefined, env)];
   }
   const located = await locateWorkflow(workflow, cwd);
   if (!located.ok) {
@@ -45,7 +46,11 @@ const declaredChecks = async (workflow: string | undefined) => {
   const plan = await compileOrFail(located.value, cwd);
   if (plan === null) return null;
   const env = await loadStartEnv(null, cwd, plan);
-  return [...workflowChecks(plan.doctor, env), ...builtInChecks(plan, env)];
+  return [
+    ...runtimeChecks(plan.agent),
+    ...workflowChecks(plan.doctor, env),
+    ...builtInChecks(plan, env),
+  ];
 };
 
 export const doctorCommand = () =>
@@ -76,7 +81,7 @@ export const doctorCommand = () =>
       if (declared === null) return;
       const report = await runDoctor({
         cwd: process.cwd(),
-        extraChecks: [...runtimeChecks("claude"), ...declared],
+        extraChecks: declared,
         log: cliLog(),
       });
       commandLog("doctor").debug(

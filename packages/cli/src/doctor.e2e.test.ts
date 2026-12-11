@@ -81,6 +81,14 @@ describe("yok doctor --workflow", () => {
     expect(row?.detail).toContain("gone.env");
   });
 
+  test("a workflow on pi gets pi's checks in place of Claude's", () => {
+    const piWorkflow = `agent: pi\n${WORKFLOW}`;
+    const { stdout } = doctor({ "wf.yaml": piWorkflow }, ["--workflow", "wf.yaml", "--json"]);
+    expect(rowOf(stdout, "pi")).toBeDefined();
+    expect(rowOf(stdout, "pi-plugin")).toBeDefined();
+    expect(rowOf(stdout, "claude")).toBeUndefined();
+  });
+
   test("without --workflow the declared checks do not run", () => {
     const { stdout } = doctor({ "wf.yaml": WORKFLOW }, ["--json"]);
     expect(rowOf(stdout, "env:DOCTOR_E2E_KEY")).toBeUndefined();
