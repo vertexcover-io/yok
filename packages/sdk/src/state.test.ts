@@ -203,6 +203,10 @@ export const onRisky = (state, event) => {
   if (event.payload === "bad") throw new Error("cannot apply a bad note");
   return { ...state, custom: { ...state.custom, note: event.payload } };
 };
+export const onOnce = (state, event) => {
+  if (state.custom?.once !== undefined) throw new Error("applied twice");
+  return { ...state, custom: { ...state.custom, once: event.payload } };
+};
 `;
 
 const seedRun = async (storage: IStorage, run: RunRef, state: State): Promise<void> => {
@@ -284,6 +288,18 @@ describe("emitRunEvent with extension handlers", () => {
 
     expect(result.ok).toBe(true);
     expect((await savedState()).custom).toEqual({ note: "looks good" });
+  });
+
+  test("a repeated id returns the event stored first, even when its handler cannot apply it twice", async () => {
+    const { run, storage } = await runWithHandlers({ "custom.once.note": [{ handler: "onOnce" }] });
+    const input = { id: "evt-once", type: "custom.once.note", source: "test", payload: "first" };
+    await appendRunEvent(storage, run, input);
+
+    const repeated = await appendRunEvent(storage, run, input);
+
+    const events = await storage.runs.readEvents(run.id);
+    expect(events).toHaveLength(1);
+    expect(repeated).toMatchObject({ ok: true, value: { event: { id: "evt-once", seq: 1 } } });
   });
 
   test("EH8 — an extension on a built-in type sees the state the built-in handler wrote", async () => {
