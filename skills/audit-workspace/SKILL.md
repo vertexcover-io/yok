@@ -41,6 +41,8 @@ run `git worktree remove --force PATH` for each checkout once the audit run has 
    `yok orchestrate skill run audit-workspace.checkout --dir .yok/RUN/checkout --branch BRANCH`
    with one `--repo NAME=WORKTREE_DIR` for each repo in the input, through the Bash tool with a
    10-minute timeout, since it runs the project's workspace setup.
+   Run it from the project's checkout: when a repo's worktree folder was removed, the script
+   checks the branch out from the repo there, or `origin/BRANCH` once the local branch is gone.
 2. **Stop on a failure.** If the script exits non-zero, finish the stage with `--error -` and
    its error output.
 3. **Reply with its JSON.** The script prints the `audit-workspace.output.v1` object; it is the

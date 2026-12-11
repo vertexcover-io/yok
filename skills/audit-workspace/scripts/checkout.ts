@@ -44,6 +44,14 @@ const findDefaultBranch = (cwd: string): string => {
   return ran.status === 0 ? ran.stdout.trim() : "origin/main";
 };
 
+// BRANCH, or origin/BRANCH once the local branch was deleted after its merge.
+const findRef = (cwd: string, branch: string): string => {
+  const local = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+    cwd,
+  });
+  return local.status === 0 ? branch : `origin/${branch}`;
+};
+
 // The project's workspace.setup, such as bun install, so the checkout's tests can run.
 const runSetup = async (path: string): Promise<void> => {
   const config = await loadConfig(path);
@@ -53,15 +61,25 @@ const runSetup = async (path: string): Promise<void> => {
   if (ran.status !== 0) throw new Error(`workspace setup failed in ${path}: ${ran.stderr.trim()}`);
 };
 
-// Checks BRANCH out detached at DIR/NAME from the repo holding WORKTREE. Run again, it reuses the
-// checkout it made.
-export const checkOut = async (
-  dir: string,
-  branch: string,
-  repo: z.infer<typeof RepoSchema>,
-): Promise<Checkout> => {
+// Checks BRANCH out detached at DIR/NAME from the repo holding WORKTREE, or from PROJECT_DIR once
+// WORKTREE was removed: in a mono layout that is the same repo. Run again, it reuses the checkout
+// it made.
+export const checkOut = async ({
+  dir,
+  branch,
+  repo,
+  projectDir,
+}: Readonly<{
+  dir: string;
+  branch: string;
+  repo: z.infer<typeof RepoSchema>;
+  projectDir: string;
+}>): Promise<Checkout> => {
   const path = join(dir, repo.name);
-  if (!existsSync(path)) git(repo.worktreeDir, ["worktree", "add", "--detach", path, branch]);
+  const repoDir = existsSync(repo.worktreeDir) ? repo.worktreeDir : projectDir;
+  if (!existsSync(path)) {
+    git(repoDir, ["worktree", "add", "--detach", path, findRef(repoDir, branch)]);
+  }
   await runSetup(path);
   const base = git(path, ["merge-base", "HEAD", findDefaultBranch(path)]);
   return { name: repo.name, path, base, head: git(path, ["rev-parse", "HEAD"]) };
@@ -89,7 +107,11 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     return RepoSchema.parse({ name, worktreeDir });
   });
   const checkouts: Checkout[] = [];
-  for (const each of repos) checkouts.push(await checkOut(resolve(dir), branch, each));
+  for (const each of repos) {
+    checkouts.push(
+      await checkOut({ dir: resolve(dir), branch, repo: each, projectDir: process.cwd() }),
+    );
+  }
   process.stdout.write(`${JSON.stringify({ repos: checkouts })}\n`);
 };
 

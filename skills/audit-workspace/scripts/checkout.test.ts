@@ -60,7 +60,7 @@ const setUp = () => {
     git(worktree, "add", ".");
     git(worktree, "commit", "-m", name);
   }
-  return { root, origin, worktree, mainCommit, head: git(worktree, "rev-parse", "HEAD") };
+  return { root, origin, clone, worktree, mainCommit, head: git(worktree, "rev-parse", "HEAD") };
 };
 
 test("SC16: the run's branch is checked out detached at its head with main's commit as base, nothing pushed, and a second call reuses it", async () => {
@@ -68,7 +68,8 @@ test("SC16: the run's branch is checked out detached at its head with main's com
   const dir = join(root, "checkout");
   mkdirSync(dir);
 
-  const result = await checkOut(dir, "feat", { name: "app", worktreeDir: worktree });
+  const repo = { name: "app", worktreeDir: worktree };
+  const result = await checkOut({ dir, branch: "feat", repo, projectDir: root });
 
   expect(result).toEqual({ name: "app", path: join(dir, "app"), base: mainCommit, head });
   expect(git(join(dir, "app"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("HEAD");
@@ -77,5 +78,34 @@ test("SC16: the run's branch is checked out detached at its head with main's com
   expect(git(worktree, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat");
   expect(git(worktree, "rev-parse", "HEAD")).toBe(head);
 
-  expect(await checkOut(dir, "feat", { name: "app", worktreeDir: worktree })).toEqual(result);
+  expect(await checkOut({ dir, branch: "feat", repo, projectDir: root })).toEqual(result);
 });
+
+test.each<[string, (clone: string) => void]>([
+  ["its branch kept", () => {}],
+  [
+    "its branch gone here but on origin",
+    (clone) => {
+      git(clone, "push", "origin", "feat");
+      git(clone, "branch", "-D", "feat");
+    },
+  ],
+])(
+  "a run whose worktree folder was removed, %s, is checked out from the project checkout",
+  async (_label, removeBranch) => {
+    const { root, clone, worktree, mainCommit, head } = setUp();
+    git(clone, "worktree", "remove", "--force", worktree);
+    removeBranch(clone);
+    const dir = join(root, "checkout");
+    mkdirSync(dir);
+
+    const result = await checkOut({
+      dir,
+      branch: "feat",
+      repo: { name: "app", worktreeDir: worktree },
+      projectDir: clone,
+    });
+
+    expect(result).toEqual({ name: "app", path: join(dir, "app"), base: mainCommit, head });
+  },
+);
