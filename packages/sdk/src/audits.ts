@@ -153,6 +153,9 @@ export const AuditRunSchema = z.strictObject({
   forRun: z.string(),
   periodStart: z.iso.datetime(),
   periodEnd: z.iso.datetime(),
+  // Set from the audit run's own workflow.completed or workflow.failed. A cancelled audit run,
+  // or one whose session died, records neither, so its row stays running: read running as
+  // "not settled", and check the audit run's own status before taking it as still going.
   status: z.enum(["running", "complete", "partial", "failed"]),
   createdAt: z.iso.datetime(),
 });
