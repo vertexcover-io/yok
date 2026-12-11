@@ -48,6 +48,8 @@ export const startAudit = async (
   const name = auditRunName(audit, run.value.name, new Date());
   const runDir = runDirOf(project.path, name);
   const workflow = await writeAuditWorkflow(runDir, built.workflow);
+  // the run is never stored when its start is refused or throws, so nothing else owns its folder
+  const removeRunDir = () => rm(runDir, { recursive: true, force: true });
   const launched = await startProjectRun(
     {
       project: measured.project,
@@ -59,10 +61,12 @@ export const startAudit = async (
     deps,
     log,
     { source: "audit", permissionMode: "auto" },
-  );
+  ).catch(async (error: unknown) => {
+    await removeRunDir();
+    throw error;
+  });
   if (!launched.ok) {
-    // the run was never stored, so nothing else owns its folder
-    await rm(runDir, { recursive: true, force: true });
+    await removeRunDir();
     return launched;
   }
   return {
@@ -143,7 +147,10 @@ const startForRun = async (
   const { names, errors } = await listRunEndAudits(run.workflow, [project.path], pluginRoot());
   for (const error of errors) log.warn({ error }, "audit file not loaded");
   for (const audit of names.filter((name) => !started.has(auditKey(run.id, name)))) {
-    const outcome = await startAudit(audit, run, deps, log);
+    // one audit that throws leaves the run's other audits to start
+    const outcome = await startAudit(audit, run, deps, log).catch((error: unknown) =>
+      refused(502, "agent-failed", String(error)),
+    );
     if (outcome.ok) log.info({ audit, auditRun: outcome.value.runId }, "run-end audit started");
     else log.warn({ audit, reason: outcome.error.message }, "run-end audit not started");
   }
@@ -157,7 +164,8 @@ export const startRunEndAudits = async (deps: TriggerDeps, seen: Set<string>): P
   for (const run of runs.filter((each) => each.source !== "audit" && !seen.has(each.id))) {
     const judged = await judgeRun(run, deps);
     if (judged === "wait") continue;
-    seen.add(run.id);
     if (judged === "audit") await startForRun(run, started, deps);
+    // after the start, so a run whose audits could not be listed is looked at again
+    seen.add(run.id);
   }
 };

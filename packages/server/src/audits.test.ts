@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
@@ -283,5 +284,38 @@ describe("startRunEndAudits", () => {
 
     await startRunEndAudits(deps, new Set());
     expect(await auditRuns()).toHaveLength(2);
+  });
+
+  test("an audit whose start throws leaves no folder, and the run's other audits still start once", async () => {
+    const { storage, now } = await setupEnded([
+      { id: "r-done", status: "completed", endedMinutesAgo: 10 },
+    ]);
+    const cwd = (await storage.runs.findRun("r-done"))?.cwd ?? "";
+    writeFileSync(
+      join(cwd, "audits", "second.yaml"),
+      "type: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration]\n",
+    );
+    writeFileSync(join(cwd, "audits", "broken.yaml"), "type: [not, an, audit]\n");
+    let checks = 0;
+    const deps = {
+      ...buildDeps(storage),
+      now: () => now,
+      checkCheckout: (args: Parameters<CheckCheckout>[0]) => {
+        checks += 1;
+        if (checks === 1) throw new Error("checkout check crashed");
+        return readyCheckout(args);
+      },
+    };
+    const seen = new Set<string>();
+
+    await startRunEndAudits(deps, seen);
+    await startRunEndAudits(deps, seen);
+
+    const started = (await storage.runs.listRuns()).filter((each) => each.source === "audit");
+    expect(started).toHaveLength(1);
+    const audit = String(started[0]?.inputs.audit);
+    const folders = readdirSync(join(cwd, ".yok"));
+    expect(folders).toHaveLength(1);
+    expect(folders[0]).toStartWith(`${audit}-r-done-`);
   });
 });
