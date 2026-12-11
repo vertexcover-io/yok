@@ -75,6 +75,18 @@ describe("the skills folder", () => {
     expect(findPluginSkills(env, "0.0.1")).toEqual({ ok: true, value: skills });
   });
 
+  test("with only pi's plugin installed, the clone in pi's folder is used", async () => {
+    const pi = await emptyDir();
+    const skills = await pluginSkills(pi, "0.0.1");
+    const env = {
+      CLAUDE_CONFIG_DIR: await emptyDir(),
+      CODEX_HOME: await emptyDir(),
+      PI_CODING_AGENT_DIR: pi,
+    };
+
+    expect(findPluginSkills(env, "0.0.1")).toEqual({ ok: true, value: skills });
+  });
+
   test("SC82: a plugin folder for another version is never used, and the error names the version and the fix", async () => {
     const claude = await emptyDir();
     await pluginSkills(claude, "0.0.2");
@@ -86,6 +98,7 @@ describe("the skills folder", () => {
     expect(result.error).toContain("0.0.1");
     expect(result.error).toContain("yok plugin install --agent claude");
     expect(result.error).toContain("--agent codex");
+    expect(result.error).toContain("--agent pi");
   });
 
   test("SC83: from source, the repo's skills folder is used even when a plugin folder exists", async () => {

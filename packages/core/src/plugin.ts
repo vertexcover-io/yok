@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { type Check, type Exec, fail, ok, type Result } from "@yok/sdk";
 import { isCompiled } from "@yok/sdk/internal";
 import * as z from "zod";
@@ -138,6 +142,75 @@ const ownMarketplace = async (agent: WorkflowAgent, run: Run): Promise<Result<bo
   return { ok: true, value: true };
 };
 
+// pi's config folder: PI_CODING_AGENT_DIR, else ~/.pi/agent.
+const piAgentDir = (env: NodeJS.ProcessEnv): string =>
+  env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+
+// `yok plugin install --agent pi` clones each version's tag under this folder, mirroring Claude's
+// ~/.claude/plugins/cache/yok/yok/<version>.
+export const piPluginCacheRoot = (env: NodeJS.ProcessEnv): string =>
+  join(piAgentDir(env), "plugins", "cache", "yok", "yok");
+export const piPluginDir = (env: NodeJS.ProcessEnv, version: string): string =>
+  join(piPluginCacheRoot(env), version);
+
+// pi has no plugin command, and installing the repo as a pi git package would run npm install on
+// this workspace. So the version's tag is cloned into pi's cache, and yok passes its extension and
+// skills to pi at launch.
+const PI_EXTENSION = join("pi", "yok-extension.ts");
+export const hasPiExtension = (dir: string): boolean => existsSync(join(dir, PI_EXTENSION));
+
+export const installPiPlugin = async (
+  dir: string,
+  version: string,
+  exec: Exec,
+): Promise<Result<string, string>> => {
+  if (hasPiExtension(dir)) return { ok: true, value: `yok ${version} is already installed for pi` };
+  const staging = `${dir}.partial`;
+  await rm(staging, { recursive: true, force: true });
+  await mkdir(dirname(staging), { recursive: true });
+  const cloned = await exec(
+    "git",
+    [
+      "clone",
+      "--depth",
+      "1",
+      "--branch",
+      `v${version}`,
+      `https://github.com/${YOK_REPO}.git`,
+      staging,
+    ],
+    process.cwd(),
+  );
+  if (cloned.code !== 0) {
+    await rm(staging, { recursive: true, force: true });
+    return { ok: false, error: `git clone of yok v${version} failed: ${firstLine(cloned.stderr)}` };
+  }
+  if (!hasPiExtension(staging)) {
+    await rm(staging, { recursive: true, force: true });
+    return { ok: false, error: `yok ${version} has no pi support` };
+  }
+  await rm(dir, { recursive: true, force: true });
+  await rename(staging, dir);
+  return { ok: true, value: `installed yok ${version} for pi` };
+};
+
+export const uninstallPiPlugin = async (cacheRoot: string): Promise<Result<string, string>> => {
+  if (!existsSync(cacheRoot)) return { ok: true, value: "pi has no yok plugin" };
+  await rm(cacheRoot, { recursive: true, force: true });
+  return { ok: true, value: "removed the yok plugin from pi" };
+};
+
+export const piPluginCheck = (dir: string, version: string, compiled = isCompiled): Check => ({
+  name: "pi-plugin",
+  fix: [installFix("pi")],
+  run: async () => {
+    if (!compiled) return ok("dev: skills and extension come from this checkout");
+    return hasPiExtension(dir)
+      ? ok(`yok ${version}`)
+      : fail("the yok plugin is not installed for pi");
+  },
+});
+
 // An added marketplace's source cannot change and the plugin version comes from the tag it was
 // added at, so moving to another version removes this repo's marketplace and adds it again.
 export const installPlugin = async (
@@ -147,6 +220,7 @@ export const installPlugin = async (
   exec: Exec,
   cwd: string,
 ): Promise<Result<string, string>> => {
+  if (agent === "pi") return installPiPlugin(piPluginDir(process.env, version), version, exec);
   const run = runner(binary, exec, cwd);
   const listed = await run(["plugin", "list", "--json"]);
   if (!listed.ok) return listed;
@@ -190,6 +264,7 @@ export const uninstallPlugin = async (
   exec: Exec,
   cwd: string,
 ): Promise<Result<string, string>> => {
+  if (agent === "pi") return uninstallPiPlugin(piPluginCacheRoot(process.env));
   const run = runner(binary, exec, cwd);
   const own = await ownMarketplace(agent, run);
   if (!own.ok) return own;

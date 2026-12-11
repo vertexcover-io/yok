@@ -1671,3 +1671,84 @@ describe("clearDeadSwitchLocks", () => {
     expect(readdirSync(runDir)).toEqual([]);
   });
 });
+
+const piScreen = (name: string): string =>
+  readFileSync(join(import.meta.dir, "agents", "fixtures", `pi-screen-${name}.txt`), "utf8");
+
+describe("runContextStep: pi", () => {
+  const PI_IDLE = piScreen("idle");
+  const PI_BUSY = piScreen("busy.synthetic");
+  const PI_DRAFT = piScreen("draft");
+  const PI_RESUME = "/skill:orchestrate --resume feat-x";
+  const PI_RUN = { run: { sessions: [{ agent: "pi" as const, sessionId: "A" }] } };
+
+  const asPi = (provider: IAgentProvider): IAgentProvider => ({
+    ...provider,
+    type: "pi",
+    skillPrefix: "/skill:",
+  });
+
+  // A pi pane whose Enter on /compact compacts in place, as pi's session_compact hook reports, and
+  // whose Enter on the resume line runs the --resume skill.
+  const compactingPiTerminal = (context: Context, screen: (captures: number) => string) => {
+    const compactsAt: number[] = [];
+    const fake = fakeTerminal(screen, async (text) => {
+      if (text === "/compact") {
+        compactsAt.push(fake.captureCount());
+        await completeContextOnSessionStart(context.storage, context.run, "A", "compact");
+      }
+      if (text === PI_RESUME) await resumed(context);
+    });
+    return { ...fake, compactsAt };
+  };
+
+  test("SC11: a pi compact types /compact only once pi's working status is gone, then the resume line", async () => {
+    const context = await setUp("type: context, action: compact", "", PI_RUN);
+    const fake = compactingPiTerminal(context, (captures) => (captures < 2 ? PI_BUSY : PI_IDLE));
+
+    await helper(context, fake.terminal, asPi(fakeProvider().provider));
+
+    expect(fake.compactsAt).toHaveLength(1);
+    expect(fake.compactsAt[0]).toBeGreaterThanOrEqual(3);
+    expect(fake.typed.filter((entry) => entry === PI_RESUME)).toHaveLength(1);
+    expect(await stepOutput(context)).toMatchObject({
+      output: { action: "compact", applied: true },
+    });
+  });
+
+  test("SC11: a pi new-session step relaunches pi only once its working line is gone", async () => {
+    const context = await setUp("type: context, action: new", "", PI_RUN);
+    const fake = fakeTerminal((captures) => (captures < 2 ? PI_BUSY : PI_IDLE));
+    const starting = startingProvider(context);
+    let capturesAtRelaunch = -1;
+    const watched = asPi({
+      ...starting.provider,
+      relaunch: async (terminal, sessionId, options) => {
+        capturesAtRelaunch = fake.captureCount();
+        return starting.provider.relaunch(terminal, sessionId, options);
+      },
+    });
+
+    await helper(context, fake.terminal, watched);
+
+    expect(capturesAtRelaunch).toBe(3);
+    expect(await stepOutput(context)).toMatchObject({ output: { action: "new", applied: true } });
+  });
+
+  test("SC12: a pi compact is never typed while pi stays busy or over a draft, and ends unapplied", async () => {
+    for (const [screen, reason] of [
+      [PI_BUSY, "pi did not go idle"],
+      [PI_DRAFT, "Could not reach pi's input"],
+    ] as const) {
+      const context = await setUp("type: context, action: compact", "", PI_RUN);
+      const fake = compactingPiTerminal(context, () => screen);
+
+      await helper(context, fake.terminal, asPi(fakeProvider().provider));
+
+      expect(fake.typed).not.toContain("/compact");
+      expect(await stepOutput(context)).toMatchObject({
+        output: { action: "compact", applied: false, reason },
+      });
+    }
+  });
+});

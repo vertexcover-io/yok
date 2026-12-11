@@ -29,7 +29,13 @@ import {
 import { sessionStartHandlers } from "../hooks/session-start.ts";
 import { continueWorkflow, offerLearn, runStop } from "../hooks/stop.ts";
 import { recordAgentError, resumeAfterLimit } from "../hooks/stop-failure.ts";
-import { OTHER_TOOL, parseQuestionCall, QuestionInputSchema, shellQuote } from "./common.ts";
+import {
+  OTHER_TOOL,
+  parseQuestionCall,
+  QuestionInputSchema,
+  shellQuote,
+  toolResultAnswers,
+} from "./common.ts";
 
 const HOOK_TIMEOUT_S = 30;
 // Claude's tools that write a file, and the input field that names it; Bash is parsed separately.
@@ -296,39 +302,11 @@ const ClaudePostToolUseInputSchema = z.looseObject({
 });
 type ClaudePostToolUseInput = z.infer<typeof ClaudePostToolUseInputSchema>;
 
-// A multi-select question is answered with every picked label.
-const AnswersSchema = z.looseObject({
-  answers: z.record(
-    z.string(),
-    z.union([z.string(), z.array(z.string()).transform((picked) => picked.join(", "))]),
-  ),
-});
-const AnnotationsSchema = z.looseObject({
-  annotations: z.record(z.string(), z.looseObject({ notes: z.string().optional() })),
-});
-
-// A real transcript shows the answers in the tool result (tool_response); tool_input is read first
-// in case Claude adds them there too.
-const readAnswers = <T>(
-  schema: z.ZodType<T>,
-  { tool_input, tool_response }: ClaudePostToolUseInput,
-): T | undefined => schema.safeParse(tool_input).data ?? schema.safeParse(tool_response).data;
-
 const toToolResult = (input: ClaudePostToolUseInput): ToolResult => {
   if (input.tool_name !== "AskUserQuestion") return { kind: "other" };
   const asked = QuestionInputSchema.safeParse(input.tool_input);
   if (!asked.success) return { kind: "other" };
-  const answers = new Map(Object.entries(readAnswers(AnswersSchema, input)?.answers ?? {}));
-  const annotations = new Map(
-    Object.entries(readAnswers(AnnotationsSchema, input)?.annotations ?? {}),
-  );
-  const answered = asked.data.questions.flatMap(({ question }) => {
-    const answer = answers.get(question);
-    if (answer === undefined) return [];
-    const notes = annotations.get(question)?.notes;
-    return [{ question, answer, ...(notes ? { notes } : {}) }];
-  });
-  return answered.length === 0 ? { kind: "other" } : { kind: "answers", answers: answered };
+  return toolResultAnswers(asked.data, input);
 };
 
 const claudePostToolUse = (

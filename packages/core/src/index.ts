@@ -2,6 +2,12 @@ export { type ClaudeProviderOptions, claudeArgs, claudeProvider } from "./agents
 export { type CodexProviderOptions, codexProvider } from "./agents/codex.ts";
 export { unwrap } from "./agents/common.ts";
 export { type AgentProviderOptions, agentBinary, agentProvider } from "./agents/index.ts";
+export {
+  installedPiPluginArgs,
+  type PiProviderOptions,
+  piPluginRoot,
+  piProvider,
+} from "./agents/pi.ts";
 export { yokTerminalHost } from "./agents/tmux.ts";
 export { answerClaudeDialogs } from "./agents/trust.ts";
 export { clearDeadSwitchLocks, findOpenContextRun } from "./context-step.ts";

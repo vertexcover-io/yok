@@ -275,7 +275,7 @@ export const updateCommand = () =>
       "Install the newest yok release (through Homebrew or npm if they installed it), move the plugin to it, and warn when a running server needs a restart",
     )
     .option("--pre-release", "take the newest release of any kind, not only stable")
-    .addOption(agentOption("claude or codex; repeat for both; default: every one found on PATH"))
+    .addOption(agentOption("claude, codex or pi; repeatable; default: every one found on PATH"))
     .action(async ({ agent, preRelease }) => {
       const { code, binaryReady } = await updateYok({
         agent,
@@ -370,7 +370,7 @@ const uninstall = async (plugin: boolean | undefined): Promise<void> => {
     console.log(`stopped the yok server (pid ${running.pid}); its tmux sessions keep running`);
   }
   const withPlugin =
-    plugin ?? (await askYes("Also remove the yok plugin from claude and codex? [y/N] "));
+    plugin ?? (await askYes("Also remove the yok plugin from claude, codex and pi? [y/N] "));
   // Stops before the binary goes, so a failed plugin removal can be run again.
   if (withPlugin && !(await removePlugins())) return;
   const rcFiles = RC_FILES.map((name) => join(homedir(), name));
@@ -386,7 +386,7 @@ const uninstall = async (plugin: boolean | undefined): Promise<void> => {
 export const uninstallCommand = () =>
   new Command("uninstall")
     .description("Remove yok from this machine; asks whether to remove the agent plugin too")
-    .option("--plugin", "also remove the yok plugin from claude and codex, without asking")
+    .option("--plugin", "also remove the yok plugin from claude, codex and pi, without asking")
     .option("--no-plugin", "keep the yok plugin, without asking")
     .action(async ({ plugin }) => {
       if (!isCompiled) return fail(DEV_UNINSTALL);
