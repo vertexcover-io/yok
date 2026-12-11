@@ -67,5 +67,5 @@ export {
   type Stage,
   StageSchema,
 } from "./stage.ts";
-export { findNewestArtifacts, isInsideDir } from "./workflow/done.ts";
+export { isInsideDir } from "./workflow/done.ts";
 export * from "./workflow/index.ts";

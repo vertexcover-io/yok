@@ -21,10 +21,10 @@ import {
   AuditReportSchema,
   type AuditResult,
   type AuditRun,
+  findNewestArtifacts,
 } from "@yok/sdk/internal";
 import * as z from "zod";
 import { unwrap } from "./agents/common.ts";
-import { findNewestArtifacts } from "./workflow/done.ts";
 
 // A project's first audit looks back one week.
 const FIRST_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;

@@ -31,7 +31,6 @@ import {
   type CompletionIssue,
   findConsumedArtifacts,
   findDefaultIssues,
-  findNewestArtifacts,
   readOutput,
   SUMMARY_LIMIT,
   summaryIssues,
@@ -277,33 +276,6 @@ describe("findConsumedArtifacts", () => {
 
     expect(findConsumedArtifacts(consumer.stage, runs)).toEqual([
       file("plan", "artifacts/second.md"),
-    ]);
-  });
-});
-
-describe("findNewestArtifacts", () => {
-  test("SC26: every pull-request of the newest node that listed one, A1 and W1, and not the older A0", () => {
-    const pr = (name: string, url: string) => ({ type: "pull-request", name, url });
-    const run = (completedAt: string, artifacts: NodeRun["artifacts"]): NodeRun => ({
-      nodeRunId: `nr-${completedAt}`,
-      nodeType: "agent",
-      status: "completed",
-      startedAt: "2026-09-28T09:00:00Z",
-      completedAt,
-      artifacts,
-    });
-    const runs = {
-      old: run("2026-09-28T09:01:00Z", [pr("api", "https://x/A0")]),
-      new: run("2026-09-28T09:02:00Z", [
-        pr("api", "https://x/A1"),
-        pr("web", "https://x/W1"),
-        file("plan"),
-      ]),
-    };
-
-    expect(findNewestArtifacts("pull-request", runs)).toEqual([
-      pr("api", "https://x/A1"),
-      pr("web", "https://x/W1"),
     ]);
   });
 });
