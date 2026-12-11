@@ -3,7 +3,7 @@ name: run-tests
 description: >
   Run each repo's test suite three times and once with coverage, and report the test count per
   type, the suite's time, its flaky, failing and slow tests, its coverage and the coverage of the
-  lines changed in the audit's period. Runs as the test-audit workflow's run-tests stage.
+  lines changed in the audit's period.
 summary: Say per repo how many tests ran, how many are flaky or failing, and the coverage.
 mode: inline
 allowed-tools: [Bash, Read, Grep, Glob]
@@ -22,8 +22,8 @@ references:
 
 # Run tests
 
-The input holds `workspace`, create-workspace's output, and `audit`, audit-start's output, whose
-`periodStart` begins the audit's period. Do every step for each repo in `workspace.repos`, in its
+The input holds `workspace`, create-workspace's output, and `audit`, whose `periodStart` begins the
+audit's period. Do every step for each repo in `workspace.repos`, in its
 `worktreeDir`. SCRATCH below is a folder in the scratchpad.
 
 This stage runs unattended. Ask nobody anything. A measurement you cannot make is never a reason
