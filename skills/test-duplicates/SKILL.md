@@ -2,7 +2,8 @@
 name: test-duplicates
 description: >
   Compare the tests added in the audit's period against the whole suite and list each one that
-  proves what another test already proves, with the test that stays.
+  proves what another test already proves, with the test that stays. A metric stage that takes
+  its workspace and audit input from a workflow; not for an ordinary test review.
 summary: Say per repo how many tests were added in the period and how many of them are duplicates.
 mode: inline
 allowed-tools: [Agent, Bash, Read, Grep, Glob]
