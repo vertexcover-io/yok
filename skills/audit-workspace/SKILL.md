@@ -30,6 +30,11 @@ Give the metrics of an audit run a copy of the measured run's final code. The in
 RUN below is this audit run's name. This stage only reads: it never pushes, commits or changes
 the measured run's branch.
 
+Each checkout is a detached git worktree with the project's workspace setup (such as a full
+`bun install`) run in it, and nothing removes it when the audit ends: it stays under
+`.yok/RUN/checkout`, with an entry in the measured repo's `.git/worktrees`. To reclaim the space,
+run `git worktree remove --force PATH` for each checkout once the audit run has finished.
+
 ## Steps
 
 1. **Check out the repos.** Run
