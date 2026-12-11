@@ -11,7 +11,7 @@ import {
   type Metric,
   type State,
 } from "@yok/sdk";
-import { memoryStorage } from "@yok/sdk/internal";
+import { type AuditRun, type AuditRunInput, memoryStorage } from "@yok/sdk/internal";
 import * as z from "zod";
 import {
   buildAuditWorkflow,
@@ -20,6 +20,7 @@ import {
   listRunEndAudits,
   loadAudit,
   readMeasuredRun,
+  recordEvent,
 } from "./audits.ts";
 
 const dirs: string[] = [];
@@ -412,5 +413,145 @@ describe("listRunEndAudits", () => {
     expect(listed.errors.some((line) => line.includes("Bad Name"))).toBe(true);
     const quick = await listRunEndAudits("quick", [project], yok);
     expect(quick.names).toEqual(["standard", "quick-only"]);
+  });
+});
+
+type Step = Readonly<{ type: string; nodeId?: string; node?: State["nodeRuns"][string] }>;
+
+const AUDIT_INPUT: AuditRunInput = {
+  audit: "standard",
+  forRun: "r-m",
+  workflow: "task",
+  periodStart: AT,
+  periodEnd: at(40),
+  metrics: [{ name: "duration", limit: 5, prefer: "lower" }],
+  skipped: [],
+};
+
+const metricNodeRun = (status: "completed" | "failed", output: unknown) => ({
+  nodeRunId: "n1",
+  nodeType: "exec" as const,
+  status,
+  startedAt: AT,
+  completedAt: at(1),
+  artifacts: [],
+  output: JsonObjectSchema.or(z.array(JsonObjectSchema)).parse(output),
+});
+
+const WORKFLOW_DONE: Step = { type: "workflow.completed" };
+const DURATION_ROW = { metric: "duration", workflow: "task", repo: "", stage: "" };
+
+describe("recordEvent", () => {
+  test.each<
+    [string, Partial<AuditRunInput>, readonly Step[], AuditRun["status"], readonly object[]]
+  >([
+    [
+      "every metric measured within its limit completes the audit",
+      {},
+      [
+        {
+          type: "workflow.node.completed",
+          nodeId: "duration",
+          node: metricNodeRun("completed", { value: 3, details: { design: [3] } }),
+        },
+        WORKFLOW_DONE,
+      ],
+      "complete",
+      [{ ...DURATION_ROW, value: 3, status: "passed", reason: null, details: { design: [3] } }],
+    ],
+    [
+      "a failed audit run fails, its unrun metric backfilled",
+      {},
+      [{ type: "workflow.failed" }],
+      "failed",
+      [{ ...DURATION_ROW, status: "not_measured", reason: "the audit run ended before it ran" }],
+    ],
+    [
+      "a metric whose output is not a metric row is not measured, so the audit is partial",
+      {},
+      [
+        {
+          type: "workflow.node.completed",
+          nodeId: "duration",
+          node: metricNodeRun("completed", { nope: 1 }),
+        },
+        WORKFLOW_DONE,
+      ],
+      "partial",
+      [{ ...DURATION_ROW, value: null, status: "not_measured" }],
+    ],
+    [
+      "a metric that never ran is backfilled as ended before it ran",
+      {},
+      [WORKFLOW_DONE],
+      "partial",
+      [{ ...DURATION_ROW, status: "not_measured", reason: "the audit run ended before it ran" }],
+    ],
+    [
+      "a skipped metric node reads skipped",
+      {},
+      [{ type: "workflow.node.skipped", nodeId: "duration" }, WORKFLOW_DONE],
+      "partial",
+      [{ ...DURATION_ROW, status: "not_measured", reason: "skipped" }],
+    ],
+    [
+      "a cancelled metric node reads cancelled",
+      {},
+      [{ type: "workflow.node.cancelled", nodeId: "duration" }, WORKFLOW_DONE],
+      "partial",
+      [{ ...DURATION_ROW, status: "not_measured", reason: "cancelled" }],
+    ],
+    [
+      "a failed metric node reads its error",
+      {},
+      [
+        {
+          type: "workflow.node.failed",
+          nodeId: "duration",
+          node: metricNodeRun("failed", { message: "boom" }),
+        },
+        WORKFLOW_DONE,
+      ],
+      "partial",
+      [{ ...DURATION_ROW, status: "not_measured", reason: "failed: boom" }],
+    ],
+    [
+      "a metric the builder skipped is stored at the start with its reason",
+      {
+        metrics: [],
+        skipped: [{ metric: "qa-cycles", stage: "qa", reason: "stage qa did not run" }],
+      },
+      [WORKFLOW_DONE],
+      "partial",
+      [
+        {
+          metric: "qa-cycles",
+          stage: "qa",
+          value: null,
+          status: "not_measured",
+          reason: "stage qa did not run",
+        },
+      ],
+    ],
+  ])("%s", async (_label, extra, steps, status, rows) => {
+    const storage = memoryStorage();
+    await storage.projects.add("repo", {
+      path: "/abs/repo",
+      addedBy: { channel: "cli" },
+      addedAt: AT,
+    });
+    await seed(storage, "r-audit", "audit-run", "running");
+    const input = JsonObjectSchema.parse({ ...AUDIT_INPUT, ...extra });
+    const base: State = { ...stateOf("r-audit", "audit-run", "running"), input };
+
+    await recordEvent(storage, base, "workflow.started");
+    for (const step of steps) {
+      const nodeRuns = step.node === undefined ? {} : { [step.nodeId ?? ""]: step.node };
+      await recordEvent(storage, { ...base, nodeRuns }, step.type, step.nodeId);
+    }
+
+    const audit = await storage.audits.findByRun("r-audit");
+    expect(audit?.status).toBe(status);
+    expect(await storage.audits.listMetrics(audit?.id ?? "")).toMatchObject(rows);
   });
 });

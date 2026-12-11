@@ -517,7 +517,12 @@ const finishAuditRow = async (
   return storage.audits.finish(auditRunId, partial ? "partial" : "complete");
 };
 
-const recordEvent = async (storage: IStorage, state: State, type: string, nodeId?: string) => {
+export const recordEvent = async (
+  storage: IStorage,
+  state: State,
+  type: string,
+  nodeId?: string,
+) => {
   const input = AuditRunInputSchema.parse(state.input);
   if (type === "workflow.started") return startAuditRow(storage, state, input);
   const audit = await storage.audits.findByRun(state.runId);
