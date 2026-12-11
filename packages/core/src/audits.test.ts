@@ -14,6 +14,8 @@ import {
 import { type AuditRun, type AuditRunInput, memoryStorage } from "@yok/sdk/internal";
 import * as z from "zod";
 import {
+  AUDITS_MODULE,
+  buildAuditSubscribers,
   buildAuditWorkflow,
   type LoadedAudit,
   listPasses,
@@ -554,4 +556,31 @@ describe("recordEvent", () => {
     expect(audit?.status).toBe(status);
     expect(await storage.audits.listMetrics(audit?.id ?? "")).toMatchObject(rows);
   });
+});
+
+describe("buildAuditSubscribers", () => {
+  test("an audit run gets the blocking recorder on every event it records", () => {
+    const subscribers = buildAuditSubscribers("audit");
+    expect(Object.keys(subscribers).sort()).toEqual([
+      "workflow.completed",
+      "workflow.failed",
+      "workflow.node.cancelled",
+      "workflow.node.completed",
+      "workflow.node.failed",
+      "workflow.node.skipped",
+      "workflow.started",
+    ]);
+    for (const list of Object.values(subscribers)) {
+      expect(list).toEqual([
+        expect.objectContaining({ module: AUDITS_MODULE, handler: "record", blocking: true }),
+      ]);
+    }
+  });
+
+  test.each([["api" as const], ["trigger" as const], [undefined]])(
+    "a %s run gets no recorder",
+    (source) => {
+      expect(buildAuditSubscribers(source)).toEqual({});
+    },
+  );
 });
