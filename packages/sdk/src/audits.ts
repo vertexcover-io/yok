@@ -119,6 +119,8 @@ const JudgedMetricSchema = z.strictObject({
   prefer: z.enum(["higher", "lower"]),
   // the stage a metric scoped to one named stage measures; absent for "*" and workflow metrics
   stage: SlugSchema.optional(),
+  // the node ids of the stages it needs, so a failed one can say why the metric never ran
+  needs: z.array(NonEmptyStringSchema).optional(),
 });
 export type JudgedMetric = z.infer<typeof JudgedMetricSchema>;
 

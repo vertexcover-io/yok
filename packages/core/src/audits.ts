@@ -366,6 +366,9 @@ export const buildAuditWorkflow = (
       limit: metric.limit,
       prefer: metric.prefer,
       ...findNamedStage(metric),
+      ...(metric.needs.length > 0
+        ? { needs: metric.needs.map(({ stage }) => findNeedId(stage)) }
+        : {}),
     })),
     skipped,
   };
@@ -498,17 +501,28 @@ const startAuditRow = async (storage: IStorage, state: State, input: AuditRunInp
   await storage.audits.saveMetrics(started.id, skipped);
 };
 
+// Why a metric has no row when the run ends: a stage it needs failed, or the run stopped first.
+const describeNeverRan = (metric: JudgedMetric, nodeRuns: State["nodeRuns"]): string => {
+  const stage = metric.needs?.find((id) => nodeRuns[id]?.status === "failed");
+  if (stage === undefined) return "the audit run ended before it ran";
+  return `${stage} ${describeEnd("workflow.node.failed", nodeRuns[stage])}`;
+};
+
 const finishAuditRow = async (
   storage: IStorage,
-  auditRunId: string,
-  input: AuditRunInput,
-  failed: boolean,
+  ended: Readonly<{
+    auditRunId: string;
+    input: AuditRunInput;
+    nodeRuns: State["nodeRuns"];
+    failed: boolean;
+  }>,
 ) => {
+  const { auditRunId, input, nodeRuns, failed } = ended;
   const stored = new Set((await storage.audits.listMetrics(auditRunId)).map((m) => m.metric));
   const never = input.metrics
     .filter((metric) => !stored.has(metric.name))
     .map((metric) =>
-      notMeasured(input, metric.name, metric.stage, "the audit run ended before it ran"),
+      notMeasured(input, metric.name, metric.stage, describeNeverRan(metric, nodeRuns)),
     );
   await storage.audits.saveMetrics(auditRunId, never);
   const metrics = await storage.audits.listMetrics(auditRunId);
@@ -529,7 +543,12 @@ export const recordEvent = async (
   // a later audit of the same run replaced this one
   if (audit === undefined) return;
   if (type === "workflow.completed" || type === "workflow.failed") {
-    return finishAuditRow(storage, audit.id, input, type === "workflow.failed");
+    return finishAuditRow(storage, {
+      auditRunId: audit.id,
+      input,
+      nodeRuns: state.nodeRuns,
+      failed: type === "workflow.failed",
+    });
   }
   // a needed stage's node records nothing
   const metric = input.metrics.find((judged) => judged.name === nodeId);

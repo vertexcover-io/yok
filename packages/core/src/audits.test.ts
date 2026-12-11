@@ -387,6 +387,10 @@ describe("buildAuditWorkflow", () => {
     expect(nodes[3]).toMatchObject({ dependsOn: ["audit-workspace", "cov-a"] });
     expect(nodes[0]).toMatchObject({ input: { needs: {} } });
     expect(nodes[0]).not.toHaveProperty("mode");
+    // so the recorder can say which failed stage left a metric unmeasured
+    const judged = built?.input.metrics ?? [];
+    expect(judged.find((m) => m.name === "cov-a")).toMatchObject({ needs: ["audit-workspace"] });
+    expect(judged.find((m) => m.name === "duration")).not.toHaveProperty("needs");
   });
 });
 
@@ -518,6 +522,26 @@ describe("recordEvent", () => {
       [{ ...DURATION_ROW, status: "not_measured", reason: "failed: boom" }],
     ],
     [
+      "a metric whose needed stage failed reads that stage's error",
+      { metrics: [{ name: "coverage", limit: 80, prefer: "higher", needs: ["audit-workspace"] }] },
+      [
+        {
+          type: "workflow.node.failed",
+          nodeId: "audit-workspace",
+          node: metricNodeRun("failed", { message: "no folder /gone" }),
+        },
+        { type: "workflow.failed" },
+      ],
+      "failed",
+      [
+        {
+          metric: "coverage",
+          status: "not_measured",
+          reason: "audit-workspace failed: no folder /gone",
+        },
+      ],
+    ],
+    [
       "a metric the builder skipped is stored at the start with its reason",
       {
         metrics: [],
@@ -547,8 +571,9 @@ describe("recordEvent", () => {
     const base: State = { ...stateOf("r-audit", "audit-run", "running"), input };
 
     await recordEvent(storage, base, "workflow.started");
+    let nodeRuns: State["nodeRuns"] = {};
     for (const step of steps) {
-      const nodeRuns = step.node === undefined ? {} : { [step.nodeId ?? ""]: step.node };
+      if (step.node !== undefined) nodeRuns = { ...nodeRuns, [step.nodeId ?? ""]: step.node };
       await recordEvent(storage, { ...base, nodeRuns }, step.type, step.nodeId);
     }
 
