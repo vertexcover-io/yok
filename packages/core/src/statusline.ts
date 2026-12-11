@@ -32,6 +32,20 @@ type Workflow = Readonly<{ total: number; stages: ReadonlyMap<string, string> }>
 
 const paint = (color: string, text: string): string => `${color}${text}${RESET}`;
 
+const TMUX_STYLES: Readonly<Record<string, string>> = {
+  [GREEN]: "#[fg=green]",
+  [RED]: "#[fg=red]",
+  [YELLOW]: "#[fg=yellow]",
+  [RESET]: "#[default]",
+};
+
+// tmux's status bar shows color codes as text, so its line carries tmux styles instead; a literal
+// # would start a style, so it is doubled.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
+const COLOR_CODE = /\x1b\[\d+m/g;
+export const toTmuxStyles = (line: string): string =>
+  line.replaceAll("#", "##").replace(COLOR_CODE, (code) => TMUX_STYLES[code] ?? "");
+
 const parseInput = (stdin: string): StatuslineInput => {
   const json = parseJson(stdin);
   const parsed = StatuslineInputSchema.safeParse(json.ok ? json.value : {});
