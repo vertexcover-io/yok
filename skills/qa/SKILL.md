@@ -10,7 +10,7 @@ description: >
   working", "can we merge", or any other move toward calling a feature finished.
 summary: Name the verdict word (PASS, PARTIAL, FAIL or BLOCKED) and the round it came on. On PARTIAL, end the summary, on the same line, with the sentence QA could not verify N of M requirements; nothing failed. Write that sentence without quotes or backticks. M is the number of rows in the proof report's `coverage[]` and N the number marked NOT VERIFIED. List none of the gaps. On FAIL, say how many bugs are left.
 mode: inline
-allowed-tools: [AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
+allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep
 outputs:
   description: The derived verdict, the report path, and every gap and bug.
@@ -50,7 +50,13 @@ references:
     description: The parts of a headless walk and the guards that prove the code under test ran.
   visual-verification:
     path: references/visual-verification.md
-    description: How to read the frames against a design baseline and derive visualMatch.
+    description: How to shoot a screen in the state its design draws, have a reviewer list what differs, grade every difference and derive visualMatch.
+  design-reviewer:
+    path: references/design-reviewer.md
+    description: The brief a design reviewer is given with a pair of pictures, and the answer it writes.
+  design-pair:
+    path: scripts/design-pair.ts
+    description: The script that puts a design frame beside the screen as built, at one scale, whole and in bands.
   writing-the-report:
     path: references/writing-the-report.md
     description: A scenario's Given, steps and checks, its proofs, recordings and design check, the proof report field contract, the derived verdict, and the completion checklist.
@@ -121,8 +127,8 @@ RUN below is the run's name; standalone, use a short kebab-case name for the fea
 `yok orchestrate skill ref qa.NAME`, and get the path of the template or the script with
 `yok orchestrate skill ref --path qa.NAME`. Standalone, read them from this skill's folder: `stack-up.md`,
 `driving-the-browser.md`, `driving-the-device.md`, `headless-verification.md`, `visual-verification.md`,
-`writing-the-report.md` and `proof-report-template.html` in `references/`, `scripts/report-media.ts`, and
-`README.md` as the overview. In a run, the input may hold:
+`design-reviewer.md`, `writing-the-report.md` and `proof-report-template.html` in `references/`,
+`scripts/report-media.ts` and `scripts/design-pair.ts`, and `README.md` as the overview. In a run, the input may hold:
 
 | Field | Meaning |
 |---|---|
@@ -141,7 +147,8 @@ Everything else comes from the run's artifacts, whatever exists:
   level `qa-agent` is yours to prove: the row is a journey you drive, and each `design` line in its
   `Expected` is a design check you read on that screen during the same walk.
 - **The design frames** plan.md's `## Design Frames` names, in `.yok/RUN/artifacts/design/`, each with the
-  width it was drawn at. A design frame is the **baseline** for the screen it draws, written `../design/FILE`
+  width it was drawn at, and the section's `Fidelity:` line, which says how exactly they are to be followed.
+  A design frame is the **baseline** for the screen it draws, written `../design/FILE`
   from the report. Compare every design frame the plan builds against at least one scenario, at that width.
   A design frame whose screen no walk could reach makes its scenario `NOT VERIFIED`, and the `mechanism` of
   that scenario's `gaps[]` entry names its `design/FILE` path. `done` checks each design frame and its width.
@@ -153,7 +160,8 @@ Everything else comes from the run's artifacts, whatever exists:
   a phase skipped its e2e leg. A test title carries a scenario id, so read a report in two hops: title id → the
   phase file's scenario row with that id → the requirement ids in that row's `Traces` cell.
 - **implement's report**, `.yok/RUN/artifacts/implementation.md` — which phases landed, and each phase's
-  commit.
+  commit. Its `## Guesses` section lists what the build shows that no source settled.
+- **What the earlier stages left open**: `design.md`'s `Unsure` lines and `plan.md`'s `## Assumptions`.
 - **The fix rounds' results**, `.yok/RUN/artifacts/fixes/qa-N.json` — each bug a fix round closed or left, and
   the user's `decision` on any `askUser` bug. A scenario whose bug the user ruled intended behaviour is
   `INVALID`, with that ruling as its reason.
@@ -170,6 +178,19 @@ the scenarios whose checks prove it and the verdict those checks give.
   what the feature must do, and verify that requirement here.
 - **Name the holes.** Where a requirement was proven only by a unit test, only by an API call, or not at all,
   say which and why.
+
+**Then list what nobody wrote a requirement for**, from the run itself. Both lists are scope too, whether or
+not a doc mentions an item:
+
+- **Every guess.** Each entry of `implementation.md`'s `## Guesses`, each `Unsure` line of `design.md` and each
+  line of `plan.md`'s `## Assumptions` names something the run decided without a source. It is where the build
+  is most likely wrong, so each gets a check, on the scenario that reaches it, that asks whether the guess
+  holds.
+- **Every new thing on a screen.** Read the diff of the files that draw screens, and list each element this
+  change adds to a screen or changes: each new view, control, picture, cell and row, on new screens and on
+  screens that existed before. Each gets a check on what it does when a user acts on it: what a tap, a press,
+  a swipe or typing into it does, or that nothing is meant to happen and why. An element that looks like its
+  neighbour is expected to act like its neighbour.
 
 ## Output Layout
 
@@ -343,26 +364,29 @@ walk. This step is the order things happen in.
    matches.
 5. **Name and number every scenario** as *Output Layout* says, the journeys first and then set by set — or
    keep the `NN_SLUG` the ledger gave it.
-6. **Set every scenario's bar from the docs**: write its `title`, its `given`, and the text of every check
+6. **Give every guess and every new element from *Scope* to the scenario that reaches its screen**, as a
+   step that acts on it and a check on what happens. One no planned scenario reaches gets a scenario of its
+   own.
+7. **Set every scenario's bar from the docs**: write its `title`, its `given`, and the text of every check
    with the requirement ids that check proves in its `req`, as the `writing-the-report` reference shapes them,
    while the result is still unknown. **Cut it into parts**
    where its flow moves to another product or service, or picks up after background work, so each part needs
    the one before it; give every part a title and its own recording prefix, `NN_SLUG-PART`.
-7. **On a browser walk, decide every scenario's phone replay from the diff**, and write it as the scenario's
+8. **On a browser walk, decide every scenario's phone replay from the diff**, and write it as the scenario's
    `phone`. `replay` is `required` where the scenario shows a screen, or a part of one, that this change adds or
    lays out anew, and `not needed` everywhere else, as on every scenario of an app the project says serves no
    phones. `why` is the one line that settled it. A scenario outside the re-drive set keeps its `phone`.
-8. **Give every check a person reads on a third party's screen to a scenario that names that service** in
+9. **Give every check a person reads on a third party's screen to a scenario that names that service** in
    plain words as its `thirdParty`. Prove from the request, as checks of that same scenario, only what the
    service's screen cannot show.
-9. **Hold one session per device.** On a browser walk the desktop session serves every desktop scenario and
+10. **Hold one session per device.** On a browser walk the desktop session serves every desktop scenario and
    Steps 3 and 5, each third party's screen has a session of its own, and the phone's own session opens once the
    desktop scenarios are filmed. On a device walk, resume each device's session from Step 1.
-10. **Get a person signed in to each third party's screen this stack delivers to**, as the
+11. **Get a person signed in to each third party's screen this stack delivers to**, as the
     `driving-the-browser` reference says. A sign-in an earlier run saved serves. Where the user said yes in
     Step 1, show them the browser, wait `sign-in-wait` seconds for the signed-in screen, and hide the browser
-    again before the first walk. Every other service goes straight to item 11.
-11. **Grade `NOT VERIFIED` every scenario whose service has no signed-in session**, and carry on with the rest.
+    again before the first walk. Every other service goes straight to item 12.
+12. **Grade `NOT VERIFIED` every scenario whose service has no signed-in session**, and carry on with the rest.
     Its `reason` and its `gaps[]` entry say which of these stopped it: the stack delivers elsewhere, nobody
     could be asked, the user declined, or the wait ran out. Whatever such a scenario reaches on the product's
     own screens is driven as a scenario of its own, opened at the address the product sent.
@@ -383,7 +407,10 @@ walk. This step is the order things happen in.
    reference shapes a `url`.
 4. **Confirm every frame.** A frame is evidence once its assert passed and your own eyes confirmed what it
    shows, so read each one before it is promoted.
-5. **Read the frames** as the `visual-verification` reference says; it produces the scenario's `visualMatch`.
+5. **Check the screen against its design** as the `visual-verification` reference says, read whole: shoot
+   each drawn screen in the state its frame draws, pair the two with the `design-pair` script, hand each pair
+   to a reviewer who is given nothing else, and grade every difference it lists. It produces the scenario's
+   `visualMatch`.
 6. **Write it up from the take you just filmed, and append its ledger line**, whatever the verdict. The steps
    summarise the take in the order it ran, each check sits under the step that brings it about with its
    `result` and the proofs the `writing-the-report` reference's *Proofs* asks of it, and the take joins
@@ -414,6 +441,9 @@ whose steps differ on the other device is a scenario of its own, with that one r
   one its reference handed to Step 6;
 - every scenario you drove carries a `visualMatch`, and every design frame the plan builds is some scenario's
   baseline at the plan's width, or is named in the gap of the scenario that could not reach it;
+- every drawn screen has its review file beside the report, of a build picture in the state the frame draws,
+  and every difference that file lists is graded;
+- every guess and every new element *Scope* lists has its check, with a result;
 - on a browser walk every scenario with a recording carries its `phone`, and each `required` one has its phone
   replay driven to its closing assert; on a device walk every flow has its replays driven to theirs;
 - every scenario with a `thirdParty` is filmed on that service's own screen, or is `NOT VERIFIED` naming what

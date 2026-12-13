@@ -56,7 +56,15 @@ anything hard to undo, ask the user and record the answer in plan.md's `## Decis
 that disproves the design is step 3's.
 
 **Never assume.** State a claim about the code only after you read the code, the user confirmed
-it, or you recorded it in `## Assumptions`.
+it, or you recorded it in `## Assumptions`. The same holds for what a screen shows: a size,
+colour, spacing, wording or behaviour you chose with no frame, spec rule or design line behind it
+is an `## Assumptions` line naming the screen and the value. qa checks every line on the built
+screen, so a guess left off the list is one nobody checks.
+
+**Every element a step adds to a screen says what it does.** A step that adds a view, control,
+picture, cell or row, to a new screen or to one that exists, says what happens when a user acts
+on it, or that nothing does. An element added beside one that responds is expected to respond the
+same way unless the step says otherwise.
 
 **When the run's `interaction` policy is off,** no one will answer in this run. If a sensible
 default exists, use it and record it in `## Assumptions`. If it's a blocker, fail the run with the

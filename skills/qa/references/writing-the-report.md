@@ -219,22 +219,36 @@ was compared with, the design beside the screen as built, and a list of checks. 
 pass that produces it.
 
 - **`baseline`** — the reference image's report-relative path, or `null` for a screen nobody drew.
-- **`build`** — the screen as built, shown beside the baseline: the re-shoot at the design's width, else the
-  frame of the take that shows the drawn screen. Every scenario with a baseline names one.
+- **`build`** — the screen as built, in the state the design draws, shown beside the baseline. Every scenario
+  with a baseline names one.
 - **`width`** — the width of a re-shoot.
+- **`fidelity`** — `exact`, `approximate` or `sketch`, from the plan's `## Design Frames`; `exact` where the
+  plan gives none. Every scenario with a baseline names it.
+- **`reviews[]`** — one entry for each frame a reviewer read for this scenario: `file`, the reviewer's answer
+  beside the report; `baseline`, the frame; `build`, the picture it was compared with. The pair the report
+  shows is one of them.
+- **`differences[]`** — every difference every review lists, graded. Each names its `review` file and its `id`
+  there, says in `text` what differs, and carries its `grade`: `defect`; `approved`, with `approvedBy` saying
+  where it was decided; or `expected`, with its `reason` (`system`, `sample-content`, `screen-size`,
+  `within-fidelity` or `misread`) and, on a `misread`, a `note` saying what a second look showed. A scenario
+  with a baseline carries the list even when it is empty.
 - **`checks[]`** — what the pass found, each a check in the shape *Given, steps and checks* gives, written for
   the same reader:
   - **`pass`** — the screen does what the design or the question asks. Say in one sentence what lined up, so a
-    reader sees what was looked at.
-  - **`fail`** — the build breaks what the design says. **A failed design check makes the scenario a
-    `FAILURE`**, with a `bugs[]` entry behind it, filmed from its own repro like any other.
-  - **`warn`** — worth a reader's look, and the scenario still passes. Its `note` says why it does not decide
-    the verdict.
+    reader sees what was looked at. On a drawn screen it names only a frame in `reviews`, and claims only what
+    that review compared.
+  - **`fail`** — the build breaks what the design says: one for each defect, with defects that are one fault
+    sharing a check. **A failed design check makes the scenario a `FAILURE`**, with a `bugs[]` entry behind
+    it, filmed from its own repro like any other.
+  - **`warn`** — a difference somebody approved, and the scenario still passes. Its `approvedBy` says where it
+    was decided. Nothing else is a `warn`.
 
   A design check says what the user meets on the screen, and cites its proofs as *Proofs* says.
 
-**Grade a divergence by what it changes for the user**, as `visual-verification.md` says; a spacing or pixel
-delta against the baseline is no check at all.
+**A design check passes on a review, never on a look.** A drawn screen with no review of its frame, a review
+of a picture in another state than the frame draws, or a listed difference left ungraded is not a pass: the
+`design-coverage` verifier rejects the report. A frame you could not review makes its scenario `NOT VERIFIED`,
+with the frame named in its gap.
 
 **Each `design/spec.md` rule a plan step cites for this screen is covered by a check.** Rules that tell the
 reader one thing share one check, worded as that one thing. The check cites a proof whose `raw` holds, for each
@@ -301,6 +315,9 @@ block — and leave the rest of the file as it is.** Its header comment is the f
       "visualMatch": {
         "baseline": "../design/FILE",
         "build": "screenshots/NN_SLUG.design.png",
+        "fidelity": "exact",
+        "reviews": [{ "file": "NN_SLUG.review.json", "baseline": "../design/FILE", "build": "screenshots/NN_SLUG.design.png" }],
+        "differences": [{ "review": "NN_SLUG.review.json", "id": "d1", "text": "WHAT DIFFERS", "grade": "expected", "reason": "sample-content" }],
         "checks": [{ "text": "WHAT THE DESIGN ASKS OF THE SCREEN", "req": ["SPEC: RULE"], "result": "pass", "proofs": ["ANOTHER PROOF ID"] }]
       },
       "proofs": [
@@ -428,9 +445,12 @@ the return.
 - Every side-effect scenario carries the receipt Step 3 names for its sink, or is `NOT VERIFIED` with that sink
   named.
 - Every UI scenario you drove carries a `visualMatch` with at least one check; one with a `baseline` names its
-  `build`; every spec rule a step cites is covered by a check with its measurements in a proof; every check
-  cites the frame or the reading it rests on; and every failed design check has made its scenario a `FAILURE`
-  with a `bugs[]` entry behind it.
+  `build` and its `fidelity`, has in `reviews` the review file of every frame it was compared with, each file
+  beside the report and written by a reviewer who was given the pair and nothing else, and grades in
+  `differences` every difference those files list; every spec rule a step cites is covered by a check with its
+  measurements in a proof; every check cites the frame or the reading it rests on; every `warn` names where
+  its difference was approved; and every defect and every failed design check has made its scenario a
+  `FAILURE` with a `bugs[]` entry behind it.
 - Every scenario that drove a page or a request carries its `url` as *The report format* shapes it.
 - Every `url` shows `<redacted>` for the value of an auth or identity parameter, and a path reached through a
   callback or a pre-signed URL carries no query.

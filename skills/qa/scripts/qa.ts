@@ -76,16 +76,72 @@ const checkFields = {
   proofs: z.array(NonEmptyStringSchema).optional(),
 };
 
+// One difference the reviewer listed between a design and the screen as built, and what the pass
+// made of it. There is no grade for a difference judged small: one that is not approved or
+// expected is a defect.
+const DifferenceSchema = z
+  .strictObject({
+    // the review file that lists it, and its id there
+    review: NonEmptyStringSchema,
+    id: NonEmptyStringSchema,
+    text: NonEmptyStringSchema,
+    grade: z.enum(["defect", "approved", "expected"]),
+    // why an expected difference is not the build's doing
+    reason: z
+      .enum(["system", "sample-content", "screen-size", "within-fidelity", "misread"])
+      .optional(),
+    // where an approved difference was decided: the document and line, or the user's answer
+    approvedBy: NonEmptyStringSchema.optional(),
+    note: NonEmptyStringSchema.optional(),
+  })
+  .refine((difference) => difference.grade !== "approved" || difference.approvedBy !== undefined, {
+    path: ["approvedBy"],
+    message: "an approved difference names where it was decided",
+  })
+  .refine((difference) => difference.grade !== "expected" || difference.reason !== undefined, {
+    path: ["reason"],
+    message: "an expected difference gives its reason",
+  })
+  .refine((difference) => difference.reason !== "misread" || difference.note !== undefined, {
+    path: ["note"],
+    message: "a misread says in its note what a second look or a measurement showed",
+  });
+
 // A scenario's screen read against its design, as the report's data island holds it.
 export const VisualMatchSchema = z
   .strictObject({
     baseline: NonEmptyStringSchema.nullable(),
-    // the screen as built, report-relative: the re-shoot at the design's width, else a frame of the take
+    // the screen as built, report-relative, shot in the state the design draws
     build: NonEmptyStringSchema.optional(),
     width: z.int().positive().optional(),
-    // fail: the build breaks what the design says; warn: worth a look, and the scenario still passes
+    // how exactly the design is to be followed, from the plan's Design Frames
+    fidelity: z.enum(["exact", "approximate", "sketch"]).optional(),
+    // one per design frame the scenario was compared with: the reviewer's file and the pair it read
+    reviews: z
+      .array(
+        z.strictObject({
+          file: NonEmptyStringSchema,
+          baseline: NonEmptyStringSchema,
+          build: NonEmptyStringSchema,
+        }),
+      )
+      .optional(),
+    differences: z.array(DifferenceSchema).optional(),
+    // fail: the build breaks what the design says; warn: a difference somebody approved
     checks: z
-      .array(z.strictObject({ ...checkFields, result: z.enum(["pass", "fail", "warn"]) }))
+      .array(
+        z
+          .strictObject({
+            ...checkFields,
+            approvedBy: NonEmptyStringSchema.optional(),
+            result: z.enum(["pass", "fail", "warn"]),
+          })
+          .refine((check) => check.result !== "warn" || check.approvedBy !== undefined, {
+            path: ["approvedBy"],
+            message:
+              "a warn is a difference somebody approved, and names where: grade anything else pass or fail",
+          }),
+      )
       .min(1),
   })
   .refine((match) => match.baseline === null || match.build !== undefined, {
@@ -95,7 +151,27 @@ export const VisualMatchSchema = z
   .refine((match) => match.width === undefined || match.build !== undefined, {
     path: ["width"],
     message: "a width belongs to a re-shoot",
-  });
+  })
+  .refine((match) => match.baseline === null || match.fidelity !== undefined, {
+    path: ["fidelity"],
+    message: "a drawn screen says how exactly its design is to be followed",
+  })
+  .refine(
+    (match) =>
+      match.baseline === null ||
+      (match.reviews ?? []).some((review) => review.baseline === match.baseline),
+    { path: ["reviews"], message: "a drawn screen carries the review of its baseline" },
+  )
+  .refine((match) => match.baseline === null || match.differences !== undefined, {
+    path: ["differences"],
+    message: "a drawn screen grades every difference its reviews list, in differences",
+  })
+  .refine(
+    (match) =>
+      match.fidelity !== "exact" ||
+      (match.differences ?? []).every((difference) => difference.reason !== "within-fidelity"),
+    { path: ["differences"], message: "an exact design has no within-fidelity difference" },
+  );
 
 const ReportScenariosSchema = z.looseObject({
   scenarios: z.array(
@@ -136,13 +212,16 @@ const checkFrames = async (
       new RegExp(`(?<![\\w./-])${escapeRegExp(frame)}(?![\\w./-])`).test(mechanism),
     );
   const plan = await readPlanText(artifactsDir);
+  const frameOf = (baseline: string): string =>
+    relative(artifactsDir, resolve(verificationDir, baseline));
+  // A scenario that reaches several frames compares the others through its reviews.
   const compared = parsed.data.scenarios.flatMap(({ visualMatch }) =>
     typeof visualMatch?.baseline === "string"
       ? [
-          {
-            frame: relative(artifactsDir, resolve(verificationDir, visualMatch.baseline)),
-            width: visualMatch.width,
-          },
+          { frame: frameOf(visualMatch.baseline), width: visualMatch.width },
+          ...(visualMatch.reviews ?? [])
+            .filter((review) => review.baseline !== visualMatch.baseline)
+            .map((review) => ({ frame: frameOf(review.baseline), width: undefined })),
         ]
       : [],
   );
@@ -181,6 +260,86 @@ const checkBlockers = (data: unknown, reportPath: string): Finding[] =>
       : [],
   );
 
+// What the reviewer wrote for one pair: whether both sides show one state, and what differs.
+const ReviewFileSchema = z.looseObject({
+  sameState: z.boolean(),
+  differences: z.array(z.looseObject({ id: NonEmptyStringSchema })),
+});
+
+// The ways one review departs from what a passing design check owes, each as what to do about it.
+const reviewProblems = async (
+  review: { file: string; baseline: string; build: string },
+  differences: readonly z.infer<typeof DifferenceSchema>[],
+  verificationDir: string,
+): Promise<readonly string[]> => {
+  const raw = await readOptional(resolve(verificationDir, review.file));
+  if (raw === undefined)
+    return [
+      `names the review ${review.file}, which is not beside the report: have a reviewer read ${review.build} against ${review.baseline} and write it`,
+    ];
+  const parsed = ReviewFileSchema.safeParse(parseJson(raw));
+  if (!parsed.success)
+    return [
+      `has a review, ${review.file}, that is not the reviewer's answer: have it reviewed again`,
+    ];
+  const graded = new Set(
+    differences.filter((difference) => difference.review === review.file).map(({ id }) => id),
+  );
+  const ungraded = parsed.data.differences.map(({ id }) => id).filter((id) => !graded.has(id));
+  return [
+    ...(parsed.data.sameState
+      ? []
+      : [
+          `compares ${review.build} with ${review.baseline} in another state than the design draws: shoot the screen in that state and have it reviewed again, or grade the scenario NOT VERIFIED and name the frame in its gap`,
+        ]),
+    ...(ungraded.length === 0
+      ? []
+      : [
+          `leaves ${ungraded.join(", ")} of ${review.file} ungraded: give every difference the reviewer listed its entry in differences`,
+        ]),
+  ];
+};
+
+const parseJson = (raw: string): unknown => {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+};
+
+// A drawn screen passes only on a reviewer's list of what differs from its design, read in the
+// state the design draws, with every difference graded and none left a defect.
+const checkReviews = async (data: unknown, reportPath: string): Promise<Finding[]> => {
+  const scenarios = z
+    .looseObject({ scenarios: z.array(z.looseObject({ n: z.unknown().optional() })) })
+    .safeParse(data).data?.scenarios;
+  const findings = await Promise.all(
+    (scenarios ?? []).map(async (scenario, i): Promise<readonly string[]> => {
+      if (scenario["visualMatch"] === undefined) return [];
+      const match = VisualMatchSchema.safeParse(scenario["visualMatch"]);
+      if (!match.success)
+        return [`has a design check out of shape: ${z.prettifyError(match.error)}`];
+      const differences = match.data.differences ?? [];
+      const defects = differences.filter(({ grade }) => grade === "defect").map(({ id }) => id);
+      const perReview = await Promise.all(
+        (match.data.reviews ?? []).map((review) =>
+          reviewProblems(review, differences, dirname(reportPath)),
+        ),
+      );
+      return [
+        ...perReview.flat(),
+        ...(defects.length === 0
+          ? []
+          : [
+              `grades ${defects.join(", ")} a defect, which makes it a FAILURE: give each a failed design check and a bug, and report FAIL`,
+            ]),
+      ].map((problem) => `scenario ${String(scenario.n ?? i + 1)} ${problem}`);
+    }),
+  );
+  return findings.flat().map((message) => ({ message, path: reportPath }));
+};
+
 // spec.md has no fixed format, so its rules cannot be counted; a ledger with no spec row at all
 // means the pass never read the spec.
 const checkSpecRows = (data: unknown, reportPath: string): Finding[] => {
@@ -194,7 +353,7 @@ const checkSpecRows = (data: unknown, reportPath: string): Finding[] => {
   return [{ message, path: reportPath }];
 };
 
-// The qa stage's verifier, for a PASS or PARTIAL: checkBlockers always, checkFrames when the run
+// The qa stage's verifier, for a PASS or PARTIAL: checkBlockers and checkReviews always, checkFrames when the run
 // has design/INDEX.md, and checkSpecRows when its design/spec.md states a rule. A FAIL is not
 // rejected, so its bugs reach the fix loop.
 export const checkDesignCoverage = async (input: VerifierInput): Promise<VerifierResult> => {
@@ -214,7 +373,16 @@ export const checkDesignCoverage = async (input: VerifierInput): Promise<Verifie
   const frameFindings =
     index === undefined ? [] : await checkFrames(index, data, verdict.data, report.path);
   const specFindings = hasSpec ? checkSpecRows(data, report.path) : [];
-  const all = [...checkBlockers(data, report.path), ...frameFindings, ...specFindings];
+  // checkFrames names a report-data island that does not parse, so checkReviews leaves it be.
+  const parses = ReportScenariosSchema.safeParse(data).success;
+  const reviewFindings =
+    index !== undefined && !parses ? [] : await checkReviews(data, report.path);
+  const all = [
+    ...checkBlockers(data, report.path),
+    ...reviewFindings,
+    ...frameFindings,
+    ...specFindings,
+  ];
   return { pass: all.length === 0, findings: all };
 };
 

@@ -76,11 +76,17 @@
                    video: the file; its size, shape and length are read from it
                    frames[]: {src,label} in order
                    note: one line about this recording
-       visualMatch {baseline, build, width, checks[]}
+       visualMatch {baseline, build, width, fidelity, reviews[], differences[], checks[]}
                    baseline: the design image, or null for a screen nobody drew
-                   build: the screen as built, shown beside the baseline
+                   build: the screen as built, in the state the design draws
                    width: the width of a re-shoot
-                   checks[]: as a step's, and result may also be warn
+                   fidelity: exact | approximate | sketch, from the plan
+                   reviews[]: {file, baseline, build}, one per frame a reviewer read
+                   differences[]: {review, id, text, grade, reason, approvedBy, note}
+                     one per difference a review lists
+                     grade: defect | approved | expected
+                   checks[]: as a step's; result may also be warn, a difference
+                     somebody approved, with approvedBy saying where
        proofs[]    {id, label, claim, found, holds, raw, image}
                    id: what the one check it backs cites
                    label: two or three words naming where the proof comes from
@@ -174,6 +180,23 @@
         "baseline": "<path to the design that defines this screen, or null if nobody drew it>",
         "build": "screenshots/01_<slug>.design.png",
         "width": 1440,
+        "fidelity": "exact",
+        "reviews": [
+          {
+            "file": "01_<slug>.review.json",
+            "baseline": "<the design the reviewer read>",
+            "build": "screenshots/01_<slug>.design.png"
+          }
+        ],
+        "differences": [
+          {
+            "review": "01_<slug>.review.json",
+            "id": "d1",
+            "text": "<what differs, in one plain sentence>",
+            "grade": "expected",
+            "reason": "sample-content"
+          }
+        ],
         "checks": [
           {
             "text": "<what the design asks of the screen>",
@@ -848,6 +871,8 @@ code {
 @media (max-width: 640px) { .rec { flex-direction: column; } .rec__thumb { width: 100%; height: 170px; } }
 
 /* design check — the design beside the screen as built, then the checks */
+.dsg__diff { margin-top: 10px; font-size: 13px; color: var(--fg-2); max-width: 92ch; }
+.dsg__diff summary { cursor: pointer; }
 .dsg__ref { margin: 0 0 8px; font-size: 13px; color: var(--fg-2); max-width: 92ch; }
 .vm__pair { margin-bottom: 12px; }
 /* story — the steps on the left, the video of the part being read on the right */
@@ -1239,6 +1264,7 @@ code {
       const main = el('div', 'chk__main');
       const t = el('span'); t.innerHTML = rich(c.text || ''); main.appendChild(t);
       if (c.note) main.appendChild(el('p', 'chk__note', c.note));
+      if (c.approvedBy) main.appendChild(el('p', 'chk__note', 'Approved in: ' + c.approvedBy));
       if (c.result === 'fail' && c.saw) main.appendChild(el('p', 'chk__saw', 'Seen instead: ' + c.saw));
       const prs = (c.proofs || []).map(id => (s.proofs || []).find(p => p.id === id)).filter(Boolean);
       if (prs.length) proofPills(main, prs);
@@ -1357,6 +1383,20 @@ code {
       sec.appendChild(grid);
     }
     checkList(sec, s, vm.checks);
+    if (filled(vm.differences)) {
+      const GRADES = { defect: 'Defect', approved: 'Approved', expected: 'Expected' };
+      const fold = el('details', 'dsg__diff');
+      fold.appendChild(el('summary', null,
+        'What a reviewer found different from the design (' + vm.differences.length + ')'));
+      const ul = el('ul');
+      vm.differences.forEach(d => {
+        const why = d.approvedBy || d.note || (d.reason || '').replace(/-/g, ' ');
+        ul.appendChild(el('li', null,
+          (GRADES[d.grade] || d.grade) + ': ' + d.text + (why ? ' (' + why + ')' : '')));
+      });
+      fold.appendChild(ul);
+      sec.appendChild(fold);
+    }
   }
 
   /* Files — s.artifacts[]: {label, href, note}. href is relative to this file;

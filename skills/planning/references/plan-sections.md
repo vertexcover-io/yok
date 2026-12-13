@@ -168,7 +168,11 @@ One line per doc under `docs/`, outside `docs/adr/`, that the docs scout returne
 
 ### Design Frames
 
-**The last section: one row per screen**, copied from `design/INDEX.md` without its source
+**Open it with the `Fidelity:` line of design.md's `Screens` block**, copied as written:
+`Fidelity: exact`, `approximate` or `sketch`, and its reason. qa grades every built screen by it,
+and reads a section with no such line as `exact`.
+
+**Then one row per screen**, copied from `design/INDEX.md` without its source
 column — the screen, its file and its width. A coder building one phase in isolation reads which
 screens are drawn, where, and at what width; qa reads each frame's width from it. The plan page
 shows every frame as a card under this section.

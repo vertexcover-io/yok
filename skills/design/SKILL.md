@@ -46,7 +46,9 @@ lists and most edge cases wait for the plan.
 
 **Never assume.** State a claim about the code only after you read the code, the user confirmed
 it, or you labeled it an assumption. A labeled assumption is a line in `design.md`'s `Unsure`
-block, naming the gap and the reading you took.
+block, naming the gap and the reading you took. **What you leave open is a record, not a
+footnote**: qa reads every `Unsure` line and checks it on the built screens, so a gap you leave
+off the list is one nobody checks.
 
 **Facts are your job; decisions are the user's.** Look up what the code, the docs or the web
 can answer. Put every decision to the user.

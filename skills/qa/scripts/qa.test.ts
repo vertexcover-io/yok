@@ -121,10 +121,20 @@ const INDEX = `| Screen | Local file | Width | Source | Source of truth for |
 `;
 
 const clean = { text: "The screen reads as drawn.", result: "pass" };
-// A screen read against its design: a drawn one is shown beside the screen as built.
+const BUILD = "screenshots/01_a__01_open.png";
+const REVIEW = "01_a.review.json";
+// A screen read against its design: a drawn one is shown beside the screen as built, with the
+// reviewer's list of what differs and every difference on it graded.
 const drawn = (baseline: string | null, more: Record<string, unknown> = {}) => ({
   baseline,
-  ...(baseline === null ? {} : { build: "screenshots/01_a__01_open.png" }),
+  ...(baseline === null
+    ? {}
+    : {
+        build: BUILD,
+        fidelity: "exact",
+        reviews: [{ file: REVIEW, baseline, build: BUILD }],
+        differences: [],
+      }),
   checks: [clean],
   ...more,
 });
@@ -148,12 +158,17 @@ const artifactsWith = (files: {
   phase?: string;
   index?: string;
   spec?: string;
+  review?: string;
 }): string => {
   const dir = join(mkdtempSync(join(tmpdir(), "qa-")), "artifacts");
   mkdirSync(join(dir, "phases"), { recursive: true });
   mkdirSync(join(dir, "verification"));
   writeFileSync(join(dir, "plan.md"), files.plan ?? "# Plan\n");
   writeFileSync(join(dir, "verification", "proof-report.html"), files.report);
+  writeFileSync(
+    join(dir, "verification", REVIEW),
+    files.review ?? JSON.stringify({ sameState: true, differences: [] }),
+  );
   if (files.phase !== undefined) writeFileSync(join(dir, "phases", "phase-1.md"), files.phase);
   if (files.index !== undefined) {
     mkdirSync(join(dir, "design"));
@@ -282,18 +297,24 @@ describe("checkDesignCoverage", () => {
     `<script type="application/json" id="report-data">${JSON.stringify({ scenarios })}</script>`;
 
   test("a report whose visualMatch fills every field, with a check worth a look, passes", async () => {
-    const visualMatch = {
-      baseline: "../design/a.png",
-      build: "screenshots/01_a.design.png",
-      width: 1440,
-      checks: [
-        clean,
-        { text: "Two buttons are small to tap.", result: "warn", note: "Not new.", proofs: ["p1"] },
-      ],
-    };
+    const filled = (baseline: string, width: number) =>
+      drawn(baseline, {
+        build: "screenshots/01_a.design.png",
+        width,
+        reviews: [{ file: REVIEW, baseline, build: "screenshots/01_a.design.png" }],
+        checks: [
+          clean,
+          {
+            text: "The list sits under the picture, where the design has none.",
+            result: "warn",
+            approvedBy: "design.md, Decisions, line 2",
+            proofs: ["p1"],
+          },
+        ],
+      });
     const scenarios = [
-      { n: "SC1", visualMatch },
-      { n: "SC2", visualMatch: { ...visualMatch, baseline: "../design/b.png", width: 390 } },
+      { n: "SC1", visualMatch: filled("../design/a.png", 1440) },
+      { n: "SC2", visualMatch: filled("../design/b.png", 390) },
     ];
     const dir = artifactsWith({ report: reportOf(scenarios), index: INDEX });
 
@@ -319,6 +340,114 @@ describe("checkDesignCoverage", () => {
     expect((await checkReport(indexed, { status: "PARTIAL", gaps: [gap] })).pass).toBe(false);
     expect((await checkReport(unindexed)).pass).toBe(false);
     expect(await checkReport(indexed, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+  });
+
+  describe("a drawn screen passes only on a reviewer's graded list", () => {
+    const listed = JSON.stringify({ sameState: true, differences: [{ id: "d1" }, { id: "d2" }] });
+    const graded = (grade: string, more: Record<string, unknown> = {}) => ({
+      review: REVIEW,
+      id: "d1",
+      text: "The heading is smaller.",
+      grade,
+      ...more,
+    });
+    const sample = { ...graded("expected", { reason: "sample-content" }), id: "d2" };
+    const messagesFor = async (visualMatch: unknown, review?: string): Promise<string> => {
+      const dir = artifactsWith({
+        report: reportOf([{ n: "SC1", visualMatch }]),
+        ...(review === undefined ? {} : { review }),
+      });
+      return (await checkReport(dir)).findings.map(({ message }) => message).join(" ");
+    };
+
+    test("every listed difference graded approved or expected passes", async () => {
+      const approved = graded("approved", { approvedBy: "design.md, Decisions, line 3" });
+      const visualMatch = drawn("../design/a.png", { differences: [approved, sample] });
+
+      expect(await messagesFor(visualMatch, listed)).toBe("");
+    });
+
+    test("a difference the reviewer listed and the report left ungraded fails, naming it", async () => {
+      const visualMatch = drawn("../design/a.png", { differences: [sample] });
+
+      expect(await messagesFor(visualMatch, listed)).toContain("leaves d1");
+    });
+
+    test("a difference graded a defect fails a PASS, and a FAIL carries it to the fix round", async () => {
+      const visualMatch = drawn("../design/a.png", { differences: [graded("defect"), sample] });
+      const dir = artifactsWith({
+        report: reportOf([{ n: "SC1", visualMatch }]),
+        review: listed,
+      });
+
+      expect((await checkReport(dir)).findings[0]?.message).toContain("FAILURE");
+      expect(await checkReport(dir, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+    });
+
+    test("a build shot in another state than the design draws fails", async () => {
+      const review = JSON.stringify({ sameState: false, differences: [] });
+
+      expect(await messagesFor(drawn("../design/a.png"), review)).toContain("another state");
+    });
+
+    test("a review file that is missing, or is not the reviewer's answer, fails", async () => {
+      const elsewhere = drawn("../design/a.png", {
+        reviews: [{ file: "02_b.review.json", baseline: "../design/a.png", build: BUILD }],
+      });
+
+      expect(await messagesFor(elsewhere)).toContain("not beside the report");
+      expect(await messagesFor(drawn("../design/a.png"), "{}")).toContain("reviewed again");
+    });
+
+    test("a drawn screen with no fidelity, no review of its baseline or no differences is out of shape", () => {
+      const whole = drawn("../design/a.png");
+      const other = [{ file: REVIEW, baseline: "../design/b.png", build: BUILD }];
+
+      expect(VisualMatchSchema.safeParse(whole).success).toBe(true);
+      expect(VisualMatchSchema.safeParse({ ...whole, fidelity: undefined }).success).toBe(false);
+      expect(VisualMatchSchema.safeParse({ ...whole, reviews: other }).success).toBe(false);
+      expect(VisualMatchSchema.safeParse({ ...whole, differences: undefined }).success).toBe(false);
+    });
+
+    test("a grade carries what it rests on: where it was approved, why it is expected, what a second look showed", () => {
+      const parses = (difference: unknown, fidelity = "approximate"): boolean =>
+        VisualMatchSchema.safeParse(
+          drawn("../design/a.png", { fidelity, differences: [difference] }),
+        ).success;
+
+      expect(parses(graded("approved"))).toBe(false);
+      expect(parses(graded("expected"))).toBe(false);
+      expect(parses(graded("expected", { reason: "misread" }))).toBe(false);
+      expect(parses(graded("expected", { reason: "misread", note: "Both are 16pt." }))).toBe(true);
+      expect(parses(graded("expected", { reason: "within-fidelity" }))).toBe(true);
+      expect(parses(graded("expected", { reason: "within-fidelity" }), "exact")).toBe(false);
+    });
+
+    test("a warn names where the difference was approved", () => {
+      const warn = { text: "The list is new.", result: "warn" };
+      const withChecks = (check: unknown) => ({ baseline: null, checks: [check] });
+
+      expect(VisualMatchSchema.safeParse(withChecks(warn)).success).toBe(false);
+      expect(
+        VisualMatchSchema.safeParse(withChecks({ ...warn, approvedBy: "plan.md, phase 2" }))
+          .success,
+      ).toBe(true);
+    });
+
+    test("a frame compared through a review counts as compared", async () => {
+      const both = drawn("../design/a.png", {
+        reviews: [
+          { file: REVIEW, baseline: "../design/a.png", build: BUILD },
+          { file: REVIEW, baseline: "../design/b.png", build: BUILD },
+        ],
+      });
+      const dir = artifactsWith({
+        report: reportOf([{ n: "SC1", visualMatch: both }]),
+        index: INDEX,
+      });
+
+      expect(await checkReport(dir)).toEqual({ pass: true, findings: [] });
+    });
   });
 
   test("a scenario that read design/b.png at a width other than the index's 390 fails, naming the frame and both widths", async () => {
@@ -461,12 +590,11 @@ describe("checkDesignCoverage", () => {
 
 describe("VisualMatchSchema", () => {
   test("SC22 (design): a visualMatch with a re-shoot at 1440 and a failed check parses, and a check with no text does not", () => {
-    const visualMatch = {
-      baseline: "../design/a.png",
+    const visualMatch = drawn("../design/a.png", {
       build: "screenshots/01_a.design.png",
       width: 1440,
       checks: [{ text: "Body text is the drawn size.", result: "fail", saw: "It is larger." }],
-    };
+    });
     const emptyText = { ...visualMatch, checks: [{ text: "", result: "pass" }] };
 
     expect(VisualMatchSchema.safeParse(visualMatch).success).toBe(true);
@@ -911,7 +1039,7 @@ describe("checkReportShape", () => {
       proofs: [proof, { ...proof, id: "p2" }],
     };
 
-    expect(await messages({ ...cited, visualMatch: design("warn") })).toEqual([]);
+    expect(await messages({ ...cited, visualMatch: design("pass") })).toEqual([]);
     expect((await messages({ ...cited, visualMatch: design("fail") })).join(" ")).toContain(
       "FAILURE",
     );

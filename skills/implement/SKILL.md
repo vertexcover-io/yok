@@ -95,6 +95,11 @@ For each phase:
 - **Account for every spec rule.** In `implementation.md`, list each rule the phase's steps point
   at with its test, or `visual, for qa`. Build any rule with neither; one the code cannot meet
   is `BLOCKED` with the reason.
+- **Record every guess.** A value the build shows that you took from no source is a guess: a
+  size, colour, spacing, font, wording, timing or behaviour that no frame's data, spec rule, plan
+  step or existing code gave you, including one you judged by eye from a picture. Keep each as
+  one line, the screen, the element and the value you chose, for `implementation.md`'s
+  `## Guesses`. A sub-agent returns its lines with its result.
 - **Commit the phase** with its `## Commit` message, staging only its changes. Commit without
   asking.
 
@@ -136,6 +141,8 @@ Load `writing-style`, then write `.yok/RUN/artifacts/implementation.md`:
 - each check run, with pass and fail counts, and every justified skip
 - the E2E report or skip note per phase
 - per phase, each spec.md rule its steps point at, with the test that covers it or `visual, for qa`
+- `## Guesses`: every guess the phases recorded, one line each, or `None` where every value had a
+  source. qa checks each line on the built screen
 
 Finish the stage with `--artifact '{"type":"implementation","name":"implementation","path":"artifacts/implementation.md"}'` and one line as
 the output: how many phases were built and the pushed head. `COMPLETED` means the assignment
