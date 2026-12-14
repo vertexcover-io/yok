@@ -82,13 +82,14 @@ describe("codexArgs", () => {
 });
 
 describe("codexRunArgs", () => {
-  test("SC8: resume and fork put the subcommand first and the thread id before the prompt", () => {
+  test("SC8: resume and fork put the subcommand first and the thread id before the prompt, and every call lifts the sandbox as a launched session does", () => {
     const base = { prompt: "next", cwd: "/r" };
     expect(codexRunArgs({ ...base, session: { mode: "resume", id: "t1" } })).toEqual([
       "exec",
       "resume",
       "--json",
       "--skip-git-repo-check",
+      "--dangerously-bypass-approvals-and-sandbox",
       "t1",
       "next",
     ]);
@@ -100,6 +101,7 @@ describe("codexRunArgs", () => {
       "exec",
       "--json",
       "--skip-git-repo-check",
+      "--dangerously-bypass-approvals-and-sandbox",
       "-m",
       "m",
       "--output-schema",
@@ -171,7 +173,13 @@ describe("codexProvider.run", () => {
     });
 
     expect(await runWith(fake.path)).toEqual({ ok: true, output: "done", sessionId: "th-1" });
-    expect(fake.record().args).toEqual(["exec", "--json", "--skip-git-repo-check", "hi"]);
+    expect(fake.record().args).toEqual([
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "hi",
+    ]);
   });
 
   test("SC8: an answer is parsed against outputFormat, through a schema file removed afterwards", async () => {

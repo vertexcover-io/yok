@@ -256,18 +256,20 @@ const runWithHandlers = async (
 };
 
 describe("emitRunEvent", () => {
-  test.each(["workflow.node.completed", "orchestrate.done", "hooks.session-start.called"])(
-    "SC8: refuses the engine-owned %s and leaves the log untouched",
-    async (type) => {
-      const { run, storage } = await runWithHandlers({});
+  test.each([
+    ["workflow.node.completed", {}],
+    ["orchestrate.done", {}],
+    ["hooks.session-start.called", {}],
+    ["artifact.updated", { artifactId: "a1", metadata: { head: "b" } }],
+  ])("SC8: refuses the engine-owned %s and leaves the log untouched", async (type, payload) => {
+    const { run, storage } = await runWithHandlers({});
 
-      const result = await emitRunEvent(run, { type, source: "ext", payload: {} }, storage);
+    const result = await emitRunEvent(run, { type, source: "ext", payload }, storage);
 
-      expect(result.ok).toBe(false);
-      expect(result.ok ? "" : result.error).toStartWith(type);
-      expect(await storage.runs.readEvents(run.id)).toHaveLength(0);
-    },
-  );
+    expect(result.ok).toBe(false);
+    expect(result.ok ? "" : result.error).toStartWith(type);
+    expect(await storage.runs.readEvents(run.id)).toHaveLength(0);
+  });
 });
 
 describe("emitRunEvent with extension handlers", () => {

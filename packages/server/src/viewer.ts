@@ -23,10 +23,16 @@ import type {
 } from "@yok/sdk";
 import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
 import {
+  type Comment,
+  type CommentAuthor,
+  type CommentDraft,
   CommentDraftSchema,
+  type CommentPlace,
   commentRepliedEvent,
   commentsAddedEvent,
+  type StoredDraft,
   VERSION,
+  workflowSessions,
 } from "@yok/sdk/internal";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
@@ -34,8 +40,18 @@ import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import * as z from "zod";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import ANCHOR_SOURCE from "./anchor.ts" with { type: "text" };
+import type { Vars } from "./api.ts";
 import AUDITS_HTML from "./audits.html" with { type: "text" };
-import { isAgentAlive, lastDelivery, readStateOrNull, scheduleDelivery } from "./delivery.ts";
+import { findAfterRunRefusal } from "./chat.ts";
+import {
+  hasRunEnded,
+  isAgentAlive,
+  lastDelivery,
+  readStateOrNull,
+  scheduleDelivery,
+} from "./delivery.ts";
+// @ts-expect-error scripts/build-pr-page.ts writes this bundle before tests and builds; it has no types.
+import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
 import {
   listRunSummaries,
   listSteps,
@@ -43,6 +59,7 @@ import {
   readRunFiles,
   type Step,
   summarizeRun,
+  type UsersById,
   usersById,
 } from "./overview.ts";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
@@ -68,6 +85,8 @@ export type ViewerDeps = Readonly<{
   log: ILogger;
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   host: ITerminalHost;
+  // the yok home the env and shim of a finished run's question call name
+  home: string;
   now: () => Date;
   // Aborted when the server stops, so the live streams end instead of holding it open.
   stopping: AbortSignal;
@@ -275,7 +294,7 @@ const isFile = (path: string): Promise<boolean> =>
 const contentType = (path: string): string =>
   fileType(path) === "html" ? "text/html; charset=utf-8" : Bun.file(path).type;
 
-type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
+export type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 
 const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   const abs = resolveArtifactPath(page.runDir, entry.path);
@@ -291,15 +310,56 @@ const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   return c.json(entry);
 };
 
-// The run row keeps the policies the run launched with, so a missing or unreadable state
-// cannot open an unattended run to comments; the state covers runs saved before policies.
-const takesComments = (page: ReadyRun, state: State | null): boolean =>
-  readPolicies(page.run.policies ?? state?.policies).interaction;
+const INTERACTION_OFF =
+  "this run takes no agent comments while it is going: its interaction policy is off";
 
-const refuseUnattended = (c: Context): Response =>
-  c.text("this run takes no comments: its interaction policy is off", 409);
+// Why an agent comment is refused now, or null; a team comment reaches no agent and is never
+// refused. While the run goes it waits on the interaction policy; after the run, on whether its
+// questions can be asked. The run row keeps the policies the run launched with, so a missing or
+// unreadable state cannot open an unattended run; the state covers runs saved before policies.
+const findAskRefusal = (page: ReadyRun, state: State | null): string | null => {
+  if (hasRunEnded(state)) return findAfterRunRefusal(page.run);
+  return readPolicies(page.run.policies ?? state?.policies).interaction ? null : INTERACTION_OFF;
+};
 
-const requireReadyRun = async (c: Context, deps: ViewerDeps): Promise<ReadyRun | Response> => {
+// The signed-in person, on a server with sign-in, and whether the run was going as they wrote.
+const readAuthor = (c: Context<{ Variables: Vars }>, state: State | null): CommentAuthor => ({
+  userId: c.get("caller")?.userId,
+  runState: hasRunEnded(state) ? "finished" : "running",
+});
+
+// The artifacts row a place names: an artifact's newest row, made when the file has none; the
+// pull request's row by its repository key; null for the whole run. Undefined when the place is
+// not this run's.
+const resolveArtifactId = async (
+  deps: ViewerDeps,
+  page: ReadyRun,
+  place: CommentPlace,
+): Promise<string | null | undefined> => {
+  if ("run" in place) return null;
+  if ("artifact" in place) {
+    if (resolveArtifactPath(page.runDir, place.artifact) === null) return undefined;
+    return (await deps.storage.artifacts.ensureForPath(page.run.id, place.artifact)).id;
+  }
+  const rows = await deps.storage.artifacts.list(page.run.id);
+  return rows.findLast((row) => row.type === "pull-request" && row.name === place.pullRequest)?.id;
+};
+
+// Undefined when any draft's place is not this run's; nothing is stored then.
+const placeDrafts = async (
+  deps: ViewerDeps,
+  page: ReadyRun,
+  drafts: readonly CommentDraft[],
+): Promise<readonly StoredDraft[] | undefined> => {
+  const ids = await Promise.all(drafts.map((d) => resolveArtifactId(deps, page, d.place)));
+  if (ids.some((id) => id === undefined)) return undefined;
+  return drafts.map(({ place: _place, ...draft }, i) => ({ ...draft, artifactId: ids[i] ?? null }));
+};
+
+export const requireReadyRun = async (
+  c: Context,
+  deps: ViewerDeps,
+): Promise<ReadyRun | Response> => {
   const page = await findViewedRun(deps.storage, c.req.param("id") ?? "");
   if (page.kind === "missing") return notFound(c);
   if (page.kind === "starting") return c.text("run has no name yet", 409);
@@ -313,7 +373,11 @@ const OpenSchema = z.strictObject({
   line: z.number().int().positive().optional(),
 });
 
-const logEvent = async (deps: ViewerDeps, page: ReadyRun, event: EmitInput): Promise<void> => {
+export const logEvent = async (
+  deps: ViewerDeps,
+  page: ReadyRun,
+  event: EmitInput,
+): Promise<void> => {
   const { id, cwd } = page.run;
   const logged = await emitRunEvent({ id, cwd, name: basename(page.runDir) }, event, deps.storage);
   if (!logged.ok) deps.log.error({ runId: id, error: logged.error }, "comment event not logged");
@@ -341,7 +405,15 @@ type FilesBody = Readonly<{
   run: Readonly<{ id: string; name: string | null }>;
   files: readonly StagedFile[];
 }>;
-type CommentsBody = Readonly<{ comments: readonly unknown[]; delivery: unknown }>;
+// askRefusal: why the run takes no agent comment now, or null; the page shows it on Ask agent
+// you: the caller's user id, or null with no sign-in; people: each author's GitHub login, else name
+type CommentsBody = Readonly<{
+  comments: readonly unknown[];
+  delivery: unknown;
+  askRefusal: string | null;
+  you: string | null;
+  people: Readonly<Record<string, string>>;
+}>;
 
 const flatSteps = (steps: readonly Step[]): readonly Step[] =>
   steps.flatMap((step) => [step, ...flatSteps(step.children)]);
@@ -377,13 +449,39 @@ const stepsBody = ({ state, workflow }: RunFiles): Readonly<{ steps: readonly St
   return { steps: listSteps(workflow.nodes, state.nodeRuns) };
 };
 
+// A user removed since is left out, and the page shows their words as a teammate's.
+const namePeople = (comments: readonly Comment[], users: UsersById): Record<string, string> =>
+  Object.fromEntries(
+    comments
+      .flatMap((c) => [c.userId, ...c.thread.map((entry) => entry.userId)])
+      .flatMap((id) => {
+        const user = id === undefined ? undefined : users[id];
+        return id === undefined || user === undefined
+          ? []
+          : [[id, user.accounts.github?.login ?? user.name] as const];
+      }),
+  );
+
 const commentsBody = async (
   deps: ViewerDeps,
   page: Exclude<ViewedRun, { kind: "missing" }>,
+  you: string | null,
 ): Promise<CommentsBody> => {
-  if (page.kind === "starting") return { comments: [], delivery: null };
-  const comments = await deps.storage.comments.list(page.run.id);
-  return { comments, delivery: lastDelivery(page.run.id) ?? null };
+  if (page.kind === "starting") {
+    return { comments: [], delivery: null, askRefusal: "run has no name yet", you, people: {} };
+  }
+  const [comments, state, users] = await Promise.all([
+    deps.storage.comments.list(page.run.id),
+    readStateOrNull(deps.storage, page.run.id),
+    usersById(deps.storage),
+  ]);
+  return {
+    comments,
+    delivery: lastDelivery(page.run.id) ?? null,
+    askRefusal: findAskRefusal(page, state),
+    you,
+    people: namePeople(comments, users),
+  };
 };
 
 export type AgentStatus = Readonly<{
@@ -434,7 +532,12 @@ const sendChanged = async (
   await stream.writeSSE({ event, data: json });
 };
 
-const streamRun = async (stream: SSEStreamingApi, deps: ViewerDeps, id: string): Promise<void> => {
+const streamRun = async (
+  stream: SSEStreamingApi,
+  deps: ViewerDeps,
+  id: string,
+  you: string | null,
+): Promise<void> => {
   const sent = new Map<string, string>();
   // null until the first look at the folder: files already there on connect are not "changed".
   let stamps: ReadonlyMap<string, Stamp> | null = null;
@@ -465,7 +568,7 @@ const streamRun = async (stream: SSEStreamingApi, deps: ViewerDeps, id: string):
       summarizeRun(page.run, runFiles, agentAlive, await usersById(deps.storage)),
     );
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
-    await sendChanged(stream, sent, "comments", await commentsBody(deps, page));
+    await sendChanged(stream, sent, "comments", await commentsBody(deps, page, you));
     await stream.sleep(POLL_MS);
   }
 };
@@ -486,7 +589,7 @@ const streamRuns = async (stream: SSEStreamingApi, deps: ViewerDeps): Promise<vo
 
 // createRoot (server.ts) puts hostGuard in front of these routes.
 export const viewerRoutes = (deps: ViewerDeps) =>
-  new Hono()
+  new Hono<{ Variables: Vars }>()
     .get("/", (c) => c.html(RUNS_PAGE))
     .get("/runs", async (c) => c.json({ runs: await listRunSummaries(deps.storage, deps.host) }))
     .get("/audits", (c) => c.html(AUDITS_PAGE))
@@ -498,6 +601,9 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/assets/shared.js", (c) =>
       c.body(SHARED_JS, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
+    .get("/assets/pr-page.js", (c) =>
+      c.body(PR_PAGE_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
+    )
     .get("/runs/:id/files", async (c) => {
       const page = await findViewedRun(deps.storage, c.req.param("id"));
       if (page.kind === "missing") return notFound(c);
@@ -506,7 +612,8 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/stream", async (c) => {
       const id = c.req.param("id");
       if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
-      return streamSSE(c, (stream) => streamRun(stream, deps, id));
+      const you = c.get("caller")?.userId ?? null;
+      return streamSSE(c, (stream) => streamRun(stream, deps, id, you));
     })
     .get("/runs/:id/file", async (c) => {
       const id = c.req.param("id");
@@ -540,35 +647,36 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/comments", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
-      return c.json(await commentsBody(deps, page));
+      return c.json(await commentsBody(deps, page, c.get("caller")?.userId ?? null));
     })
     .post("/runs/:id/comments", async (c) => {
       const id = c.req.param("id");
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
       const body = BatchSchema.safeParse(await c.req.json().catch(() => null));
-      const drafts = body.success ? body.data.comments : [];
-      if (
-        drafts.length === 0 ||
-        drafts.some((d) => resolveArtifactPath(page.runDir, d.file) === null)
-      ) {
-        return c.text("invalid comments", 400);
-      }
-      const approved = drafts.filter((d) => d.kind === "approve").map((d) => d.file);
+      if (!body.success) return c.text("invalid comments", 400);
+      const drafts = body.data.comments;
+      const approved = drafts.flatMap((d) =>
+        d.kind === "approve" && "artifact" in d.place ? [d.place.artifact] : [],
+      );
       if (new Set(approved).size < approved.length) {
         return c.text("a batch can approve each file only once", 409);
       }
       return inRunQueue(id, async () => {
         const state = await readStateOrNull(deps.storage, id);
-        if (!takesComments(page, state)) return refuseUnattended(c);
+        const toAgent = drafts.some((d) => d.audience === "agent");
+        const refusal = toAgent ? findAskRefusal(page, state) : null;
+        if (refusal !== null) return c.text(refusal, 409);
         const awaited = new Set(findAwaitedFiles(state));
         const unawaited = approved.find((file) => !awaited.has(file));
         if (unawaited !== undefined) {
           return c.text(`nothing waits for approval on ${unawaited}`, 409);
         }
-        const added = await deps.storage.comments.add(id, drafts);
-        await logEvent(deps, page, commentsAddedEvent(added));
-        void scheduleDelivery(id, deps);
+        const placed = await placeDrafts(deps, page, drafts);
+        if (placed === undefined) return c.text("invalid comments", 400);
+        const added = await deps.storage.comments.add(id, placed, readAuthor(c, state));
+        await logEvent(deps, page, commentsAddedEvent(added, workflowSessions(page.run.sessions)));
+        if (toAgent) void scheduleDelivery(id, deps);
         return c.json({ comments: added }, 201);
       });
     })
@@ -596,14 +704,25 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       if (page instanceof Response) return page;
       const body = FollowUpSchema.safeParse(await c.req.json().catch(() => null));
       if (!body.success) return c.text("invalid reply", 400);
-      if (!takesComments(page, await readStateOrNull(deps.storage, id))) return refuseUnattended(c);
+      const cid = c.req.param("cid");
+      const comment = (await deps.storage.comments.list(id)).find((x) => x.id === cid);
+      if (comment === undefined) return notFound(c);
+      const state = await readStateOrNull(deps.storage, id);
+      const toAgent = comment.audience === "agent";
+      const refusal = toAgent ? findAskRefusal(page, state) : null;
+      if (refusal !== null) return c.text(refusal, 409);
       const replied = await deps.storage.comments.addUserReply(
         id,
-        c.req.param("cid"),
+        cid,
         body.data.text,
+        readAuthor(c, state),
       );
       if (!replied.ok) return notFound(c);
-      await logEvent(deps, page, commentRepliedEvent("viewer", replied.value));
-      void scheduleDelivery(id, deps);
+      await logEvent(
+        deps,
+        page,
+        commentRepliedEvent("viewer", replied.value, workflowSessions(page.run.sessions)),
+      );
+      if (toAgent) void scheduleDelivery(id, deps);
       return c.json({ comment: replied.value });
     });

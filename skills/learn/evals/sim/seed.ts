@@ -95,7 +95,12 @@ const deliverComment = async (storage: IStorage, args: readonly string[]): Promi
   const at = Number(line);
   const lines: [number, number] | undefined = at > 0 ? [at, at] : undefined;
   const anchor = { quote, before: "", after: "", ...(lines ? { lines } : {}) };
-  const added = await storage.comments.add(runId, [{ file, kind: "comment", text, anchor }]);
+  const { id: artifactId } = await storage.artifacts.ensureForPath(runId, file);
+  const added = await storage.comments.add(
+    runId,
+    [{ artifactId, audience: "agent", kind: "comment", text, anchor }],
+    { runState: "running" },
+  );
   const delivered = await storage.comments.markDelivered(runId, added);
   console.log(delivered[0]?.id ?? "");
 };
