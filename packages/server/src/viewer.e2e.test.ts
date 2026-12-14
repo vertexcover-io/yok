@@ -204,7 +204,7 @@ const selectText = async (inFrame: boolean, text: string): Promise<void> => {
 const gapBelowHead = (heading: string): string => `(() => {
   const head = document.querySelector('#docHead').getBoundingClientRect().bottom;
   const target = [...document.querySelectorAll('#docRoot h1, #docRoot h2, #docRoot h3')].find((h) => h.textContent === ${JSON.stringify(heading)});
-  return target.getBoundingClientRect().top - head;
+  return target ? target.getBoundingClientRect().top - head : NaN;
 })()`;
 
 const untilBelowHead = async (heading: string): Promise<void> => {
