@@ -92,6 +92,8 @@ export type RunRequest<T = string> = {
   readonly model?: string;
   readonly effort?: Effort;
   readonly systemPrompt?: string;
+  // Claude only (--permission-mode)
+  readonly permissionMode?: PermissionMode;
   readonly outputFormat?: z.ZodType<T>;
   readonly session?: Session;
   readonly env?: Readonly<Record<string, string>>;

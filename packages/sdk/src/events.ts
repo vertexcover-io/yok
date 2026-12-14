@@ -7,6 +7,7 @@ import {
   AgentStateSchema,
   type ArtifactRef,
   ArtifactRefSchema,
+  ArtifactUpdateSchema,
   AskedQuestionSchema,
   type Blocker,
   BlockerSchema,
@@ -27,6 +28,7 @@ import {
   type ResolvedTiers,
   type Result,
   SessionRefSchema,
+  ShaSchema,
   SkipOutputSchema,
   SlugSchema,
   type State,
@@ -367,8 +369,6 @@ export const buildSubscriberCallId = (eventId: string, subscriber: string): stri
 
 const workspaceEvent = <P extends z.ZodType>(payload: P) => z.object({ payload });
 
-const ShaSchema = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "Expected a full commit SHA");
-
 const WorkspaceRepositorySchema = z.strictObject({
   name: NonEmptyStringSchema,
   worktreeDir: AbsolutePathSchema,
@@ -502,6 +502,24 @@ export const AnchorSchema = z.strictObject({
 });
 export type Anchor = z.infer<typeof AnchorSchema>;
 
+// Lines of a pull request's code on one side of its diff at commit, with the code as it read then;
+// or a whole file of it. repo is the repository's key in workspace.repositories.
+const CodeLinesAnchorSchema = z.strictObject({
+  repo: NonEmptyStringSchema,
+  path: NonEmptyStringSchema,
+  side: z.enum(["old", "new"]),
+  startLine: z.int().positive(),
+  endLine: z.int().positive(),
+  commit: z.string().regex(/^[0-9a-f]{40}$/),
+  snippet: z.string(),
+});
+const CodeFileAnchorSchema = CodeLinesAnchorSchema.pick({ repo: true, path: true, commit: true });
+export const CommentAnchorSchema = z.union([
+  AnchorSchema,
+  CodeLinesAnchorSchema,
+  CodeFileAnchorSchema,
+]);
+
 export const CommentStatusSchema = z.enum(["sent", "delivered", "answered", "changed", "declined"]);
 export const AgentStatusSchema = CommentStatusSchema.extract(["answered", "changed", "declined"]);
 
@@ -513,26 +531,82 @@ export const CommentFieldsSchema = z.strictObject({
   anchor: AnchorSchema.optional(),
 });
 
-export const CommentDraftSchema = CommentFieldsSchema.refine(
-  (c) => c.kind === "global" || c.kind === "approve" || c.anchor !== undefined,
-  "a comment on part of a file needs an anchor",
-).refine((c) => c.kind === "delete" || c.text.trim() !== "", "the comment has no text");
+// Where a comment is written: an artifact by its path under artifacts/, a pull request by its
+// repository's key in workspace.repositories, or the whole run.
+export const CommentPlaceSchema = z.union([
+  z.strictObject({ artifact: NonEmptyStringSchema }),
+  z.strictObject({ pullRequest: NonEmptyStringSchema }),
+  z.strictObject({ run: z.literal(true) }),
+]);
+export type CommentPlace = z.infer<typeof CommentPlaceSchema>;
+
+export const CommentDraftSchema = z
+  .strictObject({
+    place: CommentPlaceSchema,
+    audience: z.enum(["agent", "team"]),
+    kind: CommentFieldsSchema.shape.kind,
+    text: z.string(),
+    anchor: CommentAnchorSchema.optional(),
+  })
+  .refine(
+    (c) => c.kind === "global" || c.kind === "approve" || c.anchor !== undefined,
+    "a comment on part of a file needs an anchor",
+  )
+  .refine((c) => c.kind === "delete" || c.text.trim() !== "", "the comment has no text")
+  .refine(
+    (c) =>
+      c.audience === "agent" || ("artifact" in c.place && ["comment", "global"].includes(c.kind)),
+    "a comment for the team is a plain comment on an artifact",
+  )
+  .refine((c) => c.kind !== "approve" || "artifact" in c.place, "an approval is on an artifact")
+  .refine(
+    (c) => !("pullRequest" in c.place) || (c.anchor !== undefined && "repo" in c.anchor),
+    "a question on a pull request names its code",
+  );
 export type CommentDraft = z.infer<typeof CommentDraftSchema>;
+
+// What a comment event says beyond a yok comment's own fields. platform is where the comment lives
+// (yok when missing); audience is who it is for (agent when missing, always team on GitHub). A
+// GitHub event holds GitHub's id, link, author and time, never the words. file is the PR's url for
+// a PR comment and missing for the whole run.
+const commentEventFields = {
+  file: NonEmptyStringSchema.optional(),
+  anchor: CommentAnchorSchema.optional(),
+  platform: z.enum(["github", "yok"]).optional(),
+  audience: z.enum(["agent", "team"]).optional(),
+  url: z.url().optional(),
+  author: z.string().optional(),
+  createdAt: z.iso.datetime({ offset: true }).optional(),
+  userId: NonEmptyStringSchema.optional(),
+  sessions: z.array(SessionRefSchema).optional(),
+};
 
 const CommentAddedEvent = z.object({
   payload: z.strictObject({
-    comments: z.array(CommentFieldsSchema.extend({ id: NonEmptyStringSchema })).min(1),
+    comments: z
+      .array(
+        CommentFieldsSchema.extend({
+          id: NonEmptyStringSchema,
+          text: z.string().optional(),
+          ...commentEventFields,
+        }),
+      )
+      .min(1),
   }),
 });
 const CommentDeliveredEvent = z.object({
-  payload: z.strictObject({ ids: z.array(NonEmptyStringSchema).min(1) }),
+  payload: z.strictObject({
+    ids: z.array(NonEmptyStringSchema).min(1),
+    sessions: z.array(SessionRefSchema).optional(),
+  }),
 });
 const CommentRepliedEvent = z.object({
-  payload: CommentFieldsSchema.omit({ kind: true, text: true }).extend({
+  payload: z.strictObject({
     id: NonEmptyStringSchema,
     by: z.enum(["user", "agent"]),
-    status: CommentStatusSchema.exclude(["delivered"]),
-    text: NonEmptyStringSchema,
+    status: CommentStatusSchema.exclude(["delivered"]).optional(),
+    text: NonEmptyStringSchema.optional(),
+    ...commentEventFields,
   }),
 });
 
@@ -557,6 +631,10 @@ export const PolicyAppliedEvent = z.object({
     path: FileArtifactSchema.shape.path.optional(),
   }),
 });
+
+// The server changed an artifacts row's metadata, such as the commits a pull request's PR tab
+// diffs. The store copies it onto the row in the write that stores the event.
+const ArtifactUpdatedEvent = z.object({ payload: ArtifactUpdateSchema });
 
 const catalog: Readonly<Record<string, z.ZodType>> = {
   "workflow.started": WorkflowStartedEvent,
@@ -613,6 +691,7 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "artifact.comment.replied": CommentRepliedEvent,
   "artifact.approval.requested": ApprovalRequestedEvent,
   "policy.applied": PolicyAppliedEvent,
+  "artifact.updated": ArtifactUpdatedEvent,
 };
 
 // An event before the emitter fills runId, ts and (when not given) id. Built from the shape,
@@ -1024,7 +1103,9 @@ const onCommentAdded: EventHandler = (state, event) => {
   const parsed = CommentAddedEvent.safeParse(event);
   if (!parsed.success) return state;
   const approved = new Set(
-    parsed.data.payload.comments.filter((c) => c.kind === "approve").map((c) => c.file),
+    parsed.data.payload.comments.flatMap((c) =>
+      c.kind === "approve" && c.file !== undefined ? [c.file] : [],
+    ),
   );
   if (approved.size === 0) return state;
   return { ...state, nodeRuns: withoutWaitOn(state.nodeRuns, approved) };

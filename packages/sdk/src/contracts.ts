@@ -221,6 +221,23 @@ export const NodeRunSchema: z.ZodType<NodeRun> = NodeRunFieldsSchema.extend({
   }
 });
 
+export const ShaSchema = z
+  .string()
+  .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "Expected a full commit SHA");
+
+// What an artifact.updated event carries: an artifacts row of the run and the metadata that
+// replaces whatever the row held.
+export const ArtifactUpdateSchema = z.strictObject({
+  artifactId: NonEmptyStringSchema,
+  metadata: JsonObjectSchema,
+});
+
+// A pull-request row's metadata: the commits the run page's PR tab diffs.
+export const PullRequestCommitsSchema = z.strictObject({
+  mergeBase: ShaSchema,
+  head: ShaSchema,
+});
+
 export const GitStateSchema = z.strictObject({
   branch: NonEmptyStringSchema,
   baseBranch: NonEmptyStringSchema,
@@ -431,6 +448,7 @@ export type AgentState = z.infer<typeof AgentStateSchema>;
 export type GitState = z.infer<typeof GitStateSchema>;
 export type Repository = z.infer<typeof RepositorySchema>;
 export type Workspace = z.infer<typeof WorkspaceSchema>;
+export type PullRequestCommits = z.infer<typeof PullRequestCommitsSchema>;
 export type Ticket = z.infer<typeof TicketSchema>;
 export type Notification = z.infer<typeof NotificationSchema>;
 export type FixRequest = z.infer<typeof FixRequestSchema>;

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ownerEnv } from "./users.ts";
+import { ownerEnv, personEnv } from "./users.ts";
 
 describe("ownerEnv", () => {
   const github = { id: 8675309, login: "ritesh-gh" };
@@ -39,6 +39,19 @@ describe("ownerEnv", () => {
     expect(env.GIT_CONFIG_COUNT).toBe("5");
     expect(env.GIT_CONFIG_KEY_0).toBe("credential.helper");
   });
+});
+
+describe("personEnv", () => {
+  test.each<[string, string | undefined, string]>([
+    ["a token", "tok", "tok"],
+    ["no token", undefined, ""],
+  ])(
+    "SC9306: with %s both GitHub token keys hold it, and the rest of the env stays",
+    (_l, token, held) => {
+      const env = personEnv({ GH_TOKEN: "server", GITHUB_TOKEN: "server2", FOO: "1" }, token);
+      expect(env).toEqual({ GH_TOKEN: held, GITHUB_TOKEN: held, FOO: "1" });
+    },
+  );
 });
 
 describe("git under ownerEnv", () => {

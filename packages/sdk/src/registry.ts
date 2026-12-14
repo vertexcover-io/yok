@@ -19,6 +19,21 @@ export const yokHome = (
   compiled: boolean = isCompiled,
 ): string => env.YOK_HOME ?? join(homedir(), compiled ? ".yok" : ".yok-dev");
 
+// A session a run linked: one that did the run's steps, or a chat that answered questions once
+// the run had ended. No mode means workflow, as every session stored before modes reads.
+export const RunSessionSchema = SessionRefSchema.extend({
+  mode: z.enum(["workflow", "chat"]).optional(),
+});
+export type RunSession = z.infer<typeof RunSessionSchema>;
+
+export type SessionRef = z.infer<typeof SessionRefSchema>;
+
+// The sessions that did the run's steps, in the plain shape events and activeSessions hold.
+export const workflowSessions = (sessions: readonly RunSession[]): SessionRef[] =>
+  sessions
+    .filter((session) => session.mode !== "chat")
+    .map(({ agent, sessionId }) => ({ agent, sessionId }));
+
 export const WorkflowRunSchema = z.strictObject({
   id: NonEmptyStringSchema,
   // the project the run belongs to; its folder is the run's cwd
@@ -28,8 +43,8 @@ export const WorkflowRunSchema = z.strictObject({
   inputs: JsonObjectSchema,
   // read from the project's path; a stored run keeps no folder of its own
   cwd: NonEmptyStringSchema,
-  // The first is the session `yok run` launched.
-  sessions: z.array(SessionRefSchema),
+  // The first is the session `yok run` launched. A chat is linked after it, by the server.
+  sessions: z.array(RunSessionSchema),
   // Set by init; the run's folder is CWD/.yok/NAME.
   name: SlugSchema.nullable(),
   // tmux session the run's agent lives in; null until the server launches it
@@ -51,8 +66,6 @@ export const WorkflowRunSchema = z.strictObject({
   createdAt: z.iso.datetime(),
 });
 export type WorkflowRun = z.infer<typeof WorkflowRunSchema>;
-
-export type SessionRef = z.infer<typeof SessionRefSchema>;
 
 // What a run is stored as: the run minus cwd, which is read from its project.
 export const RunDraftSchema = WorkflowRunSchema.omit({ cwd: true });

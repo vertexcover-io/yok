@@ -12,6 +12,9 @@
   },
   "dependencies": {
     "@hono/zod-validator": "^0.9.1",
+    "@pierre/diffs": "1.7.2",
+    "@shikijs/langs": "4.6.0",
+    "@shikijs/themes": "4.6.0",
     "@yok/agent-sessions": "workspace:*",
     "@yok/core": "workspace:*",
     "@yok/sdk": "workspace:*",

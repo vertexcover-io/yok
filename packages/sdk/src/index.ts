@@ -257,6 +257,8 @@ export {
   type GitHostDeps,
   type IPullRequests,
   missingBitbucketAuth,
+  type NewThread,
+  NewThreadSchema,
   type Opened,
   type OpenRequest,
   openGitHost,
@@ -274,12 +276,15 @@ export {
   YOK_PREFIX,
 } from "./pull-requests.ts";
 export {
+  type RunSession,
   type SessionRef,
   type WorkflowRun,
   WorkflowRunSchema,
   yokHome,
 } from "./registry.ts";
 export type {
+  ArtifactRow,
+  IArtifactRepository,
   ICommentRepository,
   IProjectRepository,
   IRunRepository,

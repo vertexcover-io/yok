@@ -1,4 +1,4 @@
-import type { AgentAdapter, IAgentProvider, ILogger, ITerminalHost, SessionRef } from "@yok/sdk";
+import type { AgentAdapter, IAgentProvider, ILogger, ITerminalHost, RunSession } from "@yok/sdk";
 import { type WorkflowAgent, WorkflowAgentSchema } from "../workflow/types.ts";
 import { claudeProvider } from "./claude.ts";
 import { claudeAdapter } from "./claude-hooks.ts";
@@ -46,11 +46,14 @@ const providers: Readonly<Record<WorkflowAgent, ProviderBuild>> = {
 export const agentProvider = ({ agent, ...options }: AgentProviderOptions): IAgentProvider =>
   providers[agent](options);
 
+// The agent of the run's workflow session with that id; a chat session is never one.
 export const findSessionAgent = (
-  sessions: readonly SessionRef[],
+  sessions: readonly RunSession[],
   sessionId: string,
 ): WorkflowAgent | undefined => {
-  const agent = sessions.find((session) => session.sessionId === sessionId)?.agent;
+  const agent = sessions.find(
+    (session) => session.mode !== "chat" && session.sessionId === sessionId,
+  )?.agent;
   const parsed = WorkflowAgentSchema.safeParse(agent);
   return parsed.success ? parsed.data : undefined;
 };

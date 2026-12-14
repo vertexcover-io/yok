@@ -152,6 +152,12 @@ describe("checkRemoteFlag", () => {
     );
   });
 
+  test("SC18: yok init with --remote is refused, as it works only on this machine", () => {
+    expect(() => checkRemoteFlag(true, "init")).toThrow(
+      "yok init works only on this machine: run it as yok init, without --remote",
+    );
+  });
+
   test("SC701: yok import-files with --remote is refused before anything is read, as it opens this machine's yok.db", () => {
     expect(() => checkRemoteFlag(true, "import-files")).toThrow(
       "yok import-files works only on this machine: run it as yok import-files, without --remote",
