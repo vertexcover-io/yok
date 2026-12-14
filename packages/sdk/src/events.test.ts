@@ -11,6 +11,7 @@ import {
   StateSchema,
 } from "./contracts.ts";
 import {
+  buildEvent,
   builtInHandlers,
   findNewestArtifacts,
   findRunningLeaf,
@@ -1529,6 +1530,158 @@ describe("foldModelSwitch", () => {
   test("a run with no tiers starts on no model", () => {
     expect(foldModelSwitch([], null)).toEqual({ current: null, pending: null, failed: null });
   });
+});
+
+describe("artifact.updated", () => {
+  test("the server's artifact.updated lands on the row with its event and changes no state, a payload of another shape is refused, and a run's agent cannot emit one", async () => {
+    const { run, storage } = await storedRun(seed);
+    const { id } = await storage.artifacts.ensureForPath(run.id, "artifacts/design.md");
+    const updated = (payload: JsonValue) => ({
+      type: "artifact.updated",
+      source: "viewer",
+      payload,
+    });
+    const metadata = { mergeBase: SHA, head: SHA_B };
+
+    const stored = await appendRunEvent(storage, run, updated({ artifactId: id, metadata }));
+
+    expect(stored.ok).toBe(true);
+    expect((await storage.artifacts.list(run.id)).map((row) => row.metadata)).toEqual([metadata]);
+    expect(await storage.runs.readState(run.id)).toEqual({ ...seed, lastEventSeq: 1 });
+
+    const refused = [
+      await appendRunEvent(storage, run, updated({ artifactId: id })),
+      await appendRunEvent(storage, run, updated({ artifactId: id, metadata, repo: "alpha" })),
+      await appendRunEvent(storage, run, updated({ artifactId: "a-missing", metadata })),
+      await emitRunEvent(run, updated({ artifactId: id, metadata: { head: SHA } }), storage),
+    ];
+    expect(refused.map((result) => result.ok)).toEqual([false, false, false, false]);
+    expect(await storage.runs.readEvents(run.id)).toHaveLength(1);
+    expect((await storage.artifacts.list(run.id)).map((row) => row.metadata)).toEqual([metadata]);
+  });
+});
+
+describe("comment delivery events", () => {
+  test("SC9504 case delivered: artifact.comment.delivered builds with and without sessions", () => {
+    const delivered = (payload: Record<string, JsonValue>) =>
+      buildEvent(
+        "r-7",
+        { id: "e1", type: "artifact.comment.delivered", source: "chat", payload },
+        1,
+      );
+    expect(delivered({ ids: ["c1"] }).ok).toBe(true);
+    expect(delivered({ ids: ["c1"], sessions: [{ agent: "claude", sessionId: "s1" }] }).ok).toBe(
+      true,
+    );
+  });
+});
+
+describe("comment events", () => {
+  const PR_URL = "https://github.com/o/alpha/pull/3";
+  const H1 = "1".repeat(40);
+  const github = {
+    platform: "github",
+    audience: "team",
+    file: PR_URL,
+    url: `${PR_URL}#discussion_r11`,
+    author: "sam",
+    createdAt: "2026-11-30T10:00:00Z",
+  };
+  const lines = { repo: "alpha", path: "src/a.ts", side: "new", startLine: 3, endLine: 5 };
+  const added = (item: Record<string, JsonValue>) => ({
+    type: "artifact.comment.added",
+    source: "viewer",
+    payload: { comments: [item] },
+  });
+  const replied = (payload: Record<string, JsonValue>) => ({
+    type: "artifact.comment.replied",
+    source: "viewer",
+    payload,
+  });
+  const waiting: State = {
+    ...seed,
+    nodeRuns: {
+      design: {
+        nodeRunId: "nr-1",
+        nodeType: "agent",
+        status: "running",
+        startedAt: "2026-09-26T10:00:00Z",
+        completedAt: null,
+        artifacts: [],
+        awaitingApproval: "artifacts/design.md",
+      },
+    },
+  };
+
+  test.each([
+    [
+      "1: a GitHub line comment with no words",
+      added({
+        id: "11",
+        kind: "comment",
+        ...github,
+        anchor: { ...lines, commit: H1, snippet: " a\n+b\n+c" },
+      }),
+    ],
+    [
+      "2: a GitHub file comment",
+      added({
+        id: "21",
+        kind: "global",
+        ...github,
+        anchor: { repo: "alpha", path: "src/b.ts", commit: H1 },
+      }),
+    ],
+    [
+      "3: a GitHub reply with no status and no words",
+      replied({ id: "12", by: "user", platform: "github", audience: "team", file: PR_URL }),
+    ],
+  ])("SC9203: case %s is stored", async (_label, event) => {
+    const { run, storage } = await storedRun(seed);
+    const stored = await emitRunEvent(run, event, storage);
+    expect(stored.ok ? "" : stored.error).toBe("");
+    expect(await storage.runs.readEvents(run.id)).toHaveLength(1);
+  });
+
+  test("SC9203: cases 4 and 5: an old-shape approve is stored and clears the step's wait, and an old-shape reply is stored", async () => {
+    const { run, storage } = await storedRun(waiting);
+    const approve = added({ id: "c1", file: "artifacts/design.md", kind: "approve", text: "" });
+    const approved = await emitRunEvent(run, approve, storage);
+    expect(approved.ok ? "" : approved.error).toBe("");
+    expect((await storage.runs.readState(run.id))?.nodeRuns.design).not.toHaveProperty(
+      "awaitingApproval",
+    );
+    const reply = replied({
+      id: "c1",
+      file: "artifacts/design.md",
+      by: "agent",
+      status: "answered",
+      text: "done",
+    });
+    expect((await emitRunEvent(run, reply, storage)).ok).toBe(true);
+    expect(await storage.runs.readEvents(run.id)).toHaveLength(2);
+  });
+
+  test.each([
+    [
+      "6: a code-lines anchor with a short commit",
+      added({
+        id: "11",
+        kind: "comment",
+        ...github,
+        anchor: { ...lines, commit: "abc", snippet: "" },
+      }),
+    ],
+    ["7: an unknown platform", added({ id: "11", kind: "global", ...github, platform: "gitlab" })],
+  ])(
+    "SC9203: case %s is refused, naming the event type, and nothing is stored",
+    async (_label, event) => {
+      const { run, storage } = await storedRun(seed);
+      const stored = await emitRunEvent(run, event, storage);
+      expect(stored.ok ? "" : stored.error).toContain("artifact.comment.added");
+      expect(await storage.runs.readEvents(run.id)).toEqual([]);
+    },
+  );
 });
 
 describe("findNewestArtifacts", () => {

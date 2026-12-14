@@ -31,7 +31,10 @@ const setUp = async () => {
     workflow: "feature",
     workflowPath: join(cwd, "workflow.yaml"),
     inputs: {},
-    sessions: [{ agent: "claude", sessionId: "s1" }],
+    sessions: [
+      { agent: "claude", sessionId: "s1" },
+      { agent: "claude", sessionId: "chat-1", mode: "chat" },
+    ],
     name: "feat-x",
     terminal: null,
     config: null,
@@ -97,6 +100,7 @@ describe("resumeAfterLimit", () => {
   test.each([
     ["an error that is not a usage limit, such as overloaded", failure("overloaded")],
     ["a session not linked to the run", failure("rate_limit", "other")],
+    ["a chat session linked after the run ended", failure("rate_limit", "chat-1")],
   ])("%s logs nothing and starts no wait", async (_, input) => {
     const { deps, readEvents } = await setUp();
     await resumeAfterLimit.run(input, deps);

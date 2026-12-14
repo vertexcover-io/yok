@@ -292,6 +292,14 @@ describe("a session's end", () => {
     expect(await statusOf(env.sessions, "later-session")).toBe("live");
   });
 
+  test("SC13: a chat linked after the run's session leaves that session live when the run goes on, as after yok resume", async () => {
+    const env = await synced();
+    await env.storage.runs.linkSession("r-live", { ...claude("chat-session"), mode: "chat" });
+    await syncTick(env.deps);
+    await syncTick(env.deps);
+    expect(await statusOf(env.sessions, SESSION)).toBe("live");
+  });
+
   test("SC13: a read that finds a new line saves it and keeps the session live until the next unchanged tick", async () => {
     const env = await synced();
     const before = (await env.sessions.readLog("r-live", SESSION))?.entries.length ?? 0;

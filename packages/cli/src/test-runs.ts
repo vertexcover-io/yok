@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { type Event, type IStorage, runDirOf, type State, type WorkflowRun } from "@yok/sdk";
 import {
   builtInHandlers,
-  type Comment,
   createState,
+  type ImportedComment,
   projectEvents,
   withStorage,
 } from "@yok/sdk/internal";
@@ -127,7 +127,7 @@ export const oldEvent = (runId: string, seq: number, type = "custom.demo.ping"):
   payload: { seq },
 });
 
-export const oldComment = (id: string, extra: Partial<Comment> = {}): Comment => ({
+export const oldComment = (id: string, extra: Partial<ImportedComment> = {}): ImportedComment => ({
   id,
   file: "artifacts/plan.md",
   kind: "comment",
@@ -143,7 +143,7 @@ type RunFolderInput = Readonly<{
   events: readonly Event[];
   // the seq state.json was last written at; the events after it were stored but never folded
   stateSeq?: number;
-  comments?: readonly Comment[];
+  comments?: readonly ImportedComment[];
   eventHandlers?: State["eventHandlers"];
 }>;
 
