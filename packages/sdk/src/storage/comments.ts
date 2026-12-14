@@ -29,6 +29,7 @@ const toComment = (row: CommentRow): Comment =>
     status: row.status,
     createdAt: row.createdAt,
     ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
+    ...(row.resolvedAt === null ? {} : { resolvedAt: row.resolvedAt }),
     ...(row.anchor === null ? {} : { anchor: row.anchor }),
     thread: row.thread,
   });
@@ -108,7 +109,11 @@ const updateComment = (
     const updated = change(comment);
     if (!updated.ok) return updated;
     tx.update(tables.comments)
-      .set({ status: updated.value.status, thread: updated.value.thread })
+      .set({
+        status: updated.value.status,
+        thread: updated.value.thread,
+        resolvedAt: updated.value.resolvedAt ?? null,
+      })
       .where(where)
       .run();
     return updated;
@@ -139,6 +144,8 @@ const markCommentsDelivered = (
     return marked;
   }, IMMEDIATE);
 
+const reopened = ({ resolvedAt: _, ...comment }: Comment): Comment => comment;
+
 // The time is read before each transaction: its callback is synchronous and must await nothing.
 export const commentRepository = (db: Db): ICommentRepository => ({
   list: async (runId) => selectComments(db, runId),
@@ -148,7 +155,11 @@ export const commentRepository = (db: Db): ICommentRepository => ({
     const at = now();
     return updateComment(db, runId, id, (comment) => ({
       ok: true,
-      value: { ...comment, status: "sent", thread: [...comment.thread, userEntry(text, at, by)] },
+      value: {
+        ...reopened(comment),
+        status: "sent",
+        thread: [...comment.thread, userEntry(text, at, by)],
+      },
     }));
   },
   reply: async (runId, id, reply) => {
@@ -163,6 +174,13 @@ export const commentRepository = (db: Db): ICommentRepository => ({
     });
   },
   markDelivered: async (runId, typed) => markCommentsDelivered(db, runId, typed, now()),
+  setResolved: async (runId, id, resolved) => {
+    const at = now();
+    return updateComment(db, runId, id, (comment) => ({
+      ok: true,
+      value: resolved ? { ...comment, resolvedAt: at } : reopened(comment),
+    }));
+  },
   listRunsWithOpenAgentComments: async () =>
     db
       .selectDistinct({ runId: tables.comments.runId })

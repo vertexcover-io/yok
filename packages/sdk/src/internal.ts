@@ -5,6 +5,7 @@ export {
   type Comment,
   CommentSchema,
   commentRepliedEvent,
+  commentResolvedEvent,
   commentsAddedEvent,
   deliveryMessage,
   type ImportedComment,

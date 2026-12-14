@@ -181,6 +181,8 @@ export const comments = sqliteTable(
     text: text("text").notNull(),
     status: text("status").notNull(),
     deliveredAt: text("delivered_at"),
+    // when someone resolved the thread; null while it is open
+    resolvedAt: text("resolved_at"),
     anchor: json("anchor"),
     thread: json("thread").notNull(),
     createdAt: createdAt(),
