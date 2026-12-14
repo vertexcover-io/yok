@@ -12,8 +12,9 @@ description: >
 environment, then sends this skill as the first message.
 
 Read the reference for the agent you are before Step 1: `references/claude-code.md` in Claude
-Code, `references/codex.md` in Codex. It names the tools this skill refers to by what they do:
-asking the user, running a long command in the background, keeping a task list, and resuming.
+Code, `references/codex.md` in Codex, `references/pi.md` in pi. It names the tools this skill
+refers to by what they do: asking the user, running a long command in the background, keeping a
+task list, and resuming.
 
 ## Arguments
 

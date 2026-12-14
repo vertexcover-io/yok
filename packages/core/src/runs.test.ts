@@ -902,7 +902,7 @@ describe("terminal naming", () => {
   // Codex keeps colors in its capture: a dim hint in an empty box, plain typed text
   const codexBox = (text: string) =>
     `• Working (3s • esc to interrupt)\n\x1b[1m›\x1b[0m ${text || "\x1b[2mAsk Codex to do anything\x1b[0m"}`;
-  test.each<[string, "claude" | "codex", string, boolean, (string | readonly string[])[]]>([
+  test.each<[string, "claude" | "codex" | "pi", string, boolean, (string | readonly string[])[]]>([
     [
       "a Claude pane with an empty input box gets /rename fix-login typed and submitted",
       "claude",
@@ -932,6 +932,13 @@ describe("terminal naming", () => {
       [],
     ],
     [
+      "a pi pane gets nothing typed: pi has no /rename and was named by --name at launch",
+      "pi",
+      "",
+      false,
+      [],
+    ],
+    [
       "a Claude pane that refuses the typed /rename gets no Enter",
       "claude",
       claudeBox(""),
@@ -944,6 +951,7 @@ describe("terminal naming", () => {
     const terminal: ITerminal = {
       ...({} as ITerminal),
       rename: ok,
+      isAlive: async () => true,
       capture: async () => ({ ok: true, value: screen }),
       sendText: async (text) => {
         typed.push(text);

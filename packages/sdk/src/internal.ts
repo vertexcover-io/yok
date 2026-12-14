@@ -69,6 +69,7 @@ export {
   CommentStatusSchema,
   type DoneStatus,
   DoneStatusSchema,
+  findNewestArtifacts,
   findNodeRuns,
   findRunningLeaf,
   foldModelSwitch,

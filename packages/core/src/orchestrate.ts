@@ -91,7 +91,7 @@ import {
   type SkillScope,
   yokWorkflowsDir,
 } from "./stage.ts";
-import { renderStatusline } from "./statusline.ts";
+import { renderStatusline, toTmuxStyles } from "./statusline.ts";
 import { readWorkflowFile, runStageDirs } from "./workflow/compile.ts";
 import { WorkflowCompileErrorSchema, WorkflowError } from "./workflow/types.ts";
 
@@ -697,7 +697,7 @@ const statuslineCommand = () =>
         log.error({ err: error }, "statusline failed");
         return "yok · starting";
       });
-      process.stdout.write(`${line}\n`);
+      process.stdout.write(`${options.runId === undefined ? line : toTmuxStyles(line)}\n`);
     });
 
 const sessionProvider = (
