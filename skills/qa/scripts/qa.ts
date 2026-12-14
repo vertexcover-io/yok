@@ -81,19 +81,40 @@ const checkFields = {
 // expected is a defect.
 // A size or position read on both sides, and the two lengths the element follows: the frame's and
 // the build screen's width, height or safe-area inset, whichever the element is laid out against.
+// The design's values come from the export. The build's value and the screen's length are read, never
+// assumed: `from` says where, and `reading` quotes it (the `get attrs` or `getComputedStyle()` output,
+// or, for a picture, the file and the pixels counted).
 const MeasuredSchema = z.strictObject({
   design: z.number(),
   build: z.number(),
   frame: z.number().positive(),
   screen: z.number().positive(),
+  from: z.enum(["device", "browser", "picture"]),
+  reading: NonEmptyStringSchema,
 });
+
+// How far a reading may sit from the value owed: a point or 2% when the surface measured it, two
+// points or 3% when it was counted off a picture, whichever is larger.
+const TOLERANCE = {
+  device: { points: 1, share: 0.02 },
+  browser: { points: 1, share: 0.02 },
+  picture: { points: 2, share: 0.03 },
+} as const;
 
 // A screen-size difference holds when the build's value is one the screen's size alone accounts
 // for: the element kept its size, grew in step with the screen, or kept its distance from the
-// edges. Within a point or 2%, whichever is larger.
-export const followsScreen = ({ design, build, frame, screen }: z.infer<typeof MeasuredSchema>) =>
+// edges, within the tolerance its reading allows.
+export const followsScreen = ({
+  design,
+  build,
+  frame,
+  screen,
+  from,
+}: z.infer<typeof MeasuredSchema>) =>
   [design, (design * screen) / frame, design + (screen - frame)].some(
-    (owed) => Math.abs(build - owed) <= Math.max(1, Math.abs(owed) * 0.02),
+    (owed) =>
+      Math.abs(build - owed) <=
+      Math.max(TOLERANCE[from].points, Math.abs(owed) * TOLERANCE[from].share),
   );
 
 const DifferenceSchema = z
@@ -140,7 +161,7 @@ const DifferenceSchema = z
     {
       path: ["measured"],
       message:
-        "a screen-size difference gives in measured the design value, the build value and the frame and screen lengths, and the build value is the design's, the design's scaled by screen over frame, or the design's plus the extra screen: anything else is a defect",
+        "a screen-size difference gives in measured the design value, the build value, the frame and screen lengths, where the build's were read and the reading itself, and the build value is the design's, the design's scaled by screen over frame, or the design's plus the extra screen: anything else is a defect",
     },
   );
 

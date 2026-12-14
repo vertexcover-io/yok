@@ -144,14 +144,26 @@ its `kind`. The reviewer gave it without knowing the plan, and you do not edit a
 |---|---|---|
 | `sample-content` | the reviewer's `kind` is `content` | |
 | `system` | the `kind` is `system` | |
-| `screen-size` | the `kind` is `size` or `position` | `measured`: `{ design, build, frame, screen }` |
+| `screen-size` | the `kind` is `size` or `position` | `measured`: `{ design, build, frame, screen, from, reading }` |
 | `misread` | any `kind` | `note`, and `proof`: a picture beside the report showing the spot up close |
 
-`measured` holds the element's value in the design and in the build, read as *Settle a disputed size by
-measuring* says, and the two lengths the element is laid out against: the frame's and the build screen's
-width, height or safe-area inset. The check passes it when the build's value is the design's (it kept its
-size), the design's times `screen / frame` (it grew in step), or the design's plus `screen - frame` (it kept
-its distance from the edges), within a point or 2%. Numbers that do not add up are a `defect`.
+`measured` holds the element's value in the design and in the build, and the two lengths the element is laid
+out against: the frame's and the build screen's width, height or safe-area inset. The design's two come from
+the export. **The build's two are read, never assumed**: not from a device's published size, not from what
+another screen measured, not from what the plan says. `from` says where they were read and `reading` quotes
+it:
+
+- **`device`**: `get attrs` on the element, and for the screen's length on the window or on the element pinned
+  to that edge (the top of the safe area is the top of the first element laid out against it). Quote the
+  frames printed.
+- **`browser`**: `getComputedStyle()` or a bounding rect, and `innerWidth`/`innerHeight` for the screen.
+- **`picture`**: counted off the build picture, at one pixel a point. Only where the surface gives no
+  measurement; a device or browser walk always gives one. Name the file and the pixels counted.
+
+The check passes it when the build's value is the design's (it kept its size), the design's times
+`screen / frame` (it grew in step), or the design's plus `screen - frame` (it kept its distance from the
+edges), within a point or 2% for a `device` or `browser` reading and two points or 3% for a `picture`,
+whichever is larger. Numbers that do not add up are a `defect`.
 
 A reason its `kind` does not allow leaves two grades: `defect`, or `approved` with the decision quoted. A
 review whose entry carries two kinds in one, or none, is reviewed again, never regraded around.
@@ -167,7 +179,8 @@ review whose entry carries two kinds in one, or none, is reviewed again, never r
   swapped for another kind of control, or saying something else is graded as under `exact`.
 
 **Settle a disputed size by measuring** where the surface gives a measurement: `getComputedStyle()` or a
-bounding rect in a browser, `get attrs` on a device.
+bounding rect in a browser, `get attrs` on a device. A size, gap or inset you did not read is not known: never
+fill one in from a device's published size or a typical value.
 
 **Measure every piece of text the frame draws.** A reviewer reading pictures misses a font a few points off, so
 text size is checked by numbers, not by eye, on every scenario with a baseline:

@@ -440,7 +440,14 @@ describe("checkDesignCoverage", () => {
     test("an expected reason holds only for the kind of difference the reviewer called it", async () => {
       const as = (reason: string, more: Record<string, unknown> = {}) =>
         drawn("../design/a.png", { differences: [graded("expected", { reason, ...more })] });
-      const fits = { design: 100, build: 100, frame: 375, screen: 440 };
+      const fits = {
+        design: 100,
+        build: 100,
+        frame: 375,
+        screen: 440,
+        from: "device",
+        reading: "get attrs @e4: width 100",
+      };
 
       expect(await messagesFor(as("sample-content"), reviewOf("content"))).toBe("");
       expect(await messagesFor(as("sample-content"), reviewOf("style"))).toContain(
@@ -467,14 +474,34 @@ describe("checkDesignCoverage", () => {
             differences: [graded("expected", { reason: "screen-size", measured })],
           }),
         ).success;
-      const on = (design: number, build: number) => ({ design, build, frame: 375, screen: 440 });
+      const on = (design: number, build: number, from = "device") => ({
+        design,
+        build,
+        frame: 375,
+        screen: 440,
+        from,
+        reading: "get attrs @e4",
+      });
 
       expect(parses()).toBe(false);
       expect(parses(on(140, 140))).toBe(true); // kept its size
       expect(parses(on(140, 164.3))).toBe(true); // grew in step with the screen
       expect(parses(on(343, 408))).toBe(true); // kept its margins
-      expect(parses({ design: 35, build: 85, frame: 812, screen: 956 })).toBe(false);
-      expect(followsScreen({ design: 64, build: 82, frame: 44, screen: 62 })).toBe(true); // taller safe area
+      expect(parses({ ...on(35, 85), frame: 812, screen: 956 })).toBe(false);
+      expect(parses({ design: 140, build: 140, frame: 375, screen: 440 })).toBe(false); // not said where it was read
+      expect(parses({ ...on(140, 140), reading: "" })).toBe(false);
+    });
+
+    test("a value counted off a picture is allowed two points or 3%, a measured one a point or 2%", () => {
+      const at = (build: number, from: "device" | "browser" | "picture") =>
+        followsScreen({ design: 56, build, frame: 44, screen: 62, from, reading: "r" });
+
+      // the header owes 56 + 18 = 74 below a safe area 18 points taller
+      expect(at(73, "device")).toBe(true);
+      expect(at(72, "device")).toBe(false);
+      expect(at(72, "picture")).toBe(true);
+      expect(at(71, "picture")).toBe(false);
+      expect(at(72, "browser")).toBe(false);
     });
 
     test("a misread names a proof picture that is beside the report", async () => {
