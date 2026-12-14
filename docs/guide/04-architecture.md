@@ -29,7 +29,7 @@ Arrows point from the package that imports to the package it imports. The direct
 
 Everything two other parts must agree on lives here. The Zod schemas for config, workflow runs, events, state, and stage outputs. The storage: one SQLite database, `yok.db` in the yok home, behind `IStorage`, holding runs, events, state, comments, users, projects, and triggers. The subscriber runner. Small helpers for git, processes, files, env, and logging. It depends on `zod`, `yaml`, and `drizzle-orm`.
 
-It has two entry points, by design. `@yok/sdk` is a short curated list for people writing verifiers, subscribers, and schema files in their own projects. `@yok/sdk/internal` is everything the engine needs and extension authors should not touch. A test, `boundaries.test.ts`, keeps the public list honest. The reasoning is in [ADR 0003](../adr/0003-sdk-public-entry-is-curated-engine-behind-internal.md).
+It has two entry points, by design. `@yok/sdk` is a short curated list for people writing verifiers, subscribers, and schema files in their own projects. `@yok/sdk/internal` is everything the engine needs and extension authors should not touch. A test, `boundaries.test.ts`, keeps the public list honest.
 
 | Where | What |
 |---|---|

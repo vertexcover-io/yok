@@ -136,7 +136,7 @@ nodes:
       sorted: "{{ nodes.audit-sort.output }}"
 
   # always: a run whose stage crashed still leaves its audit failed, never running; it reads no
-  # node output (ADR 0008). allowFailure: its own failure never changes the run's status.
+  # node output. allowFailure: its own failure never changes the run's status.
   - id: audit-close
     type: exec
     runtime: sh

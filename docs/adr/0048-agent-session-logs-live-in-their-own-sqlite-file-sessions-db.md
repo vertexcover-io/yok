@@ -5,7 +5,7 @@ source: docs/prd-agent-session-sync.md
 tags: [sdk, harness-server]
 ---
 
-# Agent session logs live in their own SQLite file, sessions.db, opened only by the yok server
+# Agent session logs live in their own SQLite file, sessions.db, written only by the yok server
 
 ## Context and Problem Statement
 
@@ -23,3 +23,4 @@ Chosen: a separate `sessions.db`, because it is the only option where a sync wri
 ## Consequences
 
 `sessions.run_id` has no foreign key to `runs`, so `deleteRun` removes a run's sessions itself; recordGuard protects `sessions.db` and its `-wal` and `-shm` like `yok.db`.
+Any reader other than the server, such as `yok orchestrate history`, opens the file with `openSessionStoreReadOnly`, which never creates, migrates or changes it; never with `openSessionStore`.

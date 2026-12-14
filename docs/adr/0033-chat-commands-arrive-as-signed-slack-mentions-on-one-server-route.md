@@ -9,7 +9,7 @@ tags: [harness-server, slack-hook, chat-dispatcher]
 
 ## Context and Problem Statement
 
-People who request and review runs live in Slack, but starting a run or checking the server needs `yok --remote` in a terminal. Slack must reach the server, which sits behind Caddy's password and has no auth of its own (0027).
+People who request and review runs live in Slack, but starting a run or checking the server needs `yok --remote` in a terminal. Slack must reach the server, which at the time sat behind Caddy's password and had no auth of its own.
 
 ## Considered Options
 
@@ -24,6 +24,6 @@ App mentions on one signed route, because a mention is a real message the person
 
 ## Consequences
 
-Amends 0027: `/api/hooks/slack` skips the proxy's password and yok checks Slack's signature there itself, so that check must never be weakened. Who may drive yok is managed in Slack, not in yok's config.
+`/api/hooks/slack` needs no login and yok checks Slack's signature there itself, so that check must never be weakened. Who may drive yok is managed in Slack, not in yok's config.
 
 > Amended by [0045](0045-yok-checks-the-caller-on-every-route-of-a-gated-server.md): Caddy exempts nothing now; `/api/hooks/slack` is one of the routes `requireCaller` leaves open, and Slack's signature plus the allowed channel stay its gate. On a gated server a command also runs only for a member linked to a yok user who still has access; anyone else gets one private reply telling them to type `@yok login`. `login`, `whoami` and `help` stay open to everyone in the channel, so channel membership alone is no longer the access list.

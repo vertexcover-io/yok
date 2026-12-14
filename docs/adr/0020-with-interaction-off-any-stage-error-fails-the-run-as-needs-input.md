@@ -19,7 +19,7 @@ An unattended run must stop when a stage hits a question only a person can answe
 
 ## Decision Outcome
 
-Chosen: every error is `needs-input` when interaction is off, because in an unattended run any failure needs a person to step in, and it keeps the refusal message one command (`done --error`) for every skill, updated or not. A `--blocked` flag was rejected as a second failure path skills must remember; stage names were rejected because the engine knows no stage names (docs/guide/03-core-principles.md P8). `always` nodes keep `allowFailure`, so a crashing retro never turns a finished run into a failed one (ADR 0008).
+Chosen: every error is `needs-input` when interaction is off, because in an unattended run any failure needs a person to step in, and it keeps the refusal message one command (`done --error`) for every skill, updated or not. A `--blocked` flag was rejected as a second failure path skills must remember; stage names were rejected because the engine knows no stage names (docs/guide/03-core-principles.md P8). `always` nodes keep `allowFailure`, so a crashing retro never turns a finished run into a failed one.
 
 ## Consequences
 
