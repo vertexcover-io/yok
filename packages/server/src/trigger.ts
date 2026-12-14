@@ -7,7 +7,6 @@ import { Cron } from "croner";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
-import { failAbandonedApplies, startAuditApplyRuns } from "./audits.ts";
 import { isRunGoing } from "./delivery.ts";
 import { pickProject } from "./projects.ts";
 import {
@@ -22,10 +21,6 @@ type Schedule = Readonly<{ cron: string; timezone: string }>;
 
 // A slot more than 6h old is skipped, not fired: a 9am digest is no use at 6pm.
 const LATE_AFTER_MS = 6 * 60 * 60 * 1000;
-
-// The trigger exempt from that skip (ADR 0023's 6h rule): a test audit looks back over a period
-// that has already ended, so its latest missed slot still fires once, however late.
-const CATCH_UP_TRIGGER = "test-audit";
 
 const parseSchedule = ({ cron, timezone }: Schedule): Cron =>
   new Cron(cron, { mode: "5-part", timezone, paused: true });
@@ -190,20 +185,17 @@ export const tick = async (deps: TriggerDeps): Promise<void> => {
       const reason = `missed: slept through the slots up to ${due.slot.toISOString()}`;
       await recordFire(trigger, due.missedFrom, { status: "skipped", reason }, deps);
     }
-    if (due.tooLate && trigger.name !== CATCH_UP_TRIGGER) {
+    if (due.tooLate) {
       const reason = "too late: more than 6h past its slot";
       await recordFire(trigger, due.slot, { status: "skipped", reason }, deps);
       continue;
     }
     await fireTrigger(trigger, due.slot, deps);
   }
-  await failAbandonedApplies(deps);
-  await startAuditApplyRuns(deps);
 };
 
 // One check every 15s for what is due, rather than a timer per trigger, so slots missed while
-// the laptop slept or the server restarted are caught at the next check. The same check starts
-// test-audit apply runs.
+// the laptop slept or the server restarted are caught at the next check.
 const TICK_MS = 15_000;
 let timer: Timer | undefined;
 let scheduling = false;

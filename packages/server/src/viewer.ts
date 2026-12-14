@@ -43,7 +43,6 @@ import * as z from "zod";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import ANCHOR_SOURCE from "./anchor.ts" with { type: "text" };
 import type { Vars } from "./api.ts";
-import AUDITS_HTML from "./audits.html" with { type: "text" };
 import { findAfterRunRefusal } from "./chat.ts";
 import {
   hasRunEnded,
@@ -73,7 +72,6 @@ import VIEWER_HTML from "./viewer.html" with { type: "text" };
 // The document styles live in core, shared with the plan page; the viewer page carries a slot for them.
 const VIEWER_PAGE = (VIEWER_HTML as unknown as string).replace("/* {{DOC_STYLES}} */", DOC_STYLES);
 const RUNS_PAGE = (RUNS_HTML as unknown as string).replace("{{VERSION}}", VERSION);
-const AUDITS_PAGE = (AUDITS_HTML as unknown as string).replace("{{VERSION}}", VERSION);
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });
 const ANCHOR_JS = transpiler.transformSync(ANCHOR_SOURCE as string);
@@ -668,7 +666,6 @@ export const viewerRoutes = (deps: ViewerDeps) =>
   new Hono<{ Variables: Vars }>()
     .get("/", (c) => c.html(RUNS_PAGE))
     .get("/runs", async (c) => c.json({ runs: await listRunSummaries(deps.storage, deps.host) }))
-    .get("/audits", (c) => c.html(AUDITS_PAGE))
     .get("/stream", (c) => streamSSE(c, (stream) => streamRuns(stream, deps)))
     .get("/runs/:id", (c) => c.html(VIEWER_PAGE))
     .get("/assets/anchor.js", (c) =>

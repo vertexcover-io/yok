@@ -2,8 +2,8 @@
 name: test-duplicates
 description: >
   Compare the tests added in the audit's period against the whole suite and list each one that
-  proves what another test already proves, with the test that stays. Runs as the test-audit
-  workflow's test-duplicates stage.
+  proves what another test already proves, with the test that stays. A metric stage that takes
+  its workspace and audit input from a workflow; not for an ordinary test review.
 summary: Say per repo how many tests were added in the period and how many of them are duplicates.
 mode: inline
 allowed-tools: [Agent, Bash, Read, Grep, Glob]
@@ -19,8 +19,8 @@ references: {}
 
 # Test duplicates
 
-The input holds `workspace`, create-workspace's output, and `audit`, audit-start's output. Do
-every step for each repo in `workspace.repos`, in its `worktreeDir`.
+The input holds `workspace`, create-workspace's output, and `audit`, whose `periodStart` begins
+the audit's period. Do every step for each repo in `workspace.repos`, in its `worktreeDir`.
 
 This stage runs unattended. Ask nobody anything. When a step cannot finish for a repo, set its
 `testsAdded` to null, say why in `notMeasured`, and add a line to `errors`; never finish the stage

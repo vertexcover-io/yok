@@ -1,10 +1,10 @@
 # run-tests
 
-Measures a project's test suite for the weekly test audit. For each repo it runs every test type three times and once with coverage, and reports the test count per type, the suite's time, its flaky, failing and slow tests, its coverage, and the coverage of the lines changed in the audit's period.
+Measures a project's test suite. For each repo it runs every test type three times and once with coverage, and reports the test count per type, the suite's time, its flaky, failing and slow tests, its coverage, and the coverage of the lines changed in the audit's period.
 
 ## When it runs
 
-The `test-audit` workflow runs it right after `audit-start`, which opened the audit and fixed its period. It runs unattended and asks nobody anything.
+It runs unattended and asks nobody anything.
 
 ## What it does
 
@@ -16,7 +16,7 @@ The `test-audit` workflow runs it right after `audit-start`, which opened the au
 
 ## Inputs and outputs
 
-- Reads: `workspace` (create-workspace's output) and `audit` (audit-start's output, for `periodStart`).
+- Reads: `workspace` (create-workspace's output) and `audit` (its `periodStart` begins the period).
 - Produces: the `run-tests.output.v1` JSON, one entry per repo.
 
 ## Files
