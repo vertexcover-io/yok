@@ -10,14 +10,7 @@ import {
   withLock,
   yokHome,
 } from "@yok/sdk";
-import {
-  AUDIT_CLICK_TYPES,
-  AuditRunSchema,
-  homeEnvPath,
-  type Project,
-  readHomeFile,
-  readServerDomain,
-} from "@yok/sdk/internal";
+import { homeEnvPath, type Project, readHomeFile, readServerDomain } from "@yok/sdk/internal";
 import * as z from "zod";
 import { RunStatusSchema } from "./overview.ts";
 
@@ -194,31 +187,6 @@ export const ListRunsQuerySchema = z
   });
 export type ListRunsQuery = z.input<typeof ListRunsQuerySchema>;
 export type RunsFilter = z.output<typeof ListRunsQuerySchema>;
-
-// GET /audits/projects
-export const AuditProjectsQuerySchema = z.strictObject({ audit: AuditRunSchema.shape.audit });
-
-// GET /audits: the run picker, newest period first
-export const AuditRunsQuerySchema = AuditProjectsQuerySchema.extend({
-  project: SlugSchema,
-  // the page asks for 12; past 100 a picker is no longer a picker
-  limit: LimitSchema.pipe(z.int().max(100, "limit must be at most 100")).default(12),
-});
-
-// GET /audits/metrics: the trend charts of one repo
-export const AuditMetricsQuerySchema = AuditProjectsQuerySchema.extend({
-  project: SlugSchema,
-  repo: NonEmptyStringSchema,
-  from: z.iso.datetime().optional(),
-  to: z.iso.datetime().optional(),
-});
-
-// POST /audits/results/:resultId/events: a person's click; the server sets who
-export const AuditEventBodySchema = z.strictObject({
-  type: z.enum(AUDIT_CLICK_TYPES),
-  feedback: NonEmptyStringSchema.optional(),
-});
-export type AuditEventBody = z.infer<typeof AuditEventBodySchema>;
 
 export type ApiError = ErrorBody["error"];
 

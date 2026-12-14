@@ -23,7 +23,7 @@ export const DuplicatesRepoSchema = z
     (repo) => (repo.testsAdded === null) === (repo.notMeasured !== null),
     "testsAdded is null exactly when notMeasured says why",
   )
-  // audit-publish divides duplicates by testsAdded, so a count past it would store a share over 100%.
+  // The duplicate share is duplicates over testsAdded, so a count past it would be over 100%.
   .refine(
     (repo) => repo.duplicates.length <= (repo.testsAdded ?? 0),
     "duplicates are added tests: at most testsAdded, and none when nothing was measured",
