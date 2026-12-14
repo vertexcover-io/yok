@@ -5,7 +5,7 @@ import { apiErrorText, ensureServer, fail, yokClient } from "./client.ts";
 
 // RUN is a run id, else the name of a run in this checkout. Neither lookup needs the run's
 // folder, so a run whose folder was deleted by hand is still found.
-export const findRunToRemove = async (
+export const findRunId = async (
   storage: IStorage,
   run: string,
   cwd: string,
@@ -27,12 +27,23 @@ export const rmCommand = () =>
     .description("Delete a finished run: its record, its .yok folder and any session left open")
     .argument("<run>", "run name in this repo, or a run id")
     .action(async (run) => {
-      const id = await withStorage(yokHome(), (storage) =>
-        findRunToRemove(storage, run, process.cwd()),
-      );
+      const id = await withStorage(yokHome(), (storage) => findRunId(storage, run, process.cwd()));
       if (!id.ok) return fail(id.error);
       await ensureServer();
       const removed = await yokClient().removeRun(id.value);
       if (!removed.ok) return fail(apiErrorText(removed.error));
       console.log(`removed ${removed.value.removed}`);
+    });
+
+export const stopCommand = () =>
+  new Command("stop")
+    .description("Stop a run still going: end its agent session and mark the run cancelled")
+    .argument("<run>", "run name in this repo, or a run id")
+    .action(async (run) => {
+      const id = await withStorage(yokHome(), (storage) => findRunId(storage, run, process.cwd()));
+      if (!id.ok) return fail(id.error);
+      await ensureServer();
+      const stopped = await yokClient().stopRun(id.value);
+      if (!stopped.ok) return fail(apiErrorText(stopped.error));
+      console.log(`stopped ${stopped.value.stopped}`);
     });

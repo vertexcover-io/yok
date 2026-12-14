@@ -647,6 +647,7 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "workflow.started": WorkflowStartedEvent,
   "workflow.completed": WorkflowEndedEvent,
   "workflow.failed": WorkflowEndedEvent,
+  "workflow.cancelled": WorkflowEndedEvent,
   "workflow.resumed": WorkflowEndedEvent,
   "workflow.node.started": NodeStartedEvent,
   "workflow.node.completed": nodeEndedEvents.completed,
@@ -1026,7 +1027,14 @@ const onWorkflowStarted: EventHandler = (state, event) => {
   };
 };
 
-const onWorkflowEnded = (status: "completed" | "failed", state: State, event: Event): State => {
+// A run a person stopped stays stopped until workflow.resumed: an end stored late by a process
+// its killed session started does not overwrite the stop.
+const onWorkflowEnded = (
+  status: "completed" | "failed" | "cancelled",
+  state: State,
+  event: Event,
+): State => {
+  if (state.status === "cancelled") return state;
   const { blocker: _, ...rest } = state;
   return { ...rest, status, completedAt: event.ts };
 };
@@ -1213,6 +1221,7 @@ export const builtInHandlers: EventHandlers = {
   "workflow.started": onWorkflowStarted,
   "workflow.completed": (state, event) => onWorkflowEnded("completed", state, event),
   "workflow.failed": (state, event) => onWorkflowEnded("failed", state, event),
+  "workflow.cancelled": (state, event) => onWorkflowEnded("cancelled", state, event),
   "workflow.resumed": onWorkflowResumed,
   "workflow.node.started": onStarted,
   "workflow.node.completed": (state, event) => onEnded("completed", state, event),

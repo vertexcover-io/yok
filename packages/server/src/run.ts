@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { zValidator } from "@hono/zod-validator";
 import {
+  cancelRun,
   clearDeadSwitchLocks,
   compilePlan,
   compileRunWorkflow,
@@ -10,6 +11,7 @@ import {
   locateWorkflow,
   orchestrateArgv,
   pickNotifier,
+  reopenCancelledRun,
   resolveWorkflowInputs,
   retryFailedSteps,
   unwrap,
@@ -50,6 +52,7 @@ import {
   devPluginDir,
   foldModelSwitch,
   type ISessionStore,
+  isRunLive,
   type RunDraft,
   resolvePolicies,
   resolveTiers,
@@ -559,6 +562,11 @@ const relaunchRun = async (
     if (!reopened.ok) return conflict(c, reopened.error);
     forgetFinishedRun(runDir);
   }
+  if (retry === undefined && state.status === "cancelled") {
+    const reopened = await reopenCancelledRun(deps.storage, { id, cwd: run.cwd, name: run.name });
+    if (!reopened.ok) return conflict(c, reopened.error);
+    forgetFinishedRun(runDir);
+  }
 
   const provider = deps.providerFor(agent.data);
   const { current } = foldModelSwitch(events, state.tiers);
@@ -580,6 +588,10 @@ const relaunchRun = async (
   });
   // The run is left as it was: removing it, as a failed start does, would lose it.
   if (!launched.ok) {
+    // A stopped run stays stopped: reopened for a launch that failed, it would look running with no agent.
+    if (retry === undefined && state.status === "cancelled") {
+      await cancelRun(deps.storage, { id, cwd: run.cwd, name: run.name });
+    }
     log.error(
       { err: String(launched.error) },
       "run not resumed: the agent session failed to launch",
@@ -639,14 +651,46 @@ const removeRun = async (
   const run = await deps.storage.runs.findRun(id);
   if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
   if (await holdsCheckout(deps.storage, run, deps.host)) {
-    return conflict(
-      c,
-      `run ${run.name ?? id} is still going; yok rm removes only a run that has finished or lost its session`,
-    );
+    const named = run.name ?? id;
+    if (run.terminal === null) {
+      return conflict(
+        c,
+        `run ${named} is still going and has not started its agent session yet; try again in a minute, then stop it`,
+      );
+    }
+    return conflict(c, `run ${named} is still going; stop it first with yok stop ${named}`);
   }
   await deleteRun(deps.storage, run, deps.host, deps.sessions);
   c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run removed");
   return c.json({ removed: id }, 200);
+};
+
+// yok stop: the pane goes first, so the agent writes nothing once the run is cancelled.
+const stopRun = async (c: Context<{ Variables: Vars }>, deps: RunDeps, id: string) => {
+  const run = await deps.storage.runs.findRun(id);
+  if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
+  if (run.terminal === null) {
+    return conflict(
+      c,
+      `run ${run.name ?? id} has not started its agent session yet; nothing to stop`,
+    );
+  }
+  // A run with no name never reached yok orchestrate init, so it has no state.
+  const state = run.name === null ? null : await readStateOrNull(deps.storage, id);
+  if (state !== null && !isRunLive(state.status)) {
+    return conflict(c, `run ${run.name} is ${state.status}; only a run still going can be stopped`);
+  }
+  const pane = deps.host.find(run.terminal);
+  if (await pane.isAlive()) await pane.kill();
+  // Nothing to cancel without a state: the pane is ended, so the run can now be deleted.
+  if (state === null || run.name === null) {
+    c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
+    return c.json({ stopped: id, interrupted: [] }, 200);
+  }
+  const stopped = await cancelRun(deps.storage, { id, cwd: run.cwd, name: run.name });
+  if (!stopped.ok) return conflict(c, stopped.error);
+  c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
+  return c.json({ stopped: id, interrupted: stopped.value.interrupted }, 200);
 };
 
 // Mounted at /runs by app.ts. Chained, so each route's input and output types reach ApiType.
@@ -695,6 +739,7 @@ export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps) =>
       }
       return c.json(detail, 200);
     })
+    .post("/:id/stop", (c) => stopRun(c, deps, c.req.param("id")))
     .delete("/:id", (c) => removeRun(c, deps, c.req.param("id")));
 
 // Mounted at /doctor by app.ts.
