@@ -360,6 +360,34 @@ describe("GET /runs/:id/pull-requests/:repo/file", () => {
     const other = git(origin.clone, "rev-parse", "origin/main^{tree}");
     expect((await read(other, "src/a.ts")).status).toBe(404);
   });
+
+  test("SC5: reads only the files the diff touches: a renamed file's old path at the base, its new path at the head", async () => {
+    const { origin, app, show } = await pinnedSetup();
+    const status = async (commit: string, path: string) =>
+      (
+        await app.request(
+          `/runs/r-1/pull-requests/alpha/file?${new URLSearchParams({ commit, path })}`,
+        )
+      ).status;
+    await show();
+    const base = origin.mainSha;
+    const head = origin.featSha;
+
+    const cases = [
+      ["the changed file at the base", base, "src/a.ts", 200],
+      ["the changed file at the head", head, "src/a.ts", 200],
+      ["the renamed file's old path at the base", base, "docs/x.md", 200],
+      ["the renamed file's new path at the head", head, "docs/y.md", 200],
+      ["a tracked file outside the diff at the head", head, "README.md", 404],
+      ["a tracked file outside the diff at the base", base, "README.md", 404],
+      ["the renamed file's new path at the base", base, "docs/y.md", 404],
+      ["the renamed file's old path at the head", head, "docs/x.md", 404],
+    ] as const;
+    const answered = await Promise.all(
+      cases.map(async ([name, commit, path]) => [name, await status(commit, path)]),
+    );
+    expect(answered).toEqual(cases.map(([name, , , code]) => [name, code]));
+  });
 });
 
 describe("GET /runs/:id/pull-requests/:repo/threads", () => {
@@ -691,6 +719,7 @@ describe("posting to GitHub", () => {
     hostName?: IPullRequests["name"];
     refuse?: boolean;
     interaction?: boolean;
+    threadsFail?: boolean;
   }>;
 
   // Run r1 with app's PR 7 pinned at H2, behind a middleware that signs in u1 (unless github is
@@ -727,7 +756,10 @@ describe("posting to GitHub", () => {
       if (args[0] === "pr") {
         return answer(joined.includes("comments,reviews") ? { comments: [], reviews: [] } : GH_PR);
       }
-      if (joined.includes("query=query")) return answer(threadsPage);
+      if (joined.includes("query=query")) {
+        if (options.threadsFail === true) return { code: 1, stdout: "", stderr: "gh: HTTP 502" };
+        return answer(threadsPage);
+      }
       if (args[1] === "graphql") return answer({ data: {} });
       if (options.refuse === true) {
         return { code: 1, stdout: "", stderr: "gh: Validation Failed (HTTP 422)" };
@@ -948,5 +980,50 @@ describe("posting to GitHub", () => {
     const bitbucket = await g.post("/comments", { body: "Looks good" });
     expect(bitbucket.status).toBe(404);
     expect(await bitbucket.text()).toBe("pull requests are shown for GitHub only");
+  });
+
+  test("SC7: a reply posted from the tab is logged with its thread's place; one in no thread, or after a failed threads read, with none", async () => {
+    const replied = async (setup: Awaited<ReturnType<typeof postSetup>>) =>
+      (await setup.commentEvents())
+        .filter((event) => event.type === "artifact.comment.replied")
+        .map((event) => event.payload);
+
+    const inThread = await postSetup({ gated: true });
+    expect((await inThread.post("/comments/901/replies", { body: "Thanks" })).status).toBe(201);
+    const anchor = {
+      repo: "app",
+      path: "src/a.ts",
+      side: "new",
+      startLine: 12,
+      endLine: 12,
+      commit: H1,
+      snippet: "+const a = 1;",
+    };
+    expect(await replied(inThread)).toEqual([expect.objectContaining({ anchor })]);
+
+    const noThread = await postSetup({ gated: true });
+    expect((await noThread.post("/comments/55/replies", { body: "Thanks" })).status).toBe(201);
+    const [unanchored] = await replied(noThread);
+    expect(unanchored).not.toHaveProperty("anchor");
+
+    const failedRead = await postSetup({ gated: true, threadsFail: true });
+    expect((await failedRead.post("/comments/901/replies", { body: "Thanks" })).status).toBe(201);
+    const afterFailedRead = await replied(failedRead);
+    expect(afterFailedRead).toHaveLength(1);
+    expect(afterFailedRead[0]).not.toHaveProperty("anchor");
+  });
+
+  test("SC6: resolving a thread that is not this pull request's answers 404 with no GitHub write; its own thread resolves", async () => {
+    const { post, posts } = await postSetup({ gated: true });
+    const resolves = () => posts().filter((call) => call.includes("resolveReviewThread"));
+
+    const other = await post("/threads/PRRT_9/resolve", { resolved: true });
+    expect(other.status).toBe(404);
+    expect(resolves()).toEqual([]);
+
+    const own = await post("/threads/PRRT_1/resolve", { resolved: true });
+    expect(own.status).toBe(200);
+    expect(await own.json()).toEqual({ resolved: true });
+    expect(resolves()).toEqual([expect.stringMatching(/resolveReviewThread.* -f id=PRRT_1$/s)]);
   });
 });

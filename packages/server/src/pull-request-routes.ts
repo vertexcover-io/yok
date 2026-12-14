@@ -482,6 +482,14 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       if (pin === undefined || ![pin.mergeBase, pin.head].includes(commit) || path === "") {
         return c.text("not found", 404);
       }
+      // and only the files the diff touches: the new path at the head, the old one at the base
+      const range = [pin.mergeBase, pin.head];
+      const files = parseNumstat(
+        await runGit(deps, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
+      );
+      const atCommit = (f: PullRequestFile) =>
+        commit === pin.head ? f.path : (f.oldPath ?? f.path);
+      if (!files.some((f) => atCommit(f) === path)) return c.text("not found", 404);
       const shown = await deps.gitExec("git", ["show", `${commit}:${path}`], found.entry.folder);
       return shown.code === 0 ? c.text(shown.stdout) : c.text("not found", 404);
     })
@@ -521,7 +529,15 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const comment = unwrap(
         await target.host.reply(target.place.url, commentId, parsed.data.body),
       );
-      await logEvent(deps, target.page, repliedEvent(target.place, byPoster(target, comment)));
+      // The thread is found by the comment replied to; a failed read is not unwrapped, since the
+      // reply is already on GitHub, and logs it with no place.
+      const discussion = await target.host.discussion(target.place.url);
+      const thread = discussion.ok
+        ? discussion.value.threads.find((t) => t.comments.some((m) => m.id === commentId))
+        : undefined;
+      const anchor = thread === undefined ? undefined : anchorThread(target.place.repo, thread);
+      const replied = repliedEvent(target.place, byPoster(target, comment), anchor);
+      await logEvent(deps, target.page, replied);
       return c.json({ comment }, 201);
     })
     .post("/runs/:id/pull-requests/:repo/comments", async (c) => {
@@ -539,6 +555,9 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const parsed = ResolveSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.text("invalid resolve", 400);
       const { resolved } = parsed.data;
-      unwrap(await target.host.setResolved(c.req.param("threadId"), resolved));
+      const threadId = c.req.param("threadId");
+      const discussion = unwrap(await target.host.discussion(target.place.url));
+      if (!discussion.threads.some((t) => t.id === threadId)) return c.text("not found", 404);
+      unwrap(await target.host.setResolved(threadId, resolved));
       return c.json({ resolved });
     });

@@ -306,11 +306,15 @@ export const ALPHA_A_TS = Array.from(
 );
 
 // The alpha repository the PR tests share: feat changes line 20 of src/a.ts and adds a line,
-// renames docs/x.md to docs/y.md, and adds a Ruby file.
+// renames docs/x.md to docs/y.md, and adds a Ruby file; README.md it leaves alone.
 export const alphaOrigin = () =>
   gitOrigin(
     "alpha",
-    { "src/a.ts": `${ALPHA_A_TS.join("\n")}\n`, "docs/x.md": "# Notes\n\nSame text, moved.\n" },
+    {
+      "src/a.ts": `${ALPHA_A_TS.join("\n")}\n`,
+      "docs/x.md": "# Notes\n\nSame text, moved.\n",
+      "README.md": "# Alpha\n",
+    },
     {
       "src/a.ts": `${[...ALPHA_A_TS.map((line, i) => (i === 19 ? "export const line20 = 2000;" : line)), "export const added = 1;"].join("\n")}\n`,
       "docs/x.md": null,
