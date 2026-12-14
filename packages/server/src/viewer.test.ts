@@ -1200,6 +1200,34 @@ describe("shared page script", () => {
       }
     });
 
+    test("deleting a run that finished since the page loaded goes on to DELETE after stop answers 409 not-live, but stops at 404", async () => {
+      const shared = await import("./page-shared.ts");
+      const answering = (stop: Response) => {
+        const asked: string[] = [];
+        globalThis.fetch = (async (input: string, init?: RequestInit) => {
+          asked.push(`${init?.method ?? "GET"} ${input}`);
+          return input.endsWith("/stop") ? stop : new Response("{}", { status: 200 });
+        }) as unknown as typeof fetch;
+        return asked;
+      };
+      const notLive = {
+        error: {
+          code: "conflict",
+          message: "run demo is completed; only a run still going can be stopped",
+        },
+      };
+
+      const finished = answering(Response.json(notLive, { status: 409 }));
+      expect((await shared.deleteRunRequest("r-1", "running")).status).toBe(200);
+      expect(finished).toEqual(["POST /api/runs/r-1/stop", "DELETE /api/runs/r-1"]);
+
+      const missing = answering(
+        Response.json({ error: { code: "not-found", message: "no" } }, { status: 404 }),
+      );
+      expect((await shared.deleteRunRequest("r-1", "running")).status).toBe(404);
+      expect(missing).toEqual(["POST /api/runs/r-1/stop"]);
+    });
+
     test("a stream that fails asks /api/me and goes to /login only when it answers 401", async () => {
       const shared = await import("./page-shared.ts");
 

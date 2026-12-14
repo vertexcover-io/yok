@@ -2780,6 +2780,270 @@ describe("resume and retry buttons in a browser", () => {
   }, 30000);
 });
 
+describe("stop and delete in a browser", () => {
+  // The copy of the workflow orchestrate init keeps in the run folder: one exec node, two.
+  const RUN_WORKFLOW =
+    'name: ok\nnodes:\n  - { id: two, type: exec, runtime: sh, script: "exit 1", input: {} }\n';
+  const TWO_STARTED = {
+    two: {
+      nodeRunId: "nr-two",
+      nodeType: "exec",
+      status: "running",
+      startedAt: "2026-01-01T00:00:03.000Z",
+      completedAt: null,
+      artifacts: [],
+    },
+  } as const;
+
+  type Env = Readonly<{
+    storage: IStorage;
+    origin: string;
+    // every /api request, as "METHOD /api/path", in the order the server saw them
+    requests: string[];
+    killed: string[];
+  }>;
+  type Seeded = Readonly<{ id: string; name: string | null; status?: State["status"] }>;
+
+  const open: (() => Promise<void>)[] = [];
+  afterEach(async () => {
+    for (const stop of open.splice(0)) await stop();
+  });
+
+  const runOf = (cwd: string, { id, name }: Seeded): WorkflowRun => ({
+    id,
+    project: "demo",
+    workflow: "w",
+    workflowPath: "/w.yaml",
+    inputs: {},
+    cwd,
+    sessions: name === null ? [] : [{ agent: "claude", sessionId: `s-${id}` }],
+    name,
+    terminal: name === null ? null : `t-${id}`,
+    config: null,
+    tiers: null,
+    createdAt: name === null ? new Date().toISOString() : "2026-01-01T00:00:00.000Z",
+  });
+
+  // A named running run has node two open; ALIVE names the runs whose pane is up until killed.
+  const start = async (runs: readonly Seeded[], alive: readonly string[]): Promise<Env> => {
+    const storage = memoryStorage();
+    const cwd = tempDir();
+    execFileSync("git", ["init", "-q"], { cwd });
+    for (const seeded of runs) {
+      const run = runOf(cwd, seeded);
+      if (seeded.name === null) {
+        await seedRun(storage, run);
+        continue;
+      }
+      const runDir = join(cwd, ".yok", seeded.name);
+      mkdirSync(runDir, { recursive: true });
+      writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+      const status = seeded.status ?? "running";
+      const nodeRuns = status === "running" ? TWO_STARTED : {};
+      const state = { ...seedState(runDir, nodeRuns), runId: run.id, runName: seeded.name };
+      await seedRun(storage, run, { ...state, status });
+    }
+    const fake = fakeHost("");
+    const host = {
+      ...fake.host,
+      find: (name: string) => ({
+        ...fake.host.find(name),
+        isAlive: async () => alive.some((id) => name === `t-${id}`) && !fake.killed.includes(name),
+      }),
+    };
+    const requests: string[] = [];
+    const api = createApi({
+      providerFor: () => claudeOver(host),
+      host,
+      log: noopLogger,
+      home: tempDir(),
+      storage,
+      sessions: memorySessionStore(),
+      publicOrigin: "http://localhost:1",
+      pid: 1,
+      version: "test",
+      startedAt: 0,
+      stopping: new AbortController().signal,
+      now: () => new Date(),
+      git: createGit(),
+      checkCheckout: async () => {
+        throw new Error("unused");
+      },
+    });
+    const app = new Hono()
+      .use("/api/*", async (c, next) => {
+        requests.push(`${c.req.method} ${c.req.path}`);
+        await next();
+      })
+      .route("/api", api)
+      .route(
+        "/",
+        viewerRoutes({
+          providerFor: () => claudeOver(host),
+          host,
+          home: QUESTION_HOME,
+          log: noopLogger,
+          now: () => new Date(),
+          storage,
+          sessions: memorySessionStore(),
+          stopping: new AbortController().signal,
+          openInEditor: () => ({ ok: true, value: null }),
+        }),
+      );
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: app.fetch });
+    open.push(async () => {
+      await server.stop(true);
+      await storage.close();
+    });
+    return { storage, origin: `http://localhost:${server.port}`, requests, killed: fake.killed };
+  };
+
+  const openRun = async (env: Env, id: string): Promise<void> => {
+    await page.goto(`${env.origin}/runs/${id}`);
+    await until("document.querySelector('#pillText').textContent !== 'Agent starting'", 10_000);
+    await until("!!document.querySelector('#runSummary').textContent");
+  };
+
+  const shown = async (id: string): Promise<boolean> =>
+    !(await evaluate(`document.querySelector('#${id}').hidden`));
+
+  const summaryStatus =
+    "[...document.querySelectorAll('#runSummary > div')].find((cell) => cell.querySelector('.k')?.textContent === 'status')?.querySelector('.v')?.textContent";
+
+  const refusal = (name: string) => ({
+    status: 409,
+    contentType: "application/json",
+    body: JSON.stringify({
+      error: {
+        code: "conflict",
+        message: `run ${name} is completed; only a run still going can be stopped`,
+      },
+    }),
+  });
+
+  test("SC9707 (a): Stop, confirmed, ends running run demo: the pane is killed and the page shows it cancelled with Resume and Delete", async () => {
+    const env = await start([{ id: "r1", name: "demo" }], ["r1"]);
+    await openRun(env, "r1");
+    expect({
+      stop: await shown("stopBtn"),
+      delete: await shown("deleteBtn"),
+      resume: await shown("resumeBtn"),
+    }).toEqual({ stop: true, delete: true, resume: false });
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.click("#stopBtn");
+
+    await until("document.querySelector('#toast').textContent === 'Run stopped'");
+    await until(`${summaryStatus} === 'cancelled'`, 10_000);
+    await until("!document.querySelector('#resumeBtn').hidden", 10_000);
+    expect({
+      stop: await shown("stopBtn"),
+      delete: await shown("deleteBtn"),
+      resume: await shown("resumeBtn"),
+    }).toEqual({ stop: false, delete: true, resume: true });
+    expect(env.killed).toEqual(["t-r1"]);
+  }, 30000);
+
+  test("SC9707 (b): Stop, dismissed, sends no stop and running run demo stays running", async () => {
+    const env = await start([{ id: "r1", name: "demo" }], ["r1"]);
+    await openRun(env, "r1");
+
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await page.click("#stopBtn");
+    await Bun.sleep(1500);
+
+    expect(env.requests).not.toContain("POST /api/runs/r1/stop");
+    expect(await evaluate(summaryStatus)).toBe("running");
+    expect(env.killed).toEqual([]);
+  }, 30000);
+
+  test("SC9708 (a): Delete, confirmed, removes completed run done and lands on the runs list without it", async () => {
+    const env = await start([{ id: "r2", name: "done", status: "completed" }], []);
+    await openRun(env, "r2");
+    expect(await shown("stopBtn")).toBe(false);
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.click("#deleteBtn");
+
+    await page.waitForURL(`${env.origin}/`);
+    await until("!document.querySelector('#list .empty')?.textContent.startsWith('Loading')");
+    expect(await evaluate("!!document.querySelector('#list a[href=\"/runs/r2\"]')")).toBe(false);
+    expect(await env.storage.runs.findRun("r2")).toBeUndefined();
+  }, 30000);
+
+  test("SC9708 (b): a refused Stop shows the server's message in the page's error bar", async () => {
+    const env = await start([{ id: "r1", name: "demo" }], ["r1"]);
+    await page.route("**/api/runs/r1/stop", (route) => route.fulfill(refusal("demo")));
+    await openRun(env, "r1");
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.click("#stopBtn");
+
+    await until("!document.querySelector('#relaunchError').hidden");
+    expect(await evaluate("document.querySelector('#relaunchErrorText').textContent")).toBe(
+      "run demo is completed; only a run still going can be stopped",
+    );
+  }, 30000);
+
+  test("SC9709: the runs list offers stop and delete by status, and deleting a running run stops then removes it", async () => {
+    const env = await start(
+      [
+        { id: "r1", name: "demo" },
+        { id: "r2", name: "done", status: "completed" },
+        { id: "r3", name: null },
+        { id: "r4", name: "other" },
+      ],
+      ["r1", "r4"],
+    );
+    await page.route("**/api/runs/r4/stop", (route) => route.fulfill(refusal("r4")));
+    const alerts: string[] = [];
+    page.on("dialog", (dialog) => {
+      if (dialog.type() === "alert") alerts.push(dialog.message());
+      return dialog.accept();
+    });
+    const item = (id: string) =>
+      `document.querySelector('#list a[href="/runs/${id}"]')?.closest('.item')`;
+    const acts = (id: string) =>
+      evaluate(
+        `[...(${item(id)}?.querySelectorAll('[data-act]') ?? [])].map((b) => b.dataset.act)`,
+      );
+    const clickAct = (id: string, act: string) =>
+      page.click(`#list .item:has(a[href="/runs/${id}"]) [data-act="${act}"]`);
+    await page.goto(`${env.origin}/`);
+    await until(`!!${item("r4")}`);
+
+    // O22
+    expect({
+      r1: await acts("r1"),
+      r2: await acts("r2"),
+      r3: await acts("r3"),
+    }).toEqual({ r1: ["stop", "delete"], r2: ["delete"], r3: [] });
+
+    // O23
+    await clickAct("r1", "delete");
+    await until(`!${item("r1")}`, 10_000);
+    expect(env.requests.filter((r) => r.includes("/runs/r1"))).toEqual([
+      "POST /api/runs/r1/stop",
+      "DELETE /api/runs/r1",
+    ]);
+    expect(env.killed).toEqual(["t-r1"]);
+    expect(new URL(page.url()).pathname).toBe("/");
+
+    // O24
+    await clickAct("r2", "delete");
+    await until(`!${item("r2")}`, 10_000);
+    expect(await env.storage.runs.findRun("r2")).toBeUndefined();
+
+    // O28
+    await clickAct("r4", "delete");
+    for (let i = 0; i < 50 && alerts.length === 0; i++) await Bun.sleep(100);
+    // stop says r4 finished, so the delete goes on; the server still holds r4, so it refuses
+    expect(alerts).toEqual(["run other is still going; stop it first with yok stop other"]);
+    expect(env.requests).toContain("DELETE /api/runs/r4");
+    expect(await evaluate(`!!${item("r4")}`)).toBe(true);
+  }, 30000);
+});
+
 describe("a shared server's dashboard in a browser", () => {
   const readyCheckout = async () => ({
     env: { ok: true as const, value: {} },

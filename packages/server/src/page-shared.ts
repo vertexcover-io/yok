@@ -36,3 +36,47 @@ export const fetchSignedIn = async (input: string, init?: RequestInit): Promise<
 // fetchSignedIn turns into a trip to /login when the answer is 401.
 export const checkSignedIn = (): Promise<unknown> =>
   fetchSignedIn("/api/me").catch(() => undefined);
+
+// The dashboard statuses a stop applies to: the agent is working, waiting on a person, or gone
+// while the run was still going.
+export const STOPPABLE_STATUSES: ReadonlySet<string> = new Set(["running", "blocked", "gone"]);
+
+// The agent is up in these, so the server refuses to delete the run until it is stopped.
+const isAgentUp = (status: string): boolean => status === "running" || status === "blocked";
+
+export const stopQuestion = (name: string): string =>
+  `Stop run ${name}? Its agent session ends and the run is marked cancelled. Resume brings it back.`;
+
+export const deleteQuestion = (name: string, status: string): string =>
+  isAgentUp(status)
+    ? `Stop and delete run ${name}? Its agent session ends, then its record and .yok folder are removed. This cannot be undone.`
+    : `Delete run ${name}? Its record and .yok folder are removed. This cannot be undone.`;
+
+export const stopRunRequest = (id: string): Promise<Response> =>
+  fetchSignedIn(`/api/runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
+
+// Stop refuses a run that finished since the page loaded; there is nothing left to stop then.
+const isNotLiveRefusal = async (res: Response): Promise<boolean> =>
+  res.status === 409 && (await readErrorMessage(res.clone())).includes("only a run still going");
+
+export const deleteRunRequest = async (id: string, status: string): Promise<Response> => {
+  if (isAgentUp(status)) {
+    const stopped = await stopRunRequest(id);
+    if (!stopped.ok && !(await isNotLiveRefusal(stopped))) return stopped;
+  }
+  return fetchSignedIn(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" });
+};
+
+const messageIn = (body: unknown): string | undefined => {
+  if (typeof body !== "object" || body === null || !("error" in body)) return undefined;
+  const { error } = body;
+  if (typeof error !== "object" || error === null || !("message" in error)) return undefined;
+  return typeof error.message === "string" ? error.message : undefined;
+};
+
+// The API's own message for a refused request, or why there is none.
+export const readErrorMessage = async (res: Response | null): Promise<string> => {
+  if (res === null) return "The server is not reachable.";
+  const body: unknown = await res.json().catch(() => null);
+  return messageIn(body) ?? `The server answered ${res.status}`;
+};
