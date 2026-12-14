@@ -9,7 +9,7 @@ tags: [harness-server, harness-server-to-session, orchestrate-script, event-stor
 
 ## Context and Problem Statement
 
-A person asks about a run's code and artifacts after it ends, but a finished run's own agent is never typed into (0053) and its session may be killed (0031). Someone must answer, for Claude and Codex runs alike.
+A person asks about a run's code and artifacts after it ends, but a finished run's own agent is never typed into and the Stop hook may have closed its session. Someone must answer, for Claude and Codex runs alike.
 
 ## Considered Options
 

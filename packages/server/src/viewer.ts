@@ -331,7 +331,7 @@ const evictOldest = (cache: Map<string, RenderedText>, limit: HtmlCacheLimit): v
 };
 
 // Every message text in a session log as HTML, by entry id, so the Sessions tab shows the agent's
-// and the person's words through the renderer the document pane uses (ADR 0029). A message is
+// and the person's words through the renderer the document pane uses. A message is
 // rendered again only after its text changes or the cache drops it, so a live session's refreshes
 // render only what arrived since the last one.
 export const renderSessionText = (

@@ -37,8 +37,8 @@ const isWaitingForAgent = (c: Comment): boolean => c.audience === "agent" && c.s
 export const readStateOrNull = (storage: IStorage, runId: string): Promise<State | null> =>
   storage.runs.readState(runId).catch(() => null);
 
-// A run has ended when its state says completed, failed or cancelled. A blocked run is still going
-// (ADR 0013), and a run with no readable state counts as going.
+// A run has ended when its state says completed, failed or cancelled. A blocked run is still going,
+// and a run with no readable state counts as going.
 export const hasRunEnded = (state: State | null): boolean =>
   state !== null && !isRunLive(state.status);
 

@@ -4,7 +4,7 @@ date: 2026-10-23
 tags: [harness-server, sdk, triggers]
 ---
 
-# The yok server fires cron triggers itself, from a 15-second tick over `triggers.json`; slept-through slots fire once, never over 6h late
+# The yok server fires cron triggers itself, from a 15-second tick over its stored schedules; slept-through slots fire once, never over 6h late
 
 ## Context and Problem Statement
 
@@ -12,7 +12,7 @@ A workflow can declare a `trigger:` cron schedule and should run unattended at e
 
 ## Considered Options
 
-- The yok server stores the schedules in `YOK_HOME/triggers.json` and asks every 15 seconds which triggers are due
+- The yok server stores the schedules in `yok.db` and asks every 15 seconds which triggers are due
 - The OS fires each trigger: one crontab or launchd entry per trigger that runs `yok trigger fire`
 
 ## Decision Outcome

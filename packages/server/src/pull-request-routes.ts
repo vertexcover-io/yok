@@ -440,7 +440,7 @@ const GITHUB_COMMENT_ID = /^\d+$/;
 // Who a post goes out as: env is laid over the server's own, and is absent for its gh login.
 type Poster = Readonly<{ userId?: string; env?: Record<string, string> }>;
 
-// A gated server posts only with the caller's own token, never its own gh login (ADR 0052); an
+// A gated server posts only with the caller's own token, never its own gh login (ADR 0020); an
 // ungated server is one person's and posts with its gh login. null: the caller has no token.
 const findPoster = (c: Context<{ Variables: Vars }>, gated: boolean): Poster | null => {
   const caller = c.get("caller");

@@ -14,7 +14,7 @@ The ticket asks that each subscriber fire once. Subscribers run from the process
 ## Considered Options
 
 - At-most-once: subscribers run only from the process that newly stored the event; a repeated event id or a crash runs nothing again
-- At-least-once: a cursor in `state.json` plus a catch-up pass that fires every event's unrecorded subscribers
+- At-least-once: a cursor in the run's state plus a catch-up pass that fires every event's unrecorded subscribers
 
 ## Decision Outcome
 
@@ -22,4 +22,4 @@ Chosen: at-most-once, because it needs no cursor and no catch-up process, and a 
 
 ## Consequences
 
-A subscriber can be skipped by a crash and is never retried. Moving to at-least-once later means a cursor in `state.json` and a catch-up step, as the rejected option describes.
+A subscriber can be skipped by a crash and is never retried. Moving to at-least-once later means a cursor in the run's state and a catch-up step, as the rejected option describes.

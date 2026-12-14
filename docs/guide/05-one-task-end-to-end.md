@@ -121,7 +121,7 @@ Then:
 
 1. It mints a run id, `r-` plus eight hex characters, for example `r-1a2b3c4d`.
 2. It adds the run to `yok.db` in [run.ts](../../packages/server/src/run.ts). The name is still `null`. The agent will pick one.
-3. It builds the session's environment at [run.ts:116](../../packages/server/src/run.ts#L116): `YOK_RUN_ID=r-1a2b3c4d`, `YOK_HOME`, and a `PATH` whose first entry is a shim folder, so that plain `yok` inside the session means the same program that launched it. That is [ADR 0012](../adr/0012-skills-call-plain-yok-a-per-program-path-shim-picks-the-program.md).
+3. It builds the session's environment at [run.ts:116](../../packages/server/src/run.ts#L116): `YOK_RUN_ID=r-1a2b3c4d`, `YOK_HOME`, and a `PATH` whose first entry is a shim folder, so that plain `yok` inside the session means the same program that launched it. That is [ADR 0004](../adr/0004-skills-call-plain-yok-a-per-program-path-shim-picks-the-program.md).
 4. It launches Claude in a new tmux session. The launch args, built by [claudeArgs](../../packages/core/src/agents/claude.ts#L122), carry a `--settings` JSON that registers Yok's hooks: SessionStart, Stop, StopFailure, PreToolUse, PostToolUse, and the status line. Every hook is just `yok orchestrate hook …` run as a subprocess.
 5. The first message to Claude is the orchestrate skill with its arguments, from [run.ts:115](../../packages/server/src/run.ts#L115):
 
@@ -205,7 +205,7 @@ For our run the first node is `ticket-fetcher`. It has no dependencies and its i
 
 The shape is [StepReply](../../packages/core/src/runs.ts#L397), built by [buildReply](../../packages/core/src/runs.ts#L568). Notice what is in it: the exact file to read, the exact data to work on, and the exact command to run when finished. The agent does not have to know the workflow, only these cards.
 
-Notice also what is *not* anywhere: a process holding the run in memory. `next` rebuilt everything from files and exited. If the session crashes, gets compacted, or is replaced, the next `next` gives the same answer. That is the decision in [ADR 0002](../adr/0002-session-drives-workflow-step-by-step-through-stateless-orchestrate-commands.md), and it is why a run can survive a laptop reboot.
+Notice also what is *not* anywhere: a process holding the run in memory. `next` rebuilt everything from files and exited. If the session crashes, gets compacted, or is replaced, the next `next` gives the same answer. That is the decision in [ADR 0001](../adr/0001-session-drives-workflow-step-by-step-through-stateless-orchestrate-commands.md), and it is why a run can survive a laptop reboot.
 
 ## Hop 5. The agent does the stage, then `done`
 
@@ -275,7 +275,7 @@ Four nodes do something the others do not.
 
 **`commit` has a `when`.** `"{{ nodes.qa-loop.output.status != 'BLOCKED' }}"`. BLOCKED means qa could not verify at all, so nothing is published. The node is skipped, and because `pr` depends on `commit`, `pr` is skipped too.
 
-**`retro` has `always: true` and `allowFailure: true`.** It runs even when an earlier node failed, so a broken run still gets audited. If retro itself fails, the run's status does not change. That is [ADR 0008](../adr/0008-a-node-marked-always-still-starts-after-an-earlier-failure.md).
+**`retro` has `always: true` and `allowFailure: true`.** It runs even when an earlier node failed, so a broken run still gets audited. If retro itself fails, the run's status does not change.
 
 ## Hop 8. Changing the model between stages
 
@@ -287,7 +287,7 @@ The session is running on one model. So when `next` is about to hand out `design
 { "kind": "model", "nodeId": "design", "model": "claude-opus-5-5", "effort": "high" }
 ```
 
-The skill tells the agent to log `⇄ design: claude-opus-5-5` and end its turn with no other command. Ending the turn fires the Stop hook. The hook sees a pending switch and starts a helper that restarts Claude on the new model with `claude --resume`, keeping the whole conversation. The resumed session receives `/yok:orchestrate --resume add-json-flag-to-doctor` and goes back to `next`, which now hands out `design`. The full design is [ADR 0009](../adr/0009-a-stage-tier-switches-the-live-claude-session-model-between-stages.md).
+The skill tells the agent to log `⇄ design: claude-opus-5-5` and end its turn with no other command. Ending the turn fires the Stop hook. The hook sees a pending switch and starts a helper that restarts Claude on the new model with `claude --resume`, keeping the whole conversation. The resumed session receives `/yok:orchestrate --resume add-json-flag-to-doctor` and goes back to `next`, which now hands out `design`.
 
 Codex does not switch. It runs the whole workflow on its launch model.
 
@@ -352,7 +352,7 @@ Everything above wrote events: `workflow.started`, `workflow.node.started`, `orc
 
 The run's state is never written by hand. [appendRunEvent](../../packages/sdk/src/state.ts) reads the state, folds the event into it with `applyEvent`, then stores the event and the new state in one `yok.db` transaction. The transaction lands only if no other process stored an event since the read; otherwise it reads again and retries. Fold the events again and you get the same state. The reverse is not true.
 
-Right after an event is stored, its **subscribers** run. A subscriber is a function or shell command your config or workflow attaches to an event type. The built-in Slack notifier is one. Subscribers only observe. None of them can stop or change the run. That is [ADR 0005](../adr/0005-a-subscriber-is-a-module-export-or-shell-command-from-config-and-workflow.md) and [ADR 0006](../adr/0006-the-sdk-calls-an-events-subscribers-right-after-storing-it.md).
+Right after an event is stored, its **subscribers** run. A subscriber is a function or shell command your config or workflow attaches to an event type. The built-in Slack notifier is one. Subscribers only observe. None of them can stop or change the run.
 
 The first eight events of our run, trimmed:
 

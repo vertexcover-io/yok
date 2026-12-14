@@ -13,8 +13,8 @@ tags: [workflow-engine, orchestrate-script, event-store]
 
 ## Considered Options
 
-- Stateless orchestrate commands: `bun run orchestrate next` decides the next step from `workflow.yaml` and `state.json` and writes the node events itself; `exec` and `done` record how a step ended
-- A long-running engine on the harness server that keeps the run in memory and pushes each step to the session
+- Stateless orchestrate commands: `yok orchestrate next` decides the next step from the workflow and the run's saved state and writes the node events itself; `exec` and `done` record how a step ended
+- A long-running engine on the yok server that keeps the run in memory and pushes each step to the session
 - Keep `runWorkflow` and let the session only start and watch it
 
 ## Decision Outcome
@@ -23,4 +23,4 @@ Chosen: stateless orchestrate commands, because every decision is recomputed fro
 
 ## Consequences
 
-Node events carry input, output and placement (`parentNodeRunId`, `iteration`, `branch`), and `runWorkflow` and `decideNext` must keep the same workflow semantics. Skills write run events without the server, which supersedes ADR 0001.
+Node events carry input, output and placement (`parentNodeRunId`, `iteration`, `branch`). Skills write run events without the server.

@@ -9,7 +9,7 @@ tags: [orchestrate-script, harness-server-to-session, agent-plugin]
 
 ## Context and Problem Statement
 
-The design and planning stages asked for approval with an `AskUserQuestion` menu. The server types viewer comments only into an empty input box (ADR 0004), and an open menu hides it, so comments waited unanswered until the user picked an option.
+The design and planning stages asked for approval with an `AskUserQuestion` menu. The server types viewer comments only into an empty input box, and an open menu hides it, so comments waited unanswered until the user picked an option.
 
 ## Considered Options
 

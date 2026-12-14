@@ -29,7 +29,7 @@ export const MAX_PENDING_DEVICE_REQUESTS = 100;
 // No vowels and no look-alikes, so a code read off a terminal is typed back without doubt.
 const USER_CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 // One grant: who the person is, push and pull on every repo they can reach, and pushes that
-// change workflow files, which GitHub refuses without `workflow` (ADR 0041).
+// change workflow files, which GitHub refuses without `workflow` (ADR 0011).
 // read:org lets /user/orgs list private memberships, which GITHUB_ORGS is checked against.
 const GITHUB_SCOPE = "repo workflow read:user user:email read:org";
 

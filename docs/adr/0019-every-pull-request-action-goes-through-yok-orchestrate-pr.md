@@ -19,7 +19,7 @@ Skills and scripts called GitHub's `gh` directly for every pull request action, 
 
 ## Decision Outcome
 
-Chosen: one orchestrate command over a pull-requests module, because it keeps every skill host-unaware, following 0002's rule that a skill's actions are orchestrate commands, and Bitbucket needs no new install (the binary's own `fetch`, per 0010). Per-skill branching puts both hosts' logic in seven call sites and in skill prose; `twg` needs its own login and Rovo credits. The config's `gitHost: github | bitbucket`, default `github`, picks the implementation.
+Chosen: one orchestrate command over a pull-requests module, because it keeps every skill host-unaware, following 0001's rule that a skill's actions are orchestrate commands, and Bitbucket needs no new install (the binary's own `fetch`, per 0003). Per-skill branching puts both hosts' logic in seven call sites and in skill prose; `twg` needs its own login and Rovo credits. The config's `gitHost: github | bitbucket`, default `github`, picks the implementation.
 
 ## Consequences
 

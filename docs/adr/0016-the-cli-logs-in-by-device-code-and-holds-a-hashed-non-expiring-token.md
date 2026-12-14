@@ -9,7 +9,7 @@ tags: [harness-cli, harness-server, identity, cli-to-server]
 
 ## Context and Problem Statement
 
-The CLI saved Caddy's shared password and sent it as a Basic header. With a per-person caller check (0045) it needs a credential that names one person, is made without typing a secret into a terminal, and can be taken back from one machine without touching the rest.
+The CLI saved Caddy's shared password and sent it as a Basic header. With a per-person caller check (0014) it needs a credential that names one person, is made without typing a secret into a terminal, and can be taken back from one machine without touching the rest.
 
 ## Considered Options
 
@@ -24,4 +24,4 @@ Chosen: the device code with hashed, non-expiring tokens, because it works on a 
 
 ## Consequences
 
-A leaked token works until revoked, and nothing but a refused sign-in (0046) or a revoke removes it. The CLI saves `YOK_SERVER_URL` and `YOK_SERVER_TOKEN` to `~/.yok/.env` with mode 0600 and removes the old password keys; the Basic-auth code is gone, and the old password is refused with a line telling the person to run `yok login --server URL`. CI holds a token created in `/settings` as the `YOK_TOKEN` secret.
+A leaked token works until revoked, and nothing but a refused sign-in (0015) or a revoke removes it. The CLI saves `YOK_SERVER_URL` and `YOK_SERVER_TOKEN` to `~/.yok/.env` with mode 0600 and removes the old password keys; the Basic-auth code is gone, and the old password is refused with a line telling the person to run `yok login --server URL`. CI holds a token created in `/settings` as the `YOK_TOKEN` secret.

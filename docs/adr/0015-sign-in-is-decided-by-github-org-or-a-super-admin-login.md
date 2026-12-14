@@ -9,7 +9,7 @@ tags: [harness-server, identity, github-connector]
 
 ## Context and Problem Statement
 
-With Caddy's password gone (0045), a gated server needs its own rule for who may become a yok user. Anyone with a GitHub account can finish the OAuth flow, so the rule must run at sign-in, and the team already lives in a GitHub org.
+With Caddy's password gone (0014), a gated server needs its own rule for who may become a yok user. Anyone with a GitHub account can finish the OAuth flow, so the rule must run at sign-in, and the team already lives in a GitHub org.
 
 ## Considered Options
 
@@ -23,4 +23,4 @@ Chosen: org membership plus a super-admin list, because the team is already an o
 
 ## Consequences
 
-Access is decided only at sign-in, so a person removed from the org keeps their 30-day session cookie, and their tokens (which never expire, 0047), until they next try to sign in or someone revokes the tokens in `/settings`; cutting someone off earlier is out of scope. That `/user/orgs` lists private memberships only with `read:org` comes from GitHub's documentation and was not tested against GitHub. An org that restricts OAuth apps must approve this one, as 0041 already notes.
+Access is decided only at sign-in, so a person removed from the org keeps their 30-day session cookie, and their tokens (which never expire, 0016), until they next try to sign in or someone revokes the tokens in `/settings`; cutting someone off earlier is out of scope. That `/user/orgs` lists private memberships only with `read:org` comes from GitHub's documentation and was not tested against GitHub. An org that restricts OAuth apps must approve this one, as 0011 already notes.
