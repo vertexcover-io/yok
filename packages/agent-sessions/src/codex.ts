@@ -700,7 +700,10 @@ export const readCodex = async (
           : {}),
         cwd: main.cwd,
         startedAt: new Date(main.createdAt * 1000).toISOString(),
-        lastMessageAt: new Date(main.updatedAt * 1000).toISOString(),
+        // a subagent's write leaves the main thread's updatedAt alone, so the newest thread counts
+        lastMessageAt: new Date(
+          Math.max(...reads.map((read) => read.thread.updatedAt)) * 1000,
+        ).toISOString(),
         ...(main.model ? { model: main.model } : {}),
       },
       ...toRows(

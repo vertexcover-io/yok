@@ -37,8 +37,9 @@ export const PI_WRITE_TOOLS: ReadonlySet<string> = new Set(["edit", "write"]);
 // calls, so the guards and the answer notice see them as they see Claude's AskUserQuestion.
 export const PI_QUESTION_TOOL = "ask_user_question";
 
-// The yok plugin root: the repo in a dev run, the clone `yok plugin install --agent pi` made for
-// this version in a release. pi gets its extension and every skill under skills/ at launch.
+// The yok plugin root: devPluginDir's folder linking to the repo in a dev run, the clone
+// `yok plugin install --agent pi` made for this version in a release. pi gets its extension and
+// every skill under skills/ at launch.
 export const piPluginRoot = (env: NodeJS.ProcessEnv, devDir: string | undefined): string =>
   devDir ?? piPluginDir(env, VERSION);
 

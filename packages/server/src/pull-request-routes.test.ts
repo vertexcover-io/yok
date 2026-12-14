@@ -13,7 +13,7 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { emitRunEvent, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
-import { appendRunEvent, memoryStorage } from "@yok/sdk/internal";
+import { appendRunEvent, memorySessionStore, memoryStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import type { Vars } from "./api.ts";
 import {
@@ -73,6 +73,7 @@ const buildApp = (
     providerFor: () => claudeOver(host),
     host,
     home: QUESTION_HOME,
+    sessions: memorySessionStore(),
     now: () => new Date(),
     storage,
     stopping: new AbortController().signal,
@@ -850,6 +851,7 @@ describe("posting to GitHub", () => {
       providerFor: () => claudeOver(host),
       host,
       home: QUESTION_HOME,
+      sessions: memorySessionStore(),
       now: () => new Date(),
       storage,
       stopping: new AbortController().signal,
