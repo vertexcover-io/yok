@@ -615,10 +615,12 @@ const showPullRequest = async (
   const shown = (await res.json()) as PullRequestView;
   if (load !== loads) return;
   const diffStyle = localStorage.getItem(DIFF_STYLE_KEY) === "unified" ? "unified" : "split";
+  const hasDiff = shown.checkout && shown.mergeBase !== null;
   const threads = createThreadsView({
     runId,
     repo: entry.repo,
     head: shown.head,
+    hasDiff,
     unchanged: new Set(shown.unchangedQuestions),
     root,
     toggle: iconButton("comments", "Hide comments in code"),
@@ -642,7 +644,7 @@ const showPullRequest = async (
   const files = el("nav", "pr-files", el("div", "side-label", "Files changed"), tree);
   const layout = el("div", "pr-layout", files, content, threads.panel);
   root.replaceChildren(drawToolbar(tab, entries, layout), layout);
-  if (!shown.checkout || shown.mergeBase === null) {
+  if (!hasDiff || shown.mergeBase === null) {
     diffs.append(
       el("p", "empty", `The checkout of ${entry.repo} is gone, so its changes cannot be shown.`),
     );

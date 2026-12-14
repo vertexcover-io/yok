@@ -25,6 +25,8 @@ export type ThreadsView = {
   readonly repo: string;
   // the PR head the diff on screen was drawn from
   readonly head: string;
+  // false with no checkout to diff: no line or file header to hang a thread on
+  readonly hasDiff: boolean;
   // the questions asked on an earlier commit whose code the server found unchanged at this head
   readonly unchanged: ReadonlySet<string>;
   readonly root: HTMLElement;
@@ -346,15 +348,22 @@ const drawCommentCard = (view: ThreadsView, comment: ShownComment | ShownReview)
   );
 };
 
-const drawOutdatedCard = (view: ThreadsView, thread: ShownThread): HTMLElement => {
-  const code = thread.diffHunk === "" ? [] : [el("pre", "snippet", thread.diffHunk)];
-  return drawThreadCard(
+const snippetOf = (thread: ShownThread): HTMLElement[] =>
+  thread.diffHunk === "" ? [] : [el("pre", "snippet", thread.diffHunk)];
+
+const drawOutdatedCard = (view: ThreadsView, thread: ShownThread): HTMLElement =>
+  drawThreadCard(
     view,
     thread,
     `${placeLabel(thread)} · commit ${thread.originalCommit.slice(0, 7)}`,
-    code,
+    snippetOf(thread),
   );
-};
+
+// With no diff, a current thread names its place and shows GitHub's snippet of the code instead.
+const drawPlacedCard = (view: ThreadsView, thread: ShownThread): HTMLElement =>
+  view.hasDiff
+    ? drawCurrentCard(view, thread)
+    : drawThreadCard(view, thread, placeLabel(thread), snippetOf(thread));
 
 // The same rule as viewer.html's authorName: an entry with no user id comes from an ungated server.
 const questionAuthor = (entry: AgentQuestion["thread"][number]): string => {
@@ -594,14 +603,15 @@ export const drawThreads = (view: ThreadsView): void => {
     (comment) => [comment.id, drawCommentCard(view, comment)] as const,
   );
   const current = placed.current.map(
-    (thread) => [thread.id, drawCurrentCard(view, thread)] as const,
+    (thread) => [thread.id, drawPlacedCard(view, thread)] as const,
   );
   // A question's id (c3) never collides with GitHub's ids, which are numbers or node ids.
   const questions = placeQuestions(agentComments, view);
   const asked = questions.current.map((q) => [q.id, drawQuestionCard(view, q, false)] as const);
   view.cards.clear();
   for (const [id, card] of [...overall, ...current, ...asked]) view.cards.set(id, card);
-  view.prSlot.replaceChildren(...overall.map(([, card]) => card));
+  const loose = view.hasDiff ? [] : current;
+  view.prSlot.replaceChildren(...[...overall, ...loose].map(([, card]) => card));
   for (const [path, slot] of view.fileSlots) {
     const onFile = [...(placed.files.get(path) ?? []), ...(questions.files.get(path) ?? [])];
     slot.replaceChildren(...onFile.flatMap(({ id }) => view.cards.get(id) ?? []));
@@ -636,6 +646,7 @@ export const createThreadsView = (
     runId: string;
     repo: string;
     head: string;
+    hasDiff: boolean;
     unchanged: ReadonlySet<string>;
     root: HTMLElement;
     toggle: HTMLButtonElement;
