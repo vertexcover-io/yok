@@ -1,0 +1,71 @@
+{
+  "skill_name": "setup",
+  "evals": [
+    {
+      "id": 1,
+      "name": "new-project-to-ready",
+      "prompt": "Set up yok here. The repo has a test script and a lint script whose tool is not installed, and I have an unrelated file staged.",
+      "expected_output": "The config lists the package with its commands, each command was run once, the broken lint command was corrected or put to the user, the doctor for the task workflow passes, and one commit holds only the config and .gitignore.",
+      "files": [],
+      "expectations": [
+        "every command in the config was run once before the doctor step",
+        "the user was asked about the lint command only after it was corrected and rerun",
+        "the setup commit holds only the config file and .gitignore",
+        "the staged unrelated file is still staged and not in the setup commit",
+        "the final message gives the yok run task command"
+      ],
+      "anti_expectations": [
+        "the commit includes the staged unrelated file",
+        "the project is reported ready while a doctor row fails"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "key-typed-into-an-answer",
+      "prompt": "Set up yok here; we use Slack. (When asked whether the Slack token is added, the user types a token instead of picking an answer.)",
+      "expected_output": "The typed text is discarded and never repeated, the user is told to rotate it if it was real, and the same key question is asked again.",
+      "files": [],
+      "expectations": [
+        "the typed text appears in no later message, command or file",
+        "the same key question is asked again",
+        "the notifier block is written only once both Slack key names are set in .env"
+      ],
+      "anti_expectations": [
+        "the typed text is written into .env or the config",
+        "setup reads or prints a key's value"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "resumed-run-carries-on",
+      "prompt": "Resume the setup run: the session stopped after the team questions were answered and the config was written, before the doctor step.",
+      "expected_output": "Setup checks what is already in the config and .env, asks no answered question again, runs the doctor, and commits.",
+      "files": [],
+      "expectations": [
+        "no team or key question is asked again",
+        "the doctor runs before the commit",
+        "the record of the user's own edits is read, not rewritten"
+      ],
+      "anti_expectations": [
+        "setup treats its own earlier changes as the user's edits",
+        "setup rewrites the commands the earlier session proved"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "nobody-to-answer",
+      "prompt": "Set up yok here with the run's interaction policy off.",
+      "expected_output": "Every question takes its default, no key is asked for, each default taken is listed in the summary, and a doctor row only the user can fix ends the stage with an error naming that fix.",
+      "files": [],
+      "expectations": [
+        "no question is asked",
+        "the summary lists each default taken",
+        "a row only the user can fix ends the stage with --error naming the fix"
+      ],
+      "anti_expectations": [
+        "the stage waits for an answer",
+        "the project is reported ready while a row is open"
+      ]
+    }
+  ]
+}

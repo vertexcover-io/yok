@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Notifier, runDirOf, type Samskara, TEST_AUDIT_METRICS } from "@yok/sdk";
 import { noProjectConfig } from "../stage.ts";
 import { compileWorkflow, readWorkflowFile, runStageDirs } from "./compile.ts";
@@ -862,6 +862,21 @@ describe("compile with stages", () => {
     );
   });
 
+  test("the tools a stage requires join the plan's doctor checks, once however many nodes run it", async () => {
+    const project = mkdtempSync(join(tmpdir(), "wf-requires-"));
+    const tool = "{ check: binary, key: some-tool, fix: install some-tool }";
+    writeStages(join(project, "stages"), { producer: { requires: `[${tool}]` } });
+    const path = join(project, "workflow.yml");
+    writeFileSync(
+      path,
+      workflow(`${stageNode("a", "stages/producer")}${stageNode("b", "stages/producer")}`),
+    );
+
+    const plan = await compileWorkflow(path, { cwd: project });
+
+    expect(plan.doctor).toEqual([{ check: "binary", key: "some-tool", fix: "install some-tool" }]);
+  });
+
   test("a stage cannot override its own output schema in the workflow node", async () => {
     const error = await stagesRejection(
       workflow(
@@ -1245,6 +1260,28 @@ describe("the shipped quick workflow", () => {
   });
 });
 
+describe("the shipped setup workflow", () => {
+  const SETUP_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "setup.yaml");
+
+  test("SC4: compiles to one node, setup on the setup stage, with the Slack notifier off", async () => {
+    const plan = await compileWorkflow(SETUP_WORKFLOW);
+
+    expect(plan.nodes).toHaveLength(1);
+    expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
+    expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
+    expect(plan.doctor).toEqual([]);
+  });
+
+  test("its Codex twin runs the same setup stage on Codex, with the Slack notifier off", async () => {
+    const plan = await compileWorkflow(join(dirname(SETUP_WORKFLOW), "setup-codex.yaml"));
+
+    expect(plan.agent).toBe("codex");
+    expect(plan.nodes).toHaveLength(1);
+    expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
+    expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
+  });
+});
+
 describe("the shipped skill workflow", () => {
   const SKILL_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "skill.yaml");
 
@@ -1314,12 +1351,16 @@ describe("the shipped skill workflow", () => {
 });
 
 describe("the shipped task workflow", () => {
-  test("declares bun as its doctor check, and no ticket key", async () => {
+  test("checks bun, and the browser and video tools its qa stage requires, and no ticket key", async () => {
     const plan = await compileWorkflow(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
     );
 
-    expect(plan.doctor.map((d) => `${d.check}:${d.key}`)).toEqual(["binary:bun"]);
+    expect(plan.doctor.map((d) => `${d.check}:${d.key}`)).toEqual([
+      "binary:bun",
+      "binary:agent-browser",
+      "binary:ffmpeg",
+    ]);
   });
 
   test("runs learn after planning, before the compact, and a learn failure never stops the run", async () => {
@@ -1384,7 +1425,11 @@ describe("the shipped pr-fix workflow", () => {
 
     expect(plan.inputs).toMatchObject({ pr: { default: "" }, prompt: { required: true } });
     expect(plan.inputs.pr).not.toHaveProperty("required", true);
-    expect(plan.doctor.map((d) => `${d.check}:${d.key}`)).toEqual(["binary:bun"]);
+    expect(plan.doctor.map((d) => `${d.check}:${d.key}`)).toEqual([
+      "binary:bun",
+      "binary:agent-browser",
+      "binary:ffmpeg",
+    ]);
     expect(plan.nodes.find((node) => node.id === "design")?.dependsOn).toEqual([
       "resolve-conflicts",
     ]);

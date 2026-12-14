@@ -10,6 +10,7 @@ export type DemoStage = Readonly<{
   mode?: string;
   references?: string;
   summary?: string;
+  requires?: string;
 }>;
 
 // Functions the demo stages name as verifiers; `args.file` makes `record` write what it was given.
@@ -39,7 +40,8 @@ export const writeStages = (dir: string, stages: Readonly<Record<string, DemoSta
   );
   writeFileSync(join(dir, "verifiers.ts"), VERIFIERS_MODULE);
   for (const [name, stage] of Object.entries(stages)) {
-    const { consumes, produces, verifiers, variables, references, tier, mode, summary } = stage;
+    const { consumes, produces, verifiers, variables, references, tier, mode, summary, requires } =
+      stage;
     mkdirSync(join(dir, name), { recursive: true });
     const lines = [
       "---",
@@ -56,6 +58,7 @@ export const writeStages = (dir: string, stages: Readonly<Record<string, DemoSta
       ...(verifiers === undefined ? [] : [`verifiers: ${verifiers}`]),
       ...(variables === undefined ? [] : [`variables: ${variables}`]),
       ...(references === undefined ? [] : [`references: ${references}`]),
+      ...(requires === undefined ? [] : [`requires: ${requires}`]),
       "protocols: []",
       "scopes: []",
       "---",

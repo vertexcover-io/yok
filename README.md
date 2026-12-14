@@ -48,7 +48,7 @@ Yok runs on macOS and Linux, arm64 and x64. The `yok` binary has no runtime of i
 | tmux 3.3 or newer | every agent session lives in a tmux window | `brew install tmux` | `sudo apt install tmux` on Ubuntu 24.04 or newer; 22.04 ships 3.2a, so build from source there |
 | Bun | the scripts the `task` workflow's skills run | `brew install oven-sh/bun/bun` | `curl -fsSL https://bun.sh/install \| bash` |
 | jq, curl | shell steps inside skills | `brew install jq curl` | `sudo apt install jq curl` |
-| ffmpeg, agent-browser | the QA stage films proof of the feature | `brew install ffmpeg`, then `npm i -g agent-browser && agent-browser install` | `sudo apt install ffmpeg`, then the same npm commands |
+| ffmpeg, agent-browser | the QA stage films proof of the feature; only workflows with a qa stage need them, and `yok init`'s setup run installs them | `brew install ffmpeg`, then `npm i -g agent-browser && agent-browser install` | `sudo apt install ffmpeg`, then the same npm commands |
 | agent-device (optional) | the QA stage drives iOS and Android apps | `npm i -g agent-device@latest && agent-device doctor` | same |
 
 ## Installation
@@ -88,7 +88,7 @@ yok --version
 yok doctor
 ```
 
-The doctor prints one row per check marked `OK`, `WARN` or `FAIL`, with the first fix step beside each. Fix every `FAIL`. A `WARN` costs you the one stage it unblocks (for example, no `ffmpeg` means no filmed QA proof).
+The doctor prints one row per check marked `OK`, `WARN` or `FAIL`, with the first fix step beside each. Fix every `FAIL`. A `WARN` costs you the one stage it unblocks. `agent-browser` and `ffmpeg` show up only with `--workflow` for a workflow whose qa stage needs them, such as `task`.
 
 ### 3. Codex only: merge the config
 
@@ -120,6 +120,8 @@ The binary and the plugin always ship at the same version, and `yok doctor` and 
 ## Project setup
 
 Do this once per repository.
+
+Run `yok init` in the repository. It writes a starter `orchestrate.config.yaml`, adds `.yok/` and `.worktrees/` to `.gitignore`, and starts a setup run whose agent fills in your packages' commands, runs each one, asks which ticket tracker, chat and git host you use, and runs the doctor until the project is ready. It then commits the config on your current branch. The setup run works on Claude; `yok init --agent codex` runs it on Codex instead, though the `task` workflow the project is readied for still runs on Claude. The steps below are what it does, for doing it by hand.
 
 1. **Add the config.** Create `orchestrate.config.yaml` at the repository root. It names the baseline command, the worktree layout, and each package's typecheck, lint and test commands. This repo's own [orchestrate.config.yaml](./orchestrate.config.yaml) is a working example.
 
@@ -182,7 +184,7 @@ yok view RUN_NAME      # reopen the run's page in the browser
 
 ## Workflows
 
-A workflow is a YAML file of nodes. Yok ships seven, `task`, `quick`, `regression`, `skill`, `pr-fix`, `test-audit`, the weekly unattended test audit, and `test-audit-apply`, which applies the audit fixes people accept. A bare name runs a shipped one, else one from the folder your config's `workflowPath` names; a path, or a name ending in `.yaml` or `.yml`, runs a file from your project. `yok orchestrate workflows` lists them all with their descriptions.
+A workflow is a YAML file of nodes. Yok ships nine, `task`, `quick`, `regression`, `skill`, `pr-fix`, `setup`, which `yok init` starts, `setup-codex`, the same setup on Codex, `test-audit`, the weekly unattended test audit, and `test-audit-apply`, which applies the audit fixes people accept. A bare name runs a shipped one, else one from the folder your config's `workflowPath` names; a path, or a name ending in `.yaml` or `.yml`, runs a file from your project. `yok orchestrate workflows` lists them all with their descriptions.
 
 ### task: the full pipeline
 
@@ -313,6 +315,7 @@ yok run task --prompt "…" --config /tmp/yok-local.yaml
 | Command | What it does |
 |---|---|
 | `yok run WORKFLOW` | Start a run. `--prompt TEXT` (when the workflow takes one), `--name`, `--input KEY=VALUE` (repeatable), `--config FILE`, `--no-attach`, `--no-open` |
+| `yok init` | Set this project up: write a starter config, ignore `.yok/` and `.worktrees/`, and start the setup run that finishes the config and commits it. `--agent claude\|codex`, `--no-attach`, `--no-open` |
 | `yok attach [NAME]` | Attach to a run's agent terminal. `--run-id ID`, `--print` |
 | `yok view [NAME]` | Open a run's page in the browser. `--run-id ID`, `--print` |
 | `yok pack [NAME]` | Zip a run's `.yok/NAME` folder into `.yok/NAME.zip` and print the zip's path. `--run-id ID` |
@@ -360,6 +363,7 @@ Each skill is a folder under `skills/`. In Claude Code every one is a slash comm
 | [ticket-fetcher](./skills/ticket-fetcher/README.md) | Fetches a Linear or Asana ticket into a bundle the other stages read |
 | [create-workspace](./skills/create-workspace/README.md) | Creates the run's branch and worktree |
 | [baseline](./skills/baseline/README.md) | Records the project's checks before any code changes |
+| [setup](./skills/setup/README.md) | Sets a project up for yok: writes and proves the config, asks how the team works, runs the doctor until ready |
 | [writing-style](./skills/writing-style/README.md) | How every document a person reads is written: reports, PR bodies, READMEs |
 | [orchestrate](./skills/orchestrate/README.md) | Drives a run from inside the agent session. The server starts it; you never type it |
 | [run](./skills/run/README.md) | Starts a yok run from inside your session: picks the workflow, builds the inputs, launches `yok run` |
