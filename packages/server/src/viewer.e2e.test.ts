@@ -4536,6 +4536,48 @@ describe("posting on the PR tab in a browser", () => {
     await page.unroute("**/runs/names/comments");
   }, 60000);
 
+  test("SC9: on the PR tab, a teammate's question on a line shows their login and the viewer's own shows You", async () => {
+    seedGitHub();
+    await storage.users.importUser("u3", {
+      name: "Cy",
+      email: "",
+      github: { id: 3, login: "cy" },
+    });
+    const { id: prRow } = (await storage.artifacts.list("asking")).find(
+      (row) => row.type === "pull-request",
+    ) ?? { id: null };
+    const ask = (text: string) =>
+      ({
+        artifactId: prRow,
+        audience: "agent",
+        kind: "comment",
+        text,
+        anchor: {
+          repo: "alpha",
+          path: "src/a.ts",
+          side: "new",
+          startLine: 20,
+          endLine: 20,
+          commit: featSha,
+          snippet: "export const line20 = 2000;",
+        },
+      }) as const;
+    await storage.comments.add("asking", [ask("Who wrote this?")], {
+      userId: "u3",
+      runState: "finished",
+    });
+    await storage.comments.add("asking", [ask("Is it tested?")], {
+      userId: "u1",
+      runState: "finished",
+    });
+    await openTab("asking");
+    const card = (text: string) =>
+      aTs().locator(".card.thread.agent", { hasText: text }).locator(".byline .who").first();
+    await card("Who wrote this?").waitFor();
+    expect(await card("Who wrote this?").textContent()).toBe("cy");
+    expect(await card("Is it tested?").textContent()).toBe("You");
+  }, 60000);
+
   // Last in the suite: it pushes a new head to feat in the origin every test here reads.
   test("SC9418: after a new head commit, a question leaves the diff for the Agent tab's Outdated with the code as asked", async () => {
     seedGitHub();

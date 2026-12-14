@@ -1445,7 +1445,7 @@ function applyComments(body) {
   askRefusal = body.askRefusal;
   you = body.you;
   people = body.people;
-  prModule?.showAgentComments(comments);
+  prModule?.showAgentComments(body);
   refresh();
   renderHead();
 }
@@ -2900,7 +2900,7 @@ function openPullRequest() {
     .then((loaded) => {
       prModule = loaded;
       loaded.setAgentRefusal(askRefusal);
-      loaded.showAgentComments(comments);
+      loaded.showAgentComments({ comments, you, people });
       return loaded.mountPullRequestTab($("#prPane"), runId);
     })
     .catch(() => {

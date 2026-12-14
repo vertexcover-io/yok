@@ -69,6 +69,9 @@ const QUESTION_STATUS: Readonly<Record<Comment["status"], string>> = {
 // The run's comments come from viewer.html's live stream and the refusal from the page, not from
 // GitHub, so they outlive a repository pick; the view on screen redraws when either changes.
 let agentComments: readonly Comment[] = [];
+// you: the viewer's user id, or null with no sign-in; people: each author's name by user id
+let you: string | null = null;
+let people: Readonly<Record<string, string>> = {};
 let agentRefusal: string | null = null;
 let shownView: ThreadsView | null = null;
 
@@ -338,11 +341,15 @@ const drawOutdatedCard = (view: ThreadsView, thread: ShownThread): HTMLElement =
   );
 };
 
+// The same rule as viewer.html's authorName: an entry with no user id comes from an ungated server.
+const questionAuthor = (entry: AgentQuestion["thread"][number]): string => {
+  if (entry.by === "agent") return "Agent";
+  if (entry.userId === undefined || entry.userId === you) return "You";
+  return people[entry.userId] ?? "A teammate";
+};
+
 const drawQuestionByline = (entry: AgentQuestion["thread"][number]): HTMLElement => {
-  const byline = drawByline({
-    author: entry.by === "agent" ? "Agent" : "You",
-    createdAt: entry.at,
-  });
+  const byline = drawByline({ author: questionAuthor(entry), createdAt: entry.at });
   if (entry.by === "agent") byline.querySelector(".avatar")?.classList.add("agent");
   return byline;
 };
@@ -653,8 +660,16 @@ export const loadThreads = async (view: ThreadsView): Promise<void> => {
   drawThreads(view);
 };
 
-export const showAgentComments = (comments: readonly Comment[]): void => {
-  agentComments = comments;
+export const showAgentComments = (
+  body: Readonly<{
+    comments: readonly Comment[];
+    you: string | null;
+    people: Readonly<Record<string, string>>;
+  }>,
+): void => {
+  agentComments = body.comments;
+  you = body.you;
+  people = body.people;
   if (shownView !== null) drawThreads(shownView);
 };
 
