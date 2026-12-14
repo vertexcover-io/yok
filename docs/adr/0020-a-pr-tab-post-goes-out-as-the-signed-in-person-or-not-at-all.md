@@ -19,7 +19,7 @@ The PR tab lets a person start, reply to and resolve GitHub threads. The server 
 
 ## Decision Outcome
 
-Chosen: the caller's own token or nothing, because a fallback or a shared login would put one person's words under another person's name on GitHub, and the source design forbids that (ADR 0041 gives every signed-in person a `repo` token for exactly this). A person's words carry no `[yok]: ` marker, because triage uses that marker to skip yok's own replies, and a person's comment must still be triaged. GitHub stays the only copy of the words. The event (id `github-ID`) holds the id, link, author, poster's `userId` and code anchor, so the next read of the threads does not log the comment a second time.
+Chosen: the caller's own token or nothing, because a fallback or a shared login would put one person's words under another person's name on GitHub, and the source design forbids that (ADR 0011 gives every signed-in person a `repo` token for exactly this). A person's words carry no `[yok]: ` marker, because triage uses that marker to skip yok's own replies, and a person's comment must still be triaged. GitHub stays the only copy of the words. The event (id `github-ID`) holds the id, link, author, poster's `userId` and code anchor, so the next read of the threads does not log the comment a second time.
 
 ## Consequences
 

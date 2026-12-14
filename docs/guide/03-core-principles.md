@@ -8,7 +8,7 @@ These are the rules the design keeps. Each one says what it is, why we hold it, 
 
 **Why.** When the agent was the scheduler, one skipped sentence stopped a run or lost a record. Code does not skip sentences.
 
-**If you ignore it.** You put a decision in a skill's prose, and one day the agent reads it differently. Put decisions in `packages/core/src/workflow` and nowhere else. Source: [ADR 0002](../adr/0002-session-drives-workflow-step-by-step-through-stateless-orchestrate-commands.md).
+**If you ignore it.** You put a decision in a skill's prose, and one day the agent reads it differently. Put decisions in `packages/core/src/workflow` and nowhere else. Source: [ADR 0001](../adr/0001-session-drives-workflow-step-by-step-through-stateless-orchestrate-commands.md).
 
 ## 2. Nothing stays in memory between steps.
 
@@ -40,7 +40,7 @@ The release is a single compiled `yok` that carries the CLI, the engine, the ser
 
 **Why.** A user's project has no bun, no node, and no checkout of this repo. Anything that assumes otherwise breaks on their laptop and not on ours.
 
-**If you ignore it.** You spawn `bun`, read a `.ts` file beside your source, or import from `node_modules` at run time. Route it through the binary. Sources: [ADR 0010](../adr/0010-v2-ships-as-one-compiled-yok-binary-plus-a-version-matched-agent-plugin.md), [ADR 0012](../adr/0012-skills-call-plain-yok-a-per-program-path-shim-picks-the-program.md).
+**If you ignore it.** You spawn `bun`, read a `.ts` file beside your source, or import from `node_modules` at run time. Route it through the binary. Sources: [ADR 0003](../adr/0003-v2-ships-as-one-compiled-yok-binary-plus-a-version-matched-agent-plugin.md), [ADR 0004](../adr/0004-skills-call-plain-yok-a-per-program-path-shim-picks-the-program.md).
 
 ## 6. Projects extend. They do not fork.
 
@@ -48,7 +48,7 @@ A project changes a shipped skill through `extensions` in its `orchestrate.confi
 
 **Why.** Twenty projects with twenty copies of `implement/SKILL.md` is twenty places to fix a bug.
 
-**If you ignore it.** You copy a skill into a project to tweak one paragraph. Use `extensions.STAGE.skill` instead. Subscribers observe and never halt a run, and each fires at most once per event ([ADR 0007](../adr/0007-a-subscriber-fires-at-most-once-per-event.md)).
+**If you ignore it.** You copy a skill into a project to tweak one paragraph. Use `extensions.STAGE.skill` instead. Subscribers observe and never halt a run, and each fires at most once per event ([ADR 0002](../adr/0002-a-subscriber-fires-at-most-once-per-event.md)).
 
 ## 7. The person can leave.
 

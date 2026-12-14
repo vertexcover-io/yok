@@ -23,7 +23,7 @@ type Schedule = Readonly<{ cron: string; timezone: string }>;
 // A slot more than 6h old is skipped, not fired: a 9am digest is no use at 6pm.
 const LATE_AFTER_MS = 6 * 60 * 60 * 1000;
 
-// The trigger exempt from that skip (ADR 0023's 6h rule): a test audit looks back over a period
+// The trigger exempt from that skip (ADR 0008's 6h rule): a test audit looks back over a period
 // that has already ended, so its latest missed slot still fires once, however late.
 const CATCH_UP_TRIGGER = "test-audit";
 

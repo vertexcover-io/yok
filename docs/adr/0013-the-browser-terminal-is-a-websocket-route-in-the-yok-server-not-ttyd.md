@@ -18,10 +18,10 @@ A run on a remote server behind Caddy could only be watched or steered over SSH 
 
 ## Decision Outcome
 
-Chosen option: the websocket route in the yok server, because it keeps one compiled binary with nothing else to install or supervise (0010), and the upgrade passes the same Host/Origin guard and login as every other path, so it needs no new port, proxy route or auth. The server sends screen bytes as binary frames and the browser sends JSON text frames; a run with nothing to attach gets a `refused` frame and close 4001, since a browser cannot read a refused upgrade's body; the tmux client ending (Ctrl-\) closes with 4000; closing the socket kills only the attach process, never the run's session.
+Chosen option: the websocket route in the yok server, because it keeps one compiled binary with nothing else to install or supervise (0003), and the upgrade passes the same Host/Origin guard and login as every other path, so it needs no new port, proxy route or auth. The server sends screen bytes as binary frames and the browser sends JSON text frames; a run with nothing to attach gets a `refused` frame and close 4001, since a browser cannot read a refused upgrade's body; the tmux client ending (Ctrl-\) closes with 4000; closing the socket kills only the attach process, never the run's session.
 
 ## Consequences
 
 Anyone past Caddy's login, or any local process that reaches the loopback port, can type into a run's agent session, so the assumption that the server machine has one user now guards a shell; a terminal feature (read-only mode, per-user access) is built in this route, not by adding ttyd.
 
-> Amended by [0045](0045-yok-checks-the-caller-on-every-route-of-a-gated-server.md): on a gated server the upgrade passes `requireCaller` as well as the Host/Origin guard, and a request with no caller is answered 401 before the upgrade, so the "no new auth" above no longer holds. The `refused` frame and close 4001 still cover a run with nothing to attach.
+> Amended by [0014](0014-yok-checks-the-caller-on-every-route-of-a-gated-server.md): on a gated server the upgrade passes `requireCaller` as well as the Host/Origin guard, and a request with no caller is answered 401 before the upgrade, so the "no new auth" above no longer holds. The `refused` frame and close 4001 still cover a run with nothing to attach.

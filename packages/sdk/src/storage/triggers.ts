@@ -89,7 +89,7 @@ export const triggerRepository = (db: Db): ITriggerRepository => ({
       .where(eq(tables.triggers.id, id))
       .returning({ id: tables.triggers.id })
       .all().length > 0,
-  // Matching the cron and timezone read leaves alone a trigger re-saved since (ADR 0023).
+  // Matching the cron and timezone read leaves alone a trigger re-saved since (ADR 0008).
   setNextFireAt: async (trigger, nextFireAt) =>
     db
       .update(tables.triggers)
