@@ -26,7 +26,7 @@ export const yokHome = (
   compiled: boolean = isCompiled,
 ): string => env.YOK_HOME ?? join(homedir(), compiled ? ".yok" : ".yok-dev");
 
-const PLUGIN_PARTS = [".claude-plugin", "skills"] as const;
+const PLUGIN_PARTS = [".claude-plugin", "skills", "pi"] as const;
 
 // Replaced through a temp link and a rename, so two processes repairing it at once never collide.
 const pointLink = (link: string, target: string): void => {
@@ -39,11 +39,12 @@ const pointLink = (link: string, target: string): void => {
   renameSync(temp, link);
 };
 
-// When run from source, the folder Claude gets as --plugin-dir. Claude's auto mode judges no write
-// inside a plugin folder, so it is not the checkout, where a run writes .yok/ and .worktrees/, but
-// a folder under HOME/plugin linking back to the checkout's plugin parts. Each checkout gets its
-// own, as with shims, so one checkout's launch never repoints another's session. Each call
-// repairs the links, and removes the folders of checkouts that are gone.
+// When run from source, the folder Claude gets as --plugin-dir and pi loads its extension and skills
+// from. Claude's auto mode judges no write inside a plugin folder, so it is not the checkout, where
+// a run writes .yok/ and .worktrees/, but a folder under HOME/plugin linking back to the
+// checkout's plugin parts. Each checkout gets its own, as with shims, so one checkout's launch
+// never repoints another's session. Each call repairs the links, and removes the folders of
+// checkouts that are gone.
 export const devPluginDir = (home: string = yokHome()): string | undefined => {
   const checkout = devCheckout();
   if (checkout === undefined) return undefined;

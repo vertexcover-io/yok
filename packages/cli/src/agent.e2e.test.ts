@@ -64,16 +64,19 @@ describe("yok claude|codex|pi", () => {
 
   test("SC3: yok pi --continue from source opens pi with the repo's extension and skills, the user's arguments, and no --approve", () => {
     const ran = openAgent("pi", ["--continue"]);
-    const repo = realpathSync(REPO_ROOT);
     expect(ran.code).toBe(3);
     expect(dirname(ran.firstPath)).toBe(join(ran.home, "shims"));
+    const extension = ran.argv[1] ?? "";
+    const pluginDir = dirname(dirname(extension));
+    expect(dirname(pluginDir)).toBe(join(ran.home, "plugin"));
     expect(ran.argv).toEqual([
       "--extension",
-      join(repo, "pi", "yok-extension.ts"),
+      join(pluginDir, "pi", "yok-extension.ts"),
       "--skill",
-      join(repo, "skills"),
+      join(pluginDir, "skills"),
       "--continue",
     ]);
+    expect(realpathSync(extension)).toBe(join(realpathSync(REPO_ROOT), "pi", "yok-extension.ts"));
     expect(ran.argv).not.toContain("--approve");
   });
 });
