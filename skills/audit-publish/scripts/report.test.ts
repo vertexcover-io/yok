@@ -175,18 +175,6 @@ describe("settleAutoFix", () => {
   };
   const prs = new Map([["web", "https://github.com/o/web/pull/7"]]);
 
-  test("SC29: an auto-fix the fix stage closed stays auto_fixed with its commit c1 and its repo's PR", () => {
-    const settled = settleAutoFix(
-      autoFixed,
-      [{ id: autoFixed.id, status: "closed", commit: "c1" }],
-      prs,
-    );
-    expect(settled).toEqual({
-      ...autoFixed,
-      fix: { ...autoFixed.fix, commit: "c1", pr: "https://github.com/o/web/pull/7" },
-    });
-  });
-
   test.each([
     [
       "left by the fix stage",

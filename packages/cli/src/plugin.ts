@@ -50,7 +50,7 @@ export const updateAgents = (
   if (found.length > 0) return { ok: true, value: found };
   return {
     ok: false,
-    error: "found neither claude nor codex on PATH: install one, or name it with --agent",
+    error: "found no claude, codex or pi on PATH: install one, or name it with --agent",
   };
 };
 
@@ -100,7 +100,7 @@ export const installPlugins = async (
 ): Promise<number> => {
   const agents = named ?? agentsOnPath(env);
   if (agents.length === 0) {
-    console.log("No claude or codex found. Install one, then run: yok plugin install");
+    console.log("No claude, codex or pi found. Install one, then run: yok plugin install");
     return 0;
   }
   if (agents.includes("claude")) await answerDialogs(env);
@@ -130,7 +130,7 @@ export const pluginCommand = () =>
   new Command("plugin").description("Manage the yok agent plugin").addCommand(
     new Command("install")
       .description("Install the plugin at this binary's version, or move an installed one to it")
-      .addOption(agentOption("claude or codex; repeat for both; default: every one found on PATH"))
+      .addOption(agentOption("claude, codex or pi; repeatable; default: every one found on PATH"))
       .action(async ({ agent }) => {
         if (!isCompiled) return fail(DEV_PLUGIN);
         await writeRemoteShortcut(realpathSync(process.execPath));

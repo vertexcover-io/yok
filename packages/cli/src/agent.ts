@@ -1,11 +1,33 @@
 import { Command } from "@commander-js/extra-typings";
-import { agentBinary, claudeArgs, type WorkflowAgent } from "@yok/core";
+import {
+  agentBinary,
+  claudeArgs,
+  installedPiPluginArgs,
+  piPluginRoot,
+  type WorkflowAgent,
+} from "@yok/core";
 import { spawnInteractive, yokHome } from "@yok/sdk";
 import { devPluginDir, prependPath, selfArgv, writeShim } from "@yok/sdk/internal";
 
+// pi finds no installed plugin on its own, so it gets yok's extension and skills whenever they are
+// there, and opens without yok otherwise. A person answers pi's project-trust prompt here, so
+// there is no --approve.
+const piLaunchArgs = (): readonly string[] => {
+  const root = piPluginRoot(process.env, devPluginDir());
+  const args = installedPiPluginArgs(root);
+  if (args !== undefined) return args;
+  process.stderr.write(
+    `yok: the pi plugin is not installed at ${root}, so pi opens without yok. Run \`yok plugin install --agent pi\` to add it.\n`,
+  );
+  return [];
+};
+
 const pluginArgs = (agent: WorkflowAgent): readonly string[] => {
+  if (agent === "pi") return piLaunchArgs();
   const dir = devPluginDir();
-  return agent === "claude" && dir !== undefined ? claudeArgs({ pluginDir: dir }) : [];
+  if (dir === undefined) return [];
+  if (agent === "claude") return claudeArgs({ pluginDir: dir });
+  return [];
 };
 
 // Opens the agent with this program as its `yok`.

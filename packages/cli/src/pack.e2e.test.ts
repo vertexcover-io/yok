@@ -55,7 +55,9 @@ const setup = async () => {
   await storage.runs.addRun(record);
   await storage.close();
   const { YOK_RUN_ID: _session, ...parentEnv } = process.env;
-  const env = { ...parentEnv, YOK_HOME: home };
+  // bun test runs in UTC, so yok pack gets the same zone and reads a file's date as the test wrote it
+  const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const env = { ...parentEnv, YOK_HOME: home, TZ };
   const pack = (...args: string[]) => {
     const result = spawnSync("bun", [CLI, "pack", ...args], { cwd, encoding: "utf8", env });
     return { code: result.status ?? 1, stdout: result.stdout.trim(), stderr: result.stderr.trim() };

@@ -52,7 +52,15 @@ const sessionRows = (uuid = "u"): SessionRowsInput => {
       role: "agent" as const,
       responseId: response,
     },
-    { ...entry(3, `${uuid}3`), msgType: "toolResult" as const, role: "tool" as const },
+    {
+      ...entry(3, `${uuid}3`),
+      msgType: "toolResult" as const,
+      role: "tool" as const,
+      details: {
+        callId: t("t1"),
+        metadata: { type: "answers", answers: { "Q?": { answer: "A" } } },
+      },
+    },
     {
       ...entry(4, `${uuid}4`),
       msgType: "toolCall" as const,
@@ -162,8 +170,15 @@ describe("session store", () => {
       result: "ok",
       status: "success",
       resultAt: at(3),
+      resultMetadata: { type: "answers", answers: { "Q?": { answer: "A" } } },
     });
-    expect(open).toMatchObject({ toolId: "u-t2", result: null, status: null, resultAt: null });
+    expect(open).toMatchObject({
+      toolId: "u-t2",
+      result: null,
+      status: null,
+      resultAt: null,
+      resultMetadata: null,
+    });
     expect(JSON.stringify(detail)).not.toContain('"data"');
     expect(JSON.stringify(detail)).not.toContain("cursor");
   });

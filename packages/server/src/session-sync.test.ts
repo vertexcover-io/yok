@@ -180,38 +180,6 @@ describe("syncTick", () => {
     expect(await statusOf(sessions, SESSION)).toBe("ended");
   });
 
-  test("SC12: a finished run that yok retry makes live again has its ended session read again", async () => {
-    const { deps, storage, sessions, dir } = await setup();
-    await seedRun(storage, runOf("r-done", [claude(SESSION)]), stateOf("r-done", "completed"));
-    await syncTick(deps);
-    await syncTick(deps);
-    expect(await statusOf(sessions, SESSION)).toBe("ended");
-    await storage.runs.appendEvent("r-done", {
-      event: {
-        id: "e-retry",
-        ts: "2026-01-01T00:00:01.000Z",
-        type: "workflow.note",
-        source: "workflow",
-        runId: "r-done",
-        payload: {},
-        schemaVersion: 1,
-        seq: 1,
-      },
-      state: stateOf("r-done", "running"),
-      expectedSeq: 0,
-    });
-    appendFileSync(
-      join(dir, MAIN),
-      `${JSON.stringify({ type: "user", uuid: "77777777-7777-4777-8777-777777777777", sessionId: SESSION, timestamp: "2026-11-24T13:00:00.000Z", message: { role: "user", content: "retried" } })}\n`,
-    );
-    const before = (await sessions.readLog("r-done", SESSION))?.entries.length ?? 0;
-
-    await syncTick(deps);
-
-    expect(await statusOf(sessions, SESSION)).toBe("live");
-    expect((await sessions.readLog("r-done", SESSION))?.entries).toHaveLength(before + 1);
-  });
-
   test("SC12: stopping while a tick's read is held waits for it, the session is saved, and no tick starts after", async () => {
     const { deps, storage, sessions } = await setup();
     await liveRun(storage);

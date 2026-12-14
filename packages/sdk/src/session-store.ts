@@ -76,6 +76,8 @@ export type SessionDetail = Readonly<{
     status: (typeof sessionTables.TOOL_STATUSES)[number] | null;
     // the timestamp of the entry that carried the result; null until it arrives
     resultAt: string | null;
+    // what the result says the tool did; null when it says nothing or has not arrived
+    resultMetadata: sessionTables.ToolJson;
   }>[];
   subagents: readonly SessionSubagent[];
 }>;

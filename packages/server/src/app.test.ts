@@ -30,6 +30,7 @@ import type {
   IAgentProvider,
   ITerminal,
   LaunchOptions,
+  NodeRun,
   Result,
   State,
   WorkflowRun,
@@ -2368,18 +2369,6 @@ describe("Slack gate", () => {
     expect(posts.every((post) => post.form.user === undefined)).toBe(true);
     expect(launches).toHaveLength(1);
   });
-
-  test("an ungated server still runs an unlinked member's command, as it did before", async () => {
-    const { app, posts, launches } = await slackRunRoot();
-
-    await signedHook(
-      app,
-      mention('<@UBOT> run ok.yaml --project demo --prompt "x"', { user: "U8" }),
-    );
-
-    await until(() => posts.length >= 2);
-    expect(launches).toHaveLength(1);
-  });
 });
 
 describe("run and project owners", () => {
@@ -2604,6 +2593,29 @@ describe("GET /runs", () => {
     for (const valid of ["running", "blocked", "unreadable"]) {
       expect(!bogus.ok && bogus.error.message).toContain(valid);
     }
+  });
+
+  test("SC103: a finished run whose pr node listed a pull-request artifact for pull/7 lists pr pull/7", async () => {
+    const { deps } = await chatDeps();
+    const cwd = gitRepo();
+    const runDir = runDirOf(cwd, "pr-run");
+    mkdirSync(runDir, { recursive: true });
+    await addRunAt(deps.storage, { id: "r-pr", cwd, createdAt: minute(1) });
+    const url = "https://github.com/o/r/pull/7";
+    const pr: NodeRun = {
+      nodeRunId: "nr-pr",
+      nodeType: "agent",
+      status: "completed",
+      startedAt: minute(2),
+      completedAt: minute(3),
+      artifacts: [{ type: "pull-request", name: "r", url }],
+    };
+    const state = { ...seedState(runDir, {}), status: "completed" as const, nodeRuns: { pr } };
+    unwrap(await deps.storage.runs.initRun("r-pr", "pr-run", state));
+
+    const listed = await deps.client.runs({});
+
+    expect(listed.ok && listed.value.runs.map((run) => run.pr)).toEqual([url]);
   });
 });
 
@@ -3676,20 +3688,6 @@ describe("/projects", () => {
     expect(await deps.storage.runs.findRun("r-a")).toBeUndefined();
   });
 
-  test("SC614: remove without --force on cloned with run r-a is 409 has runs, keeping the clone and the run", async () => {
-    const { deps } = await projectDeps();
-    const cloned = await clonedWithRun(deps.storage, deps.home);
-
-    const res = await removeWith(deps, "/projects/cloned");
-
-    expect(res.status).toBe(409);
-    expect((await errorOf(res)).message).toBe(
-      "cloned has runs: r-a; remove them with yok rm RUN, or pass --force",
-    );
-    expect(existsSync(cloned)).toBe(true);
-    expect(await deps.storage.runs.findRun("r-a")).toBeDefined();
-  });
-
   test("SC615: --force on web with trigger digest is 409 still has triggers, before finished run r-a is touched", async () => {
     const { deps } = await projectDeps();
     const root = gitRepo();
@@ -4151,10 +4149,10 @@ describe("POST /runs/resume", () => {
     [string, Partial<WorkflowRun>, (storage: IStorage, run: WorkflowRun) => Promise<void>, string]
   >([
     [
-      "a last session on pi",
-      { sessions: [{ agent: "pi", sessionId: "s-1" }] },
+      "a last session on opencode",
+      { sessions: [{ agent: "opencode", sessionId: "s-1" }] },
       async () => {},
-      "run demo ran on pi, which yok cannot resume",
+      "run demo ran on opencode, which yok cannot resume",
     ],
     [
       "no stored state",

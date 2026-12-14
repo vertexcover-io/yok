@@ -160,10 +160,11 @@ const renameTerminal = async (run: WorkflowRun, options: InitOptions): Promise<v
 };
 
 // Claude (where /name is an alias) and Codex both run /rename at once, even mid-turn, instead of
-// queueing it. Like the tmux name, a session left unnamed is only logged.
+// queueing it. pi has no /rename and is named by --name at launch. Like the tmux name, a session
+// left unnamed is only logged.
 const nameSession = async (run: WorkflowRun, options: InitOptions): Promise<void> => {
   const { terminal, provider, name, log } = options;
-  if (terminal === undefined || provider === undefined) return;
+  if (terminal === undefined || provider === undefined || provider.type === "pi") return;
   try {
     const named = unwrap(
       await provider.promptWhenReady(terminal, `/rename ${name}`, { whileBusy: true }),
