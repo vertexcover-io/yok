@@ -143,6 +143,9 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
+      # binary.e2e also drives the run page in Chromium through Playwright.
+      - run: bunx playwright install --with-deps chromium
+
       - uses: actions/download-artifact@v4
         with:
           name: binaries
