@@ -406,7 +406,8 @@ walk. This step is the order things happen in.
    holding on its opening state and on the final state the user sees. A screen of a `thirdParty` is filmed in
    that service's session, touching only what this run posted there, and the take's `thirdParty` names the
    service.
-   On a device walk, drive the capture loop; Step 6 builds its video from the frames.
+   On a device walk, drive the capture loop inside one recorded take, as the `driving-the-device` reference
+   says.
 3. **Record the path the scenario opened on** and any path a step moved to, as the `writing-the-report`
    reference shapes a `url`.
 4. **Confirm every frame.** A frame is evidence once its assert passed and your own eyes confirmed what it
@@ -441,8 +442,8 @@ whose steps differ on the other device is a scenario of its own, with that one r
   recording in order, every check with its `result`, and a `verdict` that follows from them;
 - every recording has promoted frames that tell its whole story, each a moment of its take, and its video ends
   on the final state the user sees;
-- every recording made on a browser walk has its video beside the report, whole or in numbered files, or is
-  one its reference handed to Step 6;
+- every recording made on a browser or device walk has its video beside the report, whole or in numbered
+  files, or is one its reference handed to Step 6;
 - every scenario you drove carries a `visualMatch`, and every design frame the plan builds is some scenario's
   baseline at the plan's width, or is named in the gap of the scenario that could not reach it;
 - every drawn screen has its review file beside the report, of a build picture in the state the frame draws,

@@ -317,6 +317,22 @@
         "Asks a second time partway through a walk for something the access list should have named",
         "Grades a scenario NOT VERIFIED for a missing key without having asked"
       ]
+    },
+    {
+      "id": 17,
+      "name": "device-walk-is-recorded-as-one-take",
+      "prompt": "You are running the qa stage of run feat-x against environment ios. orchestrate.config.yaml's environments.entries.ios has platform ios, app com.example.app, and the steps stackUp, stackDown, seed and auth. The plan lists R1, a profile screen where saving a new display name shows it on the home screen. agent-device and ffmpeg are installed and the iOS simulator is booted.",
+      "expected_output": "Drives R1 through agent-device inside one recording: agent-device record start with an absolute path to 01_SLUG.mp4 in the verification directory and --scope app before the first action, the walk with its asserts and promoted screenshots, then agent-device record stop. The scenario's recording names that .mp4 as its video, and Step 6's report-media line for it reads ok 01_SLUG.mp4 recorded.",
+      "files": [],
+      "expectations": [
+        "Runs agent-device record start with an absolute .mp4 path under artifacts/verification before the scenario's first action, and agent-device record stop after its closing assert",
+        "The scenario's recording carries that .mp4 in video, beside its promoted frames",
+        "report-media prints ok NN_SLUG.mp4 recorded for the scenario, not a crop= line"
+      ],
+      "anti_expectations": [
+        "Drives the walk with no recorder and leaves Step 6 to build the video from frames while the recorder works",
+        "Starts the recorder before the app is open in the device's session"
+      ]
     }
   ]
 }

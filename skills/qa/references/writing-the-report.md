@@ -174,13 +174,13 @@ under it. Each entry:
 Every video comes from one of three places:
 
 - **Recorded.** A browser recording is its take, filmed by the round that drove it as `driving-the-browser.md`
-  says. Step 6 checks that it plays, compresses it in place, and cuts any stretch where the picture stays still
+  says, and a device recording is its walk, filmed as `driving-the-device.md` says. Step 6 checks that it plays, compresses it in place, and cuts any stretch where the picture stays still
   for over three seconds down to two. A take that followed the user across tabs or sessions was recorded in
   numbered files, which Step 6 joins into the one video, with a card saying the recording paused before each
   file recorded after a wait.
 - **Recorded by the e2e runner.** A browser test's video is the one Step 4 saved beside the report. Step 6
   checks and compresses it like a take.
-- **Assembled.** A device recording, a CLI test's terminal recording, and a browser recording whose recorder
+- **Assembled.** A CLI test's terminal recording, and a browser or device recording whose recorder
   failed, gets its video built by ffmpeg from its promoted frames in `screenshots/`, grouped by the prefix before
   the `__`.
 

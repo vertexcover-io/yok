@@ -11,7 +11,7 @@ The browser twin of this file is `driving-the-browser.md`, and the two never app
 - The loop — snapshot, act with `--settle`, read the diff
 - Asserts — the quoted output is the evidence
 - Batches
-- The capture loop — act, assert, capture to staging, promote
+- The capture loop — record, act, assert, capture to staging, promote
 - Fresh state
 - Replaying on another device
 - The two attacks Step 5 owes
@@ -90,7 +90,7 @@ exact spelling of each; read it before writing the first file.
   still on screen. Pass `--on-error stop` so a failed step does not leave later ones acting on the wrong screen.
 - **Keep `open`, `close` and `session` out of a batch** and run them on their own.
 
-## The capture loop — act, assert, capture to staging, promote
+## The capture loop — record, act, assert, capture to staging, promote
 
 **Film the whole life of the scenario, not a checklist of its steps.** Every step earns at least one frame, many earn
 more — a scenario with more *promoted* frames than steps is doing it right.
@@ -98,6 +98,23 @@ more — a scenario with more *promoted* frames than steps is doing it right.
 **Capture to staging, promote only what you verified.** Shoot into `.yok/RUN/verify-staging/` — scratch, a sibling
 of `verification/` and never part of it — and move a frame into `screenshots/` only once it earns its place.
 Re-takes, dead ends and missed presses stay in staging and are discarded at cleanup.
+
+**Record the walk as one take.** With the app open in the device's session, start the recorder before the
+scenario's first action and stop it after its closing assert:
+
+```bash
+agent-device record start /abs/path/to/.yok/RUN/artifacts/verification/NN_SLUG.mp4 --scope app
+# the walk: every action below, its asserts and its screenshots
+agent-device record stop
+```
+
+- **Hold on the opening state and on the final state the user sees** for a moment each, so the video starts and
+  ends where the scenario does.
+- **A scenario that starts from a cold app** reopens it first (see *Fresh state*), then starts the recorder.
+- **A reply to `record stop` that carries a `recorderFallbackReason`** recorded the device through screenshots;
+  quote the reason in the recording's `note`.
+- **A recorder that will not start or will not export** hands the scenario to the stitched path: drive the walk
+  with the recorder off and leave the scenario without an `.mp4`. Step 6 builds its video from the promoted frames.
 
 For every action, in this order:
 
@@ -114,7 +131,7 @@ For every action, in this order:
 the promoted frames in the order they ran, each check sits under the step that brings it about with its `result`,
 in the reader's plain language, and its proofs as the `writing-the-report` reference's *Proofs* says: the promoted
 frame that shows it, or a reading of the assert's values where no frame shows it.
-Add the walk to `recordings[]` with the device's name and OS version.
+Add the walk to `recordings[]` with the device's name and OS version, and its `.mp4` as the recording's `video`.
 
 You need both checks. The assert answers whether the state took hold — a press that silently no-ops looks identical
 to one that landed until you ask the tree. The read answers whether the frame shows it.
@@ -136,8 +153,8 @@ A device walk is already on a real device, so there is no `agent-browser` phone 
 later devices the entry's `devices` list names — a smaller phone, a tablet — and each one replays every flow.
 
 **Drive the whole scenario again on each later device.** Export that device's session name, then walk it from its
-first press — the same batches and the same asserts as the main walk, under the scenario's number with that
-recording's prefix. A layout breaks on the way to the final screen rather than on it, so a frame shot at the end
+first press — the same batches and the same asserts as the main walk, recorded the same way, under the
+scenario's number with that recording's prefix. A layout breaks on the way to the final screen rather than on it, so a frame shot at the end
 proves nothing.
 
 The replay grades the scenario's own checks, so the walk answers the same question it answered on the first
