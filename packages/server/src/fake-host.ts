@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeProvider } from "@yok/core";
 import type {
+  AgentResult,
   Event,
   IAgentProvider,
   IPullRequests,
@@ -15,6 +16,7 @@ import type {
   PRDiscussion,
   PullRequest,
   Result,
+  RunRequest,
   State,
   TerminalSpec,
   WorkflowRun,
@@ -128,9 +130,22 @@ export const fakeProvider = (
   promptWhenReady: () => Promise.resolve({ ok: true, value: "not-ready" }),
 });
 
+export type HeadlessCall = (request: RunRequest) => Promise<AgentResult>;
+
+const noHeadlessCall: HeadlessCall = async () => ({
+  ok: false,
+  error: new Error("this test gives the agent no headless call"),
+});
+
 // The real Claude provider over a fake pane, so delivery runs the same screen checks as in a run.
-export const claudeOver = (host: ITerminalHost): IAgentProvider =>
-  claudeProvider({ host, binary: "claude", log: noopLogger });
+// Its headless call is always the stand-in `run`, so no test starts a real claude.
+export const claudeOver = (
+  host: ITerminalHost,
+  run: HeadlessCall = noHeadlessCall,
+): IAgentProvider => ({
+  ...claudeProvider({ host, binary: "claude", log: noopLogger }),
+  run: <T>(request: RunRequest<T>) => run(request as RunRequest) as Promise<AgentResult<T>>,
+});
 
 // A minimal state that parses, holding the given node runs.
 export const seedState = (runDir: string, nodeRuns: Readonly<Record<string, NodeRun>>): State => ({

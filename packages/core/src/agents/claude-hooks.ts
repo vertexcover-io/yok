@@ -20,7 +20,6 @@ import { parseStdin, preToolUseReply, runNoReplyHook, stopReply } from "../hooks
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import {
   bashAntipatterns,
-  questionAgentGuard,
   questionGuard,
   questionNotice,
   recordGuard,
@@ -366,23 +365,9 @@ const claudeHooks = () =>
     PostToolUse: [{ matcher: "AskUserQuestion", handlers: [answerNotice] }],
   }) as const;
 
-const hookEntry = (
-  orchestrateArgv: readonly string[],
-  event: string,
-  handler: string,
-  extraArgs: readonly string[] = [],
-) => ({
+const hookEntry = (orchestrateArgv: readonly string[], event: string, handler: string) => ({
   type: "command",
-  command: [
-    ...orchestrateArgv,
-    "hook",
-    event,
-    "--agent",
-    "claude",
-    "--handler",
-    handler,
-    ...extraArgs,
-  ]
+  command: [...orchestrateArgv, "hook", event, "--agent", "claude", "--handler", handler]
     .map(shellQuote)
     .join(" "),
   timeout: HOOK_TIMEOUT_S,
@@ -424,18 +409,3 @@ export const claudeSettings = (orchestrateArgv: readonly string[]) => {
     },
   };
 };
-
-// Settings for the agent that answers questions after a run: only the hook that keeps its Bash to
-// its history and reply commands on its own run. None of the run's hooks or its status line.
-export const questionAgentSettings = (orchestrateArgv: readonly string[], runId: string) => ({
-  hooks: {
-    PreToolUse: [
-      {
-        matcher: "Bash",
-        hooks: [
-          hookEntry(orchestrateArgv, "pre-tool-use", questionAgentGuard.name, ["--run-id", runId]),
-        ],
-      },
-    ],
-  },
-});

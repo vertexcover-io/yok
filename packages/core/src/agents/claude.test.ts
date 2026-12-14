@@ -16,7 +16,6 @@ import {
   claudeProvider,
   claudeRunArgs,
   interpretOutput,
-  questionAgentArgs,
   readClaudeScreen,
 } from "./claude.ts";
 import { claudeSettings } from "./claude-hooks.ts";
@@ -223,104 +222,6 @@ const sixFlags = (cwd: string): unknown => ({
       hasClaudeMdExternalIncludesWarningShown: true,
     },
   },
-});
-
-describe("questionAgentArgs", () => {
-  const options = {
-    runId: "r-7",
-    sessionId: "s-1",
-    resume: false,
-    systemPrompt: "P",
-    yokHome: "/h/.yok",
-    runDir: "/w/.yok/demo",
-    orchestrateArgv: ["/b/yok", "orchestrate"],
-  };
-  const guard = {
-    hooks: {
-      PreToolUse: [
-        {
-          matcher: "Bash",
-          hooks: [
-            {
-              type: "command",
-              command:
-                "'/b/yok' 'orchestrate' 'hook' 'pre-tool-use' '--agent' 'claude' '--handler' 'question-agent-guard' '--run-id' 'r-7'",
-              timeout: 30,
-            },
-          ],
-        },
-      ],
-    },
-  };
-
-  test("SC9501: read tools, Bash allowed only for history and the run's own reply and guarded by a hook, dontAsk, no MCP and no setting source", () => {
-    expect(questionAgentArgs(options)).toEqual([
-      "--session-id",
-      "s-1",
-      "--tools",
-      "Read,Grep,Glob,Bash",
-      "--allowedTools",
-      "Bash(yok orchestrate history:*)",
-      "Bash(yok orchestrate comments reply --run-id r-7:*)",
-      "--disallowedTools",
-      "WebFetch",
-      "WebSearch",
-      "Write",
-      "Edit",
-      "NotebookEdit",
-      "Read(//h/.yok/**)",
-      "Read(**/.env*)",
-      "Read(**/.npmrc)",
-      "Read(**/.netrc)",
-      "Read(**/id_rsa)",
-      "Read(**/id_dsa)",
-      "Read(**/id_ecdsa)",
-      "Read(**/id_ed25519)",
-      "Read(**/credentials*)",
-      "Read(**/*.pem)",
-      "Read(**/*.key)",
-      "Read(**/*.p12)",
-      "Read(**/*.pfx)",
-      "Read(**/.ssh/**)",
-      "Read(**/.aws/**)",
-      "Read(**/.gnupg/**)",
-      "Bash(yok orchestrate comments reply --run-id r-7 * --run*)",
-      "--add-dir",
-      "/w/.yok/demo",
-      "--permission-mode",
-      "dontAsk",
-      "--strict-mcp-config",
-      "--mcp-config",
-      '{"mcpServers":{}}',
-      "--setting-sources",
-      "",
-      "--settings",
-      JSON.stringify(guard),
-      "--append-system-prompt",
-      "P",
-    ]);
-    expect(questionAgentArgs({ ...options, resume: true }).slice(0, 2)).toEqual([
-      "--resume",
-      "s-1",
-    ]);
-    expect(questionAgentArgs({ ...options, prompt: "[question] Q" }).slice(-3)).toEqual([
-      "--append-system-prompt",
-      "P",
-      "[question] Q",
-    ]);
-  });
-
-  test("SC9501: no plugin dir, no permission bypass, and the settings hold the guard hook alone", () => {
-    const args = questionAgentArgs(options);
-    for (const flag of [
-      "--plugin-dir",
-      "--dangerously-skip-permissions",
-      "--allow-dangerously-skip-permissions",
-    ]) {
-      expect(args).not.toContain(flag);
-    }
-    expect(args.filter((arg) => arg === "--settings")).toHaveLength(1);
-  });
 });
 
 describe("claudeProvider.prompt", () => {
@@ -541,6 +442,16 @@ describe("claudeRunArgs", () => {
     };
     expect(claudeRunArgs(request)).toEqual([...head, ...tail]);
   });
+
+  test("a permission mode goes out as --permission-mode, and none passes no flag", () => {
+    const request = { prompt: "hi", cwd: "/repo" };
+    expect(claudeRunArgs({ ...request, permissionMode: "auto" })).toEqual([
+      ...head,
+      "--permission-mode",
+      "auto",
+    ]);
+    expect(claudeRunArgs(request)).not.toContain("--permission-mode");
+  });
 });
 
 describe("interpretOutput", () => {
@@ -668,10 +579,6 @@ const PROMPT = `${RULE}\n❯\n${RULE}\n  Model: Opus | Ctx Used: 8.0%`;
 // After /name, Claude Code 2.1.310 draws the session's name into the rule above its input box.
 const NAMED_RULE = `${RULE} fix-login ─`;
 const NAMED_PROMPT = `${NAMED_RULE}\n❯\n${RULE}\n  Model: Opus | Ctx Used: 8.0%`;
-// Claude Code 2.1.345's empty box captured with colors: a dim suggested prompt after the cursor.
-const SUGGESTION_PROMPT = `\x1b[38;5;244m${RULE}\n\x1b[39m❯\u00a0\x1b[2mTry "fix lint errors"\x1b[0m\n\x1b[38;5;244m${RULE}\n\x1b[39m  Model: Opus`;
-// The same box with no reset after the dim suggestion, so nothing colors the lines below it.
-const UNRESET_SUGGESTION_PROMPT = `${RULE}\n❯ \x1b[2mTry "fix lint errors"\n${RULE}\n  Model: Opus`;
 const LIMIT_MENU = [
   "What do you want to do?",
   "❯ 1. Upgrade your plan",
@@ -711,11 +618,6 @@ describe("claudeProvider.promptWhenReady", () => {
 
   test.each([
     ["an empty input box", [`● Done.\n${PROMPT}`]],
-    ["an empty input box showing Claude's dim suggestion", [SUGGESTION_PROMPT]],
-    [
-      "SC2: a dim suggestion with no reset before the line end, the box's bottom rule still read",
-      [UNRESET_SUGGESTION_PROMPT],
-    ],
     [
       "a numbered list in Claude's reply above the input box",
       [`1. Fixed the bug\n2. Added a test\n${PROMPT}`],
@@ -767,8 +669,6 @@ describe("claudeProvider.promptWhenReady", () => {
     ],
     ["a named session's empty box under a spinner", "sent", `· Ionizing… (6s)\n${NAMED_PROMPT}`],
     ["half-typed text", "not-ready", box("❯ half a sentence")],
-    ["Claude's dim suggestion in an empty box", "sent", SUGGESTION_PROMPT],
-    ["the suggestion's words typed undimmed", "not-ready", box('❯ Try "fix lint errors"')],
     ["the queued-messages hint", "not-ready", box("❯ Press up to edit queued messages")],
     [
       "an empty ❯ between rules above the bottom box, which holds text",

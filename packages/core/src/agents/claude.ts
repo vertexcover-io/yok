@@ -18,11 +18,9 @@ import {
 import { VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
 import { pluginCheck } from "../plugin.ts";
-import { claudeSettings, questionAgentSettings } from "./claude-hooks.ts";
+import { claudeSettings } from "./claude-hooks.ts";
 import { limitMenuKeys, readResetWait } from "./claude-limit.ts";
 import {
-  COLOR_CODE,
-  DIM_TEXT,
   parseJsonAnswer,
   promptTerminal,
   respawnAgent,
@@ -103,21 +101,6 @@ export const readClaudeScreen = (screen: string): ClaudeScreen => {
   return busy ? { kind: "busy" } : box;
 };
 
-// tmux keeps hyperlinks (OSC 8) in a capture with colors.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal escape codes
-const LINK_CODE = /\x1b\]8;[^\x1b\x07]*(?:\x1b\\|\x07)/g;
-const plainScreen = (colored: string): string =>
-  colored.replace(LINK_CODE, "").replace(COLOR_CODE, "");
-
-// Claude draws a suggested prompt dim in its empty box, so the box's text is read with dim text
-// dropped; busy signs such as the queued-messages hint are read before, with it kept.
-const withTypedText = (colored: string, box: ClaudeScreen): ClaudeScreen =>
-  box.kind === "ready" ? readClaudeBox(plainScreen(colored.replace(DIM_TEXT, ""))) : box;
-
-// For a screen captured with colors.
-export const readClaudePane = (colored: string): ClaudeScreen =>
-  withTypedText(colored, readClaudeScreen(plainScreen(colored)));
-
 // Some Claude versions preselect "Upgrade your plan" in the limit menu, so a bare Enter would buy
 // an upgrade; this picks "Stop and wait". Returns the screen to judge next, or null for a menu it
 // cannot answer safely. It answers once: a menu still open leaves no empty box, so nothing is typed.
@@ -125,12 +108,12 @@ const answerLimitMenu = async (
   terminal: ITerminal,
   screen: string,
 ): Promise<Result<string | null>> => {
-  const keys = limitMenuKeys(plainScreen(screen));
+  const keys = limitMenuKeys(screen);
   if (keys === null) return { ok: true, value: null };
   if (keys.length === 0) return { ok: true, value: screen };
   const answered = await terminal.sendKeys(keys);
   if (!answered.ok) return answered;
-  return terminal.capture(undefined, { colors: true });
+  return terminal.capture();
 };
 
 const limitResetWait = async (terminal: ITerminal, message: string, now: Date) => {
@@ -146,14 +129,12 @@ const promptWhenReady = async (
   options: Readonly<{ whileBusy?: boolean }> = {},
 ): Promise<Result<"sent" | "not-ready">> => {
   const whileBusy = options.whileBusy === true;
-  const captured = await terminal.capture(undefined, { colors: true });
+  const captured = await terminal.capture();
   if (!captured.ok) return captured;
   const screen = await answerLimitMenu(terminal, captured.value);
   if (!screen.ok) return screen;
   if (screen.value === null) return { ok: true, value: "not-ready" };
-  const box = whileBusy
-    ? withTypedText(screen.value, readClaudeBox(plainScreen(screen.value)))
-    : readClaudePane(screen.value);
+  const box = whileBusy ? readClaudeBox(screen.value) : readClaudeScreen(screen.value);
   if (box.kind !== "ready" || box.text !== "") return { ok: true, value: "not-ready" };
   if (!whileBusy) {
     const cleared = await terminal.sendKeys([CLAUDE_CLEAR_INPUT_KEY]);
@@ -202,80 +183,6 @@ export const claudeArgs = (options: ClaudeArgOptions): string[] => {
   ];
 };
 
-export type QuestionAgentArgOptions = Readonly<{
-  runId: string;
-  sessionId: string;
-  // continue the session's chat (--resume) instead of starting a new one on that id
-  resume: boolean;
-  systemPrompt: string;
-  yokHome: string;
-  // the run's folder (.yok/NAME); it lies outside the workspace the agent starts in
-  runDir: string;
-  orchestrateArgv: readonly string[];
-  // the first message of a new session
-  prompt?: string;
-}>;
-
-// Files that usually hold credentials: the same kinds as SECRET_FILE in markdown.ts, kept in step.
-const SECRET_FILE_RULES = [
-  "Read(**/.env*)",
-  "Read(**/.npmrc)",
-  "Read(**/.netrc)",
-  "Read(**/id_rsa)",
-  "Read(**/id_dsa)",
-  "Read(**/id_ecdsa)",
-  "Read(**/id_ed25519)",
-  "Read(**/credentials*)",
-  "Read(**/*.pem)",
-  "Read(**/*.key)",
-  "Read(**/*.p12)",
-  "Read(**/*.pfx)",
-  "Read(**/.ssh/**)",
-  "Read(**/.aws/**)",
-  "Read(**/.gnupg/**)",
-];
-
-// The read-only agent that answers questions after a run. dontAsk refuses every call no rule
-// allows, and no setting source loads, so only these rules and the one guard hook apply. The deny
-// rules keep yok's home (its tokens, yok.db) and every secret file from the read tools, which
-// Claude applies to Grep and Glob too; the last one refuses a reply that names a second run. The
-// guard hook refuses any Bash command but this run's history and reply ones, so Claude's own
-// read-only shell commands cannot read past those rules. Each list flag is followed by another
-// flag, and only the prompt comes after the system prompt: a list flag takes every argument up to
-// the next flag.
-export const questionAgentArgs = (options: QuestionAgentArgOptions): string[] => [
-  options.resume ? "--resume" : "--session-id",
-  options.sessionId,
-  "--tools",
-  "Read,Grep,Glob,Bash",
-  "--allowedTools",
-  "Bash(yok orchestrate history:*)",
-  `Bash(yok orchestrate comments reply --run-id ${options.runId}:*)`,
-  "--disallowedTools",
-  "WebFetch",
-  "WebSearch",
-  "Write",
-  "Edit",
-  "NotebookEdit",
-  `Read(/${options.yokHome}/**)`,
-  ...SECRET_FILE_RULES,
-  `Bash(yok orchestrate comments reply --run-id ${options.runId} * --run*)`,
-  "--add-dir",
-  options.runDir,
-  "--permission-mode",
-  "dontAsk",
-  "--strict-mcp-config",
-  "--mcp-config",
-  '{"mcpServers":{}}',
-  "--setting-sources",
-  "",
-  "--settings",
-  JSON.stringify(questionAgentSettings(options.orchestrateArgv, options.runId)),
-  "--append-system-prompt",
-  options.systemPrompt,
-  ...(options.prompt === undefined ? [] : [options.prompt]),
-];
-
 export const claudeRunArgs = <T>(request: RunRequest<T>): string[] => [
   "-p",
   request.prompt,
@@ -283,6 +190,7 @@ export const claudeRunArgs = <T>(request: RunRequest<T>): string[] => [
   "json",
   ...(request.model !== undefined ? ["--model", request.model] : []),
   ...(request.effort !== undefined ? ["--effort", request.effort] : []),
+  ...(request.permissionMode !== undefined ? ["--permission-mode", request.permissionMode] : []),
   ...(request.systemPrompt !== undefined ? ["--append-system-prompt", request.systemPrompt] : []),
   ...(request.session?.mode === "resume" ? ["--resume", request.session.id] : []),
   ...(request.session?.mode === "fork" ? ["--resume", request.session.id, "--fork-session"] : []),

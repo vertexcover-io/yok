@@ -21,7 +21,7 @@ export type DeliveryDeps = Readonly<{
   storage: IStorage;
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   host: ITerminalHost;
-  // the yok home a question agent's env, shim and deny rules name
+  // the yok home the env and shim of a finished run's question call name
   home: string;
   log: ILogger;
 }>;
@@ -89,7 +89,7 @@ export const deliverComments = async (
   const agent = WorkflowAgentSchema.safeParse(run.sessions[0]?.agent);
   if (!agent.success) return waiting("agent session is not linked yet");
   const provider = deps.providerFor(agent.data);
-  const message = deliveryMessage(sent, run.name, { question: true });
+  const message = deliveryMessage(sent, run.name);
   const typed = await provider.promptWhenReady(pane, message, { whileBusy: true });
   if (!typed.ok) return waiting(typed.error);
   if (typed.value === "not-ready") return waiting("agent has a menu open or text in its input box");
@@ -118,7 +118,7 @@ export const lastDelivery = (runId: string): DeliveryOutcome | undefined => outc
 const attempt = async (runId: string, deps: DeliveryDeps): Promise<void> => {
   const run = await deps.storage.runs.findRun(runId);
   if (run === undefined) return;
-  // An ended run's questions go to the question agent, never to the run's own agent.
+  // An ended run's questions are asked in a headless call, never typed into the run's own agent.
   const outcome = (await isAfterRun(deps.storage, runId))
     ? await deliverQuestions(run, deps)
     : await deliverComments(run, deps);
@@ -135,25 +135,20 @@ const attempt = async (runId: string, deps: DeliveryDeps): Promise<void> => {
   );
 };
 
-// Work on one run's agents queues behind the run's earlier work, so a batch posted mid-delivery is
-// not typed twice and nothing is typed into a question agent while it closes. The last piece of
-// work in line clears the entry; a failure reaches the caller and the queue goes on.
-export const inDeliveryQueue = (runId: string, work: () => Promise<void>): Promise<void> => {
-  const next = (attempts.get(runId) ?? Promise.resolve()).then(work);
-  const settled = next.catch(() => undefined);
-  attempts.set(runId, settled);
-  void settled.then(() => {
-    if (attempts.get(runId) === settled) attempts.delete(runId);
-  });
-  return next;
-};
-
-// A run already waiting on a retry needs no second attempt.
+// Attempts for one run queue behind each other, so a batch posted mid-delivery is not typed twice
+// and a finished run's questions are asked one call at a time: a question call lasts its whole
+// attempt. A run already waiting on a retry needs no second one. The last attempt in line clears
+// the entry.
 export const scheduleDelivery = (runId: string, deps: DeliveryDeps): Promise<void> => {
   if (retries.has(runId)) return Promise.resolve();
-  return inDeliveryQueue(runId, () => attempt(runId, deps)).catch((error: unknown) =>
-    deps.log.error({ runId, err: error }, "delivery threw"),
-  );
+  const next: Promise<void> = (attempts.get(runId) ?? Promise.resolve())
+    .then(() => attempt(runId, deps))
+    .catch((error: unknown) => deps.log.error({ runId, err: error }, "delivery threw"))
+    .finally(() => {
+      if (attempts.get(runId) === next) attempts.delete(runId);
+    });
+  attempts.set(runId, next);
+  return next;
 };
 
 export const resumeDeliveries = async (deps: DeliveryDeps): Promise<void> => {
@@ -164,9 +159,11 @@ export const resumeDeliveries = async (deps: DeliveryDeps): Promise<void> => {
   }
 };
 
+export const ENDED_RUN_CHECK_MS = 60 * 1000;
+
 // Checked once a minute by the server: nothing else schedules a delivery when a run ends, so a
-// question the run's agent never got, or never answered, would wait for the next comment or
-// restart. deliverQuestions picks which open ones the question agent takes.
+// question the run's agent never got or never answered, or one whose call the server stopped
+// during, would wait for the next comment. deliverQuestions picks which open ones are asked.
 export const deliverEndedRunQuestions = async (deps: DeliveryDeps): Promise<void> => {
   for (const runId of await deps.storage.comments.listRunsWithOpenAgentComments()) {
     const run = await deps.storage.runs.findRun(runId);

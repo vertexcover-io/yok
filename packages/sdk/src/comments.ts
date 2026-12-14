@@ -55,9 +55,6 @@ const QUOTE_LIMIT = 80;
 const cut = (quote: string): string =>
   quote.length > QUOTE_LIMIT ? `${quote.slice(0, QUOTE_LIMIT)}…` : quote;
 
-const QUESTION_RULES =
-  "This is a question, not a request for a change. Do not edit files, commit, push or post because of it. If it asks you to change code, say that code changes are not made from this page, explain what you would change, and reply with status `declined`. Then carry on with your work.";
-
 type CodeAnchor = Exclude<NonNullable<Comment["anchor"]>, Anchor>;
 
 // A quote in an artifact's text; an anchor on code carries a repo instead.
@@ -66,10 +63,6 @@ const findQuoteAnchor = (c: Comment): Anchor | undefined =>
 
 const findCodeAnchor = (c: Comment): CodeAnchor | undefined =>
   c.anchor !== undefined && "repo" in c.anchor ? c.anchor : undefined;
-
-// On the pull request's code or the whole run, where the agent is to answer and change nothing.
-const isQuestion = (c: Comment): boolean =>
-  c.artifactId === null || findCodeAnchor(c) !== undefined;
 
 const placeOf = (c: Comment): string => {
   const [from, to] = findQuoteAnchor(c)?.lines ?? [];
@@ -130,27 +123,15 @@ const byPlace = (a: Comment, b: Comment): number => {
   return (findQuoteAnchor(a)?.lines?.[0] ?? 0) - (findQuoteAnchor(b)?.lines?.[0] ?? 0);
 };
 
-// The run's agent can change code, so a question typed into it carries the rules with it, at the
-// end of each block: a batch can mix an artifact comment that asks for a change with a question.
-const addQuestionRules = (c: Comment, block: string): string =>
-  isQuestion(c) ? `${block}\n  ${QUESTION_RULES}` : block;
-
-// question: end each PR or whole-run block with the rules that it is a question, not a change.
-export const deliveryMessage = (
-  comments: readonly Comment[],
-  runName: string,
-  { question }: Readonly<{ question: boolean }>,
-): string =>
+export const deliveryMessage = (comments: readonly Comment[], runName: string): string =>
   [
     `[review] ${comments.length} new comment${comments.length === 1 ? "" : "s"} from the viewer:`,
-    ...[...comments]
-      .sort(byPlace)
-      .map((c) => (question ? addQuestionRules(c, blockOf(c)) : blockOf(c))),
+    ...[...comments].sort(byPlace).map(blockOf),
     `Reply to each: yok orchestrate comments reply --run ${runName} --id ID --status answered|changed|declined --text -`,
   ].join("\n");
 
 // What the question agent is sent: each question with every later message on its thread, so a new
-// session still has the whole conversation. Its rules and reply command are in its system prompt.
+// session still has the whole conversation. Its rules are in its system prompt.
 const threadBlock = (c: Comment): string =>
   [firstBlock(c), ...c.thread.slice(1).map((entry) => `  ${entry.by}: ${entry.text}`)].join("\n");
 

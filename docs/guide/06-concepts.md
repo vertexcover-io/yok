@@ -215,7 +215,7 @@ A note you leave on an artifact in the viewer at `http://127.0.0.1:PORT/runs/RUN
 
 To ask about the run as a whole, or to comment on the whole pull request, press "Ask or comment" in the run page's top bar. A whole-run question has no file, and its thread shows under "Whole run" in the comments panel's Agent tab. While a run with interaction off is going, the server refuses every agent comment, and the page shows the same reason on its disabled "Ask agent".
 
-Once a Claude run has ended, its questions go to a question agent instead: a read-only Claude in a tmux session of its own (`ask-RUN_ID`) that can read files and run only `yok orchestrate history show|search|read` and `yok orchestrate comments reply` for that run. The server closes it after 5 idle minutes, or 10 minutes stuck on a question, and resumes it on the next question. A Codex run, or a run whose folder is gone, refuses questions after it ends. [ADR 0055](../adr/0055-a-finished-runs-questions-go-to-a-read-only-question-agent.md).
+Once a run has ended, its questions are asked in a headless call of the run's own agent type instead (`claude -p` or `codex exec`), with the model, permission mode (`auto` when the run stored none) and env the run's agent has. The call's system prompt tells the agent to answer only and change nothing; nothing else limits it. It can look the run up with `yok orchestrate history show|search|read`. The server posts each answer under its question as `answered` or `declined`, and declines a question that gets no answer within 10 minutes. A follow-up resumes the same session. A run whose folder is gone refuses questions after it ends. [ADR 0055](../adr/0055-a-finished-runs-questions-go-to-a-headless-call-of-the-runs-own-agent.md).
 
 ## Workspace
 

@@ -68,7 +68,7 @@ const ORCHESTRATE = [
 ] as const;
 
 const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "yok-viewer-e2e-")));
-// The yok home a question agent started by a test writes its shim into.
+// The yok home a test's question call writes its shim into.
 const QUESTION_HOME = tempDir();
 
 const DESIGN = [
@@ -516,7 +516,7 @@ describe("viewer in a browser", () => {
     await until(`${card}.querySelector('.status').textContent === 'With the agent'`);
     const message = typed.find((call) => call.includes("What did this run change?")) ?? "";
     expect(message).toContain("c1 · whole run\n  What did this run change?");
-    expect(message).toContain("This is a question, not a request for a change.");
+    expect(message).not.toContain("This is a question");
 
     // Not spawnSync: that would freeze this process, whose server may hold a run lock the command waits for.
     const reply = Bun.spawn(
@@ -557,9 +557,8 @@ describe("viewer in a browser", () => {
       "a: a going run with interaction off",
       "this run takes no agent comments while it is going: its interaction policy is off",
     ],
-    ["b: a finished Codex run", "asking after the run is not available for Codex runs"],
     [
-      "c: a finished Claude run whose folder is gone",
+      "c: a finished run whose folder is gone",
       "asking after the run is off: this run's folder is gone",
     ],
   ])(
@@ -572,13 +571,6 @@ describe("viewer in a browser", () => {
         status: "completed" as const,
       };
       if (label.startsWith("a")) await storeRun(storage, { ...run, policies: UNATTENDED });
-      if (label.startsWith("b")) {
-        await storeRun(
-          storage,
-          { ...run, sessions: [{ agent: "codex", sessionId: "s1" }] },
-          finished,
-        );
-      }
       if (label.startsWith("c")) await putState(finished);
       await storage.comments.add(
         "r1",
@@ -1162,7 +1154,11 @@ describe("viewer in a browser", () => {
 // The runs page reads the run list from /stream, so this suite seeds the runs and the users
 // and drives that page.
 describe("asking after the run in a browser", () => {
-  const CODEX = "asking after the run is not available for Codex runs";
+  const ANSWER = "One file per run keeps the page simple.";
+  // each headless call a question made: the agent type asked and its message
+  const asked: { agent: string; prompt: string }[] = [];
+  // while true, a headless call waits, as an agent at work would
+  let holdAnswer = false;
   let home: string;
   let cwd: string;
   let origin: string;
@@ -1199,23 +1195,25 @@ describe("asking after the run in a browser", () => {
 
   beforeAll(async () => {
     home = tempDir();
-    // a file storage: the reply command SC9516 spawns opens the same home's yok.db
     storage = openStorage(home);
     cwd = tempDir();
     execFileSync("git", ["init", "-q"], { cwd });
     await seedFinished("r-asked", "asked", "claude");
     await seedFinished("r-codex", "codex-run", "codex");
-    // the runs' own sessions are gone; a question agent's session lives once it is created
-    fake = fakeHost(
-      EMPTY_BOX,
-      (name) => name.startsWith("ask-") && fake.created.some((spec) => spec.name === name),
-    );
+    // the runs' own sessions are gone
+    fake = fakeHost(EMPTY_BOX, false);
+    const answers = [{ id: "c1", status: "answered", text: ANSWER }];
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
-        providerFor: () => claudeOver(fake.host),
+        providerFor: (agent) =>
+          claudeOver(fake.host, async (request) => {
+            asked.push({ agent, prompt: request.prompt });
+            while (holdAnswer) await Bun.sleep(20);
+            return { ok: true, sessionId: "s-q", output: JSON.stringify({ answers }) };
+          }),
         host: fake.host,
         home,
         log: noopLogger,
@@ -1230,6 +1228,7 @@ describe("asking after the run in a browser", () => {
   });
 
   afterAll(async () => {
+    holdAnswer = false;
     stopDeliveries();
     stop();
     await storage.close();
@@ -1245,62 +1244,39 @@ describe("asking after the run in a browser", () => {
     await page.click("#selbar button[data-kind=comment]");
   };
 
-  test("SC9516: after a Claude run ends, a person asks on an artifact, the question agent starts, and its answer appears under the question", async () => {
+  test("SC9516: after a Claude run ends, a person asks on an artifact, a headless call takes the question with no terminal opened, and its answer appears under the question", async () => {
+    holdAnswer = true;
     await openComposer("asked");
     await page.fill("#composerText", "Why one file per run?");
     await page.click("#sendNowBtn");
     const card = cardWith("Why one file per run?");
     await until(`${card}?.querySelector('.status').textContent === 'With the agent'`);
 
-    const asks = fake.created.filter((spec) => spec.name.startsWith("ask-"));
-    expect(asks.map((spec) => spec.name)).toEqual(["ask-r-asked"]);
-    expect(asks[0]?.argv.join(" ")).toContain("--permission-mode dontAsk");
-    expect(asks[0]?.argv.at(-1)).toContain("Why one file per run?");
-    expect(fake.typed).toEqual([]);
+    expect(asked.map((call) => call.agent)).toEqual(["claude"]);
+    expect(asked[0]?.prompt).toContain("Why one file per run?");
+    expect([fake.created, fake.typed]).toEqual([[], []]);
 
-    // Not spawnSync: that would freeze this process, whose server may hold a run lock the command waits for.
-    const reply = Bun.spawn(
-      [
-        "bun",
-        ...ORCHESTRATE,
-        "comments",
-        "reply",
-        "--run-id",
-        "r-asked",
-        "--id",
-        "c1",
-        "--status",
-        "answered",
-        "--text",
-        "One file per run keeps the page simple.",
-      ],
-      {
-        cwd,
-        env: { ...process.env, YOK_RUN_ID: undefined, YOK_HOME: home },
-        stdout: "ignore",
-        stderr: "inherit",
-      },
-    );
-    expect(await reply.exited).toBe(0);
+    holdAnswer = false;
     await until(
-      `${card}.textContent.includes('One file per run keeps the page simple.') && ${card}.querySelector('.status').textContent === 'Answered'`,
+      `${card}.textContent.includes('${ANSWER}') && ${card}.querySelector('.status').textContent === 'Answered'`,
       3500,
     );
   }, 60000);
 
-  test("SC9517: a finished Codex run's page turns Comment to agent off with the reason, and a team comment still sends", async () => {
+  test("SC9517: a finished Codex run's page leaves Comment to agent on, and a question sent there is asked of Codex and answered", async () => {
     await openComposer("codex-run");
-    await until("!document.querySelector('#composerAgentOff').hidden");
-    expect(await evaluate("document.querySelector('#composerAgentOff').textContent")).toBe(CODEX);
-    expect(await evaluate("document.querySelector('#sendNowBtn').disabled")).toBe(true);
-    expect(await evaluate("document.querySelector('#sendTeamBtn').disabled")).toBe(false);
+    expect(await evaluate("document.querySelector('#composerAgentOff').hidden")).toBe(true);
+    expect(await evaluate("document.querySelector('#sendNowBtn').disabled")).toBe(false);
 
-    await page.fill("#composerText", "Noted for the team");
-    await page.click("#sendTeamBtn");
+    await page.fill("#composerText", "And on Codex?");
+    await page.click("#sendNowBtn");
+    const card = cardWith("And on Codex?");
     await until(
-      `${cardWith("Noted for the team")}?.querySelector('.status').textContent === 'For the team'`,
+      `${card}?.textContent.includes('${ANSWER}') && ${card}.querySelector('.status').textContent === 'Answered'`,
+      3500,
     );
-    expect(fake.created.filter((spec) => spec.name === "ask-r-codex")).toEqual([]);
+    expect(asked.at(-1)).toMatchObject({ agent: "codex" });
+    expect(asked.at(-1)?.prompt).toContain("And on Codex?");
   }, 60000);
 });
 
@@ -4422,7 +4398,7 @@ describe("posting on the PR tab in a browser", () => {
     const question = typed.find((call) => call.includes("Why a loop?")) ?? "";
     expect(question).toContain(`alpha:src/a.ts:18-20 (new side) at ${featSha}`);
     expect(question).toContain("    export const line20 = 2000;");
-    expect(question).toContain("This is a question, not a request for a change.");
+    expect(question).not.toContain("This is a question");
 
     const reply = Bun.spawn(
       [

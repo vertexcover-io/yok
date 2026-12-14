@@ -207,17 +207,13 @@ export const SessionReplacedEvent = z.object({
   }),
 });
 
-// The server started the read-only agent that answers a finished run's questions, in a tmux
-// session of its own, on a session id it chose.
+// The server asked a finished run's first question in a headless call of the run's own agent
+// type, which opened this session.
 const QuestionAgentStartedEvent = z.object({
-  payload: z.strictObject({
-    agent: AgentTypeSchema,
-    terminal: NonEmptyStringSchema,
-    sessionId: NonEmptyStringSchema,
-  }),
+  payload: z.strictObject({ agent: AgentTypeSchema, sessionId: NonEmptyStringSchema }),
 });
 
-// Resuming the question agent's newest session failed, so it went on in this new one.
+// The question agent's newest session would not resume, so a call went on in this new one.
 const QuestionAgentSessionAddedEvent = z.object({
   payload: z.strictObject({ sessionId: NonEmptyStringSchema }),
 });
@@ -1062,8 +1058,8 @@ const onSessionReplaced: EventHandler = (state, event) => {
 const onQuestionAgentStarted: EventHandler = (state, event) => {
   const parsed = QuestionAgentStartedEvent.safeParse(event);
   if (!parsed.success) return state;
-  const { agent, terminal, sessionId } = parsed.data.payload;
-  return { ...state, questionAgent: { agent, terminal, sessionIds: [sessionId] } };
+  const { agent, sessionId } = parsed.data.payload;
+  return { ...state, questionAgent: { agent, sessionIds: [sessionId] } };
 };
 
 const onQuestionAgentSessionAdded: EventHandler = (state, event) => {

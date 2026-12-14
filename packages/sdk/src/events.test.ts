@@ -1578,7 +1578,7 @@ describe("question agent events", () => {
   const started = {
     type: "question-agent.started",
     source: "question-agent",
-    payload: { agent: "claude", terminal: "ask-r-7", sessionId: "s1" },
+    payload: { agent: "claude", sessionId: "s1" },
   };
   const added = (sessionId: string) => ({
     type: "question-agent.session-added",
@@ -1592,11 +1592,7 @@ describe("question agent events", () => {
     expect((await appendRunEvent(storage, run, started)).ok).toBe(true);
     expect((await appendRunEvent(storage, run, added("s2"))).ok).toBe(true);
     const state = await storage.runs.readState(run.id);
-    expect(state?.questionAgent).toEqual({
-      agent: "claude",
-      terminal: "ask-r-7",
-      sessionIds: ["s1", "s2"],
-    });
+    expect(state?.questionAgent).toEqual({ agent: "claude", sessionIds: ["s1", "s2"] });
     expect(state?.status).toBe("completed");
   });
 
@@ -1606,7 +1602,7 @@ describe("question agent events", () => {
     expect((await storage.runs.readState(run.id))?.questionAgent).toBeUndefined();
   });
 
-  test("SC9504: a run's agent cannot emit a question agent event, so it cannot name the terminal one is typed into", async () => {
+  test("SC9504: a run's agent cannot emit a question agent event, so it cannot name the session a question resumes", async () => {
     const { run, storage } = await storedRun(finished);
     const refused = await emitRunEvent(run, started, storage);
     expect(refused.ok).toBe(false);
@@ -1615,6 +1611,15 @@ describe("question agent events", () => {
 
   test("SC9504 case old: a stored state with no questionAgent parses and has none", () => {
     expect(StateSchema.parse(JSON.parse(JSON.stringify(finished))).questionAgent).toBeUndefined();
+  });
+
+  test("SC9504 case terminal: a state stored when the question agent had a terminal parses, without it", () => {
+    const questionAgent = { agent: "claude", terminal: "ask-r-7", sessionIds: ["s1"] };
+    const stored = JSON.parse(JSON.stringify({ ...finished, questionAgent }));
+    expect(StateSchema.parse(stored).questionAgent).toEqual({
+      agent: "claude",
+      sessionIds: ["s1"],
+    });
   });
 
   test("SC9504 case delivered: artifact.comment.delivered builds with and without sessions", () => {

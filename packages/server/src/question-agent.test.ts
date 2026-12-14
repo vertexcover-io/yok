@@ -1,9 +1,17 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ITerminalHost, State, WorkflowRun } from "@yok/sdk";
+import type { WorkflowAgent } from "@yok/core";
+import type {
+  AgentResult,
+  ITerminalHost,
+  JsonValue,
+  RunRequest,
+  State,
+  WorkflowRun,
+} from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
 import { appendRunEvent, type IStorage, memoryStorage, openStorage } from "@yok/sdk/internal";
 import {
@@ -13,21 +21,15 @@ import {
   scheduleDelivery,
   stopDeliveries,
 } from "./delivery.ts";
-import { claudeOver, EMPTY_BOX, fakeHost, RULE, seedRun, seedState } from "./fake-host.ts";
-import {
-  CODEX_REFUSAL,
-  closeIdleQuestionAgents,
-  NO_ANSWER,
-  questionTerminal,
-} from "./question-agent.ts";
+import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState } from "./fake-host.ts";
+import { FOLDER_GONE, NO_ANSWER } from "./question-agent.ts";
 
 afterEach(stopDeliveries);
 
-const MINUTE = 60 * 1000;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const TIERS = { default: "deep", models: { deep: { model: "opus", effort: "high" } } } as const;
 
 // A run whose own session s1 is gone and whose state says STATUS, or that has no state; each test
-// takes its own id, since the question agent remembers a resumed session per run.
+// takes its own id, since the last delivery is kept per run.
 const seedFinishedRun = async (
   id: string,
   overrides: Partial<WorkflowRun> = {},
@@ -61,6 +63,7 @@ const seedFinishedRun = async (
           ...seedState(runDir, {}),
           runId: id,
           status,
+          tiers: TIERS,
           ...(status === "blocked" ? { blocker } : {}),
         };
   await seedRun(storage, run, state);
@@ -78,27 +81,49 @@ const ask = async (storage: IStorage, runId: string, artifactId: string, text: s
   return added;
 };
 
-const startedQuestionAgent = async (storage: IStorage, run: WorkflowRun, sessionId: string) => {
-  const ref = { id: run.id, cwd: run.cwd, name: run.name ?? "" };
-  const payload = { agent: "claude", terminal: questionTerminal(run.id), sessionId };
-  const logged = await appendRunEvent(storage, ref, {
-    type: "question-agent.started",
-    source: "question-agent",
-    payload,
-  });
-  if (!logged.ok) throw new Error(logged.error);
-};
+type Reply = AgentResult | (() => Promise<AgentResult>);
 
-const deliveryDeps = (storage: IStorage, host: ITerminalHost, home: string) => ({
-  storage,
-  providerFor: () => claudeOver(host),
-  host,
-  home,
-  log: noopLogger,
+type Replies = Readonly<Record<string, readonly [status: string, text: string]>>;
+
+const answersJson = (replies: Replies): string =>
+  JSON.stringify({
+    answers: Object.entries(replies).map(([id, [status, text]]) => ({ id, status, text })),
+  });
+
+const answer = (sessionId: string, replies: Replies): AgentResult => ({
+  ok: true,
+  sessionId,
+  output: answersJson(replies),
 });
 
+const FAILED: AgentResult = { ok: false, error: new Error("claude exited with code 1") };
+const ABORTED: AgentResult = { ok: false, error: new Error("run aborted") };
+const PROSE: AgentResult = { ok: true, sessionId: "s-q", output: "It depends." };
+
+// Delivery deps whose agent's headless call gives the next of REPLIES, a failure past the last, and
+// keeps each request and the agent type each was asked of.
+const askingDeps = (
+  storage: IStorage,
+  host: ITerminalHost,
+  home: string,
+  replies: readonly Reply[] = [],
+) => {
+  const asked: RunRequest[] = [];
+  const agents: WorkflowAgent[] = [];
+  const provider = claudeOver(host, async (request) => {
+    asked.push(request);
+    const reply = replies[asked.length - 1] ?? FAILED;
+    return typeof reply === "function" ? reply() : reply;
+  });
+  const providerFor = (agent: WorkflowAgent) => {
+    agents.push(agent);
+    return provider;
+  };
+  return { deps: { storage, providerFor, host, home, log: noopLogger }, asked, agents };
+};
+
 // One delivery attempt, with no retry left waiting behind it.
-const attemptOnce = async (runId: string, deps: ReturnType<typeof deliveryDeps>) => {
+const attemptOnce = async (runId: string, deps: ReturnType<typeof askingDeps>["deps"]) => {
   await scheduleDelivery(runId, deps);
   stopDeliveries();
 };
@@ -110,6 +135,13 @@ const forgetRunState = (home: string, id: string) => {
   db.close();
 };
 
+// An event as the server writes one when it asks a finished run's question.
+const logAsked = async (storage: IStorage, run: WorkflowRun, type: string, payload: JsonValue) => {
+  const ref = { id: run.id, cwd: run.cwd, name: run.name ?? "" };
+  const logged = await appendRunEvent(storage, ref, { type, source: "question-agent", payload });
+  if (!logged.ok) throw new Error(logged.error);
+};
+
 const endRun = async (storage: IStorage, run: WorkflowRun) => {
   const ref = { id: run.id, cwd: run.cwd, name: run.name ?? "" };
   const input = { type: "workflow.completed", source: "test", payload: {} } as const;
@@ -117,140 +149,114 @@ const endRun = async (storage: IStorage, run: WorkflowRun) => {
   if (!logged.ok) throw new Error(logged.error);
 };
 
-const argAfter = (argv: readonly string[], flag: string) => argv[argv.indexOf(flag) + 1];
+const payloadsOf = async (storage: IStorage, runId: string, type: string) =>
+  (await storage.runs.readEvents(runId)).filter((e) => e.type === type).map((e) => e.payload);
 
-describe("delivering questions after a run", () => {
-  test("SC9507: the first question after a Claude run starts the question agent with it as its first message, never the run's agent, and a team comment is never sent", async () => {
-    const { run, runDir, home, storage, artifactId } = await seedFinishedRun("r-9507");
+const threadOf = async (storage: IStorage, runId: string) =>
+  (await storage.comments.list(runId)).map((c) => [c.id, c.status, c.thread.at(-1)?.text]);
+
+describe("asking a finished run's questions", () => {
+  test("SC9507: the first question after a Claude run is one headless call with the run's own settings, its answer is posted under it, no terminal is opened, and a team comment is never sent", async () => {
+    const { run, runDir, home, storage, artifactId } = await seedFinishedRun("r-9507", {
+      permissionMode: "auto",
+    });
     const c1 = await ask(storage, run.id, artifactId, "Why one file per run?");
     await storage.comments.add(
       run.id,
       [{ artifactId, audience: "team", kind: "global", text: "for the team" }],
       { runState: "finished" },
     );
-    const terminal = questionTerminal(run.id);
     const fake = fakeHost(EMPTY_BOX, false);
-
-    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
-
-    expect(fake.created.map((spec) => [spec.name, spec.cwd])).toEqual([[terminal, runDir]]);
-    const [spec] = fake.created;
-    const argv = spec?.argv ?? [];
-    expect(argv[0]).toBe("claude");
-    const sessionId = argAfter(argv, "--session-id") ?? "";
-    expect(sessionId).toMatch(UUID);
-    expect(argv).toContain("dontAsk");
-    expect(argv.at(-1)).toContain("Why one file per run?");
-    expect(argv.at(-1)).not.toContain("for the team");
-    expect(spec?.env.YOK_RUN_ID).toBe("");
-    expect(fake.typed).toEqual([]);
-    const started = (await storage.runs.readEvents(run.id)).filter(
-      (e) => e.type === "question-agent.started",
-    );
-    expect(started.map((e) => e.payload)).toEqual([{ agent: "claude", terminal, sessionId }]);
-    const stored = await storage.comments.list(run.id);
-    expect(stored.map((c) => [c.id, c.status])).toEqual([
-      [c1.id, "delivered"],
-      ["c2", "sent"],
+    const { deps, asked, agents } = askingDeps(storage, fake.host, home, [
+      answer("s-q", { [c1.id]: ["answered", "It keeps it simple."] }),
     ]);
-    const delivered = (await storage.runs.readEvents(run.id)).filter(
-      (e) => e.type === "artifact.comment.delivered",
-    );
-    expect(delivered.map((e) => e.payload)).toEqual([
-      { ids: [c1.id], sessions: [{ agent: "claude", sessionId }] },
+
+    await attemptOnce(run.id, deps);
+
+    expect([fake.created, fake.typed]).toEqual([[], []]);
+    expect(agents).toEqual(["claude"]);
+    expect(asked).toHaveLength(1);
+    const [request] = asked;
+    expect(request).toMatchObject({
+      cwd: runDir,
+      permissionMode: "auto",
+      model: "opus",
+      effort: "high",
+    });
+    expect(request?.session).toBeUndefined();
+    expect(request?.outputFormat).toBeUndefined();
+    expect(request?.abortSignal).toBeInstanceOf(AbortSignal);
+    expect(request?.prompt).toContain("Why one file per run?");
+    expect(request?.prompt).not.toContain("for the team");
+    expect(request?.systemPrompt).toContain(`yok orchestrate history show --run-id ${run.id}`);
+    expect(request?.env).toMatchObject({ YOK_RUN_ID: run.id, YOK_HOME: home });
+    expect(await threadOf(storage, run.id)).toEqual([
+      [c1.id, "answered", "It keeps it simple."],
+      ["c2", "sent", "for the team"],
+    ]);
+    expect(await payloadsOf(storage, run.id, "question-agent.started")).toEqual([
+      { agent: "claude", sessionId: "s-q" },
+    ]);
+    expect(await payloadsOf(storage, run.id, "artifact.comment.delivered")).toEqual([
+      { ids: [c1.id], sessions: [] },
+    ]);
+    expect(await payloadsOf(storage, run.id, "artifact.comment.replied")).toEqual([
+      expect.objectContaining({
+        id: c1.id,
+        status: "answered",
+        sessions: [{ agent: "claude", sessionId: "s-q" }],
+      }),
     ]);
     expect(lastDelivery(run.id)).toEqual({ kind: "delivered", ids: [c1.id] });
   });
 
-  test("SC9507: a later question is typed into the live question agent, never the run's own session", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9507-live");
-    await startedQuestionAgent(storage, run, "s-q");
-    await ask(storage, run.id, artifactId, "And the second file?");
-    const terminal = questionTerminal(run.id);
-    const fake = fakeHost(EMPTY_BOX, (name) => name === terminal);
-
-    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
-
-    expect(fake.created).toEqual([]);
-    expect(fake.typed.map((t) => t.name)).toEqual([terminal]);
-    expect(fake.typed[0]?.text).toContain("And the second file?");
-    expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["delivered"]);
-  });
-
-  test("SC9502: the question agent's env blanks the run owner's GitHub token, the server's GitHub and Slack tokens, the Slack thread and the run id", async () => {
-    const storage = memoryStorage();
-    const owner = { id: 1, login: "owner", name: "O", email: "", token: "gho_owner" };
-    const [userId] = await storage.users.saveGitHubUser(owner);
-    const { run, home, artifactId } = await seedFinishedRun(
-      "r-9502",
-      { source: "slack", user: userId },
-      "completed",
-      storage,
-    );
-    await ask(storage, run.id, artifactId, "Why?");
-    const serverEnv = {
-      GH_TOKEN: "server-gh",
-      GITHUB_TOKEN: "server-github",
-      SLACK_BOT_TOKEN: "xoxb-server",
-      SLACK_SIGNING_SECRET: "slack-secret",
-      YOK_SLACK_THREAD: "C1/1.2",
-    };
-    const saved = Object.fromEntries(Object.keys(serverEnv).map((key) => [key, process.env[key]]));
-    Object.assign(process.env, serverEnv);
+  test("SC9507: a follow-up resumes the stored session, asks a run that stored no permission mode in auto, the mode a trigger defaults to, and records no second session", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9507-resume");
+    await logAsked(storage, run, "question-agent.started", { agent: "claude", sessionId: "s-q" });
+    const c1 = await ask(storage, run.id, artifactId, "And the second file?");
     const fake = fakeHost(EMPTY_BOX, false);
-    try {
-      await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    }
+    const { deps, asked } = askingDeps(storage, fake.host, home, [
+      answer("s-q", { [c1.id]: ["answered", "It holds the events."] }),
+    ]);
 
-    const env = fake.created[0]?.env ?? {};
-    const blanked = [...Object.keys(serverEnv), "YOK_RUN_ID"];
-    expect(Object.fromEntries(blanked.map((key) => [key, env[key]]))).toEqual(
-      Object.fromEntries(blanked.map((key) => [key, ""])),
-    );
-    expect(Object.values(env)).not.toContain("gho_owner");
+    await attemptOnce(run.id, deps);
+
+    expect(asked.map((request) => request.session)).toEqual([{ mode: "resume", id: "s-q" }]);
+    expect(asked[0]?.permissionMode).toBe("auto");
+    expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "It holds the events."]]);
+    expect((await storage.runs.readState(run.id))?.questionAgent).toEqual({
+      agent: "claude",
+      sessionIds: ["s-q"],
+    });
+    expect(await payloadsOf(storage, run.id, "artifact.comment.delivered")).toEqual([
+      { ids: [c1.id], sessions: [{ agent: "claude", sessionId: "s-q" }] },
+    ]);
   });
 
-  test("SC9508: a closed question agent resumes its chat; a failed resume goes on in a recorded new session given the whole thread", async () => {
+  test("SC9508: a session that will not resume is replaced by a recorded new one, given the whole thread", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9508");
-    await startedQuestionAgent(storage, run, "s-old");
-    const c3 = await ask(storage, run.id, artifactId, "Why one file per run?");
-    await storage.comments.reply(run.id, c3.id, {
+    await logAsked(storage, run, "question-agent.started", { agent: "claude", sessionId: "s-old" });
+    const c1 = await ask(storage, run.id, artifactId, "Why one file per run?");
+    await storage.comments.reply(run.id, c1.id, {
       status: "answered",
       text: "It keeps it simple.",
     });
-    await storage.comments.addUserReply(run.id, c3.id, "And for big runs?", {
+    await storage.comments.addUserReply(run.id, c1.id, "And for big runs?", {
       runState: "finished",
     });
     const fake = fakeHost(EMPTY_BOX, false);
-    const deps = deliveryDeps(storage, fake.host, home);
-    const questionEvents = async () =>
-      (await storage.runs.readEvents(run.id)).filter((e) => e.type.startsWith("question-agent."));
-
-    await attemptOnce(run.id, deps);
-    const resumedArgv = fake.created[0]?.argv ?? [];
-    expect(argAfter(resumedArgv, "--resume")).toBe("s-old");
-    expect(resumedArgv.at(-2)).toBe("--append-system-prompt");
-    expect(await questionEvents()).toHaveLength(1);
-    expect(lastDelivery(run.id)).toEqual({
-      kind: "waiting",
-      reason: "the question agent is starting",
-    });
-
-    await attemptOnce(run.id, deps);
-    const freshArgv = fake.created[1]?.argv ?? [];
-    const fresh = argAfter(freshArgv, "--session-id") ?? "";
-    expect(fresh).toMatch(UUID);
-    expect((await questionEvents()).at(-1)?.payload).toEqual({ sessionId: fresh });
-    expect((await storage.runs.readState(run.id))?.questionAgent?.sessionIds).toEqual([
-      "s-old",
-      fresh,
+    const { deps, asked } = askingDeps(storage, fake.host, home, [
+      FAILED,
+      answer("s-new", { [c1.id]: ["answered", "Still one file."] }),
     ]);
-    const message = freshArgv.at(-1) ?? "";
+
+    await attemptOnce(run.id, deps);
+
+    expect(asked.map((request) => request.session)).toEqual([
+      { mode: "resume", id: "s-old" },
+      undefined,
+    ]);
+    const message = asked[1]?.prompt ?? "";
     const order = [
       "Why one file per run?",
       "agent: It keeps it simple.",
@@ -259,89 +265,202 @@ describe("delivering questions after a run", () => {
     const at = order.map((words) => message.indexOf(words));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect(at).toEqual(at.toSorted((a, b) => a - b));
-    expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["delivered"]);
+    expect(await payloadsOf(storage, run.id, "question-agent.session-added")).toEqual([
+      { sessionId: "s-new" },
+    ]);
+    expect((await storage.runs.readState(run.id))?.questionAgent?.sessionIds).toEqual([
+      "s-old",
+      "s-new",
+    ]);
+    expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Still one file."]]);
   });
 
-  test("SC3: a question agent whose start event is not stored is killed and its question stays sent", async () => {
-    // Storage whose event write throws for the one event type given.
-    const failingOn = (storage: IStorage, type: string): IStorage => ({
-      ...storage,
-      runs: {
-        ...storage.runs,
-        appendEvent: async (runId, write) => {
-          if (write.event.type === type) throw new Error("disk full");
-          return storage.runs.appendEvent(runId, write);
-        },
-      },
-    });
-    const cases = [
-      { id: "r-sc3-started", event: "question-agent.started", earlier: false },
-      { id: "r-sc3-added", event: "question-agent.session-added", earlier: true },
-    ];
-    for (const { id, event, earlier } of cases) {
-      const { run, home, storage, artifactId } = await seedFinishedRun(id);
-      if (earlier) await startedQuestionAgent(storage, run, "s-old");
-      const question = await ask(storage, run.id, artifactId, "Why one file per run?");
-      const fake = fakeHost(EMPTY_BOX, false);
-      const deps = deliveryDeps(failingOn(storage, event), fake.host, home);
-
-      // A run with an earlier session first resumes it, and starts a new one on the next attempt.
-      if (earlier) await attemptOnce(run.id, deps);
-      await attemptOnce(run.id, deps);
-
-      expect({ event, kind: lastDelivery(run.id)?.kind }).toEqual({ event, kind: "failed" });
-      expect(fake.killed.at(-1)).toBe(questionTerminal(run.id));
-      expect((await storage.comments.list(run.id)).map((c) => [c.id, c.status])).toEqual([
-        [question.id, "sent"],
-      ]);
-      const delivered = (await storage.runs.readEvents(run.id)).filter(
-        (e) => e.type === "artifact.comment.delivered",
-      );
-      expect(delivered).toEqual([]);
-    }
-  });
-
-  test("SC9510: a Codex run's question left waiting when it ended is declined, and no agent starts", async () => {
+  test("SC9510: a Codex run's question is asked of Codex and answered, not refused", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9510", {
       sessions: [{ agent: "codex", sessionId: "s1" }],
     });
-    const [c1] = await storage.comments.add(
-      run.id,
-      [{ artifactId, audience: "agent", kind: "global", text: "Why?" }],
-      { runState: "running" },
-    );
+    const c1 = await ask(storage, run.id, artifactId, "Why?");
     const fake = fakeHost(EMPTY_BOX, false);
+    const { deps, agents } = askingDeps(storage, fake.host, home, [
+      answer("t-1", { [c1.id]: ["answered", "Because."] }),
+    ]);
 
-    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+    await attemptOnce(run.id, deps);
 
-    const [stored] = await storage.comments.list(run.id);
-    expect([stored?.status, stored?.thread.at(-1)?.text]).toEqual(["declined", CODEX_REFUSAL]);
-    const replied = (await storage.runs.readEvents(run.id)).filter(
-      (e) => e.type === "artifact.comment.replied",
-    );
-    expect(replied.map((e) => e.payload)).toEqual([expect.objectContaining({ id: c1?.id })]);
-    expect(fake.created).toEqual([]);
+    expect(agents).toEqual(["codex"]);
+    expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Because."]]);
+    expect(await payloadsOf(storage, run.id, "question-agent.started")).toEqual([
+      { agent: "codex", sessionId: "t-1" },
+    ]);
   });
 
-  test("SC9514 (regression): while a run goes, its agent comment reaches the run's own agent and no question agent starts", async () => {
+  test("SC9510: a question on a run whose folder is gone is declined with the reason, and no agent is asked", async () => {
+    const { run, runDir, home, storage, artifactId } = await seedFinishedRun("r-9510-gone");
+    const c1 = await ask(storage, run.id, artifactId, "Why?");
+    rmSync(runDir, { recursive: true });
+    const fake = fakeHost(EMPTY_BOX, false);
+    const { deps, asked } = askingDeps(storage, fake.host, home);
+
+    await attemptOnce(run.id, deps);
+
+    expect(asked).toEqual([]);
+    expect(await threadOf(storage, run.id)).toEqual([[c1.id, "declined", FOLDER_GONE]]);
+    expect(await payloadsOf(storage, run.id, "artifact.comment.replied")).toEqual([
+      expect.objectContaining({ id: c1.id }),
+    ]);
+  });
+
+  test("SC9510: a question on a run with no linked agent session is declined as unanswered, and no agent is asked", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9510-unlinked", {
+      sessions: [],
+    });
+    const c1 = await ask(storage, run.id, artifactId, "Why?");
+    const fake = fakeHost(EMPTY_BOX, false);
+    const { deps, asked } = askingDeps(storage, fake.host, home);
+
+    await attemptOnce(run.id, deps);
+
+    expect(asked).toEqual([]);
+    expect(await threadOf(storage, run.id)).toEqual([[c1.id, "declined", NO_ANSWER]]);
+  });
+
+  test("SC9511: each question takes the status the agent gave it, and one whose id the answer leaves out is declined as unanswered", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9511");
+    const c1 = await ask(storage, run.id, artifactId, "Why?");
+    const c2 = await ask(storage, run.id, artifactId, "Rename it for me");
+    const c3 = await ask(storage, run.id, artifactId, "And this?");
+    const fake = fakeHost(EMPTY_BOX, false);
+    const json = answersJson({
+      [c1.id]: ["answered", "Because."],
+      [c2.id]: ["declined", "Not from here; I would rename x to y."],
+      c99: ["answered", "to no question"],
+    });
+    const fenced = `Here you go:\n\`\`\`json\n${json}\n\`\`\``;
+    const { deps } = askingDeps(storage, fake.host, home, [
+      { ok: true, sessionId: "s-q", output: fenced },
+    ]);
+
+    await attemptOnce(run.id, deps);
+
+    expect(await threadOf(storage, run.id)).toEqual([
+      [c1.id, "answered", "Because."],
+      [c2.id, "declined", "Not from here; I would rename x to y."],
+      [c3.id, "declined", NO_ANSWER],
+    ]);
+  });
+
+  test.each([
+    ["failed", "the call fails", FAILED],
+    ["aborted", "the call is cut off at its time limit", ABORTED],
+    ["prose", "the reply is not the JSON asked for", PROSE],
+    [
+      "status",
+      "the reply gives a status that is not one",
+      answer("s-q", { c1: ["changed", "I renamed it."] }),
+    ],
+    ["empty", "the reply's answer is empty", answer("s-q", { c1: ["answered", " "] })],
+  ] as const)(
+    "SC9511 %s: when %s, the question is declined as unanswered",
+    async (id, _name, reply) => {
+      const { run, home, storage, artifactId } = await seedFinishedRun(`r-9511-${id}`);
+      const c1 = await ask(storage, run.id, artifactId, "Why?");
+      const fake = fakeHost(EMPTY_BOX, false);
+      const { deps, asked } = askingDeps(storage, fake.host, home, [reply]);
+
+      await attemptOnce(run.id, deps);
+
+      expect(asked).toHaveLength(1);
+      expect(await threadOf(storage, run.id)).toEqual([[c1.id, "declined", NO_ANSWER]]);
+      expect(await payloadsOf(storage, run.id, "artifact.comment.replied")).toHaveLength(1);
+    },
+  );
+
+  test("SC9512: a follow-up posted while the call is in flight gets no answer written over it, and is asked next with the whole thread", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9512");
+    const c1 = await ask(storage, run.id, artifactId, "Why one file per run?");
+    const c2 = await ask(storage, run.id, artifactId, "And the name?");
+    const fake = fakeHost(EMPTY_BOX, false);
+    let release = () => {};
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = answer("s-q", {
+      [c1.id]: ["answered", "It keeps it simple."],
+      [c2.id]: ["answered", "From the branch."],
+    });
+    const { deps, asked } = askingDeps(storage, fake.host, home, [
+      () => inFlight.then(() => first),
+      answer("s-q", { [c1.id]: ["answered", "Still one file."] }),
+    ]);
+
+    const asking = scheduleDelivery(run.id, deps);
+    for (let i = 0; i < 100 && asked.length === 0; i++) await Bun.sleep(10);
+    await storage.comments.addUserReply(run.id, c1.id, "I meant for big runs", {
+      runState: "finished",
+    });
+    const followUp = scheduleDelivery(run.id, deps);
+    await Bun.sleep(20);
+    expect(asked).toHaveLength(1);
+    release();
+    await asking;
+    expect(await threadOf(storage, run.id)).toEqual([
+      [c1.id, "sent", "I meant for big runs"],
+      [c2.id, "answered", "From the branch."],
+    ]);
+    await followUp;
+    stopDeliveries();
+
+    expect(asked.map((request) => request.session)).toEqual([
+      undefined,
+      { mode: "resume", id: "s-q" },
+    ]);
+    expect(asked[1]?.prompt).toContain("user: I meant for big runs");
+    expect(asked[1]?.prompt).not.toContain("And the name?");
+    expect(await threadOf(storage, run.id)).toEqual([
+      [c1.id, "answered", "Still one file."],
+      [c2.id, "answered", "From the branch."],
+    ]);
+  });
+
+  test("SC9513: a question left delivered by a server that stopped during its call is asked again, once", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9513");
+    const c1 = await ask(storage, run.id, artifactId, "Why?");
+    await storage.comments.markDelivered(run.id, [c1]);
+    await logAsked(storage, run, "artifact.comment.delivered", { ids: [c1.id], sessions: [] });
+    const fake = fakeHost(EMPTY_BOX, false);
+    const { deps, asked } = askingDeps(storage, fake.host, home, [
+      answer("s-q", { [c1.id]: ["answered", "Because."] }),
+    ]);
+
+    await deliverEndedRunQuestions(deps);
+    for (let i = 0; i < 100 && asked.length === 0; i++) await Bun.sleep(10);
+    await attemptOnce(run.id, deps);
+
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.prompt).toContain("Why?");
+    expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Because."]]);
+  });
+
+  test("SC9514 (regression): while a run goes, its agent comment reaches the run's own agent and no headless call is made", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9514", {}, "running");
     await ask(storage, run.id, artifactId, "Why?");
     const fake = fakeHost(EMPTY_BOX, (name) => name === "s1");
+    const { deps, asked } = askingDeps(storage, fake.host, home);
 
-    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+    await attemptOnce(run.id, deps);
 
     expect(fake.typed.map((t) => t.name)).toEqual(["s1"]);
     expect(fake.typed[0]?.text).toContain("[review] 1 new comment");
-    expect(fake.created).toEqual([]);
+    expect(asked).toEqual([]);
   });
 
   test.each([
     ["running", "the run's agent"],
     ["blocked", "the run's agent"],
     ["no state", "the run's agent"],
-    ["completed", "the question agent"],
-    ["failed", "the question agent"],
-    ["cancelled", "the question agent"],
+    ["completed", "a headless call"],
+    ["failed", "a headless call"],
+    ["cancelled", "a headless call"],
   ] as const)("SC9605: a whole-run question on a run with %s goes to %s", async (status, to) => {
     const going = to === "the run's agent";
     const { run, home, storage } = await seedFinishedRun(`r-9605-${status}`, {}, status);
@@ -351,22 +470,24 @@ describe("delivering questions after a run", () => {
       { runState: going ? "running" : "finished" },
     );
     const fake = fakeHost(EMPTY_BOX, (name) => going && name === "s1");
+    const { deps, asked } = askingDeps(storage, fake.host, home, [
+      answer("s-q", { c1: ["answered", "One file."] }),
+    ]);
 
-    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+    await attemptOnce(run.id, deps);
 
-    const message = going ? fake.typed[0]?.text : fake.created[0]?.argv.at(-1);
+    const message = going ? fake.typed[0]?.text : asked[0]?.prompt;
     expect(message).toContain("c1 · whole run\n  What did this run change?");
-    expect(message?.includes("This is a question, not a request for a change")).toBe(going);
+    expect(message).not.toContain("This is a question");
     expect(fake.typed.map((t) => t.name)).toEqual(going ? ["s1"] : []);
-    expect(fake.created.map((spec) => spec.name)).toEqual(going ? [] : [questionTerminal(run.id)]);
-    expect((await storage.comments.list(run.id))[0]?.status).toBe("delivered");
-    const delivered = (await storage.runs.readEvents(run.id)).filter(
-      (e) => e.type === "artifact.comment.delivered",
-    );
-    expect(delivered.map((e) => e.payload)).toEqual([expect.objectContaining({ ids: ["c1"] })]);
+    expect(asked).toHaveLength(going ? 0 : 1);
+    expect((await storage.comments.list(run.id))[0]?.status).toBe(going ? "delivered" : "answered");
+    expect(await payloadsOf(storage, run.id, "artifact.comment.delivered")).toEqual([
+      expect.objectContaining({ ids: ["c1"] }),
+    ]);
   });
 
-  test("SC9515: after a restart, an agent comment written while the run went that never reached its agent goes to the question agent; one from before yok recorded the run's state stays sent", async () => {
+  test("SC9515: after a restart, an agent comment written while the run went that never reached its agent is asked; one from before yok recorded the run's state stays sent", async () => {
     const dbHome = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-db-")));
     const made = await seedFinishedRun("r-9515-old", {}, "completed", openStorage(dbHome));
     const { run, home, storage, artifactId } = made;
@@ -380,19 +501,21 @@ describe("delivering questions after a run", () => {
     );
     forgetRunState(dbHome, "c2");
     const fake = fakeHost(EMPTY_BOX, false);
+    const { deps, asked } = askingDeps(storage, fake.host, home, [
+      answer("s-q", { c1: ["answered", "Noted."] }),
+    ]);
 
-    await attemptOnce(run.id, deliveryDeps(storage, fake.host, home));
+    await attemptOnce(run.id, deps);
 
-    const message = fake.created[0]?.argv.at(-1);
-    expect(message).toContain("Left while it ran");
-    expect(message).not.toContain("Left before the upgrade");
+    expect(asked[0]?.prompt).toContain("Left while it ran");
+    expect(asked[0]?.prompt).not.toContain("Left before the upgrade");
     expect((await storage.comments.list(run.id)).map((c) => [c.id, c.status])).toEqual([
-      ["c1", "delivered"],
+      ["c1", "answered"],
       ["c2", "sent"],
     ]);
   });
 
-  test("SC9515: a question that failed to reach the run's stopped agent goes to the question agent on the minute check after the run ends, with no other trigger", async () => {
+  test("SC9515: a question that failed to reach the run's stopped agent is asked on the minute check after the run ends, with no other trigger", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-down", {}, "running");
     await storage.comments.add(
       run.id,
@@ -400,7 +523,9 @@ describe("delivering questions after a run", () => {
       { runState: "running" },
     );
     const fake = fakeHost(EMPTY_BOX, false);
-    const deps = deliveryDeps(storage, fake.host, home);
+    const { deps, asked } = askingDeps(storage, fake.host, home, [
+      answer("s-q", { c1: ["answered", "Because."] }),
+    ]);
     await attemptOnce(run.id, deps);
     expect(lastDelivery(run.id)).toEqual({
       kind: "failed",
@@ -409,47 +534,14 @@ describe("delivering questions after a run", () => {
     await endRun(storage, run);
 
     await deliverEndedRunQuestions(deps);
-    for (let i = 0; i < 30 && fake.created.length === 0; i++) await Bun.sleep(10);
+    for (let i = 0; i < 100 && lastDelivery(run.id)?.kind !== "delivered"; i++) await Bun.sleep(10);
 
-    expect(fake.created.map((spec) => spec.name)).toEqual([questionTerminal(run.id)]);
-    expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["delivered"]);
-    const started = (await storage.runs.readEvents(run.id)).filter(
-      (e) => e.type === "question-agent.started",
-    );
-    expect(started).toHaveLength(1);
+    expect(asked).toHaveLength(1);
+    expect(await threadOf(storage, run.id)).toEqual([["c1", "answered", "Because."]]);
+    expect(await payloadsOf(storage, run.id, "question-agent.started")).toHaveLength(1);
   });
 
-  test("SC9515: a question typed into the run's agent but not answered before the run ended goes to the question agent on the minute check, once", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-held", {}, "running");
-    await storage.comments.add(
-      run.id,
-      [{ artifactId, audience: "agent", kind: "global", text: "Why?" }],
-      { runState: "running" },
-    );
-    const going = fakeHost(EMPTY_BOX, (name) => name === "s1");
-    await attemptOnce(run.id, deliveryDeps(storage, going.host, home));
-    expect(going.typed.map((t) => t.name)).toEqual(["s1"]);
-    const typedAt = (await storage.comments.list(run.id))[0]?.deliveredAt ?? "";
-    await endRun(storage, run);
-    await Bun.sleep(5);
-
-    const fake = fakeHost(EMPTY_BOX, false);
-    await deliverEndedRunQuestions(deliveryDeps(storage, fake.host, home));
-    for (let i = 0; i < 30 && fake.created.length === 0; i++) await Bun.sleep(10);
-    stopDeliveries();
-
-    expect(fake.created.map((spec) => spec.name)).toEqual([questionTerminal(run.id)]);
-    expect(fake.created[0]?.argv.at(-1)).toContain("Why?");
-    const [handed] = await storage.comments.list(run.id);
-    expect(handed?.status).toBe("delivered");
-    expect(Date.parse(handed?.deliveredAt ?? "")).toBeGreaterThan(Date.parse(typedAt));
-
-    const live = fakeHost(EMPTY_BOX, (name) => name === questionTerminal(run.id));
-    await attemptOnce(run.id, deliveryDeps(storage, live.host, home));
-    expect([live.created, live.typed]).toEqual([[], []]);
-  });
-
-  test("SC9515: a question typed into the run's agent waits while that agent's terminal is still up after the run ended, and goes to the question agent once it is gone", async () => {
+  test("SC9515: a question typed into the run's agent waits while that agent's terminal is still up after the run ended, and is asked on the minute check once it is gone, once", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun(
       "r-9515-ending",
       {},
@@ -461,37 +553,48 @@ describe("delivering questions after a run", () => {
       { runState: "running" },
     );
     const runAgentUp = fakeHost(EMPTY_BOX, (name) => name === "s1");
-    await attemptOnce(run.id, deliveryDeps(storage, runAgentUp.host, home));
+    const up = askingDeps(storage, runAgentUp.host, home);
+    await attemptOnce(run.id, up.deps);
+    expect(runAgentUp.typed.map((t) => t.name)).toEqual(["s1"]);
     await endRun(storage, run);
 
-    await attemptOnce(run.id, deliveryDeps(storage, runAgentUp.host, home));
-    expect(runAgentUp.created).toEqual([]);
+    await attemptOnce(run.id, up.deps);
+    expect(up.asked).toEqual([]);
     expect(lastDelivery(run.id)).toEqual({ kind: "nothing" });
 
     const runAgentGone = fakeHost(EMPTY_BOX, false);
-    await attemptOnce(run.id, deliveryDeps(storage, runAgentGone.host, home));
-    expect(runAgentGone.created.map((spec) => spec.name)).toEqual([questionTerminal(run.id)]);
+    const gone = askingDeps(storage, runAgentGone.host, home, [
+      answer("s-q", { c1: ["answered", "Because."] }),
+    ]);
+    await deliverEndedRunQuestions(gone.deps);
+    for (let i = 0; i < 100 && lastDelivery(run.id)?.kind !== "delivered"; i++) await Bun.sleep(10);
+    await attemptOnce(run.id, gone.deps);
+
+    expect(gone.asked).toHaveLength(1);
+    expect(gone.asked[0]?.prompt).toContain("Why?");
+    expect(await threadOf(storage, run.id)).toEqual([["c1", "answered", "Because."]]);
   });
 
   test("SC9515: the minute check leaves a going run's question that failed to reach its stopped agent alone", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-going", {}, "running");
     await ask(storage, run.id, artifactId, "Why?");
     const fake = fakeHost(EMPTY_BOX, false);
+    const { deps, asked } = askingDeps(storage, fake.host, home);
 
-    await deliverEndedRunQuestions(deliveryDeps(storage, fake.host, home));
+    await deliverEndedRunQuestions(deps);
     await Bun.sleep(50);
 
     expect(lastDelivery(run.id)).toBeUndefined();
-    expect(fake.created).toEqual([]);
+    expect(asked).toEqual([]);
     expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["sent"]);
   });
 
-  test("SC4: the minute check schedules only the ended run holding an open agent question", async () => {
+  test("SC4: the minute check asks only the ended run holding an open agent question", async () => {
     const storage = memoryStorage();
     const seed = (id: string, status: State["status"] = "completed") =>
       seedFinishedRun(id, { project: id }, status, storage);
     const open = await seed("r-sc4-open");
-    await ask(storage, open.run.id, open.artifactId, "Why?");
+    const why = await ask(storage, open.run.id, open.artifactId, "Why?");
     const team = await seed("r-sc4-team");
     await storage.comments.add(
       team.run.id,
@@ -507,199 +610,34 @@ describe("delivering questions after a run", () => {
     const going = await seed("r-sc4-going", "running");
     await ask(storage, going.run.id, going.artifactId, "Why?");
     const fake = fakeHost(EMPTY_BOX, false);
+    const { deps, asked } = askingDeps(storage, fake.host, open.home, [
+      answer("s-q", { [why.id]: ["answered", "One file per run."] }),
+    ]);
 
-    await deliverEndedRunQuestions(deliveryDeps(storage, fake.host, open.home));
-    for (let i = 0; i < 30 && fake.created.length === 0; i++) await Bun.sleep(10);
+    await deliverEndedRunQuestions(deps);
+    for (let i = 0; i < 30 && lastDelivery(open.run.id) === undefined; i++) await Bun.sleep(10);
     stopDeliveries();
 
-    expect(fake.created.map((spec) => spec.name)).toEqual([questionTerminal(open.run.id)]);
+    expect(asked.map((request) => request.cwd)).toEqual([open.runDir]);
     const others = [team, answered, going].map(({ run }) => [run.id, lastDelivery(run.id)]);
     expect(others).toEqual([team, answered, going].map(({ run }) => [run.id, undefined]));
     expect((await storage.comments.listRunsWithOpenAgentComments()).toSorted()).toEqual(
-      [open.run.id, going.run.id].toSorted(),
+      [going.run.id].toSorted(),
     );
   });
 
-  test("SC9515: a question left waiting across a server restart reaches the question agent", async () => {
+  test("SC9515: a question left waiting across a server restart is asked", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9515");
     const c1 = await ask(storage, run.id, artifactId, "Why?");
-    const terminal = questionTerminal(run.id);
     const fake = fakeHost(EMPTY_BOX, false);
-
-    await resumeDeliveries(deliveryDeps(storage, fake.host, home));
-    for (let i = 0; i < 60 && (await storage.comments.list(run.id))[0]?.status !== "delivered"; i++)
-      await Bun.sleep(100);
-
-    expect(fake.created.map((spec) => spec.name)).toEqual([terminal]);
-    expect((await storage.comments.list(run.id)).map((c) => [c.id, c.status])).toEqual([
-      [c1.id, "delivered"],
+    const { deps, asked } = askingDeps(storage, fake.host, home, [
+      answer("s-q", { [c1.id]: ["answered", "Because."] }),
     ]);
-  }, 10_000);
-});
 
-describe("closing question agents", () => {
-  const ANSWERED_ONLY = "answered";
-  const TYPING = `${RULE}\n❯ half a question\n${RULE}\n  Model: Opus`;
-  const BUSY = `· Ionizing… (6s · ↓ 359 tokens)\n${EMPTY_BOX}`;
+    await resumeDeliveries(deps);
+    for (let i = 0; i < 100 && lastDelivery(run.id)?.kind !== "delivered"; i++) await Bun.sleep(10);
 
-  const liveAgent = async (id: string, state: typeof ANSWERED_ONLY | "delivered") => {
-    const made = await seedFinishedRun(id);
-    await startedQuestionAgent(made.storage, made.run, "s-q");
-    const c1 = await ask(made.storage, id, made.artifactId, "Why?");
-    if (state === "answered") {
-      await made.storage.comments.reply(id, c1.id, { status: "answered", text: "Because." });
-    } else {
-      await made.storage.comments.markDelivered(id, [c1]);
-    }
-    return made;
-  };
-
-  const close = async (
-    made: Awaited<ReturnType<typeof liveAgent>>,
-    screen: string,
-    afterMinutes: number,
-  ) => {
-    const fake = fakeHost(screen, (name) => name === questionTerminal(made.run.id));
-    const now = () => new Date(Date.now() + afterMinutes * MINUTE);
-    await closeIdleQuestionAgents({ storage: made.storage, host: fake.host, now, log: noopLogger });
-    return fake;
-  };
-
-  test("SC9511 idle: a question agent with nothing open, quiet 6 minutes at an empty box, is killed", async () => {
-    const made = await liveAgent("r-9511-idle", "answered");
-    expect((await close(made, EMPTY_BOX, 6)).killed).toEqual([questionTerminal(made.run.id)]);
-  });
-
-  test("SC9511 idle: a question agent quiet 6 minutes with only Claude's dim suggestion in its box is killed", async () => {
-    const made = await liveAgent("r-9511-suggestion", "answered");
-    const suggestion = `${RULE}\n❯\u00a0\x1b[2mTry "fix lint errors"\x1b[0m\n${RULE}\n  Model: Opus`;
-    expect((await close(made, suggestion, 6)).killed).toEqual([questionTerminal(made.run.id)]);
-  });
-
-  test("SC9511 recent, typing, busy and slow: the question agent is left running", async () => {
-    const cases = [
-      ["r-9511-recent", "answered", EMPTY_BOX, 4],
-      ["r-9511-typing", "answered", TYPING, 6],
-      ["r-9511-busy", "answered", BUSY, 6],
-      ["r-9511-slow", "delivered", EMPTY_BOX, 9],
-    ] as const;
-    for (const [id, state, screen, minutes] of cases) {
-      const fake = await close(await liveAgent(id, state), screen, minutes);
-      expect({ id, killed: fake.killed }).toEqual({ id, killed: [] });
-    }
-  });
-
-  test("SC9511 stuck: a question delivered 11 minutes ago with no answer kills the agent and is declined", async () => {
-    const made = await liveAgent("r-9511-stuck", "delivered");
-
-    const fake = await close(made, EMPTY_BOX, 11);
-
-    expect(fake.killed).toEqual([questionTerminal(made.run.id)]);
-    const [stored] = await made.storage.comments.list(made.run.id);
-    expect([stored?.status, stored?.thread.at(-1)?.text]).toEqual(["declined", NO_ANSWER]);
-    const replied = (await made.storage.runs.readEvents(made.run.id)).filter(
-      (e) => e.type === "artifact.comment.replied",
-    );
-    expect(replied).toHaveLength(1);
-  });
-
-  test("SC9511 stuck and gone: a question delivered 11 minutes ago into an agent whose session died is declined", async () => {
-    const made = await liveAgent("r-9511-gone", "delivered");
-    const fake = fakeHost(EMPTY_BOX, false);
-    const now = () => new Date(Date.now() + 11 * MINUTE);
-
-    await closeIdleQuestionAgents({ storage: made.storage, host: fake.host, now, log: noopLogger });
-
-    expect(fake.killed).toEqual([]);
-    const [stored] = await made.storage.comments.list(made.run.id);
-    expect([stored?.status, stored?.thread.at(-1)?.text]).toEqual(["declined", NO_ANSWER]);
-  });
-
-  test("SC9511 old: an agent comment from before yok recorded the run's state is never declined and holds back no idle close", async () => {
-    const dbHome = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-db-")));
-    const made = await seedFinishedRun("r-9511-old", {}, "completed", openStorage(dbHome));
-    await startedQuestionAgent(made.storage, made.run, "s-q");
-    await made.storage.comments.add(
-      made.run.id,
-      [{ artifactId: made.artifactId, audience: "agent", kind: "global", text: "Old" }],
-      { runState: "running" },
-    );
-    forgetRunState(dbHome, "c1");
-
-    const fake = await close(made, EMPTY_BOX, 11);
-
-    expect(fake.killed).toEqual([questionTerminal(made.run.id)]);
-    expect((await made.storage.comments.list(made.run.id)).map((c) => c.status)).toEqual(["sent"]);
-  });
-
-  test("SC9511 none: a run with no question agent is not touched", async () => {
-    const made = await seedFinishedRun("r-9511-none");
-    let captured = 0;
-    const fake = fakeHost(() => {
-      captured++;
-      return EMPTY_BOX;
-    });
-    await closeIdleQuestionAgents({
-      storage: made.storage,
-      host: fake.host,
-      now: () => new Date(Date.now() + 60 * MINUTE),
-      log: noopLogger,
-    });
-    expect([fake.killed, captured]).toEqual([[], 0]);
-  });
-
-  test("SC9512: closing and delivering for one run take turns, so nothing is typed into a closing agent", async () => {
-    const made = await liveAgent("r-9512", "answered");
-    const terminal = questionTerminal(made.run.id);
-    const order: string[] = [];
-    const fake = fakeHost(
-      EMPTY_BOX,
-      (name) => name === terminal && fake.killed.length <= fake.created.length,
-    );
-    let release = () => {};
-    const captureGate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let capturing = false;
-    const host: ITerminalHost = {
-      ...fake.host,
-      create: async (spec) => {
-        order.push("create");
-        return fake.host.create(spec);
-      },
-      find: (name) => {
-        const pane = fake.host.find(name);
-        return {
-          ...pane,
-          capture: async () => {
-            capturing = true;
-            await captureGate;
-            return pane.capture();
-          },
-          kill: async () => {
-            order.push("kill");
-            return pane.kill();
-          },
-          sendText: async (text) => {
-            order.push("text");
-            return pane.sendText(text);
-          },
-        };
-      },
-    };
-    const now = () => new Date(Date.now() + 6 * MINUTE);
-
-    const closing = closeIdleQuestionAgents({ storage: made.storage, host, now, log: noopLogger });
-    for (let i = 0; i < 50 && !capturing; i++) await Bun.sleep(10);
-    const c5 = await ask(made.storage, made.run.id, made.artifactId, "One more?");
-    const delivering = scheduleDelivery(made.run.id, deliveryDeps(made.storage, host, made.home));
-    release();
-    await Promise.all([closing, delivering]);
-    stopDeliveries();
-    await attemptOnce(made.run.id, deliveryDeps(made.storage, host, made.home));
-
-    expect(order).toEqual(["kill", "create", "text"]);
-    const stored = (await made.storage.comments.list(made.run.id)).find((c) => c.id === c5.id);
-    expect(stored?.status).toBe("delivered");
+    expect(asked).toHaveLength(1);
+    expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Because."]]);
   });
 });

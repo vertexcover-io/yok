@@ -84,7 +84,7 @@ export type ViewerDeps = Readonly<{
   log: ILogger;
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   host: ITerminalHost;
-  // the yok home a question agent's env, shim and deny rules name
+  // the yok home the env and shim of a finished run's question call name
   home: string;
   now: () => Date;
   // Aborted when the server stops, so the live streams end instead of holding it open.
@@ -313,8 +313,8 @@ const INTERACTION_OFF =
   "this run takes no agent comments while it is going: its interaction policy is off";
 
 // Why an agent comment is refused now, or null; a team comment reaches no agent and is never
-// refused. While the run goes it waits on the interaction policy; after the run, on whether a
-// question agent can answer. The run row keeps the policies the run launched with, so a missing or
+// refused. While the run goes it waits on the interaction policy; after the run, on whether its
+// questions can be asked. The run row keeps the policies the run launched with, so a missing or
 // unreadable state cannot open an unattended run; the state covers runs saved before policies.
 const findAskRefusal = (page: ReadyRun, state: State | null): string | null => {
   if (hasRunEnded(state)) return findAfterRunRefusal(page.run);

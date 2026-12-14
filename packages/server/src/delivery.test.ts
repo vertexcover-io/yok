@@ -14,7 +14,7 @@ import {
 } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, RULE, seedRun, seedState } from "./fake-host.ts";
 
-// A home no question agent reaches: these runs are all still going.
+// A home no question call reaches: these runs are all still going.
 const HOME = join(tmpdir(), "yok-delivery-home");
 const MENU = `${RULE}\n Which colour?\n ❯ 1. Red\n   2. Blue\n Enter to select · Esc to cancel`;
 

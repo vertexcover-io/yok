@@ -364,14 +364,11 @@ export const StateSchema = z
       .optional(),
     // agent sessions working on the run now; a context node's new session replaces the old one
     activeSessions: z.array(SessionRefSchema).default([]),
-    // The read-only agent that answers questions once the run has ended: its tmux session and its
-    // chat ids, newest last. Absent until the first question after the run.
+    // The sessions that answered questions once the run had ended, newest last: each later
+    // question resumes the newest. Absent until the first question after the run. Not strict: a
+    // state stored while the question agent had a tmux session names its terminal here.
     questionAgent: z
-      .strictObject({
-        agent: AgentTypeSchema,
-        terminal: NonEmptyStringSchema,
-        sessionIds: z.array(NonEmptyStringSchema).min(1),
-      })
+      .object({ agent: AgentTypeSchema, sessionIds: z.array(NonEmptyStringSchema).min(1) })
       .optional(),
     // Written once by init; null when the run's agent has no tiers.
     tiers: ResolvedTiersSchema.nullable(),

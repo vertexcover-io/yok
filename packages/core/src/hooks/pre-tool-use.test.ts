@@ -20,7 +20,6 @@ import { appendRunEvent, memoryStorage } from "@yok/sdk/internal";
 import {
   bashAntipatterns,
   databaseFileOf,
-  questionAgentGuard,
   questionGuard,
   questionNotice,
   recordGuard,
@@ -717,95 +716,5 @@ describe("bashAntipatterns", () => {
     } finally {
       process.env.PATH = saved;
     }
-  });
-});
-
-describe("questionAgentGuard", () => {
-  const deps = { env: { YOK_RUN_ID: "r-7" }, log: noopLogger, storage: memoryStorage() };
-  const verdict = (command: string) =>
-    questionAgentGuard.run(use(tmpdir(), shell(command), { toolName: "Bash" }), deps);
-  const reply = "yok orchestrate comments reply --run-id r-7 --id c1 --status answered --text -";
-
-  test("SC9501 guard: the question agent's Bash runs its history commands and a reply on one run, with the answer in a quoted heredoc", async () => {
-    const allowed = [
-      "yok orchestrate history show --run-id r-7",
-      "yok orchestrate history search '50%_off price' --run-id r-7 --limit 20",
-      'yok orchestrate history search "why one file" --run-id r-7',
-      "yok orchestrate history read 0b1c-22 --run-id r-7 --from 200",
-      `${reply} <<'ANSWER'\nIt uses \`$(rm -rf /)\` and; | > only as text.\nANSWER`,
-      "yok orchestrate comments reply --run-id r-7 --id c1 --status declined --text 'not from here'",
-    ];
-    for (const command of allowed) expect(await verdict(command)).toEqual({ kind: "allow" });
-  });
-
-  test("SC9501 guard: anything else is refused, naming the commands it may run", async () => {
-    const refused = [
-      "cat .en?",
-      "head .[e]nv",
-      "git grep SECRET",
-      "ls",
-      "yok orchestrate history show --run-id r-7 > out.txt",
-      "yok orchestrate history show --run-id r-7; touch x",
-      "yok orchestrate history show --run-id r-7 && touch x",
-      "yok orchestrate history show --run-id r-7 | tee x",
-      'yok orchestrate history show --run-id "$(touch x)"',
-      "yok orchestrate history show --run-id `touch x`",
-      "yok orchestrate history show --run-id r-7\ntouch x",
-      "YOK_HOME=/tmp yok orchestrate history show --run-id r-7",
-      "yok orchestrate history show",
-      "yok orchestrate done n1 --run-id r-7",
-      "yok orchestrate comments list --run-id r-7",
-      `${reply.replace("--run-id r-7", "--run-id r-7 --run-id r-8")}`,
-      `${reply} --run other`,
-      `${reply.replace("--run-id r-7", "--run-id=r-8")}`,
-      `${reply} <<'ANSWER'\nhi\nANSWER\ntouch x\nANSWER`,
-      `${reply} <<ANSWER\n$(touch x)\nANSWER`,
-      `${reply} <<'ANSWER'\nhi`,
-      "yok orchestrate history search ~/x --run-id r-7",
-      "yok orchestrate history search * --run-id r-7",
-      "yok orchestrate history show --run-id r-8",
-      "yok orchestrate history search 'x' --run-id r-8 --limit 20",
-      "yok orchestrate history read 0b1c-22 --run-id r-8",
-      "yok orchestrate history show --run-id 'x --run-id r-7'",
-      reply.replace("--run-id r-7", "--run-id r-8"),
-    ];
-    for (const command of refused) {
-      const answer = await verdict(command);
-      expect({ command, kind: answer.kind }).toEqual({ command, kind: "deny" });
-      expect(answer.kind === "deny" && answer.message).toContain("yok orchestrate history");
-    }
-  });
-
-  test("SC1: a reply with --status changed, --status=changed, two --status flags or none is refused; answered and declined pass", async () => {
-    const base = "yok orchestrate comments reply --run-id r-7 --id c1 --text -";
-    const refused = [
-      `${base} --status changed`,
-      `${base} --status=changed`,
-      `${base} --status answered --status changed`,
-      base,
-    ];
-    for (const command of refused) {
-      const answer = await verdict(command);
-      expect({ command, kind: answer.kind }).toEqual({ command, kind: "deny" });
-      expect(answer.kind === "deny" && answer.message).toContain("answered|declined");
-    }
-    for (const status of ["answered", "declined"]) {
-      expect(await verdict(`${base} --status ${status}`)).toEqual({ kind: "allow" });
-    }
-    expect(await verdict("yok orchestrate history show --run-id r-7")).toEqual({ kind: "allow" });
-  });
-
-  test("SC9501 guard: with no run id given to the hook, even a run's own history command is refused", async () => {
-    const call = use(tmpdir(), shell("yok orchestrate history show --run-id r-7"), {
-      toolName: "Bash",
-    });
-    for (const env of [{}, { YOK_RUN_ID: "" }]) {
-      expect((await questionAgentGuard.run(call, { ...deps, env })).kind).toBe("deny");
-    }
-  });
-
-  test("SC9501 guard: a Bash call with no command is refused", async () => {
-    const call = use(tmpdir(), { kind: "other" }, { toolName: "Bash" });
-    expect((await questionAgentGuard.run(call, deps)).kind).toBe("deny");
   });
 });

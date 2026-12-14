@@ -21,8 +21,6 @@ import * as z from "zod";
 import { pluginCheck } from "../plugin.ts";
 import { codexHookOverrides } from "./codex-hooks.ts";
 import {
-  COLOR_CODE,
-  DIM_TEXT,
   parseJsonAnswer,
   promptTerminal,
   respawnAgent,
@@ -78,6 +76,7 @@ export const codexArgs = (options: CodexArgOptions): string[] => [
   ...(options.prompt !== undefined ? [options.prompt] : []),
 ];
 
+// The sandbox is bypassed as in codexArgs: inside it `yok orchestrate` cannot open yok.db.
 export const codexRunArgs = <T>(request: RunRequest<T>, schemaFile?: string): string[] => [
   "exec",
   ...(request.session !== undefined && request.session.mode !== "new"
@@ -85,6 +84,7 @@ export const codexRunArgs = <T>(request: RunRequest<T>, schemaFile?: string): st
     : []),
   "--json",
   "--skip-git-repo-check",
+  "--dangerously-bypass-approvals-and-sandbox",
   ...settingFlags(request),
   ...(schemaFile !== undefined ? ["--output-schema", schemaFile] : []),
   ...(request.session !== undefined && request.session.mode !== "new" ? [request.session.id] : []),
@@ -162,6 +162,10 @@ export const redactCodexRunArgs = (args: readonly string[]): string[] =>
 // captured with colors drops dim text, then every other color code, leaving what was typed.
 const EMPTY_INPUT = /^\s*›\s*$/;
 const BUSY = /esc to interrupt/i;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
+const DIM_TEXT = /\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m[^\x1b]*/g;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
+const COLOR_CODE = /\x1b\[[\d;]*m/g;
 
 const hasEmptyInput = (screen: string): boolean =>
   screen

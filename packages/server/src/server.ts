@@ -23,12 +23,16 @@ import prettyFactory from "pino-pretty";
 import type { Vars } from "./api.ts";
 import { type ApiDeps, createApi } from "./app.ts";
 import { createYokClient } from "./client.ts";
-import { deliverEndedRunQuestions, resumeDeliveries, stopDeliveries } from "./delivery.ts";
+import {
+  deliverEndedRunQuestions,
+  ENDED_RUN_CHECK_MS,
+  resumeDeliveries,
+  stopDeliveries,
+} from "./delivery.ts";
 import { identityRoutes, missingSignInKeys, requireCaller } from "./identity.ts";
 import { CLONE_TIMEOUT_MS } from "./projects.ts";
 import { isGated, pidPath, portPath, publicOrigin, readPort, serverDomain } from "./protocol.ts";
 import { type PullRequestDeps, pullRequestRoutes } from "./pull-request-routes.ts";
-import { CLOSE_CHECK_MS, closeIdleQuestionAgents } from "./question-agent.ts";
 import { startSessionSync, stopSessionSync } from "./session-sync.ts";
 import { slackHookRoutes } from "./slack.ts";
 import { startScheduler, stopScheduler } from "./trigger.ts";
@@ -219,14 +223,11 @@ export const startServer = async ({
   const viewerLog = log.child({ component: "viewer" });
   const deliveryDeps = { storage, providerFor, host, home, log: viewerLog };
   void resumeDeliveries(deliveryDeps);
-  const questionAgentCheck = setInterval(() => {
+  const endedRunCheck = setInterval(() => {
     deliverEndedRunQuestions(deliveryDeps).catch((error: unknown) =>
       viewerLog.error({ err: error }, "ended runs' questions not checked"),
     );
-    closeIdleQuestionAgents({ ...deliveryDeps, now: () => new Date() }).catch((error: unknown) =>
-      viewerLog.error({ err: error }, "question agents not checked"),
-    );
-  }, CLOSE_CHECK_MS);
+  }, ENDED_RUN_CHECK_MS);
   const triggersLog = log.child({ component: "triggers" });
   const stopping = new AbortController();
   const gitExec = execWithTimeout(CLONE_TIMEOUT_MS, { GIT_TERMINAL_PROMPT: "0" });
@@ -280,7 +281,7 @@ export const startServer = async ({
 
   const stop = async (): Promise<void> => {
     stopDeliveries();
-    clearInterval(questionAgentCheck);
+    clearInterval(endedRunCheck);
     await stopScheduler();
     await stopSessionSync();
     await closeSessionReaders();

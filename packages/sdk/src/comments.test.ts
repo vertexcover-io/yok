@@ -31,9 +31,6 @@ const global = (text: string): Fields => ({
 });
 const user = (text: string) => ({ by: "user" as const, text, at: AT });
 
-const RULES =
-  "  This is a question, not a request for a change. Do not edit files, commit, push or post because of it. If it asks you to change code, say that code changes are not made from this page, explain what you would change, and reply with status `declined`. Then carry on with your work.";
-
 describe("deliveryMessage", () => {
   test("SC12, SC16, SC23: each comment is one block, ordered by file then first line with the approval last, long quotes are cut, and the reply command closes it", () => {
     const long = "x".repeat(100);
@@ -79,7 +76,7 @@ describe("deliveryMessage", () => {
       },
     ];
 
-    expect(deliveryMessage(comments, "feat-x", { question: true }).split("\n")).toEqual([
+    expect(deliveryMessage(comments, "feat-x").split("\n")).toEqual([
       "[review] 6 new comments from the viewer:",
       `c7 · artifacts/design.md · replace "${"x".repeat(80)}…" with "twice"`,
       'c4 · artifacts/design.md:14-16 (Approach) on "After saving a batch"',
@@ -135,12 +132,11 @@ describe("deliveryMessage", () => {
     },
   ];
 
-  test("SC9401 case a: PR line, PR file and whole-run blocks name their code and end with the question rules; the artifact comment does not", () => {
-    expect(deliveryMessage(questions, "feat-x", { question: true }).split("\n")).toEqual([
+  test("SC9401 case a: PR line, PR file and whole-run blocks name their code and, like the artifact comment, carry no question rules", () => {
+    expect(deliveryMessage(questions, "feat-x").split("\n")).toEqual([
       "[review] 4 new comments from the viewer:",
       "c4 · whole run",
       "  How did the run go?",
-      RULES,
       'c1 · artifacts/design.md:14-16 (Approach) on "After saving a batch"',
       "  Why here?",
       `c2 · app:src/a.ts:3-5 (new side) at ${COMMIT}`,
@@ -149,18 +145,10 @@ describe("deliveryMessage", () => {
       "    for (const x of xs) {",
       "      use(x);",
       "    }",
-      RULES,
       `c3 · app:src/b.ts · whole file at ${COMMIT}`,
       "  What is this file for?",
-      RULES,
       "Reply to each: yok orchestrate comments reply --run feat-x --id ID --status answered|changed|declined --text -",
     ]);
-  });
-
-  test("SC9401 case b: with question false no block carries the rules", () => {
-    const message = deliveryMessage(questions, "feat-x", { question: false });
-    expect(message).not.toContain("This is a question");
-    expect(message).toContain(`c2 · app:src/a.ts:3-5 (new side) at ${COMMIT}`);
   });
 });
 
@@ -221,7 +209,7 @@ describe("deliveryMessage follow-ups", () => {
       createdAt: AT,
       thread: [user("Why one file per run?"), user("and not one per artifact?")],
     };
-    const message = (c: Comment) => deliveryMessage([c], "feat-x", { question: true }).split("\n");
+    const message = (c: Comment) => deliveryMessage([c], "feat-x").split("\n");
     expect(message(notYetDelivered).slice(1, 4)).toEqual([
       'c1 · artifacts/design.md:14-16 (Approach) on "After saving a batch"',
       "  Why one file per run?",
