@@ -296,6 +296,7 @@ const loadPlanStage = async (ref: string, at: Compiling): Promise<PlanStage> => 
     summary: frontmatter.summary,
     ...(output === undefined ? {} : { output }),
     verifiers: await loadVerifiers(frontmatter.verifiers, dir),
+    requires: frontmatter.requires,
   };
 };
 
@@ -415,10 +416,13 @@ const countNodes = (nodes: readonly PlanNode[]): number =>
     0,
   );
 
+// An included workflow's checks, and the tools each stage requires.
 const doctorOf = (nodes: readonly PlanNode[]): readonly DoctorDeclaration[] =>
-  nodes.flatMap((node) =>
-    node.type === "include" ? node.plan.doctor : listChildren(node).flatMap(doctorOf),
-  );
+  nodes.flatMap((node) => {
+    if (node.type === "include") return node.plan.doctor;
+    if (node.type === "agent") return node.stage?.requires ?? [];
+    return listChildren(node).flatMap(doctorOf);
+  });
 
 // First seen wins, so the top workflow's checks lead.
 const uniqueDeclarations = (

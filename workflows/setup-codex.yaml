@@ -1,0 +1,13 @@
+name: setup-codex
+description: >-
+  The setup workflow on Codex: the same setup stage, run by a Codex session. yok init --agent
+  codex starts it; run it again with yok run setup-codex when the project changes.
+agent: codex
+# The setup run asks for the Slack keys itself, so it never needs them to start.
+notifier:
+  enabled: false
+nodes:
+  - id: setup
+    type: agent
+    stage: setup
+    input: {}
