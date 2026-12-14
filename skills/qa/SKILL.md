@@ -146,6 +146,10 @@ Everything else comes from the run's artifacts, whatever exists:
   Scenarios come from what those docs say the feature must do. Every phase file's `## Test Scenarios` row at
   level `qa-agent` is yours to prove: the row is a journey you drive, and each `design` line in its
   `Expected` is a design check you read on that screen during the same walk.
+- **The design export the frames came from** (a Figma plugin export's `manifest.json` and `nodes/`, or a
+  `spec.yaml`), wherever the run unpacked it, and the project's `AGENTS.md` or `CLAUDE.md`: the text sizes and
+  the frame's width are read from the export, and how a frame value scales to a wider screen from the project's
+  file, as `visual-verification.md`'s *Measure every piece of text* says.
 - **The design frames** plan.md's `## Design Frames` names, in `.yok/RUN/artifacts/design/`, each with the
   width it was drawn at, and the section's `Fidelity:` line, which says how exactly they are to be followed.
   A design frame is the **baseline** for the screen it draws, written `../design/FILE`

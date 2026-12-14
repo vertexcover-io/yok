@@ -114,13 +114,17 @@ difference or it is a defect; there is no grade for a difference you judge small
 
 - **`defect`**: the build differs from the design and nothing below accounts for it. It becomes a `fail` check
   and a bug.
-- **`approved`**: somebody decided the build should differ here. `approvedBy` says where: the line of
-  `design.md`, `plan.md` or a phase file, or the user's answer or a fix round's ruling, quoted. It becomes a
-  `warn` check carrying that `approvedBy`. The quoted line must name the element or the change the
-  difference is about; a general line, such as the `Fidelity:` line or a screen's reuse decision, approves
-  nothing on its own. **An approval covers what was decided and nothing past it**: a
-  thing approved to be on the screen with no frame drawing it is approved to be there, and how it looks was
-  approved by nobody, so the reviewer's other entries on it are graded on their own.
+- **`approved`**: somebody outside the build decided it should differ here. `approvedBy` quotes that decision
+  from one of three sources, and names it: the ticket or task, the user's answer in this run, or a decisions
+  file the task names. It becomes a `warn` check carrying that `approvedBy`. The quoted line must name the
+  element or the change the difference is about; a general line, such as the `Fidelity:` line or a screen's
+  reuse decision, approves nothing on its own. **The build's own documents approve nothing**: a line of
+  `design.md`, `plan.md`, a phase file or `implementation.md` says what the build chose, not that anyone
+  allowed it. Such a line counts only where it quotes one of the three sources, and then `approvedBy` quotes
+  that source. A difference whose only backing is the plan's own choice, with whatever reason it gives (a tool
+  that cannot draw it, a size kept from an older screen), is a `defect`. **An approval covers what was decided
+  and nothing past it**: a thing approved to be on the screen with no frame drawing it is approved to be there,
+  and how it looks was approved by nobody, so the reviewer's other entries on it are graded on their own.
 - **`expected`**: the difference is not the build's doing, for the `reason` you give:
   - **`system`**: the device or browser draws it: the status bar, the system keyboard, a system dialog.
   - **`sample-content`**: the design filled in a name, date, price, count or picture to show its layout, and
@@ -145,6 +149,26 @@ difference or it is a defect; there is no grade for a difference you judge small
 
 **Settle a disputed size by measuring** where the surface gives a measurement: `getComputedStyle()` or a
 bounding rect in a browser, `get attrs` on a device.
+
+**Measure every piece of text the frame draws.** A reviewer reading pictures misses a font a few points off, so
+text size is checked by numbers, not by eye, on every scenario with a baseline:
+
+1. **The design's size.** Read each text layer's font family, weight and size from the design export: the
+   `segments` of its node in a Figma plugin export (`nodes/ID.json`), or the text style the element names in a
+   `spec.yaml`. Read the frame's width `W` from the same export.
+2. **The size the build should have.** Where the project's `AGENTS.md` or `CLAUDE.md` says how a frame value
+   becomes a size on a wider screen, apply its rule at the build screen's width; otherwise the design's size is
+   the build's size.
+3. **The size the build has.** In a browser, `getComputedStyle()` on the element. On a device nothing in the app
+   can be asked, so read the font the code sets on that label, and work out what it gives at the build screen's
+   width; then check it against the screen with `get attrs` on the label: a single-line label's height is its
+   line height, which tracks the font size.
+4. **Compare.** The family, the weight and the size each match; a size within half a point after scaling
+   matches. Every other result is a `fail` check and a bug, whatever the reviewer said. A text the frame draws
+   that you could not measure is named in the report's gaps.
+
+Write one check per screen listing each text, its design size, the size it should have and the size the build
+has, and cite the readings as its proof.
 
 **Then ask the plan's own guesses of the screen.** Each entry under `## Guesses` in `implementation.md`, and
 each line of `design.md`'s `Unsure` and `plan.md`'s `## Assumptions` that this screen shows, names a value
@@ -200,7 +224,8 @@ as a Step 5 probe under that step's rules, not from this file.
    - **a `warn` for each approved difference**, with its `approvedBy`.
    - **a `pass` for what lined up**, naming the frames the reviews compared and what they found the same. A
      `pass` names only a frame whose review is in `reviews`, and claims only what that review compared.
-   - **a check for each guess** and **for each spec rule**, as the sections above say.
+   - **a check for each guess**, **for each spec rule** and **for the screen's text sizes**, as the sections
+     above say.
 4. **Each check's proofs** as `writing-the-report.md`'s *Proofs* says: the frame that shows it, or a reading
    for a rule or a measurement the frame cannot show.
 

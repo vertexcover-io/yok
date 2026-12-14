@@ -228,10 +228,10 @@ pass that produces it.
   beside the report; `baseline`, the frame; `build`, the picture it was compared with. The pair the report
   shows is one of them.
 - **`differences[]`** — every difference every review lists, graded. Each names its `review` file and its `id`
-  there, says in `text` what differs, and carries its `grade`: `defect`; `approved`, with `approvedBy` saying
-  where it was decided; or `expected`, with its `reason` (`system`, `sample-content`, `screen-size`,
-  `within-fidelity` or `misread`) and, on a `misread`, a `note` saying what a second look showed. A scenario
-  with a baseline carries the list even when it is empty.
+  there, says in `text` what differs, and carries its `grade`: `defect`; `approved`, with `approvedBy` quoting
+  the decision from the ticket, the user's answer or a decisions file the task names; or `expected`, with its
+  `reason` (`system`, `sample-content`, `screen-size`, `within-fidelity` or `misread`) and, on a `misread`, a
+  `note` saying what a second look showed. A scenario with a baseline carries the list even when it is empty.
 - **`checks[]`** — what the pass found, each a check in the shape *Given, steps and checks* gives, written for
   the same reader:
   - **`pass`** — the screen does what the design or the question asks. Say in one sentence what lined up, so a
@@ -240,8 +240,9 @@ pass that produces it.
   - **`fail`** — the build breaks what the design says: one for each defect, with defects that are one fault
     sharing a check. **A failed design check makes the scenario a `FAILURE`**, with a `bugs[]` entry behind
     it, filmed from its own repro like any other.
-  - **`warn`** — a difference somebody approved, and the scenario still passes. Its `approvedBy` says where it
-    was decided. Nothing else is a `warn`.
+  - **`warn`** — a difference somebody approved, and the scenario still passes. Its `approvedBy` quotes the
+    decision from the ticket, the user's answer or a decisions file the task names, never the build's own plan.
+    Nothing else is a `warn`.
 
   A design check says what the user meets on the screen, and cites its proofs as *Proofs* says.
 
