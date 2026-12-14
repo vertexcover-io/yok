@@ -3,7 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { VerifierInput } from "@yok/sdk";
-import { checkDesignCoverage, checkReportShape, QaOutputSchema, VisualMatchSchema } from "./qa.ts";
+import {
+  checkDesignCoverage,
+  checkReportShape,
+  followsScreen,
+  QaOutputSchema,
+  VisualMatchSchema,
+} from "./qa.ts";
 import { parseReportData } from "./report-media.ts";
 
 const bug = {
@@ -343,7 +349,12 @@ describe("checkDesignCoverage", () => {
   });
 
   describe("a drawn screen passes only on a reviewer's graded list", () => {
-    const listed = JSON.stringify({ sameState: true, differences: [{ id: "d1" }, { id: "d2" }] });
+    const reviewOf = (...kinds: readonly (string | undefined)[]): string =>
+      JSON.stringify({
+        sameState: true,
+        differences: kinds.map((kind, i) => ({ id: `d${i + 1}`, ...(kind ? { kind } : {}) })),
+      });
+    const listed = reviewOf("size", "content");
     const graded = (grade: string, more: Record<string, unknown> = {}) => ({
       review: REVIEW,
       id: "d1",
@@ -418,9 +429,62 @@ describe("checkDesignCoverage", () => {
       expect(parses(graded("approved"))).toBe(false);
       expect(parses(graded("expected"))).toBe(false);
       expect(parses(graded("expected", { reason: "misread" }))).toBe(false);
-      expect(parses(graded("expected", { reason: "misread", note: "Both are 16pt." }))).toBe(true);
+      expect(parses(graded("expected", { reason: "misread", note: "Both are 16pt." }))).toBe(false);
+      expect(
+        parses(graded("expected", { reason: "misread", note: "Both are 16pt.", proof: "d1.png" })),
+      ).toBe(true);
       expect(parses(graded("expected", { reason: "within-fidelity" }))).toBe(true);
       expect(parses(graded("expected", { reason: "within-fidelity" }), "exact")).toBe(false);
+    });
+
+    test("an expected reason holds only for the kind of difference the reviewer called it", async () => {
+      const as = (reason: string, more: Record<string, unknown> = {}) =>
+        drawn("../design/a.png", { differences: [graded("expected", { reason, ...more })] });
+      const fits = { design: 100, build: 100, frame: 375, screen: 440 };
+
+      expect(await messagesFor(as("sample-content"), reviewOf("content"))).toBe("");
+      expect(await messagesFor(as("sample-content"), reviewOf("style"))).toContain(
+        "sample-content explains only content",
+      );
+      expect(await messagesFor(as("system"), reviewOf("system"))).toBe("");
+      expect(await messagesFor(as("system"), reviewOf("position"))).toContain("grade it a defect");
+      expect(await messagesFor(as("screen-size", { measured: fits }), reviewOf("size"))).toBe("");
+      expect(
+        await messagesFor(as("screen-size", { measured: fits }), reviewOf("missing")),
+      ).toContain("screen-size explains only size or position");
+    });
+
+    test("a review whose difference carries no kind is reviewed again", async () => {
+      const visualMatch = drawn("../design/a.png", { differences: [graded("defect")] });
+
+      expect(await messagesFor(visualMatch, reviewOf(undefined))).toContain("carry no kind");
+    });
+
+    test("a screen-size difference passes only on numbers the screen's size accounts for", () => {
+      const parses = (measured?: Record<string, number>): boolean =>
+        VisualMatchSchema.safeParse(
+          drawn("../design/a.png", {
+            differences: [graded("expected", { reason: "screen-size", measured })],
+          }),
+        ).success;
+      const on = (design: number, build: number) => ({ design, build, frame: 375, screen: 440 });
+
+      expect(parses()).toBe(false);
+      expect(parses(on(140, 140))).toBe(true); // kept its size
+      expect(parses(on(140, 164.3))).toBe(true); // grew in step with the screen
+      expect(parses(on(343, 408))).toBe(true); // kept its margins
+      expect(parses({ design: 35, build: 85, frame: 812, screen: 956 })).toBe(false);
+      expect(followsScreen({ design: 64, build: 82, frame: 44, screen: 62 })).toBe(true); // taller safe area
+    });
+
+    test("a misread names a proof picture that is beside the report", async () => {
+      const misread = (proof: string) =>
+        drawn("../design/a.png", {
+          differences: [graded("expected", { reason: "misread", note: "Both are 16pt.", proof })],
+        });
+
+      expect(await messagesFor(misread(REVIEW), reviewOf("size"))).toBe("");
+      expect(await messagesFor(misread("gone.png"), reviewOf("size"))).toContain("gone.png");
     });
 
     test("a warn names where the difference was approved", () => {

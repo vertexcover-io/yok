@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import {
   type FileArtifact,
@@ -79,6 +79,23 @@ const checkFields = {
 // One difference the reviewer listed between a design and the screen as built, and what the pass
 // made of it. There is no grade for a difference judged small: one that is not approved or
 // expected is a defect.
+// A size or position read on both sides, and the two lengths the element follows: the frame's and
+// the build screen's width, height or safe-area inset, whichever the element is laid out against.
+const MeasuredSchema = z.strictObject({
+  design: z.number(),
+  build: z.number(),
+  frame: z.number().positive(),
+  screen: z.number().positive(),
+});
+
+// A screen-size difference holds when the build's value is one the screen's size alone accounts
+// for: the element kept its size, grew in step with the screen, or kept its distance from the
+// edges. Within a point or 2%, whichever is larger.
+export const followsScreen = ({ design, build, frame, screen }: z.infer<typeof MeasuredSchema>) =>
+  [design, (design * screen) / frame, design + (screen - frame)].some(
+    (owed) => Math.abs(build - owed) <= Math.max(1, Math.abs(owed) * 0.02),
+  );
+
 const DifferenceSchema = z
   .strictObject({
     // the review file that lists it, and its id there
@@ -90,9 +107,13 @@ const DifferenceSchema = z
     reason: z
       .enum(["system", "sample-content", "screen-size", "within-fidelity", "misread"])
       .optional(),
-    // where an approved difference was decided: the document and line, or the user's answer
+    // where an approved difference was decided: the ticket, the user's answer or a decisions file
     approvedBy: NonEmptyStringSchema.optional(),
     note: NonEmptyStringSchema.optional(),
+    // the numbers a screen-size difference rests on
+    measured: MeasuredSchema.optional(),
+    // the picture beside the report that shows a misread spot up close
+    proof: NonEmptyStringSchema.optional(),
   })
   .refine((difference) => difference.grade !== "approved" || difference.approvedBy !== undefined, {
     path: ["approvedBy"],
@@ -102,10 +123,26 @@ const DifferenceSchema = z
     path: ["reason"],
     message: "an expected difference gives its reason",
   })
-  .refine((difference) => difference.reason !== "misread" || difference.note !== undefined, {
-    path: ["note"],
-    message: "a misread says in its note what a second look or a measurement showed",
-  });
+  .refine(
+    (difference) =>
+      difference.reason !== "misread" ||
+      (difference.note !== undefined && difference.proof !== undefined),
+    {
+      path: ["note"],
+      message:
+        "a misread says in its note what a second look or a measurement showed, and names in proof the picture that shows it",
+    },
+  )
+  .refine(
+    (difference) =>
+      difference.reason !== "screen-size" ||
+      (difference.measured !== undefined && followsScreen(difference.measured)),
+    {
+      path: ["measured"],
+      message:
+        "a screen-size difference gives in measured the design value, the build value and the frame and screen lengths, and the build value is the design's, the design's scaled by screen over frame, or the design's plus the extra screen: anything else is a defect",
+    },
+  );
 
 // A scenario's screen read against its design, as the report's data island holds it.
 export const VisualMatchSchema = z
@@ -181,6 +218,12 @@ const ReportScenariosSchema = z.looseObject({
 
 const readOptional = (path: string): Promise<string | undefined> =>
   readFile(path, "utf8").catch(() => undefined);
+
+const exists = (path: string): Promise<boolean> =>
+  access(path).then(
+    () => true,
+    () => false,
+  );
 
 // ticket-fetcher heads each spec attachment with its name, so an empty attachment still leaves a
 // spec.md; only a line that is neither blank nor a heading can state a rule.
@@ -261,10 +304,19 @@ const checkBlockers = (data: unknown, reportPath: string): Finding[] =>
   );
 
 // What the reviewer wrote for one pair: whether both sides show one state, and what differs.
+// `kind` is the reviewer's own word for what differs, given without knowing the plan.
+const KINDS = ["content", "size", "position", "style", "missing", "added", "system"] as const;
 const ReviewFileSchema = z.looseObject({
   sameState: z.boolean(),
-  differences: z.array(z.looseObject({ id: NonEmptyStringSchema })),
+  differences: z.array(z.looseObject({ id: NonEmptyStringSchema, kind: z.enum(KINDS).optional() })),
 });
+
+// The kinds of difference each expected reason can explain. A reason not listed takes any kind.
+const KINDS_FOR: Readonly<Record<string, readonly (typeof KINDS)[number][]>> = {
+  "sample-content": ["content"],
+  system: ["system"],
+  "screen-size": ["size", "position"],
+};
 
 // The ways one review departs from what a passing design check owes, each as what to do about it.
 const reviewProblems = async (
@@ -286,7 +338,35 @@ const reviewProblems = async (
     differences.filter((difference) => difference.review === review.file).map(({ id }) => id),
   );
   const ungraded = parsed.data.differences.map(({ id }) => id).filter((id) => !graded.has(id));
+  const kindOf = new Map(parsed.data.differences.map(({ id, kind }) => [id, kind]));
+  const unlabelled = parsed.data.differences.filter(({ kind }) => kind === undefined);
+  const own = differences.filter((difference) => difference.review === review.file);
+  const mismatched = own.flatMap(({ id, reason }) => {
+    const kind = kindOf.get(id);
+    const allowed = reason === undefined ? undefined : KINDS_FOR[reason];
+    return kind === undefined || allowed === undefined || allowed.includes(kind)
+      ? []
+      : [
+          `grades ${id} of ${review.file} ${reason}, which the reviewer called a difference in ${kind}: ${reason} explains only ${allowed.join(" or ")}, so grade it a defect, or approved with the decision quoted`,
+        ];
+  });
+  const proofs = await Promise.all(
+    own
+      .filter(({ reason }) => reason === "misread")
+      .map(async ({ id, proof }) =>
+        proof !== undefined && !(await exists(resolve(verificationDir, proof)))
+          ? [`names the proof ${proof} for ${id} of ${review.file}, which is not beside the report`]
+          : [],
+      ),
+  );
   return [
+    ...(unlabelled.length === 0
+      ? []
+      : [
+          `has a review, ${review.file}, whose ${unlabelled.map(({ id }) => id).join(", ")} carry no kind: have it reviewed again`,
+        ]),
+    ...mismatched,
+    ...proofs.flat(),
     ...(parsed.data.sameState
       ? []
       : [

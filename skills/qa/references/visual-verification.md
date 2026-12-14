@@ -137,6 +137,25 @@ difference or it is a defect; there is no grade for a difference you judge small
   - **`misread`**: the reviewer was mistaken. `note` says what a second look at the band, or a measurement,
     showed.
 
+**The reviewer's `kind` limits the reason, and the stage's check enforces it.** Each entry of a review names
+its `kind`. The reviewer gave it without knowing the plan, and you do not edit a review file:
+
+| Reason | Holds only when | And carries |
+|---|---|---|
+| `sample-content` | the reviewer's `kind` is `content` | |
+| `system` | the `kind` is `system` | |
+| `screen-size` | the `kind` is `size` or `position` | `measured`: `{ design, build, frame, screen }` |
+| `misread` | any `kind` | `note`, and `proof`: a picture beside the report showing the spot up close |
+
+`measured` holds the element's value in the design and in the build, read as *Settle a disputed size by
+measuring* says, and the two lengths the element is laid out against: the frame's and the build screen's
+width, height or safe-area inset. The check passes it when the build's value is the design's (it kept its
+size), the design's times `screen / frame` (it grew in step), or the design's plus `screen - frame` (it kept
+its distance from the edges), within a point or 2%. Numbers that do not add up are a `defect`.
+
+A reason its `kind` does not allow leaves two grades: `defect`, or `approved` with the decision quoted. A
+review whose entry carries two kinds in one, or none, is reviewed again, never regraded around.
+
 **The fidelity sets what a difference in looks can be graded:**
 
 - **`exact`**: every difference is a `defect` unless it is `approved`, or `expected` for one of the other four

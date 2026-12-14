@@ -32,6 +32,23 @@ One entry for each thing that differs, saying where it is, what the design shows
 shows there, in words a person could check against the picture. Give sizes and distances as you see them: a
 half, a third larger, about twice. Write what you see, and leave out why it might be so and whether it matters.
 
+**Give each entry its `kind`**, the one word below that says what differs. You are the only one who names it,
+and whoever grades your list cannot change it:
+
+| `kind` | What differs |
+|---|---|
+| `content` | the same element in the same place, at the same size and in the same style; only the words, numbers or picture inside it differ |
+| `size` | the element is larger or smaller |
+| `position` | the element, or a gap beside it, sits somewhere else |
+| `style` | how it is finished: its border, outline, padding, corners, colour, shadow, gradient, glow or font |
+| `missing` | the design has it and the build does not |
+| `added` | the build has it and the design does not |
+| `system` | something the device or browser draws: the keyboard, the home indicator, a system dialog |
+
+**One entry holds one kind.** A thing that differs in two ways gets two entries: a thumbnail showing another
+picture and also drawn without its border is a `content` entry and a `style` entry. When unsure between
+`content` and anything else, it is not `content`.
+
 **Content that is plainly sample data still gets an entry**: a different name, date, price, count or
 photograph. Say it is the content that differs, and whether its place, size and style are the same.
 
@@ -49,7 +66,13 @@ Write one JSON file at the path you were given, and reply with that path and the
   "buildState": "WHAT STATE THE BUILD SHOWS",
   "sameState": true,
   "differences": [
-    { "id": "d1", "where": "THE REGION AND THE ELEMENT", "design": "WHAT THE DESIGN SHOWS", "build": "WHAT THE BUILD SHOWS" }
+    {
+      "id": "d1",
+      "kind": "content | size | position | style | missing | added | system",
+      "where": "THE REGION AND THE ELEMENT",
+      "design": "WHAT THE DESIGN SHOWS",
+      "build": "WHAT THE BUILD SHOWS"
+    }
   ]
 }
 ```
