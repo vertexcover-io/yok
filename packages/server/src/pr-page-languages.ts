@@ -1,5 +1,5 @@
 // The grammars the PR tab highlights, keyed by the names @pierre/diffs gives a file's language.
-// scripts/build-pr-page.ts puts this table in place of shiki's, which inlines every grammar it
+// scripts/build-bundles.ts puts this table in place of shiki's, which inlines every grammar it
 // knows; pr-page.ts draws a file in any other language as plain text.
 const yaml = () => import("@shikijs/langs/yaml");
 const shellscript = () => import("@shikijs/langs/shellscript");

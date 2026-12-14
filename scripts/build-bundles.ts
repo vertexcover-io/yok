@@ -1,0 +1,69 @@
+import { mkdirSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import type { BunPlugin } from "bun"
+
+/** Builds the run page's two browser files into packages/server/src/generated/ (or the folder given), which viewer.ts embeds: pr-page.js, the PR tab with @pierre/diffs, and comment-card.js, the comment card every tab draws. */
+
+const SERVER_SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "server", "src")
+const OUT_DIR = process.argv[2] ?? join(SERVER_SRC, "generated")
+
+// Imported by @pierre/diffs but never run by the PR tab, which uses shiki's JavaScript engine and
+// registers its two themes; bundled, they would add megabytes to the one file.
+const NEVER_USED =
+  /^(shiki\/wasm|shiki\/engine\/oniguruma|@pierre\/theming\/themes|@pierre\/highlights\/themes\/loader)$|\/backends\/highlights\.js$/
+const NEVER_USED_MODULE = `const unused = () => { throw new Error("left out of the yok bundle"); };
+export default undefined;
+export const themes = { getTheme: () => undefined };
+export const HighlightsHighlighter = unused;
+export const createOnigurumaEngine = unused;
+`
+
+const PR_PAGE_TRIM: BunPlugin = {
+  name: "pr-page-trim",
+  setup(build) {
+    build.onResolve({ filter: /^shiki\/langs$/ }, () => ({
+      path: join(SERVER_SRC, "pr-page-languages.ts"),
+    }))
+    build.onResolve({ filter: NEVER_USED }, () => ({ path: "never-used", namespace: "pr-page-trim" }))
+    build.onLoad({ filter: /.*/, namespace: "pr-page-trim" }, () => ({
+      contents: NEVER_USED_MODULE,
+      loader: "js",
+    }))
+  },
+}
+
+// The page loads the card from /assets/comment-card.js; pr-page.js imports it from there instead
+// of carrying a second copy.
+const CARD_FROM_ASSETS: BunPlugin = {
+  name: "card-from-assets",
+  setup(build) {
+    build.onResolve({ filter: /^\.\/comment-card\.ts$/ }, () => ({
+      path: "/assets/comment-card.js",
+      external: true,
+    }))
+  },
+}
+
+const bundle = async (entry: string, plugins: BunPlugin[]): Promise<string> => {
+  const built = await Bun.build({
+    entrypoints: [join(SERVER_SRC, entry)],
+    target: "browser",
+    format: "esm",
+    minify: true,
+    plugins,
+  })
+  if (!built.success) {
+    for (const log of built.logs) console.error(log)
+    process.exit(1)
+  }
+  const [file, ...extra] = built.outputs
+  if (file === undefined || extra.length > 0) {
+    throw new Error(`expected one bundle file for ${entry}, got ${built.outputs.length}`)
+  }
+  return file.text()
+}
+
+mkdirSync(OUT_DIR, { recursive: true })
+writeFileSync(join(OUT_DIR, "pr-page.js"), await bundle("pr-page.ts", [PR_PAGE_TRIM, CARD_FROM_ASSETS]))
+writeFileSync(join(OUT_DIR, "comment-card.js"), await bundle("comment-card.ts", []))

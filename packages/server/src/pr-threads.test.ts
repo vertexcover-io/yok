@@ -1,14 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Comment as YokComment } from "@yok/sdk/internal";
-import {
-  countHumans,
-  describeReplies,
-  placeLabel,
-  placeQuestions,
-  placeThreads,
-  rangeLabel,
-  timeAgo,
-} from "./pr-threads.ts";
+import type { ShownComment } from "./comment-card.ts";
+import { placeLabel, placeQuestions, placeThreads } from "./pr-threads.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
 type Thread = ThreadsBody["threads"][number];
@@ -69,36 +61,27 @@ const body: ThreadsBody = {
 };
 
 describe("placing a PR's threads", () => {
-  test("SC9204: line threads group by file in line order, file threads apart, Outdated apart, whole-PR comments oldest first, and the Humans count leaves Outdated out", () => {
+  test("SC9204: line threads group by file in line order, file threads apart, Outdated apart, and whole-PR comments oldest first", () => {
     const placed = placeThreads(body);
     expect(placed.lines.get("a.ts")?.map((item) => item.id)).toEqual(["RANGE", "NINE"]);
     expect(placed.files.get("b.ts")?.map((item) => item.id)).toEqual(["FILE"]);
     expect(placed.outdated.map((item) => item.id)).toEqual(["OLD"]);
     expect(placed.overall.map((item) => item.id)).toEqual(["PRR_1", "IC_1"]);
-    expect(countHumans(placed)).toBe(5);
   });
 
   test("a current thread GitHub moved down three lines is placed and labelled at its lines now, and an outdated one keeps the lines it was made on", () => {
     const moved = thread({ id: "MOVED", line: 8, startLine: 3, originalLine: 5 });
     const gone = thread({ id: "GONE", line: null, startLine: 3, originalLine: 5, outdated: true });
-    expect(rangeLabel(moved)).toBe("Lines 6–8");
     expect(placeLabel(moved)).toBe("a.ts:6-8");
     expect(placeLabel(gone)).toBe("a.ts:3-5");
     const placed = placeThreads({ ...body, threads: [lineNine, moved] });
     expect(placed.lines.get("a.ts")?.map((item) => item.id)).toEqual(["MOVED", "NINE"]);
   });
 
-  test("SC9204: a range gets a label and its place, one line gets none, a file thread reads whole file, and replies show their count and last time", () => {
-    expect(rangeLabel(range)).toBe("Lines 3–5");
-    expect(rangeLabel(lineNine)).toBeNull();
+  test("SC9204: a range names its lines, one line names that line, and a file thread reads whole file", () => {
     expect(placeLabel(range)).toBe("a.ts:3-5");
     expect(placeLabel(lineNine)).toBe("a.ts:9");
     expect(placeLabel(onFile)).toBe("b.ts · whole file");
-    expect(describeReplies(range.comments, NOW)).toBe("2 replies · last 2h ago");
-    expect(describeReplies(lineNine.comments, NOW)).toBe("No replies yet");
-    expect(timeAgo(hoursBefore(0), NOW)).toBe("just now");
-    expect(timeAgo(hoursBefore(0.5), NOW)).toBe("30m ago");
-    expect(timeAgo(hoursBefore(50), NOW)).toBe("2d ago");
   });
 });
 
@@ -108,7 +91,7 @@ describe("placeQuestions", () => {
   const ask = (
     id: string,
     fields: Readonly<{ repo?: string; path: string; commit: string; lines?: boolean }>,
-  ): YokComment => ({
+  ): ShownComment => ({
     id,
     artifactId: "apr",
     file: "https://github.com/o/r/pull/7",
@@ -129,7 +112,7 @@ describe("placeQuestions", () => {
           },
     status: "sent",
     createdAt: NOW.toISOString(),
-    thread: [{ by: "user", text: id, at: NOW.toISOString() }],
+    thread: [{ by: "user", text: id, at: NOW.toISOString(), html: `<p>${id}</p>` }],
   });
 
   test("SC9404: a question on the head, or on an older commit whose code the server found unchanged, is current under its lines or above its file; any other on an older commit is outdated; other repositories, team and artifact comments are left out", () => {
@@ -139,8 +122,8 @@ describe("placeQuestions", () => {
     const q4 = ask("q4", { repo: "web", path: "src/a.ts", commit: H });
     const q5 = ask("q5", { path: "src/a.ts", commit: G });
     const q6 = ask("q6", { path: "src/c.ts", commit: G, lines: false });
-    const team: YokComment = { ...q1, id: "t1", audience: "team" };
-    const artifact: YokComment = {
+    const team: ShownComment = { ...q1, id: "t1", audience: "team" };
+    const artifact: ShownComment = {
       ...q1,
       id: "a1",
       anchor: { quote: "q", before: "", after: "" },

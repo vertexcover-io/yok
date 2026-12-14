@@ -276,8 +276,9 @@ const resetRun = async (storage: IStorage, run: WorkflowRun, runDir: string): Pr
     writeFileSync(join(runDir, "artifacts", name), text);
 };
 
+// The first card holding TEXT: a Markdown file's card in its text, else the panel's.
 const cardWith = (text: string): string =>
-  `[...document.querySelectorAll('#threads .card')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
+  `[...document.querySelectorAll('#docRoot .inline-threads .card, #threadsPanel .card')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
 
 describe("viewer in a browser", () => {
   let home: string;
@@ -394,7 +395,7 @@ describe("viewer in a browser", () => {
     await page.click("#sendBtn");
     await until("document.querySelector('.batch') === null");
     await until(
-      "[...document.querySelectorAll('#threads .card .status')].filter((s) => s.textContent === 'With the agent').length === 2",
+      "[...document.querySelectorAll('#docRoot .inline-threads .card .status')].filter((s) => s.textContent === 'With the agent').length === 2",
       5000,
     );
   }, 60000);
@@ -462,13 +463,17 @@ describe("viewer in a browser", () => {
 
     await page.fill("#composerText", "For the team only");
     await page.keyboard.press("Control+Enter");
-    await until("document.querySelector('#humanCount').textContent === '1'");
+    await until(
+      "document.querySelector('#threadsPanel [data-tab=team] .count').textContent === '1'",
+    );
 
     await compose("comment", "one file per run");
     expect(await checked()).toEqual([true, false]);
     await page.fill("#composerText", "For the agent only");
     await page.keyboard.press("Control+Enter");
-    await until("document.querySelector('#agentCount').textContent === '1'");
+    await until(
+      "document.querySelector('#threadsPanel [data-tab=agent] .count').textContent === '1'",
+    );
     const stored = (await (await fetch(`${viewer.origin}/runs/r1/comments`)).json()) as {
       comments: { text: string; audience: string }[];
     };
@@ -510,7 +515,7 @@ describe("viewer in a browser", () => {
     });
     expect(posted.status).toBe(201);
     await page.goto(`${url}#artifacts/design.md`);
-    await until("!!document.querySelector('#threads .card[data-cid=c1]')");
+    await until("!!document.querySelector('#threadsPanel .card[data-cid=c1]')");
 
     // Not spawnSync: that would freeze this process, whose server may hold a run lock the command waits for.
     const reply = Bun.spawn(
@@ -537,7 +542,7 @@ describe("viewer in a browser", () => {
     );
     expect(await reply.exited).toBe(0);
     await until(
-      "document.querySelector('#threads .card[data-cid=c1]').textContent.includes('Simpler to review.') && document.querySelector('#threads .card[data-cid=c1] .status').textContent === 'Answered'",
+      "document.querySelector('#docRoot .inline-threads .card[data-cid=c1]').textContent.includes('Simpler to review.') && document.querySelector('#docRoot .inline-threads .card[data-cid=c1] .status').textContent === 'Answered'",
       3500,
     );
 
@@ -550,7 +555,7 @@ describe("viewer in a browser", () => {
       3500,
     );
     await until(
-      "[...document.querySelectorAll('#threads .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
+      "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
       3500,
     );
     const [c1] = await storage.comments.list("r1");
@@ -577,7 +582,7 @@ describe("viewer in a browser", () => {
     const text = `First paragraph.\n\nSecond with **bold** and \`code\`:\n\n- a\n- b\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\``;
     await storage.comments.reply("r1", comment?.id ?? "", { status: "answered", text });
     await page.goto(`${url}#artifacts/design.md`);
-    const reply = "#threads .card .msg.agent";
+    const reply = "#docRoot .inline-threads .card .msg.agent";
     await until(`!!document.querySelector(${JSON.stringify(`${reply} pre`)})`);
 
     // O12
@@ -591,16 +596,393 @@ describe("viewer in a browser", () => {
     expect(await reads("li")).toEqual(["a", "b"]);
     // O13
     expect(
-      await evaluate("document.querySelector('#threads .card .msg.user .msg-text').innerText"),
+      await evaluate(
+        "document.querySelector('#docRoot .inline-threads .card .msg.user .md').innerText",
+      ),
     ).toBe("first line\nsecond line");
     // O14
     const pre = `document.querySelector(${JSON.stringify(`${reply} pre`)})`;
     expect(await evaluate(`${pre}.scrollWidth > ${pre}.clientWidth`)).toBe(true);
     expect(
       await evaluate(
-        "document.querySelector('#threads .card').offsetWidth <= document.querySelector('#threads').clientWidth",
+        "document.querySelector('#docRoot .inline-threads .card').offsetWidth <= document.querySelector('#docRoot .inline-threads').clientWidth",
       ),
     ).toBe(true);
+  }, 30000);
+
+  const inlineCard = (cid: string): string =>
+    `document.querySelector('#docRoot .inline-threads .card[data-cid=${cid}]')`;
+  const panelCard = (cid: string): string =>
+    `document.querySelector('#threadsPanel .card[data-cid=${cid}]')`;
+  const panelTab = (tab: string): string =>
+    `document.querySelector('#threadsPanel [data-tab=${tab}]')`;
+
+  const postAgentComment = async (text: string, anchor: Readonly<Record<string, unknown>>) => {
+    const place = { artifact: "artifacts/design.md" };
+    const posted = await fetch(`${url}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        comments: [{ place, audience: "agent", kind: "comment", text, anchor }],
+      }),
+    });
+    expect(posted.status).toBe(201);
+  };
+
+  // A teammate's (bo's) team comment on design.md: on the quote, or on the whole file.
+  const addTeammateComment = async (
+    text: string,
+    anchor?: Readonly<{ quote: string; before: string; after: string }>,
+  ): Promise<void> => {
+    await storage.users.importUser("u2", {
+      name: "Bo",
+      email: "",
+      github: { id: 2, login: "bo" },
+    });
+    const { id: artifactId } = await storage.artifacts.ensureForPath("r1", "artifacts/design.md");
+    const kind = anchor === undefined ? "global" : "comment";
+    await storage.comments.add(
+      "r1",
+      [{ artifactId, audience: "team", kind, text, ...(anchor === undefined ? {} : { anchor }) }],
+      { userId: "u2", runState: "running" },
+    );
+  };
+
+  const ONE_FILE = {
+    quote: "one file per run",
+    before: "Keep ",
+    after: " so the page stays simple.",
+  };
+  const START_SMALL = { quote: "Start small", before: "", after: " and grow." };
+
+  test("SC9710: on a Markdown artifact each thread is a full card under its text and a compact entry in its tab, and Go to text rings the inline card", async () => {
+    await postAgentComment("Why one?", ONE_FILE);
+    await storage.comments.reply("r1", "c1", { status: "answered", text: "**Yes** — see `x`" });
+    await addTeammateComment("Too vague.", START_SMALL);
+    await addTeammateComment("Reads well overall.");
+    await page.setViewportSize({ width: 1440, height: 420 });
+    await page.goto(`${url}#artifacts/design.md`);
+    await until(`!!${inlineCard("c1")} && !!${inlineCard("c2")} && !!${inlineCard("c3")}`);
+
+    // O22
+    const cardsAfter = (words: string): Promise<unknown> =>
+      evaluate(
+        `[...[...document.querySelectorAll('#docRoot > p')].find((p) => p.textContent.includes(${JSON.stringify(words)})).nextElementSibling.querySelectorAll('.card')].map((c) => c.dataset.cid)`,
+      );
+    expect(await cardsAfter("one file per run")).toEqual(["c1"]);
+    expect(await cardsAfter("Start small")).toEqual(["c2"]);
+    expect(
+      await evaluate(
+        "[...document.querySelectorAll('#docRoot > :first-child.inline-threads .card')].map((c) => c.dataset.cid)",
+      ),
+    ).toEqual(["c3"]);
+    for (const cid of ["c1", "c2", "c3"]) {
+      expect(
+        await evaluate(
+          `['.card-head', '.avatar', '.who', '.when'].every((s) => !!${inlineCard(cid)}.querySelector(s))`,
+        ),
+      ).toBe(true);
+    }
+    expect(await evaluate(`${inlineCard("c2")}.querySelector('.who').textContent`)).toBe("bo");
+
+    // O23
+    expect(
+      await evaluate(`${inlineCard("c1")}.querySelector('.msg.agent strong').textContent`),
+    ).toBe("Yes");
+    expect(await evaluate(`${inlineCard("c1")}.querySelector('.msg.agent code').textContent`)).toBe(
+      "x",
+    );
+
+    // O24
+    expect(await evaluate(`${panelTab("agent")}.textContent`)).toBe("Agent 1");
+    expect(await evaluate(`${panelTab("team")}.textContent`)).toBe("Team 2");
+    expect(await evaluate(`${panelTab("agent")}.getAttribute('aria-selected')`)).toBe("true");
+    expect(await evaluate(`${panelCard("c1")}.classList.contains('compact')`)).toBe(true);
+    expect(await evaluate(`${panelCard("c1")}.querySelector('.go').textContent`)).toBe(
+      "Go to text",
+    );
+    expect(await evaluate("document.querySelector('#threadsPanel .tab-note').textContent")).toBe(
+      "Between you and the run's agent. Never posted to GitHub.",
+    );
+    await page.click("#threadsPanel [data-tab=team]");
+    await until(`${panelTab("team")}.getAttribute('aria-selected') === 'true'`);
+    expect(await evaluate("document.querySelector('#threadsPanel .tab-note').textContent")).toBe(
+      "Your team on yok. Stays here; never posted to GitHub.",
+    );
+    expect(
+      await evaluate(
+        "[...document.querySelectorAll('#threadsPanel .card.compact')].map((c) => c.dataset.cid).sort()",
+      ),
+    ).toEqual(["c2", "c3"]);
+    await addTeammateComment("Was this cut?", {
+      quote: "words no longer here",
+      before: "",
+      after: "",
+    });
+    await until(
+      "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
+    );
+    expect(await evaluate(`${panelCard("c4")}.classList.contains('inline')`)).toBe(true);
+    expect(await evaluate(`${panelCard("c4")}.querySelector('.card-head').textContent`)).toContain(
+      "was “words no longer here”",
+    );
+    expect(await evaluate(inlineCard("c4"))).toBeNull();
+
+    // O25
+    await evaluate(
+      "document.querySelector('#docPane').scrollTop = document.querySelector('#docPane').scrollHeight",
+    );
+    await page.click("#threadsPanel .card[data-cid=c2] .go");
+    await until(`${inlineCard("c2")}.classList.contains('focus')`);
+    await until(`(() => {
+      const card = ${inlineCard("c2")}.getBoundingClientRect();
+      const pane = document.querySelector('#docPane').getBoundingClientRect();
+      return card.top >= pane.top && card.bottom <= pane.bottom;
+    })()`);
+    expect(await evaluate(`${panelTab("team")}.getAttribute('aria-selected')`)).toBe("true");
+    await page.click("#docRoot mark[data-cid=c1]");
+    await until(`${panelTab("agent")}.getAttribute('aria-selected') === 'true'`);
+    expect(await evaluate(`${panelCard("c1")}.classList.contains('focus')`)).toBe(true);
+  }, 30000);
+
+  test("SC9709: cards placed in the document leave highlights on their words, keep card words out of a new comment's anchor, and refuse a selection in or across a card", async () => {
+    writeFileSync(
+      join(runDir, "artifacts", "design.md"),
+      [
+        "# Design",
+        "Alpha one opens.",
+        "Bravo two holds the agent word.",
+        "Charlie three.",
+        "Delta four holds the team word.",
+        "Echo five closes.",
+        "",
+      ].join("\n\n"),
+    );
+    await postAgentComment("Why this?", {
+      quote: "agent word",
+      before: "Bravo two holds the ",
+      after: ".",
+    });
+    // tall enough that the fifth paragraph, below two cards, and its selection bar are on screen
+    await page.setViewportSize({ width: 1280, height: 1400 });
+    await page.goto(`${url}#artifacts/design.md`);
+    await until(`!!${inlineCard("c1")}`);
+    await addTeammateComment("And this?", {
+      quote: "team word",
+      before: "Delta four holds the ",
+      after: ".",
+    });
+    await until(`!!${inlineCard("c2")}`);
+    const blockAfter = (words: string): Promise<unknown> =>
+      evaluate(
+        `[...document.querySelectorAll('#docRoot > p')].find((p) => p.textContent.includes(${JSON.stringify(words)})).nextElementSibling.querySelector('.card')?.dataset.cid`,
+      );
+    expect([await blockAfter("Bravo two"), await blockAfter("Delta four")]).toEqual(["c1", "c2"]);
+
+    // O19
+    const marked = (cid: string): Promise<unknown> =>
+      evaluate(
+        `[...document.querySelectorAll('#docRoot mark[data-cid=${cid}]')].map((m) => m.textContent).join('')`,
+      );
+    expect([await marked("c1"), await marked("c2")]).toEqual(["agent word", "team word"]);
+
+    // O20
+    await ensureCommentMode();
+    await selectText(false, "Echo five");
+    await until(barShown);
+    await page.click("#selbar button[data-kind=comment]");
+    await page.fill("#composerText", "Close stronger.");
+    await page.click("#sendNowBtn");
+    await until(`!!${cardWith("Close stronger.")}`);
+    const stored = (await storage.comments.list("r1")).find((c) => c.text === "Close stronger.");
+    const anchor = stored?.anchor !== undefined && "quote" in stored.anchor ? stored.anchor : null;
+    expect(anchor?.quote).toBe("Echo five");
+    const docWords = await evaluate(`(() => {
+      const copy = document.querySelector('#docRoot').cloneNode(true);
+      for (const box of copy.querySelectorAll('.inline-threads')) box.remove();
+      return copy.textContent;
+    })()`);
+    expect(docWords).toContain(`${anchor?.before}Echo five${anchor?.after}`);
+    expect(anchor?.before).toContain("team word.");
+
+    // O21
+    const select = (js: string) =>
+      evaluate(`(() => {
+        const range = document.createRange();
+        ${js}
+        const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        return true;
+      })()`);
+    const textIn = (selector: string): string =>
+      `[...document.querySelectorAll(${JSON.stringify(selector)})].find((n) => n.firstChild?.nodeType === 3).firstChild`;
+    await select(`const t = ${textIn("#docRoot .inline-threads .card[data-cid=c1] .msg .md p")};
+      range.setStart(t, 0); range.setEnd(t, 3);`);
+    await Bun.sleep(600);
+    expect(await evaluate(barShown)).toBe(false);
+    await select(`const ps = [...document.querySelectorAll('#docRoot > p')];
+      const from = ps.find((p) => p.textContent.includes('Bravo two')).firstChild;
+      const to = ps.find((p) => p.textContent.includes('Charlie three')).firstChild;
+      range.setStart(from, 0); range.setEnd(to, 7);`);
+    await Bun.sleep(600);
+    expect(await evaluate(barShown)).toBe(false);
+  }, 30000);
+
+  test("SC9711: a reply on an agent card is stored and typed to the agent, a reply on a team card is only stored, and a half-typed reply survives a redraw with its box still focused", async () => {
+    const posts: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+    });
+    await postAgentComment("Why one?", ONE_FILE);
+    await addTeammateComment("Too vague.", START_SMALL);
+    await page.goto(`${url}#artifacts/design.md`);
+    await until(`${inlineCard("c1")}?.querySelector('.status').textContent === 'With the agent'`);
+
+    // O26
+    await evaluate(`(() => {
+      window.seen = [];
+      const record = () => {
+        const words = ${inlineCard("c1")}?.querySelector('.status')?.textContent;
+        if (words && words !== window.seen.at(-1)) window.seen.push(words);
+      };
+      new MutationObserver(record).observe(document.querySelector('#docRoot'), { childList: true, subtree: true, characterData: true });
+      return true;
+    })()`);
+    const typedBefore = typed.length;
+    await page.fill("#docRoot .inline-threads .card[data-cid=c1] input", "And the tests?");
+    await page.press("#docRoot .inline-threads .card[data-cid=c1] input", "Enter");
+    await until("window.seen.at(-1) === 'With the agent' && window.seen.includes('Sending')");
+    expect(await evaluate("window.seen.slice(window.seen.indexOf('Sending'))")).toEqual([
+      "Sending",
+      "With the agent",
+    ]);
+    const [c1] = await storage.comments.list("r1");
+    expect(c1?.thread.at(-1)).toMatchObject({ by: "user", text: "And the tests?" });
+    expect(typed.slice(typedBefore).some((call) => call.includes("And the tests?"))).toBe(true);
+
+    // O27
+    const typedBeforeTeam = typed.length;
+    await page.fill("#docRoot .inline-threads .card[data-cid=c2] input", "Agreed, cut it.");
+    await page.press("#docRoot .inline-threads .card[data-cid=c2] input", "Enter");
+    await until(`${inlineCard("c2")}.textContent.includes('Agreed, cut it.')`);
+    const c2 = (await storage.comments.list("r1")).find((c) => c.id === "c2");
+    expect(c2?.thread.at(-1)).toMatchObject({ by: "user", text: "Agreed, cut it." });
+    await Bun.sleep(500);
+    expect(typed.slice(typedBeforeTeam)).toEqual([]);
+    expect(posts.filter((path) => path.includes("/pull-requests"))).toEqual([]);
+    expect(posts).toContain("/runs/r1/comments/c2/reply");
+
+    // O28
+    await page.fill("#docRoot .inline-threads .card[data-cid=c1] input", "half typed");
+    await evaluate(`${inlineCard("c1")}.querySelector('input').dataset.old = 'yes', true`);
+    await storage.comments.reply("r1", "c1", { status: "answered", text: "Covered by SC1." });
+    await until(`${inlineCard("c1")}.textContent.includes('Covered by SC1.')`, 3500);
+    const input = `${inlineCard("c1")}.querySelector('input')`;
+    expect(await evaluate(`[${input}.dataset.old ?? null, ${input}.value]`)).toEqual([
+      null,
+      "half typed",
+    ]);
+    await until(`document.activeElement === ${input}`, 2000);
+    await page.keyboard.type(" too");
+    expect(await evaluate(`${input}.value`)).toBe("half typed too");
+  }, 30000);
+
+  test("SC9720 O43: Resolve on team c2's inline card folds it and fades its Team entry, a reload keeps both, and Unresolve brings back its reply and reply box", async () => {
+    await postAgentComment("Why one?", ONE_FILE);
+    await addTeammateComment("Too vague.", START_SMALL);
+    await storage.comments.addUserReply("r1", "c2", "Agreed.", { runState: "running" });
+    await page.goto(`${url}#artifacts/design.md`);
+    await until(`${inlineCard("c2")}?.querySelectorAll('.msg').length === 2`);
+    const card = `#docRoot .inline-threads .card[data-cid=c2]`;
+    const looks = () =>
+      evaluate(`(() => {
+        const card = ${inlineCard("c2")}; const entry = ${panelCard("c2")};
+        return {
+          messages: card.querySelectorAll('.msg').length,
+          replyBox: !!card.querySelector('.reply-box'),
+          status: card.querySelector('.card-foot .status').textContent,
+          button: card.querySelector('.card-foot button').textContent,
+          entry: [entry.classList.contains('resolved'), getComputedStyle(entry).opacity, entry.querySelector('.status').textContent],
+          highlight: document.querySelector('#docRoot mark[data-cid=c2]').classList.contains('is-done'),
+        };
+      })()`);
+    const folded = {
+      messages: 1,
+      replyBox: false,
+      status: "Resolved",
+      button: "Unresolve",
+      entry: [true, "0.6", "Resolved"],
+      highlight: true,
+    };
+
+    await page.click(`${card} .card-foot button`);
+    await until(`${inlineCard("c2")}?.classList.contains('resolved')`);
+    await page.click("#threadsPanel [data-tab=team]");
+    expect(await looks()).toEqual(folded);
+
+    await page.reload();
+    await until(`${inlineCard("c2")}?.classList.contains('resolved')`);
+    await page.click("#threadsPanel [data-tab=team]");
+    expect(await looks()).toEqual(folded);
+
+    await page.click(`${card} .card-foot button`);
+    await until(`${inlineCard("c2")}?.classList.contains('resolved') === false`);
+    expect(await looks()).toEqual({
+      messages: 2,
+      replyBox: true,
+      status: "For the team",
+      button: "Resolve",
+      entry: [false, "1", "1 reply · For the team"],
+      highlight: false,
+    });
+  }, 30000);
+
+  test("SC9712: an HTML artifact keeps its thread in the panel as a full card, none in its page, and clicking the card pulses the highlight", async () => {
+    const posted = await fetch(`${url}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        comments: [
+          {
+            place: { artifact: "artifacts/mock.html" },
+            audience: "agent",
+            kind: "comment",
+            text: "Make it bolder.",
+            anchor: {
+              quote: "Sign in",
+              before: "",
+              after: "",
+              selector: "div.mk-card > h2.mk-title",
+            },
+          },
+        ],
+      }),
+    });
+    expect(posted.status).toBe(201);
+    await page.goto(`${url}#artifacts/mock.html`);
+    const frameDoc = "document.querySelector('#htmlFrame')?.contentDocument";
+    await until(`!!${frameDoc}?.querySelector('mark[data-cid=c1]')`);
+    await until(`!!${panelCard("c1")}`);
+
+    // O29
+    expect(await evaluate(`${frameDoc}.querySelectorAll('.inline-threads, .card').length`)).toBe(0);
+    expect(await evaluate("document.querySelectorAll('.inline-threads').length")).toBe(0);
+    expect(await evaluate(`${panelCard("c1")}.classList.contains('inline')`)).toBe(true);
+    expect(await evaluate(`!!${panelCard("c1")}.querySelector('form.reply-box input')`)).toBe(true);
+    await page.click("#threadsPanel .card[data-cid=c1] .card-head");
+    await until(`${frameDoc}.querySelector('mark[data-cid=c1]').classList.contains('pulse')`);
+  }, 30000);
+
+  test("SC9713: with the card bundle answering 500, the artifact's text draws, the Workflow tab opens, and the panel says the comments could not load", async () => {
+    await page.route("**/assets/comment-card.js", (route) =>
+      route.fulfill({ status: 500, body: "broken" }),
+    );
+    await page.goto(`${url}#artifacts/design.md`);
+    await until("document.querySelector('#docRoot')?.textContent.includes('Start small') === true");
+    await until(
+      "document.querySelector('#threadsPanel').textContent === 'Could not load the comments. Reload the page to retry.'",
+    );
+    await page.click("#tabWorkflow");
+    await until("!document.querySelector('#workflowPane').hidden");
   }, 30000);
 
   test("SC9004: dragging the comments panel's edge widens it within 280px and 60% of the window, the width survives a reload in a narrower window, and a double-click resets it", async () => {
@@ -672,7 +1054,7 @@ describe("viewer in a browser", () => {
 
   const askMenuShown = "!document.querySelector('#askMenu').hidden";
   const wholeRunCard = (text: string): string =>
-    `[...document.querySelectorAll('#threads .whole-run .card')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
+    `[...document.querySelectorAll('#threadsPanel .card')].find((c) => c.querySelector('.card-head').textContent === 'Whole run' && c.textContent.includes(${JSON.stringify(text)}))`;
 
   test("SC9606: a person asks about the whole run from the top bar of any view and reads the agent's answer under Whole run", async () => {
     await page.goto(`${url}#artifacts/design.md`);
@@ -702,16 +1084,20 @@ describe("viewer in a browser", () => {
     await until(`!!${wholeRunCard("What did this run change?")}`);
     expect(
       await evaluate(
-        "document.querySelector('#threadsTabs [data-tab=agent]').getAttribute('aria-selected')",
+        "document.querySelector('#threadsPanel [data-tab=agent]').getAttribute('aria-selected')",
       ),
     ).toBe("true");
     expect(
-      await evaluate("document.querySelector('#threads .whole-run .group-label').textContent"),
-    ).toBe("Whole run");
+      await evaluate(
+        "[...document.querySelectorAll('#threadsPanel .group-label')].map((l) => l.textContent)",
+      ),
+    ).toEqual(["Whole run"]);
     const card = wholeRunCard("What did this run change?");
-    expect(await evaluate(`${card}.querySelector('.loc').textContent`)).toBe("Whole run");
-    expect(await evaluate(`!!${card}.querySelector('.reply-row input')`)).toBe(true);
-    expect(await evaluate("document.querySelector('#agentCount').textContent")).toBe("1");
+    expect(await evaluate(`${card}.querySelector('.card-head').textContent`)).toBe("Whole run");
+    expect(await evaluate(`!!${card}.querySelector('.reply-box input')`)).toBe(true);
+    expect(
+      await evaluate("document.querySelector('#threadsPanel [data-tab=agent] .count').textContent"),
+    ).toBe("1");
 
     await until(`${card}.querySelector('.status').textContent === 'With the agent'`);
     const message = typed.find((call) => call.includes("What did this run change?")) ?? "";
@@ -790,7 +1176,7 @@ describe("viewer in a browser", () => {
         expect(await page.locator("#askForm").isHidden()).toBe(true);
         expect(
           await evaluate(
-            `${wholeRunCard("Asked before")}.querySelector('.reply-row input').disabled`,
+            `${wholeRunCard("Asked before")}.querySelector('.reply-box input').disabled`,
           ),
         ).toBe(true);
       } finally {
@@ -817,7 +1203,7 @@ describe("viewer in a browser", () => {
     await page.click("#sendBtn");
     await until("document.querySelector('.batch') === null");
     await until(
-      "[...document.querySelectorAll('#threads .loc')].some((l) => l.textContent.includes('div.mk-card > h2.mk-title'))",
+      "[...document.querySelectorAll('#threadsPanel .card-head')].some((l) => l.textContent.includes('div.mk-card > h2.mk-title'))",
     );
   }, 30000);
 
@@ -833,11 +1219,11 @@ describe("viewer in a browser", () => {
     await page.fill("#composerText", "Say where this came from");
     await page.click("#sendNowBtn");
     await until(
-      "[...document.querySelectorAll('#threads .loc')].some((l) => l.textContent.includes('module.html · p:nth-of-type(2)'))",
+      "[...document.querySelectorAll('#threadsPanel .card-head')].some((l) => l.textContent.includes('module.html · p:nth-of-type(2)'))",
     );
     expect(
       await evaluate(
-        "[...document.querySelectorAll('#threads .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
+        "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
       ),
     ).toBe(false);
   }, 30000);
@@ -1025,7 +1411,7 @@ describe("viewer in a browser", () => {
       await page.click("#approveBtn");
       expect(await evaluate(approveHidden)).toBe(true);
       await until(
-        "[...document.querySelectorAll('#threads .card .chip')].some((c) => c.textContent === 'Approved')",
+        "[...document.querySelectorAll('#threadsPanel .card .chip')].some((c) => c.textContent === 'Approved')",
       );
       expect(await evaluate(approveHidden)).toBe(true);
       const after = await storage.runs.readState("r1");
@@ -1149,7 +1535,7 @@ describe("viewer in a browser", () => {
         "[...document.querySelectorAll('#docRoot [data-lines]')].map((b) => getComputedStyle(b, '::before').content).filter((c) => /L/.test(c))",
       ),
     ).toEqual([]);
-    expect(await evaluate(`${cardWith("Trim it.")}.querySelector('.loc').textContent`)).toBe(
+    expect(await evaluate(`${cardWith("Trim it.")}.querySelector('.card-head').textContent`)).toBe(
       "design.md · Approach",
     );
   }, 30000);
@@ -1193,9 +1579,9 @@ describe("viewer in a browser", () => {
       expect(await evaluate("document.querySelector('.batch .group-label').textContent")).toBe(
         "Not sent yet · 1",
       );
-      expect(await evaluate("document.querySelector('.batch .send-error').textContent")).toContain(
-        "disk full",
-      );
+      expect(
+        await evaluate("document.querySelector('.batch > .send-error').textContent"),
+      ).toContain("disk full");
 
       await page.click("#approveBtn");
       await until("!document.querySelector('#toast').hidden");
@@ -1279,6 +1665,46 @@ describe("viewer in a browser", () => {
         'factors.md:4 on "F2 Threshold: decides the discount"\n  Untick this',
       );
       expect(message).toContain('factors.md:5 on "F3 Quantity: refuses a bad cart"\n  Tick this');
+    } finally {
+      await storeRun(storage, run);
+    }
+  }, 30000);
+
+  test("a checklist line in a comment card stays a disabled box while the file waits, and its words never drop the file's matching draft", async () => {
+    await awaiting("factors.md");
+    try {
+      await openFile("factors.md");
+      await until(`!document.querySelector('${box(2)}').disabled`);
+      await page.click(box(2));
+      await until(`${batchLabel} === 'Not sent yet · 1'`);
+      await storage.users.importUser("u2", {
+        name: "Bo",
+        email: "",
+        github: { id: 2, login: "bo" },
+      });
+      const { id: artifactId } = await storage.artifacts.ensureForPath(
+        "r1",
+        "artifacts/factors.md",
+      );
+      await storage.comments.add(
+        "r1",
+        [
+          {
+            artifactId,
+            audience: "team",
+            kind: "global",
+            text: "- [ ] **F2 Threshold**: decides the discount",
+          },
+        ],
+        { userId: "u2", runState: "running" },
+      );
+      const cardBox = "document.querySelector('#docRoot .inline-threads .task-box')";
+      await until(`!!${cardBox}`);
+      await page.click(box(3));
+      await until(`!!${cardWith("Tick this")}`);
+      expect(await evaluate(batchLabel)).toBe("Not sent yet · 2");
+      expect(await evaluate(`${cardBox}.disabled`)).toBe(true);
+      expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(false);
     } finally {
       await storeRun(storage, run);
     }
@@ -3636,6 +4062,39 @@ describe("PR tab in a browser", () => {
     await seedPullRequestRun(storage, pullRequestRun("no-diff"), { alpha: noDiff.clone }, [
       ["alpha", NO_DIFF_URL],
     ]);
+    // the threads PR again, with an agent question on src/a.ts:20 and its markdown answer
+    await seedPullRequestRun(storage, pullRequestRun("asked"), { alpha: threadsOrigin.clone }, [
+      ["alpha", THREADS_URL],
+    ]);
+    const askedRow = (await storage.artifacts.list("asked")).find(
+      (row) => row.type === "pull-request",
+    );
+    const anchor = {
+      repo: "alpha",
+      path: "src/a.ts",
+      side: "new",
+      startLine: 20,
+      endLine: 20,
+      commit: threadsOrigin.featSha,
+      snippet: "export const line20 = 2000;",
+    } as const;
+    await storage.comments.add(
+      "asked",
+      [
+        {
+          artifactId: askedRow?.id ?? null,
+          audience: "agent",
+          kind: "comment",
+          text: "Why 2000?",
+          anchor,
+        },
+      ],
+      { runState: "finished" },
+    );
+    await storage.comments.reply("asked", "c1", {
+      status: "answered",
+      text: "**Bold** and `code`\n- one\n- two",
+    });
     // a going run with interaction off and a whole-run question asked before it was turned off
     await seedPullRequestRun(
       storage,
@@ -3899,7 +4358,7 @@ describe("PR tab in a browser", () => {
   });
   const rangeThread = () => prThread({});
   const cardIn = (slot: string) => diffBox("src/a.ts").locator(`[slot="${slot}"] .card.thread`);
-  const humansCount = () => page.locator('.pr-panel button[data-tab="humans"] .count');
+  const teamCount = () => page.locator('.pr-panel button[data-tab="team"] .count');
 
   test("SC9608: Comment on GitHub from the top bar posts as typed to the picked repository's PR, which the open tab shows, and the whole-run question stays under Whole run", async () => {
     const posted: (readonly [string, string])[] = [];
@@ -3944,12 +4403,125 @@ describe("PR tab in a browser", () => {
 
     await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
     await page.locator("#tabArtifacts").click();
-    await page.locator("#threads .whole-run .card", { hasText: "Why two repos?" }).waitFor();
-    expect(await page.locator("#agentCount").textContent()).toBe("1");
-    expect(await page.locator("#threads details.outdated").count()).toBe(0);
+    await page.locator("#threadsPanel .card", { hasText: "Why two repos?" }).waitFor();
+    expect(await page.locator("#threadsPanel [data-tab=agent] .count").textContent()).toBe("1");
+    expect(await page.locator("#threadsPanel details.outdated").count()).toBe(0);
   }, 30000);
 
-  test("SC9208: GitHub threads sit under their lines, above their file and above the changes, with a Humans/Agent panel and a folded Outdated section", async () => {
+  test("SC9705: on the PR tab a GitHub thread, a review and an agent question are the same card, the agent's markdown shows formatted, the panel's Agent and Team tabs list compact cards, and Go to line rings the inline card", async () => {
+    discussion = {
+      threads: [
+        prThread({ id: "PRRT_LINE", startLine: null }),
+        prThread({
+          id: "PRRT_OLD",
+          originalCommit: H0,
+          outdated: true,
+          comments: [prComment("41", "Old remark.", 300)],
+        }),
+      ],
+      comments: [],
+      reviews: [{ ...prComment("PRR_1", "Please split this.", 100), state: "CHANGES_REQUESTED" }],
+    };
+    await openTab("asked");
+
+    // O9: one card shape under the line and above the changes
+    const underLine = cardIn("annotation-additions-20");
+    await underLine.nth(1).waitFor();
+    expect(await underLine.evaluateAll((cards) => cards.map((card) => card.className))).toEqual([
+      "card thread team inline",
+      "card thread agent inline",
+    ]);
+    expect(await underLine.locator(".card-head").allTextContents()).toEqual([
+      "src/a.ts:20",
+      "src/a.ts:20",
+    ]);
+    const github = underLine.nth(0);
+    expect(await github.locator(".avatar").allTextContents()).toEqual(["S", "S"]);
+    expect(await github.locator(".who").allTextContents()).toEqual(["sam", "sam"]);
+    expect(await github.locator(".when").first().textContent()).toBe("1h ago");
+    expect(await github.locator(".replies .msg .md p").textContent()).toBe("It is the new limit.");
+    const question = underLine.nth(1);
+    expect(await question.locator(".who").allTextContents()).toEqual(["You", "Agent"]);
+    expect(await question.locator(".when").allTextContents()).toEqual(["just now", "just now"]);
+    expect(await question.locator(".replies .msg.agent .avatar.agent").textContent()).toBe("A");
+    const review = page.locator(".pr-body > .pr-threads .card.thread.inline");
+    expect(await review.locator(".card-head").textContent()).toBe("Whole PR");
+    expect(await review.locator(".chip").textContent()).toBe("Changes requested");
+
+    // O10: the agent's reply as formatted markdown
+    const answer = question.locator(".replies .msg.agent .md");
+    expect(await answer.locator("strong").textContent()).toBe("Bold");
+    expect(await answer.locator("code").textContent()).toBe("code");
+    expect(await answer.locator("li").allTextContents()).toEqual(["one", "two"]);
+
+    // O11: Agent and Team tabs of compact cards, Outdated folded
+    const panel = page.locator(".pr-panel");
+    expect(await panel.locator(".threads-tabs button").allTextContents()).toEqual([
+      "Agent 1",
+      "Team 2",
+    ]);
+    const entries = panel.locator(".threads-body > .card.thread.compact");
+    expect(await entries.locator(".card-head").allTextContents()).toEqual([
+      "Whole PR",
+      "src/a.ts:20",
+    ]);
+    expect(await entries.locator(".btn.go").allTextContents()).toEqual([
+      "Go to comment",
+      "Go to line",
+    ]);
+    const outdated = panel.locator("details.outdated");
+    expect(await outdated.locator("summary").textContent()).toBe("Outdated (1)");
+    expect(await outdated.getAttribute("open")).toBeNull();
+    expect(await panel.locator(".tab-note").textContent()).toBe(
+      "Posted on GitHub. Your team can read these.",
+    );
+    await panel.locator('button[data-tab="agent"]').click();
+    expect(await panel.locator(".tab-note").textContent()).toBe(
+      "Between you and the run's agent. Never posted to GitHub.",
+    );
+    expect(await entries.locator(".card-head").allTextContents()).toEqual(["src/a.ts:20"]);
+    expect(await entries.locator(".status").textContent()).toBe("1 reply · Answered");
+    await panel.locator('button[data-tab="team"]').click();
+
+    // O12: Go to line scrolls the inline card into view and rings it
+    await page.locator(".pr-body").evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
+    await entries.filter({ hasText: "src/a.ts:20" }).locator(".btn.go").click();
+    await until(
+      "(() => { const card = document.querySelector('.diffbox [slot=\"annotation-additions-20\"] .card.thread.team'); const pane = document.querySelector('.pr-body').getBoundingClientRect(); const box = card.getBoundingClientRect(); return card.classList.contains('focus') && box.top >= pane.top && box.bottom <= pane.bottom; })()",
+    );
+  }, 30000);
+
+  test("SC9720 O44: on the PR tab, Resolve on agent question c1's card folds it, the Agent tab's count drops by one, and a reload keeps it resolved", async () => {
+    discussion = { threads: [], comments: [], reviews: [] };
+    try {
+      await openTab("asked");
+      const question = cardIn("annotation-additions-20").and(page.locator(".agent"));
+      await question.locator(".replies").waitFor();
+      const agentCount = page.locator('.pr-panel button[data-tab="agent"] .count');
+      expect(await agentCount.textContent()).toBe("1");
+
+      await question.locator(".card-foot button", { hasText: "Resolve" }).click();
+      const folded = cardIn("annotation-additions-20").and(page.locator(".agent.resolved"));
+      await folded.waitFor();
+      const looks = async () => ({
+        messages: await folded.locator(".msg").count(),
+        foot: await folded.locator(".card-foot").textContent(),
+        agentCount: await agentCount.textContent(),
+      });
+      const resolved = { messages: 1, foot: "Resolved · AnsweredUnresolve", agentCount: "0" };
+      expect(await looks()).toEqual(resolved);
+      expect((await storage.comments.list("asked"))[0]?.status).toBe("answered");
+
+      await page.reload();
+      await openTab("asked");
+      await folded.waitFor();
+      expect(await looks()).toEqual(resolved);
+    } finally {
+      await storage.comments.setResolved("asked", "c1", false);
+    }
+  }, 30000);
+
+  test("SC9707 (SC9208): GitHub threads sit under their lines, above their file and above the changes, with an Agent/Team panel and a folded Outdated section", async () => {
     const imageRequests: string[] = [];
     page.on("request", (request) => {
       if (request.url().startsWith("https://images.example/")) imageRequests.push(request.url());
@@ -4000,19 +4572,20 @@ describe("PR tab in a browser", () => {
 
     const range = cardIn("annotation-additions-20");
     await range.waitFor();
-    expect(await range.locator(".card-head").textContent()).toBe("Lines 18–20");
+    expect(await range.locator(".card-head").textContent()).toBe("src/a.ts:18-20");
     expect(await range.locator(".avatar").first().textContent()).toBe("S");
     expect(await range.locator(".who").allTextContents()).toEqual(["sam", "sam"]);
     expect(await range.locator(".when").first().textContent()).toBe("1h ago");
     expect(await range.locator(".md strong").textContent()).toBe("2000");
-    expect(await range.locator(".msg .md p").textContent()).toBe("It is the new limit.");
-    expect(await range.locator(".card-foot button").textContent()).toBe("Resolve comment");
+    expect(await range.locator(".replies .md p").textContent()).toBe("It is the new limit.");
+    expect(await range.locator(".card-foot button").textContent()).toBe("Resolve");
 
     const one = cardIn("annotation-additions-41");
-    expect(await one.locator(".card-head").count()).toBe(0);
-    expect(await one.locator(".md").count()).toBe(0);
+    expect(await one.locator(".card-head").textContent()).toBe("src/a.ts:41");
+    expect(await one.locator(".md p").allTextContents()).toEqual(["Fine."]);
     expect(await one.locator(".who").textContent()).toBe("sam");
-    expect(await one.locator(".card-foot").textContent()).toBe("UnresolveResolved");
+    expect(await one.locator(".reply-box").count()).toBe(0);
+    expect(await one.locator(".card-foot").textContent()).toBe("ResolvedUnresolve");
 
     const fileThread = page.locator(".file-threads .card.thread");
     expect(await fileThread.locator(".md p").textContent()).toBe("Move this into src.");
@@ -4023,7 +4596,7 @@ describe("PR tab in a browser", () => {
 
     const top = page.locator(".pr-body > .pr-threads .card.thread");
     expect(await top.count()).toBe(2);
-    expect(await top.locator(".card-foot").count()).toBe(0);
+    expect(await top.locator(".card-foot button").count()).toBe(0);
     const review = top.filter({ has: page.locator(".chip", { hasText: "Approved" }) });
     expect(await review.locator(".md p").textContent()).toBe("Looks right.");
     const unsafe = top.filter({ has: page.locator(".who", { hasText: "eve" }) });
@@ -4042,8 +4615,8 @@ describe("PR tab in a browser", () => {
     );
 
     const panel = page.locator(".pr-panel");
-    expect(await humansCount().textContent()).toBe("5");
-    const entries = panel.locator(".threads-body > .item");
+    expect(await teamCount().textContent()).toBe("4");
+    const entries = panel.locator(".threads-body > .card.thread.compact");
     expect(await entries.locator(".card-head").allTextContents()).toEqual([
       "Whole PR",
       "Whole PR",
@@ -4052,11 +4625,11 @@ describe("PR tab in a browser", () => {
       "src/a.ts:41",
     ]);
     const rangeEntry = entries.filter({ hasText: "src/a.ts:18-20" });
-    expect(await rangeEntry.locator(".who").textContent()).toBe("sam");
-    expect(await rangeEntry.locator(".words").textContent()).toBe("Why 2000?");
-    expect(await rangeEntry.locator(".meta").textContent()).toBe("1 reply · last 30m ago");
-    expect(await entries.filter({ hasText: "src/a.ts:41" }).locator(".meta").textContent()).toBe(
-      "Resolved · No replies yet",
+    expect(await rangeEntry.locator(".who").first().textContent()).toBe("sam");
+    expect(await rangeEntry.locator(".md p").first().textContent()).toBe("Why 2000?");
+    expect(await rangeEntry.locator(".status").textContent()).toBe("1 reply · On GitHub");
+    expect(await entries.filter({ hasText: "src/a.ts:41" }).locator(".status").textContent()).toBe(
+      "Resolved",
     );
 
     const outdated = panel.locator("details.outdated");
@@ -4075,16 +4648,16 @@ describe("PR tab in a browser", () => {
     expect(await panel.locator(".threads-body .empty").textContent()).toBe(
       "Nothing current. Pick some code and press Ask agent.",
     );
-    await panel.locator('button[data-tab="humans"]').click();
+    await panel.locator('button[data-tab="team"]').click();
 
     const toggle = page.locator(".pr-bar > .icon-btn").nth(0);
     await toggle.click();
     await until("!document.querySelector('.diffbox [data-annotation-slot] .card.thread')");
     expect(await fileThread.isHidden()).toBe(true);
     expect(await top.first().isHidden()).toBe(true);
-    expect(await humansCount().textContent()).toBe("5");
+    expect(await teamCount().textContent()).toBe("4");
 
-    await panel.locator(".threads-body > .item", { hasText: "src/a.ts:18-20" }).click();
+    await entries.filter({ hasText: "src/a.ts:18-20" }).locator(".btn.go").click();
     await range.waitFor();
     expect(await toggle.getAttribute("aria-label")).toBe("Hide comments in code");
     expect(await top.first().isVisible()).toBe(true);
@@ -4124,8 +4697,8 @@ describe("PR tab in a browser", () => {
     const range = cards.filter({ hasText: "src/a.ts:18-20" });
     expect(await range.locator(".snippet").textContent()).toContain("+export const line20 = 2000;");
     expect(await range.locator(".md strong").textContent()).toBe("2000");
-    expect(await range.locator(".msg .md p").textContent()).toBe("It is the new limit.");
-    expect(await range.locator(".card-foot button").textContent()).toBe("Resolve comment");
+    expect(await range.locator(".replies .md p").textContent()).toBe("It is the new limit.");
+    expect(await range.locator(".card-foot button").textContent()).toBe("Resolve");
   }, 30000);
 
   test("SC9209: Refresh reads GitHub again and never polls; after a new head a thread stays under its lines while GitHub calls it current, and moves to Outdated once GitHub says so", async () => {
@@ -4136,7 +4709,7 @@ describe("PR tab in a browser", () => {
     discussionReads = 0;
     await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
     await cardIn("annotation-additions-20").waitFor();
-    expect(await humansCount().textContent()).toBe("1");
+    expect(await teamCount().textContent()).toBe("1");
     await page.waitForTimeout(3000);
     expect(discussionReads).toBe(1);
 
@@ -4152,14 +4725,14 @@ describe("PR tab in a browser", () => {
     await diffBox("src/b.ts").waitFor();
     await cardIn("annotation-additions-20").waitFor();
     expect(discussionReads).toBe(2);
-    expect(await humansCount().textContent()).toBe("1");
+    expect(await teamCount().textContent()).toBe("1");
     expect(await page.locator(".pr-panel details.outdated").count()).toBe(0);
 
     discussion = { ...discussion, threads: [prThread({ line: null, outdated: true })] };
     await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
     await until("document.querySelector('.pr-panel details.outdated') !== null");
     expect(await page.locator(".diffbox [data-annotation-slot] .card.thread").count()).toBe(0);
-    expect(await humansCount().textContent()).toBe("0");
+    expect(await teamCount().textContent()).toBe("0");
     const outdated = page.locator(".pr-panel details.outdated");
     expect(await outdated.locator("summary").textContent()).toBe("Outdated (1)");
     await outdated.locator("summary").click();
@@ -4652,7 +5225,7 @@ describe("posting on the PR tab in a browser", () => {
     const card = aTs().locator('[slot="annotation-additions-20"] .card.thread');
     await card.waitFor();
     expect(await composer().count()).toBe(0);
-    expect(await card.locator(".card-head").textContent()).toBe("Lines 18–20");
+    expect(await card.locator(".card-head").textContent()).toBe("src/a.ts:18-20");
     expect(await card.locator(".md p").textContent()).toBe("Rename this");
     expect(await codeCommentsToggle().getAttribute("aria-label")).toBe("Hide comments in code");
     const threadPosts = posts().filter((call) => call.args[1] === "repos/o/alpha/pulls/7/comments");
@@ -4703,7 +5276,7 @@ describe("posting on the PR tab in a browser", () => {
     expect(restPosts.at(-1)?.fields.subject_type).toBe("file");
   }, 30000);
 
-  test("SC9313: a person replies to, resolves and unresolves a review thread, and answers a whole-PR comment", async () => {
+  test("SC9706 (SC9313): a person replies to, resolves and unresolves a review thread from the shared card, which folds the card and fades its panel entry, and answers a whole-PR comment", async () => {
     seedGitHub(
       [{ id: "PRRT_1", path: "src/a.ts", line: 18, databaseId: 55, body: "Why?" }],
       [{ id: "IC_1", body: "Ship it?" }],
@@ -4718,27 +5291,33 @@ describe("posting on the PR tab in a browser", () => {
     }));
     expect(Math.abs(widths.box - widths.card)).toBeLessThanOrEqual(1);
 
-    await box.locator("input").fill("Because");
-    await box.locator("input").press("Enter");
-    await card.locator(".msg .md p", { hasText: "Because" }).waitFor();
+    const input = box.getByRole("textbox", { name: "Reply to PRRT_1" });
+    expect(await input.getAttribute("placeholder")).toBe("Write a reply on GitHub");
+    await input.fill("Because");
+    await box.locator("button", { hasText: "Send" }).click();
+    await card.locator(".replies .msg .md p", { hasText: "Because" }).waitFor();
     const replies = posts().filter(
       (call) => call.args[1] === "repos/o/alpha/pulls/7/comments/55/replies",
     );
     expect(replies.map((call) => call.body)).toEqual(["Because"]);
 
-    await card.locator(".card-foot button", { hasText: "Resolve comment" }).click();
+    const entry = page.locator(".pr-panel .card.thread.compact", { hasText: "src/a.ts:18" });
+    await card.locator(".card-foot button", { hasText: "Resolve" }).click();
     await card.locator(".card-foot button", { hasText: "Unresolve" }).waitFor();
     expect(lastMutation()?.id).toBe("PRRT_1");
     expect(lastMutation()?.query).toContain("resolveReviewThread");
     expect(lastMutation()?.query).not.toContain("unresolveReviewThread");
-    expect(await card.locator(".who").allTextContents()).toEqual(["pat"]);
-    expect(await card.locator(".md").count()).toBe(0);
+    expect(await card.locator(".md p").allTextContents()).toEqual(["Why?"]);
+    expect(await card.locator(".replies").count()).toBe(0);
     expect(await card.locator(".reply-box").count()).toBe(0);
+    expect(await card.locator(".card-foot .status").textContent()).toBe("Resolved");
+    expect(await entry.evaluate((node) => getComputedStyle(node).opacity)).toBe("0.6");
 
     await card.locator(".card-foot button", { hasText: "Unresolve" }).click();
     await card.locator(".reply-box").waitFor();
     expect(lastMutation()?.query).toContain("unresolveReviewThread");
     expect(await card.locator(".md p").allTextContents()).toEqual(["Why?", "Because"]);
+    expect(await entry.evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
 
     const shipIt = page.locator(".pr-body > .pr-threads .card.thread", { hasText: "Ship it?" });
     await shipIt.locator(".reply-box input").fill("Yes");
@@ -4747,14 +5326,16 @@ describe("posting on the PR tab in a browser", () => {
     await yes.waitFor();
     const issuePosts = posts().filter((call) => call.args[1] === "repos/o/alpha/issues/7/comments");
     expect(issuePosts.map((call) => call.body)).toEqual(["Yes"]);
-    expect(await page.locator(".pr-body > .pr-threads .card.thread .card-foot").count()).toBe(0);
+    expect(
+      await page.locator(".pr-body > .pr-threads .card.thread .card-foot button").count(),
+    ).toBe(0);
   }, 30000);
 
   const agentTab = () => page.locator(".pr-panel .threads-tabs [data-tab=agent]");
   const AGENT_OFF =
     "this run takes no agent comments while it is going: its interaction policy is off";
 
-  test("SC9416: a person asks the run's agent about picked lines and reads its answer under them", async () => {
+  test("SC9706 (SC9416): a person asks the run's agent about picked lines, reads its formatted answer under them, and a follow-up from the card is stored and answered without a reload or a post to GitHub", async () => {
     seedGitHub();
     await openTab("asking");
     await lineNumber(20).waitFor();
@@ -4772,17 +5353,17 @@ describe("posting on the PR tab in a browser", () => {
 
     const card = aTs().locator('[slot="annotation-additions-20"] .card.thread.agent');
     await card.waitFor();
-    expect(await card.locator(".words-full").first().textContent()).toBe("Why a loop?");
-    expect(await card.locator(".card-head").textContent()).toBe("Lines 18–20");
+    expect(await card.locator(".md p").first().textContent()).toBe("Why a loop?");
+    expect(await card.locator(".card-head").textContent()).toBe("src/a.ts:18-20");
     expect(await agentTab().locator(".count").textContent()).toBe("1");
     await agentTab().click();
-    expect(await page.locator(".pr-panel .item.agent .card-head").textContent()).toBe(
-      "src/a.ts:18-20",
-    );
+    expect(
+      await page.locator(".pr-panel .card.thread.agent.compact .card-head").textContent(),
+    ).toBe("src/a.ts:18-20");
     expect(posts().filter((call) => call.args[1]?.endsWith("/comments"))).toEqual([]);
 
     await until(
-      "document.querySelector('.card.thread.agent .status')?.textContent === 'With the agent'",
+      "document.querySelector('.card.thread.agent.inline .status')?.textContent === 'With the agent'",
     );
     const question = typed.find((call) => call.includes("Why a loop?")) ?? "";
     expect(question).toContain(`alpha:src/a.ts:18-20 (new side) at ${featSha}`);
@@ -4812,9 +5393,9 @@ describe("posting on the PR tab in a browser", () => {
       },
     );
     expect(await reply.exited).toBe(0);
-    const answer = card.locator(".msg.agent");
+    const answer = card.locator(".replies .msg.agent");
     await answer.waitFor();
-    expect(await answer.locator(".words-full").textContent()).toBe("Because.");
+    expect(await answer.locator(".md p").textContent()).toBe("Because.");
     expect(await card.locator(".status").textContent()).toBe("Answered");
 
     const followUp = card.getByRole("textbox", { name: "Reply to c1" });
@@ -4826,6 +5407,18 @@ describe("posting on the PR tab in a browser", () => {
     const [asked] = await storage.comments.list("asking");
     const followUps = asked?.thread.filter((entry) => entry.text === "And why not a map?");
     expect(followUps).toHaveLength(1);
+
+    await storage.comments.reply("asking", "c1", {
+      status: "answered",
+      text: "A map **allocates**.",
+    });
+    await card.locator(".replies .msg.agent strong", { hasText: "allocates" }).waitFor();
+    expect(await card.locator(".replies .msg .md p").allTextContents()).toEqual([
+      "Because.",
+      "And why not a map?",
+      "A map allocates.",
+    ]);
+    expect(posts().filter((call) => /\/(comments|replies)$/.test(call.args[1] ?? ""))).toEqual([]);
   }, 60000);
 
   test("SC9417: on an unattended going run, asking and commenting to the agent are off with the reason, the composer opens on Team with its Agent option struck out, and team and GitHub comments work", async () => {
@@ -4870,17 +5463,19 @@ describe("posting on the PR tab in a browser", () => {
     await page.fill("#composerText", "Looks right");
     await page.keyboard.press("Control+Enter");
     await until(
-      "document.querySelector('#threadsTabs [data-tab=humans]').getAttribute('aria-selected') === 'true'",
+      "document.querySelector('#threadsPanel [data-tab=team]').getAttribute('aria-selected') === 'true'",
     );
-    await until("document.querySelector('#humanCount').textContent === '1'");
-    const team = page.locator("#threads .card", { hasText: "Looks right" });
+    await until(
+      "document.querySelector('#threadsPanel [data-tab=team] .count').textContent === '1'",
+    );
+    const team = page.locator("#docRoot .inline-threads .card", { hasText: "Looks right" });
     expect(await team.getAttribute("class")).toContain("team");
     expect(await team.getAttribute("class")).not.toContain("agent");
     expect(await team.locator(".status").textContent()).toBe("For the team");
 
-    await page.click("#threadsTabs [data-tab=agent]");
-    const agentCard = page.locator("#threads .card", { hasText: "Why so short?" });
-    expect(await agentCard.locator(".reply-row input").isDisabled()).toBe(true);
+    await page.click("#threadsPanel [data-tab=agent]");
+    const agentCard = page.locator("#docRoot .inline-threads .card", { hasText: "Why so short?" });
+    expect(await agentCard.locator(".reply-box input").isDisabled()).toBe(true);
   }, 60000);
 
   test("SC9: a teammate's words show their login and the viewer's show You; the top-bar form sends once while a send is out, and stays open after a failed one", async () => {
@@ -4923,8 +5518,8 @@ describe("posting on the PR tab in a browser", () => {
     await page.goto(`${origin}/runs/names#artifacts/design.md`);
     await page.locator("#tabArtifacts").click();
     await until("!!document.querySelector('#docRoot')");
-    await page.click("#threadsTabs [data-tab=humans]");
-    const card = page.locator("#threads .card", { hasText: "Ship it?" });
+    await page.click("#threadsPanel [data-tab=team]");
+    const card = page.locator("#threadsPanel .card", { hasText: "Ship it?" });
     await card.waitFor();
     expect(await card.locator(".msg .who").allTextContents()).toEqual(["bo", "You"]);
 

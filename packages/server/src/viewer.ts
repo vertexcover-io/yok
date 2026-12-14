@@ -29,6 +29,7 @@ import {
   CommentDraftSchema,
   type CommentPlace,
   commentRepliedEvent,
+  commentResolvedEvent,
   commentsAddedEvent,
   type ISessionStore,
   type SessionDetail,
@@ -51,7 +52,9 @@ import {
   readStateOrNull,
   scheduleDelivery,
 } from "./delivery.ts";
-// @ts-expect-error scripts/build-pr-page.ts writes this bundle before tests and builds; it has no types.
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
 import {
   listRunSummaries,
@@ -424,6 +427,7 @@ export const requireReadyRun = async (
 
 const BatchSchema = z.strictObject({ comments: z.array(CommentDraftSchema).min(1).max(50) });
 const FollowUpSchema = z.strictObject({ text: z.string().trim().min(1) });
+const ResolveSchema = z.strictObject({ resolved: z.boolean() });
 const OpenSchema = z.strictObject({
   path: NonEmptyStringSchema,
   line: z.number().int().positive().optional(),
@@ -540,14 +544,13 @@ const commentsBody = async (
   };
 };
 
-// An agent reply carries its markdown rendered; a person's comment stays plain text.
-const withReplyHtml = (body: CommentsBody) => ({
+// Every thread entry carries its markdown rendered with HTML off, a person's words as well as the
+// agent's, so the comment card draws one kind of body.
+const withEntryHtml = (body: CommentsBody) => ({
   ...body,
   comments: body.comments.map((comment) => ({
     ...comment,
-    thread: comment.thread.map((m) =>
-      m.by === "agent" ? { ...m, html: renderMarkdown(m.text) } : m,
-    ),
+    thread: comment.thread.map((m) => ({ ...m, html: renderMarkdown(m.text) })),
   })),
 });
 
@@ -641,7 +644,7 @@ const streamRun = async (
     const plain = JSON.stringify(comments);
     if (sent.get("plain comments") !== plain) {
       sent.set("plain comments", plain);
-      await sendEvent(stream, "comments", withReplyHtml(comments));
+      await sendEvent(stream, "comments", withEntryHtml(comments));
     }
     await stream.sleep(POLL_MS);
   }
@@ -676,6 +679,11 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     )
     .get("/assets/pr-page.js", (c) =>
       c.body(PR_PAGE_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
+    )
+    .get("/assets/comment-card.js", (c) =>
+      c.body(COMMENT_CARD_JS as string, 200, {
+        "content-type": "text/javascript; charset=utf-8",
+      }),
     )
     .get("/runs/:id/files", async (c) => {
       const page = await findViewedRun(deps.storage, c.req.param("id"));
@@ -729,7 +737,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/comments", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
-      return c.json(withReplyHtml(await commentsBody(deps, page, c.get("caller")?.userId ?? null)));
+      return c.json(withEntryHtml(await commentsBody(deps, page, c.get("caller")?.userId ?? null)));
     })
     .post("/runs/:id/comments", async (c) => {
       const id = c.req.param("id");
@@ -807,4 +815,18 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       );
       if (toAgent) void scheduleDelivery(id, deps);
       return c.json({ comment: replied.value });
+    })
+    .post("/runs/:id/comments/:cid/resolve", async (c) => {
+      const page = await requireReadyRun(c, deps);
+      if (page instanceof Response) return page;
+      const body = ResolveSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) return c.text("invalid resolve", 400);
+      const resolved = await deps.storage.comments.setResolved(
+        page.run.id,
+        c.req.param("cid"),
+        body.data.resolved,
+      );
+      if (!resolved.ok) return notFound(c);
+      await logEvent(deps, page, commentResolvedEvent(resolved.value, c.get("caller")?.userId));
+      return c.json({ comment: resolved.value });
     });

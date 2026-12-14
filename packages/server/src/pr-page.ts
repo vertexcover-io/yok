@@ -9,18 +9,15 @@ import {
   type SelectedLineRange,
   setLanguageOverride,
 } from "@pierre/diffs";
+import { el, errorLine, parseRenderedHtml, sendPost } from "./comment-card.ts";
 import { fetchSignedIn } from "./page-shared.ts";
 import { bundledLanguages } from "./pr-page-languages.ts";
 import {
   annotateLines,
   createThreadsView,
-  el,
-  errorLine,
   loadThreads,
-  parseGitHubHtml,
   pullRequestPath,
   readAgentRefusal,
-  sendPost,
   showCodeComments,
   type ThreadAnnotation,
   type ThreadsView,
@@ -30,7 +27,7 @@ import type { PullRequestEntry, PullRequestFile, PullRequestView } from "./pull-
 // viewer.html hands the PR tab the run's comments and why its agent takes none.
 export { setAgentRefusal, showAgentComments } from "./pr-threads.ts";
 
-// The bundle carries these two themes only; scripts/build-pr-page.ts leaves the catalog out.
+// The bundle carries these two themes only; scripts/build-bundles.ts leaves the catalog out.
 registerCustomTheme("github-light", () => import("@shikijs/themes/github-light"));
 registerCustomTheme("github-dark", () => import("@shikijs/themes/github-dark"));
 
@@ -102,7 +99,9 @@ const drawDescription = ({ pr, descriptionHtml }: PullRequestView): HTMLElement 
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", "Pull request description");
   body.append(
-    descriptionHtml === "" ? el("p", "hint", "No description.") : parseGitHubHtml(descriptionHtml),
+    descriptionHtml === ""
+      ? el("p", "hint", "No description.")
+      : parseRenderedHtml(descriptionHtml),
   );
   const summary = el("summary", "", `${pr.title} · opened by ${pr.author ?? "ghost"}`);
   const box = el("details", "card pr-desc", summary, body);

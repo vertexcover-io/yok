@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -86,26 +87,33 @@ const nodeRun = (artifacts: readonly string[], nodes?: Record<string, unknown>) 
   ...(nodes === undefined ? {} : { nodes }),
 });
 
-describe("the PR tab's bundle", () => {
-  test("SC9105: the build writes one browser file under 2.5 MB, at a path git ignores", () => {
+describe("the run page's bundles", () => {
+  test("SC9702 (SC9105): the build writes comment-card.js and pr-page.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
-    const out = join(tempDir("bundle"), "pr-page.js");
-    const built = spawnSync("bun", ["scripts/build-pr-page.ts", out], {
+    const out = tempDir("bundle");
+    const built = spawnSync("bun", ["scripts/build-bundles.ts", out], {
       cwd: repoRoot,
       encoding: "utf8",
     });
     expect([built.status, built.stderr]).toEqual([0, ""]);
-    expect(readdirSync(dirname(out))).toEqual(["pr-page.js"]);
-    expect(statSync(out).size).toBeLessThan(2.5 * 1024 * 1024);
-    expect(readdirSync(join(import.meta.dir, "generated"))).toEqual(["pr-page.js"]);
-    const ignored = spawnSync(
-      "git",
-      ["check-ignore", "-q", "packages/server/src/generated/pr-page.js"],
-      {
-        cwd: repoRoot,
-      },
-    );
-    expect(ignored.status).toBe(0);
+    expect(readdirSync(out).toSorted()).toEqual(["comment-card.js", "pr-page.js"]);
+    expect(statSync(join(out, "comment-card.js")).size).toBeLessThan(60 * 1024);
+    expect(statSync(join(out, "pr-page.js")).size).toBeLessThan(2.5 * 1024 * 1024);
+    const prPage = readFileSync(join(out, "pr-page.js"), "utf8");
+    expect(prPage).toContain("/assets/comment-card.js");
+    expect(prPage).not.toContain("Write a reply on GitHub");
+    expect(readdirSync(join(import.meta.dir, "generated")).toSorted()).toEqual([
+      "comment-card.js",
+      "pr-page.js",
+    ]);
+    for (const file of ["comment-card.js", "pr-page.js"]) {
+      const ignored = spawnSync(
+        "git",
+        ["check-ignore", "-q", `packages/server/src/generated/${file}`],
+        { cwd: repoRoot },
+      );
+      expect([file, ignored.status]).toEqual([file, 0]);
+    }
   }, 60_000);
 });
 
@@ -855,11 +863,11 @@ describe("run stream", () => {
     }
   }, 20000);
 
-  test("an agent reply's markdown is rendered once, not again on each poll of an unchanged run", async () => {
-    const { app, storage } = await setup();
+  test("SC9703: every thread entry is served with its markdown rendered, a person's raw HTML as text, and the stream renders each once per change", async () => {
+    const { app, storage, get } = await setup();
     await storage.comments.add(
       "r-named",
-      [{ artifactId: null, audience: "agent", kind: "global", text: "hi" }],
+      [{ artifactId: null, audience: "agent", kind: "global", text: "hi **there**" }],
       { runState: "running" },
     );
     await storage.comments.reply("r-named", "c1", { status: "answered", text: "**Because.**" });
@@ -873,11 +881,23 @@ describe("run stream", () => {
           e.event === "comments" && JSON.stringify(e.data).includes("<strong>Because.</strong>"),
       );
       await Bun.sleep(2500);
-      expect(render).toHaveBeenCalledTimes(1);
+      expect(render).toHaveBeenCalledTimes(2);
     } finally {
       render.mockRestore();
       await sse.close();
     }
+
+    await storage.comments.addUserReply("r-named", "c1", "<script>x</script>", {
+      runState: "running",
+    });
+    const body = (await (await get("/runs/r-named/comments")).json()) as {
+      comments: { thread: { html?: string }[] }[];
+    };
+    const html = body.comments[0]?.thread.map((entry) => entry.html) ?? [];
+    expect(html[0]).toContain("<strong>there</strong>");
+    expect(html[1]).toContain("<strong>Because.</strong>");
+    expect(html[2]).toContain("&lt;script&gt;x&lt;/script&gt;");
+    expect(html[2]).not.toContain("<script>");
   }, 10000);
 });
 
@@ -1102,6 +1122,20 @@ describe("anchor script", () => {
       "",
     );
     expect(quoteContext(counted, 100, "xx").before).toBe(counted.slice(68, 100));
+  });
+});
+
+describe("comment card script", () => {
+  test("SC9704: /assets/comment-card.js serves the built card bundle as JavaScript", async () => {
+    const { get } = await setup();
+    const res = await get("/assets/comment-card.js");
+    expect([res.status, res.headers.get("content-type")]).toEqual([
+      200,
+      "text/javascript; charset=utf-8",
+    ]);
+    expect(await res.text()).toBe(
+      readFileSync(join(import.meta.dir, "generated", "comment-card.js"), "utf8"),
+    );
   });
 });
 
@@ -1780,6 +1814,91 @@ describe("agent and team comments", () => {
     ]);
     await Bun.sleep(200);
     expect(calls).toEqual([]);
+  });
+
+  describe("SC9719: the resolve route stores, logs and refuses as it should", () => {
+    const u1: Caller = {
+      userId: "u1",
+      via: "cookie",
+      user: { name: "Ann", email: "", accounts: {} },
+    };
+
+    // a going run with interaction off, holding agent comment c1 delivered and team comment c2
+    const seedResolvable = async () => {
+      const seeded = await seedPrRun("r-res", "res", { interaction: false, status: "running" });
+      await seedComment(seeded.storage, "r-res", "agent", "Why a loop?");
+      await seedComment(seeded.storage, "r-res", "team", "Looks right");
+      const [c1] = await seeded.storage.comments.list("r-res");
+      await seeded.storage.comments.markDelivered("r-res", c1 === undefined ? [] : [c1]);
+      const app = new Hono<{ Variables: Vars }>()
+        .use(async (c, next) => {
+          c.set("caller", u1);
+          await next();
+        })
+        .route("/", seeded.app);
+      const resolve = async (cid: string, body: unknown) => {
+        const res = await app.request(`/runs/r-res/comments/${cid}/resolve`, {
+          method: "POST",
+          headers: { host: "localhost:4000", "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        return { status: res.status, body: res.status === 200 ? await res.json() : null };
+      };
+      const resolvedEvents = async () =>
+        (await commentEvents(seeded.storage, "r-res"))
+          .filter((e) => e.type === "artifact.comment.resolved")
+          .map((e) => e.payload);
+      return { ...seeded, resolve, resolvedEvents };
+    };
+
+    test("O40 and O41: resolving agent c1 with interaction off answers 200, logs the caller, and types nothing to the agent", async () => {
+      const { resolve, resolvedEvents, storage, calls, typed } = await seedResolvable();
+
+      const res = await resolve("c1", { resolved: true });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        comment: expect.objectContaining({
+          id: "c1",
+          status: "delivered",
+          resolvedAt: expect.any(String),
+        }),
+      });
+      expect(await resolvedEvents()).toEqual([{ id: "c1", resolved: true, userId: "u1" }]);
+      await Bun.sleep(200);
+      expect([calls, typed]).toEqual([[], []]);
+      expect((await storage.comments.list("r-res"))[0]?.status).toBe("delivered");
+    });
+
+    test("O42: team c2 resolves, c1 reopens, a second resolve logs again, and bad bodies and unknown c9 are refused", async () => {
+      const { resolve, resolvedEvents } = await seedResolvable();
+
+      expect((await resolve("c2", { resolved: true })).status).toBe(200);
+      const twice = [
+        await resolve("c1", { resolved: true }),
+        await resolve("c1", { resolved: true }),
+      ];
+      expect(twice.map((r) => r.status)).toEqual([200, 200]);
+      const reopened = await resolve("c1", { resolved: false });
+      expect(reopened.status).toBe(200);
+      expect(reopened.body).toEqual({
+        comment: expect.not.objectContaining({ resolvedAt: expect.anything() }),
+      });
+      expect(await resolvedEvents()).toEqual([
+        { id: "c2", resolved: true, userId: "u1" },
+        { id: "c1", resolved: true, userId: "u1" },
+        { id: "c1", resolved: true, userId: "u1" },
+        { id: "c1", resolved: false, userId: "u1" },
+      ]);
+
+      const refused = [
+        await resolve("c1", {}),
+        await resolve("c1", { resolved: "yes" }),
+        await resolve("c1", { resolved: true, x: 1 }),
+        await resolve("c9", { resolved: true }),
+      ];
+      expect(refused.map((r) => r.status)).toEqual([400, 400, 400, 404]);
+    });
   });
 
   test("SC9409: after an unattended run ends, a PR question is taken and answered by a headless call, and the run's own agent is never typed into", async () => {
