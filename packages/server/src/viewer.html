@@ -113,6 +113,8 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 .btn:hover { border-color: var(--muted); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 500; }
 .btn.primary:disabled { opacity: .45; cursor: default; }
+.btn.danger { color: var(--del); }
+.btn.danger:hover { border-color: var(--del); }
 .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
 .btn.ghost:hover { color: var(--fg); background: var(--panel-2); }
 .hint { font-size: 12.5px; color: var(--muted); }
@@ -466,6 +468,8 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
   .side-note, .outline { display: none; }
   .doc-head { padding: 10px 16px; position: static; }
   .mode-btn, .file-btn, #sendBtn, .composer .btn { min-height: 44px; }
+  .run-actions { gap: 8px; }
+  .run-actions .btn { padding: 5px 7px; }
   .doc { padding: 20px 16px 32px; }
   .html-frame { margin: 20px 16px 32px; }
   .threads { border-left: 0; border-top: 1px solid var(--line); }
@@ -536,6 +540,8 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
       <button class="btn" type="button" id="askBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="askMenu">Ask or comment</button>
       <button class="btn" type="button" id="resumeBtn" title="Start a new agent session where the run stopped" hidden>Resume</button>
       <button class="btn primary" type="button" id="retryBtn" title="Run the failed step again in a new agent session" hidden>Retry</button>
+      <button class="btn" type="button" id="stopBtn" title="End the agent session and mark the run cancelled" hidden>Stop</button>
+      <button class="btn danger" type="button" id="deleteBtn" title="Remove the run's record and .yok folder" hidden>Delete</button>
       <span class="pill" id="agentPill" data-state="starting" role="status" hidden><span class="dot"></span><span id="pillText">Agent starting</span></span>
     </div>
     <div class="relaunch-error" id="relaunchError" role="alert" hidden>
@@ -658,7 +664,7 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
-import { checkSignedIn, fetchSignedIn, formatDuration, RUN_STATUS_WORDS } from "/assets/shared.js";
+import { checkSignedIn, deleteQuestion, deleteRunRequest, fetchSignedIn, formatDuration, RUN_STATUS_WORDS, readErrorMessage, STOPPABLE_STATUSES, stopQuestion, stopRunRequest } from "/assets/shared.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
 const $ = (selector) => document.querySelector(selector);
@@ -1991,16 +1997,19 @@ function applyAgent({ state, reason }) {
   agentLive = state === "running" || state === "waiting";
   $("#tabTerminal").hidden = !agentLive;
   agentState = state;
-  renderRelaunch();
+  renderRunActions();
 }
 
-/* ---------- resume and retry ---------- */
+/* ---------- resume, retry, stop and delete ---------- */
 
-// The server refuses a run whose session is still up, so both wait for the agent to stop.
-function renderRelaunch() {
+// The server refuses to relaunch a run whose session is still up, so Resume and Retry wait for the
+// agent to stop. It refuses to stop or delete a run still starting, so neither shows for one.
+function renderRunActions() {
   const stopped = agentState === "stopped" && runStatus !== null;
   $("#resumeBtn").hidden = !(stopped && runStatus !== "completed");
   $("#retryBtn").hidden = !(stopped && runStatus === "failed");
+  $("#stopBtn").hidden = !STOPPABLE_STATUSES.has(runStatus);
+  $("#deleteBtn").hidden = runStatus === null || runStatus === "starting";
 }
 
 // The message, then each failed doctor check and its fixes, as yok run prints a blocked start.
@@ -2041,6 +2050,29 @@ $("#resumeBtn").addEventListener("click", () => relaunch("resume", false));
 $("#retryBtn").addEventListener("click", () => relaunch("retry", false));
 $("#answeredBtn").addEventListener("click", () => relaunch("retry", true));
 $("#relaunchDismiss").addEventListener("click", () => showRelaunchError(null, false));
+
+async function stopThisRun() {
+  if (!confirm(stopQuestion(runName ?? runId))) return;
+  showRelaunchError(null, false);
+  $("#stopBtn").disabled = true;
+  const res = await stopRunRequest(runId).catch(() => null);
+  $("#stopBtn").disabled = false;
+  if (res?.ok) return toast("Run stopped");
+  showRelaunchError({ message: await readErrorMessage(res) }, false);
+}
+
+async function deleteThisRun() {
+  if (!confirm(deleteQuestion(runName ?? runId, runStatus))) return;
+  showRelaunchError(null, false);
+  $("#deleteBtn").disabled = true;
+  const res = await deleteRunRequest(runId, runStatus).catch(() => null);
+  if (res?.ok) return location.assign("/");
+  $("#deleteBtn").disabled = false;
+  showRelaunchError({ message: await readErrorMessage(res) }, false);
+}
+
+$("#stopBtn").addEventListener("click", stopThisRun);
+$("#deleteBtn").addEventListener("click", deleteThisRun);
 
 /* ---------- terminal ---------- */
 
@@ -2376,7 +2408,7 @@ function applySummary(run) {
   );
   runStatus = run.status;
   renderTab();
-  renderRelaunch();
+  renderRunActions();
   if (steps.length === 0) renderSteps();
 }
 

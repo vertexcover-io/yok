@@ -74,6 +74,7 @@ main { flex: 1; width: 100%; max-width: 1040px; margin: 0 auto; padding: 16px 16
 .copy, .pr { position: relative; z-index: 1; }
 .copy { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 1px 8px; font-size: 12px; color: var(--muted); }
 .copy:hover { color: var(--fg); border-color: var(--muted); }
+.copy[data-act="delete"]:hover { color: var(--del); border-color: var(--del); }
 .pr { color: var(--accent); text-decoration: none; }
 .pr:hover { text-decoration: underline; }
 
@@ -132,7 +133,7 @@ main { flex: 1; width: 100%; max-width: 1040px; margin: 0 auto; padding: 16px 16
 <footer class="foot">yok v{{VERSION}}</footer>
 
 <script type="module">
-import { checkSignedIn, formatDuration, RUN_STATUS_WORDS } from "/assets/shared.js";
+import { checkSignedIn, deleteQuestion, deleteRunRequest, formatDuration, RUN_STATUS_WORDS, readErrorMessage, STOPPABLE_STATUSES, stopQuestion, stopRunRequest } from "/assets/shared.js";
 
 // section: "active" runs are cards at the top, "recent" ones are one-line rows below.
 // tab: the status tab that counts the run. An unknown status falls back to UNKNOWN.
@@ -219,6 +220,39 @@ const copyButton = (run) => {
   return button;
 };
 
+// ACT runs on a click that neither opens the run nor bubbles; it answers null when done or called
+// off, else the message to show.
+const actButton = (act, title, onClick) => {
+  const button = el("button", { type: "button", className: "copy", textContent: act, title });
+  button.dataset.act = act;
+  button.addEventListener("click", async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    button.disabled = true;
+    const failure = await onClick();
+    button.disabled = false;
+    if (failure !== null) alert(failure);
+  });
+  return button;
+};
+
+const stopFromList = async (run) => {
+  if (!confirm(stopQuestion(displayName(run)))) return null;
+  const res = await stopRunRequest(run.id).catch(() => null);
+  return res?.ok ? null : readErrorMessage(res);
+};
+
+const deleteFromList = async (run) => {
+  if (!confirm(deleteQuestion(displayName(run), run.status))) return null;
+  const res = await deleteRunRequest(run.id, run.status).catch(() => null);
+  return res?.ok ? null : readErrorMessage(res);
+};
+
+const runActions = (run) => [
+  ...(STOPPABLE_STATUSES.has(run.status) ? [actButton("stop", "Stop this run", () => stopFromList(run))] : []),
+  ...(run.status === "starting" ? [] : [actButton("delete", "Delete this run", () => deleteFromList(run))]),
+];
+
 const openLink = (run, className = "open") =>
   el("a", { className, href: `/runs/${encodeURIComponent(run.id)}`, textContent: displayName(run) });
 
@@ -262,6 +296,7 @@ const card = (run, now) => {
   const right = el("span", { className: "right" }, [
     span("mono dim", `${stepsText(run)} steps · ${duration(run, now)}`),
     copyButton(run),
+    ...runActions(run),
   ]);
   right.title = `started ${startedText(run)}`;
   const node = el("article", { className: "card item" }, [
@@ -297,7 +332,7 @@ const row = (run, now) => {
   folder.title = run.cwd;
   return el("div", { className: "row item" }, [
     glyph, name, folder, span("", stepsText(run)), span("wide", duration(run, now)),
-    span("wide", startedText(run)), span("wide owner", ownerLabel(run)), resultCell(run), el("span", {}, [copyButton(run)]),
+    span("wide", startedText(run)), span("wide owner", ownerLabel(run)), resultCell(run), el("span", {}, [copyButton(run), ...runActions(run)]),
   ]);
 };
 
