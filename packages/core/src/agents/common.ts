@@ -17,7 +17,7 @@ import * as z from "zod";
 const SUBMIT_DELAY_MS = 150;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
-export const DIM_TEXT = /\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m[^\x1b]*/g;
+export const DIM_TEXT = /\x1b\[(?:[\d;]*;)?2(?:;[\d;]*)?m[^\x1b\r\n]*/g;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal color codes
 export const COLOR_CODE = /\x1b\[[\d;]*m/g;
 

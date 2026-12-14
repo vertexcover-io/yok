@@ -670,6 +670,8 @@ const NAMED_RULE = `${RULE} fix-login ─`;
 const NAMED_PROMPT = `${NAMED_RULE}\n❯\n${RULE}\n  Model: Opus | Ctx Used: 8.0%`;
 // Claude Code 2.1.345's empty box captured with colors: a dim suggested prompt after the cursor.
 const SUGGESTION_PROMPT = `\x1b[38;5;244m${RULE}\n\x1b[39m❯\u00a0\x1b[2mTry "fix lint errors"\x1b[0m\n\x1b[38;5;244m${RULE}\n\x1b[39m  Model: Opus`;
+// The same box with no reset after the dim suggestion, so nothing colors the lines below it.
+const UNRESET_SUGGESTION_PROMPT = `${RULE}\n❯ \x1b[2mTry "fix lint errors"\n${RULE}\n  Model: Opus`;
 const LIMIT_MENU = [
   "What do you want to do?",
   "❯ 1. Upgrade your plan",
@@ -710,6 +712,10 @@ describe("claudeProvider.promptWhenReady", () => {
   test.each([
     ["an empty input box", [`● Done.\n${PROMPT}`]],
     ["an empty input box showing Claude's dim suggestion", [SUGGESTION_PROMPT]],
+    [
+      "SC2: a dim suggestion with no reset before the line end, the box's bottom rule still read",
+      [UNRESET_SUGGESTION_PROMPT],
+    ],
     [
       "a numbered list in Claude's reply above the input box",
       [`1. Fixed the bug\n2. Added a test\n${PROMPT}`],

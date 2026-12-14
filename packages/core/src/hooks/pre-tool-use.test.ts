@@ -776,6 +776,25 @@ describe("questionAgentGuard", () => {
     }
   });
 
+  test("SC1: a reply with --status changed, --status=changed, two --status flags or none is refused; answered and declined pass", async () => {
+    const base = "yok orchestrate comments reply --run-id r-7 --id c1 --text -";
+    const refused = [
+      `${base} --status changed`,
+      `${base} --status=changed`,
+      `${base} --status answered --status changed`,
+      base,
+    ];
+    for (const command of refused) {
+      const answer = await verdict(command);
+      expect({ command, kind: answer.kind }).toEqual({ command, kind: "deny" });
+      expect(answer.kind === "deny" && answer.message).toContain("answered|declined");
+    }
+    for (const status of ["answered", "declined"]) {
+      expect(await verdict(`${base} --status ${status}`)).toEqual({ kind: "allow" });
+    }
+    expect(await verdict("yok orchestrate history show --run-id r-7")).toEqual({ kind: "allow" });
+  });
+
   test("SC9501 guard: with no run id given to the hook, even a run's own history command is refused", async () => {
     const call = use(tmpdir(), shell("yok orchestrate history show --run-id r-7"), {
       toolName: "Bash",

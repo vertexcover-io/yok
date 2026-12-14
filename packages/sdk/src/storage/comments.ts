@@ -163,6 +163,18 @@ export const commentRepository = (db: Db): ICommentRepository => ({
     });
   },
   markDelivered: async (runId, typed) => markCommentsDelivered(db, runId, typed, now()),
+  listRunsWithOpenAgentComments: async () =>
+    db
+      .selectDistinct({ runId: tables.comments.runId })
+      .from(tables.comments)
+      .where(
+        and(
+          eq(tables.comments.audience, "agent"),
+          inArray(tables.comments.status, ["sent", "delivered"]),
+        ),
+      )
+      .all()
+      .map((row) => row.runId),
   importComments: async (runId, imported) => {
     const at = now();
     db.transaction((tx) => {

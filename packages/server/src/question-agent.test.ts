@@ -262,6 +262,45 @@ describe("delivering questions after a run", () => {
     expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["delivered"]);
   });
 
+  test("SC3: a question agent whose start event is not stored is killed and its question stays sent", async () => {
+    // Storage whose event write throws for the one event type given.
+    const failingOn = (storage: IStorage, type: string): IStorage => ({
+      ...storage,
+      runs: {
+        ...storage.runs,
+        appendEvent: async (runId, write) => {
+          if (write.event.type === type) throw new Error("disk full");
+          return storage.runs.appendEvent(runId, write);
+        },
+      },
+    });
+    const cases = [
+      { id: "r-sc3-started", event: "question-agent.started", earlier: false },
+      { id: "r-sc3-added", event: "question-agent.session-added", earlier: true },
+    ];
+    for (const { id, event, earlier } of cases) {
+      const { run, home, storage, artifactId } = await seedFinishedRun(id);
+      if (earlier) await startedQuestionAgent(storage, run, "s-old");
+      const question = await ask(storage, run.id, artifactId, "Why one file per run?");
+      const fake = fakeHost(EMPTY_BOX, false);
+      const deps = deliveryDeps(failingOn(storage, event), fake.host, home);
+
+      // A run with an earlier session first resumes it, and starts a new one on the next attempt.
+      if (earlier) await attemptOnce(run.id, deps);
+      await attemptOnce(run.id, deps);
+
+      expect({ event, kind: lastDelivery(run.id)?.kind }).toEqual({ event, kind: "failed" });
+      expect(fake.killed.at(-1)).toBe(questionTerminal(run.id));
+      expect((await storage.comments.list(run.id)).map((c) => [c.id, c.status])).toEqual([
+        [question.id, "sent"],
+      ]);
+      const delivered = (await storage.runs.readEvents(run.id)).filter(
+        (e) => e.type === "artifact.comment.delivered",
+      );
+      expect(delivered).toEqual([]);
+    }
+  });
+
   test("SC9510: a Codex run's question left waiting when it ended is declined, and no agent starts", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9510", {
       sessions: [{ agent: "codex", sessionId: "s1" }],
@@ -445,6 +484,40 @@ describe("delivering questions after a run", () => {
     expect(lastDelivery(run.id)).toBeUndefined();
     expect(fake.created).toEqual([]);
     expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["sent"]);
+  });
+
+  test("SC4: the minute check schedules only the ended run holding an open agent question", async () => {
+    const storage = memoryStorage();
+    const seed = (id: string, status: State["status"] = "completed") =>
+      seedFinishedRun(id, { project: id }, status, storage);
+    const open = await seed("r-sc4-open");
+    await ask(storage, open.run.id, open.artifactId, "Why?");
+    const team = await seed("r-sc4-team");
+    await storage.comments.add(
+      team.run.id,
+      [{ artifactId: team.artifactId, audience: "team", kind: "global", text: "for the team" }],
+      { runState: "finished" },
+    );
+    const answered = await seed("r-sc4-answered");
+    const done = await ask(storage, answered.run.id, answered.artifactId, "Why?");
+    await storage.comments.reply(answered.run.id, done.id, {
+      status: "answered",
+      text: "Because.",
+    });
+    const going = await seed("r-sc4-going", "running");
+    await ask(storage, going.run.id, going.artifactId, "Why?");
+    const fake = fakeHost(EMPTY_BOX, false);
+
+    await deliverEndedRunQuestions(deliveryDeps(storage, fake.host, open.home));
+    for (let i = 0; i < 30 && fake.created.length === 0; i++) await Bun.sleep(10);
+    stopDeliveries();
+
+    expect(fake.created.map((spec) => spec.name)).toEqual([questionTerminal(open.run.id)]);
+    const others = [team, answered, going].map(({ run }) => [run.id, lastDelivery(run.id)]);
+    expect(others).toEqual([team, answered, going].map(({ run }) => [run.id, undefined]));
+    expect((await storage.comments.listRunsWithOpenAgentComments()).toSorted()).toEqual(
+      [open.run.id, going.run.id].toSorted(),
+    );
   });
 
   test("SC9515: a question left waiting across a server restart reaches the question agent", async () => {

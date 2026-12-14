@@ -212,7 +212,15 @@ const openQuestionAgent = async (
           payload: { agent: "claude", terminal, sessionId },
         }
       : { type: "question-agent.session-added", source: SOURCE, payload: { sessionId } };
-  await logEvent(run, event, deps);
+  // Run state is the only way to find this session again, so an unrecorded one is not left running.
+  const recorded = await appendRunEvent(deps.storage, run, event);
+  if (!recorded.ok) {
+    await deps.host.find(terminal).kill();
+    return {
+      kind: "failed",
+      reason: `the question agent could not be recorded: ${recorded.error}`,
+    };
+  }
   return markQuestionsDelivered(run, questions, sessionId, deps);
 };
 

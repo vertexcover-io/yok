@@ -266,6 +266,18 @@ const QUESTION_AGENT_COMMANDS: readonly (readonly string[])[] = [
   ["yok", "orchestrate", "comments", "reply"],
 ];
 
+const READ_ONLY_STATUSES: readonly string[] = ["answered", "declined"];
+
+// A reply claims only an answer or a refusal: the agent changes nothing, so never `changed`.
+const hasReadOnlyStatus = (words: readonly string[]): boolean => {
+  if (words[3] !== "reply") return true;
+  const statusFlags = words.filter((word) => word.startsWith("--status"));
+  const status = words[words.indexOf("--status") + 1] ?? "";
+  return (
+    statusFlags.length === 1 && statusFlags[0] === "--status" && READ_ONLY_STATUSES.includes(status)
+  );
+};
+
 // One of its commands, naming its own run once with --run-id and no other run flag.
 const isQuestionAgentCommand = (command: string, runId: string): boolean => {
   const words = simpleCommandWords(command);
@@ -273,7 +285,8 @@ const isQuestionAgentCommand = (command: string, runId: string): boolean => {
   const known = QUESTION_AGENT_COMMANDS.some((prefix) => prefix.every((w, i) => words[i] === w));
   const runFlags = words.filter((word) => word.startsWith("--run"));
   const named = words[words.indexOf("--run-id") + 1];
-  return known && runFlags.length === 1 && runFlags[0] === "--run-id" && named === runId;
+  const ownRun = runFlags.length === 1 && runFlags[0] === "--run-id" && named === runId;
+  return known && ownRun && hasReadOnlyStatus(words);
 };
 
 const QUESTION_AGENT_REFUSAL =
