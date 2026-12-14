@@ -23,28 +23,41 @@ const pullRequest = (overrides: Partial<PullRequest> = {}): PullRequest => ({
   ...overrides,
 });
 
+const AT = "2026-11-30T10:00:00Z";
+
 const note = (body: string, trusted = true, byYok = false): PRComment => ({
+  id: "1",
   author: trusted ? "sam" : "eve",
   trusted,
   byYok,
   body,
   url: "https://github.com/vertexcover-io/web/pull/42#c1",
+  createdAt: AT,
 });
 
 type Thread = PRDiscussion["threads"][number];
 const thread = (path: string, comments: readonly PRComment[], resolved = false): Thread => ({
+  id: `PRRT_${path}`,
   path,
   line: 7,
+  startLine: null,
+  originalLine: 7,
+  side: "new",
+  onFile: false,
+  originalCommit: HEAD,
+  diffHunk: "",
   outdated: false,
   resolved,
   comments: [...comments],
 });
 
 const review = (body: string, trusted = true) => ({
+  id: "PRR_1",
   author: trusted ? "sam" : "eve",
   trusted,
   byYok: false,
   body,
+  createdAt: AT,
   state: "COMMENTED",
 });
 

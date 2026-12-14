@@ -442,6 +442,16 @@ describe("claudeRunArgs", () => {
     };
     expect(claudeRunArgs(request)).toEqual([...head, ...tail]);
   });
+
+  test("a permission mode goes out as --permission-mode, and none passes no flag", () => {
+    const request = { prompt: "hi", cwd: "/repo" };
+    expect(claudeRunArgs({ ...request, permissionMode: "auto" })).toEqual([
+      ...head,
+      "--permission-mode",
+      "auto",
+    ]);
+    expect(claudeRunArgs(request)).not.toContain("--permission-mode");
+  });
 });
 
 describe("interpretOutput", () => {

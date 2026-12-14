@@ -99,7 +99,7 @@ const UNLINKED: StartedBy = {
   email: null,
 };
 
-type UsersById = Readonly<Record<string, User>>;
+export type UsersById = Readonly<Record<string, User>>;
 
 export const usersById = async (storage: IStorage): Promise<UsersById> =>
   Object.fromEntries(await storage.users.list());

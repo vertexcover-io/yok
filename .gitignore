@@ -21,6 +21,9 @@ node_modules/
 dist/
 *.bun-build
 
+# the PR tab's browser bundle (scripts/build-pr-page.ts), rebuilt by bun install and the cli build
+packages/server/src/generated/
+
 skill-review.json
 
 # npm packages laid out for a release (scripts/npm-packages.ts)

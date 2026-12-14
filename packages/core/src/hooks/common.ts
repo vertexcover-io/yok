@@ -7,7 +7,7 @@ import {
   parseJson,
   type Result,
   type RunRef,
-  type SessionRef,
+  type RunSession,
   type State,
   type ToolVerdict,
 } from "@yok/sdk";
@@ -18,7 +18,7 @@ import * as z from "zod";
 // starts before init has no named run yet.
 export const findEnvRun = async (
   deps: HookDeps,
-): Promise<Readonly<{ ref: RunRef; sessions: readonly SessionRef[] }> | undefined> => {
+): Promise<Readonly<{ ref: RunRef; sessions: readonly RunSession[] }> | undefined> => {
   const runId = deps.env.YOK_RUN_ID;
   if (!runId) return undefined;
   const run = await deps.storage.runs.findRun(runId);
@@ -26,14 +26,18 @@ export const findEnvRun = async (
   return { ref: { id: run.id, cwd: run.cwd, name: run.name }, sessions: run.sessions };
 };
 
-// The run this agent session belongs to, or undefined when it is not a yok run session.
+// The run this agent session works on, or undefined when it is not one of a yok run's workflow
+// sessions: a chat that answers questions after the run is held to none of the run's hooks.
 export const findSessionRun = async (
   input: Readonly<{ agent: AgentType; sessionId: string }>,
   deps: HookDeps,
 ): Promise<RunRef | undefined> => {
   const run = await findEnvRun(deps);
   const linked = run?.sessions.some(
-    (session) => session.agent === input.agent && session.sessionId === input.sessionId,
+    (session) =>
+      session.mode !== "chat" &&
+      session.agent === input.agent &&
+      session.sessionId === input.sessionId,
   );
   return linked ? run?.ref : undefined;
 };

@@ -63,6 +63,7 @@ import {
   fakeHost,
   fakePane,
   fakeProvider,
+  fakePullRequests,
   seedState,
   seedUser,
   seedRun as storeRun,
@@ -140,6 +141,8 @@ const buildDeps = async (
     startedAt: 1_700_000_000_000,
     stopping: new AbortController().signal,
     git: createGit(),
+    gitHost: async () => ({ ok: false as const, error: "these tests read no pull request" }),
+    gitExec: async () => ({ code: 1, stdout: "", stderr: "these tests run no git" }),
     checkCheckout: readyCheckout,
     now: () => new Date(),
   };
@@ -1451,6 +1454,69 @@ describe("createRoot caller gate", () => {
     expect(await get("/api/auth/device", "POST")).toBe(400);
     expect(await get("/api/auth/device/token", "POST")).toBe(400);
     expect(await get("/device")).toBe(401);
+  });
+
+  test("SC9112: on a gated server the PR list refuses a signed-out caller with 401 before asking the git host, and answers a signed-in one", async () => {
+    const { deps, cookie } = await gatedRoot();
+    let asked = 0;
+    const app = createRoot({
+      ...deps,
+      port: 4000,
+      domain: DOMAIN,
+      gated: true,
+      openInEditor: () => ({ ok: true, value: null }),
+      gitHost: async () => {
+        asked += 1;
+        return { ok: true, value: fakePullRequests([]) };
+      },
+    });
+
+    const signedOut = await app.request("/runs/r-1/pull-requests", { headers: { host: DOMAIN } });
+    expect(signedOut.status).toBe(401);
+    expect(asked).toBe(0);
+
+    const signedIn = await app.request("/runs/r-1/pull-requests", {
+      headers: { ...SIGNED_IN, ...cookie },
+    });
+    expect(signedIn.status).toBe(200);
+    expect(await signedIn.json()).toEqual({ pullRequests: [] });
+  });
+
+  test("SC9412: a signed-in person's id is stored with their comment, its first entry, their reply and both events", async () => {
+    const { app, deps, cookie, userId } = await gatedRoot();
+    const runDir = runDirOf((await deps.storage.runs.findRun("r-1"))?.cwd ?? "", "named");
+    mkdirSync(join(runDir, "artifacts"), { recursive: true });
+    writeFileSync(join(runDir, "artifacts", "design.md"), "# d");
+    const post = (path: string, body: unknown) =>
+      app.request(path, {
+        method: "POST",
+        headers: { ...SIGNED_IN, ...cookie, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const team = {
+      place: { artifact: "artifacts/design.md" },
+      audience: "team",
+      kind: "global",
+      text: "Looks right",
+    };
+
+    expect((await post("/runs/r-1/comments", { comments: [team] })).status).toBe(201);
+    expect((await post("/runs/r-1/comments/c1/reply", { text: "agreed" })).status).toBe(200);
+
+    const [comment] = await deps.storage.comments.list("r-1");
+    expect([comment?.userId, ...(comment?.thread.map((t) => t.userId) ?? [])]).toEqual([
+      userId,
+      userId,
+      userId,
+    ]);
+    const events = await deps.storage.runs.readEvents("r-1");
+    const payloads = events
+      .filter((e) => e.type.startsWith("artifact.comment."))
+      .map((e) => e.payload);
+    expect(payloads).toEqual([
+      { comments: [expect.objectContaining({ id: "c1", userId })] },
+      expect.objectContaining({ id: "c1", by: "user", userId }),
+    ]);
   });
 
   test("SC2: without SERVER_DOMAIN the dashboard, the API and a run start answer a bare request as before", async () => {
@@ -3064,9 +3130,13 @@ describe("DELETE /runs/:id", () => {
     });
     await appendEvent(deps.storage, runEvent("r-done", "e-1"));
     await appendEvent(deps.storage, runEvent("r-done", "e-2"));
-    await deps.storage.comments.add("r-done", [
-      { file: "artifacts/a.md", kind: "global", text: "done?" },
-    ]);
+    await deps.storage.comments.add(
+      "r-done",
+      [{ artifactId: null, audience: "agent", kind: "global", text: "done?" }],
+      {
+        runState: "running",
+      },
+    );
 
     const res = await deleteRun({ ...deps, host }, "r-done");
 
@@ -4189,6 +4259,22 @@ describe("POST /runs/resume", () => {
     expect(await deps.storage.runs.findRun(run.id)).toEqual(run);
   });
 
+  test("a run whose last linked session is a chat resumes continuing s-1, its last workflow session", async () => {
+    const { deps, launches } = await resumeDeps();
+    const run = await seedRun(deps.storage, {
+      run: {
+        sessions: [
+          { agent: "claude", sessionId: "s-1" },
+          { agent: "claude", sessionId: "s-chat", mode: "chat" },
+        ],
+      },
+    });
+
+    await resume(deps, run.id);
+
+    expect(launches.map((options) => options.continueSession?.id)).toEqual(["s-1"]);
+  });
+
   test("SC609: a run whose last session is codex asks for the codex provider and prompts $orchestrate --resume demo", async () => {
     const { deps, launches } = await resumeDeps();
     const run = await seedRun(deps.storage, {
@@ -4249,9 +4335,13 @@ describe("POST /runs/resume", () => {
       }),
     };
     const run = await seedRun(deps.storage);
-    await deps.storage.comments.add(run.id, [
-      { file: "artifacts/a.md", kind: "global", text: "while away" },
-    ]);
+    await deps.storage.comments.add(
+      run.id,
+      [{ artifactId: null, audience: "agent", kind: "global", text: "while away" }],
+      {
+        runState: "running",
+      },
+    );
 
     const res = await resume(deps, run.id);
     for (let i = 0; i < 20 && typed.length === 0; i++) await Bun.sleep(25);

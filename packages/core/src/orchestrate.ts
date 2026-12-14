@@ -42,11 +42,15 @@ import {
   commentRepliedEvent,
   devPluginDir,
   foldModelSwitch,
+  type ISessionStore,
   isOpen,
+  messageText,
+  openSessionStoreReadOnly,
   openStorage,
   runMode,
   runScriptFile,
   type StepOutcome,
+  workflowSessions,
 } from "@yok/sdk/internal";
 import { unwrap } from "./agents/common.ts";
 import { agentAdapters, agentProvider, findSessionAgent, HOOK_AGENTS } from "./agents/index.ts";
@@ -847,7 +851,9 @@ const commentsCommand = () => {
       const run = await requireRun(runInputFromFlags(opts));
       if (!run.ok) return fail(run.error);
       const comments = await storage().comments.list(run.value.id);
-      printJson({ comments: comments.filter((c) => opts.all || isOpen(c)) });
+      // A team comment is for people, so the agent never lists it.
+      const forAgent = comments.filter((c) => c.audience === "agent");
+      printJson({ comments: forAgent.filter((c) => opts.all || isOpen(c)) });
     });
   comments
     .command("reply")
@@ -871,15 +877,131 @@ const commentsCommand = () => {
         text,
       });
       if (!replied.ok) return fail(replied.error);
+      const sessions = (await storage().runs.findRun(run.id))?.sessions ?? [];
       const logged = await emitRunEvent(
         run,
-        commentRepliedEvent("orchestrate", replied.value),
+        commentRepliedEvent("orchestrate", replied.value, workflowSessions(sessions)),
         storage(),
       );
       if (!logged.ok) return fail(logged.error);
       printJson(replied.value);
     });
   return comments;
+};
+
+const NO_SESSIONS = "no sessions recorded";
+
+// What a chat reads first: what the run was asked, the sessions that worked on it and the chats
+// since, where its code is, and where each artifact lies on disk.
+const showHistory = async (run: RunRef) => {
+  const [found, state, sessions, artifacts] = await Promise.all([
+    storage().runs.findRun(run.id),
+    readState(run, storage()),
+    readRunSessions(run, storage()),
+    storage().artifacts.list(run.id),
+  ]);
+  const runDir = runDirOf(run.cwd, run.name);
+  return {
+    run: { id: run.id, name: run.name, status: state?.status ?? null },
+    inputs: found?.inputs ?? {},
+    sessions,
+    folder: state?.workspace.path ?? run.cwd,
+    artifacts: artifacts.map((row) => ({
+      type: row.type,
+      name: row.name,
+      ...(row.path === null ? { url: row.url } : { path: join(runDir, row.path) }),
+    })),
+  };
+};
+
+// sessions.db opened read-only for one command; with no file there, it says so and opens nothing.
+const withSessionLogs = async (use: (sessions: ISessionStore) => Promise<void>): Promise<void> => {
+  const sessions = openSessionStoreReadOnly(yokHome());
+  if (sessions === null) {
+    process.stdout.write(`${NO_SESSIONS}\n`);
+    return;
+  }
+  try {
+    await use(sessions);
+  } finally {
+    await sessions.close();
+  }
+};
+
+const parseCount = (text: string, flag: string, least: number): Result<number> => {
+  const count = Number(text);
+  return Number.isInteger(count) && count >= least
+    ? { ok: true, value: count }
+    : { ok: false, error: `${flag} must be a whole number of at least ${least}` };
+};
+
+const historyCommand = () => {
+  const history = new Command("history").description(
+    "Read what a run left behind, for the agent that answers questions after it",
+  );
+  history
+    .command("show")
+    .description(
+      "Print the run's inputs, its sessions, its code folder and each artifact's absolute path as JSON",
+    )
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (opts) => {
+      const run = await requireRun(runInputFromFlags(opts));
+      if (!run.ok) return fail(run.error);
+      printJson(await showHistory(run.value));
+    });
+  history
+    .command("search")
+    .description(
+      "Print the message lines of the run's sessions that hold TEXT, oldest first, as JSON",
+    )
+    .argument("<text>", "the words to find; ASCII letters match in either case")
+    .option("--limit <n>", "the most lines to print", "50")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (text, opts) => {
+      const limit = parseCount(opts.limit, "--limit", 1);
+      if (!limit.ok) return fail(limit.error);
+      const run = await requireRun(runInputFromFlags(opts));
+      if (!run.ok) return fail(run.error);
+      await withSessionLogs(async (sessions) =>
+        printJson({ matches: await sessions.search(run.value.id, text, limit.value) }),
+      );
+    });
+  history
+    .command("read")
+    .description("Print one of the run's sessions as its messages, oldest first, as JSON")
+    .argument("<sessionId>", "a session id from history show")
+    .option("--from <n>", "the first message to print, counted from 0", "0")
+    .option("--limit <n>", "the most messages to print", "200")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (sessionId, opts) => {
+      const from = parseCount(opts.from, "--from", 0);
+      if (!from.ok) return fail(from.error);
+      const limit = parseCount(opts.limit, "--limit", 1);
+      if (!limit.ok) return fail(limit.error);
+      const run = await requireRun(runInputFromFlags(opts));
+      if (!run.ok) return fail(run.error);
+      await withSessionLogs(async (sessions) => {
+        const log = await sessions.readLog(run.value.id, sessionId);
+        if (log === undefined) return fail(`run ${run.value.name} has no session ${sessionId}`);
+        const messages = log.entries.flatMap((entry) => {
+          const text = messageText(entry.content ?? null);
+          const { timestamp: at, agentId: agent, role } = entry;
+          return text === null ? [] : [{ at, agent, role, text }];
+        });
+        printJson({
+          sessionId,
+          agent: log.session.agent,
+          total: messages.length,
+          from: from.value,
+          messages: messages.slice(from.value, from.value + limit.value),
+        });
+      });
+    });
+  return history;
 };
 
 const readStdinJson = async (): Promise<Result<JsonValue>> =>
@@ -1065,7 +1187,7 @@ const getCommand = () =>
 const sessionsCommand = () =>
   new Command("sessions")
     .description(
-      "Print the agent sessions linked to the run, first linked first, as a JSON list of { agent, sessionId }",
+      "Print the agent sessions linked to the run, first linked first, as a JSON list of { agent, sessionId }; a chat that answered questions after the run also has mode chat",
     )
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)
@@ -1190,6 +1312,7 @@ export const orchestrateCommand = () =>
     .addCommand(modelCommand())
     .addCommand(autoResumeCommand())
     .addCommand(commentsCommand())
+    .addCommand(historyCommand())
     .addCommand(auditCommand())
     .addCommand(prCommand())
     .addCommand(getCommand())
