@@ -2415,6 +2415,17 @@ function applySteps(body) {
     if (!q.multiSelect) return answer === label;
     return `, ${answer}, `.includes(`, ${label}, `);
   };
+  // A question's text, which the server does not render: fenced code, inline code and bold;
+  // everything else is escaped text.
+  const md = (text) =>
+    String(text)
+      .split(/```[a-zA-Z0-9_-]*\n?/)
+      .map((part, i) =>
+        i % 2
+          ? `<pre>${esc(part.replace(/\n$/, ""))}</pre>`
+          : esc(part).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>"),
+      )
+      .join("");
   const questionBlock = (q, given) => {
     const head = [q.header, q.multiSelect ? "pick any" : ""].filter(Boolean).join(" · ");
     return `<div class="ses-q">
