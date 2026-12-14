@@ -3,7 +3,7 @@ import { appendFile, lstat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Command, Option } from "@commander-js/extra-typings";
-import { type DoctorReport, runDoctor, type WorkflowAgent, WorkflowAgentSchema } from "@yok/core";
+import { type DoctorReport, runDoctor, type WorkflowAgent } from "@yok/core";
 import {
   type ConfigError,
   createGit,
@@ -27,11 +27,14 @@ const CONFIG_FILES = [
   "orchestrate.config.json",
 ] as const;
 
-// The shipped setup workflow each agent runs; the agent is fixed per workflow.
-const SETUP_WORKFLOWS: Readonly<Record<WorkflowAgent, string>> = {
+// The shipped setup workflow each agent runs; the agent is fixed per workflow. An agent with no
+// setup workflow, such as pi, is not one init offers.
+const SETUP_WORKFLOWS = {
   claude: "setup",
   codex: "setup-codex",
-};
+} as const satisfies Partial<Record<WorkflowAgent, string>>;
+type SetupAgent = keyof typeof SETUP_WORKFLOWS;
+const SETUP_AGENTS = ["claude", "codex"] as const satisfies readonly SetupAgent[];
 
 // The doctor rows init makes pass by writing the starter files; any other failed row stops it.
 const INIT_FIXES: readonly string[] = ["orchestrate-config", "yok-gitignored"];
@@ -142,7 +145,7 @@ type SetupTarget = Readonly<{ client: YokClient; target: RunTarget }>;
 // Resolved before init writes anything, so a project it cannot name leaves the checkout as it was.
 const setupTarget = async (
   cwd: string,
-  agent: WorkflowAgent,
+  agent: SetupAgent,
   project: string | undefined,
 ): Promise<Result<SetupTarget>> => {
   const client = await resolveClient(false, "stop");
@@ -178,7 +181,7 @@ export const initCommand = () =>
     )
     .addOption(
       new Option("--agent <agent>", "the agent the setup run works on")
-        .choices(WorkflowAgentSchema.options)
+        .choices(SETUP_AGENTS)
         .default("claude" as const),
     )
     .action(async (opts) => {
