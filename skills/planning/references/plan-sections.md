@@ -170,7 +170,8 @@ One line per doc under `docs/`, outside `docs/adr/`, that the docs scout returne
 
 **Open it with the `Fidelity:` line of design.md's `Screens` block**, copied as written:
 `Fidelity: exact`, `approximate` or `sketch`, and its reason. qa grades every built screen by it,
-and reads a section with no such line as `exact`.
+and reads a section with no such line as `exact`. Where the project's `AGENTS.md` or `CLAUDE.md`
+names a design fidelity, that value wins over design.md's: copy the project's value and cite it.
 
 **Then one row per screen**, copied from `design/INDEX.md` without its source
 column — the screen, its file and its width. A coder building one phase in isolation reads which

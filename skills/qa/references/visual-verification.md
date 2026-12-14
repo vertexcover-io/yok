@@ -41,6 +41,11 @@ several frames is compared with each of them, one review a frame.
 
 **A plan with no `Fidelity:` line means `exact`.** Record the value as `visualMatch.fidelity`.
 
+**The project's own fidelity wins.** Where the project's `AGENTS.md` or `CLAUDE.md` names a design
+fidelity, grade by that value, whatever the plan says; where the plan's line is looser, say so in the
+report's gaps. The `Fidelity:` line only sets how closely the frames are followed: it decides nothing
+about any one element, so it is never an `approvedBy`.
+
 **Where no image defines the screen, there is no baseline.** Write `baseline` as `null` and read the screen as
 *A screen nobody drew* says. **Do not build a baseline out of anything that is not an image**: not the PRD's
 prose, not the plan's acceptance criteria, not a ticket's description.
@@ -111,7 +116,9 @@ difference or it is a defect; there is no grade for a difference you judge small
   and a bug.
 - **`approved`**: somebody decided the build should differ here. `approvedBy` says where: the line of
   `design.md`, `plan.md` or a phase file, or the user's answer or a fix round's ruling, quoted. It becomes a
-  `warn` check carrying that `approvedBy`. **An approval covers what was decided and nothing past it**: a
+  `warn` check carrying that `approvedBy`. The quoted line must name the element or the change the
+  difference is about; a general line, such as the `Fidelity:` line or a screen's reuse decision, approves
+  nothing on its own. **An approval covers what was decided and nothing past it**: a
   thing approved to be on the screen with no frame drawing it is approved to be there, and how it looks was
   approved by nobody, so the reviewer's other entries on it are graded on their own.
 - **`expected`**: the difference is not the build's doing, for the `reason` you give:

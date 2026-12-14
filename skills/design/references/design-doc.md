@@ -72,7 +72,7 @@ flowchart LR
 
 ## Screens
 
-Fidelity: exact — why: who drew the frames, for which surface and at what size.
+Fidelity: exact — from AGENTS.md "Design fidelity" (or, where the project sets none: why, from who drew the frames, for which surface and at what size).
 
 - `design/FILE` — what this frame settles for the build: the components and states it draws.
 
@@ -137,8 +137,14 @@ What this locks in that every caller will depend on.
 - **Screens**: only when the task comes with design frames, one line per `design/INDEX.md` row,
   or per frame where there is no index. The rules in `design/spec.md` go in one `Decisions` line.
   **Open the block with one `Fidelity:` line** saying how exactly the frames are to be followed,
-  and why. Read it off the frames and state it; it is not a question for the user, who corrects
-  it when approving the design. Planning copies it and qa grades the built screens by it:
+  and why. Planning copies it and qa grades the built screens by it.
+  **The project sets it, not this stage.** Where the project's instructions (`AGENTS.md` or
+  `CLAUDE.md`) name a design fidelity or an authoritative design source, copy that value and
+  cite the file: `Fidelity: exact — from AGENTS.md, Design fidelity`. Do not lower it for a
+  screen you reuse or extend, for frames you judge rough, or for the build's convenience: a
+  frame drawn for an existing screen is followed as closely as a new one. Only where the project
+  sets none, read it off the frames and state it, and add an `Unsure` line saying the value is
+  this stage's reading, so the user corrects it when approving the design. The values:
   - `exact`: frames drawn for this surface at this size, as a design tool exports them. The
     build is meant to look like them: size, spacing, colour, shape and effects are all theirs to
     decide.
