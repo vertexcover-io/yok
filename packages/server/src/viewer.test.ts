@@ -24,6 +24,8 @@ import {
   TEST_AUDIT_METRICS,
   VERSION,
 } from "@yok/sdk/internal";
+import { Hono } from "hono";
+import type { Vars } from "./api.ts";
 import { stopDeliveries } from "./delivery.ts";
 import {
   claudeOver,
@@ -34,6 +36,7 @@ import {
   seedState,
   seedUser,
 } from "./fake-host.ts";
+import type { Caller } from "./identity.ts";
 import {
   type AuditApplyRun,
   type AuditMetricsPoint,
@@ -732,6 +735,50 @@ describe("comment routes", () => {
     });
     expect((await post("/runs/r-named/comments/c1/reply", { text: "" })).status).toBe(400);
     expect((await post("/runs/r-named/comments/c9/reply", { text: "x" })).status).toBe(404);
+  });
+
+  test("SC8: the comments reply names the caller and each stored author: a GitHub login, else a name, and nothing for a user gone", async () => {
+    const { app, storage } = await setup();
+    await storage.users.importUser("u1", {
+      name: "Ann",
+      email: "",
+      github: { id: 1, login: "ann" },
+    });
+    await storage.users.importUser("u2", { name: "Bo", email: "" });
+    const { id: artifactId } = await storage.artifacts.ensureForPath("r-named", "artifacts/d.md");
+    const team = { artifactId, audience: "team", kind: "global", text: "Looks right" } as const;
+    await storage.comments.add("r-named", [team], { userId: "u1", runState: "running" });
+    await storage.comments.addUserReply("r-named", "c1", "Agreed", {
+      userId: "u2",
+      runState: "running",
+    });
+    await storage.comments.addUserReply("r-named", "c1", "Me too", {
+      userId: "u3",
+      runState: "running",
+    });
+    const asCaller = (caller: Caller | undefined) =>
+      new Hono<{ Variables: Vars }>()
+        .use(async (c, next) => {
+          c.set("caller", caller);
+          await next();
+        })
+        .route("/", app);
+    const named = async (caller: Caller | undefined) => {
+      const res = await asCaller(caller).request("/runs/r-named/comments", {
+        headers: { host: "localhost:4000" },
+      });
+      const { you, people } = (await res.json()) as { you: unknown; people: unknown };
+      return { you, people };
+    };
+    const u1: Caller = {
+      userId: "u1",
+      via: "cookie",
+      user: { name: "Ann", email: "", accounts: { github: { id: 1, login: "ann" } } },
+    };
+
+    const people = { u1: "ann", u2: "Bo" };
+    expect(await named(u1)).toEqual({ you: "u1", people });
+    expect(await named(undefined)).toEqual({ you: null, people });
   });
 });
 

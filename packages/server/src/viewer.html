@@ -641,6 +641,9 @@ let current = null;
 let currentReply = null;
 let comments = [];
 let delivery = null;
+// the signed-in viewer's user id, or null; and each author's display name by user id
+let you = null;
+let people = {};
 // why the server takes no agent comment on this run now, or null; Ask agent, Comment to agent,
 // Add to batch, Delete, Replace, Approve and replies on agent threads all read it, team comments never
 let askRefusal = null;
@@ -1237,6 +1240,13 @@ function locationText(c) {
   return c.anchor.heading ? `${name} · ${c.anchor.heading}` : name;
 }
 
+// "You" only for the viewer's own words: an entry with no user id comes from an ungated server or a draft.
+function authorName(m) {
+  if (m.by === "agent") return "Agent";
+  if (m.userId === undefined || m.userId === you) return "You";
+  return people[m.userId] ?? "A teammate";
+}
+
 function draftThread(c) {
   if (c.kind === "delete") return c.text ? [{ by: "user", text: c.text }] : [];
   if (c.kind === "replace") return [];
@@ -1288,7 +1298,7 @@ function card(c) {
   }
   for (const m of c.draft ? draftThread(c) : c.thread) {
     const msg = el("div", `msg ${m.by}`);
-    msg.append(el("span", "who", m.by === "agent" ? "Agent" : "You"), el("span", "", m.text));
+    msg.append(el("span", "who", authorName(m)), el("span", "", m.text));
     node.append(msg);
   }
   if (!c.draft) {
@@ -1433,6 +1443,8 @@ function applyComments(body) {
   comments = body.comments;
   delivery = body.delivery;
   askRefusal = body.askRefusal;
+  you = body.you;
+  people = body.people;
   prModule?.showAgentComments(comments);
   refresh();
   renderHead();
@@ -1790,10 +1802,15 @@ function sendAsk(target, text) {
 
 $("#askForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  // ⌘↵ submits even while Send is disabled, so a send still out is checked here too
+  const send = $("#askForm button[type=submit]");
+  if (send.disabled) return;
   const text = $("#askFormText").value.trim();
   if (!text) return;
   const target = askTarget;
+  send.disabled = true;
   const res = await sendAsk(target, text).catch(() => null);
+  send.disabled = false;
   if (!res?.ok) {
     $("#askFormError").textContent = res
       ? `Could not send: ${(await res.text()) || res.status}`

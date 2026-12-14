@@ -58,6 +58,8 @@ const pickedKey = (runId: string): string => `yok-viewer:pull-request:${runId}`;
 
 let mounted: Readonly<{ root: HTMLElement; runId: string }> | null = null;
 let current: Tab | null = null;
+// counts loads, so a load that a newer one overtook stops before it draws
+let loads = 0;
 
 const ICONS = {
   split: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M8 2.5v11"/>',
@@ -296,10 +298,13 @@ const describePlace = (place: CodePlace): string => {
 };
 
 // The picked lines as they read on their side of the diff, kept in the post's event.
+// A renamed file's old side is read under its old name: the new one is not at the merge base.
 const readSnippet = async (tab: Tab, place: CodePlace): Promise<string> => {
   const commit = place.side === "new" ? tab.shown.head : tab.shown.mergeBase;
   if (place.line === null || commit === null) return "";
-  const text = await readFileAt(tab, commit, place.path).catch(() => "");
+  const renamed = tab.shown.files.find((file) => file.path === place.path)?.oldPath;
+  const path = place.side === "old" ? (renamed ?? place.path) : place.path;
+  const text = await readFileAt(tab, commit, path).catch(() => "");
   return text
     .split("\n")
     .slice((place.startLine ?? place.line) - 1, place.line)
@@ -601,11 +606,14 @@ const showPullRequest = async (
   entries: readonly PullRequestEntry[],
   entry: PullRequestEntry,
 ): Promise<void> => {
+  const load = ++loads;
   localStorage.setItem(pickedKey(runId), entry.repo);
   showMessage(root, `Reading pull request #${entry.number}…`);
   const res = await fetchSignedIn(`/runs/${runId}/pull-requests/${encodeURIComponent(entry.repo)}`);
+  if (load !== loads) return;
   if (!res.ok) return showMessage(root, await res.text());
   const shown = (await res.json()) as PullRequestView;
+  if (load !== loads) return;
   const diffStyle = localStorage.getItem(DIFF_STYLE_KEY) === "unified" ? "unified" : "split";
   const threads = createThreadsView({
     runId,
@@ -652,9 +660,12 @@ const showPullRequest = async (
 export const refreshPullRequestTab = async (): Promise<void> => {
   if (mounted === null) return;
   const { root, runId } = mounted;
+  const load = ++loads;
   const res = await fetchSignedIn(`/runs/${runId}/pull-requests`);
+  if (load !== loads) return;
   if (!res.ok) return showMessage(root, await res.text());
   const { pullRequests } = (await res.json()) as { pullRequests: readonly PullRequestEntry[] };
+  if (load !== loads) return;
   const saved = localStorage.getItem(pickedKey(runId));
   const entry = pullRequests.find((pr) => pr.repo === saved) ?? pullRequests[0];
   if (entry === undefined) return showMessage(root, "This run has no pull request.");

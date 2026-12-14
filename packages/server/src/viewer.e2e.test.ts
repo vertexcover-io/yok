@@ -3806,6 +3806,99 @@ describe("PR tab in a browser", () => {
       "+export const line20 = 2000;",
     );
   }, 30000);
+
+  test("SC10: a question on the old side of a renamed file keeps the line as src/old.ts had it, filed under src/new.ts", async () => {
+    const lines = Array.from({ length: 10 }, (_, i) => `export const n${i + 1} = ${i + 1};`);
+    const renamed = gitOrigin(
+      "renamed",
+      { "src/old.ts": `${lines.join("\n")}\n` },
+      {
+        "src/old.ts": null,
+        "src/new.ts": `${lines.map((l, i) => (i === 4 ? "export const n5 = 50;" : l)).join("\n")}\n`,
+      },
+    );
+    const url = "https://github.com/o/alpha/pull/11";
+    prs = [...prs, pullRequest("alpha", url, renamed.featSha, "Renames old.ts.")];
+    const live = { sessions: [{ agent: "claude" as const, sessionId: "s1" }], terminal: "s1" };
+    await seedPullRequestRun(
+      storage,
+      { ...pullRequestRun("renamed"), ...live },
+      { alpha: renamed.clone },
+      [["alpha", url]],
+    );
+    discussion = { threads: [], comments: [], reviews: [] };
+    await openTab("renamed");
+    const oldLine = diffBox("src/new.ts").locator('code[data-deletions] [data-column-number="5"]');
+    await oldLine.waitFor();
+    const box = await oldLine.boundingBox();
+    if (box === null) throw new Error("the old line 5 is not on screen");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    const choices = page.locator("#prChoices");
+    await choices.getByRole("menuitem", { name: "Ask agent" }).click();
+    await page.locator("#prComposer textarea").fill("Why 5?");
+    await page.keyboard.press("ControlOrMeta+Enter");
+
+    for (let i = 0; i < 50 && (await storage.comments.list("renamed")).length === 0; i++) {
+      await Bun.sleep(100);
+    }
+    const [asked] = await storage.comments.list("renamed");
+    expect(asked?.anchor).toMatchObject({
+      path: "src/new.ts",
+      side: "old",
+      snippet: "export const n5 = 5;",
+    });
+  }, 30000);
+
+  test("SC10: when two loads of the PR tab overlap, only the one started last draws", async () => {
+    const title = (text: string) => (pr: PullRequest) =>
+      pr.url === ALPHA_URL ? { ...pr, title: text } : pr;
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const summary = page.locator(".pr-desc summary");
+    await summary.waitFor();
+
+    // the first view answer after this is read at once but handed to the page only when released
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let fetched = () => {};
+    const read = new Promise<void>((resolve) => {
+      fetched = resolve;
+    });
+    let delivered: Promise<void> = Promise.resolve();
+    let holding = true;
+    await page.route("**/runs/two/pull-requests/alpha", async (route) => {
+      if (!holding) return route.continue();
+      holding = false;
+      const response = await route.fetch();
+      delivered = held.then(() => route.fulfill({ response }));
+      fetched();
+      await delivered;
+    });
+    postComment = async (_pr, body) => ({ ok: true, value: prComment("IC_10", body, 0) });
+    try {
+      await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+      await read;
+      prs = prs.map(title("Change alpha, read again"));
+      await page.locator("#askBtn").click();
+      await page.locator("#askGitHubBtn").click();
+      await page.locator("#askFormText").fill("Read it again.");
+      await page.locator("#askForm button[type=submit]").click();
+      await page.locator(".pr-desc summary", { hasText: "read again" }).waitFor();
+
+      release();
+      await delivered;
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await summary.textContent()).toBe("Change alpha, read again · opened by ann");
+    } finally {
+      prs = prs.map(title("Change alpha"));
+      await page.unroute("**/runs/two/pull-requests/alpha");
+    }
+  }, 30000);
 });
 
 // gh as the PR tab's posts reach it: a bun script that logs each call (and the body file it names)
@@ -4355,6 +4448,92 @@ describe("posting on the PR tab in a browser", () => {
     await page.click("#threadsTabs [data-tab=agent]");
     const agentCard = page.locator("#threads .card", { hasText: "Why so short?" });
     expect(await agentCard.locator(".reply-row input").isDisabled()).toBe(true);
+  }, 60000);
+
+  test("SC9: a teammate's words show their login and the viewer's show You; the top-bar form sends once while a send is out, and stays open after a failed one", async () => {
+    seedGitHub();
+    const cwd = tempDir();
+    const artifacts = join(cwd, ".yok", "names", "artifacts");
+    mkdirSync(artifacts, { recursive: true });
+    writeFileSync(join(artifacts, "design.md"), DESIGN);
+    const run: WorkflowRun = {
+      id: "names",
+      project: "names",
+      workflow: "w",
+      workflowPath: "/w.yaml",
+      inputs: {},
+      cwd,
+      sessions: [{ agent: "claude", sessionId: "s1" }],
+      name: "names",
+      terminal: "s1",
+      config: null,
+      tiers: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    await seedPullRequestRun(storage, run, { alpha: alpha.clone }, [["alpha", PR_URL]]);
+    await storage.users.importUser("u2", {
+      name: "Bo",
+      email: "",
+      github: { id: 2, login: "bo" },
+    });
+    const { id: artifactId } = await storage.artifacts.ensureForPath(
+      "names",
+      "artifacts/design.md",
+    );
+    const teamNote = { artifactId, audience: "team", kind: "global", text: "Ship it?" } as const;
+    await storage.comments.add("names", [teamNote], { userId: "u2", runState: "running" });
+    await storage.comments.addUserReply("names", "c1", "Yes, today.", {
+      userId: "u1",
+      runState: "running",
+    });
+
+    await page.goto(`${origin}/runs/names#artifacts/design.md`);
+    await page.locator("#tabArtifacts").click();
+    await until("!!document.querySelector('#docRoot')");
+    await page.click("#threadsTabs [data-tab=humans]");
+    const card = page.locator("#threads .card", { hasText: "Ship it?" });
+    await card.waitFor();
+    expect(await card.locator(".msg .who").allTextContents()).toEqual(["bo", "You"]);
+
+    // every POST to the run's comments is counted, and the first is held until released
+    let posted = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/runs/names/comments", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      posted += 1;
+      await held;
+      return route.continue();
+    });
+    const send = page.locator("#askForm button[type=submit]");
+    await page.click("#askBtn");
+    await page.click("#askAgentBtn");
+    await page.fill("#askFormText", "Why ship today?");
+    await send.click();
+    await until("document.querySelector('#askForm button[type=submit]').disabled");
+    await send.click({ force: true });
+    await page.locator("#askFormText").press("Control+Enter");
+    release();
+    await page.locator("#askForm").waitFor({ state: "hidden" });
+    expect(posted).toBe(1);
+
+    await page.unroute("**/runs/names/comments");
+    await page.route("**/runs/names/comments", (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 500, body: "the store is down" })
+        : route.continue(),
+    );
+    await page.click("#askBtn");
+    await page.click("#askAgentBtn");
+    await page.fill("#askFormText", "And tomorrow?");
+    await send.click();
+    await page.locator("#askFormError", { hasText: "the store is down" }).waitFor();
+    expect(await page.locator("#askForm").isVisible()).toBe(true);
+    expect(await page.locator("#askFormText").inputValue()).toBe("And tomorrow?");
+    expect(await send.isEnabled()).toBe(true);
+    await page.unroute("**/runs/names/comments");
   }, 60000);
 
   // Last in the suite: it pushes a new head to feat in the origin every test here reads.

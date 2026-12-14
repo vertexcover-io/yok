@@ -23,6 +23,7 @@ import type {
 } from "@yok/sdk";
 import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
 import {
+  type Comment,
   type CommentAuthor,
   type CommentDraft,
   CommentDraftSchema,
@@ -56,6 +57,7 @@ import {
   readRunFiles,
   type Step,
   summarizeRun,
+  type UsersById,
   usersById,
 } from "./overview.ts";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
@@ -403,10 +405,13 @@ type FilesBody = Readonly<{
   files: readonly StagedFile[];
 }>;
 // askRefusal: why the run takes no agent comment now, or null; the page shows it on Ask agent
+// you: the caller's user id, or null with no sign-in; people: each author's GitHub login, else name
 type CommentsBody = Readonly<{
   comments: readonly unknown[];
   delivery: unknown;
   askRefusal: string | null;
+  you: string | null;
+  people: Readonly<Record<string, string>>;
 }>;
 
 const flatSteps = (steps: readonly Step[]): readonly Step[] =>
@@ -443,21 +448,38 @@ const stepsBody = ({ state, workflow }: RunFiles): Readonly<{ steps: readonly St
   return { steps: listSteps(workflow.nodes, state.nodeRuns) };
 };
 
+// A user removed since is left out, and the page shows their words as a teammate's.
+const namePeople = (comments: readonly Comment[], users: UsersById): Record<string, string> =>
+  Object.fromEntries(
+    comments
+      .flatMap((c) => [c.userId, ...c.thread.map((entry) => entry.userId)])
+      .flatMap((id) => {
+        const user = id === undefined ? undefined : users[id];
+        return id === undefined || user === undefined
+          ? []
+          : [[id, user.accounts.github?.login ?? user.name] as const];
+      }),
+  );
+
 const commentsBody = async (
   deps: ViewerDeps,
   page: Exclude<ViewedRun, { kind: "missing" }>,
+  you: string | null,
 ): Promise<CommentsBody> => {
   if (page.kind === "starting") {
-    return { comments: [], delivery: null, askRefusal: "run has no name yet" };
+    return { comments: [], delivery: null, askRefusal: "run has no name yet", you, people: {} };
   }
-  const [comments, state] = await Promise.all([
+  const [comments, state, users] = await Promise.all([
     deps.storage.comments.list(page.run.id),
     readStateOrNull(deps.storage, page.run.id),
+    usersById(deps.storage),
   ]);
   return {
     comments,
     delivery: lastDelivery(page.run.id) ?? null,
     askRefusal: findAskRefusal(page, state),
+    you,
+    people: namePeople(comments, users),
   };
 };
 
@@ -509,7 +531,12 @@ const sendChanged = async (
   await stream.writeSSE({ event, data: json });
 };
 
-const streamRun = async (stream: SSEStreamingApi, deps: ViewerDeps, id: string): Promise<void> => {
+const streamRun = async (
+  stream: SSEStreamingApi,
+  deps: ViewerDeps,
+  id: string,
+  you: string | null,
+): Promise<void> => {
   const sent = new Map<string, string>();
   // null until the first look at the folder: files already there on connect are not "changed".
   let stamps: ReadonlyMap<string, Stamp> | null = null;
@@ -540,7 +567,7 @@ const streamRun = async (stream: SSEStreamingApi, deps: ViewerDeps, id: string):
       summarizeRun(page.run, runFiles, agentAlive, await usersById(deps.storage)),
     );
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
-    await sendChanged(stream, sent, "comments", await commentsBody(deps, page));
+    await sendChanged(stream, sent, "comments", await commentsBody(deps, page, you));
     await stream.sleep(POLL_MS);
   }
 };
@@ -584,7 +611,8 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/stream", async (c) => {
       const id = c.req.param("id");
       if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
-      return streamSSE(c, (stream) => streamRun(stream, deps, id));
+      const you = c.get("caller")?.userId ?? null;
+      return streamSSE(c, (stream) => streamRun(stream, deps, id, you));
     })
     .get("/runs/:id/file", async (c) => {
       const id = c.req.param("id");
@@ -618,7 +646,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/comments", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
-      return c.json(await commentsBody(deps, page));
+      return c.json(await commentsBody(deps, page, c.get("caller")?.userId ?? null));
     })
     .post("/runs/:id/comments", async (c) => {
       const id = c.req.param("id");
