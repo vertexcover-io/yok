@@ -3899,6 +3899,65 @@ describe("PR tab in a browser", () => {
       await page.unroute("**/runs/two/pull-requests/alpha");
     }
   }, 30000);
+
+  test("SC10: when two re-reads of the run's pull requests overlap, the older list draws nothing once it arrives", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    await page.locator(".pr-desc summary").waitFor();
+
+    // the list read the first post starts is read at once but handed to the page only when
+    // released; the Ask menu reads the list too, so holding is switched on just before that post
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let fetched = () => {};
+    const read = new Promise<void>((resolve) => {
+      fetched = resolve;
+    });
+    let delivered: Promise<void> = Promise.resolve();
+    let holding = false;
+    await page.route("**/runs/two/pull-requests", async (route) => {
+      if (!holding) return route.continue();
+      holding = false;
+      const response = await route.fetch();
+      delivered = held.then(() => route.fulfill({ response }));
+      fetched();
+      await delivered;
+    });
+    let views = 0;
+    await page.route("**/runs/two/pull-requests/alpha", (route) => {
+      views += 1;
+      return route.continue();
+    });
+    postComment = async (_pr, body) => ({ ok: true, value: prComment("IC_11", body, 0) });
+    const comment = async (text: string, hold: boolean) => {
+      await page.locator("#askBtn").click();
+      await page.locator("#askGitHubBtn").click();
+      await page.locator("#askFormText").fill(text);
+      holding = hold;
+      await page.locator("#askForm button[type=submit]").click();
+      await page.locator("#askForm").waitFor({ state: "hidden" });
+    };
+    try {
+      await comment("First.", true);
+      await read;
+      await comment("Second.", false);
+      for (let i = 0; i < 50 && views === 0; i++) await Bun.sleep(100);
+      expect(views).toBe(1);
+
+      release();
+      await delivered;
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(views).toBe(1);
+      expect(await page.locator(".pr-desc summary").isVisible()).toBe(true);
+    } finally {
+      release();
+      await page.unroute("**/runs/two/pull-requests");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+    }
+  }, 30000);
 });
 
 // gh as the PR tab's posts reach it: a bun script that logs each call (and the body file it names)
