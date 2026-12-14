@@ -135,19 +135,12 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 .threads-head { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 12px 16px 10px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 8px; }
 .threads-head h2 { font-size: 14px; margin: 0; font-weight: 600; }
 .threads-body { padding: 12px 12px 24px; display: flex; flex-direction: column; gap: 12px; }
-.whole-run { display: flex; flex-direction: column; gap: 8px; }
 .group-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 4px 4px 0; display: flex; align-items: center; gap: 8px; }
 .batch { border: 1px dashed var(--accent); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: var(--accent-soft); }
 .batch-foot { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
 .card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; }
 .card.focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.card.orphan { background: var(--panel-2); }
-.card-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cid { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 .chip { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
-.chip.k-delete { background: var(--del-soft); color: var(--del); }
-.chip.k-replace { background: var(--rep-soft); color: var(--rep); }
-.chip.k-global { background: var(--info-soft); color: var(--info); }
 .status { margin-left: auto; font-size: 11.5px; font-weight: 500; display: inline-flex; align-items: center; gap: 5px; }
 .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .s-draft { color: var(--muted); }
@@ -158,26 +151,18 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 .s-answered { color: var(--accent); }
 .s-changed { color: var(--ok); }
 .s-declined { color: var(--del); }
-.loc { font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .quote { margin: 0; padding: 2px 0 2px 9px; border-left: 2px solid var(--mark-line); font-family: var(--read); font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
 .quote.k-delete { border-left-color: var(--del); text-decoration: line-through; }
 .quote.k-replace { border-left-color: var(--rep); }
-.quote .arrow { text-decoration: none; display: block; color: var(--fg); }
-.orphan .quote { text-decoration: line-through; opacity: .7; }
 .msg { display: flex; flex-direction: column; gap: 1px; font-size: 13.5px; overflow-wrap: anywhere; }
-.msg .who { font-size: 11px; font-weight: 600; color: var(--muted); }
-.msg.agent .who { color: var(--rep); }
 .msg.agent { padding: 4px 9px; border-radius: 6px; background: var(--rep-soft); }
-.msg-text { white-space: pre-wrap; }
-.reply-row { display: flex; gap: 6px; }
-.reply-row input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 5px 8px; font-size: 13px; }
 .x { margin-left: auto; border: 0; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 4px; }
 .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .live .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 .live.off .dot { background: var(--muted); }
 .send-error { margin: 0; font-size: 12.5px; color: var(--del); }
 .doc-pane.commenting #docRoot { cursor: text; }
-.doc-pane.commenting .doc [data-lines]:hover:not(:has([data-lines]:hover)) { background: color-mix(in srgb, var(--mark) 22%, transparent); border-radius: 3px; }
+.doc-pane.commenting .doc [data-lines]:hover:not(:has([data-lines]:hover), .inline-threads *) { background: color-mix(in srgb, var(--mark) 22%, transparent); border-radius: 3px; }
 mark.hl { color: inherit; background: var(--mark); border-bottom: 2px solid var(--mark-line); border-radius: 2px; cursor: pointer; padding: 0 1px; }
 mark.hl.k-delete { background: var(--del-soft); border-bottom-color: var(--del); text-decoration: line-through; text-decoration-color: var(--del); }
 mark.hl.k-replace { background: var(--rep-soft); border-bottom-color: var(--rep); }
@@ -482,15 +467,17 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 :is(.pr-panel, .threads) .threads-tabs button { display: flex; justify-content: center; align-items: center; gap: 6px; padding: 11px 8px; border: 0; border-bottom: 2px solid transparent; background: none; font-size: 13px; font-weight: 500; color: var(--muted); }
 :is(.pr-panel, .threads) .threads-tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
 :is(.pr-panel, .threads) .threads-tabs button[data-tab="agent"][aria-selected="true"] { border-bottom-color: var(--rep); }
-.pr-panel .tab-note { margin: 0; padding: 10px 14px 0; font-size: 12px; color: var(--muted); }
-.pr-panel .item { text-align: left; width: 100%; border-left: 3px solid var(--accent); gap: 5px; }
-.pr-panel .item:hover { border-color: var(--muted); }
-.pr-panel .item .words { font-size: 13.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.pr-panel .item .meta { font-size: 11.5px; color: var(--muted); }
+:is(.pr-panel, .threads) .tab-note { margin: 0; padding: 10px 14px 0; font-size: 12px; color: var(--muted); }
 .pr-panel .outdated { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; display: flex; flex-direction: column; gap: 10px; }
 .pr-panel .outdated summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--warn); }
 .card.thread { border-left: 3px solid var(--accent); gap: 5px; }
 .card.thread.inline { margin: 8px 12px; max-width: 640px; font-family: var(--ui); white-space: normal; }
+.inline-threads { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 16px; font-family: var(--ui); }
+.inline-threads .card.thread.inline { margin: 0; }
+.doc .inline-threads :is(p, ul, ol) { margin: 0; }
+.card.thread.team { border-left-color: var(--accent); }
+.card-head:has(.x) { display: flex; align-items: center; gap: 6px; }
+.card-head .x { margin-left: auto; }
 .card-head { margin: -10px -12px 2px; padding: 6px 12px; border-bottom: 1px solid var(--line); border-radius: 0 9px 0 0; background: var(--panel-2); font: 600 12px/1.4 var(--mono); color: var(--fg); overflow-wrap: anywhere; }
 .byline { display: flex; align-items: center; gap: 8px; }
 :is(.card.thread, .pr-panel) .byline .who { font-size: 13px; font-weight: 600; color: var(--fg); }
@@ -498,19 +485,34 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 .avatar { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; background: var(--accent); color: var(--accent-fg); }
 .card.thread .md { display: flex; flex-direction: column; gap: 6px; padding-left: 30px; font-size: 13.5px; overflow-wrap: anywhere; }
 .card.thread .md :is(p, ul, ol, pre, blockquote) { margin: 0; }
+/* a long code line scrolls inside the card, also where a Markdown document's code would wrap */
+.card.thread .md pre { max-width: 100%; overflow-x: auto; }
+.card.thread .md :is(pre, pre code) { white-space: pre; overflow-wrap: normal; }
 .card.thread .md code { font-family: var(--mono); font-size: 12px; background: var(--panel-2); border-radius: 4px; padding: 1px 5px; }
 .card.thread .md a { color: var(--accent); }
 .card.thread .md img { max-width: 100%; }
 .card.thread .msg { gap: 6px; margin: 4px -12px 0; padding: 10px 12px 6px; border-left: 0; border-top: 1px solid var(--line); }
+.card.thread .replies { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 0 11px; padding-left: 18px; border-left: 2px solid var(--line); }
+.card.thread .replies .msg { margin: 0; padding: 2px 0 0; border-top: 0; }
+.card.thread .replies .msg.agent { padding: 6px 9px; }
 .card-foot { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); margin: 2px -12px -10px; padding: 8px 12px; }
+.card-foot .status { margin-left: 0; }
+.card-foot .btn { margin-left: auto; }
 .reply-box { display: flex; flex-direction: column; gap: 4px; margin: 4px -12px 0; padding: 10px 12px 0; border-top: 1px solid var(--line); }
-.reply-box input { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 7px; padding: 7px 10px; font: inherit; }
+.reply-line { display: flex; gap: 8px; }
+.reply-line input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 7px; padding: 7px 10px; font: inherit; }
+.card.thread.compact { gap: 4px; }
+.card.thread.compact .md { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.card.thread.compact.resolved { opacity: .6; }
+.s-resolved, .s-github { color: var(--muted); }
 .snippet { margin: 0; padding: 8px; overflow-x: auto; white-space: pre; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; font: 11px/1.5 var(--mono); }
 .no-code-comments :is(.pr-threads, .file-threads) { display: none; }
 /* agent threads are purple; a team thread keeps the plain card */
-.card.agent, .card.thread.agent, .pr-panel .item.agent { border-left: 3px solid var(--rep); }
+.card.thread.agent { border-left: 3px solid var(--rep); }
 .avatar.agent { background: var(--rep); color: var(--panel); }
 .card.thread .words-full { white-space: pre-wrap; }
+/* a person typed their line breaks; the markdown keeps them as soft breaks inside a paragraph */
+.card.thread .msg.user .md p { white-space: pre-line; }
 .s-team { color: var(--muted); }
 .composer .row { flex-wrap: wrap; }
 .composer .agent-off, .selbar-why { margin: 0; font-size: 12px; color: var(--warn); white-space: normal; }
@@ -599,13 +601,7 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
   <main class="pr-pane" id="prPane" hidden></main>
 
   <hr class="threads-grip" id="threadsGrip" aria-orientation="vertical" aria-label="Resize the comments panel" title="Drag to resize · double-click to reset">
-  <aside class="threads" aria-label="Comments">
-    <div class="threads-tabs" id="threadsTabs" role="tablist">
-      <button type="button" role="tab" data-tab="humans" aria-selected="false">Humans <span class="count" id="humanCount">0</span></button>
-      <button type="button" role="tab" data-tab="agent" aria-selected="true">Agent <span class="count" id="agentCount">0</span></button>
-    </div>
-    <div class="threads-body" id="threads"></div>
-  </aside>
+  <aside class="threads" id="threadsPanel" aria-label="Comments"></aside>
 </div>
 
 <div class="selbar" id="selbar" hidden>
@@ -697,10 +693,12 @@ let commentMode = readMode();
 let focusId = null;
 let sendError = "";
 let blockKeys = new Set();
-// the comments panel's open tab: "humans" lists team comments, "agent" agent comments
+// the comments panel's open tab: "team" lists team comments, "agent" agent comments
 let threadsTab = "agent";
 // the PR tab's bundle once it has loaded; it gets the run's comments and the refusal
 let prModule = null;
+// the comment card module (/assets/comment-card.js) once it has loaded; the panel waits for it
+let cards = null;
 
 
 const base = (path) => path.split("/").pop();
@@ -708,7 +706,7 @@ const rel = (path) => path.replace(/^artifacts\//, "");
 const canComment = (type) => type === "md" || type === "html";
 const currentFile = () => files.find((f) => f.path === current);
 const forFile = (path) => [...comments, ...drafts].filter((c) => c.file === path);
-const tabFor = (c) => (c.audience === "team" ? "humans" : "agent");
+const tabFor = (c) => (c.audience === "team" ? "team" : "agent");
 
 /* ---------- file tree ---------- */
 
@@ -1180,6 +1178,18 @@ async function select(path) {
 
 /* ---------- highlights ---------- */
 
+// The words a comment anchors to: the document's text nodes, leaving out the comment cards placed
+// in it, so a card never shifts where a highlight lands.
+function textNodes(root) {
+  const skipCards = (n) => (n.parentElement?.closest(".inline-threads") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: skipCards });
+  const nodes = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+  return nodes;
+}
+
+const docText = (root) => textNodes(root).map((n) => n.data).join("");
+
 function clearMarks(root) {
   for (const mark of root.querySelectorAll("mark.hl")) {
     const parent = mark.parentNode;
@@ -1190,10 +1200,9 @@ function clearMarks(root) {
 
 function wrapRange(root, [start, end], comment) {
   const doc = root.ownerDocument;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const hits = [];
   let pos = 0;
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+  for (const n of textNodes(root)) {
     const stop = pos + n.data.length;
     if (stop > start && pos < end) hits.push([n, Math.max(start, pos) - pos, Math.min(end, stop) - pos]);
     pos = stop;
@@ -1206,7 +1215,7 @@ function wrapRange(root, [start, end], comment) {
     const mark = doc.createElement("mark");
     mark.className = `hl k-${comment.kind}`;
     if (comment.draft) mark.classList.add("is-draft");
-    if (["answered", "declined", "changed"].includes(comment.status)) mark.classList.add("is-done");
+    if (["answered", "declined", "changed"].includes(comment.status) || comment.resolvedAt) mark.classList.add("is-done");
     mark.dataset.cid = comment.id;
     text.parentNode.insertBefore(mark, text);
     mark.appendChild(text);
@@ -1221,7 +1230,7 @@ function applyHighlights() {
   }
   if (!root || !currentReply) return;
   clearMarks(root);
-  const full = root.textContent;
+  const full = docText(root);
   for (const c of forFile(current)) {
     if (!c.anchor) continue;
     const range = findQuote(full, c.anchor);
@@ -1233,6 +1242,30 @@ function applyHighlights() {
   }
   const placed = forFile(current).filter((c) => c.anchor && !c.orphan).sort((a, b) => b.pos - a.pos);
   for (const c of placed) wrapRange(root, [c.pos, c.pos + c.anchor.quote.length], c);
+}
+
+// A Markdown file's threads sit in its text: each anchored one after the top-level block holding
+// its first highlight, whole-file ones above the text. Called after applyHighlights placed the marks.
+// The new cards are drawn before the old boxes go: removing a focused reply box blurs it, and a card
+// drawn after that blur would not take the focus back.
+function placeInlineCards() {
+  const root = $("#docRoot");
+  if (!root) return;
+  const old = [...root.querySelectorAll(".inline-threads")];
+  const group = (list) => {
+    const box = el("div", "inline-threads");
+    box.append(...list.map((c) => cards.drawCard(threadOf(c), "inline", cardActions)));
+    return box;
+  };
+  const onFile = cards ? comments.filter((c) => c.file === current && !c.orphan) : [];
+  const whole = onFile.filter((c) => !c.anchor);
+  const anchored = onFile.filter((c) => c.anchor).sort((a, b) => a.pos - b.pos);
+  const byBlock = Map.groupBy(anchored, (c) => root.querySelector(`mark[data-cid="${c.id}"]`)?.closest("#docRoot > *") ?? null);
+  const placed = [...byBlock].map(([block, list]) => [block, group(list)]);
+  const top = whole.length ? [group(whole)] : [];
+  for (const box of old) box.remove();
+  root.prepend(...top);
+  for (const [block, box] of placed) block?.after(box);
 }
 
 function onMarkClick(e) {
@@ -1250,8 +1283,12 @@ function pulse(mark) {
 
 function focusComment(id, target) {
   focusId = id;
+  const c = comments.find((x) => x.id === id);
+  if (c) threadsTab = tabFor(c);
   renderThreads();
   if (target === "doc") {
+    const inline = $("#docRoot")?.querySelector(`.inline-threads .card[data-cid="${id}"]`);
+    if (inline) return cards.showCard(inline);
     const mark = docRoot()?.querySelector(`mark[data-cid="${id}"]`);
     if (!mark) return;
     mark.closest("pre.folded")?.classList.remove("folded");
@@ -1259,22 +1296,10 @@ function focusComment(id, target) {
     pulse(mark);
     return;
   }
-  document.querySelector(`#threads .card[data-cid="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  document.querySelector(`#threadsPanel .card[data-cid="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 /* ---------- threads ---------- */
-
-function statusLabel(c) {
-  if (c.draft) return ["s-draft", "Not sent"];
-  if (c.status === "sent" && delivery?.kind === "waiting") return ["s-waiting", `Waiting: ${delivery.reason}`];
-  return {
-    sent: ["s-sent", "Sending"],
-    delivered: ["s-delivered", "With the agent"],
-    answered: ["s-answered", "Answered"],
-    changed: ["s-changed", "Changed"],
-    declined: ["s-declined", "Declined"],
-  }[c.status] ?? ["s-sent", c.status];
-}
 
 function locationText(c) {
   if (c.artifactId === null) return "Whole run";
@@ -1284,101 +1309,71 @@ function locationText(c) {
   return c.anchor.heading ? `${name} · ${c.anchor.heading}` : name;
 }
 
-// "You" only for the viewer's own words: an entry with no user id comes from an ungated server or a draft.
-function authorName(m) {
-  if (m.by === "agent") return "Agent";
-  if (m.userId === undefined || m.userId === you) return "You";
-  return people[m.userId] ?? "A teammate";
+const PANEL_NOTES = {
+  agent: "Between you and the run's agent. Never posted to GitHub.",
+  team: "Your team on yok. Stays here; never posted to GitHub.",
+};
+const KIND_CHIPS = { delete: "Delete", replace: "Replace", approve: "Approved" };
+
+function kindChip(c) {
+  if (c.kind === "global") return c.artifactId === null ? "Whole run" : "Whole file";
+  return KIND_CHIPS[c.kind] ?? null;
 }
 
-function draftThread(c) {
-  if (c.kind === "delete") return c.text ? [{ by: "user", text: c.text }] : [];
-  if (c.kind === "replace") return [];
-  return [{ by: "user", text: c.text }];
+// A thread whose text left the file names the words it was on, since nothing on the page shows them.
+function placeOf(c) {
+  return c.orphan && c.anchor ? `${locationText(c)} · was “${short(c.anchor.quote, 60)}”` : locationText(c);
 }
 
-async function sendReply(c, input) {
-  const text = input.value.trim();
-  if (!text) return;
-  const res = await fetchSignedIn(`/runs/${runId}/comments/${c.id}/reply`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text }),
+function threadOf(c) {
+  return cards.fromYokComment(c, {
+    runId,
+    place: placeOf(c),
+    goLabel: "Go to text",
+    snippet: null,
+    chip: kindChip(c),
+    readers: { you, people },
+    refusal: askRefusal,
+    waiting: delivery?.kind === "waiting" ? delivery.reason : null,
   });
-  if (!res.ok) return;
-  input.value = "";
-  await refreshComments();
 }
 
-function card(c) {
-  const node = el("div", "card");
-  node.classList.add(tabFor(c) === "humans" ? "team" : "agent");
-  node.dataset.cid = c.id;
-  if (c.orphan) node.classList.add("orphan");
-  if (focusId === c.id) node.classList.add("focus");
-  const top = el("div", "card-top");
-  top.append(el("span", "cid", c.draft ? "draft" : c.id));
-  const globalLabel = c.artifactId === null ? "Whole run" : "Whole file";
-  if (c.kind !== "comment") top.append(el("span", `chip k-${c.kind}`, { delete: "Delete", replace: "Replace", global: globalLabel, approve: "Approved" }[c.kind]));
-  // A team comment reaches no agent, so it has no delivery status.
-  const [cls, label] = c.audience === "team" ? ["s-team", "For the team"] : statusLabel(c);
-  top.append(el("span", `status ${cls}`, label));
-  if (c.draft) {
-    const x = el("button", "x", "×");
-    x.type = "button";
-    x.setAttribute("aria-label", "Remove draft");
-    x.addEventListener("click", (e) => {
-      e.stopPropagation();
-      drafts = drafts.filter((d) => d !== c);
-      refresh();
-    });
-    top.append(x);
-  }
-  node.append(top, el("div", "loc", locationText(c)));
-  if (c.anchor) {
-    const q = el("blockquote", `quote k-${c.kind}`, short(c.anchor.quote, 140));
-    if (c.kind === "replace" && c.draft) q.append(el("span", "arrow", `→ ${short(c.text, 140)}`));
-    node.append(q);
-  }
-  for (const m of c.draft ? draftThread(c) : c.thread) {
-    const msg = el("div", `msg ${m.by}`);
-    const body = el("div", "msg-text", m.text);
-    // the server renders an agent reply's markdown; a person's text stays plain
-    if (m.html !== undefined) Object.assign(body, { className: "doc md-card", innerHTML: m.html });
-    msg.append(el("span", "who", authorName(m)), body);
-    node.append(msg);
-  }
-  if (!c.draft) {
-    const row = el("form", "reply-row");
-    const input = el("input");
-    input.id = `reply-${c.id}`;
-    input.placeholder = "Reply…";
-    input.setAttribute("aria-label", `Reply to ${c.id}`);
-    const go = el("button", "btn", "Reply");
-    go.type = "submit";
-    const refusal = tabFor(c) === "agent" ? askRefusal : null;
-    input.disabled = refusal !== null;
-    go.disabled = refusal !== null;
-    input.title = refusal ?? "";
-    row.append(input, go);
-    row.addEventListener("submit", (e) => {
-      e.preventDefault();
-      sendReply(c, input);
-    });
-    node.append(row);
-  }
-  node.addEventListener("click", (e) => {
-    if (e.target.closest("form, button")) return;
-    focusComment(c.id, "doc");
+// An unsent draft reads as the server will store it.
+function draftWords(d) {
+  if (d.kind === "delete") return `Delete this.${d.text.trim() === "" ? "" : ` ${d.text}`}`;
+  if (d.kind === "replace") return `Replace with “${d.text}”`;
+  return d.text;
+}
+
+function draftOf(d) {
+  return {
+    id: d.id,
+    audience: d.audience ?? "agent",
+    place: locationText(d),
+    goLabel: "Go to text",
+    snippet: null,
+    chip: kindChip(d),
+    messages: [{ author: "You", agent: false, at: null, html: null, text: draftWords(d) }],
+    status: { key: "draft", label: "Not sent" },
+    resolved: false,
+    resolveUrl: null,
+    reply: null,
+  };
+}
+
+const cardActions = { changed: () => refreshComments(), go: (thread) => focusComment(thread.id, "doc") };
+
+function draftCard(d) {
+  const node = cards.drawCard(draftOf(d), "inline", cardActions);
+  const x = el("button", "x", "×");
+  x.type = "button";
+  x.setAttribute("aria-label", "Remove draft");
+  x.addEventListener("click", () => {
+    drafts = drafts.filter((other) => other !== d);
+    refresh();
   });
+  node.querySelector(".card-head").append(x);
   return node;
-}
-
-function threadsEmptyText(file) {
-  if (file && !canComment(file.type)) return "This file is view only. Comments work on Markdown and HTML files.";
-  if (threadsTab === "humans") return "No team comments on this file yet. Select text, then press Comment for team.";
-  if (!commentMode) return "No comments on this file yet. Turn on Comment mode (press C), then select text to add one.";
-  return "No comments on this file yet. Select text in the page to add one, or comment on the whole file.";
 }
 
 function byPlace(a, b) {
@@ -1386,59 +1381,60 @@ function byPlace(a, b) {
   return (a.anchor?.lines?.[0] ?? 0) - (b.anchor?.lines?.[0] ?? 0);
 }
 
-function renderThreads() {
-  const body = $("#threads");
-  const typed = [...body.querySelectorAll("input")].map((i) => [i.id, i.value]);
-  const activeId = body.contains(document.activeElement) ? document.activeElement.id : null;
-  body.replaceChildren();
-  if (drafts.length) {
-    const batch = el("div", "batch");
-    batch.append(el("div", "group-label", `Not sent yet · ${drafts.length}`));
-    for (const d of [...drafts].sort(byPlace)) batch.append(card(d));
-    const foot = el("div", "batch-foot");
-    foot.append(el("span", "hint", "Sent together as one message"));
-    const send = el("button", "btn primary", `Send ${drafts.length} to the agent`);
-    send.type = "button";
-    send.id = "sendBtn";
-    send.addEventListener("click", sendDrafts);
-    foot.append(send);
-    batch.append(foot);
-    if (sendError) batch.append(el("p", "send-error", sendError));
-    body.append(batch);
-  }
-  const onFile = comments.filter((c) => c.file === current);
-  const wholeRun = comments.filter((c) => c.artifactId === null);
-  $("#humanCount").textContent = String(onFile.filter((c) => tabFor(c) === "humans").length);
-  $("#agentCount").textContent = String(onFile.filter((c) => tabFor(c) === "agent").length + wholeRun.length);
-  for (const button of $("#threadsTabs").querySelectorAll("[data-tab]")) {
-    button.setAttribute("aria-selected", String(button.dataset.tab === threadsTab));
-  }
-  const mine = onFile.filter((c) => tabFor(c) === threadsTab);
-  const live = mine.filter((c) => !c.orphan).sort((a, b) => a.pos - b.pos);
-  const gone = mine.filter((c) => c.orphan);
-  if (!mine.length && !drafts.length) body.append(el("p", "empty", threadsEmptyText(currentFile())));
-  for (const c of live) body.append(card(c));
-  if (gone.length) {
-    body.append(el("div", "group-label", "Text no longer in the file"));
-    for (const c of gone) body.append(card(c));
-  }
-  renderWholeRun();
-  for (const [id, value] of typed) {
-    const input = document.getElementById(id);
-    if (input) input.value = value;
-  }
-  if (activeId) document.getElementById(activeId)?.focus();
+function batchNodes() {
+  if (!drafts.length) return [];
+  const batch = el("div", "batch");
+  batch.append(el("div", "group-label", `Not sent yet · ${drafts.length}`), ...[...drafts].sort(byPlace).map(draftCard));
+  const foot = el("div", "batch-foot");
+  foot.append(el("span", "hint", "Sent together as one message"));
+  const send = el("button", "btn primary", `Send ${drafts.length} to the agent`);
+  send.type = "button";
+  send.id = "sendBtn";
+  send.addEventListener("click", sendDrafts);
+  foot.append(send);
+  batch.append(foot);
+  if (sendError) batch.append(el("p", "send-error", sendError));
+  return [batch];
 }
 
-// A whole-run question has no place in a file, so its full thread sits in the Agent tab.
-function renderWholeRun() {
-  const wholeRun = comments.filter((c) => c.artifactId === null);
-  if (threadsTab !== "agent" || !wholeRun.length) return;
-  const body = $("#threads");
-  body.querySelector(":scope > p.empty")?.remove();
-  const section = el("section", "whole-run");
-  section.append(el("div", "group-label", "Whole run"), ...wholeRun.map(card));
-  body.append(section);
+function emptyText(file, tab) {
+  if (file && !canComment(file.type)) return "This file is view only. Comments work on Markdown and HTML files.";
+  if (tab === "team") return "No team comments on this file yet. Select text, then press Comment for team.";
+  if (!commentMode) return "No comments on this file yet. Turn on Comment mode (press C), then select text to add one.";
+  return "No comments on this file yet. Select text in the page to add one, or comment on the whole file.";
+}
+
+// A Markdown file shows its threads in the text, so the panel lists them compactly; an HTML file's
+// page has no room for cards, so the panel holds the full cards.
+function panelSections(tab) {
+  const mode = currentFile()?.type === "md" ? "compact" : "inline";
+  const mine = comments.filter((c) => c.file === current && tabFor(c) === tab);
+  const section = (label, list, sectionMode) => ({ label, threads: list.map(threadOf), mode: sectionMode, fold: null });
+  const placed = [
+    section(null, mine.filter((c) => !c.orphan).sort((a, b) => a.pos - b.pos), mode),
+    section("Text no longer in the file", mine.filter((c) => c.orphan), "inline"),
+  ];
+  if (tab === "team") return placed;
+  return [...placed, section("Whole run", comments.filter((c) => c.artifactId === null), "inline")];
+}
+
+function renderThreads() {
+  if (!cards) return;
+  const file = currentFile();
+  const batch = batchNodes();
+  cards.drawPanel($("#threadsPanel"), {
+    tab: threadsTab,
+    notes: PANEL_NOTES,
+    empty: { agent: emptyText(file, "agent"), team: emptyText(file, "team") },
+    sections: { agent: panelSections("agent"), team: panelSections("team") },
+    top: { agent: batch, team: batch },
+    focused: focusId,
+    pick: (tab) => {
+      threadsTab = tab;
+      renderThreads();
+    },
+    actions: cardActions,
+  });
 }
 
 function refresh() {
@@ -1446,6 +1442,7 @@ function refresh() {
   prModule?.setAgentRefusal(askRefusal);
   applyTasks();
   applyHighlights();
+  placeInlineCards();
   $("#approveBtn").textContent = drafts.length ? `Send ${drafts.length} and approve` : "Approve";
   renderFiles();
   renderThreads();
@@ -1499,11 +1496,17 @@ function applyComments(body) {
 
 /* ---------- selection and composer ---------- */
 
+// Characters of the document's text before the point (container, offset), cards left out.
 const textOffset = (root, container, offset) => {
-  const range = root.ownerDocument.createRange();
-  range.selectNodeContents(root);
-  range.setEnd(container, offset);
-  return range.toString().length;
+  const point = root.ownerDocument.createRange();
+  point.setStart(container, offset);
+  let count = 0;
+  for (const node of textNodes(root)) {
+    if (node === container) return count + offset;
+    if (point.comparePoint(node, 0) >= 0) return count;
+    count += node.data.length;
+  }
+  return count;
 };
 
 const elementOf = (node) => (node.nodeType === 1 ? node : node.parentElement);
@@ -1511,7 +1514,7 @@ const elementOf = (node) => (node.nodeType === 1 ? node : node.parentElement);
 function headingFor(root, node) {
   let h2 = null;
   let h3 = null;
-  for (const h of root.querySelectorAll("h2, h3")) {
+  for (const h of [...root.querySelectorAll("h2, h3")].filter((x) => !x.closest(".inline-threads"))) {
     const pos = h.compareDocumentPosition(node);
     if (!(pos & Node.DOCUMENT_POSITION_FOLLOWING) && !(pos & Node.DOCUMENT_POSITION_CONTAINED_BY)) continue;
     if (h.tagName === "H2") { h2 = h; h3 = null; } else { h3 = h; }
@@ -1560,11 +1563,13 @@ function captureSelection() {
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
   const range = sel.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return null;
+  // a selection inside a card, or one that spans a card, would quote the card's words
+  if ([...root.querySelectorAll(".inline-threads")].some((box) => range.intersectsNode(box))) return null;
   const raw = range.toString();
   const quote = raw.trim();
   if (!quote) return null;
   const start = textOffset(root, range.startContainer, range.startOffset) + (raw.length - raw.trimStart().length);
-  const anchor = { quote, ...quoteContext(root.textContent, start, quote) };
+  const anchor = { quote, ...quoteContext(docText(root), start, quote) };
   if (file.type === "html") {
     anchor.selector = cssPath(range.startContainer, root);
   } else {
@@ -1594,7 +1599,7 @@ function taskAnchor(root, box) {
   const quote = raw.trim();
   if (!quote) return null;
   const start = textOffset(root, range.startContainer, range.startOffset) + (raw.length - raw.trimStart().length);
-  const anchor = { quote, ...quoteContext(root.textContent, start, quote) };
+  const anchor = { quote, ...quoteContext(docText(root), start, quote) };
   const lines = linesOf(box.closest("li"));
   if (lines) anchor.lines = lines;
   const heading = headingFor(root, box);
@@ -1609,7 +1614,7 @@ function applyTasks() {
   const root = $("#docRoot");
   if (!root) return;
   const open = Boolean(currentFile()?.awaitingApproval);
-  for (const box of root.querySelectorAll(".task-box")) {
+  for (const box of [...root.querySelectorAll(".task-box")].filter((x) => !x.closest(".inline-threads"))) {
     const anchor = taskAnchor(root, box);
     const draft = anchor && taskDraft(anchor);
     if (draft && draft.task === box.defaultChecked) drafts = drafts.filter((d) => d !== draft);
@@ -1777,12 +1782,11 @@ $("#composer").addEventListener("submit", async (e) => {
 });
 
 $("#globalBtn").addEventListener("click", (e) => openComposer("global", null, e.currentTarget.getBoundingClientRect()));
-for (const button of $("#threadsTabs").querySelectorAll("[data-tab]")) {
-  button.addEventListener("click", () => {
-    threadsTab = button.dataset.tab;
-    renderThreads();
-  });
-}
+$("#threadsPanel").addEventListener("click", (e) => {
+  const card = e.target.closest(".card[data-cid]");
+  if (!card || e.target.closest("form, button, a") || card.closest(".batch")) return;
+  focusComment(card.dataset.cid, "doc");
+});
 $("#editBtn").addEventListener("click", () => current && openInEditor(current, null));
 // Approve sends the drafts not sent yet with it; the agent reads the approval last.
 $("#approveBtn").addEventListener("click", async () => {
@@ -2102,7 +2106,7 @@ function loadXterm() {
 const openInTab = (uri) => window.open(uri, "_blank", "noopener");
 
 // A link in rendered markdown opens in a new tab, so the viewer and its unsent drafts stay.
-for (const box of [$("#threads"), $("#sesPanel")]) {
+for (const box of [$("#threadsPanel"), $("#sesPanel")]) {
   box.addEventListener("click", (e) => {
     const link = e.target.closest("a[href]");
     if (!link) return;
@@ -3119,6 +3123,14 @@ async function load() {
   await applyFiles(await res.json());
   void findPullRequests();
   connect();
+  import("/assets/comment-card.js")
+    .then((loaded) => {
+      cards = loaded;
+      refresh();
+    })
+    .catch(() => {
+      $("#threadsPanel").replaceChildren(el("p", "send-error", "Could not load the comments. Reload the page to retry."));
+    });
 }
 
 addEventListener("hashchange", async () => {
