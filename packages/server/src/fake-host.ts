@@ -266,6 +266,7 @@ export const seedPullRequestRun = async (
   run: WorkflowRun,
   repositories: Readonly<Record<string, string>>,
   prs: readonly (readonly [string, string])[],
+  workspacePath: string = run.cwd,
 ): Promise<void> => {
   const name = run.name ?? run.id;
   const state: State = {
@@ -274,7 +275,7 @@ export const seedPullRequestRun = async (
     runName: name,
     workspace: {
       type: "multi",
-      path: run.cwd,
+      path: workspacePath,
       repositories: Object.fromEntries(
         Object.entries(repositories).map(([repo, path]) => [
           repo,

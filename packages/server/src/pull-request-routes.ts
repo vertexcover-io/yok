@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import { renderMarkdown, unwrap } from "@yok/core";
 import type {
   EmitInput,
@@ -78,6 +78,17 @@ type StoredPullRequest = Readonly<{
   commits: PullRequestCommits | null;
 }>;
 
+// A run's worktree is often removed once its PR merges. The project's own checkout shares its
+// commits, and sits at the place in the project that the worktree had in the workspace.
+const gitFolder = async (
+  projectDir: string,
+  workspaceDir: string,
+  worktreeDir: string,
+): Promise<string> =>
+  (await isFolder(worktreeDir))
+    ? worktreeDir
+    : resolve(projectDir, relative(workspaceDir, worktreeDir));
+
 // The newest pull-request row of each workspace repository, in the workspace's order.
 const listStoredPullRequests = async (
   deps: PullRequestDeps,
@@ -87,6 +98,7 @@ const listStoredPullRequests = async (
     deps.storage.artifacts.list(page.run.id),
     readStateOrNull(deps.storage, page.run.id),
   ]);
+  if (state === null) return [];
   const newest = new Map(
     rows.flatMap(({ id, type, name, url, metadata }) =>
       type === "pull-request" && name !== null && url !== null
@@ -94,26 +106,30 @@ const listStoredPullRequests = async (
         : [],
     ),
   );
-  return Object.entries(state?.workspace.repositories ?? {}).flatMap(([repo, { path, git }]) => {
-    const row = newest.get(repo);
-    if (row === undefined) return [];
-    const number = Number(PR_NUMBER.exec(row.url)?.[1] ?? 0);
-    const commits = PullRequestCommitsSchema.safeParse(row.metadata);
-    return [
-      {
-        entry: {
-          repo,
-          folder: path,
-          url: row.url,
-          number,
-          branch: git.branch,
-          base: git.baseBranch,
+  const { workspace } = state;
+  const found = await Promise.all(
+    Object.entries(workspace.repositories).map(async ([repo, { path, git }]) => {
+      const row = newest.get(repo);
+      if (row === undefined) return [];
+      const number = Number(PR_NUMBER.exec(row.url)?.[1] ?? 0);
+      const commits = PullRequestCommitsSchema.safeParse(row.metadata);
+      return [
+        {
+          entry: {
+            repo,
+            folder: await gitFolder(page.run.cwd, workspace.path, path),
+            url: row.url,
+            number,
+            branch: git.branch,
+            base: git.baseBranch,
+          },
+          artifactId: row.id,
+          commits: commits.success ? commits.data : null,
         },
-        artifactId: row.id,
-        commits: commits.success ? commits.data : null,
-      },
-    ];
-  });
+      ];
+    }),
+  );
+  return found.flat();
 };
 
 export const listPullRequests = async (
@@ -565,7 +581,6 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const found = await findPullRequest(c, deps);
       if (found instanceof Response) return found;
       const { repo, url } = found.entry;
-      if (found.commits === null) return c.text(`no pull request is pinned for ${repo}`, 409);
       const discussion = dropWrapperReviews(unwrap(await found.host.discussion(url)));
       await logGitHubComments(deps, found.page, { repo, url }, discussion);
       return c.json(renderDiscussion(discussion));

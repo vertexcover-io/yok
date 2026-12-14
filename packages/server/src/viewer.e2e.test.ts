@@ -3566,6 +3566,7 @@ describe("PR tab in a browser", () => {
     author: "ann",
   });
   const THREADS_URL = "https://github.com/o/alpha/pull/7";
+  const NO_DIFF_URL = "https://github.com/o/alpha/pull/15";
   const H0 = "0".repeat(40);
   let origin = "";
   let goneClone = "";
@@ -3611,11 +3612,14 @@ describe("PR tab in a browser", () => {
     const gone = alphaOrigin();
     goneClone = gone.clone;
     threadsOrigin = alphaOrigin();
+    const noDiff = alphaOrigin();
+    rmSync(noDiff.clone, { recursive: true, force: true });
     prs = [
       pullRequest("alpha", ALPHA_URL, alpha.featSha, ALPHA_BODY),
       pullRequest("beta", BETA_URL, beta.featSha, "Beta's change."),
       pullRequest("alpha", GONE_URL, gone.featSha, ALPHA_BODY),
       pullRequest("alpha", THREADS_URL, threadsOrigin.featSha, "Threads."),
+      pullRequest("alpha", NO_DIFF_URL, noDiff.featSha, "No diff."),
     ];
     const repos = { alpha: alpha.clone, beta: beta.clone };
     await seedPullRequestRun(storage, pullRequestRun("none"), { alpha: alpha.clone }, []);
@@ -3628,6 +3632,9 @@ describe("PR tab in a browser", () => {
     ]);
     await seedPullRequestRun(storage, pullRequestRun("threads"), { alpha: threadsOrigin.clone }, [
       ["alpha", THREADS_URL],
+    ]);
+    await seedPullRequestRun(storage, pullRequestRun("no-diff"), { alpha: noDiff.clone }, [
+      ["alpha", NO_DIFF_URL],
     ]);
     // a going run with interaction off and a whole-run question asked before it was turned off
     await seedPullRequestRun(
@@ -4085,6 +4092,40 @@ describe("PR tab in a browser", () => {
       "(() => { const card = document.querySelector('.diffbox [slot=\"annotation-additions-20\"] .card'); const pane = document.querySelector('.pr-body').getBoundingClientRect(); const box = card.getBoundingClientRect(); return box.top >= pane.top && box.bottom <= pane.bottom; })()",
     );
     expect(dialogs).toBe(0);
+  }, 30000);
+
+  test("with no checkout to diff, each current GitHub thread shows as a whole card above the changes, with its place, GitHub's snippet, every reply and its Resolve button", async () => {
+    discussion = {
+      threads: [
+        rangeThread(),
+        prThread({
+          id: "PRRT_FILE",
+          path: "lib/tool.rb",
+          line: null,
+          startLine: null,
+          originalLine: null,
+          onFile: true,
+          diffHunk: "",
+          comments: [prComment("31", "Move this into src.", 50)],
+        }),
+      ],
+      comments: [],
+      reviews: [],
+    };
+    await openTab("no-diff");
+    await page.locator(".pr-diffs .empty").waitFor();
+
+    const cards = page.locator(".pr-body > .pr-threads .card.thread");
+    await cards.first().waitFor();
+    expect(await cards.locator(".card-head").allTextContents()).toEqual([
+      "lib/tool.rb · whole file",
+      "src/a.ts:18-20",
+    ]);
+    const range = cards.filter({ hasText: "src/a.ts:18-20" });
+    expect(await range.locator(".snippet").textContent()).toContain("+export const line20 = 2000;");
+    expect(await range.locator(".md strong").textContent()).toBe("2000");
+    expect(await range.locator(".msg .md p").textContent()).toBe("It is the new limit.");
+    expect(await range.locator(".card-foot button").textContent()).toBe("Resolve comment");
   }, 30000);
 
   test("SC9209: Refresh reads GitHub again and never polls; after a new head a thread stays under its lines while GitHub calls it current, and moves to Outdated once GitHub says so", async () => {

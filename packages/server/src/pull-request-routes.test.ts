@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type {
   Event,
   Exec,
@@ -414,6 +414,23 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(gone.mergeBase).toBe(origin.mainSha);
   });
 
+  test("with the run's worktree gone, the diff is read from the project's own checkout at the repository's place in the workspace", async () => {
+    const origin = alphaOrigin();
+    const storage = memoryStorage();
+    const project = dirname(origin.clone);
+    const workspace = tempDir("workspace");
+    const removed = join(workspace, basename(origin.clone));
+    const run = runRecord("r-1", project, "r-1");
+    await seedPullRequestRun(storage, run, { alpha: removed }, [["alpha", ALPHA_URL]], workspace);
+    const app = buildApp(storage, () => fakePullRequests([alphaPr(origin.featSha)]));
+
+    const res = await app.request("/runs/r-1/pull-requests/alpha");
+
+    const shown = (await res.json()) as Shown;
+    expect(shown.checkout).toBe(true);
+    expect(shown.files.map((file) => file.path)).toContain("src/a.ts");
+  });
+
   test("SC9111: a failed gh view and an unreachable origin answer 502 with the command's error", async () => {
     const storage = memoryStorage();
     const origin = alphaOrigin();
@@ -545,7 +562,7 @@ describe("GET /runs/:id/pull-requests/:repo/threads", () => {
     return { storage, cwd, get, commentEvents, reads: () => reads };
   };
 
-  test("SC9205: keeps GitHub's own word on which threads are outdated, whatever commit they were made on, escapes raw HTML, drops wrapper reviews, and refuses Bitbucket and an unpinned PR without reading GitHub", async () => {
+  test("SC9205: keeps GitHub's own word on which threads are outdated, whatever commit they were made on, escapes raw HTML, drops wrapper reviews, and refuses Bitbucket without reading GitHub", async () => {
     const discussion: PRDiscussion = {
       threads: [
         thread({ id: "PRRT_NOW", originalCommit: H2 }),
@@ -575,10 +592,14 @@ describe("GET /runs/:id/pull-requests/:repo/threads", () => {
     expect(refused.status).toBe(404);
     expect(await refused.text()).toBe("pull requests are shown for GitHub only");
     expect(bitbucket.reads()).toBe(0);
+  });
 
-    const unpinned = await threadsSetup(() => discussion, { pin: false });
-    expect((await unpinned.get()).status).toBe(409);
-    expect(unpinned.reads()).toBe(0);
+  test("a pull request never pinned, as when its checkout was gone before the tab first opened, still answers its GitHub threads", async () => {
+    const discussion: PRDiscussion = { threads: [thread({})], comments: [], reviews: [] };
+    const { get } = await threadsSetup(() => discussion, { pin: false });
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as ThreadsBody).threads.map((t) => t.id)).toEqual(["PRRT_1"]);
   });
 
   const discussed = (lineComments: readonly PRComment[]): PRDiscussion => ({
