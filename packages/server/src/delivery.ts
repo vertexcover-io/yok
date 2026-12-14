@@ -8,8 +8,8 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { emitRunEvent } from "@yok/sdk";
-import { type Comment, deliveryMessage, isRunLive } from "@yok/sdk/internal";
-import { deliverQuestions } from "./question-agent.ts";
+import { type Comment, deliveryMessage, isRunLive, workflowSessions } from "@yok/sdk/internal";
+import { deliverQuestions } from "./chat.ts";
 
 export type DeliveryOutcome =
   | Readonly<{ kind: "delivered"; ids: readonly string[] }>
@@ -100,7 +100,7 @@ export const deliverComments = async (
     {
       type: "artifact.comment.delivered",
       source: "viewer",
-      payload: { ids, sessions: run.sessions },
+      payload: { ids, sessions: workflowSessions(run.sessions) },
     },
     deps.storage,
   );

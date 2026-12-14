@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, getTableColumns, gt, sql } from "drizzle-orm";
 import {
+  ArtifactUpdateSchema,
   type Event,
   EventSchema,
   type NodeRun,
@@ -9,7 +10,7 @@ import {
 } from "../contracts.ts";
 import {
   type RunDraft,
-  type SessionRef,
+  type RunSession,
   type WorkflowRun,
   WorkflowRunSchema,
 } from "../registry.ts";
@@ -104,7 +105,7 @@ const releaseRunIn = (db: Db, runId: string): void =>
       .run();
   }, IMMEDIATE);
 
-const linkSessionIn = (db: Db, runId: string, session: SessionRef): void =>
+const linkSessionIn = (db: Db, runId: string, session: RunSession): void =>
   db.transaction((tx) => {
     const run = tx
       .select({ sessions: tables.runs.sessions })
@@ -228,6 +229,22 @@ const toArtifactRows = (runId: string, state: State | null, createdAt: string) =
     })),
   );
 
+// artifact.updated is the one writer of a row's metadata, and replaces it whole. An event that
+// names no row of its run throws, so the transaction stores neither.
+const applyArtifactUpdate = (db: Db, event: Event): void => {
+  if (event.type !== "artifact.updated") return;
+  const { artifactId, metadata } = ArtifactUpdateSchema.parse(event.payload);
+  const updated = db
+    .update(tables.artifacts)
+    .set({ metadata })
+    .where(and(eq(tables.artifacts.id, artifactId), eq(tables.artifacts.runId, event.runId)))
+    .returning({ id: tables.artifacts.id })
+    .all();
+  if (updated.length === 0) {
+    throw new Error(`artifact ${artifactId} is not a row of run ${event.runId}`);
+  }
+};
+
 // The event lands only while the run's last stored seq is the one the caller folded from, so two
 // writers never store the same seq, and no state misses an event stored before it.
 const appendIn = (db: Db, runId: string, { event, state, expectedSeq }: AppendInput): Appended =>
@@ -254,6 +271,7 @@ const appendIn = (db: Db, runId: string, { event, state, expectedSeq }: AppendIn
     if (artifacts.length > 0) {
       tx.insert(tables.artifacts).values(artifacts).onConflictDoNothing().run();
     }
+    applyArtifactUpdate(tx, event);
     return { kind: "stored", event };
   }, IMMEDIATE);
 

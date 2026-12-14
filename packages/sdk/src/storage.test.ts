@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Event, NodeRun, State } from "./contracts.ts";
+import type { Event, JsonValue, NodeRun, State } from "./contracts.ts";
 import { MIGRATIONS, openDatabase } from "./db.ts";
 import type { Project, RunDraft } from "./registry.ts";
 import type { CommentAuthor, IStorage, StoredDraft } from "./repositories.ts";
@@ -80,7 +80,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(4);
+    expect(readPragma(db, "user_version")).toBe(5);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -108,22 +108,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(4);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(5);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 5 is refused as written by a newer yok and left at 5", async () => {
+  test("SC110: a yok.db at user_version 6 is refused as written by a newer yok and left at 6", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 5");
+    raw.run("PRAGMA user_version = 6");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 5); update yok",
+      "yok.db was written by a newer yok (schema 6); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(5);
+    expect(readPragma(path, "user_version")).toBe(6);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -134,7 +134,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(4);
+    expect(readPragma(path, "user_version")).toBe(5);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -492,15 +492,18 @@ describe("runs, events and projects", () => {
     });
   });
 
-  test("SC209: linking the same session twice records it once, and the same id under another agent is a second session", async () => {
+  test("SC209: linking the same session twice records it once, the same id under another agent is a second session, and a chat keeps its mode", async () => {
     storage = memoryStorage();
     await seedRun(storage);
     await storage.runs.linkSession("r-1", { agent: "claude", sessionId: "s1" });
     await storage.runs.linkSession("r-1", { agent: "claude", sessionId: "s1" });
     await storage.runs.linkSession("r-1", { agent: "codex", sessionId: "s1" });
+    await storage.runs.linkSession("r-1", { agent: "claude", sessionId: "q1", mode: "chat" });
+    await storage.runs.linkSession("r-1", { agent: "claude", sessionId: "q1", mode: "chat" });
     expect((await storage.runs.findRun("r-1"))?.sessions).toEqual([
       { agent: "claude", sessionId: "s1" },
       { agent: "codex", sessionId: "s1" },
+      { agent: "claude", sessionId: "q1", mode: "chat" },
     ]);
   });
 
@@ -743,6 +746,7 @@ describe("runs, events and projects", () => {
         name: "plan",
         path: "artifacts/plan.md",
         url: null,
+        metadata: null,
         createdAt: "2026-11-19T10:00:00.000Z",
       },
       {
@@ -753,6 +757,7 @@ describe("runs, events and projects", () => {
         name: "app",
         path: null,
         url: "https://github.com/o/r/pull/7",
+        metadata: null,
         createdAt: "2026-11-19T10:05:00.000Z",
       },
     ]);
@@ -978,6 +983,143 @@ describe("comments", () => {
     storage = await seedCommented();
     await storage.runs.removeRun("r-1");
     expect(await storage.comments.list("r-1")).toEqual([]);
+  });
+});
+
+describe("artifact metadata", () => {
+  let storage: IStorage;
+  afterEach(async () => {
+    await storage.close();
+  });
+
+  const PR_URL = "https://github.com/o/r/pull/7";
+  const pr: NodeRun = {
+    nodeRunId: "pr",
+    nodeType: "agent",
+    status: "completed",
+    startedAt: AT,
+    completedAt: AT,
+    artifacts: [{ type: "pull-request", name: "app", url: PR_URL }],
+  };
+  const withPr = (runId: string, name: string, seq: number): State =>
+    state(runId, name, { lastEventSeq: seq, nodeRuns: { pr } });
+  const updated = (runId: string, seq: number, artifactId: string, metadata: JsonValue): Event => ({
+    ...event(runId, seq),
+    type: "artifact.updated",
+    source: "viewer",
+    payload: { artifactId, metadata },
+  });
+
+  // Run r1 whose first event stored its pull-request row.
+  const seedPrRow = async (): Promise<string> => {
+    storage = memoryStorage();
+    await seedRun(storage, "r1", "one");
+    await storage.runs.appendEvent("r1", {
+      event: event("r1", 1),
+      state: withPr("r1", "one", 1),
+      expectedSeq: 0,
+    });
+    const [row] = await storage.artifacts.list("r1");
+    if (row === undefined) throw new Error("no pull-request row");
+    return row.id;
+  };
+  const metadataOf = async (runId = "r1") =>
+    (await storage.artifacts.list(runId)).map((row) => row.metadata);
+
+  test("an artifact.updated event is stored together with its metadata on the row it names, and a later one replaces the metadata whole", async () => {
+    const id = await seedPrRow();
+    expect(await metadataOf()).toEqual([null]);
+
+    const first = await storage.runs.appendEvent("r1", {
+      event: updated("r1", 2, id, { mergeBase: "a", head: "b" }),
+      state: withPr("r1", "one", 2),
+      expectedSeq: 1,
+    });
+    expect(first.kind).toBe("stored");
+    expect(await metadataOf()).toEqual([{ mergeBase: "a", head: "b" }]);
+
+    await storage.runs.appendEvent("r1", {
+      event: updated("r1", 3, id, { head: "c" }),
+      state: withPr("r1", "one", 3),
+      expectedSeq: 2,
+    });
+    expect(await metadataOf()).toEqual([{ head: "c" }]);
+    expect((await storage.runs.readEvents("r1")).map((e) => e.type)).toEqual([
+      "custom.demo.ping",
+      "artifact.updated",
+      "artifact.updated",
+    ]);
+  });
+
+  test("an artifact.updated event that names no row of its run, or another run's row, is refused whole: no event is stored and no row changes", async () => {
+    const id = await seedPrRow();
+    await storage.runs.addRun(draft("r2"));
+    await storage.runs.initRun("r2", "two", state("r2", "two"));
+    const append = (runId: string, name: string, seq: number, artifactId: string) =>
+      storage.runs.appendEvent(runId, {
+        event: updated(runId, seq, artifactId, { head: "b" }),
+        state: state(runId, name, { lastEventSeq: seq }),
+        expectedSeq: seq - 1,
+      });
+
+    await expect(append("r1", "one", 2, "a-missing")).rejects.toThrow("a-missing");
+    await expect(append("r2", "two", 1, id)).rejects.toThrow(id);
+
+    expect((await storage.runs.readEvents("r1")).map((e) => e.seq)).toEqual([1]);
+    expect(await storage.runs.readEvents("r2")).toEqual([]);
+    expect((await storage.runs.readState("r1"))?.lastEventSeq).toBe(1);
+    expect(await metadataOf()).toEqual([null]);
+  });
+
+  test("a later event whose state lists the same artifact again leaves the row and its metadata as they were", async () => {
+    const id = await seedPrRow();
+    await storage.runs.appendEvent("r1", {
+      event: updated("r1", 2, id, { mergeBase: "a", head: "b" }),
+      state: withPr("r1", "one", 2),
+      expectedSeq: 1,
+    });
+    const before = await storage.artifacts.list("r1");
+
+    await storage.runs.appendEvent("r1", {
+      event: event("r1", 3),
+      state: withPr("r1", "one", 3),
+      expectedSeq: 2,
+    });
+
+    expect(await storage.artifacts.list("r1")).toEqual(before);
+    expect(await metadataOf()).toEqual([{ mergeBase: "a", head: "b" }]);
+  });
+
+  test("migration 0004 adds metadata as null to every artifacts row and keeps the comments on them", async () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const before = openDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 4));
+    before.run(
+      "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('repo', '/abs/repo', 'cli', ?, ?)",
+      [AT, AT],
+    );
+    before.run(
+      "INSERT INTO runs (id, project, name, workflow, workflow_path, inputs, sessions, state, last_event_seq, created_at, updated_at) VALUES ('r1', 'repo', 'one', 'feature', '/w.yaml', '{}', '[]', ?, 0, ?, ?)",
+      [JSON.stringify(state("r1", "one")), AT, AT],
+    );
+    before.run(
+      "INSERT INTO artifacts (id, run_id, node_run_id, type, name, path, url, created_at) VALUES ('a0000000000000001', 'r1', 'pr', 'pull-request', 'app', NULL, ?, ?)",
+      [PR_URL, AT],
+    );
+    before.run(
+      "INSERT INTO comments (run_id, id, artifact_id, audience, kind, text, status, thread, created_at, updated_at) VALUES ('r1', 'c1', 'a0000000000000001', 'agent', 'global', 'Why?', 'sent', ?, ?, ?)",
+      [JSON.stringify([{ by: "user", text: "Why?", at: AT }]), AT, AT],
+    );
+    before.close();
+
+    storage = openStorage(home);
+
+    expect(await storage.artifacts.list("r1")).toEqual([
+      expect.objectContaining({ id: "a0000000000000001", url: PR_URL, metadata: null }),
+    ]);
+    expect((await storage.comments.list("r1")).map((c) => [c.id, c.artifactId])).toEqual([
+      ["c1", "a0000000000000001"],
+    ]);
   });
 });
 

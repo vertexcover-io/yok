@@ -46,7 +46,13 @@ export {
   type RunState,
 } from "./comments.ts";
 export { resolveTiers, uniqueNames } from "./config.ts";
-export { AgentModeSchema, isRunLive, pickTierModel } from "./contracts.ts";
+export {
+  AgentModeSchema,
+  isRunLive,
+  type PullRequestCommits,
+  PullRequestCommitsSchema,
+  pickTierModel,
+} from "./contracts.ts";
 export { checkSqliteVersion, sqliteVersion } from "./db.ts";
 export {
   homeEnvPath,
@@ -100,6 +106,7 @@ export {
   ProjectSchema,
   type RunDraft,
   RunDraftSchema,
+  workflowSessions,
 } from "./registry.ts";
 export type {
   Appended,

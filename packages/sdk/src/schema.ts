@@ -152,11 +152,15 @@ export const artifacts = sqliteTable(
     path: text("path"),
     // or a link, such as a pull request
     url: text("url"),
+    // written only by an artifact.updated event; a pull request's row holds the commits its PR tab
+    // diffs
+    metadata: json("metadata"),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex("artifacts_step_unique").on(t.runId, t.nodeRunId, t.type, t.name),
     check("artifacts_path_or_url", sql`(${t.path} IS NULL) <> (${t.url} IS NULL)`),
+    check("artifacts_metadata_json", jsonValid(t.metadata)),
   ],
 );
 

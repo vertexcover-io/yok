@@ -1532,101 +1532,41 @@ describe("foldModelSwitch", () => {
   });
 });
 
-describe("pull-request.pinned", () => {
-  const PR_ALPHA = "https://github.com/o/alpha/pull/3";
-  const PR_BETA = "https://github.com/o/beta/pull/9";
-  const pinned = (repo: string, url: string, head: string, mergeBase = SHA) => ({
-    type: "pull-request.pinned",
-    source: "viewer",
-    payload: { repo, url, mergeBase, head },
-  });
-  const twoRepos: State = {
-    ...seed,
-    workspace: {
-      type: "multi",
-      path: WS_DIR,
-      repositories: {
-        alpha: { path: `${WS_DIR}/alpha`, git: { branch: "b", baseBranch: "main", startSha: SHA } },
-        beta: { path: `${WS_DIR}/beta`, git: { branch: "b", baseBranch: "main", startSha: SHA } },
-      },
-    },
-  };
-
-  test("SC9102: pins fold per repository, a later pin replaces that repo's only, a short SHA is refused, and a state saved before pins reads as having none", async () => {
-    const { run, storage } = await storedRun(twoRepos);
-    const emit = async (event: ReturnType<typeof pinned>) => emitRunEvent(run, event, storage);
-
-    expect((await emit(pinned("alpha", PR_ALPHA, SHA_B))).ok).toBe(true);
-    expect((await emit(pinned("beta", PR_BETA, SHA_B, SHA_B))).ok).toBe(true);
-    const newHead = "1".repeat(40);
-    expect((await emit(pinned("alpha", PR_ALPHA, newHead))).ok).toBe(true);
-    expect((await storage.runs.readState(run.id))?.pullRequestPins).toEqual({
-      alpha: { url: PR_ALPHA, mergeBase: SHA, head: newHead },
-      beta: { url: PR_BETA, mergeBase: SHA_B, head: SHA_B },
+describe("artifact.updated", () => {
+  test("the server's artifact.updated lands on the row with its event and changes no state, a payload of another shape is refused, and a run's agent cannot emit one", async () => {
+    const { run, storage } = await storedRun(seed);
+    const { id } = await storage.artifacts.ensureForPath(run.id, "artifacts/design.md");
+    const updated = (payload: JsonValue) => ({
+      type: "artifact.updated",
+      source: "viewer",
+      payload,
     });
+    const metadata = { mergeBase: SHA, head: SHA_B };
 
-    const refused = await emit(pinned("alpha", PR_ALPHA, "abc123"));
-    expect(refused.ok).toBe(false);
-    expect(await storage.runs.readEvents(run.id)).toHaveLength(3);
+    const stored = await appendRunEvent(storage, run, updated({ artifactId: id, metadata }));
 
-    const before = StateSchema.parse(JSON.parse(JSON.stringify(seed)));
-    expect(before.pullRequestPins).toBeUndefined();
+    expect(stored.ok).toBe(true);
+    expect((await storage.artifacts.list(run.id)).map((row) => row.metadata)).toEqual([metadata]);
+    expect(await storage.runs.readState(run.id)).toEqual({ ...seed, lastEventSeq: 1 });
+
+    const refused = [
+      await appendRunEvent(storage, run, updated({ artifactId: id })),
+      await appendRunEvent(storage, run, updated({ artifactId: id, metadata, repo: "alpha" })),
+      await appendRunEvent(storage, run, updated({ artifactId: "a-missing", metadata })),
+      await emitRunEvent(run, updated({ artifactId: id, metadata: { head: SHA } }), storage),
+    ];
+    expect(refused.map((result) => result.ok)).toEqual([false, false, false, false]);
+    expect(await storage.runs.readEvents(run.id)).toHaveLength(1);
+    expect((await storage.artifacts.list(run.id)).map((row) => row.metadata)).toEqual([metadata]);
   });
 });
 
-describe("question agent events", () => {
-  const started = {
-    type: "question-agent.started",
-    source: "question-agent",
-    payload: { agent: "claude", sessionId: "s1" },
-  };
-  const added = (sessionId: string) => ({
-    type: "question-agent.session-added",
-    source: "question-agent",
-    payload: { sessionId },
-  });
-  const finished: State = { ...seed, status: "completed", completedAt: "2026-09-26T11:00:00Z" };
-
-  test("SC9504: started then session-added fold into questionAgent, newest last, and the run stays finished", async () => {
-    const { run, storage } = await storedRun(finished);
-    expect((await appendRunEvent(storage, run, started)).ok).toBe(true);
-    expect((await appendRunEvent(storage, run, added("s2"))).ok).toBe(true);
-    const state = await storage.runs.readState(run.id);
-    expect(state?.questionAgent).toEqual({ agent: "claude", sessionIds: ["s1", "s2"] });
-    expect(state?.status).toBe("completed");
-  });
-
-  test("SC9504 case orphan: a session-added with no question agent leaves the state without one", async () => {
-    const { run, storage } = await storedRun(finished);
-    expect((await appendRunEvent(storage, run, added("s2"))).ok).toBe(true);
-    expect((await storage.runs.readState(run.id))?.questionAgent).toBeUndefined();
-  });
-
-  test("SC9504: a run's agent cannot emit a question agent event, so it cannot name the session a question resumes", async () => {
-    const { run, storage } = await storedRun(finished);
-    const refused = await emitRunEvent(run, started, storage);
-    expect(refused.ok).toBe(false);
-    expect((await storage.runs.readState(run.id))?.questionAgent).toBeUndefined();
-  });
-
-  test("SC9504 case old: a stored state with no questionAgent parses and has none", () => {
-    expect(StateSchema.parse(JSON.parse(JSON.stringify(finished))).questionAgent).toBeUndefined();
-  });
-
-  test("SC9504 case terminal: a state stored when the question agent had a terminal parses, without it", () => {
-    const questionAgent = { agent: "claude", terminal: "ask-r-7", sessionIds: ["s1"] };
-    const stored = JSON.parse(JSON.stringify({ ...finished, questionAgent }));
-    expect(StateSchema.parse(stored).questionAgent).toEqual({
-      agent: "claude",
-      sessionIds: ["s1"],
-    });
-  });
-
+describe("comment delivery events", () => {
   test("SC9504 case delivered: artifact.comment.delivered builds with and without sessions", () => {
     const delivered = (payload: Record<string, JsonValue>) =>
       buildEvent(
         "r-7",
-        { id: "e1", type: "artifact.comment.delivered", source: "question-agent", payload },
+        { id: "e1", type: "artifact.comment.delivered", source: "chat", payload },
         1,
       );
     expect(delivered({ ids: ["c1"] }).ok).toBe(true);

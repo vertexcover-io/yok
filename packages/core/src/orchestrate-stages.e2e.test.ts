@@ -670,7 +670,7 @@ describe("SC26: orchestrate statusline", () => {
 });
 
 describe("SC26: orchestrate comments", () => {
-  test("SC323 (SC27): the agent lists open comments and replies from the command line, and an unknown id or status exits 1", async () => {
+  test("SC323 (SC27): the agent lists open comments and replies from the command line, on a run that also has a chat session, and an unknown id or status exits 1", async () => {
     const repo = tempRepo();
     const home = tempDir();
     await initializedRun(home, repo);
@@ -688,6 +688,7 @@ describe("SC26: orchestrate comments", () => {
       const added = await storage.comments.add("r-1", [base, base], { runState: "running" });
       await storage.comments.markDelivered("r-1", added.slice(0, 1));
       await storage.comments.reply("r-1", "c2", { status: "answered", text: "Because." });
+      await storage.runs.linkSession("r-1", { agent: "claude", sessionId: "q1", mode: "chat" });
     });
     const ids = (stdout: string): string[] =>
       JSON.parse(stdout).comments.map((c: { id: string }) => c.id);

@@ -4259,6 +4259,22 @@ describe("POST /runs/resume", () => {
     expect(await deps.storage.runs.findRun(run.id)).toEqual(run);
   });
 
+  test("a run whose last linked session is a chat resumes continuing s-1, its last workflow session", async () => {
+    const { deps, launches } = await resumeDeps();
+    const run = await seedRun(deps.storage, {
+      run: {
+        sessions: [
+          { agent: "claude", sessionId: "s-1" },
+          { agent: "claude", sessionId: "s-chat", mode: "chat" },
+        ],
+      },
+    });
+
+    await resume(deps, run.id);
+
+    expect(launches.map((options) => options.continueSession?.id)).toEqual(["s-1"]);
+  });
+
   test("SC609: a run whose last session is codex asks for the codex provider and prompts $orchestrate --resume demo", async () => {
     const { deps, launches } = await resumeDeps();
     const run = await seedRun(deps.storage, {

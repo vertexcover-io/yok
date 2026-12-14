@@ -15,7 +15,7 @@ import {
 import { buildEvent, builtInHandlers, type EmitInput, type RunRef } from "./events.ts";
 import { loadFunction, parseYaml, readText } from "./files.ts";
 import { createGit } from "./git.ts";
-import type { SessionRef } from "./registry.ts";
+import type { RunSession } from "./registry.ts";
 import type { IRunRepository, IStorage } from "./repositories.ts";
 import { useStorage } from "./storage.ts";
 import { triggerSubscribers } from "./subscribers.ts";
@@ -57,8 +57,8 @@ export const readState = (run: RunRef, storage?: IStorage): Promise<State | null
 export const readRunEvents = (run: RunRef, storage?: IStorage): Promise<readonly Event[]> =>
   useStorage(storage, process.env, (opened) => opened.runs.readEvents(run.id));
 
-// First linked first; the last is the session working on the run now.
-export const readRunSessions = (run: RunRef, storage?: IStorage): Promise<readonly SessionRef[]> =>
+// First linked first. A chat that answered questions after the run has mode "chat".
+export const readRunSessions = (run: RunRef, storage?: IStorage): Promise<readonly RunSession[]> =>
   useStorage(
     storage,
     process.env,
@@ -316,7 +316,7 @@ const ENGINE_OWNED: readonly (readonly [prefix: string, reason: string])[] = [
   ["hooks.", "is written only by the agent's hooks"],
   ["subscriber.", "is written only by the run's subscribers"],
   ["policy.", "is written only by the engine and the agent's hooks, as a policy applies"],
-  ["question-agent.", "is written only by the yok server, as it asks a finished run's questions"],
+  ["artifact.updated", "is written only by the yok server, as it changes an artifacts row"],
 ];
 
 export const emitRunEvent = async (

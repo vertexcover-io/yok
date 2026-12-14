@@ -112,7 +112,6 @@ export {
   NonEmptyStringSchema,
   type Notification,
   NotificationSchema,
-  type PullRequestPin,
   parseJson,
   type Repository,
   RepositorySchema,
@@ -289,6 +288,7 @@ export {
   YOK_PREFIX,
 } from "./pull-requests.ts";
 export {
+  type RunSession,
   type SessionRef,
   type WorkflowRun,
   WorkflowRunSchema,

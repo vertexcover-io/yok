@@ -24,3 +24,5 @@ Chosen: comments on artifacts rows with an audience, because the file a comment 
 ## Consequences
 
 A writer of comments goes through `ensureForPath` or a `pull-request` row and never stores a file name. Delivery never types a team comment, and never types into a run's own agent once its state has ended; migration 0003 carries old comments as agent comments on their file's newest row.
+
+The commits the PR tab diffs (`{ mergeBase, head }`) live in the `metadata` column of the pull request's artifacts row (migration 0004), not in the run's state. Only an `artifact.updated` event, payload `{ artifactId, metadata }`, writes a row's metadata: the server logs one when the pull request's head moves, and the store replaces the row's metadata in the transaction that stores the event, so the two change together or not at all. A run's agent cannot emit it, and a later step event never overwrites a row. Migration 0004 adds the column with `ALTER TABLE`, by hand: the table rebuild drizzle-kit writes for a new check would drop `artifacts` inside the migration's transaction and delete every comment on a row.

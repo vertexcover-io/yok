@@ -10,12 +10,16 @@ import type {
   PRComment,
   PRDiscussion,
   PullRequest,
-  PullRequestPin,
   Result,
-  State,
 } from "@yok/sdk";
 import { emitRunEvent, NewThreadSchema } from "@yok/sdk";
-import { personEnv } from "@yok/sdk/internal";
+import {
+  appendRunEvent,
+  type Comment,
+  type PullRequestCommits,
+  PullRequestCommitsSchema,
+  personEnv,
+} from "@yok/sdk/internal";
 import { type Context, Hono } from "hono";
 import * as z from "zod";
 import type { Vars } from "./api.ts";
@@ -50,7 +54,8 @@ export type PullRequestFile = Readonly<{
 }>;
 
 // GET /runs/:id/pull-requests/:repo. With no checkout there is no diff, and mergeBase is null
-// when the pull request was never pinned.
+// when the pull request's row holds no commits yet. unchangedQuestions: the ids of the run's
+// questions asked on an earlier commit whose code still reads the same at these commits.
 export type PullRequestView = Readonly<{
   pr: PullRequest;
   descriptionHtml: string;
@@ -59,34 +64,63 @@ export type PullRequestView = Readonly<{
   patch: string;
   files: readonly PullRequestFile[];
   checkout: boolean;
+  unchangedQuestions: readonly string[];
 }>;
 
 const GITHUB_ONLY = "pull requests are shown for GitHub only";
 const PR_NUMBER = /\/pull\/(\d+)/;
 
+// A pull request with the artifacts row it was read from. commits is that row's metadata: the
+// merge base and head the PR tab diffs, or null before the first show stored them.
+type StoredPullRequest = Readonly<{
+  entry: PullRequestEntry;
+  artifactId: string;
+  commits: PullRequestCommits | null;
+}>;
+
 // The newest pull-request row of each workspace repository, in the workspace's order.
-export const listPullRequests = async (
+const listStoredPullRequests = async (
   deps: PullRequestDeps,
   page: ReadyRun,
-): Promise<readonly PullRequestEntry[]> => {
+): Promise<readonly StoredPullRequest[]> => {
   const [rows, state] = await Promise.all([
     deps.storage.artifacts.list(page.run.id),
     readStateOrNull(deps.storage, page.run.id),
   ]);
-  const urls = new Map(
-    rows.flatMap((row) =>
-      row.type === "pull-request" && row.name !== null && row.url !== null
-        ? [[row.name, row.url] as const]
+  const newest = new Map(
+    rows.flatMap(({ id, type, name, url, metadata }) =>
+      type === "pull-request" && name !== null && url !== null
+        ? [[name, { id, url, metadata }] as const]
         : [],
     ),
   );
   return Object.entries(state?.workspace.repositories ?? {}).flatMap(([repo, { path, git }]) => {
-    const url = urls.get(repo);
-    if (url === undefined) return [];
-    const number = Number(PR_NUMBER.exec(url)?.[1] ?? 0);
-    return [{ repo, folder: path, url, number, branch: git.branch, base: git.baseBranch }];
+    const row = newest.get(repo);
+    if (row === undefined) return [];
+    const number = Number(PR_NUMBER.exec(row.url)?.[1] ?? 0);
+    const commits = PullRequestCommitsSchema.safeParse(row.metadata);
+    return [
+      {
+        entry: {
+          repo,
+          folder: path,
+          url: row.url,
+          number,
+          branch: git.branch,
+          base: git.baseBranch,
+        },
+        artifactId: row.id,
+        commits: commits.success ? commits.data : null,
+      },
+    ];
   });
 };
+
+export const listPullRequests = async (
+  deps: PullRequestDeps,
+  page: ReadyRun,
+): Promise<readonly PullRequestEntry[]> =>
+  (await listStoredPullRequests(deps, page)).map((stored) => stored.entry);
 
 // null on a Bitbucket project, which the PR tab does not show.
 const openGitHub = async (deps: PullRequestDeps, page: ReadyRun): Promise<IPullRequests | null> => {
@@ -94,12 +128,7 @@ const openGitHub = async (deps: PullRequestDeps, page: ReadyRun): Promise<IPullR
   return host.name === "github" ? host : null;
 };
 
-type FoundPullRequest = Readonly<{
-  page: ReadyRun;
-  host: IPullRequests;
-  entry: PullRequestEntry;
-  state: State | null;
-}>;
+type FoundPullRequest = StoredPullRequest & Readonly<{ page: ReadyRun; host: IPullRequests }>;
 
 const findPullRequest = async (
   c: Context,
@@ -109,9 +138,10 @@ const findPullRequest = async (
   if (page instanceof Response) return page;
   const host = await openGitHub(deps, page);
   if (host === null) return c.text(GITHUB_ONLY, 404);
-  const entry = (await listPullRequests(deps, page)).find((pr) => pr.repo === c.req.param("repo"));
-  if (entry === undefined) return c.text("not found", 404);
-  return { page, host, entry, state: await readStateOrNull(deps.storage, page.run.id) };
+  const repo = c.req.param("repo");
+  const stored = (await listStoredPullRequests(deps, page)).find((pr) => pr.entry.repo === repo);
+  if (stored === undefined) return c.text("not found", 404);
+  return { ...stored, page, host };
 };
 
 const runGit = async (deps: PullRequestDeps, folder: string, args: readonly string[]) => {
@@ -171,32 +201,74 @@ const findMergeBase = async (
   return (await runGit(deps, folder, ["merge-base", `${merge}^1`, pr.head])).trim();
 };
 
-// The tab diffs the commits pinned on first show. A new head GitHub reports moves the pin once it
-// can be fetched; a merge keeps GitHub's head, so the diff stays after the branch is gone.
+// The tab diffs the commits its pull request's artifacts row holds, stored on first show. A new
+// head GitHub reports replaces them once it can be fetched; a merge keeps GitHub's head, so the
+// diff stays after the branch is gone. The artifact.updated event is how the row is written, and
+// only the server may log one, so it is appended directly.
 const pinPullRequest = async (
   deps: PullRequestDeps,
-  { page, entry, state }: FoundPullRequest,
+  { page, entry, artifactId, commits }: FoundPullRequest,
   pr: PullRequest,
-): Promise<PullRequestPin> => {
-  const pinned = state?.pullRequestPins?.[entry.repo];
-  if (pinned !== undefined && pinned.url === entry.url && pinned.head === pr.head) return pinned;
+): Promise<PullRequestCommits> => {
+  if (commits?.head === pr.head) return commits;
   const fetched = await deps.gitExec(
     "git",
     ["fetch", "origin", "--", pr.base, pr.head],
     entry.folder,
   );
-  if (fetched.code !== 0 && pinned?.url === entry.url) return pinned;
+  if (fetched.code !== 0 && commits !== null) return commits;
   if (fetched.code !== 0) throw new Error(`git fetch failed: ${fetched.stderr.trim()}`);
   const mergeBase = await findMergeBase(deps, entry.folder, pr);
-  const pin = { url: entry.url, mergeBase, head: pr.head };
+  const moved = { mergeBase, head: pr.head };
   const run = { id: page.run.id, cwd: page.run.cwd, name: basename(page.runDir) };
   const event = {
-    type: "pull-request.pinned",
+    type: "artifact.updated",
     source: "viewer",
-    payload: { repo: entry.repo, ...pin },
+    payload: { artifactId, metadata: moved },
   };
-  unwrap(await emitRunEvent(run, event, deps.storage));
-  return pin;
+  unwrap(await appendRunEvent(deps.storage, run, event));
+  return moved;
+};
+
+type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { repo: string }>;
+
+// A question's lines are read on its own side: the head's file, or the merge base's under the
+// name the file had there. No line is looked for elsewhere, so lines that moved count as changed.
+const isCodeUnchanged = async (
+  deps: PullRequestDeps,
+  folder: string,
+  { commits, files }: Readonly<{ commits: PullRequestCommits; files: readonly PullRequestFile[] }>,
+  anchor: CodeAnchor,
+): Promise<boolean> => {
+  const file = files.find((f) => f.path === anchor.path);
+  if (file === undefined) return false;
+  if (!("startLine" in anchor)) return true;
+  const at =
+    anchor.side === "new"
+      ? `${commits.head}:${file.path}`
+      : `${commits.mergeBase}:${file.oldPath ?? file.path}`;
+  const shown = await deps.gitExec("git", ["show", at], folder);
+  if (shown.code !== 0) return false;
+  const lines = shown.stdout.split("\n").slice(anchor.startLine - 1, anchor.endLine);
+  return lines.join("\n") === anchor.snippet;
+};
+
+// The run's questions on this repository asked on another commit than the head, whose lines read
+// as they did then or whose whole file is still in the diff. The page keeps these current.
+const listUnchangedQuestions = async (
+  deps: PullRequestDeps,
+  { page, entry }: FoundPullRequest,
+  diff: Readonly<{ commits: PullRequestCommits; files: readonly PullRequestFile[] }>,
+): Promise<readonly string[]> => {
+  const comments = await deps.storage.comments.list(page.run.id);
+  const checked = await Promise.all(
+    comments.map(async ({ id, audience, anchor }) => {
+      if (audience !== "agent" || anchor === undefined || !("repo" in anchor)) return [];
+      if (anchor.repo !== entry.repo || anchor.commit === diff.commits.head) return [];
+      return (await isCodeUnchanged(deps, entry.folder, diff, anchor)) ? [id] : [];
+    }),
+  );
+  return checked.flat();
 };
 
 type PRThread = PRDiscussion["threads"][number];
@@ -204,8 +276,8 @@ type PRReview = PRDiscussion["reviews"][number];
 type WithHtml<T> = T & Readonly<{ html: string }>;
 type PullRequestPlace = Readonly<{ repo: string; url: string }>;
 
-// The threads route's reply: the discussion with each thread's outdated set against the pinned head
-// and each comment's markdown rendered with HTML off.
+// The threads route's reply: the discussion, each thread outdated when GitHub says so, with each
+// comment's markdown rendered with HTML off.
 export type ThreadsBody = Readonly<{
   threads: readonly (Omit<PRThread, "comments"> &
     Readonly<{ comments: readonly WithHtml<PRComment>[] }>)[];
@@ -213,15 +285,9 @@ export type ThreadsBody = Readonly<{
   reviews: readonly WithHtml<PRReview>[];
 }>;
 
-// A thread is current only while the pinned head is the commit it was made on: any new commit moves
-// it to Outdated, even one that leaves its lines alone. A review with no words and no verdict only
-// wraps line comments, so it is not a summary.
-const markOutdated = (discussion: PRDiscussion, head: string): PRDiscussion => ({
-  threads: discussion.threads.map((thread) => ({
-    ...thread,
-    outdated: thread.originalCommit !== head,
-  })),
-  comments: discussion.comments,
+// A review with no words and no verdict only wraps line comments, so it is not a summary.
+const dropWrapperReviews = (discussion: PRDiscussion): PRDiscussion => ({
+  ...discussion,
   reviews: discussion.reviews.filter(
     (review) => review.body.trim() !== "" || review.state !== "COMMENTED",
   ),
@@ -443,15 +509,15 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const pr = unwrap(await found.host.view(found.entry.url));
       const descriptionHtml = renderMarkdown(pr.body);
       if (!(await isFolder(found.entry.folder))) {
-        const mergeBase = found.state?.pullRequestPins?.[found.entry.repo]?.mergeBase ?? null;
         const shown: PullRequestView = {
           pr,
           descriptionHtml,
-          mergeBase,
+          mergeBase: found.commits?.mergeBase ?? null,
           head: pr.head,
           patch: "",
           files: [],
           checkout: false,
+          unchangedQuestions: [],
         };
         return c.json(shown);
       }
@@ -461,25 +527,27 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
         runGit(deps, found.entry.folder, ["diff", "--no-color", "--no-ext-diff", "-M", ...range]),
         runGit(deps, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
       ]);
+      const files = parseNumstat(numstat);
       const shown: PullRequestView = {
         pr,
         descriptionHtml,
         mergeBase: pin.mergeBase,
         head: pin.head,
         patch,
-        files: parseNumstat(numstat),
+        files,
         checkout: true,
+        unchangedQuestions: await listUnchangedQuestions(deps, found, { commits: pin, files }),
       };
       return c.json(shown);
     })
     .get("/runs/:id/pull-requests/:repo/file", async (c) => {
       const found = await findPullRequest(c, deps);
       if (found instanceof Response) return found;
-      const pin = found.state?.pullRequestPins?.[found.entry.repo];
+      const pin = found.commits;
       const commit = c.req.query("commit") ?? "";
       const path = c.req.query("path") ?? "";
       // only the two commits the tab diffs are readable here
-      if (pin === undefined || ![pin.mergeBase, pin.head].includes(commit) || path === "") {
+      if (pin === null || ![pin.mergeBase, pin.head].includes(commit) || path === "") {
         return c.text("not found", 404);
       }
       // and only the files the diff touches: the new path at the head, the old one at the base
@@ -496,11 +564,10 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
     .get("/runs/:id/pull-requests/:repo/threads", async (c) => {
       const found = await findPullRequest(c, deps);
       if (found instanceof Response) return found;
-      const { repo } = found.entry;
-      const pin = found.state?.pullRequestPins?.[repo];
-      if (pin === undefined) return c.text(`no pull request is pinned for ${repo}`, 409);
-      const discussion = markOutdated(unwrap(await found.host.discussion(pin.url)), pin.head);
-      await logGitHubComments(deps, found.page, { repo, url: pin.url }, discussion);
+      const { repo, url } = found.entry;
+      if (found.commits === null) return c.text(`no pull request is pinned for ${repo}`, 409);
+      const discussion = dropWrapperReviews(unwrap(await found.host.discussion(url)));
+      await logGitHubComments(deps, found.page, { repo, url }, discussion);
       return c.json(renderDiscussion(discussion));
     })
     .post("/runs/:id/pull-requests/:repo/threads", async (c) => {

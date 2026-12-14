@@ -32,6 +32,7 @@ import {
   commentsAddedEvent,
   type StoredDraft,
   VERSION,
+  workflowSessions,
 } from "@yok/sdk/internal";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
@@ -41,6 +42,7 @@ import * as z from "zod";
 import ANCHOR_SOURCE from "./anchor.ts" with { type: "text" };
 import type { Vars } from "./api.ts";
 import AUDITS_HTML from "./audits.html" with { type: "text" };
+import { findAfterRunRefusal } from "./chat.ts";
 import {
   hasRunEnded,
   isAgentAlive,
@@ -63,7 +65,6 @@ import {
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
 import { publicOrigin } from "./protocol.ts";
-import { findAfterRunRefusal } from "./question-agent.ts";
 import RUNS_HTML from "./runs.html" with { type: "text" };
 import VIEWER_HTML from "./viewer.html" with { type: "text" };
 
@@ -674,7 +675,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
         const placed = await placeDrafts(deps, page, drafts);
         if (placed === undefined) return c.text("invalid comments", 400);
         const added = await deps.storage.comments.add(id, placed, readAuthor(c, state));
-        await logEvent(deps, page, commentsAddedEvent(added, page.run.sessions));
+        await logEvent(deps, page, commentsAddedEvent(added, workflowSessions(page.run.sessions)));
         if (toAgent) void scheduleDelivery(id, deps);
         return c.json({ comments: added }, 201);
       });
@@ -717,7 +718,11 @@ export const viewerRoutes = (deps: ViewerDeps) =>
         readAuthor(c, state),
       );
       if (!replied.ok) return notFound(c);
-      await logEvent(deps, page, commentRepliedEvent("viewer", replied.value, page.run.sessions));
+      await logEvent(
+        deps,
+        page,
+        commentRepliedEvent("viewer", replied.value, workflowSessions(page.run.sessions)),
+      );
       if (toAgent) void scheduleDelivery(id, deps);
       return c.json({ comment: replied.value });
     });

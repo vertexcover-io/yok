@@ -23,8 +23,10 @@ export type ThreadAnnotation = {
 export type ThreadsView = {
   readonly runId: string;
   readonly repo: string;
-  // the PR head the diff on screen was drawn from; a question asked on another commit is outdated
+  // the PR head the diff on screen was drawn from
   readonly head: string;
+  // the questions asked on an earlier commit whose code the server found unchanged at this head
+  readonly unchanged: ReadonlySet<string>;
   readonly root: HTMLElement;
   readonly toggle: HTMLButtonElement;
   readonly openFile: (path: string) => void;
@@ -85,15 +87,16 @@ export type PlacedQuestions = Readonly<{
 const isAgentQuestion = (c: Comment): c is AgentQuestion =>
   c.audience === "agent" && c.anchor !== undefined && "repo" in c.anchor;
 
-// A question is current only while the PR head is the commit it was asked on. After any new commit
-// it moves to Outdated, even when its lines did not change; nothing moves to a new line.
+// A question is current on the commit it was asked on, and on a later head while the server finds
+// its code unchanged there (ThreadsView.unchanged); nothing moves to a new line. The page never
+// compares code itself: a question the server did not name is outdated.
 export const placeQuestions = (
   comments: readonly Comment[],
-  repo: string,
-  head: string,
+  { repo, head, unchanged }: Pick<ThreadsView, "repo" | "head" | "unchanged">,
 ): PlacedQuestions => {
   const mine = comments.filter(isAgentQuestion).filter((q) => q.anchor.repo === repo);
-  const current = mine.filter((q) => q.anchor.commit === head);
+  const isCurrent = (q: AgentQuestion): boolean => q.anchor.commit === head || unchanged.has(q.id);
+  const current = mine.filter(isCurrent);
   return {
     current,
     lines: Map.groupBy(
@@ -104,7 +107,7 @@ export const placeQuestions = (
       current.filter((q) => !("startLine" in q.anchor)),
       (q) => q.anchor.path,
     ),
-    outdated: mine.filter((q) => q.anchor.commit !== head),
+    outdated: mine.filter((q) => !isCurrent(q)),
   };
 };
 
@@ -149,8 +152,21 @@ export const sendPost = async (url: string, body: unknown): Promise<string | nul
   }
 };
 
+// A thread's first and last line: where GitHub has moved a current thread to, and where an
+// outdated one was made. start is null on one line, both are on a whole file.
+const threadLines = (
+  thread: ShownThread,
+): Readonly<{ start: number | null; end: number | null }> => {
+  const { startLine, originalLine } = thread;
+  const end = thread.outdated ? originalLine : (thread.line ?? originalLine);
+  if (end === null || startLine === null || originalLine === null) return { start: null, end };
+  return { start: end - (originalLine - startLine), end };
+};
+
 const byPlace = (a: ShownThread, b: ShownThread): number =>
-  a.path === b.path ? (a.originalLine ?? 0) - (b.originalLine ?? 0) : a.path.localeCompare(b.path);
+  a.path === b.path
+    ? (threadLines(a).end ?? 0) - (threadLines(b).end ?? 0)
+    : a.path.localeCompare(b.path);
 
 export const placeThreads = (body: ThreadsBody): Placed => {
   const current = body.threads.filter((thread) => !thread.outdated).toSorted(byPlace);
@@ -176,16 +192,15 @@ export const countHumans = (placed: Placed): number =>
   placed.current.length + placed.overall.length;
 
 // Under its own lines a card names only a range; one line needs no label.
-export const rangeLabel = (thread: ShownThread): string | null =>
-  thread.startLine === null || thread.startLine === thread.originalLine
-    ? null
-    : `Lines ${thread.startLine}–${thread.originalLine}`;
+export const rangeLabel = (thread: ShownThread): string | null => {
+  const { start, end } = threadLines(thread);
+  return start === null || start === end ? null : `Lines ${start}–${end}`;
+};
 
 export const placeLabel = (thread: ShownThread): string => {
   if (thread.onFile) return `${thread.path} · whole file`;
-  const end = thread.originalLine;
-  const start = thread.startLine ?? end;
-  return `${thread.path}:${start === end ? end : `${start}-${end}`}`;
+  const { start, end } = threadLines(thread);
+  return `${thread.path}:${start === null || start === end ? end : `${start}-${end}`}`;
 };
 
 export const timeAgo = (at: string, now: Date): string => {
@@ -502,7 +517,7 @@ const drawOutdated = (view: ThreadsView, cards: readonly HTMLElement[]): HTMLEle
 
 // Tab counts cover current questions only.
 const listQuestions = (view: ThreadsView): readonly HTMLElement[] => {
-  const { current, outdated } = placeQuestions(agentComments, view.repo, view.head);
+  const { current, outdated } = placeQuestions(agentComments, view);
   const entries = current.map((q) => drawQuestionEntry(view, q));
   const shown =
     entries.length === 0
@@ -558,7 +573,7 @@ const drawTab = (
 };
 
 const drawPanel = (view: ThreadsView, placed: Placed): void => {
-  const asked = placeQuestions(agentComments, view.repo, view.head).current.length;
+  const asked = placeQuestions(agentComments, view).current.length;
   const tabs = el(
     "div",
     "threads-tabs",
@@ -582,7 +597,7 @@ export const drawThreads = (view: ThreadsView): void => {
     (thread) => [thread.id, drawCurrentCard(view, thread)] as const,
   );
   // A question's id (c3) never collides with GitHub's ids, which are numbers or node ids.
-  const questions = placeQuestions(agentComments, view.repo, view.head);
+  const questions = placeQuestions(agentComments, view);
   const asked = questions.current.map((q) => [q.id, drawQuestionCard(view, q, false)] as const);
   view.cards.clear();
   for (const [id, card] of [...overall, ...current, ...asked]) view.cards.set(id, card);
@@ -601,11 +616,12 @@ export const annotateLines = (view: ThreadsView, path: string): ThreadAnnotation
   const threads = placeThreads(view.body).lines.get(path) ?? [];
   const fromGitHub = threads.flatMap((thread): ThreadAnnotation[] => {
     const node = view.cards.get(thread.id);
-    if (node === undefined || thread.originalLine === null) return [];
+    const { end } = threadLines(thread);
+    if (node === undefined || end === null) return [];
     const side = thread.side === "old" ? "deletions" : "additions";
-    return [{ side, lineNumber: thread.originalLine, metadata: { node } }];
+    return [{ side, lineNumber: end, metadata: { node } }];
   });
-  const asked = placeQuestions(agentComments, view.repo, view.head).lines.get(path) ?? [];
+  const asked = placeQuestions(agentComments, view).lines.get(path) ?? [];
   const fromYok = asked.flatMap((q): ThreadAnnotation[] => {
     const node = view.cards.get(q.id);
     if (node === undefined || !("endLine" in q.anchor)) return [];
@@ -620,6 +636,7 @@ export const createThreadsView = (
     runId: string;
     repo: string;
     head: string;
+    unchanged: ReadonlySet<string>;
     root: HTMLElement;
     toggle: HTMLButtonElement;
     openFile: (path: string) => void;

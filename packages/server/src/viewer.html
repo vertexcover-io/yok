@@ -185,9 +185,25 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .composer { position: fixed; z-index: 21; width: min(360px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .composer h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .composer textarea { width: 100%; min-height: 76px; resize: vertical; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 7px 9px; font-size: 13.5px; }
-.composer > .hint { margin: 0; overflow-wrap: anywhere; }
 .composer .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 .composer .row .hint { margin-right: auto; }
+/* the comment composer's To switch: its border and its one send button take the audience's colour */
+.composer-head { display: flex; align-items: center; gap: 8px; }
+.composer-head h3 { margin-right: auto; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--panel-2); }
+.seg label { position: relative; }
+.seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.seg input:disabled { cursor: not-allowed; }
+.seg-option { display: block; border-radius: 6px; padding: 3px 10px; color: var(--muted); font-size: 12.5px; }
+.seg input:disabled + .seg-option { text-decoration: line-through; }
+.seg input:focus-visible + .seg-option { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg input:checked + .seg-option { background: var(--panel); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / .2); }
+.seg input[value="agent"]:checked + .seg-option { color: var(--rep); }
+#composer.to-agent { border: 1.5px solid var(--rep); }
+#composer.to-team { border: 1.5px solid var(--muted); }
+#composer.to-agent #sendNowBtn { background: var(--rep); border-color: var(--rep); color: var(--panel); }
+#composerCancel { margin-right: auto; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ask-menu { position: fixed; z-index: 20; display: flex; flex-direction: column; gap: 2px; min-width: 240px; max-width: 320px; padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: var(--shadow); }
 /* the buttons' own display would beat the browser's [hidden] rule */
 .ask-menu[hidden], .ask-menu [hidden] { display: none; }
@@ -482,6 +498,9 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 .s-team { color: var(--muted); }
 .composer .row { flex-wrap: wrap; }
 .composer .agent-off, .selbar-why { margin: 0; font-size: 12px; color: var(--warn); white-space: normal; }
+.composer .agent-off { display: flex; gap: 6px; align-items: flex-start; }
+.composer .agent-off[hidden] { display: none; }
+.composer .agent-off svg { flex: none; margin-top: 1px; }
 .selbar-why { display: block; max-width: 260px; padding: 4px 8px; }
 </style>
 
@@ -578,18 +597,26 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
   <button type="button" data-kind="replace">Replace</button>
 </div>
 
-<form class="composer" id="composer" hidden>
-  <h3 id="composerTitle">Comment</h3>
+<form class="composer to-agent" id="composer" hidden>
+  <div class="composer-head">
+    <h3 id="composerTitle">Comment</h3>
+    <span class="hint" id="composerToLabel">To</span>
+    <div class="seg" id="composerAudience" role="radiogroup" aria-labelledby="composerToLabel">
+      <label><input type="radio" name="audience" value="agent" checked><span class="seg-option">Agent</span></label>
+      <label><input type="radio" name="audience" value="team"><span class="seg-option">Team</span></label>
+    </div>
+  </div>
+  <p class="agent-off" id="composerAgentOff" hidden>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.2"/></svg>
+    <span id="composerAgentOffWhy"></span>
+  </p>
   <blockquote class="quote" id="composerQuote"></blockquote>
-  <label class="hint" for="composerText" id="composerLabel">Your comment</label>
+  <label class="visually-hidden" for="composerText" id="composerLabel">Your comment</label>
   <textarea id="composerText"></textarea>
-  <p class="agent-off" id="composerAgentOff" hidden></p>
   <div class="row">
-    <span class="hint">⌘↵ to send</span>
     <button class="btn ghost" type="button" id="composerCancel">Cancel</button>
     <button class="btn" type="submit" id="batchBtn">Add to batch</button>
-    <button class="btn" type="submit" id="sendTeamBtn">Comment for team</button>
-    <button class="btn primary" type="submit" id="sendNowBtn">Comment to agent</button>
+    <button class="btn primary" type="submit" id="sendNowBtn">Send ⌘↵</button>
   </div>
 </form>
 
@@ -1622,6 +1649,30 @@ $("#selbar").addEventListener("click", (e) => {
 
 let composing = null;
 
+const AUDIENCE_PLACEHOLDERS = {
+  agent: "Ask or tell the agent…",
+  team: "Note for teammates. The agent won't see this.",
+};
+
+// The one send button, and ⌘↵ with it, sends to the audience picked in the composer's To switch.
+function setAudience(audience) {
+  composing = { ...composing, audience };
+  const toTeam = audience === "team";
+  const box = $("#composer");
+  box.classList.toggle("to-team", toTeam);
+  box.classList.toggle("to-agent", !toTeam);
+  $(`#composerAudience input[value=${audience}]`).checked = true;
+  $("#composerText").placeholder = composing.kind === "delete" ? "Why? (optional)" : AUDIENCE_PLACEHOLDERS[audience];
+  $("#sendNowBtn").textContent = toTeam ? "Post for team ⌘↵" : "Send ⌘↵";
+  $("#batchBtn").hidden = toTeam;
+}
+
+$("#composerAudience").addEventListener("change", (e) => {
+  if (!composing) return;
+  setAudience(e.target.value);
+  $("#composerText").focus();
+});
+
 function openComposer(kind, anchor, rect) {
   hideSelbar();
   composing = { kind, anchor };
@@ -1635,14 +1686,19 @@ function openComposer(kind, anchor, rect) {
   q.textContent = anchor ? short(anchor.quote, 160) : "";
   const ta = $("#composerText");
   ta.value = kind === "replace" ? anchor.quote : "";
-  // Delete and replace ask the agent for a change; only a plain comment can be for the team.
-  $("#sendTeamBtn").hidden = kind !== "comment" && kind !== "global";
-  for (const id of ["#sendNowBtn", "#batchBtn"]) {
-    $(id).disabled = askRefusal !== null;
-    $(id).title = askRefusal ?? "";
-  }
+  // Delete and replace ask the agent for a change; only a plain comment can be for the team. The
+  // selection bar offers neither while the agent takes no comments.
+  const plain = kind === "comment" || kind === "global";
+  const [toAgent, toTeam] = $("#composerAudience").querySelectorAll("input");
+  toAgent.disabled = askRefusal !== null;
+  toAgent.parentElement.title = askRefusal ?? "";
+  toTeam.disabled = !plain;
+  toTeam.parentElement.title = plain ? "" : "Only a plain comment can be for the team";
   $("#composerAgentOff").hidden = askRefusal === null;
-  $("#composerAgentOff").textContent = askRefusal ?? "";
+  // The line shows the reason's last clause; the Agent option's tooltip has it whole.
+  $("#composerAgentOffWhy").textContent =
+    askRefusal === null ? "" : `The agent isn't taking comments: ${askRefusal.split(": ").at(-1)}`;
+  setAudience(askRefusal !== null && plain ? "team" : "agent");
   const box = $("#composer");
   box.hidden = false;
   const top = rect ? rect.bottom + 10 : 120;
@@ -1684,11 +1740,8 @@ $("#composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!composing) return;
   const text = $("#composerText").value.trim();
-  const { kind, anchor } = composing;
+  const { kind, anchor, audience } = composing;
   if (kind !== "delete" && !text) return;
-  // ⌘↵ submits with no button: to the agent, or to the team while the agent takes no comments.
-  const toTeam = e.submitter?.id === "sendTeamBtn" || (!e.submitter && askRefusal !== null);
-  const audience = toTeam ? "team" : "agent";
   const draft = { id: `d${nextDraft++}`, draft: true, file: current, audience, kind, text, anchor: anchor ?? null, thread: [] };
   closeComposer();
   const batching = e.submitter?.id === "batchBtn";

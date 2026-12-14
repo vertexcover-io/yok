@@ -520,8 +520,9 @@ const eventsOf = async (storage: IStorage, runId: string, type: string) =>
   (await storage.runs.readEvents(runId)).filter((event) => event.type === type);
 
 describe("comment routes", () => {
-  test("SC316 (SC25): a posted batch is saved, logged with its places, typed into the session with no comments.json written, and bad bodies are refused", async () => {
+  test("SC316 (SC25): a posted batch is saved, logged with its places and the run's workflow sessions, never a chat, typed into the session with no comments.json written, and bad bodies are refused", async () => {
     const { post, runDir, calls, storage } = await setup(EMPTY_BOX);
+    await storage.runs.linkSession("r-named", { agent: "claude", sessionId: "q1", mode: "chat" });
     const res = await post("/runs/r-named/comments", {
       comments: [
         draft,
@@ -564,6 +565,12 @@ describe("comment routes", () => {
     });
     await until(async () => (await statusesOf(storage)).every((s) => s === "delivered"));
     expect(await statusesOf(storage)).toEqual(["delivered", "delivered"]);
+    await until(
+      async () => (await eventsOf(storage, "r-named", "artifact.comment.delivered")).length > 0,
+    );
+    expect(
+      (await eventsOf(storage, "r-named", "artifact.comment.delivered")).map((e) => e.payload),
+    ).toEqual([{ ids: ["c1", "c2"], sessions: SESSIONS }]);
     expect(calls.filter((c) => c.startsWith("text:"))).toHaveLength(1);
     expect(calls[0]).toContain("2 new comments");
     expect(existsSync(join(runDir, "comments.json"))).toBe(false);
@@ -927,6 +934,7 @@ describe("agent status on the stream", () => {
 });
 
 type Anchor = typeof import("./anchor.ts");
+type QuoteAnchor = import("./anchor.ts").QuoteAnchor;
 
 // anchor.ts is bundled as text by viewer.ts, so the tests load the code the browser gets.
 const loadAnchor = async (): Promise<Anchor> => {
@@ -946,13 +954,42 @@ describe("anchor script", () => {
       second,
       second + quote.length,
     ]);
-    expect(findQuote(text, { quote, before: "", after: " nowhere" })).toEqual([0, quote.length]);
     expect(findQuote("something else", { quote, before: "", after: "" })).toBeNull();
     // Only the words before tell these apart: the second follows "... ".
     const twins = "a retry 3 times x ... retry 3 times x";
     expect(findQuote(twins, { quote, before: "... ", after: " x" })?.[0]).toBe(
       twins.lastIndexOf(quote),
     );
+  });
+
+  test.each<[string, string, QuoteAnchor, readonly [number, number] | null]>([
+    [
+      "a unique quote with under half of its 16 context characters left gives no match, so its comment is an orphan and does not jump to the same words elsewhere",
+      "We now retry 3 times in the worker.",
+      { quote, before: "it will ", after: " at most" },
+      null,
+    ],
+    [
+      "a unique quote with exactly half of its 16 context characters left still matches",
+      "it will retry 3 times.",
+      { quote, before: "it will ", after: " at most" },
+      [8, 8 + quote.length],
+    ],
+    [
+      "a duplicated quote matches where the most context is left",
+      "we may retry 3 times at first, but it will retry 3 times at most",
+      { quote, before: "it will ", after: " at most" },
+      [43, 43 + quote.length],
+    ],
+    [
+      "an anchor with no context matches the first place its quote is",
+      text,
+      { quote, before: "", after: "" },
+      [0, quote.length],
+    ],
+  ])("SC28: %s", async (_name, fullText, anchor, range) => {
+    const { findQuote } = await loadAnchor();
+    expect(findQuote(fullText, anchor)).toEqual(range);
   });
 
   test("SC29: the words around a quote stop at 32 characters and at the ends of the text", async () => {

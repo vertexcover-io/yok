@@ -398,6 +398,92 @@ describe("viewer in a browser", () => {
     );
   }, 60000);
 
+  test("the composer's To switch starts on Agent; Team changes the placeholder, the one send button and the border; ⌘↵ sends to the picked audience; and the delete kind is locked to Agent", async () => {
+    await page.goto(`${url}#artifacts/design.md`);
+    await until("!!document.querySelector('#docRoot')");
+    await ensureCommentMode();
+    const compose = async (kind: string, words: string): Promise<void> => {
+      await selectText(false, words);
+      await until(barShown);
+      await page.click(`#selbar button[data-kind=${kind}]`);
+    };
+    const option = (name: string) => page.locator("#composerAudience").getByRole("radio", { name });
+    const checked = async () => [
+      await option("Agent").isChecked(),
+      await option("Team").isChecked(),
+    ];
+    type Shown = Readonly<{
+      placeholder: string;
+      send: string;
+      batch: boolean;
+      border: string;
+      sendColor: string;
+      agentColor: string;
+    }>;
+    const shown = async (): Promise<Shown> =>
+      (await evaluate(`(() => {
+        const send = document.querySelector('#sendNowBtn');
+        const agent = document.querySelector('#composerAudience input[value=agent] + span');
+        return {
+          placeholder: document.querySelector('#composerText').placeholder,
+          send: send.textContent,
+          batch: !document.querySelector('#batchBtn').hidden,
+          border: getComputedStyle(document.querySelector('#composer')).borderTopColor,
+          sendColor: getComputedStyle(send).backgroundColor,
+          agentColor: getComputedStyle(agent).color,
+        };
+      })()`)) as Shown;
+
+    await compose("comment", "Start small");
+    expect(await checked()).toEqual([true, false]);
+    const forAgent = await shown();
+    expect(forAgent).toMatchObject({
+      placeholder: "Ask or tell the agent…",
+      send: "Send ⌘↵",
+      batch: true,
+    });
+    expect([forAgent.border, forAgent.sendColor]).toEqual([
+      forAgent.agentColor,
+      forAgent.agentColor,
+    ]);
+
+    await option("Team").click();
+    expect(await checked()).toEqual([false, true]);
+    const forTeam = await shown();
+    expect(forTeam).toMatchObject({
+      placeholder: "Note for teammates. The agent won't see this.",
+      send: "Post for team ⌘↵",
+      batch: false,
+    });
+    expect(forTeam.border).not.toBe(forAgent.border);
+    expect(forTeam.sendColor).not.toBe(forAgent.sendColor);
+    expect(await page.locator("#composer button[type=submit]:visible").count()).toBe(1);
+
+    await page.fill("#composerText", "For the team only");
+    await page.keyboard.press("Control+Enter");
+    await until("document.querySelector('#humanCount').textContent === '1'");
+
+    await compose("comment", "one file per run");
+    expect(await checked()).toEqual([true, false]);
+    await page.fill("#composerText", "For the agent only");
+    await page.keyboard.press("Control+Enter");
+    await until("document.querySelector('#agentCount').textContent === '1'");
+    const stored = (await (await fetch(`${viewer.origin}/runs/r1/comments`)).json()) as {
+      comments: { text: string; audience: string }[];
+    };
+    expect(stored.comments.map((c) => [c.text, c.audience])).toEqual([
+      ["For the team only", "team"],
+      ["For the agent only", "agent"],
+    ]);
+
+    await compose("delete", "A second sentence");
+    expect(await checked()).toEqual([true, false]);
+    expect(await option("Team").isDisabled()).toBe(true);
+    expect(await evaluate("document.querySelector('#composerText').placeholder")).toBe(
+      "Why? (optional)",
+    );
+  }, 60000);
+
   test("SC324 (SC34): a reply sent by the agent from another process and an edit by the agent appear without a reload", async () => {
     const anchor = {
       quote: "one file per run",
@@ -1263,10 +1349,12 @@ describe("asking after the run in a browser", () => {
     );
   }, 60000);
 
-  test("SC9517: a finished Codex run's page leaves Comment to agent on, and a question sent there is asked of Codex and answered", async () => {
+  test("SC9517: a finished Codex run's page leaves the composer's Agent option on and picked, and a question sent there is asked of Codex and answered", async () => {
     await openComposer("codex-run");
     expect(await evaluate("document.querySelector('#composerAgentOff').hidden")).toBe(true);
-    expect(await evaluate("document.querySelector('#sendNowBtn').disabled")).toBe(false);
+    const toAgent = page.locator("#composerAudience").getByRole("radio", { name: "Agent" });
+    expect(await toAgent.isEnabled()).toBe(true);
+    expect(await toAgent.isChecked()).toBe(true);
 
     await page.fill("#composerText", "And on Codex?");
     await page.click("#sendNowBtn");
@@ -3637,6 +3725,7 @@ describe("PR tab in a browser", () => {
         prThread({
           id: "PRRT_OLD",
           originalCommit: H0,
+          outdated: true,
           comments: [prComment("41", "Old remark.", 300)],
         }),
       ],
@@ -3747,7 +3836,7 @@ describe("PR tab in a browser", () => {
     expect(dialogs).toBe(0);
   }, 30000);
 
-  test("SC9209: Refresh reads GitHub again and never polls, and a thread on the old head moves to Outdated", async () => {
+  test("SC9209: Refresh reads GitHub again and never polls; after a new head a thread stays under its lines while GitHub calls it current, and moves to Outdated once GitHub says so", async () => {
     const source = threadsOrigin;
     if (source === null) throw new Error("no threads origin");
     discussion = { threads: [rangeThread()], comments: [], reviews: [] };
@@ -3768,8 +3857,15 @@ describe("PR tab in a browser", () => {
     prs = prs.map((pr) => (pr.url === THREADS_URL ? { ...pr, head: newHead } : pr));
 
     await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
-    await until("document.querySelector('.pr-panel details.outdated') !== null");
+    await diffBox("src/b.ts").waitFor();
+    await cardIn("annotation-additions-20").waitFor();
     expect(discussionReads).toBe(2);
+    expect(await humansCount().textContent()).toBe("1");
+    expect(await page.locator(".pr-panel details.outdated").count()).toBe(0);
+
+    discussion = { ...discussion, threads: [prThread({ line: null, outdated: true })] };
+    await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+    await until("document.querySelector('.pr-panel details.outdated') !== null");
     expect(await page.locator(".diffbox [data-annotation-slot] .card.thread").count()).toBe(0);
     expect(await humansCount().textContent()).toBe("0");
     const outdated = page.locator(".pr-panel details.outdated");
@@ -4439,7 +4535,7 @@ describe("posting on the PR tab in a browser", () => {
     expect(followUps).toHaveLength(1);
   }, 60000);
 
-  test("SC9417: on an unattended going run, asking and commenting to the agent are off with the reason, and team and GitHub comments work", async () => {
+  test("SC9417: on an unattended going run, asking and commenting to the agent are off with the reason, the composer opens on Team with its Agent option struck out, and team and GitHub comments work", async () => {
     seedGitHub();
     await openTab("quiet");
     await lineNumber(20).waitFor();
@@ -4461,16 +4557,25 @@ describe("posting on the PR tab in a browser", () => {
     await selectText(false, "Start small");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
-    expect(await evaluate("document.querySelector('#sendNowBtn').disabled")).toBe(true);
-    expect(await evaluate("document.querySelector('#batchBtn').disabled")).toBe(true);
-    expect(await evaluate("document.querySelector('#sendTeamBtn').disabled")).toBe(false);
-    expect(await evaluate("document.querySelector('#composerAgentOff').hidden")).toBe(false);
-    expect(await evaluate("document.querySelector('#composerAgentOff').textContent")).toBe(
-      AGENT_OFF,
+    const option = (name: string) => page.locator("#composerAudience").getByRole("radio", { name });
+    expect(await option("Agent").isDisabled()).toBe(true);
+    const struck = page.locator("#composerAudience label", { hasText: "Agent" });
+    expect(await struck.getAttribute("title")).toBe(AGENT_OFF);
+    expect(
+      await struck.locator("span").evaluate((el) => getComputedStyle(el).textDecorationLine),
+    ).toBe("line-through");
+    expect(await option("Team").isChecked()).toBe(true);
+    const why = page.locator("#composerAgentOff");
+    expect(await why.isVisible()).toBe(true);
+    expect(await why.locator("svg").count()).toBe(1);
+    expect((await why.textContent())?.trim()).toBe(
+      "The agent isn't taking comments: its interaction policy is off",
     );
+    expect(await page.locator("#batchBtn").isHidden()).toBe(true);
+    expect(await page.locator("#sendNowBtn").textContent()).toBe("Post for team ⌘↵");
 
     await page.fill("#composerText", "Looks right");
-    await page.click("#sendTeamBtn");
+    await page.keyboard.press("Control+Enter");
     await until(
       "document.querySelector('#threadsTabs [data-tab=humans]').getAttribute('aria-selected') === 'true'",
     );
@@ -4613,12 +4718,17 @@ describe("posting on the PR tab in a browser", () => {
     expect(await card("Is it tested?").textContent()).toBe("You");
   }, 60000);
 
-  // Last in the suite: it pushes a new head to feat in the origin every test here reads.
-  test("SC9418: after a new head commit, a question leaves the diff for the Agent tab's Outdated with the code as asked", async () => {
+  // Last in the suite: it pushes new heads to feat in the origin every test here reads.
+  test("SC9418: a question stays under its lines after a commit that leaves them alone, a whole-file question stays above its file, and a commit that changes the lines moves the first to the Agent tab's Outdated with the code as asked", async () => {
     seedGitHub();
     const { id: prRow } = (await storage.artifacts.list("asking")).find(
       (row) => row.type === "pull-request",
     ) ?? { id: null };
+    const snippet = git(alpha.source, "show", `${featSha}:src/a.ts`)
+      .split("\n")
+      .slice(17, 20)
+      .join("\n");
+    const at = { repo: "alpha", path: "src/a.ts", commit: featSha };
     await storage.comments.add(
       "asking",
       [
@@ -4627,15 +4737,14 @@ describe("posting on the PR tab in a browser", () => {
           audience: "agent",
           kind: "comment",
           text: "Is this needed?",
-          anchor: {
-            repo: "alpha",
-            path: "src/a.ts",
-            side: "new",
-            startLine: 18,
-            endLine: 20,
-            commit: featSha,
-            snippet: "export const line20 = 2000;",
-          },
+          anchor: { ...at, side: "new", startLine: 18, endLine: 20, snippet },
+        },
+        {
+          artifactId: prRow,
+          audience: "agent",
+          kind: "global",
+          text: "Who owns this?",
+          anchor: at,
         },
       ],
       { runState: "finished" },
@@ -4644,30 +4753,54 @@ describe("posting on the PR tab in a browser", () => {
     const onLine = aTs().locator('[slot="annotation-additions-20"] .card.thread.agent', {
       hasText: "Is this needed?",
     });
+    const onFile = page.locator(".file-threads .card.thread.agent", { hasText: "Who owns this?" });
     await onLine.waitFor();
+    await onFile.waitFor();
 
-    git(alpha.source, "checkout", "-q", "feat");
-    writeTree(alpha.source, { "src/b.ts": "export const b = 1;\n" });
-    git(alpha.source, "add", ".");
-    git(alpha.source, "commit", "-qm", "more");
-    git(alpha.source, "push", "-q", alpha.bare, "feat");
-    const state = JSON.parse(readFileSync(join(shim, "state.json"), "utf8"));
-    state.pr.headRefOid = git(alpha.source, "rev-parse", "HEAD");
-    writeFileSync(join(shim, "state.json"), JSON.stringify(state));
+    const pushHead = (files: Readonly<Record<string, string>>) => {
+      git(alpha.source, "checkout", "-q", "feat");
+      writeTree(alpha.source, files);
+      git(alpha.source, "add", ".");
+      git(alpha.source, "commit", "-qm", "more");
+      git(alpha.source, "push", "-q", alpha.bare, "feat");
+      const state = JSON.parse(readFileSync(join(shim, "state.json"), "utf8"));
+      state.pr.headRefOid = git(alpha.source, "rev-parse", "HEAD");
+      writeFileSync(join(shim, "state.json"), JSON.stringify(state));
+    };
+    const refresh = () => page.locator(".pr-bar button", { hasText: "Refresh" }).click();
 
-    await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
-    await until("document.querySelector('.pr-panel [data-tab=agent] .count')?.textContent === '0'");
-    expect(await page.locator(".diffbox .card.thread.agent").count()).toBe(0);
-    expect(await agentTab().locator(".count").textContent()).toBe("0");
+    pushHead({ "src/b.ts": "export const b = 1;\n" });
+    await refresh();
+    await page
+      .locator(".diffbox")
+      .filter({ has: page.locator('[data-title] bdi:text-is("src/b.ts")') })
+      .waitFor();
+    await onLine.waitFor();
+    await onFile.waitFor();
     await agentTab().click();
     const outdated = page.locator(".pr-panel details.outdated");
-    const asking = (await storage.comments.list("asking")).length;
-    expect(await outdated.locator("summary").textContent()).toBe(`Outdated (${asking})`);
+    const outdatedCard = outdated.locator(".card.thread.agent", { hasText: "Is this needed?" });
+    expect(await outdatedCard.count()).toBe(0);
+
+    const edited = git(alpha.source, "show", `${featSha}:src/a.ts`).replace(
+      "line20 = 2000",
+      "line20 = 3",
+    );
+    pushHead({ "src/a.ts": `${edited}\n` });
+    await refresh();
+    await until(
+      "!document.querySelector('.diffbox [slot=\"annotation-additions-20\"] .card.thread.agent')",
+    );
+    await onFile.waitFor();
+    await agentTab().click();
     await outdated.locator("summary").click();
-    const asked = outdated.locator(".card.thread.agent", { hasText: "Is this needed?" });
-    expect(await asked.locator(".card-head").textContent()).toBe(
+    await outdatedCard.waitFor();
+    expect(await outdatedCard.locator(".card-head").textContent()).toBe(
       `src/a.ts:18-20 · commit ${featSha.slice(0, 7)}`,
     );
-    expect(await asked.locator(".snippet").textContent()).toBe("export const line20 = 2000;");
+    expect(await outdatedCard.locator(".snippet").textContent()).toBe(snippet);
+    expect(
+      await outdated.locator(".card.thread.agent", { hasText: "Who owns this?" }).count(),
+    ).toBe(0);
   }, 60000);
 });

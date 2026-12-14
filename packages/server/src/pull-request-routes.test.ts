@@ -13,7 +13,7 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { emitRunEvent, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
-import { memoryStorage } from "@yok/sdk/internal";
+import { appendRunEvent, memoryStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import type { Vars } from "./api.ts";
 import {
@@ -86,6 +86,31 @@ const buildApp = (
 
 const ALPHA_URL = "https://github.com/o/alpha/pull/3";
 
+const pullRequestRow = async (storage: IStorage, runId: string, repo: string) => {
+  const row = (await storage.artifacts.list(runId)).findLast(
+    (r) => r.type === "pull-request" && r.name === repo,
+  );
+  if (row === undefined) throw new Error(`no pull-request row for ${repo}`);
+  return row;
+};
+
+// Stores COMMITS on REPO's newest pull-request row, as the PR tab's first show does.
+const pinCommits = async (
+  storage: IStorage,
+  run: Readonly<{ id: string; cwd: string; name: string }>,
+  repo: string,
+  commits: Readonly<{ mergeBase: string; head: string }>,
+): Promise<void> => {
+  const { id } = await pullRequestRow(storage, run.id, repo);
+  const event = {
+    type: "artifact.updated",
+    source: "viewer",
+    payload: { artifactId: id, metadata: commits },
+  };
+  const pinned = await appendRunEvent(storage, run, event);
+  if (!pinned.ok) throw new Error(pinned.error);
+};
+
 const alphaPr = (head: string): PullRequest => ({
   repo: "o/alpha",
   number: 3,
@@ -109,6 +134,7 @@ type Shown = Readonly<{
   patch: string;
   files: readonly { path: string; oldPath: string | null; additions: number; deletions: number }[];
   checkout: boolean;
+  unchangedQuestions: readonly string[];
 }>;
 
 // SC9107's setup: run r-1 over a clone of a local origin, with alpha's pull request at feat's head.
@@ -124,11 +150,12 @@ const pinnedSetup = async () => {
     return (await res.json()) as Shown;
   };
   const pins = async () =>
-    (await storage.runs.readEvents("r-1")).filter((event) => event.type === "pull-request.pinned");
+    (await storage.runs.readEvents("r-1")).filter((event) => event.type === "artifact.updated");
+  const stored = async () => (await pullRequestRow(storage, "r-1", "alpha")).metadata;
   const setHead = (head: string) => {
     prs = [alphaPr(head)];
   };
-  return { origin, storage, app, show, pins, setHead };
+  return { origin, storage, app, show, pins, stored, setHead };
 };
 
 describe("parseNumstat", () => {
@@ -227,8 +254,8 @@ describe("GET /runs/:id/pull-requests", () => {
 });
 
 describe("GET /runs/:id/pull-requests/:repo", () => {
-  test("SC9107: the first show pins merge base and head once, a new head moves the pin, and a merge keeps the diff", async () => {
-    const { origin, storage, show, pins, setHead } = await pinnedSetup();
+  test("SC9107: the first show stores merge base and head on the pull request's artifacts row with one artifact.updated event, the same head writes nothing, a new head replaces them, and a merge keeps the diff", async () => {
+    const { origin, show, pins, stored, setHead } = await pinnedSetup();
 
     const first = await show();
     expect(first.checkout).toBe(true);
@@ -244,15 +271,15 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(first.descriptionHtml).toMatch(/<h1[^>]*>Plan<\/h1>/);
     expect(first.descriptionHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(first.descriptionHtml).not.toContain("<script>");
-    expect(await pins()).toHaveLength(1);
-    expect((await storage.runs.readState("r-1"))?.pullRequestPins?.alpha).toEqual({
-      url: ALPHA_URL,
-      mergeBase: origin.mainSha,
-      head: origin.featSha,
-    });
+    const commits = { mergeBase: origin.mainSha, head: origin.featSha };
+    expect((await pins()).map((event) => event.payload)).toEqual([
+      { artifactId: expect.stringMatching(/^a[0-9a-f]{16}$/), metadata: commits },
+    ]);
+    expect(await stored()).toEqual(commits);
 
     await show();
     expect(await pins()).toHaveLength(1);
+    expect(await stored()).toEqual(commits);
 
     git(origin.source, "checkout", "-q", "feat");
     writeTree(origin.source, { "src/b.ts": "export const b = 1;\n" });
@@ -263,6 +290,7 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     setHead(newHead);
     const moved = await show();
     expect(await pins()).toHaveLength(2);
+    expect(await stored()).toEqual({ mergeBase: origin.mainSha, head: newHead });
     expect(moved.head).toBe(newHead);
     expect(moved.patch).toContain("+export const b = 1;");
 
@@ -297,8 +325,69 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(shown.patch).not.toContain("later.md");
   });
 
-  test("SC9108: a new head that cannot be fetched keeps the old pin and diff", async () => {
-    const { origin, show, pins, setHead } = await pinnedSetup();
+  test("the view names the questions asked on an earlier commit whose code reads the same now: lines a push left alone on either side, and a whole file still in the diff; changed lines and a file outside the diff are left out", async () => {
+    const { origin, storage, show, setHead } = await pinnedSetup();
+    await show();
+    const { id: artifactId } = await pullRequestRow(storage, "r-1", "alpha");
+    const at = { repo: "alpha", commit: origin.featSha } as const;
+    const linesAt = (commit: string, path: string, startLine: number, endLine: number) =>
+      git(origin.source, "show", `${commit}:${path}`)
+        .split("\n")
+        .slice(startLine - 1, endLine)
+        .join("\n");
+    const onLines = (text: string, side: "old" | "new", startLine: number, endLine: number) => {
+      const commit = side === "new" ? origin.featSha : origin.mainSha;
+      const snippet = linesAt(commit, "src/a.ts", startLine, endLine);
+      const anchor = { ...at, path: "src/a.ts", side, startLine, endLine, snippet };
+      return { artifactId, audience: "agent", kind: "comment", text, anchor } as const;
+    };
+    const onFile = (text: string, path: string) =>
+      ({ artifactId, audience: "agent", kind: "global", text, anchor: { ...at, path } }) as const;
+    const asked = await storage.comments.add(
+      "r-1",
+      [
+        onLines("new lines 18 to 20", "new", 18, 20),
+        onLines("new lines 2 to 3", "new", 2, 3),
+        onLines("old lines 19 to 20", "old", 19, 20),
+        onFile("the whole of a.ts", "src/a.ts"),
+        onFile("the whole of the readme", "README.md"),
+      ],
+      { runState: "running" },
+    );
+    const texts = (ids: readonly string[]) =>
+      asked.filter((c) => ids.includes(c.id)).map((c) => c.text);
+    expect((await show()).unchangedQuestions).toEqual([]);
+
+    const push = (files: Readonly<Record<string, string>>) => {
+      git(origin.source, "checkout", "-q", "feat");
+      writeTree(origin.source, files);
+      git(origin.source, "add", ".");
+      git(origin.source, "commit", "-qm", "more");
+      git(origin.source, "push", "-q", origin.bare, "feat");
+      setHead(git(origin.source, "rev-parse", "HEAD"));
+    };
+    push({ "src/b.ts": "export const b = 1;\n" });
+    expect(texts((await show()).unchangedQuestions)).toEqual([
+      "new lines 18 to 20",
+      "new lines 2 to 3",
+      "old lines 19 to 20",
+      "the whole of a.ts",
+    ]);
+
+    const edited = linesAt(origin.featSha, "src/a.ts", 1, 41).replace(
+      "line20 = 2000",
+      "line20 = 3",
+    );
+    push({ "src/a.ts": `${edited}\n` });
+    expect(texts((await show()).unchangedQuestions)).toEqual([
+      "new lines 2 to 3",
+      "old lines 19 to 20",
+      "the whole of a.ts",
+    ]);
+  });
+
+  test("SC9108: a new head that cannot be fetched logs no event and keeps the row's stored commits and the diff", async () => {
+    const { origin, show, pins, stored, setHead } = await pinnedSetup();
     const first = await show();
 
     setHead("f".repeat(40));
@@ -307,6 +396,7 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(again.head).toBe(origin.featSha);
     expect(again.patch).toBe(first.patch);
     expect(await pins()).toHaveLength(1);
+    expect(await stored()).toEqual({ mergeBase: origin.mainSha, head: origin.featSha });
   });
 
   test("SC9109: with the checkout gone, the reply has the description, the pinned merge base and no diff", async () => {
@@ -436,16 +526,8 @@ describe("GET /runs/:id/pull-requests/:repo/threads", () => {
       ["alpha", ALPHA_URL],
     ]);
     if (options.pin !== false) {
-      const pinned = await emitRunEvent(
-        { id: "r-1", cwd, name: "r-1" },
-        {
-          type: "pull-request.pinned",
-          source: "viewer",
-          payload: { repo: "alpha", url: ALPHA_URL, mergeBase: H1, head: H2 },
-        },
-        storage,
-      );
-      if (!pinned.ok) throw new Error(pinned.error);
+      const run = { id: "r-1", cwd, name: "r-1" };
+      await pinCommits(storage, run, "alpha", { mergeBase: H1, head: H2 });
     }
     let reads = 0;
     const app = buildApp(storage, () =>
@@ -462,11 +544,12 @@ describe("GET /runs/:id/pull-requests/:repo/threads", () => {
     return { storage, cwd, get, commentEvents, reads: () => reads };
   };
 
-  test("SC9205: marks Outdated against the pinned head, escapes raw HTML, drops wrapper reviews, and refuses Bitbucket and an unpinned PR without reading GitHub", async () => {
+  test("SC9205: keeps GitHub's own word on which threads are outdated, whatever commit they were made on, escapes raw HTML, drops wrapper reviews, and refuses Bitbucket and an unpinned PR without reading GitHub", async () => {
     const discussion: PRDiscussion = {
       threads: [
         thread({ id: "PRRT_NOW", originalCommit: H2 }),
-        thread({ id: "PRRT_OLD", originalCommit: H1, comments: [comment("31")] }),
+        thread({ id: "PRRT_KEPT", originalCommit: H1, comments: [comment("31")] }),
+        thread({ id: "PRRT_OLD", originalCommit: H2, outdated: true, comments: [comment("41")] }),
       ],
       comments: [comment("IC_1", "**bold** <script>alert(1)</script>")],
       reviews: [review("PRR_1", "COMMENTED", ""), review("PRR_2", "APPROVED", "")],
@@ -477,6 +560,7 @@ describe("GET /runs/:id/pull-requests/:repo/threads", () => {
     const body = (await res.json()) as ThreadsBody;
     expect(body.threads.map(({ id, outdated }) => ({ id, outdated }))).toEqual([
       { id: "PRRT_NOW", outdated: false },
+      { id: "PRRT_KEPT", outdated: false },
       { id: "PRRT_OLD", outdated: true },
     ]);
     const html = body.comments[0]?.html ?? "";
@@ -738,16 +822,7 @@ describe("posting to GitHub", () => {
       { app: folder },
       [["app", PR_URL]],
     );
-    const pinned = await emitRunEvent(
-      { id: "r1", cwd, name: "r1" },
-      {
-        type: "pull-request.pinned",
-        source: "viewer",
-        payload: { repo: "app", url: PR_URL, mergeBase: H1, head: H2 },
-      },
-      storage,
-    );
-    if (!pinned.ok) throw new Error(pinned.error);
+    await pinCommits(storage, { id: "r1", cwd, name: "r1" }, "app", { mergeBase: H1, head: H2 });
     const calls: string[] = [];
     const exec: Exec = async (_command, args) => {
       const joined = args.join(" ");

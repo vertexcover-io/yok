@@ -207,9 +207,11 @@ describe("initializeRun", () => {
     expect(result.value.state.notification).toBeUndefined();
   });
 
-  test("SC8: seeds activeSessions with the session yok run launched", async () => {
+  test("SC8: seeds activeSessions with the session yok run launched, without the mode its link names", async () => {
     const session = { agent: "claude", sessionId: "s1" } as const;
-    const { init, storage, run } = await savedRun({ sessions: [session] });
+    const { init, storage, run } = await savedRun({
+      sessions: [{ ...session, mode: "workflow" }],
+    });
 
     const result = await init("fix-login");
 

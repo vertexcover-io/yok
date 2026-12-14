@@ -7,6 +7,7 @@ import {
   AgentStateSchema,
   type ArtifactRef,
   ArtifactRefSchema,
+  ArtifactUpdateSchema,
   AskedQuestionSchema,
   type Blocker,
   BlockerSchema,
@@ -23,7 +24,6 @@ import {
   type NodeRun,
   NodeTypeSchema,
   NonEmptyStringSchema,
-  PullRequestPinSchema,
   pickTierModel,
   type ResolvedTiers,
   type Result,
@@ -205,17 +205,6 @@ export const SessionReplacedEvent = z.object({
     previousSessionId: NonEmptyStringSchema,
     sessionId: NonEmptyStringSchema,
   }),
-});
-
-// The server asked a finished run's first question in a headless call of the run's own agent
-// type, which opened this session.
-const QuestionAgentStartedEvent = z.object({
-  payload: z.strictObject({ agent: AgentTypeSchema, sessionId: NonEmptyStringSchema }),
-});
-
-// The question agent's newest session would not resume, so a call went on in this new one.
-const QuestionAgentSessionAddedEvent = z.object({
-  payload: z.strictObject({ sessionId: NonEmptyStringSchema }),
 });
 
 // next asks for the model a stage's tier maps to; node is the stage's path (nodePath).
@@ -643,10 +632,9 @@ export const PolicyAppliedEvent = z.object({
   }),
 });
 
-// The run page pinned the commits its PR tab diffs for one repository's pull request.
-const PullRequestPinnedEvent = z.object({
-  payload: PullRequestPinSchema.extend({ repo: SlugSchema }),
-});
+// The server changed an artifacts row's metadata, such as the commits a pull request's PR tab
+// diffs. The store copies it onto the row in the write that stores the event.
+const ArtifactUpdatedEvent = z.object({ payload: ArtifactUpdateSchema });
 
 const catalog: Readonly<Record<string, z.ZodType>> = {
   "workflow.started": WorkflowStartedEvent,
@@ -695,8 +683,6 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "agent.stuck": AgentStuckEvent,
   "agent.input.unreachable": AgentInputUnreachableEvent,
   "agent.resumed": AgentResumedEvent,
-  "question-agent.started": QuestionAgentStartedEvent,
-  "question-agent.session-added": QuestionAgentSessionAddedEvent,
   "subscriber.called": SubscriberCalledEvent,
   "notification.thread.started": NotificationThreadStartedEvent,
   "custom.state.updated": CustomStateUpdatedEvent,
@@ -705,7 +691,7 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "artifact.comment.replied": CommentRepliedEvent,
   "artifact.approval.requested": ApprovalRequestedEvent,
   "policy.applied": PolicyAppliedEvent,
-  "pull-request.pinned": PullRequestPinnedEvent,
+  "artifact.updated": ArtifactUpdatedEvent,
 };
 
 // An event before the emitter fills runId, ts and (when not given) id. Built from the shape,
@@ -1055,21 +1041,6 @@ const onSessionReplaced: EventHandler = (state, event) => {
   return { ...state, activeSessions };
 };
 
-const onQuestionAgentStarted: EventHandler = (state, event) => {
-  const parsed = QuestionAgentStartedEvent.safeParse(event);
-  if (!parsed.success) return state;
-  const { agent, sessionId } = parsed.data.payload;
-  return { ...state, questionAgent: { agent, sessionIds: [sessionId] } };
-};
-
-const onQuestionAgentSessionAdded: EventHandler = (state, event) => {
-  const parsed = QuestionAgentSessionAddedEvent.safeParse(event);
-  const { questionAgent } = state;
-  if (!parsed.success || questionAgent === undefined) return state;
-  const sessionIds = [...questionAgent.sessionIds, parsed.data.payload.sessionId];
-  return { ...state, questionAgent: { ...questionAgent, sessionIds } };
-};
-
 const onThreadStarted: EventHandler = (state, event) => {
   const parsed = NotificationThreadStartedEvent.safeParse(event);
   if (!parsed.success) return state;
@@ -1096,13 +1067,6 @@ const onPolicyApplied: EventHandler = (state, event) => {
   const approved = state.autoApproved ?? [];
   if (effect !== "auto-approved" || path === undefined || approved.includes(path)) return state;
   return { ...state, autoApproved: [...approved, path] };
-};
-
-const onPullRequestPinned: EventHandler = (state, event) => {
-  const parsed = PullRequestPinnedEvent.safeParse(event);
-  if (!parsed.success) return state;
-  const { repo, ...pin } = parsed.data.payload;
-  return { ...state, pullRequestPins: { ...state.pullRequestPins, [repo]: pin } };
 };
 
 const onApprovalRequested: EventHandler = (state, event) => {
@@ -1264,12 +1228,9 @@ export const builtInHandlers: EventHandlers = {
   "workspace.repository.removed": onRepositoryRemoved,
   "hooks.stop.called": onStopCalled,
   "workflow.session.replaced": onSessionReplaced,
-  "question-agent.started": onQuestionAgentStarted,
-  "question-agent.session-added": onQuestionAgentSessionAdded,
   "notification.thread.started": onThreadStarted,
   "custom.state.updated": onCustomStateUpdated,
   "artifact.comment.added": onCommentAdded,
   "artifact.approval.requested": onApprovalRequested,
   "policy.applied": onPolicyApplied,
-  "pull-request.pinned": onPullRequestPinned,
 };

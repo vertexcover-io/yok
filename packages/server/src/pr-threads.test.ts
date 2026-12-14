@@ -55,7 +55,7 @@ const range = thread({
     comment("13", hoursBefore(2)),
   ],
 });
-const lineNine = thread({ id: "NINE", originalLine: 9 });
+const lineNine = thread({ id: "NINE", line: 9, originalLine: 9 });
 const onFile = thread({ id: "FILE", path: "b.ts", onFile: true, line: null, originalLine: null });
 const outdated = thread({ id: "OLD", outdated: true });
 const conversation = comment("IC_1", hoursBefore(3));
@@ -76,6 +76,16 @@ describe("placing a PR's threads", () => {
     expect(placed.outdated.map((item) => item.id)).toEqual(["OLD"]);
     expect(placed.overall.map((item) => item.id)).toEqual(["PRR_1", "IC_1"]);
     expect(countHumans(placed)).toBe(5);
+  });
+
+  test("a current thread GitHub moved down three lines is placed and labelled at its lines now, and an outdated one keeps the lines it was made on", () => {
+    const moved = thread({ id: "MOVED", line: 8, startLine: 3, originalLine: 5 });
+    const gone = thread({ id: "GONE", line: null, startLine: 3, originalLine: 5, outdated: true });
+    expect(rangeLabel(moved)).toBe("Lines 6–8");
+    expect(placeLabel(moved)).toBe("a.ts:6-8");
+    expect(placeLabel(gone)).toBe("a.ts:3-5");
+    const placed = placeThreads({ ...body, threads: [lineNine, moved] });
+    expect(placed.lines.get("a.ts")?.map((item) => item.id)).toEqual(["MOVED", "NINE"]);
   });
 
   test("SC9204: a range gets a label and its place, one line gets none, a file thread reads whole file, and replies show their count and last time", () => {
@@ -122,11 +132,13 @@ describe("placeQuestions", () => {
     thread: [{ by: "user", text: id, at: NOW.toISOString() }],
   });
 
-  test("SC9404: a question on the head is current under its lines or above its file, one on an older commit is outdated, and other repositories, team and artifact comments are left out", () => {
+  test("SC9404: a question on the head, or on an older commit whose code the server found unchanged, is current under its lines or above its file; any other on an older commit is outdated; other repositories, team and artifact comments are left out", () => {
     const q1 = ask("q1", { path: "src/a.ts", commit: H });
     const q2 = ask("q2", { path: "src/b.ts", commit: H, lines: false });
     const q3 = ask("q3", { path: "src/a.ts", commit: G });
     const q4 = ask("q4", { repo: "web", path: "src/a.ts", commit: H });
+    const q5 = ask("q5", { path: "src/a.ts", commit: G });
+    const q6 = ask("q6", { path: "src/c.ts", commit: G, lines: false });
     const team: YokComment = { ...q1, id: "t1", audience: "team" };
     const artifact: YokComment = {
       ...q1,
@@ -134,14 +146,20 @@ describe("placeQuestions", () => {
       anchor: { quote: "q", before: "", after: "" },
     };
 
-    const placed = placeQuestions([q1, q2, q3, q4, team, artifact], "app", H);
+    const asked = [q1, q2, q3, q4, q5, q6, team, artifact];
+    const placed = placeQuestions(asked, {
+      repo: "app",
+      head: H,
+      unchanged: new Set(["q5", "q6"]),
+    });
 
-    expect(placed.current.map((q) => q.id)).toEqual(["q1", "q2"]);
+    expect(placed.current.map((q) => q.id)).toEqual(["q1", "q2", "q5", "q6"]);
     expect([...placed.lines].map(([path, qs]) => [path, qs.map((q) => q.id)])).toEqual([
-      ["src/a.ts", ["q1"]],
+      ["src/a.ts", ["q1", "q5"]],
     ]);
     expect([...placed.files].map(([path, qs]) => [path, qs.map((q) => q.id)])).toEqual([
       ["src/b.ts", ["q2"]],
+      ["src/c.ts", ["q6"]],
     ]);
     expect(placed.outdated.map((q) => q.id)).toEqual(["q3"]);
   });

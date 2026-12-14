@@ -9,6 +9,7 @@ describe("findSessionAgent", () => {
     { agent: "codex" as const, sessionId: "x1" },
     { agent: "pi" as const, sessionId: "p1" },
     { agent: "opencode" as const, sessionId: "o1" },
+    { agent: "claude" as const, sessionId: "q1", mode: "chat" as const },
   ];
 
   test.each([
@@ -17,6 +18,7 @@ describe("findSessionAgent", () => {
     ["a linked pi session", "p1", "pi"],
     ["an unlinked session", "nope", undefined],
     ["a session whose agent has no provider", "o1", undefined],
+    ["a chat session, which is not a workflow session", "q1", undefined],
   ] as const)("%s gives %p", (_label, sessionId, agent) => {
     expect(findSessionAgent(sessions, sessionId)).toBe(agent);
   });

@@ -54,6 +54,7 @@ import {
   resolvePolicies,
   resolveTiers,
   selfArgv,
+  workflowSessions,
   writeShim,
 } from "@yok/sdk/internal";
 import type { Context } from "hono";
@@ -514,7 +515,7 @@ const relaunchRun = async (
     const message = `run ${run.name ?? id} belongs to ${owner}; only ${owner} can resume or retry it`;
     return errorResponse(c, 403, "forbidden", message);
   }
-  const linked = run.sessions.at(-1);
+  const linked = workflowSessions(run.sessions).at(-1);
   if (run.name === null || run.terminal === null || linked === undefined) {
     return conflict(c, `run ${id} never started its agent session; start it again with yok run`);
   }

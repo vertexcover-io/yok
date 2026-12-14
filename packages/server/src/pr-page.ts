@@ -327,8 +327,8 @@ const postThread = async (tab: Tab, place: CodePlace, body: string): Promise<str
   return failed;
 };
 
-// The question keeps the head it was asked on, so a later commit makes it outdated, and the code
-// as it read then.
+// The question keeps the head it was asked on and the code as it read then, so a later commit that
+// changes those lines makes it outdated.
 const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> => {
   const at = { repo: tab.entry.repo, path: place.path, commit: tab.shown.head };
   const anchor =
@@ -558,8 +558,8 @@ const panelButton = (
   return button;
 };
 
-// Refresh draws the PR again the way the picker does, so a new head is pinned before its threads
-// are read and those made on the old head move to Outdated.
+// Refresh draws the PR again the way the picker does, so a new head is stored before its threads
+// are read, and a question whose code that head changed moves to Outdated.
 const refreshButton = (tab: Tab, entries: readonly PullRequestEntry[]): HTMLButtonElement => {
   const button = el("button", "btn", "Refresh");
   button.type = "button";
@@ -619,6 +619,7 @@ const showPullRequest = async (
     runId,
     repo: entry.repo,
     head: shown.head,
+    unchanged: new Set(shown.unchangedQuestions),
     root,
     toggle: iconButton("comments", "Hide comments in code"),
     openFile: (path) => setOpen(tab, path, true),

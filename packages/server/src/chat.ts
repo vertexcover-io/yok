@@ -23,7 +23,7 @@ import {
 export const FOLDER_GONE = "asking after the run is off: this run's folder is gone";
 export const NO_ANSWER = "no answer was given";
 const ASK_TIMEOUT_MS = 10 * 60 * 1000;
-const SOURCE = "question-agent";
+const SOURCE = "chat";
 
 // The agent is told to answer only. Nothing else holds it to that: the call runs with the run's
 // own permission mode and env.
@@ -74,7 +74,7 @@ type Deps = Pick<DeliveryDeps, "storage" | "log">;
 const logEvent = async (run: RunRef, input: EmitInput, deps: Deps): Promise<void> => {
   const logged = await appendRunEvent(deps.storage, run, input);
   if (!logged.ok) {
-    deps.log.error({ runId: run.id, error: logged.error }, "question agent event not logged");
+    deps.log.error({ runId: run.id, error: logged.error }, "chat event not logged");
   }
 };
 
@@ -113,10 +113,17 @@ const declineQuestions = (
 ): Promise<void> =>
   postReplies(run, questions, { answers: new Map(), otherwise, sessions: [] }, deps);
 
+// The chat a follow-up resumes: the run's last linked session, when that is a chat. A workflow
+// session linked since, as yok resume links one, did work that chat never saw.
+const findLastChat = (run: WorkflowRun): string | undefined => {
+  const last = run.sessions.at(-1);
+  return last?.mode === "chat" ? last.sessionId : undefined;
+};
+
 // One headless call of the run's own agent type, with the model, permission mode and env the run's
 // agent has, in the run's workspace, or its main checkout once the workspace is removed. A
-// follow-up resumes the last session; one that will not resume is replaced by a new session,
-// since the message already holds each whole thread.
+// follow-up resumes the last chat; one that will not resume is replaced by a new session, since
+// the message already holds each whole thread.
 const askAgent = async (
   run: WorkflowRun,
   state: State,
@@ -139,26 +146,10 @@ const askAgent = async (
     // auto, the mode an unattended trigger run gets by default.
     permissionMode: run.permissionMode ?? "auto",
   };
-  const last = state.questionAgent?.sessionIds.at(-1);
+  const last = findLastChat(run);
   if (last === undefined) return provider.run(request);
   const resumed = await provider.run({ ...request, session: { mode: "resume", id: last } });
   return resumed.ok || timeLimit.aborted ? resumed : provider.run(request);
-};
-
-const recordSession = async (
-  run: RunRef,
-  state: State,
-  session: SessionRef,
-  deps: Deps,
-): Promise<void> => {
-  const known = state.questionAgent?.sessionIds ?? [];
-  if (known.at(-1) === session.sessionId) return;
-  const { agent, sessionId } = session;
-  const event: EmitInput =
-    known.length === 0
-      ? { type: "question-agent.started", source: SOURCE, payload: { agent, sessionId } }
-      : { type: "question-agent.session-added", source: SOURCE, payload: { sessionId } };
-  await logEvent(run, event, deps);
 };
 
 // Marks the questions delivered, asks them, and posts what came back.
@@ -172,7 +163,7 @@ const askQuestions = async (
   const asked = await deps.storage.comments.markDelivered(run.id, questions);
   if (asked.length === 0) return { kind: "nothing" };
   const ids = asked.map((c) => c.id);
-  const last = state.questionAgent?.sessionIds.at(-1);
+  const last = findLastChat(run);
   const sessions = last === undefined ? [] : [{ agent, sessionId: last }];
   const delivered = {
     type: "artifact.comment.delivered",
@@ -189,7 +180,8 @@ const askQuestions = async (
     return { kind: "failed", reason: `the ${agent} call gave no answer` };
   }
   const session = { agent, sessionId: result.sessionId };
-  await recordSession(run, state, session, deps);
+  // The headless call loads no yok hooks, so no SessionStart hook links its session.
+  await deps.storage.runs.linkSession(run.id, { ...session, mode: "chat" });
   const answers = readAnswers(result.output);
   await postReplies(run, asked, { answers, otherwise: NO_ANSWER, sessions: [session] }, deps);
   return { kind: "delivered", ids };

@@ -50,6 +50,7 @@ import {
   runMode,
   runScriptFile,
   type StepOutcome,
+  workflowSessions,
 } from "@yok/sdk/internal";
 import { unwrap } from "./agents/common.ts";
 import { agentAdapters, agentProvider, findSessionAgent, HOOK_AGENTS } from "./agents/index.ts";
@@ -879,7 +880,7 @@ const commentsCommand = () => {
       const sessions = (await storage().runs.findRun(run.id))?.sessions ?? [];
       const logged = await emitRunEvent(
         run,
-        commentRepliedEvent("orchestrate", replied.value, sessions),
+        commentRepliedEvent("orchestrate", replied.value, workflowSessions(sessions)),
         storage(),
       );
       if (!logged.ok) return fail(logged.error);
@@ -890,8 +891,8 @@ const commentsCommand = () => {
 
 const NO_SESSIONS = "no sessions recorded";
 
-// What the question agent reads first: what the run was asked, the sessions that worked on it,
-// where its code is, and where each artifact lies on disk.
+// What a chat reads first: what the run was asked, the sessions that worked on it and the chats
+// since, where its code is, and where each artifact lies on disk.
 const showHistory = async (run: RunRef) => {
   const [found, state, sessions, artifacts] = await Promise.all([
     storage().runs.findRun(run.id),
@@ -1186,7 +1187,7 @@ const getCommand = () =>
 const sessionsCommand = () =>
   new Command("sessions")
     .description(
-      "Print the agent sessions linked to the run, first linked first, as a JSON list of { agent, sessionId }",
+      "Print the agent sessions linked to the run, first linked first, as a JSON list of { agent, sessionId }; a chat that answered questions after the run also has mode chat",
     )
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)

@@ -14,6 +14,7 @@ import type {
 } from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
 import { appendRunEvent, type IStorage, memoryStorage, openStorage } from "@yok/sdk/internal";
+import { FOLDER_GONE, NO_ANSWER } from "./chat.ts";
 import {
   deliverEndedRunQuestions,
   lastDelivery,
@@ -22,7 +23,6 @@ import {
   stopDeliveries,
 } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState } from "./fake-host.ts";
-import { FOLDER_GONE, NO_ANSWER } from "./question-agent.ts";
 
 afterEach(stopDeliveries);
 
@@ -138,9 +138,15 @@ const forgetRunState = (home: string, id: string) => {
 // An event as the server writes one when it asks a finished run's question.
 const logAsked = async (storage: IStorage, run: WorkflowRun, type: string, payload: JsonValue) => {
   const ref = { id: run.id, cwd: run.cwd, name: run.name ?? "" };
-  const logged = await appendRunEvent(storage, ref, { type, source: "question-agent", payload });
+  const logged = await appendRunEvent(storage, ref, { type, source: "chat", payload });
   if (!logged.ok) throw new Error(logged.error);
 };
+
+const S1 = { agent: "claude", sessionId: "s1" } as const;
+const chat = (sessionId: string) => ({ agent: "claude", sessionId, mode: "chat" }) as const;
+
+const sessionsOf = async (storage: IStorage, runId: string) =>
+  (await storage.runs.findRun(runId))?.sessions;
 
 const endRun = async (storage: IStorage, run: WorkflowRun) => {
   const ref = { id: run.id, cwd: run.cwd, name: run.name ?? "" };
@@ -156,7 +162,7 @@ const threadOf = async (storage: IStorage, runId: string) =>
   (await storage.comments.list(runId)).map((c) => [c.id, c.status, c.thread.at(-1)?.text]);
 
 describe("asking a finished run's questions", () => {
-  test("SC9507: the first question after a Claude run is one headless call with the run's own settings, its answer is posted under it, no terminal is opened, and a team comment is never sent", async () => {
+  test("SC9507: the first question after a Claude run is one headless call with the run's own settings, its session is linked to the run as a chat, its answer is posted under it, no terminal is opened, and a team comment is never sent", async () => {
     const { run, runDir, home, storage, artifactId } = await seedFinishedRun("r-9507", {
       permissionMode: "auto",
     });
@@ -194,8 +200,10 @@ describe("asking a finished run's questions", () => {
       [c1.id, "answered", "It keeps it simple."],
       ["c2", "sent", "for the team"],
     ]);
-    expect(await payloadsOf(storage, run.id, "question-agent.started")).toEqual([
-      { agent: "claude", sessionId: "s-q" },
+    expect(await sessionsOf(storage, run.id)).toEqual([S1, chat("s-q")]);
+    expect((await storage.runs.readEvents(run.id)).map((event) => event.type)).toEqual([
+      "artifact.comment.delivered",
+      "artifact.comment.replied",
     ]);
     expect(await payloadsOf(storage, run.id, "artifact.comment.delivered")).toEqual([
       { ids: [c1.id], sessions: [] },
@@ -210,9 +218,10 @@ describe("asking a finished run's questions", () => {
     expect(lastDelivery(run.id)).toEqual({ kind: "delivered", ids: [c1.id] });
   });
 
-  test("SC9507: a follow-up resumes the stored session, asks a run that stored no permission mode in auto, the mode a trigger defaults to, and records no second session", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9507-resume");
-    await logAsked(storage, run, "question-agent.started", { agent: "claude", sessionId: "s-q" });
+  test("SC9507: a follow-up resumes the chat the run's sessions end with, asks a run that stored no permission mode in auto, the mode a trigger defaults to, and links no second session", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9507-resume", {
+      sessions: [S1, chat("s-q")],
+    });
     const c1 = await ask(storage, run.id, artifactId, "And the second file?");
     const fake = fakeHost(EMPTY_BOX, false);
     const { deps, asked } = askingDeps(storage, fake.host, home, [
@@ -224,18 +233,16 @@ describe("asking a finished run's questions", () => {
     expect(asked.map((request) => request.session)).toEqual([{ mode: "resume", id: "s-q" }]);
     expect(asked[0]?.permissionMode).toBe("auto");
     expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "It holds the events."]]);
-    expect((await storage.runs.readState(run.id))?.questionAgent).toEqual({
-      agent: "claude",
-      sessionIds: ["s-q"],
-    });
+    expect(await sessionsOf(storage, run.id)).toEqual([S1, chat("s-q")]);
     expect(await payloadsOf(storage, run.id, "artifact.comment.delivered")).toEqual([
       { ids: [c1.id], sessions: [{ agent: "claude", sessionId: "s-q" }] },
     ]);
   });
 
-  test("SC9508: a session that will not resume is replaced by a recorded new one, given the whole thread", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9508");
-    await logAsked(storage, run, "question-agent.started", { agent: "claude", sessionId: "s-old" });
+  test("SC9508: a chat that will not resume is replaced by a new one linked after it, given the whole thread", async () => {
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9508", {
+      sessions: [S1, chat("s-old")],
+    });
     const c1 = await ask(storage, run.id, artifactId, "Why one file per run?");
     await storage.comments.reply(run.id, c1.id, {
       status: "answered",
@@ -265,14 +272,28 @@ describe("asking a finished run's questions", () => {
     const at = order.map((words) => message.indexOf(words));
     expect(at.every((index) => index >= 0)).toBe(true);
     expect(at).toEqual(at.toSorted((a, b) => a - b));
-    expect(await payloadsOf(storage, run.id, "question-agent.session-added")).toEqual([
-      { sessionId: "s-new" },
-    ]);
-    expect((await storage.runs.readState(run.id))?.questionAgent?.sessionIds).toEqual([
-      "s-old",
-      "s-new",
-    ]);
+    expect(await sessionsOf(storage, run.id)).toEqual([S1, chat("s-old"), chat("s-new")]);
     expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Still one file."]]);
+  });
+
+  test("SC9508: a workflow session linked after the last chat, as yok resume links one, makes the next question start a new chat", async () => {
+    const s2 = { agent: "claude", sessionId: "s2" } as const;
+    const { run, home, storage, artifactId } = await seedFinishedRun("r-9508-resumed", {
+      sessions: [S1, chat("s-old"), s2],
+    });
+    const c1 = await ask(storage, run.id, artifactId, "What did the second pass change?");
+    const fake = fakeHost(EMPTY_BOX, false);
+    const { deps, asked } = askingDeps(storage, fake.host, home, [
+      answer("s-new", { [c1.id]: ["answered", "One test."] }),
+    ]);
+
+    await attemptOnce(run.id, deps);
+
+    expect(asked.map((request) => request.session)).toEqual([undefined]);
+    expect(await sessionsOf(storage, run.id)).toEqual([S1, chat("s-old"), s2, chat("s-new")]);
+    expect(await payloadsOf(storage, run.id, "artifact.comment.delivered")).toEqual([
+      { ids: [c1.id], sessions: [] },
+    ]);
   });
 
   test("SC9510: a Codex run's question is asked of Codex and answered, not refused", async () => {
@@ -289,8 +310,9 @@ describe("asking a finished run's questions", () => {
 
     expect(agents).toEqual(["codex"]);
     expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Because."]]);
-    expect(await payloadsOf(storage, run.id, "question-agent.started")).toEqual([
-      { agent: "codex", sessionId: "t-1" },
+    expect(await sessionsOf(storage, run.id)).toEqual([
+      { agent: "codex", sessionId: "s1" },
+      { agent: "codex", sessionId: "t-1", mode: "chat" },
     ]);
   });
 
@@ -538,7 +560,7 @@ describe("asking a finished run's questions", () => {
 
     expect(asked).toHaveLength(1);
     expect(await threadOf(storage, run.id)).toEqual([["c1", "answered", "Because."]]);
-    expect(await payloadsOf(storage, run.id, "question-agent.started")).toHaveLength(1);
+    expect(await sessionsOf(storage, run.id)).toEqual([S1, chat("s-q")]);
   });
 
   test("SC9515: a question typed into the run's agent waits while that agent's terminal is still up after the run ended, and is asked on the minute check once it is gone, once", async () => {

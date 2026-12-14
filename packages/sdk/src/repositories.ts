@@ -16,7 +16,7 @@ import type {
 import type { AgentReply, Comment, ImportedComment, RunState } from "./comments.ts";
 import type { Event, EventSchema, Result, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
-import type { Project, RunDraft, SessionRef, WorkflowRun } from "./registry.ts";
+import type { Project, RunDraft, RunSession, WorkflowRun } from "./registry.ts";
 import type { Fire, Trigger, TriggerDraft } from "./triggers.ts";
 import type { ApiToken, User, UserEntry } from "./users.ts";
 
@@ -84,7 +84,7 @@ export interface IRunRepository {
   // undoes initRun: the name, state and events go, so init can run again
   releaseRun(runId: string): Promise<void>;
   setTerminal(runId: string, terminal: string): Promise<void>;
-  linkSession(runId: string, session: SessionRef): Promise<void>;
+  linkSession(runId: string, session: RunSession): Promise<void>;
   // In seq order. When afterSeq is given, only the events with a higher seq: storing an event
   // relies on this, so an implementation must not return the whole log instead.
   readEvents(runId: string, afterSeq?: number): Promise<readonly Event[]>;
@@ -168,6 +168,8 @@ export type ArtifactRow = Readonly<{
   path: string | null;
   // or a link, such as a pull request
   url: string | null;
+  // null until an artifact.updated event names the row; the reader checks its shape
+  metadata: unknown;
   createdAt: string;
 }>;
 
