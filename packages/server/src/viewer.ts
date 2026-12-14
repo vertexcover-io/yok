@@ -30,6 +30,8 @@ import {
   type CommentPlace,
   commentRepliedEvent,
   commentsAddedEvent,
+  type ISessionStore,
+  type SessionDetail,
   type StoredDraft,
   VERSION,
   workflowSessions,
@@ -86,6 +88,8 @@ export type ViewerDeps = Readonly<{
   // the yok home the env and shim of a finished run's question call name
   home: string;
   now: () => Date;
+  // the agent session logs (sessions.db), whose text the Sessions tab shows rendered
+  sessions: ISessionStore;
   // Aborted when the server stops, so the live streams end instead of holding it open.
   stopping: AbortSignal;
 }>;
@@ -294,6 +298,60 @@ const contentType = (path: string): string =>
 
 export type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 
+// a session entry's content when it is text, the only kind the Sessions tab renders as markdown
+const TextContentSchema = z.object({ type: z.literal("text"), value: z.string() });
+
+// a message's rendered HTML, with a hash of the text it was rendered from: a hash, not the text,
+// so the cache holds only the HTML
+type RenderedText = Readonly<{ textHash: ReturnType<typeof Bun.hash>; html: string }>;
+type HtmlCacheLimit = Readonly<{ count: number; chars: number }>;
+// The cache is shared by every viewer and holds at most 50,000 messages and 16M characters of
+// HTML (16-32 MB); past either, the least recently used messages go first.
+const SESSION_HTML_LIMIT: HtmlCacheLimit = { count: 50_000, chars: 16 * 1024 * 1024 };
+const sessionHtml = new Map<string, RenderedText>();
+
+// A Map iterates in insertion order, so moving a hit to the end makes the first keys the least
+// recently used.
+const cachedRender = (cache: Map<string, RenderedText>, id: string, text: string): string => {
+  const textHash = Bun.hash(text);
+  const hit = cache.get(id);
+  cache.delete(id);
+  const html = hit?.textHash === textHash ? hit.html : renderMarkdown(text);
+  cache.set(id, { textHash, html });
+  return html;
+};
+
+const evictOldest = (cache: Map<string, RenderedText>, limit: HtmlCacheLimit): void => {
+  let chars = [...cache.values()].reduce((sum, entry) => sum + entry.html.length, 0);
+  for (const [id, entry] of cache) {
+    if (cache.size <= limit.count && chars <= limit.chars) return;
+    cache.delete(id);
+    chars -= entry.html.length;
+  }
+};
+
+// Every message text in a session log as HTML, by entry id, so the Sessions tab shows the agent's
+// and the person's words through the renderer the document pane uses (ADR 0029). A message is
+// rendered again only after its text changes or the cache drops it, so a live session's refreshes
+// render only what arrived since the last one.
+export const renderSessionText = (
+  entries: SessionDetail["entries"],
+  cache: Map<string, RenderedText> = sessionHtml,
+  limit: HtmlCacheLimit = SESSION_HTML_LIMIT,
+): Record<string, string> => {
+  const html = Object.fromEntries(
+    entries.flatMap((entry) => {
+      const content = TextContentSchema.safeParse(entry.content);
+      return entry.msgType === "message" && content.success
+        ? [[entry.id, cachedRender(cache, entry.id, content.data.value)] as const]
+        : [];
+    }),
+  );
+  // after the whole log, so a log longer than the limit never evicts its own messages mid-render
+  evictOldest(cache, limit);
+  return html;
+};
+
 const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   const abs = resolveArtifactPath(page.runDir, entry.path);
   if (abs === null || !(await isFile(abs))) return notFound(c);
@@ -406,7 +464,7 @@ type FilesBody = Readonly<{
 // askRefusal: why the run takes no agent comment now, or null; the page shows it on Ask agent
 // you: the caller's user id, or null with no sign-in; people: each author's GitHub login, else name
 type CommentsBody = Readonly<{
-  comments: readonly unknown[];
+  comments: readonly Comment[];
   delivery: unknown;
   askRefusal: string | null;
   you: string | null;
@@ -481,6 +539,17 @@ const commentsBody = async (
     people: namePeople(comments, users),
   };
 };
+
+// An agent reply carries its markdown rendered; a person's comment stays plain text.
+const withReplyHtml = (body: CommentsBody) => ({
+  ...body,
+  comments: body.comments.map((comment) => ({
+    ...comment,
+    thread: comment.thread.map((m) =>
+      m.by === "agent" ? { ...m, html: renderMarkdown(m.text) } : m,
+    ),
+  })),
+});
 
 export type AgentStatus = Readonly<{
   state: "starting" | "running" | "waiting" | "stopped";
@@ -566,7 +635,14 @@ const streamRun = async (
       summarizeRun(page.run, runFiles, agentAlive, await usersById(deps.storage)),
     );
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
-    await sendChanged(stream, sent, "comments", await commentsBody(deps, page, you));
+    await sendChanged(stream, sent, "sessions", { sessions: await deps.sessions.listForRun(id) });
+    // compared before rendering, so an unchanged run's replies are not rendered again every poll
+    const comments = await commentsBody(deps, page, you);
+    const plain = JSON.stringify(comments);
+    if (sent.get("plain comments") !== plain) {
+      sent.set("plain comments", plain);
+      await sendEvent(stream, "comments", withReplyHtml(comments));
+    }
     await stream.sleep(POLL_MS);
   }
 };
@@ -612,6 +688,15 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       const you = c.get("caller")?.userId ?? null;
       return streamSSE(c, (stream) => streamRun(stream, deps, id, you));
     })
+    // the Sessions tab's rendered text; the API's log route stays JSON data only
+    .get("/runs/:id/sessions/:sid/html", async (c) => {
+      const { id, sid } = c.req.param();
+      if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
+      const detail = await deps.sessions.readLog(id, sid);
+      return detail === undefined
+        ? notFound(c)
+        : c.json({ html: renderSessionText(detail.entries) });
+    })
     .get("/runs/:id/file", async (c) => {
       const id = c.req.param("id");
       const page = await findViewedRun(deps.storage, id);
@@ -644,7 +729,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/comments", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
-      return c.json(await commentsBody(deps, page, c.get("caller")?.userId ?? null));
+      return c.json(withReplyHtml(await commentsBody(deps, page, c.get("caller")?.userId ?? null)));
     })
     .post("/runs/:id/comments", async (c) => {
       const id = c.req.param("id");

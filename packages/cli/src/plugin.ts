@@ -30,7 +30,7 @@ const parseAgent = (
 export const agentOption = (description: string) =>
   new Option("--agent <name>", description).argParser(parseAgent);
 
-const DEV_PLUGIN = "yok-dev loads the plugin from this checkout: claude --plugin-dir PATH_TO_REPO";
+const DEV_PLUGIN = "yok-dev loads the plugin from this checkout: start Claude with yok-dev claude";
 
 type Env = Readonly<Record<string, string | undefined>>;
 

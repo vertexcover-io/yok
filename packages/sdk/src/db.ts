@@ -9,6 +9,7 @@ import m0002 from "./migrations/0002_audits.sql" with { type: "text" };
 import m0003 from "./migrations/0003_comment_places.sql" with { type: "text" };
 import m0004 from "./migrations/0004_artifact_metadata.sql" with { type: "text" };
 import s0000 from "./sessions-migrations/0000_session_logs.sql" with { type: "text" };
+import s0001 from "./sessions-migrations/0001_session_revision.sql" with { type: "text" };
 
 export const MIN_SQLITE = "3.38.0";
 
@@ -16,7 +17,7 @@ export const MIN_SQLITE = "3.38.0";
 export const MIGRATIONS: readonly string[] = [m0000, m0001, m0002, m0003, m0004];
 
 // The same for sessions.db, from sessions-migrations/.
-export const SESSION_MIGRATIONS: readonly string[] = [s0000];
+export const SESSION_MIGRATIONS: readonly string[] = [s0000, s0001];
 
 const MEMORY = ":memory:";
 const OWNER_ONLY = 0o600;
