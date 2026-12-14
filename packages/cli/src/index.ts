@@ -15,7 +15,7 @@ import { lsCommand } from "./ls.ts";
 import { packCommand } from "./pack.ts";
 import { pluginCommand } from "./plugin.ts";
 import { projectCommand } from "./project.ts";
-import { rmCommand } from "./rm.ts";
+import { rmCommand, stopCommand } from "./rm.ts";
 import { resumeCommand, retryCommand, runCommand } from "./run.ts";
 import { serveModules } from "./serve.ts";
 import { serverCommand } from "./server.ts";
@@ -66,6 +66,7 @@ await new Command()
   .addCommand(retryCommand())
   .addCommand(rmCommand())
   .addCommand(serverCommand())
+  .addCommand(stopCommand())
   .addCommand(triggerCommand())
   .addCommand(typesCommand())
   .addCommand(uninstallCommand())

@@ -777,6 +777,47 @@ const interruptOpenLeaves = async (
 export const interruptOpenSteps = (storage: IStorage, run: RunRef): Promise<Result<ResumeReport>> =>
   logCall(storage, run, { command: "resume", input: {} }, interruptOpenLeaves(storage, run));
 
+// A person stopped the run: the steps its killed session left open end as interrupted, so a
+// resume hands them out again, then the run ends cancelled.
+export const cancelRun = async (storage: IStorage, run: RunRef): Promise<Result<ResumeReport>> => {
+  const state = await readRunState(storage, run);
+  if (!isRunLive(state.status)) {
+    return {
+      ok: false,
+      error: `run ${run.name} is ${state.status}; only a run still going can be stopped`,
+    };
+  }
+  // The session is already gone, so a plan that no longer loads (its config or workflow file was
+  // edited or removed) must not keep the run going: it ends cancelled with no step interrupted.
+  const report = await interruptOpenLeaves(storage, run).catch(
+    (): Result<ResumeReport> => ({ ok: false, error: "plan not loaded" }),
+  );
+  const interrupted: Result<ResumeReport> = report.ok
+    ? report
+    : { ok: true, value: { interrupted: [] } };
+  const stored = await appendRunEventIf(
+    storage,
+    run,
+    { type: "workflow.cancelled", source: "workflow", payload: {} },
+    (current) => current !== null && isRunLive(current.status),
+  );
+  if (!stored.ok) return { ok: false, error: `run ${run.name} was not stopped: ${stored.error}` };
+  return interrupted;
+};
+
+// Brings a stopped run back to running, so next hands out the steps its stop interrupted.
+export const reopenCancelledRun = async (storage: IStorage, run: RunRef): Promise<Result<void>> => {
+  const stored = await appendRunEventIf(
+    storage,
+    run,
+    { type: "workflow.resumed", source: "workflow", payload: {} },
+    (current) => current?.status === "cancelled",
+  );
+  return stored.ok
+    ? { ok: true, value: undefined }
+    : { ok: false, error: `run ${run.name} was not resumed: ${stored.error}` };
+};
+
 export type RetryReport = Readonly<{
   retried: readonly Readonly<{ nodeRunId: string; nodeId: string }>[];
 }>;

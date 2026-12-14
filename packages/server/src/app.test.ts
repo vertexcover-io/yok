@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -2979,7 +2980,13 @@ const storeNamedRun = async (
 };
 
 // A run still starting, or left starting by a server that died: no name and no terminal yet.
-const storeUnnamedRun = (storage: IStorage, id: string, createdAt: string) =>
+// With a terminal, its agent opened a session but never ran yok orchestrate init.
+const storeUnnamedRun = (
+  storage: IStorage,
+  id: string,
+  createdAt: string,
+  terminal: string | null = null,
+) =>
   storage.runs.addRun({
     id,
     project: "demo",
@@ -2988,7 +2995,7 @@ const storeUnnamedRun = (storage: IStorage, id: string, createdAt: string) =>
     inputs: {},
     sessions: [],
     name: null,
-    terminal: null,
+    terminal,
     config: null,
     tiers: null,
     createdAt,
@@ -3061,7 +3068,7 @@ describe("DELETE /runs/:id", () => {
 
     expect(res.status).toBe(409);
     expect((await errorOf(res)).message).toBe(
-      "run demo-run is still going; yok rm removes only a run that has finished or lost its session",
+      "run demo-run is still going; stop it first with yok stop demo-run",
     );
     expect(await deps.storage.runs.findRun("r-live")).toBeDefined();
     expect(await deps.storage.runs.readEvents("r-live")).toHaveLength(1);
@@ -3077,7 +3084,9 @@ describe("DELETE /runs/:id", () => {
     const res = await deleteRun(deps, "r-starting");
 
     expect(res.status).toBe(409);
-    expect((await errorOf(res)).message).toContain("r-starting is still going");
+    expect((await errorOf(res)).message).toBe(
+      "run r-starting is still going and has not started its agent session yet; try again in a minute, then stop it",
+    );
     expect(await deps.storage.runs.findRun("r-starting")).toBeDefined();
   });
 
@@ -3102,6 +3111,200 @@ describe("DELETE /runs/:id", () => {
     const { deps } = await projectDeps();
 
     const res = await deleteRun(deps, "r-nope");
+
+    expect(res.status).toBe(404);
+    expect(await errorOf(res)).toEqual({ code: "not-found", message: "no run with id r-nope" });
+  });
+
+  test("SC9704: deleting running run r-live is refused naming yok stop, and once it is stopped the delete removes it", async () => {
+    const { deps } = await projectDeps();
+    const { host } = fakeHost(EMPTY_BOX, true);
+    const runDir = await storeNamedRun(deps.storage, {
+      project: "demo",
+      root: gitRepo(),
+      id: "r-live",
+      name: "demo-run",
+      status: "running",
+    });
+    writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+    const withHost = { ...deps, host };
+
+    const refused = await deleteRun(withHost, "r-live");
+    expect(refused.status).toBe(409);
+    expect((await errorOf(refused)).message).toBe(
+      "run demo-run is still going; stop it first with yok stop demo-run",
+    );
+    expect(await deps.storage.runs.findRun("r-live")).toBeDefined();
+    expect(existsSync(runDir)).toBe(true);
+
+    expect((await stopRun(withHost, "r-live")).status).toBe(200);
+    const removed = await deleteRun(withHost, "r-live");
+
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toEqual({ removed: "r-live" });
+    expect(await deps.storage.runs.findRun("r-live")).toBeUndefined();
+  });
+});
+
+const stopRun = (deps: Parameters<typeof createApi>[0], id: string) =>
+  createApi(deps).request(`/runs/${id}/stop`, { method: "POST" });
+
+describe("POST /runs/:id/stop", () => {
+  // demo, owned by another person, with exec node two still running when its session goes.
+  const seedOpenRun = async (
+    deps: Awaited<ReturnType<typeof resumeDeps>>["deps"],
+    status: "running" | "blocked",
+  ) => {
+    const owner = await seedUser(deps.storage, { name: "Bo", github: { id: 2, login: "bo" } });
+    const run = await seedRun(deps.storage, { status, run: { user: owner } });
+    await appendEvent(deps.storage, {
+      id: "e-two-started",
+      ts: "2026-01-01T00:00:03.000Z",
+      type: "workflow.node.started",
+      source: "workflow",
+      runId: run.id,
+      nodeId: "two",
+      nodeRunId: "nr-two",
+      payload: { nodeType: "exec" },
+    });
+    return run;
+  };
+
+  test("SC9702: stopping run demo, owned by another person, with step two open kills a live pane, interrupts two and leaves the run cancelled", async () => {
+    const { deps } = await resumeDeps();
+    const { host, calls } = fakeHost("", true);
+    const run = await seedOpenRun(deps, "running");
+
+    const res = await stopRun({ ...deps, host }, run.id);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      stopped: "r-1a2b3c4d",
+      interrupted: [{ nodeRunId: "nr-two", nodeId: "two" }],
+    });
+    expect(calls).toContain("kill");
+    const state = await stateOf(deps.storage, run);
+    expect(state.status).toBe("cancelled");
+    expect(state.nodeRuns.two?.status).toBe("interrupted");
+  });
+
+  test("SC9702: stopping run demo whose workflow file was removed after it started kills the pane and still leaves the run cancelled", async () => {
+    const { deps } = await resumeDeps();
+    const { host, calls } = fakeHost("", true);
+    const run = await seedOpenRun(deps, "running");
+    rmSync(join(runDirOf(run.cwd, "demo"), "workflow.yaml"));
+
+    const res = await stopRun({ ...deps, host }, run.id);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ stopped: run.id, interrupted: [] });
+    expect(calls).toContain("kill");
+    expect((await stateOf(deps.storage, run)).status).toBe("cancelled");
+  });
+
+  test.each([
+    ["blocked (stuck) with a live pane", "blocked", true, ["kill"]],
+    ["running whose agent is gone", "running", false, []],
+  ] as const)(
+    "SC9702: stopping run demo %s answers 200 and leaves it cancelled",
+    async (_name, status, alive, killed) => {
+      const { deps } = await resumeDeps();
+      const { host, calls } = fakeHost("", alive);
+      const run = await seedOpenRun(deps, status);
+
+      const res = await stopRun({ ...deps, host }, run.id);
+
+      expect(res.status).toBe(200);
+      expect(calls.filter((call) => call === "kill")).toEqual([...killed]);
+      expect((await stateOf(deps.storage, run)).status).toBe("cancelled");
+    },
+  );
+
+  test("SC9703: stopping completed run demo-run is 409, kills nothing and leaves it completed", async () => {
+    const { deps } = await projectDeps();
+    const { host, calls } = fakeHost(EMPTY_BOX, true);
+    await storeNamedRun(deps.storage, {
+      project: "demo",
+      root: gitRepo(),
+      id: "r-done",
+      name: "demo-run",
+      status: "completed",
+    });
+
+    const res = await stopRun({ ...deps, host }, "r-done");
+
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).message).toBe(
+      "run demo-run is completed; only a run still going can be stopped",
+    );
+    expect(calls).not.toContain("kill");
+    expect((await deps.storage.runs.readState("r-done"))?.status).toBe("completed");
+  });
+
+  test("SC9703: stopping run r-starting, which has no agent session yet, is 409 and kills nothing", async () => {
+    const { deps } = await projectDeps();
+    const { host, calls } = fakeHost(EMPTY_BOX, true);
+    await addProjectEntry(deps.storage, "demo", gitRepo());
+    await storeUnnamedRun(deps.storage, "r-starting", new Date().toISOString());
+
+    const res = await stopRun({ ...deps, host }, "r-starting");
+
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).message).toBe(
+      "run r-starting has not started its agent session yet; nothing to stop",
+    );
+    expect(calls).not.toContain("kill");
+  });
+
+  test("SC9703: run r-hung, whose agent opened its session but never ran init, is refused delete until stopped; stopping kills its pane and the delete then removes it", async () => {
+    const { deps } = await projectDeps();
+    const { host, calls } = fakeHost(EMPTY_BOX, () => !calls.includes("kill"));
+    await addProjectEntry(deps.storage, "demo", gitRepo());
+    await storeUnnamedRun(deps.storage, "r-hung", new Date().toISOString(), "t-hung");
+    const alive = { ...deps, host };
+
+    const refused = await deleteRun(alive, "r-hung");
+    expect(refused.status).toBe(409);
+    expect((await errorOf(refused)).message).toBe(
+      "run r-hung is still going; stop it first with yok stop r-hung",
+    );
+
+    const res = await stopRun(alive, "r-hung");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ stopped: "r-hung", interrupted: [] });
+    expect(calls).toContain("kill");
+    expect((await deleteRun(alive, "r-hung")).status).toBe(200);
+    expect(await deps.storage.runs.findRun("r-hung")).toBeUndefined();
+  });
+
+  test("SC9703: stopping run demo-run with no readable state and a live pane kills the pane, so it can then be deleted", async () => {
+    const { deps } = await projectDeps();
+    const { host, calls } = fakeHost(EMPTY_BOX, () => !calls.includes("kill"));
+    await storeNamedRun(deps.storage, {
+      project: "demo",
+      root: gitRepo(),
+      id: "r-nostate",
+      name: "demo-run",
+      status: "running",
+    });
+    const run = await deps.storage.runs.findRun("r-nostate");
+    if (run === undefined) throw new Error("seeded run missing");
+    await deps.storage.runs.removeRun("r-nostate");
+    await storeRun(deps.storage, run);
+    const alive = { ...deps, host };
+
+    const res = await stopRun(alive, "r-nostate");
+
+    expect(res.status).toBe(200);
+    expect(calls).toContain("kill");
+    expect((await deleteRun(alive, "r-nostate")).status).toBe(200);
+  });
+
+  test("SC9703: stopping r-nope, which does not exist, is 404 no run with id r-nope", async () => {
+    const { deps } = await projectDeps();
+
+    const res = await stopRun(deps, "r-nope");
 
     expect(res.status).toBe(404);
     expect(await errorOf(res)).toEqual({ code: "not-found", message: "no run with id r-nope" });
@@ -4045,6 +4248,47 @@ describe("POST /runs/resume", () => {
     },
   );
 
+  test("SC9706: resuming stopped run demo relaunches it continuing s-1, sets it running with its interrupted step two ready, and lists it as gone, not cancelled", async () => {
+    const { deps, launches } = await resumeDeps();
+    const run = await seedRun(deps.storage, { status: "running" });
+    await appendEvent(deps.storage, {
+      id: "e-two-started",
+      ts: "2026-01-01T00:00:03.000Z",
+      type: "workflow.node.started",
+      source: "workflow",
+      runId: run.id,
+      nodeId: "two",
+      nodeRunId: "nr-two",
+      payload: { nodeType: "exec" },
+    });
+    expect((await stopRun({ ...deps, host: fakeHost("", false).host }, run.id)).status).toBe(200);
+
+    const res = await resume(deps, run.id);
+
+    expect(res.status).toBe(200);
+    expect(launches).toHaveLength(1);
+    expect(launches[0]?.prompt).toBe("/orchestrate --resume demo");
+    expect(launches[0]?.continueSession).toEqual({ id: "s-1", terminalName: "claude-demo-3c4d" });
+    const state = await stateOf(deps.storage, run);
+    expect(state.status).toBe("running");
+    expect(state.nodeRuns.two?.status).toBe("interrupted");
+    const listed: { runs: readonly { id: string; status: string }[] } = await (
+      await createApi(deps).request("/runs")
+    ).json();
+    // Running again, with no agent session behind it: the fake launch starts none.
+    expect(listed.runs.find((listedRun) => listedRun.id === run.id)?.status).toBe("gone");
+  });
+
+  test("SC9706: resuming completed run demo launches once and leaves it completed", async () => {
+    const { deps, launches } = await resumeDeps();
+    const run = await seedRun(deps.storage, { status: "completed" });
+
+    expect((await resume(deps, run.id)).status).toBe(200);
+
+    expect(launches).toHaveLength(1);
+    expect((await stateOf(deps.storage, run)).status).toBe("completed");
+  });
+
   test("SC813: a completed run whose tmux session is still alive is 409 conflict pointing at yok attach demo, and nothing launches", async () => {
     const { deps: base, launches } = await resumeDeps();
     const deps = { ...base, host: fakeHost("", true).host };
@@ -4147,6 +4391,18 @@ describe("POST /runs/resume", () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: { code: "agent-failed", message: "boom" } });
     expect(await deps.storage.runs.findRun(run.id)).toEqual(run);
+  });
+
+  test("SC9706: resuming stopped run demo with a launch that fails with boom is 502 and leaves it cancelled, not running with no agent", async () => {
+    const deps = await buildDeps(() => Promise.resolve({ ok: false, error: "boom" }));
+    const run = await seedRun(deps.storage, { status: "running" });
+    expect((await stopRun({ ...deps, host: fakeHost("", false).host }, run.id)).status).toBe(200);
+
+    const res = await resume(deps, run.id);
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: { code: "agent-failed", message: "boom" } });
+    expect((await stateOf(deps.storage, run)).status).toBe("cancelled");
   });
 
   test("a run whose last linked session is a chat resumes continuing s-1, its last workflow session", async () => {

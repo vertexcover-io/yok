@@ -125,6 +125,7 @@ export const createYokClient = ({
     viewRuns: () => call(api.runs.view.$get()),
     runs: (query: ListRunsQuery) => call(api.runs.$get({ query })),
     removeRun: (id: string) => call(api.runs[":id"].$delete({ param: { id } })),
+    stopRun: (id: string) => call(api.runs[":id"].stop.$post({ param: { id } })),
     sessions: (runId: string) => call(api.runs[":id"].sessions.$get({ param: { id: runId } })),
     session: (runId: string, sessionId: string) =>
       call(api.runs[":id"].sessions[":sessionId"].$get({ param: { id: runId, sessionId } })),

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type IStorage, runDirOf } from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
-import { findRunToRemove } from "./rm.ts";
+import { findRunId } from "./rm.ts";
 
 const gitRepo = (): string => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "yok-rm-repo-")));
@@ -45,14 +45,14 @@ const addRunIn = (
     createdAt: "2026-01-01T00:00:00.000Z",
   });
 
-describe("findRunToRemove", () => {
+describe("findRunId", () => {
   test("SC602: a run id resolves to that run, even one that never got a name", async () => {
     const storage = memoryStorage();
     const web = gitRepo();
     await addProjectAt(storage, "web", web);
     await addRunIn(storage, { id: "r-1a2b3c4d", project: "web", name: null, cwd: web });
 
-    expect(await findRunToRemove(storage, "r-1a2b3c4d", tmpdir())).toEqual({
+    expect(await findRunId(storage, "r-1a2b3c4d", tmpdir())).toEqual({
       ok: true,
       value: "r-1a2b3c4d",
     });
@@ -69,7 +69,7 @@ describe("findRunToRemove", () => {
     for (const root of [web, api]) mkdirSync(runDirOf(root, "fix-login"), { recursive: true });
     rmSync(runDirOf(web, "fix-login"), { recursive: true });
 
-    expect(await findRunToRemove(storage, "fix-login", web)).toEqual({ ok: true, value: "r-web" });
+    expect(await findRunId(storage, "fix-login", web)).toEqual({ ok: true, value: "r-web" });
   });
 
   test('SC604: an unknown run fails with no run named "nope" in WEB_REPO, and no run with that id', async () => {
@@ -77,7 +77,7 @@ describe("findRunToRemove", () => {
     const web = gitRepo();
     await addProjectAt(storage, "web", web);
 
-    expect(await findRunToRemove(storage, "nope", web)).toEqual({
+    expect(await findRunId(storage, "nope", web)).toEqual({
       ok: false,
       error: `no run named "nope" in ${web}, and no run with that id`,
     });

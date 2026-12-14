@@ -1122,6 +1122,25 @@ describe("blocker", () => {
     expect(failed.status).toBe("failed");
     expect(failed).not.toHaveProperty("blocker");
   });
+
+  test("SC9701: workflow.cancelled ends a running or blocked run as cancelled, a later completed or failed keeps it cancelled, and workflow.resumed sets it running", () => {
+    const cancelled = [designRunning, runEvent(2, "workflow.cancelled", {})];
+    expect(project(cancelled)).toMatchObject({ status: "cancelled", completedAt: at(2) });
+
+    const blocked = project([designRunning, stuck(2), runEvent(3, "workflow.cancelled", {})]);
+    expect(blocked.status).toBe("cancelled");
+    expect(blocked).not.toHaveProperty("blocker");
+
+    const lateEnds = project([
+      ...cancelled,
+      runEvent(3, "workflow.completed", {}),
+      runEvent(4, "workflow.failed", {}),
+    ]);
+    expect(lateEnds).toMatchObject({ status: "cancelled", completedAt: at(2) });
+
+    const resumed = project([...cancelled, runEvent(3, "workflow.resumed", {})]);
+    expect(resumed).toMatchObject({ status: "running", completedAt: null });
+  });
 });
 
 describe("event refusals", () => {
