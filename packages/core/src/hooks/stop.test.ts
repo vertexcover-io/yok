@@ -330,7 +330,7 @@ describe("finishedBySession", () => {
 
 const setUp = async (
   nodeRuns: State["nodeRuns"],
-  agent: "claude" | "codex" = "claude",
+  agent: "claude" | "codex" | "pi" = "claude",
   overrides: Partial<State> = {},
 ) => {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "hooks-repo-")));
@@ -365,7 +365,7 @@ const setUp = async (
 
 const input = (
   entries: readonly TranscriptEntry[] | undefined,
-  agent: "claude" | "codex" = "claude",
+  agent: "claude" | "codex" | "pi" = "claude",
   waitingOnBackground = false,
 ): StopInput => ({
   agent,
@@ -928,6 +928,13 @@ describe("offerLearn", () => {
     const message = messageOf(await offer(reviewPush, deps));
     expect(message).toContain("/yok:learn");
     expect(message).not.toContain("plain text");
+  });
+
+  test("a pi session is told to run learn the way pi invokes a skill, /skill:learn", async () => {
+    const { deps } = await setUp({ pr: nodeRun("pr", "completed") }, "pi");
+    const message = messageOf(await offerLearn.run(input(firstPr, "pi"), deps));
+    expect(message).toContain("/skill:learn");
+    expect(message).not.toContain("/yok:learn");
   });
 
   test("before the PR stage completes it never offers, even after a push", async () => {

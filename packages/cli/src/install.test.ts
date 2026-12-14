@@ -817,7 +817,7 @@ describe("the plugin, update and uninstall commands from source", () => {
     for (const command of [["plugin", "install"], ["update"]]) {
       const result = fromSource([...command, "--agent", "foo"]);
       expect(result.code).not.toBe(0);
-      expect(result.output).toContain("expected claude or codex, got foo");
+      expect(result.output).toContain("expected claude or codex or pi, got foo");
       expect(result.calls).toEqual([]);
     }
   }, 30_000);

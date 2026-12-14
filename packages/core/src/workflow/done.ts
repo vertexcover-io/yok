@@ -1,6 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import type { ArtifactRef, FileArtifact, JsonValue, NodeRun, Result } from "@yok/sdk";
+import { findNewestArtifacts } from "@yok/sdk/internal";
 import * as z from "zod";
 import type { PlanAgentNode, PlanStage } from "./types.ts";
 import { VerifierIssueSchema } from "./verifiers.ts";
@@ -220,25 +221,6 @@ export const findDefaultIssues = async (
           }),
         );
   return [...artifactIssues, ...schemaIssues];
-};
-
-const completedRuns = (runs: Readonly<Record<string, NodeRun>>): readonly NodeRun[] =>
-  Object.values(runs).flatMap((run) => [
-    ...(run.status === "completed" ? [run] : []),
-    ...completedRuns(run.nodes ?? {}),
-  ]);
-
-// Every artifact of TYPE that the newest completed node listing one listed, such as visual-pr's
-// pull-request for each repo; an older node's refs of that type are superseded.
-export const findNewestArtifacts = (
-  type: string,
-  nodeRuns: Readonly<Record<string, NodeRun>>,
-): readonly ArtifactRef[] => {
-  const newestFirst = [...completedRuns(nodeRuns)].sort((a, b) =>
-    (b.completedAt ?? "").localeCompare(a.completedAt ?? ""),
-  );
-  const owner = newestFirst.find((run) => run.artifacts.some((ref) => ref.type === type));
-  return owner === undefined ? [] : owner.artifacts.filter((ref) => ref.type === type);
 };
 
 // The artifacts a stage consumes that a completed node listed; when several did, the latest wins.

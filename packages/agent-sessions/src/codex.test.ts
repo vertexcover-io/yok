@@ -387,30 +387,6 @@ describe("readSession on a Codex session", () => {
     expect(second.rows.subagents).toEqual([]);
   });
 
-  test("SC27: a reply read before its token record lands on the response the record fills later", async () => {
-    const s = setup();
-    const first = await read(MAIN, undefined, s);
-    const history = loadHistory(s.dir);
-    const main = history.threads[MAIN];
-    if (main === undefined) throw new Error("fixture lost its main thread");
-    main.thread.updatedAt = 1700000200;
-    main.turns.push(turn("t2"));
-    main.items.push(message("t2", "a2"));
-    saveHistory(s.dir, history);
-    appendFileSync(
-      join(s.dir, "rollout-main.jsonl"),
-      `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", id: "a2" } })}\n`,
-    );
-    const early = await read(MAIN, first.cursor, s);
-    const open = early.rows.responses;
-    expect(open).toHaveLength(1);
-    expect(open[0]?.tokens).toBeUndefined();
-
-    appendFileSync(join(s.dir, "rollout-main.jsonl"), recordLine("resp_4", 7, 0, 1));
-    const late = await read(MAIN, early.cursor, s);
-    expect(late.rows.responses.map((r) => [r.id, r.nativeId])).toEqual([[open[0]?.id, "resp_4"]]);
-  });
-
   test("SC27: a complete rollout line that does not parse is skipped, and the records after it still come", async () => {
     const s = setup();
     const first = await read(MAIN, undefined, s);

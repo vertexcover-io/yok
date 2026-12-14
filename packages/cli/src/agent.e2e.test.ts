@@ -20,9 +20,11 @@ const printingAgent = (): string => {
   return file;
 };
 
-const openAgent = (agent: "claude" | "codex", args: readonly string[]) => {
+const BIN_VARS = { claude: "YOK_CLAUDE_BIN", codex: "YOK_CODEX_BIN", pi: "YOK_PI_BIN" } as const;
+
+const openAgent = (agent: keyof typeof BIN_VARS, args: readonly string[]) => {
   const home = tempDir();
-  const binVar = agent === "claude" ? "YOK_CLAUDE_BIN" : "YOK_CODEX_BIN";
+  const binVar = BIN_VARS[agent];
   const run = spawnSync("bun", ["--no-env-file", CLI, agent, ...args], {
     cwd: tempDir(),
     encoding: "utf8",
@@ -32,7 +34,7 @@ const openAgent = (agent: "claude" | "codex", args: readonly string[]) => {
   return { home, code: run.status, firstPath, argv, stderr: run.stderr };
 };
 
-describe("yok claude|codex", () => {
+describe("yok claude|codex|pi", () => {
   test("SC68: yok claude --resume abc --help opens Claude with a shim under YOK_HOME/shims first on PATH, the repo as --plugin-dir, the user's arguments, and its exit code", () => {
     const ran = openAgent("claude", ["--resume", "abc", "--help"]);
     expect(ran.code).toBe(3);
@@ -57,5 +59,20 @@ describe("yok claude|codex", () => {
     expect(ran.code).toBe(3);
     expect(dirname(ran.firstPath)).toBe(join(ran.home, "shims"));
     expect(ran.argv).toEqual(["exec", "hi"]);
+  });
+
+  test("SC3: yok pi --continue from source opens pi with the repo's extension and skills, the user's arguments, and no --approve", () => {
+    const ran = openAgent("pi", ["--continue"]);
+    const repo = realpathSync(REPO_ROOT);
+    expect(ran.code).toBe(3);
+    expect(dirname(ran.firstPath)).toBe(join(ran.home, "shims"));
+    expect(ran.argv).toEqual([
+      "--extension",
+      join(repo, "pi", "yok-extension.ts"),
+      "--skill",
+      join(repo, "skills"),
+      "--continue",
+    ]);
+    expect(ran.argv).not.toContain("--approve");
   });
 });

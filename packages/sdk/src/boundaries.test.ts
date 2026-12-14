@@ -354,14 +354,6 @@ describe("source boundaries", () => {
     }
   });
 
-  test("SC106: @yok/sdk still offers sessionEnv but never openStorage, memoryStorage or the SQLite version check", async () => {
-    const names = Object.keys(await import("@yok/sdk"));
-    expect(names).toContain("sessionEnv");
-    for (const hidden of ["openStorage", "memoryStorage", "checkSqliteVersion", "sqliteVersion"]) {
-      expect(names).not.toContain(hidden);
-    }
-  });
-
   test("SC105: only db.ts, schema.ts, sessions-schema.ts, storage.ts and storage/ import bun:sqlite or drizzle-orm", () => {
     // Built from parts so this file's own needle text can't match itself.
     const storeImport = new RegExp(

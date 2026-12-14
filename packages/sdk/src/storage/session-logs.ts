@@ -211,6 +211,12 @@ const listForRunIn = (db: SessionsDb, runId: string) => {
   }));
 };
 
+// what the result says the tool did, such as the person's answers to the agent's questions
+const metadataIn = (details: tables.ToolJson | undefined): tables.ToolJson =>
+  details && typeof details === "object" && !Array.isArray(details)
+    ? (details.metadata ?? null)
+    : null;
+
 const inSession = (sessionId: string) =>
   sql`(select id from session_entries where session_id = ${sessionId})`;
 
@@ -270,6 +276,7 @@ const readLogIn = (db: SessionsDb, runId: string, sessionId: string) => {
       status: tables.toolResults.status,
       // when the result's line was written, so the viewer can show how long the call took
       resultAt: resultEntries.timestamp,
+      resultDetails: resultEntries.details,
     })
     .from(tables.toolCalls)
     .innerJoin(tables.sessionEntries, eq(tables.sessionEntries.id, tables.toolCalls.entryId))
@@ -284,11 +291,12 @@ const readLogIn = (db: SessionsDb, runId: string, sessionId: string) => {
     .leftJoin(resultEntries, eq(resultEntries.id, tables.toolResults.entryId))
     .where(eq(tables.sessionEntries.sessionId, sessionId))
     .all()
-    .map((call) => ({
+    .map(({ resultDetails, ...call }) => ({
       ...call,
       toolInput: call.toolInput ?? null,
       metadata: call.metadata ?? null,
       result: call.result ?? null,
+      resultMetadata: metadataIn(resultDetails),
     }));
   return {
     session,

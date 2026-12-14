@@ -449,16 +449,19 @@ esac
         'name: ok\ninputs:\n  prompt: { type: string }\nnodes:\n  - id: a\n    type: exec\n    runtime: sh\n    script: "true"\n    input: null\n',
     });
 
-    const run = runBinary(["run", "ok.yaml", "--prompt", "hi", "--no-open"], {
-      cwd,
-      env: { YOK_CLAUDE_BIN: claude },
-    });
+    // yok run starts the server before it is blocked, so the same home is used to stop it
+    const env = { YOK_CLAUDE_BIN: claude, YOK_HOME: temp("yok-home-") };
+    try {
+      const run = runBinary(["run", "ok.yaml", "--prompt", "hi", "--no-open"], { cwd, env });
 
-    expect(run.code).not.toBe(0);
-    expect(run.stderr).toContain("BLOCKED");
-    expect(run.stderr).toContain("claude-plugin: claude has yok 0.0.0-other");
-    expect(run.stderr).toContain("yok plugin install --agent claude");
-    expect(existsSync(log)).toBe(false);
+      expect(run.code).not.toBe(0);
+      expect(run.stderr).toContain("BLOCKED");
+      expect(run.stderr).toContain("claude-plugin: claude has yok 0.0.0-other");
+      expect(run.stderr).toContain("yok plugin install --agent claude");
+      expect(existsSync(log)).toBe(false);
+    } finally {
+      expect(runBinary(["server", "stop"], { cwd, env }).code).toBe(0);
+    }
   }, 60_000);
 
   test("uninstall deletes ~/.yok and leaves a YOK_HOME pointing elsewhere alone", () => {

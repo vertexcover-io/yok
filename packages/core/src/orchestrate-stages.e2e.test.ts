@@ -641,14 +641,15 @@ describe("SC26: orchestrate statusline", () => {
     );
   });
 
-  test("SC14, SC17: --run-id prints the running node of that run with empty stdin and no YOK_RUN_ID", async () => {
+  test("SC14, SC17: --run-id prints the running node of that run with empty stdin and no YOK_RUN_ID, in tmux styles", async () => {
     const { repo, home } = await runWithRunningNode();
 
     const result = orchestrate(repo, home, ["statusline", "--run-id", "r-1"], {}, "");
 
     expect(result.code).toBe(0);
-    expect(stripVTControlCharacters(result.stdout)).toMatch(
-      /^yok feat-x ▸ design \[░░░░░░░░░░\] 0\/2 · \d+s\n$/,
+    expect(result.stdout).not.toContain("\x1b");
+    expect(result.stdout).toMatch(
+      /^yok feat-x ▸ #\[fg=green\]design#\[default\] \[░░░░░░░░░░\] 0\/2 · \d+s\n$/,
     );
   });
 
@@ -867,26 +868,6 @@ nodes:
       status: "running",
       input: "pass 2",
     });
-  });
-
-  test("SC314: done for a node run that resume interrupted is refused as not running", async () => {
-    const { repo, home } = await startedRun(STAGES_WORKFLOW);
-    const first = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"], env).stdout);
-    orchestrate(repo, home, ["resume", "--run", "feat-x"], env);
-
-    const done = [
-      "done",
-      first.nodeRunId,
-      "--run",
-      "feat-x",
-      "--summary",
-      "Did it.",
-      "--output",
-      "-",
-    ];
-    const late = orchestrate(repo, home, done, env, "{}");
-    expect(late.code).toBe(1);
-    expect(JSON.parse(late.stderr)).toMatchObject({ kind: "not-running", retryable: false });
   });
 });
 

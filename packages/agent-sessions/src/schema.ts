@@ -119,6 +119,22 @@ export const toolResultMetadataSchema = z.discriminatedUnion("type", [
       base: z.string().optional(),
     })
     .strict(),
+  // The person's answers to the agent's questions, by question text. A multi-select answer may be
+  // the picked labels or one string joining them, as the agent recorded it.
+  z
+    .object({
+      type: z.literal("answers"),
+      answers: z.record(
+        z.string(),
+        z
+          .object({
+            answer: z.union([z.string(), z.array(z.string()).readonly()]),
+            notes: z.string().optional(),
+          })
+          .strict(),
+      ),
+    })
+    .strict(),
 ]);
 
 const toolCallDetailsSchema = z

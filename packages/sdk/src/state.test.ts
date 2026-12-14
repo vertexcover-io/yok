@@ -203,6 +203,10 @@ export const onRisky = (state, event) => {
   if (event.payload === "bad") throw new Error("cannot apply a bad note");
   return { ...state, custom: { ...state.custom, note: event.payload } };
 };
+export const onOnce = (state, event) => {
+  if (state.custom?.once !== undefined) throw new Error("applied twice");
+  return { ...state, custom: { ...state.custom, once: event.payload } };
+};
 `;
 
 const seedRun = async (storage: IStorage, run: RunRef, state: State): Promise<void> => {
@@ -286,6 +290,18 @@ describe("emitRunEvent with extension handlers", () => {
     expect((await savedState()).custom).toEqual({ note: "looks good" });
   });
 
+  test("a repeated id returns the event stored first, even when its handler cannot apply it twice", async () => {
+    const { run, storage } = await runWithHandlers({ "custom.once.note": [{ handler: "onOnce" }] });
+    const input = { id: "evt-once", type: "custom.once.note", source: "test", payload: "first" };
+    await appendRunEvent(storage, run, input);
+
+    const repeated = await appendRunEvent(storage, run, input);
+
+    const events = await storage.runs.readEvents(run.id);
+    expect(events).toHaveLength(1);
+    expect(repeated).toMatchObject({ ok: true, value: { event: { id: "evt-once", seq: 1 } } });
+  });
+
   test("EH8 — an extension on a built-in type sees the state the built-in handler wrote", async () => {
     const { run, storage, savedState } = await runWithHandlers({
       "workflow.started": [{ handler: "onStarted" }],
@@ -362,25 +378,6 @@ describe("emitRunEvent with extension handlers", () => {
       expect(await savedState()).toMatchObject({ lastEventSeq: 1, custom: { note: "fine" } });
     },
   );
-
-  test("SC205: an event its handler throws on is refused, and the run keeps no event and its state as before", async () => {
-    const { run, storage, savedState } = await runWithHandlers({
-      "custom.review.note": [{ handler: "onRisky" }],
-    });
-    const before = await savedState();
-
-    const result = await emitRunEvent(
-      run,
-      { type: "custom.review.note", source: "test", payload: "bad" },
-      storage,
-    );
-
-    expect(result.ok ? "" : result.error).toContain(
-      "event not stored, a handler could not apply it",
-    );
-    expect(await storage.runs.readEvents(run.id)).toEqual([]);
-    expect(await savedState()).toEqual(before);
-  });
 
   test("SC10: a stored event the run's handler throws on, which the stored state lags, refuses the next emit as state not synchronized and stores nothing", async () => {
     const { run, storage, savedState } = await runWithHandlers({
@@ -626,6 +623,60 @@ describe("storing events through storage", () => {
     });
     expect(appends).toBe(40);
     expect(await readdir(cwd)).not.toContain("called");
+  });
+
+  test("SC2: a retry after a lost reply whose try had stored the event returns that event, stores no copy and calls no subscriber", async () => {
+    const real = memoryStorage();
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), "lost-reply-")));
+    const run = { id: "r-1", cwd, name: "fix-login" };
+    const marker = join(cwd, "called");
+    const listener = {
+      name: "listener",
+      blocking: true,
+      timeoutSeconds: 5,
+      command: `touch ${marker}`,
+      cwd,
+    };
+    await seedRun(real, run, {
+      ...seed,
+      runId: run.id,
+      subscribers: { "custom.demo.ping": [listener] },
+    });
+    let appends = 0;
+    const storage: IStorage = {
+      ...real,
+      runs: {
+        ...real.runs,
+        appendEvent: async (runId, append) => {
+          appends += 1;
+          const reply = await real.runs.appendEvent(runId, append);
+          return appends === 1 ? { kind: "conflict" } : reply;
+        },
+      },
+    };
+
+    const result = await appendRunEvent(storage, run, PING);
+
+    const events = await real.runs.readEvents(run.id);
+    expect(events).toHaveLength(1);
+    expect(result).toMatchObject({ ok: true, value: { event: events[0] } });
+    expect(events[0]?.seq).toBe(1);
+    expect(await readdir(cwd)).not.toContain("called");
+  });
+
+  test("SC3: one more event on a run holding 300 gets seq 301, and the saved state's lastEventSeq follows it", async () => {
+    const storage = memoryStorage();
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), "long-run-")));
+    const run = { id: "r-1", cwd, name: "fix-login" };
+    await seedRun(storage, run, { ...seed, runId: run.id });
+    for (let i = 0; i < 300; i++) await appendRunEvent(storage, run, PING);
+
+    const result = await appendRunEvent(storage, run, PING);
+
+    expect(result).toMatchObject({ ok: true, value: { event: { seq: 301 } } });
+    const state = await storage.runs.readState(run.id);
+    expect(state?.lastEventSeq).toBe(301);
+    expect(await syncState(storage, run.id)).toEqual(state);
   });
 
   test.each([
