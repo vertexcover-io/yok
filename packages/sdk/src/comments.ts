@@ -24,6 +24,7 @@ export const CommentSchema = z.strictObject({
   status: CommentStatusSchema,
   createdAt: z.iso.datetime(),
   deliveredAt: z.iso.datetime().optional(),
+  resolvedAt: z.iso.datetime().optional(),
   thread: z.array(
     z.strictObject({
       by: z.enum(["user", "agent"]),
@@ -191,3 +192,9 @@ export const commentRepliedEvent = (
     }),
   };
 };
+
+export const commentResolvedEvent = (comment: Comment, userId: string | undefined): EmitInput => ({
+  type: "artifact.comment.resolved",
+  source: "viewer",
+  payload: toJson({ id: comment.id, resolved: comment.resolvedAt !== undefined, userId }),
+});

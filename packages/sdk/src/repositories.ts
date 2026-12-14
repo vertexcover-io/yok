@@ -133,6 +133,8 @@ export interface ICommentRepository {
   ): Promise<Result<Comment>>;
   // refuses a reply with no text
   reply(runId: string, id: string, reply: AgentReply): Promise<Result<Comment>>;
+  // resolved true stores now as the time; false reopens the thread
+  setResolved(runId: string, id: string, resolved: boolean): Promise<Result<Comment>>;
   // marks the comments still open as typed now, and returns them; one whose thread grew since stays
   // as it was
   markDelivered(runId: string, delivered: readonly Comment[]): Promise<readonly Comment[]>;

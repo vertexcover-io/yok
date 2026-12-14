@@ -36,6 +36,13 @@
       "when": 1797248562159,
       "tag": "0004_artifact_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797275658349,
+      "tag": "0005_comment_resolved",
+      "breakpoints": true
     }
   ]
 }

@@ -609,6 +609,13 @@ const CommentRepliedEvent = z.object({
     ...commentEventFields,
   }),
 });
+const CommentResolvedEvent = z.object({
+  payload: z.strictObject({
+    id: NonEmptyStringSchema,
+    resolved: z.boolean(),
+    userId: NonEmptyStringSchema.optional(),
+  }),
+});
 
 const ApprovalRequestedEvent = nodeEvent(
   z.strictObject({ path: FileArtifactSchema.shape.path, ...placement }),
@@ -689,6 +696,7 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "artifact.comment.added": CommentAddedEvent,
   "artifact.comment.delivered": CommentDeliveredEvent,
   "artifact.comment.replied": CommentRepliedEvent,
+  "artifact.comment.resolved": CommentResolvedEvent,
   "artifact.approval.requested": ApprovalRequestedEvent,
   "policy.applied": PolicyAppliedEvent,
   "artifact.updated": ArtifactUpdatedEvent,

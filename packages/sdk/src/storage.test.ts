@@ -3,7 +3,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Event, JsonValue, NodeRun, State } from "./contracts.ts";
+import type { Comment } from "./comments.ts";
+import type { Event, JsonValue, NodeRun, Result, State } from "./contracts.ts";
 import { MIGRATIONS, openDatabase } from "./db.ts";
 import type { Project, RunDraft } from "./registry.ts";
 import type { CommentAuthor, IStorage, StoredDraft } from "./repositories.ts";
@@ -80,7 +81,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(5);
+    expect(readPragma(db, "user_version")).toBe(6);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -108,22 +109,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(5);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(6);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 6 is refused as written by a newer yok and left at 6", async () => {
+  test("SC110: a yok.db at user_version 7 is refused as written by a newer yok and left at 7", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 6");
+    raw.run("PRAGMA user_version = 7");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 6); update yok",
+      "yok.db was written by a newer yok (schema 7); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(6);
+    expect(readPragma(path, "user_version")).toBe(7);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -134,7 +135,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(5);
+    expect(readPragma(path, "user_version")).toBe(6);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -984,6 +985,80 @@ describe("comments", () => {
     await storage.runs.removeRun("r-1");
     expect(await storage.comments.list("r-1")).toEqual([]);
   });
+
+  describe("SC9717: resolving is stored, reopening clears it, and a person's reply reopens", () => {
+    // agent comment c1, delivered, and team comment c2
+    const seedResolvable = async (): Promise<IStorage> => {
+      const seeded = memoryStorage();
+      await seedRun(seeded);
+      await seeded.comments.add(
+        "r-1",
+        [wholeComment("ask"), { ...wholeComment("note"), audience: "team" }],
+        BY,
+      );
+      const [c1] = await seeded.comments.list("r-1");
+      await seeded.comments.markDelivered("r-1", c1 === undefined ? [] : [c1]);
+      return seeded;
+    };
+    const unwrap = (result: Result<Comment>): Comment => {
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    };
+
+    test("O36: resolving delivered c1 stamps resolvedAt, leaves it delivered, and list reads the same time back", async () => {
+      storage = await seedResolvable();
+
+      const resolved = unwrap(await storage.comments.setResolved("r-1", "c1", true));
+
+      expect([resolved.status, typeof resolved.resolvedAt]).toEqual(["delivered", "string"]);
+      const [c1] = await storage.comments.list("r-1");
+      expect(c1).toEqual(resolved);
+    });
+
+    test("O37: reopening c1 clears resolvedAt, and resolving unknown c9 fails with no comment c9", async () => {
+      storage = await seedResolvable();
+      await storage.comments.setResolved("r-1", "c1", true);
+
+      const reopened = unwrap(await storage.comments.setResolved("r-1", "c1", false));
+
+      expect("resolvedAt" in reopened).toBe(false);
+      expect((await storage.comments.list("r-1"))[0]).toEqual(reopened);
+      expect(await storage.comments.setResolved("r-1", "c9", true)).toEqual({
+        ok: false,
+        error: "no comment c9",
+      });
+    });
+
+    test("O38: a person's reply reopens resolved c2 as sent; the agent's reply keeps resolved c1 resolved", async () => {
+      storage = await seedResolvable();
+      await storage.comments.setResolved("r-1", "c1", true);
+      await storage.comments.setResolved("r-1", "c2", true);
+
+      const followed = unwrap(await storage.comments.addUserReply("r-1", "c2", "one more", BY));
+      const answered = unwrap(
+        await storage.comments.reply("r-1", "c1", { status: "answered", text: "done" }),
+      );
+
+      expect(["resolvedAt" in followed, followed.status]).toEqual([false, "sent"]);
+      expect([typeof answered.resolvedAt, answered.status]).toEqual(["string", "answered"]);
+      const [c1, c2] = await storage.comments.list("r-1");
+      expect([c1, c2]).toEqual([answered, followed]);
+    });
+
+    test("O47: resolving c2 and replying on c2 started together both land: c2 keeps the reply and ends open", async () => {
+      storage = await seedResolvable();
+
+      const [resolved, followed] = await Promise.all([
+        storage.comments.setResolved("r-1", "c2", true),
+        storage.comments.addUserReply("r-1", "c2", "wait", BY),
+      ]);
+
+      expect([resolved.ok, followed.ok]).toEqual([true, true]);
+      const c2 = (await storage.comments.list("r-1"))[1];
+      expect(c2?.thread.map((t) => t.text)).toEqual(["note", "wait"]);
+      expect([c2?.status, c2 !== undefined && "resolvedAt" in c2]).toEqual(["sent", false]);
+    });
+  });
 });
 
 describe("artifact metadata", () => {
@@ -1120,6 +1195,54 @@ describe("artifact metadata", () => {
     expect((await storage.comments.list("r1")).map((c) => [c.id, c.artifactId])).toEqual([
       ["c1", "a0000000000000001"],
     ]);
+  });
+
+  test("SC9718: a yok.db from before 0005 migrates to version 6 and reads back both comments unchanged, neither resolved", async () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const path = join(home, "yok.db");
+    const before = openDatabase(path, MIGRATIONS.slice(0, 5));
+    before.run(
+      "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('repo', '/abs/repo', 'cli', ?, ?)",
+      [AT, AT],
+    );
+    before.run(
+      "INSERT INTO runs (id, project, name, workflow, workflow_path, inputs, sessions, state, last_event_seq, created_at, updated_at) VALUES ('r1', 'repo', 'one', 'feature', '/w.yaml', '{}', '[]', ?, 0, ?, ?)",
+      [JSON.stringify(state("r1", "one")), AT, AT],
+    );
+    const insert = (id: string, audience: string, status: string) =>
+      before.run(
+        "INSERT INTO comments (run_id, id, artifact_id, audience, kind, text, status, thread, created_at, updated_at) VALUES ('r1', ?, NULL, ?, 'global', ?, ?, ?, ?, ?)",
+        [
+          id,
+          audience,
+          `words ${id}`,
+          status,
+          JSON.stringify([{ by: "user", text: `words ${id}`, at: AT }]),
+          AT,
+          AT,
+        ],
+      );
+    insert("c1", "agent", "delivered");
+    insert("c2", "team", "sent");
+    before.close();
+
+    storage = openStorage(home);
+
+    expect(readPragma(path, "user_version")).toBe(6);
+    expect(await storage.comments.list("r1")).toEqual(
+      ["c1", "c2"].map((id) => ({
+        id,
+        artifactId: null,
+        file: "",
+        audience: id === "c1" ? "agent" : "team",
+        kind: "global",
+        text: `words ${id}`,
+        status: id === "c1" ? "delivered" : "sent",
+        createdAt: AT,
+        thread: [{ by: "user", text: `words ${id}`, at: AT }],
+      })),
+    );
   });
 });
 
