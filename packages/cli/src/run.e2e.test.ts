@@ -2086,7 +2086,11 @@ describe("yok init", () => {
 
       const result = yok(repo, { ...env, YOK_CODEX_BIN: FAKE_AGENT }, ...INIT, "--agent", "codex");
 
-      expect(result.stderr).toBe("");
+      // A machine without an optional tool gets its warning; anything else is an error.
+      const errors = result.stderr
+        .split("\n")
+        .filter((line) => line !== "" && !/^(warning: | {2}fix: )/.test(line));
+      expect(errors).toEqual([]);
       expect(result.code).toBe(0);
       expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup-codex");
 
