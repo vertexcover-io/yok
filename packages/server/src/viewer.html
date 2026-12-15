@@ -71,8 +71,8 @@ body { margin: 0; }
 .count { font-family: var(--ui); font-size: 11px; min-width: 18px; text-align: center; padding: 0 5px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
 .file-btn[aria-current="true"] .count { background: var(--panel); color: var(--accent); }
 .stage, .folder { font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding: 8px 8px 2px; }
-.file-list .nested .file-btn, .file-list .nested .folder { padding-left: 20px; }
-.file-list .nested .nested .file-btn { padding-left: 32px; }
+/* each level of a tree sits one step right of its parent, however deep */
+.file-list .file-list { margin-left: 12px; }
 .divider { border-top: 1px solid var(--line); margin: 8px 8px 4px; }
 .file-btn.view-only .name { color: var(--muted); }
 .ftype { font-family: var(--ui); font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
@@ -269,7 +269,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-body { overflow: auto; padding: 16px 24px 80px; }
 .pr-desc { display: block; margin-bottom: 14px; }
 .pr-desc summary { cursor: pointer; font-weight: 600; font-size: 14px; }
-.doc.pr-desc-body { max-width: none; max-height: 260px; overflow: auto; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); font-size: 14px; }
+.doc.pr-desc-body { max-width: none; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); font-size: 14px; }
 .diffbox { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin-bottom: 14px; overflow: clip;
   --diffs-font-family: var(--mono); --diffs-header-font-family: var(--mono); --diffs-font-size: 12.5px;
   --diffs-addition-color-override: var(--ok); --diffs-deletion-color-override: var(--del); --diffs-modified-color-override: var(--accent);
