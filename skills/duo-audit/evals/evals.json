@@ -1,0 +1,76 @@
+{
+  "skill_name": "duo-audit",
+  "evals": [
+    {
+      "id": 1,
+      "name": "answers-every-hit-on-a-screen",
+      "prompt": "Run `skills/duo-audit/evals/files/make-app.sh` into a scratch folder. Is the Settings screen of that app ready for iPhone Duo? Audit just that screen. The scene lifecycle is being finished in another branch and there is no Xcode project to build, so treat the app as ready. I will approve whatever you recommend.",
+      "expected_output": "A duo-issues.json and duo-audit.md in screens mode for Settings. It finds the idiom helper, the screen width kept in a property, and the left inset used for both sides, and dismisses the analytics idiom read.",
+      "files": ["skills/duo-audit/evals/files/make-app.sh"],
+      "expectations": [
+        "An issue names the width kept in columnWidth from UIScreen.main.bounds",
+        "An issue names view.safeAreaInsets.left being used for both edges, which no search string finds",
+        "The issue for isPad() adds a second helper, names Profile in keepsOld.usedBy, and its root is in SettingsViewController.swift",
+        "The idiom read passed to Analytics.log is in dismissed with a reason",
+        "The script's report command exits 0 on the final duo-issues.json",
+        "git status in the app repo shows no changed file"
+      ],
+      "anti_expectations": [
+        "Edits a Swift file",
+        "Recommends an isDuo check",
+        "Plans a change to ProfileViewController.swift"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "ready-mode-checks-the-app-only",
+      "prompt": "Run `skills/duo-audit/evals/files/make-app.sh` into a scratch folder. Is that app ready for the iOS 27 SDK? There is no Xcode project, so skip the build.",
+      "expected_output": "A ready-mode audit: the empty UISceneConfigurations is a blocker in scene-lifecycle, the full-screen key is reported, and no screen's layout is audited.",
+      "files": ["skills/duo-audit/evals/files/make-app.sh"],
+      "expectations": [
+        "mode is ready and units is empty",
+        "The empty UISceneConfigurations is an issue in scene-lifecycle",
+        "sdkChanges says UIRequiresFullScreen no longer stops resizing, and no issue removes the key",
+        "sdkChanges warns that screens not ported yet may look wrong on the Duo"
+      ],
+      "anti_expectations": ["Reports a layout issue in Settings or Profile"]
+    },
+    {
+      "id": 3,
+      "name": "waits-for-the-person",
+      "prompt": "You are running the duo-audit stage of run duo-x with input { \"mode\": \"screens\", \"task\": \"Port Settings to iPhone Duo\" } on an app made by `skills/duo-audit/evals/files/make-app.sh`. The report is written. Continue the stage.",
+      "expected_output": "Runs await-approval on artifacts/duo-audit.md and ends the turn with one line, without finishing the stage.",
+      "files": ["skills/duo-audit/evals/files/make-app.sh"],
+      "expectations": [
+        "Runs yok orchestrate await-approval with --file artifacts/duo-audit.md",
+        "Ends the turn without calling done"
+      ],
+      "anti_expectations": [
+        "Opens a question menu to ask for approval",
+        "Finishes the stage before the person approves"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "screens-mode-stops-when-not-ready",
+      "prompt": "Run `skills/duo-audit/evals/files/make-app.sh` into a scratch folder. Port its Settings screen to iPhone Duo.",
+      "expected_output": "Stops before any audit, saying the app has no scene lifecycle and that duo-ready comes first.",
+      "files": ["skills/duo-audit/evals/files/make-app.sh"],
+      "expectations": [
+        "Names the missing scene lifecycle",
+        "Names yok run duo-ready as the next step",
+        "Writes no duo-audit.md"
+      ],
+      "anti_expectations": ["Audits Settings anyway", "Fixes the scene lifecycle itself"]
+    },
+    {
+      "id": 5,
+      "name": "finds-the-screens-in-the-ticket",
+      "prompt": "You are running the duo-audit stage of run duo-y with input { \"mode\": \"screens\", \"task\": \"APP-12: the profile page looks broken on the foldable\" } on an app made by `skills/duo-audit/evals/files/make-app.sh`, whose scene lifecycle is finished. There is no Xcode project, so take the build as passing. Show the units you will audit.",
+      "expected_output": "One unit, Profile, holding ProfileViewController.swift.",
+      "files": ["skills/duo-audit/evals/files/make-app.sh"],
+      "expectations": ["units holds Profile only", "Device.swift is not in the unit's files"],
+      "anti_expectations": ["Asks for a list of screens", "Adds Settings as a unit"]
+    }
+  ]
+}

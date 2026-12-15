@@ -253,6 +253,24 @@ A new skill with no `path` goes to `FOLDER/skills/NAME` in the repo (`scope=proj
 yok run pr-fix --input pr=42 --prompt "fix the review comments and the conflict"
 ```
 
+### duo-ready and duo-screens: move an iOS app to iPhone Duo
+
+Both run `ticket-fetcher → create-workspace → baseline → duo-audit → duo-fix → review loop → qa loop → git-commit → visual-pr → retro`. `duo-audit` lists the issues with a fix for each, asks what the code cannot answer, and waits for your approval in the run's page. `duo-fix` applies only what you approved.
+
+**[workflows/duo-ready.yaml](./workflows/duo-ready.yaml)** comes first, once per app. It makes the whole app build, launch and upload with the iOS 27.1 SDK, the first with the Duo layout. When the app is ready already, it says so and ends.
+
+```bash
+yok run duo-ready
+```
+
+**[workflows/duo-screens.yaml](./workflows/duo-screens.yaml)** ports the screens your ticket names or links Figma frames for, and stops when the app is not ready. A shared helper gets a new version beside the old one, so every other screen stays as it is.
+
+```bash
+yok run duo-screens --prompt "TICKET_URL"
+```
+
+Both need Xcode 27.1 or newer, and an `environments` entry named `duo` (or the name you pass as `--input environment=NAME`) with `platform: ios` and an iPhone Duo simulator in `devices`. Port the app's main screens before you ship: once the app builds with the new SDK, its bars move to the side on a Duo, and a screen not ported yet may look wrong there.
+
 ### Write your own
 
 Put a file in your project, check it, run it:
@@ -342,6 +360,8 @@ Each skill is a folder under `skills/`. In Claude Code every one is a slash comm
 | [planning](./skills/planning/README.md) | Turns an approved design into phases, each change as a diff with its test scenarios |
 | [implement](./skills/implement/README.md) | Builds a change or a plan test-first and commits each phase |
 | [fix](./skills/fix/README.md) | Fixes a list another stage found, test-first, one commit per item |
+| [duo-audit](./skills/duo-audit/README.md) | Finds what breaks in an iOS app on iPhone Duo, picks each fix, and gets your approval |
+| [duo-fix](./skills/duo-fix/README.md) | Applies the approved Duo issues, one category and one commit at a time |
 | [tdd](./skills/tdd/README.md) | The RED-GREEN-REFACTOR cycle `implement` follows |
 | [code-review](./skills/code-review/README.md) | Five reviewer personas read a diff; in a run a separate fix pass repairs and they re-check it |
 | [refactor](./skills/refactor/README.md) | Assesses code for extraction, simplification and naming, then applies the changes |

@@ -1,0 +1,181 @@
+name: duo-screens
+description: >-
+  Port the screens a ticket names to iPhone Duo, Apple's foldable iPhone: audit their code and Figma
+  design, settle the issues with the person, fix them, verify on the Duo simulator, and open a PR.
+  Every other screen stays as it is. Stops when the app is not ready for the iOS 27.1 SDK;
+  duo-ready fixes that first.
+inputs:
+  # A ticket that names the screens or links their Figma frames, or a prompt that names them.
+  prompt:
+    type: string
+    required: true
+  # The entry of the config's environments block qa verifies against. It has `platform: ios` and
+  # an iPhone Duo simulator in `devices`; duo-audit stops the run early when it is missing.
+  environment:
+    type: string
+    default: duo
+doctor:
+  - check: binary
+    key: bun
+    fix: Install Bun
+nodes:
+  - id: ticket-fetcher
+    type: agent
+    stage: ticket-fetcher
+    input:
+      request: "{{ inputs.prompt }}"
+
+  - id: create-workspace
+    type: agent
+    stage: create-workspace
+    notify: false
+    dependsOn: [ticket-fetcher]
+    input:
+      request: "{{ nodes.ticket-fetcher.output.task }}"
+
+  # Runs in a subagent beside duo-audit: nothing reads baseline.json before duo-fix.
+  - id: baseline
+    type: agent
+    stage: baseline
+    notify: false
+    dependsOn: [create-workspace]
+    input: {}
+
+  # Stands in for design and planning: the person approves the issues and how each gets fixed.
+  - id: duo-audit
+    type: agent
+    stage: duo-audit
+    dependsOn: [create-workspace]
+    input:
+      task: "{{ nodes.ticket-fetcher.output.task }}"
+      workspace: "{{ nodes.create-workspace.output }}"
+      mode: screens
+      environment: "{{ inputs.environment }}"
+
+  - id: compact-after-audit
+    type: context
+    action: compact
+    prompt: "Keep the workspace path, the run name, and how many issues were approved."
+    dependsOn: [duo-audit]
+
+  # With nothing approved there is nothing to fix, and every later stage but retro is skipped.
+  - id: duo-fix
+    type: agent
+    stage: duo-fix
+    mode: subagent
+    when: "{{ nodes.duo-audit.output.approved > 0 }}"
+    dependsOn: [compact-after-audit, baseline]
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+
+  - id: compact-after-fix
+    type: context
+    action: compact
+    prompt: "Keep what was fixed, the files touched, and the workspace path."
+    dependsOn: [duo-fix]
+
+  # Pass 1 reviews; a later pass runs the fix stage on the previous pass's findings, then reviews only the fix
+  # commits. It stops on APPROVED, or after its last pass with the rest left in the report.
+  - id: review-loop
+    type: loop
+    dependsOn: [compact-after-fix]
+    until: "{{ iteration.nodes.code-review.output.verdict == 'APPROVED' or iteration.index == iteration.max }}"
+    maxIterations: 2
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+    nodes:
+      # A later pass starts the fix stage without pass 1's review in the session.
+      - id: compact-before-fix
+        type: context
+        action: compact
+        when: "{{ iteration.index > 1 }}"
+        prompt: "Keep the workspace path and the run name."
+
+      - id: fix
+        type: agent
+        stage: fix
+        mode: subagent
+        dependsOn: [compact-before-fix]
+        input:
+          workspace: "{{ inputs.workspace }}"
+          fixes: "{{ iteration.previous.findings }}"
+          source: review
+          round: "{{ iteration.index }}"
+
+      - id: code-review
+        type: agent
+        stage: code-review
+        mode: subagent
+        input:
+          workspace: "{{ inputs.workspace }}"
+          round: "{{ iteration.index }}"
+          rounds: "{{ iteration.max }}"
+          previous: "{{ iteration.previous }}"
+
+  - id: compact-after-review
+    type: context
+    action: compact
+    prompt: "Keep the review findings and the workspace path."
+    dependsOn: [review-loop]
+
+  - id: qa-loop
+    type: loop
+    dependsOn: [compact-after-review]
+    until: "{{ iteration.nodes.qa.output.status != 'FAIL' }}"
+    maxIterations: 4
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ nodes.duo-fix.output.qaTask }}"
+      environment: "{{ inputs.environment }}"
+    nodes:
+      - id: fix
+        type: agent
+        stage: fix
+        mode: subagent
+        when: "{{ iteration.index > 1 }}"
+        input:
+          workspace: "{{ inputs.workspace }}"
+          fixes: "{{ iteration.previous.bugs }}"
+          source: qa
+          round: "{{ iteration.index }}"
+
+      - id: qa
+        type: agent
+        stage: qa
+        variables:
+          environment: "{{ inputs.environment }}"
+        input:
+          workspace: "{{ inputs.workspace }}"
+          task: "{{ inputs.task }}"
+          round: "{{ iteration.index }}"
+          rounds: "{{ iteration.max }}"
+
+  - id: commit
+    type: agent
+    stage: git-commit
+    dependsOn: [qa-loop]
+    # A BLOCKED qa could not verify the change, so nothing is published; pr is skipped with it.
+    when: "{{ nodes.qa-loop.output.status != 'BLOCKED' }}"
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+
+  - id: pr
+    type: agent
+    stage: visual-pr
+    dependsOn: [commit]
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ nodes.ticket-fetcher.output.task }}"
+      qa: "{{ nodes.qa-loop.output }}"
+
+  # Audits the run for yok defects. always: it runs after a failed node too; allowFailure:
+  # its own failure never changes the run's status.
+  - id: retro
+    type: agent
+    mode: subagent
+    stage: retro
+    notify: false
+    dependsOn: [pr]
+    always: true
+    allowFailure: true
+    input: {}

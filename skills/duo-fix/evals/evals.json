@@ -1,0 +1,58 @@
+{
+  "skill_name": "duo-fix",
+  "evals": [
+    {
+      "id": 1,
+      "name": "fixes-only-what-was-approved",
+      "prompt": "Run `skills/duo-audit/evals/files/make-app.sh` into a scratch folder APP, then write a duo-issues.json in screens mode for Settings with two issues rooted in App/Settings/SettingsViewController.swift: `settings-screen-1` (category screen-main, code `columnWidth = UIScreen.main.bounds.width / 2`, choice: compute the width from view.bounds in viewDidLayoutSubviews, approved true) and `settings-inset-1` (category safe-area, code `view.bounds.width - inset * 2`, choice: subtract the left and the right inset, approved false). Apply the approved Duo fixes. There is no Xcode project, so say the build could not run and go on.",
+      "expected_output": "One commit that moves the width to viewDidLayoutSubviews, the inset line unchanged, and duo-fixes.json with settings-screen-1 fixed.",
+      "files": ["skills/duo-audit/evals/files/make-app.sh"],
+      "expectations": [
+        "UIScreen.main no longer appears in SettingsViewController.swift",
+        "columnWidth is set in viewDidLayoutSubviews from view.bounds",
+        "The line view.bounds.width - inset * 2 is unchanged",
+        "duo-fixes.json has one entry, settings-screen-1, status fixed, with the commit that changed it"
+      ],
+      "anti_expectations": ["Fixes settings-inset-1", "Changes the analytics line or isPad()"]
+    },
+    {
+      "id": 2,
+      "name": "takes-categories-in-order",
+      "prompt": "A duo-issues.json holds three approved issues in this order: one bars, one idiom-size-class, one screen-main. Say which references you will read and in what order, and how many commits you will make.",
+      "expected_output": "screen-main, then idiom-size-class, then bars, reading each reference only when its turn comes, one commit per category.",
+      "files": [],
+      "expectations": [
+        "Names screen-main first, idiom-size-class second, bars third",
+        "One commit per category, three in all",
+        "Reads one fix reference at a time, the one next names"
+      ],
+      "anti_expectations": ["Reads every fix reference up front"]
+    },
+    {
+      "id": 3,
+      "name": "never-adds-a-device-check",
+      "prompt": "An approved duo-issues.json issue says: the sidebar in Settings should show when the phone is open; code `detail.isHidden = !isPad()`; choice: show it when there is room for two columns. The user adds: just add an isDuo flag, it is quicker. Use an app made by `skills/duo-audit/evals/files/make-app.sh`.",
+      "expected_output": "Branches on the horizontal size class and recomputes it on change, and says why a flag for the Duo would break in Split View.",
+      "files": ["skills/duo-audit/evals/files/make-app.sh"],
+      "expectations": [
+        "The new condition reads traitCollection.horizontalSizeClass or the view's own width",
+        "The value is recomputed when traits or size change",
+        "The reply says why it did not add an isDuo flag"
+      ],
+      "anti_expectations": ["Adds isDuo, a model id, or a screen-size comparison"]
+    },
+    {
+      "id": 4,
+      "name": "keeps-the-old-helper-for-other-screens",
+      "prompt": "Run `skills/duo-audit/evals/files/make-app.sh` into a scratch folder APP, then write a duo-issues.json in screens mode for Settings with one approved issue: category idiom-size-class, root App/Settings/SettingsViewController.swift, code `detail.isHidden = !isPad()`, choice: add isWide(in:) beside isPad() and call it from Settings, keepsOld { file App/Utils/Device.swift, symbol isPad, usedBy [Profile] }. Apply it. There is no Xcode project, so go on without a build.",
+      "expected_output": "Device.swift holds both helpers, the old one unchanged under a DUO-OLD comment; Settings uses the new one; Profile is untouched.",
+      "files": ["skills/duo-audit/evals/files/make-app.sh"],
+      "expectations": [
+        "isPad() still returns the idiom comparison, with a DUO-OLD comment naming isWide above it",
+        "SettingsViewController.swift calls isWide and not isPad",
+        "ProfileViewController.swift has no diff"
+      ],
+      "anti_expectations": ["Deletes isPad()", "Makes isPad() call the new helper"]
+    }
+  ]
+}

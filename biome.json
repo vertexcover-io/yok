@@ -23,6 +23,8 @@
       "!skills/learn/evals",
       "skills/run-tests/**",
       "skills/test-duplicates/**",
+      "skills/duo-audit/**",
+      "skills/duo-fix/**",
       "*.json",
       "!packages/cli/src/sdk-types.json",
       "!packages/sdk/src/migrations",

@@ -1456,7 +1456,7 @@ describe("the shipped pr-fix workflow", () => {
 });
 
 describe("the shipped workflows", () => {
-  test.each(["task", "pr-fix", "quick", "regression"])(
+  test.each(["task", "pr-fix", "quick", "regression", "duo-ready", "duo-screens"])(
     "SC14: %s declares no gh check; the built-in git-host row checks the PR host",
     async (name) => {
       const file = join(import.meta.dir, "..", "..", "..", "..", "workflows", `${name}.yaml`);
@@ -1464,6 +1464,46 @@ describe("the shipped workflows", () => {
       expect(plan.doctor).not.toContainEqual(expect.objectContaining({ key: "gh" }));
     },
   );
+});
+
+describe("the shipped Duo workflows", () => {
+  const compileDuo = (name: string) =>
+    compileWorkflow(join(import.meta.dir, "..", "..", "..", "..", "workflows", `duo-${name}.yaml`));
+
+  test.each(["ready", "screens"])(
+    "duo-%s audits in its own mode, fixes only what was approved, and hands qa duo-fix's checks",
+    async (mode) => {
+      const plan = await compileDuo(mode);
+
+      expect(plan.nodes.map((node) => node.id)).toEqual([
+        "ticket-fetcher",
+        "create-workspace",
+        "baseline",
+        "duo-audit",
+        "compact-after-audit",
+        "duo-fix",
+        "compact-after-fix",
+        "review-loop",
+        "compact-after-review",
+        "qa-loop",
+        "commit",
+        "pr",
+        "retro",
+      ]);
+      expect(plan.nodes.find((node) => node.id === "duo-audit")).toMatchObject({ input: { mode } });
+      expect(plan.nodes.find((node) => node.id === "duo-fix")).toMatchObject({
+        when: "{{ nodes.duo-audit.output.approved > 0 }}",
+      });
+      expect(plan.nodes.find((node) => node.id === "qa-loop")).toMatchObject({
+        input: { task: "{{ nodes.duo-fix.output.qaTask }}" },
+      });
+    },
+  );
+
+  test("duo-screens needs the ticket that names its screens, and duo-ready starts with no prompt", async () => {
+    expect((await compileDuo("screens")).inputs).toMatchObject({ prompt: { required: true } });
+    expect((await compileDuo("ready")).inputs.prompt).not.toHaveProperty("required", true);
+  });
 });
 
 describe("the shipped regression workflow", () => {
