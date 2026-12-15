@@ -15,8 +15,11 @@
 // it when those frames no longer pass.
 // With --inline it instead writes every file the finished report names into the report itself,
 // as data URIs in a `report-media` island the template resolves paths through, so the one html
-// file carries its own videos and frames wherever it is moved.
-// Usage: report-media.ts [--inline] VERIFICATION_DIR
+// file carries its own videos and frames wherever it is moved. A screenshot or design picture goes
+// in as a smaller JPEG copy; the file on disk keeps its full size for whoever compares it.
+// With --background it starts shrinking one finished recording in a process of its own and returns
+// at once, so filming carries on; a run over the directory waits for those before it starts.
+// Usage: report-media.ts [--inline] VERIFICATION_DIR | --background RECORDING
 // Building prints one line per scenario — "ok NN_<slug>.mp4 recorded" for a kept recording, with
 // "— trimmed <seconds>s of still picture" where a stretch with no change on screen was cut down,
 // "— compressed <bytes>B to <bytes>B" where it was made smaller or "— joined <n> files" where it
@@ -30,7 +33,7 @@
 // 1 when any scenario or file failed; 2 when the arguments, the directory, a missing ffmpeg or a
 // missing report makes the run impossible.
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -43,7 +46,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 type ScenarioResult = {
   readonly prefix: string;
@@ -273,11 +277,17 @@ const workingName = (prefix: string, step: string): string => `${prefix}.${step}
 // The comment a compressed recording carries, so a later run keeps it as it is.
 const COMPRESSED_MARK = "report-media-compressed";
 
+// A phone records at three pixels a point and 30 frames a second, which the report never shows:
+// its text still reads at this height and rate, in a small part of the bytes.
+const REPORT_HEIGHT = 960;
+const REPORT_FPS = 15;
+const REPORT_SCALE = `scale=-2:'trunc(min(${REPORT_HEIGHT},ih)/2)*2'`;
+
 const COMPRESSED_ENCODING: readonly string[] = [
   "-c:v",
   "libx264",
   "-crf",
-  "28",
+  "30",
   "-preset",
   "slow",
   "-pix_fmt",
@@ -295,7 +305,22 @@ const carriesMark = (dir: string, video: string, mark: string): boolean =>
       .stderr ?? ""
   ).includes(mark);
 
-/** Re-encodes a recorded take for the report and keeps whichever file is smaller. */
+/** Tells one take from a later one filmed under the same name. */
+const takeId = (dir: string, video: string): string | null => {
+  const file = statSync(join(dir, video), { throwIfNoEntry: false });
+  return file === undefined ? null : `${file.ino}:${file.size}:${file.mtimeMs}`;
+};
+
+/** Puts the smaller file in the take's place, unless the take was filmed again or removed. */
+function replaceTake(dir: string, video: string, smaller: string, take: string | null): boolean {
+  if (take === null || takeId(dir, video) !== take) {
+    rmSync(join(dir, smaller), { force: true });
+    return false;
+  }
+  renameSync(join(dir, smaller), join(dir, video));
+  return true;
+}
+
 const STILL_LIMIT_SECONDS = 3;
 const STILL_KEPT_SECONDS = 2;
 
@@ -314,6 +339,7 @@ export function stillCuts(changes: readonly number[], duration: number): readonl
  * something off screen does not fill the video. Returns the note for the scenario's line.
  */
 function trimStills(dir: string, video: string): string | null {
+  const take = takeId(dir, video);
   const probe = spawnSync(
     "ffmpeg",
     ["-nostdin", "-hide_banner", "-i", video, "-vf", "mpdecimate,showinfo", "-f", "null", "-"],
@@ -339,7 +365,7 @@ function trimStills(dir: string, video: string): string | null {
       "-i",
       video,
       "-vf",
-      `fps=30,select='not(${dropped})',setpts=N/(30*TB)`,
+      `fps=${REPORT_FPS},select='not(${dropped})',setpts=N/(${REPORT_FPS}*TB),${REPORT_SCALE}`,
       ...COMPRESSED_ENCODING,
       trimmed,
     ],
@@ -349,28 +375,46 @@ function trimStills(dir: string, video: string): string | null {
     rmSync(join(dir, trimmed), { force: true });
     return null;
   }
-  renameSync(join(dir, trimmed), join(dir, video));
+  if (!replaceTake(dir, video, trimmed, take)) return null;
   const seconds = cuts.reduce((sum, cut) => sum + cut.to - cut.from, 0);
   return `trimmed ${seconds.toFixed(1)}s of still picture`;
 }
 
+/** Re-encodes a recorded take for the report and keeps whichever file is smaller. */
 function compressRecording(dir: string, video: string): string | null {
-  if (carriesMark(dir, video, COMPRESSED_MARK)) return null;
+  const take = takeId(dir, video);
   const smaller = `${video}.compressed.mp4`;
   const encoded = spawnSync(
     "ffmpeg",
-    ["-nostdin", "-v", "error", "-y", "-i", video, ...COMPRESSED_ENCODING, smaller],
+    [
+      "-nostdin",
+      "-v",
+      "error",
+      "-y",
+      "-i",
+      video,
+      "-vf",
+      `fps=${REPORT_FPS},${REPORT_SCALE}`,
+      ...COMPRESSED_ENCODING,
+      smaller,
+    ],
     { cwd: dir, stdio: "ignore" },
   );
-  const before = statSync(join(dir, video)).size;
+  const before = statSync(join(dir, video), { throwIfNoEntry: false })?.size ?? 0;
   const after = existsSync(join(dir, smaller)) ? statSync(join(dir, smaller)).size : before;
   if (encoded.status !== 0 || after >= before || !plays(dir, smaller)) {
     rmSync(join(dir, smaller), { force: true });
     return null;
   }
-  renameSync(join(dir, smaller), join(dir, video));
+  if (!replaceTake(dir, video, smaller, take)) return null;
   return `compressed ${before}B to ${after}B`;
 }
+
+/** Makes a recording that plays ready for the report, once: a marked one is kept as it is. */
+const shrinkRecording = (dir: string, video: string): string | null =>
+  carriesMark(dir, video, COMPRESSED_MARK)
+    ? null
+    : (trimStills(dir, video) ?? compressRecording(dir, video));
 
 const recordedFiles = (dir: string, prefix: string): readonly string[] =>
   readdirSync(dir)
@@ -397,7 +441,19 @@ const CARD_SECONDS = 2.5;
 export const waitWords = (seconds: number): string =>
   seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;
 
+/** The size a recording has in the report, its width and height both even. */
+const reportSize = ({ width, height }: FrameSize): FrameSize => {
+  const shrink = Math.min(1, REPORT_HEIGHT / height);
+  const even = (pixels: number): number => Math.max(2, Math.round((pixels * shrink) / 2) * 2);
+  return { width: even(width), height: even(height) };
+};
+
+// Null where the card cannot be written on: no font, or an ffmpeg built without drawtext.
 const cardFont = (): string | null => {
+  const drawtext = spawnSync("ffmpeg", ["-hide_banner", "-h", "filter=drawtext"], {
+    encoding: "utf8",
+  });
+  if (!(drawtext.stdout ?? "").includes("fontfile")) return null;
   const found = spawnSync("fc-match", ["-f", "%{file}", "sans"], { encoding: "utf8" });
   const file = (found.stdout ?? "").trim();
   return found.status === 0 && file !== "" && existsSync(file) ? file : null;
@@ -407,7 +463,13 @@ const cardFont = (): string | null => {
  * The card shown in place of a wait the recorder was stopped through: a still frame at the
  * video's size, saying how long the recording paused, written where a font is found.
  */
-function cardFilter(dir: string, n: number, seconds: number, font: string | null): string {
+function cardFilter(
+  dir: string,
+  n: number,
+  seconds: number,
+  font: string | null,
+  width: number,
+): string {
   if (font === null) return "";
   const lines = [
     `Recording paused for ${waitWords(seconds)} while the product worked`,
@@ -418,25 +480,28 @@ function cardFilter(dir: string, n: number, seconds: number, font: string | null
     writeFileSync(join(dir, name), line);
     return name;
   });
+  // The longer line is about 60 characters, so a narrow phone video takes smaller letters.
+  const letters = Math.min(1, width / 1000);
   const draw = (name: string, size: number, color: string, y: string) =>
-    `drawtext=fontfile=${font}:textfile=${name}:fontcolor=${color}:fontsize=${size}:x=(w-text_w)/2:y=${y}`;
+    `drawtext=fontfile=${font}:textfile=${name}:fontcolor=${color}:fontsize=${Math.round(size * letters)}:x=(w-text_w)/2:y=${y}`;
   return `${draw(names[0] ?? "", 30, "white", "h/2-40")},${draw(names[1] ?? "", 22, "0xA9B4C2", "h/2+16")},`;
 }
 
 /**
  * Joins a take's numbered files, in order, into the scenario's one video, then removes them.
- * Every file is fitted inside the first file's size, so a pop-up window keeps its shape. A file
+ * Every file is fitted inside the first file's size in the report, so a pop-up window keeps its shape. A file
  * recorded after a wait is preceded by a card saying the recording paused, so the viewer sees
  * the gap the recorder skipped.
  */
 function joinFiles(dir: string, prefix: string, files: readonly string[]): string | null {
   const unplayable = files.find((file) => !plays(dir, file));
   if (unplayable !== undefined) return `${unplayable} does not play`;
-  const size = videoSize(dir, files[0] ?? "");
-  if (size === null) return `${files[0]} reports no picture size`;
-  const fit = `scale=${size.width}:${size.height}:force_original_aspect_ratio=decrease,pad=${size.width}:${size.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30`;
+  const filmed = videoSize(dir, files[0] ?? "");
+  if (filmed === null) return `${files[0]} reports no picture size`;
+  const size = reportSize(filmed);
+  const fit = `scale=${size.width}:${size.height}:force_original_aspect_ratio=decrease,pad=${size.width}:${size.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${REPORT_FPS}`;
   const font = cardFont();
-  const card = `color=c=0x16202B:s=${size.width}x${size.height}:r=30`;
+  const card = `color=c=0x16202B:s=${size.width}x${size.height}:r=${REPORT_FPS}`;
   const inputs = files.flatMap((file) => {
     const seconds = waitBefore(file);
     return seconds === null
@@ -450,7 +515,7 @@ function joinFiles(dir: string, prefix: string, files: readonly string[]): strin
     .map(({ seconds }, n) =>
       seconds === null
         ? `[${n}:v]${fit}[v${n}]`
-        : `[${n}:v]${cardFilter(dir, n, seconds, font)}${fit}[v${n}]`,
+        : `[${n}:v]${cardFilter(dir, n, seconds, font, size.width)}${fit}[v${n}]`,
     )
     .join(";");
   const labels = inputs.map((_, n) => `[v${n}]`).join("");
@@ -579,11 +644,97 @@ export function buildScenarios(dir: string): readonly ScenarioResult[] {
       }
       if (built) return { prefix, crop: null, failure: null, note: null };
       // The video is known to play whole, so a trim or compression that fails keeps a good file.
-      const note = trimStills(dir, video) ?? compressRecording(dir, video);
+      const note = shrinkRecording(dir, video);
       return { prefix, crop: null, failure: null, note };
     }
 
     return buildFromFrames(dir, prefix);
+  });
+}
+
+// One ffmpeg encode at a time in a directory: several walks film at once, and an encode each would
+// slow the simulators they film.
+const LOCK_NAME = ".report-media.lock";
+const LOCK_POLL_MS = 250;
+
+const isRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const takeLock = (lock: string): boolean => {
+  try {
+    writeFileSync(lock, String(process.pid), { flag: "wx" });
+    return true;
+  } catch (err) {
+    if (isRecord(err) && err["code"] === "EEXIST") return false;
+    throw err;
+  }
+};
+
+/** Removes the lock of a process that was killed. An empty one is still being written. */
+function dropDeadLock(lock: string): void {
+  const holder = Number(existsSync(lock) ? readHolder(lock) : "");
+  if (holder > 0 && !isRunning(holder)) rmSync(lock, { force: true });
+}
+
+const readHolder = (lock: string): string => {
+  try {
+    return readFileSync(lock, "utf8");
+  } catch {
+    return "";
+  }
+};
+
+function withLock<T>(dir: string, work: () => T): T {
+  const lock = join(dir, LOCK_NAME);
+  while (!takeLock(lock)) {
+    dropDeadLock(lock);
+    Bun.sleepSync(LOCK_POLL_MS);
+  }
+  try {
+    return work();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+/** Starts --shrink on the recording in a process that outlives this one, at low priority. */
+function backgroundMain(recording: string): number {
+  if (!existsSync(recording)) {
+    console.error(`no such recording: ${recording}`);
+    return 2;
+  }
+  if (!hasFfmpeg()) {
+    console.error("ffmpeg is not on PATH — the recording keeps its size");
+    return 2;
+  }
+  // BUN_BE_BUN makes the compiled yok binary run the script as bun would.
+  const child = spawn(
+    "nice",
+    ["-n", "10", process.execPath, fileURLToPath(import.meta.url), "--shrink", recording],
+    { detached: true, stdio: "ignore", env: { ...process.env, BUN_BE_BUN: "1" } },
+  );
+  child.unref();
+  console.log(`shrinking ${basename(recording)} in the background`);
+  return 0;
+}
+
+/** The background process itself. A recording that does not play is left for the build to report. */
+function shrinkMain(recording: string): number {
+  const dir = dirname(recording);
+  const video = basename(recording);
+  return withLock(dir, () => {
+    if (!existsSync(recording) || !plays(dir, video)) return 1;
+    // A numbered file keeps its stills: joining it is what trims the whole take.
+    if (NUMBERED_FILE.test(video)) {
+      if (!carriesMark(dir, video, COMPRESSED_MARK)) compressRecording(dir, video);
+    } else shrinkRecording(dir, video);
+    return 0;
   });
 }
 
@@ -657,6 +808,28 @@ const isInside = (dir: string, path: string): boolean => {
   return !fromDir.startsWith("..") && !isAbsolute(fromDir);
 };
 
+// The app's own screens and their designs. A picture the product made is evidence as it stands, and
+// is inlined untouched.
+const SCREEN_PICTURE = /(?:^|\/)(?:screenshots|design)\/.*\.(?:png|jpe?g)$/i;
+
+// A phone screen is held to the videos' height; a wider screen, or a page captured at its full
+// length, to a width its text still reads at.
+const PICTURE_SCALE = `scale=w='trunc(if(gt(ih,iw)*lte(ih,3*iw),iw*min(1,${REPORT_HEIGHT}/ih),min(1280,iw)))':h=-1`;
+
+/** The smaller JPEG of a screen the report carries, or null when ffmpeg made none smaller. */
+function smallerPicture(path: string, original: Buffer): Buffer | null {
+  const encoded = spawnSync(
+    "ffmpeg",
+    [
+      ...["-nostdin", "-v", "error", "-i", path, "-frames:v", "1", "-vf", PICTURE_SCALE],
+      ...["-c:v", "mjpeg", "-pix_fmt", "yuvj444p", "-q:v", "4", "-f", "image2pipe", "pipe:1"],
+    ],
+    { maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (encoded.status !== 0 || encoded.stdout.length === 0) return null;
+  return encoded.stdout.length < original.length ? encoded.stdout : null;
+}
+
 /** One named file as a data URI, or the reason it is left out of the report. */
 function inlineFile(dir: string, path: string): InlineResult {
   const mime = MIME_TYPES[extname(path).toLowerCase()];
@@ -668,8 +841,11 @@ function inlineFile(dir: string, path: string): InlineResult {
     return { path, bytes: null, uri: null, failure: "outside the verification directory" };
   }
   try {
-    const content = readFileSync(resolve(dir, path));
-    const uri = `data:${mime};base64,${content.toString("base64")}`;
+    const original = readFileSync(resolve(dir, path));
+    const smaller = SCREEN_PICTURE.test(path) ? smallerPicture(resolve(dir, path), original) : null;
+    const content = smaller ?? original;
+    const type = smaller === null ? mime : "image/jpeg";
+    const uri = `data:${type};base64,${content.toString("base64")}`;
     return { path, bytes: content.length, uri, failure: null };
   } catch {
     return { path, bytes: null, uri: null, failure: "no such file" };
@@ -724,16 +900,22 @@ function buildMain(dir: string): number {
     return 2;
   }
 
-  const results = buildScenarios(dir);
+  const results = withLock(dir, () => buildScenarios(dir));
   for (const result of results) console.log(formatResult(result));
   return results.some((result) => result.failure !== null) ? 1 : 0;
 }
 
 export function main(args: readonly string[]): number {
-  const inline = args[0] === "--inline";
+  const [mode, recording] = args;
+  if (recording !== undefined && args.length === 2) {
+    if (mode === "--background") return backgroundMain(resolve(recording));
+    if (mode === "--shrink") return shrinkMain(resolve(recording));
+  }
+
+  const inline = mode === "--inline";
   const target = inline ? args[1] : args[0];
   if (target === undefined || args.length > (inline ? 2 : 1)) {
-    console.error("usage: report-media.ts [--inline] VERIFICATION_DIR");
+    console.error("usage: report-media.ts [--inline] VERIFICATION_DIR | --background RECORDING");
     return 2;
   }
 

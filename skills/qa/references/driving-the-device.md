@@ -108,8 +108,11 @@ scenario's first action and stop it after its closing assert:
 agent-device record start /abs/path/to/.yok/RUN/artifacts/verification/NN_SLUG.mp4 --scope app
 # the walk: every action below, its asserts and its screenshots
 agent-device record stop
+bun "$(yok orchestrate skill ref --path qa.report-media)" --background /abs/path/to/.yok/RUN/artifacts/verification/NN_SLUG.mp4
 ```
 
+- **The last command shrinks the finished video in a process of its own** and returns at once. Run it after every
+  `record stop` whose take you keep, then carry on: nothing waits for it, and Step 6 picks up whatever it left.
 - **Hold on the opening state and on the final state the user sees** for a moment each, so the video starts and
   ends where the scenario does.
 - **A scenario that starts from a cold app** reopens it first (see *Fresh state*), then starts the recorder.
@@ -123,7 +126,9 @@ For every action, in this order:
 1. **Act and assert** — a press or fill with `--settle`, then the assert from the table above that names what the
    action should have changed.
 2. **Screenshot to an absolute staging path**: `agent-device screenshot /abs/path/to/.yok/RUN/verify-staging/
-   NN_SLUG__SS_STEP.png`. Write the path absolute; the shell's working folder resets between calls.
+   NN_SLUG__SS_STEP.png --scale 0.75`. Write the path absolute; the shell's working folder resets between calls.
+   The scale keeps a walk's many frames cheap to read: a position read off the picture is divided by 0.75 before
+   it is pressed, and a detail too small to read is shot again without `--scale`. A design-check screenshot is never scaled.
 3. **Read the staged PNG** and confirm it shows what you think — the round-trip you never skip. Frames lag
    renders, so a frame that disagrees with its assert is re-shot after a `wait` on the condition, never promoted.
 4. **Promote it** once the assert passed and your eyes agree: move it into `verification/screenshots/` under its

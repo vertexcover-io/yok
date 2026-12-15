@@ -67,7 +67,7 @@ references:
     description: The proof report page whose JSON island the report fills.
   report-media:
     path: scripts/report-media.ts
-    description: The script that checks each recorded video, builds the videos no take recorded, and inlines the media into the report.
+    description: The script that shrinks each recorded video, in the background while filming goes on, checks it, builds the videos no take recorded, and inlines the media into the report.
   stack-up:
     path: references/stack-up.md
     description: How to bring up, wait for, reach and tear down the stack an environment entry declares, its command placeholders filled.
@@ -609,7 +609,8 @@ the round after it finishes from them.
 
 1. **Run the `report-media` script over the verification directory**:
    `bun "$(yok orchestrate skill ref --path qa.report-media)" /abs/path/to/.yok/RUN/artifacts/verification`.
-   It checks and compresses each recorded video, joins a take recorded in numbered files, with a card where the
+   It waits for any video still shrinking in the background, checks and compresses each recorded video that was
+   not shrunk yet, joins a take recorded in numbered files, with a card where the
    recording paused through a wait, and builds a video from the frames of every recording that has none.
 2. **Read every line it prints.** Each recording gets `ok NN_SLUG.mp4 recorded`, `ok NN_SLUG.mp4 crop=…` for
    one it built, or `FAILED NN_SLUG — REASON`. A recording that does not play is filmed again, or its file is
@@ -633,7 +634,8 @@ the round after it finishes from them.
    scenarios are the ledger's last line per scenario, transcribed, and `design` is `design-check.json` whole.
 2. **Walk the reference's completion checklist** until every bullet holds.
 3. **Inline the media, last**: run the `report-media` script with `--inline` before the directory. It writes
-   every video, frame, design pair and file the report names into the report itself, and prints `ok PATH BYTESB`
+   every video, frame, design pair and file the report names into the report itself, screens as smaller copies
+   while the files on disk keep their size, and prints `ok PATH BYTESB`
    or `FAILED PATH — REASON` for each. For a `FAILED` path, fix the path in the JSON island or copy the file
    beside the report, and run it again.
 

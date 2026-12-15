@@ -270,6 +270,13 @@ something other than the scenario.
   the stitched path: run the same batch with the recorder off, promote its frames as below, and leave the scenario
   without an `.mp4`. Step 6 builds its video from those frames.
 
+**A take that counts is shrunk while you carry on**: run this once per file it recorded. It returns at once, a
+process of its own does the work, and Step 6 picks up whatever it left.
+
+```bash
+bun "$(yok orchestrate skill ref --path qa.report-media)" --background /abs/path/to/.yok/RUN/artifacts/verification/NN_SLUG.mp4
+```
+
 ### 5. Confirm the frames and promote them
 
 **Open every staged PNG and confirm it shows what you think** — the round-trip you never skip. Once the take
