@@ -83,14 +83,16 @@ const CYCLE_WORKFLOW = [
   "",
 ].join("\n");
 
-// The binary as packages/cli's build script makes it, written to a temp folder.
+// The binary as packages/cli's build script makes it, written to a temp folder. Only its compile
+// step runs: the bundle step rewrites src/generated/ while viewer.test.ts reads those files.
 const buildBinary = (): string => {
   const cliDir = join(import.meta.dir, "..");
   const { scripts } = JSON.parse(readFileSync(join(cliDir, "package.json"), "utf8")) as {
     scripts: { build: string };
   };
+  const compile = scripts.build.split(" && ").at(-1) ?? scripts.build;
   const binary = join(mkdtempSync(join(tmpdir(), "yok-bin-")), "yok");
-  const built = spawnSync("sh", ["-c", scripts.build.replace("dist/yok", binary)], {
+  const built = spawnSync("sh", ["-c", compile.replace("dist/yok", binary)], {
     cwd: cliDir,
     encoding: "utf8",
   });
