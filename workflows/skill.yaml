@@ -32,7 +32,7 @@ inputs:
 tiers:
   default: high
   models:
-    high: { model: claude-fable-5-1, effort: high }
+    high: { model: claude-fable-5-2, effort: high }
 nodes:
   - id: skill-author
     type: agent

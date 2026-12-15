@@ -1285,12 +1285,12 @@ describe("the shipped setup workflow", () => {
 describe("the shipped skill workflow", () => {
   const SKILL_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "skill.yaml");
 
-  test("runs every step on the high tier, mapped to Fable 5.1 at high effort", async () => {
+  test("runs every step on the high tier, mapped to Fable 5.2 at high effort", async () => {
     const plan = await compileWorkflow(SKILL_WORKFLOW);
 
     expect(plan.tiers).toEqual({
       default: "high",
-      models: { high: { model: "claude-fable-5-1", effort: "high" } },
+      models: { high: { model: "claude-fable-5-2", effort: "high" } },
     });
   });
 
