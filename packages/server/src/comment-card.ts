@@ -115,6 +115,16 @@ export const el = <K extends keyof HTMLElementTagNameMap>(
   return node;
 };
 
+// A button whose post is out says what it is doing, with the spinner the .btn[aria-busy] rule
+// draws, and takes no second press; a null label puts its own label back.
+export const markBusy = (button: HTMLButtonElement, label: string | null): void => {
+  button.dataset.idle ??= button.textContent ?? "";
+  button.disabled = label !== null;
+  button.textContent = label ?? button.dataset.idle;
+  if (label === null) button.removeAttribute("aria-busy");
+  else button.setAttribute("aria-busy", "true");
+};
+
 export const errorLine = (): HTMLParagraphElement => {
   const line = el("p", "send-error");
   line.setAttribute("role", "alert");
@@ -334,6 +344,7 @@ const drawReplyBox = (
   const send = el("button", "btn", "Send");
   send.type = "submit";
   send.disabled = input.disabled;
+  if (posting.has(thread.id)) markBusy(send, "Sending…");
   const error = errorLine();
   error.textContent = sendErrors.get(thread.id) ?? "";
   // an edited reply is not the one the host refused, so its error goes
@@ -349,11 +360,13 @@ const drawReplyBox = (
     if (text === "" || posting.has(thread.id)) return;
     posting.add(thread.id);
     sendErrors.delete(thread.id);
-    input.disabled = send.disabled = true;
+    input.disabled = true;
+    markBusy(send, "Sending…");
     const failed = await sendPost(reply.url, { [reply.field]: text });
     posting.delete(thread.id);
-    input.disabled = send.disabled = false;
     if (failed !== null) {
+      input.disabled = false;
+      markBusy(send, null);
       sendErrors.set(thread.id, failed);
       error.textContent = failed;
       // a redraw during the post left this box off the page; draw the card again to show why
@@ -361,8 +374,12 @@ const drawReplyBox = (
       return;
     }
     typed.delete(thread.id);
-    input.value = "";
+    // busy until the redraw that reads the thread back puts the reply on the card
     await actions.changed();
+    if (!form.isConnected) return;
+    input.value = "";
+    input.disabled = false;
+    markBusy(send, null);
   };
   return form;
 };
@@ -376,14 +393,15 @@ const drawResolve = (
   const button = el("button", "btn", thread.resolved ? "Unresolve" : "Resolve");
   button.type = "button";
   button.onclick = async () => {
-    button.disabled = true;
+    markBusy(button, thread.resolved ? "Unresolving…" : "Resolving…");
     const failed = await sendPost(url, { resolved: !thread.resolved });
-    button.disabled = false;
     if (failed !== null) {
+      markBusy(button, null);
       error.textContent = failed;
       return;
     }
     await actions.changed();
+    if (button.isConnected) markBusy(button, null);
   };
   return button;
 };
