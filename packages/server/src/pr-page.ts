@@ -95,9 +95,6 @@ const showMessage = (root: HTMLElement, text: string): void => {
 
 const drawDescription = ({ pr, descriptionHtml }: PullRequestView): HTMLElement => {
   const body = el("div", "doc pr-desc-body");
-  body.tabIndex = 0;
-  body.setAttribute("role", "region");
-  body.setAttribute("aria-label", "Pull request description");
   body.append(
     descriptionHtml === ""
       ? el("p", "hint", "No description.")

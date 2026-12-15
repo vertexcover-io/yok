@@ -3993,6 +3993,7 @@ describe("PR tab in a browser", () => {
   });
   const THREADS_URL = "https://github.com/o/alpha/pull/7";
   const NO_DIFF_URL = "https://github.com/o/alpha/pull/15";
+  const DEEP_URL = "https://github.com/o/deep/pull/17";
   const H0 = "0".repeat(40);
   let origin = "";
   let goneClone = "";
@@ -4040,12 +4041,26 @@ describe("PR tab in a browser", () => {
     threadsOrigin = alphaOrigin();
     const noDiff = alphaOrigin();
     rmSync(noDiff.clone, { recursive: true, force: true });
+    const deep = gitOrigin(
+      "deep",
+      { "README.md": "# Deep\n" },
+      {
+        "packages/cli/src/a.ts": "export const a = 1;\n",
+        "packages/core/src/index.ts": "export const i = 1;\n",
+        "packages/core/src/workflow/done.ts": "export const d = 1;\n",
+      },
+    );
+    const longBody = Array.from(
+      { length: 60 },
+      (_, i) => `Paragraph ${i + 1} of the summary.`,
+    ).join("\n\n");
     prs = [
       pullRequest("alpha", ALPHA_URL, alpha.featSha, ALPHA_BODY),
       pullRequest("beta", BETA_URL, beta.featSha, "Beta's change."),
       pullRequest("alpha", GONE_URL, gone.featSha, ALPHA_BODY),
       pullRequest("alpha", THREADS_URL, threadsOrigin.featSha, "Threads."),
       pullRequest("alpha", NO_DIFF_URL, noDiff.featSha, "No diff."),
+      pullRequest("deep", DEEP_URL, deep.featSha, longBody),
     ];
     const repos = { alpha: alpha.clone, beta: beta.clone };
     await seedPullRequestRun(storage, pullRequestRun("none"), { alpha: alpha.clone }, []);
@@ -4061,6 +4076,9 @@ describe("PR tab in a browser", () => {
     ]);
     await seedPullRequestRun(storage, pullRequestRun("no-diff"), { alpha: noDiff.clone }, [
       ["alpha", NO_DIFF_URL],
+    ]);
+    await seedPullRequestRun(storage, pullRequestRun("deep"), { deep: deep.clone }, [
+      ["deep", DEEP_URL],
     ]);
     // the threads PR again, with an agent question on src/a.ts:20 and its markdown answer
     await seedPullRequestRun(storage, pullRequestRun("asked"), { alpha: threadsOrigin.clone }, [
@@ -4169,6 +4187,35 @@ describe("PR tab in a browser", () => {
     page.locator(".diffbox").filter({ has: page.locator(`[data-title] bdi:text-is("${path}")`) });
 
   const titles = () => page.locator(".diffbox [data-title]").allTextContents();
+
+  test("each folder level of the PR's file tree sits further right than its parent, and an open long summary shows whole with no scrollbar of its own", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openTab("deep");
+    await page.locator(".pr-files .file-btn").first().waitFor();
+    const left = (text: string): Promise<number> =>
+      page
+        .locator(".pr-files :is(button.folder, .file-btn .name)", { hasText: text })
+        .first()
+        .evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return Math.round(range.getBoundingClientRect().left);
+        });
+    const packages = await left("packages");
+    const coreSrc = await left("core/src");
+    const workflow = await left("workflow");
+    const index = await left("index.ts");
+    const done = await left("done.ts");
+    expect(coreSrc).toBeGreaterThan(packages);
+    expect(workflow).toBeGreaterThan(coreSrc);
+    expect(index).toBeGreaterThan(coreSrc);
+    expect(done).toBeGreaterThan(workflow);
+
+    const body = page.locator(".pr-desc .pr-desc-body");
+    expect(await body.textContent()).toContain("Paragraph 60 of the summary.");
+    const overflow = await body.evaluate((node) => node.scrollHeight - node.clientHeight);
+    expect(overflow).toBeLessThanOrEqual(1);
+  }, 30000);
 
   test("SC9113: the PR tab shows for a run with pull requests, and draws either PR's description, tree and side-by-side diff with no request off the server", async () => {
     const leaving: string[] = [];
