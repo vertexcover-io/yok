@@ -96,7 +96,7 @@ export type ViewerDeps = Readonly<{
   // Aborted when the server stops, so the live streams end instead of holding it open.
   stopping: AbortSignal;
 }>;
-export type FileType = "md" | "html" | "image" | "text" | "binary";
+export type FileType = "md" | "html" | "image" | "video" | "text" | "binary";
 export type ArtifactEntry = Readonly<{
   path: string;
   type: FileType;
@@ -113,6 +113,7 @@ const EXTENSIONS: Readonly<Record<Exclude<FileType, "binary">, readonly string[]
   md: [".md", ".markdown"],
   html: [".html", ".htm"],
   image: [".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"],
+  video: [".mp4", ".webm"],
   text: [
     ".json",
     ".jsonl",
@@ -364,7 +365,7 @@ const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
     return c.json({ ...entry, html });
   }
   if (entry.type === "text") return c.json({ ...entry, text: await readFile(abs, "utf8") });
-  if (entry.type === "html" || entry.type === "image") {
+  if (entry.type === "html" || entry.type === "image" || entry.type === "video") {
     return c.json({ ...entry, raw: `/runs/${page.run.id}/raw/${entry.path}` });
   }
   return c.json(entry);
