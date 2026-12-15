@@ -65,18 +65,15 @@ const tryInstall = async (agent: WorkflowAgent, env: Env): Promise<Result<string
   }
 };
 
-// Every agent is tried, so one broken agent does not keep the others on the old plugin.
+// Every agent is tried, so one broken agent does not keep the others on the old plugin. Each agent
+// writes only its own config, so they run at once; results print in the order named.
 export const installAll = async (agents: readonly WorkflowAgent[], env: Env): Promise<number> => {
-  const failed: WorkflowAgent[] = [];
-  for (const agent of agents) {
-    const result = await tryInstall(agent, env);
-    if (result.ok) {
-      console.log(result.value);
-      continue;
-    }
-    console.error(result.error);
-    failed.push(agent);
+  const results = await Promise.all(agents.map((agent) => tryInstall(agent, env)));
+  for (const result of results) {
+    if (result.ok) console.log(result.value);
+    else console.error(result.error);
   }
+  const failed = agents.filter((_, i) => results[i]?.ok === false);
   if (failed.length === 0) return 0;
   if (agents.length > 1) {
     console.error(

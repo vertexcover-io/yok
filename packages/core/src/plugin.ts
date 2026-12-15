@@ -63,6 +63,13 @@ export const enabledVersions = (
     .map((p) => p.version);
 };
 
+// Codex's full list also fetches its remote marketplaces from chatgpt.com, which can hang for minutes;
+// yok reads only its own entry, so it lists only its own marketplace.
+const listArgs = (agent: WorkflowAgent): readonly string[] =>
+  agent === "codex"
+    ? ["plugin", "list", "--json", "--marketplace", "yok"]
+    : ["plugin", "list", "--json"];
+
 const installFix = (agent: WorkflowAgent): string => `yok plugin install --agent ${agent}`;
 
 export const pluginCheck = (
@@ -75,7 +82,7 @@ export const pluginCheck = (
   fix: [installFix(agent)],
   run: async ({ root, exec }) => {
     if (!compiled) return ok("dev: skills come from this checkout");
-    const listed = await exec(binary, ["plugin", "list", "--json"], root);
+    const listed = await exec(binary, listArgs(agent), root);
     if (listed.code !== 0) return fail(`${agent} plugin list failed: ${firstLine(listed.stderr)}`);
     const versions = enabledVersions(agent, listed.stdout, root);
     if (versions.length === 0) return fail(`the yok plugin is not installed for ${agent}`);
@@ -222,7 +229,7 @@ export const installPlugin = async (
 ): Promise<Result<string, string>> => {
   if (agent === "pi") return installPiPlugin(piPluginDir(process.env, version), version, exec);
   const run = runner(binary, exec, cwd);
-  const listed = await run(["plugin", "list", "--json"]);
+  const listed = await run(listArgs(agent));
   if (!listed.ok) return listed;
   const versions = enabledVersions(agent, listed.value, cwd);
   if (versions.length > 0 && versions.every((v) => v === version)) {
@@ -268,7 +275,7 @@ export const uninstallPlugin = async (
   const run = runner(binary, exec, cwd);
   const own = await ownMarketplace(agent, run);
   if (!own.ok) return own;
-  const listed = await run(["plugin", "list", "--json"]);
+  const listed = await run(listArgs(agent));
   if (!listed.ok) return listed;
   const installed = isInstalled(agent, listed.value);
   if (!installed && !own.value) return { ok: true, value: `${agent} has no yok plugin` };

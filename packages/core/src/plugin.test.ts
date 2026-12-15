@@ -26,7 +26,9 @@ const recordingExec = (replies: Replies): { readonly exec: Exec; readonly calls:
   return { exec, calls };
 };
 
-const LIST = "plugin list --json";
+// Codex lists only the yok marketplace: its full list also fetches remote marketplaces, which can hang.
+const list = (agent: WorkflowAgent): string =>
+  agent === "codex" ? "plugin list --json --marketplace yok" : "plugin list --json";
 const MARKETS = "plugin marketplace list --json";
 
 const claudeEntry = (version: string, extra: Record<string, unknown> = {}) => ({
@@ -58,7 +60,7 @@ describe("pluginCheck", () => {
   test("SC124: fails when the agent has no yok plugin turned on, and names the install command", async () => {
     for (const agent of AGENTS) {
       for (const stdout of [listOf(agent, []), listOf(agent, ["0.0.2"], true)]) {
-        const { exec } = recordingExec({ [LIST]: { stdout } });
+        const { exec } = recordingExec({ [list(agent)]: { stdout } });
         const outcome = await pluginCheck(agent, "bin", "0.0.2", true).run({ root: "/p", exec });
         expect(outcome.status).toBe("fail");
         expect(pluginCheck(agent, "bin", "0.0.2", true).fix).toEqual([
@@ -70,7 +72,7 @@ describe("pluginCheck", () => {
 
   test("SC125: fails on 0.0.1 turned on under a 0.0.2 binary, naming both and both fixes", async () => {
     for (const agent of AGENTS) {
-      const { exec } = recordingExec({ [LIST]: { stdout: listOf(agent, ["0.0.1"]) } });
+      const { exec } = recordingExec({ [list(agent)]: { stdout: listOf(agent, ["0.0.1"]) } });
       const outcome = await pluginCheck(agent, "bin", "0.0.2", true).run({ root: "/p", exec });
       expect(outcome.status).toBe("fail");
       expect(outcome.detail).toContain("0.0.1");
@@ -87,7 +89,7 @@ describe("pluginCheck", () => {
       claudeEntry("0.0.2"),
       claudeEntry("0.0.1", { scope: "project", projectPath: "/other" }),
     ]);
-    const { exec } = recordingExec({ [LIST]: { stdout } });
+    const { exec } = recordingExec({ [list("claude")]: { stdout } });
     const outcome = await pluginCheck("claude", "bin", "0.0.2", true).run({ root: "/p", exec });
     expect(outcome.status).toBe("ok");
   });
@@ -131,13 +133,13 @@ describe("installPlugin", () => {
     "%s at 0.0.1 gets this repo's yok marketplace replaced by one at v0.0.2",
     async (_label, agent, markets, installs) => {
       const { exec, calls } = recordingExec({
-        [LIST]: { stdout: listOf(agent, ["0.0.1"]) },
+        [list(agent)]: { stdout: listOf(agent, ["0.0.1"]) },
         [MARKETS]: { stdout: markets },
       });
 
       const result = await installPlugin(agent, agent, "0.0.2", exec, "/p");
 
-      expect(calls).toEqual([LIST, MARKETS, "plugin marketplace remove yok", ...installs]);
+      expect(calls).toEqual([list(agent), MARKETS, "plugin marketplace remove yok", ...installs]);
       expect(result.ok && result.value).toContain(
         "running sessions keep the old skills until /reload-plugins or a restart",
       );
@@ -146,7 +148,7 @@ describe("installPlugin", () => {
 
   test("SC130: Codex with no plugin and no marketplace adds one with --ref and installs through plugin add", async () => {
     const { exec, calls } = recordingExec({
-      [LIST]: { stdout: listOf("codex", []) },
+      [list("codex")]: { stdout: listOf("codex", []) },
       [MARKETS]: { stdout: JSON.stringify({ marketplaces: [] }) },
     });
 
@@ -154,7 +156,7 @@ describe("installPlugin", () => {
 
     expect(result.ok).toBe(true);
     expect(calls).toEqual([
-      LIST,
+      list("codex"),
       MARKETS,
       "plugin marketplace add vertexcover-io/yok --ref v0.0.2",
       "plugin add yok --marketplace yok",
@@ -163,28 +165,30 @@ describe("installPlugin", () => {
 
   test("refuses a Codex yok marketplace that records no source and changes nothing", async () => {
     const { exec, calls } = recordingExec({
-      [LIST]: { stdout: listOf("codex", []) },
+      [list("codex")]: { stdout: listOf("codex", []) },
       [MARKETS]: { stdout: codexMarket(undefined) },
     });
 
     const result = await installPlugin("codex", "codex", "0.0.2", exec, "/p");
 
     expect(result.ok).toBe(false);
-    expect(calls).toEqual([LIST, MARKETS]);
+    expect(calls).toEqual([list("codex"), MARKETS]);
   });
 
   test("SC131: does nothing past the list when Claude already has only 0.0.2 on", async () => {
-    const { exec, calls } = recordingExec({ [LIST]: { stdout: listOf("claude", ["0.0.2"]) } });
+    const { exec, calls } = recordingExec({
+      [list("claude")]: { stdout: listOf("claude", ["0.0.2"]) },
+    });
 
     const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p");
 
-    expect(calls).toEqual([LIST]);
+    expect(calls).toEqual([list("claude")]);
     expect(result).toEqual({ ok: true, value: "yok 0.0.2 is already installed for claude" });
   });
 
   test("SC132: refuses a yok marketplace pointing at someone/else and changes nothing", async () => {
     const { exec, calls } = recordingExec({
-      [LIST]: { stdout: listOf("claude", []) },
+      [list("claude")]: { stdout: listOf("claude", []) },
       [MARKETS]: { stdout: claudeMarket("someone/else") },
     });
 
@@ -192,12 +196,12 @@ describe("installPlugin", () => {
 
     expect(result.ok).toBe(false);
     expect(!result.ok && result.error).toContain("someone/else");
-    expect(calls).toEqual([LIST, MARKETS]);
+    expect(calls).toEqual([list("claude"), MARKETS]);
   });
 
   test("SC133: stops at a marketplace add that exits 1 with 'network down' and reports it", async () => {
     const { exec, calls } = recordingExec({
-      [LIST]: { stdout: listOf("claude", []) },
+      [list("claude")]: { stdout: listOf("claude", []) },
       [MARKETS]: { stdout: "[]" },
       "plugin marketplace add vertexcover-io/yok#v0.0.2": {
         code: 1,
@@ -227,26 +231,26 @@ describe("uninstallPlugin", () => {
     "%s: removes yok@yok, then this repo's yok marketplace",
     async (_label, agent, markets, remove) => {
       const { exec, calls } = recordingExec({
-        [LIST]: { stdout: listOf(agent, ["0.0.1"]) },
+        [list(agent)]: { stdout: listOf(agent, ["0.0.1"]) },
         [MARKETS]: { stdout: markets },
       });
 
       const result = await uninstallPlugin(agent, agent, exec, "/p");
 
-      expect(calls).toEqual([MARKETS, LIST, remove, "plugin marketplace remove yok"]);
+      expect(calls).toEqual([MARKETS, list(agent), remove, "plugin marketplace remove yok"]);
       expect(result).toEqual({ ok: true, value: `removed the yok plugin from ${agent}` });
     },
   );
 
   test("with no plugin and no marketplace, changes nothing and says so", async () => {
     const { exec, calls } = recordingExec({
-      [LIST]: { stdout: listOf("claude", []) },
+      [list("claude")]: { stdout: listOf("claude", []) },
       [MARKETS]: { stdout: "[]" },
     });
 
     const result = await uninstallPlugin("claude", "claude", exec, "/p");
 
-    expect(calls).toEqual([MARKETS, LIST]);
+    expect(calls).toEqual([MARKETS, list("claude")]);
     expect(result).toEqual({ ok: true, value: "claude has no yok plugin" });
   });
 
@@ -270,7 +274,7 @@ describe("uninstallPlugin", () => {
       ...others.map((r) => [r, false] as const),
     ]) {
       const { exec, calls } = recordingExec({
-        [LIST]: { stdout: listOf("claude", ["0.0.1"]) },
+        [list("claude")]: { stdout: listOf("claude", ["0.0.1"]) },
         [MARKETS]: { stdout: claudeMarket(repo) },
       });
       const result = await uninstallPlugin("claude", "claude", exec, "/p");

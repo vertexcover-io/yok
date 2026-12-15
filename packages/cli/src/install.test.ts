@@ -454,10 +454,48 @@ describe("installAll", () => {
     const printed = errors.mock.calls.flat().join("\n");
     errors.mockRestore();
     expect(code).toBe(1);
-    expect(logLines(log)).toEqual(["claude plugin list --json", "codex plugin list --json"]);
+    expect([...logLines(log)].sort()).toEqual([
+      "claude plugin list --json",
+      "codex plugin list --json --marketplace yok",
+    ]);
     expect(printed).toContain(`${env.YOK_CLAUDE_BIN} plugin list --json failed: broken`);
-    expect(printed).toContain(`${env.YOK_CODEX_BIN} plugin list --json failed: broken`);
+    expect(printed).toContain(
+      `${env.YOK_CODEX_BIN} plugin list --json --marketplace yok failed: broken`,
+    );
     expect(printed).toContain("limit it with --agent NAME");
+  });
+
+  test("runs the agents at once and still prints their results in the order named", async () => {
+    const dir = temp("yok-agents-");
+    const log = join(dir, "log");
+    const started = join(dir, "codex-started");
+    writeFileSync(
+      join(dir, "claude"),
+      [
+        "#!/bin/sh",
+        "for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do",
+        `  [ -f "${started}" ] && { echo "claude saw codex running" >> "${log}"; break; }`,
+        "  sleep 0.1",
+        "done",
+        "echo claude-broken >&2",
+        "exit 1",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(dir, "codex"),
+      `#!/bin/sh\ntouch "${started}"\necho codex-broken >&2\nexit 1\n`,
+    );
+    for (const name of ["claude", "codex"]) chmodSync(join(dir, name), 0o755);
+    const env = { YOK_CLAUDE_BIN: join(dir, "claude"), YOK_CODEX_BIN: join(dir, "codex") };
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
+
+    const code = await installAll(["claude", "codex"], env);
+
+    const printed = errors.mock.calls.flat().join("\n");
+    errors.mockRestore();
+    expect(code).toBe(1);
+    expect(logLines(log)).toEqual(["claude saw codex running"]);
+    expect(printed.indexOf("claude-broken")).toBeLessThan(printed.indexOf("codex-broken"));
   });
 
   test("with claude printing a plugin list it cannot parse, still installs for codex and returns 1", async () => {
@@ -469,7 +507,7 @@ describe("installAll", () => {
       [
         "#!/bin/sh",
         `echo "codex $*" >> "${log}"`,
-        `[ "$*" = "plugin list --json" ] && echo '{"installed":[]}'`,
+        `[ "$*" = "plugin list --json --marketplace yok" ] && echo '{"installed":[]}'`,
         `[ "$*" = "plugin marketplace list --json" ] && echo '{"marketplaces":[]}'`,
         "exit 0",
       ].join("\n"),
@@ -496,7 +534,7 @@ const codexStub = (log: string): string =>
   [
     "#!/bin/sh",
     `echo "codex $*" >> "${log}"`,
-    `[ "$*" = "plugin list --json" ] && echo '{"installed":[]}'`,
+    `[ "$*" = "plugin list --json --marketplace yok" ] && echo '{"installed":[]}'`,
     `[ "$*" = "plugin marketplace list --json" ] && echo '{"marketplaces":[]}'`,
     "exit 0",
   ].join("\n");
