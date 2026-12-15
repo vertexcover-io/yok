@@ -5378,6 +5378,29 @@ describe("posting on the PR tab in a browser", () => {
     ).toBe(0);
   }, 30000);
 
+  test("a refused reply shows GitHub's error until the person edits the reply, and a redraw does not bring the old error back", async () => {
+    seedGitHub([{ id: "PRRT_1", path: "src/a.ts", line: 18, databaseId: 55, body: "Why?" }]);
+    await openTab();
+    const card = aTs().locator('[slot="annotation-additions-18"] .card.thread');
+    await card.waitFor();
+    writeFileSync(join(shim, "fail-next"), "1");
+    const input = card.getByRole("textbox", { name: "Reply to PRRT_1" });
+    await input.fill("Because");
+    await card.locator(".reply-box button", { hasText: "Send" }).click();
+    const error = card.locator(".reply-box .send-error");
+    await error.filter({ hasText: "HTTP 422" }).waitFor();
+
+    await input.fill("Because it is");
+    expect(await error.textContent()).toBe("");
+
+    await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+    await card.getByRole("textbox", { name: "Reply to PRRT_1" }).waitFor();
+    expect(await card.getByRole("textbox", { name: "Reply to PRRT_1" }).inputValue()).toBe(
+      "Because it is",
+    );
+    expect(await card.locator(".reply-box .send-error").textContent()).toBe("");
+  }, 30000);
+
   const agentTab = () => page.locator(".pr-panel .threads-tabs [data-tab=agent]");
   const AGENT_OFF =
     "this run takes no agent comments while it is going: its interaction policy is off";
