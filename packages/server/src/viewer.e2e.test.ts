@@ -4946,7 +4946,8 @@ describe("PR tab in a browser", () => {
 
 // gh as the PR tab's posts reach it: a bun script that logs each call (and the body file it names)
 // to calls.jsonl, answers reads from state.json in the shapes discussion() parses, and stores each
-// post there. A fail-next file holding N makes the next N REST posts fail as GitHub refuses one.
+// post there. A fail-next file holding N makes the next N REST posts fail as GitHub refuses one,
+// and a hold file keeps every REST post waiting until it is removed, as a slow GitHub does.
 const GH_SHIM = `#!${process.execPath}
 const fs = require("node:fs");
 const dir = process.env.GH_SHIM_DIR;
@@ -4986,6 +4987,7 @@ if (args[1] === "graphql") {
   save();
   say({ data: {} });
 }
+while (fs.existsSync(dir + "/hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
 if (fs.existsSync(dir + "/fail-next")) {
   const left = Number(fs.readFileSync(dir + "/fail-next", "utf8")) - 1;
   if (left > 0) fs.writeFileSync(dir + "/fail-next", String(left));
@@ -5376,6 +5378,25 @@ describe("posting on the PR tab in a browser", () => {
     expect(
       await page.locator(".pr-body > .pr-threads .card.thread .card-foot button").count(),
     ).toBe(0);
+  }, 30000);
+
+  test("while a reply posts to GitHub its Send button reads Sending… and stays busy until the reply shows on the card", async () => {
+    seedGitHub([{ id: "PRRT_1", path: "src/a.ts", line: 18, databaseId: 55, body: "Why?" }]);
+    await openTab();
+    const card = aTs().locator('[slot="annotation-additions-18"] .card.thread');
+    await card.waitFor();
+    writeFileSync(join(shim, "hold"), "");
+    try {
+      await card.getByRole("textbox", { name: "Reply to PRRT_1" }).fill("Because");
+      await card.locator(".reply-box button[type=submit]").click();
+      await card.locator('.reply-box button[aria-busy="true"]', { hasText: "Sending…" }).waitFor();
+      expect(await card.locator(".reply-box button[type=submit]").isDisabled()).toBe(true);
+    } finally {
+      rmSync(join(shim, "hold"), { force: true });
+    }
+    await card.locator(".replies .msg .md p", { hasText: "Because" }).waitFor();
+    expect(await card.locator(".reply-box button[type=submit]").textContent()).toBe("Send");
+    expect(await card.locator('[aria-busy="true"]').count()).toBe(0);
   }, 30000);
 
   test("a refused reply shows GitHub's error until the person edits the reply, and a redraw does not bring the old error back", async () => {

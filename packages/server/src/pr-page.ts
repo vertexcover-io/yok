@@ -9,7 +9,7 @@ import {
   type SelectedLineRange,
   setLanguageOverride,
 } from "@pierre/diffs";
-import { el, errorLine, parseRenderedHtml, sendPost } from "./comment-card.ts";
+import { el, errorLine, markBusy, parseRenderedHtml, sendPost } from "./comment-card.ts";
 import { fetchSignedIn } from "./page-shared.ts";
 import { bundledLanguages } from "./pr-page-languages.ts";
 import {
@@ -380,9 +380,9 @@ const openComposer = (tab: Tab, place: CodePlace, kind: ComposerForm): void => {
     event.preventDefault();
     const body = text.value.trim();
     if (body === "") return;
-    send.disabled = true;
+    markBusy(send, "Sending…");
     const failed = await kind.send(tab, place, body);
-    send.disabled = false;
+    markBusy(send, null);
     if (failed !== null) {
       error.textContent = failed;
       return;
