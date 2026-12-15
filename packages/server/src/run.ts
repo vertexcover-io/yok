@@ -439,6 +439,29 @@ const runProjectDoctor = async (
 const conflict = (c: Context<{ Variables: Vars }>, message: string) =>
   errorResponse(c, 409, "conflict", message);
 
+// A resume marks a stopped run running before its pane exists, so for that moment the pane
+// cannot tell a delete, a stop or another resume to keep out; holding the run's lock does.
+const lockedRuns = new Set<string>();
+
+const withRunLock = async <R>(
+  c: Context<{ Variables: Vars }>,
+  id: string,
+  work: () => Promise<R>,
+) => {
+  if (lockedRuns.has(id)) {
+    return conflict(
+      c,
+      `run ${id} is busy with another resume, retry, stop or delete; try again in a moment`,
+    );
+  }
+  lockedRuns.add(id);
+  try {
+    return await work();
+  } finally {
+    lockedRuns.delete(id);
+  }
+};
+
 // A context new step links its session before Claude starts on it and keeps the link when the
 // relaunch fails, so the run's last linked session may never have started; the event log knows.
 const lastStartedSession = (events: readonly Event[]): SessionRef | undefined =>
@@ -507,7 +530,15 @@ const relaunchRun = async (
 ) => {
   const found = await findRunId(deps, body.run);
   if (!found.ok) return errorResponse(c, 404, "not-found", found.error);
-  const id = found.value;
+  return withRunLock(c, found.value, () => relaunchFoundRun(c, deps, found.value, retry));
+};
+
+const relaunchFoundRun = async (
+  c: Context<{ Variables: Vars }>,
+  deps: RunDeps,
+  id: string,
+  retry?: Readonly<{ answered: boolean }>,
+) => {
   const log = c.get("log").child({ component: "runs", runId: id });
   const run = await deps.storage.runs.findRun(id);
   if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
@@ -739,8 +770,12 @@ export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps) =>
       }
       return c.json(detail, 200);
     })
-    .post("/:id/stop", (c) => stopRun(c, deps, c.req.param("id")))
-    .delete("/:id", (c) => removeRun(c, deps, c.req.param("id")));
+    .post("/:id/stop", (c) =>
+      withRunLock(c, c.req.param("id"), () => stopRun(c, deps, c.req.param("id"))),
+    )
+    .delete("/:id", (c) =>
+      withRunLock(c, c.req.param("id"), () => removeRun(c, deps, c.req.param("id"))),
+    );
 
 // Mounted at /doctor by app.ts.
 export const doctorRoutes = (deps: RunDeps) =>
