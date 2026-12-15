@@ -2374,17 +2374,12 @@ describe("run and project owners", () => {
     const other = await seedUser(deps.storage, { name: "Bo", github });
     const run = await seedRun(deps.storage, { run: { source: "slack", user: other } });
 
-    const answers = await Promise.all(
-      ["resume", "retry"].map((action) =>
-        app.request(`/api/runs/${action}`, {
-          method: "POST",
-          headers: { host: DOMAIN, "content-type": "application/json", ...bearer },
-          body: JSON.stringify({ run: { id: run.id } }),
-        }),
-      ),
-    );
-
-    for (const res of answers) {
+    for (const action of ["resume", "retry"]) {
+      const res = await app.request(`/api/runs/${action}`, {
+        method: "POST",
+        headers: { host: DOMAIN, "content-type": "application/json", ...bearer },
+        body: JSON.stringify({ run: { id: run.id } }),
+      });
       expect(res.status).toBe(403);
       expect(((await res.json()) as { error: { code: string; message: string } }).error).toEqual({
         code: "forbidden",
@@ -4403,6 +4398,66 @@ describe("POST /runs/resume", () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: { code: "agent-failed", message: "boom" } });
     expect((await stateOf(deps.storage, run)).status).toBe("cancelled");
+  });
+
+  // Reopened but not yet launched, stopped run demo has no pane: only the lock keeps others out.
+  const holdLaunch = async () => {
+    const launches: LaunchOptions[] = [];
+    const { promise: launching, resolve: launchStarted } = Promise.withResolvers<void>();
+    const { promise: outcome, resolve: finishLaunch } =
+      Promise.withResolvers<Result<{ terminalName: string; terminal: ITerminal }>>();
+    const deps = await buildDeps((options) => {
+      launches.push(options);
+      launchStarted();
+      return outcome;
+    });
+    const run = await seedRun(deps.storage, { status: "running" });
+    expect((await stopRun(deps, run.id)).status).toBe(200);
+    const resumed = resume(deps, run.id);
+    await launching;
+    return { deps, run, launches, resumed, finishLaunch };
+  };
+
+  const busy = {
+    error: {
+      code: "conflict",
+      message:
+        "run r-1a2b3c4d is busy with another resume, retry, stop or delete; try again in a moment",
+    },
+  };
+
+  test("a delete or stop of stopped run demo while its resume is launching is 409 busy, and the resumed run keeps its row", async () => {
+    const { deps, run, resumed, finishLaunch } = await holdLaunch();
+
+    const deleted = await deleteRun(deps, run.id);
+    const stopped = await stopRun(deps, run.id);
+    finishLaunch({
+      ok: true,
+      value: { terminalName: "claude-demo-3c4d", terminal: fakePane("%9") },
+    });
+
+    expect(deleted.status).toBe(409);
+    expect(await deleted.json()).toEqual(busy);
+    expect(stopped.status).toBe(409);
+    expect(await stopped.json()).toEqual(busy);
+    expect((await resumed).status).toBe(200);
+    expect(await deps.storage.runs.findRun(run.id)).toBeDefined();
+    expect((await stateOf(deps.storage, run)).status).toBe("running");
+  });
+
+  test("a second resume of stopped run demo while the first is launching is 409 busy and launches nothing; the first failing leaves it cancelled and resumable", async () => {
+    const { deps, run, launches, resumed, finishLaunch } = await holdLaunch();
+
+    const second = await resume(deps, run.id);
+    finishLaunch({ ok: false, error: "boom" });
+
+    expect(second.status).toBe(409);
+    expect(await second.json()).toEqual(busy);
+    expect((await resumed).status).toBe(502);
+    expect(launches).toHaveLength(1);
+    expect((await stateOf(deps.storage, run)).status).toBe("cancelled");
+    expect((await resume(deps, run.id)).status).toBe(502);
+    expect(launches).toHaveLength(2);
   });
 
   test("a run whose last linked session is a chat resumes continuing s-1, its last workflow session", async () => {
