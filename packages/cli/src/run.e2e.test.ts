@@ -529,7 +529,7 @@ describe("yok run", () => {
       for (const cleanup of sharedCleanups.splice(0)) cleanup();
     });
 
-    test("SC12: starts a server, launches the fake agent, and server status shows a pid", () => {
+    test("SC12: starts a server, launches the fake agent, and server status shows its pid and port", () => {
       expect(run.code).toBe(0);
       const [runId, attach] = run.stdout.trim().split("\n");
       expect(runId).toMatch(/^r-[0-9a-f]{8}$/);
@@ -538,7 +538,9 @@ describe("yok run", () => {
 
       const status = yok(repo, testEnv.env, "server", "status");
       expect(status.code).toBe(0);
-      expect(status.stdout).toMatch(/^pid \d+/);
+      expect(status.stdout).toMatch(
+        new RegExp(`^pid \\d+, version .+, port ${readPort(testEnv.home)}\\n$`),
+      );
 
       const argv = launch?.argv as string[] | undefined;
       expect(argv?.at(-1)).toContain(`/yok:orchestrate --workflow ${join(repo, "ok.yaml")}`);

@@ -3,6 +3,17 @@
 An implementation step in `phases/phase-N.md` is a **card**: a fixed set of parts. The card
 governs where things go and what they are called. It never governs how much a step says.
 
+## Contents
+
+- [The parts](#the-parts)
+- [The summary](#the-summary)
+- [Show the change as a diff](#show-the-change-as-a-diff)
+- [Addresses](#addresses)
+- [Designs](#designs)
+- [Register](#register)
+- [What earns a step](#what-earns-a-step)
+- [One step](#one-step)
+
 ## The parts
 
 | Part | Include when | How it is written |

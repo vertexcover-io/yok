@@ -71,6 +71,8 @@ flowchart LR
 
 ## Screens
 
+Fidelity: exact — from AGENTS.md "Design fidelity" (or, where the project sets none: why, from who drew the frames, for which surface and at what size).
+
 - `design/FILE` — what this frame settles for the build: the components and states it draws.
 
 ## Decisions
@@ -116,13 +118,33 @@ What this locks in that every caller will depend on.
   the origin on every line: *(user)* when the user answered the question, *(agent)* when the
   stage closed it on the user's behalf. Cite the ticket or a `file:line` in the reason where
   one drives it.
-- **Screens**: only when `design/INDEX.md` exists, one line per row. The rules in
-  `design/spec.md` go in one `Decisions` line.
+- **Screens**: only when the task comes with design frames, one line per `design/INDEX.md` row,
+  or per frame where there is no index. The rules in `design/spec.md` go in one `Decisions` line.
+  **Open the block with one `Fidelity:` line** saying how exactly the frames are to be followed,
+  and why. Planning copies it and qa grades the built screens by it.
+  **The project sets it, not this stage.** Where the project's instructions (`AGENTS.md` or
+  `CLAUDE.md`) name a design fidelity or an authoritative design source, copy that value and
+  cite the file: `Fidelity: exact — from AGENTS.md, Design fidelity`. Do not lower it for a
+  screen you reuse or extend, for frames you judge rough, or for the build's convenience: a
+  frame drawn for an existing screen is followed as closely as a new one. Only where the project
+  sets none, read it off the frames and state it, and add an `Unsure` line saying the value is
+  this stage's reading, so the user corrects it when approving the design. The values:
+  - `exact`: frames drawn for this surface at this size, as a design tool exports them. The
+    build is meant to look like them: size, spacing, colour, shape and effects are all theirs to
+    decide.
+  - `approximate`: frames that fix what is on each screen and how it reads, with small
+    measurements nobody decided: a mockup at another size, a screenshot of a similar screen.
+  - `sketch`: a wireframe or a drawing by hand. It fixes what is on the screen, in what order,
+    with which controls and what words; how it looks is the product's own style to decide.
+
+  Frames from sources that differ get a line each, naming the files it covers.
 - **Risks**: gaps in the task that bite, not a checklist. Each says what it costs if ignored.
 - **Hard to undo**: the one thing approving commits every caller to: a table other code will
   write to, a contract other callers will depend on, a dependency that stays in the build.
   Name it and the decision that creates it. Drop the block when nothing is hard to undo.
-- **Unsure**: the stage's own gaps in reading the task, with the reading it took: a sentence in
+- **Unsure**: the stage's own gaps in reading the task, with the reading it took, and anything
+  the design leaves for the build to guess: something the task asks for that no frame draws, or
+  a value the frames and their export do not carry. qa checks each line on the built screen: a sentence in
   the ticket that reads two ways, a term the task uses that the code does not, a claim about
   what exists that no one could confirm. Each line names the gap and the reading, so the user
   can correct it at approval and the planner knows it was a reading, not a fact. Risks in the
@@ -132,5 +154,5 @@ What this locks in that every caller will depend on.
 - **Working state**: none in this file. The decision tree from step 2 and whatever else the
   stage needs if the session resumes live in `.yok/RUN/design-tree.md`, outside `artifacts/`,
   so the approval viewer never shows them. Deleted at approval.
-- No component table, contract sketches, failure tables, phases or test plans. Those belong to
-  planning.
+- No component table, contract sketches, failure tables, phases or test plans, and no screen
+  reuse decisions. Those belong to planning.

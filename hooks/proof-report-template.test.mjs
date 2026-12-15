@@ -17,10 +17,12 @@ const evaluate = (pattern, what) => {
   return new Function(`return (${source});`)();
 };
 
-const visualMatchGuard = evaluate(
-  /\['visualMatch',\s*(s => [\s\S]*?),\s*renderVisualMatch\]/,
-  "a visualMatch section guard",
-);
+// The DESIGN guard, as a function of the island, so a test holds the rule the page applies.
+const designOf = (() => {
+  const source = TEMPLATE.match(/const DESIGN = ([\s\S]*?);\n/)?.[1];
+  assert.ok(source, "the template carries the design block guard");
+  return new Function("D", `return (${source});`);
+})();
 const proofMarks = evaluate(/const PROOF_MARKS = (\{[\s\S]*?\});/, "its proof marks");
 const checkMarks = evaluate(/const CHECK_MARKS = (\{[\s\S]*?\});/, "its check marks");
 const ratioOf = new Function(
@@ -60,20 +62,40 @@ test("the scaffold holds no top-level field the page leaves unshown", () => {
   for (const key of ["fields", "drivenOn", "bugsNote"]) assert.equal(d[key], undefined, key);
 });
 
-// The section is opt-in per scenario and hangs off one key. A guard reading a
-// different key than the scaffold writes renders nothing, silently.
-test("the renderer and the scaffold agree on the visualMatch key", () => {
-  assert.ok(visualMatchGuard, "the section registry carries a visualMatch entry");
-  assert.ok(island().scenarios.some((s) => visualMatchGuard(s)));
+// The design page hangs off one top-level key. A guard reading a different key
+// than the scaffold writes renders nothing, silently.
+test("the renderer and the scaffold agree on the design key, and the page shows only with frames", () => {
+  const shows = (D) => Boolean(designOf(D));
+  assert.ok(island().design.frames.length > 0);
+  assert.equal(shows(island()), true);
+  assert.equal(shows({ design: { frames: [] } }), true);
+  assert.equal(shows({ design: {} }), false);
+  assert.equal(shows({}), false);
+  assert.match(TEMPLATE, /\['design', L\.design, DESIGN \? DESIGN\.frames\.length : 0/);
+  assert.match(TEMPLATE, /else if \(id === 'design'\) drawDesign\(\)/);
 });
 
-// A design check is worth a section where it has something to say.
-test("the visualMatch section shows with checks, and not otherwise", () => {
-  const shows = (visualMatch) => Boolean(visualMatchGuard({ visualMatch }));
-  assert.equal(shows({ baseline: "../design/a.png", checks: [{ text: "t", result: "pass" }] }), true);
-  assert.equal(shows({ baseline: null, checks: [{ text: "t", result: "warn" }] }), true);
-  assert.equal(shows({ baseline: null, checks: [] }), false);
-  assert.equal(shows(undefined), false);
+// The design page reads the keys the scaffold writes: the pair or the frame, the
+// screen it groups by, the bugs that fail it, and the polish listed per screen.
+test("the design scaffold demonstrates every documented field of a frame, a bug, polish and an approval", () => {
+  const d = island().design;
+  assert.deepEqual(Object.keys(d), ["round", "fidelity", "frames", "bugs", "polish", "approved"]);
+  assert.deepEqual(Object.keys(d.frames[0]), [
+    "frame",
+    "screen",
+    "status",
+    "build",
+    "pair",
+    "review",
+    "carried",
+    "bugs",
+  ]);
+  assert.deepEqual(Object.keys(d.frames[1]), ["frame", "screen", "status", "tried", "stopped"]);
+  assert.deepEqual(Object.keys(d.bugs[0]), ["id", "summary", "trigger", "hint", "frames"]);
+  assert.deepEqual(Object.keys(d.polish[0]), ["screen", "items"]);
+  assert.deepEqual(Object.keys(d.approved[0]), ["frame", "text", "approvedBy"]);
+  for (const key of ["f.pair", "f.frame", "f.screen", "f.bugs", "f.stopped", "DESIGN.polish", "DESIGN.approved"])
+    assert.ok(TEMPLATE.includes(key), key);
 });
 
 // Only a proof that says it holds is shown as one that does.
@@ -107,7 +129,6 @@ test("the scaffold demonstrates every documented field of a step, a check, a rec
     "video",
     "frames",
   ]);
-  assert.deepEqual(Object.keys(s.visualMatch), ["baseline", "build", "width", "checks"]);
   // a proof is a picture or a reading, never both, so the fields are spread over its proofs
   assert.deepEqual([...new Set(s.proofs.flatMap((p) => Object.keys(p)))].sort(), [
     "claim",
@@ -120,7 +141,6 @@ test("the scaffold demonstrates every documented field of a step, a check, a rec
   ]);
   assert.match(TEMPLATE, /s\.steps\.forEach/);
   assert.match(TEMPLATE, /s\.recordings\.forEach/);
-  assert.match(TEMPLATE, /src: vm\.build/);
 });
 
 // The rail lists the primary journeys first, then each group the scenarios name.
@@ -137,7 +157,7 @@ test("the scaffold shows a primary journey and a named group, and the rail reads
 test("every proof the scaffold's checks cite is one of that scenario's proofs", () => {
   for (const s of island().scenarios) {
     const ids = (s.proofs ?? []).map((p) => p.id);
-    const checks = [...(s.steps ?? []).flatMap((x) => x.checks), ...(s.visualMatch?.checks ?? [])];
+    const checks = (s.steps ?? []).flatMap((x) => x.checks);
     for (const id of checks.flatMap((c) => c.proofs ?? [])) assert.ok(ids.includes(id), id);
   }
 });

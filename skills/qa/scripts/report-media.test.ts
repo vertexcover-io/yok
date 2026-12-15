@@ -584,6 +584,92 @@ test("SC53: a recorded video that does not play is FAILED and left as it is", {
   );
 });
 
+const phoneRecording = (path: string, seconds = 2): void => {
+  const source = `testsrc2=s=1206x2622:d=${seconds}:r=30`;
+  spawnSync(
+    "ffmpeg",
+    ["-v", "error", "-y", "-f", "lavfi", "-i", source, "-preset", "ultrafast", path],
+    { stdio: "ignore" },
+  );
+};
+
+const frameRate = (path: string): string =>
+  spawnSync(
+    "ffprobe",
+    ["-v", "error", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", path],
+    { encoding: "utf8" },
+  ).stdout.trim();
+
+const until = async (holds: () => boolean): Promise<void> => {
+  const deadline = Date.now() + 15_000;
+  while (!holds()) {
+    assert.ok(Date.now() < deadline, "the background shrink did not finish");
+    await new Promise((wake) => setTimeout(wake, 50));
+  }
+};
+
+test("a phone recording is brought down to the report's height and frame rate, its shape kept", {
+  skip: needsFfmpeg,
+}, () => {
+  const dir = sandbox("phone");
+  const path = join(dir, "01_phone.mp4");
+  phoneRecording(path);
+
+  const r = run(dir);
+
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(videoSize(path), "442,960");
+  assert.equal(frameRate(path), "15/1");
+  assert.ok(Math.abs(duration(path) - 2) < 0.2);
+});
+
+test("numbered phone files are joined at the report's height", { skip: needsFfmpeg }, () => {
+  const dir = sandbox("phone-parts");
+  phoneRecording(join(dir, "01_phone.file1.mp4"), 1);
+  phoneRecording(join(dir, "01_phone.file2.wait-40.mp4"), 1);
+
+  const r = run(dir);
+
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(videoSize(join(dir, "01_phone.mp4")), "442,960");
+});
+
+test("--background returns while the recording is still full size, and a process of its own shrinks it", {
+  skip: needsFfmpeg,
+}, async () => {
+  const dir = sandbox("background");
+  const path = join(dir, "01_phone.mp4");
+  phoneRecording(path);
+  // A live holder keeps the shrink waiting, so the command's return is seen to come first.
+  const lock = join(dir, ".report-media.lock");
+  writeFileSync(lock, String(process.pid));
+
+  const r = run("--background", path);
+
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(videoSize(path), "1206,2622");
+  rmSync(lock);
+  await until(() => videoSize(path) === "442,960" && !existsSync(lock));
+  assert.match(run(dir).stdout, /^ok 01_phone\.mp4 recorded$/m);
+  assert.deepEqual(readdirSync(dir), ["01_phone.mp4"]);
+});
+
+test("a lock left by a killed process does not hold up the next run", { skip: needsFfmpeg }, () => {
+  const dir = sandbox("dead-lock");
+  heavyRecording(dir, "01_heavy.mp4");
+  const gone = spawnSync("true").pid;
+  writeFileSync(join(dir, ".report-media.lock"), String(gone));
+
+  assert.equal(run(dir).status, 0);
+  assert.equal(existsSync(join(dir, ".report-media.lock")), false);
+});
+
+test("--background on a recording that is not there exits 2", () => {
+  const r = run("--background", join(sandbox("absent"), "01_gone.mp4"));
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /no such recording/);
+});
+
 const island = (id: string, json: string): string =>
   `<script type="application/json" id="${id}">${json}</script>`;
 
@@ -596,7 +682,7 @@ const withReport = (name: string, data: unknown): string => {
   return dir;
 };
 
-test("SC17: the report's media paths are every recording's video and frames, baseline and artifact, once each", () => {
+test("SC17: the report's media paths are every recording's video and frames, artifact and design frame, once each", () => {
   const data = {
     scenarios: [
       {
@@ -611,7 +697,6 @@ test("SC17: the report's media paths are every recording's video and frames, bas
           { video: "01_a-phone.mp4", frames: [{ src: "screenshots/01_a-phone__01_open.png" }] },
           "not a recording",
         ],
-        visualMatch: { baseline: "design/a.png" },
         artifacts: [{ label: "export", href: "01_a_export.csv" }, "01_a.mp4"],
         proofs: [
           { claim: "printed", image: "screenshots/01_a.printed.png" },
@@ -620,7 +705,6 @@ test("SC17: the report's media paths are every recording's video and frames, bas
       },
       {
         recordings: [{ frames: [{ src: "screenshots/01_a__01_open.png" }] }],
-        visualMatch: { baseline: null },
       },
       {
         recordings: [{ video: "https://example.com/run.mp4" }],
@@ -639,6 +723,7 @@ test("SC17: the report's media paths are every recording's video and frames, bas
       },
       "not a scenario",
     ],
+    design: { frames: [{ frame: "a.png", status: "reviewed", build: "design/a.png" }] },
   };
 
   assert.deepEqual(mediaPaths(data), [
@@ -647,30 +732,39 @@ test("SC17: the report's media paths are every recording's video and frames, bas
     "screenshots/01_a__02_saved.png",
     "01_a-phone.mp4",
     "screenshots/01_a-phone__01_open.png",
-    "design/a.png",
     "01_a_export.csv",
     "screenshots/01_a.printed.png",
     "02_b-open.mp4",
     "screenshots/02_b-open__01_open.png",
     "02_b-save.mp4",
+    "../a.png",
+    "design/a.png",
   ]);
   assert.deepEqual(mediaPaths({}), []);
 });
 
-test("SC21 (design): a scenario's baseline and the screen as built are both inlined, once each, after its frames", () => {
+test("SC21 (design): the design check's frames, builds and pairs are inlined once each, after the scenarios' files, the frame from ../", () => {
   const data = {
-    scenarios: [
-      {
-        recordings: [{ frames: ["screenshots/01_a__01_open.png"] }],
-        visualMatch: { baseline: "../design/a.png", build: "screenshots/01_a.design.png" },
-      },
-    ],
+    scenarios: [{ recordings: [{ frames: ["screenshots/01_a__01_open.png"] }] }],
+    design: {
+      frames: [
+        {
+          frame: "design/a.png",
+          status: "reviewed",
+          build: "design/a.png",
+          pair: "design/a/pair.png",
+        },
+        { frame: "design/b.png", status: "not reached", tried: "t", stopped: "s" },
+      ],
+    },
   };
 
   assert.deepEqual(mediaPaths(data), [
     "screenshots/01_a__01_open.png",
     "../design/a.png",
-    "screenshots/01_a.design.png",
+    "design/a.png",
+    "design/a/pair.png",
+    "../design/b.png",
   ]);
 });
 
@@ -722,9 +816,9 @@ test("SC51, SC21: a file --inline cannot read is FAILED, exits 1, and the rest i
       {
         recordings: [{ video: "01_a.mp4" }],
         artifacts: [{ href: "01_a.bin" }],
-        visualMatch: { baseline: "gone.png" },
       },
     ],
+    design: { frames: [{ frame: "x.png", build: "gone.png" }] },
   });
   writeFileSync(join(dir, "01_a.mp4"), "video-bytes");
   writeFileSync(join(dir, "01_a.bin"), "binary");
@@ -765,10 +859,10 @@ test("SC23: outside the verification directory only an image is inlined", () => 
     reportHtml({
       scenarios: [
         {
-          visualMatch: { baseline: "../design/modal.png" },
           artifacts: [{ href: "../settings.json" }, { href: join(spec, "settings.json") }],
         },
       ],
+      design: { frames: [{ frame: "design/modal.png" }] },
     }),
   );
 
@@ -780,4 +874,36 @@ test("SC23: outside the verification directory only an image is inlined", () => 
   assert.match(r.stdout, /^FAILED \/.*settings\.json — outside the verification directory$/m);
   const html = readFileSync(join(dir, "proof-report.html"), "utf8");
   assert.doesNotMatch(html, new RegExp(Buffer.from('{"secret":1}').toString("base64")));
+});
+
+test("--inline carries a smaller JPEG of a screen, leaves its file alone, and keeps a product's picture exact", {
+  skip: needsFfmpeg,
+}, () => {
+  const dir = withReport("inline-smaller", {
+    scenarios: [{ artifacts: [{ href: "01_a.png" }] }],
+    design: { frames: [{ build: "design/home.png" }] },
+  });
+  mkdirSync(join(dir, "design"));
+  const picture = (name: string): Buffer => {
+    const source = "testsrc2=s=804x1748,noise=alls=20";
+    spawnSync(
+      "ffmpeg",
+      ["-v", "error", "-y", "-f", "lavfi", "-i", source, "-frames:v", "1", join(dir, name)],
+      { stdio: "ignore" },
+    );
+    return readFileSync(join(dir, name));
+  };
+  const build = picture("design/home.png");
+  const product = picture("01_a.png");
+
+  const r = run("--inline", dir);
+
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const html = readFileSync(join(dir, "proof-report.html"), "utf8");
+  const jpeg = /"design\/home\.png":"data:image\/jpeg;base64,([^"]+)"/.exec(html)?.[1] ?? "";
+  const copy = join(dir, "copy.jpg");
+  writeFileSync(copy, Buffer.from(jpeg, "base64"));
+  assert.equal(videoSize(copy), "441,959");
+  assert.ok(readFileSync(join(dir, "design/home.png")).equals(build));
+  assert.ok(html.includes(`"01_a.png":"data:image/png;base64,${product.toString("base64")}"`));
 });

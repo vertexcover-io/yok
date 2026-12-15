@@ -88,8 +88,9 @@ landed on — gets a step of its own, saying what was opened or read.
 
 **A check is one plain sentence saying what should be true**, with:
 
-- **`req`** — the requirement ids this check proves, set with its text before driving. A design check carries
-  the `SPEC:` row it proves, and a check on a bug no requirement names carries an empty list.
+- **`req`** — the requirement ids this check proves, set with its text before driving. A spec check, one on a
+  `design/spec.md` rule, carries the `SPEC:` row it proves, and a check on a bug no requirement names carries
+  an empty list.
 - **`result`** — `pass` where the run showed exactly that, `fail` where it showed something else. A check that
   held on one recording and broke on another is a `fail`.
 - **`saw`** — on a `fail`, what was seen instead, in one sentence, naming the recording where it differs between
@@ -174,13 +175,13 @@ under it. Each entry:
 Every video comes from one of three places:
 
 - **Recorded.** A browser recording is its take, filmed by the round that drove it as `driving-the-browser.md`
-  says. Step 6 checks that it plays, compresses it in place, and cuts any stretch where the picture stays still
+  says, and a device recording is its walk, filmed as `driving-the-device.md` says. Step 6 checks that it plays, compresses it in place, and cuts any stretch where the picture stays still
   for over three seconds down to two. A take that followed the user across tabs or sessions was recorded in
   numbered files, which Step 6 joins into the one video, with a card saying the recording paused before each
   file recorded after a wait.
 - **Recorded by the e2e runner.** A browser test's video is the one Step 4 saved beside the report. Step 6
   checks and compresses it like a take.
-- **Assembled.** A device recording, a CLI test's terminal recording, and a browser recording whose recorder
+- **Assembled.** A CLI test's terminal recording, and a browser or device recording whose recorder
   failed, gets its video built by ffmpeg from its promoted frames in `screenshots/`, grouped by the prefix before
   the `__`.
 
@@ -214,31 +215,18 @@ the order it runs them, the checks from their `Expected`, and each `result` from
 
 ## The design check
 
-Every UI scenario you drove carries a `visualMatch`, which the report shows as its design check: what the screen
-was compared with, the design beside the screen as built, and a list of checks. `visual-verification.md` is the
-pass that produces it.
+**The design check is the report's own page, from the top-level `design` block**, and it is `design-check.json`
+as the triage runner wrote it (`visual-verification.md`, *The triage runner*), copied whole: `round`, `fidelity`,
+`frames[]`, `bugs[]`, `polish[]` and `approved[]`. The page shows one block per screen: each frame beside the
+screen as built, at one scale, marked by its status, then the screen's polish, folded. A frame's `frame` is the
+plan's `design/` path, which the page shows from `../`; its `build` and `pair` are report-relative. No scenario
+carries a design check of its own: a screen no frame draws is read by the questions in `visual-verification.md`'s
+*A screen nobody drew*, and a `design/spec.md` rule by its *Spec rules*, each as a check of the step that showed
+the screen, in the shape *Given, steps and checks* gives.
 
-- **`baseline`** — the reference image's report-relative path, or `null` for a screen nobody drew.
-- **`build`** — the screen as built, shown beside the baseline: the re-shoot at the design's width, else the
-  frame of the take that shows the drawn screen. Every scenario with a baseline names one.
-- **`width`** — the width of a re-shoot.
-- **`checks[]`** — what the pass found, each a check in the shape *Given, steps and checks* gives, written for
-  the same reader:
-  - **`pass`** — the screen does what the design or the question asks. Say in one sentence what lined up, so a
-    reader sees what was looked at.
-  - **`fail`** — the build breaks what the design says. **A failed design check makes the scenario a
-    `FAILURE`**, with a `bugs[]` entry behind it, filmed from its own repro like any other.
-  - **`warn`** — worth a reader's look, and the scenario still passes. Its `note` says why it does not decide
-    the verdict.
-
-  A design check says what the user meets on the screen, and cites its proofs as *Proofs* says.
-
-**Grade a divergence by what it changes for the user**, as `visual-verification.md` says; a spacing or pixel
-delta against the baseline is no check at all.
-
-**Each `design/spec.md` rule a plan step cites for this screen is covered by a check.** Rules that tell the
-reader one thing share one check, worded as that one thing. The check cites a proof whose `raw` holds, for each
-rule, the rule as the spec writes it and the values read from the page, laid out as *Proofs* says.
+**A frame passes on a review, never on a look.** A frame with no entry, a reviewed frame whose review is not
+beside the report or shows another state, a defect no bug and no approval names, or a frame not reached without
+the step tried and what stopped it: the `design-coverage` verifier rejects the round, on every verdict.
 
 ## Grading — two tracks
 
@@ -252,8 +240,8 @@ where every check passed, `FAILURE` where any failed.
 The **open visual review** asks what's wrong regardless of what was asked for: alignment, contrast, clipping,
 overlap, a broken empty state, copy issues. Run it on every scenario, including the ones that passed cleanly.
 Treat `truncate` and `line-clamp` on a primary headline as a bug to justify. Anything real you find here is a
-bug, and Step 5 owns it. `visual-verification.md` is the one pass that runs it — against the design where the
-plan supplies one, and against the screen's own coherence always.
+bug, and Step 5 owns it. Against the design, the design check (Step 2b) is the one pass; against the screen's
+own coherence, `visual-verification.md`'s *A screen nobody drew*.
 
 ## The report format
 
@@ -298,11 +286,6 @@ block — and leave the rest of the file as it is.** Its header comment is the f
           "frames": [{ "src": "screenshots/NN_SLUG__SS_STEP.png", "label": "WHAT THE FRAME SHOWS" }]
         }
       ],
-      "visualMatch": {
-        "baseline": "../design/FILE",
-        "build": "screenshots/NN_SLUG.design.png",
-        "checks": [{ "text": "WHAT THE DESIGN ASKS OF THE SCREEN", "req": ["SPEC: RULE"], "result": "pass", "proofs": ["ANOTHER PROOF ID"] }]
-      },
       "proofs": [
         {
           "id": "PROOF ID",
@@ -342,7 +325,9 @@ When something fits none of the sections, put it in `extra[]` — `{heading, bod
 
 `coverage[]` at the top level is the scope ledger: **one entry per requirement id the feature's docs list**,
 reached or not, each `{req, scenario, verdict}`. The page does not show it: the verdict is read off it, and a
-`NOT VERIFIED` row reaches the reader through its `gaps[]` entry.
+`NOT VERIFIED` row reaches the reader through its `gaps[]` entry. **A requirement whose only outcome is how a
+screen looks** is graded by the design check: its `scenario` is `design`, and its verdict is `FAILURE` when a
+frame of that screen has a bug, `NOT VERIFIED` when one was not reached, else `SUCCESS`.
 
 **A row is graded by the checks that carry its id in `req`**, wherever they sit, and `scenario` names every
 scenario holding one of them. The row is `FAILURE` when any of those checks failed, `NOT VERIFIED` when any
@@ -352,14 +337,14 @@ row.
 
 **Every rule in `design/spec.md` is a requirement too.** When the run has a spec, read it top to bottom, whether
 or not a plan step points at the part a rule sits in, and give each rule it states its own row, `req` set to
-`SPEC:` followed by the rule in a few words. Its verdict comes from the design check that covers it: `SUCCESS`
+`SPEC:` followed by the rule in a few words. Its verdict comes from the spec check that covers it: `SUCCESS`
 when that check passed, `FAILURE` when it failed. A rule no scenario reached is `NOT VERIFIED` with a `gaps[]`
 entry, and a rule that does not apply to this build is `INVALID` with why. The spec has no fixed format, so read
 rules as the spec writes them: a sentence, a bullet or a table row each count.
 
-**`verdict` is derived from `coverage[]`:** any scenario `FAILURE` → `FAIL`; else any requirement
-`NOT VERIFIED` → `PARTIAL`; an all-covered, all-`SUCCESS` round is `PASS`. Compute it once every id has its row
-and write what it says.
+**`verdict` is derived from `coverage[]` and `design`:** any scenario `FAILURE` or any design bug → `FAIL`;
+else any requirement `NOT VERIFIED` or any frame not reached → `PARTIAL`; an all-covered, all-`SUCCESS` round
+with every frame matching is `PASS`. Compute it once every id has its row and write what it says.
 
 ### Bugs
 
@@ -377,12 +362,18 @@ entry is `{severity, origin, reachedBy, scenario, title, body}`:
 
 `bugs[]` carries what is still broken as the report is written, most consequential first; a bug a fix round
 closed leaves a passing scenario and no entry. A `FAILURE` scenario states `reachedBy` and `origin` in its
-`reason`, one sentence each. With no bugs, `bugs` is empty.
+`reason`, one sentence each. **A design bug** is an entry like any other, with no `scenario`: its `title` is
+the bug's `summary` from `design`, its `body` names the frames and the route that shows them, and `reachedBy`
+is the user on that screen. With no bugs, `bugs` is empty.
 
 What this run could not reach goes in `gaps[]` — one entry per `NOT VERIFIED` scenario, every field filled:
 `{scenario, req, mechanism, attempted, wouldClose}`. `mechanism` is the cause Step 5 made you read the blocking
 path for: the line, condition, credential or absent datum. `attempted` lists the distinct approaches you ran.
-`wouldClose` is the concrete thing a human or a later run can supply.
+`wouldClose` is the concrete thing a human or a later run can supply. **A frame not reached** is a gap whose
+`scenario` is `design`, whose `req` is the frame's `design/` path and whose `mechanism` is the step tried and
+what stopped it. Each requirement, and each frame, appears in one gap: a scenario that left two requirements
+unproven gives two entries, and two causes behind one requirement share its one `mechanism`. The stage's
+output repeats each gap with those three fields, and each bug once by its `id`.
 
 Your infrastructure adventures, the data you could not find, and the workaround that got the stack up go in
 the return.
@@ -427,18 +418,18 @@ the return.
 - Every reading's `raw` holds only the values its check rests on, in fifteen lines or fewer.
 - Every side-effect scenario carries the receipt Step 3 names for its sink, or is `NOT VERIFIED` with that sink
   named.
-- Every UI scenario you drove carries a `visualMatch` with at least one check; one with a `baseline` names its
-  `build`; every spec rule a step cites is covered by a check with its measurements in a proof; every check
-  cites the frame or the reading it rests on; and every failed design check has made its scenario a `FAILURE`
-  with a `bugs[]` entry behind it.
+- `design` is `design-check.json` copied whole: every frame the plan builds has its entry, reviewed with its
+  pair and review beside the report or not reached with the step tried and what stopped it; every design bug
+  is in `bugs[]` and in the stage's output; polish is listed once per screen and nowhere else; and every
+  spec rule a step cites, and every screen no frame draws, is covered by a check of the step that showed it.
 - Every scenario that drove a page or a request carries its `url` as *The report format* shapes it.
 - Every `url` shows `<redacted>` for the value of an auth or identity parameter, and a path reached through a
   callback or a pre-signed URL carries no query.
 - Every `NOT VERIFIED` scenario has a `gaps[]` entry whose `mechanism` names a line, condition, credential or
   absent datum, with `attempted` listing distinct approaches and `wouldClose` naming the concrete unblock.
-- Every `bugs[]` entry carries a `reachedBy` naming a real actor and the surface they used, an `origin` settled
-  by `git blame` or the diff, and the `n` of a scenario that exists and carries the failed check the entry
-  leans on.
+- Every `bugs[]` entry carries a `reachedBy` naming a real actor and the surface they used and an `origin`
+  settled by `git blame` or the diff; one from a scenario carries the `n` of a scenario that exists and
+  carries the failed check the entry leans on, and a design bug carries the frames that show it instead.
 - Every path is report-relative, and every file named in `artifacts[]` exists beside the report under its
   scenario's prefix.
 - The `report-media` script with `--inline` ran after the last edit to the report and printed `ok` for every

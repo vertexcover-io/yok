@@ -3,7 +3,15 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { VerifierInput } from "@yok/sdk";
-import { checkDesignCoverage, checkReportShape, QaOutputSchema, VisualMatchSchema } from "./qa.ts";
+import {
+  checkDesignCoverage,
+  checkReportShape,
+  DesignCheckSchema,
+  planFrames,
+  QaOutputSchema,
+  ReviewSchema,
+  specFrames,
+} from "./qa.ts";
 import { parseReportData } from "./report-media.ts";
 
 const bug = {
@@ -114,61 +122,196 @@ describe("QaOutputSchema", () => {
   });
 });
 
+const PLAN = `# Plan
+
+## Design Frames
+
+Fidelity: approximate — from AGENTS.md, Design fidelity.
+
+| Screen | File | Width | Route |
+|---|---|---|---|
+| Home | design/a.png | 1440 | Open the home route signed in. |
+| Home, menu open | \`design/b.png\` | 390 | The row above, then tap the menu button. |
+| Home, permission prompt | design/c.png — not built: the device draws it | 390 | The row above, then tap Enable. |
+
+- design/d.png — not built: the existing welcome layout.
+`;
+
 const INDEX = `| Screen | Local file | Width | Source | Source of truth for |
 |---|---|---|---|---|
 | Home, desktop | \`design/a.png\` | 1440 | mockup | layout |
 | Home, mobile | \`design/b.png\` | 390 | mockup | layout |
 `;
 
-const clean = { text: "The screen reads as drawn.", result: "pass" };
-// A screen read against its design: a drawn one is shown beside the screen as built.
-const drawn = (baseline: string | null, more: Record<string, unknown> = {}) => ({
-  baseline,
-  ...(baseline === null ? {} : { build: "screenshots/01_a__01_open.png" }),
-  checks: [clean],
+const SPEC = `meta:
+  base_frame: { width: 375, height: 812 }
+screens:
+  home:
+    frames:
+      - { file: screens/001-Home.png, node: "1:2", size: [375, 812], shows: the home screen }
+    states:
+      menu:
+        frames:
+          - file: screens/002-Home-Menu.png
+            node: "1:3"
+            size: [375, 900]
+            shows: the menu open
+`;
+
+describe("the frame list", () => {
+  test("planFrames reads each Design Frames row's file and width, with or without backticks, and skips a not-built row", () => {
+    expect(planFrames(PLAN)).toEqual([
+      { frame: "design/a.png", width: "1440" },
+      { frame: "design/b.png", width: "390" },
+    ]);
+  });
+
+  test("planFrames reads only the Design Frames section, and a plan without one gives no frames", () => {
+    const elsewhere =
+      "# Plan\n\n## Steps\n\n| Screen | File | Width |\n|---|---|---|\n| X | design/x.png | 390 |\n";
+
+    expect(planFrames(elsewhere)).toEqual([]);
+    expect(planFrames(`${elsewhere}\n${PLAN}\n## Next\n\n| Y | design/y.png | 390 |\n`)).toEqual(
+      planFrames(PLAN),
+    );
+  });
+
+  test("specFrames reads every frames: entry of a spec.yaml, inline or in block form, as a design/ path with its width", () => {
+    expect(specFrames(SPEC)).toEqual([
+      { frame: "design/screens/001-Home.png", width: "375" },
+      { frame: "design/screens/002-Home-Menu.png", width: "375" },
+    ]);
+  });
+});
+
+const review = (...severities: readonly string[]) =>
+  JSON.stringify({
+    designState: "home",
+    buildState: "home",
+    sameState: true,
+    differences: severities.map((severity, i) => ({
+      id: `d${i + 1}`,
+      severity,
+      where: "the header",
+      design: "a",
+      build: "b",
+    })),
+  });
+
+const reviewed = (frame: string, more: Record<string, unknown> = {}) => ({
+  frame,
+  screen: "Home",
+  status: "reviewed",
+  build: "design/a.png",
+  pair: "design/a/pair.png",
+  review: "design/a.review.json",
+  ...more,
+});
+const notReached = (frame: string) => ({
+  frame,
+  screen: "Home",
+  status: "not reached",
+  tried: "tapped the menu button",
+  stopped: "the menu did not open: the button is disabled while the list loads",
+});
+const designBug = {
+  id: "D1",
+  summary: "the header is smaller than the design",
+  trigger: "open the home route",
+  hint: "use the title text style",
+  frames: ["design/a.png"],
+};
+const designCheck = (frames: readonly unknown[], more: Record<string, unknown> = {}) => ({
+  round: 1,
+  fidelity: "approximate",
+  frames,
+  bugs: [],
+  polish: [],
+  approved: [],
   ...more,
 });
 
-const reportWith = (
-  baselines: readonly (string | null)[],
-  coverage: readonly { req: string; scenario: string; verdict: string }[] = [],
-): string => {
-  const scenarios = baselines.map((baseline, i) => ({
-    n: `SC${i + 1}`,
-    visualMatch: drawn(baseline),
-  }));
-  return `<html><body><script type="application/json" id="report-data">${JSON.stringify({ scenarios, coverage })}</script></body></html>`;
-};
+describe("DesignCheckSchema and ReviewSchema", () => {
+  test("a design check with a reviewed frame, a not-reached frame, a bug naming its frames, polish per screen and a quoted approval parses", () => {
+    const whole = designCheck(
+      [reviewed("design/a.png", { bugs: ["D1"] }), notReached("design/b.png")],
+      {
+        bugs: [designBug],
+        polish: [{ screen: "Home", items: ["The chevron sits 4 pt lower."] }],
+        approved: [
+          { frame: "design/a.png", text: "no badge", approvedBy: "ticket: drop the badge" },
+        ],
+      },
+    );
 
-// An artifacts/ folder holding plan.md, verification/proof-report.html and, when given,
-// phases/phase-1.md, design/INDEX.md and design/spec.md.
+    expect(DesignCheckSchema.safeParse(whole).success).toBe(true);
+  });
+
+  test.each([
+    ["a not-reached frame with no tried", { ...notReached("design/b.png"), tried: "" }],
+    ["a not-reached frame with no stopped", { ...notReached("design/b.png"), stopped: undefined }],
+    ["a reviewed frame with no review file", { ...reviewed("design/a.png"), review: undefined }],
+    ["a frame with a grade of its own", { ...reviewed("design/a.png"), grade: "defect" }],
+  ])("%s is rejected", (_name, frame) => {
+    expect(DesignCheckSchema.safeParse(designCheck([frame])).success).toBe(false);
+  });
+
+  test("a bug naming no frame, or two bugs sharing an id, is rejected", () => {
+    const noFrames = designCheck([reviewed("design/a.png")], {
+      bugs: [{ ...designBug, frames: [] }],
+    });
+    const twice = designCheck([reviewed("design/a.png")], { bugs: [designBug, designBug] });
+
+    expect(DesignCheckSchema.safeParse(noFrames).success).toBe(false);
+    expect(DesignCheckSchema.safeParse(twice).success).toBe(false);
+  });
+
+  test("a review carries sameState and a severity per difference, and nothing a reviewer did not write", () => {
+    expect(ReviewSchema.safeParse(JSON.parse(review("defect", "polish", "not-app"))).success).toBe(
+      true,
+    );
+    expect(ReviewSchema.safeParse(JSON.parse(review("minor"))).success).toBe(false);
+    expect(ReviewSchema.safeParse({ differences: [] }).success).toBe(false);
+  });
+});
+
+// An artifacts/ folder holding plan.md, verification/proof-report.html when given, and the design
+// check's files: verification/design/design-check.json, a review file and design/INDEX.md or spec.yaml.
 const artifactsWith = (files: {
-  report: string;
+  report?: string;
   plan?: string;
-  phase?: string;
   index?: string;
   spec?: string;
+  specYaml?: string;
+  check?: unknown;
+  review?: string;
 }): string => {
   const dir = join(mkdtempSync(join(tmpdir(), "qa-")), "artifacts");
-  mkdirSync(join(dir, "phases"), { recursive: true });
-  mkdirSync(join(dir, "verification"));
-  writeFileSync(join(dir, "plan.md"), files.plan ?? "# Plan\n");
-  writeFileSync(join(dir, "verification", "proof-report.html"), files.report);
-  if (files.phase !== undefined) writeFileSync(join(dir, "phases", "phase-1.md"), files.phase);
-  if (files.index !== undefined) {
-    mkdirSync(join(dir, "design"));
-    writeFileSync(join(dir, "design", "INDEX.md"), files.index);
-  }
-  if (files.spec !== undefined) {
-    mkdirSync(join(dir, "design"), { recursive: true });
-    writeFileSync(join(dir, "design", "spec.md"), files.spec);
-  }
+  mkdirSync(join(dir, "verification", "design"), { recursive: true });
+  mkdirSync(join(dir, "design"), { recursive: true });
+  if (files.plan !== undefined) writeFileSync(join(dir, "plan.md"), files.plan);
+  if (files.report !== undefined)
+    writeFileSync(join(dir, "verification", "proof-report.html"), files.report);
+  if (files.check !== undefined)
+    writeFileSync(
+      join(dir, "verification", "design", "design-check.json"),
+      JSON.stringify(files.check),
+    );
+  writeFileSync(join(dir, "verification", "design", "a.review.json"), files.review ?? review());
+  writeFileSync(join(dir, "verification", "design", "b.review.json"), review());
+  if (files.index !== undefined) writeFileSync(join(dir, "design", "INDEX.md"), files.index);
+  if (files.spec !== undefined) writeFileSync(join(dir, "design", "spec.md"), files.spec);
+  if (files.specYaml !== undefined) writeFileSync(join(dir, "design", "spec.yaml"), files.specYaml);
   return dir;
 };
 
 const reportPath = (dir: string): string => join(dir, "verification", "proof-report.html");
+const checkPath = (dir: string): string => join(dir, "verification", "design", "design-check.json");
 
-const check = (
+const islandOf = (data: unknown): string =>
+  `<html><body><script type="application/json" id="report-data">${JSON.stringify(data)}</script></body></html>`;
+
+const verify = (
   artifacts: { type: string; name: string; path: string }[],
   output: VerifierInput["output"] = { status: "PASS" },
 ) =>
@@ -181,338 +324,293 @@ const check = (
     nodeInput: null,
   });
 
-const checkReport = (dir: string, output?: VerifierInput["output"]) =>
-  check([{ type: "proof-report", name: "proof-report", path: reportPath(dir) }], output);
+// The round's artifacts: the design check always, the report when the folder has one.
+const verifyRound = (dir: string, output: VerifierInput["output"] = { status: "PASS" }) => {
+  const hasReport = (() => {
+    try {
+      readFileSync(reportPath(dir));
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  return verify(
+    [
+      { type: "design-check", name: "design-check", path: checkPath(dir) },
+      ...(hasReport ? [{ type: "proof-report", name: "proof-report", path: reportPath(dir) }] : []),
+    ],
+    output,
+  );
+};
 
-const frameGap = (mechanism: string) => ({ scenario: "03", req: "R9", mechanism });
+const messagesOf = async (result: Promise<{ findings: { message: string }[] }>): Promise<string> =>
+  (await result).findings.map(({ message }) => message).join(" ");
+
+const bothReviewed = [
+  reviewed("design/a.png"),
+  reviewed("design/b.png", {
+    build: "design/b.png",
+    pair: "design/b/pair.png",
+    review: "design/b.review.json",
+  }),
+];
+const COVERAGE = [{ req: "R1", scenario: "01", verdict: "SUCCESS" }];
 
 describe("checkDesignCoverage", () => {
-  test("SC14 (design): a report whose scenarios compare against ../design/a.png and ../design/b.png passes", async () => {
-    const dir = artifactsWith({
-      report: reportWith(["../design/a.png", "../design/b.png"]),
-      index: INDEX,
+  test("a round whose design check reviews every frame the plan builds passes, with or without a report", async () => {
+    const check = designCheck(bothReviewed);
+    const deferred = artifactsWith({ plan: PLAN, check });
+    const reported = artifactsWith({
+      plan: PLAN,
+      check,
+      report: islandOf({ coverage: COVERAGE, design: check }),
     });
 
-    expect(await checkReport(dir)).toEqual({ pass: true, findings: [] });
+    expect(await verifyRound(deferred, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+    expect(await verifyRound(reported)).toEqual({ pass: true, findings: [] });
   });
 
-  test("SC15 (design): a report with no scenario on ../design/b.png fails with one finding naming design/b.png, on the report", async () => {
-    const dir = artifactsWith({ report: reportWith(["../design/a.png", null]), index: INDEX });
+  test.each(["PASS", "PARTIAL", "FAIL"])(
+    "a %s round with a frame the plan builds and no entry for it fails, naming the frame, so no frame is skipped on any verdict",
+    async (status) => {
+      const dir = artifactsWith({ plan: PLAN, check: designCheck([reviewed("design/a.png")]) });
 
-    const result = await checkReport(dir);
-
-    expect(result.pass).toBe(false);
-    expect(result.findings).toHaveLength(1);
-    expect(result.findings[0]?.message).toContain("design/b.png");
-    expect(result.findings[0]?.path).toBe(reportPath(dir));
-  });
-
-  test.each([
-    ["a FAIL passes, so its bugs reach the fix loop", "FAIL", [], true],
-    [
-      "a PARTIAL whose gap names design/b.png passes",
-      "PARTIAL",
-      [frameGap("design/b.png: no route")],
-      true,
-    ],
-    [
-      "a PARTIAL whose gaps never name design/b.png fails",
-      "PARTIAL",
-      [frameGap("no sandbox")],
-      false,
-    ],
-    [
-      "a PARTIAL whose gap names design/b.png.old, not the frame, fails",
-      "PARTIAL",
-      [frameGap("design/b.png.old: no route")],
-      false,
-    ],
-    [
-      "a PARTIAL whose gap names the frame only in its scenario field fails",
-      "PARTIAL",
-      [{ scenario: "design/b.png", req: "R9", mechanism: "no route" }],
-      false,
-    ],
-  ])("a report that could not compare design/b.png: %s", async (_name, status, gaps, pass) => {
-    const dir = artifactsWith({ report: reportWith(["../design/a.png", null]), index: INDEX });
-
-    expect((await checkReport(dir, { status, gaps })).pass).toBe(pass);
-  });
-
-  test("a FAIL whose report has no data island passes, so its bugs reach the fix loop", async () => {
-    const dir = artifactsWith({ report: "<html></html>", index: INDEX });
-
-    expect(await checkReport(dir, { status: "FAIL", gaps: [] })).toEqual({
-      pass: true,
-      findings: [],
-    });
-  });
-
-  test("SC16 (design): a frame phases/phase-1.md records as not built needs no scenario, so the report passes", async () => {
-    const dir = artifactsWith({
-      report: reportWith(["../design/a.png", null]),
-      phase: "design/b.png — not built: same screen as a.png\n",
-      index: INDEX,
-    });
-
-    expect(await checkReport(dir)).toEqual({ pass: true, findings: [] });
-  });
-
-  test("a not-built line with the path in backticks needs no scenario, so the report passes", async () => {
-    const dir = artifactsWith({
-      report: reportWith(["../design/a.png", null]),
-      phase: "`design/b.png` — not built: same screen as a.png\n",
-      index: INDEX,
-    });
-
-    expect(await checkReport(dir)).toEqual({ pass: true, findings: [] });
-  });
-
-  test("a not-built line wrapped after the dash, with a capital N, needs no scenario", async () => {
-    const dir = artifactsWith({
-      report: reportWith(["../design/a.png", null]),
-      phase: "design/b.png —\n  Not built: same screen as a.png\n",
-      index: INDEX,
-    });
-
-    expect(await checkReport(dir)).toEqual({ pass: true, findings: [] });
-  });
-
-  const reportOf = (scenarios: readonly unknown[]): string =>
-    `<script type="application/json" id="report-data">${JSON.stringify({ scenarios })}</script>`;
-
-  test("a report whose visualMatch fills every field, with a check worth a look, passes", async () => {
-    const visualMatch = {
-      baseline: "../design/a.png",
-      build: "screenshots/01_a.design.png",
-      width: 1440,
-      checks: [
-        clean,
-        { text: "Two buttons are small to tap.", result: "warn", note: "Not new.", proofs: ["p1"] },
-      ],
-    };
-    const scenarios = [
-      { n: "SC1", visualMatch },
-      { n: "SC2", visualMatch: { ...visualMatch, baseline: "../design/b.png", width: 390 } },
-    ];
-    const dir = artifactsWith({ report: reportOf(scenarios), index: INDEX });
-
-    expect(await checkReport(dir)).toEqual({ pass: true, findings: [] });
-  });
-
-  test("a PASS or PARTIAL whose scenario carries a failed design check fails, naming the scenario, with or without a design index; a FAIL passes", async () => {
-    const broken = drawn("../design/a.png", {
-      checks: [{ text: "The empty state shows.", result: "fail", saw: "The region is blank." }],
-    });
-    const scenarios = [
-      { n: "SC1", visualMatch: broken },
-      { n: "SC2", visualMatch: drawn("../design/b.png") },
-    ];
-    const indexed = artifactsWith({ report: reportOf(scenarios), index: INDEX });
-    const unindexed = artifactsWith({ report: reportOf(scenarios) });
-
-    const result = await checkReport(indexed);
-
-    expect(result.pass).toBe(false);
-    expect(result.findings.map(({ message }) => message)).toEqual([expect.stringContaining("SC1")]);
-    expect(result.findings[0]?.message).toContain("FAILURE");
-    expect((await checkReport(indexed, { status: "PARTIAL", gaps: [gap] })).pass).toBe(false);
-    expect((await checkReport(unindexed)).pass).toBe(false);
-    expect(await checkReport(indexed, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
-  });
-
-  test("a scenario that read design/b.png at a width other than the index's 390 fails, naming the frame and both widths", async () => {
-    const at = (width: number) => [
-      { n: "SC1", visualMatch: drawn("../design/a.png") },
-      { n: "SC2", visualMatch: drawn("../design/b.png", { build: "screenshots/02.png", width }) },
-    ];
-    const wrong = artifactsWith({ report: reportOf(at(1440)), index: INDEX });
-    const right = artifactsWith({ report: reportOf(at(390)), index: INDEX });
-
-    const result = await checkReport(wrong);
-
-    expect(result.pass).toBe(false);
-    expect(result.findings).toHaveLength(1);
-    expect(result.findings[0]?.message).toContain("design/b.png");
-    expect(result.findings[0]?.message).toContain("1440");
-    expect(result.findings[0]?.message).toContain("390");
-    expect(await checkReport(right)).toEqual({ pass: true, findings: [] });
-  });
-
-  test.each([
-    [
-      "in plan.md, the dash form with a reason passes",
-      "design/b.png — not built: same screen as a.png",
-      true,
-    ],
-    ["in plan.md, the hyphen form with a reason passes", "design/b.png - not built: same", true],
-    [
-      "in plan.md, a bare not built: with a line below it fails",
-      "design/b.png — not built:\n## Next section\n",
-      false,
-    ],
-  ])("a not-built line for design/b.png %s", async (_name, plan, pass) => {
-    const dir = artifactsWith({
-      report: reportWith(["../design/a.png", null]),
-      plan,
-      index: INDEX,
-    });
-
-    expect((await checkReport(dir)).pass).toBe(pass);
-  });
-
-  test("SC17 (design): a report with no design/INDEX.md, and an index with no proof-report artifact, both pass untouched", async () => {
-    const noIndex = artifactsWith({ report: reportWith([null]) });
-    const noReport = artifactsWith({ report: reportWith([null]), index: INDEX });
-
-    expect(await checkReport(noIndex)).toEqual({ pass: true, findings: [] });
-    expect(await check([{ type: "plan", name: "plan", path: join(noReport, "plan.md") }])).toEqual({
-      pass: true,
-      findings: [],
-    });
-  });
-
-  const COVERAGE = [
-    { req: "R1", scenario: "01", verdict: "SUCCESS" },
-    { req: "R2", scenario: "02", verdict: "SUCCESS" },
-  ];
-
-  test("SC718: a PASS on a run with design/spec.md whose coverage has no SPEC: row fails, and passes once one is added", async () => {
-    const baselines = ["../design/a.png", "../design/b.png"];
-    const spec = "# Spec\n\nThe modal is 420px wide.\n";
-    const noSpecRow = artifactsWith({
-      report: reportWith(baselines, COVERAGE),
-      index: INDEX,
-      spec,
-    });
-    const specRow = { req: "SPEC: modal is 420px wide", scenario: "02", verdict: "SUCCESS" };
-    const withSpecRow = artifactsWith({
-      report: reportWith(baselines, [...COVERAGE, specRow]),
-      index: INDEX,
-      spec,
-    });
-
-    const result = await checkReport(noSpecRow);
-
-    expect(result.pass).toBe(false);
-    expect(result.findings).toHaveLength(1);
-    expect(result.findings[0]?.message).toContain("design/spec.md");
-    expect(result.findings[0]?.message).toContain("SPEC:");
-    expect(result.findings[0]?.path).toBe(reportPath(noSpecRow));
-    expect(await checkReport(withSpecRow)).toEqual({ pass: true, findings: [] });
-  });
-
-  test("a run with design/spec.md and no design/INDEX.md still needs a SPEC: row in a PASS or PARTIAL, and a FAIL passes through", async () => {
-    const spec = "# Spec\n\nThe modal is 420px wide.\n";
-    const specRow = { req: "SPEC: modal is 420px wide", scenario: "02", verdict: "SUCCESS" };
-    const noSpecRow = artifactsWith({ report: reportWith([null], COVERAGE), spec });
-    const withSpecRow = artifactsWith({ report: reportWith([null], [...COVERAGE, specRow]), spec });
-
-    const result = await checkReport(noSpecRow);
-
-    expect(result.pass).toBe(false);
-    expect(result.findings.map(({ message }) => message)).toEqual([
-      expect.stringContaining("no SPEC: row"),
-    ]);
-    expect((await checkReport(noSpecRow, { status: "PARTIAL", gaps: [] })).pass).toBe(false);
-    expect(await checkReport(noSpecRow, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
-    expect(await checkReport(withSpecRow)).toEqual({ pass: true, findings: [] });
-  });
-
-  test("a spec.md that holds only headings states no rule, so a PASS needs no SPEC: row", async () => {
-    const spec = "## Clear all spec\n\n\n## Notes\n";
-    const dir = artifactsWith({ report: reportWith([null], COVERAGE), spec });
-
-    expect(await checkReport(dir)).toEqual({ pass: true, findings: [] });
-  });
-
-  test("SC719: a run with no design/spec.md passes with coverage rows that are all R-style", async () => {
-    const dir = artifactsWith({
-      report: reportWith(["../design/a.png", "../design/b.png"], COVERAGE),
-      index: INDEX,
-    });
-
-    expect(await checkReport(dir)).toEqual({ pass: true, findings: [] });
-  });
-
-  test.each([
-    ["no report-data island", "<html><body></body></html>"],
-    [
-      "a visualMatch check graded minor",
-      reportWith(["../design/a.png"]).replace('"result":"pass"', '"result":"minor"'),
-    ],
-  ])(
-    "SC18 (design): a report with %s fails with one finding naming the island, not a crash",
-    async (_, report) => {
-      const dir = artifactsWith({
-        report,
-        index: "| Screen | Local file |\n|---|---|\n| Home | `design/a.png` |\n",
-      });
-
-      const result = await checkReport(dir);
+      const result = await verifyRound(dir, { status, gaps: [] });
 
       expect(result.pass).toBe(false);
       expect(result.findings).toHaveLength(1);
-      expect(result.findings[0]?.message).toContain("report-data island");
-      expect(result.findings[0]?.path).toBe(reportPath(dir));
+      expect(result.findings[0]?.message).toContain("design/b.png");
+      expect(result.findings[0]?.path).toBe(checkPath(dir));
     },
   );
-});
 
-describe("VisualMatchSchema", () => {
-  test("SC22 (design): a visualMatch with a re-shoot at 1440 and a failed check parses, and a check with no text does not", () => {
-    const visualMatch = {
-      baseline: "../design/a.png",
-      build: "screenshots/01_a.design.png",
-      width: 1440,
-      checks: [{ text: "Body text is the drawn size.", result: "fail", saw: "It is larger." }],
+  test("a round with frames and no design-check artifact fails naming the file to write, and a BLOCKED round passes untouched", async () => {
+    const dir = artifactsWith({ plan: PLAN, report: islandOf({ coverage: COVERAGE }) });
+    const artifacts = [{ type: "proof-report", name: "proof-report", path: reportPath(dir) }];
+
+    const result = await verify(artifacts, { status: "FAIL" });
+
+    expect(result.pass).toBe(false);
+    expect(result.findings.map(({ message }) => message).join(" ")).toContain("design-check.json");
+    expect(await verify(artifacts, { status: "BLOCKED" })).toEqual({ pass: true, findings: [] });
+  });
+
+  test("with no artifact at all, the run's own artifacts folder is read: frames there without a design check fail, and a run with no frames passes", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "qa-cwd-"));
+    const artifacts = join(cwd, ".yok", "r", "artifacts");
+    mkdirSync(artifacts, { recursive: true });
+    writeFileSync(join(artifacts, "plan.md"), PLAN);
+
+    const result = await checkDesignCoverage(
+      {
+        run: "r",
+        nodeRunId: "nr-1",
+        output: { status: "FAIL" },
+        artifacts: [],
+        args: null,
+        nodeInput: null,
+      },
+      { cwd },
+    );
+
+    expect(result.pass).toBe(false);
+    expect(result.findings.map(({ message }) => message).join(" ")).toContain("design-check.json");
+    writeFileSync(join(artifacts, "plan.md"), "# Plan\n\nNo frames.\n");
+    expect(
+      await checkDesignCoverage(
+        {
+          run: "r",
+          nodeRunId: "nr-1",
+          output: { status: "FAIL" },
+          artifacts: [],
+          args: null,
+          nodeInput: null,
+        },
+        { cwd },
+      ),
+    ).toEqual({ pass: true, findings: [] });
+  });
+
+  test("a not-reached frame names the step tried and what stopped it; a FAIL carries it, a PASS is rejected, and a PARTIAL needs a gap whose req is the frame", async () => {
+    const check = designCheck([reviewed("design/a.png"), notReached("design/b.png")]);
+    const dir = artifactsWith({ plan: PLAN, check });
+    const withGap = {
+      status: "PARTIAL",
+      gaps: [{ scenario: "design", req: "design/b.png", mechanism: "x" }],
     };
-    const emptyText = { ...visualMatch, checks: [{ text: "", result: "pass" }] };
+    const otherGap = {
+      status: "PARTIAL",
+      gaps: [{ scenario: "03", req: "R9", mechanism: "no sandbox" }],
+    };
 
-    expect(VisualMatchSchema.safeParse(visualMatch).success).toBe(true);
-    expect(VisualMatchSchema.safeParse(emptyText).success).toBe(false);
+    expect(await verifyRound(dir, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+    expect(await messagesOf(verifyRound(dir, { status: "PASS" }))).toContain("PARTIAL");
+    expect(await verifyRound(dir, withGap)).toEqual({ pass: true, findings: [] });
+    expect(await messagesOf(verifyRound(dir, otherGap))).toContain("design/b.png");
   });
 
-  test("a drawn screen names the screen as built, an undrawn one needs none, and a width needs a build", () => {
-    const undrawn = { baseline: null, checks: [clean] };
+  test("a design check whose entry is out of shape fails naming the file, not a crash", async () => {
+    const dir = artifactsWith({
+      plan: PLAN,
+      check: designCheck([{ frame: "design/a.png", status: "reviewed" }, reviewed("design/b.png")]),
+    });
 
-    expect(VisualMatchSchema.safeParse(undrawn).success).toBe(true);
-    expect(VisualMatchSchema.safeParse(drawn("../design/a.png")).success).toBe(true);
-    expect(VisualMatchSchema.safeParse({ ...undrawn, baseline: "../design/a.png" }).success).toBe(
-      false,
+    const result = await verifyRound(dir, { status: "FAIL" });
+
+    expect(result.pass).toBe(false);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.path).toBe(checkPath(dir));
+  });
+
+  test("a reviewed frame whose review file is missing, is not a reviewer's answer, or shows another state fails", async () => {
+    const elsewhere = artifactsWith({
+      plan: PLAN,
+      check: designCheck([
+        reviewed("design/a.png", { review: "design/gone.review.json" }),
+        reviewed("design/b.png"),
+      ]),
+    });
+    const garbage = artifactsWith({ plan: PLAN, check: designCheck(bothReviewed), review: "{}" });
+    const otherState = artifactsWith({
+      plan: PLAN,
+      check: designCheck(bothReviewed),
+      review: JSON.stringify({ sameState: false, differences: [] }),
+    });
+
+    expect(await messagesOf(verifyRound(elsewhere, { status: "FAIL" }))).toContain(
+      "gone.review.json",
     );
-    expect(VisualMatchSchema.safeParse({ ...undrawn, width: 1440 }).success).toBe(false);
-  });
-
-  test("a design check that names the requirements it proves, as the template writes it, parses", () => {
-    const visualMatch = { baseline: null, checks: [{ ...clean, req: ["SPEC: modal is 420px"] }] };
-
-    expect(VisualMatchSchema.safeParse(visualMatch).success).toBe(true);
-  });
-
-  test("a visualMatch says what was looked at: no checks is rejected", () => {
-    expect(VisualMatchSchema.safeParse({ baseline: null, checks: [] }).success).toBe(false);
-  });
-
-  test("the proof-report template's visualMatch scaffold has exactly the schema's fields", () => {
-    const template = readFileSync(
-      join(import.meta.dir, "../references/proof-report-template.html"),
-      "utf8",
+    expect(await messagesOf(verifyRound(garbage, { status: "FAIL" }))).toContain("reviewed again");
+    expect(await messagesOf(verifyRound(otherState, { status: "FAIL" }))).toContain(
+      "another state",
     );
-    const scenarios = parseReportData(template)?.scenarios;
-    const scaffold = Array.isArray(scenarios) ? scenarios[0]?.visualMatch : undefined;
+  });
 
-    expect(Object.keys(scaffold ?? {}).toSorted()).toEqual(
-      Object.keys(VisualMatchSchema.shape).toSorted(),
+  test("a review that lists a defect on a frame no bug and no approval names fails; a bug naming the frame, or a quoted approval, passes", async () => {
+    const defect = review("defect", "polish");
+    const unhandled = artifactsWith({
+      plan: PLAN,
+      check: designCheck(bothReviewed),
+      review: defect,
+    });
+    const asBug = artifactsWith({
+      plan: PLAN,
+      check: designCheck(bothReviewed, { bugs: [designBug] }),
+      review: defect,
+    });
+    const asApproved = artifactsWith({
+      plan: PLAN,
+      check: designCheck(bothReviewed, {
+        approved: [
+          { frame: "design/a.png", text: "no badge", approvedBy: "ticket line 4: drop the badge" },
+        ],
+      }),
+      review: defect,
+    });
+
+    expect(await messagesOf(verifyRound(unhandled, { status: "FAIL" }))).toContain("design/a.png");
+    expect(await verifyRound(asBug, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+    expect(await verifyRound(asApproved, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+  });
+
+  test("a design check with a bug makes the round FAIL: a PASS or PARTIAL carrying one is rejected", async () => {
+    const dir = artifactsWith({
+      plan: PLAN,
+      check: designCheck(bothReviewed, { bugs: [designBug] }),
+      review: review("defect"),
+    });
+
+    expect(await messagesOf(verifyRound(dir, { status: "PASS" }))).toContain("FAIL");
+    expect(await verifyRound(dir, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+  });
+
+  test("a PASS whose report's design block does not carry the design check's frames fails", async () => {
+    const check = designCheck(bothReviewed);
+    const dir = artifactsWith({
+      plan: PLAN,
+      check,
+      report: islandOf({ coverage: COVERAGE, design: designCheck([reviewed("design/a.png")]) }),
+    });
+
+    expect(await messagesOf(verifyRound(dir))).toContain("design block");
+  });
+
+  test("with no plan the frames come from design/INDEX.md, and with neither from spec.yaml", async () => {
+    const indexed = artifactsWith({ index: INDEX, check: designCheck([reviewed("design/a.png")]) });
+    const specced = artifactsWith({
+      specYaml: SPEC,
+      check: designCheck([reviewed("design/screens/001-Home.png")]),
+    });
+
+    expect(await messagesOf(verifyRound(indexed, { status: "FAIL" }))).toContain("design/b.png");
+    expect(await messagesOf(verifyRound(specced, { status: "FAIL" }))).toContain(
+      "design/screens/002-Home-Menu.png",
     );
+  });
+
+  test("a run with no frames anywhere passes with no design check at all", async () => {
+    const dir = artifactsWith({ plan: "# Plan\n", report: islandOf({ coverage: COVERAGE }) });
+
+    expect(
+      await verify([{ type: "proof-report", name: "proof-report", path: reportPath(dir) }]),
+    ).toEqual({ pass: true, findings: [] });
+  });
+
+  test("SC718: a PASS on a run with design/spec.md whose coverage has no SPEC: row fails, and passes once one is added", async () => {
+    const spec = "# Spec\n\nThe modal is 420px wide.\n";
+    const check = designCheck(bothReviewed);
+    const specRow = { req: "SPEC: modal is 420px wide", scenario: "02", verdict: "SUCCESS" };
+    const noSpecRow = artifactsWith({
+      plan: PLAN,
+      check,
+      spec,
+      report: islandOf({ coverage: COVERAGE, design: check }),
+    });
+    const withSpecRow = artifactsWith({
+      plan: PLAN,
+      check,
+      spec,
+      report: islandOf({ coverage: [...COVERAGE, specRow], design: check }),
+    });
+
+    const result = await verifyRound(noSpecRow);
+
+    expect(result.pass).toBe(false);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.message).toContain("SPEC:");
+    expect(result.findings[0]?.path).toBe(reportPath(noSpecRow));
+    expect(await verifyRound(withSpecRow)).toEqual({ pass: true, findings: [] });
+  });
+
+  test("a spec.md that holds only headings states no rule, so a PASS needs no SPEC: row", async () => {
+    const dir = artifactsWith({
+      plan: "# Plan\n",
+      spec: "## Clear all spec\n\n\n## Notes\n",
+      report: islandOf({ coverage: COVERAGE }),
+    });
+
+    expect(
+      await verify([{ type: "proof-report", name: "proof-report", path: reportPath(dir) }]),
+    ).toEqual({ pass: true, findings: [] });
   });
 });
 
-const shapeReport = (scenarios: unknown[]): string =>
-  `<html><body><script type="application/json" id="report-data">${JSON.stringify({ scenarios })}</script></body></html>`;
+test("the proof-report template's design scaffold has exactly the design check's fields", () => {
+  const template = readFileSync(
+    join(import.meta.dir, "../references/proof-report-template.html"),
+    "utf8",
+  );
+  const design = parseReportData(template)?.design;
 
-const checkShape = (scenarios: unknown[], output: VerifierInput["output"] = { status: "PASS" }) => {
-  const dir = artifactsWith({ report: shapeReport(scenarios) });
+  expect(DesignCheckSchema.safeParse(design).success).toBe(true);
+});
+
+const checkShape = (
+  scenarios: unknown[],
+  output: VerifierInput["output"] = { status: "PASS" },
+  top: Record<string, unknown> = {},
+) => {
+  const dir = artifactsWith({ report: islandOf({ scenarios, ...top }) });
   return checkReportShape({
     run: "r",
     nodeRunId: "nr-1",
@@ -766,65 +864,56 @@ describe("checkReportShape", () => {
   });
 
   test("a verdict that is not the one coverage[] derives is named for it", async () => {
-    const dir = artifactsWith({
-      report: `<html><body><script type="application/json" id="report-data">${JSON.stringify({
+    const result = await checkShape(
+      [scenario({ steps: [step({ ...passed, req: ["R1"] })] })],
+      { status: "PASS" },
+      {
         verdict: "PASS",
         coverage: [
           { req: "R1", scenario: "01", verdict: "SUCCESS" },
           { req: "R2", scenario: "02", verdict: "NOT VERIFIED" },
         ],
-        scenarios: [scenario({})],
-      })}</script></body></html>`,
-    });
-    const result = await checkReportShape({
-      run: "r",
-      nodeRunId: "nr-1",
-      output: { status: "PASS" },
-      artifacts: [{ type: "proof-report", name: "proof-report", path: reportPath(dir) }],
-      args: null,
-      nodeInput: null,
-    });
+      },
+    );
     const found = result.findings.map(({ message }) => message).join(" ");
 
     expect(found).toContain("the stage returned PASS but coverage[] derives PARTIAL");
     expect(found).toContain("the report's verdict is PASS but coverage[] derives PARTIAL");
   });
 
-  test("a coverage row is graded by the checks that carry its id, not by its scenario's verdict", async () => {
-    const report = (rows: readonly { req: string; scenario: string; verdict: string }[]) =>
-      `<html><body><script type="application/json" id="report-data">${JSON.stringify({
-        verdict: "FAIL",
-        coverage: rows,
-        scenarios: [
-          scenario({
-            verdict: "FAILURE",
-            steps: [step({ ...passed, req: ["R1"] }, { ...failed, req: ["R2"] })],
-          }),
-          scenario({ n: "02", steps: [step({ ...passed, req: ["R3"] })] }),
-        ],
-      })}</script></body></html>`;
+  test("the design block joins the derivation: a design bug makes FAIL and a not-reached frame PARTIAL, whatever coverage[] says", async () => {
+    const coverage = [{ req: "R1", scenario: "01", verdict: "SUCCESS" }];
+    const withBug = designCheck(bothReviewed, { bugs: [designBug] });
+    const unreached = designCheck([reviewed("design/a.png"), notReached("design/b.png")]);
+    const proved = scenario({ steps: [step({ ...passed, req: ["R1"] })] });
+    const found = async (design: unknown, status: string) =>
+      (await checkShape([proved], { status }, { verdict: status, coverage, design })).findings
+        .map(({ message }) => message)
+        .join(" ");
+
+    expect(await found(withBug, "PASS")).toContain("derives FAIL");
+    expect(await found(unreached, "PASS")).toContain("derives PARTIAL");
+    expect(await found(designCheck(bothReviewed), "PASS")).toBe("");
+  });
+
+  test("a coverage row is graded by the checks that carry its id, not by its scenario's verdict, and a row the design check grades needs no check", async () => {
+    const scenarios = [
+      scenario({
+        verdict: "FAILURE",
+        steps: [step({ ...passed, req: ["R1"] }, { ...failed, req: ["R2"] })],
+      }),
+      scenario({ n: "02", steps: [step({ ...passed, req: ["R3"] })] }),
+    ];
     const shapeOf = async (rows: readonly { req: string; scenario: string; verdict: string }[]) =>
       (
-        await checkReportShape({
-          run: "r",
-          nodeRunId: "nr-1",
-          output: { status: "PASS" },
-          artifacts: [
-            {
-              type: "proof-report",
-              name: "proof-report",
-              path: reportPath(artifactsWith({ report: report(rows) })),
-            },
-          ],
-          args: null,
-          nodeInput: null,
-        })
+        await checkShape(scenarios, { status: "PASS" }, { verdict: "FAIL", coverage: rows })
       ).findings.map(({ message }) => message);
 
     const graded = await shapeOf([
       { req: "R1", scenario: "01", verdict: "SUCCESS" },
       { req: "R2", scenario: "01", verdict: "FAILURE" },
       { req: "R3", scenario: "02", verdict: "SUCCESS" },
+      { req: "R5", scenario: "design", verdict: "SUCCESS" },
     ]);
     const byScenario = await shapeOf([
       { req: "R1", scenario: "01", verdict: "FAILURE" },
@@ -842,27 +931,17 @@ describe("checkReportShape", () => {
   });
 
   test("a requirement a check carries with no coverage row is named, so its failure cannot be left out", async () => {
-    const dir = artifactsWith({
-      report: `<html><body><script type="application/json" id="report-data">${JSON.stringify({
-        verdict: "PASS",
-        coverage: [{ req: "R1", scenario: "01", verdict: "SUCCESS" }],
-        scenarios: [
-          scenario({
-            verdict: "FAILURE",
-            steps: [step({ ...passed, req: ["R1"] }, { ...failed, req: ["R2"], proofs: ["p2"] })],
-            proofs: [proof, { ...proof, id: "p2" }],
-          }),
-        ],
-      })}</script></body></html>`,
-    });
-    const result = await checkReportShape({
-      run: "r",
-      nodeRunId: "nr-1",
-      output: { status: "PASS" },
-      artifacts: [{ type: "proof-report", name: "proof-report", path: reportPath(dir) }],
-      args: null,
-      nodeInput: null,
-    });
+    const result = await checkShape(
+      [
+        scenario({
+          verdict: "FAILURE",
+          steps: [step({ ...passed, req: ["R1"] }, { ...failed, req: ["R2"], proofs: ["p2"] })],
+          proofs: [proof, { ...proof, id: "p2" }],
+        }),
+      ],
+      { status: "PASS" },
+      { verdict: "PASS", coverage: [{ req: "R1", scenario: "01", verdict: "SUCCESS" }] },
+    );
 
     expect(result.findings.map(({ message }) => message)).toContain(
       "checks carry R2, but coverage[] has no R2 row: give every requirement a check carries its row",
@@ -899,22 +978,6 @@ describe("checkReportShape", () => {
         proofs: [],
       }),
     ).toEqual([]);
-  });
-
-  test("a design check cites proofs like any other, and its failure makes the scenario a FAILURE", async () => {
-    const design = (result: string) => ({
-      baseline: null,
-      checks: [{ text: "The label fits.", result, saw: "It is cut off.", proofs: ["p1"] }],
-    });
-    const cited = {
-      steps: [step({ ...passed, proofs: ["p2"] })],
-      proofs: [proof, { ...proof, id: "p2" }],
-    };
-
-    expect(await messages({ ...cited, visualMatch: design("warn") })).toEqual([]);
-    expect((await messages({ ...cited, visualMatch: design("fail") })).join(" ")).toContain(
-      "FAILURE",
-    );
   });
 
   test("a report whose scenarios are all in named groups is asked for its primary journeys", async () => {

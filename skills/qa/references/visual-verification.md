@@ -1,169 +1,255 @@
 # Visual Verification
 
-**Read this when:** a scenario's frames are shot and their asserts have passed, before you write the scenario up
-(Step 2). You are mid-walk with the session still open, which is what makes this cheap.
+**Read this whole file when:** the flows are filmed and the devices or browser sessions are free (Step 2b), and
+again when a frame's result lands. It is the design check: every frame the plan names is captured in the state
+it draws, compared with the screen as built by a reviewer who has seen nothing else, and the reviewer's defects
+are merged into bugs. You orchestrate it; runners do the work.
 
-**This pass reads, and it runs on one recording at a time** — a desktop take, a phone replay, or a device
-walk — and what it finds joins the `visualMatch` of the scenario that recording belongs to. The recording's
-frames are shot and the session is still open, so where a frame cannot answer a
-question you ask the open screen — one `eval` in the browser, one `get attrs` on a device. **Read the frames at
-the width they were shot at; the one re-shoot below is the only new capture this pass makes, and the only driving
-it does.** The
-phone replay is the only second width there is, and `driving-the-browser.md` says how its device is set.
-
-**The one re-shoot.** Read each frame at the width the plan's step gives it (`build to design/FILE at WIDTHpx`);
-a step that gives no width is read at the width the scenario was shot at. When the step's width differs from the
-scenario's, re-shoot that one screen in the session already open, after the take and with the recorder off, so
-the scenario's video stays the take. Set the viewport to the step's width, bring the screen to the state the
-design draws, and take one `screenshot` to `screenshots/NN_SLUG.design.png`, a name the scenario's video leaves
-out. A state the take ended on is already on screen. A state the take passed through — a surface that opens and
-closes inside the flow — is reached again by replaying the scouted steps as far as that state. Then restore the
-viewport, and whatever the replay changed, to what the next scenario opens on. Record the path as `visualMatch.build`
-and the width as `visualMatch.width`. **Where no re-shoot was needed, `build` is the frame of the take that
-shows the drawn screen**, so the report always shows the design beside the screen as built. A device has
-one width, the device's own, so a device recording is read at that width, and a check's `note` says so when the
-plan's width differs.
-
-**It is one pass, not two.** You look at each frame once and ask every question below of it. Some questions have
-an answer only where the plan supplies a design; the rest are asked of every screen, drawn or not. Running them
-as two sweeps means reading the same image twice and finding the second-pass defects with the first pass's
-conclusions already in your head.
-
-It produces the scenario's `visualMatch` — the design, the screen as built, and a list of checks a Product or
-QA reader can follow (shape in `writing-the-report.md`) — and, for anything a user would be wrong-footed by, a
-bug that routes through Step 5.
+**A drawn screen passes on a list of what differs, never on a look.** A runner shoots the screen in the state the
+frame draws, a script puts the two side by side at one scale, a fresh reviewer lists every difference and names
+each defect, polish or not-app, and a triage runner turns the defects into bugs. You wrote the scenarios and know
+what to expect, which is why your reading is not what the check rests on, and why you grade nothing yourself.
 
 **Contents:**
 
-- The baseline, and what it is authoritative about
-- The three grades
-- The pass — every question, in order
-- What it produces
+- The baseline and its fidelity
+- The frame list and its routes
+- Files
+- Capture runners
+- Review runners
+- The triage runner
+- Later rounds
+- A screen nobody drew
+- Spec rules
+- Done when
 
-## The baseline, and what it is authoritative about
+## The baseline and its fidelity
 
-Where `plan.md`'s `## Design Frames` names an image for the screen, **that image is the baseline**. It sits in
-`.yok/RUN/artifacts/design/` and the report names it `../design/FILE`. The questions marked *(design)* below
-have an answer.
+Where `plan.md`'s `## Design Frames` names a frame, **that frame is the baseline** for the state it draws, named
+by the plan's own `design/FILE` path, in `.yok/RUN/artifacts/design/`.
 
-**It is authoritative about intent, not about measurement.** A supplied image routinely carries spacing nobody
-decided: padding off the grid, gaps that differ between two rows of the same list, a margin that is wherever the
-author's cursor landed. Grading against those numbers produces a long list of findings that are all noise and
-buries the one that mattered.
+**The project says how exactly a design is to be followed**, in its `AGENTS.md` or `CLAUDE.md`, under a design
+fidelity heading. Copy that whole passage, fidelity and tolerance, into every reviewer's prompt: where the project
+states a tolerance, that is the polish limit, and the reviewer's own 8 pt / 10% numbers are only the default for a
+project that states none. Where the project states nothing, the plan's `Fidelity:` line holds, and a plan with no
+line means `exact`:
 
-**Where no image defines the screen, the *(design)* questions do not run.** Write `baseline` as `null`, ask
-the rest, and move on — the scenario can pass with no
-design behind it. **Do not build a baseline out of anything that is not an image**: not the PRD's prose, not the
-plan's acceptance criteria, not a ticket's description. A paragraph fixes no placement, no order and no colour,
-so a "match" graded against one is your taste reaching the report looking exactly like a measured check.
+- **`exact`**: the frame was drawn for this surface at this size, and the build is meant to look like it.
+- **`approximate`**: the frame fixes what is on the screen and how it reads; small measurements were nobody's
+  decision. The reviewer's polish row is the tolerance.
+- **`sketch`**: the frame fixes what is on the screen, in what order, with which controls and what words. How it
+  looks is the product's own style, so only a thing missing, added, reordered, swapped or saying something else
+  is a defect.
 
-**A phone replay or a device scenario has a baseline only where one was drawn at phone width.** The mockup that
-defines a screen is almost always a desktop drawing, and a phone layout is *supposed* to differ from it. So a
-replay or a device scenario runs the *(design)* questions only where `## Design Frames` names an image drawn for
-the phone; otherwise its `baseline` is `null` and only the *(always)* questions run.
+Record the value as `design.fidelity`. The fidelity sets how closely frames are followed and decides nothing about
+one element: it approves nothing.
 
-## The three grades
+**A baseline is a frame file from the table, and nothing else.** A screen no frame draws has no baseline and is
+read as *A screen nobody drew* says. A desktop frame is no baseline for a phone layout, which is supposed to
+differ from it.
 
-- **BLOCKER** — the build does not do what the design says. It is a check with `result` `fail`, its scenario is
-  a `FAILURE`, and the divergence is a bug: filmed from its own repro in Step 5, with a `bugs[]` entry like any
-  other.
-- **HIGH** — the build says something different from the design, or the screen is degraded on its own terms.
-  It is a check with `result` `warn`: a finding on the scenario, which still passes.
-- **Not a finding** — the difference is a number, and nothing turns on it. It gets no check and no note.
+## The frame list and its routes
 
-## The pass — every question, in order
+**The `## Design Frames` table is the one frame list**: one row per frame, with its `Screen`, `File`, `Width` and
+`Route`. Every row whose `File` is not `— not built: REASON` is captured, and nothing else is. A run with no plan
+takes its frames from `design/INDEX.md`, and with no index from the `frames:` lists of the export's `spec.yaml`;
+there the route is what the planning row would have said, worked out from the screen's name.
 
-Ask all of these of each frame, in this order, so two runs of the same screen read the same way.
+**`Route` says how to reach the state the frame draws, in words**: the launch options the project documents for
+opening a screen or state directly, the state (what is selected, typed, open, which kind of user), and the few
+user steps after launch. A runner follows it the first time and saves what worked as a script, so the second
+time nobody drives.
 
-**1. Elements and reading order**
-- *(design)* Every element the baseline shows is present, at the same point in the reading order. Missing, or
-  moved to a different point → **BLOCKER**.
-- *(always)* No region sits empty that should hold something, and nothing is rendered twice.
+**The project's launch options and test modes live in its `AGENTS.md` and `.yok/extensions`**, never in this
+skill. A route that names a test mode for a slow or paid backend call is run in that mode.
 
-**2. Component identity**
-- *(design)* The same kind of control does each job — a dropdown where a segmented control was drawn is a
-  **BLOCKER**, not a style difference.
+## Files
 
-**3. Copy**
-- *(design)* Labels, headings and messages say what the baseline says; text differing in meaning is a
-  **BLOCKER**. Data the baseline fills in to show its layout sets only where that text sits.
-- *(always)* Nothing reads `lorem`, `TODO`, `xxx`, `{{…}}`, `undefined`, `NaN`, or `[object Object]`.
+```
+.yok/RUN/artifacts/verification/design/
+├── FRAME.png                  the screen as built, in the state the frame draws
+├── FRAME/pair.png, band-K.png the pair, from the design-pair script
+├── FRAME.capture.json         the capture runner's result for the frame
+├── FRAME.review.json          the reviewer's answer
+└── design-check.json          the triage runner's result for the round: frames, bugs, polish, approvals
 
-**4. Colour and type**
-- *(design)* Colour roles and the type hierarchy hold as the baseline draws them. A swapped role, or two levels
-  merged or reordered, is a **BLOCKER**.
-- *(always)* Body text and interactive labels clear 4.5:1 against their real background. Compute it from
-  `getComputedStyle()`; never estimate contrast off a screenshot. A device exposes no computed style, so on a
-  device scenario write this answer as **not measurable on this surface**, never as clean.
+.yok/RUN/qa/routes/FRAME.json  the replayable route, kept across rounds
+```
 
-**5. Geometry** — where the baseline rule bites, so read this one whole.
-- *(always)* No two siblings overlap. No text is clipped or ellipsised where the whole string is what the user
-  needs. `driving-the-browser.md`'s `elementFromPoint` occlusion snippet asks this of a different element, so
-  reuse it rather than writing a second one.
-- *(desktop scenarios)* `documentElement.scrollWidth - clientWidth === 0`. The phone replay already asserts this
-  and already files the bug — **do not assert it twice**; ask it on desktop, where nothing does.
-- *(device scenarios)* Sideways scroll has no measurement on a device, so write this answer as **not measurable
-  on this surface**, never as clean.
-- *(phone replays and every device scenario)* Every control the walk drove is at least 44px on its short side.
-  On a device, read the rect from `get attrs` on the control.
-- *(design)* **A margin, padding, gap, border width, radius or element size that differs from the baseline is
-  not a finding.** Two things look like one and are not, so test for both before dropping it:
-  1. **It broke something above.** The overflow, the overlap, the clipped label. **The break is the finding** —
-     report what broke and the measurement that shows it, and say the baseline is not the authority for what the
-     value should become. Proving the break is your job; choosing the new number belongs to whoever owns the
-     design.
-  2. **It changed what the screen says.** A gap so much wider that one group now reads as two is a **HIGH**,
-     graded by what the screen now communicates and never by the pixel count — which is the number you were told
-     not to trust. An element so much smaller that it drops out of the hierarchy it was drawn into is question 4's
-     merged level, a **BLOCKER**.
+`FRAME` is the frame file's name without its folder and extension. Inside these files, `frame` is the plan's
+own `design/FILE` path, which only the report page prefixes with `../`; `build` and `pair` are report-relative,
+`design/FRAME.png` and `design/FRAME/pair.png`.
 
-  Neither test has a threshold, and do not invent one. *Did something break?* and *does the screen say something
-  different now?* Two noes means drop it and say nothing.
+## Capture runners
 
-**6. States**
-- *(design)* Every state the baseline draws is reachable and rendered: empty, loading, error, selected,
-  disabled. One the build never renders → **BLOCKER**.
-- *(always)* Loading, empty and error each render something deliberate. A blank region, a bare spinner where
-  content belongs, or a raw stack trace on screen is a finding.
+**Start one capture runner per free device or browser session, several at once**, as background subagents, each
+with its share of the frame rows. Give each the same brief: this section, the rows it owns with every cell, the
+width the plan gives each frame, the device's session name or the browser session it may use (one of its own,
+opened and signed in as `driving-the-browser.md` says, since a session takes one command at a time), the project's
+fidelity passage, the path of the design export, and the project's `AGENTS.md`. Share rows out so that frames of
+one screen go to one runner where you can, since a route often continues the row above it.
 
-**7. Spec rules**
-- *(design)* Each rule in the part of `design/spec.md` a plan step's `Spec:` line points at for this screen
-  holds. Read that part in spec.md and check each rule from `getComputedStyle()` or a measurement. Keep, for
-  every rule, the rule as the spec writes it and the values you read, held or not: they go in the proof the
-  rule's check cites. A broken rule is a finding, graded by the question above that it belongs to.
+For each row, in order, a runner:
 
-**One question needs driving, and Step 5 owns it.** Content longer than the fixture — a long name, a long label,
-a number with more digits — is the check most worth having, because a layout that survives seeded data and
-breaks on a real customer's name breaks in production and not here. It is an attack, not a look, so it is driven
-as a Step 5 probe under that step's rules, not from this file.
+1. **Reaches the state by the row's route.** With no script for the frame under `qa/routes/`, it drives the route
+   as the surface's reference says, with the recorder off, and once the state is on screen saves what worked as
+   `qa/routes/FRAME.json`: `{ "open": "the exact command or address that launched into the route",
+   "steps": [ ... ] }`, the steps being the driver's own batch steps (`driving-the-device.md` *Batches*;
+   `driving-the-browser.md` *Film the take*). With a script, it runs `open` and then the steps as one batch,
+   with no turn of its own per step, and drives again only when a step fails, then saves the script that
+   worked. A route whose row says it cannot be reached, or one it could not reach after driving, ends as *not
+   reached* below.
+2. **Takes the screenshot in the frame's state**, to `verification/design/FRAME.png`: the same thing open,
+   selected, typed, expanded, scrolled, loading or covered, with the keyboard, sheet or dialog up where the frame
+   has one. In a browser, at the width the plan gives the frame. On a device, at the export's pixels per point
+   where the driver offers it (`agent-device screenshot --pixel-density 2` on an iOS simulator for a two-times
+   export), so the build side is as sharp as the frame. A picture of another state is never saved in its place.
+3. **Pairs the pictures** with the `design-pair` script, into `verification/design/FRAME/`:
 
-**Every question is answered.** A finding with its evidence, or a clean answer naming what was looked at. A pass you did not look for is
-not a pass, and "looks off", "spacing feels wrong", "colours are a bit different" are not findings — name the
-element and quote the observation, or you have not looked closely enough to report it.
+   ```bash
+   bun "$(yok orchestrate skill ref --path qa.design-pair)" DESIGN BUILD \
+     .yok/RUN/artifacts/verification/design/FRAME --design-width POINTS --build-width POINTS
+   ```
 
-## What it produces
+   `--design-width` is the frame's `Width`; `--build-width` is the viewport's width in a browser and the device's
+   width in points on a device. The script prints `ok` for `pair.png` and each `band-K.png`; a `FAILED` line
+   means that picture does not exist, so fix its input and run it again.
+4. **Checks the text sizes, once per screen**, on the first frame of a screen it captures, and on a later frame
+   of that screen only for text its state adds. For each text the frame draws: the design's size from the
+   export (the text style the element names in a `spec.yaml`, or the `segments` of its node in a plugin
+   export's `nodes/ID.json`); the size the build should have, by the project's rule for a frame value on a wider
+   screen where its `AGENTS.md` states one, else the design's size; and the size the build has, read from the
+   running app where the driver exposes a font size, else the element's rendered height, which for a single
+   line of text is its line height. A text off by more than the project's polish limit for font size (2 pt where
+   the project states none) goes in `texts`.
+5. **Writes `verification/design/FRAME.capture.json`**, one of two shapes:
 
-**Turn the seven answers into checks, written for the report's reader.** Each check is one plain sentence about
-what the screen does, in everyday words and the product's own, with its evidence in the proofs it cites:
+   ```json
+   { "frame": "design/FILE", "screen": "SCREEN", "build": "design/FRAME.png", "pair": "design/FRAME/pair.png",
+     "sha256": "HASH OF FRAME.png", "texts": [ { "text": "THE TEXT", "design": 17, "build": 15 } ] }
+   { "frame": "design/FILE", "screen": "SCREEN", "tried": "THE LAST STEP TRIED", "stopped": "WHAT STOPPED IT" }
+   ```
 
-1. **Say what lined up.** Each question that came back clean becomes a `pass` check naming what was looked at.
-   Questions that tell the reader one thing share one check.
-2. **Say what differs.** Each finding becomes its own check: `fail` for a BLOCKER, `warn` for a HIGH. The text
-   says what the user meets on the screen; `saw` on a `fail` says what the build shows in place of the design;
-   `note` on a `warn` says why it leaves the verdict alone.
-3. **Give each check its proofs** as `writing-the-report.md`'s *Proofs* says: the frame that shows it, or a
-   reading for a rule or a measurement the frame cannot show, its `raw` holding what the design shows or the
-   rule as the spec writes it, then the values read from the page.
-4. **Cover every spec rule from question 7** with a check, grouping rules that tell the reader one thing.
+   `texts` lists only the texts off by more than the limit; a clean screen gives an empty list. A *not reached*
+   names the step it tried and what it saw instead, in plain words: a frame the walk passed through is never not
+   reached.
 
-Then route what you found:
+Then it puts back whatever the route changed, so the next row opens where it expects to, and goes on. It ends
+with the list of its result files. Give it nothing about what the frames should show beyond the row and the
+export: it captures and measures; the reviewer and the triage runner judge.
 
-- **Any BLOCKER, and any finding a user would be wrong-footed by** — a bug. Step 5 films it from its own repro
-  and it earns a `bugs[]` entry with its `reachedBy` and `origin`, like every other bug.
-- **Everything else** — the scenario's `visualMatch`.
-- **Cosmetic drift nobody would be wrong-footed by** — a note in `extra[]`.
+## Review runners
 
-**Done when** every frame has been through all seven questions; every answer is a check, a `pass` saying what
-lined up or a finding with its evidence in a proof; every scenario carries a `visualMatch` naming its baseline,
-or the absence of one, and the screen as built wherever there is a baseline; every check rests on what changes
-for the user; and every BLOCKER has become a bug with a repro.
+**As each pair lands, start one fresh reviewer per pair, all in parallel, eight or more at a time, on the Sonnet
+model, or the agent's fast tier where it cannot name a model.** Each one's prompt holds exactly five things:
+
+1. `Read FILE and do what it says.`, where FILE is the path `yok orchestrate skill ref --path qa.design-reviewer`
+   prints;
+2. the absolute path of `pair.png` and of every `band-K.png` in that frame's folder;
+3. the frame's `Width`, as the width the design is drawn at;
+4. the project's fidelity passage, copied as *The baseline and its fidelity* says, under the words
+   `The project's rule for defect and polish:`; with no passage, nothing, and the brief's defaults hold;
+5. the absolute path to write its answer at: `verification/design/FRAME.review.json`.
+
+**Give it nothing else**: not the scenario, the plan, the ticket, what you expect it to find or what you already
+know differs. A reviewer told what to expect finds that. Start a reviewer only for a pair whose screenshot is
+new or changed (*Later rounds*).
+
+## The triage runner
+
+**Once every capture has a result and every new pair its review, start one triage runner** for the round, a
+subagent given this section, the frame rows, the project's fidelity passage, every `FRAME.capture.json` and
+`FRAME.review.json`, the task text, the user's answers in this run, the decisions file the task names where there
+is one, and the earlier rounds' `fixes/qa-N.json`. It does not re-measure a difference or re-judge its severity.
+It writes `verification/design/design-check.json`:
+
+```json
+{
+  "round": 1,
+  "fidelity": "approximate",
+  "frames": [
+    { "frame": "design/FILE", "screen": "SCREEN", "status": "reviewed", "build": "design/FRAME.png",
+      "pair": "design/FRAME/pair.png", "review": "design/FRAME.review.json", "carried": false, "bugs": ["D1"] },
+    { "frame": "design/FILE", "screen": "SCREEN", "status": "not reached",
+      "tried": "THE STEP TRIED", "stopped": "WHAT STOPPED IT" }
+  ],
+  "bugs": [
+    { "id": "D1", "summary": "WHAT IS WRONG AND WHY", "trigger": "THE ROUTE TO THE SCREEN THAT SHOWS IT",
+      "hint": "THE CHANGE THAT FIXES IT", "frames": ["design/FILE"], "file": "PATH WHERE TRACED" }
+  ],
+  "polish": [ { "screen": "SCREEN", "items": ["WHAT DRIFTS, IN ONE PLAIN SENTENCE"] } ],
+  "approved": [ { "frame": "design/FILE", "text": "WHAT DIFFERS", "approvedBy": "THE QUOTED DECISION" } ]
+}
+```
+
+- **Every frame row has one entry.** A capture with a review is `reviewed`; a capture with no screenshot is
+  `not reached` with its `tried` and `stopped` copied over.
+- **A review whose `sameState` is `false` is a recapture request**: the runner lists the frame and the reviewer's
+  `buildState` in its reply, and you hand that frame back to a capture runner, told the frame's state to reach
+  and the reviewer's `buildState` as what the first capture showed, then review the new pair and run triage
+  again, once. A frame still in another state after that is `not reached`, `tried` the route and `stopped` the
+  state the screen stayed in. The differences of a wrong-state review enter neither `bugs` nor `polish`.
+- **Every `defect` and every text in `texts` becomes a bug, merged**: the same fault seen on several frames (one
+  wrong colour on five frames, one text size on three states) is one bug naming all its frames. `id` is `D1`,
+  `D2` and so on, stable across rounds where the fault is the same; `summary` says what is wrong and why in the
+  reviewer's words; `trigger` is the route to a frame that shows it; `hint` is the change that fixes it; `file`
+  where the code that draws it is plain.
+- **A difference somebody outside the build approved is dropped**, listed under `approved` with the decision
+  quoted and its source named: the ticket or task, the user's answer in this run, or a decisions file the task
+  names. The quoted line names the element or the change; a general line approves nothing. **The build's own
+  documents approve nothing**: `design.md`, `plan.md`, a phase file or `implementation.md` says what the build
+  chose, not that anyone allowed it. A bug that undoes what an earlier round's fix put in names that fix in its
+  `summary` and the source that overrides it.
+- **Polish is listed once per screen**, every `polish` entry of the screen's reviews in a few words each, with
+  repeats folded. Polish is never a bug, never fails a frame, and is never sent to fix.
+- **`not-app` entries are dropped** without a word.
+
+A frame with a bug is a failed frame. The main session carries `bugs` into the round's `bugs[]`, each `not
+reached` frame into `gaps[]` with the frame as its `req` and `tried` and `stopped` as its `mechanism`, and the
+whole file into the report's `design` block (`writing-the-report.md`, *The design check*).
+
+## Later rounds
+
+**Every saved route is replayed**, by the capture runners, with no driving unless a step fails. A runner that
+finds the previous round's `FRAME.capture.json` compares the new screenshot's hash with its `sha256`: the same
+hash means the screen did not change, the earlier review stands and no reviewer is started, and the round's
+`design-check.json` marks the frame `"carried": true` with the earlier `review`. A changed screenshot gets a
+fresh pair and a fresh review. A frame the previous round could not reach is driven again from its route.
+
+## A screen nobody drew
+
+A filmed scenario on a screen with no frame is read from its own frames, each once, by these questions, as checks
+of the step that showed the screen. A finding is a `fail` check and a bug; a clean answer is a `pass` check naming
+what was looked at.
+
+1. No region sits empty that should hold something, and nothing is rendered twice.
+2. Nothing reads `lorem`, `TODO`, `xxx`, `{{…}}`, `undefined`, `NaN`, or `[object Object]`.
+3. Every piece of text reads easily against what is behind it. In a browser, body text and interactive labels
+   clear 4.5:1, computed from `getComputedStyle()`. On a device, read each piece at the size a user sees it.
+4. No two siblings overlap, and no text is clipped or ellipsised where the whole string is what the user needs.
+   `driving-the-browser.md`'s `elementFromPoint` occlusion snippet asks this of a different element, so reuse it.
+5. On a desktop scenario, `documentElement.scrollWidth - clientWidth === 0`. The phone replay already asserts
+   this and files the bug, so ask it only on desktop.
+6. On a phone replay and every device scenario, every control the walk drove is at least 44px on its short
+   side. On a device, read the rect from `get attrs` on the control.
+7. Loading, empty and error each render something deliberate. A blank region, a bare spinner where content
+   belongs, or a raw stack trace on screen is a finding.
+
+**A question the surface cannot answer is left out of the checks**, never written as clean. A finding that was
+on the screen before this change, on a part the change left alone, is a note in `extra[]`.
+
+## Spec rules
+
+Each rule in the part of `design/spec.md` a plan step's `Spec:` line points at for a screen holds. Read that part
+and check each rule from `getComputedStyle()` or a measurement during the filmed scenario on that screen, as a
+check of the step that showed it with the rule as the spec writes it and the values read in its proof. A broken
+rule is a `fail` check and a bug.
+
+**Content longer than the fixture is Step 5's question**, driven as an attack, not read from a frame.
+
+## Done when
+
+Every frame row of the table has its entry in `design-check.json`: `reviewed`, with a screenshot in the frame's
+state, a pair and a review file beside it, or `not reached` naming the step tried and what stopped it; every
+defect and oversize text is in a bug naming its frames, or under `approved` with the decision quoted; polish is
+listed once per screen and nowhere else; and no frame a runner's take passed through is not reached.

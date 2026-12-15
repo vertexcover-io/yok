@@ -1285,12 +1285,12 @@ describe("the shipped setup workflow", () => {
 describe("the shipped skill workflow", () => {
   const SKILL_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "skill.yaml");
 
-  test("runs every step on the high tier, mapped to Fable 5.1 at high effort", async () => {
+  test("runs every step on the high tier, mapped to Fable 5.2 at high effort", async () => {
     const plan = await compileWorkflow(SKILL_WORKFLOW);
 
     expect(plan.tiers).toEqual({
       default: "high",
-      models: { high: { model: "claude-fable-5-1", effort: "high" } },
+      models: { high: { model: "claude-fable-5-2", effort: "high" } },
     });
   });
 
@@ -1378,7 +1378,7 @@ describe("the shipped task workflow", () => {
     ]);
   });
 
-  test("SC12 (design): the planning stage loads the design-coverage function verifier and consumes design-refs as optional", async () => {
+  test("SC12 (design): the planning stage loads the design-coverage and frame-routes function verifiers and consumes design-refs as optional", async () => {
     const plan = await compileWorkflow(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
     );
@@ -1389,6 +1389,7 @@ describe("the shipped task workflow", () => {
         verifiers: [
           { id: "design-coverage", kind: "function" },
           { id: "outcome-homes", kind: "function" },
+          { id: "frame-routes", kind: "function" },
         ],
         consumes: expect.arrayContaining([{ artifact: "design-refs", optional: true }]),
       },

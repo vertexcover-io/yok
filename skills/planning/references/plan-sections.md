@@ -12,7 +12,8 @@ are the whole record of the plan.
 | `implement` | `plan.md`, the `## Phase Breakdown` section | reads the digraph, builds the phases in order |
 | a coder | one `phases/phase-N.md`, plus `plan.md` | what it builds, and the scenarios that prove it |
 | `code-review`, spec persona | `design.md` and `plan.md` | the intent to review the diff against |
-| `qa` | `plan.md`, the `## Design Frames` section | the frame and width each screen is checked against |
+| `qa` | `plan.md`, the `## Design Frames` section | every frame to capture, its width and the route to the state it draws |
+| `code-review` | `plan.md`, the `## Screen Reuse` section | which screens the change had to reuse or extend |
 
 ## Contents
 
@@ -37,6 +38,8 @@ stage's `done` fails.
 | `# Phase N: TITLE` and `Depends on:` | the coder | the first two lines of every phase file |
 | scenario ids | tdd | the format in `test-scenarios.md`, unique across the whole plan |
 | the `## Design Frames` heading | implement, qa | exact text |
+| the `## Design Frames` table's `Screen`, `File`, `Width` and `Route` columns | qa, `done` | exact text |
+| the `## Screen Reuse` heading | code-review | exact text |
 | the `## Test Matrix` heading and its `Outcome`, `Type` and `Home` columns | `done` | exact text |
 | the `ID` and `Expected` columns of a `## Test Scenarios` table | `done` | exact text |
 
@@ -80,6 +83,7 @@ looks up.
 | `## Overview` | always — what the plan builds and for whom, the inputs it builds from (`design.md` and the ticket), and what it adds to them |
 | `## Approach` | always — what gets built, where it sits in the code, and which existing code it reuses, in a few sentences |
 | `## Diagrams and data changes` | the work has a flow, a structure or a state change worth drawing, or it changes stored data — mermaid diagrams, then each table, column, index and migration it adds or changes |
+| `## Screen Reuse` | the task builds or changes a screen — one entry per screen: reuse, extend or new, the frame beside a screenshot of the existing screen, and the adjustments, in the shape `screen-reuse.md` gives |
 | `## Phase Breakdown` | always — one entry per phase, linked to its file, then the digraph |
 | `## Signature index` | a name is defined in one phase and used in another |
 | `## Global constraints` | something binds every phase and is invisible to one built in isolation — fixed values, verbatim copy, platform limits. A value used in one phase belongs in that step. |
@@ -168,14 +172,43 @@ One line per doc under `docs/`, outside `docs/adr/`, that the docs scout returne
 
 ### Design Frames
 
-**The last section: one row per screen**, copied from `design/INDEX.md` without its source
-column — the screen, its file and its width. A coder building one phase in isolation reads which
-screens are drawn, where, and at what width; qa reads each frame's width from it. The plan page
-shows every frame as a card under this section.
+**Open it with the `Fidelity:` line of design.md's `Screens` block**, copied as written:
+`Fidelity: exact`, `approximate` or `sketch`, and its reason. qa grades every built screen by it,
+and reads a section with no such line as `exact`. Where the project's `AGENTS.md` or `CLAUDE.md`
+names a design fidelity, that value wins over design.md's: copy the project's value and cite it.
+
+**Then one row per frame of the design export**, each once, in a table with the columns `Screen`,
+`File`, `Width` and `Route`. The frames come from `design/INDEX.md`, or from the export's own frame
+list (`spec.yaml`, `manifest.json`) when there is no index; a frame of a state or a sheet is a row
+like any other. This table is the one frame list: qa and its checker capture every row and nothing
+else, so a frame with no row is one nobody checks. The plan page shows every frame as a card under
+this section.
+
+| Screen | File | Width | Route |
+|---|---|---|---|
+| Offer, yearly plan | design/screens/012.png | 375 | Launch with the offer screen opened directly, by the launch option AGENTS.md documents, as a free user; tap the Yearly plan. |
+| Offer, purchase sheet | design/screens/013.png | 375 | The row above, then tap Continue: the sheet opens over the offer. |
+| Offer, permission prompt | design/screens/014.png — not built: the device draws it | 375 | The row above, then tap Enable. |
+
+**`Route` says how to reach the state the frame draws, in words.** It gives the launch options the
+project documents for opening a screen or state directly, read from the project's `AGENTS.md` and
+`.yok/extensions` and never invented; the state the frame draws, which option is selected, what is
+typed, which kind of user; and the few user steps after launch. It is prose for a person or agent
+to follow, not a script: the screens do not exist yet, and qa records the script the first time it
+drives the route. A frame that cannot be reached says why in this cell.
+
+**How a screen looks is its row's outcome.** The row, its frame and the `Fidelity:` line are the
+whole design check for that screen. Test scenarios cover behaviour and user journeys; a scenario
+whose only expected outcome is that a screen matches a frame adds nothing, so leave it out.
+
+**Reach a slow result in seconds.** Where the task adds a feature whose results come from a slow
+or paid backend call, and the project documents a test mode that fakes such calls from stored
+responses, a step adds stored responses for the new feature and the route names that mode.
+Otherwise qa waits on the real call for every take, or never reaches the frame.
 
 **The step carries the frame; this section carries the paths.** The step that builds the screen
 holds its Design line and UI mapping. A screen no step builds is a finding; where that is
-deliberate, its row reads `design/FILE — not built: REASON`.
+deliberate, its `File` cell reads `design/FILE — not built: REASON`, and the row keeps its route.
 
 Omit the section when no design exists, and say so in the step instead, per `step-card.md`.
 

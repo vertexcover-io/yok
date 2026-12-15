@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, join, posix, relative, resolve, sep } from "node:path";
 import {
   colorFile,
   DOC_STYLES,
@@ -359,7 +359,8 @@ const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   const abs = resolveArtifactPath(page.runDir, entry.path);
   if (abs === null || !(await isFile(abs))) return notFound(c);
   if (entry.type === "md") {
-    const html = renderMarkdown(await readFile(abs, "utf8"), repoFiles(page.run.cwd));
+    const folder = `/runs/${page.run.id}/raw/${posix.dirname(entry.path)}/`;
+    const html = renderMarkdown(await readFile(abs, "utf8"), repoFiles(page.run.cwd), folder);
     return c.json({ ...entry, html });
   }
   if (entry.type === "text") return c.json({ ...entry, text: await readFile(abs, "utf8") });

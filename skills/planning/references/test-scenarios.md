@@ -39,8 +39,8 @@ the change has:
 **Each `Done when` check also gives one journey outcome:** the path an actor takes carrying the
 feature from their first action to the result the check names, in one line. Label it `(journey)`.
 
-**Each frame the plan builds, and each `design/spec.md` rule only eyes can judge,** gives one
-outcome labelled `(design)`.
+**Each `design/spec.md` rule only eyes can judge** gives one outcome labelled `(design)`. How a
+screen looks against its frame is no outcome: its `## Design Frames` row carries that check.
 
 **Write an outcome one home can prove whole.** Split an outcome whose parts need different
 levels into one outcome per part.
@@ -115,8 +115,8 @@ set it up, run it and judge it.
 **The `Scenario` cell is the line the user reads at the plan gate.** Write the negative half
 into `Expected` where it matters, in bold.
 
-**A `(design)` outcome's line reads `design`** after its id, then the state of the screen, the
-`design/FILE` and its width, or the spec part.
+**A `(design)` outcome's line reads `design`** after its id, then the spec part and the state of
+the screen it is judged on.
 
 **One cell, one line of markdown.** Break a cell into lines with `<br>`: each `•` outcome in
 `Expected`, and each numbered setup step in `Given` when the setup is staged. Escape a `|` inside

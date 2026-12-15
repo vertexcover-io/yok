@@ -1,7 +1,7 @@
 import { Command, InvalidArgumentError } from "@commander-js/extra-typings";
 import { yokHome } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
-import { startServer } from "@yok/server";
+import { readPort, startServer } from "@yok/server";
 import {
   commandLog,
   connect,
@@ -79,13 +79,15 @@ export const serverCommand = () => {
         );
         return;
       }
-      const running = await runningServer();
+      const home = yokHome();
+      const running = await runningServer(home);
       if (running === null) {
         console.log("not running");
         process.exitCode = 1;
         return;
       }
-      console.log(`pid ${running.pid}, version ${running.version}`);
+      // runningServer reached the server on this port, so it is the one the server bound.
+      console.log(`pid ${running.pid}, version ${running.version}, port ${readPort(home)}`);
     });
 
   return server;

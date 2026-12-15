@@ -43,7 +43,9 @@ lists and most edge cases wait for the plan.
 
 **Never assume.** State a claim about the code only after you read the code, the user confirmed
 it, or you labeled it an assumption. A labeled assumption is a line in `design.md`'s `Unsure`
-block, naming the gap and the reading you took.
+block, naming the gap and the reading you took. **What you leave open is a record, not a
+footnote**: qa reads every `Unsure` line and checks it on the built screens, so a gap you leave
+off the list is one nobody checks.
 
 **Facts are your job; decisions are the user's.** Look up what the code, the docs or the web
 can answer. Put every decision to the user.
@@ -86,6 +88,10 @@ Read the two references with `yok orchestrate skill ref design.coverage` and
 5. While they run, start `design.md` per `references/design-doc.md` with `status: draft` and the
    problem as you understand it, so nothing lives only in the conversation.
 6. The agents locate; you read. Open every file a decision will turn on.
+7. **Leave screen reuse to planning.** Which existing screen each frame reuses, extends or
+   replaces is decided in the planning stage, which searches the app's screens and shows each
+   choice beside its frame. Name the screens the task builds or changes; do not search for or
+   decide their reuse here.
 
 If the task holds several subsystems that ship on their own, say so now and ask which one to
 design first. Design one.
@@ -94,7 +100,7 @@ design first. Design one.
 one obvious edit · no new behavior a user or caller sees · nothing stored or shared changes.
 Then there is no shape to approve. Write `design.md` with `Problem`, `Approach` and
 `Done when`, set `status: approved` and `route: atomic` in the front matter, tell the
-user in one line why it is atomic, and go to step 8. A doubt means the full route.
+user in one line why it is atomic, and go to step 8 (Finish). A doubt means the full route.
 
 **Done when:** you can state the problem, who has it, the outcome they want, and what exists in
 the code today, each cited or labeled an assumption.
@@ -203,7 +209,7 @@ entry in a `[review]` message, or the user typing approve, is the approval; repl
 comment as `answered`. Outside a run, ask with `AskUserQuestion`: header `Approve?`, options
 `Approve the design (Recommended)` and `Revise`.
 
-If `await-approval` says the design was approved automatically, go to step 8.
+If `await-approval` says the design was approved automatically, go to step 8 (Finish).
 
 A revision is not an approval: apply it to `design.md`, re-check steps 5 and 6, show what
 changed and ask again. When the same decision is revised twice, stop and ask about that decision

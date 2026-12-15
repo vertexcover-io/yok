@@ -286,7 +286,7 @@ Comment `/yok fix the review comments` on a pull request. The comment can be in 
 ## Useful commands
 
 ```bash
-yok-dev server status           # is the server up, pid, version
+yok-dev server status           # is the server up, pid, version, port
 yok-dev server stop             # stop it; tmux sessions keep running
 yok-dev server restart          # stop it if running, start it in the background
 yok-dev project list            # the checkouts the server runs on, and their status
@@ -294,7 +294,7 @@ yok-dev project add [NAME]      # add this checkout, or --path DIR, or --git URL
 yok-dev project rm NAME         # forget one; --force deletes its runs and a folder yok cloned
 yok-dev login --server URL      # sign in to a shared server in the browser; saves YOK_SERVER_TOKEN
 yok-dev logout                  # revoke this machine's token and remove it from the file
-yok-dev --remote server status  # the server's version, pid and start time
+yok-dev --remote server status  # the server's URL, version, pid and start time
 yok-dev --remote run task --prompt "…" --project NAME  # start a run there, unattended
 yok-dev --remote retry NAME --project P --answered  # bring a failed run back there
 yok-dev --remote project list   # the server's projects; also doctor, trigger

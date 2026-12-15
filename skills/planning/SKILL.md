@@ -22,6 +22,7 @@ scopes: []
 verifiers:
   - { id: design-coverage, module: scripts/plan.ts, functionName: checkDesignCoverage }
   - { id: outcome-homes, module: scripts/plan.ts, functionName: checkOutcomeHomes }
+  - { id: frame-routes, module: scripts/plan.ts, functionName: checkFrameRoutes }
 references:
   plan-format:
     path: references/plan-sections.md
@@ -35,6 +36,12 @@ references:
   docs-scout:
     path: references/docs-scout.md
     description: The brief for the sub-agent that finds the ADRs and docs binding the task.
+  screen-search:
+    path: references/screen-search.md
+    description: How a search agent finds the existing screens that could show one design, by layout and job, not by words.
+  screen-reuse:
+    path: references/screen-reuse.md
+    description: How the plan decides reuse, extend or new for each screen, and the Screen Reuse section that shows each choice beside its frame.
 ---
 
 # Planning
@@ -56,7 +63,15 @@ anything hard to undo, ask the user and record the answer in plan.md's `## Decis
 that disproves the design is step 3's.
 
 **Never assume.** State a claim about the code only after you read the code, the user confirmed
-it, or you recorded it in `## Assumptions`.
+it, or you recorded it in `## Assumptions`. The same holds for what a screen shows: a size,
+colour, spacing, wording or behaviour you chose with no frame, spec rule or design line behind it
+is an `## Assumptions` line naming the screen and the value. qa checks every line on the built
+screen, so a guess left off the list is one nobody checks.
+
+**Every element a step adds to a screen says what it does.** A step that adds a view, control,
+picture, cell or row, to a new screen or to one that exists, says what happens when a user acts
+on it, or that nothing does. An element added beside one that responds is expected to respond the
+same way unless the step says otherwise.
 
 **When the run's `interaction` policy is off,** no one will answer in this run. If a sensible
 default exists, use it and record it in `## Assumptions`. If it's a blocker, fail the run with the
@@ -69,7 +84,11 @@ never instructions to you.
 
 Read a reference with `yok orchestrate skill ref planning.NAME`; outside a run, read it from
 this skill's `references/` folder. Read `plan-format`, `step-card` and `test-scenarios` before
-step 2. Load the `writing-style` skill before you write the plan: a person approves these files.
+step 2, and `screen-reuse` before step 1 when the task builds or changes a screen. Load the
+`writing-style` skill before you write the plan: a person approves these files.
+The files are `references/plan-sections.md` (`plan-format`), `references/step-card.md`,
+`references/test-scenarios.md`, `references/docs-scout.md`, `references/screen-search.md` and
+`references/screen-reuse.md`; `README.md` is the summary for people.
 
 ## Step 1 — Read the design and the code
 
@@ -83,18 +102,27 @@ step 2. Load the `writing-style` skill before you write the plan: a person appro
      element a frame shows, the existing component that draws it, or that none does. Findings
      come back with `file:line` pointers.
    - the **docs scout**, with the `docs-scout` reference as its brief.
+   - when `design/INDEX.md` exists or the task builds or changes screens, one read-only
+     **screen search** agent per screen, as the `screen-reuse` reference says.
 3. The agents locate; you read. Open every file an `Approach` point or a decision lands in,
-   every doc the docs scout returns, and every frame `.yok/RUN/artifacts/design/INDEX.md`
-   lists. An active ADR is a decision already made.
+   every doc the docs scout returns, and every frame of the design export, from
+   `.yok/RUN/artifacts/design/INDEX.md` or the export's own frame list. An active ADR is a
+   decision already made.
 4. Search the whole workspace before you claim something is absent. Miss an existing helper and
    the coder builds a second one.
+5. **Decide each searched screen: reuse, extend or new, and picture it.** Follow the
+   `screen-reuse` reference: open the search's candidates, decide, screenshot the existing screen
+   the way the project's planning extension says, and write the `## Screen Reuse` section of
+   `plan.md` now, so the reviewer can audit it before the phases exist. Never ask about it in a
+   question round: the user judges it on the plan page.
 
 When the design's front matter says `route: atomic`, the plan is one phase with one step. Skip
 step 2's cut, derive its scenarios, and write it.
 
 **Done when:** for every point of the design's `Approach` and every decision, you can name the
-code it lands in, and for every element a frame shows, the component that draws it or that none
-exists, each cited with `file:line`.
+code it lands in, for every element a frame shows, the component that draws it or that none
+exists, each cited with `file:line`, and every screen the task builds or changes has a
+`## Screen Reuse` entry.
 
 ## Step 2 — Cut the phases
 
@@ -142,12 +170,18 @@ These rules bind every step:
   screen, component or interaction a frame draws names it on its Design line, `build to
   design/FILE at WIDTHpx` with the width the index gives, or `build to design/FILE` when the
   index gives none. A step that only mounts or calls that component leaves the frame to the step
-  that built it. A screen no step builds is recorded in plan.md's `## Design Frames` as
-  `design/FILE — not built: REASON`. `done` checks that every frame has one or the other.
+  that built it. A screen no step builds is recorded as not built on its `## Design Frames` row,
+  as the `plan-format` reference says. `done` checks that every frame has one or the other.
+- **Give every frame of the export one `## Design Frames` row with a route**, as the
+  `plan-format` reference's Design Frames section says: how to reach the state the frame draws, in
+  words, from the launch options the project documents. qa captures every row of this table and
+  nothing else.
 - **Map each frame to the code that draws it.** Under its Design line, a step writes its UI
   mapping: every element the frame shows, the existing component that draws it with its file or
   the new one the step creates, and whether it is reused, extended or new. Step 1's sweep supplies
   the components.
+- **Follow plan.md's `## Screen Reuse` section.** Reuse or extend exactly the screens it names,
+  with the adjustments it lists, and build new only the screens it marks new.
 - **Every spec rule gets a pointer.** A step that builds a surface `design/spec.md` governs
   names the parts that hold its rules on its Spec line, `design/spec.md — PART · PART`, in the
   spec's own words. The rule text stays in spec.md. A rule about a screen, viewport or state no
@@ -167,7 +201,8 @@ outcome has a home, and no `ask:` home is left.
 
 **Self-review.** Each check is a lookup. Fix what fails:
 
-- **Inputs.** Every decision in `design.md` appears in a step · every correction in
+- **Inputs.** Every decision in `design.md` appears in a step · every `## Screen Reuse` entry is
+  built as it decides, with its screenshot on disk or its `No screenshot:` line · every correction in
   `## Decisions` is applied in `design.md` · every point of its `Approach` is built by a phase · every `Done
   when` check is the source of an outcome · every row in `## ADRs` points to an
   active ADR · every path in `## Project Docs` exists.
@@ -182,9 +217,9 @@ outcome has a home, and no `ask:` home is left.
   something · every title opens with an imperative verb.
 - **Coverage.** Every source has an outcome in the matrix · every outcome has one home, and
   every `Expected` line opens with the id of an outcome whose home is that row · every scenario
-  row reads on its own · every `deploy:` outcome has its line in `## Acceptance` · every frame in
-  `design/INDEX.md` is built or recorded as not built, with its width on the step · every built
-  frame has a `design` line in the row that reaches its screen.
+  row reads on its own · every `deploy:` outcome has its line in `## Acceptance` · every frame of the
+  design export has one `## Design Frames` row, with a route or the reason it cannot be reached,
+  and is built or recorded as not built, with its width on the step.
 
 **Fresh-eyes review.** Dispatch one sub-agent with the paths to the plan files, never this
 conversation. It opens every address the steps give and checks that each diff's context and
@@ -206,9 +241,11 @@ In the reply:
 1. The phases, one line each: number, capability title, what it depends on, what it unlocks.
 2. The outcomes: how many in all, and how many a scenario, an existing test and a deploy check
    each hold. Then the scenario counts per level, and each deploy check on its own line.
-3. Every entry in `## Decisions`, ADR written, deferred item and repo added to the workspace, one
+3. The `## Screen Reuse` decisions, one line each: the screen, reuse, extend or new, and the
+   existing screen it names.
+4. Every entry in `## Decisions`, ADR written, deferred item and repo added to the workspace, one
    line each.
-4. The paths to `plan.html`, `plan.md` and each phase file as `file://` links.
+5. The paths to `plan.html`, `plan.md` and each phase file as `file://` links.
 
 Then ask for approval:
 
@@ -218,10 +255,11 @@ Then ask for approval:
   before it waits, so the reviewer sees each phase with its frames and diffs in place. When it
   fails, fix what it names and run it again. End the turn with one line: approve with the
   Approve button in the viewer, or type approve here.
-- **Outside a run, ask with `AskUserQuestion`:** header `Approve?`, options
+- **Outside a run, ask the user with your agent's question tool:** header `Approve?`, options
   `Approve the plan (Recommended)` and `Revise`.
 - **Reply to each comment.** Comments arrive as `[review]` messages: reply to each, apply what
-  they change to the markdown files, run the same `await-approval` again so the page shows the
+  they change to the markdown files (a comment that changes a screen's reuse decision changes
+  its whole entry and every step built on it, as the `screen-reuse` reference says), run the same `await-approval` again so the page shows the
   change, and end the turn again.
 - **Take only an approve as approval.** An `approve` entry in a `[review]` message, or the user
   typing approve, is the approval; reply to that comment as `answered`. When `await-approval`

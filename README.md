@@ -229,7 +229,7 @@ Pick `regression` when the code already does the right thing and you want tests 
 
 ### skill: write or edit an agent skill
 
-[workflows/skill.yaml](./workflows/skill.yaml) runs `skill-author → audit loop (skill-audit, skill-fix)` on the `high` tier, which it maps to `claude-fable-5-1` at high effort. `skill-author` plans the skill from Anthropic's skill-creator steps and Matt Pocock's writing-for-agents rules, shows you the plan, and writes the skill so any agent can run it. Each audit pass checks it against a rubric; while blockers or majors remain, `skill-fix` fixes them, at most twice.
+[workflows/skill.yaml](./workflows/skill.yaml) runs `skill-author → audit loop (skill-audit, skill-fix)` on the `high` tier, which it maps to `claude-fable-5-2` at high effort. `skill-author` plans the skill from Anthropic's skill-creator steps and Matt Pocock's writing-for-agents rules, shows you the plan, and writes the skill so any agent can run it. Each audit pass checks it against a rubric; while blockers or majors remain, `skill-fix` fixes them, at most twice.
 
 ```bash
 yok run skill --prompt "Pull every table out of a PDF into CSV files"
