@@ -233,3 +233,59 @@ export const checkOutcomeHomes = async (input: VerifierInput): Promise<VerifierR
     findings: found.map((message) => ({ message, path: plan.path })),
   };
 };
+
+const failing = (path: string, messages: string[]): VerifierResult => ({
+  pass: false,
+  findings: messages.map((message) => ({ message, path })),
+});
+
+// The design/ path in a File cell, which may go on to "— not built: REASON".
+const frameIn = (cell: string): string => /design\/[^\s—]+/.exec(cell)?.[0] ?? cell;
+
+// The planning stage's verifier: every frame of the design has one row in plan.md's "## Design Frames"
+// table, and every row says how to reach the state its frame draws.
+export const checkFrameRoutes = async (input: VerifierInput): Promise<VerifierResult> => {
+  const plan = input.artifacts.find(
+    (artifact): artifact is FileArtifact => artifact.type === "plan" && "path" in artifact,
+  );
+  if (plan === undefined) return { pass: true, findings: [] };
+  const planText = await readFile(plan.path, "utf8").catch(() => "");
+  const index = await readFile(join(dirname(plan.path), "design", "INDEX.md"), "utf8").catch(
+    () => "",
+  );
+  const indexed = indexedFrames(index).map(({ frame }) => frame);
+  const section = planText.split(/^## Design Frames\s*$/m)[1]?.split(/^## /m)[0];
+  if (section === undefined) {
+    return indexed.length === 0
+      ? { pass: true, findings: [] }
+      : failing(plan.path, [
+          'plan.md needs a "## Design Frames" section: one row per frame of the design, with its route',
+        ]);
+  }
+  const table = tables(section)[0];
+  const file = table?.header.indexOf("File") ?? -1;
+  const route = table?.header.indexOf("Route") ?? -1;
+  if (table === undefined || file === -1 || route === -1) {
+    return failing(plan.path, ['the "## Design Frames" table needs "File" and "Route" columns']);
+  }
+  const rows = table.rows.map((row) => ({
+    frame: frameIn(row[file] ?? ""),
+    route: row[route] ?? "",
+  }));
+  const listed = rows.map(({ frame }) => frame);
+  const messages = [
+    ...rows
+      .filter(({ route: text }) => text === "")
+      .map(
+        ({ frame }) =>
+          `${frame} has no Route: say how to reach the state it draws, or why it cannot be reached`,
+      ),
+    ...repeated(listed).map(
+      (frame) => `${frame} is on more than one Design Frames row: list each frame once`,
+    ),
+    ...indexed
+      .filter((frame) => !listed.includes(frame))
+      .map((frame) => `${frame} is in design/INDEX.md, but has no Design Frames row`),
+  ];
+  return messages.length === 0 ? { pass: true, findings: [] } : failing(plan.path, messages);
+};

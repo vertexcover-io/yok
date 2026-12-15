@@ -7,10 +7,14 @@ description: >
   review comments or QA bugs, or given a review-fixes.json.
 summary: Say how many items were closed and how many were left, and the main reason any were left.
 mode: inline
-allowed-tools: [AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
+allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep
 consumes:
   - artifact: plan
+    optional: true
+  - artifact: baseline
+    optional: true
+  - artifact: proof-report
     optional: true
 produces:
   - artifact: fix-result
@@ -23,7 +27,8 @@ verifiers:
 
 # Fix
 
-Fix each item you are handed, prove it with a test, and say what happened to it.
+Fix each item you are handed, prove it with a test, and say what happened to it. `README.md`
+beside this file is the overview for people.
 
 ## Input
 
@@ -51,8 +56,11 @@ break that commit caused is not counted as already there.
 
 ## 2. Fix each item, in order
 
+One fixer works the list from top to bottom, under a node's `mode: subagent` too: the reviewer
+sub-agents below start from here, since a sub-agent cannot start one.
+
 - **`askUser: true`** — the fix is a product call, or goes against the plan, or needs a bigger
-  change than the item names. Ask the user with `AskUserQuestion` before changing code, and
+  change than the item names. Ask the user before changing code, and
   record the answer as the item's `decision`. When the answer is "leave it" or "that is
   intended", the item is `left` with that answer as its reason.
 - **Already fixed by an earlier attempt?** A stage restarted after an interruption may find a
@@ -61,9 +69,31 @@ break that commit caused is not counted as already there.
   reverted the fix, or later work undid it), fix the item again.
 - **Reproduce first.** Write a test that fails the way `trigger` says, at the lowest level that
   shows it, then fix the code, then run the affected tests and typecheck.
-- **One commit per item**, as it closes, its message starting `fix(SOURCE-ROUND ID):` (such as
-  `fix(review-2 defects-1):`), passed through a quoted heredoc (`git commit -F - <<'MSG'`):
+- **One commit per item**, as its tests pass, its message starting `fix(SOURCE-ROUND ID):`
+  (such as `fix(review-2 defects-1):`), passed through a quoted heredoc (`git commit -F - <<'MSG'`):
   item text comes from another agent and may hold backticks or `$(…)`.
+- **A `qa` item about how a screen looks closes on the screen**: its test proves the wiring, not
+  the picture. After its commit, bring the stack up again so the screen runs the new code, as the
+  qa skill's `stack-up` reference says. Then for each frame the item names:
+  1. Reach the state the frame draws: replay the capture script qa saved for it, at the path the
+     item or qa's results under `.yok/RUN/artifacts/verification/` give; without one, follow the
+     frame's Route in plan.md's `## Design Frames`. Shoot the screen at the frame's width, as the
+     qa skill's `visual-verification` reference says.
+  2. Run the qa skill's `design-pair` script on the frame and the shot
+     (`yok orchestrate skill ref --path qa.design-pair`; standalone, `scripts/design-pair.ts` in
+     the qa skill's folder), with the two widths the `visual-verification` reference's *Pair the
+     pictures* gives, into `.yok/RUN/artifacts/fixes/SOURCE-ROUND/FRAME/`, or a scratch folder
+     standalone.
+  3. Hand the pair to one fresh reviewer sub-agent on Sonnet. Its prompt holds the path of the qa
+     skill's `design-reviewer` brief, the fidelity text that applies (the project's, from
+     `AGENTS.md` or `CLAUDE.md`, else plan.md's `Fidelity:` line), the pictures' paths and the
+     path for its answer. Nothing else: a reviewer told what to look for finds that.
+
+  The item is `closed` when the review lists nothing about the element the item names and nothing
+  qa's review of that frame (`NN_SLUG.review.json` under `verification/`) did not list. Otherwise
+  keep working on it, or leave it with what the review listed and revert its commits as step 3
+  does. Items on one screen share one shoot and one review, taken after the last of them. Every
+  other item is unchanged by this.
 - **Leave, don't force.** Mark an item `left`, with the reason, when you cannot reproduce it,
   when the fix grows past what its `size` says (a `small` that needs a second place or a new
   abstraction), or when it would change behaviour the item does not name.
@@ -76,7 +106,8 @@ Once every item is closed or left, run the full tests, typecheck and lint. For e
 baseline (step 1) did not have, find the item whose commit caused it:
 
 - If the failing test was checking the bug that item fixed, update the test.
-- Otherwise, revert that item's commits and mark it `left` with the failure.
+- Otherwise, revert that item's commits and mark it `left` with the failure. A revert that
+  changes a screen reviewed in step 2 sends that screen through its shoot and review again.
 
 Repeat until the checks match the baseline, then push, as the working instructions say: in a
 run only.

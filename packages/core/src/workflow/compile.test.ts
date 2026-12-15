@@ -1378,7 +1378,7 @@ describe("the shipped task workflow", () => {
     ]);
   });
 
-  test("SC12 (design): the planning stage loads the design-coverage function verifier and consumes design-refs as optional", async () => {
+  test("SC12 (design): the planning stage loads the design-coverage and frame-routes function verifiers and consumes design-refs as optional", async () => {
     const plan = await compileWorkflow(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
     );
@@ -1389,6 +1389,7 @@ describe("the shipped task workflow", () => {
         verifiers: [
           { id: "design-coverage", kind: "function" },
           { id: "outcome-homes", kind: "function" },
+          { id: "frame-routes", kind: "function" },
         ],
         consumes: expect.arrayContaining([{ artifact: "design-refs", optional: true }]),
       },

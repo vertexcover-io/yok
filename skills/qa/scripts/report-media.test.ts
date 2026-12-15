@@ -596,7 +596,7 @@ const withReport = (name: string, data: unknown): string => {
   return dir;
 };
 
-test("SC17: the report's media paths are every recording's video and frames, baseline and artifact, once each", () => {
+test("SC17: the report's media paths are every recording's video and frames, artifact and design frame, once each", () => {
   const data = {
     scenarios: [
       {
@@ -611,7 +611,6 @@ test("SC17: the report's media paths are every recording's video and frames, bas
           { video: "01_a-phone.mp4", frames: [{ src: "screenshots/01_a-phone__01_open.png" }] },
           "not a recording",
         ],
-        visualMatch: { baseline: "design/a.png" },
         artifacts: [{ label: "export", href: "01_a_export.csv" }, "01_a.mp4"],
         proofs: [
           { claim: "printed", image: "screenshots/01_a.printed.png" },
@@ -620,7 +619,6 @@ test("SC17: the report's media paths are every recording's video and frames, bas
       },
       {
         recordings: [{ frames: [{ src: "screenshots/01_a__01_open.png" }] }],
-        visualMatch: { baseline: null },
       },
       {
         recordings: [{ video: "https://example.com/run.mp4" }],
@@ -639,6 +637,7 @@ test("SC17: the report's media paths are every recording's video and frames, bas
       },
       "not a scenario",
     ],
+    design: { frames: [{ frame: "a.png", status: "reviewed", build: "design/a.png" }] },
   };
 
   assert.deepEqual(mediaPaths(data), [
@@ -647,30 +646,39 @@ test("SC17: the report's media paths are every recording's video and frames, bas
     "screenshots/01_a__02_saved.png",
     "01_a-phone.mp4",
     "screenshots/01_a-phone__01_open.png",
-    "design/a.png",
     "01_a_export.csv",
     "screenshots/01_a.printed.png",
     "02_b-open.mp4",
     "screenshots/02_b-open__01_open.png",
     "02_b-save.mp4",
+    "../a.png",
+    "design/a.png",
   ]);
   assert.deepEqual(mediaPaths({}), []);
 });
 
-test("SC21 (design): a scenario's baseline and the screen as built are both inlined, once each, after its frames", () => {
+test("SC21 (design): the design check's frames, builds and pairs are inlined once each, after the scenarios' files, the frame from ../", () => {
   const data = {
-    scenarios: [
-      {
-        recordings: [{ frames: ["screenshots/01_a__01_open.png"] }],
-        visualMatch: { baseline: "../design/a.png", build: "screenshots/01_a.design.png" },
-      },
-    ],
+    scenarios: [{ recordings: [{ frames: ["screenshots/01_a__01_open.png"] }] }],
+    design: {
+      frames: [
+        {
+          frame: "design/a.png",
+          status: "reviewed",
+          build: "design/a.png",
+          pair: "design/a/pair.png",
+        },
+        { frame: "design/b.png", status: "not reached", tried: "t", stopped: "s" },
+      ],
+    },
   };
 
   assert.deepEqual(mediaPaths(data), [
     "screenshots/01_a__01_open.png",
     "../design/a.png",
-    "screenshots/01_a.design.png",
+    "design/a.png",
+    "design/a/pair.png",
+    "../design/b.png",
   ]);
 });
 
@@ -722,9 +730,9 @@ test("SC51, SC21: a file --inline cannot read is FAILED, exits 1, and the rest i
       {
         recordings: [{ video: "01_a.mp4" }],
         artifacts: [{ href: "01_a.bin" }],
-        visualMatch: { baseline: "gone.png" },
       },
     ],
+    design: { frames: [{ frame: "x.png", build: "gone.png" }] },
   });
   writeFileSync(join(dir, "01_a.mp4"), "video-bytes");
   writeFileSync(join(dir, "01_a.bin"), "binary");
@@ -765,10 +773,10 @@ test("SC23: outside the verification directory only an image is inlined", () => 
     reportHtml({
       scenarios: [
         {
-          visualMatch: { baseline: "../design/modal.png" },
           artifacts: [{ href: "../settings.json" }, { href: join(spec, "settings.json") }],
         },
       ],
+      design: { frames: [{ frame: "design/modal.png" }] },
     }),
   );
 

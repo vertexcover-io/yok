@@ -612,8 +612,16 @@ const pathOf = (entry: unknown, key: string): unknown => (isRecord(entry) ? entr
 
 const listOf = (v: unknown): readonly unknown[] => (Array.isArray(v) ? v : []);
 
-/** Every file the report names — each recording's video and frames, the design baseline and the screen as built, artifacts, proof pictures — once each, in order. */
+/** Every file the report names — each recording's video and frames, artifacts, proof pictures, and the design check's frames, builds and pairs — once each, in order. */
 export function mediaPaths(data: Record<string, unknown>): readonly string[] {
+  const design = isRecord(data["design"]) ? listOf(data["design"]["frames"]) : [];
+  const designPaths = design
+    .filter(isRecord)
+    .flatMap((frame) => [
+      typeof frame["frame"] === "string" ? `../${frame["frame"]}` : null,
+      frame["build"],
+      frame["pair"],
+    ]);
   const named = listOf(data["scenarios"])
     .filter(isRecord)
     .flatMap((scenario) => [
@@ -628,12 +636,10 @@ export function mediaPaths(data: Record<string, unknown>): readonly string[] {
           recording["video"],
           ...listOf(recording["frames"]).map((frame) => pathOf(frame, "src")),
         ]),
-      isRecord(scenario["visualMatch"]) ? scenario["visualMatch"]["baseline"] : null,
-      isRecord(scenario["visualMatch"]) ? scenario["visualMatch"]["build"] : null,
       ...listOf(scenario["artifacts"]).map((artifact) => pathOf(artifact, "href")),
       ...listOf(scenario["proofs"]).map((proof) => (isRecord(proof) ? proof["image"] : null)),
     ]);
-  const local = named
+  const local = [...named, ...designPaths]
     .filter((path): path is string => typeof path === "string" && path !== "")
     .filter((path) => !/^[a-z][a-z0-9+.-]*:/i.test(path));
   return [...new Set(local)];

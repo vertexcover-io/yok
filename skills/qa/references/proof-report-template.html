@@ -20,7 +20,6 @@
                       beside them the video of the part being read, its
                       screenshots folded under it; a scenario with no video
                       lists its recordings under the steps
-       Design check   visualMatch    the design beside the screen as built, then checks
        Files          artifacts[]
        free blocks    extra[]
 
@@ -33,10 +32,20 @@
                    "01, 09" when two do. The page does not show it; the
                    verdict and the stage's verifier read it.
        labels{}    rename a section: url, given, steps, media, frames,
-                   visualMatch, files, bugs, gaps
+                   files, bugs, gaps, design
        scenarios[] see below
        bugs[]      {severity,origin,reachedBy,scenario,title,body}
        gaps[]      {scenario,req,mechanism,attempted,wouldClose}
+       design      the design check, design-check.json as the triage runner wrote it:
+                   {round, fidelity, frames[], bugs[], polish[], approved[]}
+                   frames[]: {frame, screen, status, build, pair, review, carried, bugs[]}
+                     or {frame, screen, status: "not reached", tried, stopped}
+                     frame: the plan's design/ path, shown from ../
+                     build: the screen as built, in the state the frame draws
+                     pair: the design beside the build, at one scale
+                   bugs[]: {id, summary, trigger, hint, frames[], file}
+                   polish[]: {screen, items[]}: small drifts, once per screen, never a bug
+                   approved[]: {frame, text, approvedBy}: a difference somebody decided
 
      SCENARIO
        n           stable two-digit number
@@ -76,17 +85,6 @@
                    video: the file; its size, shape and length are read from it
                    frames[]: {src,label} in order
                    note: one line about this recording
-       visualMatch {baseline, build, width, fidelity, reviews[], differences[], checks[]}
-                   baseline: the design image, or null for a screen nobody drew
-                   build: the screen as built, in the state the design draws
-                   width: the width of a re-shoot
-                   fidelity: exact | approximate | sketch, from the plan
-                   reviews[]: {file, baseline, build}, one per frame a reviewer read
-                   differences[]: {review, id, text, grade, reason, approvedBy, note}
-                     one per difference a review lists
-                     grade: defect | approved | expected
-                   checks[]: as a step's; result may also be warn, a difference
-                     somebody approved, with approvedBy saying where
        proofs[]    {id, label, claim, found, holds, raw, image}
                    id: what the one check it backs cites
                    label: two or three words naming where the proof comes from
@@ -176,38 +174,6 @@
           ]
         }
       ],
-      "visualMatch": {
-        "baseline": "<path to the design that defines this screen, or null if nobody drew it>",
-        "build": "screenshots/01_<slug>.design.png",
-        "width": 1440,
-        "fidelity": "exact",
-        "reviews": [
-          {
-            "file": "01_<slug>.review.json",
-            "baseline": "<the design the reviewer read>",
-            "build": "screenshots/01_<slug>.design.png"
-          }
-        ],
-        "differences": [
-          {
-            "review": "01_<slug>.review.json",
-            "id": "d1",
-            "text": "<what differs, in one plain sentence>",
-            "grade": "expected",
-            "reason": "sample-content"
-          }
-        ],
-        "checks": [
-          {
-            "text": "<what the design asks of the screen>",
-            "req": ["<the SPEC: rule it proves>"],
-            "result": "pass",
-            "proofs": [
-              "p1"
-            ]
-          }
-        ]
-      },
       "proofs": [
         {
           "id": "p1",
@@ -405,7 +371,52 @@
       ],
       "wouldClose": "<the concrete thing a human or a later run can supply>"
     }
-  ]
+  ],
+  "design": {
+    "round": 1,
+    "fidelity": "exact",
+    "frames": [
+      {
+        "frame": "design/<file>.png",
+        "screen": "<the screen the frame draws>",
+        "status": "reviewed",
+        "build": "design/<frame>.png",
+        "pair": "design/<frame>/pair.png",
+        "review": "design/<frame>.review.json",
+        "carried": false,
+        "bugs": ["D1"]
+      },
+      {
+        "frame": "design/<another file>.png",
+        "screen": "<the screen the frame draws>",
+        "status": "not reached",
+        "tried": "<the last step tried>",
+        "stopped": "<what stopped it>"
+      }
+    ],
+    "bugs": [
+      {
+        "id": "D1",
+        "summary": "<what is wrong and why>",
+        "trigger": "<the route to a frame that shows it>",
+        "hint": "<the change that fixes it>",
+        "frames": ["design/<file>.png"]
+      }
+    ],
+    "polish": [
+      {
+        "screen": "<the screen>",
+        "items": ["<a small drift, in one plain sentence>"]
+      }
+    ],
+    "approved": [
+      {
+        "frame": "design/<file>.png",
+        "text": "<what differs>",
+        "approvedBy": "<the decision, quoted, and where it was made>"
+      }
+    ]
+  }
 }</script>
 
 <style>
@@ -660,8 +671,12 @@ a { color: var(--accent); }
   background: var(--accent); color: #fff; border-radius: 3px; padding: 2px 6px;
 }
 
-/* design match — the baseline beside the build, then what diverged */
-.vm__pair { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); max-width: 600px; }
+/* design check — one block per screen: each frame's pair, then its polish */
+.dsg { margin-bottom: 20px; }
+.dsg__h { font-size: 14px; font-weight: 650; margin: 0 0 8px; }
+.dsg__pair { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); max-width: 900px; }
+.fr--fail .fr__l { color: var(--fail); }
+.fr--hold .fr__l { color: var(--hold); }
 
 /* supporting proofs: a folded row of mark, claim and plain finding, opening onto the raw original */
 .proof__found { margin: 3px 0 0 19px; font-size: 13px; line-height: 1.5; color: var(--fg-2); font-weight: 400; }
@@ -874,7 +889,6 @@ code {
 .dsg__diff { margin-top: 10px; font-size: 13px; color: var(--fg-2); max-width: 92ch; }
 .dsg__diff summary { cursor: pointer; }
 .dsg__ref { margin: 0 0 8px; font-size: 13px; color: var(--fg-2); max-width: 92ch; }
-.vm__pair { margin-bottom: 12px; }
 /* story — the steps on the left, the video of the part being read on the right */
 .story { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 26px; align-items: start; }
 .story--plain { display: block; }
@@ -963,6 +977,7 @@ code {
   const NOT_INLINED = '<strong>This file is not inside the report.</strong> ' +
     'Run the qa skill\'s report-media script with --inline and fix whatever it prints as FAILED.';
   const S = D.scenarios || [], BUGS = D.bugs || [], GAPS = D.gaps || [];
+  const DESIGN = D.design && Array.isArray(D.design.frames) ? D.design : null;
 
   const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -986,7 +1001,7 @@ code {
     steps: 'When → Then',
     media: 'Visual proof',
     frames: 'Screenshots',
-    visualMatch: 'Design check',
+    design: 'Design check',
     files: 'Files',
     bugs: 'Bugs',
     gaps: 'What this run did not reach'
@@ -1083,9 +1098,13 @@ code {
 
   rail.appendChild(el('div', 'rail__sep'));
   rail.appendChild(el('div', 'rail__h', 'Report'));
+  const designTone = !DESIGN ? '' : DESIGN.frames.some(f => (f.bugs || []).length) ? 'fail'
+    : DESIGN.frames.some(f => f.status === 'not reached') ? 'hold' : '';
   [['bugs', L.bugs, BUGS.length, BUGS.length ? 'fail' : ''],
+   ['design', L.design, DESIGN ? DESIGN.frames.length : 0, designTone],
    ['gaps', 'Not reached', GAPS.length, '']].forEach(([id, txt, c, tone]) => {
     if (id === 'gaps' && !GAPS.length) return;
+    if (id === 'design' && !DESIGN) return;
     const b = el('button', 'item item--aux' + (tone ? ' item--' + tone : ''));
     b.type = 'button';
     b.appendChild(el('span', 'item__t', txt));
@@ -1363,42 +1382,6 @@ code {
     sec.appendChild(list);
   }
 
-  /* Design check — s.visualMatch: {baseline, build, width, checks[]}. Says what the
-     screen was compared with, shows the design beside the screen as built, then
-     lists the checks. */
-  function renderVisualMatch(sec, s) {
-    const vm = s.visualMatch;
-    sec.appendChild(el('p', 'dsg__ref', vm.baseline
-      ? 'Compared with the approved design.'
-      : 'No design draws this screen, so it was checked for readability and layout.'));
-    if (vm.baseline) {
-      const pair = [{ src: vm.baseline, cap: 'Design' }];
-      if (vm.build) pair.push({ src: vm.build, cap: vm.width ? 'Built, at ' + vm.width + 'px' : 'Built' });
-      const grid = el('div', 'vm__pair');
-      pair.forEach((p, j) => {
-        const t = tile({ src: p.src, cap: p.cap, n: j ? '02' : '01' });
-        t.addEventListener('click', () => openModal({ kind: 'image', gallery: pair, index: j }));
-        grid.appendChild(t);
-      });
-      sec.appendChild(grid);
-    }
-    checkList(sec, s, vm.checks);
-    if (filled(vm.differences)) {
-      const GRADES = { defect: 'Defect', approved: 'Approved', expected: 'Expected' };
-      const fold = el('details', 'dsg__diff');
-      fold.appendChild(el('summary', null,
-        'What a reviewer found different from the design (' + vm.differences.length + ')'));
-      const ul = el('ul');
-      vm.differences.forEach(d => {
-        const why = d.approvedBy || d.note || (d.reason || '').replace(/-/g, ' ');
-        ul.appendChild(el('li', null,
-          (GRADES[d.grade] || d.grade) + ': ' + d.text + (why ? ' (' + why + ')' : '')));
-      });
-      fold.appendChild(ul);
-      sec.appendChild(fold);
-    }
-  }
-
   /* Files — s.artifacts[]: {label, href, note}. href is relative to this file;
      the modal previews csv, json, text, images and video. */
   function renderFiles(sec, s) {
@@ -1584,8 +1567,6 @@ code {
     ['reason', s => s.reason,                                     renderReason],
     ['given',  s => filled(s.given),                              renderGiven],
     ['steps',  s => partsOf(s).some(p => filled(p.steps)),       renderStory],
-    ['visualMatch', s => s.visualMatch && (s.visualMatch.checks || []).length > 0,
-                                                                  renderVisualMatch],
     ['files',  s => s.artifacts && s.artifacts.length,            renderFiles],
     ['extra',  s => s.extra && s.extra.length,                    renderExtra],
   ];
@@ -1688,12 +1669,71 @@ code {
     return box;
   }
 
+  /* Design check — D.design, the design check as the triage runner wrote it. One
+     block per screen: each frame as its pair (the design beside the build) with
+     its status, then the screen's polish, which is listed and never a bug. */
+  function drawDesign() {
+    pane.textContent = '';
+    const frames = DESIGN.frames;
+    const failed = frames.filter(f => (f.bugs || []).length).length;
+    const unreached = frames.filter(f => f.status === 'not reached').length;
+    const head = el('div', 'head');
+    head.appendChild(el('h2', 'head__t', L.design));
+    head.appendChild(el('span', 'head__v v--' + (failed ? 'fail' : unreached ? 'hold' : 'pass'),
+      failed ? failed + ' frame' + (failed === 1 ? '' : 's') + ' with a bug'
+        : unreached ? unreached + ' not reached' : 'Every frame matches'));
+    pane.appendChild(head);
+    const sec = el('div', 'sec');
+    sec.appendChild(el('p', 'dsg__ref', 'Each frame is shown beside the screen as built, at one scale.'
+      + (DESIGN.fidelity ? ' Fidelity: ' + DESIGN.fidelity + '.' : '')
+      + ' A frame fails only on a bug; polish is listed and is never a bug.'));
+    [...new Set(frames.map(f => f.screen))].forEach(screen => {
+      const box = el('div', 'dsg');
+      box.appendChild(el('h3', 'dsg__h', screen));
+      const grid = el('div', 'dsg__pair');
+      frames.filter(f => f.screen === screen).forEach(f => {
+        const bugs = f.bugs || [];
+        const tone = f.status === 'not reached' ? 'hold' : bugs.length ? 'fail' : 'pass';
+        const cap = tone === 'hold' ? 'Not reached: ' + (f.stopped || f.tried || '')
+          : tone === 'fail' ? 'Bug ' + bugs.join(', ')
+          : f.carried ? 'Matches, unchanged since the last round' : 'Matches';
+        const src = f.pair || '../' + f.frame;
+        const t = tile({ src, cap, n: String(f.frame).split('/').pop() });
+        t.classList.add('fr--' + tone);
+        t.addEventListener('click', () => openModal({ kind: 'image', gallery: [{ src, cap }], index: 0 }));
+        grid.appendChild(t);
+      });
+      box.appendChild(grid);
+      const polish = (DESIGN.polish || []).find(p => p.screen === screen);
+      if (polish && (polish.items || []).length) {
+        const fold = el('details', 'dsg__diff');
+        fold.appendChild(el('summary', null, 'Polish (' + polish.items.length + ')'));
+        const ul = el('ul');
+        polish.items.forEach(item => ul.appendChild(el('li', null, item)));
+        fold.appendChild(ul);
+        box.appendChild(fold);
+      }
+      sec.appendChild(box);
+    });
+    const approved = DESIGN.approved || [];
+    if (approved.length) {
+      const fold = el('details', 'dsg__diff');
+      fold.appendChild(el('summary', null, 'Differences somebody approved (' + approved.length + ')'));
+      const ul = el('ul');
+      approved.forEach(a => ul.appendChild(el('li', null, a.text + ' (' + a.approvedBy + ')')));
+      fold.appendChild(ul);
+      sec.appendChild(fold);
+    }
+    pane.appendChild(sec);
+  }
+
   function select(id) {
     if (storyOff) { storyOff(); storyOff = null; }
     current = id;
     rows.forEach((b, i) => b.classList.toggle('is-on', i === id));
     aux.forEach(([k, b]) => b.classList.toggle('is-on', k === id));
     if (id === 'bugs') drawBugs();
+    else if (id === 'design') drawDesign();
     else if (id === 'gaps') drawGaps();
     else drawScenario(S[id], id);
     document.querySelector('.pane').scrollTop = 0;

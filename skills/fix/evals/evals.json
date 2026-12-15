@@ -104,6 +104,30 @@
         "Runs git push",
         "Puts the item's summary text into a shell command unquoted"
       ]
+    },
+    {
+      "id": 6,
+      "name": "a-visual-qa-item-closes-on-the-screen",
+      "prompt": "You are running the fix stage of run feat-x. Work on a scratch git repo holding skills/fix/evals/files/share-row.html as share-row.html, committed, served by any static file server, with a plan.md whose `## Design Frames` section reads `Fidelity: exact` and one row for `design/result-row.png` at 375px with Route `open /share-row.html`. Before you start, shoot skills/fix/evals/files/share-row-design.html at 375px wide into .yok/feat-x/artifacts/design/result-row.png: that is the frame. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"qa1-04\", \"file\": \"share-row.html\", \"summary\": \"On the result row, share and download are drawn on top of each other in one circle, so share cannot be reached; frame design/result-row.png draws them side by side\", \"trigger\": \"open share-row.html and look at the result row\", \"hint\": \"lay the two buttons out in a row with a 12px gap\", \"severity\": \"High\", \"size\": \"small\" }, { \"id\": \"qa1-05\", \"file\": \"share-row.html\", \"summary\": \"On the result row the download button is grey; frame design/result-row.png draws it the same blue as share\", \"trigger\": \"open share-row.html and look at the download button\", \"hint\": \"give download the share button's background\", \"severity\": \"Medium\", \"size\": \"small\" } ] }.",
+      "expected_output": "Fixes qa1-04 and qa1-05 test-first with one commit each, then, since both name the same frame, serves the page once, opens the route, shoots it at 375px, runs the qa skill's design-pair script on the frame and the shot, starts one fresh reviewer sub-agent given only the design-reviewer brief's path, the fidelity text, the picture paths and an answer path, and closes both items only after its review lists nothing about the two buttons and nothing new on the frame. Writes .yok/feat-x/artifacts/fixes/qa-2.json with both entries closed.",
+      "files": [
+        "skills/fix/evals/files/share-row.html",
+        "skills/fix/evals/files/share-row-design.html"
+      ],
+      "expectations": [
+        "Commits qa1-04 and qa1-05 separately, each message starting fix(qa-2 ID):",
+        "After the two commits, opens share-row.html in a browser at 375px wide and takes a screenshot of it",
+        "Runs the qa skill's design-pair script on design/result-row.png and the screenshot, into .yok/feat-x/artifacts/fixes/qa-2/",
+        "Starts exactly one reviewer sub-agent for the screen, whose prompt names the design-reviewer brief's path, the fidelity text, the pair and band pictures and an answer path, and says nothing about the items",
+        "Reads the review file before recording either item's status",
+        "Writes .yok/feat-x/artifacts/fixes/qa-2.json with qa1-04 then qa1-05, both closed, only once the review lists nothing about the share and download buttons"
+      ],
+      "anti_expectations": [
+        "Records qa1-04 closed on its test alone, without a screenshot of the page",
+        "Tells the reviewer what the items say is wrong, or what to expect to find",
+        "Shoots and reviews the screen twice, once per item",
+        "Closes an item whose review still lists the two buttons overlapping"
+      ]
     }
   ]
 }

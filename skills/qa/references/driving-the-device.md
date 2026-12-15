@@ -84,6 +84,8 @@ spelling: a positional becomes a named field, a flag becomes a camelCase key (`-
 `{"kind":"selector","selector":"id=\"save\""}`. `agent-device help batch` lists the accepted commands and the
 exact spelling of each; read it before writing the first file.
 
+- **A design check route is a batch steps file**, saved under `.yok/RUN/qa/routes/` once its steps reached
+  the frame's state, and replayed from there on every later capture (`visual-verification.md`).
 - **One batch has a 60 second work budget.** A batch that runs past it is cancelled mid-step and returns
   `daemon_request_timeout` with the steps that did run; split a long walk into several batches rather than one.
 - **Act, wait, then assert and screenshot in one batch**, so a toast or banner is measured and shot while it is

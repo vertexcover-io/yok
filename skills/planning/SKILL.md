@@ -22,6 +22,7 @@ scopes: []
 verifiers:
   - { id: design-coverage, module: scripts/plan.ts, functionName: checkDesignCoverage }
   - { id: outcome-homes, module: scripts/plan.ts, functionName: checkOutcomeHomes }
+  - { id: frame-routes, module: scripts/plan.ts, functionName: checkFrameRoutes }
 references:
   plan-format:
     path: references/plan-sections.md
@@ -85,6 +86,9 @@ Read a reference with `yok orchestrate skill ref planning.NAME`; outside a run, 
 this skill's `references/` folder. Read `plan-format`, `step-card` and `test-scenarios` before
 step 2, and `screen-reuse` before step 1 when the task builds or changes a screen. Load the
 `writing-style` skill before you write the plan: a person approves these files.
+The files are `references/plan-sections.md` (`plan-format`), `references/step-card.md`,
+`references/test-scenarios.md`, `references/docs-scout.md`, `references/screen-search.md` and
+`references/screen-reuse.md`; `README.md` is the summary for people.
 
 ## Step 1 — Read the design and the code
 
@@ -101,8 +105,9 @@ step 2, and `screen-reuse` before step 1 when the task builds or changes a scree
    - when `design/INDEX.md` exists or the task builds or changes screens, one read-only
      **screen search** agent per screen, as the `screen-reuse` reference says.
 3. The agents locate; you read. Open every file an `Approach` point or a decision lands in,
-   every doc the docs scout returns, and every frame `.yok/RUN/artifacts/design/INDEX.md`
-   lists. An active ADR is a decision already made.
+   every doc the docs scout returns, and every frame of the design export, from
+   `.yok/RUN/artifacts/design/INDEX.md` or the export's own frame list. An active ADR is a
+   decision already made.
 4. Search the whole workspace before you claim something is absent. Miss an existing helper and
    the coder builds a second one.
 5. **Decide each searched screen: reuse, extend or new, and picture it.** Follow the
@@ -165,8 +170,12 @@ These rules bind every step:
   screen, component or interaction a frame draws names it on its Design line, `build to
   design/FILE at WIDTHpx` with the width the index gives, or `build to design/FILE` when the
   index gives none. A step that only mounts or calls that component leaves the frame to the step
-  that built it. A screen no step builds is recorded in plan.md's `## Design Frames` as
-  `design/FILE — not built: REASON`. `done` checks that every frame has one or the other.
+  that built it. A screen no step builds is recorded as not built on its `## Design Frames` row,
+  as the `plan-format` reference says. `done` checks that every frame has one or the other.
+- **Give every frame of the export one `## Design Frames` row with a route**, as the
+  `plan-format` reference's Design Frames section says: how to reach the state the frame draws, in
+  words, from the launch options the project documents. qa captures every row of this table and
+  nothing else.
 - **Map each frame to the code that draws it.** Under its Design line, a step writes its UI
   mapping: every element the frame shows, the existing component that draws it with its file or
   the new one the step creates, and whether it is reused, extended or new. Step 1's sweep supplies
@@ -208,9 +217,9 @@ outcome has a home, and no `ask:` home is left.
   something · every title opens with an imperative verb.
 - **Coverage.** Every source has an outcome in the matrix · every outcome has one home, and
   every `Expected` line opens with the id of an outcome whose home is that row · every scenario
-  row reads on its own · every `deploy:` outcome has its line in `## Acceptance` · every frame in
-  `design/INDEX.md` is built or recorded as not built, with its width on the step · every built
-  frame has a `design` line in the row that reaches its screen.
+  row reads on its own · every `deploy:` outcome has its line in `## Acceptance` · every frame of the
+  design export has one `## Design Frames` row, with a route or the reason it cannot be reached,
+  and is built or recorded as not built, with its width on the step.
 
 **Fresh-eyes review.** Dispatch one sub-agent with the paths to the plan files, never this
 conversation. It opens every address the steps give and checks that each diff's context and
@@ -246,7 +255,7 @@ Then ask for approval:
   before it waits, so the reviewer sees each phase with its frames and diffs in place. When it
   fails, fix what it names and run it again. End the turn with one line: approve with the
   Approve button in the viewer, or type approve here.
-- **Outside a run, ask with `AskUserQuestion`:** header `Approve?`, options
+- **Outside a run, ask the user with your agent's question tool:** header `Approve?`, options
   `Approve the plan (Recommended)` and `Revise`.
 - **Reply to each comment.** Comments arrive as `[review]` messages: reply to each, apply what
   they change to the markdown files (a comment that changes a screen's reuse decision changes

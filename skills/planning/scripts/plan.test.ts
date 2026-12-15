@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDesignCoverage, checkOutcomeHomes } from "./plan.ts";
+import { checkDesignCoverage, checkFrameRoutes, checkOutcomeHomes } from "./plan.ts";
 
 const INDEX = `| Screen | Local file | Width | Source | Source of truth for |
 |---|---|---|---|---|
@@ -315,5 +315,86 @@ describe("checkOutcomeHomes", () => {
     expect(await messages(none)).toHaveLength(1);
     expect(await messages(old)).toHaveLength(1);
     expect(await messages(untyped)).toHaveLength(1);
+  });
+});
+
+const FRAMES_HEAD =
+  "## Design Frames\n\nFidelity: exact\n\n| Screen | File | Width | Route |\n|---|---|---|---|\n";
+const frameRow = (file: string, route: string): string => `| Home | ${file} | 390 | ${route} |\n`;
+
+const checkRoutes = (dir: string) =>
+  checkFrameRoutes({
+    run: "r",
+    nodeRunId: "nr-1",
+    output: null,
+    artifacts: [{ type: "plan", name: "plan", path: join(dir, "plan.md") }],
+    args: null,
+    nodeInput: null,
+  });
+
+describe("checkFrameRoutes", () => {
+  test("a plan with no design and no Design Frames section passes", async () => {
+    expect(await checkRoutes(artifactsWith({ plan: "# Plan\n- build the API\n" }))).toEqual({
+      pass: true,
+      findings: [],
+    });
+  });
+
+  test("every indexed frame on one row with a route passes, a not-built row included", async () => {
+    const plan =
+      FRAMES_HEAD +
+      frameRow(
+        "design/a.png",
+        "Launch with the home screen opened directly; sign in as a free user.",
+      ) +
+      frameRow("design/b.png — not built: the device draws it", "The row above, then tap Enable.");
+
+    expect(await checkRoutes(artifactsWith({ plan, index: INDEX }))).toEqual({
+      pass: true,
+      findings: [],
+    });
+  });
+
+  test("a row with an empty Route fails, naming its frame", async () => {
+    const plan =
+      FRAMES_HEAD + frameRow("design/a.png", "Launch home.") + frameRow("design/b.png", "");
+
+    const result = await checkRoutes(artifactsWith({ plan, index: INDEX }));
+
+    expect(result.pass).toBe(false);
+    expect(result.findings.map(({ message }) => message)).toEqual([
+      "design/b.png has no Route: say how to reach the state it draws, or why it cannot be reached",
+    ]);
+  });
+
+  test("a table without a Route column fails", async () => {
+    const plan =
+      "## Design Frames\n\n| Screen | File | Width |\n|---|---|---|\n| Home | design/a.png | 390 |\n";
+
+    const result = await checkRoutes(artifactsWith({ plan }));
+
+    expect(result.pass).toBe(false);
+    expect(result.findings[0]?.message).toContain('"Route"');
+  });
+
+  test("an indexed frame with no row fails, and a frame listed twice fails", async () => {
+    const plan =
+      FRAMES_HEAD +
+      frameRow("design/a.png", "Launch home.") +
+      frameRow("design/a.png", "Launch home again.");
+
+    const result = await checkRoutes(artifactsWith({ plan, index: INDEX }));
+
+    expect(result.findings.map(({ message }) => message)).toEqual([
+      "design/a.png is on more than one Design Frames row: list each frame once",
+      "design/b.png is in design/INDEX.md, but has no Design Frames row",
+    ]);
+  });
+
+  test("an index beside a plan with no Design Frames section fails", async () => {
+    const result = await checkRoutes(artifactsWith({ plan: "# Plan\n", index: INDEX }));
+
+    expect(result.pass).toBe(false);
+    expect(result.findings[0]?.message).toContain('"## Design Frames"');
   });
 });

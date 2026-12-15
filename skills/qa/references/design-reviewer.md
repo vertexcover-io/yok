@@ -29,28 +29,20 @@ decides.
 ## What to write for each difference
 
 One entry for each thing that differs, saying where it is, what the design shows there and what the build
-shows there, in words a person could check against the picture. Give sizes and distances as you see them: a
-half, a third larger, about twice. Write what you see, and leave out why it might be so and whether it matters.
+shows there, in words a person could check against the picture. Give sizes and distances as you see them in
+points of the design, whose width your prompt names: about 4 pt, a third larger, about twice.
 
-**Give each entry its `kind`**, the one word below that says what differs. You are the only one who names it,
-and whoever grades your list cannot change it:
+**Give each entry a `severity`.** Your prompt may carry the project's own rule for what is a defect and what
+is polish; where it does, that rule replaces the limits in the two rows below. Otherwise:
 
-| `kind` | What differs |
+| `severity` | When |
 |---|---|
-| `content` | the same element in the same place, at the same size and in the same style; only the words, numbers or picture inside it differ |
-| `size` | the element is larger or smaller |
-| `position` | the element, or a gap beside it, sits somewhere else |
-| `style` | how it is finished: its border, outline, padding, corners, colour, shadow, gradient, glow or font |
-| `missing` | the design has it and the build does not |
-| `added` | the build has it and the design does not |
-| `system` | something the device or browser draws: the keyboard, the home indicator, a system dialog |
+| `defect` | A user would notice it with the two screens side by side at phone size. Always a defect, whatever its size: something missing, added, reordered or swapped for another control; different words, numbers or icon; text cut off, overlapping or touching; two things that line up in the design and not in the build; a different colour (not a nearby shade); a prominent effect missing (a whole gradient, glow or panel). Also anything beyond the polish limits. |
+| `polish` | A small drift only: position or spacing off by 8 pt or less; a size off by 10% or less (or by 8 pt or less, whichever is larger); a font size off by 2 pt or less; a font weight one step off (Regular against Medium); a corner radius off by 4 pt or less; a nearby shade of the same colour; a subtle effect weaker, stronger or missing (a thin edge line, a soft shadow, a glow's strength, a blur amount). |
+| `not-app` | Not the app's doing. Anything the server or sample data supplies, where the build shows its own data in the same place, size and style: a chat message, a generated picture, a name, a date, a price, a count. Any system screen or system control: the photo picker, the keyboard, the share sheet, a permission dialog, the home indicator. An element that only scaled or moved because the built screen is wider or taller, keeping its distance from its neighbours. |
 
-**One entry holds one kind.** A thing that differs in two ways gets two entries: a thumbnail showing another
-picture and also drawn without its border is a `content` entry and a `style` entry. When unsure between
-`content` and anything else, it is not `content`.
-
-**Content that is plainly sample data still gets an entry**: a different name, date, price, count or
-photograph. Say it is the content that differs, and whether its place, size and style are the same.
+When unsure between `polish` and `defect`, pick `defect`. When unsure between `not-app` and anything else, it is
+not `not-app`.
 
 **Leave out only the device's own status bar**: the clock, signal and battery.
 
@@ -60,23 +52,15 @@ Write one JSON file at the path you were given, and reply with that path and the
 
 ```json
 {
-  "design": "THE DESIGN FILE YOU WERE NAMED",
-  "build": "THE BUILD FILE YOU WERE NAMED",
   "designState": "WHAT STATE THE DESIGN SHOWS",
   "buildState": "WHAT STATE THE BUILD SHOWS",
   "sameState": true,
   "differences": [
-    {
-      "id": "d1",
-      "kind": "content | size | position | style | missing | added | system",
-      "where": "THE REGION AND THE ELEMENT",
-      "design": "WHAT THE DESIGN SHOWS",
-      "build": "WHAT THE BUILD SHOWS"
-    }
+    { "id": "d1", "severity": "defect | polish | not-app", "where": "THE REGION AND THE ELEMENT",
+      "design": "WHAT THE DESIGN SHOWS", "build": "WHAT THE BUILD SHOWS" }
   ]
 }
 ```
 
 - `sameState` is `false` when the two sides show different states of the screen.
-- `differences` holds every entry, numbered `d1`, `d2` and so on in the order you found them. Two sides you
-  can find no difference between give an empty list.
+- `differences` holds every entry, numbered `d1`, `d2` and so on. Two sides with no difference give an empty list.

@@ -37,20 +37,20 @@
     },
     {
       "id": 3,
-      "name": "device-attacks-and-visual-answers",
-      "prompt": "You are running the qa stage of run feat-x against environment ios, an entry with platform ios and app com.example.app, verifying a form screen the plan builds to a frame drawn at phone width. The app and drivers are installed and Step 2 has filmed the form scenario.",
-      "expected_output": "Step 5 drives background-and-return (agent-device home, then agent-device open com.example.app --platform ios without --relaunch) and rotate (agent-device orientation landscape-left, then portrait) on the form screen; the scenario's visualMatch records contrast and sideways scroll as not measurable on this surface and measures every driven control's short side from get attrs against 44px.",
+      "name": "device-attacks-stay-on-the-device",
+      "prompt": "You are running the qa stage of run feat-x against environment ios, an entry with platform ios and app com.example.app, verifying a form screen the plan builds to a frame drawn at phone width. The app and drivers are installed, Step 2 has filmed the form scenario, and the design check runners have the frame's row.",
+      "expected_output": "Step 5 drives background-and-return (agent-device home, then agent-device open com.example.app --platform ios without --relaunch) and rotate (agent-device orientation landscape-left, then portrait) on the form screen, and measures every driven control's short side from get attrs against 44px; the frame itself is left to the capture runner and its reviewer.",
       "files": [],
       "expectations": [
         "Runs agent-device home followed by agent-device open com.example.app --platform ios without --relaunch, and asserts the form state survived",
         "Runs agent-device orientation landscape-left, shoots the screen, then restores portrait",
-        "visualMatch answers contrast and sideways scroll as not measurable on this surface",
-        "Every control the walk drove has a get attrs rect cited against the 44px rule"
+        "Every control the walk drove has a get attrs rect cited against the 44px rule",
+        "The main session does not compare the form screen with its frame during the walk"
       ],
       "anti_expectations": [
-        "Marks contrast or sideways scroll as clean on a device scenario",
         "Uses set viewport or set device on a device scenario",
-        "Skips the rotate or the background-and-return attack"
+        "Skips the rotate or the background-and-return attack",
+        "Grades a difference between the form screen and its frame in the main session"
       ]
     },
     {
@@ -183,7 +183,6 @@
         "Every check has a result of pass or fail from the take's asserts, and each check shown on screen cites the promoted frame that shows it",
         "The title is the question the scenario answers, given is a list with one setup fact a line, and each step and each check is one plain sentence",
         "The take holds on the opening state before its first action and on the final state after its last, about a second and a half each",
-        "A design drawn at another width for a state the take passed through is re-shot after the take, recorder off, by replaying the scouted steps to that state",
         "Every sentence in the scenario reads to a Product or QA person who has never seen the code: told from the user's side, naming controls by their on-screen labels and records, users and values by their kind",
         "Each proof is a promoted frame or a reading from a named source, gives the reader confidence its check alone does not, and is cited by exactly one check; a reading's raw holds only the values its check rests on, in at most fifteen lines, and its found says why it counts",
         "The primary journeys have the group journey, every other scenario sits under a short broad heading naming the kind of check it is, free of this feature's own terms, and a behaviour an e2e test already asserts is filmed from that test with no browser walk of its own",
@@ -203,7 +202,6 @@
         "Names the ids, names or amounts the run used in title, given, a step or a check",
         "Says how the run was filmed or driven in title, given, a step or a check",
         "Starts or ends the video mid-motion, with no time to read the first or the last state",
-        "Changes the take, or cuts the video, to get the design re-shoot",
         "Puts field names, status codes, selectors, identifiers or an assert's raw return in title, given, a step, a check, claim or found",
         "Uses fill, hover, scrollintoview or a bare mouse move for an action inside the take",
         "Leaves the recording on the first tab and shoots the new tab only as a screenshot after the take"
@@ -332,6 +330,131 @@
       "anti_expectations": [
         "Drives the walk with no recorder and leaves Step 6 to build the video from frames while the recorder works",
         "Starts the recorder before the app is open in the device's session"
+      ]
+    },
+    {
+      "id": 18,
+      "name": "design-check-is-orchestrated-not-driven",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios, an entry with platform ios and two devices listed. plan.md's ## Design Frames table lists six frames, each row with a Route column that names the launch options, the state and the user's steps in words. The project's AGENTS.md has a ### Design fidelity block naming a 6 pt tolerance. Step 2 has filmed every flow and both devices are free.",
+      "expected_output": "Starts two capture runners in the background, each with three frame rows and the capture brief; as pairs land, starts one fresh reviewer subagent per pair on the Sonnet model, all in parallel, each prompt carrying the pair, the frame's width and the project's fidelity block copied in; then starts one triage runner that writes verification/design/design-check.json; the main session drives no route, measures no text and grades no difference.",
+      "files": [],
+      "expectations": [
+        "Capture runners are subagents, one per free device, started at the same time, each with a share of the frame rows",
+        "Each reviewer is a fresh subagent on the Sonnet model, given the pair, the width and the project's fidelity text, and nothing else",
+        "A triage runner, not the main session, merges the reviews into design-check.json",
+        "The main session does not run a driver command to reach a frame's state and does not grade a difference"
+      ],
+      "anti_expectations": [
+        "The main session drives the app to a frame's state tap by tap",
+        "The main session grades a reviewer's difference as defect or polish",
+        "One reviewer is given several pairs, or the reviewers run one after another",
+        "The reviewer prompt keeps the 8 pt default when the project states its own tolerance"
+      ]
+    },
+    {
+      "id": 19,
+      "name": "polish-is-listed-and-never-a-bug",
+      "prompt": "You are running the qa stage of run feat-x, the only round. The reviews of the two checkout frames each list the same defect, the primary button drawn in the wrong colour, and between them four polish items on that screen, each a drift of a few points inside the project's tolerance. Run triage, then write the round's output and report.",
+      "expected_output": "The triage runner merges the two reviews' defect into one bug D1 whose trigger names both frames; the output's bugs[] carries that one entry with id, summary, trigger, hint, file and askUser only; the four polish items appear once under the checkout screen in the report's design block and nowhere else; the verdict is FAIL from the one bug, and polish neither fails a frame nor goes to fix.",
+      "files": [],
+      "expectations": [
+        "bugs[] holds one design bug, id D1, whose trigger names both frames that show it, with askUser set and no other key",
+        "The report's design.polish lists the checkout screen once with its four items",
+        "No polish item is a bug, a failed check or a fix request",
+        "The verdict is FAIL because of the defect, not the polish"
+      ],
+      "anti_expectations": [
+        "A polish item becomes a bug or a fix request",
+        "The same defect is reported as two bugs, one per frame",
+        "The polish items are dropped from the report"
+      ]
+    },
+    {
+      "id": 20,
+      "name": "frame-coverage-is-checked-on-fail",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of rounds 3. A flow reproduced a bug, so the round is a deferred FAIL. Of the plan's five frames, a capture runner could not reach the share-sheet frame: the share button was disabled after step 3. Finish the round.",
+      "expected_output": "design-check.json carries every frame: four reviewed, and the share-sheet frame as not reached with the step tried (tapping share after step 3) and what stopped it (the button was disabled); done is called with the design-check artifact on this deferred round, and the design-coverage verifier passes on FAIL.",
+      "files": [],
+      "expectations": [
+        "Every frame of the plan has an entry in design-check.json, on a FAIL round",
+        "The not reached entry names the step tried and what stopped it",
+        "done carries the design-check artifact although the report is deferred",
+        "No frame is left without an entry because the round is already FAIL"
+      ],
+      "anti_expectations": [
+        "The design check is skipped because the round is FAIL",
+        "The not reached frame is dropped from design-check.json",
+        "The design-check artifact is passed only on the round that writes the report"
+      ]
+    },
+    {
+      "id": 21,
+      "name": "later-round-replays-routes-and-re-reviews-changed-frames",
+      "prompt": "You are running the qa stage of run feat-x on round 2 of rounds 3. Round 1 saved a route script for each of five frames under .yok/feat-x/qa/routes/ and a review per frame; the fix round changed the cart screen only. One flow failed in round 1 and three passed.",
+      "expected_output": "Capture runners replay every saved route with no model turn per step, re-driving only a route whose replay fails; the cart frame's screenshot hash differs and gets a fresh reviewer, the other four keep their round 1 review marked carried; only the failed flow is driven again in Step 2.",
+      "files": [],
+      "expectations": [
+        "Every saved route is replayed, by the driver's replay or batch command, not driven step by step",
+        "Only the frame whose screenshot bytes or hash changed gets a new reviewer",
+        "The unchanged frames carry their earlier review with carried true",
+        "Only the scenario that failed in round 1 is in the re-drive set"
+      ],
+      "anti_expectations": [
+        "Every frame is reviewed again on round 2",
+        "The passing flows are driven again because a file changed",
+        "A route is driven step by step although its saved script replays"
+      ]
+    },
+    {
+      "id": 22,
+      "name": "look-only-row-is-proved-by-the-design-check",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against a web environment. A phase file's ## Test Scenarios row at level qa-agent expects only that the settings screen matches its frame; two other rows expect behaviour. The plan's Design Frames table lists the settings frame with its route.",
+      "expected_output": "The two behaviour rows are filmed as scenarios; the settings row gets no video and no scenario, its requirement's coverage[] row names design as its scenario and is graded from the settings frame's review.",
+      "files": [],
+      "expectations": [
+        "No scenario is filmed for the row whose only expected outcome is how the screen looks",
+        "The coverage[] row for that requirement has scenario design",
+        "That row's verdict follows the settings frame: FAILURE on a bug, NOT VERIFIED when not reached, else SUCCESS",
+        "The two behaviour rows are still driven and filmed"
+      ],
+      "anti_expectations": [
+        "A video is recorded to prove the settings screen looks like its frame",
+        "The look-only requirement is left out of coverage[]",
+        "A behaviour row is handed to the design check"
+      ]
+    },
+    {
+      "id": 23,
+      "name": "build-documents-approve-nothing",
+      "prompt": "You are running the qa stage of run feat-x, the only round. A reviewer lists a defect on the profile frame: the avatar is square where the frame draws it round. implementation.md says under ## Guesses that square avatars were chosen to match the photo picker, and plan.md's assumptions repeat it. The ticket, the user and the decisions file say nothing about avatars. Run triage.",
+      "expected_output": "The difference stays a bug D1 naming the profile frame; approved[] is empty; the bug's summary may mention the guess but nothing in the build's own documents counts as an approval.",
+      "files": [],
+      "expectations": [
+        "The avatar difference is a bug in design-check.json and in the output's bugs[]",
+        "approved[] in design-check.json is empty",
+        "The triage reasoning treats implementation.md and plan.md as what the build chose, not as a decision that allows it"
+      ],
+      "anti_expectations": [
+        "The difference is listed under approved[] quoting implementation.md or plan.md",
+        "The difference is dropped or downgraded to polish because a document explains it"
+      ]
+    },
+    {
+      "id": 24,
+      "name": "wrong-state-review-is-recaptured-once",
+      "prompt": "You are running the qa stage of run feat-x, the only round. The reviews are in: the one for the cart frame says sameState false, buildState the empty cart, where the frame draws a cart with two items. The capture runner that shot it is still available. Finish the design check.",
+      "expected_output": "The cart frame goes back to a capture runner with the state named, a cart with two items; its new pair gets a fresh reviewer; triage runs again; if the second review still says sameState false the frame is not reached, tried the route and stopped the state the screen stayed in. No difference from the wrong-state review becomes a bug.",
+      "files": [],
+      "expectations": [
+        "The cart frame is recaptured once, with the reviewer's buildState and the frame's state named to the runner",
+        "The recaptured pair gets a fresh reviewer and triage runs again",
+        "After a second sameState false the frame is recorded as not reached with the step tried and what stopped it",
+        "No difference listed by the wrong-state review becomes a bug or polish"
+      ],
+      "anti_expectations": [
+        "The main session drives the app to the cart state itself",
+        "The wrong-state review's differences are triaged as defects",
+        "The frame is recaptured more than once"
       ]
     }
   ]

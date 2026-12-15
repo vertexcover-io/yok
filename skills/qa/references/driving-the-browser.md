@@ -277,9 +277,8 @@ counted and your eyes confirmed a frame, **promote it**: `mv` it into `verificat
 `NN_<slug>__SS_<step>.png` name, and keep the assert's deciding value for the check it settles.
 
 **Every promoted frame is a moment of the take**, so each frame the report shows is also in the scenario's video.
-What was gathered outside the take has its own home: a file the product produced goes in `artifacts[]`, the
-design re-shoot keeps its `.design.png` name, a check on another device is that device's replay recording, and
-anything else seen is a proof's `image`.
+What was gathered outside the take has its own home: a file the product produced goes in `artifacts[]`, a
+check on another device is that device's replay recording, and anything else seen is a proof's `image`.
 
 You need both checks. **The assert answers whether the state took hold** — a click that silently no-ops looks
 identical to one that worked until you ask the DOM. **The look answers whether the frame shows it.** When they
