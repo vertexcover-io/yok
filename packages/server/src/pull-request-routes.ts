@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { basename, relative, resolve } from "node:path";
-import { renderMarkdown, unwrap } from "@yok/core";
+import { renderHostMarkdown, unwrap } from "@yok/core";
 import type {
   EmitInput,
   Event,
@@ -311,7 +311,7 @@ const dropWrapperReviews = (discussion: PRDiscussion): PRDiscussion => ({
 
 const withHtml = <T extends Readonly<{ body: string }>>(comment: T): WithHtml<T> => ({
   ...comment,
-  html: renderMarkdown(comment.body),
+  html: renderHostMarkdown(comment.body),
 });
 
 const renderDiscussion = (discussion: PRDiscussion): ThreadsBody => ({
@@ -523,7 +523,7 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const found = await findPullRequest(c, deps);
       if (found instanceof Response) return found;
       const pr = unwrap(await found.host.view(found.entry.url));
-      const descriptionHtml = renderMarkdown(pr.body);
+      const descriptionHtml = renderHostMarkdown(pr.body);
       if (!(await isFolder(found.entry.folder))) {
         const shown: PullRequestView = {
           pr,

@@ -39,6 +39,7 @@ export {
   colorFile,
   DOC_STYLES,
   type RepoFiles,
+  renderHostMarkdown,
   renderMarkdown,
   repoFiles,
   resolveRepoPath,

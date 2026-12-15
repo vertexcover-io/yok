@@ -4748,6 +4748,49 @@ describe("PR tab in a browser", () => {
     expect(await range.locator(".card-foot button").textContent()).toBe("Resolve");
   }, 30000);
 
+  test("a review written in GitHub's HTML reads as on GitHub: its pictures are links named by their alt text, its details fold, and no raw tag shows", async () => {
+    const imageRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().startsWith("https://images.example/")) imageRequests.push(request.url());
+    });
+    discussion = {
+      threads: [],
+      comments: [
+        prComment(
+          "IC_X",
+          [
+            '<picture><img alt="Medium" src="https://images.example/medium.svg" align="absmiddle"></picture> **Runs are misreported**',
+            "",
+            "<details><summary>Commands</summary>",
+            "",
+            "Re-review: `@xhawk-ai review again`",
+            "",
+            "</details>",
+            "",
+            '<sub>Reviewed by <a href="https://xhawk.example">XHawk</a></sub>',
+          ].join("\n"),
+          30,
+        ),
+      ],
+      reviews: [],
+    };
+    await openTab("threads");
+    const card = page.locator(".pr-body > .pr-threads .card.thread", {
+      hasText: "Runs are misreported",
+    });
+    await card.waitFor();
+    expect(await card.locator("a", { hasText: "Medium" }).getAttribute("href")).toBe(
+      "https://images.example/medium.svg",
+    );
+    expect(await card.locator("details summary").textContent()).toBe("Commands");
+    expect(await card.locator("sub a", { hasText: "XHawk" }).getAttribute("href")).toBe(
+      "https://xhawk.example",
+    );
+    expect(await card.textContent()).not.toMatch(/<picture|<details|<sub/);
+    expect(await card.locator("img").count()).toBe(0);
+    expect(imageRequests).toEqual([]);
+  }, 30000);
+
   test("SC9209: Refresh reads GitHub again and never polls; after a new head a thread stays under its lines while GitHub calls it current, and moves to Outdated once GitHub says so", async () => {
     const source = threadsOrigin;
     if (source === null) throw new Error("no threads origin");
