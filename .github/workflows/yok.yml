@@ -70,6 +70,8 @@ jobs:
             echo "Ignored: the comment does not start with /yok."
             exit 0
           fi
+          # A pasted secret often ends in a newline, which ends curl's headers early.
+          YOK_TOKEN=$(printf '%s' "${YOK_TOKEN:-}" | tr -d '[:space:]')
           for name in YOK_SERVER_URL YOK_PROJECT YOK_TOKEN; do
             if [ -z "${!name:-}" ]; then
               echo "::error::$name is not set: add it under Settings > Secrets and variables > Actions."
