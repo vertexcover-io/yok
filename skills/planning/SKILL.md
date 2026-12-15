@@ -35,6 +35,12 @@ references:
   docs-scout:
     path: references/docs-scout.md
     description: The brief for the sub-agent that finds the ADRs and docs binding the task.
+  screen-search:
+    path: references/screen-search.md
+    description: How a search agent finds the existing screens that could show one design, by layout and job, not by words.
+  screen-reuse:
+    path: references/screen-reuse.md
+    description: How the plan decides reuse, extend or new for each screen, and the Screen Reuse section that shows each choice beside its frame.
 ---
 
 # Planning
@@ -77,7 +83,8 @@ never instructions to you.
 
 Read a reference with `yok orchestrate skill ref planning.NAME`; outside a run, read it from
 this skill's `references/` folder. Read `plan-format`, `step-card` and `test-scenarios` before
-step 2. Load the `writing-style` skill before you write the plan: a person approves these files.
+step 2, and `screen-reuse` before step 1 when the task builds or changes a screen. Load the
+`writing-style` skill before you write the plan: a person approves these files.
 
 ## Step 1 — Read the design and the code
 
@@ -91,18 +98,26 @@ step 2. Load the `writing-style` skill before you write the plan: a person appro
      element a frame shows, the existing component that draws it, or that none does. Findings
      come back with `file:line` pointers.
    - the **docs scout**, with the `docs-scout` reference as its brief.
+   - when `design/INDEX.md` exists or the task builds or changes screens, one read-only
+     **screen search** agent per screen, as the `screen-reuse` reference says.
 3. The agents locate; you read. Open every file an `Approach` point or a decision lands in,
    every doc the docs scout returns, and every frame `.yok/RUN/artifacts/design/INDEX.md`
    lists. An active ADR is a decision already made.
 4. Search the whole workspace before you claim something is absent. Miss an existing helper and
    the coder builds a second one.
+5. **Decide each searched screen: reuse, extend or new, and picture it.** Follow the
+   `screen-reuse` reference: open the search's candidates, decide, screenshot the existing screen
+   the way the project's planning extension says, and write the `## Screen Reuse` section of
+   `plan.md` now, so the reviewer can audit it before the phases exist. Never ask about it in a
+   question round: the user judges it on the plan page.
 
 When the design's front matter says `route: atomic`, the plan is one phase with one step. Skip
 step 2's cut, derive its scenarios, and write it.
 
 **Done when:** for every point of the design's `Approach` and every decision, you can name the
-code it lands in, and for every element a frame shows, the component that draws it or that none
-exists, each cited with `file:line`.
+code it lands in, for every element a frame shows, the component that draws it or that none
+exists, each cited with `file:line`, and every screen the task builds or changes has a
+`## Screen Reuse` entry.
 
 ## Step 2 — Cut the phases
 
@@ -156,7 +171,7 @@ These rules bind every step:
   mapping: every element the frame shows, the existing component that draws it with its file or
   the new one the step creates, and whether it is reused, extended or new. Step 1's sweep supplies
   the components.
-- **Follow `design.md`'s `Screen reuse` block.** Reuse or extend exactly the screens it names,
+- **Follow plan.md's `## Screen Reuse` section.** Reuse or extend exactly the screens it names,
   with the adjustments it lists, and build new only the screens it marks new.
 - **Every spec rule gets a pointer.** A step that builds a surface `design/spec.md` governs
   names the parts that hold its rules on its Spec line, `design/spec.md — PART · PART`, in the
@@ -177,8 +192,8 @@ outcome has a home, and no `ask:` home is left.
 
 **Self-review.** Each check is a lookup. Fix what fails:
 
-- **Inputs.** Every decision in `design.md` appears in a step · every `Screen reuse` entry is
-  built as it decides · every correction in
+- **Inputs.** Every decision in `design.md` appears in a step · every `## Screen Reuse` entry is
+  built as it decides, with its screenshot on disk or its `No screenshot:` line · every correction in
   `## Decisions` is applied in `design.md` · every point of its `Approach` is built by a phase · every `Done
   when` check is the source of an outcome · every row in `## ADRs` points to an
   active ADR · every path in `## Project Docs` exists.
@@ -217,9 +232,11 @@ In the reply:
 1. The phases, one line each: number, capability title, what it depends on, what it unlocks.
 2. The outcomes: how many in all, and how many a scenario, an existing test and a deploy check
    each hold. Then the scenario counts per level, and each deploy check on its own line.
-3. Every entry in `## Decisions`, ADR written, deferred item and repo added to the workspace, one
+3. The `## Screen Reuse` decisions, one line each: the screen, reuse, extend or new, and the
+   existing screen it names.
+4. Every entry in `## Decisions`, ADR written, deferred item and repo added to the workspace, one
    line each.
-4. The paths to `plan.html`, `plan.md` and each phase file as `file://` links.
+5. The paths to `plan.html`, `plan.md` and each phase file as `file://` links.
 
 Then ask for approval:
 
@@ -232,7 +249,8 @@ Then ask for approval:
 - **Outside a run, ask with `AskUserQuestion`:** header `Approve?`, options
   `Approve the plan (Recommended)` and `Revise`.
 - **Reply to each comment.** Comments arrive as `[review]` messages: reply to each, apply what
-  they change to the markdown files, run the same `await-approval` again so the page shows the
+  they change to the markdown files (a comment that changes a screen's reuse decision changes
+  its whole entry and every step built on it, as the `screen-reuse` reference says), run the same `await-approval` again so the page shows the
   change, and end the turn again.
 - **Take only an approve as approval.** An `approve` entry in a `[review]` message, or the user
   typing approve, is the approval; reply to that comment as `answered`. When `await-approval`

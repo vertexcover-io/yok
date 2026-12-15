@@ -146,6 +146,27 @@ describe("buildPlanPage", () => {
     expect(page.split(wideUri).length - 1).toBe(1);
   });
 
+  test("a Screen Reuse pair of a frame and a screenshot in plan.md is embedded side by side", async () => {
+    const artifacts = tempDir("plan-artifacts");
+    put(
+      artifacts,
+      "plan.md",
+      "# Plan\n\n## Screen Reuse\n\n| Design | Existing |\n|---|---|\n| ![design](design/a.png) | ![existing](design/reuse/b.png) |\n\n![missing](design/reuse/none.png)\n",
+    );
+    put(artifacts, "design/a.png", pngBytes(100, 200));
+    put(artifacts, "design/reuse/b.png", pngBytes(100, 200));
+
+    const page = await build(artifacts);
+
+    expect(page).toContain('<td><img data-img="design/a.png" alt="design"></td>');
+    expect(page).toContain('<td><img data-img="design/reuse/b.png" alt="existing"></td>');
+    expect(page).toContain('<img src="design/reuse/none.png" alt="missing">');
+    expect(Object.keys(scriptJson(page, "plan-images")).toSorted()).toEqual([
+      "design/a.png",
+      "design/reuse/b.png",
+    ]);
+  });
+
   test("an .avif frame, which ticket-fetcher indexes, is embedded under the step that builds to it", async () => {
     const artifacts = tempDir("plan-artifacts");
     put(artifacts, "plan.md", "# Plan\n");

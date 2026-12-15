@@ -21,7 +21,6 @@ Hard caps, on how many things the page says and on how long each is.
 | Diagrams | 1 | about 10 nodes |
 | `Non-goals` | 3 | one line |
 | `Screens` | one per `design/INDEX.md` row | one line |
-| `Screen reuse` entries | one per searched screen | a heading, one reason line, one image row, 5 adjustment lines |
 | `Decisions` | 3 | one line |
 | `Risks` | 3 | one line |
 | `Hard to undo` | 1 | one line |
@@ -75,21 +74,6 @@ flowchart LR
 Fidelity: exact — from AGENTS.md "Design fidelity" (or, where the project sets none: why, from who drew the frames, for which surface and at what size).
 
 - `design/FILE` — what this frame settles for the build: the components and states it draws.
-
-## Screen reuse
-
-### Photo picker: extend `PhotoPickerScreen` *(agent)*
-
-Extend: the picker already does this job for two features, so a single-photo mode costs less
-than a new screen with its own permission flow.
-
-| Design | Existing |
-|---|---|
-| ![design](design/FILE) | ![existing](design/reuse/photo-picker.png) |
-
-- Add: a single-photo mode that hides the grid's multi-select badges.
-- Re-label: the top bar's title per mode.
-- Move: the continue button into the bottom bar.
 
 ## Decisions
 
@@ -154,22 +138,6 @@ What this locks in that every caller will depend on.
     with which controls and what words; how it looks is the product's own style to decide.
 
   Frames from sources that differ get a line each, naming the files it covers.
-- **Screen reuse**: one `###` entry per screen the search covered, in `design/INDEX.md`'s
-  order. The heading names the screen, the decision (reuse, extend or new) and the existing
-  screen it names, tagged like a decision: *(user)* or *(agent)*. These entries are not
-  `Decisions` lines and do not count toward that cap.
-  - The reason is one line that names the deciding cost: the work, the risk to the screen's
-    other users, or a change to its job.
-  - The image row is a two-column table: the design frame (`design/FILE`) on the left, the
-    screenshot (`design/reuse/SCREEN.png`) on the right, paths relative to `design.md`, so the
-    approval page shows them side by side. For a screen with no frame, the left cell holds its
-    one-line description.
-  - With no screenshot, show the frame alone and add the line `No screenshot: REASON`: the
-    project gives no way to run the app, or the screen could not be opened.
-  - The adjustments: up to 5 lines, each starting with what is done to the existing screen:
-    Add, Remove, Move or Re-label. For reuse with nothing to change, one line naming how it is
-    configured. For new, the closest existing screen is shown and the lines start with Copy,
-    naming what the new screen takes from it: a layout, a component, a flow.
 - **Risks**: gaps in the task that bite, not a checklist. Each says what it costs if ignored.
 - **Hard to undo**: the one thing approving commits every caller to: a table other code will
   write to, a contract other callers will depend on, a dependency that stays in the build.
@@ -186,5 +154,5 @@ What this locks in that every caller will depend on.
 - **Working state**: none in this file. The decision tree from step 2 and whatever else the
   stage needs if the session resumes live in `.yok/RUN/design-tree.md`, outside `artifacts/`,
   so the approval viewer never shows them. Deleted at approval.
-- No component table, contract sketches, failure tables, phases or test plans. Those belong to
-  planning.
+- No component table, contract sketches, failure tables, phases or test plans, and no screen
+  reuse decisions. Those belong to planning.

@@ -13,6 +13,7 @@ are the whole record of the plan.
 | a coder | one `phases/phase-N.md`, plus `plan.md` | what it builds, and the scenarios that prove it |
 | `code-review`, spec persona | `design.md` and `plan.md` | the intent to review the diff against |
 | `qa` | `plan.md`, the `## Design Frames` section | the frame and width each screen is checked against |
+| `code-review` | `plan.md`, the `## Screen Reuse` section | which screens the change had to reuse or extend |
 
 ## Contents
 
@@ -37,6 +38,7 @@ stage's `done` fails.
 | `# Phase N: TITLE` and `Depends on:` | the coder | the first two lines of every phase file |
 | scenario ids | tdd | the format in `test-scenarios.md`, unique across the whole plan |
 | the `## Design Frames` heading | implement, qa | exact text |
+| the `## Screen Reuse` heading | code-review | exact text |
 | the `## Test Matrix` heading and its `Outcome`, `Type` and `Home` columns | `done` | exact text |
 | the `ID` and `Expected` columns of a `## Test Scenarios` table | `done` | exact text |
 
@@ -80,6 +82,7 @@ looks up.
 | `## Overview` | always — what the plan builds and for whom, the inputs it builds from (`design.md` and the ticket), and what it adds to them |
 | `## Approach` | always — what gets built, where it sits in the code, and which existing code it reuses, in a few sentences |
 | `## Diagrams and data changes` | the work has a flow, a structure or a state change worth drawing, or it changes stored data — mermaid diagrams, then each table, column, index and migration it adds or changes |
+| `## Screen Reuse` | the task builds or changes a screen — one entry per screen: reuse, extend or new, the frame beside a screenshot of the existing screen, and the adjustments, in the shape `screen-reuse.md` gives |
 | `## Phase Breakdown` | always — one entry per phase, linked to its file, then the digraph |
 | `## Signature index` | a name is defined in one phase and used in another |
 | `## Global constraints` | something binds every phase and is invisible to one built in isolation — fixed values, verbatim copy, platform limits. A value used in one phase belongs in that step. |

@@ -99,8 +99,8 @@ never moves the verdict.
 **Missed reuse and duplication** have no trigger; their size sets the level. A duplicated
 function or helper is **Low**. A change that builds anew a screen, a view, a UI component or
 another sizeable unit (a service, a form, a data flow) the codebase already has and could reuse
-or extend is **Medium**, so it is fixed. One that builds new a screen the approved `design.md`'s
-`Screen reuse` block said to reuse or extend is **High**.
+or extend is **Medium**, so it is fixed. One that builds new a screen the approved `plan.md`'s
+`## Screen Reuse` section said to reuse or extend is **High**.
 
 ## Input
 

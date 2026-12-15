@@ -266,6 +266,14 @@ const pairMappings = (html: string): string =>
     return list === undefined ? whole : `${frames}${list}`;
   });
 
+// An image the markdown shows from artifacts/design/, such as plan.md's Screen Reuse pair of a frame
+// and a screenshot, is embedded like a frame card, so the page needs no file beside it.
+const MARKDOWN_IMAGE = /<img src="(design\/[^"]+)"/g;
+const embedImages = (html: string, page: Page): string =>
+  html.replace(MARKDOWN_IMAGE, (whole, src: string) =>
+    page.frames.has(textOf(src)) ? `<img data-img="${src}"` : whole,
+  );
+
 // The page holds every plan file, so a link to one opens its document here.
 const linkDocs = (html: string): string =>
   html.replace(DOC_LINK, (_whole, doc: string) => `href="#${doc}"`);
@@ -294,7 +302,7 @@ const renderDoc = (doc: Doc, page: Page): string => {
   const label =
     doc.phase === undefined ? "" : `<span class="phase-label">Phase ${doc.phase}</span>`;
   const html = renderMarkdown(withoutSpecLines(doc.markdown), page.repo);
-  const steps = pairMappings(gatherListFrames(decorateSteps(html, page)));
+  const steps = pairMappings(gatherListFrames(decorateSteps(embedImages(html, page), page)));
   const body = addHeadingIds(wrapTables(linkDocs(steps)), doc.id);
   const titled = /^##[ \t]+Design Frames[ \t]*$/im.test(doc.markdown);
   const gallery = doc.phase === undefined && page.rows.size > 0 ? galleryOf(page, titled) : "";

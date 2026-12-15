@@ -16,8 +16,8 @@ Altitude), then the bold label inside it, such as `[Reuse: Missed Reuse]`. A fin
   new. For a screen, view or UI component, look for one with the same layout and job, not the
   same words: a "share with friends" screen can show an "invite your team" design. → call or
   extend what exists, and name it in the finding. Low for a function or helper; Medium for a
-  screen, view, UI component or other sizeable unit; High for a screen `design.md`'s
-  `Screen reuse` block said to reuse or extend.
+  screen, view, UI component or other sizeable unit; High for a screen `plan.md`'s
+  `## Screen Reuse` section said to reuse or extend.
 - **Duplicated Code** — the same logic shape in more than one hunk or file in the change.
   → extract the shared shape, call it from both. Low for a function or helper; Medium when the
   shape is a screen, view, UI component or other sizeable unit.
