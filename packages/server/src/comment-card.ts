@@ -324,7 +324,6 @@ const drawReplyBox = (
   input.value = typed.get(thread.id) ?? "";
   input.disabled = reply.refusal !== null || posting.has(thread.id);
   input.title = reply.refusal ?? "";
-  input.oninput = () => typed.set(thread.id, input.value);
   input.onfocus = () => {
     focusedReply = thread.id;
   };
@@ -337,6 +336,12 @@ const drawReplyBox = (
   send.disabled = input.disabled;
   const error = errorLine();
   error.textContent = sendErrors.get(thread.id) ?? "";
+  // an edited reply is not the one the host refused, so its error goes
+  input.oninput = () => {
+    typed.set(thread.id, input.value);
+    sendErrors.delete(thread.id);
+    error.textContent = "";
+  };
   const form = el("form", "reply-box", el("div", "reply-line", input, send), error);
   form.onsubmit = async (event) => {
     event.preventDefault();
