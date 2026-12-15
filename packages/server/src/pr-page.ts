@@ -579,11 +579,17 @@ const drawToolbar = (
       ? repoPicker(tab, entries)
       : el("span", "doc-path", `#${pr.number} ${pr.branch} → ${pr.base}`);
   const counts = `${files.length} file${files.length === 1 ? "" : "s"} · +${added} −${removed}`;
+  const onGitHub = Object.assign(el("a", "pr-link", "View on GitHub"), {
+    href: pr.url,
+    target: "_blank",
+    rel: "noreferrer",
+  });
   return el(
     "div",
     "pr-bar",
     title,
     el("span", "hint", counts),
+    onGitHub,
     el("span", "spacer"),
     styleButtons(tab),
     tab.threads.toggle,

@@ -272,9 +272,12 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-layout.no-files .pr-files, .pr-layout.no-threads .pr-panel { display: none; }
 .pr-body { overflow: auto; padding: 16px 24px 80px; }
 .pr-desc { display: block; margin-bottom: 14px; }
+.pr-link { font-size: 12.5px; color: var(--accent); white-space: nowrap; }
 .pr-desc summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .doc.pr-desc-body { max-width: none; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); font-size: 14px; }
+/* A PR holds tens of thousands of diff nodes: skipping the off-screen ones keeps typing and scrolling fast. */
 .diffbox { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin-bottom: 14px; overflow: clip;
+  content-visibility: auto; contain-intrinsic-size: auto 600px;
   --diffs-font-family: var(--mono); --diffs-header-font-family: var(--mono); --diffs-font-size: 12.5px;
   --diffs-addition-color-override: var(--ok); --diffs-deletion-color-override: var(--del); --diffs-modified-color-override: var(--accent);
   --diffs-bg-context-override: var(--panel); --diffs-bg-separator-override: var(--panel-2); --diffs-fg-number-override: var(--muted);

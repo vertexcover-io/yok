@@ -4791,6 +4791,19 @@ describe("PR tab in a browser", () => {
     expect(imageRequests).toEqual([]);
   }, 30000);
 
+  test("the PR tab's top bar links to the pull request on GitHub, in a new tab, and follows the repository picked", async () => {
+    const link = page.locator(".pr-bar a", { hasText: "View on GitHub" });
+    await openTab("threads");
+    expect(await link.getAttribute("href")).toBe(THREADS_URL);
+    expect(await link.getAttribute("target")).toBe("_blank");
+    expect(await link.getAttribute("rel")).toBe("noreferrer");
+
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "beta"));
+    await openTab("two");
+    expect(await link.getAttribute("href")).toBe(BETA_URL);
+  }, 30000);
+
   test("SC9209: Refresh reads GitHub again and never polls; after a new head a thread stays under its lines while GitHub calls it current, and moves to Outdated once GitHub says so", async () => {
     const source = threadsOrigin;
     if (source === null) throw new Error("no threads origin");
