@@ -1228,6 +1228,22 @@ describe("viewer in a browser", () => {
     ).toBe(false);
   }, 30000);
 
+  test("SC2: an mp4 artifact opens as a video player with controls on its raw URL, not the no-preview message", async () => {
+    const clip = join(runDir, "artifacts", "clip.mp4");
+    writeFileSync(clip, new Uint8Array([0, 0, 0, 24]));
+    try {
+      await page.goto(`${url}#artifacts/clip.mp4`);
+      await until("document.querySelector('#docHost video') !== null");
+      expect(
+        await evaluate(
+          "(() => { const v = document.querySelector('#docHost video'); return [v.controls, v.getAttribute('src').endsWith('/raw/artifacts/clip.mp4'), document.querySelector('#docHost').textContent.includes('No preview for this file type.')]; })()",
+        ),
+      ).toEqual([true, true, false]);
+    } finally {
+      rmSync(clip, { force: true });
+    }
+  }, 30000);
+
   test("a code block is one wrapped box with diff colors, not a stack of inline chips", async () => {
     await page.setViewportSize({ width: 1000, height: 800 });
     await page.goto(`${url}#artifacts/code.md`);

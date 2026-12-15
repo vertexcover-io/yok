@@ -395,6 +395,37 @@ describe("viewer routes", () => {
     expect([e.html, e.text, e.raw]).toEqual([undefined, undefined, undefined]);
   });
 
+  test("SC1: mp4 and webm artifacts are typed video and the mp4 streams a 206 byte range as video/mp4", async () => {
+    const { app, get, runDir } = await setup();
+    put(runDir, "artifacts/v.mp4", new Uint8Array([0, 0, 0, 24, 102, 116]));
+    put(runDir, "artifacts/w.webm", new Uint8Array([26, 69]));
+    put(runDir, "artifacts/d.png", new Uint8Array([137, 80]));
+    put(runDir, "artifacts/e.bin", new Uint8Array([0]));
+
+    const list = (await (await get("/runs/r-named/files")).json()) as {
+      files: { path: string; type: string }[];
+    };
+    const video = (await (await get("/runs/r-named/file?path=artifacts/v.mp4")).json()) as {
+      raw: string;
+    };
+
+    expect(list.files.map((f) => [f.path, f.type])).toEqual([
+      ["artifacts/d.png", "image"],
+      ["artifacts/e.bin", "binary"],
+      ["artifacts/v.mp4", "video"],
+      ["artifacts/w.webm", "video"],
+    ]);
+    expect(video.raw).toBe("/runs/r-named/raw/artifacts/v.mp4");
+    // Byte ranges come from Bun.serve answering a file body, which app.request skips.
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
+    const range = await fetch(`http://localhost:${server.port}${video.raw}`, {
+      headers: { range: "bytes=0-1" },
+    }).finally(() => server.stop(true));
+    expect(range.status).toBe(206);
+    expect(range.headers.get("content-type")).toBe("video/mp4");
+    expect((await range.arrayBuffer()).byteLength).toBe(2);
+  });
+
   test("an image in design.md loads from the run's artifacts, so the design frame and the existing screen show side by side", async () => {
     const { get, runDir } = await setup();
     put(

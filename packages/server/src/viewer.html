@@ -94,7 +94,7 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 .code-view span { display: block; white-space: pre; padding-right: 16px; }
 .code-view span::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 3.2em; margin-right: 14px; text-align: right; color: var(--muted); opacity: .6; }
 .img-view { margin: 28px 24px 80px; display: grid; gap: 8px; justify-items: start; }
-.img-view img { border: 1px solid var(--line); border-radius: 10px; max-width: 100%; }
+.img-view img, .img-view video { border: 1px solid var(--line); border-radius: 10px; max-width: 100%; }
 .empty-state { max-width: 520px; margin: 12vh auto 0; padding: 0 24px; display: flex; flex-direction: column; gap: 14px; }
 .empty-state h2 { font-size: 20px; margin: 0; text-wrap: balance; }
 .empty-state p { margin: 0; color: var(--muted); }
@@ -1090,6 +1090,15 @@ function docView(reply) {
     img.src = reply.raw;
     img.alt = base(reply.path);
     box.append(img);
+    return box;
+  }
+  if (reply.type === "video") {
+    const box = el("div", "img-view");
+    const video = el("video");
+    video.src = reply.raw;
+    video.controls = true;
+    video.preload = "metadata";
+    box.append(video);
     return box;
   }
   if (reply.type === "text") {
