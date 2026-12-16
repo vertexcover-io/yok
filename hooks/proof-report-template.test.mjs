@@ -91,10 +91,10 @@ test("the design scaffold demonstrates every documented field of a frame, a bug,
     "bugs",
   ]);
   assert.deepEqual(Object.keys(d.frames[1]), ["frame", "screen", "status", "tried", "stopped"]);
-  assert.deepEqual(Object.keys(d.bugs[0]), ["id", "summary", "trigger", "hint", "frames"]);
+  assert.deepEqual(Object.keys(d.bugs[0]), ["id", "summary", "trigger", "hint", "frames", "covers"]);
   assert.deepEqual(Object.keys(d.polish[0]), ["screen", "items"]);
-  assert.deepEqual(Object.keys(d.approved[0]), ["frame", "text", "approvedBy"]);
-  for (const key of ["f.pair", "f.frame", "f.screen", "f.bugs", "f.stopped", "DESIGN.polish", "DESIGN.approved"])
+  assert.deepEqual(Object.keys(d.approved[0]), ["frame", "text", "approvedBy", "differences"]);
+  for (const key of ["f.pair", "f.frame", "f.screen", "f.bugs", "DESIGN.bugs", "f.stopped", "DESIGN.polish", "DESIGN.approved"])
     assert.ok(TEMPLATE.includes(key), key);
 });
 

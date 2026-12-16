@@ -10,7 +10,6 @@ import {
   planFrames,
   QaOutputSchema,
   ReviewSchema,
-  specFrames,
 } from "./qa.ts";
 import { parseReportData } from "./report-media.ts";
 
@@ -175,13 +174,6 @@ describe("the frame list", () => {
       planFrames(PLAN),
     );
   });
-
-  test("specFrames reads every frames: entry of a spec.yaml, inline or in block form, as a design/ path with its width", () => {
-    expect(specFrames(SPEC)).toEqual([
-      { frame: "design/screens/001-Home.png", width: "375" },
-      { frame: "design/screens/002-Home-Menu.png", width: "375" },
-    ]);
-  });
 });
 
 const review = (...severities: readonly string[]) =>
@@ -220,7 +212,9 @@ const designBug = {
   trigger: "open the home route",
   hint: "use the title text style",
   frames: ["design/a.png"],
+  covers: [{ frame: "design/a.png", differences: ["d1"] }],
 };
+const failWithBug = { status: "FAIL", bugs: [{ id: "D1" }] };
 const designCheck = (frames: readonly unknown[], more: Record<string, unknown> = {}) => ({
   round: 1,
   fidelity: "approximate",
@@ -239,7 +233,12 @@ describe("DesignCheckSchema and ReviewSchema", () => {
         bugs: [designBug],
         polish: [{ screen: "Home", items: ["The chevron sits 4 pt lower."] }],
         approved: [
-          { frame: "design/a.png", text: "no badge", approvedBy: "ticket: drop the badge" },
+          {
+            frame: "design/a.png",
+            text: "no badge",
+            approvedBy: "ticket: drop the badge",
+            differences: ["d2"],
+          },
         ],
       },
     );
@@ -264,6 +263,24 @@ describe("DesignCheckSchema and ReviewSchema", () => {
 
     expect(DesignCheckSchema.safeParse(noFrames).success).toBe(false);
     expect(DesignCheckSchema.safeParse(twice).success).toBe(false);
+  });
+
+  test("a frame listed twice, or a bug covering a frame it does not name, is rejected", () => {
+    const twice = designCheck([reviewed("design/a.png"), notReached("design/a.png")]);
+    const elsewhere = designCheck([reviewed("design/a.png")], {
+      bugs: [{ ...designBug, covers: [{ frame: "design/b.png", differences: ["d1"] }] }],
+    });
+
+    expect(DesignCheckSchema.safeParse(twice).success).toBe(false);
+    expect(DesignCheckSchema.safeParse(elsewhere).success).toBe(false);
+  });
+
+  test("a review that gives two differences one id is rejected, since a bug covers them by id", () => {
+    const difference = { id: "d1", severity: "defect" };
+
+    expect(
+      ReviewSchema.safeParse({ sameState: true, differences: [difference, difference] }).success,
+    ).toBe(false);
   });
 
   test("a review carries sameState and a severity per difference, and nothing a reviewer did not write", () => {
@@ -431,7 +448,7 @@ describe("checkDesignCoverage", () => {
     ).toEqual({ pass: true, findings: [] });
   });
 
-  test("a not-reached frame names the step tried and what stopped it; a FAIL carries it, a PASS is rejected, and a PARTIAL needs a gap whose req is the frame", async () => {
+  test("a not-reached frame names the step tried and what stopped it; a PASS is rejected, and a PARTIAL or a FAIL needs a gap whose req is the frame", async () => {
     const check = designCheck([reviewed("design/a.png"), notReached("design/b.png")]);
     const dir = artifactsWith({ plan: PLAN, check });
     const withGap = {
@@ -443,7 +460,11 @@ describe("checkDesignCoverage", () => {
       gaps: [{ scenario: "03", req: "R9", mechanism: "no sandbox" }],
     };
 
-    expect(await verifyRound(dir, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+    expect(await messagesOf(verifyRound(dir, { status: "FAIL" }))).toContain("design/b.png");
+    expect(await verifyRound(dir, { ...withGap, status: "FAIL" })).toEqual({
+      pass: true,
+      findings: [],
+    });
     expect(await messagesOf(verifyRound(dir, { status: "PASS" }))).toContain("PARTIAL");
     expect(await verifyRound(dir, withGap)).toEqual({ pass: true, findings: [] });
     expect(await messagesOf(verifyRound(dir, otherGap))).toContain("design/b.png");
@@ -486,7 +507,7 @@ describe("checkDesignCoverage", () => {
     );
   });
 
-  test("a review that lists a defect on a frame no bug and no approval names fails; a bug naming the frame, or a quoted approval, passes", async () => {
+  test("a review that lists a defect no bug and no approval covers fails; a bug covering its id, or a quoted approval, passes", async () => {
     const defect = review("defect", "polish");
     const unhandled = artifactsWith({
       plan: PLAN,
@@ -502,15 +523,42 @@ describe("checkDesignCoverage", () => {
       plan: PLAN,
       check: designCheck(bothReviewed, {
         approved: [
-          { frame: "design/a.png", text: "no badge", approvedBy: "ticket line 4: drop the badge" },
+          {
+            frame: "design/a.png",
+            text: "no badge",
+            approvedBy: "ticket line 4: drop the badge",
+            differences: ["d1"],
+          },
         ],
       }),
       review: defect,
     });
 
     expect(await messagesOf(verifyRound(unhandled, { status: "FAIL" }))).toContain("design/a.png");
-    expect(await verifyRound(asBug, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+    expect(await verifyRound(asBug, failWithBug)).toEqual({ pass: true, findings: [] });
     expect(await verifyRound(asApproved, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+  });
+
+  test("one bug on a frame does not answer for the frame's other defects: each uncovered id is named", async () => {
+    const dir = artifactsWith({
+      plan: PLAN,
+      check: designCheck(bothReviewed, { bugs: [designBug] }),
+      review: review("defect", "defect", "polish", "defect"),
+    });
+
+    expect(await messagesOf(verifyRound(dir, failWithBug))).toContain("defect(s) d2, d4,");
+  });
+
+  test("a FAIL whose bugs[] leaves out a design bug fails naming it, so the fix stage receives it", async () => {
+    const dir = artifactsWith({
+      plan: PLAN,
+      check: designCheck(bothReviewed, { bugs: [designBug] }),
+      review: review("defect"),
+    });
+
+    const result = verifyRound(dir, { status: "FAIL", bugs: [{ id: "03" }] });
+
+    expect(await messagesOf(result)).toContain("bugs[] has no D1");
   });
 
   test("a design check with a bug makes the round FAIL: a PASS or PARTIAL carrying one is rejected", async () => {
@@ -521,18 +569,24 @@ describe("checkDesignCoverage", () => {
     });
 
     expect(await messagesOf(verifyRound(dir, { status: "PASS" }))).toContain("FAIL");
-    expect(await verifyRound(dir, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+    expect(await verifyRound(dir, failWithBug)).toEqual({ pass: true, findings: [] });
   });
 
-  test("a PASS whose report's design block does not carry the design check's frames fails", async () => {
+  test("a PASS whose report's design block is not the whole design check fails, even with the same frames", async () => {
     const check = designCheck(bothReviewed);
     const dir = artifactsWith({
       plan: PLAN,
       check,
       report: islandOf({ coverage: COVERAGE, design: designCheck([reviewed("design/a.png")]) }),
     });
+    const noPolish = artifactsWith({
+      plan: PLAN,
+      check: designCheck(bothReviewed, { polish: [{ screen: "Home", items: ["4 pt lower"] }] }),
+      report: islandOf({ coverage: COVERAGE, design: check }),
+    });
 
     expect(await messagesOf(verifyRound(dir))).toContain("design block");
+    expect(await messagesOf(verifyRound(noPolish))).toContain("design block");
   });
 
   test("with no plan the frames come from design/INDEX.md, and with neither from spec.yaml", async () => {
