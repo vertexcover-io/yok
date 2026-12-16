@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
-import { indexedFrames, type RunRef, runDirOf } from "@yok/sdk";
+import { indexedFrames, planFrameTable, type RunRef, runDirOf } from "@yok/sdk";
 import { colorFile, DOC_STYLES, type RepoFiles, renderMarkdown, repoFiles } from "./markdown.ts";
 import TEMPLATE_IMPORT from "./plan-page.html" with { type: "text" };
 import { isInsideDir } from "./workflow/done.ts";
@@ -23,6 +23,8 @@ type FrameFile = Readonly<{ frame: string; file: string; size: number }>;
 type Page = Readonly<{
   repo: RepoFiles;
   rows: ReadonlyMap<string, IndexRow>;
+  // where the rows come from, as the gallery's intro names it
+  rowSource: string;
   frames: ReadonlyMap<string, Frame>;
   tooBig: ReadonlySet<string>;
 }>;
@@ -152,6 +154,11 @@ const readIndexRows = (index: string): ReadonlyMap<string, IndexRow> =>
         ? []
         : [[frame, { screen: cells[1] ?? "", truth: cells[5] ?? "" }]];
     }),
+  );
+
+const planRows = (plan: string): ReadonlyMap<string, IndexRow> =>
+  new Map(
+    (planFrameTable(plan)?.rows ?? []).map(({ frame, screen }) => [frame, { screen, truth: "" }]),
   );
 
 const frameCard = (frame: string, page: Page): string => {
@@ -294,7 +301,7 @@ const addHeadingIds = (html: string, prefix: string): string =>
 const galleryOf = (page: Page, titled: boolean): string => {
   const cards = [...page.rows.keys()].map((frame) => frameCard(frame, page)).join("");
   const heading = titled ? "" : `<h2 id="plan-design-frames">Design Frames</h2>`;
-  return `${heading}<p>Every frame in <code>design/INDEX.md</code>. A step that builds to a frame shows it again under that step.</p><div class="gallery">${cards}</div>`;
+  return `${heading}<p>Every frame in ${page.rowSource}. A step that builds to a frame shows it again under that step.</p><div class="gallery">${cards}</div>`;
 };
 
 const renderDoc = (doc: Doc, page: Page): string => {
@@ -349,7 +356,11 @@ export const buildPlanPage = async (artifactsDir: string, repo: RepoFiles): Prom
   const docs = await readDocs(artifactsDir);
   const index = (await readArtifact(artifactsDir, "design/INDEX.md")) ?? "";
   const named = docs.flatMap((doc) => doc.markdown.match(FRAME_PATH) ?? []);
-  const wanted = [...new Set([...indexedFrames(index).map((row) => row.frame), ...named])];
+  const indexRows = readIndexRows(index);
+  const rows = indexRows.size > 0 ? indexRows : planRows(docs[0].markdown);
+  const wanted = [
+    ...new Set([...indexedFrames(index).map((row) => row.frame), ...rows.keys(), ...named]),
+  ];
   const located = await Promise.all(wanted.map((f) => locateFrame(artifactsDir, f)));
   const found = located.filter((f) => f !== undefined);
   // Only the frames that fit are read, so memory stays within the budget however many a plan names.
@@ -357,7 +368,9 @@ export const buildPlanPage = async (artifactsDir: string, repo: RepoFiles): Prom
   const frames = new Map(await Promise.all(kept.map(loadFrame)));
   const page: Page = {
     repo,
-    rows: readIndexRows(index),
+    rows,
+    rowSource:
+      indexRows.size > 0 ? "<code>design/INDEX.md</code>" : "the plan's Design Frames table",
     frames,
     tooBig: new Set(found.filter((f) => !kept.includes(f)).map((f) => f.frame)),
   };

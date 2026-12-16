@@ -326,6 +326,27 @@ describe("buildPlanPage", () => {
     );
   });
 
+  test("with no design/INDEX.md, the gallery shows one card per row of the plan's Design Frames table", async () => {
+    const artifacts = tempDir("plan-no-index");
+    put(artifacts, "design/screens/a.png", pngBytes(375, 812));
+    put(artifacts, "design/screens/b.png", pngBytes(375, 812));
+    put(
+      artifacts,
+      "plan.md",
+      "# Plan\n\n## Design Frames\n\n| Screen | File | Width | Route |\n|---|---|---|---|\n| Home | design/screens/a.png | 375 | Launch. |\n| Menu | design/screens/b.png | 375 | Tap the menu. |\n",
+    );
+
+    const page = await build(artifacts);
+
+    const gallery = /<div class="gallery">([\s\S]*?)<\/div>/.exec(page)?.[1] ?? "";
+    expect([...gallery.matchAll(/data-img="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      "design/screens/a.png",
+      "design/screens/b.png",
+    ]);
+    expect(gallery).toContain('<span class="frame-screen">Menu</span>');
+    expect(page).not.toContain("Every frame in <code>design/INDEX.md</code>");
+  });
+
   test("a phase keeps its own number when a revision left a gap, with no count beside it", async () => {
     const artifacts = tempDir("plan-gap");
     put(artifacts, "plan.md", "# Plan\n");
