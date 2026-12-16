@@ -79,6 +79,19 @@ describe("seed-defect", () => {
     ).toBeGreaterThanOrEqual(8);
   });
 
+  test("a kind that shows nowhere gives way to one that does, so every draw plants a defect", () => {
+    // grey stays itself when its channels swap, so recolour never shows on this picture
+    const grey = {
+      ...picture,
+      rgb: picture.rgb.map((_, i) => (Math.floor(i / 3) * 37) % 256),
+    };
+    const drawn = Array.from({ length: 20 }, (_, seed) => drawDefect(grey, randomFrom(seed)));
+
+    expect(drawn.every((planted) => planted !== undefined && planted.kind !== "recolour")).toBe(
+      true,
+    );
+  });
+
   test("a picture with nothing on it has nowhere to plant a defect", () => {
     const blank = { width: 40, height: 28, rgb: new Uint8Array(40 * 28 * 3) };
 

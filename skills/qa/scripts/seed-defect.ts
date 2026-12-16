@@ -113,15 +113,18 @@ const cells = (picture: Picture): readonly Region[] => {
 export type Planted = { readonly kind: Kind; readonly region: Region; readonly picture: Picture };
 
 // One change a person could see, drawn at random: the kind first, then the first region, in a
-// random order, where that kind of change shows. Undefined where no region shows it.
+// random order, where that kind of change shows. A kind no region shows gives way to the next.
+// Undefined where no region shows any kind.
 export const drawDefect = (picture: Picture, random: () => number): Planted | undefined => {
-  const kind = KINDS[Math.floor(random() * KINDS.length)] ?? "remove";
+  const first = Math.floor(random() * KINDS.length);
   const shuffled = cells(picture)
     .map((region) => ({ region, order: random() }))
     .toSorted((a, b) => a.order - b.order);
-  for (const { region } of shuffled) {
-    const changed = plant(picture, region, kind);
-    if (changeIn(picture, changed, region) >= VISIBLE) return { kind, region, picture: changed };
+  for (const kind of [...KINDS.slice(first), ...KINDS.slice(0, first)]) {
+    for (const { region } of shuffled) {
+      const changed = plant(picture, region, kind);
+      if (changeIn(picture, changed, region) >= VISIBLE) return { kind, region, picture: changed };
+    }
   }
   return undefined;
 };
@@ -196,11 +199,16 @@ const main = (argv: readonly string[]): number => {
   }
   const seed = flag(argv, "--seed", Date.now() % 1_000_000);
   const random = randomFrom(seed);
-  const planted = Array.from({ length: flag(argv, "--count", 4) }, () =>
-    drawDefect(design, random),
+  const count = flag(argv, "--count", 4);
+  const planted = Array.from({ length: count }, () => drawDefect(design, random)).filter(
+    (drawn) => drawn !== undefined,
   );
+  if (planted.length < count) {
+    console.error(`no region of ${designPath} shows a planted change: use a frame with more on it`);
+    return 2;
+  }
   const cases = [
-    ...planted.filter((drawn) => drawn !== undefined),
+    ...planted,
     ...Array.from({ length: flag(argv, "--controls", 1) }, () => undefined),
   ]
     .map((drawn) => ({ drawn, order: random() }))
