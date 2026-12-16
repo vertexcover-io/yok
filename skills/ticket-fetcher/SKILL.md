@@ -73,6 +73,12 @@ this skill and the provider's reference list.
 1. **Decide what the request is.** It is a ticket request when it holds a tracker URL (such as
    `linear.app/...` or `app.asana.com/...`), an issue key like `ENG-123`, or asks to work on a
    ticket. Otherwise it is a plain task: reply `{ "task": REQUEST }` with no artifact, and stop.
+   One exception: when a plain task names a local `.zip` file that exists, it may be a Figma
+   export. Run the `design` script with `design - .yok/RUN/artifacts/design --export PATH`, one
+   `--export` per zip. When it prints an `index`, register the `design-refs` artifact as step 9
+   says and end the task with `Files: .yok/RUN/artifacts/design/INDEX.md`. When it fails
+   because a zip is no Figma export, leave that zip out and run it again; with none left, reply
+   the plain task.
    A `Pull request: URL` or `Asked in URL` line names the pull request a comment started the
    run from, not a ticket: decide from the rest of the request, and when the request is a ticket,
    end the task with those lines unchanged so the later stages still see them.
@@ -102,6 +108,9 @@ this skill and the provider's reference list.
    `design .yok/RUN/artifacts/ticket .yok/RUN/artifacts/design`. It moves the ticket's design
    files into the design folder, so each exists once, indexes them in `INDEX.md`, and prints
    `{ index, mockups, figma, spec }`. Running it again finds the moved files where they are.
+   An attached zip that is a Figma export from the "Export designs for yok" plugin is unpacked
+   into `design/figma-ZIPNAME/`, and each of its screens gets an index row with its name and
+   width; the zip itself stays in the ticket folder.
    When `index` is null, go to step 9.
 8. **Shoot what the script cannot move.** Save each as a PNG in the design folder:
    - each HTML mockup in `mockups`: one PNG per screen or state it shows, shot with

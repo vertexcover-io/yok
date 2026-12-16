@@ -16,6 +16,7 @@ import { basename, join, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { NonEmptyStringSchema, readProjectEnv } from "@yok/sdk";
 import * as z from "zod";
+import { type FigmaExport, readFigmaExport, unpackFigmaExport } from "./figma-export.ts";
 
 // Backticks, pipes and control characters would break the design index's table row.
 export const SafeFilenameSchema = NonEmptyStringSchema.refine(
@@ -332,14 +333,51 @@ const mockupPlacements = async ({
   };
 };
 
-export const writeDesignIndex = async (
+const isZip = (asset: Downloaded): boolean =>
+  /\.zip$/i.test(asset.path) || /^application\/(x-)?zip(-compressed)?$/.test(asset.mimeType);
+
+type NamedExport = Readonly<{ zip: string; exported: FigmaExport }>;
+
+// The Figma exports among the ticket's zips, and each zip the request named, which must be one.
+const findExports = async (
   ticketDir: string,
+  zips: readonly Downloaded[],
+  named: readonly string[],
+): Promise<readonly NamedExport[]> => {
+  const attached = await Promise.all(
+    zips.map(async (a) => {
+      const exported = await readFigmaExport(join(ticketDir, a.path));
+      return exported === null ? [] : [{ zip: a.path, exported }];
+    }),
+  );
+  const given = await Promise.all(
+    named.map(async (path) => {
+      const exported = await readFigmaExport(path);
+      if (exported === null)
+        throw new Error(`${path} is no Figma export: it has no yok-figma-export manifest.json`);
+      return { zip: basename(path), exported };
+    }),
+  );
+  return [...attached.flat(), ...given];
+};
+
+const NO_TICKET: Pick<Ticket, "assets" | "references"> = { assets: [], references: [] };
+
+// ticketDir is null when the request named no ticket; `exports` are Figma export zips the
+// request named by path.
+export const writeDesignIndex = async (
+  ticketDir: string | null,
   designDir: string,
   unavailable: readonly string[],
+  exports: readonly string[] = [],
 ): Promise<DesignIndex> => {
-  const ticket = await readTicketFile(join(ticketDir, "ticket.json"));
+  const ticket =
+    ticketDir === null ? NO_TICKET : await readTicketFile(join(ticketDir, "ticket.json"));
   if (typeof ticket === "string") throw new Error(ticket);
   const files = ticket.assets.filter((a): a is Downloaded => a.status === "downloaded");
+  // With no ticket there are no ticket files, so nothing is joined onto this.
+  const fromDir = ticketDir ?? "";
+  const figmaExports = await findExports(fromDir, files.filter(isZip), exports);
   const ofKind = (kind: DesignKind) => files.filter((a) => classifyAsset(a) === kind);
   const [images, pages, specs] = [ofKind("image"), ofKind("html-mockup"), ofKind("spec-doc")];
   const missing = [
@@ -351,7 +389,9 @@ export const writeDesignIndex = async (
     ...unavailable.map(inline),
   ];
   const figma = ticket.references.map((r) => r.url).filter(isFigma);
-  const empty = [images, pages, specs, missing, figma].every((list) => list.length === 0);
+  const empty = [images, pages, specs, missing, figma, figmaExports].every(
+    (list) => list.length === 0,
+  );
   if (empty && !(await exists(designDir))) {
     return { index: null, mockups: [], figma: [], spec: null };
   }
@@ -359,19 +399,22 @@ export const writeDesignIndex = async (
   await mkdir(designDir, { recursive: true });
   const slugs = pages.map((a) => stripExtension(a.path));
   const mockups = await Promise.all(
-    pages.map((page) => mockupPlacements({ ticketDir, designDir, page, files })),
+    pages.map((page) => mockupPlacements({ ticketDir: fromDir, designDir, page, files })),
   );
   const linked = new Set(mockups.flatMap((m) => m.linked));
   const standalone = images.filter((a) => !linked.has(a.path));
   const placements = [
-    ...standalone.map((a) => ({ from: join(ticketDir, a.path), to: join(designDir, a.path) })),
+    ...standalone.map((a) => ({
+      from: join(fromDir, a.path),
+      to: join(designDir, a.path),
+    })),
     ...mockups.flatMap((m) => m.placements),
   ];
   await Promise.all(placements.map(place));
   await Promise.all(placements.map((p) => rm(p.from, { force: true })));
   const specTexts = await Promise.all(
     specs.map(
-      async (a) => `## ${inline(a.name)}\n\n${await readFile(join(ticketDir, a.path), "utf8")}`,
+      async (a) => `## ${inline(a.name)}\n\n${await readFile(join(fromDir, a.path), "utf8")}`,
     ),
   );
   const spec = specTexts.length === 0 ? null : join(designDir, "spec.md");
@@ -387,6 +430,24 @@ export const writeDesignIndex = async (
       return `|  | \`design/${f}\` | ${width} | ${describeSource(f, files, slugs)} |  |`;
     }),
   );
+  // An export's zip stays in the ticket folder; each run unpacks it again, the same way.
+  const unpacked = await Promise.all(
+    figmaExports.map(async ({ zip, exported }) => ({
+      zip,
+      folder: exported.folder,
+      screens: await unpackFigmaExport(exported, designDir),
+    })),
+  );
+  const exportRows = unpacked.flatMap(({ zip, screens }) =>
+    screens.map(
+      (s) =>
+        `| ${inline(s.name)} | \`design/${s.file}\` | ${s.width} | Figma export \`${inline(zip)}\` |  |`,
+    ),
+  );
+  const exportNotes = unpacked.map(
+    ({ folder }) =>
+      `Figma export: \`design/${folder}/\`. Its \`manifest.json\` lists the screens; \`nodes/ID.json\` is each screen's layer tree; \`styles.json\`, \`variables.json\`, \`components.json\`, \`notes.json\` and \`links.json\` hold the styles, variables, components, designer notes and prototype links the screens use.`,
+  );
   const index = join(designDir, "INDEX.md");
   await writeFile(
     index,
@@ -396,6 +457,8 @@ export const writeDesignIndex = async (
       "| Screen | Local file | Width | Source | Source of truth for |",
       "|---|---|---|---|---|",
       ...rows,
+      ...exportRows,
+      ...(exportNotes.length === 0 ? [] : ["", ...exportNotes]),
       ...(spec === null ? [] : ["", "Spec: `design/spec.md`"]),
       ...(missing.length === 0 ? [] : ["", "## Unavailable", "", ...missing.map((m) => `- ${m}`)]),
       "",
@@ -536,13 +599,16 @@ export const runProviderCli = async (
 };
 
 const USAGE =
-  "usage: ticket.ts validate DIR | ticket.ts design TICKET_DIR DESIGN_DIR [--unavailable TEXT]...";
+  "usage: ticket.ts validate DIR | ticket.ts design TICKET_DIR|- DESIGN_DIR [--unavailable TEXT]... [--export ZIP]...";
 
 const runDesign = async (argv: readonly string[]): Promise<void> => {
   const { values, positionals } = parseArgs({
     args: [...argv],
     allowPositionals: true,
-    options: { unavailable: { type: "string", multiple: true } },
+    options: {
+      unavailable: { type: "string", multiple: true },
+      export: { type: "string", multiple: true },
+    },
   });
   const [ticketDir, designDir] = positionals;
   if (ticketDir === undefined || designDir === undefined) {
@@ -551,7 +617,13 @@ const runDesign = async (argv: readonly string[]): Promise<void> => {
     return;
   }
   try {
-    const index = await writeDesignIndex(ticketDir, designDir, values.unavailable ?? []);
+    // "-" names no ticket: a plain request whose only designs are the exports it names.
+    const index = await writeDesignIndex(
+      ticketDir === "-" ? null : ticketDir,
+      designDir,
+      values.unavailable ?? [],
+      values.export ?? [],
+    );
     console.log(JSON.stringify(index));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
