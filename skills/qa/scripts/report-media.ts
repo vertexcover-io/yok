@@ -656,6 +656,11 @@ export function buildScenarios(dir: string): readonly ScenarioResult[] {
 // slow the simulators they film.
 const LOCK_NAME = ".report-media.lock";
 const LOCK_POLL_MS = 250;
+// A holder writes its process id as it takes the lock, so one with none this old was killed first.
+const UNWRITTEN_LOCK_MS = 5_000;
+// Far longer than a folder of recordings takes: past it the holder is stuck, or its process id
+// now belongs to another program.
+const MAX_LOCK_MS = 60 * 60_000;
 
 const isRunning = (pid: number): boolean => {
   try {
@@ -676,10 +681,25 @@ const takeLock = (lock: string): boolean => {
   }
 };
 
-/** Removes the lock of a process that was killed. An empty one is still being written. */
+const lockAge = (lock: string): number => {
+  const stat = statSync(lock, { throwIfNoEntry: false });
+  return stat === undefined ? 0 : Date.now() - stat.mtimeMs;
+};
+
+/** Removes the lock of a process that was killed, and throws on one held past MAX_LOCK_MS. */
 function dropDeadLock(lock: string): void {
-  const holder = Number(existsSync(lock) ? readHolder(lock) : "");
-  if (holder > 0 && !isRunning(holder)) rmSync(lock, { force: true });
+  const age = lockAge(lock);
+  const holder = Number(readHolder(lock));
+  const dead = holder > 0 ? !isRunning(holder) : age > UNWRITTEN_LOCK_MS;
+  if (dead) {
+    rmSync(lock, { force: true });
+    return;
+  }
+  if (age > MAX_LOCK_MS) {
+    throw new Error(
+      `${lock} has been held by process ${holder} for over ${MAX_LOCK_MS / 60_000} minutes: stop that process if it is stuck, delete the file, and run this again`,
+    );
+  }
 }
 
 const readHolder = (lock: string): string => {
