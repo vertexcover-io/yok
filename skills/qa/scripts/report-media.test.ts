@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -662,6 +663,39 @@ test("a lock left by a killed process does not hold up the next run", { skip: ne
 
   assert.equal(run(dir).status, 0);
   assert.equal(existsSync(join(dir, ".report-media.lock")), false);
+});
+
+test("a lock whose process was killed before it wrote its id does not hold up the next run", {
+  skip: needsFfmpeg,
+}, () => {
+  for (const content of ["", "garbled"]) {
+    const dir = sandbox("empty-lock");
+    heavyRecording(dir, "01_heavy.mp4");
+    const lock = join(dir, ".report-media.lock");
+    writeFileSync(lock, content);
+    const minuteAgo = new Date(Date.now() - 60_000);
+    utimesSync(lock, minuteAgo, minuteAgo);
+
+    assert.equal(run(dir).status, 0);
+    assert.equal(existsSync(lock), false);
+  }
+});
+
+test("a lock a live process has held for hours ends the run with its name, and is left in place", {
+  skip: needsFfmpeg,
+}, () => {
+  const dir = sandbox("stuck-lock");
+  heavyRecording(dir, "01_heavy.mp4");
+  const lock = join(dir, ".report-media.lock");
+  writeFileSync(lock, String(process.pid));
+  const hoursAgo = new Date(Date.now() - 3 * 60 * 60_000);
+  utimesSync(lock, hoursAgo, hoursAgo);
+
+  const r = run(dir);
+
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, new RegExp(`held by process ${process.pid} `));
+  assert.equal(existsSync(lock), true);
 });
 
 test("--background on a recording that is not there exits 2", () => {
