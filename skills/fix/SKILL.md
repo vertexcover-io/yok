@@ -75,9 +75,9 @@ sub-agents below start from here, since a sub-agent cannot start one.
 - **A `qa` item about how a screen looks closes on the screen**: its test proves the wiring, not
   the picture. After its commit, bring the stack up again so the screen runs the new code, as the
   qa skill's `stack-up` reference says. Then for each frame the item names:
-  1. Reach the state the frame draws: replay the capture script qa saved for it, at the path the
-     item or qa's results under `.yok/RUN/artifacts/verification/` give; without one, follow the
-     frame's Route in plan.md's `## Design Frames`. Shoot the screen at the frame's width, as the
+  1. Reach the state the frame draws: replay the capture script qa saved for it,
+     `.yok/RUN/qa/routes/FRAME.json`, where FRAME is the frame file's name without its folder and
+     extension; without one, follow the frame's Route in plan.md's `## Design Frames`. Shoot the screen at the frame's width, as the
      qa skill's `visual-verification` reference says.
   2. Run the qa skill's `design-pair` script on the frame and the shot
      (`yok orchestrate skill ref --path qa.design-pair`; standalone, `scripts/design-pair.ts` in
@@ -90,10 +90,11 @@ sub-agents below start from here, since a sub-agent cannot start one.
      path for its answer. Nothing else: a reviewer told what to look for finds that.
 
   The item is `closed` when the review lists nothing about the element the item names and nothing
-  qa's review of that frame (`NN_SLUG.review.json` under `verification/`) did not list. Otherwise
-  keep working on it, or leave it with what the review listed and revert its commits as step 3
-  does. Items on one screen share one shoot and one review, taken after the last of them. Every
-  other item is unchanged by this.
+  qa's review of that frame (`.yok/RUN/artifacts/verification/design/FRAME.review.json`) did not
+  list. Otherwise keep working on it, or leave it with what the review listed and revert its
+  commits as step 3 does. Items on one frame share one shoot and one review, taken after the last
+  of them; another state of the same screen is another frame, with its own. Every other item is
+  unchanged by this.
 - **Leave, don't force.** Mark an item `left`, with the reason, when you cannot reproduce it,
   when the fix grows past what its `size` says (a `small` that needs a second place or a new
   abstraction), or when it would change behaviour the item does not name.
@@ -107,7 +108,8 @@ baseline (step 1) did not have, find the item whose commit caused it:
 
 - If the failing test was checking the bug that item fixed, update the test.
 - Otherwise, revert that item's commits and mark it `left` with the failure. A revert that
-  changes a screen reviewed in step 2 sends that screen through its shoot and review again.
+  changes a screen reviewed in step 2 sends each of its reviewed frames through its shoot and
+  review again.
 
 Repeat until the checks match the baseline, then push, as the working instructions say: in a
 run only.
