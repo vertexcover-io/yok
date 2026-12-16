@@ -131,10 +131,18 @@ export {
 } from "./contracts.ts";
 export {
   type DesignFrame,
+  type DesignFrameList,
   indexedFrames,
   isBuiltTo,
   isNotBuilt,
+  type MarkdownTable,
+  markdownTables,
+  type PlanFrameRow,
+  type PlanFrameTable,
+  planFrameTable,
+  readDesignFrames,
   readPlanText,
+  specFrames,
 } from "./design-index.ts";
 export { loadEnv, readProjectEnv, sessionEnv } from "./env.ts";
 export {

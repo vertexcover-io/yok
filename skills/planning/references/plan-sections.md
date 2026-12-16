@@ -12,7 +12,7 @@ are the whole record of the plan.
 | `implement` | `plan.md`, the `## Phase Breakdown` section | reads the digraph, builds the phases in order |
 | a coder | one `phases/phase-N.md`, plus `plan.md` | what it builds, and the scenarios that prove it |
 | `code-review`, spec persona | `design.md` and `plan.md` | the intent to review the diff against |
-| `qa` | `plan.md`, the `## Design Frames` section | every frame to capture, its width and the route to the state it draws |
+| `qa` | `plan.md`, the `## Design Frames` section | every built frame to capture, its width and the route to the state it draws |
 | `code-review` | `plan.md`, the `## Screen Reuse` section | which screens the change had to reuse or extend |
 
 ## Contents
@@ -180,7 +180,7 @@ names a design fidelity, that value wins over design.md's: copy the project's va
 **Then one row per frame of the design export**, each once, in a table with the columns `Screen`,
 `File`, `Width` and `Route`. The frames come from `design/INDEX.md`, or from the export's own frame
 list (`spec.yaml`, `manifest.json`) when there is no index; a frame of a state or a sheet is a row
-like any other. This table is the one frame list: qa and its checker capture every row and nothing
+like any other. This table is the one frame list: qa and its checker capture every built row and nothing
 else, so a frame with no row is one nobody checks. The plan page shows every frame as a card under
 this section.
 
@@ -189,6 +189,9 @@ this section.
 | Offer, yearly plan | design/screens/012.png | 375 | Launch with the offer screen opened directly, by the launch option AGENTS.md documents, as a free user; tap the Yearly plan. |
 | Offer, purchase sheet | design/screens/013.png | 375 | The row above, then tap Continue: the sheet opens over the offer. |
 | Offer, permission prompt | design/screens/014.png — not built: the device draws it | 375 | The row above, then tap Enable. |
+
+**A built row fills every cell.** `done` rejects one with no `Screen`, `Width` or `Route`; a row marked
+not built needs only its `File` and `Route`. When the export gives no width, read it from the picture.
 
 **`Route` says how to reach the state the frame draws, in words.** It gives the launch options the
 project documents for opening a screen or state directly, read from the project's `AGENTS.md` and

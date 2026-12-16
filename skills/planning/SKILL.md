@@ -98,11 +98,12 @@ The files are `references/plan-sections.md` (`plan-format`), `references/step-ca
 2. Dispatch in parallel on a fast model (`sonnet`):
    - one **Explore** agent per repo the design touches: for each component and contract the
      design names, where it lands, its call sites, the conventions and tests around it, and what
-     is fragile nearby. When `design/INDEX.md` lists frames, give it their paths too: for each
+     is fragile nearby. When the design has frames, listed by `design/INDEX.md` or by the
+     export's own `spec.yaml` or `manifest.json`, give it their paths too: for each
      element a frame shows, the existing component that draws it, or that none does. Findings
      come back with `file:line` pointers.
    - the **docs scout**, with the `docs-scout` reference as its brief.
-   - when `design/INDEX.md` exists or the task builds or changes screens, one read-only
+   - when the design has frames or the task builds or changes screens, one read-only
      **screen search** agent per screen, as the `screen-reuse` reference says.
 3. The agents locate; you read. Open every file an `Approach` point or a decision lands in,
    every doc the docs scout returns, and every frame of the design export, from
@@ -168,14 +169,14 @@ These rules bind every step:
   or not it builds to a frame or points at the spec. The logic lives in the diff, not in prose.
 - **Put each frame on the step that builds what it shows.** The step whose diff creates the
   screen, component or interaction a frame draws names it on its Design line, `build to
-  design/FILE at WIDTHpx` with the width the index gives, or `build to design/FILE` when the
-  index gives none. A step that only mounts or calls that component leaves the frame to the step
+  design/FILE at WIDTHpx` with the width the index or the export's own list gives, or
+  `build to design/FILE` when it gives none. A step that only mounts or calls that component leaves the frame to the step
   that built it. A screen no step builds is recorded as not built on its `## Design Frames` row,
   as the `plan-format` reference says. `done` checks that every frame has one or the other.
 - **Give every frame of the export one `## Design Frames` row with a route**, as the
   `plan-format` reference's Design Frames section says: how to reach the state the frame draws, in
-  words, from the launch options the project documents. qa captures every row of this table and
-  nothing else.
+  words, from the launch options the project documents. qa captures every built row of this table
+  and nothing else.
 - **Map each frame to the code that draws it.** Under its Design line, a step writes its UI
   mapping: every element the frame shows, the existing component that draws it with its file or
   the new one the step creates, and whether it is reused, extended or new. Step 1's sweep supplies

@@ -10,8 +10,27 @@ const INDEX = `| Screen | Local file | Width | Source | Source of truth for |
 | Home, mobile | \`design/b.png\` | 390 | mockup | layout |
 `;
 
-// An artifacts/ folder holding plan.md and, when given, phases/phase-1.md and design/INDEX.md.
-const artifactsWith = (files: { plan: string; phase?: string; index?: string }): string => {
+// The logo maker's export lists its frames here, beside icons that are no frames, and has no INDEX.md.
+const SPEC_YAML = `assets:
+  icons:
+    close: { file: assets/icons/close.svg, size: [24, 24] }
+screens:
+  home:
+    frames:
+      - { file: screens/001-Home.png, node: "1:2", size: [375, 812], shows: home }
+      - { file: screens/002-Menu.png, node: "1:3", size: [375, 812], shows: menu }
+  menu:
+    frames:
+      - { file: screens/002-Menu.png, node: "1:3", size: [375, 812], shows: menu }
+`;
+
+// An artifacts/ folder holding plan.md and, when given, phases/phase-1.md and the design's frame list.
+const artifactsWith = (files: {
+  plan: string;
+  phase?: string;
+  index?: string;
+  specYaml?: string;
+}): string => {
   const dir = join(mkdtempSync(join(tmpdir(), "plan-")), "artifacts");
   mkdirSync(join(dir, "phases"), { recursive: true });
   writeFileSync(join(dir, "plan.md"), files.plan);
@@ -19,6 +38,10 @@ const artifactsWith = (files: { plan: string; phase?: string; index?: string }):
   if (files.index !== undefined) {
     mkdirSync(join(dir, "design"));
     writeFileSync(join(dir, "design", "INDEX.md"), files.index);
+  }
+  if (files.specYaml !== undefined) {
+    mkdirSync(join(dir, "design"), { recursive: true });
+    writeFileSync(join(dir, "design", "spec.yaml"), files.specYaml);
   }
   return dir;
 };
@@ -108,6 +131,17 @@ describe("checkDesignCoverage", () => {
     const plan = `- build to design/b.png${claimed}\n`;
 
     expect((await check(artifactsWith({ plan, index }))).pass).toBe(pass);
+  });
+
+  test("with only a spec.yaml, a frame no step builds fails, naming the file that lists it", async () => {
+    const plan = "- build to design/screens/001-Home.png at 375px\n";
+    const dir = artifactsWith({ plan, specYaml: SPEC_YAML });
+
+    const result = await check(dir);
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.message).toContain("design/screens/002-Menu.png is in design/spec");
+    expect(result.findings[0]?.path).toBe(join(dir, "design/spec.yaml"));
   });
 
   test("SC11 (regression): a plan with no design/INDEX.md beside it passes untouched", async () => {
@@ -388,6 +422,41 @@ describe("checkFrameRoutes", () => {
     expect(result.findings.map(({ message }) => message)).toEqual([
       "design/a.png is on more than one Design Frames row: list each frame once",
       "design/b.png is in design/INDEX.md, but has no Design Frames row",
+    ]);
+  });
+
+  test("with only a spec.yaml, a missing section fails, and so does a missing row", async () => {
+    const plan =
+      FRAMES_HEAD + frameRow("design/screens/001-Home.png", "Launch with the home screen open.");
+
+    const noSection = await checkRoutes(artifactsWith({ plan: "# Plan\n", specYaml: SPEC_YAML }));
+    const noRow = await checkRoutes(artifactsWith({ plan, specYaml: SPEC_YAML }));
+
+    expect(noSection.findings[0]?.message).toContain('"## Design Frames"');
+    expect(noRow.findings.map(({ message }) => message)).toEqual([
+      "design/screens/002-Menu.png is in design/spec.yaml, but has no Design Frames row",
+    ]);
+  });
+
+  test("a table without Screen and Width columns fails, naming both", async () => {
+    const plan = "## Design Frames\n\n| File | Route |\n|---|---|\n| design/a.png | Launch. |\n";
+
+    const result = await checkRoutes(artifactsWith({ plan }));
+
+    expect(result.findings[0]?.message).toContain('needs "Screen", "Width"');
+  });
+
+  test("a built row with an empty Screen or Width fails; a not-built row may leave them out", async () => {
+    const plan =
+      FRAMES_HEAD +
+      "|  | design/a.png |  | Launch home. |\n" +
+      "|  | design/b.png — not built: the device draws it |  | Tap Enable. |\n";
+
+    const result = await checkRoutes(artifactsWith({ plan, index: INDEX }));
+
+    expect(result.findings.map(({ message }) => message)).toEqual([
+      "design/a.png has no Screen: name the screen it draws",
+      "design/a.png has no Width: give the width it is drawn at, in points",
     ]);
   });
 

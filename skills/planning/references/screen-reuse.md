@@ -8,13 +8,14 @@ expensive to find in code review.
 
 ## Which screens
 
-One entry per `design/INDEX.md` row. With no index, one per screen the task or `design.md`
-describes as new or changed. A task that changes no screen has no section.
+One entry per screen, not per frame: group the rows of `design/INDEX.md` by the screen they draw, so
+a screen's states, sheets and sizes share one entry. With no index, group the export's own frame
+list the same way; with no design, one per screen the task or `design.md` describes as new or changed. A task that changes no screen has no section.
 
 ## Search
 
 Step 1 dispatches one read-only **screen search** agent per screen, on a fast model (`sonnet`), in
-parallel with the other sweep agents. Give each the frame's path (or the screen's one-line
+parallel with the other sweep agents. Give each the paths of the screen's frames (or its one-line
 description), the repo, and the instruction to read `yok orchestrate skill ref
 planning.screen-search` and follow it. Do this on every such run, whether or not the task names
 an existing screen: the task's words are not how a match is found.
@@ -80,7 +81,7 @@ than a new screen with its own permission flow.
 |---|---|
 | heading | the screen, the decision (reuse, extend or new) and the existing screen it names, with its class or file in code, tagged *(agent)* or *(user)* |
 | reason | one line naming the deciding cost: the work, the risk to the screen's other users, or a change to its job; cite `file:line` for what the existing screen already does |
-| image row | a two-column table: the frame (`design/FILE`) on the left, the screenshot (`design/reuse/SCREEN.png`) on the right, paths relative to plan.md. For a screen with no frame, the left cell holds its one-line description |
+| image row | a two-column table: the frame of the screen's main state (`design/FILE`) on the left, the screenshot (`design/reuse/SCREEN.png`) on the right, paths relative to plan.md. For a screen with no frame, the left cell holds its one-line description |
 | no screenshot | show the frame alone and add the line `No screenshot: REASON` |
 | adjustments | up to 5 lines, each opening with what is done to the existing screen: Add, Remove, Move or Re-label. For reuse with nothing to change, one line naming how it is configured. For new, the lines open with Copy, naming what the new screen takes from the shown one: a layout, a component, a flow |
 | caveat | one line under the adjustments when the screenshot is not the state the build starts from: opened alone, a default mode, a sheet over a blank background |

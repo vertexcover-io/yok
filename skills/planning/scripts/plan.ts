@@ -2,52 +2,35 @@ import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type FileArtifact,
-  indexedFrames,
   isBuiltTo,
   isNotBuilt,
+  markdownTables,
+  type PlanFrameRow,
+  planFrameTable,
+  readDesignFrames,
   readPlanText,
   type VerifierInput,
   type VerifierResult,
 } from "@yok/sdk";
 
-// The planning stage's verifier: every frame in design/INDEX.md is built by a step or recorded as not built.
+// The planning stage's verifier: every frame of the design is built by a step or recorded as not built.
 export const checkDesignCoverage = async (input: VerifierInput): Promise<VerifierResult> => {
   const plan = input.artifacts.find(
     (artifact): artifact is FileArtifact => artifact.type === "plan" && "path" in artifact,
   );
   if (plan === undefined) return { pass: true, findings: [] };
   const artifactsDir = dirname(plan.path);
-  const indexPath = join(artifactsDir, "design", "INDEX.md");
-  const index = await readFile(indexPath, "utf8").catch(() => undefined);
-  if (index === undefined) return { pass: true, findings: [] };
+  const design = await readDesignFrames(artifactsDir);
+  if (design === undefined) return { pass: true, findings: [] };
   const text = await readPlanText(artifactsDir);
-  const findings = indexedFrames(index)
+  const findings = design.frames
     .filter((row) => !isBuiltTo(row, text) && !isNotBuilt(row.frame, text))
     .map(({ frame, width }) => ({
-      message: `${frame} is in design/INDEX.md, but no step says "build to ${frame}${width === "" ? "" : ` at ${width}px`}" and plan.md has no "${frame} — not built: REASON" line`,
-      path: indexPath,
+      message: `${frame} is in ${design.source}, but no step says "build to ${frame}${width === "" ? "" : ` at ${width}px`}" and plan.md has no "${frame} — not built: REASON" line`,
+      path: join(artifactsDir, design.source),
     }));
   return { pass: findings.length === 0, findings };
 };
-
-type Table = { header: string[]; rows: string[][] };
-
-const cells = (line: string): string[] =>
-  line
-    .trim()
-    .split(/(?<!\\)\|/)
-    .slice(1, -1)
-    .map((cell) => cell.replaceAll("`", "").trim());
-
-const isSeparator = (line: string): boolean => /^\|[\s:|-]+\|$/.test(line.trim());
-
-// Every markdown table in the text: runs of lines that open with a pipe.
-const tables = (text: string): Table[] =>
-  text
-    .split(/\n(?!\|)/)
-    .map((block) => block.split("\n").filter((line) => line.startsWith("|") && !isSeparator(line)))
-    .filter((lines) => lines.length > 0)
-    .map((lines) => ({ header: cells(lines[0] ?? ""), rows: lines.slice(1).map(cells) }));
 
 type Outcome = { id: string; label: string; type: string; home: string };
 // `unopened` counts the Expected lines that do not open with an outcome id.
@@ -57,7 +40,7 @@ const LEVELS = ["unit", "integration", "e2e", "qa-agent"];
 
 const matrixOutcomes = (plan: string): Outcome[] | undefined => {
   const section = plan.split(/^## Test Matrix\s*$/m)[1]?.split(/^## /m)[0] ?? "";
-  const table = tables(section)[0];
+  const table = markdownTables(section)[0];
   const outcome = table?.header.indexOf("Outcome") ?? -1;
   const type = table?.header.indexOf("Type") ?? -1;
   const home = table?.header.indexOf("Home") ?? -1;
@@ -76,7 +59,7 @@ const phaseScenarios = async (artifactsDir: string): Promise<Scenario[]> => {
     file.endsWith(".md"),
   );
   const texts = await Promise.all(files.map((file) => readFile(join(dir, file), "utf8")));
-  return texts.flatMap(tables).flatMap(({ header, rows }) => {
+  return texts.flatMap(markdownTables).flatMap(({ header, rows }) => {
     const id = header.indexOf("ID");
     const expected = header.indexOf("Expected");
     const level = header.indexOf("Level");
@@ -239,8 +222,19 @@ const failing = (path: string, messages: string[]): VerifierResult => ({
   findings: messages.map((message) => ({ message, path })),
 });
 
-// The design/ path in a File cell, which may go on to "— not built: REASON".
-const frameIn = (cell: string): string => /design\/[^\s—]+/.exec(cell)?.[0] ?? cell;
+const FRAME_COLUMNS = ["Screen", "File", "Width", "Route"] as const;
+
+// What one row leaves out. Every row says how to reach its state; a built one also names its screen
+// and the width qa captures it at.
+const rowProblems = ({ frame, screen, width, route, built }: PlanFrameRow): readonly string[] => [
+  ...(route === ""
+    ? [`${frame} has no Route: say how to reach the state it draws, or why it cannot be reached`]
+    : []),
+  ...(built && screen === "" ? [`${frame} has no Screen: name the screen it draws`] : []),
+  ...(built && width === ""
+    ? [`${frame} has no Width: give the width it is drawn at, in points`]
+    : []),
+];
 
 // The planning stage's verifier: every frame of the design has one row in plan.md's "## Design Frames"
 // table, and every row says how to reach the state its frame draws.
@@ -249,43 +243,30 @@ export const checkFrameRoutes = async (input: VerifierInput): Promise<VerifierRe
     (artifact): artifact is FileArtifact => artifact.type === "plan" && "path" in artifact,
   );
   if (plan === undefined) return { pass: true, findings: [] };
-  const planText = await readFile(plan.path, "utf8").catch(() => "");
-  const index = await readFile(join(dirname(plan.path), "design", "INDEX.md"), "utf8").catch(
-    () => "",
-  );
-  const indexed = indexedFrames(index).map(({ frame }) => frame);
-  const section = planText.split(/^## Design Frames\s*$/m)[1]?.split(/^## /m)[0];
-  if (section === undefined) {
-    return indexed.length === 0
+  const design = await readDesignFrames(dirname(plan.path));
+  const table = planFrameTable(await readFile(plan.path, "utf8").catch(() => ""));
+  if (table === undefined) {
+    return design === undefined
       ? { pass: true, findings: [] }
       : failing(plan.path, [
           'plan.md needs a "## Design Frames" section: one row per frame of the design, with its route',
         ]);
   }
-  const table = tables(section)[0];
-  const file = table?.header.indexOf("File") ?? -1;
-  const route = table?.header.indexOf("Route") ?? -1;
-  if (table === undefined || file === -1 || route === -1) {
-    return failing(plan.path, ['the "## Design Frames" table needs "File" and "Route" columns']);
+  const missing = FRAME_COLUMNS.filter((column) => !table.columns.includes(column));
+  if (missing.length > 0) {
+    return failing(plan.path, [
+      `the "## Design Frames" table needs ${missing.map((column) => `"${column}"`).join(", ")}: its columns are Screen, File, Width and Route`,
+    ]);
   }
-  const rows = table.rows.map((row) => ({
-    frame: frameIn(row[file] ?? ""),
-    route: row[route] ?? "",
-  }));
-  const listed = rows.map(({ frame }) => frame);
+  const listed = table.rows.map(({ frame }) => frame);
   const messages = [
-    ...rows
-      .filter(({ route: text }) => text === "")
-      .map(
-        ({ frame }) =>
-          `${frame} has no Route: say how to reach the state it draws, or why it cannot be reached`,
-      ),
+    ...table.rows.flatMap(rowProblems),
     ...repeated(listed).map(
       (frame) => `${frame} is on more than one Design Frames row: list each frame once`,
     ),
-    ...indexed
-      .filter((frame) => !listed.includes(frame))
-      .map((frame) => `${frame} is in design/INDEX.md, but has no Design Frames row`),
+    ...(design?.frames ?? [])
+      .filter(({ frame }) => !listed.includes(frame))
+      .map(({ frame }) => `${frame} is in ${design?.source}, but has no Design Frames row`),
   ];
   return messages.length === 0 ? { pass: true, findings: [] } : failing(plan.path, messages);
 };
