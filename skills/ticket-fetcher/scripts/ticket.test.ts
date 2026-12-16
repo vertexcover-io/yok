@@ -14,6 +14,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { manifest, screen, shopExport, zip } from "./figma-export.fixtures.ts";
 import {
   assertPublic,
   downloadFile,
@@ -507,6 +508,89 @@ describe("writeDesignIndex", () => {
     expect(readIndex()).toContain(
       "## Unavailable\n\n- x.png — 403\n- figma.com/file/x — no Figma MCP\n",
     );
+  });
+
+  const zipAsset = (path: string, bytes: Buffer) => ({
+    ...downloaded(path),
+    type: "other",
+    mimeType: "application/zip",
+    bytes: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  });
+  const exportRows = () =>
+    readIndex()
+      .split("\n")
+      .filter(
+        (line) => line.startsWith("| ") && !line.startsWith("|  |") && !line.startsWith("| Screen"),
+      );
+  const SHOP_ROWS = [
+    "| Homepage | `design/figma-Shop-2026/screens/4-1.png` | 1440 | Figma export `Shop-2026.zip` |  |",
+    "| Cart | `design/figma-Shop-2026/screens/4-2.png` | 390 | Figma export `Shop-2026.zip` |  |",
+  ];
+
+  test("a Figma export attached to the ticket is unpacked under design/ and each of its screens gets a named row with its width, in the export's order", async () => {
+    const bytes = shopExport();
+    arrange({ "Shop-2026.zip": bytes }, { assets: [zipAsset("Shop-2026.zip", bytes)] });
+
+    const result = await writeDesignIndex(ticketDir, designDir, []);
+
+    expect(result.index).toBe(join(designDir, "INDEX.md"));
+    expect(exportRows()).toEqual(SHOP_ROWS);
+    expect(readIndex()).toContain("Figma export: `design/figma-Shop-2026/`");
+    expect(existsSync(join(designDir, "figma-Shop-2026", "nodes", "4-1.json"))).toBe(true);
+  });
+
+  test("the export's zip stays in the ticket folder, so the bundle still validates, and a second run writes the same rows", async () => {
+    const bytes = shopExport();
+    arrange({ "Shop-2026.zip": bytes }, { assets: [zipAsset("Shop-2026.zip", bytes)] });
+    await writeDesignIndex(ticketDir, designDir, []);
+
+    await writeDesignIndex(ticketDir, designDir, []);
+
+    expect(exportRows()).toEqual(SHOP_ROWS);
+    expect((await validateTicketDir(ticketDir)).ok).toBe(true);
+  });
+
+  test("an attached zip that is no Figma export adds nothing, so a ticket with only that zip gets no index", async () => {
+    const bytes = zip({ "notes.txt": "hello" });
+    arrange({ "logs.zip": bytes }, { assets: [zipAsset("logs.zip", bytes)], references: [] });
+
+    expect((await writeDesignIndex(ticketDir, designDir, [])).index).toBeNull();
+    expect(existsSync(designDir)).toBe(false);
+  });
+
+  test("with no ticket, a Figma export named by the request is indexed on its own", async () => {
+    const path = join(ticketDir, "Shop-2026.zip");
+    writeFileSync(path, shopExport());
+
+    const result = await writeDesignIndex(null, designDir, [], [path]);
+
+    expect(result.index).toBe(join(designDir, "INDEX.md"));
+    expect(exportRows()).toEqual(SHOP_ROWS);
+  });
+
+  test("a zip given as an export that is no Figma export fails, naming the file", async () => {
+    const path = join(ticketDir, "logs.zip");
+    writeFileSync(path, zip({ "notes.txt": "hello" }));
+
+    await expect(writeDesignIndex(null, designDir, [], [path])).rejects.toThrow(path);
+  });
+
+  test("a screen name with a pipe or backtick stays one row", async () => {
+    const path = join(ticketDir, "Odd.zip");
+    writeFileSync(
+      path,
+      zip({
+        "manifest.json": manifest([screen("4:1", "A | `B`", 800)]),
+        "screens/4-1.png": "png",
+      }),
+    );
+
+    await writeDesignIndex(null, designDir, [], [path]);
+
+    expect(exportRows()).toEqual([
+      "| A \\| 'B' | `design/figma-Odd/screens/4-1.png` | 800 | Figma export `Odd.zip` |  |",
+    ]);
   });
 });
 
