@@ -43,9 +43,10 @@
                      frame: the plan's design/ path, shown from ../
                      build: the screen as built, in the state the frame draws
                      pair: the design beside the build, at one scale
-                   bugs[]: {id, summary, trigger, hint, frames[], file}
+                   bugs[]: {id, summary, trigger, hint, frames[], covers[], file}
+                     covers[]: {frame, differences[]}: the review's difference ids it answers for
                    polish[]: {screen, items[]}: small drifts, once per screen, never a bug
-                   approved[]: {frame, text, approvedBy}: a difference somebody decided
+                   approved[]: {frame, text, approvedBy, differences[]}: what somebody decided
 
      SCENARIO
        n           stable two-digit number
@@ -400,7 +401,8 @@
         "summary": "<what is wrong and why>",
         "trigger": "<the route to a frame that shows it>",
         "hint": "<the change that fixes it>",
-        "frames": ["design/<file>.png"]
+        "frames": ["design/<file>.png"],
+        "covers": [{ "frame": "design/<file>.png", "differences": ["d1"] }]
       }
     ],
     "polish": [
@@ -413,7 +415,8 @@
       {
         "frame": "design/<file>.png",
         "text": "<what differs>",
-        "approvedBy": "<the decision, quoted, and where it was made>"
+        "approvedBy": "<the decision, quoted, and where it was made>",
+        "differences": ["d2"]
       }
     ]
   }
@@ -978,6 +981,9 @@ code {
     'Run the qa skill\'s report-media script with --inline and fix whatever it prints as FAILED.';
   const S = D.scenarios || [], BUGS = D.bugs || [], GAPS = D.gaps || [];
   const DESIGN = D.design && Array.isArray(D.design.frames) ? D.design : null;
+  /* a bug may name the frame while the frame's own entry does not name the bug */
+  const frameBugs = f => [...new Set([...(f.bugs || []),
+    ...(DESIGN.bugs || []).filter(b => (b.frames || []).includes(f.frame)).map(b => b.id)])];
 
   const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -1098,7 +1104,7 @@ code {
 
   rail.appendChild(el('div', 'rail__sep'));
   rail.appendChild(el('div', 'rail__h', 'Report'));
-  const designTone = !DESIGN ? '' : DESIGN.frames.some(f => (f.bugs || []).length) ? 'fail'
+  const designTone = !DESIGN ? '' : DESIGN.frames.some(f => frameBugs(f).length) ? 'fail'
     : DESIGN.frames.some(f => f.status === 'not reached') ? 'hold' : '';
   [['bugs', L.bugs, BUGS.length, BUGS.length ? 'fail' : ''],
    ['design', L.design, DESIGN ? DESIGN.frames.length : 0, designTone],
@@ -1675,7 +1681,7 @@ code {
   function drawDesign() {
     pane.textContent = '';
     const frames = DESIGN.frames;
-    const failed = frames.filter(f => (f.bugs || []).length).length;
+    const failed = frames.filter(f => frameBugs(f).length).length;
     const unreached = frames.filter(f => f.status === 'not reached').length;
     const head = el('div', 'head');
     head.appendChild(el('h2', 'head__t', L.design));
@@ -1692,7 +1698,7 @@ code {
       box.appendChild(el('h3', 'dsg__h', screen));
       const grid = el('div', 'dsg__pair');
       frames.filter(f => f.screen === screen).forEach(f => {
-        const bugs = f.bugs || [];
+        const bugs = frameBugs(f);
         const tone = f.status === 'not reached' ? 'hold' : bugs.length ? 'fail' : 'pass';
         const cap = tone === 'hold' ? 'Not reached: ' + (f.stopped || f.tried || '')
           : tone === 'fail' ? 'Bug ' + bugs.join(', ')

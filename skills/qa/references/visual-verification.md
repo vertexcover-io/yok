@@ -1,7 +1,7 @@
 # Visual Verification
 
 **Read this whole file when:** the flows are filmed and the devices or browser sessions are free (Step 2b), and
-again when a frame's result lands. It is the design check: every frame the plan names is captured in the state
+again when a frame's result lands. It is the design check: every frame the plan builds is captured in the state
 it draws, compared with the screen as built by a reviewer who has seen nothing else, and the reviewer's defects
 are merged into bugs. You orchestrate it; runners do the work.
 
@@ -52,8 +52,8 @@ differ from it.
 
 **The `## Design Frames` table is the one frame list**: one row per frame, with its `Screen`, `File`, `Width` and
 `Route`. Every row whose `File` is not `— not built: REASON` is captured, and nothing else is. A run with no plan
-takes its frames from `design/INDEX.md`, and with no index from the `frames:` lists of the export's `spec.yaml`;
-there the route is what the planning row would have said, worked out from the screen's name.
+takes its frames from `design/INDEX.md`, with no index from the `frames:` lists of the export's `spec.yaml`, and
+with neither from the `screens` of its `manifest.json`; there the route is what the planning row would have said, worked out from the screen's name.
 
 **`Route` says how to reach the state the frame draws, in words**: the launch options the project documents for
 opening a screen or state directly, the state (what is selected, typed, open, which kind of user), and the few
@@ -175,14 +175,16 @@ It writes `verification/design/design-check.json`:
   ],
   "bugs": [
     { "id": "D1", "summary": "WHAT IS WRONG AND WHY", "trigger": "THE ROUTE TO THE SCREEN THAT SHOWS IT",
-      "hint": "THE CHANGE THAT FIXES IT", "frames": ["design/FILE"], "file": "PATH WHERE TRACED" }
+      "hint": "THE CHANGE THAT FIXES IT", "frames": ["design/FILE"],
+      "covers": [ { "frame": "design/FILE", "differences": ["d1", "d4"] } ], "file": "PATH WHERE TRACED" }
   ],
   "polish": [ { "screen": "SCREEN", "items": ["WHAT DRIFTS, IN ONE PLAIN SENTENCE"] } ],
-  "approved": [ { "frame": "design/FILE", "text": "WHAT DIFFERS", "approvedBy": "THE QUOTED DECISION" } ]
+  "approved": [ { "frame": "design/FILE", "text": "WHAT DIFFERS", "approvedBy": "THE QUOTED DECISION",
+      "differences": ["d2"] } ]
 }
 ```
 
-- **Every frame row has one entry.** A capture with a review is `reviewed`; a capture with no screenshot is
+- **Every built frame row has one entry, and only one.** A capture with a review is `reviewed`; a capture with no screenshot is
   `not reached` with its `tried` and `stopped` copied over.
 - **A review whose `sameState` is `false` is a recapture request**: the runner lists the frame and the reviewer's
   `buildState` in its reply, and you hand that frame back to a capture runner, told the frame's state to reach
@@ -194,6 +196,10 @@ It writes `verification/design/design-check.json`:
   `D2` and so on, stable across rounds where the fault is the same; `summary` says what is wrong and why in the
   reviewer's words; `trigger` is the route to a frame that shows it; `hint` is the change that fixes it; `file`
   where the code that draws it is plain.
+- **Every `defect` id is answered for by name.** Each review numbers its own differences, so a bug's `covers`
+  lists, per frame, the ids of that frame's review it answers for, and an approval's `differences` lists the ids
+  the decision allows. A defect whose id is in neither is rejected, even on a frame another bug names. A bug or
+  an approval that rests only on `texts` has no review id: its list is empty.
 - **A difference somebody outside the build approved is dropped**, listed under `approved` with the decision
   quoted and its source named: the ticket or task, the user's answer in this run, or a decisions file the task
   names. The quoted line names the element or the change; a general line approves nothing. **The build's own
@@ -249,7 +255,8 @@ rule is a `fail` check and a bug.
 
 ## Done when
 
-Every frame row of the table has its entry in `design-check.json`: `reviewed`, with a screenshot in the frame's
+Every built frame row of the table has its one entry in `design-check.json`: `reviewed`, with a screenshot in the frame's
 state, a pair and a review file beside it, or `not reached` naming the step tried and what stopped it; every
-defect and oversize text is in a bug naming its frames, or under `approved` with the decision quoted; polish is
+defect and oversize text is in a bug naming its frames, or under `approved` with the decision quoted, each defect
+by its review's id; polish is
 listed once per screen and nowhere else; and no frame a runner's take passed through is not reached.

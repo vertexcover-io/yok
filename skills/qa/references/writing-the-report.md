@@ -225,8 +225,8 @@ carries a design check of its own: a screen no frame draws is read by the questi
 the screen, in the shape *Given, steps and checks* gives.
 
 **A frame passes on a review, never on a look.** A frame with no entry, a reviewed frame whose review is not
-beside the report or shows another state, a defect no bug and no approval names, or a frame not reached without
-the step tried and what stopped it: the `design-coverage` verifier rejects the round, on every verdict.
+beside the report or shows another state, a defect whose id no bug and no approval covers, or a frame not reached
+without the step tried and what stopped it: the `design-coverage` verifier rejects the round, on every verdict.
 
 ## Grading — two tracks
 

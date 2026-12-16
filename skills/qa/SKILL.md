@@ -100,7 +100,7 @@ You are the gate between "tests are green" and "feature is done".
 
 - **A behaviour with a screen is proven on the surface the environment entry declares** — a browser, or an iOS
   or Android app on a device — by driving it (Step 2).
-- **How a screen looks is proven by the design check** (Step 2b): runners capture every frame the plan names
+- **How a screen looks is proven by the design check** (Step 2b): runners capture every frame the plan builds
   in its state and fresh reviewers list what differs. You orchestrate it and grade no difference yourself.
 - **A behaviour with no screen is proven headlessly at the same evidentiary bar** (Step 3). A feature with no
   UI is verified in Steps 3 and 4, at full scope.
@@ -155,8 +155,9 @@ Everything else comes from the run's artifacts, whatever exists:
   in words, from the launch options the project documents. The section's `Fidelity:` line says how exactly the
   frames are to be followed, and the project's `AGENTS.md` or `CLAUDE.md` wins over it, with its tolerance as
   the polish limit. The design export beside them (a plugin export's `manifest.json` and `nodes/`, or a
-  `spec.yaml`) carries each text's size. Every frame is captured and reviewed in Step 2b, or recorded as not
-  reached with the step tried and what stopped it; `done` checks every frame, on every verdict.
+  `spec.yaml`) carries each text's size. Every built frame is captured and reviewed in Step 2b, or recorded as
+  not reached with the step tried and what stopped it; `done` checks every built frame, on every verdict. A row
+  whose `File` reads `— not built: REASON` is not captured.
 - **The config's `environments` entry** — how the stack starts, seeds and authenticates, and which surface it
   drives: an entry whose `platform` is `ios` or `android` is a device walk, any other a browser walk.
 - **The project's stack skill** — the app facts verification turns on that no config key carries. It lives in
@@ -451,8 +452,8 @@ whose steps differ on the other device is a scenario of its own, with that one r
 
 ## Step 2b — Design Check: Orchestrate the Runners
 
-Every frame the plan's `## Design Frames` table names is proven here, by runners the `visual-verification`
-reference briefs; read it whole before you start the first one. You start runners, hand them their rows, merge
+Every built frame of the plan's `## Design Frames` table, each row not marked `— not built: REASON`, is proven
+here, by runners the `visual-verification` reference briefs; read it whole before you start the first one. You start runners, hand them their rows, merge
 their results and derive what follows; you drive no route and grade no difference yourself.
 
 1. **Start the capture runners** once the flows are filmed and the devices or browser sessions are free: one

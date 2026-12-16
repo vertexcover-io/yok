@@ -1,12 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   type DesignFrame,
   type FileArtifact,
   FixRequestSchema,
-  indexedFrames,
   isNotBuilt,
   NonEmptyStringSchema,
+  planFrameTable,
+  readDesignFrames,
   type VerifierInput,
   type VerifierResult,
 } from "@yok/sdk";
@@ -67,12 +69,16 @@ export const schemas = { "qa.output.v1": QaOutputSchema };
 // with the severity the reviewer gave it, knowing nothing of the plan.
 export const ReviewSchema = z.looseObject({
   sameState: z.boolean(),
-  differences: z.array(
-    z.looseObject({
-      id: NonEmptyStringSchema,
-      severity: z.enum(["defect", "polish", "not-app"]),
+  differences: z
+    .array(
+      z.looseObject({
+        id: NonEmptyStringSchema,
+        severity: z.enum(["defect", "polish", "not-app"]),
+      }),
+    )
+    .refine((differences) => unique(differences.map(({ id }) => id)), {
+      message: "each difference id appears once",
     }),
-  ),
 });
 
 // One frame of the plan's Design Frames table, as the triage runner settled it: reviewed, with the
@@ -104,18 +110,33 @@ const FrameEntrySchema = z.discriminatedUnion("status", [
 export const DesignCheckSchema = z.strictObject({
   round: z.int().positive(),
   fidelity: z.enum(["exact", "approximate", "sketch"]),
-  frames: z.array(FrameEntrySchema),
+  frames: z.array(FrameEntrySchema).refine((frames) => unique(frames.map(({ frame }) => frame)), {
+    message: "each frame appears once",
+  }),
   // the same fault seen on several frames is one bug naming all of them
   bugs: z
     .array(
-      z.strictObject({
-        id: NonEmptyStringSchema,
-        summary: NonEmptyStringSchema,
-        trigger: NonEmptyStringSchema,
-        hint: NonEmptyStringSchema,
-        frames: z.array(NonEmptyStringSchema).min(1),
-        file: NonEmptyStringSchema.optional(),
-      }),
+      z
+        .strictObject({
+          id: NonEmptyStringSchema,
+          summary: NonEmptyStringSchema,
+          trigger: NonEmptyStringSchema,
+          hint: NonEmptyStringSchema,
+          frames: z.array(NonEmptyStringSchema).min(1),
+          // the review differences it answers for, per frame since each review numbers its own;
+          // empty for a bug that came from a text measurement
+          covers: z.array(
+            z.strictObject({
+              frame: NonEmptyStringSchema,
+              differences: z.array(NonEmptyStringSchema).min(1),
+            }),
+          ),
+          file: NonEmptyStringSchema.optional(),
+        })
+        .refine((bug) => bug.covers.every(({ frame }) => bug.frames.includes(frame)), {
+          path: ["covers"],
+          message: "a bug covers differences only on the frames it names",
+        }),
     )
     .refine((bugs) => unique(bugs.map((bug) => bug.id)), { message: "each bug id appears once" }),
   // small drifts, listed once per screen, never a bug
@@ -128,6 +149,8 @@ export const DesignCheckSchema = z.strictObject({
       frame: NonEmptyStringSchema,
       text: NonEmptyStringSchema,
       approvedBy: NonEmptyStringSchema,
+      // the ids of the frame's review differences the decision allows
+      differences: z.array(NonEmptyStringSchema),
     }),
   ),
 });
@@ -143,57 +166,20 @@ const parseJson = (raw: string): unknown => {
   }
 };
 
-// The rows of plan.md's "## Design Frames" table: the design/ path in each row's File cell and the
-// Width cell after it, with or without backticks, leaving out a row marked not built.
-export const planFrames = (plan: string): readonly DesignFrame[] => {
-  const section = plan.split(/^## /m).find((part) => part.startsWith("Design Frames"));
-  if (section === undefined) return [];
-  return section
-    .replaceAll("`", "")
-    .split("\n")
-    .filter((line) => line.startsWith("|"))
-    .flatMap((line) => {
-      const cells = line.split("|").map((cell) => cell.trim());
-      const at = cells.findIndex((cell) => cell.startsWith("design/"));
-      const frame = cells[at]?.split(/\s/)[0];
-      if (frame === undefined || isNotBuilt(frame, line)) return [];
-      return [{ frame, width: cells[at + 1]?.match(/^\d+/)?.[0] ?? "" }];
-    });
-};
+// The rows of plan.md's "## Design Frames" table that name a frame, leaving out one marked not built.
+export const planFrames = (plan: string): readonly DesignFrame[] =>
+  (planFrameTable(plan)?.rows ?? [])
+    .filter(({ frame, built }) => built && frame.startsWith("design/"))
+    .map(({ frame, width }) => ({ frame, width: /^\d+/.exec(width)?.[0] ?? "" }));
 
-// Every entry of a frames: list in the export's spec.yaml, inline or in block form: its file as a
-// design/ path, and the width of its size, which in block form sits on a later line.
-export const specFrames = (spec: string): readonly DesignFrame[] => {
-  const lines = spec.split("\n");
-  // the width of the entry starting at line `from`: its size: on that line or any before the next file:
-  const widthAfter = (from: number): string => {
-    const next = lines.findIndex((line, i) => i > from && /\bfile:/.test(line));
-    return (
-      lines
-        .slice(from, next === -1 ? lines.length : next)
-        .map((line) => line.match(/\bsize:\s*\[\s*(\d+)/)?.[1])
-        .find((width) => width !== undefined) ?? ""
-    );
-  };
-  return lines.flatMap((line, i) => {
-    const file = line.match(/\bfile:\s*"?([^\s",}]+)/)?.[1];
-    return file === undefined ? [] : [{ frame: `design/${file}`, width: widthAfter(i) }];
-  });
-};
-
-// The frames the round owes: the plan's table, else the design index, else the export's own list.
+// The frames the round owes: the plan's table, else the design's own list, less what the plan
+// records as not built.
 const frameList = async (artifactsDir: string): Promise<readonly DesignFrame[]> => {
-  const plan = await readOptional(join(artifactsDir, "plan.md"));
-  const fromPlan = plan === undefined ? [] : planFrames(plan);
+  const plan = (await readOptional(join(artifactsDir, "plan.md"))) ?? "";
+  const fromPlan = planFrames(plan);
   if (fromPlan.length > 0) return fromPlan;
-  const index = await readOptional(join(artifactsDir, "design", "INDEX.md"));
-  const fromIndex =
-    index === undefined || plan === undefined
-      ? indexedFrames(index ?? "")
-      : indexedFrames(index).filter(({ frame }) => !isNotBuilt(frame, plan));
-  if (fromIndex.length > 0) return fromIndex;
-  const spec = await readOptional(join(artifactsDir, "design", "spec.yaml"));
-  return spec === undefined ? [] : specFrames(spec);
+  const design = await readDesignFrames(artifactsDir);
+  return (design?.frames ?? []).filter(({ frame }) => !isNotBuilt(frame, plan));
 };
 
 // ticket-fetcher heads each spec attachment with its name, so an empty attachment still leaves a
@@ -203,7 +189,11 @@ const statesRules = (spec: string): boolean =>
 
 type Finding = VerifierResult["findings"][number];
 type DesignCheck = z.infer<typeof DesignCheckSchema>;
-type Verdict = { status: string; gaps: readonly z.infer<typeof GapSchema>[] };
+type Verdict = {
+  status: string;
+  gaps: readonly z.infer<typeof GapSchema>[];
+  bugs: readonly { id: string }[];
+};
 
 // The ways one reviewed frame departs from what a passing design check owes: its review is beside
 // the report, is the reviewer's answer, shows the frame's state, and every defect it lists is a bug
@@ -225,20 +215,24 @@ const reviewProblems = async (
     return [
       `${entry.frame} was reviewed in another state than the design draws: capture it in that state and have it reviewed again, or mark it not reached`,
     ];
-  const defects = review.data.differences.filter(({ severity }) => severity === "defect");
-  const handled =
-    check.bugs.some((bug) => bug.frames.includes(entry.frame)) ||
-    check.approved.some((approval) => approval.frame === entry.frame);
-  return defects.length === 0 || handled
+  const covered = new Set(
+    [...check.bugs.flatMap(({ covers }) => covers), ...check.approved]
+      .filter(({ frame }) => frame === entry.frame)
+      .flatMap(({ differences }) => differences),
+  );
+  const open = review.data.differences
+    .filter(({ id, severity }) => severity === "defect" && !covered.has(id))
+    .map(({ id }) => id);
+  return open.length === 0
     ? []
     : [
-        `${entry.frame}'s review lists ${defects.length} defect(s) and no bug or approval names the frame: give each defect a bug naming its frames, or list it under approved with the decision quoted`,
+        `${entry.frame}'s review lists the defect(s) ${open.join(", ")}, which no bug or approval covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
       ];
 };
 
 // Every frame the plan builds has its entry, reviewed or not reached, and the round's verdict
-// carries what the entries say: a bug makes it FAIL, a frame not reached makes it PARTIAL with a
-// gap naming the frame.
+// carries what the entries say: a bug makes it FAIL and is in its bugs, and a frame not reached
+// keeps it from PASS and has a gap naming the frame.
 const checkFrames = async (
   frames: readonly DesignFrame[],
   check: DesignCheck,
@@ -266,17 +260,21 @@ const checkFrames = async (
       ? [
           `${unreached.join(", ")} not reached makes the round PARTIAL: name each in gaps[] with the frame as its req`,
         ]
-      : verdict.status === "PARTIAL"
-        ? unreached
-            .filter((frame) => !excused.has(frame))
-            .map((frame) => `${frame} was not reached but no gaps[] entry has it as its req`)
-        : [];
+      : unreached
+          .filter((frame) => !excused.has(frame))
+          .map((frame) => `${frame} was not reached but no gaps[] entry has it as its req`);
+  const reported = new Set(verdict.bugs.map(({ id }) => id));
   const bugProblems =
     check.bugs.length > 0 && verdict.status !== "FAIL"
       ? [
           `design-check.json names ${check.bugs.length} bug(s), which makes the round FAIL: report FAIL with them in bugs[]`,
         ]
-      : [];
+      : check.bugs
+          .filter(({ id }) => !reported.has(id))
+          .map(
+            ({ id }) =>
+              `design-check.json names the bug ${id}, but bugs[] has no ${id}: add it, so the fix stage receives it`,
+          );
   return [...missing, ...reviews.flat(), ...gapProblems, ...bugProblems];
 };
 
@@ -297,14 +295,12 @@ const checkSpecRows = (data: unknown, reportPath: string): Finding[] => {
 const checkReportDesign = (data: unknown, check: DesignCheck, reportPath: string): Finding[] => {
   const block = z.looseObject({ design: DesignCheckSchema.optional() }).safeParse(data)
     .data?.design;
-  const owed = check.frames.map(({ frame }) => frame).toSorted();
-  const shown = (block?.frames ?? []).map(({ frame }) => frame).toSorted();
-  return owed.join("\n") === shown.join("\n")
+  return isDeepStrictEqual(block, check)
     ? []
     : [
         {
           message:
-            "the report's design block does not carry the design check's frames: copy design-check.json into the report's design",
+            "the report's design block is not the design check: copy design-check.json whole into the report's design",
           path: reportPath,
         },
       ];
@@ -326,6 +322,7 @@ export const checkDesignCoverage = async (
     .looseObject({
       status: z.enum(["PASS", "PARTIAL", "FAIL", "BLOCKED"]),
       gaps: z.array(GapSchema).default([]),
+      bugs: z.array(z.looseObject({ id: z.string() })).default([]),
     })
     .safeParse(input.output);
   if (!verdict.success || verdict.data.status === "BLOCKED") return { pass: true, findings: [] };
