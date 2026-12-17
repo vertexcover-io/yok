@@ -5,23 +5,10 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import bcrypt
-
 sys.path.insert(0, str(Path(__file__).parent))
-from inventory import build_inventory  # noqa: E402
+from inventory import build_inventory, merge_env  # noqa: E402
 
 PUBKEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake deploy@laptop\n"
-
-
-def env(**overrides: str) -> dict[str, str]:
-    base = {
-        "DEPLOY_HOST": "box.example.org",
-        "SERVER_DOMAIN": "yok.example.org",
-        "YOK_USER": "yok",
-        "YOK_PASSWORD": "hunter2",
-    }
-    base.update(overrides)
-    return base
 
 
 class BuildInventory(unittest.TestCase):
@@ -29,7 +16,11 @@ class BuildInventory(unittest.TestCase):
         self.tmp = TemporaryDirectory()
         self.pubkey = Path(self.tmp.name) / "deploy.pub"
         self.pubkey.write_text(PUBKEY)
-        self.base = env(DEPLOY_PUBKEY=str(self.pubkey))
+        self.base = {
+            "DEPLOY_HOST": "box.example.org",
+            "SERVER_DOMAIN": "yok.example.org",
+            "DEPLOY_PUBKEY": str(self.pubkey),
+        }
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -53,11 +44,6 @@ class BuildInventory(unittest.TestCase):
         [(host, _)] = build_inventory(self.base)
         self.assertEqual(host, "box.example.org")
 
-    def test_caddy_is_the_default_and_binds_loopback(self) -> None:
-        data = self.host(YOK_BIND="0.0.0.0")
-        self.assertEqual(data["proxy"], "caddy")
-        self.assertEqual(data["bind"], "127.0.0.1")
-
     def test_caddy_serves_the_domain_with_https_by_default(self) -> None:
         data = self.host()
         self.assertIsNone(data["caddy_http_port"])
@@ -67,43 +53,20 @@ class BuildInventory(unittest.TestCase):
         data = self.host(CADDY_HTTP_PORT="8080")
         self.assertEqual(data["caddy_http_port"], 8080)
         self.assertFalse(data["firewall"])
-        self.assertEqual(data["bind"], "127.0.0.1")
 
     def test_caddy_http_port_must_be_a_port_number(self) -> None:
         self.assertIn("CADDY_HTTP_PORT", self.exit_message({**self.base, "CADDY_HTTP_PORT": "web"}))
         self.assertIn("CADDY_HTTP_PORT", self.exit_message({**self.base, "CADDY_HTTP_PORT": "70000"}))
 
-    def test_external_has_no_caddy_port_and_no_firewall(self) -> None:
-        data = self.host(PROXY="external", YOK_BIND="10.0.0.5", CADDY_HTTP_PORT="8080")
-        self.assertIsNone(data["caddy_http_port"])
-        self.assertFalse(data["firewall"])
+    def test_home_env_holds_the_domain_and_only_the_sign_in_keys_given(self) -> None:
+        data = self.host(GITHUB_CLIENT_ID="Iv1.abc", GITHUB_ORGS="acme", SLACK_BOT_TOKEN="xoxb")
+        self.assertEqual(
+            data["home_env"],
+            {"SERVER_DOMAIN": "yok.example.org", "GITHUB_CLIENT_ID": "Iv1.abc", "GITHUB_ORGS": "acme"},
+        )
 
-    def test_caddy_needs_the_login(self) -> None:
-        message = self.exit_message({**self.base, "YOK_PASSWORD": ""})
-        self.assertIn("YOK_PASSWORD", message)
-
-    def test_caddy_hashes_the_password_with_bcrypt_and_keeps_it_for_a_match(self) -> None:
-        data = self.host()
-        self.assertEqual(data["yok_user"], "yok")
-        self.assertTrue(bcrypt.checkpw(b"hunter2", data["password_hash"].encode()))
-        self.assertEqual(data["yok_password"], "hunter2")
-
-    def test_external_carries_no_password(self) -> None:
-        data = self.host(PROXY="external", YOK_BIND="10.0.0.5", YOK_PASSWORD="hunter2")
-        self.assertEqual(data["yok_password"], "")
-
-    def test_external_needs_an_explicit_bind(self) -> None:
-        message = self.exit_message({**self.base, "PROXY": "external"})
-        self.assertIn("YOK_BIND", message)
-
-    def test_external_takes_the_bind_and_needs_no_login(self) -> None:
-        data = self.host(PROXY="external", YOK_BIND="10.0.0.5", YOK_USER="", YOK_PASSWORD="")
-        self.assertEqual(data["proxy"], "external")
-        self.assertEqual(data["bind"], "10.0.0.5")
-        self.assertIsNone(data["password_hash"])
-
-    def test_unknown_proxy_exits(self) -> None:
-        self.assertIn("PROXY", self.exit_message({**self.base, "PROXY": "nginx"}))
+    def test_a_value_on_two_lines_exits(self) -> None:
+        self.assertIn("GITHUB_ORGS", self.exit_message({**self.base, "GITHUB_ORGS": "a\nb"}))
 
     def test_pubkey_must_be_a_file(self) -> None:
         message = self.exit_message({**self.base, "DEPLOY_PUBKEY": "/nope/deploy.pub"})
@@ -125,6 +88,26 @@ class BuildInventory(unittest.TestCase):
     def test_app_user_defaults_to_yok(self) -> None:
         self.assertEqual(self.host()["app_user"], "yok")
         self.assertEqual(self.host(APP_USER="exedev")["app_user"], "exedev")
+
+
+class MergeEnv(unittest.TestCase):
+    def test_keys_the_server_wrote_survive(self) -> None:
+        current = ["SERVER_DOMAIN=old.example.org", "YOK_SESSION_SECRET=abc", "SLACK_BOT_TOKEN=xoxb"]
+        merged = merge_env(current, {"SERVER_DOMAIN": "yok.example.org"})
+        self.assertEqual(
+            merged, "SERVER_DOMAIN=yok.example.org\nYOK_SESSION_SECRET=abc\nSLACK_BOT_TOKEN=xoxb\n"
+        )
+
+    def test_a_new_key_is_added_at_the_end(self) -> None:
+        merged = merge_env(["# note", "A=1"], {"GITHUB_ORGS": "acme"})
+        self.assertEqual(merged, "# note\nA=1\nGITHUB_ORGS=acme\n")
+
+    def test_an_empty_file_gets_every_key(self) -> None:
+        self.assertEqual(merge_env([], {"SERVER_DOMAIN": "d", "GITHUB_ORGS": "o"}), "SERVER_DOMAIN=d\nGITHUB_ORGS=o\n")
+
+    def test_an_unchanged_file_comes_back_the_same(self) -> None:
+        current = ["SERVER_DOMAIN=d", "X=1"]
+        self.assertEqual(merge_env(current, {"SERVER_DOMAIN": "d"}), "SERVER_DOMAIN=d\nX=1\n")
 
 
 if __name__ == "__main__":

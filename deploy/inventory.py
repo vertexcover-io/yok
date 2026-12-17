@@ -3,22 +3,18 @@ Inventory for provision.py. One box, described by environment variables.
 
 Required:
   DEPLOY_HOST     ip or hostname of the box
-  SERVER_DOMAIN   public domain yok is served on; with Caddy, DNS must already point at the box
+  SERVER_DOMAIN   public domain yok is served on; without CADDY_HTTP_PORT, DNS must already point
+                  at the box
   DEPLOY_PUBKEY   path to the public key the Deploy workflow logs in with (on exe.dev the ssh proxy
                   checks the account's keys instead, so also `ssh exe.dev ssh-key add` it)
-  YOK_USER        the dashboard login Caddy asks for (with PROXY=caddy only)
-  YOK_PASSWORD    its password; only a bcrypt hash of it reaches the box (PROXY=caddy only)
 
 Optional:
-  PROXY           caddy (default): install Caddy, serve SERVER_DOMAIN with auto TLS, bind yok
-                  to loopback. external: a proxy of the box's own (a web panel's nginx)
-                  already terminates TLS and asks for the login; skip Caddy and the firewall
-  YOK_BIND        with PROXY=external, the address yok listens on. yok has no login of its
-                  own, so this must be an address only the proxy reaches; 0.0.0.0 is right
-                  only on a box whose public side is the proxy. No default: it is never guessed
-  CADDY_HTTP_PORT with PROXY=caddy on a box behind an edge that already terminates TLS (exe.dev):
-                  Caddy serves plain http on this port, with the login, and the firewall is
-                  skipped. Unset: Caddy serves SERVER_DOMAIN with https on 80 and 443
+  GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_ORGS, SUPER_ADMIN_LOGINS
+                  yok's own GitHub sign-in, written to ~/.yok/.env. Unset ones are left as the
+                  box has them
+  CADDY_HTTP_PORT on a box behind an edge that already terminates TLS (exe.dev): Caddy serves plain
+                  http on this port and the firewall is skipped. Unset: Caddy serves
+                  SERVER_DOMAIN with https on 80 and 443
   APP_USER        user that owns ~/.yok, runs the server and the runs, and that the Deploy
                   workflow logs in as (default: yok, created). exedev on exe.dev
   ADMIN_USER      user with sudo that provisioning logs in as (default: root)
@@ -29,40 +25,27 @@ import sys
 from pathlib import Path
 from typing import Mapping
 
-import bcrypt
-
 _REQUIRED = ("DEPLOY_HOST", "SERVER_DOMAIN", "DEPLOY_PUBKEY")
-_PROXIES = ("caddy", "external")
+# The server reads these from ~/.yok/.env and nowhere else.
+_SIGN_IN_KEYS = ("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_ORGS", "SUPER_ADMIN_LOGINS")
 
 
-def _bind(env: Mapping[str, str], proxy: str) -> str:
-    if proxy == "caddy":
-        return "127.0.0.1"
-    bind = env.get("YOK_BIND", "").strip()
-    if not bind:
-        sys.exit(
-            "inventory.py: PROXY=external needs YOK_BIND, the address only the proxy reaches,"
-            " since yok has no login of its own"
-        )
-    return bind
-
-
-def _caddy_http_port(env: Mapping[str, str], proxy: str) -> int | None:
+def _caddy_http_port(env: Mapping[str, str]) -> int | None:
     raw = env.get("CADDY_HTTP_PORT", "").strip()
-    if proxy != "caddy" or not raw:
+    if not raw:
         return None
     if not raw.isdigit() or not 1 <= int(raw) <= 65535:
         sys.exit(f"inventory.py: CADDY_HTTP_PORT must be a port number, not {raw!r}")
     return int(raw)
 
 
-def _password_hash(env: Mapping[str, str], proxy: str) -> str | None:
-    if proxy != "caddy":
-        return None
-    missing = [key for key in ("YOK_USER", "YOK_PASSWORD") if not env.get(key)]
-    if missing:
-        sys.exit(f"inventory.py: PROXY=caddy needs {', '.join(missing)}")
-    return bcrypt.hashpw(env["YOK_PASSWORD"].encode(), bcrypt.gensalt()).decode()
+def _home_env(env: Mapping[str, str]) -> dict[str, str]:
+    given = {key: env[key] for key in _SIGN_IN_KEYS if env.get(key)}
+    home_env = {"SERVER_DOMAIN": env["SERVER_DOMAIN"], **given}
+    broken = [key for key, value in home_env.items() if "\n" in value]
+    if broken:
+        sys.exit(f"inventory.py: {', '.join(broken)} must be one line")
+    return home_env
 
 
 def _pubkey(env: Mapping[str, str]) -> str:
@@ -72,32 +55,37 @@ def _pubkey(env: Mapping[str, str]) -> str:
     return path.read_text().strip()
 
 
+def _key_of(line: str) -> str | None:
+    return line.split("=", 1)[0].strip() if "=" in line else None
+
+
+def merge_env(current: list[str], updates: Mapping[str, str]) -> str:
+    """~/.yok/.env with each update's line replaced or added, and every other line kept: the
+    server writes YOK_SESSION_SECRET there itself, and a person may have added more."""
+    kept = [f"{_key_of(line)}={updates[_key_of(line)]}" if _key_of(line) in updates else line for line in current]
+    present = {_key_of(line) for line in current}
+    added = [f"{key}={value}" for key, value in updates.items() if key not in present]
+    return "".join(f"{line}\n" for line in kept + added)
+
+
 def build_inventory(env: Mapping[str, str]) -> list[tuple[str, dict]]:
     missing = [key for key in _REQUIRED if not env.get(key)]
     if missing:
         sys.exit(f"inventory.py: missing environment variables: {', '.join(missing)}")
-    proxy = env.get("PROXY") or "caddy"
-    if proxy not in _PROXIES:
-        sys.exit(f"inventory.py: PROXY must be one of {', '.join(_PROXIES)}")
     admin_user = env.get("ADMIN_USER") or "root"
-    caddy_http_port = _caddy_http_port(env, proxy)
+    caddy_http_port = _caddy_http_port(env)
     return [
         (
             env["DEPLOY_HOST"],
             {
                 "ssh_user": admin_user,
                 "_sudo": admin_user != "root",
-                "domain": env["SERVER_DOMAIN"],
-                "proxy": proxy,
-                "bind": _bind(env, proxy),
                 "caddy_http_port": caddy_http_port,
                 # Only a box whose own interface is public needs one; behind an edge there is none.
-                "firewall": proxy == "caddy" and caddy_http_port is None,
+                "firewall": caddy_http_port is None,
+                "domain": env["SERVER_DOMAIN"],
+                "home_env": _home_env(env),
                 "app_user": env.get("APP_USER") or "yok",
-                "yok_user": env.get("YOK_USER") or "",
-                "password_hash": _password_hash(env, proxy),
-                # Never sent to the box: provision.py only checks it against the hash already there.
-                "yok_password": env.get("YOK_PASSWORD", "") if proxy == "caddy" else "",
                 "deploy_pubkey": _pubkey(env),
             },
         )

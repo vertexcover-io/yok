@@ -14,10 +14,8 @@ name: Deploy
 #   vars     DEPLOY_HOST     the server's address
 #            DEPLOY_USER     the ssh user: APP_USER from provisioning, exedev on exe.dev
 #            SERVER_DOMAIN   the domain the proxy serves, as given to provisioning
-#            YOK_USER        the login the proxy asks for
 #   secrets  SSH_PRIVATE_KEY deploy key for DEPLOY_USER@DEPLOY_HOST
 #            SSH_HOST_KEY    the server's public host key, one line as in known_hosts
-#            YOK_PASSWORD    the login's password, or the platform token with an external proxy
 #            CLAUDE_CODE_OAUTH_TOKEN or CODEX_API_KEY, at least one
 #            SLACK_BOT_TOKEN, SLACK_CHANNEL_ID, SLACK_MEMBER_ID   for the notifier
 #            SLACK_SIGNING_SECRET, SLACK_COMMAND_CHANNEL         for driving yok from Slack
@@ -55,15 +53,13 @@ jobs:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           SERVER_DOMAIN: ${{ vars.SERVER_DOMAIN }}
-          YOK_USER: ${{ vars.YOK_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_HOST_KEY: ${{ secrets.SSH_HOST_KEY }}
-          YOK_PASSWORD: ${{ secrets.YOK_PASSWORD }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
         run: |
           missing=""
-          for name in DEPLOY_HOST DEPLOY_USER SERVER_DOMAIN YOK_USER SSH_PRIVATE_KEY SSH_HOST_KEY YOK_PASSWORD; do
+          for name in DEPLOY_HOST DEPLOY_USER SERVER_DOMAIN SSH_PRIVATE_KEY SSH_HOST_KEY; do
             eval "value=\${$name:-}"
             [ -n "$value" ] || missing="$missing $name"
           done
@@ -117,12 +113,11 @@ jobs:
           | ssh "$TARGET" sh .yok/deploy.sh "$(printf %q "$TAG")"
           ssh "$TARGET" rm -f .yok/deploy.sh
 
-      # The request a laptop makes: through the proxy, with the login, expecting the new version.
+      # The request a laptop makes, through the edge and Caddy. /api/health needs no sign-in.
       - name: Check the server through the proxy
         env:
           DOMAIN: ${{ vars.SERVER_DOMAIN }}
-          LOGIN: ${{ vars.YOK_USER }}:${{ secrets.YOK_PASSWORD }}
         run: |
-          version=$(curl -fsS --retry 12 --retry-delay 5 --retry-all-errors -u "$LOGIN" "https://$DOMAIN/api/health" | jq -r .version)
+          version=$(curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "https://$DOMAIN/api/health" | jq -r .version)
           echo "the server answers $version"
           test "$version" = "${TAG#v}"
