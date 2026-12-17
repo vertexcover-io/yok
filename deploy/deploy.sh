@@ -39,28 +39,16 @@ write_secrets() {
     die "secrets has neither CLAUDE_CODE_OAUTH_TOKEN nor CODEX_API_KEY; a run needs one agent"
 }
 
-# yok update takes the newest release from npm and moves the agent plugin to it. A first
-# install, and a tag that is not the newest (a rollback), take that version from npm by name.
-install_release() {
-  if [ -x "$YOK" ] && [ "$newest" = "$version" ]; then
-    "$YOK" update $pre_release
-    return
-  fi
-  npm install -g "$PACKAGE@$version" && "$YOK" plugin install
-}
-
-# The running server keeps its old version through the install: yok update leaves it alone, and
-# start_service restarts it on the new one. A failed install changes nothing.
+# The tag's version by name, never "the newest": a release published mid-deploy, or a rollback,
+# still installs exactly the tag. The running server keeps its old version until start_service
+# restarts it, so a failed install changes nothing.
 install_yok() {
   say "yok $TAG"
   version="${TAG#v}"
-  case "$version" in
-    *-*) channel=next pre_release=--pre-release ;;
-    *) channel=latest pre_release= ;;
-  esac
   npm config set prefix "$NPM_PREFIX"
-  newest=$(npm view "$PACKAGE@$channel" version) || die "could not ask npm for $PACKAGE@$channel"
-  install_release || die "could not install $PACKAGE@$version; the server still runs the version it had"
+  npm install -g --silent "$PACKAGE@$version" ||
+    die "could not install $PACKAGE@$version; the server still runs the version it had"
+  "$YOK" plugin install
   installed=$("$YOK" --version)
   [ "$installed" = "$version" ] || die "installed yok is $installed, not $version"
   if [ -n "${CODEX_API_KEY:-}" ]; then
