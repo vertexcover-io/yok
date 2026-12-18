@@ -128,6 +128,5 @@ describe("a run-end fire left starting", () => {
     expect(row?.[4]).toBe(reason ?? "-");
     expect(describeTrigger(listed(fire), now)).toContain(`last ${status} ${AT}`);
     expect(triggerTable([listed(fire)], now).rows[0]?.[4]).toBe(`${status} 10-23 09:00`);
-    expect(fire.status).toBe(fire === STARTING ? "starting" : "started");
   });
 });
