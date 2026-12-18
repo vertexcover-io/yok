@@ -1151,6 +1151,20 @@ describe("recordEvent wrappers", () => {
     expect(rows[0]?.reason).toStartWith("failed: Cannot find module lead-time-0123456789ab.ts");
     expect(rows[0]?.reason).not.toContain("wrap-metrics");
   });
+
+  test("testing-1: lead-time with no wrapper whose needed audit-workspace failed blames the checkout, not wrap-metrics", async () => {
+    const message = 'nodes.audit-workspace.output: "audit-workspace" failed and has no output';
+    const { rows } = await endLeadTime({
+      type: "workflow.node.failed",
+      node: metricNodeRun("failed", { message }),
+      needs: { "audit-workspace": metricNodeRun("failed", { message: "no branch" }) },
+      others: { "wrap-metrics": metricNodeRun("completed", {}) },
+      written: false,
+    });
+    expect(rows).toMatchObject([
+      { metric: "lead-time", status: "not_measured", reason: `failed: ${message}` },
+    ]);
+  });
 });
 
 describe("buildAuditSubscribers", () => {

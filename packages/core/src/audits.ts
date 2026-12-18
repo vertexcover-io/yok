@@ -830,11 +830,13 @@ export const recordEvent = async (
   if (type === "workflow.node.completed") {
     return storage.audits.saveMetrics(audit.id, toMetrics(input, metric, node?.output));
   }
+  // A metric whose needed stage failed never called its wrapper: that failure is its reason.
+  const neededFailed = (metric.needs ?? []).some((id) => state.nodeRuns[id]?.status === "failed");
   // wrap-metrics never wrote this metric's wrapper, so the metric failed on the missing file
   const { wrapper } = metric;
   const wrap = state.nodeRuns[WRAP_METRICS];
   const missing = wrapper !== undefined && !existsSync(wrapper);
-  if (type === "workflow.node.failed" && wrap !== undefined && missing) {
+  if (type === "workflow.node.failed" && !neededFailed && wrap !== undefined && missing) {
     const how =
       wrap.status === "failed"
         ? describeEnd("workflow.node.failed", wrap)
@@ -845,8 +847,7 @@ export const recordEvent = async (
     ]);
   }
   // a wrapper the agent got wrong would fail every later audit; removed, the next one rewrites it.
-  // A metric whose needed stage failed never called its wrapper, so the wrapper stays.
-  const neededFailed = (metric.needs ?? []).some((id) => state.nodeRuns[id]?.status === "failed");
+  // One never called, because a needed stage failed, stays.
   const removed = type === "workflow.node.failed" && !neededFailed ? metric.wrapper : undefined;
   if (removed !== undefined) await rm(removed, { force: true });
   const reason =
