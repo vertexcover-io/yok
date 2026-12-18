@@ -13,7 +13,7 @@ A project's own code metric must return yok's metric rows, and its author should
 
 ## Considered Options
 
-- An agent node, added by the audit builder only when `.yok/wrappers/METRIC-HASH.ts` is missing, writes a wrapper that calls the author's code and returns `metric.output.v1`; HASH comes from the author's file and yok's side of the contract (the output schema's name and the agent's prompt)
+- One `wrap-metrics` agent node, added by the audit builder only when some metric's `.yok/wrappers/METRIC-HASH.ts` is missing, writes a draft wrapper for each missing metric that calls the author's code and returns `metric.output.v1`, and one always-run `install-wrappers` exec node moves each finished draft into place; HASH comes from the author's file and yok's side of the contract (the output schema's name and the agent's prompt)
 - Requiring every metric module to export `measure(input)` returning yok's rows, as yok's own metrics do
 
 ## Decision Outcome
@@ -22,4 +22,4 @@ The agent-written wrapper, because the author writes the metric in whatever shap
 
 ## Consequences
 
-Editing a metric's file, a yok update that changes the contract, or a failed metric run makes the next audit run an agent node to write a new wrapper. A wrapper is per machine, since `.yok/` is not committed.
+Editing a metric's file, a yok update that changes the contract, or a failed metric run makes the next audit run its one `wrap-metrics` node to write a new wrapper; a metric whose wrapper is still missing after it is not measured, and the others still run. A wrapper is per machine, since `.yok/` is not committed.

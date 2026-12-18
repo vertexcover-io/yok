@@ -1,13 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { JsonObjectSchema } from "@yok/sdk";
@@ -364,21 +357,34 @@ const LEAD_WRAPPER = `import { leadHours } from "../../metrics/lead-time.ts";
 export const measure = (input: { run: unknown }) => [{ value: leadHours(input.run) }];
 `;
 
+const CYCLE_TIME = `- name: cycle-time
+  scope: { type: workflow }
+  description: Hours from first commit to end
+  category: time
+  kind: code
+  limit: 24
+  prefer: lower
+  implementation: metrics/cycle-time.ts
+`;
+
 // A finished task run r-1 named feat-x in a project whose own metric lead-time exports
-// leadHours, not measure, and an audit run r-2 of duration and lead-time initialized on it.
-const leadTimeAudit = async (wrapper: string | null) => {
+// leadHours, not measure, and an audit run r-2 of duration and lead-time initialized on it;
+// with cycleTime, a second project metric cycle-time with no wrapper is audited too.
+const leadTimeAudit = async (wrapper: string | null, cycleTime = false) => {
   const skills = tempDir();
   writeStages(skills, { design: {}, qa: {} });
   const env = { YOK_SKILLS_DIR: skills };
   const { repo, home } = await startedRun(TASK, undefined, { workflow: "task" }, { env });
   const dir = { repo, home, env };
   drive(dir, "feat-x");
-  write(repo, "metrics/metrics.yaml", LEAD_TIME);
+  write(repo, "metrics/metrics.yaml", cycleTime ? LEAD_TIME + CYCLE_TIME : LEAD_TIME);
   write(repo, "metrics/lead-time.ts", "export const leadHours = (_run: unknown) => 3;\n");
+  write(repo, "metrics/cycle-time.ts", "export const cycleHours = (_run: unknown) => 2;\n");
+  const metrics = cycleTime ? "duration, lead-time, cycle-time" : "duration, lead-time";
   write(
     repo,
     "audits/lead.yaml",
-    "name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [duration, lead-time]\n",
+    `name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [${metrics}]\n`,
   );
   const wrapperPath = await wrapperOf(repo, "audits/lead.yaml", "lead-time");
   if (wrapper !== null) write(repo, wrapperPath, wrapper);
@@ -436,30 +442,41 @@ test("SC9730: a wrapper returning { hours: 3 } fails lead-time on its output, st
   expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
 }, 120_000);
 
-test("SC9731: with no wrapper, wrap-lead-time comes out beside duration, lead-time waits for it, install-lead-time renames its draft into place, and its done lists the wrapper as an artifact", async () => {
-  const { dir, name, repo, wrapperPath, rows, state } = await leadTimeAudit(null);
+const WrapInputSchema = z.object({
+  input: z.object({
+    metrics: z.array(z.object({ name: z.string(), draft: z.string(), artifact: z.string() })),
+  }),
+});
+
+test("SC9809: wrap-metrics comes out beside duration and writes only lead-time's draft: lead-time is measured through its installed wrapper, cycle-time fails alone, and done lists the wrapper", async () => {
+  const { dir, name, repo, wrapperPath, rows, state } = await leadTimeAudit(null, true);
   const [start] = next(dir, name).steps;
   if (start === undefined) throw new Error("audit-start was not handed out");
   finish(dir, name, start);
 
   const handed = next(dir, name).steps;
   const byNode = Object.fromEntries(handed.map((step) => [step.nodeId, step]));
-  expect(Object.keys(byNode).toSorted()).toEqual(["duration", "wrap-lead-time"]);
-  expect(byNode["wrap-lead-time"]?.kind).toBe("agent");
+  expect(Object.keys(byNode).toSorted()).toEqual(["duration", "wrap-metrics"]);
+  expect(byNode["wrap-metrics"]?.kind).toBe("agent");
   const duration = byNode.duration;
   if (duration !== undefined) finish(dir, name, duration);
-  expect(next(dir, name).steps.map((step) => step.nodeId)).not.toContain("lead-time");
+  const waiting = next(dir, name).steps.map((step) => step.nodeId);
+  expect(waiting).not.toContain("lead-time");
+  expect(waiting).not.toContain("cycle-time");
 
-  // what the agent does: write the draft, copy it into the run's artifacts, finish with it
-  const wrap = byNode["wrap-lead-time"];
-  if (wrap === undefined) throw new Error("wrap-lead-time was not handed out");
-  const draft = z.object({ input: z.object({ draft: z.string() }) }).parse(wrap).input.draft;
-  expect(draft).toBe(join(repo, wrapperPath.replace(/\.ts$/, `.${name}.ts`)));
-  expect(existsSync(join(repo, wrapperPath))).toBe(false);
-  write(repo, relative(repo, draft), LEAD_WRAPPER);
-  const artifact = join("artifacts", "wrappers", wrapperPath.split("/").at(-1) ?? "");
-  mkdirSync(join(repo, ".yok", name, "artifacts", "wrappers"), { recursive: true });
-  copyFileSync(draft, join(repo, ".yok", name, artifact));
+  // what the agent does when it manages only lead-time: write its draft, copy it to its
+  // artifact, and finish with that artifact
+  const wrap = byNode["wrap-metrics"];
+  if (wrap === undefined) throw new Error("wrap-metrics was not handed out");
+  const { metrics } = WrapInputSchema.parse(wrap).input;
+  expect(metrics.map((metric) => metric.name)).toEqual(["lead-time", "cycle-time"]);
+  const lead = metrics.find((metric) => metric.name === "lead-time");
+  if (lead === undefined) throw new Error("wrap-metrics has no lead-time");
+  expect(lead.draft).toBe(join(repo, wrapperPath.replace(/\.ts$/, `.${name}.ts`)));
+  write(repo, relative(repo, lead.draft), LEAD_WRAPPER);
+  mkdirSync(dirname(lead.artifact), { recursive: true });
+  copyFileSync(lead.draft, lead.artifact);
+  const artifact = relative(join(repo, ".yok", name), lead.artifact);
   const ref = JSON.stringify({ type: "metric-wrapper", name: "lead-time", path: artifact });
   const done = orchestrate(
     repo,
@@ -470,7 +487,7 @@ test("SC9731: with no wrapper, wrap-lead-time comes out beside duration, lead-ti
       "--run",
       name,
       "--summary",
-      "Wrote it.",
+      "Wrote one.",
       "--artifact",
       ref,
       "--output",
@@ -481,21 +498,30 @@ test("SC9731: with no wrapper, wrap-lead-time comes out beside duration, lead-ti
   expect(done.stderr).toBe("");
   driveExecs(dir, name);
 
-  expect((await rows()).find((row) => row.metric === "lead-time")).toMatchObject({ value: 3 });
+  const stored = await rows();
+  expect(stored.find((row) => row.metric === "lead-time")).toMatchObject({ value: 3 });
   expect(readdirSync(join(repo, ".yok", "wrappers"))).toEqual([basename(wrapperPath)]);
-  expect((await state())?.nodeRuns["wrap-lead-time"]?.artifacts).toEqual([
+  expect(stored.find((row) => row.metric === "cycle-time")).toMatchObject({
+    value: null,
+    status: "not_measured",
+    reason: expect.stringMatching(
+      /^its wrapper \S+cycle-time-\w+\.ts was not written: wrap-metrics wrote no draft for it$/,
+    ),
+  });
+  expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
+  expect((await state())?.nodeRuns["wrap-metrics"]?.artifacts).toEqual([
     { type: "metric-wrapper", name: "lead-time", path: artifact },
   ]);
 }, 120_000);
 
-test("SC9731: wrap-lead-time failing leaves lead-time not measured with why, and duration's row still stored", async () => {
+test("SC9810: wrap-metrics failing still runs install-wrappers, and lead-time alone is not measured with why", async () => {
   const { dir, name, repo, rows, state } = await leadTimeAudit(null);
   const [start] = next(dir, name).steps;
   if (start === undefined) throw new Error("audit-start was not handed out");
   finish(dir, name, start);
   const handed = next(dir, name).steps;
-  const wrap = handed.find((step) => step.nodeId === "wrap-lead-time");
-  if (wrap === undefined) throw new Error("wrap-lead-time was not handed out");
+  const wrap = handed.find((step) => step.nodeId === "wrap-metrics");
+  if (wrap === undefined) throw new Error("wrap-metrics was not handed out");
   for (const step of handed.filter((each) => each.kind === "exec")) finish(dir, name, step);
 
   const failed = orchestrate(
@@ -507,12 +533,16 @@ test("SC9731: wrap-lead-time failing leaves lead-time not measured with why, and
   expect(failed.stderr).toBe("");
   driveExecs(dir, name);
 
-  expect((await state())?.nodeRuns["wrap-lead-time"]?.status).toBe("failed");
+  const nodeRuns = (await state())?.nodeRuns;
+  expect(nodeRuns?.["wrap-metrics"]?.status).toBe("failed");
+  expect(nodeRuns?.["install-wrappers"]?.status).toBe("completed");
   const stored = await rows();
   expect(stored.find((row) => row.metric === "lead-time")).toMatchObject({
     value: null,
     status: "not_measured",
-    reason: expect.stringMatching(/^failed: /),
+    reason: expect.stringMatching(
+      /^its wrapper \S+lead-time-\w+\.ts was not written: wrap-metrics failed: the agent timed out$/,
+    ),
   });
   expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
 }, 120_000);
