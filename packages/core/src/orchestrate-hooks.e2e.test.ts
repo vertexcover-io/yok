@@ -595,7 +595,13 @@ const runInPane = async (
       inPane,
       JSON.stringify({ session_id: sessionId, source }),
     );
-  return { run, step, next, stop, sessionStart, typed, launches };
+  const limitHit = (message: string) =>
+    step(
+      ["hook", "stop-failure", "--agent", "claude", "--handler", "resume-after-limit"],
+      inPane,
+      JSON.stringify({ session_id: "A", error: "rate_limit", last_assistant_message: message }),
+    );
+  return { run, step, next, stop, sessionStart, limitHit, typed, launches };
 };
 
 // A run in a tmux pane (runInPane), driven to its context node.
@@ -885,6 +891,37 @@ describe("SC26: orchestrate hook stop-failure", () => {
     },
     20_000,
   );
+});
+
+describe("SC26: a usage limit through a real tmux pane", () => {
+  const NOTE =
+    "You were stopped by a usage limit on yok run feat-x and Claude was restarted. Background helpers and background shells you started are gone, and notifications they queued may be lost. Check each helper's output, restart any that did not finish, then carry on with the workflow.";
+
+  // The limit message gives no wait, so the helper waits only its one-minute margin.
+  test("the stop-failure hook's helper restarts Claude on session A with --resume and the note once the limit resets, and its resume SessionStart records agent.limit.resumed", async () => {
+    const socket = `yok-e2e-${crypto.randomUUID()}`;
+    try {
+      const flow = await runInPane(ONE_AGENT, socket);
+
+      expect(flow.limitHit("You've hit your limit · try again in 0 minutes")).toMatchObject({
+        code: 0,
+        stdout: "",
+      });
+      await waitFor(() => flow.launches().length === 2, 100_000);
+
+      const argv = flow.launches()[1]?.argv as string[];
+      expect(argv.slice(0, 2)).toEqual(["--resume", "A"]);
+      expect(argv.at(-1)).toBe(NOTE);
+      expect(flow.launches()[1]?.runId).toBe("r-1");
+      expect(flow.sessionStart("A", "resume")).toMatchObject({ code: 0, stdout: "" });
+      const types = async () => (await eventsOf(flow.run.home)).map((event) => event.type);
+      await waitFor(async () => (await types()).includes("agent.limit.resumed"));
+      expect(await types()).not.toContain("agent.stopped");
+      expect(flow.typed()).toEqual([]);
+    } finally {
+      spawnSync("tmux", ["-L", socket, "kill-server"]);
+    }
+  }, 120_000);
 });
 
 describe("SC26: orchestrate hook --agent codex", () => {

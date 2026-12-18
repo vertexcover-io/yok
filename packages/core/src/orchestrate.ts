@@ -32,7 +32,6 @@ import {
   runDirOf,
   spawnInteractive,
   stopRunningOnSignal,
-  tierLaunch,
   type WorkflowRun,
   yokHome,
 } from "@yok/sdk";
@@ -41,7 +40,6 @@ import {
   callMode,
   commentRepliedEvent,
   devPluginDir,
-  foldModelSwitch,
   type ISessionStore,
   isOpen,
   messageText,
@@ -708,13 +706,11 @@ const sessionProvider = (
   return agentProvider({ agent, host, env: process.env, log: helperLog });
 };
 
-// What a helper the Stop hook starts works with: its run, a log file in the run's folder and the
-// provider of the session whose turn ended. Undefined when there is none.
-const loadHelperRun = async (
-  flags: RunFlags & Readonly<{ sessionId: string }>,
-  service: string,
-  file: string,
-) => {
+type HelperFlags = RunFlags & Readonly<{ sessionId: string }>;
+
+// What a helper a hook starts works with: its run, a log file in the run's folder, the provider of
+// the session the hook ran for, when the run linked it, and how to launch it. Undefined with no run.
+const loadHelper = async (flags: HelperFlags, service: string, file: string) => {
   const picked = await requireRun(runInputFromFlags(flags));
   if (!picked.ok) {
     fail(picked.error);
@@ -724,12 +720,26 @@ const loadHelperRun = async (
   const log = helperLogger(run, service, file);
   const linked = await storage().runs.findRun(run.id);
   const provider = sessionProvider(linked, flags.sessionId, log);
+  const permissionMode = linked?.permissionMode;
+  const launch = {
+    cwd: run.cwd,
+    orchestrateArgv: orchestrateArgv(),
+    pluginDir: devPluginDir(),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
+  };
+  return { run, log, provider, launch };
+};
+
+// loadHelper for a helper that cannot act without the session's provider.
+const loadHelperRun = async (flags: HelperFlags, service: string, file: string) => {
+  const helper = await loadHelper(flags, service, file);
+  if (helper === undefined) return undefined;
+  const { provider } = helper;
   if (provider === undefined) {
-    log.error({ sessionId: flags.sessionId }, "no provider for the session's agent");
+    helper.log.error({ sessionId: flags.sessionId }, "no provider for the session's agent");
     return undefined;
   }
-  const permissionMode = linked?.permissionMode;
-  return { run, log, provider, modeLaunch: permissionMode === undefined ? {} : { permissionMode } };
+  return { ...helper, provider };
 };
 
 const contextCommand = () =>
@@ -744,12 +754,7 @@ const contextCommand = () =>
     .action(async (nodeRunId, opts) => {
       const helper = await loadHelperRun(opts, "yok-context", "context.log");
       if (helper === undefined) return;
-      const { run, log, provider, modeLaunch } = helper;
-      const [state, events] = await Promise.all([
-        storage().runs.readState(run.id),
-        storage().runs.readEvents(run.id),
-      ]);
-      const { current } = foldModelSwitch(events, state?.tiers ?? null);
+      const { run, log, provider, launch } = helper;
       await runContextStep({
         run,
         nodeRunId,
@@ -757,14 +762,7 @@ const contextCommand = () =>
         terminal: currentTerminal(process.env, log),
         storage: storage(),
         provider,
-        launch: {
-          cwd: run.cwd,
-          orchestrateArgv: orchestrateArgv(),
-          pluginDir: devPluginDir(),
-          // a switched model outlives the session it was switched in
-          ...tierLaunch(current),
-          ...modeLaunch,
-        },
+        launch,
         home: yokHome(),
         log,
       });
@@ -782,19 +780,14 @@ const modelCommand = () =>
     .action(async (seq, opts) => {
       const helper = await loadHelperRun(opts, "yok-model", "model.log");
       if (helper === undefined) return;
-      const { run, log, provider, modeLaunch } = helper;
+      const { run, log, provider, launch } = helper;
       await runModelStep({
         run,
         seq: Number(seq),
         sessionId: opts.sessionId,
         terminal: currentTerminal(process.env, log),
         provider,
-        launch: {
-          cwd: run.cwd,
-          orchestrateArgv: orchestrateArgv(),
-          pluginDir: devPluginDir(),
-          ...modeLaunch,
-        },
+        launch,
         storage: storage(),
         home: yokHome(),
         log,
@@ -813,19 +806,17 @@ const helperLogger = (run: RunRef, service: string, file: string) => {
 const autoResumeCommand = () =>
   new Command("auto-resume")
     .description(
-      "Wait out a usage limit or an API error that may pass, then have the agent continue in its terminal (started by the StopFailure hook)",
+      "Wait out a usage limit or an API error that may pass, then restart the agent on its session after a limit, or have it continue after an error (started by the StopFailure hook)",
     )
     .argument("<eventId>", "id of the agent.limit.reached or agent.error.reached event")
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)
     .requiredOption("--session-id <id>", "the agent session the limit or API error stopped")
     .action(async (eventId, opts) => {
-      const picked = await requireRun(runInputFromFlags(opts));
-      if (!picked.ok) return fail(picked.error);
-      const run = picked.value;
-      const log = helperLogger(run, "yok-auto-resume", "auto-resume.log");
-      const linked = await storage().runs.findRun(run.id);
-      const provider = sessionProvider(linked, opts.sessionId, log);
+      // With no provider it still runs, to record agent.stopped so a person is told.
+      const helper = await loadHelper(opts, "yok-auto-resume", "auto-resume.log");
+      if (helper === undefined) return;
+      const { run, log, provider, launch } = helper;
       await runAutoResume({
         storage: storage(),
         run,
@@ -834,6 +825,8 @@ const autoResumeCommand = () =>
         agents: provider === undefined ? {} : { [provider.type]: provider },
         // the hook that started this helper ran in the agent's terminal and left it in env
         terminal: currentTerminal(process.env, log),
+        launch,
+        home: yokHome(),
         log,
       }).catch((error: unknown) => log.error({ err: error }, "auto-resume threw"));
     });

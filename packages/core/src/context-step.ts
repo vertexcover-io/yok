@@ -71,6 +71,60 @@ export const startContextStep = async (
   nodeRunId: string,
 ): Promise<void> => spawnOrchestrateHelper({ command: "context", id: nodeRunId, run, sessionId });
 
+// How a helper launches the agent: the parts that are the same for every session of the run.
+export type HelperLaunch = Omit<
+  LaunchOptions,
+  "prompt" | "env" | "model" | "effort" | "resume" | "name"
+>;
+
+export type RelaunchOptions = Readonly<{
+  run: RunRef;
+  storage: IStorage;
+  provider: IAgentProvider;
+  terminal: ITerminal;
+  sessionId: string;
+  // the first message, passed as the agent's positional argument
+  prompt: string;
+  // the model to restart on; the run's current model when undefined
+  model?: TierModel;
+  launch: HelperLaunch;
+  home: string;
+}>;
+
+// The run's env, its current model unless another is given, the prompt and the run's name on top
+// of how the agent was launched. Throws when the run's env cannot be loaded.
+const buildLaunch = async ({
+  run,
+  storage,
+  provider,
+  prompt,
+  model,
+  launch,
+  home,
+}: Omit<RelaunchOptions, "terminal" | "sessionId">): Promise<LaunchOptions> => {
+  const [env, state, events] = await Promise.all([
+    loadSessionEnv(storage, run, provider.type),
+    storage.runs.readState(run.id),
+    storage.runs.readEvents(run.id),
+  ]);
+  // a switched model outlives the session it was switched in
+  const tier = model ?? foldModelSwitch(events, state?.tiers ?? null).current;
+  return {
+    ...launch,
+    ...tierLaunch(tier),
+    env: await sessionEnv(storage, unwrap(env), run.id, home, writeShim(selfArgv(), home)),
+    prompt,
+    name: run.name,
+  };
+};
+
+// Restarts the agent in its pane on the same session (claude --resume). Throws when it cannot.
+export const relaunchSession = async (options: RelaunchOptions): Promise<void> => {
+  const { provider, terminal, sessionId } = options;
+  const launch = await buildLaunch(options);
+  unwrap(await provider.relaunch(terminal, sessionId, { ...launch, resume: true }));
+};
+
 export type ContextStepOptions = Readonly<{
   run: RunRef;
   nodeRunId: string;
@@ -80,9 +134,7 @@ export type ContextStepOptions = Readonly<{
   terminal: ITerminal | undefined;
   storage: IStorage;
   provider: IAgentProvider;
-  // how the agent was launched; relaunching adds the session's env, the resume prompt and the
-  // run's name
-  launch: Omit<LaunchOptions, "prompt" | "env" | "name">;
+  launch: HelperLaunch;
   home: string;
   log: ILogger;
 }>;
@@ -403,24 +455,12 @@ const watchCompact = async (
 // undone and the step fails, which resumes the old session.
 const startNewSession = async (options: ContextStepOptions, terminal: ITerminal): Promise<void> => {
   const { run, storage, provider, oldSessionId, log } = options;
-  const env = unwrap(await loadSessionEnv(storage, run, provider.type));
+  const launch = await buildLaunch({ ...options, prompt: resumePrompt(run, provider.type) });
   await waitForIdle(terminal, provider.type);
   const sessionId = randomUUID();
   await storage.runs.linkSession(run.id, { agent: provider.type, sessionId });
   await replaceSession(options, oldSessionId, sessionId);
   await recordStarted(options, "new", sessionId);
-  const launch = {
-    ...options.launch,
-    env: await sessionEnv(
-      options.storage,
-      env,
-      run.id,
-      options.home,
-      writeShim(selfArgv(), options.home),
-    ),
-    prompt: resumePrompt(run, provider.type),
-    name: run.name,
-  };
   const relaunch = await failureOf(
     provider.relaunch(terminal, sessionId, launch).then((relaunched) => unwrap(relaunched)),
   );
@@ -437,7 +477,7 @@ const UNREAD = "Claude's input box not read before the relaunch";
 
 // A relaunch ends the Claude in the pane, and with it whatever sits in its input box. Only the
 // draft's size is logged, never its text.
-const logDraft = async (terminal: ITerminal, log: ILogger): Promise<void> => {
+export const logDraft = async (terminal: ITerminal, log: ILogger): Promise<void> => {
   const captured = await terminal.capture();
   if (!captured.ok) return log.warn({ error: captured.error }, UNREAD);
   const box = readClaudeBox(captured.value);
@@ -458,9 +498,8 @@ const compact = async (
   target: LineTarget,
   prompt: string | undefined,
 ): Promise<void> => {
-  const { run, provider, storage, home, log } = options;
+  const { provider, log } = options;
   await recordStarted(options, "compact", target.sessionId);
-  const env = unwrap(await loadSessionEnv(storage, run, provider.type));
   await waitForIdle(target.terminal, provider.type);
   await logDraft(target.terminal, log);
   const command = prompt === undefined ? "/compact" : `/compact ${prompt}`;
@@ -472,15 +511,12 @@ const compact = async (
     }
     log.info({ command }, "compact typed");
   } else {
-    unwrap(
-      await provider.relaunch(target.terminal, target.sessionId, {
-        ...options.launch,
-        resume: true,
-        env: await sessionEnv(storage, env, run.id, home, writeShim(selfArgv(), home)),
-        prompt: command,
-        name: run.name,
-      }),
-    );
+    await relaunchSession({
+      ...options,
+      terminal: target.terminal,
+      sessionId: target.sessionId,
+      prompt: command,
+    });
     log.info({ command }, "Claude relaunched with the compact");
   }
   await watchCompact(options, target.terminal);
@@ -689,9 +725,7 @@ export type ModelStepOptions = Readonly<{
   sessionId: string;
   terminal: ITerminal | undefined;
   provider: IAgentProvider;
-  // how the agent was launched; the relaunch adds the model, the session's env, the resume prompt
-  // and the run's name
-  launch: Omit<LaunchOptions, "prompt" | "env" | "model" | "effort" | "resume" | "name">;
+  launch: HelperLaunch;
   storage: IStorage;
   home: string;
   log: ILogger;
@@ -704,39 +738,46 @@ const resumeOnModel = async (
   terminal: ITerminal,
   target: TierModel,
 ): Promise<void> => {
-  const { run, provider, sessionId, launch, storage, home } = options;
-  const env = unwrap(await loadSessionEnv(storage, run, provider.type));
+  const { run, provider, sessionId, storage } = options;
   await waitForIdle(terminal, provider.type);
-  const before = (await storage.runs.readEvents(run.id)).at(-1)?.seq ?? 0;
-  unwrap(
-    await provider.relaunch(terminal, sessionId, {
-      ...launch,
-      ...tierLaunch(target),
-      resume: true,
-      env: await sessionEnv(storage, env, run.id, home, writeShim(selfArgv(), home)),
-      prompt: resumePrompt(run, provider.type),
-      name: run.name,
-    }),
-  );
-  await waitForResume(storage.runs, run.id, sessionId, before, target.model, provider.type);
+  const afterSeq = (await storage.runs.readEvents(run.id)).at(-1)?.seq ?? 0;
+  const prompt = resumePrompt(run, provider.type);
+  await relaunchSession({ ...options, terminal, prompt, model: target });
+  await waitForResume({
+    runs: storage.runs,
+    runId: run.id,
+    sessionId,
+    afterSeq,
+    agent: provider.type,
+    after: `after resuming on ${target.model}`,
+  });
 };
 
 // A relaunch only proves tmux respawned the pane: the switch happened once the resumed session's
 // SessionStart arrives, which an agent that rejects the model never sends. pi reopens the session
 // on --session-id and reports reason "startup", not Claude's "resume".
-const waitForResume = (
-  runs: IRunRepository,
-  runId: string,
-  sessionId: string,
-  afterSeq: number,
-  model: string,
-  agent: AgentType,
-): Promise<true> =>
+export const waitForResume = ({
+  runs,
+  runId,
+  sessionId,
+  afterSeq,
+  agent,
+  after,
+}: Readonly<{
+  runs: IRunRepository;
+  runId: string;
+  sessionId: string;
+  // only a SessionStart after this event counts
+  afterSeq: number;
+  agent: AgentType;
+  // ends the timeout error, saying what the session was resumed for
+  after: string;
+}>): Promise<true> =>
   pollUntil(
     {
       everyMs: DONE_POLL_MS,
       timeoutMs: DONE_TIMEOUT_MS.new,
-      timeoutError: `no SessionStart within ${DONE_TIMEOUT_MS.new / 1000} seconds after resuming on ${model}`,
+      timeoutError: `no SessionStart within ${DONE_TIMEOUT_MS.new / 1000} seconds ${after}`,
     },
     async () => {
       const events = await runs.readEvents(runId);
