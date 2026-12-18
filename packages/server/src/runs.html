@@ -237,7 +237,7 @@ const actButton = (act, title, onClick) => {
 };
 
 const stopFromList = async (run) => {
-  if (!confirm(stopQuestion(displayName(run)))) return null;
+  if (!confirm(stopQuestion(displayName(run), run.status))) return null;
   const res = await stopRunRequest(run.id).catch(() => null);
   return res?.ok ? null : readErrorMessage(res);
 };
@@ -250,7 +250,7 @@ const deleteFromList = async (run) => {
 
 const runActions = (run) => [
   ...(STOPPABLE_STATUSES.has(run.status) ? [actButton("stop", "Stop this run", () => stopFromList(run))] : []),
-  ...(run.status === "starting" ? [] : [actButton("delete", "Delete this run", () => deleteFromList(run))]),
+  actButton("delete", "Delete this run", () => deleteFromList(run)),
 ];
 
 const openLink = (run, className = "open") =>

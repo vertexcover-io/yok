@@ -163,17 +163,14 @@ const addProject = async (
   return c.json({ project: viewProject(name, project) }, 201);
 };
 
-// Long past any launch: a run still without a terminal by then was left by a server that died.
-const STARTING_MS = 10 * 60_000;
-
-// A run with no terminal yet is still launching, so it holds its checkout too. A run with no
-// state yet is still starting. A finished run's session may stay open, holding nothing.
+// A run with no terminal yet holds nothing: its launch, should it still be going, sees the run
+// gone and closes the window it opened. A finished run's session may stay open, holding nothing.
 export const holdsCheckout = async (
   storage: IStorage,
   run: WorkflowRun,
   host: ITerminalHost,
 ): Promise<boolean> => {
-  if (run.terminal === null) return Date.now() - Date.parse(run.createdAt) < STARTING_MS;
+  if (run.terminal === null) return false;
   const state = run.name === null ? null : await readStateOrNull(storage, run.id);
   if (state !== null && !isRunLive(state.status)) return false;
   return isAgentAlive(run, host);
@@ -187,7 +184,9 @@ export const deleteRun = async (
   host: ITerminalHost,
   sessions: ISessionStore,
 ): Promise<void> => {
-  const pane = run.terminal === null ? null : host.find(run.terminal);
+  // Read again: a starting run may have got its terminal since the caller listed it.
+  const { terminal } = (await storage.runs.findRun(run.id)) ?? run;
+  const pane = terminal === null ? null : host.find(terminal);
   if (pane !== null && (await pane.isAlive())) await pane.kill();
   // Sessions first: should their removal fail, the run is still there for yok rm to retry.
   await sessions.removeForRun(run.id);
