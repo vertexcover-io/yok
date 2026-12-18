@@ -1,7 +1,7 @@
 # yok's own metrics. A project's metrics/metrics.yaml adds its own; one with the same name wins.
 - name: duration
   scope: { type: stage, stageName: "*" }
-  description: Minutes the stage took, all its passes together
+  description: Minutes each stage or exec node took, all its passes together
   category: time
   kind: code
   limit: 30

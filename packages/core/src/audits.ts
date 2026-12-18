@@ -15,6 +15,7 @@ import {
   type Metric,
   MetricOutputSchema,
   type NodeRun,
+  NodeTypeSchema,
   type Pass,
   type Result,
   SlugSchema,
@@ -303,6 +304,7 @@ const ENDINGS: Readonly<Record<string, string>> = {
 };
 
 const StartedPayloadSchema = z.looseObject({
+  nodeType: NodeTypeSchema,
   stage: SlugSchema.optional(),
   parents: z.array(z.string()).optional(),
 });
@@ -313,7 +315,7 @@ export const listPasses = (events: readonly Event[]): readonly Pass[] =>
   events
     .filter((event) => event.type === "workflow.node.started" && event.nodeId !== undefined)
     .map((start) => {
-      const { stage, parents = [] } = StartedPayloadSchema.parse(start.payload);
+      const { nodeType, stage, parents = [] } = StartedPayloadSchema.parse(start.payload);
       const end = events.find(
         (event) =>
           event.seq > start.seq &&
@@ -322,6 +324,7 @@ export const listPasses = (events: readonly Event[]): readonly Pass[] =>
       );
       return {
         path: [...parents, start.nodeId ?? ""].join("."),
+        nodeType,
         ...(stage === undefined ? {} : { stage }),
         status: end === undefined ? "running" : (ENDINGS[end.type] ?? "running"),
         start: start.ts,

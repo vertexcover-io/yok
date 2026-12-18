@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { JsonObjectSchema, NonEmptyStringSchema, SlugSchema } from "./contracts.ts";
+import { JsonObjectSchema, NodeTypeSchema, NonEmptyStringSchema, SlugSchema } from "./contracts.ts";
 
 const ScopeNameSchema = z.union([z.literal("*"), SlugSchema]);
 
@@ -82,6 +82,8 @@ export const MetricOutputSchema = z.union([MetricRowSchema, z.array(MetricRowSch
 const PassSchema = z.strictObject({
   // the node's ids from the top of the workflow, joined by ".", e.g. qa-loop.qa
   path: NonEmptyStringSchema,
+  // the kind of node, from its workflow.node.started event: duration rows exec nodes and stages
+  nodeType: NodeTypeSchema,
   stage: SlugSchema.optional(),
   // how the pass ended, or running when no end was recorded
   status: NonEmptyStringSchema,

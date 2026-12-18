@@ -421,6 +421,7 @@ describe("listPasses", () => {
     ]);
     expect(passes.find((pass) => pass.path === "review-loop.code-review")).toEqual({
       path: "review-loop.code-review",
+      nodeType: "agent",
       stage: "code-review",
       status: "completed",
       start: at(1),
@@ -430,6 +431,33 @@ describe("listPasses", () => {
       status: "running",
       end: null,
     });
+  });
+
+  test("SC9802: each pass carries the node type its started event recorded: loop, agent, exec", () => {
+    const passes = listPasses([
+      started(1, "review-loop", "n1", 0, { nodeType: "loop" }),
+      started(2, "code-review", "n2", 1, {
+        nodeType: "agent",
+        stage: "code-review",
+        parents: ["review-loop"],
+      }),
+      ended(3, "workflow.node.completed", "code-review", "n2", 6),
+      ended(4, "workflow.node.completed", "review-loop", "n1", 7),
+      started(5, "build", "n3", 8, { nodeType: "exec" }),
+      ended(6, "workflow.node.completed", "build", "n3", 9),
+    ]);
+    expect(passes).toEqual([
+      { path: "review-loop", nodeType: "loop", status: "completed", start: at(0), end: at(7) },
+      {
+        path: "review-loop.code-review",
+        nodeType: "agent",
+        stage: "code-review",
+        status: "completed",
+        start: at(1),
+        end: at(6),
+      },
+      { path: "build", nodeType: "exec", status: "completed", start: at(8), end: at(9) },
+    ]);
   });
 });
 
@@ -525,6 +553,7 @@ const measured = (stages: readonly string[]): MeasuredRun => ({
   nodes: {},
   passes: stages.map((stage) => ({
     path: stage,
+    nodeType: "agent",
     stage,
     status: "completed",
     start: AT,
@@ -1090,6 +1119,8 @@ describe("listPasses endings", () => {
       started(1, "qa", "n1", 0, { nodeType: "agent", stage: "qa" }),
       ended(2, type, "qa", "n1", 3),
     ]);
-    expect(passes).toEqual([{ path: "qa", stage: "qa", status, start: at(0), end: at(3) }]);
+    expect(passes).toEqual([
+      { path: "qa", nodeType: "agent", stage: "qa", status, start: at(0), end: at(3) },
+    ]);
   });
 });

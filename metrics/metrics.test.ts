@@ -16,8 +16,10 @@ const pass = (
   stage: string | undefined,
   minutes: number | null,
   status = "completed",
+  nodeType: Pass["nodeType"] = stage === undefined ? "loop" : "agent",
 ): Pass => ({
   path,
+  nodeType,
   ...(stage === undefined ? {} : { stage }),
   status,
   start: AT,
@@ -55,6 +57,26 @@ describe("duration", () => {
       { stage: "design", value: 10, details: { design: [10] } },
       { stage: "code-review", value: 9, details: { "review-loop.code-review": [5, 4] } },
       { stage: "fix", value: 5, details: { "review-loop.fix": [3], "qa-loop.fix": [2] } },
+    ]);
+  });
+
+  test("SC9801: rows each stage and each exec node by its own id, not a loop, context step, stageless agent or unended pass", () => {
+    const rows = duration(
+      input([
+        pass("design", "design", 10),
+        pass("build", undefined, 8, "completed", "exec"),
+        pass("qa-loop", undefined, 20),
+        pass("qa-loop.check", undefined, 1, "completed", "exec"),
+        pass("qa-loop.check", undefined, 2, "completed", "exec"),
+        pass("compact-after-planning", undefined, 1, "completed", "context"),
+        pass("wrap-metrics", undefined, 4, "completed", "agent"),
+        pass("lint", undefined, null, "running", "exec"),
+      ]),
+    );
+    expect(rows).toEqual([
+      { stage: "design", value: 10, details: { design: [10] } },
+      { stage: "build", value: 8, details: { build: [8] } },
+      { stage: "check", value: 3, details: { "qa-loop.check": [1, 2] } },
     ]);
   });
 });
