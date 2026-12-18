@@ -139,11 +139,12 @@ const fireRunEnd = async (
     forRun: run.id,
     at: deps.now().toISOString(),
   };
-  // claimed as failed, so a server that dies before the audit starts leaves no fire reading started
+  // claimed as failed, so a server that dies before the audit starts leaves no fire reading started;
+  // the reason is read while the audit starts too, so it says so
   const claimed: Fire = {
     ...base,
     status: "failed",
-    reason: "server stopped before the audit started",
+    reason: "starting the audit; stays failed only if the server stopped before it started",
   };
   if (!(await deps.storage.triggers.claimRunEnd(claimed))) return;
   const log = deps.log.child({ component: "audits", runId: run.id, trigger: trigger.name });

@@ -439,7 +439,7 @@ describe("fireRunEndTriggers", () => {
     expect(await auditRunsOf(storage)).toEqual([]);
   });
 
-  test("SC9721: while its audit is starting a run-end fire reads failed as server stopped, so a crash there leaves that, and the start then settles it started", async () => {
+  test("SC9721: while its audit is starting a run-end fire says the audit is starting and would stay failed only if the server stopped, and the start then settles it started", async () => {
     const { storage, trigger, deps } = await setupEnded([
       { id: "r-done", status: "completed", ended: "after" },
     ]);
@@ -460,7 +460,7 @@ describe("fireRunEndTriggers", () => {
       expect.objectContaining({
         forRun: "r-done",
         status: "failed",
-        reason: "server stopped before the audit started",
+        reason: "starting the audit; stays failed only if the server stopped before it started",
       }),
     ]);
     release.resolve();
