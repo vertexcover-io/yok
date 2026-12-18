@@ -331,6 +331,29 @@ describe("loadAudit", () => {
     if (!bare.ok) expect(bare.error).toContain("audits/mine.yaml");
   });
 
+  test.each([["nightly.yaml"], ["ci/audits/nightly.yaml"], ["audits/nightly.yaml"]])(
+    "SC9705: an inline metric in project audit %s finds metrics/lead.ts from the project root",
+    async (file) => {
+      const root = project();
+      write(root, "metrics/lead.ts", "export const measure = () => ({ value: 1 });");
+      const inline = `  - name: lead
+    scope: { type: workflow }
+    description: Hours from start to end
+    category: time
+    kind: code
+    limit: 24
+    prefer: lower
+    implementation: metrics/lead.ts
+`;
+      write(root, file, `name: nightly\ntype: per-run\nworkflows: [task]\nmetrics:\n${inline}`);
+
+      const loaded = await loadAudit(file, root, yokRoot());
+      expect(loaded.ok ? loaded.value.metrics[0]?.implementation : loaded.error).toBe(
+        join(root, "metrics", "lead.ts"),
+      );
+    },
+  );
+
   test("SC9705: yok auditing itself loads its shipped standard audit and metrics", async () => {
     const loaded = await loadAudit("standard", YOK_REPO, YOK_REPO);
     expect(loaded.ok ? loaded.value.name : loaded.error).toBe("standard");

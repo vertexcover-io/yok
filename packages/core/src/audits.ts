@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
   AUDITS_SUBSCRIBER,
   type Audit,
@@ -268,7 +268,8 @@ export const loadAudit = async (
   const { name } = audit.value;
   const metrics = await loadMetrics(projectRoot, yokRoot);
   if (!metrics.ok) return metrics;
-  const root = dirname(dirname(path.value));
+  // an inline metric's implementation is a path from the root its audit belongs to
+  const root = isWorkflowFile(ref) ? projectRoot : yokRoot;
   const resolved = audit.value.metrics.map((ref) => resolveMetric(ref, metrics.value, root, name));
   const refused = resolved.find((result) => !result.ok);
   if (refused !== undefined && !refused.ok) return refused;
