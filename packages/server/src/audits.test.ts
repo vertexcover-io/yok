@@ -388,6 +388,27 @@ describe("fireRunEndTriggers", () => {
     expect(await auditRunsOf(storage)).toEqual([]);
   });
 
+  test("SC9723: an audit file whose trigger: { on: run-end } was removed starts nothing from its trigger, and the fire is logged failed with why", async () => {
+    const { storage, cwd, trigger, deps } = await setupEnded([
+      { id: "r-done", status: "completed", ended: "after" },
+    ]);
+    writeFileSync(
+      join(cwd, "audits", "standard.yaml"),
+      RUN_END_AUDIT.replace("trigger:\n  on: run-end\n", ""),
+    );
+
+    await fireRunEndTriggers(deps, new Set());
+
+    expect(await auditRunsOf(storage)).toEqual([]);
+    expect(await storage.triggers.readFires(trigger.id, 20)).toEqual([
+      expect.objectContaining({
+        forRun: "r-done",
+        status: "failed",
+        reason: "audit standard has no trigger: { on: run-end } any more",
+      }),
+    ]);
+  });
+
   test("SC9723: an audit file with trigger: { on: run-end } starts nothing without a run-end trigger", async () => {
     const { storage, trigger, deps } = await setupEnded([
       { id: "r-done", status: "completed", ended: "after" },

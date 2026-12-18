@@ -18,12 +18,14 @@ import type { TriggerDeps } from "./trigger.ts";
 export type StartedAudit = Readonly<{ audit: string; runId: string; name: string; view: string }>;
 
 // Builds the audit's workflow for a run that passed or failed, writes it to the audit run's
-// folder and starts it there as an audit run.
+// folder and starts it there as an audit run. From a trigger, the audit file must still ask for
+// it, as a cron trigger's workflow is re-read each firing.
 export const startAudit = async (
   ref: string,
   measured: WorkflowRun,
   deps: RunDeps & GitDeps,
   log: ILogger,
+  from: "api" | "trigger" = "api",
 ): Promise<Result<StartedAudit, LaunchError>> => {
   const project = await deps.storage.projects.find(measured.project);
   if (project === undefined) return refused(400, "bad-request", `no project ${measured.project}`);
@@ -33,7 +35,10 @@ export const startAudit = async (
   const loaded = await loadAudit(ref, project.path, yokRoot);
   if (!loaded.ok) return refused(400, "bad-request", loaded.error);
   const audit = loaded.value.name;
-  const { type, workflows } = loaded.value.audit;
+  const { type, workflows, trigger } = loaded.value.audit;
+  if (from === "trigger" && trigger === undefined) {
+    return refused(400, "bad-request", `audit ${audit} has no trigger: { on: run-end } any more`);
+  }
   if (type !== "per-run")
     return refused(400, "bad-request", `audit ${audit} is ${type}, not per-run`);
   if (!workflows.includes(run.value.workflow)) {
@@ -138,8 +143,8 @@ const fireRunEnd = async (
   if (!(await deps.storage.triggers.claimRunEnd(claimed))) return;
   const log = deps.log.child({ component: "audits", runId: run.id, trigger: trigger.name });
   // one audit that throws leaves the other triggers to fire
-  const outcome = await startAudit(trigger.audit, run, deps, log).catch((error: unknown) =>
-    refused(502, "agent-failed", String(error)),
+  const outcome = await startAudit(trigger.audit, run, deps, log, "trigger").catch(
+    (error: unknown) => refused(502, "agent-failed", String(error)),
   );
   const fire: Fire = outcome.ok
     ? { ...claimed, runId: outcome.value.runId, runName: outcome.value.name }
