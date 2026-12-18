@@ -488,6 +488,35 @@ test("SC9731: with no wrapper, wrap-lead-time comes out beside duration, lead-ti
   ]);
 }, 120_000);
 
+test("SC9731: wrap-lead-time failing leaves lead-time not measured with why, and duration's row still stored", async () => {
+  const { dir, name, repo, rows, state } = await leadTimeAudit(null);
+  const [start] = next(dir, name).steps;
+  if (start === undefined) throw new Error("audit-start was not handed out");
+  finish(dir, name, start);
+  const handed = next(dir, name).steps;
+  const wrap = handed.find((step) => step.nodeId === "wrap-lead-time");
+  if (wrap === undefined) throw new Error("wrap-lead-time was not handed out");
+  for (const step of handed.filter((each) => each.kind === "exec")) finish(dir, name, step);
+
+  const failed = orchestrate(
+    repo,
+    dir.home,
+    ["done", wrap.nodeRunId, "--run", name, "--error", "the agent timed out"],
+    dir.env,
+  );
+  expect(failed.stderr).toBe("");
+  driveExecs(dir, name);
+
+  expect((await state())?.nodeRuns["wrap-lead-time"]?.status).toBe("failed");
+  const stored = await rows();
+  expect(stored.find((row) => row.metric === "lead-time")).toMatchObject({
+    value: null,
+    status: "not_measured",
+    reason: expect.stringMatching(/^failed: /),
+  });
+  expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
+}, 120_000);
+
 // Repo NAME inside META, on main from its own bare origin with the fixture lcov, and branch feat
 // in a worktree outside it adding the three lines of src/a.ts.
 const metaRepo = (meta: string, name: string): string => {
