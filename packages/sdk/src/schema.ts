@@ -283,7 +283,7 @@ export const auditMetrics = sqliteTable(
     // '' for a workflow metric
     stage: text("stage").notNull(),
     value: real("value"),
-    // passed, failed or not_measured
+    // passed, failed, skipped or not_measured
     status: text("status").notNull(),
     reason: text("reason"),
     details: json("details"),

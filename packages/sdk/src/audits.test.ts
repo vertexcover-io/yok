@@ -22,6 +22,13 @@ describe("MetricOutputSchema", () => {
     ["SC2: a null value with a reason parses", { value: null, reason: "no changed lines" }, true],
     ["SC2: a null value with no reason is refused", { value: null }, false],
     ["SC2: an unknown field is refused", { value: 3, extra: 1 }, false],
+    [
+      "SC9804: a skipped row with nothing to measure parses",
+      { value: null, skip: true, reason: "no changed lines" },
+      true,
+    ],
+    ["SC9804: a skipped row with a value is refused", { value: 3, skip: true, reason: "x" }, false],
+    ["SC9804: a skipped row with no reason is refused", { value: null, skip: true }, false],
   ])("%s", (_name, input, ok) => {
     expect(MetricOutputSchema.safeParse(input).success).toBe(ok);
   });

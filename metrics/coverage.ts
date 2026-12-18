@@ -133,7 +133,7 @@ const measureRepo = (project: CheckoutConfig, { name, path, base }: Checkout): M
   const { coverageChanged, changedLines } = measureCoverage(lcov, diff.changed);
   const details = { changedLines, packages };
   if (coverageChanged === null) {
-    return { repo: name, value: null, reason: "no changed lines", details };
+    return { repo: name, value: null, skip: true, reason: "no changed lines", details };
   }
   return { repo: name, value: coverageChanged, details };
 };

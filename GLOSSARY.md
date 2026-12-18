@@ -288,10 +288,13 @@ One value a metric returns for a stage or repo, stored with its status in `audit
 A stage an audit run runs first because a metric reads its output through `needs`.
 
 **not_measured**:
-The status of a metric row that has no value, with the reason why.
+The status of a metric row that could not be measured because something went wrong, such as a crash, a failed checkout or no coverage command, with the reason why; one such row makes the audit `partial`.
 
 **Run-end trigger**:
 A row in the triggers table, added by `yok trigger add AUDIT`, that starts its per-run audit once for each run of the audit's workflows that passes or fails after the row was added. The row keeps the workflows the audit listed then: after editing them, run `yok trigger add` again, and only runs that end after that are audited. An audit file's `trigger: { on: run-end }` only allows the row; without the row nothing starts.
+
+**skipped**:
+The status of a metric row with nothing to measure, such as no changed lines or a stage that did not run in the measured run, with the reason why; it leaves the audit `complete`.
 
 ## Relationships
 

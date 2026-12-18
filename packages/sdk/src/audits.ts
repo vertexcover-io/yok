@@ -67,11 +67,17 @@ const MetricRowSchema = z
     // null when this row could not be measured; reason says why
     value: z.number().nullable(),
     reason: NonEmptyStringSchema.optional(),
+    // there was nothing to measure, such as no changed lines: stored as skipped, not not_measured
+    skip: z.literal(true).optional(),
     details: z.json().optional(),
   })
   .refine((row) => (row.value === null) === (row.reason !== undefined), {
     path: ["reason"],
     message: "a row has a value, or a null value and a reason",
+  })
+  .refine((row) => row.skip === undefined || row.value === null, {
+    path: ["skip"],
+    message: "a skipped row has a null value",
   });
 export type MetricRow = z.infer<typeof MetricRowSchema>;
 
@@ -186,7 +192,8 @@ export const AuditMetricSchema = z.strictObject({
   // '' for a workflow metric
   stage: z.string(),
   value: z.number().nullable(),
-  status: z.enum(["passed", "failed", "not_measured"]),
+  // skipped: nothing to measure; not_measured: it could not be measured, so the audit is partial
+  status: z.enum(["passed", "failed", "skipped", "not_measured"]),
   reason: z.string().nullable(),
   details: z.json().nullable(),
 });

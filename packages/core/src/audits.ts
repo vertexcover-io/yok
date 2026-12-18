@@ -725,7 +725,7 @@ const toMetrics = (
     workflow: input.workflow,
     stage: row.stage ?? metric.stage ?? "",
     value: row.value,
-    status: judgeValue(row.value, metric.limit, metric.prefer),
+    status: row.skip === true ? "skipped" : judgeValue(row.value, metric.limit, metric.prefer),
     reason: row.reason ?? null,
     details: row.details ?? null,
   }));
@@ -753,7 +753,11 @@ const startAuditRow = async (storage: IStorage, state: State, input: AuditRunInp
     periodStart,
     periodEnd,
   });
-  const skipped = input.skipped.map((s) => notMeasured(input, s.metric, s.stage, s.reason));
+  // a metric that does not fit the run had nothing to measure
+  const skipped = input.skipped.map((s) => ({
+    ...notMeasured(input, s.metric, s.stage, s.reason),
+    status: "skipped" as const,
+  }));
   await storage.audits.saveMetrics(started.id, skipped);
 };
 

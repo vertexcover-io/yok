@@ -921,21 +921,57 @@ describe("recordEvent", () => {
       ],
     ],
     [
-      "a metric the builder skipped is stored at the start with its reason",
-      {
-        metrics: [],
-        skipped: [{ metric: "qa-cycles", stage: "qa", reason: "stage qa did not run" }],
-      },
-      [WORKFLOW_DONE],
-      "partial",
+      "SC9803: a metric row with skip: true is saved skipped with its reason, and the audit completes",
+      {},
       [
+        {
+          type: "workflow.node.completed",
+          nodeId: "duration",
+          node: metricNodeRun("completed", { value: null, skip: true, reason: "no stage ran" }),
+        },
+        WORKFLOW_DONE,
+      ],
+      "complete",
+      [{ ...DURATION_ROW, value: null, status: "skipped", reason: "no stage ran" }],
+    ],
+    [
+      "SC9803: a metric the builder skipped is stored skipped at the start, and the audit completes, not partial",
+      { skipped: [{ metric: "qa-cycles", stage: "qa", reason: "stage qa did not run" }] },
+      [
+        {
+          type: "workflow.node.completed",
+          nodeId: "duration",
+          node: metricNodeRun("completed", { value: 3 }),
+        },
+        WORKFLOW_DONE,
+      ],
+      "complete",
+      [
+        { ...DURATION_ROW, value: 3, status: "passed" },
         {
           metric: "qa-cycles",
           stage: "qa",
           value: null,
-          status: "not_measured",
+          status: "skipped",
           reason: "stage qa did not run",
         },
+      ],
+    ],
+    [
+      "SC9803: a builder-skipped metric beside a failed one leaves the audit partial",
+      { skipped: [{ metric: "qa-cycles", stage: "qa", reason: "stage qa did not run" }] },
+      [
+        {
+          type: "workflow.node.failed",
+          nodeId: "duration",
+          node: metricNodeRun("failed", { message: "boom" }),
+        },
+        WORKFLOW_DONE,
+      ],
+      "partial",
+      [
+        { ...DURATION_ROW, status: "not_measured", reason: "failed: boom" },
+        { metric: "qa-cycles", status: "skipped" },
       ],
     ],
   ])("%s", async (_label, extra, steps, status, rows) => {

@@ -168,9 +168,9 @@ describe("coverage", () => {
     ]);
   });
 
-  test("SC17, SC9717: a change to docs alone gives no changed lines, not 0%", async () => {
+  test("SC17, SC9717, SC9805: a change to docs alone is skipped as no changed lines, not 0%", async () => {
     expect(await measureRepo(changedRepo(COPY_FIXTURE, "README.md"))).toMatchObject([
-      { repo: "app", value: null, reason: "no changed lines" },
+      { repo: "app", value: null, skip: true, reason: "no changed lines", details: {} },
     ]);
   });
 
