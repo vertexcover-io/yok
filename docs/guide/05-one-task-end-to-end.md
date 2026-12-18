@@ -114,7 +114,7 @@ Then it sends one request: `POST /runs { project, workflow, inputs }`. A workflo
 
 - **It finds the project** with [pickProject](../../packages/server/src/projects.ts#L88). With no name and one project, that one is used; otherwise the reply names the missing or unknown project and never lists the server's projects.
 - **It finds the workflow file.** A bare name like `task` means one of Yok's own workflows. A name with a slash or a `.yaml` ending means a file in the project. The rule is at [packages/core/src/stage.ts:169](../../packages/core/src/stage.ts#L169).
-- **It compiles the workflow.** [compilePlan](../../packages/core/src/workflow/compile.ts#L576) reads the YAML and turns it into a plan. It checks that every `stage:` names a skill that exists and that every `dependsOn` points at a real node. A typo in the YAML fails here, in a second, not forty minutes in.
+- **It compiles the workflow.** [compilePlan](../../packages/core/src/workflow/compile.ts#L576) reads the YAML and turns it into a plan. It checks that every `stage:` names a skill that exists and that every `{{ nodes.X }}` reads a node written above it. A typo in the YAML fails here, in a second, not forty minutes in.
 - **It loads the env and runs the doctor.** [checkCheckout](../../packages/server/src/server.ts#L51) builds the env from the checkout's `.env`, the config and the workflow, then checks tmux, the agent binary, the Yok plugin, and whatever the workflow asked for in its `doctor:` block. For `task` that is `bun` and `gh`. One failing check answers 400 with the doctor's report as `findings`, and the CLI prints `BLOCKED` with the fix.
 
 Then:
@@ -175,13 +175,13 @@ This is the heart of the engine, so slow down here.
 
 [walkToNextStep](../../packages/core/src/runs.ts#L592) reads the run's state and events from `yok.db`, recompiles `workflow.yaml`, and hands all of it to [decideNext](../../packages/core/src/workflow/next.ts#L706). `decideNext` walks the nodes top to bottom. For each one, [decideStart](../../packages/core/src/workflow/next.ts#L299) asks three questions:
 
-1. Has every node it waits for (its `dependsOn`, or with none the node before it) ended?
+1. Has the node above it ended? Inside a `parallel`, a node waits for nothing.
 2. Is its `when:` expression true, or absent?
 3. If it is a stage, does every artifact it `consumes` exist from an earlier node?
 
 Every node that passes and has not run yet is started, unless it must wait for open work: a context or model step waits until nothing is open, and a second inline agent node waits for the first. Its `input:` block is filled in by [resolveValue](../../packages/core/src/workflow/evaluate.ts#L277), which replaces every `{{ … }}` with a value from the inputs or from an earlier node's output. Then [recordStart](../../packages/core/src/workflow/next.ts#L372) appends a `workflow.node.started` event for each, and `next` prints them as one `steps` list.
 
-For our run the first node is `ticket-fetcher`. It has no dependencies and its input is `request: "{{ inputs.prompt }}"`. Nothing else is ready yet, so the list holds one card:
+For our run the first node is `ticket-fetcher`. Nothing is above it and its input is `request: "{{ inputs.prompt }}"`. Nothing else is ready yet, so the list holds one card:
 
 ```json
 {
@@ -257,23 +257,24 @@ Every node in `task.yaml` goes through hops 4 and 5 the same way. Here is what e
 |---|---|---|---|---|
 | `ticket-fetcher` | ticket-fetcher | fast | your prompt | `task` text, maybe a `ticket` artifact |
 | `create-workspace` | create-workspace | fast | the task | branch, worktree folder, repos |
-| `baseline` | baseline | fast | nothing | `baseline` artifact: test and lint numbers before any change |
-| `design` | design | deep | the task | `design` artifact |
-| `planning` | planning | deep | task, workspace, consumes `design` | `plan` artifact |
+| `prep` | parallel of `baseline` + the `plan` group | | task, workspace | nothing; the stages inside it give theirs |
+| `prep.baseline` | baseline | fast | nothing | `baseline` artifact: test and lint numbers before any change |
+| `prep.plan.design` | design | deep | the task | `design` artifact |
+| `prep.plan.planning` | planning | deep | task, workspace, consumes `design` | `plan` artifact |
 | `implement` | implement | deep | workspace, consumes `plan` | `implementation` artifact, commits in the worktree |
-| `review-loop` | loop of `compact-before-fix` + `fix` + `code-review` | deep | workspace | `verdict` APPROVED or CHANGES_REQUESTED, `findings` |
+| `review-loop` | loop of the `fix-round` group (`compact-before-fix` + `fix`) + `code-review` | deep | workspace | `verdict` APPROVED or CHANGES_REQUESTED, `findings` |
 | `qa-loop` | loop of `fix` + `qa` | deep | workspace, task | `status` of PASS, FAIL or BLOCKED, `bugs` |
-| `commit` | git-commit | deep | workspace | tidy commits, only if qa was not BLOCKED |
-| `pr` | visual-pr | deep | workspace, task, consumes `plan` and `proof-report` | the open pull request |
+| `publish.commit` | git-commit | deep | workspace | tidy commits, only if qa was not BLOCKED |
+| `publish.pr` | visual-pr | deep | workspace, task, consumes `plan` and `proof-report` | the open pull request |
 | `retro` | retro | deep | nothing | a report of what the harness itself got wrong |
 
 Four nodes do something the others do not.
 
 **`qa-loop` is a loop node.** Its children are `fix` and `qa`. `fix` has `when: "{{ iteration.index > 1 }}"`, so on the first pass `next` records it as skipped and hands out `qa` straight away. If `qa` reports `FAIL`, the loop's `until` is false, so the next pass runs `fix` (the `fix` skill) with `fixes: "{{ iteration.previous.bugs }}"`, then `qa` again. It stops after a pass that is not `FAIL`, or after four passes.
 
-**`review-loop` works the same way, at most twice.** Pass 1 runs `code-review` alone. If its `verdict` is `CHANGES_REQUESTED`, pass 2 compacts the session (`compact-before-fix`), runs `fix` with `fixes: "{{ iteration.previous.findings }}"`, then runs `code-review` with `round: 2` and `previous: "{{ iteration.previous }}"`. That review covers only the fix commits, starting from the head each repo was at in `previous.reviewed`. `until` also holds on the last pass, so running out of passes never fails the run.
+**`review-loop` works the same way, at most twice.** Pass 1 skips the `fix-round` group (its `when` is `iteration.index > 1`) and runs `code-review` alone. If its `verdict` is `CHANGES_REQUESTED`, pass 2 runs `fix-round`: it compacts the session (`compact-before-fix`), runs `fix` with `fixes: "{{ iteration.previous.findings }}"`, then runs `code-review` with `round: 2` and `previous: "{{ iteration.previous }}"`. That review covers only the fix commits, starting from the head each repo was at in `previous.reviewed`. `until` also holds on the last pass, so running out of passes never fails the run.
 
-**`commit` has a `when`.** `"{{ nodes.qa-loop.output.status != 'BLOCKED' }}"`. BLOCKED means qa could not verify at all, so nothing is published. The node is skipped, and because `pr` depends on `commit`, `pr` is skipped too.
+**`publish` has a `when`.** `"{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"`. BLOCKED means qa could not verify at all, so nothing is published; a qa the person skipped with `--skip qa-loop` lets publish run, and `pr` gets `qa: null`. `publish` is a `group` holding `commit` and `pr`, so skipping it skips both; a skip never spreads to the node below on its own.
 
 **`retro` has `always: true` and `allowFailure: true`.** It runs even when an earlier node failed, so a broken run still gets audited. If retro itself fails, the run's status does not change.
 
@@ -371,6 +372,6 @@ The first eight events of our run, trimmed:
 
 **The engine decides and records. The agent only performs.**
 
-`next` evaluates `when`, `dependsOn`, loops, switches, and templates, and writes the start event. `done` validates and writes the end event. The agent never sees the workflow as a whole. It reads its cards, does that work, reports each, and asks for more. Every piece of state lives in files, so any process can pick up where another left off.
+`next` evaluates `when`, loops, switches, and templates, and writes the start event. `done` validates and writes the end event. The agent never sees the workflow as a whole. It reads its cards, does that work, reports each, and asks for more. Every piece of state lives in files, so any process can pick up where another left off.
 
 When you add a stage, a node type, or a hook, ask where it falls on that line. Deciding goes in `packages/core/src/workflow`. Performing goes in a skill. Recording goes through `appendRunEvent` and nowhere else.

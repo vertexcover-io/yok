@@ -1,10 +1,17 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { type CheckoutConfig, type JsonValue, type Result, runDirOf } from "@yok/sdk";
+import { nodePath } from "@yok/sdk/internal";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import { loadProjectConfig, loadSkill, noProjectConfig, own } from "../stage.ts";
-import { expressionPaths, expressionsIn, isWholeExpression } from "./evaluate.ts";
+import {
+  expressionPaths,
+  expressionsIn,
+  findUnguardedReads,
+  isWholeExpression,
+  nodeChain,
+} from "./evaluate.ts";
 import { importModule } from "./executors.ts";
 import {
   type AgentNode,
@@ -24,11 +31,40 @@ import {
 } from "./types.ts";
 import { loadVerifiers } from "./verifiers.ts";
 
+const DEPENDS_ON_GONE = `dependsOn is gone: nodes run in the order they are written. Put nodes that run side by side in a parallel block, and a lane of several steps in a group:
+  - id: prep
+    type: parallel
+    nodes:
+      - id: baseline
+      - id: plan
+        type: group
+        nodes:
+          - id: design
+          - id: planning`;
+
+// The path of the first node that still names dependsOn; the schema would only call it an
+// unknown key.
+const findDependsOn = (value: unknown, path: string): string | undefined => {
+  if (Array.isArray(value)) {
+    return value
+      .map((item, index) => findDependsOn(item, `${path}${index}.`))
+      .find((found) => found !== undefined);
+  }
+  if (value === null || typeof value !== "object") return undefined;
+  if (Object.hasOwn(value, "id") && Object.hasOwn(value, "dependsOn")) return `${path}dependsOn`;
+  return Object.entries(value)
+    .map(([key, item]) => findDependsOn(item, `${path}${key}.`))
+    .find((found) => found !== undefined);
+};
+
 const parseWorkflow = (source: string): Workflow => {
   const document = parseDocument(source);
   const [yamlError] = document.errors;
   if (yamlError) throw new WorkflowError("yaml", yamlError.message);
-  const parsed = WorkflowSchema.safeParse(document.toJS());
+  const raw: unknown = document.toJS();
+  const stale = findDependsOn(raw, "");
+  if (stale !== undefined) throw new WorkflowError("schema", `${stale}: ${DEPENDS_ON_GONE}`, stale);
+  const parsed = WorkflowSchema.safeParse(raw);
   if (parsed.success) return parsed.data;
   const [issue] = parsed.error.issues;
   const path = issue?.path.join(".") ?? "";
@@ -41,53 +77,13 @@ const checkIds = (nodes: readonly WorkflowNode[], scope: string): void => {
   if (duplicate !== undefined) {
     throw new WorkflowError("duplicate-id", `duplicate id "${duplicate}"`, scope + duplicate);
   }
-  const missing = nodes.find((node) => node.dependsOn.some((dep) => !ids.includes(dep)));
-  if (missing !== undefined) {
-    const dep = missing.dependsOn.find((d) => !ids.includes(d));
-    throw new WorkflowError(
-      "missing-dependency",
-      `${missing.id} depends on unknown "${dep}"`,
-      scope + missing.id,
-    );
-  }
 };
 
-export const sortTopologically = (
-  nodes: readonly WorkflowNode[],
-  scope: string,
-): WorkflowNode[] => {
-  const placed: WorkflowNode[] = [];
-  const remaining = [...nodes];
-  while (remaining.length > 0) {
-    const index = remaining.findIndex((node) =>
-      node.dependsOn.every((dep) => placed.some((p) => p.id === dep)),
-    );
-    if (index === -1) {
-      throw new WorkflowError(
-        "cycle",
-        `dependency cycle among: ${remaining.map((n) => n.id).join(", ")}`,
-        scope,
-      );
-    }
-    placed.push(...remaining.splice(index, 1));
-  }
-  return placed;
-};
-
-const ancestorsOf = (
-  sorted: readonly Readonly<{ id: string; dependsOn: readonly string[] }>[],
-): ReadonlyMap<string, ReadonlySet<string>> =>
-  sorted.reduce(
-    (map, node) =>
-      map.set(node.id, new Set(node.dependsOn.flatMap((dep) => [dep, ...(map.get(dep) ?? [])]))),
-    new Map<string, Set<string>>(),
-  );
-
-const variableValues = (node: WorkflowNode): string[] =>
+const variableValues = (node: WorkflowNode | PlanNode): string[] =>
   node.type === "agent" ? Object.values(node.variables ?? {}) : [];
 
-const expressionFields = (node: WorkflowNode): JsonValue[] => [
-  node.input,
+const expressionFields = (node: WorkflowNode | PlanNode): JsonValue[] => [
+  ...(node.input === undefined ? [] : [node.input]),
   ...(node.type === "switch" ? [node.expression] : node.when === undefined ? [] : [node.when]),
   ...variableValues(node),
 ];
@@ -142,24 +138,62 @@ const collectExpressionPaths = (
   }
 };
 
-const checkReferences = (sorted: readonly WorkflowNode[], scope: string, inLoop: boolean): void => {
-  const ancestors = ancestorsOf(sorted);
-  for (const node of sorted) {
-    const allowed = ancestors.get(node.id) ?? new Set<string>();
-    const bad = collectExpressionPaths(node, scope).find(
-      ([root, id = ""]) =>
-        (root === "nodes" && !allowed.has(id)) ||
-        (root === "iteration" && (!inLoop || id === "nodes")),
-    );
-    if (bad !== undefined) {
-      throw new WorkflowError(
-        "invalid-reference",
-        `${node.id} reads ${bad.join(".")} but does not depend on "${bad[1]}"`,
-        scope + node.id,
-      );
+// The nodes a path can walk into; undefined for an include, whose file compiles later.
+const innerNodes = (node: WorkflowNode): readonly WorkflowNode[] | undefined => {
+  if (node.type === "loop" || node.type === "parallel" || node.type === "group") return node.nodes;
+  if (node.type === "switch") {
+    return [...node.cases.flatMap((c) => c.nodes), ...(node.default ?? [])];
+  }
+  return undefined;
+};
+
+const findMissingInner = (node: WorkflowNode, ids: readonly string[]): string | undefined => {
+  const [id, ...rest] = ids;
+  if (id === undefined) return undefined;
+  const inner = innerNodes(node);
+  if (inner === undefined) {
+    return node.type === "include" ? undefined : `"${node.id}" holds no nodes`;
+  }
+  const child = inner.find((n) => n.id === id);
+  return child === undefined ? `"${node.id}" has no node "${id}"` : findMissingInner(child, rest);
+};
+
+// Why a node with `above` before it in its list cannot read `path`; undefined when it can.
+const explainBadPath = (
+  path: readonly string[],
+  above: readonly WorkflowNode[],
+  ordered: boolean,
+  inLoop: boolean,
+): string | undefined => {
+  const [root, id] = path;
+  if (root === "iteration") {
+    return !inLoop || id === "nodes" ? "iteration is read only inside a loop" : undefined;
+  }
+  if (root !== "nodes") return undefined;
+  const [first = "", ...inner] = nodeChain(path.slice(1)).ids;
+  const start = above.find((n) => n.id === first);
+  if (start !== undefined) return findMissingInner(start, inner);
+  return ordered
+    ? `"${first}" is not above it in its list`
+    : `"${first}" runs beside it in a parallel`;
+};
+
+const checkReferences = (
+  nodes: readonly WorkflowNode[],
+  scope: string,
+  inLoop: boolean,
+  ordered: boolean,
+): void => {
+  nodes.forEach((node, index) => {
+    const above = ordered ? nodes.slice(0, index) : [];
+    for (const path of collectExpressionPaths(node, scope)) {
+      const problem = explainBadPath(path, above, ordered, inLoop);
+      if (problem === undefined) continue;
+      const message = `${node.id} reads ${path.join(".")}: ${problem}`;
+      throw new WorkflowError("invalid-reference", message, scope + node.id);
     }
     checkAlwaysReads(node, scope);
-  }
+  });
 };
 
 // Refuses an `always` node whose input, `when` or variables read `nodes.X`. Such a node can start
@@ -190,13 +224,17 @@ const checkUntil = (node: LoopNode, scope: string): void => {
 };
 
 const compileChildren = (node: WorkflowNode, scope: string, inLoop: boolean): WorkflowNode => {
+  const prefix = `${scope}${node.id}.`;
   if (node.type === "loop") {
     checkUntil(node, scope);
-    return { ...node, nodes: validateScope(node.nodes, `${scope}${node.id}.`, true) };
+    return { ...node, nodes: validateScope(node.nodes, prefix, true) };
   }
+  if (node.type === "parallel") {
+    return { ...node, nodes: validateScope(node.nodes, prefix, inLoop, false) };
+  }
+  if (node.type === "group") return { ...node, nodes: validateScope(node.nodes, prefix, inLoop) };
   if (node.type !== "switch") return node;
   checkCases(node, scope);
-  const prefix = `${scope}${node.id}.`;
   return {
     ...node,
     cases: node.cases.map((c) => ({
@@ -213,12 +251,12 @@ function validateScope(
   nodes: readonly WorkflowNode[],
   scope: string,
   inLoop = false,
+  ordered = true,
 ): WorkflowNode[] {
   checkIds(nodes, scope);
   for (const node of nodes) checkSingleExpressions(node, scope);
-  const sorted = sortTopologically(nodes, scope);
-  checkReferences(sorted, scope, inLoop);
-  return sorted.map((node) => compileChildren(node, scope, inLoop));
+  checkReferences(nodes, scope, inLoop, ordered);
+  return nodes.map((node) => compileChildren(node, scope, inLoop));
 }
 
 const readWorkflow = async (path: string): Promise<string> => {
@@ -342,23 +380,13 @@ const compileInclude = async (node: IncludeNode, at: Compiling): Promise<Workflo
 };
 
 const compileNodes = (nodes: readonly WorkflowNode[], at: Compiling): Promise<PlanNode[]> =>
-  Promise.all(
-    nodes.map((node, index) => {
-      const previous = nodes[index - 1];
-      const after = node.dependsOn.length === 0 && previous !== undefined ? [previous.id] : [];
-      return compileNode(node, at, after);
-    }),
-  );
+  Promise.all(nodes.map((node) => compileNode(node, at)));
 
-async function compileNode(
-  node: WorkflowNode,
-  at: Compiling,
-  after: readonly string[],
-): Promise<PlanNode> {
-  const placed = { parents: at.parents, after };
+async function compileNode(node: WorkflowNode, at: Compiling): Promise<PlanNode> {
+  const placed = { parents: at.parents };
   const inside: Compiling = { ...at, parents: [...at.parents, node.id] };
   if (node.type === "include") return { ...node, ...placed, plan: await compileInclude(node, at) };
-  if (node.type === "loop") {
+  if (node.type === "loop" || node.type === "parallel" || node.type === "group") {
     return { ...node, ...placed, nodes: await compileNodes(node.nodes, inside) };
   }
   if (node.type === "agent") {
@@ -399,7 +427,9 @@ async function compileNode(
 
 // Every case of a switch counts, since compile can't know which one runs.
 const listChildren = (node: PlanNode): readonly (readonly PlanNode[])[] => {
-  if (node.type === "loop") return [node.nodes];
+  if (node.type === "loop" || node.type === "parallel" || node.type === "group") {
+    return [node.nodes];
+  }
   if (node.type === "include") return [node.plan.nodes];
   if (node.type !== "switch") return [];
   return [...node.cases.map((c) => c.nodes), ...(node.default === undefined ? [] : [node.default])];
@@ -482,15 +512,12 @@ const guaranteedInScope = (
   nodes: readonly PlanNode[],
   guaranteedOnly: boolean,
 ): readonly string[] => {
-  const completed = new Set<string>();
   const artifacts = new Set<string>();
   for (const node of nodes) {
     const canSkip =
       (node.type !== "switch" && node.when !== undefined) ||
-      node.dependsOn.some((dependency) => !completed.has(dependency)) ||
       (node.type === "switch" && node.default === undefined);
     if (canSkip) continue;
-    completed.add(node.id);
     for (const artifact of listProducedArtifacts(node, guaranteedOnly)) artifacts.add(artifact);
   }
   return [...artifacts];
@@ -513,7 +540,9 @@ function listProducedArtifacts(node: PlanNode, guaranteedOnly = false): readonly
     return first?.filter((artifact) => rest.every((branch) => branch.includes(artifact))) ?? [];
   }
   if (node.type === "include") return guaranteedInScope(node.plan.nodes, guaranteedOnly);
-  if (node.type === "loop") return guaranteedInScope(node.nodes, guaranteedOnly);
+  if (node.type === "loop" || node.type === "parallel" || node.type === "group") {
+    return guaranteedInScope(node.nodes, guaranteedOnly);
+  }
   return [];
 }
 
@@ -523,7 +552,7 @@ const explainMissing = (nodes: readonly PlanNode[], artifact: string): string =>
   if (makers.every((maker) => !listProducedArtifacts(maker, true).includes(artifact))) {
     return "every producer declares it optional or sets allowFailure; mark the consume optional or require production";
   }
-  return `add dependsOn: [${makers.map((n) => n.id).join(", ")}]`;
+  return `move ${makers.map((n) => n.id).join(" or ")} above it, outside any parallel it shares`;
 };
 
 const describeMissing = (
@@ -534,13 +563,13 @@ const describeMissing = (
 ): string => {
   const needs = `${node.id} needs artifact "${artifact}"`;
   if (!underAlways && !node.always) {
-    return `${needs}, but no node it depends on produces it; ${explainMissing(nodes, artifact)}`;
+    return `${needs}, but no node above it produces it; ${explainMissing(nodes, artifact)}`;
   }
   const why = node.always ? "it is always: true" : "it is inside an always: true node";
   return `${needs}, which may never be written before it starts: ${why}, so it can start after its producers failed or never ran; mark the consume optional`;
 };
 
-// Every artifact a stage needs must come from a node it depends on, directly or through its
+// Every artifact a stage needs must come from a node above it in its list, directly or through its
 // container, so it is written before the stage starts. An `always` node can start after those
 // producers failed or never ran, so it and everything inside it count none of them.
 const checkArtifacts = (
@@ -548,11 +577,11 @@ const checkArtifacts = (
   written: ReadonlySet<string>,
   scope: string,
   underAlways = false,
+  ordered = true,
 ): void => {
-  const ancestors = ancestorsOf(nodes);
-  for (const node of nodes) {
+  nodes.forEach((node, index) => {
     const always = underAlways || node.always;
-    const deps = nodes.filter((candidate) => ancestors.get(node.id)?.has(candidate.id));
+    const deps = ordered ? nodes.slice(0, index) : [];
     const before = node.always
       ? written
       : new Set([...written, ...deps.flatMap((dep) => listProducedArtifacts(dep, true))]);
@@ -566,9 +595,9 @@ const checkArtifacts = (
       );
     }
     for (const children of listChildren(node)) {
-      checkArtifacts(children, before, `${scope}${node.id}.`, always);
+      checkArtifacts(children, before, `${scope}${node.id}.`, always, node.type !== "parallel");
     }
-  }
+  });
 };
 
 // Workflow and stage paths resolve against cwd. Without a config, no project extension applies.
@@ -621,6 +650,75 @@ export const runStageDirs = async (
     planStages(plan.nodes).map((stage) => [stage.name, dirname(stage.skill)]),
   );
 };
+
+type Located = Readonly<{ node: PlanNode; path: string }>;
+
+// Every node of the plan with its dotted path, a container before its children.
+const listLocated = (nodes: readonly PlanNode[]): readonly Located[] =>
+  nodes.flatMap((node) => [
+    { node, path: nodePath(node.parents, node.id) },
+    ...listChildren(node).flatMap(listLocated),
+  ]);
+
+const stringsIn = (value: JsonValue): string[] => {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(stringsIn);
+  if (value !== null && typeof value === "object") return Object.values(value).flatMap(stringsIn);
+  return [];
+};
+
+// The reads in a node's expressions that would fail on a skipped node, each as the path of the
+// node read and the text of the read. A loop's until reads its own body through iteration.nodes.
+const listUnguardedReads = ({
+  node,
+  path,
+}: Located): readonly Readonly<{ target: string; text: string }>[] =>
+  [...expressionFields(node), ...(node.type === "loop" ? [node.until] : [])]
+    .flatMap(stringsIn)
+    .flatMap(findUnguardedReads)
+    .map((read) => ({
+      target: [...(read.iteration ? [path] : node.parents), ...read.ids].join("."),
+      text: `${read.iteration ? "iteration.nodes" : "nodes"}.${read.ids.join(".nodes.")}.${read.field}`,
+    }));
+
+const explainSkip = (plan: WorkflowPlan, path: string): string | undefined => {
+  const located = listLocated(plan.nodes);
+  const target = located.find((entry) => entry.path === path);
+  if (target === undefined) {
+    const ids = plan.nodes.map((node) => node.id).join(", ");
+    return `${plan.name} has no stage "${path}"; name it by its id, or by the container ids around it (prep.baseline). Its top-level ids: ${ids}`;
+  }
+  const isInside = (other: string) => other === path || other.startsWith(`${path}.`);
+  const locked = located.find((entry) => isInside(entry.path) && !entry.node.skippable);
+  if (locked !== undefined) {
+    return `${locked.path} is skippable: false, so ${path} cannot be skipped`;
+  }
+  const outside = located.filter((entry) => !isInside(entry.path));
+  const reader = outside
+    .flatMap((entry) => listUnguardedReads(entry).map((read) => ({ ...read, by: entry.path })))
+    .find((read) => isInside(read.target));
+  if (reader !== undefined) {
+    return `cannot skip ${path}: ${reader.by} reads ${reader.text} without checking its status first or falling back with ??`;
+  }
+  // Every non-optional consume counts, even when another stage also writes the artifact: that
+  // over-refuses a rare case, but a skip never leaves a later stage blocked mid-run.
+  const written = listProducedArtifacts(target.node, true);
+  const needer = outside
+    .flatMap(({ node, path: by }) =>
+      node.type === "agent"
+        ? (node.stage?.consumes ?? [])
+            .filter((c) => !c.optional && written.includes(c.artifact))
+            .map((c) => ({ by, artifact: c.artifact }))
+        : [],
+    )
+    .at(0);
+  if (needer === undefined) return undefined;
+  return `cannot skip ${path}: ${needer.by} needs artifact "${needer.artifact}", which ${path} writes`;
+};
+
+// The first reason one of `paths` cannot be skipped in this plan; undefined when all can.
+export const checkSkips = (plan: WorkflowPlan, paths: readonly string[]): string | undefined =>
+  paths.map((path) => explainSkip(plan, path)).find((why) => why !== undefined);
 
 // A broken checkout config is the doctor's to report, so compile goes on without it; a config
 // file the caller named must load.

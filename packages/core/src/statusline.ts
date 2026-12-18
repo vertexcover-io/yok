@@ -55,7 +55,9 @@ const parseInput = (stdin: string): StatuslineInput => {
 // The node lists a node holds, keyed as the run's state keys their runs: under the container's id.
 // An include's nodes live in another file, so they get no stage label.
 const listChildren = (node: WorkflowNode): readonly (readonly WorkflowNode[])[] => {
-  if (node.type === "loop") return [node.nodes];
+  if (node.type === "loop" || node.type === "parallel" || node.type === "group") {
+    return [node.nodes];
+  }
   if (node.type !== "switch") return [];
   return [...node.cases.map((c) => c.nodes), ...(node.default === undefined ? [] : [node.default])];
 };

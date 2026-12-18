@@ -215,7 +215,7 @@ inputs:
   prompt: { type: string, required: true }
 nodes:
   - { id: make, type: agent, stage: plain, input: {} }
-  - { id: plan, type: agent, prompt: plan it, dependsOn: [make], input: {} }
+  - { id: plan, type: agent, prompt: plan it, input: {} }
 `;
     const policies: SavedPolicies = {
       values: { interaction: false, learning: true },
@@ -247,7 +247,7 @@ inputs:
   prompt: { type: string, required: true }
 nodes:
   - { id: edit, type: agent, stage: summarized, input: {} }
-  - { id: check, type: agent, stage: plain, notify: false, dependsOn: [edit], input: {} }
+  - { id: check, type: agent, stage: plain, notify: false, input: {} }
 `);
     const step = (args: readonly string[]) =>
       orchestrate(run.repo, run.home, args, { YOK_SKILLS_DIR: STAGE_SKILLS });
@@ -936,8 +936,8 @@ inputs:
   prompt: { type: string, required: true }
 nodes:
   - { id: one, type: exec, runtime: sh, script: "true", input: {} }
-  - { id: two, type: exec, runtime: sh, script: "exit 1", dependsOn: [one], input: {} }
-  - { id: three, type: exec, runtime: sh, script: "true", dependsOn: [two], input: {} }
+  - { id: two, type: exec, runtime: sh, script: "exit 1", input: {} }
+  - { id: three, type: exec, runtime: sh, script: "true", input: {} }
 `);
     const { steps } = driveToEnd(repo, home);
     const [one, two] = steps;
@@ -1105,15 +1105,17 @@ inputs:
   prompt: { type: string, required: true }
 nodes:
   - { id: prep, type: exec, runtime: sh, script: "true", input: {} }
-  - { id: unit, type: exec, runtime: sh, script: "[ -f fixed ]", dependsOn: [prep], input: {} }
-  - id: polish
-    type: loop
-    dependsOn: [prep]
-    until: "${until}"
-    maxIterations: 1
-    input: {}
+  - id: side
+    type: parallel
     nodes:
-      - { id: lint, type: exec, runtime: sh, script: "true", input: {} }
+      - { id: unit, type: exec, runtime: sh, script: "[ -f fixed ]", input: {} }
+      - id: polish
+        type: loop
+        until: "${until}"
+        maxIterations: 1
+        input: {}
+        nodes:
+          - { id: lint, type: exec, runtime: sh, script: "true", input: {} }
 `;
 
   // Runs prep, then lint, then unit, which fails; with closeLoopFirst a next between lint and
@@ -1137,7 +1139,8 @@ nodes:
   test("a step that failed beside a loop it stopped is handed out again after retry, and the run completes once the step passes", async () => {
     const { repo, home } = await startedRun(besideLoop("{{ iteration.index >= 1 }}"));
     failBesideLoop(repo, home, false);
-    expect((await stateIn(home)).nodeRuns.polish?.output).toMatchObject({ kind: "drained" });
+    const side = (await stateIn(home)).nodeRuns.side?.nodes;
+    expect(side?.polish?.output).toMatchObject({ kind: "drained" });
 
     expect(orchestrate(repo, home, ["retry", "--run", "feat-x"]).code).toBe(0);
     writeFileSync(join(repo, "fixed"), "");
@@ -1153,7 +1156,8 @@ nodes:
   test("retry refuses a run where a loop beside the failed step ran out of passes on its own, and stores no workflow event", async () => {
     const { repo, home } = await startedRun(besideLoop("{{ false }}"));
     failBesideLoop(repo, home, true);
-    expect((await stateIn(home)).nodeRuns.polish?.output).toMatchObject({ kind: "exhausted" });
+    const side = (await stateIn(home)).nodeRuns.side?.nodes;
+    expect(side?.polish?.output).toMatchObject({ kind: "exhausted" });
     const before = await workflowEventTypes(home);
 
     const refused = orchestrate(repo, home, ["retry", "--run", "feat-x"]);
@@ -1170,7 +1174,7 @@ inputs:
   prompt: { type: string, required: true }
 nodes:
   - { id: one, type: exec, runtime: sh, script: "true", input: {} }
-  - { id: two, type: exec, runtime: sh, script: "exit 1", dependsOn: [one], input: {} }
+  - { id: two, type: exec, runtime: sh, script: "exit 1", input: {} }
 `);
     const [, two] = driveToEnd(repo, home).steps;
     const run = { id: (await stateIn(home)).runId, cwd: repo, name: "feat-x" };

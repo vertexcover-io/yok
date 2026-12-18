@@ -136,6 +136,17 @@ describe("decideStop", () => {
     });
   });
 
+  test.each(["parallel", "group"] as const)(
+    "a running %s with no running child blocks with the next command, not as an open node",
+    (nodeType) => {
+      const block = nodeRun("prep", "running", nodeType, {
+        baseline: nodeRun("prep/baseline", "completed"),
+      });
+      const decision = decide({ nodeRuns: { prep: block } });
+      expect(decision).toMatchObject({ reason: "next-not-run" });
+    },
+  );
+
   test("an open exec node is sent back with its exec command, never done", () => {
     const decision = decide({ nodeRuns: { lint: nodeRun("lint", "running", "exec") } });
     const message = "message" in decision ? decision.message : "";

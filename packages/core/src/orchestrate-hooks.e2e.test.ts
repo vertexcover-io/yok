@@ -108,8 +108,11 @@ inputs:
   prompt: { type: string, required: true }
 nodes:
   - { id: a, type: exec, runtime: sh, script: printf a, input: {} }
-  - { id: review, type: agent, prompt: review it, mode: subagent, dependsOn: [a], input: {} }
-  - { id: write, type: agent, prompt: write it, dependsOn: [a], input: {} }
+  - id: p
+    type: parallel
+    nodes:
+      - { id: review, type: agent, prompt: review it, mode: subagent, input: {} }
+      - { id: write, type: agent, prompt: write it, input: {} }
 `);
     const link = ["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "s1"];
     expect(orchestrate(run.repo, run.home, link).code).toBe(0);
@@ -117,7 +120,7 @@ nodes:
     expect(orchestrate(run.repo, run.home, ["exec", a.nodeRunId, "--run", "feat-x"]).code).toBe(0);
     const both = JSON.parse(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
     expect(both.steps.map((step: { nodeId: string }) => step.nodeId)).toEqual(["review", "write"]);
-    const { review, write } = (await stateIn(run.home)).nodeRuns;
+    const { review, write } = (await stateIn(run.home)).nodeRuns.p?.nodes ?? {};
     expect([review?.mode, write?.mode]).toEqual(["subagent", "inline"]);
     const waiting = JSON.stringify({
       session_id: "s1",

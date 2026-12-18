@@ -27,12 +27,13 @@ import {
   SubscriberRefSchema,
   type WorkflowRun,
 } from "@yok/sdk";
-import { appendRunEvent, memoryStorage, openStorage } from "@yok/sdk/internal";
+import { appendRunEvent, memoryStorage, openStorage, syncState } from "@yok/sdk/internal";
 import corePackage from "../package.json";
 import { agentAdapters, agentProvider } from "./agents/index.ts";
 import { currentTerminal } from "./agents/tmux.ts";
 import { NOTIFIER_EVENTS, NOTIFIER_MODULE } from "./notifier.ts";
 import {
+  addSkip,
   type InitOptions,
   initializeRun,
   linkRunSession,
@@ -1081,6 +1082,16 @@ describe("initializeRun with tiers", () => {
       {},
       'ask has tier "turbo"; the claude tiers are fast, deep',
     ],
+    ...(["group", "parallel"] as const).map((type): [string, string, StagedRunOptions, string] => [
+      `a prompt agent node in a ${type} that declares tier: turbo`,
+      `  - id: prep
+    type: ${type}
+    nodes:
+      - { id: ask, type: agent, prompt: hi, input: {}, tier: turbo }
+`,
+      {},
+      'ask has tier "turbo"; the claude tiers are fast, deep',
+    ]),
   ])(
     "a claude run with %s fails against its registered tiers, naming them, and leaves no run folder",
     async (_label, nodes, options, error) => {
@@ -1216,6 +1227,10 @@ describe("nextStep with stage tiers", () => {
 const execNode = (id: string, extra = "") =>
   `  - { id: ${id}, type: exec, runtime: sh, script: "true", input: {}${extra} }\n`;
 
+// A parallel block p holding NODES, written as top-level node lines.
+const sideBySide = (nodes: string): string =>
+  `  - id: p\n    type: parallel\n    nodes:\n${nodes.replaceAll(/^ {2}/gm, "      ")}`;
+
 // The one step a `next` reply hands out.
 const nextSingleStep = async (ref: StagedRef) => {
   const reply = await nextStep(ref.storage, ref, agentAdapters);
@@ -1225,27 +1240,29 @@ const nextSingleStep = async (ref: StagedRef) => {
   return step;
 };
 
-// Records the step completed, as `orchestrate exec` would.
+// Records the step completed, as `orchestrate exec` would; parents are the containers around it.
 const completeStep = async (
   ref: StagedRef,
   step: Readonly<{ nodeId: string; nodeRunId: string }>,
+  parents: readonly string[] = [],
 ): Promise<void> => {
+  const placed = parents.length === 0 ? {} : { parents: [...parents] };
   const ended = await appendRunEvent(ref.storage, ref, {
     type: "workflow.node.completed",
     source: "orchestrate",
     nodeId: step.nodeId,
     nodeRunId: step.nodeRunId,
-    payload: { nodeType: "exec", attempts: 1, output: {} },
+    payload: { nodeType: "exec", attempts: 1, output: {}, ...placed },
   });
   if (!ended.ok) throw new Error(ended.error);
 };
 
 describe("nextStep with parallel nodes", () => {
-  test("SC6: an exec, a subagent stage and an inline stage that all depend on the completed a go out in one steps reply, ordered exec, subagent, inline", async () => {
+  test("SC6: an exec, a subagent stage and an inline stage side by side after the completed a go out in one steps reply, ordered exec, subagent, inline", async () => {
     const { ref } = await stagedRun(
-      `${execNode("a")}  - { id: inline, type: agent, stage: stages/plain, dependsOn: [a], input: {} }
-  - { id: sub, type: agent, stage: stages/delegated, dependsOn: [a], input: {} }
-${execNode("run", ", dependsOn: [a]")}`,
+      `${execNode("a")}${sideBySide(`  - { id: inline, type: agent, stage: stages/plain, input: {} }
+  - { id: sub, type: agent, stage: stages/delegated, input: {} }
+${execNode("run")}`)}`,
     );
     await completeStep(ref, await nextSingleStep(ref));
 
@@ -1259,9 +1276,9 @@ ${execNode("run", ", dependsOn: [a]")}`,
     ]);
   });
 
-  test("on a Codex run, b and c, which both depend on the completed a, go out one per next", async () => {
+  test("on a Codex run, b and c, side by side after the completed a, go out one per next", async () => {
     const { ref } = await stagedRun(
-      `${execNode("a")}${execNode("b", ", dependsOn: [a]")}${execNode("c", ", dependsOn: [a]")}`,
+      `${execNode("a")}${sideBySide(execNode("b") + execNode("c"))}`,
       { header: "agent: codex\n" },
     );
     await completeStep(ref, await nextSingleStep(ref));
@@ -1269,17 +1286,20 @@ ${execNode("run", ", dependsOn: [a]")}`,
     expect(await nextSingleStep(ref)).toMatchObject({ kind: "exec", nodeId: "b" });
   });
 
-  test("exec d, handed out alone once b completes while the inline stage c is still open, runs in the background", async () => {
+  test("exec d, handed out alone once b completes while the inline stage c beside its lane is still open, runs in the background", async () => {
     const { ref } = await stagedRun(
-      `${execNode("a")}${execNode("b", ", dependsOn: [a]")}  - { id: c, type: agent, stage: stages/plain, dependsOn: [a], input: {} }
-${execNode("d", ", dependsOn: [b]")}`,
+      `${execNode("a")}${sideBySide(`  - id: g
+    type: group
+    nodes:
+${execNode("b").replace("  ", "      ")}${execNode("d").replace("  ", "      ")}  - { id: c, type: agent, stage: stages/plain, input: {} }
+`)}`,
     );
     await completeStep(ref, await nextSingleStep(ref));
     const second = await nextStep(ref.storage, ref, agentAdapters);
     if (!second.ok || second.value.kind !== "steps") throw new Error(JSON.stringify(second));
     const b = second.value.steps.find(({ nodeId }) => nodeId === "b");
     if (b === undefined) throw new Error(JSON.stringify(second));
-    await completeStep(ref, b);
+    await completeStep(ref, b, ["p", "g"]);
 
     expect(await nextSingleStep(ref)).toMatchObject({
       kind: "exec",
@@ -1289,9 +1309,7 @@ ${execNode("d", ", dependsOn: [b]")}`,
   });
 
   test("SC12: an exec handed out alone with nothing open keeps its own mode, and two execs handed out together each run in the background", async () => {
-    const { ref } = await stagedRun(
-      `${execNode("a")}${execNode("b", ", dependsOn: [a]")}${execNode("c", ", dependsOn: [a]")}`,
-    );
+    const { ref } = await stagedRun(`${execNode("a")}${sideBySide(execNode("b") + execNode("c"))}`);
 
     const first = await nextSingleStep(ref);
     expect(first).toMatchObject({ kind: "exec", nodeId: "a", mode: "inline" });
@@ -1308,5 +1326,48 @@ ${execNode("d", ", dependsOn: [b]")}`,
         ],
       },
     });
+  });
+});
+
+describe("addSkip", () => {
+  test("a next that starts b between the skip's check and its write leaves b unskipped and the skip refused", async () => {
+    const { ref } = await stagedRun(execNode("a") + execNode("b"));
+    await completeStep(ref, await nextSingleStep(ref));
+    let raced = false;
+    const racing: IStorage = {
+      ...ref.storage,
+      runs: {
+        ...ref.storage.runs,
+        readEvents: async (runId, afterSeq) => {
+          const events = await ref.storage.runs.readEvents(runId, afterSeq);
+          if (raced) return events;
+          raced = true;
+          await nextSingleStep(ref);
+          return events;
+        },
+      },
+    };
+
+    const skipped = await addSkip(racing, ref, "b");
+
+    expect(skipped).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("b has already started"),
+    });
+    expect((await syncState(ref.storage, ref.id))?.skips ?? []).toEqual([]);
+  });
+
+  test("a loop's fixer, skipped by its when on pass 1, takes a skip for the later passes while review runs", async () => {
+    const { ref } = await stagedRun(`  - id: l
+    type: loop
+    until: "{{ iteration.index == iteration.max }}"
+    maxIterations: 2
+    nodes:
+${execNode("fixer", ', when: "{{ iteration.index > 1 }}"').replaceAll(/^ {2}/gm, "      ")}${execNode("review").replaceAll(/^ {2}/gm, "      ")}`);
+    expect(await nextSingleStep(ref)).toMatchObject({ nodeId: "review" });
+
+    const skipped = await addSkip(ref.storage, ref, "l.fixer");
+
+    expect(skipped).toEqual({ ok: true, value: { skips: ["l.fixer"] } });
   });
 });

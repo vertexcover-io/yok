@@ -37,7 +37,9 @@ and pushes belong to the caller; this skill works with a branch that is already 
 RUN below is the run's spec name. The input holds `workspace`, the create-workspace stage's
 output, and `task`, the request or ticket text. It may also hold `qa`, the QA stage's output:
 its verdict in `status`, its `reason`, its `report` path and one `gaps[]` entry per requirement
-it could not verify, each with `req` and `mechanism` (what blocked it). Do every step once per repo in the workspace,
+it could not verify, each with `req` and `mechanism` (what blocked it). `qa` is null when the
+person who started the run skipped QA: say in the body's QA section, or in the reply, that QA
+was skipped, and claim no verification. Do every step once per repo in the workspace,
 inside its `worktreeDir`, and skip a repo whose branch has no commit past its base. Print each
 repo's base branch with `yok orchestrate get workspace.repositories.NAME.git.baseBranch --run RUN`.
 

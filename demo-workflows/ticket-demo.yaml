@@ -21,6 +21,5 @@ nodes:
     type: exec
     runtime: sh
     script: jq -r .task
-    dependsOn: [ticket-fetcher]
     input:
       task: "{{ nodes.ticket-fetcher.output.task }}"

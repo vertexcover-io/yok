@@ -808,6 +808,19 @@ describe("git-host row", () => {
     },
   );
 
+  test.each(["parallel", "group"])(
+    "a visual-pr step inside a %s still fails without gh",
+    async (type) => {
+      const plan = {
+        notifier: undefined,
+        samskara: undefined,
+        nodes: [{ type, nodes: [{ type: "agent", stage: { name: "visual-pr" } }] }] as never,
+      };
+      const row = await evaluate(hostRow(plan), { root: hostRepo(""), exec: noGh });
+      expect(row).toMatchObject({ status: "fail", optional: false });
+    },
+  );
+
   test("a workflow with no pull request step passes without gh and makes no host call", async () => {
     const row = await evaluate(hostRow(planWith("implement", "qa")), {
       root: hostRepo("gitHost: bitbucket\n"),

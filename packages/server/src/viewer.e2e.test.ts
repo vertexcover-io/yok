@@ -1760,8 +1760,8 @@ describe("viewer in a browser", () => {
         "name: w",
         "nodes:",
         "  - { id: design, type: agent, stage: design, input: {} }",
-        "  - { id: plan, type: agent, stage: planning, dependsOn: [design], input: {} }",
-        "  - { id: review, type: agent, stage: code-review, dependsOn: [plan], input: {} }",
+        "  - { id: plan, type: agent, stage: planning, input: {} }",
+        "  - { id: review, type: agent, stage: code-review, input: {} }",
         "",
       ].join("\n"),
     );

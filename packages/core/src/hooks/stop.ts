@@ -115,9 +115,15 @@ type Position =
   | Readonly<{ kind: "open-node"; leaf: ActiveLeaf }>
   | Readonly<{ kind: "between-nodes" }>;
 
-// A loop, switch or include stays running while it waits between children, so the node being
-// worked on is the running entry of any other type; with several open, the session's inline one.
-const CONTAINERS: ReadonlySet<NodeRun["nodeType"]> = new Set(["loop", "switch", "include"]);
+// A container stays running while it waits between children, so the node being worked on is the
+// running entry of any other type; with several open, the session's inline one.
+const CONTAINERS: ReadonlySet<NodeRun["nodeType"]> = new Set([
+  "loop",
+  "switch",
+  "include",
+  "parallel",
+  "group",
+]);
 
 const findActiveLeaf = (nodeRuns: Readonly<Record<string, NodeRun>>): ActiveLeaf | undefined => {
   const leaf = findRunningLeaf(nodeRuns);

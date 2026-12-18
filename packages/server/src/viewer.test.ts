@@ -286,9 +286,9 @@ describe("viewer routes", () => {
         "name: w",
         "nodes:",
         "  - { id: design, type: agent, stage: design, input: {} }",
-        "  - { id: plan, type: agent, stage: planning, dependsOn: [design], input: {} }",
-        "  - { id: tidy, type: exec, input: {}, runtime: sh, script: 'true', dependsOn: [plan] }",
-        "  - { id: review, type: agent, stage: code-review, dependsOn: [tidy], input: {} }",
+        "  - { id: plan, type: agent, stage: planning, input: {} }",
+        "  - { id: tidy, type: exec, input: {}, runtime: sh, script: 'true' }",
+        "  - { id: review, type: agent, stage: code-review, input: {} }",
         "",
       ].join("\n"),
     );
@@ -1531,8 +1531,8 @@ const THREE_STEPS_YAML = [
   "name: w",
   "nodes:",
   "  - { id: design, type: exec, input: {}, runtime: sh, script: 'true' }",
-  "  - { id: build, type: exec, input: {}, runtime: sh, script: 'true', dependsOn: [design] }",
-  "  - { id: ship, type: exec, input: {}, runtime: sh, script: 'true', dependsOn: [build] }",
+  "  - { id: build, type: exec, input: {}, runtime: sh, script: 'true' }",
+  "  - { id: ship, type: exec, input: {}, runtime: sh, script: 'true' }",
   "",
 ].join("\n");
 
@@ -1574,6 +1574,26 @@ describe("steps on the run stream", () => {
       expect(starting.seen.filter((e) => e.event === "steps")).toEqual([]);
     } finally {
       await starting.close();
+    }
+  }, 10000);
+});
+
+describe("steps of a run started before written order", () => {
+  test("SC9: a run whose workflow.yaml still names dependsOn streams its steps from its state alone", async () => {
+    const { get, cwd, runDir, storage } = await setup();
+    put(
+      runDir,
+      "workflow.yaml",
+      THREE_STEPS_YAML.replace("script: 'true' }", "script: 'true', dependsOn: [x] }"),
+    );
+    await putState(storage, "r-named", stateWithRuns(cwd, { design: nodeRun([]) }));
+
+    const sse = sseReader(await get("/runs/r-named/stream"));
+    try {
+      const steps = stepsOf(await sse.waitFor((e) => stepsOf(e) !== null)) ?? [];
+      expect(steps.map((step) => [step.id, step.status])).toEqual([["design", "completed"]]);
+    } finally {
+      await sse.close();
     }
   }, 10000);
 });

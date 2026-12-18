@@ -183,7 +183,7 @@ const exec = (id: string, extra = ""): string => `
 describe("decideNext", () => {
   test("IW1 — a is handed out alone, and b is handed out after it with a's output as its input", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", '\n    dependsOn: [a]\n    input: "{{ nodes.a.output.n }}"')}
+nodes:${exec("a", "\n    input: {}")}${exec("b", '\n    input: "{{ nodes.a.output.n }}"')}
 `);
     const first = await advance(plan, start());
     const a = expectLeaf(first.stop);
@@ -203,44 +203,26 @@ nodes:${exec("a", "\n    input: {}")}${exec("b", '\n    dependsOn: [a]\n    inpu
     });
   });
 
-  test("IW2 — a node whose when is false is skipped without starting, and so is the node depending on it", async () => {
+  test("IW2 — a node whose when is false is skipped without starting, and the node below it still runs", async () => {
     const plan = await compilePlan(`name: t
 inputs:
   flag: { type: boolean, required: true }
-nodes:${exec("a", '\n    when: "{{ inputs.flag }}"\n    input: {}')}${exec("b", "\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", '\n    when: "{{ inputs.flag }}"\n    input: {}')}${exec("b", "\n    input: {}")}
 `);
     const done = await advance(plan, start({ flag: false }));
-    expect(done.stop).toEqual({ kind: "finished", status: "completed" });
+    expect(stepIds(done.stop)).toEqual(["b"]);
     expect(findRun(done.state, "a")).toMatchObject({
       status: "skipped",
       output: { reason: "when-false", proof: { expression: "{{ inputs.flag }}", value: false } },
-    });
-    expect(findRun(done.state, "b")).toMatchObject({
-      status: "skipped",
-      output: { reason: "dependency-skipped", proof: { dependencies: ["a"] } },
     });
     expect(done.events.map((event) => event.payload)).toContainEqual(
       expect.objectContaining({ skip: expect.objectContaining({ reason: "when-false" }) }),
     );
   });
 
-  test("IW42 — a dependency-skipped node names only the dependencies that were skipped", async () => {
+  test("IW3 — after a fails, neither b nor c below it starts, and the run ends failed", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", '\n    when: "{{ false }}"\n    input: {}')}${exec("b", "\n    input: {}")}${exec("c", "\n    dependsOn: [a, b]\n    input: {}")}
-`);
-    const first = await advance(plan, start());
-    const b = expectLeaf(first.stop);
-    const done = await advance(plan, end(first.state, b.nodeRunId, "completed", { output: {} }));
-    expect(done.events[0]).toMatchObject({
-      type: "workflow.node.skipped",
-      nodeId: "c",
-      payload: { skip: { reason: "dependency-skipped", proof: { dependencies: ["a"] } } },
-    });
-  });
-
-  test("IW3 — after a fails, neither its dependent b nor the independent c starts, and the run ends failed", async () => {
-    const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${exec("c", "\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    input: {}")}${exec("c", "\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const error = { kind: "exit", message: "exited with code 3" };
@@ -254,7 +236,7 @@ nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    inpu
 
   test("SC1: after a fails, b never starts but c with always: true is handed out, and the run still ends failed", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${exec("c", "\n    always: true\n    dependsOn: [b]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    input: {}")}${exec("c", "\n    always: true\n    input: {}")}
 `);
     const { state } = await runLeaves(plan, start(), ["failed"]);
     const second = await advance(plan, state);
@@ -269,7 +251,7 @@ nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    inpu
 
   test("SC2: a failed always: true node with allowFailure leaves a passing run completed", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("c", "\n    always: true\n    allowFailure: true\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${exec("c", "\n    always: true\n    allowFailure: true\n    input: {}")}
 `);
     const { state } = await runLeaves(plan, start(), ["completed", "failed"]);
     const done = await advance(plan, state);
@@ -277,9 +259,9 @@ nodes:${exec("a", "\n    input: {}")}${exec("c", "\n    always: true\n    allowF
     expect(findRun(done.state, "c")?.status).toBe("failed");
   });
 
-  test("SC3: an always: true node is handed out when its dependency was skipped, not recorded dependency-skipped", async () => {
+  test("SC3: an always: true node is handed out after the node above it was skipped", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", '\n    when: "{{ false }}"\n    input: {}')}${exec("c", "\n    always: true\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", '\n    when: "{{ false }}"\n    input: {}')}${exec("c", "\n    always: true\n    input: {}")}
 `);
     const first = await advance(plan, start());
     expect(findRun(first.state, "a")?.status).toBe("skipped");
@@ -300,9 +282,9 @@ nodes:${exec("a", "\n    input: {}")}${exec("c", '\n    always: true\n    when: 
     });
   });
 
-  test("a failed node with allowFailure lets its dependent and the nodes after it run, and the run ends completed", async () => {
+  test("a failed node with allowFailure lets the nodes after it run, and the run ends completed", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", '\n    dependsOn: [a]\n    input: "{{ nodes.a.status }}"')}${exec("c", "\n    input: {}")}
+nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", '\n    input: "{{ nodes.a.status }}"')}${exec("c", "\n    input: {}")}
 `);
     const { state, inputs } = await runLeaves(plan, start(), ["failed", "completed", "completed"]);
     expect(inputs).toEqual([{}, "failed", {}]);
@@ -323,7 +305,7 @@ nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", "\n    
 
   test("SC512: after allowFailure a fails with needs-input, b never starts, always c is handed out, and the run ends failed", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${exec("c", "\n    always: true\n    dependsOn: [b]\n    input: {}")}
+nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", "\n    input: {}")}${exec("c", "\n    always: true\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const failed = end(first.state, expectLeaf(first.stop).nodeRunId, "failed", {
@@ -339,7 +321,7 @@ nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", "\n    
 
   test("SC513: after allowFailure a fails with exception, b is handed out and the run ends completed", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${exec("c", "\n    always: true\n    dependsOn: [b]\n    input: {}")}
+nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", "\n    input: {}")}${exec("c", "\n    always: true\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const failed = end(first.state, expectLeaf(first.stop).nodeRunId, "failed", {
@@ -353,7 +335,7 @@ nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", "\n    
 
   test("SC514: an always, allowFailure retro that fails with needs-input after a completed leaves the run completed", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("retro", "\n    always: true\n    allowFailure: true\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${exec("retro", "\n    always: true\n    allowFailure: true\n    input: {}")}
 `);
     const { state } = await runLeaves(plan, start(), ["completed"]);
     const second = await advance(plan, state);
@@ -365,9 +347,9 @@ nodes:${exec("a", "\n    input: {}")}${exec("retro", "\n    always: true\n    al
     expect(findRun(done.state, "retro")?.status).toBe("failed");
   });
 
-  test("IW4 — while background a runs, nothing else starts, not even independent c; then b and c follow one at a time", async () => {
+  test("IW4 — while background a runs, nothing else starts; then b and c follow one at a time", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    mode: background\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${exec("c", "\n    input: {}")}
+nodes:${exec("a", "\n    mode: background\n    input: {}")}${exec("b", "\n    input: {}")}${exec("c", "\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const a = expectLeaf(first.stop);
@@ -385,7 +367,7 @@ nodes:${exec("a", "\n    mode: background\n    input: {}")}${exec("b", "\n    de
 
   test("SC309: an interrupted b is handed out again under a new node run id, and a's finished run is untouched", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const a = expectLeaf(first.stop);
@@ -422,7 +404,7 @@ nodes:${exec("a", "\n    input: {}")}
 
   test("IW6 — an input that reads a missing field fails that node at start with a resolution error", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", '\n    dependsOn: [a]\n    input: "{{ nodes.a.output.missing }}"')}
+nodes:${exec("a", "\n    input: {}")}${exec("b", '\n    input: "{{ nodes.a.output.missing }}"')}
 `);
     const first = await advance(plan, start());
     const afterA = end(first.state, expectLeaf(first.stop).nodeRunId, "completed", { output: {} });
@@ -449,7 +431,7 @@ describe("decideNext with stage and agent nodes", () => {
     const plan = await compilePlan(`name: t
 inputs:
   prompt: { type: string, required: true }
-nodes:${stage("make", "producer", '\n    input: { request: "{{ inputs.prompt }}" }')}${exec("b", '\n    dependsOn: [make]\n    input: "{{ nodes.make.output.ok }}"')}
+nodes:${stage("make", "producer", '\n    input: { request: "{{ inputs.prompt }}" }')}${exec("b", '\n    input: "{{ nodes.make.output.ok }}"')}
 `);
     const first = await advance(plan, start({ prompt: "hi" }));
     const make = expectLeaf(first.stop);
@@ -499,7 +481,7 @@ nodes:${stage("say", "tuned", `\n    input: {}\n    variables: { audience: "${va
   // Only agent.resumed, from the Bash call that ran next, puts the run back to running.
   test("SC133: next on a run blocked on an agent error after design completed hands out planning, and its start leaves the agent-error blocker in place", async () => {
     const plan = await compilePlan(`name: t
-nodes:${stage("design", "plain", "\n    input: {}")}${stage("planning", "plain", "\n    dependsOn: [design]\n    input: {}")}
+nodes:${stage("design", "plain", "\n    input: {}")}${stage("planning", "plain", "\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const designed = end(first.state, expectLeaf(first.stop).nodeRunId, "completed", {
@@ -520,7 +502,7 @@ nodes:${stage("design", "plain", "\n    input: {}")}${stage("planning", "plain",
 
   test("IW14 — a stage whose producer completed without its artifact is blocked, and is handed out once the producer lists it", async () => {
     const plan = await compilePlan(`name: t
-nodes:${stage("use", "consumer", "\n    dependsOn: [make]\n    input: {}")}${stage("make", "producer", "\n    input: {}")}
+nodes:${stage("make", "producer", "\n    input: {}")}${stage("use", "consumer", "\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const make = expectLeaf(first.stop);
@@ -544,7 +526,7 @@ nodes:${stage("use", "consumer", "\n    dependsOn: [make]\n    input: {}")}${sta
 
   test("a stage consumes an artifact by its type, whatever the artifact is named", async () => {
     const plan = await compilePlan(`name: t
-nodes:${stage("use", "consumer", "\n    dependsOn: [make]\n    input: {}")}${stage("make", "producer", "\n    input: {}")}
+nodes:${stage("make", "producer", "\n    input: {}")}${stage("use", "consumer", "\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const make = expectLeaf(first.stop);
@@ -557,7 +539,7 @@ nodes:${stage("use", "consumer", "\n    dependsOn: [make]\n    input: {}")}${sta
 
   test("a blocked stage records workflow.blocked with its node, stage and missing artifacts, under an id fixed per node", async () => {
     const plan = await compilePlan(`name: t
-nodes:${stage("use", "consumer", "\n    dependsOn: [make]\n    input: {}")}${stage("make", "producer", "\n    input: {}")}
+nodes:${stage("make", "producer", "\n    input: {}")}${stage("use", "consumer", "\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const make = expectLeaf(first.stop);
@@ -580,7 +562,10 @@ nodes:${stage("use", "consumer", "\n    dependsOn: [make]\n    input: {}")}${sta
 
   test("x, started by the same next that finds use blocked, is handed out, and the next next reports the block", async () => {
     const plan = await compilePlan(`name: t
-nodes:${stage("make", "producer", "\n    input: {}")}${exec("x", "\n    dependsOn: [make]\n    input: {}")}${stage("use", "consumer", "\n    dependsOn: [make]\n    input: {}")}
+nodes:${stage("make", "producer", "\n    input: {}")}
+  - id: side
+    type: parallel
+    nodes:${(exec("x", "\n    input: {}") + stage("use", "consumer", "\n    input: {}")).replaceAll("\n  ", "\n      ")}
 `);
     const first = await advance(plan, start());
     const make = expectLeaf(first.stop);
@@ -794,7 +779,7 @@ nodes:
   test("SC7: exec and context nodes are handed out with no model step, though the session is on no model", async () => {
     const plan = await compilePlan(`name: t
 nodes:${exec("a", "\n    input: {}")}
-  - { id: fresh, type: context, action: new, dependsOn: [a] }
+  - { id: fresh, type: context, action: new }
 `);
     const walk = async (state: State, handed: readonly string[]): Promise<readonly string[]> => {
       const { stop, events, run } = await advanceTiered(plan, { state, log: [] }, FAST_AND_DEEP);
@@ -836,7 +821,7 @@ nodes:${exec("a", "\n    input: {}")}
 
   test("a stage with no tier after a fast stage switches the session back from haiku-x to the default deep tier's opus-x", async () => {
     const plan = await compilePlan(`name: t
-nodes:${stage("make", "quick", "\n    input: {}")}${stage("tidy", "plain", "\n    input: {}\n    dependsOn: [make]")}
+nodes:${stage("make", "quick", "\n    input: {}")}${stage("tidy", "plain", "\n    input: {}")}
 `);
     const toFast = await advanceTiered(plan, fresh(), FAST_AND_DEEP, OPUS_HIGH);
     expect(toFast.stop).toMatchObject({ kind: "model", nodeId: "make", model: "haiku-x" });
@@ -863,7 +848,7 @@ nodes:${stage("make", "quick", "\n    input: {}")}${stage("tidy", "plain", "\n  
     models: { fast: { model: "claude-sonnet-5-5" }, deep: { model: "claude-opus-5-5" } },
   };
   const DESIGN_THEN_LINT = `name: t
-nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    dependsOn: [design]\n    input: {}")}
+nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    input: {}")}
 `;
   const withSession = (state: State): Logged => ({
     state: { ...state, activeSessions: [{ agent: "claude", sessionId: "s1" }] },
@@ -979,7 +964,6 @@ nodes:
     type: exec
     runtime: sh
     script: "true"
-    dependsOn: [decide]
     input: "{{ nodes.decide.output }}"
 `;
 
@@ -1035,9 +1019,9 @@ describe("decideNext with containers", () => {
     expect(findRun(next.state, "decide", "one")).toBeUndefined();
   });
 
-  test("IW23 — a switch with no matching case and no default is skipped, and so is what depends on it", async () => {
+  test("IW23 — a switch with no matching case and no default is skipped, and the node below that reads its output fails at start", async () => {
     const done = await advance(await compilePlan(SWITCH), start({ kind: "c" }));
-    expect(done.stop).toEqual({ kind: "finished", status: "completed" });
+    expect(done.stop).toEqual({ kind: "finished", status: "failed" });
     expect(findRun(done.state, "decide")).toMatchObject({
       status: "skipped",
       output: {
@@ -1046,8 +1030,8 @@ describe("decideNext with containers", () => {
       },
     });
     expect(findRun(done.state, "after")).toMatchObject({
-      status: "skipped",
-      output: { reason: "dependency-skipped", proof: { dependencies: ["decide"] } },
+      status: "failed",
+      output: { kind: "resolution" },
     });
   });
 
@@ -1102,7 +1086,7 @@ nodes:
 
   test("IW44 — a loop's output, and so iteration.previous, is the output of the last node in its body", async () => {
     const report = `
-      - { id: report, type: exec, runtime: sh, script: "true", dependsOn: [test], input: "{{ iteration.previous }}" }`;
+      - { id: report, type: exec, runtime: sh, script: "true", input: "{{ iteration.previous }}" }`;
     const plan = await compilePlan(loop("{{ iteration.index >= 2 }}", 3, report));
     const firstPass = await runLeaves(plan, start(), ["completed", "completed"]);
     const second = await advance(plan, firstPass.state);
@@ -1120,7 +1104,7 @@ nodes:
 
   test("SC310: a body node interrupted in pass 2 is handed out again in pass 2, and the pass's finished node is kept", async () => {
     const report = `
-      - { id: report, type: exec, runtime: sh, script: "true", dependsOn: [test], input: "{{ iteration.previous }}" }`;
+      - { id: report, type: exec, runtime: sh, script: "true", input: "{{ iteration.previous }}" }`;
     const plan = await compilePlan(loop("{{ iteration.index >= 3 }}", 3, report));
     const { state } = await runLeaves(plan, start(), ["completed", "completed", "completed"]);
     const reportRun = await advance(plan, state);
@@ -1212,7 +1196,7 @@ nodes:
 
   test("SC7: after a fails in pass 1, the always: true body node b is handed out, then the loop ends failed with no pass 2 and so does the run", async () => {
     const report = `
-      - { id: report, type: exec, runtime: sh, script: "true", always: true, dependsOn: [test], input: "pass {{ iteration.index }}" }`;
+      - { id: report, type: exec, runtime: sh, script: "true", always: true, input: "pass {{ iteration.index }}" }`;
     const plan = await compilePlan(loop("{{ iteration.index >= 3 }}", 5, report));
     const { state } = await runLeaves(plan, start(), ["failed"]);
     const second = await advance(plan, state);
@@ -1312,6 +1296,30 @@ nodes:
     expect(done.stop).toEqual({ kind: "finished", status: "failed" });
     expect(findRun(done.state, "sub", "say")).toBeUndefined();
   });
+
+  test("an include with no input hands the included workflow only the parent inputs it declares", async () => {
+    const child = `name: child
+inputs:
+  word: { type: string }
+nodes:
+  - { id: say, type: exec, runtime: sh, script: "true", input: "{{ inputs.word }}" }
+`;
+    const plan = await compilePlan(
+      `name: t
+inputs:
+  prompt: { type: string }
+  word: { type: string }
+nodes:
+  - { id: sub, type: include, workflow: child.yml }
+`,
+      { "child.yml": child },
+    );
+
+    const first = await advance(plan, start({ prompt: "build it", word: "hi" }));
+
+    expect(expectLeaf(first.stop)).toMatchObject({ node: { id: "say" }, input: "hi" });
+    expect(findRun(first.state, "sub")?.input).toEqual({ word: "hi" });
+  });
 });
 
 describe("findRetryTargets", () => {
@@ -1355,18 +1363,20 @@ nodes:${exec("a", "\n    allowFailure: true\n    input: {}")}${exec("b", "\n    
     expect(retryTargetIds(plan, loopReopened)).toEqual(["test"]);
   });
 
-  // r, then a and the loop fix side by side; fix's only pass completes before a fails.
+  // r, then a and the loop fix side by side in a parallel; fix's only pass completes before a fails.
   const besideLoop = async (closeLoopFirst: boolean) => {
     const plan = await compilePlan(`name: t
-nodes:${exec("r", "\n    input: {}")}${exec("a", "\n    dependsOn: [r]\n    input: {}")}
-  - id: fix
-    type: loop
-    until: "{{ false }}"
-    maxIterations: 1
-    dependsOn: [r]
-    input: {}
-    nodes:
-      - { id: test, type: exec, runtime: sh, script: "true", input: {} }
+nodes:${exec("r", "\n    input: {}")}
+  - id: side
+    type: parallel
+    nodes:${exec("a", "\n    input: {}").replaceAll("\n  ", "\n      ")}
+      - id: fix
+        type: loop
+        until: "{{ false }}"
+        maxIterations: 1
+        input: {}
+        nodes:
+          - { id: test, type: exec, runtime: sh, script: "true", input: {} }
 `);
     const root = await advance(plan, start());
     const afterR = end(root.state, expectLeaf(root.stop).nodeRunId, "completed", { output: {} });
@@ -1385,14 +1395,14 @@ nodes:${exec("r", "\n    input: {}")}${exec("a", "\n    dependsOn: [r]\n    inpu
 
   test("a loop that stopped only because a failed beside it is listed after a, so retry reopens both and the run can go on", async () => {
     const { plan, state } = await besideLoop(false);
-    expect(findRun(state, "fix")?.output).toMatchObject({ kind: "drained" });
-    expect(retryTargetIds(plan, state)).toEqual(["a", "fix"]);
+    expect(findRun(state, "side", "fix")?.output).toMatchObject({ kind: "drained" });
+    expect(retryTargetIds(plan, state)).toEqual(["a", "fix", "side"]);
     expect(findStuckContainer(plan.nodes, state.nodeRuns)).toBeUndefined();
   });
 
   test("a loop that ran out of passes before a failed beside it is the stuck container retry refuses on", async () => {
     const { plan, state } = await besideLoop(true);
-    expect(findRun(state, "fix")?.output).toMatchObject({ kind: "exhausted" });
+    expect(findRun(state, "side", "fix")?.output).toMatchObject({ kind: "exhausted" });
     expect(findStuckContainer(plan.nodes, state.nodeRuns)).toBe("fix");
   });
 });
@@ -1417,12 +1427,12 @@ nodes:
                 value: go
                 nodes:
                   - { id: x, type: agent, stage: stages/producer, input: {} }
-                  - { id: y, type: agent, stage: stages/consumer, dependsOn: [x], input: {} }
+                  - { id: y, type: agent, stage: stages/consumer, input: {} }
           - { id: f, type: exec, runtime: sh, script: "true", input: {} }
 `;
 
 describe("decideNext inside nested containers", () => {
-  test("IW29 — a blocked stage deep inside containers stops the run: f, which does not depend on it, never starts", async () => {
+  test("IW29 — a blocked stage deep inside containers stops the run: f, written after the containers, never starts", async () => {
     const plan = await compilePlan(NESTED);
     const first = await advance(plan, start());
     const x = expectLeaf(first.stop);
@@ -1519,7 +1529,7 @@ nodes:${exec("a", '\n    when: "{{ inputs.name }}"\n    input: {}')}
 
   test("IW40 — nodes named after Object.prototype keys still run", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("toString", "\n    input: {}")}${exec("hasOwnProperty", "\n    dependsOn: [toString]\n    input: {}")}
+nodes:${exec("toString", "\n    input: {}")}${exec("hasOwnProperty", "\n    input: {}")}
 `);
     const first = await advance(plan, start());
     expect(expectLeaf(first.stop).node.id).toBe("toString");
@@ -1533,8 +1543,8 @@ nodes:${exec("toString", "\n    input: {}")}${exec("hasOwnProperty", "\n    depe
 const CONTEXT_FLOW = `name: t
 nodes:
   - { id: first, type: agent, prompt: one, input: {} }
-  - { id: fresh, type: context, action: new, dependsOn: [first] }
-  - { id: second, type: agent, prompt: two, dependsOn: [fresh], input: {} }
+  - { id: fresh, type: context, action: new }
+  - { id: second, type: agent, prompt: two, input: {} }
 `;
 
 describe("context node", () => {
@@ -1789,28 +1799,72 @@ describe("the shipped task workflow's qa and review loops", () => {
     });
     expect(handed.at(-1)).toMatchObject({ id: "retro", input: {} });
     expect(findRun(state, "retro")?.status).toBe("completed");
-    expect(findRun(state, "commit")).toBeUndefined();
-    expect(findRun(state, "pr")).toBeUndefined();
+    expect(findRun(state, "publish")).toBeUndefined();
     expect(stop).toEqual({ kind: "finished", status: "failed" });
   });
 
-  test("a qa loop that ends BLOCKED skips the commit gated on its verdict and the pr after it, while retro still runs", async () => {
-    const { state, stop, handed } = await walkTask(
-      await compileWorkflow(TASK_WORKFLOW),
-      start({ prompt: "p" }),
-      { qa: ["BLOCKED"] },
-    );
+  test("SC13: a stage on the skip list ends user-skipped and only it; in a loop it is skipped every pass; a BLOCKED qa still skips publish", async () => {
+    const plan = await compileWorkflow(TASK_WORKFLOW);
+    const skipped = await walkTask(plan, { ...start({ prompt: "p" }), skips: ["qa-loop"] }, {});
+    expect(findRun(skipped.state, "qa-loop")).toMatchObject({
+      status: "skipped",
+      output: { reason: "user-skipped", proof: { path: "qa-loop" } },
+    });
+    expect(loopIds(skipped.handed)).toEqual(["retro"]);
+    const ids = skipped.handed.map(({ id }) => id);
+    expect(ids.slice(ids.indexOf("compact-after-review"))).toEqual([
+      "compact-after-review",
+      "commit",
+      "pr",
+      "retro",
+    ]);
+    expect(skipped.handed.find(({ id }) => id === "pr")?.input).toEqual({
+      workspace,
+      task: "do X",
+      qa: null,
+    });
+    expect(skipped.stop).toEqual({ kind: "finished", status: "completed" });
 
-    expect(loopIds(handed)).toEqual(["qa", "retro"]);
-    expect(findRun(state, "commit")).toMatchObject({
+    const loopPlan = await compilePlan(`name: t
+nodes:
+  - id: l
+    type: loop
+    until: "{{ iteration.index == iteration.max }}"
+    maxIterations: 2
+    input: {}
+    nodes:
+      - { id: a, type: exec, runtime: sh, script: "true", input: {} }
+      - { id: b, type: exec, runtime: sh, script: "true", input: {} }
+`);
+    const passes = async (
+      state: State,
+      seen: readonly EmitInput[],
+    ): Promise<readonly EmitInput[]> => {
+      const next = await advance(loopPlan, state);
+      const events = [...seen, ...next.events];
+      if (next.stop.kind !== "steps") return events;
+      const leaf = expectLeaf(next.stop);
+      expect(leaf.node.id).toBe("b");
+      return passes(end(next.state, leaf.nodeRunId, "completed", { output: {} }), events);
+    };
+    const events = await passes({ ...start(), skips: ["l.a"] }, []);
+    const ended = (type: string, nodeId: string) =>
+      events.filter((event) => event.type === type && event.nodeId === nodeId);
+    expect(ended("workflow.node.skipped", "a").map((event) => event.payload)).toEqual([
+      expect.objectContaining({ skip: { reason: "user-skipped", proof: { path: "l.a" } } }),
+      expect.objectContaining({ skip: { reason: "user-skipped", proof: { path: "l.a" } } }),
+    ]);
+    expect(ended("workflow.node.started", "b")).toHaveLength(2);
+
+    const blocked = await walkTask(plan, start({ prompt: "p" }), { qa: ["BLOCKED"] });
+    expect(findRun(blocked.state, "publish")).toMatchObject({
       status: "skipped",
       output: { reason: "when-false" },
     });
-    expect(findRun(state, "pr")).toMatchObject({
-      status: "skipped",
-      output: { reason: "dependency-skipped", proof: { dependencies: ["commit"] } },
-    });
-    expect(stop).toEqual({ kind: "finished", status: "completed" });
+    expect(findRun(blocked.state, "publish", "commit")).toBeUndefined();
+    expect(findRun(blocked.state, "publish", "pr")).toBeUndefined();
+    expect(loopIds(blocked.handed)).toEqual(["qa", "retro"]);
+    expect(blocked.stop).toEqual({ kind: "finished", status: "completed" });
   });
 
   test("SC19: on a passing run retro is the last node handed out, and its failure leaves the run completed", async () => {
@@ -1822,7 +1876,7 @@ describe("the shipped task workflow's qa and review loops", () => {
     );
 
     expect(loopIds(handed)).toEqual(["qa", "retro"]);
-    expect(findRun(state, "pr")?.status).toBe("completed");
+    expect(findRun(state, "publish", "pr")?.status).toBe("completed");
     expect(findRun(state, "retro")?.status).toBe("failed");
     expect(stop).toEqual({ kind: "finished", status: "completed" });
   });
@@ -1853,7 +1907,9 @@ describe("the shipped task workflow's qa and review loops", () => {
     const review = reviewLeaves(handed);
     expect(review.map(({ id }) => id)).toEqual(["code-review", "fix", "code-review"]);
     expect(review[1]?.node).toMatchObject({ stage: { ref: "fix" } });
-    expect(findRun(state, "review-loop", "compact-before-fix")?.status).toBe("completed");
+    expect(findRun(state, "review-loop", "fix-round", "compact-before-fix")?.status).toBe(
+      "completed",
+    );
     expect(review[1]?.input).toEqual({
       workspace,
       fixes: [finding],
@@ -1897,21 +1953,63 @@ describe("the shipped task workflow's qa and review loops", () => {
     const review = reviewLeaves(handed);
     expect(review.map(({ id }) => id)).toEqual(["code-review"]);
     expect(review[0]?.input).toEqual({ workspace, round: 1, rounds: 2, previous: null });
-    expect(findRun(state, "review-loop", "compact-before-fix")?.status).toBe("skipped");
-    expect(findRun(state, "review-loop", "fix")?.status).toBe("skipped");
+    expect(findRun(state, "review-loop", "fix-round")?.status).toBe("skipped");
   });
 
-  test("SC3: on pass 1 of each loop, code-review and qa run after their skipped fix, not recorded dependency-skipped", async () => {
+  test("SC3: on pass 1 of each loop, code-review and qa run after their skipped fix", async () => {
     const { state } = await walkTask(await compileWorkflow(TASK_WORKFLOW), start({ prompt: "p" }), {
       qa: ["PASS"],
       review: [APPROVED],
     });
 
-    expect(findRun(state, "review-loop", "compact-before-fix")?.status).toBe("skipped");
-    expect(findRun(state, "review-loop", "fix")?.status).toBe("skipped");
+    expect(findRun(state, "review-loop", "fix-round")?.status).toBe("skipped");
     expect(findRun(state, "review-loop", "code-review")?.status).toBe("completed");
     expect(findRun(state, "qa-loop", "fix")?.status).toBe("skipped");
     expect(findRun(state, "qa-loop", "qa")?.status).toBe("completed");
+  });
+
+  test("SC6: task.yaml starts baseline and the plan lane after create-workspace, implement after both, and skips only fix-round on review pass 1", async () => {
+    const plan = await compileWorkflow(TASK_WORKFLOW);
+    // Completes the one leaf or context step the reply hands out, then runs the next `next`.
+    const finish = async (from: Advanced): Promise<Advanced> => {
+      const { stop } = from;
+      const leaf = stop.kind === "context" ? stop : expectLeaf(stop);
+      const id = leaf.node.id;
+      const output = id === "code-review" ? CHANGES_REQUESTED : (OUTPUTS[id] ?? {});
+      const payload = { nodeType: "agent", output, artifacts };
+      return advance(plan, end(from.state, leaf.nodeRunId, "completed", payload));
+    };
+    const fetched = await finish(await advance(plan, start({ prompt: "p" })));
+    const opened = await finish(fetched);
+
+    expect(stepIds(opened.stop)).toEqual(["baseline"]);
+    expect(findRun(opened.state, "prep", "plan")?.status).toBe("running");
+
+    const designing = await finish(opened);
+    expect(stepIds(designing.stop)).toEqual(["design"]);
+    const compacting = await finish(await finish(await finish(designing)));
+    expect(expectContext(compacting.stop).node.id).toBe("compact-after-planning");
+    expect(findRun(compacting.state, "implement")).toBeUndefined();
+    expect(findRun(compacting.state, "prep", "baseline")?.status).toBe("completed");
+
+    const implementing = await finish(compacting);
+    expect(stepIds(implementing.stop)).toEqual(["implement"]);
+    expect(findRun(implementing.state, "prep")?.status).toBe("completed");
+
+    const reviewing = await finish(await finish(implementing));
+    expect(stepIds(reviewing.stop)).toEqual(["code-review"]);
+    expect(findRun(reviewing.state, "review-loop", "fix-round")).toMatchObject({
+      status: "skipped",
+      output: { reason: "when-false" },
+    });
+
+    const compactBeforeFix = await finish(reviewing);
+    expect(expectContext(compactBeforeFix.stop).node.id).toBe("compact-before-fix");
+    const fixing = await finish(compactBeforeFix);
+    expect(expectLeaf(fixing.stop)).toMatchObject({
+      node: { id: "fix" },
+      input: { fixes: [finding], round: 2 },
+    });
   });
 
   test("SC14 (regression): driven to the end through a fix round in each loop, task.yaml hands out exactly one node per next, in the order the file lists them", async () => {
@@ -1951,10 +2049,16 @@ describe("the shipped task workflow's qa and review loops", () => {
 const startedIds = (events: readonly EmitInput[]): readonly (string | undefined)[] =>
   events.filter(({ type }) => type === "workflow.node.started").map(({ nodeId }) => nodeId);
 
+// A parallel block p holding NODES, written as top-level nodes.
+const sideBySide = (nodes: string): string => `
+  - id: p
+    type: parallel
+    nodes:${nodes.replaceAll("\n  ", "\n      ")}`;
+
 describe("decideNext with parallel nodes", () => {
   test("a next whose second start fails to store interrupts the first, then fails, so no node is left running without a handout", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${exec("c", "\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${sideBySide(exec("b", "\n    input: {}") + exec("c", "\n    input: {}"))}
 `);
     const first = await advance(plan, start());
     const events: EmitInput[] = [];
@@ -1974,27 +2078,28 @@ nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    inpu
     };
     await expect(decideNext(plan, current, emit, models)).rejects.toThrow("disk full");
     expect(events.map(({ type, nodeId }) => `${type}:${nodeId}`)).toEqual([
+      "workflow.node.started:p",
       "workflow.node.started:b",
       "workflow.node.interrupted:b",
     ]);
-    expect(findRun(current, "b")?.status).toBe("interrupted");
+    expect(findRun(current, "p", "b")?.status).toBe("interrupted");
     expect(stepIds((await advance(plan, current)).stop)).toEqual(["b", "c"]);
   });
 
-  test("SC1: b and c, which both depend on the completed a, are handed out together by one next and start in that order", async () => {
+  test("SC1: b and c, side by side in a parallel after the completed a, are handed out together by one next and start in that order", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${stage("c", "delegated", "\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${sideBySide(exec("b", "\n    input: {}") + stage("c", "delegated", "\n    input: {}"))}
 `);
     const first = await advance(plan, start(), { subagents: true });
     const afterA = end(first.state, expectLeaf(first.stop).nodeRunId, "completed", { output: {} });
     const second = await advance(plan, afterA, { subagents: true });
     expect(stepIds(second.stop)).toEqual(["b", "c"]);
-    expect(findRun(second.state, "b")?.status).toBe("running");
-    expect(findRun(second.state, "c")?.status).toBe("running");
-    expect(startedIds(second.events)).toEqual(["b", "c"]);
+    expect(findRun(second.state, "p", "b")?.status).toBe("running");
+    expect(findRun(second.state, "p", "c")?.status).toBe("running");
+    expect(startedIds(second.events)).toEqual(["p", "b", "c"]);
   });
 
-  test("SC2: b, with no dependsOn, waits while a runs and is handed out once a completes", async () => {
+  test("SC2: b, written below a, waits while a runs and is handed out once a completes", async () => {
     const plan = await compilePlan(`name: t
 nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    input: {}")}
 `);
@@ -2006,53 +2111,41 @@ nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    input: {}")}
     expect(stepIds((await advance(plan, afterA)).stop)).toEqual(["b"]);
   });
 
-  test("SC4: b, whose dependsOn names a, is recorded dependency-skipped when a is skipped by its when", async () => {
+  test("SC5: of x and y, two inline stages side by side after the completed a, next hands out x alone, waits on it, then hands out y", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", '\n    when: "{{ false }}"\n    input: {}')}${exec("b", "\n    dependsOn: [a]\n    input: {}")}
-`);
-    const done = await advance(plan, start());
-    expect(findRun(done.state, "b")).toMatchObject({
-      status: "skipped",
-      output: { reason: "dependency-skipped", proof: { dependencies: ["a"] } },
-    });
-  });
-
-  test("SC5: of x and y, two inline stages that depend on the completed a, next hands out x alone, waits on it, then hands out y", async () => {
-    const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${stage("x", "plain", "\n    dependsOn: [a]\n    input: {}")}${stage("y", "plain", "\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${sideBySide(stage("x", "plain", "\n    input: {}") + stage("y", "plain", "\n    input: {}"))}
 `);
     const first = await advance(plan, start());
     const afterA = end(first.state, expectLeaf(first.stop).nodeRunId, "completed", { output: {} });
     const second = await advance(plan, afterA);
     const x = expectLeaf(second.stop);
     expect(x.node.id).toBe("x");
-    expect(findRun(second.state, "y")).toBeUndefined();
+    expect(findRun(second.state, "p", "y")).toBeUndefined();
     expect(waitingOn((await advance(plan, second.state)).stop)).toEqual(["x"]);
     const afterX = end(second.state, x.nodeRunId, "completed", { nodeType: "agent", output: {} });
     expect(stepIds((await advance(plan, afterX)).stop)).toEqual(["y"]);
   });
 
-  test("SC7: context node c waits while b runs, then goes out alone once b ends", async () => {
+  test("SC7: context node c, beside b in a parallel, waits while b runs, then goes out alone once b ends", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}
-  - { id: c, type: context, action: compact, dependsOn: [a] }
+nodes:${exec("a", "\n    input: {}")}${sideBySide(`${exec("b", "\n    input: {}")}\n  - { id: c, type: context, action: compact }`)}
 `);
     const first = await advance(plan, start());
     const afterA = end(first.state, expectLeaf(first.stop).nodeRunId, "completed", { output: {} });
     const second = await advance(plan, afterA);
     const b = expectLeaf(second.stop);
     expect(b.node.id).toBe("b");
-    expect(findRun(second.state, "c")).toBeUndefined();
+    expect(findRun(second.state, "p", "c")).toBeUndefined();
     expect(waitingOn((await advance(plan, second.state)).stop)).toEqual(["b"]);
     const afterB = end(second.state, b.nodeRunId, "completed", { output: {} });
     const third = await advance(plan, afterB);
     expect(expectContext(third.stop).node.id).toBe("c");
-    expect(findRun(third.state, "c")?.status).toBe("running");
+    expect(findRun(third.state, "p", "c")?.status).toBe("running");
   });
 
   test("SC8: on a run on its fast model, the deep inline thinker waits while subagent s runs, and gets its model step once s ends", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${stage("s", "delegated", "\n    dependsOn: [a]\n    input: {}")}${stage("thinker", "thinker", "\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${sideBySide(stage("s", "delegated", "\n    input: {}") + stage("thinker", "thinker", "\n    input: {}"))}
 `);
     const tiered = (run: Logged) => advanceTiered(plan, run, FAST_AND_DEEP, HAIKU, true);
     const first = await tiered(fresh());
@@ -2076,9 +2169,9 @@ nodes:${exec("a", "\n    input: {}")}${stage("s", "delegated", "\n    dependsOn:
     });
   });
 
-  test("SC10: after a fails, retro (always, dependsOn the never-started b) is handed out, and the run then finishes failed", async () => {
+  test("SC10: after a fails, retro (always, below the never-started b) is handed out, and the run then finishes failed", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${exec("retro", "\n    always: true\n    dependsOn: [b]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    input: {}")}${exec("retro", "\n    always: true\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const failed = end(first.state, expectLeaf(first.stop).nodeRunId, "failed", {
@@ -2090,9 +2183,9 @@ nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    inpu
     expect((await advance(plan, ended)).stop).toEqual({ kind: "finished", status: "failed" });
   });
 
-  test("SC10: after a fails while b runs, retro2 (always, dependsOn retro) waits until retro (always, dependsOn b) has run, and the run then finishes failed", async () => {
+  test("SC10: after a fails while b runs beside it, retro2 (always, below retro) waits until retro (always, below them) has run, and the run then finishes failed", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("s", "\n    input: {}")}${exec("a", "\n    dependsOn: [s]\n    input: {}")}${exec("b", "\n    dependsOn: [s]\n    input: {}")}${exec("retro", "\n    always: true\n    dependsOn: [b]\n    input: {}")}${exec("retro2", "\n    always: true\n    dependsOn: [retro]\n    input: {}")}
+nodes:${exec("s", "\n    input: {}")}${sideBySide(exec("a", "\n    input: {}") + exec("b", "\n    input: {}"))}${exec("retro", "\n    always: true\n    input: {}")}${exec("retro2", "\n    always: true\n    input: {}")}
 `);
     const first = await advance(plan, start());
     const afterS = end(first.state, expectLeaf(first.stop).nodeRunId, "completed", { output: {} });
@@ -2118,9 +2211,9 @@ nodes:${exec("s", "\n    input: {}")}${exec("a", "\n    dependsOn: [s]\n    inpu
     expect(done.stop).toEqual({ kind: "finished", status: "failed" });
   });
 
-  test("SC11: on a run that cannot run nodes in parallel, b and c, which both depend on the completed a, go out one per next", async () => {
+  test("SC11: on a run that cannot run nodes in parallel, b and c, side by side after the completed a, go out one per next", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${exec("c", "\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${sideBySide(exec("b", "\n    input: {}") + exec("c", "\n    input: {}"))}
 `);
     const serial = { parallel: false };
     const first = await advance(plan, start(), serial);
@@ -2128,7 +2221,7 @@ nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    inpu
     const second = await advance(plan, afterA, serial);
     const b = expectLeaf(second.stop);
     expect(b.node.id).toBe("b");
-    expect(findRun(second.state, "c")).toBeUndefined();
+    expect(findRun(second.state, "p", "c")).toBeUndefined();
     expect(waitingOn((await advance(plan, second.state, serial)).stop)).toEqual(["b"]);
     const afterB = end(second.state, b.nodeRunId, "completed", { output: {} });
     expect(stepIds((await advance(plan, afterB, serial)).stop)).toEqual(["c"]);
@@ -2144,8 +2237,11 @@ nodes:
     input: {}
     nodes:
       - { id: x, type: exec, runtime: sh, script: "true", input: {} }
-      - { id: r, type: agent, stage: stages/delegated, dependsOn: [x], input: {} }
-      - { id: t, type: exec, runtime: sh, script: "true", dependsOn: [x], input: {} }
+      - id: p
+        type: parallel
+        nodes:
+          - { id: r, type: agent, stage: stages/delegated, input: {} }
+          - { id: t, type: exec, runtime: sh, script: "true", input: {} }
 `);
     const models = { subagents: true };
     const first = await advance(plan, start(), models);
@@ -2167,20 +2263,22 @@ nodes:
     ["at the top level", []],
     ["inside an outer loop", ["o"]],
   ])(
-    "a loop c running beside f, which fails, starts no new pass once its x completes: c ends failed, r (always, dependsOn c) is handed out, and the run ends failed (%s)",
+    "a loop c running beside f in a parallel, which fails, starts no new pass once its x completes: c ends failed, r (always, below them) is handed out, and the run ends failed (%s)",
     async (_, parents) => {
       const body = (pad: string) => `
 ${pad}- { id: s, type: exec, runtime: sh, script: "true", input: {} }
-${pad}- id: c
-${pad}  type: loop
-${pad}  until: "{{ iteration.index >= 2 }}"
-${pad}  maxIterations: 3
-${pad}  dependsOn: [s]
-${pad}  input: {}
+${pad}- id: p
+${pad}  type: parallel
 ${pad}  nodes:
-${pad}    - { id: x, type: exec, runtime: sh, script: "true", input: {} }
-${pad}- { id: f, type: exec, runtime: sh, script: "true", dependsOn: [s], input: {} }
-${pad}- { id: r, type: exec, runtime: sh, script: "true", always: true, dependsOn: [c], input: {} }`;
+${pad}    - id: c
+${pad}      type: loop
+${pad}      until: "{{ iteration.index >= 2 }}"
+${pad}      maxIterations: 3
+${pad}      input: {}
+${pad}      nodes:
+${pad}        - { id: x, type: exec, runtime: sh, script: "true", input: {} }
+${pad}    - { id: f, type: exec, runtime: sh, script: "true", input: {} }
+${pad}- { id: r, type: exec, runtime: sh, script: "true", always: true, input: {} }`;
       const outer = `
   - id: o
     type: loop
@@ -2201,7 +2299,7 @@ ${pad}- { id: r, type: exec, runtime: sh, script: "true", always: true, dependsO
       const error = { kind: "exit", message: "exited with code 1" };
       const afterF = end(second.state, f.nodeRunId, "failed", { error });
       const third = await advance(plan, end(afterF, x.nodeRunId, "completed", { output: {} }));
-      expect(findRun(third.state, ...parents, "c")).toMatchObject({
+      expect(findRun(third.state, ...parents, "p", "c")).toMatchObject({
         status: "failed",
         iteration: 1,
       });
@@ -2214,15 +2312,15 @@ ${pad}- { id: r, type: exec, runtime: sh, script: "true", always: true, dependsO
 
   test("SC16: s, a subagent stage, and x, an inline stage, handed out by one next record mode subagent and inline; the exec a records no mode", async () => {
     const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${stage("s", "delegated", "\n    dependsOn: [a]\n    input: {}")}${stage("x", "plain", "\n    dependsOn: [a]\n    input: {}")}
+nodes:${exec("a", "\n    input: {}")}${sideBySide(stage("s", "delegated", "\n    input: {}") + stage("x", "plain", "\n    input: {}"))}
 `);
     const models = { subagents: true };
     const first = await advance(plan, start(), models);
     const afterA = end(first.state, expectLeaf(first.stop).nodeRunId, "completed", { output: {} });
     const second = await advance(plan, afterA, models);
     expect(stepIds(second.stop)).toEqual(["s", "x"]);
-    expect(findRun(second.state, "s")?.mode).toBe("subagent");
-    expect(findRun(second.state, "x")?.mode).toBe("inline");
+    expect(findRun(second.state, "p", "s")?.mode).toBe("subagent");
+    expect(findRun(second.state, "p", "x")?.mode).toBe("inline");
     expect(findRun(second.state, "a")).not.toHaveProperty("mode");
   });
 
@@ -2256,7 +2354,7 @@ describe("the shipped pr-fix workflow", () => {
     "create-workspace": workspace,
   };
 
-  test("SC37: with no conflict, resolve-conflicts finishes at once and design is the next step, no node dependency-skipped", async () => {
+  test("SC37: with no conflict, resolve-conflicts finishes at once and design is the next step, no node skipped", async () => {
     const plan = await compileWorkflow(PR_FIX);
     let state = start({ pr: "42", prompt: "p" });
     const ids: string[] = [];
@@ -2278,7 +2376,7 @@ describe("the shipped pr-fix workflow", () => {
     }
 
     expect(ids).toEqual(["pr-triage", "create-workspace", "resolve-conflicts", "design"]);
-    expect(JSON.stringify(state.nodeRuns)).not.toContain("dependency-skipped");
+    expect(JSON.stringify(state.nodeRuns)).not.toContain('"skipped"');
   });
 
   test("SC43: with planning failed, pr-reply is the next step handed out and no other node starts", async () => {
@@ -2310,5 +2408,72 @@ describe("the shipped pr-fix workflow", () => {
 
     const after = await advance(plan, state);
     expect(stepIds(after.stop)).toEqual(["pr-reply"]);
+  });
+});
+
+describe("decideNext with parallel and group", () => {
+  test("SC7: a failure in one lane of a parallel lets the other lane finish its step, starts nothing new but the always retro, and fails the run", async () => {
+    const plan = await compilePlan(`name: t
+nodes:
+  - id: p
+    type: parallel
+    nodes:
+      - { id: a, type: exec, runtime: sh, script: "true", input: {} }
+      - id: g
+        type: group
+        nodes:
+          - { id: b, type: exec, runtime: sh, script: "true", input: {} }
+          - { id: c, type: exec, runtime: sh, script: "true", input: {} }
+  - { id: after, type: exec, runtime: sh, script: "true", input: {} }
+  - { id: retro, type: exec, runtime: sh, script: "true", always: true, input: {} }
+`);
+    const first = await advance(plan, start());
+    const [a, b] = expectSteps(first.stop);
+    if (a === undefined || b === undefined) throw new Error("expected a and b");
+    expect([a.node.id, b.node.id]).toEqual(["a", "b"]);
+    const failed = end(first.state, a.nodeRunId, "failed", {
+      error: { kind: "exit", message: "exit 1" },
+    });
+
+    const draining = await advance(plan, failed);
+    expect(waitingOn(draining.stop)).toEqual(["b"]);
+
+    const bDone = end(draining.state, b.nodeRunId, "completed", { output: {} });
+    const last = await advance(plan, bDone);
+    expect(expectLeaf(last.stop).node.id).toBe("retro");
+    expect(findRun(last.state, "p", "g", "b")?.status).toBe("completed");
+    expect(findRun(last.state, "p", "g", "c")).toBeUndefined();
+    expect(findRun(last.state, "after")).toBeUndefined();
+    expect(findRun(last.state, "p", "g")).toMatchObject({
+      status: "failed",
+      output: { kind: "drained" },
+    });
+    expect(findRun(last.state, "p")?.status).toBe("failed");
+
+    const retro = expectLeaf(last.stop).nodeRunId;
+    const finished = await advance(plan, end(last.state, retro, "completed", { output: {} }));
+    expect(finished.stop).toEqual({ kind: "finished", status: "failed" });
+  });
+
+  test("SC8: a group with no input hands its children the inputs it sees, and one with input replaces them", async () => {
+    const plan = await compilePlan(`name: t
+inputs:
+  a: { type: number }
+nodes:
+  - id: g
+    type: group
+    nodes:
+      - { id: x, type: exec, runtime: sh, script: "true", input: "{{ inputs.a }}" }
+  - id: h
+    type: group
+    input: { b: 2 }
+    nodes:
+      - { id: y, type: exec, runtime: sh, script: "true", input: "{{ inputs }}" }
+`);
+    const first = await advance(plan, start({ a: 1 }));
+    const x = expectLeaf(first.stop);
+    expect(x).toMatchObject({ node: { id: "x" }, input: 1 });
+    const second = await advance(plan, end(first.state, x.nodeRunId, "completed", { output: {} }));
+    expect(expectLeaf(second.stop)).toMatchObject({ node: { id: "y" }, input: { b: 2 } });
   });
 });
