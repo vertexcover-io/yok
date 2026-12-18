@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { CommandUnknownOpts } from "@commander-js/extra-typings";
@@ -201,7 +201,8 @@ export const resolveClient = async (
   onOtherVersion: OnOtherVersion = "warn",
 ): Promise<YokClient> => {
   if (remote) return (await connect(yokHome())).client;
-  await ensureServer(yokHome(), defaultReplaceBefore(), onOtherVersion);
+  const home = yokHome();
+  await ensureServer(home, replaceBeforeFor(home, CHECKOUT, isCompiled), onOtherVersion);
   return yokClient();
 };
 
@@ -281,6 +282,14 @@ const waitForHealth = async (home: string, deadline: number): Promise<boolean> =
   return (await runningServer(home)) !== null;
 };
 
+// HOME/source when it holds the yok-dev checkout and CHECKOUT is another one, else null. That home
+// belongs to the pinned checkout: its schema and its server follow that code, not CHECKOUT's.
+export const pinnedElsewhere = (home: string, checkout: string): string | null => {
+  const source = join(home, "source");
+  if (!existsSync(source)) return null;
+  return realpathSync(source) === realpathSync(checkout) ? null : source;
+};
+
 // Takes a pid runningServer vouched for. The server's tmux sessions keep running.
 export const stopServer = async (pid: number): Promise<void> => {
   const log = cliLog().child({ component: "cli" });
@@ -297,8 +306,13 @@ export const stopServer = async (pid: number): Promise<void> => {
   throw new Error(`server (pid ${pid}) is still running ${STOP_TIMEOUT_MS / 1000}s after SIGTERM`);
 };
 
-// From source, a server older than this command runs stale code and is replaced.
-const defaultReplaceBefore = (): number => (isCompiled ? 0 : performance.timeOrigin);
+const CHECKOUT = join(import.meta.dir, "..", "..", "..");
+
+// From source, a server older than this command runs stale code and is replaced, unless HOME
+// belongs to another checkout: a branch's command must not swap the pinned yok-dev server for
+// its own code.
+export const replaceBeforeFor = (home: string, checkout: string, compiled: boolean): number =>
+  compiled || pinnedElsewhere(home, checkout) !== null ? 0 : performance.timeOrigin;
 
 // A server of another version is kept: whatever started it (systemd, a person) restarts it.
 export const isCurrentServer = (server: Running | null, replaceBefore: number): boolean =>
@@ -310,9 +324,6 @@ export const versionWarning = (server: string, cli: string): string | null =>
   server === cli
     ? null
     : `warning: this CLI is ${cli}, the yok server is ${server}; restart the server to use ${cli}.\n${RESTART_HINT}`;
-
-export const updateWarning = (pid: number): string =>
-  `warning: restart the yok server (pid ${pid}) so it runs the installed version.\n${RESTART_HINT}`;
 
 export const runBlocked = (server: string, cli: string): string =>
   `the yok server is on version ${server} and this CLI is ${cli}; restart the server before starting a run.\n${RESTART_HINT}`;
@@ -332,7 +343,7 @@ const checkVersion = (server: Running, onOtherVersion: OnOtherVersion): void => 
 // Starts the server under a lock, replacing one started before replaceBefore (epoch ms).
 export const ensureServer = async (
   home: string = yokHome(),
-  replaceBefore: number = defaultReplaceBefore(),
+  replaceBefore: number = replaceBeforeFor(home, CHECKOUT, isCompiled),
   onOtherVersion: OnOtherVersion = "warn",
 ): Promise<void> => {
   // Checked again inside the lock: another command may have started the server meanwhile.

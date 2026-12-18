@@ -4,8 +4,14 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runDirOf, type State, type WorkflowRun } from "@yok/sdk";
-import { processEnv, withStorage } from "@yok/sdk/internal";
+import { migrateHome, processEnv, withStorage } from "@yok/sdk/internal";
 import { DEMO_STAGES, type DemoStage, writeStages } from "./workflow/test-stages.ts";
+
+// A test's temp home, created and migrated on purpose: opening never migrates.
+const migrated = (home: string): string => {
+  migrateHome(home);
+  return home;
+};
 
 export const CLI = join(import.meta.dir, "..", "..", "cli", "src", "index.ts");
 
@@ -52,7 +58,7 @@ export const savedRun = (cwd: string, overrides: Partial<WorkflowRun> = {}): Wor
 
 // Saves RUNS in HOME/yok.db as `yok run` leaves them, each after a project row holding its cwd.
 export const seedRuns = (home: string, runs: readonly WorkflowRun[]): Promise<void> =>
-  withStorage(home, async (storage) => {
+  withStorage(migrated(home), async (storage) => {
     for (const { cwd, ...run } of runs) {
       const addedAt = new Date().toISOString();
       if ((await storage.projects.find(run.project)) === undefined) {
@@ -67,7 +73,7 @@ export const seedRuns = (home: string, runs: readonly WorkflowRun[]): Promise<vo
   });
 
 export const readRuns = (home: string): Promise<Readonly<Record<string, WorkflowRun>>> =>
-  withStorage(home, async (storage) =>
+  withStorage(migrated(home), async (storage) =>
     Object.fromEntries((await storage.runs.listRuns()).map((run) => [run.id, run])),
   );
 
@@ -86,13 +92,13 @@ export const initializedRun = async (
 
 // Names a seeded, unnamed run and stores STATE as its first state, as init does.
 export const seedState = (home: string, runId: string, name: string, state: State) =>
-  withStorage(home, (storage) => storage.runs.initRun(runId, name, state));
+  withStorage(migrated(home), (storage) => storage.runs.initRun(runId, name, state));
 
 export const eventsOf = (home: string, runId = "r-1") =>
-  withStorage(home, (storage) => storage.runs.readEvents(runId));
+  withStorage(migrated(home), (storage) => storage.runs.readEvents(runId));
 
 export const stateOf = (home: string, runId = "r-1") =>
-  withStorage(home, (storage) => storage.runs.readState(runId));
+  withStorage(migrated(home), (storage) => storage.runs.readState(runId));
 
 // The run's stored state, for a test that reads one only after init stored it.
 export const stateIn = async (home: string, runId = "r-1"): Promise<State> => {

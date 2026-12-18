@@ -32,7 +32,7 @@ git clone https://github.com/vertexcover-io/yok.git
 cd yok
 bun install
 bunx playwright install chromium
-cd packages/cli && bun link && cd ../..
+bun run dev:update
 ```
 
 Then put Bun's bin folder on your `PATH`. Use `~/.zshrc` for zsh or `~/.bashrc` for bash:
@@ -44,7 +44,7 @@ yok-dev --version
 yok-dev doctor
 ```
 
-`yok-dev` runs the TypeScript in this checkout directly, so an edit shows on the next run with no build. Every `yok-dev run` or `yok-dev view` restarts a server that started before it, so the server runs your latest code too. It sits beside the release `yok` and never replaces it. The agent sessions it starts call `yok-dev` back whenever a skill says `yok`, and Claude loads this checkout's skills as its plugin, through links in `~/.yok-dev/plugin/`.
+`yok-dev` runs the TypeScript in its own checkout, `~/.yok-dev/source`, not in this folder, so a pull or a branch switch here never changes the code a live run uses. `bun run dev:update` moves it to `origin`'s newest commit: it stops the dev server, pulls, migrates `~/.yok-dev/yok.db` with `bun run db:migrate`, and starts the server. To try an edit before it is merged, run `bun run cli` here; it refuses a dev db at another schema rather than migrating it, and it never replaces the dev server the pinned checkout started. `yok-dev` sits beside the release `yok` and never replaces it. The agent sessions it starts call `yok-dev` back whenever a skill says `yok`, and Claude loads the pinned checkout's skills as its plugin, through links in `~/.yok-dev/plugin/`.
 
 `yok-dev` keeps its runs, server and logs in `~/.yok-dev`, apart from the release's `~/.yok`. A run started by one does not show in the other. [Setup and first run](./docs/guide/07-setup-and-first-run.md) walks through the setup, the first demo runs, and what to do when something breaks.
 

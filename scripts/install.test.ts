@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -16,12 +16,25 @@ const temp = (prefix: string): string => mkdtempSync(join(tmpdir(), prefix))
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex")
 
-// A stand-in release binary: prints its version, and logs "VERSION ARGS" for anything else.
-const fakeYok = (version: string, log: string): string =>
-  `#!/bin/sh\nif [ "$1" = "--version" ]; then echo ${version}; exit 0; fi\necho "${version} $*" >> "${log}"\n`
+// A stand-in release binary: prints its version, and logs "VERSION ARGS" for anything else;
+// `update --migrate-only` exits with MIGRATED, or, as a release from before the option, fails the
+// way Commander does for an option it does not know.
+const fakeYok = (version: string, log: string, migrated: Migrated = 0): string =>
+  [
+    "#!/bin/sh",
+    `if [ "$1" = "--version" ]; then echo ${version}; exit 0; fi`,
+    `echo "${version} $*" >> "${log}"`,
+    migrated === "unknown option"
+      ? `if [ "$*" = "update --migrate-only" ]; then echo "error: unknown option '--migrate-only'" >&2; exit 1; fi`
+      : `if [ "$*" = "update --migrate-only" ]; then exit ${migrated}; fi`,
+    "",
+  ].join("\n")
 
-const releaseFiles = (version: string, log: string, checksum?: string): Record<string, string> => {
-  const script = fakeYok(version, log)
+type Migrated = number | "unknown option"
+type Release = Readonly<{ checksum?: string; migrated?: Migrated }>
+
+const releaseFiles = (version: string, log: string, { checksum, migrated }: Release = {}): Record<string, string> => {
+  const script = fakeYok(version, log, migrated)
   return { [ASSET]: script, "checksums.txt": `${checksum ?? sha256(script)}  ${ASSET}\n` }
 }
 
@@ -109,8 +122,81 @@ describe("install.sh", () => {
     const binary = join(home, ".yok/bin/yok")
     assert.ok((statSync(binary).mode & 0o111) !== 0)
     assert.equal(pathLines(home), 1)
-    assert.deepEqual(logLines(log), ["0.0.9 plugin install", "0.0.9 plugin install"])
+    assert.deepEqual(logLines(log), [
+      "0.0.9 update --migrate-only",
+      "0.0.9 plugin install",
+      "0.0.9 update --migrate-only",
+      "0.0.9 plugin install",
+    ])
     assert.match(second.stdout.trim().split("\n").at(-1) ?? "", /^yok 0\.0\.9 is ready/)
+  })
+
+  test("SC23: (a) the downloaded yok migrates before it is moved into place", async () => {
+    const home = temp("yok-install-home-")
+    const log = join(temp("yok-install-log-"), "log")
+    const files = releaseFiles("0.0.9", log)
+    const url = await serve(under("", files))
+
+    const result = await install(home, url, fakeAgents(["claude"]))
+
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(logLines(log)[0], "0.0.9 update --migrate-only")
+    assert.equal(readFileSync(join(home, ".yok/bin/yok"), "utf8"), files[ASSET])
+  })
+
+  test("SC23: (b) when the downloaded yok cannot migrate, stops and installs nothing", async () => {
+    const home = temp("yok-install-home-")
+    const log = join(temp("yok-install-log-"), "log")
+    const url = await serve(under("", releaseFiles("0.0.9", log, { migrated: 1 })))
+
+    const result = await install(home, url, fakeAgents(["claude"]))
+
+    assert.notEqual(result.code, 0)
+    assert.match(result.stderr, /yok\.db was not migrated; nothing installed/)
+    assert.equal(existsSync(join(home, ".yok/bin/yok")), false)
+    assert.deepEqual(logLines(log), ["0.0.9 update --migrate-only"])
+  })
+
+  test("a release from before update --migrate-only is installed, since it migrates yok.db itself", async () => {
+    const home = temp("yok-install-home-")
+    const log = join(temp("yok-install-log-"), "log")
+    const url = await serve(under("", releaseFiles("0.0.20", log, { migrated: "unknown option" })))
+
+    const result = await install(home, url, fakeAgents(["claude"]))
+
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(spawnSync(join(home, ".yok/bin/yok"), ["--version"], { encoding: "utf8" }).stdout.trim(), "0.0.20")
+    assert.deepEqual(logLines(log), ["0.0.20 update --migrate-only", "0.0.20 plugin install"])
+  })
+
+  test("when the binary cannot be moved into place after a good migration, yok.db is put back and the stale sessions.db.backup is not", async () => {
+    const home = temp("yok-install-home-")
+    const yokHome = join(home, ".yok")
+    mkdirSync(join(yokHome, "bin"), { recursive: true })
+    writeFileSync(join(yokHome, "yok.db"), "yok.db at the old schema")
+    writeFileSync(join(yokHome, "yok.db-wal"), "the old schema's log")
+    writeFileSync(join(yokHome, "sessions.db"), "sessions.db as it is")
+    writeFileSync(join(yokHome, "sessions.db.backup"), "a stale backup")
+    // A good migration as the new yok runs it: back up yok.db, then change it.
+    const script = [
+      "#!/bin/sh",
+      'if [ "$*" = "update --migrate-only" ]; then',
+      '  cp "$HOME/.yok/yok.db" "$HOME/.yok/yok.db.backup"',
+      '  echo "yok.db at the new schema" > "$HOME/.yok/yok.db"',
+      "fi",
+      "",
+    ].join("\n")
+    const url = await serve({ [`/${ASSET}`]: script, "/checksums.txt": `${sha256(script)}  ${ASSET}\n` })
+    chmodSync(join(yokHome, "bin"), 0o555)
+
+    const result = await install(home, url, fakeAgents(["claude"]))
+    chmodSync(join(yokHome, "bin"), 0o755)
+
+    assert.notEqual(result.code, 0)
+    assert.match(result.stderr, /could not install .*yok; yok\.db is back as it was/)
+    assert.equal(readFileSync(join(yokHome, "yok.db"), "utf8"), "yok.db at the old schema")
+    assert.equal(existsSync(join(yokHome, "yok.db-wal")), false)
+    assert.equal(readFileSync(join(yokHome, "sessions.db"), "utf8"), "sessions.db as it is")
   })
 
   test("SC4015: puts an executable yok-remote beside yok that runs `yok --remote` with the same arguments", async () => {
@@ -131,7 +217,7 @@ describe("install.sh", () => {
   test("SC139: stops on a checksum mismatch and installs nothing", async () => {
     const home = temp("yok-install-home-")
     const log = join(temp("yok-install-log-"), "log")
-    const url = await serve(under("", releaseFiles("0.0.9", log, "0".repeat(64))))
+    const url = await serve(under("", releaseFiles("0.0.9", log, { checksum: "0".repeat(64) })))
 
     const result = await install(home, url, fakeAgents(["claude"]))
 
@@ -149,11 +235,11 @@ describe("install.sh", () => {
       YOK_AGENTS: "codex",
     })
     assert.equal(limited.code, 0, limited.stderr)
-    assert.deepEqual(logLines(log), ["0.0.9 plugin install --agent codex"])
+    assert.deepEqual(logLines(log), ["0.0.9 update --migrate-only", "0.0.9 plugin install --agent codex"])
 
     const none = await install(temp("yok-install-home-"), url, fakeAgents([]))
     assert.equal(none.code, 0, none.stderr)
-    assert.deepEqual(logLines(log), ["0.0.9 plugin install --agent codex", "0.0.9 plugin install"])
+    assert.equal(logLines(log).at(-1), "0.0.9 plugin install")
   })
 
   test("SC144: running it again with a newer release moves both the binary and the plugin", async () => {

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as sdkInternal from "@yok/sdk/internal";
@@ -9,9 +9,9 @@ import {
   checkServerUrl,
   connect,
   isCurrentServer,
+  replaceBeforeFor,
   runBlocked,
   shouldOpenBrowser,
-  updateWarning,
   versionWarning,
   yokClient,
 } from "./client.ts";
@@ -64,6 +64,29 @@ describe("isCurrentServer", () => {
   });
 });
 
+describe("replaceBeforeFor", () => {
+  test("from source, only the dev home's own pinned checkout replaces an older server", () => {
+    const root = mkdtempSync(join(tmpdir(), "yok-replace-"));
+    const checkout = join(root, "working");
+    mkdirSync(checkout);
+    const unpinned = join(root, "unpinned");
+    mkdirSync(unpinned);
+    const pinnedHere = join(root, "pinned-here");
+    mkdirSync(pinnedHere);
+    symlinkSync(checkout, join(pinnedHere, "source"));
+    const pinnedElsewhere = join(root, "pinned-elsewhere");
+    mkdirSync(join(pinnedElsewhere, "source"), { recursive: true });
+    try {
+      expect(replaceBeforeFor(unpinned, checkout, false)).toBe(performance.timeOrigin);
+      expect(replaceBeforeFor(pinnedHere, checkout, false)).toBe(performance.timeOrigin);
+      expect(replaceBeforeFor(pinnedElsewhere, checkout, false)).toBe(0);
+      expect(replaceBeforeFor(unpinned, checkout, true)).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the restart warnings", () => {
   const HINT = "If this is a local yok server, run `yok server restart`.";
 
@@ -80,12 +103,6 @@ describe("the restart warnings", () => {
   test("a run is stopped on a server of another version, naming both versions and the restart command", () => {
     expect(runBlocked("1.2.3", "1.2.4")).toBe(
       `the yok server is on version 1.2.3 and this CLI is 1.2.4; restart the server before starting a run.\n${HINT}`,
-    );
-  });
-
-  test("after an update the running server is named by pid, with the restart command", () => {
-    expect(updateWarning(42)).toBe(
-      `warning: restart the yok server (pid 42) so it runs the installed version.\n${HINT}`,
     );
   });
 });

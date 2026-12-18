@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { summarize, yokTerminalHost } from "@yok/core";
 import { noopLogger, type WorkflowRun } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
-import { openStorage, withStorage } from "@yok/sdk/internal";
+import { migrateHome, openStorage, withStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
 import { claudeOver, seedRun } from "./fake-host.ts";
@@ -43,6 +43,7 @@ const savedRun = (id: string, cwd: string, terminal: string | null): WorkflowRun
 // and r-2, with no session yet.
 const seedHome = async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-term-")));
+  migrateHome(home);
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-term-cwd-")));
   const socket = `yok-test-${randomUUID()}`;
   const env = spyOn(sdkInternal, "processEnv").mockReturnValue({

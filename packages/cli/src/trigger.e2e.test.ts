@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openStorage } from "@yok/sdk/internal";
+import { migrateHome, openStorage } from "@yok/sdk/internal";
 
 const TIMEOUT_MS = 40_000;
 const NO_DOTENV = "--env-file=/dev/null";
@@ -66,6 +66,7 @@ afterEach(() => {
 
 const makeEnv = () => {
   const home = mkdtempSync(join(tmpdir(), "yok-trigger-e2e-home-"));
+  migrateHome(home);
   const socket = `yok-e2e-${randomUUID()}`;
   const fakeOut = join(mkdtempSync(join(tmpdir(), "yok-trigger-e2e-out-")), "out.jsonl");
   const env = {

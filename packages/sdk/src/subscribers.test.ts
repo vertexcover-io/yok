@@ -9,7 +9,7 @@ import { runLockPath } from "./files.ts";
 import { spawn } from "./process.ts";
 import type { IStorage } from "./repositories.ts";
 import { appendRunEvent, createState } from "./state.ts";
-import { openStorage } from "./storage.ts";
+import { migrateHome, openStorage } from "./storage.ts";
 import { callSubscriber, runInBackground, selectSubscribers } from "./subscribers.ts";
 
 const state: State = {
@@ -239,6 +239,7 @@ const runWithSubscribers = async (specs: Readonly<Record<string, readonly Spec[]
   const home = await realpath(await mkdtemp(join(tmpdir(), "subscribers-home-")));
   // the subscriber processes this test starts inherit it and open the same yok.db
   process.env.YOK_HOME = home;
+  migrateHome(home);
   const storage = openStorage(home);
   const addedAt = new Date().toISOString();
   await storage.projects.add("repo", { path: cwd, addedBy: { channel: "cli" }, addedAt });

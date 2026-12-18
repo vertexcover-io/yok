@@ -205,7 +205,7 @@ export const startServer = async ({
   const serverLog = log.child({ component: "server" });
   // Only a home this creates gets 0700; one that exists keeps the mode its owner gave it.
   await mkdir(home, { recursive: true, mode: 0o700 });
-  // Opened before the port is bound, so an SQLite too old or a yok.db from a newer yok stops the
+  // Opened before the port is bound, so an SQLite too old or a yok.db at another schema stops the
   // start with nothing listening.
   const storage = openStorage(home);
   const sessions = openSessionStore(home);

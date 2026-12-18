@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -17,7 +18,7 @@ import { agentBinary, summarize } from "@yok/core";
 import type { WorkflowRun } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
-import { VERSION, withStorage } from "@yok/sdk/internal";
+import { MIGRATIONS, migrateDatabase, migrateHome, VERSION, withStorage } from "@yok/sdk/internal";
 import { createYokClient } from "./client.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
 import { hashToken } from "./identity.ts";
@@ -92,6 +93,7 @@ test("updateHomeEnv calls made at once each keep their key", async () => {
 
 test("SC314 (SC26): a restarted server types the comments an earlier one left behind, with no viewer request", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  migrateHome(home);
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-cwd-")));
   const run: WorkflowRun = {
     id: "r-1",
@@ -144,6 +146,7 @@ test.each([
   "SC2: a started server whose .env holds %p answers a bare /api/runs with %p, the gate being read at start",
   async (env, status) => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-gate-")));
+    migrateHome(home);
     writeFileSync(join(home, ".env"), env);
     const { host } = fakeHost(EMPTY_BOX);
     const server = await startServer({
@@ -161,6 +164,7 @@ test.each([
 
 test("SC15: a started gated server with neither SUPER_ADMIN_LOGINS nor GITHUB_ORGS still answers /api/health and tells /login which keys are missing", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-gate-")));
+  migrateHome(home);
   writeFileSync(
     join(home, ".env"),
     "SERVER_DOMAIN=yok.example.com\nGITHUB_CLIENT_ID=cid\nGITHUB_CLIENT_SECRET=csecret\n",
@@ -202,6 +206,7 @@ test("SC716: claude's runtime checks, which a run start and yok doctor run, carr
 test("SC106: a named port is bound or the start fails, and an unnamed start falls back from a taken saved port", async () => {
   const tempHome = () => realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
   const [a, b, c] = [tempHome(), tempHome(), tempHome()];
+  for (const home of [a, b, c]) migrateHome(home);
   const runtime = () => {
     const { host } = fakeHost(EMPTY_BOX);
     return { host, providerFor: () => claudeOver(host), checkCheckout: readyCheckout };
@@ -232,6 +237,7 @@ test("SC106: a named port is bound or the start fails, and an unnamed start fall
 
 test("SC106: a stopping server leaves server.pid alone once a newer server has written its own pid there, and removes its own", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  migrateHome(home);
   const runtime = () => {
     const { host } = fakeHost(EMPTY_BOX);
     return { host, providerFor: () => claudeOver(host), checkCheckout: readyCheckout };
@@ -247,8 +253,9 @@ test("SC106: a stopping server leaves server.pid alone once a newer server has w
   expect(existsSync(join(home, "server.pid"))).toBe(false);
 });
 
-test("SC128: a first start creates the home readable by this user alone, with yok.db at 0600 and no users.json", async () => {
+test("SC128: a start in a freshly migrated home keeps it readable by this user alone, with yok.db at 0600 and no users.json", async () => {
   const home = join(realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-"))), "home");
+  migrateHome(home);
   const { host } = fakeHost(EMPTY_BOX);
 
   const server = await startServer({
@@ -282,9 +289,10 @@ const namedRun = (id: string): WorkflowRun => ({
   createdAt: "2026-01-01T00:00:00.000Z",
 });
 
-// A server started in a fresh home, asked at the port it wrote to server.port.
+// A server started in a freshly migrated home, asked at the port it wrote to server.port.
 const startedServer = async (env?: string) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  migrateHome(home);
   if (env !== undefined) writeFileSync(join(home, ".env"), env);
   await withStorage(home, (storage) => seedRun(storage, namedRun("r-1")));
   const server = await startServer({ home, runtime: fakeRuntime() });
@@ -319,8 +327,9 @@ test.each([
   },
 );
 
-test("SC1009: a server started in an empty home answers the API with no authorization header and writes no key", async () => {
+test("SC1009: a server started in a freshly migrated home answers the API with no authorization header and writes no key", async () => {
   const home = join(realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-"))), "home");
+  migrateHome(home);
   const server = await startServer({ home, runtime: fakeRuntime() });
   const origin = `http://127.0.0.1:${readFileSync(join(home, "server.port"), "utf8")}`;
   try {
@@ -396,6 +405,7 @@ test("SC1011: a dashboard /stream connection stays open through 11 idle seconds 
 
 test("SC17: a client with no send reaches a real server over the network and reads its version", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  migrateHome(home);
   const { host } = fakeHost(EMPTY_BOX);
   const server = await startServer({
     home,
@@ -413,6 +423,7 @@ test("SC17: a client with no send reaches a real server over the network and rea
 test("SC17: a stop ends the Codex history process a session read started", async () => {
   const fixtures = join(import.meta.dir, "../../agent-sessions/src/fixtures");
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  migrateHome(home);
   const codexHome = join(home, "codex");
   cpSync(join(fixtures, "codex"), codexHome, { recursive: true });
   const history = join(codexHome, "history.json");
@@ -473,6 +484,7 @@ test("SC17: a start opens HOME/sessions.db and a stop frees it; a sessions.db fr
     return { host, providerFor: () => claudeOver(host), checkCheckout: readyCheckout };
   };
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  migrateHome(home);
   const server = await startServer({ home, runtime: runtime() });
   expect(existsSync(join(home, "sessions.db"))).toBe(true);
   await server.stop();
@@ -483,9 +495,43 @@ test("SC17: a start opens HOME/sessions.db and a stop frees it; a sessions.db fr
   other.close();
 
   const newer = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  migrateHome(newer);
   const file = new Database(join(newer, "sessions.db"), { create: true });
   file.run("PRAGMA user_version = 999");
   file.close();
   await expect(startServer({ home: newer, runtime: runtime() })).rejects.toThrow("sessions.db");
   expect(existsSync(join(newer, "server.port"))).toBe(false);
+});
+
+test("SC11: yok server start serves a migrated home, and refuses a yok.db one schema behind or missing with nothing listening and the file unchanged", async () => {
+  const runtime = () => {
+    const { host } = fakeHost(EMPTY_BOX);
+    return { host, providerFor: () => claudeOver(host), checkCheckout: readyCheckout };
+  };
+  const tempHome = () => realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
+  const N = MIGRATIONS.length;
+
+  const migrated = tempHome();
+  migrateHome(migrated);
+  const server = await startServer({ home: migrated, runtime: runtime() });
+  const health = await fetch(`http://127.0.0.1:${readPort(migrated)}/api/health`);
+  await server.stop();
+  expect(health.status).toBe(200);
+
+  const behind = tempHome();
+  migrateHome(behind);
+  rmSync(join(behind, "yok.db"));
+  migrateDatabase(join(behind, "yok.db"), MIGRATIONS.slice(0, -1)).close();
+  const missing = tempHome();
+  const cases = [
+    { home: behind, error: `yok.db is at schema ${N - 1}; this yok needs ${N}` },
+    { home: missing, error: "yok.db is missing or empty" },
+  ];
+  for (const { home, error } of cases) {
+    const before = existsSync(join(home, "yok.db")) ? readFileSync(join(home, "yok.db")) : null;
+    await expect(startServer({ home, runtime: runtime() })).rejects.toThrow(error);
+    expect(existsSync(join(home, "server.port"))).toBe(false);
+    const after = existsSync(join(home, "yok.db")) ? readFileSync(join(home, "yok.db")) : null;
+    expect(after).toEqual(before);
+  }
 });

@@ -111,9 +111,11 @@ yok update --agent claude     # move the plugin for claude only (repeat --agent 
 yok update --pre-release      # release candidates too
 ```
 
-On a curl install, `yok update` swaps the binary in place, and the new binary's plugin install writes the `yok-remote` shortcut beside it, so an update from any version leaves the same files a fresh install does. On a Homebrew or npm install, `yok update` runs `brew upgrade yok` or `npm install -g @vertexcover/yok@latest` (`@next` with `--pre-release`; Homebrew has stable releases only) and then does the same plugin move. After a plain `brew upgrade` or `npm i -g`, run `yok plugin install` yourself.
+On a curl install, `yok update` swaps the binary in place, and the new binary's plugin install writes the `yok-remote` shortcut beside it, so an update from any version leaves the same files a fresh install does. On a Homebrew or npm install, `yok update` runs `brew upgrade yok` or `npm install -g @vertexcover/yok@latest` (`@next` with `--pre-release`; Homebrew has stable releases only) and then does the same plugin move. After a plain `brew upgrade` or `npm i -g`, stop the server and run `yok update` yourself: it migrates `yok.db` and moves the plugin.
 
-`yok update` reads `GH_TOKEN`, else `GITHUB_TOKEN`, else the token `gh auth token` prints. A running server keeps running the old version, and `yok update` never restarts it: it prints a warning asking you to. If yok started the server for you, run `yok server restart`; if something else runs it, such as systemd, restart it there. Until then every command that needs the server prints `warning: this CLI is B, the yok server is A` and carries on, except `yok run`, `yok resume` and `yok retry`: they stop and ask for the restart, because a server of another version refuses the run at its plugin check. A restart leaves the tmux sessions running.
+`yok update` reads `GH_TOKEN`, else `GITHUB_TOKEN`, else the token `gh auth token` prints. It refuses while the server runs: stop it first with `yok server stop`. It backs up `yok.db` and `sessions.db` to `yok.db.backup` and `sessions.db.backup`, and has the new yok migrate them before the old binary is replaced; when the migration or the swap fails, the old binary and both files stay as they were. On a Homebrew or npm install, a failed migration prints the command that goes back to the yok you had. A good update ends by asking you to run `yok server start`.
+
+A yok refuses a `yok.db` at another schema and names `yok update` as the fix.
 
 The binary and the plugin always ship at the same version, and `yok doctor` and `yok run` stop when they differ. `yok plugin install` puts the plugin back at the binary's version. Agent sessions that are already open keep the old skills until `/reload-plugins` or a restart.
 
@@ -325,7 +327,7 @@ yok run task --prompt "…" --config /tmp/yok-local.yaml
 | `yok login --server SERVER_URL` | Sign in to a shared server: approve a code in the browser, then save `YOK_SERVER_URL` and `YOK_SERVER_TOKEN` to `~/.yok/.env`. `--no-open` prints the page's address without opening it; needs no `--remote` |
 | `yok logout` | Revoke this machine's token on the server and remove it from `~/.yok/.env` |
 | `yok server start \| status \| stop \| restart` | Manage the local server. `start` runs it in the foreground; `restart` stops it if it is running and starts it in the background. Stopping it leaves tmux sessions running |
-| `yok update` | Install the newest release, move the plugin to it for every agent on PATH, and warn when a running server needs a restart. `--agent NAME` (repeatable) limits it, `--pre-release` |
+| `yok update` | Install the newest release, move the plugin to it for every agent on PATH, and migrate yok.db; refuses while the server runs. `--agent NAME` (repeatable) limits it, `--pre-release` |
 | `yok plugin install` | Reinstall the plugin at the binary's version for every agent on PATH. `--agent NAME` (repeatable) limits it |
 | `yok uninstall` | Remove yok from this machine. `--plugin`, `--no-plugin` |
 | `yok types` | Write the SDK's type files to `.yok/types/` for your editor |

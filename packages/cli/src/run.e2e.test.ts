@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DoctorJsonSchema } from "@yok/core";
 import { loadConfigFile, type State, StateSchema, type WorkflowRun } from "@yok/sdk";
-import { VERSION } from "@yok/sdk/internal";
+import { migrateHome, VERSION } from "@yok/sdk/internal";
 import { readPort } from "@yok/server";
 import { savedRun, savedRuns, savedState, seedRuns } from "./test-runs.ts";
 
@@ -135,6 +135,7 @@ afterEach(() => {
 
 const makeEnv = (owner: Array<() => void> = cleanups): TestEnv => {
   const home = mkdtempSync(join(tmpdir(), "yok-run-e2e-home-"));
+  migrateHome(home);
   const socket = `yok-e2e-${randomUUID()}`;
   const fakeOut = join(mkdtempSync(join(tmpdir(), "yok-run-e2e-out-")), "out.jsonl");
   owner.push(() => {
@@ -926,6 +927,8 @@ describe("yok run", () => {
       const userHome = realpathSync(mkdtempSync(join(tmpdir(), "yok-user-home-")));
       const devHome = join(userHome, ".yok-dev");
       const releaseHome = join(userHome, ".yok");
+      migrateHome(devHome);
+      migrateHome(releaseHome);
       const out = (name: string) => join(base.home, `${name}.jsonl`);
       const sides = [
         { home: devHome, fakeOut: out("dev"), env: { ...withoutHome, HOME: userHome } },
@@ -1452,7 +1455,7 @@ describe("yok project", () => {
   );
 
   test(
-    "yok project list under umask 002 creates a missing YOK_HOME as 700, not the 775 the start lock left",
+    "yok project list under umask 002 creates a missing YOK_HOME as 700, not the 775 the start lock left, and stops on its missing yok.db with the fix",
     () => {
       const { env } = makeEnv();
       const home = join(env.YOK_HOME ?? "", "fresh");
@@ -1468,9 +1471,9 @@ describe("yok project", () => {
         },
       );
 
-      expect(listed.status).toBe(0);
+      expect(listed.status).toBe(1);
+      expect(listed.stderr).toContain("yok.db is missing or empty");
       expect(statSync(home).mode & 0o777).toBe(0o700);
-      stopServer(tmpdir(), freshEnv);
     },
     TIMEOUT_MS,
   );

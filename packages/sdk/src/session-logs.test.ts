@@ -3,10 +3,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openDatabase, SESSION_MIGRATIONS } from "./db.ts";
+import { migrateDatabase, SESSION_MIGRATIONS } from "./db.ts";
 import type { ISessionStore, SessionRowsInput } from "./session-store.ts";
 import {
   memorySessionStore,
+  migrateHome,
   openSessionStore,
   openSessionStoreReadOnly,
   openStorage,
@@ -21,6 +22,11 @@ const freshHome = (): string => {
 afterEach(() => {
   for (const home of homes.splice(0)) rmSync(join(home, ".."), { recursive: true, force: true });
 });
+const migratedHome = (): string => {
+  const home = freshHome();
+  migrateHome(home);
+  return home;
+};
 
 const at = (n: number): string => `2026-11-24T10:00:${String(n).padStart(2, "0")}.000Z`;
 
@@ -288,7 +294,7 @@ describe("session store", () => {
   });
 
   test("SC8: a line read again replaces its raw copy, and a tool result of another session is never joined to this one's call", async () => {
-    const home = freshHome();
+    const home = migratedHome();
     const store = openSessionStore(home);
     await link(store, "s1", "r1");
     await link(store, "s2", "r1");
@@ -328,7 +334,7 @@ describe("session store", () => {
   });
 
   test("SC9: removing a run's sessions clears every table for it, leaves another run alone, and a save after removal stores nothing", async () => {
-    const home = freshHome();
+    const home = migratedHome();
     const store = openSessionStore(home);
     await link(store, "s1", "r1");
     await link(store, "s2", "r1");
@@ -362,7 +368,7 @@ describe("session store", () => {
 
 describe("sessions.db", () => {
   test("SC10: it opens owner-only with its own migrations, refuses a newer file naming it, and yok.db's open never creates it", async () => {
-    const home = freshHome();
+    const home = migratedHome();
     const store = openSessionStore(home);
     await store.close();
     expect(statSync(join(home, "sessions.db")).mode & 0o777).toBe(0o600);
@@ -378,24 +384,29 @@ describe("sessions.db", () => {
     const newer = new Database(join(other, "sessions.db"), { create: true });
     newer.run(`PRAGMA user_version = ${SESSION_MIGRATIONS.length + 1}`);
     newer.close();
-    expect(() => openSessionStore(other)).toThrow("sessions.db was written by a newer yok");
+    expect(() => openSessionStore(other)).toThrow(
+      `sessions.db is at schema ${SESSION_MIGRATIONS.length + 1}, newer than this yok's ${SESSION_MIGRATIONS.length}`,
+    );
 
     const third = freshHome();
+    mkdirSync(third, { recursive: true });
+    migrateDatabase(join(third, "yok.db")).close();
     const storage = openStorage(third);
     await storage.close();
     expect(await Bun.file(join(third, "sessions.db")).exists()).toBe(false);
   });
 
-  test("SC2: a sessions.db written before the revision column opens with its session at revision 0 and every other field kept", async () => {
+  test("SC2: a sessions.db written before the revision column migrates with its session at revision 0 and every other field kept", async () => {
     const home = freshHome();
     mkdirSync(home, { recursive: true });
-    const old = openDatabase(join(home, "sessions.db"), SESSION_MIGRATIONS.slice(0, 1));
+    const old = migrateDatabase(join(home, "sessions.db"), SESSION_MIGRATIONS.slice(0, 1));
     old.run(
       "INSERT INTO sessions (session_id, run_id, agent, status, title, last_message_at, created_at) VALUES ('s1', 'r1', 'claude', 'ended', 'Old', ?, ?)",
       [at(4), at(1)],
     );
     old.close();
 
+    migrateHome(home);
     const store = openSessionStore(home);
     const [session] = await store.listForRun("r1");
     await store.close();
@@ -411,7 +422,7 @@ describe("sessions.db", () => {
   });
 
   test("SC10: the schema refuses an unknown agent, status, entry type or role", async () => {
-    const home = freshHome();
+    const home = migratedHome();
     await openSessionStore(home).close();
     const db = new Database(join(home, "sessions.db"));
     const insertSession = (agent: string, status: string) =>
@@ -453,7 +464,7 @@ describe("read-only sessions.db", () => {
   });
 
   test("SC9505: search finds the run's literal words only, honours its limit after skipping reasoning and the JSON wrapper; the store refuses writes and changes nothing", async () => {
-    const home = freshHome();
+    const home = migratedHome();
     const writer = openSessionStore(home);
     await link(writer, "s1", "r-7");
     await writer.save(

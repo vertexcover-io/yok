@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { migrateHome } from "@yok/sdk/internal";
 import { gitCheckout, writeOldHome } from "./test-runs.ts";
 
 const CLI = join(import.meta.dir, "index.ts");
@@ -14,6 +15,7 @@ afterEach(() => {
 
 const setup = async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-import-home-")));
+  migrateHome(home);
   const checkout = gitCheckout("yok-import-app-");
   await writeOldHome(home, checkout);
   // This pipeline exports YOK_RUN_ID; left in, it would leak this run's session into the CLI.

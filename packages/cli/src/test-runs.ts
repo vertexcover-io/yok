@@ -7,9 +7,16 @@ import {
   builtInHandlers,
   createState,
   type ImportedComment,
+  migrateHome,
   projectEvents,
   withStorage,
 } from "@yok/sdk/internal";
+
+// A test's temp home, created and migrated on purpose: opening never migrates.
+const migrated = (home: string): string => {
+  migrateHome(home);
+  return home;
+};
 
 const addProject = async (storage: IStorage, run: WorkflowRun): Promise<void> => {
   if ((await storage.projects.find(run.project)) !== undefined) return;
@@ -36,7 +43,7 @@ export const seedRuns = (
   runs: readonly WorkflowRun[],
   states: Readonly<Record<string, State>> = {},
 ): Promise<void> =>
-  withStorage(home, async (storage) => {
+  withStorage(migrated(home), async (storage) => {
     for (const run of runs) {
       await addProject(storage, run);
       await addRun(storage, run, states[run.id]);
@@ -46,7 +53,7 @@ export const seedRuns = (
 // Events stored as given under seq 1, 2, …, for a run with none yet; no handler folds them, and
 // the run's state, if it has one, only has its lastEventSeq moved.
 export const seedEvents = (home: string, runId: string, events: readonly Event[]): Promise<void> =>
-  withStorage(home, async (storage) => {
+  withStorage(migrated(home), async (storage) => {
     const state = await storage.runs.readState(runId);
     for (const [index, event] of events.entries()) {
       const seq = index + 1;
@@ -60,16 +67,16 @@ export const seedEvents = (home: string, runId: string, events: readonly Event[]
   });
 
 export const savedRun = (home: string, runId: string): Promise<WorkflowRun | undefined> =>
-  withStorage(home, (storage) => storage.runs.findRun(runId));
+  withStorage(migrated(home), (storage) => storage.runs.findRun(runId));
 
 export const savedRuns = (home: string): Promise<readonly WorkflowRun[]> =>
-  withStorage(home, (storage) => storage.runs.listRuns());
+  withStorage(migrated(home), (storage) => storage.runs.listRuns());
 
 export const savedState = (home: string, runId: string): Promise<State | null> =>
-  withStorage(home, (storage) => storage.runs.readState(runId));
+  withStorage(migrated(home), (storage) => storage.runs.readState(runId));
 
 export const savedEvents = (home: string, runId: string): Promise<readonly Event[]> =>
-  withStorage(home, (storage) => storage.runs.readEvents(runId));
+  withStorage(migrated(home), (storage) => storage.runs.readEvents(runId));
 
 // The files a yok from before yok.db kept, for the yok import-files tests.
 

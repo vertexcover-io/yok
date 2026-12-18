@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runDirOf, type State } from "@yok/sdk";
-import { createState, type RunDraft, withStorage } from "@yok/sdk/internal";
+import { createState, migrateHome, type RunDraft, withStorage } from "@yok/sdk/internal";
 
 const CLI = join(import.meta.dir, "../../../packages/cli/src/index.ts");
 const WORKSPACE = [
@@ -17,6 +17,11 @@ const WORKSPACE = [
 ];
 
 const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "workspace-")));
+const migratedHome = (): string => {
+  const home = tempDir();
+  migrateHome(home);
+  return home;
+};
 
 const makeRepo = (dir: string, ignored: string): string => {
   mkdirSync(dir, { recursive: true });
@@ -108,7 +113,7 @@ const workspace = (
 describe("SC49: yok orchestrate skill run create-workspace.workspace, as workspace.ts did", () => {
   test("WS1 — create then remove in a mono repo both exit 0, the worktree comes and goes, and the run records both", async () => {
     const root = tempRepo();
-    const home = tempDir();
+    const home = migratedHome();
     await initializedRun(home, root);
 
     const created = workspace(root, home, ["create", "feat-x", "--run", "feat-x"]);
@@ -160,7 +165,7 @@ describe("SC49: yok orchestrate skill run create-workspace.workspace, as workspa
 
   test("--run-id picks the run from outside the repo, and worktrees still go under its main checkout", async () => {
     const root = tempRepo();
-    const home = tempDir();
+    const home = migratedHome();
     await initializedRun(home, root);
 
     const created = workspace(tempDir(), home, ["create", "b", "--run-id", "r-1"]);
@@ -172,7 +177,7 @@ describe("SC49: yok orchestrate skill run create-workspace.workspace, as workspa
 
   test("a run whose state records a config file runs that file's setup, not the repo's", async () => {
     const root = tempRepo();
-    const home = tempDir();
+    const home = migratedHome();
     writeFileSync(
       join(root, "orchestrate.config.json"),
       JSON.stringify({ version: 2, workspace: { setup: "echo from-repo-config" } }),
@@ -194,7 +199,7 @@ describe("SC49: yok orchestrate skill run create-workspace.workspace, as workspa
 
   test("create prints the report as JSON and sends setup output to stderr", async () => {
     const root = tempRepo();
-    const home = tempDir();
+    const home = migratedHome();
     await initializedRun(home, root);
     writeFileSync(
       join(root, "orchestrate.config.json"),
@@ -246,7 +251,7 @@ describe("SC49: yok orchestrate skill run create-workspace.workspace, as workspa
 
   test("a failed setup exits 1 and still prints the report", async () => {
     const root = tempRepo();
-    const home = tempDir();
+    const home = migratedHome();
     await initializedRun(home, root);
     writeFileSync(
       join(root, "orchestrate.config.json"),
@@ -261,7 +266,7 @@ describe("SC49: yok orchestrate skill run create-workspace.workspace, as workspa
 
   test("a config error exits 1 with the reason and no report", async () => {
     const root = tempRepo();
-    const home = tempDir();
+    const home = migratedHome();
     await initializedRun(home, root);
 
     const run = workspace(root, home, ["create", "b", "--repos", "api", "--run", "feat-x"]);
@@ -283,7 +288,7 @@ describe("SC49: yok orchestrate skill run create-workspace.workspace, as workspa
 
   test("run from inside a multi workspace repo, remove finds the meta repo and its run", async () => {
     const root = makeMulti();
-    const home = tempDir();
+    const home = migratedHome();
     await initializedRun(home, root);
     workspace(root, home, ["create", "b", "--repos", "api,web", "--run", "feat-x"]);
     expect(existsSync(join(root, ".workspaces/b/web"))).toBe(true);
@@ -305,7 +310,7 @@ describe("SC49: yok orchestrate skill run create-workspace.workspace, as workspa
 
   test("add puts a repo into an existing multi workspace and records it", async () => {
     const root = makeMulti();
-    const home = tempDir();
+    const home = migratedHome();
     await initializedRun(home, root);
     workspace(root, home, ["create", "b", "--repos", "api", "--run", "feat-x"]);
 

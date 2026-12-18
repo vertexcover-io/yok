@@ -12,7 +12,7 @@ import {
   SubscriberCalledEvent,
   type WorkflowRun,
 } from "@yok/sdk";
-import { openSessionStore, withStorage, writeShim } from "@yok/sdk/internal";
+import { migrateHome, openSessionStore, withStorage, writeShim } from "@yok/sdk/internal";
 import * as z from "zod";
 import {
   CLI,
@@ -177,15 +177,10 @@ describe("SC26: orchestrate emit", () => {
 
   test("SC28: emit to a name no run has exits 1 naming it", async () => {
     const repo = tempRepo();
+    const home = tempDir();
+    migrateHome(home);
 
-    const emit = orchestrate(repo, tempDir(), [
-      "emit",
-      "custom.x.y",
-      "--run",
-      "ghost",
-      "--source",
-      "x",
-    ]);
+    const emit = orchestrate(repo, home, ["emit", "custom.x.y", "--run", "ghost", "--source", "x"]);
 
     expect(emit.code).toBe(1);
     expect(emit.stderr).toContain('no run named "ghost"');

@@ -24,7 +24,7 @@ import {
   syncState,
   toRepoId,
 } from "./state.ts";
-import { memoryStorage, openStorage } from "./storage.ts";
+import { memoryStorage, migrateHome, openStorage } from "./storage.ts";
 
 test("SC216: two conditional appends started together on one state at seq 0: exactly one is stored, the other fails condition-failed", async () => {
   const { run, storage } = await runWithHandlers({});
@@ -690,6 +690,7 @@ describe("storing events through storage", () => {
       const home = await realpath(await mkdtemp(join(tmpdir(), "concurrent-home-")));
       const cwd = await realpath(await mkdtemp(join(tmpdir(), "concurrent-")));
       const run = { id: "r-1", cwd, name: "fix-login" };
+      migrateHome(home);
       const storage = openStorage(home);
       await seedRun(storage, run, { ...seed, runId: run.id });
       for (let i = 0; i < stored; i++) await appendRunEvent(storage, run, PING);
@@ -733,6 +734,7 @@ describe("storing events through storage", () => {
     const repo = await repoIn("repo");
     const run = { id: "r-1", cwd: repo, name: "feat-x" };
     await mkdir(runDirOf(repo, run.name), { recursive: true });
+    migrateHome(home);
     const seeded = openStorage(home);
     await seedRun(seeded, run, { ...seed, runId: run.id, runName: run.name, lastEventSeq: 0 });
     await seeded.close();

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runDirOf, type State } from "@yok/sdk";
-import { createState, type RunDraft, withStorage } from "@yok/sdk/internal";
+import { createState, migrateHome, type RunDraft, withStorage } from "@yok/sdk/internal";
 
 const CLI = join(import.meta.dir, "../../../packages/cli/src/index.ts");
 const BASELINE = ["--no-env-file", CLI, "orchestrate", "skill", "run", "baseline.script"];
@@ -48,6 +48,7 @@ const baselineRun = async (
     createdAt: new Date().toISOString(),
   };
   const home = tempDir();
+  migrateHome(home);
   const runDir = runDirOf(repo, "feat-x");
   mkdirSync(runDir, { recursive: true });
   writeFileSync(join(runDir, "workflow.yaml"), WORKFLOW);

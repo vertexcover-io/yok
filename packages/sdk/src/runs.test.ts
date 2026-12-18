@@ -22,7 +22,7 @@ import {
   requireRun,
 } from "./runs.ts";
 import { createState } from "./state.ts";
-import { memoryStorage, withStorage } from "./storage.ts";
+import { memoryStorage, migrateHome, withStorage } from "./storage.ts";
 
 const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "sdk-runs-")));
 
@@ -280,6 +280,7 @@ describe("pickRun", () => {
     expect(await pickRun({ cwd: repo })).toEqual({ ok: true, value: undefined });
     expect(existsSync(join(home, "yok.db"))).toBe(false);
 
+    migrateHome(home);
     await withStorage(home, async (storage) => {
       await storage.projects.add("repo", {
         path: repo,
