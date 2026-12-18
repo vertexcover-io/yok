@@ -944,13 +944,19 @@ describe("recordEvent wrappers", () => {
     return { wrapper, rows: await storage.audits.listMetrics(audit?.id ?? "") };
   };
 
-  test("SC9732: lead-time failing through its wrapper removes the wrapper, so the next audit writes it again", async () => {
+  test("SC9732: lead-time failing through its wrapper removes the wrapper and its reason names it, so the next audit writes it again", async () => {
     const { wrapper, rows } = await endLeadTime(
       "workflow.node.failed",
       metricNodeRun("failed", { message: "leadHours is not a function" }),
     );
     expect(existsSync(wrapper)).toBe(false);
-    expect(rows).toMatchObject([{ metric: "lead-time", status: "not_measured" }]);
+    expect(rows).toMatchObject([
+      {
+        metric: "lead-time",
+        status: "not_measured",
+        reason: `failed: leadHours is not a function; yok removed its wrapper ${wrapper}, so the next audit writes it again`,
+      },
+    ]);
   });
 
   test("SC9732: lead-time measured through its wrapper keeps the wrapper", async () => {

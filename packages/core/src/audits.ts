@@ -779,15 +779,19 @@ export const recordEvent = async (
   const metric = input.metrics.find((judged) => judged.name === nodeId);
   if (metric === undefined) return;
   const node = state.nodeRuns[metric.name];
-  const rows =
-    type === "workflow.node.completed"
-      ? toMetrics(input, metric, node?.output)
-      : [notMeasured(input, metric.name, metric.stage, describeEnd(type, node))];
-  await storage.audits.saveMetrics(audit.id, rows);
-  // a wrapper the agent got wrong would fail every later audit; removed, the next one rewrites it
-  if (type === "workflow.node.failed" && metric.wrapper !== undefined) {
-    await rm(metric.wrapper, { force: true });
+  if (type === "workflow.node.completed") {
+    return storage.audits.saveMetrics(audit.id, toMetrics(input, metric, node?.output));
   }
+  // a wrapper the agent got wrong would fail every later audit; removed, the next one rewrites it
+  const removed = type === "workflow.node.failed" ? metric.wrapper : undefined;
+  if (removed !== undefined) await rm(removed, { force: true });
+  const reason =
+    removed === undefined
+      ? describeEnd(type, node)
+      : `${describeEnd(type, node)}; yok removed its wrapper ${removed}, so the next audit writes it again`;
+  await storage.audits.saveMetrics(audit.id, [
+    notMeasured(input, metric.name, metric.stage, reason),
+  ]);
 };
 
 // The audit run's subscriber, served as yok:audits. Metrics and stages never touch the DB.
