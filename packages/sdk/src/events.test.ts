@@ -1141,6 +1141,57 @@ describe("blocker", () => {
     const resumed = project([...cancelled, runEvent(3, "workflow.resumed", {})]);
     expect(resumed).toMatchObject({ status: "running", completedAt: null });
   });
+
+  const gate = { nodeRunId: "design-1", reason: "askUser: 03" };
+  const allowed = (seq: number) => runEvent(seq, "orchestrate.question.allowed", gate);
+
+  test("SC1: orchestrate.question.allowed for design-1 sets questionAllowed to its nodeRunId and reason", () => {
+    const state = project([designRunning, allowed(2)]);
+    expect(state.questionAllowed).toEqual(gate);
+    expect(StateSchema.safeParse(state).success).toBe(true);
+  });
+
+  test("SC2: agent.question.answered on a run blocked with the gate open unblocks it and removes questionAllowed", () => {
+    const state = project([designRunning, allowed(2), asked(3), answered(4)]);
+    unblockedState(state);
+    expect(state).not.toHaveProperty("questionAllowed");
+  });
+
+  const attempts = { nodeType: "agent", attempts: 1 };
+  const error = { kind: "Error", message: "boom" };
+  const ends: readonly (readonly [string, JsonValue])[] = [
+    ["completed", attempts],
+    ["failed", { ...attempts, error }],
+    [
+      "skipped",
+      { ...attempts, skip: { reason: "when-false", proof: { expression: "x", value: false } } },
+    ],
+    ["cancelled", attempts],
+    ["interrupted", attempts],
+  ];
+  test.each(ends)(
+    "SC3: workflow.node.%s for design-1 removes the gate design-1 opened",
+    (status, payload) => {
+      const ended = runEvent(3, `workflow.node.${status}`, payload, design);
+      expect(project([designRunning, allowed(2), ended])).not.toHaveProperty("questionAllowed");
+    },
+  );
+
+  test("SC3: workflow.node.completed for another node, build-1, leaves design-1's gate open", () => {
+    const ended = runEvent(3, "workflow.node.completed", attempts, {
+      nodeId: "build",
+      nodeRunId: "build-1",
+    });
+    expect(project([designRunning, allowed(2), ended]).questionAllowed).toEqual(gate);
+  });
+
+  test.each(["completed", "failed", "cancelled"])(
+    "SC4: workflow.%s removes an open gate",
+    (status) => {
+      const ended = runEvent(3, `workflow.${status}`, {});
+      expect(project([designRunning, allowed(2), ended])).not.toHaveProperty("questionAllowed");
+    },
+  );
 });
 
 describe("event refusals", () => {

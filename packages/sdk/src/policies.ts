@@ -9,7 +9,7 @@ export const PoliciesSchema = z.strictObject({
     .boolean({ error: "must be true or false" })
     .default(true)
     .describe(
-      "false: no stage asks the person anything; a question with no sensible default fails the run",
+      "false: stages decide for themselves; code-review, qa and fix ask only what they can't decide, via allow-question, and the run waits for that answer",
     ),
   learning: z
     .boolean({ error: "must be true or false" })

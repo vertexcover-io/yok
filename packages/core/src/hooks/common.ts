@@ -13,6 +13,7 @@ import {
 } from "@yok/sdk";
 import { appendRunEventIf } from "@yok/sdk/internal";
 import * as z from "zod";
+import { orchestrateLine } from "../runs.ts";
 
 // The initialized run that YOK_RUN_ID names, whichever session is asking. A session that
 // starts before init has no named run yet.
@@ -53,15 +54,43 @@ export const findSessionState = async (
   return state === null ? undefined : { run, state };
 };
 
-// What an agent is told when it tries to reach a person in a run with interaction off.
-export const noAnswerMessage = (done: string): string =>
-  "No one will answer in this run. If a sensible default exists, use it and record it as an " +
-  `assumption. If it's a blocker, fail the run with \`${done} --error -\` and list the question.`;
+// Codex registers no question notice and no answer hook, so a question it asked through the gate
+// would never mark the run as waiting, and nothing would close the gate.
+export const canOpenQuestionGate = (agent: AgentType): boolean => agent !== "codex";
 
-// The same, to a subagent: the session finishes its node from its final result.
+export const isTriggerRun = async (run: RunRef, deps: HookDeps): Promise<boolean> =>
+  (await deps.storage.runs.findRun(run.id))?.source === "trigger";
+
+// The allow-question command a refused agent is offered, or none where the gate cannot help it: on
+// Codex, and in a run a trigger started, where allow-question refuses.
+export const allowQuestionOffer = (
+  run: RunRef,
+  agent: AgentType,
+  fromTrigger: boolean,
+): string | undefined =>
+  canOpenQuestionGate(agent) && !fromTrigger
+    ? orchestrateLine({ verb: "allow-question", run })
+    : undefined;
+
+// What an agent is told when it tries to reach a person in a run with interaction off. Without
+// `allowQuestion` it is not offered the gate. Only code-review, qa and fix may open it; any other
+// stage treats the question as a blocker, as the interaction policy says.
+export const noAnswerMessage = (done: string, allowQuestion: string | undefined): string =>
+  "No one will answer in this run. If a sensible default exists, use it and record it as an " +
+  "assumption. " +
+  (allowQuestion === undefined
+    ? ""
+    : "In a code-review, qa or fix step, if you truly cannot decide, run " +
+      `\`${allowQuestion} --reason TEXT\`, then ask once in one question call; the run waits ` +
+      "for the answer. ") +
+  `If it's a blocker, fail the run with \`${done} --error -\` and list the question.`;
+
+// The same, to a subagent: only the main session can open the gate, so the subagent sends its
+// question there.
 export const noAnswerSubagentMessage =
   "No one will answer in this run. If a sensible default exists, use it and record it as an " +
-  "assumption. If it's a blocker, stop and end with a `YOK-ERROR` line followed by the question " +
+  "assumption. If you truly cannot decide, send the question to the main session and wait for " +
+  "its answer. If it's a blocker, stop and end with a `YOK-ERROR` line followed by the question " +
   "and why it blocks you.";
 
 // The same, when no agent node is open for done to fail.

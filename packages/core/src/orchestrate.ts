@@ -63,6 +63,7 @@ import { stopHandlers } from "./hooks/stop.ts";
 import { stopFailureHandlers } from "./hooks/stop-failure.ts";
 import { createLogger, resolveLevel } from "./logging.ts";
 import {
+  allowQuestion,
   type DoneError,
   DoneErrorSchema,
   execStep,
@@ -324,6 +325,22 @@ const awaitApprovalCommand = () =>
         const run = await requireRun(runInputFromFlags(opts));
         if (!run.ok) return fail(run.error);
         printResult(await requestApproval(storage(), run.value, nodeRunId, opts.file));
+      }),
+    );
+
+const allowQuestionCommand = () =>
+  new Command("allow-question")
+    .description(
+      "With interaction off, let the running agent step ask the person one question call",
+    )
+    .requiredOption("--reason <text>", "why the step cannot decide alone, such as askUser: 03")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (opts) =>
+      runWorkflowCommand(async () => {
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await allowQuestion(storage(), run.value, opts.reason));
       }),
     );
 
@@ -1227,6 +1244,7 @@ export const orchestrateCommand = () =>
     .addCommand(execCommand())
     .addCommand(doneCommand())
     .addCommand(awaitApprovalCommand())
+    .addCommand(allowQuestionCommand())
     .addCommand(nodeCommand())
     .addCommand(skillCommand())
     .addCommand(scriptCommand())

@@ -25,6 +25,7 @@ import {
   NodeTypeSchema,
   NonEmptyStringSchema,
   pickTierModel,
+  QuestionGateSchema,
   type ResolvedTiers,
   type Result,
   SessionRefSchema,
@@ -639,6 +640,8 @@ export const PolicyAppliedEvent = z.object({
   }),
 });
 
+const QuestionAllowedEvent = z.object({ payload: QuestionGateSchema });
+
 // The server changed an artifacts row's metadata, such as the commits a pull request's PR tab
 // diffs. The store copies it onto the row in the write that stores the event.
 const ArtifactUpdatedEvent = z.object({ payload: ArtifactUpdateSchema });
@@ -676,6 +679,7 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "orchestrate.verifier": OrchestrateVerifierEvent,
   "orchestrate.resume": OrchestrateResumeEvent,
   "orchestrate.retry": OrchestrateRetryEvent,
+  "orchestrate.question.allowed": QuestionAllowedEvent,
   "hooks.stop.called": StopCalledEvent,
   "hooks.pre-tool-use.called": PreToolUseCalledEvent,
   "hooks.session-start.called": SessionStartCalledEvent,
@@ -889,6 +893,8 @@ const endOutputOf = (payload: NodeEndedPayload): JsonValue | undefined => {
 // A node that did not complete drops what a loop's earlier pass left in its output.
 const withoutOutput = ({ output: _, ...run }: NodeRun): NodeRun => run;
 
+const withoutQuestionGate = ({ questionAllowed: _, ...state }: State): State => state;
+
 // A node can end without starting (skipped, cancelled, failed before it ran), so the end event
 // creates the entry when no entry holds this run. A skipped node never runs, so it starts and ends
 // at the skip.
@@ -926,7 +932,9 @@ const onEnded = (status: EndStatus, state: State, event: Event): State => {
       completedAt: event.ts,
     };
   };
-  return { ...state, nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, end) };
+  const nodeRuns = updateNode(state.nodeRuns, payload.parents ?? [], nodeId, end);
+  const ended = { ...state, nodeRuns };
+  return state.questionAllowed?.nodeRunId === nodeRunId ? withoutQuestionGate(ended) : ended;
 };
 
 // The next pass of a loop starts empty: the last pass's children are history now (the event log).
@@ -1035,7 +1043,7 @@ const onWorkflowEnded = (
   event: Event,
 ): State => {
   if (state.status === "cancelled") return state;
-  const { blocker: _, ...rest } = state;
+  const { blocker: _, questionAllowed: __, ...rest } = state;
   return { ...rest, status, completedAt: event.ts };
 };
 
@@ -1175,6 +1183,11 @@ const onQuestionAsked: EventHandler = (state, event) => {
   return block(state, { ...blockerBase(state, event), reason: "question", details: { questions } });
 };
 
+const onQuestionAllowed: EventHandler = (state, event) => {
+  const parsed = QuestionAllowedEvent.safeParse(event);
+  return parsed.success ? { ...state, questionAllowed: parsed.data.payload } : state;
+};
+
 const onLimitWaiting: EventHandler = (state, event) => {
   const parsed = LimitWaitingEvent.safeParse(event);
   if (!parsed.success) return state;
@@ -1232,7 +1245,8 @@ export const builtInHandlers: EventHandlers = {
   "workflow.node.retried": onRetried,
   "workflow.node.iterated": onIterated,
   "agent.question.asked": onQuestionAsked,
-  "agent.question.answered": (state) => unblock(state, "question"),
+  "agent.question.answered": (state) => withoutQuestionGate(unblock(state, "question")),
+  "orchestrate.question.allowed": onQuestionAllowed,
   "agent.limit.waiting": onLimitWaiting,
   "agent.limit.resumed": (state) => unblock(state, "usage-limit"),
   "agent.error.waiting": onErrorWaiting,

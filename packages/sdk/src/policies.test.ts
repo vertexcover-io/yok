@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  PoliciesSchema,
   type PolicyLayers,
   parsePolicyFlags,
   readPolicies,
@@ -95,5 +96,15 @@ describe("parsePolicyFlags", () => {
     if (parsed.ok) throw new Error("expected --interaction maybe to be refused");
     expect(parsed.error).toContain("--interaction maybe");
     expect(parsed.error).toContain("must be true or false");
+  });
+});
+
+describe("PoliciesSchema", () => {
+  test("SC9: the interaction description says stages decide for themselves and ask only what they can't decide, via allow-question, and the run waits", () => {
+    const description = PoliciesSchema.shape.interaction.description ?? "";
+    expect(description).toContain("decide for themselves");
+    expect(description).toContain("allow-question");
+    expect(description).toContain("code-review, qa and fix");
+    expect(description).toContain("the run waits");
   });
 });

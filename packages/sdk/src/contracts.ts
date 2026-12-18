@@ -342,6 +342,12 @@ export const SubscriberRefSchema = z.union([
 ]);
 export const SubscriberRefsSchema = z.record(EventTypeSchema, z.array(SubscriberRefSchema));
 
+// With interaction off, the step that may ask the person one AskUserQuestion call now, and why.
+export const QuestionGateSchema = z.strictObject({
+  nodeRunId: NonEmptyStringSchema,
+  reason: NonEmptyStringSchema,
+});
+
 export const StateSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
@@ -376,6 +382,7 @@ export const StateSchema = z
     policies: SavedPoliciesSchema.optional(),
     // the files a run with interaction off approved with no one to review them
     autoApproved: z.array(ArtifactPathSchema).optional(),
+    questionAllowed: QuestionGateSchema.optional(),
     custom: JsonObjectSchema.optional(),
     eventHandlers: EventHandlerRefsSchema.default({}),
     subscribers: SubscriberRefsSchema.default({}),
