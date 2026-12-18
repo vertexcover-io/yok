@@ -439,7 +439,7 @@ describe("fireRunEndTriggers", () => {
     expect(await auditRunsOf(storage)).toEqual([]);
   });
 
-  test("SC9721: while its audit is starting a run-end fire says the audit is starting and would stay failed only if the server stopped, and the start then settles it started", async () => {
+  test("SC9811: while its audit is starting a run-end fire reads starting with no reason, never failed, and the start then settles it started with the audit run's id", async () => {
     const { storage, trigger, deps } = await setupEnded([
       { id: "r-done", status: "completed", ended: "after" },
     ]);
@@ -457,17 +457,18 @@ describe("fireRunEndTriggers", () => {
     const firing = fireRunEndTriggers(held, new Set());
     await checking.promise;
     expect(await storage.triggers.readFires(trigger.id, 20)).toEqual([
-      expect.objectContaining({
-        forRun: "r-done",
-        status: "failed",
-        reason: "starting the audit; stays failed only if the server stopped before it started",
-      }),
+      expect.objectContaining({ forRun: "r-done", status: "starting" }),
     ]);
+    expect((await storage.triggers.readFires(trigger.id, 20))[0]?.reason).toBeUndefined();
     release.resolve();
     await firing;
 
     const [fire] = await storage.triggers.readFires(trigger.id, 20);
-    expect(fire).toMatchObject({ forRun: "r-done", status: "started" });
+    const audit = (await storage.runs.listRuns()).find(
+      (each) => each.source === "audit" && each.inputs.forRun === "r-done",
+    );
+    expect(audit).toBeDefined();
+    expect(fire).toMatchObject({ forRun: "r-done", status: "started", runId: audit?.id });
     expect(fire?.reason).toBeUndefined();
   });
 

@@ -62,7 +62,8 @@ export const triggerCommand = () => {
       const client = await resolveClient(isRemote(command));
       const result = await client.listTriggers();
       if (!result.ok) return fail(apiErrorText(result.error));
-      for (const t of result.value.triggers) console.log(describeTrigger(t));
+      const now = new Date();
+      for (const t of result.value.triggers) console.log(describeTrigger(t, now));
     });
 
   trigger
@@ -78,8 +79,8 @@ export const triggerCommand = () => {
       const result = await client.fireTrigger({ project, name });
       if (!result.ok) return fail(apiErrorText(result.error));
       const { fire } = result.value;
-      if (fire.status === "failed") return fail(describeFire(fire));
-      console.log(describeFire(fire));
+      if (fire.status === "failed") return fail(describeFire(fire, new Date()));
+      console.log(describeFire(fire, new Date()));
     });
 
   trigger
@@ -94,7 +95,8 @@ export const triggerCommand = () => {
       const project = await resolveTriggerProject(client, opts.project);
       const result = await client.triggerLog({ project, name });
       if (!result.ok) return fail(apiErrorText(result.error));
-      for (const fire of result.value.fires) console.log(describeFire(fire));
+      const now = new Date();
+      for (const fire of result.value.fires) console.log(describeFire(fire, now));
     });
 
   trigger

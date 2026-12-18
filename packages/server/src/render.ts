@@ -110,15 +110,34 @@ export const projectTable = (projects: readonly ProjectView[]): Table => ({
 export const renderProjects = (projects: readonly ProjectView[]): string =>
   renderTable(projectTable(projects));
 
-export const describeFire = (fire: Fire): string =>
-  [
+// A run-end fire is claimed starting and set started once its audit starts; one still starting
+// after this long had its server stop first. Read so here: the stored row is never rewritten.
+const STALE_START_MS = 2 * 60_000;
+
+// The status and reason a fire shows at NOW.
+const readFireStatus = (
+  fire: Pick<Fire, "status" | "at" | "reason">,
+  now: Date,
+): Pick<Fire, "status" | "reason"> => {
+  if (fire.status === "starting" && now.getTime() - Date.parse(fire.at) > STALE_START_MS) {
+    return { status: "failed", reason: "server stopped before the audit started" };
+  }
+  return fire.reason === undefined
+    ? { status: fire.status }
+    : { status: fire.status, reason: fire.reason };
+};
+
+export const describeFire = (fire: Fire, now: Date): string => {
+  const { status, reason } = readFireStatus(fire, now);
+  return [
     fire.at,
-    fire.status,
+    status,
     // a run-end fire's slot is when its run ended; the run says more
     fire.forRun === undefined ? `slot ${fire.slot}` : `for run ${fire.forRun}`,
     ...(fire.runId === undefined ? [] : [`run ${fire.runId} (${fire.runName ?? "unnamed"})`]),
-    ...(fire.reason === undefined ? [] : [fire.reason]),
+    ...(reason === undefined ? [] : [reason]),
   ].join("  ");
+};
 
 // When the trigger fires: its cron and zone, or the runs it audits.
 const describeWhen = (trigger: Trigger): string =>
@@ -131,10 +150,14 @@ export const describeSchedule = (trigger: Trigger): string => {
   return trigger.kind === "cron" ? `${head}, next fire ${trigger.nextFireAt}` : head;
 };
 
-type ListedTrigger = Trigger & Readonly<{ lastFire: Pick<Fire, "status" | "at"> | null }>;
+type ListedTrigger = Trigger &
+  Readonly<{ lastFire: Pick<Fire, "status" | "at" | "reason"> | null }>;
 
-export const describeTrigger = (t: ListedTrigger): string => {
-  const last = t.lastFire === null ? "never fired" : `last ${t.lastFire.status} ${t.lastFire.at}`;
+export const describeTrigger = (t: ListedTrigger, now: Date): string => {
+  const last =
+    t.lastFire === null
+      ? "never fired"
+      : `last ${readFireStatus(t.lastFire, now).status} ${t.lastFire.at}`;
   const next = t.kind === "cron" ? `  next ${t.nextFireAt}` : "";
   return `${t.name}  ${t.project}  ${describeWhen(t)}${next}  ${last}`;
 };
@@ -154,26 +177,31 @@ export const fireLine = (fire: Fire): string =>
     ...(fire.reason === undefined ? [] : [fire.reason]),
   ].join(" · ");
 
-export const triggerTable = (triggers: readonly ListedTrigger[]): Table => ({
+export const triggerTable = (triggers: readonly ListedTrigger[], now: Date): Table => ({
   headers: ["NAME", "PROJECT", "FIRES", "NEXT FIRE (UTC)", "LAST FIRE (UTC)"],
   rows: triggers.map((t) => [
     t.name,
     t.project,
     describeWhen(t),
     t.kind === "cron" ? shortTime(t.nextFireAt) : "-",
-    t.lastFire === null ? "never" : `${t.lastFire.status} ${shortTime(t.lastFire.at)}`,
+    t.lastFire === null
+      ? "never"
+      : `${readFireStatus(t.lastFire, now).status} ${shortTime(t.lastFire.at)}`,
   ]),
 });
 
-export const fireTable = (fires: readonly Fire[]): Table => ({
+export const fireTable = (fires: readonly Fire[], now: Date): Table => ({
   headers: ["AT (UTC)", "STATUS", "SLOT (UTC)", "RUN", "REASON"],
-  rows: fires.map((fire) => [
-    shortTime(fire.at),
-    fire.status,
-    fire.forRun === undefined ? shortTime(fire.slot) : `for run ${fire.forRun}`,
-    fire.runId === undefined ? "-" : `${fire.runId} (${fire.runName ?? "unnamed"})`,
-    fire.reason ?? "-",
-  ]),
+  rows: fires.map((fire) => {
+    const { status, reason } = readFireStatus(fire, now);
+    return [
+      shortTime(fire.at),
+      status,
+      fire.forRun === undefined ? shortTime(fire.slot) : `for run ${fire.forRun}`,
+      fire.runId === undefined ? "-" : `${fire.runId} (${fire.runName ?? "unnamed"})`,
+      reason ?? "-",
+    ];
+  }),
 });
 
 const DOCTOR_HEADERS = ["CHECK", "REQUIRED", "STATUS", "DETAIL", "FIX"] as const;

@@ -139,13 +139,9 @@ const fireRunEnd = async (
     forRun: run.id,
     at: deps.now().toISOString(),
   };
-  // claimed as failed, so a server that dies before the audit starts leaves no fire reading started;
-  // the reason is read while the audit starts too, so it says so
-  const claimed: Fire = {
-    ...base,
-    status: "failed",
-    reason: "starting the audit; stays failed only if the server stopped before it started",
-  };
+  // Claimed once per run, so the audit is never started twice. One still starting 2 minutes on had
+  // its server stop first: the log shows it failed, and the person audits the run with yok audit run.
+  const claimed: Fire = { ...base, status: "starting" };
   if (!(await deps.storage.triggers.claimRunEnd(claimed))) return;
   const log = deps.log.child({ component: "audits", runId: run.id, trigger: trigger.name });
   // one audit that throws leaves the other triggers to fire

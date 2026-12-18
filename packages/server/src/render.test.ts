@@ -11,6 +11,8 @@ import {
 } from "./render.ts";
 
 const AT = "2026-10-23T09:00:05.000Z";
+const after = (minutes: number): Date => new Date(Date.parse(AT) + minutes * 60_000);
+const NOW = after(1);
 
 const CRON: Trigger = {
   id: "t-aaaaaaaa",
@@ -59,20 +61,20 @@ describe("trigger lines", () => {
     const when = "when a run of task, quick passes or fails";
     expect(describeSchedule(RUN_END)).toBe(`standard in web: ${when}`);
     expect(scheduleLine(RUN_END)).toBe(`*standard* in *web*: ${when}`);
-    expect(describeTrigger({ ...RUN_END, lastFire: null })).toBe(
+    expect(describeTrigger({ ...RUN_END, lastFire: null }, NOW)).toBe(
       `standard  web  ${when}  never fired`,
     );
-    expect(triggerTable([{ ...RUN_END, lastFire: null }]).rows).toEqual([
+    expect(triggerTable([{ ...RUN_END, lastFire: null }], NOW).rows).toEqual([
       ["standard", "web", when, "-", "never"],
     ]);
   });
 
   test("SC9733: a run-end fire names the run it audited in place of a slot", () => {
-    expect(describeFire(RUN_END_FIRE)).toBe(
+    expect(describeFire(RUN_END_FIRE, NOW)).toBe(
       `${AT}  started  for run r-1  run r-2 (standard-r-1-20261023-090005)`,
     );
     expect(fireLine(RUN_END_FIRE)).toContain("for run `r-1`");
-    expect(fireTable([RUN_END_FIRE]).rows[0]?.[2]).toBe("for run r-1");
+    expect(fireTable([RUN_END_FIRE], NOW).rows[0]?.[2]).toBe("for run r-1");
   });
 
   test("SC9733: a cron trigger and its fire read as before", () => {
@@ -82,14 +84,50 @@ describe("trigger lines", () => {
     expect(scheduleLine(CRON)).toBe(
       "*digest* in *web*: `0 9 * * *` (UTC), next fire 10-24 09:00 UTC",
     );
-    expect(triggerTable([{ ...CRON, lastFire: null }])).toEqual({
+    expect(triggerTable([{ ...CRON, lastFire: null }], NOW)).toEqual({
       headers: ["NAME", "PROJECT", "FIRES", "NEXT FIRE (UTC)", "LAST FIRE (UTC)"],
       rows: [["digest", "web", "0 9 * * * (UTC)", "10-24 09:00", "never"]],
     });
-    expect(describeFire(CRON_FIRE)).toBe(
+    expect(describeFire(CRON_FIRE, NOW)).toBe(
       `${AT}  started  slot 2026-10-23T09:00:00.000Z  run r-1 (digest-20261023-090000)`,
     );
     expect(fireLine(CRON_FIRE)).not.toContain("for run");
-    expect(fireTable([CRON_FIRE]).rows[0]?.[2]).toBe("10-23 09:00");
+    expect(fireTable([CRON_FIRE], NOW).rows[0]?.[2]).toBe("10-23 09:00");
+  });
+});
+
+describe("a run-end fire left starting", () => {
+  const STARTING: Fire = {
+    triggerId: RUN_END.id,
+    slot: "2026-10-23T08:59:00.000Z",
+    forRun: "r-1",
+    status: "starting",
+    at: AT,
+  };
+  const STALE = "server stopped before the audit started";
+  const listed = (fire: Fire) => ({ ...RUN_END, lastFire: fire });
+
+  test.each<[string, Fire, number, string, string | null]>([
+    ["SC9812: starting 1 minute on reads starting, with no reason", STARTING, 1, "starting", null],
+    [
+      "SC9812: starting 3 minutes on reads failed: the server stopped",
+      STARTING,
+      3,
+      "failed",
+      STALE,
+    ],
+    ["SC9812: started 3 minutes on reads started, as before", RUN_END_FIRE, 3, "started", null],
+    ["SC9812: starting exactly 2 minutes on still reads starting", STARTING, 2, "starting", null],
+  ])("%s", (_label, fire, minutes, status, reason) => {
+    const now = after(minutes);
+    const line = describeFire(fire, now);
+    expect(line.split("  ")[1]).toBe(status);
+    expect(line.endsWith(`  ${STALE}`)).toBe(reason !== null);
+    const [row] = fireTable([fire], now).rows;
+    expect(row?.[1]).toBe(status);
+    expect(row?.[4]).toBe(reason ?? "-");
+    expect(describeTrigger(listed(fire), now)).toContain(`last ${status} ${AT}`);
+    expect(triggerTable([listed(fire)], now).rows[0]?.[4]).toBe(`${status} 10-23 09:00`);
+    expect(fire.status).toBe(fire === STARTING ? "starting" : "started");
   });
 });

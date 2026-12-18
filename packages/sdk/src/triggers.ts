@@ -58,7 +58,8 @@ export const FireSchema = z.strictObject({
   triggerId: SlugSchema,
   // the cron time this firing is for; for a run-end fire, when the audited run ended
   slot: z.iso.datetime(),
-  status: z.enum(["started", "skipped", "failed"]),
+  // starting: a run-end fire whose audit is being started, set started or failed once it is
+  status: z.enum(["starting", "started", "skipped", "failed"]),
   reason: z.string().optional(),
   // the run a run-end fire audited
   forRun: z.string().optional(),
