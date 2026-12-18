@@ -61,6 +61,7 @@ import {
   syncState,
   uniqueNames,
   VERSION,
+  workflowSessions,
 } from "@yok/sdk/internal";
 import * as z from "zod";
 import { unwrap } from "./agents/common.ts";
@@ -291,7 +292,11 @@ const recordRunStart = async (run: WorkflowRun, options: InitOptions): Promise<S
     id: "workflow-started",
     type: "workflow.started",
     source: "orchestrate",
-    payload: { workflow: run.workflow, inputs: run.inputs, activeSessions: run.sessions },
+    payload: {
+      workflow: run.workflow,
+      inputs: run.inputs,
+      activeSessions: workflowSessions(run.sessions),
+    },
   });
   if (!appended.ok) throw new Error(appended.error);
   const { state } = appended.value;

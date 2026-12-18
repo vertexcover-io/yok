@@ -17,8 +17,9 @@ import {
   SlugSchema,
   spawnDetached,
 } from "@yok/sdk";
-import { AgentModeSchema, devPluginDir, selfArgv, VERSION } from "@yok/sdk/internal";
+import { AgentModeSchema, devCheckout, selfArgv, VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
+import { DoctorDeclarationSchema } from "./workflow/types.ts";
 
 const UniqueSlugsSchema = z
   .array(SlugSchema)
@@ -98,6 +99,8 @@ export const StageSchema = z.strictObject({
     )
     .default([]),
   variables: z.record(SlugSchema, VariableSchema).default({}),
+  // the tools the stage runs; a run of a workflow holding it checks them before it starts
+  requires: z.array(DoctorDeclarationSchema).default([]),
 });
 export type Stage = z.infer<typeof StageSchema>;
 export type ArtifactDeclaration = z.infer<typeof ArtifactDeclarationSchema>;
@@ -128,9 +131,9 @@ export const findPluginSkills = (
   };
 };
 
-// From source the repo is the plugin; a compiled binary reads the installed one.
+// From source the checkout is the plugin; a compiled binary reads the installed one.
 export const pluginRoot = (env: NodeJS.ProcessEnv = process.env): string => {
-  const repo = devPluginDir();
+  const repo = devCheckout();
   if (repo !== undefined) return repo;
   const found = findPluginSkills(env, VERSION);
   if (!found.ok) throw new Error(found.error);

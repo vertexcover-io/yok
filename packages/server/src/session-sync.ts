@@ -1,6 +1,11 @@
 import { type readSession, SessionRefSchema } from "@yok/agent-sessions";
 import type { ILogger, IStorage, ITerminalHost, SessionRef, WorkflowRun } from "@yok/sdk";
-import { type ISessionStore, isRunLive, type SessionLog } from "@yok/sdk/internal";
+import {
+  type ISessionStore,
+  isRunLive,
+  type SessionLog,
+  workflowSessions,
+} from "@yok/sdk/internal";
 import { isAgentAlive, readStateOrNull } from "./delivery.ts";
 
 export const SYNC_MS = 3_000;
@@ -19,14 +24,14 @@ export type SessionSyncDeps = Readonly<{
 const isSynced = (ref: SessionRef): ref is SessionRef & { agent: SessionLog["agent"] } =>
   SYNCED_AGENTS.includes(ref.agent);
 
-// yok resume or retry carries a run's last session on in a live terminal, so an ended log of it is
-// read again. Only the last: an earlier one stays ended, as isOver would end it again.
+// yok resume or retry carries a run's last workflow session on in a live terminal, so an ended log
+// of it is read again. Only the last: an earlier one stays ended, as isOver would end it again.
 const reopenLast = async (
   run: WorkflowRun,
   live: ReadonlySet<string>,
   deps: SessionSyncDeps,
 ): Promise<void> => {
-  const last = run.sessions.at(-1);
+  const last = workflowSessions(run.sessions).at(-1);
   if (last === undefined || !isSynced(last) || live.has(last.sessionId)) return;
   if (await isAgentAlive(run, deps.host)) await deps.sessions.reopen(last.sessionId);
 };
@@ -54,13 +59,14 @@ const linkRuns = async (deps: SessionSyncDeps): Promise<void> => {
 };
 
 // Nothing will write to the session again: the run is over, its terminal closed, or a
-// later session took its place (a /clear, or a "new" stage).
+// later workflow session took its place (a /clear, or a "new" stage). A chat's call has returned
+// by the time it is linked.
 const isOver = async (
   log: SessionLog,
   run: WorkflowRun,
   deps: SessionSyncDeps,
 ): Promise<boolean> => {
-  if (run.sessions.at(-1)?.sessionId !== log.id) return true;
+  if (workflowSessions(run.sessions).at(-1)?.sessionId !== log.id) return true;
   const state = await readStateOrNull(deps.storage, run.id);
   if (state !== null && !isRunLive(state.status)) return true;
   return !(await isAgentAlive(run, deps.host));

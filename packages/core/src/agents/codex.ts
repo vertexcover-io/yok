@@ -76,6 +76,7 @@ export const codexArgs = (options: CodexArgOptions): string[] => [
   ...(options.prompt !== undefined ? [options.prompt] : []),
 ];
 
+// The sandbox is bypassed as in codexArgs: inside it `yok orchestrate` cannot open yok.db.
 export const codexRunArgs = <T>(request: RunRequest<T>, schemaFile?: string): string[] => [
   "exec",
   ...(request.session !== undefined && request.session.mode !== "new"
@@ -83,6 +84,7 @@ export const codexRunArgs = <T>(request: RunRequest<T>, schemaFile?: string): st
     : []),
   "--json",
   "--skip-git-repo-check",
+  "--dangerously-bypass-approvals-and-sandbox",
   ...settingFlags(request),
   ...(schemaFile !== undefined ? ["--output-schema", schemaFile] : []),
   ...(request.session !== undefined && request.session.mode !== "new" ? [request.session.id] : []),

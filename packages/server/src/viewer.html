@@ -2,7 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Yok Artifact Viewer</title>
+<title>starting · yok</title>
+<link id="tabIcon" rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
@@ -14,9 +15,11 @@
 body { margin: 0; }
 
 .app {
+  /* the comments column's width: a drag on its handle sets it inline, and the 1100px query lowers the default */
+  --threads-w: 360px;
   height: 100%;
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr) 360px;
+  grid-template-columns: 210px minmax(0, 1fr) min(var(--threads-w), 60vw);
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas: "bar bar bar" "files doc threads";
 }
@@ -126,9 +129,13 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 
 /* threads */
 .threads { grid-area: threads; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; display: flex; flex-direction: column; }
+.threads-grip { grid-area: threads; justify-self: start; width: 8px; margin: 0 0 0 -4px; border: 0; z-index: 3; cursor: col-resize; touch-action: none; }
+.threads-grip:hover, .app.resizing .threads-grip { background: var(--accent-soft); }
+.app.resizing { cursor: col-resize; user-select: none; }
 .threads-head { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 12px 16px 10px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 8px; }
 .threads-head h2 { font-size: 14px; margin: 0; font-weight: 600; }
 .threads-body { padding: 12px 12px 24px; display: flex; flex-direction: column; gap: 12px; }
+.whole-run { display: flex; flex-direction: column; gap: 8px; }
 .group-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 4px 4px 0; display: flex; align-items: center; gap: 8px; }
 .batch { border: 1px dashed var(--accent); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: var(--accent-soft); }
 .batch-foot { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
@@ -159,8 +166,9 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 .orphan .quote { text-decoration: line-through; opacity: .7; }
 .msg { display: flex; flex-direction: column; gap: 1px; font-size: 13.5px; overflow-wrap: anywhere; }
 .msg .who { font-size: 11px; font-weight: 600; color: var(--muted); }
-.msg.agent .who { color: var(--accent); }
-.msg.agent { padding-left: 9px; border-left: 2px solid var(--accent-soft); }
+.msg.agent .who { color: var(--rep); }
+.msg.agent { padding: 4px 9px; border-radius: 6px; background: var(--rep-soft); }
+.msg-text { white-space: pre-wrap; }
 .reply-row { display: flex; gap: 6px; }
 .reply-row input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 5px 8px; font-size: 13px; }
 .x { margin-left: auto; border: 0; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 4px; }
@@ -186,6 +194,31 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .composer textarea { width: 100%; min-height: 76px; resize: vertical; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 7px 9px; font-size: 13.5px; }
 .composer .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 .composer .row .hint { margin-right: auto; }
+/* the comment composer's To switch: its border and its one send button take the audience's colour */
+.composer-head { display: flex; align-items: center; gap: 8px; }
+.composer-head h3 { margin-right: auto; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--panel-2); }
+.seg label { position: relative; }
+.seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.seg input:disabled { cursor: not-allowed; }
+.seg-option { display: block; border-radius: 6px; padding: 3px 10px; color: var(--muted); font-size: 12.5px; }
+.seg input:disabled + .seg-option { text-decoration: line-through; }
+.seg input:focus-visible + .seg-option { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg input:checked + .seg-option { background: var(--panel); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / .2); }
+.seg input[value="agent"]:checked + .seg-option { color: var(--rep); }
+#composer.to-agent { border: 1.5px solid var(--rep); }
+#composer.to-team { border: 1.5px solid var(--muted); }
+#composer.to-agent #sendNowBtn { background: var(--rep); border-color: var(--rep); color: var(--panel); }
+#composerCancel { margin-right: auto; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ask-menu { position: fixed; z-index: 20; display: flex; flex-direction: column; gap: 2px; min-width: 240px; max-width: 320px; padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: var(--shadow); }
+/* the buttons' own display would beat the browser's [hidden] rule */
+.ask-menu[hidden], .ask-menu [hidden] { display: none; }
+.ask-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; background: transparent; padding: 7px 10px; border-radius: 6px; font-size: 13px; text-align: left; color: var(--fg); }
+.ask-menu button:hover:not(:disabled) { background: var(--panel-2); }
+.ask-menu button:disabled { color: var(--muted); cursor: default; }
+.ask-menu small { font-size: 12px; color: var(--muted); }
+.ask-why { margin: 0 10px 6px; font-size: 12px; color: var(--warn); }
 .toast { position: fixed; z-index: 30; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 9px; font-size: 13px; box-shadow: var(--shadow); max-width: calc(100vw - 32px); }
 .empty { font-size: 13px; color: var(--muted); padding: 14px 6px; }
 
@@ -193,10 +226,10 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .workflow-pane { grid-column: 1 / -1; grid-row: 2; overflow: auto; padding: 16px 24px; }
 .app[data-view="workflow"] .files { display: none; }
 .app[data-view="workflow"] .doc-pane { display: none; }
-.app[data-view="workflow"] .threads { display: none; }
+.app[data-view="workflow"] :is(.threads, .threads-grip) { display: none; }
 
 /* terminal: the run's tmux session, attached over /api/runs/RUN_ID/terminal */
-.app[data-view="terminal"] :is(.files, .doc-pane, .threads) { display: none; }
+.app[data-view="terminal"] :is(.files, .doc-pane, .threads, .threads-grip) { display: none; }
 .terminal-pane { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; background: #0b0d10; }
 .terminal-pane[hidden], .tab[hidden] { display: none; }
 .term-state { display: flex; align-items: center; gap: 10px; padding: 8px 16px; font-size: 13px; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -229,11 +262,44 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .step-detail pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 0; font: 12px/1.5 var(--mono); overflow-x: auto; white-space: pre-wrap; max-height: 360px; }
 .step-detail .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 
-/* sessions: the agent sessions of the run, read from /api/runs/RUN_ID/sessions. Every class is
+/* sessions: the agent sessions of the run, sent on the run's stream. Every class is
    prefixed ses- because the artifact view already owns .status, .stage and .divider. */
-.app[data-view="sessions"] :is(.files, .doc-pane, .threads) { display: none; }
+.app[data-view="sessions"] :is(.files, .doc-pane, .threads, .threads-grip) { display: none; }
 .sessions-pane { grid-column: 1 / -1; grid-row: 2; overflow: auto; }
 .sessions-pane[hidden] { display: none; }
+/* pull request: the run's PR, drawn by /assets/pr-page.js into #prPane */
+.app[data-view="pr"] :is(.files, .doc-pane, .threads, .threads-grip) { display: none; }
+.pr-pane { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; }
+.pr-pane[hidden] { display: none; }
+.pr-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.pr-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--pr-files-w, 260px) minmax(0, 1fr) var(--pr-threads-w, 320px); }
+.pr-layout.no-files { --pr-files-w: 0px; }
+.pr-layout.no-threads { --pr-threads-w: 0px; }
+.pr-files { overflow: auto; padding: 14px 10px; border-right: 1px solid var(--line); background: var(--panel); }
+.pr-files .add { color: var(--ok); font-size: 11.5px; }
+.pr-files .rem { color: var(--del); font-size: 11.5px; }
+.pr-files .file-list[hidden] { display: none; }
+.pr-panel { border-left: 1px solid var(--line); background: var(--panel); overflow: auto; display: flex; flex-direction: column; min-width: 0; }
+.pr-layout.no-files .pr-files, .pr-layout.no-threads .pr-panel { display: none; }
+.pr-body { overflow: auto; padding: 16px 24px 80px; }
+.pr-desc { display: block; margin-bottom: 14px; }
+.pr-desc summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.doc.pr-desc-body { max-width: none; max-height: 260px; overflow: auto; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); font-size: 14px; }
+.diffbox { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin-bottom: 14px; overflow: clip;
+  --diffs-font-family: var(--mono); --diffs-header-font-family: var(--mono); --diffs-font-size: 12.5px;
+  --diffs-addition-color-override: var(--ok); --diffs-deletion-color-override: var(--del); --diffs-modified-color-override: var(--accent);
+  --diffs-bg-context-override: var(--panel); --diffs-bg-separator-override: var(--panel-2); --diffs-fg-number-override: var(--muted);
+  --diffs-bg-selection-override: var(--accent-soft); }
+button.folder { width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; border-radius: 6px; padding: 4px 8px; font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+button.folder:hover { background: var(--panel-2); color: var(--fg); }
+.repo-pick { font-family: var(--mono); font-size: 12.5px; max-width: 360px; color: var(--fg); }
+.segmented { display: inline-flex; }
+.segmented .icon-btn:first-child { border-radius: 7px 0 0 7px; }
+.segmented .icon-btn:last-child { border-radius: 0 7px 7px 0; border-left: 0; }
+.icon-btn { position: relative; display: inline-grid; place-items: center; padding: 5px 7px; color: var(--muted); }
+.icon-btn:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--accent); border-color: var(--accent); }
+.icon-btn::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; white-space: nowrap; padding: 4px 8px; border-radius: 6px; background: var(--fg); color: var(--bg); font: 500 12px/1.4 var(--ui); box-shadow: var(--shadow); pointer-events: none; opacity: 0; }
+.icon-btn:is(:hover, :focus-visible)::after { opacity: 1; }
 .ses-page { max-width: 1280px; margin: 0 auto; padding: 0 24px 80px; display: grid; grid-template-columns: 244px minmax(0, 1fr); gap: 28px; }
 .ses-label { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
 .ses-mono { font-family: var(--mono); }
@@ -295,8 +361,16 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-actor .ses-m { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 .ses-actor .ses-t { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .ses-body { margin-top: 4px; max-width: 100ch; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ses-body code { font-family: var(--mono); background: var(--code-bg); padding: 0 4px; border-radius: 3px; font-size: 12.5px; }
-.ses-body pre { font-family: var(--mono); background: var(--code-bg); padding: 8px 10px; border-radius: 4px; overflow: auto; white-space: pre; font-size: 12.5px; margin: 6px 0; }
+/* Markdown the server rendered (ADR 0029), in a session record or a comment reply: the document
+   pane's styles, sized for a card. Code and tables scroll sideways inside the card. */
+.doc.md-card { max-width: 100ch; min-width: 0; margin: 4px 0 0; padding: 0; font-size: 13.5px; line-height: 1.5; white-space: normal; }
+.doc.md-card > :last-child { margin-bottom: 0; }
+.doc.md-card :is(p, ul, ol, blockquote, pre, table) { margin-bottom: 8px; }
+.doc.md-card :is(h1, h2, h3, h4, h5, h6) { font-size: 1.05em; margin: 12px 0 6px; padding: 0; border: 0; }
+.doc.md-card :is(pre, table) { max-width: 100%; overflow-x: auto; }
+.doc.md-card table { display: block; }
+/* the document pane wraps code to its width; a card keeps each code line whole and scrolls it */
+.md-card pre { white-space: pre; overflow-wrap: normal; }
 .ses-cmdbox { margin-top: 6px; max-width: 100ch; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 8px 10px; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .ses-tool { margin-top: 6px; max-width: 104ch; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; overflow: hidden; }
 .ses-tool.failure { border-color: color-mix(in srgb, var(--del) 50%, var(--line)); }
@@ -369,7 +443,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 
 
 @media (max-width: 1100px) {
-  .app { grid-template-columns: 190px minmax(0, 1fr) 320px; }
+  .app { --threads-w: 320px; grid-template-columns: 190px minmax(0, 1fr) min(var(--threads-w), 60vw); }
 }
 @media (max-width: 860px) {
   .app { display: flex; flex-direction: column; height: auto; }
@@ -396,11 +470,54 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
   .html-frame { margin: 20px 16px 32px; }
   .threads { border-left: 0; border-top: 1px solid var(--line); }
   .threads-head { position: static; }
+  .threads-grip { display: none; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: 16px; width: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .empty-state .watch .dot, .glyph.running { animation: none; }
 }
+
+/* PR tab threads: GitHub's comments under their lines, above their files and above the changes */
+:is(.pr-panel, .threads) .threads-tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; background: var(--panel); border-bottom: 1px solid var(--line); }
+:is(.pr-panel, .threads) .threads-tabs button { display: flex; justify-content: center; align-items: center; gap: 6px; padding: 11px 8px; border: 0; border-bottom: 2px solid transparent; background: none; font-size: 13px; font-weight: 500; color: var(--muted); }
+:is(.pr-panel, .threads) .threads-tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+:is(.pr-panel, .threads) .threads-tabs button[data-tab="agent"][aria-selected="true"] { border-bottom-color: var(--rep); }
+.pr-panel .tab-note { margin: 0; padding: 10px 14px 0; font-size: 12px; color: var(--muted); }
+.pr-panel .item { text-align: left; width: 100%; border-left: 3px solid var(--accent); gap: 5px; }
+.pr-panel .item:hover { border-color: var(--muted); }
+.pr-panel .item .words { font-size: 13.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pr-panel .item .meta { font-size: 11.5px; color: var(--muted); }
+.pr-panel .outdated { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; display: flex; flex-direction: column; gap: 10px; }
+.pr-panel .outdated summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--warn); }
+.card.thread { border-left: 3px solid var(--accent); gap: 5px; }
+.card.thread.inline { margin: 8px 12px; max-width: 640px; font-family: var(--ui); white-space: normal; }
+.card-head { margin: -10px -12px 2px; padding: 6px 12px; border-bottom: 1px solid var(--line); border-radius: 0 9px 0 0; background: var(--panel-2); font: 600 12px/1.4 var(--mono); color: var(--fg); overflow-wrap: anywhere; }
+.byline { display: flex; align-items: center; gap: 8px; }
+:is(.card.thread, .pr-panel) .byline .who { font-size: 13px; font-weight: 600; color: var(--fg); }
+:is(.card.thread, .pr-panel) .byline .when { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.avatar { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; background: var(--accent); color: var(--accent-fg); }
+.card.thread .md { display: flex; flex-direction: column; gap: 6px; padding-left: 30px; font-size: 13.5px; overflow-wrap: anywhere; }
+.card.thread .md :is(p, ul, ol, pre, blockquote) { margin: 0; }
+.card.thread .md code { font-family: var(--mono); font-size: 12px; background: var(--panel-2); border-radius: 4px; padding: 1px 5px; }
+.card.thread .md a { color: var(--accent); }
+.card.thread .md img { max-width: 100%; }
+.card.thread .msg { gap: 6px; margin: 4px -12px 0; padding: 10px 12px 6px; border-left: 0; border-top: 1px solid var(--line); }
+.card-foot { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); margin: 2px -12px -10px; padding: 8px 12px; }
+.reply-box { display: flex; flex-direction: column; gap: 4px; margin: 4px -12px 0; padding: 10px 12px 0; border-top: 1px solid var(--line); }
+.reply-box input { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 7px; padding: 7px 10px; font: inherit; }
+.snippet { margin: 0; padding: 8px; overflow-x: auto; white-space: pre; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; font: 11px/1.5 var(--mono); }
+.no-code-comments :is(.pr-threads, .file-threads) { display: none; }
+/* agent threads are purple; a team thread keeps the plain card */
+.card.agent, .card.thread.agent, .pr-panel .item.agent { border-left: 3px solid var(--rep); }
+.avatar.agent { background: var(--rep); color: var(--panel); }
+.card.thread .words-full { white-space: pre-wrap; }
+.s-team { color: var(--muted); }
+.composer .row { flex-wrap: wrap; }
+.composer .agent-off, .selbar-why { margin: 0; font-size: 12px; color: var(--warn); white-space: normal; }
+.composer .agent-off { display: flex; gap: 6px; align-items: flex-start; }
+.composer .agent-off[hidden] { display: none; }
+.composer .agent-off svg { flex: none; margin-top: 1px; }
+.selbar-why { display: block; max-width: 260px; padding: 4px 8px; }
 </style>
 
 <div class="app">
@@ -411,10 +528,12 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
       <button class="tab" type="button" id="tabArtifacts" aria-current="page">Artifacts</button>
       <button class="tab" type="button" id="tabWorkflow">Workflow <small id="stepCount"></small></button>
       <button class="tab" type="button" id="tabSessions" title="Read the agent sessions of this run">Sessions</button>
+      <button class="tab" type="button" id="tabPr" title="Read the run's pull request" hidden>PR</button>
       <button class="tab" type="button" id="tabTerminal" title="Open the agent's terminal" hidden>Terminal</button>
     </nav>
     <div class="spacer"></div>
     <div class="run-actions">
+      <button class="btn" type="button" id="askBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="askMenu">Ask or comment</button>
       <button class="btn" type="button" id="resumeBtn" title="Start a new agent session where the run stopped" hidden>Resume</button>
       <button class="btn primary" type="button" id="retryBtn" title="Run the failed step again in a new agent session" hidden>Retry</button>
       <span class="pill" id="agentPill" data-state="starting" role="status" hidden><span class="dot"></span><span id="pillText">Agent starting</span></span>
@@ -477,8 +596,14 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
     </div>
   </main>
 
+  <main class="pr-pane" id="prPane" hidden></main>
+
+  <hr class="threads-grip" id="threadsGrip" aria-orientation="vertical" aria-label="Resize the comments panel" title="Drag to resize · double-click to reset">
   <aside class="threads" aria-label="Comments">
-    <div class="threads-head"><h2>Comments</h2><span class="hint" id="threadCount"></span></div>
+    <div class="threads-tabs" id="threadsTabs" role="tablist">
+      <button type="button" role="tab" data-tab="humans" aria-selected="false">Humans <span class="count" id="humanCount">0</span></button>
+      <button type="button" role="tab" data-tab="agent" aria-selected="true">Agent <span class="count" id="agentCount">0</span></button>
+    </div>
     <div class="threads-body" id="threads"></div>
   </aside>
 </div>
@@ -489,16 +614,43 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
   <button type="button" data-kind="replace">Replace</button>
 </div>
 
-<form class="composer" id="composer" hidden>
-  <h3 id="composerTitle">Comment</h3>
+<form class="composer to-agent" id="composer" hidden>
+  <div class="composer-head">
+    <h3 id="composerTitle">Comment</h3>
+    <span class="hint" id="composerToLabel">To</span>
+    <div class="seg" id="composerAudience" role="radiogroup" aria-labelledby="composerToLabel">
+      <label><input type="radio" name="audience" value="agent" checked><span class="seg-option">Agent</span></label>
+      <label><input type="radio" name="audience" value="team"><span class="seg-option">Team</span></label>
+    </div>
+  </div>
+  <p class="agent-off" id="composerAgentOff" hidden>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.2"/></svg>
+    <span id="composerAgentOffWhy"></span>
+  </p>
   <blockquote class="quote" id="composerQuote"></blockquote>
-  <label class="hint" for="composerText" id="composerLabel">Your comment</label>
+  <label class="visually-hidden" for="composerText" id="composerLabel">Your comment</label>
   <textarea id="composerText"></textarea>
   <div class="row">
-    <span class="hint">⌘↵ to send</span>
     <button class="btn ghost" type="button" id="composerCancel">Cancel</button>
     <button class="btn" type="submit" id="batchBtn">Add to batch</button>
-    <button class="btn primary" type="submit" id="sendNowBtn">Send</button>
+    <button class="btn primary" type="submit" id="sendNowBtn">Send ⌘↵</button>
+  </div>
+</form>
+
+<div class="ask-menu" id="askMenu" role="menu" hidden>
+  <button type="button" role="menuitem" id="askAgentBtn">Ask agent<small>about the whole run</small></button>
+  <p class="ask-why" id="askWhy" hidden></p>
+  <button type="button" role="menuitem" id="askGitHubBtn" hidden>Comment on GitHub<small id="askGitHubPr"></small></button>
+</div>
+
+<form class="composer" id="askForm" hidden>
+  <h3 id="askFormTitle">Ask the agent about the whole run</h3>
+  <textarea id="askFormText" aria-label="Your words"></textarea>
+  <p class="send-error" id="askFormError" role="alert" hidden></p>
+  <div class="row">
+    <span class="hint">⌘↵ to send</span>
+    <button class="btn ghost" type="button" id="askFormCancel">Cancel</button>
+    <button class="btn primary" type="submit">Send</button>
   </div>
 </form>
 
@@ -533,20 +685,30 @@ let current = null;
 let currentReply = null;
 let comments = [];
 let delivery = null;
+// the signed-in viewer's user id, or null; and each author's display name by user id
+let you = null;
+let people = {};
+// why the server takes no agent comment on this run now, or null; Ask agent, Comment to agent,
+// Add to batch, Delete, Replace, Approve and replies on agent threads all read it, team comments never
+let askRefusal = null;
 let drafts = [];
 let nextDraft = 1;
 let commentMode = readMode();
 let focusId = null;
 let sendError = "";
 let blockKeys = new Set();
-// true when the run's interaction policy is off: no one reviews, so the page takes no comments
-let readOnly = false;
+// the comments panel's open tab: "humans" lists team comments, "agent" agent comments
+let threadsTab = "agent";
+// the PR tab's bundle once it has loaded; it gets the run's comments and the refusal
+let prModule = null;
+
 
 const base = (path) => path.split("/").pop();
 const rel = (path) => path.replace(/^artifacts\//, "");
-const canComment = (type) => !readOnly && (type === "md" || type === "html");
+const canComment = (type) => type === "md" || type === "html";
 const currentFile = () => files.find((f) => f.path === current);
 const forFile = (path) => [...comments, ...drafts].filter((c) => c.file === path);
+const tabFor = (c) => (c.audience === "team" ? "humans" : "agent");
 
 /* ---------- file tree ---------- */
 
@@ -629,12 +791,11 @@ function renderHead() {
   const ok = canComment(file.type);
   const modeBtn = $("#modeBtn");
   modeBtn.disabled = !ok;
-  modeBtn.hidden = readOnly;
   modeBtn.title = ok ? "Turn on to select text and comment" : "Comments work on Markdown and HTML files";
   modeBtn.setAttribute("aria-pressed", String(commentMode && ok));
   $("#globalBtn").hidden = !(commentMode && ok);
   $("#docPane").classList.toggle("commenting", commentMode && ok);
-  $("#approveBtn").hidden = readOnly || !file.awaitingApproval;
+  $("#approveBtn").hidden = askRefusal !== null || !file.awaitingApproval;
 }
 
 function emptyState(starting) {
@@ -1116,10 +1277,18 @@ function statusLabel(c) {
 }
 
 function locationText(c) {
+  if (c.artifactId === null) return "Whole run";
   const name = base(c.file);
   if (!c.anchor) return `${name} · whole file`;
   if (c.anchor.selector) return `${name} · ${c.anchor.selector}`;
   return c.anchor.heading ? `${name} · ${c.anchor.heading}` : name;
+}
+
+// "You" only for the viewer's own words: an entry with no user id comes from an ungated server or a draft.
+function authorName(m) {
+  if (m.by === "agent") return "Agent";
+  if (m.userId === undefined || m.userId === you) return "You";
+  return people[m.userId] ?? "A teammate";
 }
 
 function draftThread(c) {
@@ -1143,13 +1312,16 @@ async function sendReply(c, input) {
 
 function card(c) {
   const node = el("div", "card");
+  node.classList.add(tabFor(c) === "humans" ? "team" : "agent");
   node.dataset.cid = c.id;
   if (c.orphan) node.classList.add("orphan");
   if (focusId === c.id) node.classList.add("focus");
   const top = el("div", "card-top");
   top.append(el("span", "cid", c.draft ? "draft" : c.id));
-  if (c.kind !== "comment") top.append(el("span", `chip k-${c.kind}`, { delete: "Delete", replace: "Replace", global: "Whole file", approve: "Approved" }[c.kind]));
-  const [cls, label] = statusLabel(c);
+  const globalLabel = c.artifactId === null ? "Whole run" : "Whole file";
+  if (c.kind !== "comment") top.append(el("span", `chip k-${c.kind}`, { delete: "Delete", replace: "Replace", global: globalLabel, approve: "Approved" }[c.kind]));
+  // A team comment reaches no agent, so it has no delivery status.
+  const [cls, label] = c.audience === "team" ? ["s-team", "For the team"] : statusLabel(c);
   top.append(el("span", `status ${cls}`, label));
   if (c.draft) {
     const x = el("button", "x", "×");
@@ -1170,7 +1342,10 @@ function card(c) {
   }
   for (const m of c.draft ? draftThread(c) : c.thread) {
     const msg = el("div", `msg ${m.by}`);
-    msg.append(el("span", "who", m.by === "agent" ? "Agent" : "You"), el("span", "", m.text));
+    const body = el("div", "msg-text", m.text);
+    // the server renders an agent reply's markdown; a person's text stays plain
+    if (m.html !== undefined) Object.assign(body, { className: "doc md-card", innerHTML: m.html });
+    msg.append(el("span", "who", authorName(m)), body);
     node.append(msg);
   }
   if (!c.draft) {
@@ -1181,6 +1356,10 @@ function card(c) {
     input.setAttribute("aria-label", `Reply to ${c.id}`);
     const go = el("button", "btn", "Reply");
     go.type = "submit";
+    const refusal = tabFor(c) === "agent" ? askRefusal : null;
+    input.disabled = refusal !== null;
+    go.disabled = refusal !== null;
+    input.title = refusal ?? "";
     row.append(input, go);
     row.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -1196,8 +1375,8 @@ function card(c) {
 }
 
 function threadsEmptyText(file) {
-  if (readOnly) return "This run takes no comments: its interaction policy is off.";
   if (file && !canComment(file.type)) return "This file is view only. Comments work on Markdown and HTML files.";
+  if (threadsTab === "humans") return "No team comments on this file yet. Select text, then press Comment for team.";
   if (!commentMode) return "No comments on this file yet. Turn on Comment mode (press C), then select text to add one.";
   return "No comments on this file yet. Select text in the page to add one, or comment on the whole file.";
 }
@@ -1227,16 +1406,23 @@ function renderThreads() {
     if (sendError) batch.append(el("p", "send-error", sendError));
     body.append(batch);
   }
-  const mine = comments.filter((c) => c.file === current);
+  const onFile = comments.filter((c) => c.file === current);
+  const wholeRun = comments.filter((c) => c.artifactId === null);
+  $("#humanCount").textContent = String(onFile.filter((c) => tabFor(c) === "humans").length);
+  $("#agentCount").textContent = String(onFile.filter((c) => tabFor(c) === "agent").length + wholeRun.length);
+  for (const button of $("#threadsTabs").querySelectorAll("[data-tab]")) {
+    button.setAttribute("aria-selected", String(button.dataset.tab === threadsTab));
+  }
+  const mine = onFile.filter((c) => tabFor(c) === threadsTab);
   const live = mine.filter((c) => !c.orphan).sort((a, b) => a.pos - b.pos);
   const gone = mine.filter((c) => c.orphan);
-  $("#threadCount").textContent = current ? `${mine.length} on ${base(current)}` : "";
   if (!mine.length && !drafts.length) body.append(el("p", "empty", threadsEmptyText(currentFile())));
   for (const c of live) body.append(card(c));
   if (gone.length) {
     body.append(el("div", "group-label", "Text no longer in the file"));
     for (const c of gone) body.append(card(c));
   }
+  renderWholeRun();
   for (const [id, value] of typed) {
     const input = document.getElementById(id);
     if (input) input.value = value;
@@ -1244,7 +1430,20 @@ function renderThreads() {
   if (activeId) document.getElementById(activeId)?.focus();
 }
 
+// A whole-run question has no place in a file, so its full thread sits in the Agent tab.
+function renderWholeRun() {
+  const wholeRun = comments.filter((c) => c.artifactId === null);
+  if (threadsTab !== "agent" || !wholeRun.length) return;
+  const body = $("#threads");
+  body.querySelector(":scope > p.empty")?.remove();
+  const section = el("section", "whole-run");
+  section.append(el("div", "group-label", "Whole run"), ...wholeRun.map(card));
+  body.append(section);
+}
+
 function refresh() {
+  // setAgentRefusal returns early when the reason is unchanged, so the PR tab is not redrawn here.
+  prModule?.setAgentRefusal(askRefusal);
   applyTasks();
   applyHighlights();
   $("#approveBtn").textContent = drafts.length ? `Send ${drafts.length} and approve` : "Approve";
@@ -1254,7 +1453,8 @@ function refresh() {
 
 async function postComments(list) {
   const batch = list.map((d) => ({
-    file: d.file,
+    place: { artifact: d.file },
+    audience: d.audience ?? "agent",
     kind: d.kind,
     text: d.text,
     ...(d.anchor ? { anchor: d.anchor } : {}),
@@ -1289,6 +1489,10 @@ async function refreshComments() {
 function applyComments(body) {
   comments = body.comments;
   delivery = body.delivery;
+  askRefusal = body.askRefusal;
+  you = body.you;
+  people = body.people;
+  prModule?.showAgentComments(body);
   refresh();
   renderHead();
 }
@@ -1438,6 +1642,11 @@ function showSelbar() {
   }
   pending = captured;
   const bar = $("#selbar");
+  for (const kind of ["delete", "replace"]) {
+    const button = bar.querySelector(`[data-kind=${kind}]`);
+    button.disabled = askRefusal !== null;
+    button.title = askRefusal ?? "";
+  }
   const r = captured.rect;
   bar.style.left = `${Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120)}px`;
   bar.style.top = `${Math.max(r.top - 8, 52)}px`;
@@ -1460,6 +1669,30 @@ $("#selbar").addEventListener("click", (e) => {
 
 let composing = null;
 
+const AUDIENCE_PLACEHOLDERS = {
+  agent: "Ask or tell the agent…",
+  team: "Note for teammates. The agent won't see this.",
+};
+
+// The one send button, and ⌘↵ with it, sends to the audience picked in the composer's To switch.
+function setAudience(audience) {
+  composing = { ...composing, audience };
+  const toTeam = audience === "team";
+  const box = $("#composer");
+  box.classList.toggle("to-team", toTeam);
+  box.classList.toggle("to-agent", !toTeam);
+  $(`#composerAudience input[value=${audience}]`).checked = true;
+  $("#composerText").placeholder = composing.kind === "delete" ? "Why? (optional)" : AUDIENCE_PLACEHOLDERS[audience];
+  $("#sendNowBtn").textContent = toTeam ? "Post for team ⌘↵" : "Send ⌘↵";
+  $("#batchBtn").hidden = toTeam;
+}
+
+$("#composerAudience").addEventListener("change", (e) => {
+  if (!composing) return;
+  setAudience(e.target.value);
+  $("#composerText").focus();
+});
+
 function openComposer(kind, anchor, rect) {
   hideSelbar();
   composing = { kind, anchor };
@@ -1473,6 +1706,19 @@ function openComposer(kind, anchor, rect) {
   q.textContent = anchor ? short(anchor.quote, 160) : "";
   const ta = $("#composerText");
   ta.value = kind === "replace" ? anchor.quote : "";
+  // Delete and replace ask the agent for a change; only a plain comment can be for the team. The
+  // selection bar offers neither while the agent takes no comments.
+  const plain = kind === "comment" || kind === "global";
+  const [toAgent, toTeam] = $("#composerAudience").querySelectorAll("input");
+  toAgent.disabled = askRefusal !== null;
+  toAgent.parentElement.title = askRefusal ?? "";
+  toTeam.disabled = !plain;
+  toTeam.parentElement.title = plain ? "" : "Only a plain comment can be for the team";
+  $("#composerAgentOff").hidden = askRefusal === null;
+  // The line shows the reason's last clause; the Agent option's tooltip has it whole.
+  $("#composerAgentOffWhy").textContent =
+    askRefusal === null ? "" : `The agent isn't taking comments: ${askRefusal.split(": ").at(-1)}`;
+  setAudience(askRefusal !== null && plain ? "team" : "agent");
   const box = $("#composer");
   box.hidden = false;
   const top = rect ? rect.bottom + 10 : 120;
@@ -1514,20 +1760,29 @@ $("#composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!composing) return;
   const text = $("#composerText").value.trim();
-  const { kind, anchor } = composing;
+  const { kind, anchor, audience } = composing;
   if (kind !== "delete" && !text) return;
-  const draft = { id: `d${nextDraft++}`, draft: true, file: current, kind, text, anchor: anchor ?? null, thread: [] };
+  const draft = { id: `d${nextDraft++}`, draft: true, file: current, audience, kind, text, anchor: anchor ?? null, thread: [] };
   closeComposer();
   const batching = e.submitter?.id === "batchBtn";
   if (!batching) {
     sendError = await postComments([draft]);
-    if (!sendError) return refreshComments();
+    if (!sendError) {
+      threadsTab = tabFor(draft);
+      return refreshComments();
+    }
   }
   drafts.push(draft);
   refresh();
 });
 
 $("#globalBtn").addEventListener("click", (e) => openComposer("global", null, e.currentTarget.getBoundingClientRect()));
+for (const button of $("#threadsTabs").querySelectorAll("[data-tab]")) {
+  button.addEventListener("click", () => {
+    threadsTab = button.dataset.tab;
+    renderThreads();
+  });
+}
 $("#editBtn").addEventListener("click", () => current && openInEditor(current, null));
 // Approve sends the drafts not sent yet with it; the agent reads the approval last.
 $("#approveBtn").addEventListener("click", async () => {
@@ -1556,6 +1811,113 @@ $("#modeBtn").addEventListener("click", toggleMode);
 
 $("#docHost").addEventListener("click", onMarkClick);
 
+/* ---------- ask or comment on the whole run ---------- */
+
+// The PR tab remembers the repository it shows under this key; Comment on GitHub posts to its PR.
+const PICKED_PR_KEY = `yok-viewer:pull-request:${runId}`;
+let menuPullRequest = null;
+// where the open form sends: { kind: "agent" } or { kind: "github", repo, number }
+let askTarget = null;
+
+// Read each time the menu opens: a run's pull request is recorded while it goes.
+async function findPickedPullRequest() {
+  const res = await fetchSignedIn(`/runs/${runId}/pull-requests`).catch(() => null);
+  const pullRequests = res?.ok ? (await res.json()).pullRequests : [];
+  let picked = null;
+  try { picked = localStorage.getItem(PICKED_PR_KEY); } catch {}
+  return pullRequests.find((pr) => pr.repo === picked) ?? pullRequests[0] ?? null;
+}
+
+function closeAskMenu() {
+  $("#askMenu").hidden = true;
+  $("#askBtn").setAttribute("aria-expanded", "false");
+}
+
+async function openAskMenu() {
+  menuPullRequest = await findPickedPullRequest();
+  $("#askAgentBtn").disabled = askRefusal !== null;
+  $("#askWhy").textContent = askRefusal ?? "";
+  $("#askWhy").hidden = askRefusal === null;
+  $("#askGitHubBtn").hidden = menuPullRequest === null;
+  $("#askGitHubPr").textContent = menuPullRequest === null ? "" : `#${menuPullRequest.number} · ${menuPullRequest.repo}`;
+  const box = $("#askBtn").getBoundingClientRect();
+  const menu = $("#askMenu");
+  menu.style.top = `${box.bottom + 6}px`;
+  menu.style.right = `${Math.max(16, innerWidth - box.right)}px`;
+  menu.hidden = false;
+  $("#askBtn").setAttribute("aria-expanded", "true");
+}
+
+function openAskForm(target) {
+  closeAskMenu();
+  askTarget = target;
+  $("#askFormTitle").textContent = target.kind === "agent"
+    ? "Ask the agent about the whole run"
+    : `Comment on GitHub · #${target.number} · ${target.repo}`;
+  $("#askFormText").value = "";
+  $("#askFormError").hidden = true;
+  const form = $("#askForm");
+  form.hidden = false;
+  form.style.left = `${Math.max(16, (innerWidth - form.offsetWidth) / 2)}px`;
+  form.style.top = "30vh";
+  $("#askFormText").focus();
+}
+
+function sendAsk(target, text) {
+  const post = { method: "POST", headers: { "content-type": "application/json" } };
+  if (target.kind === "agent") {
+    const comment = { place: { run: true }, audience: "agent", kind: "global", text };
+    return fetchSignedIn(`/runs/${runId}/comments`, { ...post, body: JSON.stringify({ comments: [comment] }) });
+  }
+  const route = `/runs/${runId}/pull-requests/${encodeURIComponent(target.repo)}/comments`;
+  return fetchSignedIn(route, { ...post, body: JSON.stringify({ body: text }) });
+}
+
+$("#askForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  // ⌘↵ submits even while Send is disabled, so a send still out is checked here too
+  const send = $("#askForm button[type=submit]");
+  if (send.disabled) return;
+  const text = $("#askFormText").value.trim();
+  if (!text) return;
+  const target = askTarget;
+  send.disabled = true;
+  const res = await sendAsk(target, text).catch(() => null);
+  send.disabled = false;
+  if (!res?.ok) {
+    $("#askFormError").textContent = res
+      ? `Could not send: ${(await res.text()) || res.status}`
+      : "Could not send: the server is not reachable.";
+    $("#askFormError").hidden = false;
+    return;
+  }
+  $("#askForm").hidden = true;
+  if (target.kind === "github") return prModule?.refreshPullRequestTab();
+  threadsTab = "agent";
+  await refreshComments();
+});
+$("#askFormText").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    $("#askForm").requestSubmit();
+  }
+});
+$("#askBtn").addEventListener("click", () => ($("#askMenu").hidden ? openAskMenu() : closeAskMenu()));
+$("#askAgentBtn").addEventListener("click", () => openAskForm({ kind: "agent" }));
+$("#askGitHubBtn").addEventListener("click", () =>
+  openAskForm({ kind: "github", repo: menuPullRequest.repo, number: menuPullRequest.number }));
+$("#askFormCancel").addEventListener("click", () => { $("#askForm").hidden = true; });
+// A click elsewhere closes the menu but never the form, so typed words are not thrown away.
+addEventListener("pointerdown", (e) => {
+  const path = e.composedPath();
+  if (!path.includes($("#askMenu")) && !path.includes($("#askBtn"))) closeAskMenu();
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  closeAskMenu();
+  $("#askForm").hidden = true;
+});
+
 /* ---------- live stream ---------- */
 
 let toastTimer = null;
@@ -1573,12 +1935,30 @@ function showRun(body) {
   if (runName) $("#sideLabel").textContent = `.yok/${runName}/artifacts/`;
 }
 
+// The accent square, with an amber dot while the run waits on the person.
+const tabIcon = (dot) =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="2" y="2" width="28" height="28" rx="7" fill="#1d6b62"/>${
+      dot ? '<circle cx="24" cy="8" r="7" fill="#e7b65c" stroke="#fff" stroke-width="2"/>' : ""
+    }</svg>`,
+  )}`;
+
+// A run waits on the person while it is blocked, its agent is gone (only they can resume it), or one
+// of its files waits for their approval.
+function renderTab() {
+  const waiting =
+    runStatus === "blocked" || runStatus === "gone" || files.some((file) => file.awaitingApproval);
+  document.title = `${waiting ? "● " : ""}${runName ?? "starting"} · yok`;
+  $("#tabIcon").href = tabIcon(waiting);
+}
+
 async function applyFiles(body) {
   const json = JSON.stringify(body);
   if (json === filesJson) return;
   filesJson = json;
   showRun(body);
   files = body.files;
+  renderTab();
   renderFiles();
   renderHead();
   applyTasks();
@@ -1721,6 +2101,16 @@ function loadXterm() {
 
 const openInTab = (uri) => window.open(uri, "_blank", "noopener");
 
+// A link in rendered markdown opens in a new tab, so the viewer and its unsent drafts stay.
+for (const box of [$("#threads"), $("#sesPanel")]) {
+  box.addEventListener("click", (e) => {
+    const link = e.target.closest("a[href]");
+    if (!link) return;
+    e.preventDefault();
+    openInTab(link.href);
+  });
+}
+
 // An OSC 8 link's text can differ from where it goes, so show the address before opening it.
 const confirmAndOpen = (uri) => {
   if (confirm(`Open this link?\n\n${uri}`)) openInTab(uri);
@@ -1847,13 +2237,14 @@ const openSteps = new Set();
 
 function showView(name) {
   $(".app").dataset.view = name;
-  for (const [tab, view] of [["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabTerminal", "terminal"]]) {
+  for (const [tab, view] of [["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
     if (view === name) $(tab).setAttribute("aria-current", "page");
     else $(tab).removeAttribute("aria-current");
   }
   $("#workflowPane").hidden = name !== "workflow";
   $("#terminalPane").hidden = name !== "terminal";
   $("#sessionsPane").hidden = name !== "sessions";
+  $("#prPane").hidden = name !== "pr";
 }
 
 const GLYPHS = { completed: "✓", failed: "✗", running: "●", skipped: "–", pending: "○", cancelled: "■", interrupted: "■" };
@@ -1973,8 +2364,6 @@ function applySummary(run) {
   ago.dataset.since = String(started.getTime());
   const startedValue = el("div", "v", `${time} · `);
   startedValue.append(ago, " ago");
-  const wasReadOnly = readOnly;
-  readOnly = run.policies.values.interaction === false;
   const policies = Object.entries(run.policies.values)
     .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`)
     .join(" · ");
@@ -1985,12 +2374,8 @@ function applySummary(run) {
     summaryCell("pr", prCell(run.pr)),
     summaryCell("policies", policies),
   );
-  // The summary can arrive after the files, which then still show their comment controls.
-  if (readOnly !== wasReadOnly) {
-    renderHead();
-    refresh();
-  }
   runStatus = run.status;
+  renderTab();
   renderRelaunch();
   if (steps.length === 0) renderSteps();
 }
@@ -2005,7 +2390,6 @@ function applySteps(body) {
 /* ---------- sessions ---------- */
 
 {
-  const POLL_MS = 3000;
   const PAGE = 150;
   const CLIP = 12000;
   const LANES = ["var(--rep)", "var(--info)", "var(--warn)", "var(--ok)", "var(--del)"];
@@ -2022,16 +2406,6 @@ function applySteps(body) {
     return `${Math.round(ms / 60000)} min`;
   };
   const shortModel = (m) => String(m ?? "").replace(/^claude-/, "");
-  // Fenced code, inline code and bold; everything else is escaped text.
-  const md = (text) =>
-    String(text)
-      .split(/```[a-zA-Z0-9_-]*\n?/)
-      .map((part, i) =>
-        i % 2
-          ? `<pre>${esc(part.replace(/\n$/, ""))}</pre>`
-          : esc(part).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>"),
-      )
-      .join("");
   const clip = (s) => (s.length > CLIP ? `${s.slice(0, CLIP)}\n… (${(s.length - CLIP).toLocaleString()} more characters)` : s);
   // A tool result is a string or Claude's content blocks; images are counted, not shown.
   const textOf = (c) => {
@@ -2068,13 +2442,13 @@ function applySteps(body) {
     const t = text.trim();
     if (entry.subType === "compactSummary") return { ...base, kind: "summary", text: clip(text) };
     // what the parent agent asked a subagent; shown as the session asking it
-    if (entry.subType === "agentPrompt") return { ...base, kind: "user", text: clip(text) };
+    if (entry.subType === "agentPrompt") return { ...base, kind: "user", text };
     if (t.startsWith("Stop hook feedback:")) return { ...base, kind: "hook", text: clip(text) };
     const label = contextFold(entry, text);
     if (label !== null) return fold(base, label, text);
     if (entry.details?.promptSource === "queued") return { ...base, kind: "queued", text: clip(text) };
     if (entry.subType) return { ...base, kind: "meta", tag: /^<([a-z-]+)/.exec(t)?.[1] ?? "context", text: clip(text) };
-    return { ...base, kind: "user", text: clip(text) };
+    return { ...base, kind: "user", text };
   };
 
   const messageItem = (base, entry, usage) => {
@@ -2088,7 +2462,8 @@ function applySteps(body) {
     if (entry.role !== "agent") return userItem(base, entry, text);
     if (!text.trim()) return null;
     if (entry.model === "<synthetic>") return { ...base, kind: "note", text: `Claude Code: ${text.slice(0, 200)}` };
-    return { ...base, kind: "assistant", text: clip(text), model: entry.model, usage };
+    // a person's or the agent's text stays whole: its card shows all of it as HTML, and the search reads it
+    return { ...base, kind: "assistant", text, model: entry.model, usage };
   };
 
   // custom entries keep the source object in details: the attachment, or the whole record.
@@ -2136,7 +2511,8 @@ function applySteps(body) {
   // One entry → one record, or null for what the reader never sees (toolResult entries are
   // shown inside their call).
   const itemOf = (entry, calls, usageOf) => {
-    const base = { key: entry.id, ts: entry.timestamp };
+    // html: the server's rendering of a message's text, which the person and agent records show
+    const base = { key: entry.id, ts: entry.timestamp, html: entry.html };
     const usage = usageOf(entry);
     switch (entry.msgType) {
       case "message":
@@ -2224,12 +2600,14 @@ function applySteps(body) {
   const state = { key: "", tab: "conversation", q: "", limit: PAGE, usage: false, showTools: false };
   // Each log keeps its own place: tab, search, how much is loaded, and scroll position.
   const views = new Map();
-  let pollTimer = null;
-  let polling = false;
-  // polls in a row that found no session or failed; QUIET_POLLS of them and the tab stops asking
-  const QUIET_POLLS = 20;
-  let quietPolls = 0;
-  let listFailed = false;
+  // the summary each held log was fetched for: a log is fetched again only when its summary changes
+  const fetchedFor = new Map();
+  // a log could not be fetched; with no log held, the tab says so
+  let loadFailed = false;
+  // refreshes run one after another, so a slow fetch never overwrites a newer one
+  let refreshing = Promise.resolve();
+  // The blocks the reader opened, as openSteps keeps the Workflow tab's open steps: a rebuild reopens them.
+  const openBlocks = new Set();
 
   const pane = () => $("#sessionsPane");
   const current = () => logs.find((a) => a.key === state.key);
@@ -2373,6 +2751,17 @@ function applySteps(body) {
     if (!q.multiSelect) return answer === label;
     return `, ${answer}, `.includes(`, ${label}, `);
   };
+  // A question's text, which the server does not render: fenced code, inline code and bold;
+  // everything else is escaped text.
+  const md = (text) =>
+    String(text)
+      .split(/```[a-zA-Z0-9_-]*\n?/)
+      .map((part, i) =>
+        i % 2
+          ? `<pre>${esc(part.replace(/\n$/, ""))}</pre>`
+          : esc(part).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>"),
+      )
+      .join("");
   const questionBlock = (q, given) => {
     const head = [q.header, q.multiSelect ? "pick any" : ""].filter(Boolean).join(" · ");
     return `<div class="ses-q">
@@ -2423,18 +2812,22 @@ function applySteps(body) {
     return null;
   };
 
+  // A message as the server rendered its markdown; one it sent no HTML for, like "[image]", as escaped text.
+  const body = (it) =>
+    it.html === undefined ? `<div class="ses-body">${esc(it.text)}</div>` : `<div class="ses-body doc md-card">${it.html}</div>`;
+
   const record = (a, it) => {
     switch (it.kind) {
       case "user":
         return a.isSub
-          ? actor(esc(a.sessionName), "ses-person", `<span class="ses-m">asked this subagent</span>`, it.ts) + `<div class="ses-body">${md(it.text)}</div>`
-          : actor("Person", "ses-person", "", it.ts) + `<div class="ses-body">${md(it.text)}</div>`;
+          ? actor(esc(a.sessionName), "ses-person", `<span class="ses-m">asked this subagent</span>`, it.ts) + body(it)
+          : actor("Person", "ses-person", "", it.ts) + body(it);
       case "command":
         return actor("Person", "ses-person", `<span class="ses-m">ran a command</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
       case "queued":
         return actor("Person", "ses-person", `<span class="ses-m">typed while the agent was busy</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
       case "assistant":
-        return marker(a, it) ?? actor("Agent", "ses-agentname", `<span class="ses-m">${esc(shortModel(it.model))}</span>${usageOf(it.usage)}`, it.ts) + `<div class="ses-body">${md(it.text)}</div>`;
+        return marker(a, it) ?? actor("Agent", "ses-agentname", `<span class="ses-m">${esc(shortModel(it.model))}</span>${usageOf(it.usage)}`, it.ts) + body(it);
       case "thinking":
         return pill("Thinking", it.text, it.ts);
       case "tool":
@@ -2455,8 +2848,15 @@ function applySteps(body) {
     }
   };
 
-  const matches = (it) => !state.q.trim() || JSON.stringify(it).toLowerCase().includes(state.q.trim().toLowerCase());
+  // the search reads the text, not the markup of its rendered markdown
+  const matches = (it) => !state.q.trim() || JSON.stringify({ ...it, html: undefined }).toLowerCase().includes(state.q.trim().toLowerCase());
   const isCompact = (it, links) => (it.kind === "tool" && !links.has(it.id) && !isQuestion(it)) || ["thinking", "fold", "hook", "summary"].includes(it.kind);
+
+  // A block's key: its record's id (ses- and the entry id, unique across sessions) and its place in the record.
+  const blockKey = (details) => {
+    const rec = details.closest(".ses-rec");
+    return `${rec.id}/${[...rec.querySelectorAll("details")].indexOf(details)}`;
+  };
 
   const renderPanel = () => {
     const a = current();
@@ -2486,6 +2886,9 @@ function applySteps(body) {
       state.limit += PAGE;
       renderPanel();
     };
+    for (const details of $("#sesPanel").querySelectorAll(".ses-rec details")) {
+      if (openBlocks.has(blockKey(details))) details.open = true;
+    }
   };
 
   const render = () => {
@@ -2493,7 +2896,9 @@ function applySteps(body) {
       $("#sesRailLabel").textContent = "Sessions · 0";
       $("#sesAgents").replaceChildren();
       $("#sesHead").replaceChildren();
-      $("#sesPanel").innerHTML = `<div class="ses-empty">No agent session is recorded for this run yet. A session appears here a few seconds after its agent starts.</div>`;
+      $("#sesPanel").innerHTML = loadFailed
+        ? `<div class="ses-empty">Could not load this run's sessions.</div>`
+        : `<div class="ses-empty">No agent session is recorded for this run yet. A session appears here a few seconds after its agent starts.</div>`;
       return;
     }
     renderRail();
@@ -2513,7 +2918,7 @@ function applySteps(body) {
     pane().scrollTop = saved.scroll;
   };
 
-  // null for a failed request, a network failure included: the next poll tries again
+  // null for a failed request, a network failure included: the next change tries again
   const fetchJson = async (path) => {
     try {
       const res = await fetchSignedIn(path);
@@ -2523,60 +2928,67 @@ function applySteps(body) {
     }
   };
 
-  // Fetches the list, then the whole log of every session that is live or whose stored copy is
-  // not final: an ended session's log never changes, so once its ended copy is held it is not
-  // fetched again.
+  // A session's log with each message's rendered markdown on its entry, or null when either request
+  // fails. The HTML comes from the viewer's own route, so the API's log route stays JSON data only.
+  const fetchLog = async (id) => {
+    const at = `${encodeURIComponent(runId)}/sessions/${encodeURIComponent(id)}`;
+    const [detail, rendered] = await Promise.all([fetchJson(`/api/runs/${at}`), fetchJson(`/runs/${at}/html`)]);
+    if (detail === null || rendered === null) return null;
+    return { ...detail, entries: detail.entries.map((e) => ({ ...e, html: rendered.html[e.id] })) };
+  };
+
+  // Fetches the log of every session whose summary differs from the one its held log was fetched
+  // for: an ended session's summary stops changing, so its log is fetched once. A rebuild keeps the
+  // reader's scroll, and keeps a reader who was at the bottom there as new records arrive. A log
+  // the panel did not show before opens at its top.
   const refresh = async () => {
-    const list = await fetchJson(`/api/runs/${encodeURIComponent(runId)}/sessions`);
-    listFailed = list === null;
-    if (list === null) {
-      $("#sesPanel").innerHTML = `<div class="ses-empty">Could not load this run's sessions.</div>`;
-      return;
-    }
-    summaries = list.sessions;
-    const stale = summaries.filter((s) => s.status === "live" || details.get(s.id)?.session.status !== "ended");
-    const fetched = await Promise.all(stale.map((s) => fetchJson(`/api/runs/${encodeURIComponent(runId)}/sessions/${encodeURIComponent(s.id)}`)));
+    const stale = summaries.filter((s) => fetchedFor.get(s.id) !== JSON.stringify(s));
+    const fetched = await Promise.all(stale.map((s) => fetchLog(s.id)));
     stale.forEach((s, i) => {
-      if (fetched[i]) details.set(s.id, fetched[i]);
+      if (fetched[i] === null) return;
+      details.set(s.id, fetched[i]);
+      fetchedFor.set(s.id, JSON.stringify(s));
     });
+    loadFailed = fetched.includes(null);
+    const shown = current();
     logs = summaries.filter((s) => details.has(s.id)).flatMap((s, i) => logsOf(s, details.get(s.id), i));
     if (!current()) state.key = logs[0]?.key ?? "";
+    const p = pane();
+    const atBottom = shown?.key === state.key && p.scrollHeight - p.scrollTop - p.clientHeight < 8;
+    const top = p.scrollTop;
+    // the page grows by what arrived, so the newest record never hides behind Show more
+    if (atBottom) state.limit += current().items.length - shown.items.length;
     render();
+    p.scrollTop = atBottom ? p.scrollHeight : top;
   };
 
-  // A run still going can gain a session at any tick, even while every listed one has ended; an
-  // unknown status (the summary not yet in) counts as going.
-  const runGoesOn = () => runStatus === null || ["starting", "running", "blocked"].includes(runStatus);
-
-  // A finished run's sessions are copied on the server's next pass, and a request can fail on a
-  // dropped connection, so an empty or failed list is asked again for a while before the tab
-  // settles on it.
-  const keepPolling = () => {
-    quietPolls = listFailed || summaries.length === 0 ? quietPolls + 1 : 0;
-    return runGoesOn() || summaries.some((s) => s.status === "live") || (quietPolls > 0 && quietPolls < QUIET_POLLS);
-  };
-
-  const poll = async () => {
-    pollTimer = null;
-    if (pane().hidden) return;
-    polling = true;
-    try {
-      await refresh();
-    } catch {
-      listFailed = true;
-    } finally {
-      polling = false;
-    }
-    if (!pane().hidden && keepPolling()) pollTimer = setTimeout(poll, POLL_MS);
+  const queueRefresh = () => {
+    refreshing = refreshing.then(refresh).catch(() => {
+      loadFailed = true;
+    });
   };
 
   const openSessions = () => {
     showView("sessions");
-    quietPolls = 0;
-    if (pollTimer === null && !polling) void poll();
+    queueRefresh();
   };
 
   $("#tabSessions").addEventListener("click", openSessions);
+  // the run's stream hands the tab every session's summary when one changes (connect() below)
+  pane().addEventListener("sessions", (e) => {
+    summaries = e.detail.sessions;
+    if (!pane().hidden) queueRefresh();
+  });
+  // toggle does not bubble, so the pane listens in the capture phase
+  pane().addEventListener(
+    "toggle",
+    (e) => {
+      if (!(e.target instanceof HTMLDetailsElement) || !e.target.closest(".ses-rec")) return;
+      if (e.target.open) openBlocks.add(blockKey(e.target));
+      else openBlocks.delete(blockKey(e.target));
+    },
+    true,
+  );
   pane().addEventListener("click", (e) => {
     const key = e.target.closest("[data-key]")?.dataset.key;
     if (key) return go(key);
@@ -2598,10 +3010,83 @@ function applySteps(body) {
   });
 }
 
+/* ---------- pull request ---------- */
+
+let pullRequestTab = null;
+
+// The tab shows once the run records a pull request; until then each step change asks again.
+async function findPullRequests() {
+  if (!$("#tabPr").hidden) return;
+  const res = await fetchSignedIn(`/runs/${runId}/pull-requests`).catch(() => null);
+  if (!res?.ok) return;
+  const { pullRequests } = await res.json();
+  $("#tabPr").hidden = pullRequests.length === 0;
+}
+
+function openPullRequest() {
+  showView("pr");
+  pullRequestTab ??= import("/assets/pr-page.js")
+    .then((loaded) => {
+      prModule = loaded;
+      loaded.setAgentRefusal(askRefusal);
+      loaded.showAgentComments({ comments, you, people });
+      return loaded.mountPullRequestTab($("#prPane"), runId);
+    })
+    .catch(() => {
+      pullRequestTab = null;
+      $("#prPane").replaceChildren(el("p", "empty", "Could not load the pull request page. Open the tab again to retry."));
+    });
+}
+
 $("#tabArtifacts").addEventListener("click", () => showView("artifacts"));
 $("#tabWorkflow").addEventListener("click", () => showView("workflow"));
+$("#tabPr").addEventListener("click", openPullRequest);
 $("#tabTerminal").addEventListener("click", () => openTerminal());
 $("#reattachBtn").addEventListener("click", () => attach());
+
+/* ---------- comments panel width ---------- */
+
+{
+  const WIDTH_KEY = "yok-viewer:comments-width";
+  const grip = $("#threadsGrip");
+  const app = $(".app");
+  // 280px at least and 60% of the window at most; the grid caps it at 60% again when the window shrinks
+  const clampWidth = (px) => Math.round(Math.min(Math.max(px, 280), innerWidth * 0.6));
+  // null puts back the layout's own default: 360px, or 320px under 1100px
+  const applyWidth = (px) => {
+    if (px === null) app.style.removeProperty("--threads-w");
+    else app.style.setProperty("--threads-w", `${px}px`);
+  };
+  const writeWidth = (px) => {
+    try {
+      if (px === null) localStorage.removeItem(WIDTH_KEY);
+      else localStorage.setItem(WIDTH_KEY, String(px));
+    } catch {}
+  };
+  try {
+    const saved = Number(localStorage.getItem(WIDTH_KEY));
+    // no 60% cap here: the grid applies it, so a window widened later gets the saved width back
+    if (saved > 0) applyWidth(Math.max(saved, 280));
+  } catch {}
+
+  grip.addEventListener("pointerdown", (e) => {
+    grip.setPointerCapture(e.pointerId);
+    app.classList.add("resizing");
+  });
+  grip.addEventListener("pointermove", (e) => {
+    if (grip.hasPointerCapture(e.pointerId)) applyWidth(clampWidth(app.getBoundingClientRect().right - e.clientX));
+  });
+  grip.addEventListener("pointerup", (e) => {
+    grip.releasePointerCapture(e.pointerId);
+    app.classList.remove("resizing");
+    // a click without a drag set no width, and saves none
+    writeWidth(Number.parseInt(app.style.getPropertyValue("--threads-w"), 10) || null);
+  });
+  grip.addEventListener("dblclick", () => {
+    applyWidth(null);
+    writeWidth(null);
+  });
+}
 
 function connect() {
   const source = new EventSource(`/runs/${runId}/stream`);
@@ -2615,8 +3100,13 @@ function connect() {
   source.addEventListener("file", (e) => onFile(JSON.parse(e.data)));
   source.addEventListener("agent", (e) => applyAgent(JSON.parse(e.data)));
   source.addEventListener("comments", (e) => applyComments(JSON.parse(e.data)));
-  source.addEventListener("steps", (e) => applySteps(JSON.parse(e.data)));
+  source.addEventListener("steps", (e) => {
+    applySteps(JSON.parse(e.data));
+    void findPullRequests();
+  });
   source.addEventListener("summary", (e) => applySummary(JSON.parse(e.data)));
+  // the Sessions tab keeps its own state, so its summaries reach it as an event on its pane
+  source.addEventListener("sessions", (e) => $("#sessionsPane").dispatchEvent(new CustomEvent("sessions", { detail: JSON.parse(e.data) })));
 }
 
 async function load() {
@@ -2627,6 +3117,7 @@ async function load() {
     return;
   }
   await applyFiles(await res.json());
+  void findPullRequests();
   connect();
 }
 

@@ -20,10 +20,20 @@ export {
   commentRepliedEvent,
   commentsAddedEvent,
   deliveryMessage,
+  type ImportedComment,
+  ImportedCommentSchema,
   isOpen,
+  questionMessage,
+  type RunState,
 } from "./comments.ts";
 export { resolveTiers, uniqueNames } from "./config.ts";
-export { AgentModeSchema, isRunLive, pickTierModel } from "./contracts.ts";
+export {
+  AgentModeSchema,
+  isRunLive,
+  type PullRequestCommits,
+  PullRequestCommitsSchema,
+  pickTierModel,
+} from "./contracts.ts";
 export { checkSqliteVersion, sqliteVersion } from "./db.ts";
 export {
   homeEnvPath,
@@ -41,6 +51,8 @@ export {
   type CommentDraft,
   CommentDraftSchema,
   CommentFieldsSchema,
+  type CommentPlace,
+  CommentPlaceSchema,
   CommentStatusSchema,
   type DoneStatus,
   DoneStatusSchema,
@@ -67,18 +79,21 @@ export {
   parsePolicyFlags,
   resolvePolicies,
 } from "./policies.ts";
-export { devPluginDir, isCompiled, prependPath, selfArgv, writeShim } from "./process.ts";
+export { devCheckout, isCompiled, prependPath, selfArgv, writeShim } from "./process.ts";
 export {
+  devPluginDir,
   findProjectConflict,
   folderSlug,
   type Project,
   ProjectSchema,
   type RunDraft,
   RunDraftSchema,
+  workflowSessions,
 } from "./registry.ts";
 export type {
   Appended,
   AppendInput,
+  CommentAuthor,
   EventDraft,
   GitHubSignIn,
   ImportedRun,
@@ -87,6 +102,7 @@ export type {
   IRunRepository,
   IStorage,
   IUserRepository,
+  StoredDraft,
   UserAccount,
 } from "./repositories.ts";
 export { belongsTo } from "./runs.ts";
@@ -94,6 +110,7 @@ export type {
   ISessionStore,
   SessionDetail,
   SessionLog,
+  SessionMatch,
   SessionRowsInput,
   SessionSummary,
 } from "./session-store.ts";
@@ -108,10 +125,12 @@ export {
   readGit,
   syncState,
 } from "./state.ts";
+export { messageText } from "./storage/session-logs.ts";
 export {
   memorySessionStore,
   memoryStorage,
   openSessionStore,
+  openSessionStoreReadOnly,
   openStorage,
   useStorage,
   withStorage,
@@ -126,5 +145,12 @@ export {
   type TriggerDraft,
   TriggerSchema,
 } from "./triggers.ts";
-export { type Accounts, type ApiToken, type User, type UserEntry, UserSchema } from "./users.ts";
+export {
+  type Accounts,
+  type ApiToken,
+  personEnv,
+  type User,
+  type UserEntry,
+  UserSchema,
+} from "./users.ts";
 export { VERSION } from "./version.ts";

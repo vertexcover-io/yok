@@ -1,11 +1,16 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SESSION_MIGRATIONS } from "./db.ts";
+import { openDatabase, SESSION_MIGRATIONS } from "./db.ts";
 import type { ISessionStore, SessionRowsInput } from "./session-store.ts";
-import { memorySessionStore, openSessionStore, openStorage } from "./storage.ts";
+import {
+  memorySessionStore,
+  openSessionStore,
+  openSessionStoreReadOnly,
+  openStorage,
+} from "./storage.ts";
 
 const homes: string[] = [];
 const freshHome = (): string => {
@@ -212,6 +217,25 @@ describe("session store", () => {
     ]);
   });
 
+  test("SC1: each save raises the session's revision by one, a save that only adds a call's token count included, while end and reopen leave it", async () => {
+    const store = memorySessionStore();
+    await link(store);
+    const revision = async () => (await store.listForRun("r1"))[0]?.revision;
+    expect(await revision()).toBe(0);
+
+    const rows = sessionRows();
+    const uncounted = { ...rows, responses: rows.responses.map(({ tokens: _, ...r }) => r) };
+    await store.save("s1", uncounted, "C1");
+    expect(await revision()).toBe(1);
+    await store.save("s1", rows, "C2");
+    expect(await revision()).toBe(2);
+    expect((await store.readLog("r1", "s1"))?.responses[0]?.tokens).toEqual(tokens(3));
+
+    await store.end("s1");
+    await store.reopen("s1");
+    expect(await revision()).toBe(2);
+  });
+
   test("SC7: 500 entries saved at once all read back, and a batch with one bad row stores none of its rows and keeps the cursor", async () => {
     const store = memorySessionStore();
     await link(store);
@@ -362,6 +386,30 @@ describe("sessions.db", () => {
     expect(await Bun.file(join(third, "sessions.db")).exists()).toBe(false);
   });
 
+  test("SC2: a sessions.db written before the revision column opens with its session at revision 0 and every other field kept", async () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const old = openDatabase(join(home, "sessions.db"), SESSION_MIGRATIONS.slice(0, 1));
+    old.run(
+      "INSERT INTO sessions (session_id, run_id, agent, status, title, last_message_at, created_at) VALUES ('s1', 'r1', 'claude', 'ended', 'Old', ?, ?)",
+      [at(4), at(1)],
+    );
+    old.close();
+
+    const store = openSessionStore(home);
+    const [session] = await store.listForRun("r1");
+    await store.close();
+    expect(session).toMatchObject({
+      id: "s1",
+      agent: "claude",
+      status: "ended",
+      title: "Old",
+      lastMessageAt: at(4),
+      createdAt: at(1),
+      revision: 0,
+    });
+  });
+
   test("SC10: the schema refuses an unknown agent, status, entry type or role", async () => {
     const home = freshHome();
     await openSessionStore(home).close();
@@ -383,5 +431,69 @@ describe("sessions.db", () => {
     expect(() => insertEntry("message", "assistant")).toThrow("session_entries_role");
     insertEntry("message", "harness");
     db.close();
+  });
+});
+
+describe("read-only sessions.db", () => {
+  const message = (n: number, value: string) => ({
+    ...entry(n, `m${n}`),
+    content: { type: "text", value },
+  });
+  const say = (entries: readonly ReturnType<typeof message>[]): SessionRowsInput => ({
+    ...nothing,
+    log: {},
+    entries,
+  });
+
+  test("SC9505: a missing sessions.db opens as null and stays missing", () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    expect(openSessionStoreReadOnly(home)).toBeNull();
+    expect(existsSync(join(home, "sessions.db"))).toBe(false);
+  });
+
+  test("SC9505: search finds the run's literal words only, honours its limit after skipping reasoning and the JSON wrapper; the store refuses writes and changes nothing", async () => {
+    const home = freshHome();
+    const writer = openSessionStore(home);
+    await link(writer, "s1", "r-7");
+    await writer.save(
+      "s1",
+      say([
+        message(1, "50%_off price"),
+        message(2, "50Xoff"),
+        message(3, "intro\na Value here"),
+        { ...message(4, ""), content: { type: "reasoning", value: "the text it thought" } },
+        message(5, "the text it wrote"),
+      ]),
+      "C",
+    );
+    await link(writer, "s9", "r-8");
+    await writer.save("s9", say([{ ...message(1, "50%_off"), id: "other" }]), "C");
+    await writer.close();
+    const pragmas = () => {
+      const db = new Database(join(home, "sessions.db"), { readonly: true });
+      const values = ["user_version", "journal_mode"].map((name) =>
+        db.query(`PRAGMA ${name}`).get(),
+      );
+      db.close();
+      return values;
+    };
+    const before = pragmas();
+
+    const store = openSessionStoreReadOnly(home);
+    if (store === null) throw new Error("expected a store");
+    expect(await store.search("r-7", "50%_off", 10)).toEqual([
+      { sessionId: "s1", at: at(1), role: "user", line: "50%_off price" },
+    ]);
+    expect(await store.search("r-7", "value", 10)).toEqual([
+      { sessionId: "s1", at: at(3), role: "user", line: "a Value here" },
+    ]);
+    expect(await store.search("r-7", "50", 1)).toHaveLength(1);
+    expect(await store.search("r-7", "text", 1)).toEqual([
+      { sessionId: "s1", at: at(5), role: "user", line: "the text it wrote" },
+    ]);
+    expect(store.linkLog({ id: "s2", runId: "r-7", agent: "claude" })).rejects.toThrow("readonly");
+    await store.close();
+    expect(pragmas()).toEqual(before);
   });
 });

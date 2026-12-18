@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0bfa4ff5-e8a8-4910-848e-fbb25811016e",
+  "id": "52a10652-d4c6-492b-88af-d25680cab46e",
   "prevId": "739f1332-33e1-47e0-b053-3cc46da0fa95",
   "tables": {
     "api_tokens": {
@@ -81,6 +81,13 @@
     "artifacts": {
       "name": "artifacts",
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
         "run_id": {
           "name": "run_id",
           "type": "text",
@@ -92,21 +99,21 @@
           "name": "node_run_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "type": {
           "name": "type",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "name": {
           "name": "name",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "path": {
@@ -131,7 +138,18 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "artifacts_step_unique": {
+          "name": "artifacts_step_unique",
+          "columns": [
+            "run_id",
+            "node_run_id",
+            "type",
+            "name"
+          ],
+          "isUnique": true
+        }
+      },
       "foreignKeys": {
         "artifacts_run_id_runs_id_fk": {
           "name": "artifacts_run_id_runs_id_fk",
@@ -147,17 +165,7 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "artifacts_run_id_node_run_id_type_name_pk": {
-          "columns": [
-            "run_id",
-            "node_run_id",
-            "type",
-            "name"
-          ],
-          "name": "artifacts_run_id_node_run_id_type_name_pk"
-        }
-      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {
         "artifacts_path_or_url": {
@@ -169,13 +177,6 @@
     "audit_metrics": {
       "name": "audit_metrics",
       "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
         "audit_run_id": {
           "name": "audit_run_id",
           "type": "text",
@@ -197,25 +198,11 @@
           "notNull": true,
           "autoincrement": false
         },
-        "workflow": {
-          "name": "workflow",
+        "scope": {
+          "name": "scope",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "stage": {
-          "name": "stage",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "value": {
-          "name": "value",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "status": {
@@ -232,34 +219,29 @@
           "notNull": false,
           "autoincrement": false
         },
-        "details": {
-          "name": "details",
-          "type": "text",
+        "value": {
+          "name": "value",
+          "type": "real",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
         },
-        "created_at": {
-          "name": "created_at",
+        "how": {
+          "name": "how",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         }
       },
-      "indexes": {
-        "audit_metrics_audit_run_id_repo_metric_workflow_stage_unique": {
-          "name": "audit_metrics_audit_run_id_repo_metric_workflow_stage_unique",
-          "columns": [
-            "audit_run_id",
-            "repo",
-            "metric",
-            "workflow",
-            "stage"
-          ],
-          "isUnique": true
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "audit_metrics_audit_run_id_audit_runs_id_fk": {
           "name": "audit_metrics_audit_run_id_audit_runs_id_fk",
@@ -275,12 +257,22 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "audit_metrics_audit_run_id_repo_metric_scope_pk": {
+          "columns": [
+            "audit_run_id",
+            "repo",
+            "metric",
+            "scope"
+          ],
+          "name": "audit_metrics_audit_run_id_repo_metric_scope_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {
-        "audit_metrics_details_json": {
-          "name": "audit_metrics_details_json",
-          "value": "json_valid(\"audit_metrics\".\"details\")"
+        "audit_metrics_how_json": {
+          "name": "audit_metrics_how_json",
+          "value": "json_valid(\"audit_metrics\".\"how\")"
         }
       }
     },
@@ -518,13 +510,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "for_run": {
-          "name": "for_run",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
         "period_start": {
           "name": "period_start",
           "type": "text",
@@ -534,6 +519,13 @@
         },
         "period_end": {
           "name": "period_end",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "commits": {
+          "name": "commits",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -569,14 +561,13 @@
           ],
           "isUnique": true
         },
-        "audit_runs_project_audit_period_start_period_end_for_run_unique": {
-          "name": "audit_runs_project_audit_period_start_period_end_for_run_unique",
+        "audit_runs_project_audit_period_start_period_end_unique": {
+          "name": "audit_runs_project_audit_period_start_period_end_unique",
           "columns": [
             "project",
             "audit",
             "period_start",
-            "period_end",
-            "for_run"
+            "period_end"
           ],
           "isUnique": true
         }
@@ -611,7 +602,12 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
-      "checkConstraints": {}
+      "checkConstraints": {
+        "audit_runs_commits_json": {
+          "name": "audit_runs_commits_json",
+          "value": "json_valid(\"audit_runs\".\"commits\")"
+        }
+      }
     },
     "comments": {
       "name": "comments",
@@ -630,11 +626,26 @@
           "notNull": true,
           "autoincrement": false
         },
-        "file": {
-          "name": "file",
+        "artifact_id": {
+          "name": "artifact_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "audience": {
+          "name": "audience",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false,
+          "default": "'agent'"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "kind": {
@@ -702,6 +713,19 @@
           "tableTo": "runs",
           "columnsFrom": [
             "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "comments_artifact_id_artifacts_id_fk": {
+          "name": "comments_artifact_id_artifacts_id_fk",
+          "tableFrom": "comments",
+          "tableTo": "artifacts",
+          "columnsFrom": [
+            "artifact_id"
           ],
           "columnsTo": [
             "id"

@@ -60,8 +60,8 @@ describe("schema checks", () => {
       );
     const insertArtifact = (name: string, path: string | null, url: string | null) =>
       db.run(
-        "INSERT INTO artifacts (run_id, node_run_id, type, name, path, url, created_at) VALUES ('r-1', 'n-1', 'plan', ?, ?, ?, ?)",
-        [name, path, url, at],
+        "INSERT INTO artifacts (id, run_id, node_run_id, type, name, path, url, created_at) VALUES (?, 'r-1', 'n-1', 'plan', ?, ?, ?, ?)",
+        [`a-${name}`, name, path, url, at],
       );
     const insertAccount = (userId: string, providerId: string) =>
       db.run(
@@ -71,7 +71,7 @@ describe("schema checks", () => {
     return { db, insertRun, insertArtifact, insertAccount };
   };
 
-  test("SC112: the schema refuses non-JSON inputs, an artifact with both or neither of path and url, an account for a missing user and a second owner of one account", () => {
+  test("SC112: the schema refuses non-JSON inputs, an artifact with both or neither of path and url or with non-JSON metadata, an account for a missing user and a second owner of one account", () => {
     const { db, insertRun, insertArtifact, insertAccount } = seeded();
     expect(() => insertRun("r-bad", "not json")).toThrow("runs_inputs_json");
     insertRun("r-1", "{}");
@@ -79,6 +79,10 @@ describe("schema checks", () => {
     expect(() => insertArtifact("neither", null, null)).toThrow("artifacts_path_or_url");
     insertArtifact("file", "plan.md", null);
     expect(db.query("SELECT name FROM artifacts").all()).toEqual([{ name: "file" }]);
+    const setMetadata = (metadata: string) =>
+      db.run("UPDATE artifacts SET metadata = ? WHERE name = 'file'", [metadata]);
+    expect(() => setMetadata("not json")).toThrow("artifacts_metadata_json");
+    setMetadata('{"head":"b"}');
     expect(() => insertAccount("u_missing", "U7")).toThrow("FOREIGN KEY");
     db.run(
       "INSERT INTO users (id, name, email, created_at, updated_at) VALUES ('u_2', 'A', '', 'x', 'x')",

@@ -11,6 +11,8 @@ import { yokHome } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
 import { findConfigRoot, loadRunConfig, pickRun } from "./runs.ts";
 
+const CommitShaSchema = z.string().regex(/^[0-9a-f]{40}$/);
+
 // One pull request as every yok step sees it, on either host.
 export const PullRequestSchema = z.strictObject({
   // OWNER/NAME on GitHub, WORKSPACE/SLUG on Bitbucket
@@ -24,13 +26,18 @@ export const PullRequestSchema = z.strictObject({
   branch: NonEmptyStringSchema,
   base: NonEmptyStringSchema,
   // the head commit, full length
-  head: z.string().regex(/^[0-9a-f]{40}$/),
+  head: CommitShaSchema,
   draft: z.boolean(),
   fromFork: z.boolean(),
+  // who opened it, on GitHub; absent on Bitbucket and for a deleted account
+  author: z.string().optional(),
 });
 export type PullRequest = z.infer<typeof PullRequestSchema>;
 
 export const PRCommentSchema = z.strictObject({
+  // GitHub: a review-thread comment's database id, which a reply names, or a conversation
+  // comment's or review's node id. Bitbucket: the comment's id.
+  id: NonEmptyStringSchema,
   author: z.string(),
   // may set a run's work: a GitHub owner, member or collaborator, or a Bitbucket workspace member
   trusted: z.boolean(),
@@ -38,14 +45,26 @@ export const PRCommentSchema = z.strictObject({
   byYok: z.boolean(),
   body: z.string(),
   url: z.string(),
+  createdAt: z.iso.datetime({ offset: true }),
 });
 export type PRComment = z.infer<typeof PRCommentSchema>;
 
 export const PRDiscussionSchema = z.strictObject({
   threads: z.array(
     z.strictObject({
+      // GitHub's node id, which resolving names
+      id: NonEmptyStringSchema,
       path: z.string(),
+      // the line on GitHub's current head; null once GitHub takes the thread off it
       line: z.number().int().nullable(),
+      // first and last line in originalCommit: startLine is null on one line, both on a whole file
+      startLine: z.number().int().nullable(),
+      originalLine: z.number().int().nullable(),
+      side: z.enum(["old", "new"]),
+      onFile: z.boolean(),
+      // the commit the thread was made on, and GitHub's hunk there ending at its last line
+      originalCommit: z.string(),
+      diffHunk: z.string(),
       outdated: z.boolean(),
       resolved: z.boolean(),
       comments: z.array(PRCommentSchema),
@@ -55,6 +74,7 @@ export const PRDiscussionSchema = z.strictObject({
   reviews: z.array(PRCommentSchema.omit({ url: true }).extend({ state: z.string() })),
 });
 export type PRDiscussion = z.infer<typeof PRDiscussionSchema>;
+type PRThread = PRDiscussion["threads"][number];
 
 export type OpenRequest = Readonly<{
   branch: string;
@@ -66,8 +86,22 @@ export type OpenRequest = Readonly<{
 export type Opened = Readonly<{ action: "created" | "updated"; pr: PullRequest }>;
 export type PrEdit = Readonly<{ title?: string | undefined; body?: string | undefined }>;
 
-// Every comment yok posts starts with this, on both hosts. yok posts under the person's own
-// login, so readers see who wrote it and triage leaves yok's own replies out by it.
+// A review thread to start on lines startLine..line of one side, or on the whole file when line
+// is null. commit is the head the person was shown, which may be older than the PR's head now.
+export const NewThreadSchema = z.strictObject({
+  path: NonEmptyStringSchema,
+  commit: CommitShaSchema,
+  side: z.enum(["old", "new"]),
+  // null for a single line
+  startLine: z.number().int().positive().nullable(),
+  line: z.number().int().positive().nullable(),
+  body: z.string().trim().min(1),
+});
+export type NewThread = z.infer<typeof NewThreadSchema>;
+
+// Every comment yok's agents post starts with this, on both hosts; words a person types on the
+// PR tab go out as typed. Every post goes out under a person's own login, so readers see who
+// wrote it and triage leaves yok's own replies out by it.
 export const YOK_PREFIX = "[yok]: ";
 
 // PR is a pull request's number in origin's repo, or its URL on the project's host.
@@ -84,6 +118,15 @@ export interface IPullRequests {
   comment(pr: string, body: string, replyTo?: string): Promise<Result<string>>;
   // every review thread, conversation comment and review, resolved ones included
   discussion(pr: string): Promise<Result<PRDiscussion>>;
+  // The next three post a person's words as typed, with no YOK_PREFIX, and give the new comment.
+  // GitHub refusing a file thread (thread.line null) gets a conversation comment naming the file.
+  startThread(pr: string, thread: NewThread): Promise<Result<PRComment>>;
+  // into the review thread whose first comment is commentId
+  reply(pr: string, commentId: string, body: string): Promise<Result<PRComment>>;
+  // a conversation comment on the whole pull request
+  post(pr: string, body: string): Promise<Result<PRComment>>;
+  // threadId is the review thread's GraphQL node id
+  setResolved(threadId: string, resolved: boolean): Promise<Result<void>>;
 }
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -157,7 +200,7 @@ const exitCodeOf = async (
 // ---- GitHub, through gh
 
 const GH_FIELDS =
-  "number,url,state,title,body,headRefName,baseRefName,headRefOid,isDraft,isCrossRepository";
+  "number,url,state,title,body,headRefName,baseRefName,headRefOid,isDraft,isCrossRepository,author";
 const GH_STATES = { OPEN: "open", MERGED: "merged", CLOSED: "closed" } as const;
 const GITHUB_REPO = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+/;
 // A review-thread comment's link. A conversation comment or a review summary cannot take a reply.
@@ -176,6 +219,7 @@ const GhPullRequestSchema = z.looseObject({
   headRefOid: z.string(),
   isDraft: z.boolean(),
   isCrossRepository: z.boolean(),
+  author: z.looseObject({ login: z.string() }).nullish(),
 });
 
 const fromGh = (value: unknown): PullRequest => {
@@ -192,6 +236,7 @@ const fromGh = (value: unknown): PullRequest => {
     head: pr.headRefOid,
     draft: pr.isDraft,
     fromFork: pr.isCrossRepository,
+    ...(pr.author ? { author: pr.author.login } : {}),
   });
 };
 
@@ -200,10 +245,19 @@ const GhCommentSchema = z.looseObject({
   authorAssociation: z.string().optional(),
   body: z.string(),
   url: z.string(),
+  createdAt: z.string(),
 });
+type GhComment = z.infer<typeof GhCommentSchema>;
 const GhConversationSchema = z.looseObject({
-  comments: z.array(GhCommentSchema),
-  reviews: z.array(GhCommentSchema.omit({ url: true }).extend({ state: z.string() })),
+  comments: z.array(GhCommentSchema.extend({ id: z.string() })),
+  // submittedAt is null on the reader's own review, not yet submitted
+  reviews: z.array(
+    GhCommentSchema.omit({ url: true, createdAt: true }).extend({
+      id: z.string(),
+      state: z.string(),
+      submittedAt: z.string().nullable(),
+    }),
+  ),
 });
 const GhThreadsReplySchema = z.looseObject({
   data: z.looseObject({
@@ -213,13 +267,25 @@ const GhThreadsReplySchema = z.looseObject({
           pageInfo: z.looseObject({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
           nodes: z.array(
             z.looseObject({
+              id: z.string(),
               isResolved: z.boolean(),
               isOutdated: z.boolean(),
               path: z.string(),
               line: z.number().int().nullable(),
+              originalStartLine: z.number().int().nullable(),
+              originalLine: z.number().int().nullable(),
+              diffSide: z.enum(["LEFT", "RIGHT"]),
+              subjectType: z.enum(["LINE", "FILE"]),
               comments: z.looseObject({
                 pageInfo: z.looseObject({ hasNextPage: z.boolean() }),
-                nodes: z.array(GhCommentSchema),
+                // GitHub keeps the commit and hunk on each comment; a thread's are its first one's
+                nodes: z.array(
+                  GhCommentSchema.extend({
+                    databaseId: z.number().int(),
+                    originalCommit: z.looseObject({ oid: z.string() }),
+                    diffHunk: z.string(),
+                  }),
+                ),
               }),
             }),
           ),
@@ -235,10 +301,13 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $af
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          isResolved isOutdated path line
+          id isResolved isOutdated path line originalStartLine originalLine diffSide subjectType
           comments(first: 100) {
             pageInfo { hasNextPage }
-            nodes { author { login } authorAssociation body url }
+            nodes {
+              databaseId author { login } authorAssociation body url createdAt
+              originalCommit { oid } diffHunk
+            }
           }
         }
       }
@@ -246,13 +315,44 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $af
   }
 }`;
 
-const ghComment = (item: z.infer<typeof GhCommentSchema>): PRComment => ({
+const ghComment = (item: GhComment, id: string): PRComment => ({
+  id,
   author: item.author?.login ?? "ghost",
   trusted: GITHUB_WRITERS.has(item.authorAssociation ?? ""),
   byYok: item.body.startsWith(YOK_PREFIX),
   body: item.body,
   url: item.url,
+  createdAt: item.createdAt,
 });
+
+const GH_SIDES = { old: "LEFT", new: "RIGHT" } as const;
+
+// What GitHub's REST API answers for a comment it has just stored.
+const GhPostedSchema = z.looseObject({
+  id: z.number().int(),
+  node_id: z.string(),
+  user: z.looseObject({ login: z.string() }).nullable(),
+  author_association: z.string().optional(),
+  body: z.string(),
+  html_url: z.string(),
+  created_at: z.string(),
+});
+
+// A review-thread comment goes by its database id, which replies name; a conversation comment by
+// its node id, as discussion() reads it, so the run's log matches the two.
+const parsePosted = (reply: string, by: "id" | "node_id"): PRComment => {
+  const posted = GhPostedSchema.parse(JSON.parse(reply));
+  return ghComment(
+    {
+      author: posted.user,
+      authorAssociation: posted.author_association,
+      body: posted.body,
+      url: posted.html_url,
+      createdAt: posted.created_at,
+    },
+    String(posted[by]),
+  );
+};
 
 // gh reads a body from a file, so no length limit or shell quoting touches the text.
 const withBodyFile = async <T>(body: string, work: (file: string) => Promise<T>): Promise<T> => {
@@ -338,6 +438,55 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
       const path = `repos/${repo}/pulls/${number}/comments/${id}/replies`;
       return (await gh(["api", path, "-F", `body=@${file}`, "--jq", ".html_url"])).trim();
     });
+  // gh api reads the body from its file and, given fields, sends a POST; -F sends a number and
+  // -f a plain string, so a path starting with @ is never read as a file.
+  const postComment = async (
+    path: string,
+    body: string,
+    fields: readonly string[],
+  ): Promise<string> =>
+    withBodyFile(body, (file) => gh(["api", path, "-F", `body=@${file}`, ...fields]));
+  // An issue comment, since gh pr comment prints only a link and the log needs GitHub's id.
+  const post = async (pr: string, body: string): Promise<PRComment> => {
+    const { repo, number } = await view(pr);
+    return parsePosted(
+      await postComment(`repos/${repo}/issues/${number}/comments`, body, []),
+      "node_id",
+    );
+  };
+  const reply = async (pr: string, commentId: string, body: string): Promise<PRComment> => {
+    const { repo, number } = await view(pr);
+    const path = `repos/${repo}/pulls/${number}/comments/${commentId}/replies`;
+    return parsePosted(await postComment(path, body, []), "id");
+  };
+  // GitHub refuses a file comment on some files with a validation error; the words then go to the
+  // conversation. Any other failure may come after GitHub stored the thread, so it is not retried.
+  const startThread = async (pr: string, thread: NewThread): Promise<PRComment> => {
+    const { repo, number } = await view(pr);
+    const path = `repos/${repo}/pulls/${number}/comments`;
+    const place = ["-f", `commit_id=${thread.commit}`, "-f", `path=${thread.path}`];
+    if (thread.line === null) {
+      return postComment(path, thread.body, [...place, "-f", "subject_type=file"]).then(
+        (posted) => parsePosted(posted, "id"),
+        (error: unknown) => {
+          if (!(error instanceof Error && error.message.includes("(HTTP 422)"))) throw error;
+          return post(pr, `On \`${thread.path}\`:\n\n${thread.body}`);
+        },
+      );
+    }
+    const side = GH_SIDES[thread.side];
+    const range =
+      thread.startLine === null
+        ? []
+        : ["-F", `start_line=${thread.startLine}`, "-f", `start_side=${side}`];
+    const lines = ["-F", `line=${thread.line}`, "-f", `side=${side}`, ...range];
+    return parsePosted(await postComment(path, thread.body, [...place, ...lines]), "id");
+  };
+  const setResolved = async (threadId: string, resolved: boolean): Promise<void> => {
+    const mutation = resolved ? "resolveReviewThread" : "unresolveReviewThread";
+    const query = `mutation($id: ID!) { ${mutation}(input: { threadId: $id }) { thread { isResolved } } }`;
+    await gh(["api", "graphql", "-f", `query=${query}`, "-f", `id=${threadId}`]);
+  };
   // Every review thread, page by page: resolved threads fill pages too, so one page misses open ones.
   const readThreads = async ({ repo, number }: PullRequest): Promise<PRDiscussion["threads"]> => {
     const [owner, name] = repo.split("/");
@@ -354,13 +503,24 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
         throw new Error(`the review thread on ${long.path} has more comments than yok reads (100)`);
       }
       threads.push(
-        ...nodes.map((thread) => ({
-          path: thread.path,
-          line: thread.line,
-          outdated: thread.isOutdated,
-          resolved: thread.isResolved,
-          comments: thread.comments.nodes.map(ghComment),
-        })),
+        ...nodes.map(
+          ({ comments, ...thread }): PRThread => ({
+            id: thread.id,
+            path: thread.path,
+            line: thread.line,
+            startLine: thread.originalStartLine,
+            originalLine: thread.originalLine,
+            side: thread.diffSide === "LEFT" ? "old" : "new",
+            onFile: thread.subjectType === "FILE",
+            originalCommit: comments.nodes[0]?.originalCommit.oid ?? "",
+            diffHunk: comments.nodes[0]?.diffHunk ?? "",
+            outdated: thread.isOutdated,
+            resolved: thread.isResolved,
+            comments: comments.nodes.map((comment) =>
+              ghComment(comment, String(comment.databaseId)),
+            ),
+          }),
+        ),
       );
       if (!pageInfo.hasNextPage || pageInfo.endCursor === null) return threads;
       after = pageInfo.endCursor;
@@ -372,10 +532,14 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     const { comments, reviews } = GhConversationSchema.parse(JSON.parse(read));
     return {
       threads: await readThreads(viewed),
-      comments: comments.map(ghComment),
-      reviews: reviews.map(({ state, ...review }) => {
-        const { url: _, ...comment } = ghComment({ ...review, url: "" });
-        return { ...comment, state };
+      comments: comments.map((comment) => ghComment(comment, comment.id)),
+      reviews: reviews.flatMap(({ id, state, submittedAt, ...review }) => {
+        if (submittedAt === null) return [];
+        const { url: _, ...comment } = ghComment(
+          { ...review, url: "", createdAt: submittedAt },
+          id,
+        );
+        return [{ ...comment, state }];
       }),
     };
   };
@@ -387,6 +551,10 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     view: (pr) => attempt(() => view(pr)),
     comment: (pr, body, replyTo) => attempt(() => comment(pr, body, replyTo)),
     discussion: (pr) => attempt(() => discussion(pr)),
+    startThread: (pr, thread) => attempt(() => startThread(pr, thread)),
+    reply: (pr, commentId, body) => attempt(() => reply(pr, commentId, body)),
+    post: (pr, body) => attempt(() => post(pr, body)),
+    setResolved: (threadId, resolved) => attempt(() => setResolved(threadId, resolved)),
   };
 };
 
@@ -529,6 +697,7 @@ const CommentLinkSchema = z.looseObject({
 const BbCommentSchema = CommentLinkSchema.extend({
   id: z.number().int(),
   content: z.looseObject({ raw: z.string() }),
+  created_on: z.string(),
   user: z
     .looseObject({ uuid: z.string(), display_name: z.string(), nickname: z.string().optional() })
     .nullish(),
@@ -545,6 +714,11 @@ const BbCommentSchema = CommentLinkSchema.extend({
   resolution: z.unknown().nullish(),
 });
 type BbComment = z.infer<typeof BbCommentSchema>;
+
+const notOnBitbucket = async <T>(): Promise<Result<T>> => ({
+  ok: false,
+  error: "not supported on Bitbucket: yok posts from the PR tab to GitHub only",
+});
 
 const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPullRequests => {
   const base = `/repositories/${repo.workspace}/${repo.slug}`;
@@ -696,24 +870,37 @@ const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPull
       return known;
     };
     const toComment = async (comment: BbComment): Promise<PRComment> => ({
+      id: String(comment.id),
       author: comment.user?.nickname ?? comment.user?.display_name ?? "ghost",
       trusted: comment.user == null ? false : await isMember(comment.user.uuid),
       byYok: comment.content.raw.startsWith(YOK_PREFIX),
       body: comment.content.raw,
       url: comment.links.html.href,
+      createdAt: comment.created_on,
     });
     const live = [...all].sort((a, b) => a.id - b.id).filter((comment) => comment.deleted !== true);
     const roots = all.filter(
       (comment) => comment.parent === undefined && comment.inline !== undefined,
     );
+    // Bitbucket gives no commit, hunk or line range: the PR tab, which reads them, is GitHub only.
     const threads = await Promise.all(
-      roots.map(async (root) => ({
-        path: root.inline?.path ?? "",
-        line: root.inline?.to ?? root.inline?.from ?? null,
-        outdated: root.inline?.outdated === true,
-        resolved: root.resolution != null,
-        comments: await Promise.all(live.filter((c) => rootOf(c).id === root.id).map(toComment)),
-      })),
+      roots.map(async (root): Promise<PRThread> => {
+        const line = root.inline?.to ?? root.inline?.from ?? null;
+        return {
+          id: String(root.id),
+          path: root.inline?.path ?? "",
+          line,
+          startLine: null,
+          originalLine: line,
+          side: "new",
+          onFile: false,
+          originalCommit: "",
+          diffHunk: "",
+          outdated: root.inline?.outdated === true,
+          resolved: root.resolution != null,
+          comments: await Promise.all(live.filter((c) => rootOf(c).id === root.id).map(toComment)),
+        };
+      }),
     );
     const comments = await Promise.all(
       live.filter((comment) => rootOf(comment).inline === undefined).map(toComment),
@@ -728,6 +915,10 @@ const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPull
     view: (pr) => attempt(() => view(pr)),
     comment: (pr, body, replyTo) => attempt(() => comment(pr, body, replyTo)),
     discussion: (pr) => attempt(() => discussion(pr)),
+    startThread: notOnBitbucket,
+    reply: notOnBitbucket,
+    post: notOnBitbucket,
+    setResolved: notOnBitbucket,
   };
 };
 

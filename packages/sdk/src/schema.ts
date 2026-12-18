@@ -9,6 +9,7 @@ import {
   sqliteTable,
   text,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
 const createdAt = () => text("created_at").notNull();
@@ -138,22 +139,28 @@ export const events = sqliteTable(
 export const artifacts = sqliteTable(
   "artifacts",
   {
+    // "a" and 16 hex characters
+    id: text("id").primaryKey(),
     runId: text("run_id")
       .notNull()
       .references(() => runs.id, { onDelete: "cascade" }),
-    // the step that produced it
-    nodeRunId: text("node_run_id").notNull(),
-    type: text("type").notNull(),
-    name: text("name").notNull(),
+    // the step that produced it; all three null on the row a file's first comment made
+    nodeRunId: text("node_run_id"),
+    type: text("type"),
+    name: text("name"),
     // a file, relative to the run folder
     path: text("path"),
     // or a link, such as a pull request
     url: text("url"),
+    // written only by an artifact.updated event; a pull request's row holds the commits its PR tab
+    // diffs
+    metadata: json("metadata"),
     createdAt: createdAt(),
   },
   (t) => [
-    primaryKey({ columns: [t.runId, t.nodeRunId, t.type, t.name] }),
+    uniqueIndex("artifacts_step_unique").on(t.runId, t.nodeRunId, t.type, t.name),
     check("artifacts_path_or_url", sql`(${t.path} IS NULL) <> (${t.url} IS NULL)`),
+    check("artifacts_metadata_json", jsonValid(t.metadata)),
   ],
 );
 
@@ -164,7 +171,12 @@ export const comments = sqliteTable(
       .notNull()
       .references(() => runs.id, { onDelete: "cascade" }),
     id: text("id").notNull(),
-    file: text("file").notNull(),
+    // null for a comment on the whole run
+    artifactId: text("artifact_id").references(() => artifacts.id, { onDelete: "cascade" }),
+    // agent or team
+    audience: text("audience").notNull().default("agent"),
+    // who wrote it; null on a server with no sign-in
+    userId: text("user_id"),
     kind: text("kind").notNull(),
     text: text("text").notNull(),
     status: text("status").notNull(),

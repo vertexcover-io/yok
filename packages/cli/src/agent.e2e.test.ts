@@ -35,7 +35,7 @@ const openAgent = (agent: keyof typeof BIN_VARS, args: readonly string[]) => {
 };
 
 describe("yok claude|codex|pi", () => {
-  test("SC68: yok claude --resume abc --help opens Claude with a shim under YOK_HOME/shims first on PATH, the repo as --plugin-dir, the user's arguments, and its exit code", () => {
+  test("SC68: yok claude --resume abc --help opens Claude with a shim under YOK_HOME/shims first on PATH, a folder under YOK_HOME/plugin as --plugin-dir, the user's arguments, and its exit code", () => {
     const ran = openAgent("claude", ["--resume", "abc", "--help"]);
     expect(ran.code).toBe(3);
     expect(dirname(ran.firstPath)).toBe(join(ran.home, "shims"));
@@ -45,11 +45,12 @@ describe("yok claude|codex|pi", () => {
         enabledPlugins: { "yok@yok": false },
       }),
       "--plugin-dir",
-      realpathSync(REPO_ROOT),
+      expect.any(String),
       "--resume",
       "abc",
       "--help",
     ]);
+    expect(dirname(ran.argv[3] ?? "")).toBe(join(ran.home, "plugin"));
     const version = spawnSync(join(ran.firstPath, "yok"), ["--version"], { encoding: "utf8" });
     expect(version.stdout.trim()).toBe(String(SDK_VERSION));
   });
@@ -63,16 +64,19 @@ describe("yok claude|codex|pi", () => {
 
   test("SC3: yok pi --continue from source opens pi with the repo's extension and skills, the user's arguments, and no --approve", () => {
     const ran = openAgent("pi", ["--continue"]);
-    const repo = realpathSync(REPO_ROOT);
     expect(ran.code).toBe(3);
     expect(dirname(ran.firstPath)).toBe(join(ran.home, "shims"));
+    const extension = ran.argv[1] ?? "";
+    const pluginDir = dirname(dirname(extension));
+    expect(dirname(pluginDir)).toBe(join(ran.home, "plugin"));
     expect(ran.argv).toEqual([
       "--extension",
-      join(repo, "pi", "yok-extension.ts"),
+      join(pluginDir, "pi", "yok-extension.ts"),
       "--skill",
-      join(repo, "skills"),
+      join(pluginDir, "skills"),
       "--continue",
     ]);
+    expect(realpathSync(extension)).toBe(join(realpathSync(REPO_ROOT), "pi", "yok-extension.ts"));
     expect(ran.argv).not.toContain("--approve");
   });
 });

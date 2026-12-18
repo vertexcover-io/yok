@@ -1,3 +1,4 @@
+import { lstatSync, mkdirSync, readlinkSync, renameSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import * as z from "zod";
@@ -11,13 +12,63 @@ import {
   SlugSchema,
 } from "./contracts.ts";
 import { SavedPoliciesSchema } from "./policies.ts";
-import { isCompiled } from "./process.ts";
+import {
+  devCheckout,
+  isCompiled,
+  isDanglingLink,
+  removeDeadFolders,
+  shortHash,
+} from "./process.ts";
 
 // The release binary and yok-dev never share a home, so they never share a server.
 export const yokHome = (
   env: Readonly<Record<string, string | undefined>> = process.env,
   compiled: boolean = isCompiled,
 ): string => env.YOK_HOME ?? join(homedir(), compiled ? ".yok" : ".yok-dev");
+
+const PLUGIN_PARTS = [".claude-plugin", "skills", "pi"] as const;
+
+// Replaced through a temp link and a rename, so two processes repairing it at once never collide.
+const pointLink = (link: string, target: string): void => {
+  const current = lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()
+    ? readlinkSync(link)
+    : undefined;
+  if (current === target) return;
+  const temp = `${link}.${process.pid}`;
+  symlinkSync(target, temp);
+  renameSync(temp, link);
+};
+
+// When run from source, the folder Claude gets as --plugin-dir and pi loads its extension and skills
+// from. Claude's auto mode judges no write inside a plugin folder, so it is not the checkout, where
+// a run writes .yok/ and .worktrees/, but a folder under HOME/plugin linking back to the
+// checkout's plugin parts. Each checkout gets its own, as with shims, so one checkout's launch
+// never repoints another's session. Each call repairs the links, and removes the folders of
+// checkouts that are gone.
+export const devPluginDir = (home: string = yokHome()): string | undefined => {
+  const checkout = devCheckout();
+  if (checkout === undefined) return undefined;
+  const dir = join(home, "plugin", shortHash(checkout));
+  mkdirSync(dir, { recursive: true });
+  for (const part of PLUGIN_PARTS) pointLink(join(dir, part), join(checkout, part));
+  removeDeadFolders(join(home, "plugin"), dir, (other) => isDanglingLink(join(other, "skills")));
+  return dir;
+};
+
+// A session a run linked: one that did the run's steps, or a chat that answered questions once
+// the run had ended. No mode means workflow, as every session stored before modes reads.
+export const RunSessionSchema = SessionRefSchema.extend({
+  mode: z.enum(["workflow", "chat"]).optional(),
+});
+export type RunSession = z.infer<typeof RunSessionSchema>;
+
+export type SessionRef = z.infer<typeof SessionRefSchema>;
+
+// The sessions that did the run's steps, in the plain shape events and activeSessions hold.
+export const workflowSessions = (sessions: readonly RunSession[]): SessionRef[] =>
+  sessions
+    .filter((session) => session.mode !== "chat")
+    .map(({ agent, sessionId }) => ({ agent, sessionId }));
 
 export const WorkflowRunSchema = z.strictObject({
   id: NonEmptyStringSchema,
@@ -28,8 +79,8 @@ export const WorkflowRunSchema = z.strictObject({
   inputs: JsonObjectSchema,
   // read from the project's path; a stored run keeps no folder of its own
   cwd: NonEmptyStringSchema,
-  // The first is the session `yok run` launched.
-  sessions: z.array(SessionRefSchema),
+  // The first is the session `yok run` launched. A chat is linked after it, by the server.
+  sessions: z.array(RunSessionSchema),
   // Set by init; the run's folder is CWD/.yok/NAME.
   name: SlugSchema.nullable(),
   // tmux session the run's agent lives in; null until the server launches it
@@ -52,8 +103,6 @@ export const WorkflowRunSchema = z.strictObject({
   createdAt: z.iso.datetime(),
 });
 export type WorkflowRun = z.infer<typeof WorkflowRunSchema>;
-
-export type SessionRef = z.infer<typeof SessionRefSchema>;
 
 // What a run is stored as: the run minus cwd, which is read from its project.
 export const RunDraftSchema = WorkflowRunSchema.omit({ cwd: true });

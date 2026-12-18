@@ -190,6 +190,7 @@ export const claudeRunArgs = <T>(request: RunRequest<T>): string[] => [
   "json",
   ...(request.model !== undefined ? ["--model", request.model] : []),
   ...(request.effort !== undefined ? ["--effort", request.effort] : []),
+  ...(request.permissionMode !== undefined ? ["--permission-mode", request.permissionMode] : []),
   ...(request.systemPrompt !== undefined ? ["--append-system-prompt", request.systemPrompt] : []),
   ...(request.session?.mode === "resume" ? ["--resume", request.session.id] : []),
   ...(request.session?.mode === "fork" ? ["--resume", request.session.id, "--fork-session"] : []),

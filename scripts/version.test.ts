@@ -191,7 +191,8 @@ describe("the release script, run as a command", () => {
     versions.forEach(([, version]) => assert.equal(version, nextVersion(CURRENT_VERSION, "patch")))
     assert.equal(rootEntry(lock), rootBefore)
     assert.match(git("show", "--name-only", "--format=", "HEAD"), /^bun\.lock$/m)
-    execFileSync("bun", ["install"], { cwd: copy, stdio: "pipe" })
+    // The copy holds only the release files, so the root prepare script has nothing to build.
+    execFileSync("bun", ["install", "--ignore-scripts"], { cwd: copy, stdio: "pipe" })
     assert.equal(readFileSync(join(copy, "bun.lock"), "utf8"), lock)
   })
 })

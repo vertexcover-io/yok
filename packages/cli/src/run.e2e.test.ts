@@ -5,18 +5,21 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DoctorJsonSchema } from "@yok/core";
+import { loadConfigFile, type State, StateSchema, type WorkflowRun } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { readPort } from "@yok/server";
-import { savedRun, savedRuns, savedState } from "./test-runs.ts";
+import { savedRun, savedRuns, savedState, seedRuns } from "./test-runs.ts";
 
 const TIMEOUT_MS = 40_000;
 // Bun would load the repo's .env into the CLI, and from there the server and tmux, by itself.
@@ -1160,6 +1163,180 @@ describe("yok retry", () => {
   );
 });
 
+type SeededRun = Readonly<{
+  id: string;
+  name: string;
+  status: State["status"];
+  cwd: string;
+  project: string;
+}>;
+
+// The runs as yok run and init leave them, each one minute older than the one before it, so the
+// first is the newest. A running run has no terminal, so the server reports it gone.
+const seedListedRuns = (home: string, runs: readonly SeededRun[]): Promise<void> => {
+  const newest = Date.now();
+  const stored = runs.map((run, index) => {
+    const at = new Date(newest - index * 60_000).toISOString();
+    const record: WorkflowRun = {
+      id: run.id,
+      project: run.project,
+      workflow: "ok",
+      workflowPath: join(run.cwd, "ok.yaml"),
+      inputs: {},
+      cwd: run.cwd,
+      sessions: [],
+      name: run.name,
+      terminal: null,
+      config: null,
+      tiers: null,
+      createdAt: at,
+    };
+    const state = StateSchema.parse({
+      schemaVersion: 1,
+      lastEventSeq: 0,
+      runId: run.id,
+      runName: run.name,
+      runDir: join(run.cwd, ".yok", run.name),
+      version: "1",
+      workflow: { name: "ok", path: "artifacts/ok.yaml" },
+      input: {},
+      scope: null,
+      startedAt: at,
+      completedAt: run.status === "running" ? null : at,
+      status: run.status,
+      workspace: {
+        type: "mono",
+        path: run.cwd,
+        repositories: {
+          r: { path: run.cwd, git: { branch: "b", baseBranch: "main", startSha: "s" } },
+        },
+      },
+      nodeRuns: {},
+      activeSessions: [],
+      tiers: null,
+      eventHandlers: {},
+      subscribers: {},
+    });
+    return { record, state };
+  });
+  return seedRuns(
+    home,
+    stored.map(({ record }) => record),
+    Object.fromEntries(stored.map(({ record, state }) => [record.id, state])),
+  );
+};
+
+// Repo A with a completed, a cancelled, a gone and 9 failed runs; a linked worktree of A, its own
+// project, with a failed run newer than all of A's; repo B with a failed run newer than all of them.
+const seedCheckouts = async () => {
+  const a = makeRepo();
+  const b = makeRepo();
+  const worktree = join(realpathSync(mkdtempSync(join(tmpdir(), "yok-run-e2e-wt-"))), "a-wt");
+  execFileSync("git", ["worktree", "add", "-q", worktree], { cwd: a });
+  const base = makeEnv();
+  const { YOK_RUN_ID: _session, ...env } = base.env;
+  const inA = (id: string, name: string, status: State["status"]): SeededRun => ({
+    id,
+    name,
+    status,
+    cwd: a,
+    project: "a",
+  });
+  const failedInA = Array.from({ length: 9 }, (_, index) =>
+    inA(`r-failed-${index + 1}`, `failed-${index + 1}`, "failed"),
+  );
+  await seedListedRuns(base.home, [
+    { id: "r-b-failed", name: "b-failed", status: "failed", cwd: b, project: "b" },
+    { id: "r-wt-failed", name: "wt-failed", status: "failed", cwd: worktree, project: "a-wt" },
+    inA("r-completed", "done", "completed"),
+    inA("r-cancelled", "stopped", "cancelled"),
+    inA("r-gone", "lost", "running"),
+    ...failedInA,
+  ]);
+  return { a, env, home: base.home, fakeOut: base.fakeOut };
+};
+
+// The lines between the header row and the hint's blank line, each row's cells split apart.
+const listedRows = (stderr: string): readonly (readonly string[])[] =>
+  stderr
+    .split("\n")
+    .slice(3, -3)
+    .map((line) => line.trim().split(/\s{2,}/));
+
+describe("yok resume and yok retry with no run", () => {
+  test(
+    "SC6: yok resume with no run lists, id first under a header row, this checkout's 10 newest completed, cancelled, gone and failed runs, worktree included, on stderr with exit 1 and no launch",
+    async () => {
+      const { a, env, fakeOut } = await seedCheckouts();
+
+      const listed = yok(a, env, "resume");
+
+      expect(listed.stdout).toBe("");
+      expect(listed.code).toBe(1);
+      expect(listedRows(listed.stderr).map((row) => row.slice(0, 3))).toEqual([
+        ["r-wt-failed", "wt-failed", "failed"],
+        ["r-completed", "done", "completed"],
+        ["r-cancelled", "stopped", "cancelled"],
+        ["r-gone", "lost", "gone"],
+        ...[1, 2, 3, 4, 5, 6].map((n) => [`r-failed-${n}`, `failed-${n}`, "failed"]),
+      ]);
+      expect(listed.stderr).not.toContain("b-failed");
+      expect(readLines(fakeOut).filter(isLaunch)).toEqual([]);
+      stopServer(a, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC7: yok retry with no run lists only this checkout's failed runs, id first and each reading failed, ends with the --run-id hint, and in a repo with none prints only that there are none",
+    async () => {
+      const { a, env } = await seedCheckouts();
+      const c = makeRepo();
+
+      const listed = yok(a, env, "retry");
+
+      expect(listed.code).toBe(1);
+      expect(
+        listed.stderr
+          .split("\n")[2]
+          ?.trim()
+          .split(/\s{2,}/),
+      ).toEqual(["ID", "NAME", "STATUS", "WORKFLOW", "STARTED"]);
+      expect(listedRows(listed.stderr).map((row) => row.slice(0, 3))).toEqual([
+        ["r-wt-failed", "wt-failed", "failed"],
+        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`r-failed-${n}`, `failed-${n}`, "failed"]),
+      ]);
+      expect(listed.stderr).not.toContain("b-failed");
+      expect(listed.stderr.trimEnd().split("\n").at(-1)).toBe(
+        "Retry one with: yok-dev retry --run-id ID  (or: yok-dev retry NAME)",
+      );
+
+      const none = yok(c, env, "retry");
+
+      expect(none.code).toBe(1);
+      expect(none.stderr).toBe("no failed runs to retry in this repo\n");
+      stopServer(a, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC8: outside a git repo, yok resume with no run says it needs one and starts no server",
+    () => {
+      const folder = realpathSync(mkdtempSync(join(tmpdir(), "yok-run-e2e-nogit-")));
+      const base = makeEnv();
+      const { YOK_RUN_ID: _session, ...env } = base.env;
+
+      const refused = yok(folder, env, "resume");
+
+      expect(refused.stderr).toContain("not inside a git repo; run from one");
+      expect(refused.code).toBe(1);
+      expect(existsSync(join(base.home, "server.pid"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+});
+
 describe("server ownership", () => {
   // Stands in for another local user's process on the port in server.port, while this home's
   // server is down. It claims to be a current yok server with the given pid.
@@ -1637,6 +1814,130 @@ describe("yok --remote", () => {
     TIMEOUT_MS,
   );
 
+  // The query of the one GET /api/runs the CLI sent, as key and value pairs.
+  const runsQuery = (seen: readonly SeenRequest[]): Readonly<Record<string, string>> => {
+    const listed = routeCalls(seen)
+      .map(({ request }) => request)
+      .filter((request) => request !== "GET /api/me");
+    expect(listed).toEqual([expect.stringMatching(/^GET \/api\/runs\?/)]);
+    const search = (listed[0] ?? "").split("?")[1] ?? "";
+    return Object.fromEntries(new URLSearchParams(search));
+  };
+
+  test(
+    "SC9: with --remote and no run, yok resume and yok retry list the remote server's GET /runs on stderr, and an unknown project prints the server's error",
+    async () => {
+      const startedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+      const listedRun = (id: string, name: string, status: string, project: string) => ({
+        id,
+        name,
+        workflow: "task",
+        status,
+        startedAt,
+        cwd: `/srv/yok/projects/${project}`,
+        project,
+      });
+      const answers = {
+        "GET /api/me": () => Response.json({ user: null }),
+        "GET /api/runs": () =>
+          Response.json({
+            runs: [
+              listedRun("r-3f2a91c0", "add-rate-limiting", "failed", "web"),
+              listedRun("r-bb4bc8f8", "hello", "completed", "api"),
+            ],
+            total: 2,
+          }),
+      };
+
+      const everyServer = fakeRemote(answers);
+      const every = await remoteYok(everyServer.url, ["resume"]);
+      expect(runsQuery(everyServer.seen)).toEqual({
+        status: "completed,failed,cancelled,gone",
+        limit: "10",
+      });
+      expect(every.stderr).toContain(
+        "  r-3f2a91c0  add-rate-limiting  failed     web      task      2 hours ago",
+      );
+      expect(every.stderr).toContain(
+        "  r-bb4bc8f8  hello              completed  api      task      2 hours ago",
+      );
+      expect(every.stderr.trimEnd().split("\n").at(-1)).toBe(
+        "Resume one with: yok-dev resume --remote --run-id ID  (or: yok-dev resume --remote --project PROJECT NAME)",
+      );
+      expect(every.code).toBe(1);
+
+      const webServer = fakeRemote(answers);
+      const web = await remoteYok(webServer.url, ["retry", "--project", "web"]);
+      expect(runsQuery(webServer.seen)).toEqual({ status: "failed", limit: "10", project: "web" });
+      expect(web.stderr.trimEnd().split("\n").at(-1)).toBe(
+        "Retry one with: yok-dev retry --remote --run-id ID  (or: yok-dev retry --remote --project web NAME)",
+      );
+      expect(web.code).toBe(1);
+
+      const unknownServer = fakeRemote({
+        "GET /api/me": () => Response.json({ user: null }),
+        "GET /api/runs": () =>
+          Response.json(
+            { error: { code: "not-found", message: "no project named nope" } },
+            { status: 404 },
+          ),
+      });
+      const unknown = await remoteYok(unknownServer.url, ["resume", "--project", "nope"]);
+      expect(unknown.stderr).toContain("no project named nope");
+      expect(unknown.code).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9: on a gated remote server, yok retry with no run lists only the caller's runs and runs with no owner, the newest 10 of every match",
+    async () => {
+      const startedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+      const failedRun = (id: string, name: string, user: string | null) => ({
+        id,
+        name,
+        workflow: "task",
+        status: "failed",
+        startedAt,
+        cwd: "/srv/yok/projects/web",
+        project: "web",
+        startedBy:
+          user === null ? null : { user, name: user, login: user, githubId: null, email: null },
+      });
+      const theirs = Array.from({ length: 10 }, (_, index) =>
+        failedRun(`r-theirs-${index}`, `theirs-${index}`, "u-anita"),
+      );
+      const server = fakeRemote({
+        "GET /api/me": () =>
+          Response.json({
+            user: { id: "u-ritesh", name: "Ritesh", email: "ritesh@example.com", login: "ritesh" },
+          }),
+        "GET /api/runs": () =>
+          Response.json({
+            runs: [
+              ...theirs,
+              failedRun("r-mine", "mine", "u-ritesh"),
+              failedRun("r-unowned", "unowned", null),
+            ],
+            total: 12,
+          }),
+      });
+
+      const listed = await remoteYok(server.url, ["retry"]);
+
+      expect(runsQuery(server.seen)).toEqual({ status: "failed", all: "true" });
+      expect(listed.stderr).toContain(
+        "  r-mine     mine     failed  web      task      2 hours ago",
+      );
+      expect(listed.stderr).toContain(
+        "  r-unowned  unowned  failed  web      task      2 hours ago",
+      );
+      expect(listed.stderr).not.toContain("theirs-");
+      expect(listed.code).toBe(1);
+    },
+    TIMEOUT_MS,
+  );
+
   const WEB = { name: "web", status: "ready", path: "/srv/yok/projects/web" };
   test.each([
     {
@@ -1982,6 +2283,244 @@ describe("yok --remote beside a local server", () => {
       const launched = readLines(fakeOut).find(isLaunch)?.env as Record<string, string>;
       expect(Object.keys(launched)).not.toContain("YOK_SERVER_URL");
       expect(launched.YOK_SERVER_TOKEN).toBe("");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("yok init", () => {
+  const INIT = ["init", "--no-open", "--no-attach"] as const;
+
+  // A git repo holding only the given files, committed on main when there are any.
+  const makeInitRepo = (files: Readonly<Record<string, string>>): string => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-repo-")));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+    git("init", "-q", "-b", "main");
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    if (Object.keys(files).length === 0) return dir;
+    git("add", ".");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+    return dir;
+  };
+
+  const startedRunId = (stdout: string): string => stdout.trim().split("\n")[0] ?? "";
+
+  test(
+    "SC5: outside a git repository init says to run git init and leaves the folder empty",
+    () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-nogit-")));
+      cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+      const { env } = makeEnv();
+
+      const result = yok(dir, env, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("run git init");
+      expect(readdirSync(dir)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC6: with the claude binary missing, init prints the claude row and its fix and writes no file",
+    () => {
+      const repo = makeInitRepo({});
+      const { env } = makeEnv();
+      const missing = { ...env, YOK_CLAUDE_BIN: join(repo, "no-such-claude") };
+
+      const result = yok(repo, missing, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toMatch(/^claude: /m);
+      expect(result.stderr).toMatch(/^ {2}fix: /m);
+      expect(result.stderr).toContain("stopped before writing anything");
+      expect(existsSync(join(repo, "orchestrate.config.yaml"))).toBe(false);
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "with --agent codex and the codex binary missing, init prints the codex row and its fix and writes no file",
+    () => {
+      const repo = makeInitRepo({});
+      const { env } = makeEnv();
+      const missing = { ...env, YOK_CODEX_BIN: join(repo, "no-such-codex") };
+
+      const result = yok(repo, missing, ...INIT, "--agent", "codex");
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toMatch(/^codex: /m);
+      expect(result.stderr).not.toMatch(/^claude: /m);
+      expect(existsSync(join(repo, "orchestrate.config.yaml"))).toBe(false);
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "an --agent yok cannot run a workflow on is refused before any file is written",
+    () => {
+      const repo = makeInitRepo({});
+      const { env } = makeEnv();
+
+      const result = yok(repo, env, ...INIT, "--agent", "pi");
+
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("claude, codex");
+      expect(existsSync(join(repo, "orchestrate.config.yaml"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "with --agent codex, init starts the setup-codex run",
+    async () => {
+      const repo = makeInitRepo({});
+      const { env, home } = makeEnv();
+
+      const result = yok(repo, { ...env, YOK_CODEX_BIN: FAKE_AGENT }, ...INIT, "--agent", "codex");
+
+      // A machine without an optional tool gets its warning; anything else is an error.
+      const errors = result.stderr
+        .split("\n")
+        .filter((line) => line !== "" && !/^(warning: | {2}fix: )/.test(line));
+      expect(errors).toEqual([]);
+      expect(result.code).toBe(0);
+      expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup-codex");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "in a folder whose name cannot name a project, init says to pass --project and writes no file",
+    () => {
+      const parent = realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-name-")));
+      cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
+      const repo = join(parent, "123-app");
+      mkdirSync(repo);
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+      const { env } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("--project NAME");
+      expect(result.stderr).toContain("no file was changed");
+      expect(existsSync(join(repo, "orchestrate.config.yaml"))).toBe(false);
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a config file that is a symbolic link stops init before it writes through the link",
+    () => {
+      const repo = makeInitRepo({});
+      const outside = join(
+        realpathSync(mkdtempSync(join(tmpdir(), "yok-init-e2e-out-"))),
+        "x.yaml",
+      );
+      cleanups.push(() => rmSync(dirname(outside), { recursive: true, force: true }));
+      symlinkSync(outside, join(repo, "orchestrate.config.yaml"));
+      const { env } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("orchestrate.config.yaml: a symbolic link");
+      expect(existsSync(outside)).toBe(false);
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC7: a config that does not load, with no terminal to answer, stops init and changes no file",
+    () => {
+      const repo = makeInitRepo({ "orchestrate.config.yaml": "version: 3\n" });
+      const { env } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("orchestrate.config.yaml does not load");
+      expect(result.stderr).toContain("no file was changed");
+      expect(readFileSync(join(repo, "orchestrate.config.yaml"), "utf8")).toBe("version: 3\n");
+      expect(existsSync(join(repo, ".gitignore"))).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "in a new repo with no commit and no .gitignore, init creates .gitignore holding .yok/ and starts a setup run",
+    async () => {
+      const repo = makeInitRepo({});
+      const { env, home } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(0);
+      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe(".yok/\n.worktrees/\n");
+      const loaded = await loadConfigFile(repo);
+      expect(loaded.ok && loaded.value.config.workspace).toEqual({ layout: "mono" });
+      expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup");
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9: a config that loads starts the setup run with no question and is left byte for byte",
+    async () => {
+      const config = "version: 2\npackages:\n  app:\n    path: .\n";
+      const ignored = ".yok/\n.worktrees/\n";
+      const repo = makeInitRepo({ "orchestrate.config.yaml": config, ".gitignore": ignored });
+      const { env, home } = makeEnv();
+
+      const result = yok(repo, env, ...INIT);
+
+      expect(result.code).toBe(0);
+      expect(result.stderr).not.toContain("does not load");
+      expect((await savedRun(home, startedRunId(result.stdout)))?.workflow).toBe("setup");
+      expect(readFileSync(join(repo, "orchestrate.config.yaml"), "utf8")).toBe(config);
+      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe(ignored);
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC8: run from src/ in a new project, init writes the starter files at the root and starts a setup run",
+    async () => {
+      const repo = makeInitRepo({ ".gitignore": "node_modules" });
+      mkdirSync(join(repo, "src"));
+      const { env, home } = makeEnv();
+
+      const result = yok(join(repo, "src"), env, ...INIT);
+
+      expect(result.code).toBe(0);
+      const loaded = await loadConfigFile(repo);
+      expect(loaded.ok && loaded.value.config.workspace.baseBranch).toBe("main");
+      expect(readFileSync(join(repo, ".gitignore"), "utf8")).toBe(
+        "node_modules\n.yok/\n.worktrees/\n",
+      );
+      expect(spawnSync("git", ["check-ignore", "-q", ".yok/x"], { cwd: repo }).status).toBe(0);
+      expect(spawnSync("git", ["check-ignore", "-q", ".worktrees/x"], { cwd: repo }).status).toBe(
+        0,
+      );
+      expect(readdirSync(join(repo, "src"))).toEqual([]);
+      const runId = startedRunId(result.stdout);
+      expect(runId).toMatch(/^r-[0-9a-f]{8}$/);
+      expect(result.stdout).toContain("view: http");
+      expect((await savedRun(home, runId))?.workflow).toBe("setup");
 
       stopServer(repo, env);
     },
