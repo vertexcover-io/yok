@@ -291,7 +291,7 @@ A stage an audit run runs first because a metric reads its output through `needs
 The status of a metric row that has no value, with the reason why.
 
 **Run-end trigger**:
-A row in the triggers table, added by `yok trigger add AUDIT`, that starts its per-run audit once for each run of the audit's workflows that passes or fails after the row was added. An audit file's `trigger: { on: run-end }` only allows the row; without the row nothing starts.
+A row in the triggers table, added by `yok trigger add AUDIT`, that starts its per-run audit once for each run of the audit's workflows that passes or fails after the row was added. The row keeps the workflows the audit listed then: after editing them, run `yok trigger add` again, and only runs that end after that are audited. An audit file's `trigger: { on: run-end }` only allows the row; without the row nothing starts.
 
 ## Relationships
 
