@@ -6,10 +6,10 @@ import { join } from "node:path";
 import type { Check, IStorage, ITriggerRepository, LaunchOptions } from "@yok/sdk";
 import { createGit, fail, noopLogger, ok } from "@yok/sdk";
 import {
+  type CronTrigger,
   memorySessionStore,
   memoryStorage,
   type Trigger,
-  type TriggerDraft,
 } from "@yok/sdk/internal";
 import { createApi } from "./app.ts";
 import { fakeHost, fakePane, fakeProvider, seedState } from "./fake-host.ts";
@@ -123,9 +123,21 @@ const DIGEST = [
   "",
 ].join("\n");
 
-const saveOk = async (store: ITriggerRepository, draft: TriggerDraft): Promise<Trigger> => {
-  const result = await store.save(draft);
+// The stored triggers, every one a cron trigger in these tests.
+const listCron = async (store: ITriggerRepository): Promise<readonly CronTrigger[]> =>
+  (await store.list()).filter((trigger): trigger is CronTrigger => trigger.kind === "cron");
+
+// A project audit a run-end trigger can start.
+const NIGHTLY =
+  "name: nightly\ntype: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration]\n";
+
+const saveOk = async (
+  store: ITriggerRepository,
+  draft: Omit<CronTrigger, "id" | "createdAt" | "kind">,
+): Promise<CronTrigger> => {
+  const result = await store.save({ kind: "cron", ...draft });
   if (!result.ok) throw new Error(`clashes with ${result.error.name}`);
+  if (result.value.kind !== "cron") throw new Error("saved a run-end trigger");
   return result.value;
 };
 
@@ -181,7 +193,7 @@ const setup = async (workflow?: string) => {
     log: noopLogger,
     now: () => new Date(now),
   });
-  const trigger: Trigger = await saveOk(store, {
+  const trigger = await saveOk(store, {
     name: "digest",
     project: "web",
     workflow: join(cwd, "digest.yaml"),
@@ -215,7 +227,7 @@ describe("tick", () => {
         runName: "digest-20261023-090000",
       });
       expect(fired?.runId).toMatch(/^r-/);
-      expect((await store.list())[0]?.nextFireAt).toBe("2026-10-24T09:00:00.000Z");
+      expect((await listCron(store))[0]?.nextFireAt).toBe("2026-10-24T09:00:00.000Z");
     },
     TIMEOUT_MS,
   );
@@ -318,7 +330,7 @@ describe("tick", () => {
       expect(fired).toMatchObject({ status: "failed", slot: "2026-10-23T09:00:00.000Z" });
       expect(fired?.status === "failed" ? fired.reason : "").toContain("git pull");
       expect(await storage.runs.listRuns()).toEqual([]);
-      expect((await store.list())[0]?.nextFireAt).toBe("2026-10-24T09:00:00.000Z");
+      expect((await listCron(store))[0]?.nextFireAt).toBe("2026-10-24T09:00:00.000Z");
     },
     TIMEOUT_MS,
   );
@@ -335,7 +347,7 @@ describe("tick", () => {
       expect(fired?.status).toBe("failed");
       expect(launches).toEqual([]);
       expect(await storage.runs.listRuns()).toEqual([]);
-      expect((await store.list())[0]?.nextFireAt).toBe("2026-10-24T09:00:00.000Z");
+      expect((await listCron(store))[0]?.nextFireAt).toBe("2026-10-24T09:00:00.000Z");
     },
     TIMEOUT_MS,
   );
@@ -349,7 +361,7 @@ describe("tick", () => {
         name: "reads the stored trigger",
         fix: [],
         run: async () => {
-          seen.push((await store.find("web", "digest"))?.nextFireAt);
+          seen.push((await listCron(store)).find((t) => t.name === "digest")?.nextFireAt);
           return ok("read");
         },
       };
@@ -567,7 +579,31 @@ describe("tick", () => {
       const [fired] = await store.readFires(trigger.id, 20);
       expect(fired).toMatchObject({ status: "skipped", slot: "2026-10-23T09:00:00.000Z" });
       expect(fired?.reason).toBe("too late: more than 6h past its slot");
-      expect((await store.list())[0]?.nextFireAt).toBe("2026-10-24T09:00:00.000Z");
+      expect((await listCron(store))[0]?.nextFireAt).toBe("2026-10-24T09:00:00.000Z");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("tick with a run-end block", () => {
+  test(
+    "SC9725: a cron trigger whose workflow's block became { on: run-end } logs failed at its slot",
+    async () => {
+      const { cwd, store, launches, deps, trigger } = await setup();
+      writeFileSync(
+        join(cwd, "digest.yaml"),
+        DIGEST.replace(/trigger:\n( {2}.*\n){3}/, "trigger:\n  on: run-end\n"),
+      );
+
+      await tick(deps("2026-10-23T09:00:10.000Z"));
+
+      expect(launches).toHaveLength(0);
+      expect(await store.readFires(trigger.id, 20)).toEqual([
+        expect.objectContaining({
+          status: "failed",
+          reason: `${join(cwd, "digest.yaml")}'s trigger has no cron any more`,
+        }),
+      ]);
     },
     TIMEOUT_MS,
   );
@@ -579,7 +615,7 @@ describe("scheduler", () => {
     async () => {
       const { store, launches, deps, trigger } = await setup();
       const now = new Date();
-      await store.save({ ...trigger, cron: "* * * * *", nextFireAt: now.toISOString() });
+      await saveOk(store, { ...trigger, cron: "* * * * *", nextFireAt: now.toISOString() });
       const app = createApi({
         ...deps(now.toISOString()),
         sessions: memorySessionStore(),
@@ -634,7 +670,7 @@ describe("/triggers routes", () => {
 
       const first = await call("POST", "/triggers", body);
       expect(first.status).toBe(201);
-      const { trigger } = (await first.json()) as { trigger: Trigger };
+      const { trigger } = (await first.json()) as { trigger: CronTrigger };
       expect(trigger).toMatchObject({
         name: "digest",
         cron: "0 9 * * *",
@@ -803,6 +839,97 @@ describe("/triggers routes", () => {
     const res = await call("POST", "/triggers/fire", { project: "web", name: "nope" });
     expect(res.status).toBe(404);
   });
+
+  test(
+    "SC9724: add of yok's standard audit stores a run-end trigger named standard on its workflows",
+    async () => {
+      const { call } = await appFor();
+
+      const res = await call("POST", "/triggers", { project: "web", workflow: "standard" });
+
+      expect(res.status).toBe(201);
+      const { trigger } = (await res.json()) as { trigger: Trigger };
+      expect(trigger).toMatchObject({
+        kind: "run-end",
+        name: "standard",
+        project: "web",
+        audit: "standard",
+        workflows: ["task"],
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9724: add of a project audit file stores a trigger named by its name: with the file's absolute path",
+    async () => {
+      const { cwd, call } = await appFor();
+      mkdirSync(join(cwd, "audits"));
+      writeFileSync(join(cwd, "audits", "mine.yaml"), NIGHTLY);
+
+      const res = await call("POST", "/triggers", { project: "web", workflow: "audits/mine.yaml" });
+
+      expect(res.status).toBe(201);
+      const { trigger } = (await res.json()) as { trigger: Trigger };
+      expect(trigger).toMatchObject({
+        kind: "run-end",
+        name: "nightly",
+        audit: join(cwd, "audits", "mine.yaml"),
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  test.each([
+    [
+      "an audit with no run-end trigger",
+      "audits/mine.yaml",
+      NIGHTLY.replace("trigger:\n  on: run-end\n", ""),
+      "audit nightly has no trigger: { on: run-end }",
+    ],
+    [
+      "a workflow whose block is { on: run-end }",
+      "digest.yaml",
+      DIGEST.replace(/trigger:\n( {2}.*\n){3}/, "trigger:\n  on: run-end\n"),
+      "a workflow's trigger needs a cron; trigger: { on: run-end } belongs in an audit file",
+    ],
+    ["an audit name yok does not have", "standrd", null, "standrd"],
+  ])("SC9724: add of %s is 400 and stores nothing", async (_label, ref, file, message) => {
+    const { cwd, store, call } = await appFor();
+    if (file !== null) {
+      mkdirSync(join(cwd, "audits"), { recursive: true });
+      writeFileSync(join(cwd, ref), file);
+    }
+
+    const res = await call("POST", "/triggers", { project: "web", workflow: ref });
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toContain(message);
+    expect(await store.list()).toEqual([]);
+  });
+
+  test.each([
+    ["yok's standard audit", "standard", "standard", "standard"],
+    ["the project's audits/mine.yaml", "audits/mine.yaml", "nightly", "audits/mine.yaml"],
+  ])(
+    "SC9725: fire on the run-end trigger of %s is 400 pointing to yok audit run by its name or path, and logs no fire",
+    async (_label, ref, name, typed) => {
+      const { cwd, store, call } = await appFor();
+      mkdirSync(join(cwd, "audits"), { recursive: true });
+      writeFileSync(join(cwd, "audits", "mine.yaml"), NIGHTLY);
+      await call("POST", "/triggers", { project: "web", workflow: ref });
+
+      const res = await call("POST", "/triggers/fire", { project: "web", name });
+
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { message: string } }).error.message).toBe(
+        `${name} fires when a run of task passes or fails; to audit one run now, run yok audit run ${typed} --run RUN`,
+      );
+      const [trigger] = await store.list();
+      expect(await store.readFires(trigger?.id ?? "", 20)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
 
   test("add for a workflow file that is gone is 400", async () => {
     const { cwd, call } = await appFor();

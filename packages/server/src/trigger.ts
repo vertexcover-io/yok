@@ -1,12 +1,20 @@
-import { resolve } from "node:path";
-import { isWorkflowFile, unwrap, WorkflowError } from "@yok/core";
+import { relative, resolve } from "node:path";
+import {
+  isAuditRef,
+  isWorkflowFile,
+  loadAudit,
+  pluginRoot,
+  unwrap,
+  WorkflowError,
+} from "@yok/core";
 import type { ILogger } from "@yok/sdk";
 import { SlugSchema } from "@yok/sdk";
-import type { Fire, Trigger } from "@yok/sdk/internal";
+import type { CronTrigger, Fire, TriggerDraft } from "@yok/sdk/internal";
 import { Cron } from "croner";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
+import { fireRunEndTriggers } from "./audits.ts";
 import { isRunGoing } from "./delivery.ts";
 import { pickProject } from "./projects.ts";
 import {
@@ -68,7 +76,7 @@ type Outcome = Pick<Fire, "status" | "reason" | "runId" | "runName">;
 
 // NAME-YYYYMMDD-HHMMSS in the trigger's timezone. `orchestrate init` refuses a run folder that
 // already exists, so every firing needs a new name.
-const runNameFor = (trigger: Trigger, slot: Date): string => {
+const runNameFor = (trigger: CronTrigger, slot: Date): string => {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone: trigger.timezone,
@@ -86,7 +94,7 @@ const runNameFor = (trigger: Trigger, slot: Date): string => {
   return `${trigger.name}-${parts.year}${parts.month}${parts.day}-${parts.hour}${parts.minute}${parts.second}`;
 };
 
-const isLastRunGoing = async (trigger: Trigger, deps: TriggerDeps): Promise<boolean> => {
+const isLastRunGoing = async (trigger: CronTrigger, deps: TriggerDeps): Promise<boolean> => {
   const fires = await deps.storage.triggers.readFires(trigger.id, Number.MAX_SAFE_INTEGER);
   const started = fires.findLast((fire) => fire.status === "started");
   if (started?.runId === undefined) return false;
@@ -94,7 +102,11 @@ const isLastRunGoing = async (trigger: Trigger, deps: TriggerDeps): Promise<bool
   return run !== undefined && (await isRunGoing(run, started.at, deps));
 };
 
-const launchFiring = async (trigger: Trigger, slot: Date, deps: TriggerDeps): Promise<Outcome> => {
+const launchFiring = async (
+  trigger: CronTrigger,
+  slot: Date,
+  deps: TriggerDeps,
+): Promise<Outcome> => {
   if (await isLastRunGoing(trigger, deps)) {
     return { status: "skipped", reason: "previous run still running" };
   }
@@ -103,6 +115,9 @@ const launchFiring = async (trigger: Trigger, slot: Date, deps: TriggerDeps): Pr
   const { plan } = unwrap(await compileWorkflow(trigger.workflow, root, trigger.config));
   if (plan.trigger === undefined) {
     return { status: "failed", reason: `${trigger.workflow} has no trigger block any more` };
+  }
+  if (!("cron" in plan.trigger)) {
+    return { status: "failed", reason: `${trigger.workflow}'s trigger has no cron any more` };
   }
   const runName = runNameFor(trigger, slot);
   const launched = await startProjectRun(
@@ -141,7 +156,7 @@ const describeError = (error: unknown): string => {
 };
 
 const recordFire = async (
-  trigger: Trigger,
+  trigger: CronTrigger,
   slot: Date,
   outcome: Outcome,
   deps: TriggerDeps,
@@ -163,7 +178,7 @@ const recordFire = async (
 // Never throws: every outcome, an error included, becomes a row in the fire log, unless the
 // trigger was removed meanwhile and its log went with it.
 export const fireTrigger = async (
-  trigger: Trigger,
+  trigger: CronTrigger,
   slot: Date,
   deps: TriggerDeps,
 ): Promise<Fire> => {
@@ -173,9 +188,14 @@ export const fireTrigger = async (
   return recordFire(trigger, slot, outcome, deps);
 };
 
+// The run-end trigger and run pairs the tick has decided since this server started.
+const decidedRuns = new Set<string>();
+
 export const tick = async (deps: TriggerDeps): Promise<void> => {
   const now = deps.now();
-  for (const trigger of await deps.storage.triggers.list()) {
+  const triggers = await deps.storage.triggers.list();
+  const crons = triggers.filter((trigger): trigger is CronTrigger => trigger.kind === "cron");
+  for (const trigger of crons) {
     const due = dueSlot(trigger, now);
     if (due === null) continue;
     // Move nextFireAt on before firing, so a crash mid-firing can't fire this slot again.
@@ -192,6 +212,9 @@ export const tick = async (deps: TriggerDeps): Promise<void> => {
     }
     await fireTrigger(trigger, due.slot, deps);
   }
+  await fireRunEndTriggers(deps, decidedRuns).catch((error: unknown) =>
+    deps.log.error({ err: error }, "run-end triggers failed"),
+  );
 };
 
 // One check every 15s for what is due, rather than a timer per trigger, so slots missed while
@@ -233,20 +256,80 @@ export const stopScheduler = (): Promise<void> => {
 
 const LOG_LIMIT = 20;
 
+// Saves the trigger unless the project was removed meanwhile or the name or target is taken.
+const saveDraft = async (
+  c: Context<{ Variables: Vars }>,
+  deps: TriggerRouteDeps,
+  root: string,
+  draft: TriggerDraft,
+) => {
+  // Checked again just before the save: the project may have been removed during the compile.
+  // A removal after the check deletes the saved trigger with its project.
+  const saved =
+    (await deps.storage.projects.find(draft.project))?.path === root
+      ? await deps.storage.triggers.save(draft)
+      : null;
+  if (saved === null) {
+    return errorResponse(c, 409, "conflict", `project ${draft.project} was removed`);
+  }
+  if (!saved.ok) {
+    const clash = saved.error;
+    const target = clash.kind === "cron" ? clash.workflow : clash.audit;
+    return errorResponse(
+      c,
+      409,
+      "conflict",
+      `trigger ${clash.name} already runs ${target} in project ${draft.project}; run yok trigger rm ${clash.name} --project ${draft.project} first`,
+    );
+  }
+  const trigger = saved.value;
+  c.get("log").info({ trigger }, "trigger saved");
+  return c.json({ trigger }, 201);
+};
+
+const addAuditTrigger = async (
+  c: Context<{ Variables: Vars }>,
+  deps: TriggerRouteDeps,
+  { project, workflow: ref }: AddTriggerBody,
+  root: string,
+) => {
+  const loaded = await loadAudit(ref, root, pluginRoot());
+  if (!loaded.ok) return errorResponse(c, 400, "bad-request", loaded.error);
+  const { name, audit } = loaded.value;
+  if (audit.type !== "per-run" || audit.trigger?.on !== "run-end") {
+    const message = `audit ${name} has no trigger: { on: run-end }, so nothing would start it`;
+    return errorResponse(c, 400, "bad-request", message);
+  }
+  return saveDraft(c, deps, root, {
+    kind: "run-end",
+    name,
+    project,
+    // a file by its one absolute spelling; yok's audit by name, so it follows `yok update`
+    audit: isWorkflowFile(ref) ? resolve(root, ref) : ref,
+    workflows: audit.workflows,
+  });
+};
+
 const addTrigger = async (
   c: Context<{ Variables: Vars }>,
   deps: TriggerRouteDeps,
-  { project, workflow, config }: AddTriggerBody,
+  body: AddTriggerBody,
 ) => {
+  const { project, workflow, config } = body;
   const picked = await pickProject(deps.storage, deps.home, project);
   if (!picked.ok) return errorResponse(c, 400, "bad-request", picked.error);
   const root = picked.value.path;
+  if (await isAuditRef(workflow, root, pluginRoot())) return addAuditTrigger(c, deps, body, root);
   const configPath = config === undefined ? null : resolve(root, config);
   const compiled = await compileWorkflow(workflow, root, configPath);
   if (!compiled.ok) return errorResponse(c, 400, "bad-request", compiled.error);
   const { plan, workflowPath } = compiled.value;
   if (plan.trigger === undefined) {
     return errorResponse(c, 400, "bad-request", `${workflow} has no trigger block`);
+  }
+  if (!("cron" in plan.trigger)) {
+    const message = `${workflow}: a workflow's trigger needs a cron; trigger: { on: run-end } belongs in an audit file`;
+    return errorResponse(c, 400, "bad-request", message);
   }
   const name = SlugSchema.safeParse(plan.name);
   if (!name.success) {
@@ -261,7 +344,8 @@ const addTrigger = async (
     cron: plan.trigger.cron,
     timezone: plan.trigger.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
-  const draft = {
+  return saveDraft(c, deps, root, {
+    kind: "cron",
     ...schedule,
     name: name.data,
     project,
@@ -269,26 +353,7 @@ const addTrigger = async (
     workflow: isWorkflowFile(workflow) ? workflowPath : workflow,
     config: configPath,
     nextFireAt: nextSlot(schedule, new Date()).toISOString(),
-  };
-  // Checked again just before the save: the project may have been removed during the compile.
-  // A removal after the check deletes the saved trigger with its project.
-  const saved =
-    (await deps.storage.projects.find(project))?.path === root
-      ? await deps.storage.triggers.save(draft)
-      : null;
-  if (saved === null) return errorResponse(c, 409, "conflict", `project ${project} was removed`);
-  if (!saved.ok) {
-    const clash = saved.error;
-    return errorResponse(
-      c,
-      409,
-      "conflict",
-      `trigger ${clash.name} already runs ${clash.workflow} in project ${project}; run yok trigger rm ${clash.name} --project ${project} first`,
-    );
-  }
-  const trigger = saved.value;
-  c.get("log").info({ trigger }, "trigger saved");
-  return c.json({ trigger }, 201);
+  });
 };
 
 const notFound = (c: Context<{ Variables: Vars }>, { project, name }: TriggerRef) =>
@@ -311,6 +376,17 @@ export const triggerRoutes = (deps: TriggerRouteDeps) =>
       const ref = c.req.valid("json");
       const trigger = await deps.storage.triggers.find(ref.project, ref.name);
       if (trigger === undefined) return notFound(c, ref);
+      if (trigger.kind === "run-end") {
+        const workflows = trigger.workflows.join(", ");
+        // a project's audit is started by its path, given from the project root
+        const root = (await deps.storage.projects.find(trigger.project))?.path;
+        const audit =
+          isWorkflowFile(trigger.audit) && root !== undefined
+            ? relative(root, trigger.audit)
+            : trigger.audit;
+        const message = `${trigger.name} fires when a run of ${workflows} passes or fails; to audit one run now, run yok audit run ${audit} --run RUN`;
+        return errorResponse(c, 400, "bad-request", message);
+      }
       const fire = await inTurn(() =>
         fireTrigger(trigger, new Date(), {
           ...deps,

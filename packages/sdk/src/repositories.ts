@@ -1,9 +1,10 @@
 import type * as z from "zod";
+import type { AuditMetric, AuditRun, AuditRunDraft } from "./audits.ts";
 import type { AgentReply, Comment, ImportedComment, RunState } from "./comments.ts";
 import type { Event, EventSchema, Result, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
 import type { Project, RunDraft, RunSession, WorkflowRun } from "./registry.ts";
-import type { Fire, Trigger, TriggerDraft } from "./triggers.ts";
+import type { CronTrigger, Fire, Trigger, TriggerDraft } from "./triggers.ts";
 import type { ApiToken, User, UserEntry } from "./users.ts";
 
 // What a GitHub sign-in learns of the person, and the token it was granted.
@@ -175,9 +176,14 @@ export interface ITriggerRepository {
   save(draft: TriggerDraft): Promise<Result<Trigger, Trigger>>;
   remove(id: string): Promise<boolean>;
   // False, and nothing written, if the trigger was removed or its schedule changed since read.
-  setNextFireAt(trigger: Trigger, nextFireAt: string): Promise<boolean>;
+  setNextFireAt(trigger: CronTrigger, nextFireAt: string): Promise<boolean>;
   // Stores nothing for a trigger removed meanwhile: its fire log went with it.
   appendFire(fire: Fire): Promise<void>;
+  // A run-end fire for its trigger and forRun: false, and nothing written, when that trigger
+  // already has a fire for the run or was removed. Never twice for one run, across restarts too.
+  claimRunEnd(fire: Fire): Promise<boolean>;
+  // Writes the outcome into the fire claimRunEnd wrote for the same trigger and forRun.
+  settleRunEnd(fire: Fire): Promise<void>;
   // The last LIMIT fires, in the order they were appended.
   readFires(triggerId: string, limit: number): Promise<readonly Fire[]>;
   // Only for `yok import-files`: stores the trigger under its old id; fails when that id is stored.
@@ -186,6 +192,18 @@ export interface ITriggerRepository {
 
 export type EventDraft = Omit<z.input<typeof EventSchema>, "schemaVersion" | "seq">;
 
+export interface IAuditRepository {
+  // Stores the audit as running. An earlier audit with the same project, audit, measured run and
+  // period is deleted first, its metrics with it. Rejects when the run or the project has no row.
+  start(draft: AuditRunDraft): Promise<AuditRun>;
+  // the audit this run records; undefined once a later audit of the same run replaced it
+  findByRun(runId: string): Promise<AuditRun | undefined>;
+  // a metric already stored for the same repo, metric, workflow and stage is replaced
+  saveMetrics(auditRunId: string, metrics: readonly AuditMetric[]): Promise<void>;
+  finish(auditRunId: string, status: AuditRun["status"]): Promise<void>;
+  listMetrics(auditRunId: string): Promise<readonly AuditMetric[]>;
+}
+
 export interface IStorage {
   users: IUserRepository;
   runs: IRunRepository;
@@ -193,5 +211,6 @@ export interface IStorage {
   comments: ICommentRepository;
   artifacts: IArtifactRepository;
   triggers: ITriggerRepository;
+  audits: IAuditRepository;
   close(): Promise<void>;
 }

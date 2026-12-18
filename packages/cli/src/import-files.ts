@@ -19,6 +19,8 @@ import {
 } from "@yok/sdk";
 import {
   builtInHandlers,
+  type CronTrigger,
+  CronTriggerSchema,
   type Fire,
   FireSchema,
   type ImportedComment,
@@ -31,8 +33,6 @@ import {
   openStorage,
   projectEvents,
   type RunDraft,
-  type Trigger,
-  TriggerSchema,
 } from "@yok/sdk/internal";
 import * as z from "zod";
 
@@ -78,7 +78,11 @@ const CommentsFileSchema = z.strictObject({
 });
 const TriggersFileSchema = z.strictObject({
   version: z.literal(1),
-  triggers: z.record(z.string(), z.union([TriggerSchema, LegacyTriggerSchema])),
+  // every trigger then fired on a cron, and kept no kind
+  triggers: z.record(
+    z.string(),
+    z.union([CronTriggerSchema.omit({ kind: true }), LegacyTriggerSchema]),
+  ),
 });
 
 const KINDS = ["users", "projects", "runs", "events", "comments", "triggers", "fires"] as const;
@@ -391,11 +395,16 @@ const importRuns = (storage: IStorage, home: string): Promise<FileImport> =>
   );
 
 // A trigger saved before triggers named a project moves to the project at its folder.
-const adopt = async (storage: IStorage, stored: Trigger | LegacyTrigger): Promise<Trigger> => {
-  if (!("cwd" in stored)) return stored;
+type StoredTrigger = Omit<CronTrigger, "kind">;
+
+const adopt = async (
+  storage: IStorage,
+  stored: StoredTrigger | LegacyTrigger,
+): Promise<CronTrigger> => {
+  if (!("cwd" in stored)) return { ...stored, kind: "cron" };
   const { cwd, workflowPath, ...schedule } = stored;
   const project = await storage.projects.findOrAddFolder(cwd);
-  return { ...schedule, project, workflow: workflowPath };
+  return { ...schedule, kind: "cron", project, workflow: workflowPath };
 };
 
 // importTrigger refuses only a trigger already stored.

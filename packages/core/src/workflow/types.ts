@@ -13,6 +13,7 @@ import {
   PolicyLayerSchema,
   type ProcessRecord,
   ProcessRecordSchema,
+  RunEndTriggerBlockSchema,
   type Samskara,
   SamskaraSchema,
   SubscribersSchema,
@@ -251,7 +252,7 @@ export const TimeZoneSchema = z
     "must be an IANA time zone, like Asia/Kolkata",
   );
 
-export const TriggerBlockSchema = z.strictObject({
+const CronTriggerBlockSchema = z.strictObject({
   cron: CronSchema,
   // the server's own zone when left out
   timezone: TimeZoneSchema.optional(),
@@ -259,6 +260,9 @@ export const TriggerBlockSchema = z.strictObject({
   permissionMode: PermissionModeSchema.default("auto"),
   inputs: JsonObjectSchema.default({}),
 });
+
+// A workflow fires on a cron; { on: run-end } is an audit's and is refused by yok trigger add.
+export const TriggerBlockSchema = z.union([CronTriggerBlockSchema, RunEndTriggerBlockSchema]);
 export type TriggerBlock = z.infer<typeof TriggerBlockSchema>;
 
 export const WorkflowSchema = z.strictObject({

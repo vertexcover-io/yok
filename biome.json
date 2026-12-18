@@ -3,6 +3,8 @@
   "files": {
     "includes": [
       "packages/**",
+      "metrics/**",
+      "audits/**",
       "skills/create-workspace/**",
       "skills/ticket-fetcher/**",
       "skills/baseline/**",
@@ -23,6 +25,7 @@
       "!skills/learn/evals",
       "skills/run-tests/**",
       "skills/test-duplicates/**",
+      "skills/audit-workspace/**",
       "*.json",
       "!packages/cli/src/sdk-types.json",
       "!packages/sdk/src/migrations",
