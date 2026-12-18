@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import {
   isAuditRef,
   isWorkflowFile,
@@ -378,7 +378,13 @@ export const triggerRoutes = (deps: TriggerRouteDeps) =>
       if (trigger === undefined) return notFound(c, ref);
       if (trigger.kind === "run-end") {
         const workflows = trigger.workflows.join(", ");
-        const message = `${trigger.name} fires when a run of ${workflows} passes or fails; to audit one run now, run yok audit run ${trigger.name} --run RUN`;
+        // a project's audit is started by its path, given from the project root
+        const root = (await deps.storage.projects.find(trigger.project))?.path;
+        const audit =
+          isWorkflowFile(trigger.audit) && root !== undefined
+            ? relative(root, trigger.audit)
+            : trigger.audit;
+        const message = `${trigger.name} fires when a run of ${workflows} passes or fails; to audit one run now, run yok audit run ${audit} --run RUN`;
         return errorResponse(c, 400, "bad-request", message);
       }
       const fire = await inTurn(() =>

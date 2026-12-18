@@ -908,17 +908,22 @@ describe("/triggers routes", () => {
     expect(await store.list()).toEqual([]);
   });
 
-  test(
-    "SC9725: fire on a run-end trigger is 400 pointing to yok audit run, and logs no fire",
-    async () => {
-      const { store, call } = await appFor();
-      await call("POST", "/triggers", { project: "web", workflow: "standard" });
+  test.each([
+    ["yok's standard audit", "standard", "standard", "standard"],
+    ["the project's audits/mine.yaml", "audits/mine.yaml", "nightly", "audits/mine.yaml"],
+  ])(
+    "SC9725: fire on the run-end trigger of %s is 400 pointing to yok audit run by its name or path, and logs no fire",
+    async (_label, ref, name, typed) => {
+      const { cwd, store, call } = await appFor();
+      mkdirSync(join(cwd, "audits"), { recursive: true });
+      writeFileSync(join(cwd, "audits", "mine.yaml"), NIGHTLY);
+      await call("POST", "/triggers", { project: "web", workflow: ref });
 
-      const res = await call("POST", "/triggers/fire", { project: "web", name: "standard" });
+      const res = await call("POST", "/triggers/fire", { project: "web", name });
 
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: { message: string } }).error.message).toBe(
-        "standard fires when a run of task passes or fails; to audit one run now, run yok audit run standard --run RUN",
+        `${name} fires when a run of task passes or fails; to audit one run now, run yok audit run ${typed} --run RUN`,
       );
       const [trigger] = await store.list();
       expect(await store.readFires(trigger?.id ?? "", 20)).toEqual([]);
