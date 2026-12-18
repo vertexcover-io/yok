@@ -935,7 +935,11 @@ describe("recordEvent", () => {
 
 describe("recordEvent wrappers", () => {
   // A started audit run of lead-time through its wrapper, a file in a temp project, which ends NODE.
-  const endLeadTime = async (type: string, node: State["nodeRuns"][string]) => {
+  const endLeadTime = async (
+    type: string,
+    node: State["nodeRuns"][string],
+    needs: State["nodeRuns"] = {},
+  ) => {
     const storage = memoryStorage();
     await storage.projects.add("repo", {
       path: "/abs/repo",
@@ -945,11 +949,21 @@ describe("recordEvent wrappers", () => {
     await seed(storage, "r-audit", "audit-run", "running");
     const wrapper = join(project(), ".yok", "wrappers", "lead-time-0123456789ab.ts");
     write(dirname(wrapper), "lead-time-0123456789ab.ts", "export const measure = () => [];\n");
-    const metrics = [{ name: "lead-time", limit: 24, prefer: "lower", wrapper }];
+    const needed = Object.keys(needs);
+    const metrics = [
+      {
+        name: "lead-time",
+        limit: 24,
+        prefer: "lower",
+        wrapper,
+        ...(needed.length > 0 ? { needs: needed } : {}),
+      },
+    ];
     const input = JsonObjectSchema.parse({ ...AUDIT_INPUT, metrics });
     const base: State = { ...stateOf("r-audit", "audit-run", "running"), input };
     await recordEvent(storage, base, "workflow.started");
-    await recordEvent(storage, { ...base, nodeRuns: { "lead-time": node } }, type, "lead-time");
+    const nodeRuns = { ...needs, "lead-time": node };
+    await recordEvent(storage, { ...base, nodeRuns }, type, "lead-time");
     const audit = await storage.audits.findByRun("r-audit");
     return { wrapper, rows: await storage.audits.listMetrics(audit?.id ?? "") };
   };
@@ -965,6 +979,24 @@ describe("recordEvent wrappers", () => {
         metric: "lead-time",
         status: "not_measured",
         reason: `failed: leadHours is not a function; yok removed its wrapper ${wrapper}, so the next audit writes it again`,
+      },
+    ]);
+  });
+
+  test("SC9732: lead-time failing because its needed audit-workspace failed keeps its wrapper, and its reason blames the checkout alone", async () => {
+    const { wrapper, rows } = await endLeadTime(
+      "workflow.node.failed",
+      metricNodeRun("failed", {
+        message: 'nodes.audit-workspace.output: "audit-workspace" failed and has no output',
+      }),
+      { "audit-workspace": metricNodeRun("failed", { message: "no branch" }) },
+    );
+    expect(existsSync(wrapper)).toBe(true);
+    expect(rows).toMatchObject([
+      {
+        metric: "lead-time",
+        status: "not_measured",
+        reason: 'failed: nodes.audit-workspace.output: "audit-workspace" failed and has no output',
       },
     ]);
   });

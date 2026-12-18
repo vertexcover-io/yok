@@ -810,8 +810,10 @@ export const recordEvent = async (
   if (type === "workflow.node.completed") {
     return storage.audits.saveMetrics(audit.id, toMetrics(input, metric, node?.output));
   }
-  // a wrapper the agent got wrong would fail every later audit; removed, the next one rewrites it
-  const removed = type === "workflow.node.failed" ? metric.wrapper : undefined;
+  // a wrapper the agent got wrong would fail every later audit; removed, the next one rewrites it.
+  // A metric whose needed stage failed never called its wrapper, so the wrapper stays.
+  const neededFailed = (metric.needs ?? []).some((id) => state.nodeRuns[id]?.status === "failed");
+  const removed = type === "workflow.node.failed" && !neededFailed ? metric.wrapper : undefined;
   if (removed !== undefined) await rm(removed, { force: true });
   const reason =
     removed === undefined
