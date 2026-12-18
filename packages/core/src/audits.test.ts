@@ -713,13 +713,15 @@ describe("buildAuditWorkflow wrappers", () => {
   };
   const byId = (nodes: readonly JsonObject[], id: string) => nodes.find((node) => node.id === id);
 
-  test("SC9729: a wrapper not written yet gets a wrap-lead-time agent node, and lead-time calls the wrapper after it", () => {
+  test("SC9729: a wrapper not written yet gets a wrap-lead-time agent writing a draft beside it, install-lead-time renaming the draft into place, and lead-time calling the wrapper after that", () => {
     const nodes = nodesOf(false);
+    const draft = "/p/.yok/wrappers/lead-time-0123456789ab.audit-x.ts";
     expect(byId(nodes, "wrap-lead-time")).toMatchObject({
       type: "agent",
       input: {
         implementation: "/p/metrics/lead-time.ts",
         wrapper: WRAPPER,
+        draft,
         artifact: "/p/.yok/audit-x/artifacts/wrappers/lead-time-0123456789ab.ts",
         metric: {
           name: "lead-time",
@@ -731,9 +733,16 @@ describe("buildAuditWorkflow wrappers", () => {
       dependsOn: ["audit-start"],
       allowFailure: true,
     });
+    expect(byId(nodes, "install-lead-time")).toMatchObject({
+      type: "exec",
+      runtime: "bun",
+      input: { from: draft, to: WRAPPER },
+      dependsOn: ["wrap-lead-time"],
+      allowFailure: true,
+    });
     expect(byId(nodes, "lead-time")).toMatchObject({
       module: WRAPPER,
-      dependsOn: ["wrap-lead-time"],
+      dependsOn: ["install-lead-time"],
     });
     expect(byId(nodes, "duration")).toMatchObject({ module: "/yok/metrics/duration.ts" });
   });
@@ -751,15 +760,16 @@ describe("buildAuditWorkflow wrappers", () => {
   test("SC9729: a written wrapper needs no writer, so lead-time calls it after audit-start", () => {
     const nodes = nodesOf(true);
     expect(nodes.map((node) => node.id)).not.toContain("wrap-lead-time");
+    expect(nodes.map((node) => node.id)).not.toContain("install-lead-time");
     expect(byId(nodes, "lead-time")).toMatchObject({
       module: WRAPPER,
       dependsOn: ["audit-start"],
     });
   });
 
-  test("SC9729: audit-cleanup waits on wrap-lead-time as well", () => {
-    expect(byId(nodesOf(false, [coverage]), "audit-cleanup")?.dependsOn).toContain(
-      "wrap-lead-time",
+  test("SC9729: audit-cleanup waits on wrap-lead-time and install-lead-time as well", () => {
+    expect(byId(nodesOf(false, [coverage]), "audit-cleanup")?.dependsOn).toEqual(
+      expect.arrayContaining(["wrap-lead-time", "install-lead-time"]),
     );
   });
 });

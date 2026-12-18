@@ -406,12 +406,13 @@ const START_NODE: JsonObject = {
 };
 
 const wrapId = (metric: Metric): string => `wrap-${metric.name}`;
+const installId = (metric: Metric): string => `install-${metric.name}`;
 
-// The node ids a metric waits for: its needed stages and its wrapper's writer, else the start node.
+// The node ids a metric waits for: its needed stages and its wrapper's install, else the start node.
 const findWaits = (metric: Metric, wrapper: Wrapper | undefined): readonly string[] => {
   const waits = [
     ...metric.needs.map(({ stage }) => findNeedId(stage)),
-    ...(wrapper !== undefined && !wrapper.written ? [wrapId(metric)] : []),
+    ...(wrapper !== undefined && !wrapper.written ? [installId(metric)] : []),
   ];
   return waits.length > 0 ? waits : [AUDIT_START];
 };
@@ -506,7 +507,7 @@ const cleanupNode = (waits: readonly string[], options: BuildOptions): JsonObjec
 const WRAP_PROMPT = `Write a wrapper that lets yok call a project's own metric.
 
 Read the metric's code at input.implementation, and its description, limit and prefer in
-input.metric. Write input.wrapper, a TypeScript module that imports the code from
+input.metric. Write input.draft, a TypeScript module that imports the code from
 input.implementation by a relative import and exports one function:
 
   export const measure = async (input: { run, needs }, context: { cwd: string }) => rows
@@ -517,9 +518,14 @@ needs from them and returns an array of rows { repo?, stage?, value, reason?, de
 matches input.outputSchema (a module path and the name of the Zod schema in it). Change nothing
 in the metric's code.
 
-Then copy the wrapper to input.artifact, and finish with that file as an artifact of type
+Then copy the draft to input.artifact, and finish with that file as an artifact of type
 "metric-wrapper", named after the metric, by its path under the run folder: artifacts/wrappers/
-and the wrapper's file name.`;
+and the wrapper's file name. yok then moves the draft to input.wrapper, in the same folder.`;
+
+// The wrapper's draft beside it, named by the audit run, so two audits writing at once never share
+// a file, and a rename in one folder puts it in place whole.
+const draftOf = (wrapper: Wrapper, options: BuildOptions): string =>
+  wrapper.path.replace(/\.ts$/, `.${basename(options.runDir)}.ts`);
 
 // Writes a project metric's wrapper before its first audit; later audits reuse the file.
 const wrapNode = (
@@ -534,6 +540,7 @@ const wrapNode = (
   input: {
     implementation: metric.implementation,
     wrapper: wrapper.path,
+    draft: draftOf(wrapper, options),
     artifact: join(options.runDir, "artifacts", "wrappers", basename(wrapper.path)),
     metric: {
       name: metric.name,
@@ -546,6 +553,24 @@ const wrapNode = (
   dependsOn: [AUDIT_START],
   // its metric then fails on the missing file, and the others still run
   allowFailure: true,
+});
+
+const INSTALL_SCRIPT = `import { rename } from "node:fs/promises";
+const { from, to } = await Bun.stdin.json();
+await rename(from, to);
+`;
+
+// Moves the wrap agent's draft into place; when the agent wrote none its metric fails on the
+// missing wrapper.
+const installNode = (metric: Metric, wrapper: Wrapper, options: BuildOptions): JsonObject => ({
+  id: installId(metric),
+  type: "exec",
+  runtime: "bun",
+  script: INSTALL_SCRIPT,
+  input: { from: draftOf(wrapper, options), to: wrapper.path },
+  dependsOn: [wrapId(metric)],
+  allowFailure: true,
+  notify: false,
 });
 
 const STRING_INPUTS = ["audit", "forRun", "workflow", "periodStart", "periodEnd"] as const;
@@ -591,7 +616,10 @@ export const buildAuditWorkflow = (
   const wraps = fitted.flatMap((metric) => {
     const wrapper = loaded.wrappers.get(metric.name);
     if (wrapper === undefined || wrapper.written) return [];
-    return [wrapNode(metric, wrapper, schemasModule, options)];
+    return [
+      wrapNode(metric, wrapper, schemasModule, options),
+      installNode(metric, wrapper, options),
+    ];
   });
   const metrics = fitted.map((metric) =>
     metricNode(metric, schemasModule, loaded.wrappers.get(metric.name)),

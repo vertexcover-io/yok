@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { JsonObjectSchema } from "@yok/sdk";
 import { withStorage } from "@yok/sdk/internal";
 import * as z from "zod";
@@ -429,7 +436,7 @@ test("SC9730: a wrapper returning { hours: 3 } fails lead-time on its output, st
   expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
 }, 120_000);
 
-test("SC9731: with no wrapper, wrap-lead-time comes out beside duration, lead-time waits for it, and its done lists the wrapper as an artifact", async () => {
+test("SC9731: with no wrapper, wrap-lead-time comes out beside duration, lead-time waits for it, install-lead-time renames its draft into place, and its done lists the wrapper as an artifact", async () => {
   const { dir, name, repo, wrapperPath, rows, state } = await leadTimeAudit(null);
   const [start] = next(dir, name).steps;
   if (start === undefined) throw new Error("audit-start was not handed out");
@@ -443,13 +450,16 @@ test("SC9731: with no wrapper, wrap-lead-time comes out beside duration, lead-ti
   if (duration !== undefined) finish(dir, name, duration);
   expect(next(dir, name).steps.map((step) => step.nodeId)).not.toContain("lead-time");
 
-  // what the agent does: write the wrapper, copy it into the run's artifacts, finish with it
-  write(repo, wrapperPath, LEAD_WRAPPER);
-  const artifact = join("artifacts", "wrappers", wrapperPath.split("/").at(-1) ?? "");
-  mkdirSync(join(repo, ".yok", name, "artifacts", "wrappers"), { recursive: true });
-  copyFileSync(join(repo, wrapperPath), join(repo, ".yok", name, artifact));
+  // what the agent does: write the draft, copy it into the run's artifacts, finish with it
   const wrap = byNode["wrap-lead-time"];
   if (wrap === undefined) throw new Error("wrap-lead-time was not handed out");
+  const draft = z.object({ input: z.object({ draft: z.string() }) }).parse(wrap).input.draft;
+  expect(draft).toBe(join(repo, wrapperPath.replace(/\.ts$/, `.${name}.ts`)));
+  expect(existsSync(join(repo, wrapperPath))).toBe(false);
+  write(repo, relative(repo, draft), LEAD_WRAPPER);
+  const artifact = join("artifacts", "wrappers", wrapperPath.split("/").at(-1) ?? "");
+  mkdirSync(join(repo, ".yok", name, "artifacts", "wrappers"), { recursive: true });
+  copyFileSync(draft, join(repo, ".yok", name, artifact));
   const ref = JSON.stringify({ type: "metric-wrapper", name: "lead-time", path: artifact });
   const done = orchestrate(
     repo,
@@ -472,6 +482,7 @@ test("SC9731: with no wrapper, wrap-lead-time comes out beside duration, lead-ti
   driveExecs(dir, name);
 
   expect((await rows()).find((row) => row.metric === "lead-time")).toMatchObject({ value: 3 });
+  expect(readdirSync(join(repo, ".yok", "wrappers"))).toEqual([basename(wrapperPath)]);
   expect((await state())?.nodeRuns["wrap-lead-time"]?.artifacts).toEqual([
     { type: "metric-wrapper", name: "lead-time", path: artifact },
   ]);
