@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { JsonObjectSchema } from "@yok/sdk";
 import { withStorage } from "@yok/sdk/internal";
+import * as z from "zod";
 import {
   auditRunName,
   buildAuditWorkflow,
@@ -46,24 +47,34 @@ const write = (root: string, file: string, text: string): void => {
 
 type Dir = Readonly<{ repo: string; home: string; env: Record<string, string> }>;
 
+const StepSchema = z.looseObject({ kind: z.string(), nodeRunId: z.string() });
+const ReplySchema = z.looseObject({ kind: z.string(), steps: z.array(StepSchema).default([]) });
+
+const next = (dir: Dir, name: string) =>
+  ReplySchema.parse(
+    JSON.parse(orchestrate(dir.repo, dir.home, ["next", "--run", name], dir.env).stdout),
+  );
+
+const finish = (dir: Dir, name: string, step: z.infer<typeof StepSchema>): void => {
+  const args =
+    step.kind === "exec"
+      ? ["exec", step.nodeRunId, "--run", name]
+      : ["done", step.nodeRunId, "--run", name, "--summary", "Did it.", "--output", "{}"];
+  expect(orchestrate(dir.repo, dir.home, args, dir.env).stderr).toBe("");
+};
+
 // Hands out and finishes every step of the run NAME until it is finished.
 const drive = (dir: Dir, name: string): void => {
   for (let guard = 0; guard < 40; guard++) {
-    const step = parseStep(
-      orchestrate(dir.repo, dir.home, ["next", "--run", name], dir.env).stdout,
-    );
-    if (step.kind === "finished") return;
-    const args =
-      step.kind === "exec"
-        ? ["exec", step.nodeRunId, "--run", name]
-        : ["done", step.nodeRunId, "--run", name, "--summary", "Did it.", "--output", "{}"];
-    const reply = orchestrate(dir.repo, dir.home, args, dir.env);
-    expect(reply.stderr).toBe("");
+    const reply = next(dir, name);
+    if (reply.kind === "finished") return;
+    if (reply.kind !== "steps") throw new Error(`run ${name} replied ${reply.kind}`);
+    for (const step of reply.steps) finish(dir, name, step);
   }
   throw new Error(`run ${name} never finished`);
 };
 
-test("SC13: an audit run records duration, qa-cycles and a failed metric's rows, and a second audit replaces them", async () => {
+test("SC13, SC9702: one next hands out duration and qa-cycles together, the run records their rows and a failed metric's, and a second audit replaces them", async () => {
   const skills = tempDir();
   writeStages(skills, { design: {}, qa: {} });
   const env = { YOK_SKILLS_DIR: skills };
@@ -106,7 +117,11 @@ test("SC13: an audit run records duration, qa-cycles and a failed metric's rows,
   );
   if (built === null) throw new Error("no metric fits");
 
-  const audit = async (id: string, minute: number): Promise<void> => {
+  const audit = async (
+    id: string,
+    minute: number,
+    beforeDrive: (name: string) => void = () => {},
+  ): Promise<void> => {
     const name = auditRunName("standard", "feat-x", new Date(Date.UTC(2026, 11, 12, 10, minute)));
     const workflowPath = await writeAuditWorkflow(tempDir(), built.workflow);
     await seedRuns(home, [
@@ -120,6 +135,7 @@ test("SC13: an audit run records duration, qa-cycles and a failed metric's rows,
     ]);
     const init = orchestrate(repo, home, ["init", name, "--run-id", id], env);
     expect(init.stderr).toBe("");
+    beforeDrive(name);
     drive(dir, name);
   };
   const read = (id: string) =>
@@ -128,7 +144,18 @@ test("SC13: an audit run records duration, qa-cycles and a failed metric's rows,
       return { run, metrics: run === undefined ? [] : await storage.audits.listMetrics(run.id) };
     });
 
-  await audit("r-2", 1);
+  await audit("r-2", 1, (name) => {
+    const start = next(dir, name);
+    expect(start).toMatchObject({ kind: "steps", steps: [{ nodeId: "audit-start" }] });
+    const [first] = start.steps;
+    if (first === undefined) throw new Error("audit-start was not handed out");
+    finish(dir, name, first);
+    const metrics = next(dir, name);
+    const byNode = Object.fromEntries(metrics.steps.map((step) => [step.nodeId, step]));
+    expect(byNode.duration).toMatchObject({ kind: "exec", mode: "background" });
+    expect(byNode["qa-cycles"]).toMatchObject({ kind: "exec", mode: "background" });
+    for (const step of metrics.steps) finish(dir, name, step);
+  });
   const first = await read("r-2");
   expect(first.run).toMatchObject({ audit: "standard", forRun: "r-1", status: "partial" });
   const rows = Object.fromEntries(first.metrics.map((row) => [`${row.metric}:${row.stage}`, row]));
@@ -254,18 +281,26 @@ nodes:
   const name = "standard-feat-x";
   expect(orchestrate(repo, home, ["init", name, "--run-id", "r-2"], env).stderr).toBe("");
 
+  const NeedSchema = z.object({
+    nodeId: z.literal("audit-workspace"),
+    nodeRunId: z.string(),
+    input: z.object({
+      branch: z.string(),
+      repos: z.array(z.object({ name: z.string(), worktreeDir: z.string() })),
+    }),
+  });
   for (let guard = 0; guard < 20; guard++) {
-    const step = parseStep(orchestrate(repo, home, ["next", "--run", name], env).stdout);
-    if (step.kind === "finished") break;
-    if (step.kind === "exec") {
-      expect(orchestrate(repo, home, ["exec", step.nodeRunId, "--run", name], env).stderr).toBe("");
-      continue;
+    const reply = next({ repo, home, env }, name);
+    if (reply.kind === "finished") break;
+    if (reply.kind !== "steps") throw new Error(`run ${name} replied ${reply.kind}`);
+    for (const step of reply.steps.filter((each) => each.kind === "exec")) {
+      finish({ repo, home, env }, name, step);
     }
-    expect(step.nodeId).toBe("audit-workspace");
-    const { branch, repos } = step.input;
-    const args = repos.map(
-      (each: { name: string; worktreeDir: string }) => `--repo=${each.name}=${each.worktreeDir}`,
-    );
+    const need = reply.steps.find((each) => each.kind !== "exec");
+    if (need === undefined) continue;
+    const { nodeRunId, input } = NeedSchema.parse(need);
+    const { branch, repos } = input;
+    const args = repos.map((each) => `--repo=${each.name}=${each.worktreeDir}`);
     const ran = spawnSync(
       "bun",
       [
@@ -277,7 +312,7 @@ nodes:
       { encoding: "utf8" },
     );
     expect(ran.status).toBe(0);
-    expect(done(step.nodeRunId, name, ran.stdout.trim()).stderr).toBe("");
+    expect(done(nodeRunId, name, ran.stdout.trim()).stderr).toBe("");
   }
 
   const rows = await withStorage(home, async (storage) => {

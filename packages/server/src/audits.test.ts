@@ -156,7 +156,11 @@ describe("POST /audits/runs", () => {
       const file = join(runDirOf(cwd, body.name), "workflow.yaml");
       expect(existsSync(file)).toBe(true);
       const written = JSON.parse(readFileSync(file, "utf8"));
-      expect(written.nodes.map((n: { id: string }) => n.id)).toEqual(["duration", "qa-cycles"]);
+      expect(written.nodes.map((n: { id: string }) => n.id)).toEqual([
+        "audit-start",
+        "duration",
+        "qa-cycles",
+      ]);
       expect(written.inputs.run.default.id).toBe("r-101");
     },
   );
