@@ -290,3 +290,64 @@ describe("yok trigger", () => {
     TIMEOUT_MS,
   );
 });
+
+describe("yok audit run", () => {
+  test(
+    "SC9708: from subfolder sub, audit ../audits/mine.yaml is read from the cwd and starts on the passed run",
+    async () => {
+      const repo = makeRepo("p");
+      const { env, home } = makeEnv();
+      const workflowPath = join(repo, "task.yaml");
+      writeFileSync(
+        workflowPath,
+        'name: task\nnodes:\n  - { id: a, type: exec, input: null, runtime: sh, script: "true" }\n',
+      );
+      mkdirSync(join(repo, "audits"));
+      writeFileSync(
+        join(repo, "audits", "mine.yaml"),
+        "name: mine\ntype: per-run\nworkflows: [task]\nmetrics: [coverage]\n",
+      );
+      mkdirSync(join(repo, "sub"));
+      expect(yok(repo, env, "project", "add").code).toBe(0);
+      yok(repo, env, "server", "stop");
+      const storage = openStorage(home);
+      await storage.runs.addRun({
+        id: "r-0000bbbb",
+        project: "p",
+        workflow: "task",
+        workflowPath,
+        inputs: {},
+        sessions: [],
+        name: null,
+        terminal: null,
+        config: null,
+        tiers: null,
+        createdAt: new Date().toISOString(),
+      });
+      await storage.close();
+      const orchestrate = (...args: string[]) =>
+        yok(repo, { ...env, YOK_RUN_ID: undefined }, "orchestrate", ...args).stdout;
+      orchestrate("init", "feat-x", "--run-id", "r-0000bbbb");
+      const next = () => ReplySchema.parse(JSON.parse(orchestrate("next", "--run", "feat-x")));
+      const [step] = next().steps;
+      orchestrate("exec", String(step?.nodeRunId), "--run", "feat-x");
+      expect(next().kind).toBe("finished");
+
+      const started = yok(
+        join(repo, "sub"),
+        env,
+        "audit",
+        "run",
+        "../audits/mine.yaml",
+        "--run",
+        "feat-x",
+      );
+
+      expect(started.stderr).toBe("");
+      expect(started.stdout).toContain(
+        "started audit ../audits/mine.yaml of feat-x as run mine-feat-x-",
+      );
+    },
+    TIMEOUT_MS,
+  );
+});
