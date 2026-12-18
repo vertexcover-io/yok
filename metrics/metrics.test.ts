@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { MetricInput, Pass } from "@yok/sdk";
 import { measure as coverage } from "./coverage.ts";
 import { measure as duration } from "./duration.ts";
@@ -121,37 +121,44 @@ const changedRepo = (command: string | null, file: string) => {
   return { name: "app", path, base };
 };
 
-const measureRepo = (repo: ReturnType<typeof changedRepo>) =>
-  coverage({ ...input([]), needs: { "audit-workspace": { repos: [repo] } } });
+type Repo = Readonly<{ name: string; path: string; base: string }>;
+
+// The coverage rows of REPOS, with PROJECT (the repo itself by default) as the audit run's cwd.
+const measureRepo = (repo: Repo, project = repo.path) =>
+  coverage({ ...input([]), needs: { "audit-workspace": { repos: [repo] } } }, { cwd: project });
 
 const COPY_FIXTURE = "cp fixture.lcov {COVERAGE_DIR}/lcov.info";
 
 describe("coverage", () => {
-  test("SC17: a repo's changed lines are scored, 2 of 3 hit is 66.7, with the package measured", async () => {
+  test("SC17, SC9717: a repo's changed lines are scored, 2 of 3 hit is 66.7, with the package's own percent", async () => {
     expect(await measureRepo(changedRepo(COPY_FIXTURE, "src/a.ts"))).toEqual([
-      { repo: "app", value: 66.7, details: { changedLines: 3, packages: { app: "measured" } } },
+      {
+        repo: "app",
+        value: 66.7,
+        details: { changedLines: 3, packages: { app: { coverage: 66.7, changedLines: 3 } } },
+      },
     ]);
   });
 
-  test("SC17: no package coverage command gives a null value with the reason", async () => {
+  test("SC17, SC9717: no package coverage command gives a null value with the reason", async () => {
     expect(await measureRepo(changedRepo(null, "src/a.ts"))).toEqual([
       { repo: "app", value: null, reason: "no coverage command" },
     ]);
   });
 
-  test("SC17: a change to docs alone gives no changed lines, not 0%", async () => {
+  test("SC17, SC9717: a change to docs alone gives no changed lines, not 0%", async () => {
     expect(await measureRepo(changedRepo(COPY_FIXTURE, "README.md"))).toMatchObject([
       { repo: "app", value: null, reason: "no changed lines" },
     ]);
   });
 
-  test("SC17: a command that writes no report is not measured, naming the package", async () => {
+  test("SC17, SC9717: a command that writes no report is not measured, naming the package", async () => {
     expect(await measureRepo(changedRepo("true", "src/a.ts"))).toEqual([
       {
         repo: "app",
         value: null,
         reason: "app wrote no lcov report",
-        details: { packages: { app: "wrote no lcov report" } },
+        details: { packages: { app: { reason: "wrote no lcov report" } } },
       },
     ]);
   });
@@ -168,16 +175,124 @@ describe("coverage", () => {
         value: null,
         reason: "api wrote no lcov report",
         details: {
-          packages: { app: "measured", api: "wrote no lcov report", docs: "no coverage command" },
+          packages: {
+            app: { coverage: 66.7, changedLines: 3 },
+            api: { reason: "wrote no lcov report" },
+            docs: { reason: "no coverage command" },
+          },
         },
       },
     ]);
   });
 
-  test("SC17: a git diff that fails is not measured, not no changed lines", async () => {
+  test("SC17, SC9717: a git diff that fails is not measured, not no changed lines", async () => {
     const repo = { ...changedRepo(COPY_FIXTURE, "src/a.ts"), base: "0".repeat(40) };
     expect(await measureRepo(repo)).toMatchObject([
       { repo: "app", value: null, reason: expect.stringContaining("git diff failed") },
+    ]);
+  });
+
+  // A mono repo with packages a at pkgs/a and b at pkgs/b, whose change adds 3 lines to
+  // pkgs/a/x.ts (2 hit) and 2 to pkgs/b/y.ts (2 hit), unless FILES says otherwise.
+  const twoPackages = (
+    commands: Readonly<{ a: string | null; b: string | null }>,
+    files: readonly string[] = ["pkgs/a/x.ts", "pkgs/b/y.ts"],
+  ): Repo => {
+    const path = mkdtempSync(join(tmpdir(), "yok-coverage-packages-"));
+    dirs.push(path);
+    const pkg = (name: "a" | "b") => {
+      const command = commands[name];
+      const own =
+        command === null ? "" : `\n    commands:\n      coverage: ${JSON.stringify(command)}`;
+      return `  ${name}:\n    path: pkgs/${name}\n    runner: bun${own}\n`;
+    };
+    git(path, "init", "-b", "main");
+    writeFileSync(
+      join(path, "orchestrate.config.yaml"),
+      `version: 2\nworkspace:\n  layout: mono\n  path: .worktrees/{{ branch }}\npackages:\n${pkg("a")}${pkg("b")}`,
+    );
+    writeFileSync(join(path, "a.lcov"), "SF:pkgs/a/x.ts\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n");
+    writeFileSync(join(path, "b.lcov"), "SF:pkgs/b/y.ts\nDA:1,1\nDA:2,1\nend_of_record\n");
+    git(path, "add", ".");
+    git(path, "commit", "-m", "base");
+    const base = git(path, "rev-parse", "HEAD");
+    const lines: Readonly<Record<string, string>> = {
+      "pkgs/a/x.ts": "one\ntwo\nthree\n",
+      "pkgs/b/y.ts": "one\ntwo\n",
+    };
+    for (const file of files) {
+      mkdirSync(join(path, dirname(file)), { recursive: true });
+      writeFileSync(join(path, file), lines[file] ?? "");
+    }
+    git(path, "add", ".");
+    git(path, "commit", "-m", "change");
+    return { name: "app", path, base };
+  };
+  const copy = (name: string) => `cp ${name}.lcov {COVERAGE_DIR}/lcov.info`;
+
+  test("SC9714: each package gets its own percent of its changed lines beside the repo's 80", async () => {
+    const repo = twoPackages({ a: copy("a"), b: copy("b") });
+    expect(await measureRepo(repo)).toEqual([
+      {
+        repo: "app",
+        value: 80,
+        details: {
+          changedLines: 5,
+          packages: {
+            a: { coverage: 66.7, changedLines: 3 },
+            b: { coverage: 100, changedLines: 2 },
+          },
+        },
+      },
+    ]);
+  });
+
+  test.each<[string, Readonly<{ a: string | null; b: string | null }>, readonly string[], object]>([
+    [
+      "b has no coverage command: the row is a's alone",
+      { a: copy("a"), b: null },
+      ["pkgs/a/x.ts", "pkgs/b/y.ts"],
+      { value: 66.7, details: { packages: { b: { reason: "no coverage command" } } } },
+    ],
+    [
+      "b writes no report: the row is not measured",
+      { a: copy("a"), b: "true" },
+      ["pkgs/a/x.ts", "pkgs/b/y.ts"],
+      {
+        value: null,
+        reason: "b wrote no lcov report",
+        details: { packages: { b: { reason: "wrote no lcov report" } } },
+      },
+    ],
+    [
+      "the change touches only pkgs/a: b has no changed lines",
+      { a: copy("a"), b: copy("b") },
+      ["pkgs/a/x.ts"],
+      { value: 66.7, details: { packages: { b: { reason: "no changed lines" } } } },
+    ],
+  ])("SC9715: %s", async (_label, commands, files, row) => {
+    expect(await measureRepo(twoPackages(commands, files))).toMatchObject([row]);
+  });
+
+  test("SC9716: a repo of a multi-repo project is scored with the meta repo's config, as its one package", async () => {
+    const meta = mkdtempSync(join(tmpdir(), "yok-coverage-meta-"));
+    dirs.push(meta);
+    git(meta, "init", "-b", "main");
+    writeFileSync(
+      join(meta, "orchestrate.config.yaml"),
+      `version: 2\nworkspace:\n  layout: multi\n  path: .worktrees/{{ branch }}\npackages:\n  api:\n    path: api\n    commands:\n      coverage: ${JSON.stringify(COPY_FIXTURE)}\n  web:\n    path: web\n    commands:\n      coverage: ${JSON.stringify(COPY_FIXTURE)}\n`,
+    );
+    const api = changedRepo(COPY_FIXTURE, "src/a.ts");
+    rmSync(join(api.path, "orchestrate.config.yaml"));
+
+    const rows = await measureRepo({ ...api, name: "api" }, meta);
+
+    expect(rows).toEqual([
+      {
+        repo: "api",
+        value: 66.7,
+        details: { changedLines: 3, packages: { api: { coverage: 66.7, changedLines: 3 } } },
+      },
     ]);
   });
 });

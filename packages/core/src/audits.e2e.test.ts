@@ -222,6 +222,22 @@ packages:
   return tree;
 };
 
+// Runs every exec step of the run NAME until it is finished, a failed one included, and returns
+// the kind of every step handed out, so a test can tell no agent step came.
+const driveExecs = (dir: Dir, name: string): readonly string[] => {
+  const kinds: string[] = [];
+  for (let guard = 0; guard < 20; guard++) {
+    const reply = next(dir, name);
+    if (reply.kind === "finished") return kinds;
+    expect(reply.kind).toBe("steps");
+    kinds.push(...reply.steps.map((step) => step.kind));
+    for (const step of reply.steps.filter((each) => each.kind === "exec")) {
+      orchestrate(dir.repo, dir.home, ["exec", step.nodeRunId, "--run", name], dir.env);
+    }
+  }
+  throw new Error(`run ${name} never finished`);
+};
+
 const BROKEN = `- name: broken
   scope: { type: workflow }
   description: Always throws
@@ -247,7 +263,13 @@ inputs:
 nodes:
   - { id: create-workspace, type: agent, stage: create-workspace, input: {} }
 `;
-    const { repo, home } = await startedRun(source, undefined, { workflow: "task" }, { env });
+    // in a mono project the project's config is the repo's own
+    const config = {
+      packages: {
+        app: { path: ".", commands: { coverage: "cp fixture.lcov {COVERAGE_DIR}/lcov.info" } },
+      },
+    };
+    const { repo, home } = await startedRun(source, config, { workflow: "task" }, { env });
     const dir = { repo, home, env };
     const tree = appRepo();
     const workspace = JSON.stringify({
@@ -296,18 +318,7 @@ nodes:
     ]);
     expect(orchestrate(repo, home, ["init", name, "--run-id", "r-2"], env).stderr).toBe("");
 
-    const kinds: string[] = [];
-    for (let guard = 0; guard < 20; guard++) {
-      const reply = next(dir, name);
-      if (reply.kind === "finished") break;
-      expect(reply.kind).toBe("steps");
-      kinds.push(...reply.steps.map((step) => step.kind));
-      for (const step of reply.steps.filter((each) => each.kind === "exec")) {
-        orchestrate(repo, home, ["exec", step.nodeRunId, "--run", name], env);
-      }
-    }
-
-    expect(new Set(kinds)).toEqual(new Set(["exec"]));
+    expect(new Set(driveExecs(dir, name))).toEqual(new Set(["exec"]));
     const rows = await withStorage(home, async (storage) => {
       const run = await storage.audits.findByRun("r-2");
       return run === undefined ? [] : storage.audits.listMetrics(run.id);
@@ -323,3 +334,95 @@ nodes:
   },
   120_000,
 );
+
+// Repo NAME inside META, on main from its own bare origin with the fixture lcov, and branch feat
+// in a worktree outside it adding the three lines of src/a.ts.
+const metaRepo = (meta: string, name: string): string => {
+  const root = mkdtempSync(join(tmpdir(), `yok-audit-${name}-`));
+  const repo = join(meta, name);
+  git(root, "init", "--bare", "-b", "main", join(root, "origin.git"));
+  git(root, "clone", join(root, "origin.git"), repo);
+  git(repo, "checkout", "-b", "main");
+  write(repo, "fixture.lcov", "SF:src/a.ts\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "main");
+  git(repo, "push", "origin", "main");
+  git(repo, "remote", "set-head", "origin", "main");
+  const tree = join(root, "feat-tree");
+  git(repo, "worktree", "add", "-b", "feat", tree);
+  write(tree, "src/a.ts", "one\ntwo\nthree\n");
+  git(tree, "add", ".");
+  git(tree, "commit", "-m", "feat");
+  return tree;
+};
+
+test("SC9718: a two-repo meta project gets a checkout and a coverage row per repo, and no checkout is left", async () => {
+  const skills = tempDir();
+  writeStages(skills, { "create-workspace": {} });
+  const env = { YOK_SKILLS_DIR: skills };
+  const coverage = { coverage: "cp fixture.lcov {COVERAGE_DIR}/lcov.info" };
+  const config = {
+    workspace: { layout: "multi", path: ".worktrees/{{ branch }}" },
+    packages: {
+      api: { path: "api", commands: coverage },
+      web: { path: "web", commands: coverage },
+    },
+  };
+  const source = `name: task
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: create-workspace, type: agent, stage: create-workspace, input: {} }
+`;
+  const { repo: meta, home } = await startedRun(source, config, { workflow: "task" }, { env });
+  const dir = { repo: meta, home, env };
+  const trees = { api: metaRepo(meta, "api"), web: metaRepo(meta, "web") };
+  const workspace = JSON.stringify({
+    branch: "feat",
+    repos: Object.entries(trees).map(([name, worktreeDir]) => ({ name, worktreeDir })),
+  });
+  const [first] = next(dir, "feat-x").steps;
+  if (first === undefined) throw new Error("create-workspace was not handed out");
+  const done = orchestrate(
+    meta,
+    home,
+    ["done", first.nodeRunId, "--run", "feat-x", "--summary", "Did it.", "--output", workspace],
+    env,
+  );
+  expect(done.stderr).toBe("");
+  expect(next(dir, "feat-x").kind).toBe("finished");
+
+  const loaded = await loadAudit("standard", meta, YOK_ROOT);
+  if (!loaded.ok) throw new Error(loaded.error);
+  const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
+  if (!measured.ok) throw new Error(measured.error);
+  const name = "standard-feat-x";
+  const runDir = join(meta, ".yok", name);
+  const built = buildAuditWorkflow(loaded.value, measured.value, { yokRoot: YOK_ROOT, runDir });
+  if (built === null) throw new Error("no metric fits");
+  await seedRuns(home, [
+    savedRun(meta, {
+      id: "r-2",
+      workflow: "audit-standard",
+      workflowPath: await writeAuditWorkflow(tempDir(), built.workflow),
+      inputs: JsonObjectSchema.parse(built.input),
+      source: "audit",
+    }),
+  ]);
+  expect(orchestrate(meta, home, ["init", name, "--run-id", "r-2"], env).stderr).toBe("");
+
+  expect(new Set(driveExecs(dir, name))).toEqual(new Set(["exec"]));
+
+  const rows = await withStorage(home, async (storage) => {
+    const run = await storage.audits.findByRun("r-2");
+    return run === undefined ? [] : storage.audits.listMetrics(run.id);
+  });
+  expect(rows.filter((row) => row.metric === "coverage")).toEqual([
+    expect.objectContaining({ repo: "api", value: 66.7 }),
+    expect.objectContaining({ repo: "web", value: 66.7 }),
+  ]);
+  expect(readdirSync(join(runDir, "checkout"))).toEqual([]);
+  for (const tree of Object.values(trees)) {
+    expect(git(tree, "worktree", "list")).not.toContain(join(runDir, "checkout"));
+  }
+}, 120_000);
