@@ -60,8 +60,9 @@ export type Audit = z.infer<typeof AuditSchema>;
 
 const MetricRowSchema = z
   .strictObject({
-    // the stage a "*" stage metric measured, e.g. implement
-    stage: SlugSchema.optional(),
+    // the stage or exec node a "*" stage metric measured, e.g. implement or run_tests: a node id
+    // may hold _ and capitals, which a stage name may not
+    stage: NonEmptyStringSchema.optional(),
     // the repo a per-repo metric measured, e.g. web
     repo: NonEmptyStringSchema.optional(),
     // null when this row could not be measured; reason says why

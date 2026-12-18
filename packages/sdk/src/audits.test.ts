@@ -29,6 +29,11 @@ describe("MetricOutputSchema", () => {
     ],
     ["SC9804: a skipped row with a value is refused", { value: 3, skip: true, reason: "x" }, false],
     ["SC9804: a skipped row with no reason is refused", { value: null, skip: true }, false],
+    [
+      "defects-1: a row named after a non-slug exec node id such as run_tests parses",
+      [{ stage: "run_tests", value: 8 }],
+      true,
+    ],
   ])("%s", (_name, input, ok) => {
     expect(MetricOutputSchema.safeParse(input).success).toBe(ok);
   });
