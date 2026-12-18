@@ -12,15 +12,58 @@ import {
 } from "../triggers.ts";
 import { type Db, IMMEDIATE, now } from "./common.ts";
 
-const toTrigger = ({
-  updatedAt: _updatedAt,
-  ...row
-}: typeof tables.triggers.$inferSelect): Trigger => TriggerSchema.parse(row);
+type TriggerRow = typeof tables.triggers.$inferSelect;
+
+// The row as its kind's trigger, without the other kind's empty columns.
+const toTrigger = (row: TriggerRow): Trigger => {
+  const { id, project, name, kind, createdAt } = row;
+  if (kind === "run-end") {
+    return TriggerSchema.parse({
+      id,
+      project,
+      name,
+      kind,
+      createdAt,
+      audit: row.audit,
+      workflows: row.workflows,
+    });
+  }
+  const { workflow, config, cron, timezone, nextFireAt } = row;
+  return TriggerSchema.parse({
+    id,
+    project,
+    name,
+    kind,
+    createdAt,
+    workflow,
+    config,
+    cron,
+    timezone,
+    nextFireAt,
+  });
+};
+
+// What the trigger starts: its workflow, or its audit.
+const findTarget = (trigger: TriggerDraft): string =>
+  trigger.kind === "cron" ? trigger.workflow : trigger.audit;
+
+// Every column, the other kind's null, so a save replaces the whole row.
+const toRow = (trigger: Trigger) => ({
+  workflow: null,
+  config: null,
+  cron: null,
+  timezone: null,
+  nextFireAt: null,
+  audit: null,
+  workflows: null,
+  ...trigger,
+});
 
 const toFire = ({
   reason,
   runId,
   runName,
+  forRun,
   ...fire
 }: typeof tables.triggerFires.$inferSelect): Fire =>
   FireSchema.parse({
@@ -28,11 +71,13 @@ const toFire = ({
     ...(reason === null ? {} : { reason }),
     ...(runId === null ? {} : { runId }),
     ...(runName === null ? {} : { runName }),
+    ...(forRun === null ? {} : { forRun }),
   });
 
-// In one project, a name belongs to one workflow and a workflow to one name.
+// In one project, a name belongs to one workflow or audit, and each of those to one name.
 const isClash = (stored: Trigger, draft: TriggerDraft): boolean =>
-  (stored.name === draft.name) !== (stored.workflow === draft.workflow);
+  (stored.name === draft.name) !==
+  (stored.kind === draft.kind && findTarget(stored) === findTarget(draft));
 
 const saveTriggerIn = (db: Db, draft: TriggerDraft, at: string): Result<Trigger, Trigger> =>
   db.transaction((tx): Result<Trigger, Trigger> => {
@@ -52,10 +97,13 @@ const saveTriggerIn = (db: Db, draft: TriggerDraft, at: string): Result<Trigger,
     });
     if (existing === undefined) {
       tx.insert(tables.triggers)
-        .values({ ...trigger, updatedAt: at })
+        .values({ ...toRow(trigger), updatedAt: at })
         .run();
     } else {
-      tx.update(tables.triggers).set(trigger).where(eq(tables.triggers.id, trigger.id)).run();
+      tx.update(tables.triggers)
+        .set({ ...toRow(trigger), updatedAt: at })
+        .where(eq(tables.triggers.id, trigger.id))
+        .run();
     }
     return { ok: true, value: trigger };
   }, IMMEDIATE);
@@ -70,6 +118,20 @@ const appendFireIn = (db: Db, fire: Fire): void =>
       .where(eq(tables.triggers.id, fire.triggerId))
       .get();
     if (held !== undefined) tx.insert(tables.triggerFires).values(fire).run();
+  }, IMMEDIATE);
+
+// Inserts the fire for its trigger and run unless one is stored, or the trigger was removed.
+const claimRunEndIn = (db: Db, fire: Fire): boolean =>
+  db.transaction((tx) => {
+    const held = tx
+      .select({ id: tables.triggers.id })
+      .from(tables.triggers)
+      .where(eq(tables.triggers.id, fire.triggerId))
+      .get();
+    if (held === undefined) return false;
+    return (
+      tx.insert(tables.triggerFires).values(fire).onConflictDoNothing().returning().all().length > 0
+    );
   }, IMMEDIATE);
 
 export const triggerRepository = (db: Db): ITriggerRepository => ({
@@ -104,6 +166,18 @@ export const triggerRepository = (db: Db): ITriggerRepository => ({
       .returning({ id: tables.triggers.id })
       .all().length > 0,
   appendFire: async (fire) => appendFireIn(db, FireSchema.parse(fire)),
+  claimRunEnd: async (fire) => claimRunEndIn(db, FireSchema.parse(fire)),
+  settleRunEnd: async ({ triggerId, forRun, status, reason, runId, runName }) => {
+    db.update(tables.triggerFires)
+      .set({ status, reason: reason ?? null, runId: runId ?? null, runName: runName ?? null })
+      .where(
+        and(
+          eq(tables.triggerFires.triggerId, triggerId),
+          eq(tables.triggerFires.forRun, forRun ?? ""),
+        ),
+      )
+      .run();
+  },
   // By rowid, not at: the tick writes a missed-slots fire and its firing with one at.
   readFires: async (triggerId, limit) =>
     db
@@ -118,7 +192,7 @@ export const triggerRepository = (db: Db): ITriggerRepository => ({
   importTrigger: async (trigger) =>
     db
       .insert(tables.triggers)
-      .values({ ...trigger, updatedAt: now() })
+      .values({ ...toRow(trigger), updatedAt: now() })
       .onConflictDoNothing()
       .returning({ id: tables.triggers.id })
       .all().length > 0

@@ -20,7 +20,6 @@ import {
   buildAuditWorkflow,
   type LoadedAudit,
   listPasses,
-  listRunEndAudits,
   loadAudit,
   readMeasuredRun,
   recordEvent,
@@ -577,34 +576,6 @@ describe("buildAuditWorkflow checkouts", () => {
       dependsOn: ["audit-start"],
       allowFailure: true,
     });
-  });
-});
-
-describe("listRunEndAudits", () => {
-  test("SC20: lists only the per-run run-end audits of the workflow by path, the project's file winning, and reports files that do not load", async () => {
-    const yok = yokRoot();
-    const root = project();
-    const audit = (name: string, kind: string, trigger: string, workflows: string): string =>
-      `name: ${name}\ntype: ${kind}\n${trigger}workflows: [${workflows}]\nmetrics: [duration]\n`;
-    const runEnd = "trigger:\n  on: run-end\n";
-    write(yok, "audits/standard.yaml", audit("standard", "per-run", runEnd, "task"));
-    write(yok, "audits/manual.yaml", audit("manual", "per-run", "", "task"));
-    write(yok, "audits/quick-only.yaml", audit("quick-only", "per-run", runEnd, "quick"));
-    write(yok, "audits/weekly.yaml", audit("weekly", "weekly", runEnd, "task"));
-    write(yok, "audits/broken.yaml", "type: nonsense\n");
-    write(root, "audits/Mine Too.yaml", audit("standard", "per-run", runEnd, "task, quick"));
-    write(root, "metrics/metrics.yaml", projectDuration(10));
-    write(root, "metrics/duration.ts", "export const measure = () => ({ value: 2 });");
-
-    const listed = await listRunEndAudits("task", root, yok);
-
-    expect(listed.audits).toEqual([
-      { name: "standard", ref: join(root, "audits", "Mine Too.yaml") },
-    ]);
-    expect(listed.errors).toHaveLength(1);
-    expect(listed.errors[0]).toContain("broken");
-    const quick = await listRunEndAudits("quick", root, yok);
-    expect(quick.audits.map((each) => each.name)).toEqual(["standard", "quick-only"]);
   });
 });
 

@@ -2,15 +2,14 @@ import { mkdir, rm } from "node:fs/promises";
 import {
   auditRunName,
   buildAuditWorkflow,
-  listRunEndAudits,
   loadAudit,
   pluginRoot,
   readMeasuredRun,
   writeAuditWorkflow,
 } from "@yok/core";
 import { type ILogger, JsonObjectSchema, type Result, runDirOf, type WorkflowRun } from "@yok/sdk";
+import type { Fire, RunEndTrigger } from "@yok/sdk/internal";
 import { Hono } from "hono";
-import * as z from "zod";
 import { errorResponse, jsonBody, type Vars } from "./api.ts";
 import { StartAuditBodySchema } from "./protocol.ts";
 import { type GitDeps, type LaunchError, type RunDeps, refused, startProjectRun } from "./run.ts";
@@ -107,70 +106,65 @@ export const auditRoutes = (deps: RunDeps & GitDeps) =>
     return c.json(started.value, 201);
   });
 
-// A run that ended longer ago is not audited: a server down for a day starts none of that
-// day's audits when it comes back. Six hours, as for a trigger's late slot.
-const RUN_END_WINDOW_MS = 6 * 60 * 60 * 1000;
-
-const StartedForSchema = z.looseObject({ forRun: z.string(), audit: z.string() });
-
-const auditKey = (runId: string, audit: string): string => `${runId}:${audit}`;
-
-// The run and audit every audit run was started for, from its own inputs.
-const findStartedAudits = (runs: readonly WorkflowRun[]): ReadonlySet<string> =>
-  new Set(
-    runs.flatMap((run) => {
-      if (run.source !== "audit") return [];
-      const parsed = StartedForSchema.safeParse(run.inputs);
-      return parsed.success ? [auditKey(parsed.data.forRun, parsed.data.audit)] : [];
-    }),
-  );
-
 const ENDED = new Set(["completed", "failed", "cancelled"]);
 
-// "audit" for a run that passed or failed within the window, "skip" for any other run that is
-// over, and "wait" for a run still going or never started, which is looked at again next tick.
+// The time the run passed or failed after the trigger was added; "skip" for any other run that
+// is over, and "wait" for a run still going, which is looked at again next tick. Both times are
+// toISOString's UTC with milliseconds, so they compare as strings.
 const judgeRun = async (
   run: WorkflowRun,
+  trigger: RunEndTrigger,
   deps: TriggerDeps,
-): Promise<"audit" | "skip" | "wait"> => {
+): Promise<string> => {
   const state = await deps.storage.runs.readState(run.id);
   if (state === null || !ENDED.has(state.status)) return "wait";
   if (state.status === "cancelled" || state.completedAt === null) return "skip";
-  const age = deps.now().getTime() - Date.parse(state.completedAt);
-  return age <= RUN_END_WINDOW_MS ? "audit" : "skip";
+  return state.completedAt > trigger.createdAt ? state.completedAt : "skip";
 };
 
-const startForRun = async (
+const fireRunEnd = async (
+  trigger: RunEndTrigger,
   run: WorkflowRun,
-  started: ReadonlySet<string>,
+  endedAt: string,
   deps: TriggerDeps,
 ): Promise<void> => {
-  const project = await deps.storage.projects.find(run.project);
-  if (project === undefined) return;
-  const log = deps.log.child({ component: "audits", runId: run.id });
-  const { audits, errors } = await listRunEndAudits(run.workflow, project.path, pluginRoot());
-  for (const error of errors) log.warn({ error }, "audit file not loaded");
-  const unstarted = audits.filter(({ name }) => !started.has(auditKey(run.id, name)));
-  for (const { name: audit, ref } of unstarted) {
-    // one audit that throws leaves the run's other audits to start
-    const outcome = await startAudit(ref, run, deps, log).catch((error: unknown) =>
-      refused(502, "agent-failed", String(error)),
-    );
-    if (outcome.ok) log.info({ audit, auditRun: outcome.value.runId }, "run-end audit started");
-    else log.warn({ audit, reason: outcome.error.message }, "run-end audit not started");
-  }
+  const claimed: Fire = {
+    triggerId: trigger.id,
+    slot: endedAt,
+    forRun: run.id,
+    status: "started",
+    at: deps.now().toISOString(),
+  };
+  if (!(await deps.storage.triggers.claimRunEnd(claimed))) return;
+  const log = deps.log.child({ component: "audits", runId: run.id, trigger: trigger.name });
+  // one audit that throws leaves the other triggers to fire
+  const outcome = await startAudit(trigger.audit, run, deps, log).catch((error: unknown) =>
+    refused(502, "agent-failed", String(error)),
+  );
+  const fire: Fire = outcome.ok
+    ? { ...claimed, runId: outcome.value.runId, runName: outcome.value.name }
+    : { ...claimed, status: "failed", reason: outcome.error.message };
+  await deps.storage.triggers.settleRunEnd(fire);
+  log.info(fire, `run-end trigger ${fire.status}`);
 };
 
-// Starts the run-end audits of every run that passed or failed in the last six hours. SEEN holds
-// the runs this server process already looked at, so each is looked at once.
-export const startRunEndAudits = async (deps: TriggerDeps, seen: Set<string>): Promise<void> => {
-  const runs = await deps.storage.runs.listRuns();
-  const started = findStartedAudits(runs);
-  for (const run of runs.filter((each) => each.source !== "audit" && !seen.has(each.id))) {
-    const judged = await judgeRun(run, deps);
-    if (judged === "wait") continue;
-    if (judged === "audit") await startForRun(run, started, deps);
-    // after the start, so a run whose audits could not be listed is looked at again
-    seen.add(run.id);
+// Starts each run-end trigger's audit for every run of its workflows that passed or failed after
+// it was added. SEEN holds the trigger and run pairs this server process already decided.
+export const fireRunEndTriggers = async (deps: TriggerDeps, seen: Set<string>): Promise<void> => {
+  const triggers = (await deps.storage.triggers.list()).filter(
+    (trigger): trigger is RunEndTrigger => trigger.kind === "run-end",
+  );
+  if (triggers.length === 0) return;
+  const runs = (await deps.storage.runs.listRuns()).filter((run) => run.source !== "audit");
+  for (const trigger of triggers) {
+    const mine = runs.filter(
+      (run) => run.project === trigger.project && trigger.workflows.includes(run.workflow),
+    );
+    for (const run of mine.filter((each) => !seen.has(`${trigger.id}:${each.id}`))) {
+      const judged = await judgeRun(run, trigger, deps);
+      if (judged === "wait") continue;
+      if (judged !== "skip") await fireRunEnd(trigger, run, judged, deps);
+      seen.add(`${trigger.id}:${run.id}`);
+    }
   }
 };

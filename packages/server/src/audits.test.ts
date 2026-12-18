@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +24,7 @@ import {
 } from "@yok/sdk";
 import { memorySessionStore, memoryStorage } from "@yok/sdk/internal";
 import { createApi } from "./app.ts";
-import { startRunEndAudits } from "./audits.ts";
+import { fireRunEndTriggers } from "./audits.ts";
 import { fakeHost, fakePane, fakeProvider, seedRun, seedState } from "./fake-host.ts";
 import type { CheckCheckout } from "./server.ts";
 
@@ -236,125 +237,197 @@ type Ended = Readonly<{
   id: string;
   workflow?: string;
   status: State["status"];
-  endedMinutesAgo: number;
+  // whether the run ended before or after the run-end trigger was added
+  ended: "before" | "after";
   source?: WorkflowRun["source"];
 }>;
 
-// A project whose standard audit runs on run-end, and one run per ENDED row.
+const RUN_END_AUDIT =
+  "name: standard\ntype: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration, qa-cycles]\n";
+
+// Seeds run ROW in CWD, ended at ENDED_AT unless it is still running, with a design and qa pass.
+const seedEnded = async (storage: IStorage, cwd: string, row: Ended, endedAt: string) => {
+  const workflow = row.workflow ?? "task";
+  const state: State = {
+    ...seedState(cwd, {}),
+    runId: row.id,
+    runName: row.id,
+    workflow: { name: workflow, path: "workflow.yaml" },
+    startedAt: AT,
+    status: row.status,
+    completedAt: row.status === "running" ? null : endedAt,
+  };
+  await seedRun(
+    storage,
+    { ...run(cwd, { workflow, source: row.source }), id: row.id, name: row.id },
+    state,
+  );
+  if (row.status === "running") return;
+  for (const [index, event] of EVENTS.entries()) {
+    await storage.runs.appendEvent(row.id, {
+      event: { ...event, runId: row.id },
+      state,
+      expectedSeq: index,
+    });
+  }
+};
+
+// A project with its own audits/standard.yaml, a run-end trigger on it added at T, and one run per
+// ENDED row, ended ten minutes before T or just after it.
 const setupEnded = async (rows: readonly Ended[]) => {
   const storage = memoryStorage();
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-run-end-")));
   execFileSync("git", ["init", "-q"], { cwd });
   mkdirSync(join(cwd, "audits"));
-  writeFileSync(
-    join(cwd, "audits", "standard.yaml"),
-    "name: standard\ntype: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration, qa-cycles]\n",
-  );
-  const now = new Date();
+  writeFileSync(join(cwd, "audits", "standard.yaml"), RUN_END_AUDIT);
+  await seedRun(storage, { ...run(cwd, {}), id: "r-seed", name: null });
+  const trigger = await addRunEndTrigger(storage, join(cwd, "audits", "standard.yaml"));
+  await Bun.sleep(5);
+  const before = new Date(Date.parse(trigger.createdAt) - 10 * 60_000).toISOString();
   for (const row of rows) {
-    const workflow = row.workflow ?? "task";
-    const state: State = {
-      ...seedState(cwd, {}),
-      runId: row.id,
-      runName: row.id,
-      workflow: { name: workflow, path: "workflow.yaml" },
-      startedAt: AT,
-      status: row.status,
-      completedAt:
-        row.status === "running"
-          ? null
-          : new Date(now.getTime() - row.endedMinutesAgo * 60_000).toISOString(),
-    };
-    await seedRun(
-      storage,
-      { ...run(cwd, { workflow, source: row.source }), id: row.id, name: row.id },
-      state,
+    await seedEnded(storage, cwd, row, row.ended === "before" ? before : new Date().toISOString());
+  }
+  return { storage, cwd, trigger, deps: buildDeps(storage) };
+};
+
+const addRunEndTrigger = async (storage: IStorage, audit: string) => {
+  const saved = await storage.triggers.save({
+    kind: "run-end",
+    name: "standard",
+    project: "demo",
+    audit,
+    workflows: ["task"],
+  });
+  if (!saved.ok) throw new Error(`clashes with ${saved.error.name}`);
+  return saved.value;
+};
+
+const auditRunsOf = async (storage: IStorage) =>
+  (await storage.runs.listRuns())
+    .filter((each) => each.source === "audit" && each.id !== "r-audit")
+    .map((each) => String(each.inputs.forRun))
+    .toSorted();
+
+describe("fireRunEndTriggers", () => {
+  test("SC9722: audits each run of the trigger's workflows that passed or failed after it was added, once, across restarts too", async () => {
+    const { storage, trigger, deps } = await setupEnded([
+      { id: "r-done", status: "completed", ended: "after" },
+      { id: "r-failed", status: "failed", ended: "after" },
+      { id: "r-cancelled", status: "cancelled", ended: "after" },
+      { id: "r-earlier", status: "completed", ended: "before" },
+      { id: "r-going", status: "running", ended: "after" },
+      { id: "r-audit", status: "completed", ended: "after", source: "audit" },
+      { id: "r-quick", workflow: "quick", status: "completed", ended: "after" },
+    ]);
+    const seen = new Set<string>();
+
+    await fireRunEndTriggers(deps, seen);
+
+    expect(await auditRunsOf(storage)).toEqual(["r-done", "r-failed"]);
+    const fires = await storage.triggers.readFires(trigger.id, 20);
+    expect(
+      fires
+        .map(({ forRun, status }) => ({ forRun, status }))
+        .toSorted((a, b) => String(a.forRun).localeCompare(String(b.forRun))),
+    ).toEqual([
+      { forRun: "r-done", status: "started" },
+      { forRun: "r-failed", status: "started" },
+    ]);
+    expect(fires.every((fire) => fire.runId !== undefined && fire.runName !== undefined)).toBe(
+      true,
     );
-    if (row.status === "running") continue;
+
+    await fireRunEndTriggers(deps, seen);
+    await fireRunEndTriggers(deps, new Set());
+    expect(await auditRunsOf(storage)).toEqual(["r-done", "r-failed"]);
+
+    const going = await storage.runs.readState("r-going");
+    if (going === null) throw new Error("r-going has no state");
+    const ended: State = { ...going, status: "completed", completedAt: new Date().toISOString() };
     for (const [index, event] of EVENTS.entries()) {
-      await storage.runs.appendEvent(row.id, {
-        event: { ...event, runId: row.id },
-        state,
+      await storage.runs.appendEvent("r-going", {
+        event: { ...event, runId: "r-going" },
+        state: ended,
         expectedSeq: index,
       });
     }
-  }
-  return { storage, now };
-};
-
-describe("startRunEndAudits", () => {
-  test("SC21: starts the run-end audit of a run that passed or failed, once, and none for any other run", async () => {
-    const { storage, now } = await setupEnded([
-      { id: "r-done", status: "completed", endedMinutesAgo: 10 },
-      { id: "r-failed", status: "failed", endedMinutesAgo: 10 },
-      { id: "r-going", status: "running", endedMinutesAgo: 0 },
-      { id: "r-cancelled", status: "cancelled", endedMinutesAgo: 10 },
-      { id: "r-old", status: "completed", endedMinutesAgo: 7 * 60 },
-      { id: "r-quick", workflow: "quick", status: "completed", endedMinutesAgo: 10 },
-      { id: "r-audit", status: "completed", endedMinutesAgo: 10, source: "audit" },
-    ]);
-    const stateReads: string[] = [];
-    const watched: IStorage = {
-      ...storage,
-      runs: {
-        ...storage.runs,
-        readState: (id: string) => {
-          stateReads.push(id);
-          return storage.runs.readState(id);
-        },
-      },
-    };
-    const deps = { ...buildDeps(watched), now: () => now };
-    const auditRuns = async () =>
-      (await storage.runs.listRuns()).filter(
-        (each) => each.source === "audit" && each.id !== "r-audit",
-      );
-
-    const seen = new Set<string>();
-    await startRunEndAudits(deps, seen);
-    const first = await auditRuns();
-    expect(
-      first
-        .map((each) => each.inputs)
-        .sort((a, b) => String(a.forRun).localeCompare(String(b.forRun))),
-    ).toMatchObject([
-      { audit: "standard", forRun: "r-done" },
-      { audit: "standard", forRun: "r-failed" },
-    ]);
-
-    stateReads.length = 0;
-    await startRunEndAudits(deps, seen);
-    expect(await auditRuns()).toHaveLength(2);
-    expect(stateReads).toEqual(["r-going"]);
-
-    await startRunEndAudits(deps, new Set());
-    expect(await auditRuns()).toHaveLength(2);
+    await fireRunEndTriggers(deps, seen);
+    expect(await auditRunsOf(storage)).toEqual(["r-done", "r-failed", "r-going"]);
   });
 
-  test("an audit whose start throws leaves no folder, and the run's other audits still start once", async () => {
-    const { storage, now } = await setupEnded([
-      { id: "r-done", status: "completed", endedMinutesAgo: 10 },
+  test("SC9722: an audit that cannot start is logged failed with why, and is not tried again", async () => {
+    const { storage, cwd, trigger, deps } = await setupEnded([
+      { id: "r-done", status: "completed", ended: "after" },
     ]);
-    const cwd = (await storage.runs.findRun("r-done"))?.cwd ?? "";
+    rmSync(join(cwd, "audits", "standard.yaml"));
+
+    await fireRunEndTriggers(deps, new Set());
+    writeFileSync(join(cwd, "audits", "standard.yaml"), RUN_END_AUDIT);
+    await fireRunEndTriggers(deps, new Set());
+
+    expect(await auditRunsOf(storage)).toEqual([]);
+    expect(await storage.triggers.readFires(trigger.id, 20)).toEqual([
+      expect.objectContaining({
+        forRun: "r-done",
+        status: "failed",
+        reason: expect.stringContaining("no audit file"),
+      }),
+    ]);
+  });
+
+  test("SC9722: a trigger removed and added again leaves the runs that ended before the re-add alone", async () => {
+    const { storage, cwd, trigger, deps } = await setupEnded([
+      { id: "r-done", status: "completed", ended: "after" },
+    ]);
+    await storage.triggers.remove(trigger.id);
+    await Bun.sleep(5);
+    await addRunEndTrigger(storage, join(cwd, "audits", "standard.yaml"));
+
+    await fireRunEndTriggers(deps, new Set());
+
+    expect(await auditRunsOf(storage)).toEqual([]);
+  });
+
+  test("SC9723: an audit file with trigger: { on: run-end } starts nothing without a run-end trigger", async () => {
+    const { storage, trigger, deps } = await setupEnded([
+      { id: "r-done", status: "completed", ended: "after" },
+    ]);
+    await storage.triggers.remove(trigger.id);
+
+    await fireRunEndTriggers(deps, new Set());
+
+    expect(await auditRunsOf(storage)).toEqual([]);
+  });
+
+  test("an audit whose start throws leaves no folder, is logged failed, and the other trigger's audit still starts", async () => {
+    const { storage, cwd, deps } = await setupEnded([]);
     writeFileSync(
       join(cwd, "audits", "second.yaml"),
-      "name: second\ntype: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration]\n",
+      RUN_END_AUDIT.replace("name: standard", "name: second").replace(", qa-cycles", ""),
     );
-    writeFileSync(join(cwd, "audits", "broken.yaml"), "type: [not, an, audit]\n");
+    const second = await storage.triggers.save({
+      kind: "run-end",
+      name: "second",
+      project: "demo",
+      audit: join(cwd, "audits", "second.yaml"),
+      workflows: ["task"],
+    });
+    if (!second.ok) throw new Error("second not saved");
+    await Bun.sleep(5);
+    const done: Ended = { id: "r-done", status: "completed", ended: "after" };
+    await seedEnded(storage, cwd, done, new Date().toISOString());
     let checks = 0;
-    const deps = {
-      ...buildDeps(storage),
-      now: () => now,
+    const crashing = {
+      ...deps,
       checkCheckout: (args: Parameters<CheckCheckout>[0]) => {
         checks += 1;
         if (checks === 1) throw new Error("checkout check crashed");
         return readyCheckout(args);
       },
     };
-    const seen = new Set<string>();
 
-    await startRunEndAudits(deps, seen);
-    await startRunEndAudits(deps, seen);
+    await fireRunEndTriggers(crashing, new Set());
+    await fireRunEndTriggers(crashing, new Set());
 
     const started = (await storage.runs.listRuns()).filter((each) => each.source === "audit");
     expect(started).toHaveLength(1);
@@ -362,5 +435,14 @@ describe("startRunEndAudits", () => {
     const folders = readdirSync(join(cwd, ".yok"));
     expect(folders).toHaveLength(1);
     expect(folders[0]).toStartWith(`${audit}-r-done-`);
+    const failed = await Promise.all(
+      (await storage.triggers.list()).map((each) => storage.triggers.readFires(each.id, 20)),
+    );
+    expect(
+      failed
+        .flat()
+        .map((fire) => fire.status)
+        .toSorted(),
+    ).toEqual(["failed", "started"]);
   });
 });

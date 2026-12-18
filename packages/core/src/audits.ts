@@ -184,6 +184,19 @@ const findAuditFile = async (
   };
 };
 
+// True when REF names an audit rather than a workflow: yok's audit by name, or a project file
+// with metrics:. No workflow yok ships shares an audit's name.
+export const isAuditRef = async (
+  ref: string,
+  projectRoot: string,
+  yokRoot: string,
+): Promise<boolean> => {
+  if (!isWorkflowFile(ref)) return (await findAuditFile(ref, projectRoot, yokRoot)).ok;
+  const path = resolve(projectRoot, ref);
+  if (!existsSync(path)) return false;
+  return z.looseObject({ metrics: z.unknown() }).safeParse(await readYaml(path)).success;
+};
+
 type MetricRef = Audit["metrics"][number];
 
 const resolveMetric = (
@@ -237,40 +250,6 @@ export const loadAudit = async (
     };
   }
   return { ok: true, value: { name, audit: audit.value, metrics: list } };
-};
-
-export type RunEndAudits = Readonly<{
-  // each audit's name: and the absolute path it is started by
-  audits: readonly Readonly<{ name: string; ref: string }>[];
-  errors: readonly string[];
-}>;
-
-// Every per-run audit that starts on run-end for a run of WORKFLOW, and an error for each audit
-// file that does not load.
-export const listRunEndAudits = async (
-  workflow: string,
-  projectRoot: string,
-  yokRoot: string,
-): Promise<RunEndAudits> => {
-  const files = [
-    ...(await listYaml(join(projectRoot, "audits"))),
-    ...(await listYaml(join(yokRoot, "audits"))),
-  ];
-  const loaded = await Promise.all(
-    files.map(async (ref) => ({ ref, result: await loadAudit(ref, projectRoot, yokRoot) })),
-  );
-  const named = new Set<string>();
-  const audits = loaded.flatMap(({ ref, result }) => {
-    if (!result.ok) return [];
-    const { type, trigger, workflows } = result.value.audit;
-    const fits = type === "per-run" && trigger?.on === "run-end" && workflows.includes(workflow);
-    // the project's file comes first, so it wins over yok's of the same name
-    if (!fits || named.has(result.value.name)) return [];
-    named.add(result.value.name);
-    return [{ name: result.value.name, ref }];
-  });
-  const errors = loaded.flatMap(({ result }) => (result.ok ? [] : [result.error]));
-  return { audits, errors };
 };
 
 const ENDINGS: Readonly<Record<string, string>> = {

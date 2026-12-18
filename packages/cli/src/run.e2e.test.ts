@@ -1606,6 +1606,7 @@ const LINEAR_REPORT = {
 };
 
 const DIGEST = {
+  kind: "cron",
   name: "digest",
   project: "web",
   cron: "0 9 * * *",

@@ -24,15 +24,18 @@ const resolveTriggerProject = async (
 
 export const triggerCommand = () => {
   const trigger = new Command("trigger").description(
-    "Run a workflow on a cron schedule from its trigger: block",
+    "Run a workflow on a cron schedule, or an audit when a run passes or fails",
   );
 
   trigger
     .command("add")
-    .argument("<workflow>", "shipped workflow name, or workflow file with a trigger: block")
+    .argument(
+      "<workflow>",
+      "a workflow with a cron trigger, or a per-run audit with trigger: { on: run-end }; a name yok ships or a file",
+    )
     .option("--project <name>", "project the runs start in (default: this checkout, added if new)")
     .option("--config <file>", "orchestrate config file the runs read (default: the checkout's)")
-    .description("Register the workflow's trigger, or update it if already registered")
+    .description("Register the file's trigger, or update it if already registered")
     .action(async (workflowArg, opts, command) => {
       const remote = isRemote(command);
       if (remote && opts.project === undefined) return fail(PROJECT_REQUIRED);
@@ -64,7 +67,7 @@ export const triggerCommand = () => {
 
   trigger
     .command("fire")
-    .argument("<name>", "trigger name: the workflow's name")
+    .argument("<name>", "trigger name: the workflow's or audit's name")
     .option("--project <name>", "the trigger's project (default: this checkout's)")
     .description("Fire the trigger now, as its schedule would")
     .action(async (name, opts, command) => {
@@ -81,7 +84,7 @@ export const triggerCommand = () => {
 
   trigger
     .command("log")
-    .argument("<name>", "trigger name: the workflow's name")
+    .argument("<name>", "trigger name: the workflow's or audit's name")
     .option("--project <name>", "the trigger's project (default: this checkout's)")
     .description("Show the trigger's last 20 firings")
     .action(async (name, opts, command) => {
@@ -96,7 +99,7 @@ export const triggerCommand = () => {
 
   trigger
     .command("rm")
-    .argument("<name>", "trigger name: the workflow's name")
+    .argument("<name>", "trigger name: the workflow's or audit's name")
     .option("--project <name>", "the trigger's project (default: this checkout's)")
     .description("Stop firing the trigger")
     .action(async (name, opts, command) => {

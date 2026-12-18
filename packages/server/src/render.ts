@@ -114,42 +114,53 @@ export const describeFire = (fire: Fire): string =>
   [
     fire.at,
     fire.status,
-    `slot ${fire.slot}`,
+    // a run-end fire's slot is when its run ended; the run says more
+    fire.forRun === undefined ? `slot ${fire.slot}` : `for run ${fire.forRun}`,
     ...(fire.runId === undefined ? [] : [`run ${fire.runId} (${fire.runName ?? "unnamed"})`]),
     ...(fire.reason === undefined ? [] : [fire.reason]),
   ].join("  ");
 
-type Schedule = Pick<Trigger, "name" | "project" | "cron" | "timezone" | "nextFireAt">;
+// When the trigger fires: its cron and zone, or the runs it audits.
+const describeWhen = (trigger: Trigger): string =>
+  trigger.kind === "cron"
+    ? `${trigger.cron} (${trigger.timezone})`
+    : `when a run of ${trigger.workflows.join(", ")} passes or fails`;
 
-export const describeSchedule = (trigger: Schedule): string => {
-  const { name, project, cron, timezone, nextFireAt } = trigger;
-  return `${name} in ${project}: ${cron} (${timezone}), next fire ${nextFireAt}`;
+export const describeSchedule = (trigger: Trigger): string => {
+  const head = `${trigger.name} in ${trigger.project}: ${describeWhen(trigger)}`;
+  return trigger.kind === "cron" ? `${head}, next fire ${trigger.nextFireAt}` : head;
 };
 
-type ListedTrigger = Schedule & Readonly<{ lastFire: Pick<Fire, "status" | "at"> | null }>;
+type ListedTrigger = Trigger & Readonly<{ lastFire: Pick<Fire, "status" | "at"> | null }>;
 
 export const describeTrigger = (t: ListedTrigger): string => {
   const last = t.lastFire === null ? "never fired" : `last ${t.lastFire.status} ${t.lastFire.at}`;
-  return `${t.name}  ${t.project}  ${t.cron} (${t.timezone})  next ${t.nextFireAt}  ${last}`;
+  const next = t.kind === "cron" ? `  next ${t.nextFireAt}` : "";
+  return `${t.name}  ${t.project}  ${describeWhen(t)}${next}  ${last}`;
 };
 
-export const scheduleLine = ({ name, project, cron, timezone, nextFireAt }: Schedule): string =>
-  `*${name}* in *${project}*: \`${cron}\` (${timezone}), next fire ${shortTime(nextFireAt)} UTC`;
+export const scheduleLine = (trigger: Trigger): string => {
+  const head = `*${trigger.name}* in *${trigger.project}*`;
+  if (trigger.kind === "run-end") return `${head}: ${describeWhen(trigger)}`;
+  const { cron, timezone, nextFireAt } = trigger;
+  return `${head}: \`${cron}\` (${timezone}), next fire ${shortTime(nextFireAt)} UTC`;
+};
 
 export const fireLine = (fire: Fire): string =>
   [
     `*${fire.status}* at ${shortTime(fire.at)} UTC`,
+    ...(fire.forRun === undefined ? [] : [`for run \`${fire.forRun}\``]),
     ...(fire.runId === undefined ? [] : [`run \`${fire.runId}\` (${fire.runName ?? "unnamed"})`]),
     ...(fire.reason === undefined ? [] : [fire.reason]),
   ].join(" · ");
 
 export const triggerTable = (triggers: readonly ListedTrigger[]): Table => ({
-  headers: ["NAME", "PROJECT", "SCHEDULE", "NEXT FIRE (UTC)", "LAST FIRE (UTC)"],
+  headers: ["NAME", "PROJECT", "FIRES", "NEXT FIRE (UTC)", "LAST FIRE (UTC)"],
   rows: triggers.map((t) => [
     t.name,
     t.project,
-    `${t.cron} (${t.timezone})`,
-    shortTime(t.nextFireAt),
+    describeWhen(t),
+    t.kind === "cron" ? shortTime(t.nextFireAt) : "-",
     t.lastFire === null ? "never" : `${t.lastFire.status} ${shortTime(t.lastFire.at)}`,
   ]),
 });
@@ -159,7 +170,7 @@ export const fireTable = (fires: readonly Fire[]): Table => ({
   rows: fires.map((fire) => [
     shortTime(fire.at),
     fire.status,
-    shortTime(fire.slot),
+    fire.forRun === undefined ? shortTime(fire.slot) : `for run ${fire.forRun}`,
     fire.runId === undefined ? "-" : `${fire.runId} (${fire.runName ?? "unnamed"})`,
     fire.reason ?? "-",
   ]),

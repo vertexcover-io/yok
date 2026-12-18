@@ -80,7 +80,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(6);
+    expect(readPragma(db, "user_version")).toBe(7);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -108,22 +108,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(6);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(7);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 7 is refused as written by a newer yok and left at 7", async () => {
+  test("SC110: a yok.db at user_version 8 is refused as written by a newer yok and left at 8", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 7");
+    raw.run("PRAGMA user_version = 8");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 7); update yok",
+      "yok.db was written by a newer yok (schema 8); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(7);
+    expect(readPragma(path, "user_version")).toBe(8);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -134,7 +134,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(6);
+    expect(readPragma(path, "user_version")).toBe(7);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -553,6 +553,7 @@ describe("runs, events and projects", () => {
       expectedSeq: 0,
     });
     const saved = await storage.triggers.save({
+      kind: "cron",
       project: "repo",
       name: "digest",
       config: null,
@@ -1364,5 +1365,113 @@ describe("comment places", () => {
       runState: "finished",
     });
     expect(replied.ok && replied.value.status).toBe("sent");
+  });
+});
+
+describe("run-end triggers migration", () => {
+  const TRIGGER_COLUMNS =
+    "id, project, name, workflow, config, cron, timezone, next_fire_at, created_at, updated_at";
+
+  // The columns and indexes of the two trigger tables, as SQLite reports them.
+  const describeTriggerTables = (path: string) => {
+    const db = new Database(path, { readonly: true });
+    try {
+      return ["triggers", "trigger_fires"].map((table) => ({
+        columns: db.query(`PRAGMA table_info(${table})`).all(),
+        indexes: db.query(`PRAGMA index_list(${table})`).all(),
+      }));
+    } finally {
+      db.close();
+    }
+  };
+
+  test("SC9719: migration 0006 keeps every cron trigger, and its fires in their written order", async () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const before = openDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 6));
+    before.run(
+      "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('web', '/abs/web', 'cli', ?, ?)",
+      [AT, AT],
+    );
+    const trigger = (id: string, name: string, cron: string) =>
+      before.run(
+        `INSERT INTO triggers (${TRIGGER_COLUMNS}) VALUES (?, 'web', ?, ?, NULL, ?, 'Asia/Kolkata', '2026-11-20T03:30:00.000Z', ?, ?)`,
+        [id, name, `/abs/web/${name}.yaml`, cron, AT, AT],
+      );
+    trigger("t-aaaaaaaa", "daily", "0 9 * * *");
+    trigger("t-bbbbbbbb", "weekly", "0 9 * * 1");
+    // written out of time order, so only rowid order reads them back as written
+    const fires: readonly (readonly [string, string, string | null])[] = [
+      ["2026-11-19T03:30:00.000Z", "started", null],
+      ["2026-11-17T03:30:00.000Z", "skipped", "missed: slept through the slots up to x"],
+      ["2026-11-18T03:30:00.000Z", "failed", "boom"],
+    ];
+    for (const [slot, status, reason] of fires) {
+      before.run(
+        "INSERT INTO trigger_fires (trigger_id, slot, status, reason, run_id, run_name, at) VALUES ('t-aaaaaaaa', ?, ?, ?, NULL, 'gone-run', ?)",
+        [slot, status, reason, AT],
+      );
+    }
+    before.close();
+
+    const storage = openStorage(home);
+
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(7);
+    expect(await storage.triggers.find("web", "daily")).toEqual({
+      id: "t-aaaaaaaa",
+      kind: "cron",
+      project: "web",
+      name: "daily",
+      workflow: "/abs/web/daily.yaml",
+      config: null,
+      cron: "0 9 * * *",
+      timezone: "Asia/Kolkata",
+      nextFireAt: "2026-11-20T03:30:00.000Z",
+      createdAt: AT,
+    });
+    expect(await storage.triggers.find("web", "weekly")).toMatchObject({
+      kind: "cron",
+      cron: "0 9 * * 1",
+    });
+    expect(await storage.triggers.readFires("t-aaaaaaaa", 20)).toEqual([
+      {
+        triggerId: "t-aaaaaaaa",
+        slot: "2026-11-19T03:30:00.000Z",
+        status: "started",
+        runName: "gone-run",
+        at: AT,
+      },
+      {
+        triggerId: "t-aaaaaaaa",
+        slot: "2026-11-17T03:30:00.000Z",
+        status: "skipped",
+        reason: "missed: slept through the slots up to x",
+        runName: "gone-run",
+        at: AT,
+      },
+      {
+        triggerId: "t-aaaaaaaa",
+        slot: "2026-11-18T03:30:00.000Z",
+        status: "failed",
+        reason: "boom",
+        runName: "gone-run",
+        at: AT,
+      },
+    ]);
+    await storage.close();
+  });
+
+  test("SC9719: a fresh yok.db and one migrated from schema 6 have the same trigger tables", async () => {
+    const fresh = freshHome();
+    await openStorage(fresh).close();
+    const migrated = freshHome();
+    mkdirSync(migrated, { recursive: true });
+    openDatabase(join(migrated, "yok.db"), MIGRATIONS.slice(0, 6)).close();
+    await openStorage(migrated).close();
+
+    expect(readPragma(join(migrated, "yok.db"), "user_version")).toBe(7);
+    expect(describeTriggerTables(join(migrated, "yok.db"))).toEqual(
+      describeTriggerTables(join(fresh, "yok.db")),
+    );
   });
 });

@@ -14,8 +14,8 @@ export * as auditHooks from "./audits.ts";
 export {
   auditRunName,
   buildAuditWorkflow,
+  isAuditRef,
   type LoadedAudit,
-  listRunEndAudits,
   loadAudit,
   readMeasuredRun,
   writeAuditWorkflow,

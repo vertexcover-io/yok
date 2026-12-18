@@ -200,16 +200,25 @@ export const triggers = sqliteTable(
     project: text("project")
       .notNull()
       .references(() => projects.name, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["cron", "run-end"] }).notNull(),
     name: text("name").notNull(),
-    workflow: text("workflow").notNull(),
+    workflow: text("workflow"),
     config: text("config"),
-    cron: text("cron").notNull(),
-    timezone: text("timezone").notNull(),
-    nextFireAt: text("next_fire_at").notNull(),
+    cron: text("cron"),
+    timezone: text("timezone"),
+    nextFireAt: text("next_fire_at"),
+    audit: text("audit"),
+    workflows: text("workflows", { mode: "json" }).$type<string[]>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [unique().on(t.project, t.name)],
+  (t) => [
+    unique().on(t.project, t.name),
+    check(
+      "triggers_kind_fields",
+      sql`(${t.kind} = 'cron' AND ${t.workflow} IS NOT NULL AND ${t.cron} IS NOT NULL AND ${t.timezone} IS NOT NULL AND ${t.nextFireAt} IS NOT NULL) OR (${t.kind} = 'run-end' AND ${t.audit} IS NOT NULL AND json_valid(${t.workflows}))`,
+    ),
+  ],
 );
 
 export const triggerFires = sqliteTable(
@@ -223,9 +232,13 @@ export const triggerFires = sqliteTable(
     reason: text("reason"),
     runId: text("run_id").references(() => runs.id, { onDelete: "set null" }),
     runName: text("run_name"),
+    forRun: text("for_run"),
     at: text("at").notNull(),
   },
-  (t) => [index("trigger_fires_by_trigger").on(t.triggerId, t.at)],
+  (t) => [
+    index("trigger_fires_by_trigger").on(t.triggerId, t.at),
+    uniqueIndex("trigger_fires_once_per_run").on(t.triggerId, t.forRun),
+  ],
 );
 
 // One audit of a project. A per-run audit names the run it measured in for_run, and its period is

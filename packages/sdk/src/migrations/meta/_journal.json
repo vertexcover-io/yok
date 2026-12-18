@@ -43,6 +43,13 @@
       "when": 1797248562160,
       "tag": "0005_audit_metrics_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797600275536,
+      "tag": "0006_run_end_triggers",
+      "breakpoints": true
     }
   ]
 }

@@ -91,6 +91,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "QuestionAskedEvent",
   "RepositorySchema",
   "ResolvedTiersSchema",
+  "RunEndTriggerBlockSchema",
   "SAMSKARA_SUBSCRIBER",
   "SUBSCRIBER_TIMEOUT_S",
   "SamskaraSchema",

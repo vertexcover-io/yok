@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStorage } from "@yok/sdk/internal";
+import * as z from "zod";
 
 const TIMEOUT_MS = 40_000;
 const NO_DOTENV = "--env-file=/dev/null";
@@ -99,6 +100,11 @@ const launches = (fakeOut: string): Array<Record<string, unknown>> =>
         .filter((record) => Array.isArray(record.argv) && record.argv.includes("--settings"))
     : [];
 
+const ReplySchema = z.looseObject({
+  kind: z.string(),
+  steps: z.array(z.looseObject({ nodeRunId: z.string() })).default([]),
+});
+
 const waitFor = (predicate: () => boolean, timeoutMs = 10_000): void => {
   const start = Date.now();
   while (!predicate()) {
@@ -161,6 +167,7 @@ describe("yok trigger", () => {
       yok(repo, env, "server", "stop");
       const storage = openStorage(home);
       const saved = await storage.triggers.save({
+        kind: "cron",
         name: "digest",
         project: "nightly",
         workflow: join(repo, "digest.yaml"),
@@ -199,6 +206,71 @@ describe("yok trigger", () => {
       const removed = yok(repo, env, "project", "remove", "nightly");
       expect(removed.code).not.toBe(0);
       expect(removed.stderr).toContain("digest");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9726: add of yok's standard audit in checkout p is listed, audits a task run that passes, logs that fire for the run, and is removed",
+    async () => {
+      const repo = makeRepo("p");
+      const { env, home, fakeOut } = makeEnv();
+      const workflowPath = join(repo, "task.yaml");
+      writeFileSync(
+        workflowPath,
+        'name: task\nnodes:\n  - { id: a, type: exec, input: null, runtime: sh, script: "true" }\n',
+      );
+      const when = "when a run of task passes or fails";
+
+      const added = yok(repo, env, "trigger", "add", "standard");
+      expect(added.code).toBe(0);
+      expect(added.stdout).toContain(`standard in p: ${when}`);
+
+      // A task run that passes once the trigger is there: a row as yok run leaves it, then driven.
+      yok(repo, env, "server", "stop");
+      const storage = openStorage(home);
+      await storage.runs.addRun({
+        id: "r-0000aaaa",
+        project: "p",
+        workflow: "task",
+        workflowPath,
+        inputs: {},
+        sessions: [],
+        name: null,
+        terminal: null,
+        config: null,
+        tiers: null,
+        createdAt: new Date().toISOString(),
+      });
+      await storage.close();
+      const orchestrate = (...args: string[]) => {
+        const run = yok(repo, { ...env, YOK_RUN_ID: undefined }, "orchestrate", ...args);
+        expect(run.stderr).toBe("");
+        return run.stdout;
+      };
+      orchestrate("init", "feat-x", "--run-id", "r-0000aaaa");
+      const next = () => ReplySchema.parse(JSON.parse(orchestrate("next", "--run", "feat-x")));
+      const [step] = next().steps;
+      orchestrate("exec", String(step?.nodeRunId), "--run", "feat-x");
+      expect(next().kind).toBe("finished");
+
+      // The server's first tick, on the next call that needs it, starts the audit.
+      const listed = yok(repo, env, "trigger", "list");
+      expect(listed.code).toBe(0);
+      expect(listed.stdout).toContain(`standard  p  ${when}`);
+      waitFor(() => launches(fakeOut).length === 1);
+
+      const log = yok(repo, env, "trigger", "log", "standard");
+      expect(log.code).toBe(0);
+      expect(log.stdout).toContain("started");
+      expect(log.stdout).toContain("for run r-0000aaaa");
+      expect(log.stdout).toMatch(/standard-feat-x-\d{8}-\d{6}/);
+      expect(yok(repo, env, "trigger", "list").stdout).toMatch(
+        /standard {2}p {2}.* {2}last started/,
+      );
+
+      expect(yok(repo, env, "trigger", "rm", "standard").code).toBe(0);
+      expect(yok(repo, env, "trigger", "list").stdout).not.toContain("standard");
     },
     TIMEOUT_MS,
   );

@@ -4,7 +4,7 @@ import type { AgentReply, Comment, ImportedComment, RunState } from "./comments.
 import type { Event, EventSchema, Result, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
 import type { Project, RunDraft, RunSession, WorkflowRun } from "./registry.ts";
-import type { Fire, Trigger, TriggerDraft } from "./triggers.ts";
+import type { CronTrigger, Fire, Trigger, TriggerDraft } from "./triggers.ts";
 import type { ApiToken, User, UserEntry } from "./users.ts";
 
 // What a GitHub sign-in learns of the person, and the token it was granted.
@@ -176,9 +176,14 @@ export interface ITriggerRepository {
   save(draft: TriggerDraft): Promise<Result<Trigger, Trigger>>;
   remove(id: string): Promise<boolean>;
   // False, and nothing written, if the trigger was removed or its schedule changed since read.
-  setNextFireAt(trigger: Trigger, nextFireAt: string): Promise<boolean>;
+  setNextFireAt(trigger: CronTrigger, nextFireAt: string): Promise<boolean>;
   // Stores nothing for a trigger removed meanwhile: its fire log went with it.
   appendFire(fire: Fire): Promise<void>;
+  // A run-end fire for its trigger and forRun: false, and nothing written, when that trigger
+  // already has a fire for the run or was removed. Never twice for one run, across restarts too.
+  claimRunEnd(fire: Fire): Promise<boolean>;
+  // Writes the outcome into the fire claimRunEnd wrote for the same trigger and forRun.
+  settleRunEnd(fire: Fire): Promise<void>;
   // The last LIMIT fires, in the order they were appended.
   readFires(triggerId: string, limit: number): Promise<readonly Fire[]>;
   // Only for `yok import-files`: stores the trigger under its old id; fails when that id is stored.

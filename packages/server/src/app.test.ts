@@ -3653,6 +3653,7 @@ describe("/projects", () => {
     const root = gitRepo();
     const runDir = await storeFinished(deps.storage, "web", root, "r-a");
     const saved = await deps.storage.triggers.save({
+      kind: "cron",
       project: "web",
       name: "digest",
       workflow: "digest",

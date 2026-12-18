@@ -406,18 +406,22 @@ describe("importFiles", () => {
     expect(existsSync(join(dir, "comments.json"))).toBe(true);
   });
 
-  test("SC713: trigger t-aaaa1111 and legacy t-bbbb2222 keep their ids, and the legacy one moves to a new project at its folder", async () => {
+  test("SC713, SC9732: trigger t-aaaa1111 and legacy t-bbbb2222 keep their ids and import as cron triggers, and the legacy one moves to a new project at its folder", async () => {
     const { home, folder, workflowPath } = await triggersHome();
     const storage = memoryStorage();
 
     await importFiles(storage, home);
 
     const triggers = await storage.triggers.list();
-    expect(triggers.find((trigger) => trigger.id === "t-aaaa1111")).toEqual(TRIGGER);
+    expect(triggers.find((trigger) => trigger.id === "t-aaaa1111")).toEqual({
+      ...TRIGGER,
+      kind: "cron",
+    });
     const projects = Object.entries(await storage.projects.list());
     const atFolder = projects.find(([, project]) => project.path === folder);
     expect(atFolder).toBeDefined();
     expect(triggers.find((trigger) => trigger.id === "t-bbbb2222")).toMatchObject({
+      kind: "cron",
       name: "nightly",
       workflow: workflowPath,
       project: atFolder?.[0],

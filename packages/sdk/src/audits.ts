@@ -39,12 +39,15 @@ export type Metric = z.infer<typeof MetricSchema>;
 // metrics/metrics.yaml
 export const MetricsFileSchema = z.array(MetricSchema);
 
+// An audit's trigger: start when a run of one of its workflows passes or fails.
+export const RunEndTriggerBlockSchema = z.strictObject({ on: z.literal("run-end") });
+
 // audits/*.yaml. yok's own audits are started by name, a project's by its file's path.
 export const AuditSchema = z.strictObject({
   // what audit_runs.audit stores and audit run names start with
   name: SlugSchema,
   type: z.enum(["per-run", "weekly"]),
-  trigger: z.strictObject({ on: z.literal("run-end") }).optional(),
+  trigger: RunEndTriggerBlockSchema.optional(),
   workflows: z.array(SlugSchema).min(1),
   // a metric by name, one by name with its own limit, or one written here in full
   metrics: z

@@ -25,6 +25,7 @@ export {
   type MetricRow,
   MetricSchema,
   type Pass,
+  RunEndTriggerBlockSchema,
 } from "./audits.ts";
 export {
   type Check,
