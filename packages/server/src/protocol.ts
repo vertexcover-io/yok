@@ -123,6 +123,8 @@ export const StartRunBodySchema = z.strictObject({
   config: NonEmptyStringSchema.optional(),
   // the caller's own policy values; the server merges them over the workflow's and the config's
   policies: PolicyLayerSchema.optional(),
+  // node paths to skip; refused before the run starts when one cannot be skipped
+  skip: z.array(NonEmptyStringSchema).optional(),
 });
 export type StartRunBody = z.infer<typeof StartRunBodySchema>;
 

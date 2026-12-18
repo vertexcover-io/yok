@@ -201,8 +201,8 @@ A workflow is a YAML file of nodes. Yok ships seven: `task`, `quick`, `regressio
 | `fix` | Fixes a list from qa or code-review test-first, one commit per item, and records what happened to each. Runs inside the qa and review loops. | each package's commands in the config |
 | `code-review` | Five reviewer personas read the diff in parallel. If they ask for changes, `fix` repairs them and the personas re-check only the fix commits, up to 2 passes. | nothing extra |
 | `qa` | Drives the feature in a browser or a terminal, films the proof, and writes a proof report. A `FAIL` sends the bugs to `fix`, up to 4 rounds. | `agent-browser`, `ffmpeg` |
-| `git-commit` | Squashes the branch, then regroups the changes into conventional commits. Skipped when QA ended `BLOCKED` (it could not verify the change). | git |
-| `visual-pr` | Pushes the branch and opens a pull request with a visual change outline and the proof. Skipped with `git-commit`. | `gh`, logged in |
+| `git-commit` | Squashes the branch, then regroups the changes into conventional commits. Skipped when QA ended `BLOCKED` (it could not verify the change): it sits with `visual-pr` in the `publish` group, which is skipped as one. | git |
+| `visual-pr` | Pushes the branch and opens a pull request with a visual change outline and the proof. Skipped with `git-commit`, under `publish`. | `gh`, logged in |
 | `retro` | Audits the run's transcripts and writes a ranked report of yok's own defects. Runs after a failed stage too. | nothing extra |
 
 `ticket-fetcher` is optional in practice. With a plain prompt it changes nothing. Your own workflow can drop it and pass `{{ inputs.prompt }}` straight to `create-workspace`, as the example below does.
@@ -271,16 +271,25 @@ nodes:
   - id: implement
     type: agent
     stage: implement
-    dependsOn: [create-workspace]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ inputs.prompt }}"
-  - id: review
-    type: agent
-    stage: code-review
-    dependsOn: [implement]
+  # review and lint run side by side, once implement has ended
+  - id: checks
+    type: parallel
     input:
       workspace: "{{ nodes.create-workspace.output }}"
+    nodes:
+      - id: review
+        type: agent
+        stage: code-review
+        input:
+          workspace: "{{ inputs.workspace }}"
+      - id: lint
+        type: exec
+        runtime: sh
+        script: bun run lint
+        input: {}
 ```
 
 ```bash
@@ -289,15 +298,21 @@ yok doctor --workflow ./my-flow.yaml          # also run the checks it declares
 yok run ./my-flow.yaml --prompt "…"
 ```
 
-Every node has an `id`, an `input`, and optionally `dependsOn`, `when` (an expression that skips the node when false), `allowFailure` and `always`. The node types:
+Nodes run in the order they are written: each starts once the node above it has ended. Every node has an `id`, an `input` (a container may leave it out and pass on the inputs it sees; an `include` passes on only the ones its workflow declares), and optionally `when` (an expression that skips the node when false; a skip touches only that node), `allowFailure`, `always` (runs even after a node above it failed) and `skippable` (`false` refuses a per-run skip of the node or a container around it). A workflow that names `dependsOn` is refused, and that includes the copy a run took when it started: finish open runs before upgrading yok, or their next step fails. The node types:
 
 - `agent`: the agent runs a `stage` (a shipped or project skill) or a free `prompt`. `tier` picks the model. `mode: subagent` hands it to a subagent on that tier, so its work stays out of the session's context. A stage that starts its own subagents (implement, code-review, design, planning) runs inline.
 - `exec`: runs a `script` with `runtime: sh` or `bun`, or calls `functionName` from a TypeScript `module`. `mode: background` lets it run alongside later nodes.
+- `parallel`: runs its `nodes` side by side; it ends once they all have, with no output. Its children cannot read each other.
+- `group`: runs its `nodes` in order as one unit, so one `when` skips them all; it ends with its last node's output.
 - `loop`: repeats its `nodes` `until` an expression is true, at most `maxIterations` times.
 - `switch`: evaluates an `expression` and runs the `nodes` of the matching case, else `default`.
 - `include`: runs another `workflow` file in place.
 - `context`: gives the agent a fresh context, `action: new` or `action: compact`.
 - `wait`: pauses for `durationMs`.
+
+Every container is closed: its children read the container's `input` as `inputs`, and the nodes above them in their own list. A node after the container reads a node inside it by walking in by id: `{{ nodes.checks.nodes.review.output }}`. Inside a loop, that is its last pass; a node in a switch case that did not run, or in a skipped container, reads as `skipped`.
+
+To leave a stage out of one run, pass `yok run task --skip qa-loop`, naming it by its id or by the container ids down to it (`--skip prep.baseline`); the run's session can do the same mid-run with `yok orchestrate skip PATH`. Yok refuses a skip before storing it when the stage, or one inside it, is `skippable: false`, or when a later node reads its output without first checking `nodes.X.status` or falling back with `??`, as in `{{ nodes.qa-loop.output ?? null }}`.
 
 [demo-workflows/](./demo-workflows/) has a small workflow for each: `kitchen-sink.yaml` uses every node type, `step-demo.yaml` is all `exec` and `wait`, `context-demo.yaml` shows `context`, and `ticket-demo.yaml` adds a ticket provider of your own.
 
@@ -314,7 +329,7 @@ yok run task --prompt "…" --config /tmp/yok-local.yaml
 
 | Command | What it does |
 |---|---|
-| `yok run WORKFLOW` | Start a run. `--prompt TEXT` (when the workflow takes one), `--name`, `--input KEY=VALUE` (repeatable), `--config FILE`, `--no-attach`, `--no-open` |
+| `yok run WORKFLOW` | Start a run. `--prompt TEXT` (when the workflow takes one), `--name`, `--input KEY=VALUE` (repeatable), `--skip PATH` (repeatable), `--config FILE`, `--no-attach`, `--no-open` |
 | `yok init` | Set this project up: write a starter config, ignore `.yok/` and `.worktrees/`, and start the setup run that finishes the config and commits it. `--agent claude\|codex`, `--no-attach`, `--no-open` |
 | `yok attach [NAME]` | Attach to a run's agent terminal. `--run-id ID`, `--print` |
 | `yok view [NAME]` | Open a run's page in the browser. `--run-id ID`, `--print` |

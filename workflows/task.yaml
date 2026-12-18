@@ -26,56 +26,60 @@ nodes:
     type: agent
     stage: create-workspace
     notify: false
-    dependsOn: [ticket-fetcher]
     input:
       request: "{{ nodes.ticket-fetcher.output.task }}"
 
-  # Runs in a subagent beside design: nothing reads baseline.json before implement.
-  - id: baseline
-    type: agent
-    stage: baseline
-    notify: false
-    dependsOn: [create-workspace]
-    input: {}
-
-  - id: design
-    type: agent
-    stage: design
-    dependsOn: [create-workspace]
-    input:
-      task: "{{ nodes.ticket-fetcher.output.task }}"
-
-  - id: planning
-    type: agent
-    stage: planning
-    dependsOn: [design]
+  # baseline runs beside the design-and-plan lane: nothing reads baseline.json before implement.
+  - id: prep
+    type: parallel
     input:
       task: "{{ nodes.ticket-fetcher.output.task }}"
       workspace: "{{ nodes.create-workspace.output }}"
+    nodes:
+      - id: baseline
+        type: agent
+        stage: baseline
+        notify: false
+        input: {}
 
-  # The user is still here after approving the plan: turn their corrections into learnings now,
-  # before the run goes on unattended. allowFailure: a learn problem never stops the run.
-  # mode: subagent keeps the session's messages it reads out of the main context; orchestrate
-  # relays its questions to the user.
-  - id: learn
-    type: agent
-    stage: learn
-    mode: subagent
-    dependsOn: [planning]
-    allowFailure: true
-    input: {}
+      - id: plan
+        type: group
+        nodes:
+          - id: design
+            type: agent
+            stage: design
+            skippable: false
+            input:
+              task: "{{ inputs.task }}"
 
-  - id: compact-after-planning
-    type: context
-    action: compact
-    prompt: "Keep the approved plan, the workspace path, and the run name."
-    dependsOn: [learn]
+          - id: planning
+            type: agent
+            stage: planning
+            skippable: false
+            input:
+              task: "{{ inputs.task }}"
+              workspace: "{{ inputs.workspace }}"
+
+          # The user is still here after approving the plan: turn their corrections into learnings
+          # now, before the run goes on unattended. allowFailure: a learn problem never stops the
+          # run. mode: subagent keeps the session's messages it reads out of the main context;
+          # orchestrate relays its questions to the user.
+          - id: learn
+            type: agent
+            stage: learn
+            mode: subagent
+            allowFailure: true
+            input: {}
+
+          - id: compact-after-planning
+            type: context
+            action: compact
+            prompt: "Keep the approved plan, the workspace path, and the run name."
 
   - id: implement
     type: agent
     stage: implement
     mode: subagent
-    dependsOn: [compact-after-planning, baseline]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
 
@@ -83,35 +87,36 @@ nodes:
     type: context
     action: compact
     prompt: "Keep what was implemented, the files touched, and the workspace path."
-    dependsOn: [implement]
 
   # Pass 1 reviews; a later pass runs the fix stage on the previous pass's findings, then reviews only the fix
   # commits. It stops on APPROVED, or after its last pass with the rest left in the report.
   - id: review-loop
     type: loop
-    dependsOn: [compact-after-implement]
     until: "{{ iteration.nodes.code-review.output.verdict == 'APPROVED' or iteration.index == iteration.max }}"
     maxIterations: 2
     input:
       workspace: "{{ nodes.create-workspace.output }}"
     nodes:
-      # A later pass starts the fix stage without pass 1's review in the session.
-      - id: compact-before-fix
-        type: context
-        action: compact
+      # A later pass compacts, then fixes the previous pass's findings; pass 1 skips both.
+      - id: fix-round
+        type: group
         when: "{{ iteration.index > 1 }}"
-        prompt: "Keep the workspace path and the run name."
+        nodes:
+          # The fix stage starts without pass 1's review in the session.
+          - id: compact-before-fix
+            type: context
+            action: compact
+            prompt: "Keep the workspace path and the run name."
 
-      - id: fix
-        type: agent
-        stage: fix
-        mode: subagent
-        dependsOn: [compact-before-fix]
-        input:
-          workspace: "{{ inputs.workspace }}"
-          fixes: "{{ iteration.previous.findings }}"
-          source: review
-          round: "{{ iteration.index }}"
+          - id: fix
+            type: agent
+            stage: fix
+            mode: subagent
+            input:
+              workspace: "{{ inputs.workspace }}"
+              fixes: "{{ iteration.previous.findings }}"
+              source: review
+              round: "{{ iteration.index }}"
 
       - id: code-review
         type: agent
@@ -127,11 +132,9 @@ nodes:
     type: context
     action: compact
     prompt: "Keep the review findings and the workspace path."
-    dependsOn: [review-loop]
 
   - id: qa-loop
     type: loop
-    dependsOn: [compact-after-review]
     until: "{{ iteration.nodes.qa.output.status != 'FAIL' }}"
     maxIterations: 4
     input:
@@ -161,23 +164,29 @@ nodes:
           round: "{{ iteration.index }}"
           rounds: "{{ iteration.max }}"
 
-  - id: commit
-    type: agent
-    stage: git-commit
-    dependsOn: [qa-loop]
-    # A BLOCKED qa could not verify the change, so nothing is published; pr is skipped with it.
-    when: "{{ nodes.qa-loop.output.status != 'BLOCKED' }}"
-    input:
-      workspace: "{{ nodes.create-workspace.output }}"
-
-  - id: pr
-    type: agent
-    stage: visual-pr
-    dependsOn: [commit]
+  # A BLOCKED qa could not verify the change, so nothing is published: commit and pr are skipped
+  # together. A qa the person skipped (`--skip qa-loop`) passes, and pr gets qa: null.
+  - id: publish
+    type: group
+    when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ nodes.ticket-fetcher.output.task }}"
-      qa: "{{ nodes.qa-loop.output }}"
+      qa: "{{ nodes.qa-loop.output ?? null }}"
+    nodes:
+      - id: commit
+        type: agent
+        stage: git-commit
+        input:
+          workspace: "{{ inputs.workspace }}"
+
+      - id: pr
+        type: agent
+        stage: visual-pr
+        input:
+          workspace: "{{ inputs.workspace }}"
+          task: "{{ inputs.task }}"
+          qa: "{{ inputs.qa }}"
 
   # Audits the run for yok defects. always: it runs after a failed node too; allowFailure:
   # its own failure never changes the run's status.
@@ -186,7 +195,6 @@ nodes:
     mode: subagent
     stage: retro
     notify: false
-    dependsOn: [pr]
     always: true
     allowFailure: true
     input: {}

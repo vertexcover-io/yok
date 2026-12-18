@@ -66,8 +66,14 @@ const FailedCallPayload = z.looseObject({
   error: MessageSchema,
 });
 
-// Loops, switches and includes only hold other nodes, so they never post.
-const CONTAINERS: ReadonlySet<NodeRun["nodeType"]> = new Set(["loop", "switch", "include"]);
+// Containers only hold other nodes, so they never post.
+const CONTAINERS: ReadonlySet<NodeRun["nodeType"]> = new Set([
+  "loop",
+  "switch",
+  "include",
+  "parallel",
+  "group",
+]);
 
 type PlacedRun = Readonly<{ path: readonly string[]; run: NodeRun }>;
 

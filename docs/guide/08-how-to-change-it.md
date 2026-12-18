@@ -11,7 +11,7 @@ A stage is a skill folder with a stage contract.
 1. Make `skills/NAME/SKILL.md`. The frontmatter `name` must equal the folder name. Copy the shape from a small one such as [skills/baseline/SKILL.md](../../skills/baseline/SKILL.md). The fields are explained under Stage in [Concepts](06-concepts.md).
 2. If the stage returns JSON, write its output schema in a script beside it and export it as `schemas["NAME.output.v1"]`. Point `outputs.module` at that file. The demo stages do this in [demo-workflows/stages/schemas.ts](../../demo-workflows/stages/schemas.ts).
 3. Write the body as instructions to the agent. Say exactly which files to write under `.yok/RUN_NAME/artifacts/` and exactly what to reply. Load the `writing-style` skill while you write it.
-4. Add a node to a workflow: `type: agent`, `stage: NAME`, `dependsOn`, and the `input` it needs.
+4. Add a node to a workflow where it should run in the list: `type: agent`, `stage: NAME`, and the `input` it needs.
 5. `yok-dev verify workflows/task.yaml` must pass.
 6. Run it. A demo workflow with your stage in it is faster than the real one.
 
@@ -64,7 +64,7 @@ If the fact only matters to one project, do not add a type. Use `custom.state.up
 
 This is the engine's heart. Read [One task, end to end](05-one-task-end-to-end.md) hop 4 first.
 
-- `decideStart` in [next.ts](../../packages/core/src/workflow/next.ts#L227) says whether a node may start. `when`, `dependsOn`, `always`, and consumed artifacts are all here.
+- `decideStart` in [next.ts](../../packages/core/src/workflow/next.ts#L227) says whether a node may start. `when`, `always`, and consumed artifacts are all here; `isReady` beside it says when the node above has settled.
 - `executeNodes` walks a list. Each container type has its own walker below it.
 - Every decision must leave an event. If you add a way for a node to be passed over, record it as `workflow.node.skipped` with a reason.
 - `next.test.ts` has a fake stage set in `test-stages.ts`. Add a workflow fixture that shows the new behaviour and assert on the events it writes, not just the reply.

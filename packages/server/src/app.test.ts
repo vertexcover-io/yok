@@ -714,6 +714,26 @@ describe("POST /runs", () => {
     expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
 
+  test("SC15: a skip of an unknown stage is 400 bad-request with no run saved, and a skip of b is saved on the run", async () => {
+    const deps = await buildDeps(launchesOk);
+    const b = { id: "b", type: "exec", runtime: "sh", script: "true", input: null };
+    await tempWorkspace(deps.storage, okWorkflow({ nodes: [...OK_NODES, b] }));
+    const app = createApi(deps);
+
+    const bad = await postRun(app, { skip: ["nope"] });
+    expect(bad.status).toBe(400);
+    expect(await errorOf(bad)).toMatchObject({
+      code: "bad-request",
+      message: expect.stringContaining('ok has no stage "nope"'),
+    });
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
+
+    const good = await postRun(app, { skip: ["b"] });
+    expect(good.status).toBe(201);
+    const { run } = z.object({ run: WorkflowRunSchema }).parse(await good.json());
+    expect((await deps.storage.runs.findRun(run.id))?.skips).toEqual(["b"]);
+  });
+
   test("SC305: the session starts with the checkout's .env, under yok's own variables", async () => {
     const seen: LaunchOptions[] = [];
     const deps = await buildDeps((options) => {

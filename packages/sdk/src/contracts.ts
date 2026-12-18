@@ -130,6 +130,8 @@ export const NodeTypeSchema = z.enum([
   "loop",
   "switch",
   "include",
+  "parallel",
+  "group",
 ]);
 
 export const ERROR_MESSAGE_LIMIT = 500;
@@ -154,6 +156,10 @@ export const SkipOutputSchema = z.discriminatedUnion("reason", [
     reason: z.literal("no-matching-case"),
     proof: z.strictObject({ expression: NonEmptyStringSchema, value: z.json() }),
   }),
+  z.strictObject({
+    reason: z.literal("user-skipped"),
+    proof: z.strictObject({ path: NonEmptyStringSchema }),
+  }),
 ]);
 
 // What a context step ends with: the action it took, or why the action did not happen.
@@ -172,8 +178,8 @@ export const ContextOutputSchema = z.discriminatedUnion("applied", [
 export type ContextOutput = z.infer<typeof ContextOutputSchema>;
 
 // A node's current run: the run's state is the graph as it stands now, not its history (that is
-// the event log). A loop, switch or include holds its children in `nodes`, keyed by the ids
-// workflow.yaml gives them; a loop holds only its current pass, numbered by `iteration`, with the
+// the event log). A container holds its children in `nodes`, keyed by the ids workflow.yaml
+// gives them; a loop holds only its current pass, numbered by `iteration`, with the
 // last finished pass's result in `output`.
 const NodeRunFieldsSchema = z.strictObject({
   nodeRunId: NonEmptyStringSchema,
@@ -374,6 +380,8 @@ export const StateSchema = z
     // Written once by init from the registry entry. Absent in runs saved before policies; read it
     // with readPolicies, which gives those runs the defaults.
     policies: SavedPoliciesSchema.optional(),
+    // the node paths a person asked to skip: from `yok run --skip`, then `yok orchestrate skip`
+    skips: z.array(NonEmptyStringSchema).optional(),
     // the files a run with interaction off approved with no one to review them
     autoApproved: z.array(ArtifactPathSchema).optional(),
     custom: JsonObjectSchema.optional(),

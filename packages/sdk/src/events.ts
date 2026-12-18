@@ -130,6 +130,10 @@ export const WorkflowStartedEvent = z.object({
 
 export const WorkflowEndedEvent = z.object({ payload: z.strictObject({}) });
 
+export const WorkflowSkipAddedEvent = z.object({
+  payload: z.strictObject({ path: NonEmptyStringSchema }),
+});
+
 // Why the Stop hook answered as it did. node-not-done, next-not-run and unanswered-stop send the
 // agent back to work; the rest let the turn end.
 export const StopReasonSchema = z.enum([
@@ -649,6 +653,7 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "workflow.failed": WorkflowEndedEvent,
   "workflow.cancelled": WorkflowEndedEvent,
   "workflow.resumed": WorkflowEndedEvent,
+  "workflow.skip.added": WorkflowSkipAddedEvent,
   "workflow.node.started": NodeStartedEvent,
   "workflow.node.completed": nodeEndedEvents.completed,
   "workflow.node.skipped": nodeEndedEvents.skipped,
@@ -844,7 +849,13 @@ const updateNode = (
   };
 };
 
-const CONTAINER_TYPES = new Set<z.infer<typeof NodeTypeSchema>>(["loop", "switch", "include"]);
+const CONTAINER_TYPES = new Set<z.infer<typeof NodeTypeSchema>>([
+  "loop",
+  "switch",
+  "include",
+  "parallel",
+  "group",
+]);
 
 // A node started again (a new loop pass, or a re-run) replaces its entry: state keeps the latest run.
 const onStarted: EventHandler = (state, event) => {
@@ -1039,6 +1050,14 @@ const onWorkflowEnded = (
   return { ...rest, status, completedAt: event.ts };
 };
 
+const onSkipAdded: EventHandler = (state, event) => {
+  const parsed = WorkflowSkipAddedEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const skips = state.skips ?? [];
+  const { path } = parsed.data.payload;
+  return skips.includes(path) ? state : { ...state, skips: [...skips, path] };
+};
+
 const onStopCalled: EventHandler = (state, event) => {
   const parsed = StopCalledEvent.safeParse(event);
   if (!parsed.success) return state;
@@ -1223,6 +1242,7 @@ export const builtInHandlers: EventHandlers = {
   "workflow.failed": (state, event) => onWorkflowEnded("failed", state, event),
   "workflow.cancelled": (state, event) => onWorkflowEnded("cancelled", state, event),
   "workflow.resumed": onWorkflowResumed,
+  "workflow.skip.added": onSkipAdded,
   "workflow.node.started": onStarted,
   "workflow.node.completed": (state, event) => onEnded("completed", state, event),
   "workflow.node.failed": (state, event) => onEnded("failed", state, event),

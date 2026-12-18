@@ -27,9 +27,11 @@ import {
   type PlanAgentNode,
   type PlanContextNode,
   type PlanExecNode,
+  type PlanGroupNode,
   type PlanIncludeNode,
   type PlanLoopNode,
   type PlanNode,
+  type PlanParallelNode,
   type PlanStage,
   type PlanSwitchNode,
   type PlanWaitNode,
@@ -129,10 +131,10 @@ export const isLeaf = (node: PlanNode): node is Leaf => LEAF_TYPES.has(node.type
 const findNodeRun = (state: State, node: PlanNode): NodeRun | undefined =>
   own(findNodeRuns(state.nodeRuns, node.parents), node.id);
 
-// The nodes a running container holds now: a loop's body, the included workflow, or the case
-// the switch took.
+// The nodes a running container holds now: a loop's body, a parallel's or group's children, the
+// included workflow, or the case the switch took.
 const pickChildren = (node: Container, nodeRun: NodeRun): readonly PlanNode[] => {
-  if (node.type === "loop") return node.nodes;
+  if (node.type === "loop" || node.type === "parallel" || node.type === "group") return node.nodes;
   if (node.type === "include") return node.plan.nodes;
   if (nodeRun.branch === "default") return node.default ?? [];
   return node.cases.find((c) => c.id === nodeRun.branch)?.nodes ?? [];
@@ -154,6 +156,12 @@ const resolveIncludeInputs = (
   }
 };
 
+// An include with no input passes on only the parent inputs its workflow declares.
+const pickDeclared = (node: PlanIncludeNode, inputs: JsonValue): JsonValue => {
+  if (inputs === null || typeof inputs !== "object" || Array.isArray(inputs)) return inputs;
+  return Object.fromEntries(Object.entries(inputs).filter(([key]) => key in node.plan.inputs));
+};
+
 // The case a switch takes: the one whose value matches, by type too, else "default" when it has
 // one; the skip when none fits, or why the expression cannot be worked out.
 const pickBranch = (node: PlanSwitchNode, scope: Scope): string | SkipOutput | NodeFailure => {
@@ -170,12 +178,13 @@ const pickBranch = (node: PlanSwitchNode, scope: Scope): string | SkipOutput | N
 };
 
 // A container's output is the output of the last node it ran (the case a switch took, a loop's
-// body, the included workflow), null when that node did not complete.
+// body, a group, the included workflow), null when that node did not complete. A parallel has none.
 const buildContainerOutput = (
   node: Container,
   nodeRun: NodeRun,
   results: Readonly<Record<string, NodeResult>>,
 ): JsonValue => {
+  if (node.type === "parallel") return null;
   const last = pickChildren(node, nodeRun).at(-1);
   const result = last === undefined ? undefined : own(results, last.id);
   return result?.status === "completed" ? (result.output ?? null) : null;
@@ -254,16 +263,16 @@ const isSettled = (
   return !node.always && findBlockingFailure(nodes, nodeRuns) !== undefined;
 };
 
-// Every node a node waits for, its dependsOn and the node before it, is settled.
+// In a list, the node above has settled; a parallel's children wait for nothing.
 const isReady = (
   node: PlanNode,
   nodes: readonly PlanNode[],
   nodeRuns: Readonly<Record<string, NodeRun>>,
-): boolean =>
-  [...node.dependsOn, ...node.after].every((id) => {
-    const waitedOn = nodes.find((sibling) => sibling.id === id);
-    return waitedOn === undefined || isSettled(waitedOn, nodes, nodeRuns);
-  });
+  ordered: boolean,
+): boolean => {
+  const above = ordered ? nodes[nodes.indexOf(node) - 1] : undefined;
+  return above === undefined || isSettled(above, nodes, nodeRuns);
+};
 
 // Every node in the scope is settled, so the container around it can end.
 const isScopeOver = (
@@ -271,16 +280,14 @@ const isScopeOver = (
   nodeRuns: Readonly<Record<string, NodeRun>>,
 ): boolean => nodes.every((node) => isSettled(node, nodes, nodeRuns));
 
-// Whether an unstarted node runs: skipped when a dependency was skipped (unless it is `always`)
-// or its `when` is false, failed when its input or variables cannot be worked out. The walk starts
-// it only once isReady holds, so its dependencies have ended or will never start.
+// Whether an unstarted node runs: skipped when its `when` is false, failed when its input or
+// variables cannot be worked out. A container with no input passes on the inputs it sees.
 const decideStart = (node: PlanNode, walk: Walk, state: State): Start => {
-  const results = findNodeRuns(state.nodeRuns, node.parents);
-  const skipped = node.dependsOn.filter((id) => own(results, id)?.status === "skipped");
-  if (skipped.length > 0 && !node.always) {
-    const ending: Ending = { reason: "dependency-skipped", proof: { dependencies: skipped } };
-    return { kind: "end", ending };
+  const path = nodePath(node.parents, node.id);
+  if (state.skips?.includes(path) === true) {
+    return { kind: "end", ending: { reason: "user-skipped", proof: { path } } };
   }
+  const results = findNodeRuns(state.nodeRuns, node.parents);
   const scope: Scope = {
     inputs: walk.inputs,
     nodes: results,
@@ -294,7 +301,7 @@ const decideStart = (node: PlanNode, walk: Walk, state: State): Start => {
       };
       return { kind: "end", ending };
     }
-    const input = resolveValue(node.input, scope);
+    const input = node.input === undefined ? walk.inputs : resolveValue(node.input, scope);
     return { kind: "start", input, variables: resolveVariables(node, scope), scope };
   } catch (error) {
     if (error instanceof NodeFailure) return { kind: "end", ending: error };
@@ -595,7 +602,10 @@ const executeInclude = async (
     const start = decideStart(node, walk, state);
     if (start.kind === "end") return recordSkipOrFail(node, start.ending, walk, state);
     // Recorded with its defaults filled in, so the included nodes read it as their inputs.
-    const input = resolveIncludeInputs(node, start.input);
+    const input = resolveIncludeInputs(
+      node,
+      node.input === undefined ? pickDeclared(node, walk.inputs) : start.input,
+    );
     if (input instanceof NodeFailure) return recordSkipOrFail(node, input, walk, state);
     const started = await recordStart(node, { input }, walk, state);
     return executeInclude(node, started.nodeRun, walk, started.state);
@@ -606,6 +616,29 @@ const executeInclude = async (
   if (walk.draining) return drainContainer(node, nodeRun, walk, walked);
   const results = findNodeRuns(walked.state.nodeRuns, [...node.parents, node.id]);
   if (!isScopeOver(node.plan.nodes, results)) return walked;
+  return endContainer(node, nodeRun, walk, walked.state);
+};
+
+// A parallel or group: starts, walks its children (side by side in a parallel, in order in a
+// group), then ends. It keeps the loop pass around it, so its children read `iteration`.
+const executeBlock = async (
+  node: PlanParallelNode | PlanGroupNode,
+  nodeRun: NodeRun | undefined,
+  walk: Walk,
+  state: State,
+): Promise<Walked> => {
+  if (nodeRun === undefined) {
+    const start = decideStart(node, walk, state);
+    if (start.kind === "end") return recordSkipOrFail(node, start.ending, walk, state);
+    const started = await recordStart(node, { input: start.input }, walk, state);
+    return executeBlock(node, started.nodeRun, walk, started.state);
+  }
+  const inside: Walk = { ...walk, inputs: nodeRun.input ?? null };
+  const walked = await executeNodes(node.nodes, inside, state, node.type === "group");
+  if (walked.step.kind !== "continue") return walked;
+  if (walk.draining) return drainContainer(node, nodeRun, walk, walked);
+  const results = findNodeRuns(walked.state.nodeRuns, [...node.parents, node.id]);
+  if (!isScopeOver(node.nodes, results)) return walked;
   return endContainer(node, nodeRun, walk, walked.state);
 };
 
@@ -675,6 +708,9 @@ const executeNode = (
       return executeInclude(node, nodeRun, walk, state);
     case "loop":
       return executeLoop(node, nodeRun, walk, state);
+    case "parallel":
+    case "group":
+      return executeBlock(node, nodeRun, walk, state);
     default:
       return executeLeaf(node, nodeRun, walk, state);
   }
@@ -683,7 +719,12 @@ const executeNode = (
 // Walks every node in the scope, starting each one that is ready, until one needs a reply of its
 // own. Once a node in this scope has failed without allowFailure only `always` nodes still start
 // and a running container drains; the container around them sees the failure and ends failed.
-async function executeNodes(nodes: readonly PlanNode[], walk: Walk, state: State): Promise<Walked> {
+async function executeNodes(
+  nodes: readonly PlanNode[],
+  walk: Walk,
+  state: State,
+  ordered = true,
+): Promise<Walked> {
   let current = state;
   let started: readonly StartedLeaf[] = [];
   for (const node of nodes) {
@@ -694,7 +735,7 @@ async function executeNodes(nodes: readonly PlanNode[], walk: Walk, state: State
     // an interrupted node starts again as if it never ran; the old run stays in the run's events
     const nodeRun = found?.status === "interrupted" ? undefined : found;
     if (nodeRun !== undefined && nodeRun.status !== "running") continue;
-    if (nodeRun === undefined && (draining || !isReady(node, nodes, siblings))) continue;
+    if (nodeRun === undefined && (draining || !isReady(node, nodes, siblings, ordered))) continue;
     const inner: Walk = { ...walk, draining };
     let walked: Walked;
     try {

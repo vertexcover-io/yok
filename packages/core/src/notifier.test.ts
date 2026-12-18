@@ -336,6 +336,30 @@ describe("describeEvent", () => {
     expect(describeEvent(stored, at)).toEqual(expected);
   });
 
+  test.each(["parallel", "group"] as const)(
+    "a question names the open node inside a running %s, not the container",
+    (nodeType) => {
+      const inside: State = {
+        ...state,
+        nodeRuns: {
+          prep: nodeRun("prep-1", {
+            nodeType,
+            status: "running",
+            completedAt: null,
+            nodes: { design: nodeRun("design-1", { status: "running", completedAt: null }) },
+          }),
+        },
+      };
+      const asked = event("agent.question.asked", {
+        agent: "claude",
+        sessionId: "s-1",
+        toolUseId: "toolu_1",
+        questions: [{ question: "Ship it?", options: ["Yes"] }],
+      });
+      expect(describeEvent(asked, inside)?.title).toBe("❓ Waiting for you at design");
+    },
+  );
+
   test.each([
     [
       "a quiet node's start",

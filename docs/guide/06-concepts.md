@@ -4,7 +4,7 @@ Each section here is one idea: what it is, the shape it has in code, and where i
 
 ## Workflow
 
-A YAML file naming a graph of nodes. The engine walks it top to bottom and starts every node whose dependencies are done, so nodes that each name their dependency in `dependsOn` run side by side once those are done. [workflows/task.yaml](../../workflows/task.yaml) is the shipped one.
+A YAML file listing nodes in the order they run. The engine walks it top to bottom and starts each node once the node above it has ended. Nodes that run side by side sit in a `parallel` block, and a lane of several steps that run, or are skipped, as one sits in a `group`. [workflows/task.yaml](../../workflows/task.yaml) is the shipped one.
 
 ```yaml
 name: task
@@ -14,12 +14,20 @@ inputs:
 doctor:
   - { check: binary, key: gh, fix: Install the GitHub CLI and run gh auth login }
 nodes:
-  - id: design
-    type: agent
-    stage: design
-    dependsOn: [baseline]
+  - id: prep
+    type: parallel
     input:
       task: "{{ nodes.ticket-fetcher.output.task }}"
+    nodes:
+      - { id: baseline, type: agent, stage: baseline, input: {} }
+      - id: plan
+        type: group
+        nodes:
+          - id: design
+            type: agent
+            stage: design
+            input:
+              task: "{{ inputs.task }}"
 ```
 
 Top-level keys: `name`, `inputs` (each with a type, `required`, and `default`), `doctor` (extra checks `yok run` makes before starting), `nodes`, and optionally `tiers`, `subscribers`, `notifier`, `samskara`, `env`, `envFile`, and `trigger` (see [Trigger](#trigger)). A workflow's copy is frozen into `.yok/RUN_NAME/workflow.yaml` at init.
@@ -28,7 +36,7 @@ Top-level keys: `name`, `inputs` (each with a type, `required`, and `default`), 
 
 ## Node
 
-One step in the graph. Seven types. The schemas are in [workflow/types.ts](../../packages/core/src/workflow/types.ts).
+One step in the workflow. Nine types. The schemas are in [workflow/types.ts](../../packages/core/src/workflow/types.ts).
 
 | Type | What it does | Its own fields |
 |---|---|---|
@@ -36,16 +44,20 @@ One step in the graph. Seven types. The schemas are in [workflow/types.ts](../..
 | `exec` | runs a script or a function, no agent | `runtime: sh\|bun` + `script`, or `module` + `functionName`; `mode: inline\|background`; `output` |
 | `wait` | pauses the run | `durationMs` |
 | `context` | gives the agent a fresh context | `action: new\|compact`, `prompt` for compact |
+| `parallel` | runs its children side by side; ends with no output | `nodes` |
+| `group` | runs its children in order as one unit; ends with its last child's output | `nodes` |
 | `loop` | repeats its children | `until`, `maxIterations`, `nodes` |
 | `switch` | picks one case of children by a value | `expression`, `cases` (each `id`, `value`, `nodes`), `default` |
 | `include` | runs another workflow file inside this one | `workflow` |
 
-Every node has `id`, `input`, `dependsOn`, `allowFailure`, and `always`. All but `switch` also take `when`. The leaf types (`agent`, `exec`, `wait`, `context`) also take `cwd`, `timeoutMs`, and `retry`.
+Every node has `id`, `input`, `allowFailure`, `always`, and `skippable`. All but `switch` also take `when`. The leaf types (`agent`, `exec`, `wait`, `context`) also take `cwd`, `timeoutMs`, and `retry`. A container (`parallel`, `group`, `loop`, `switch`, `include`) may leave out `input`; its children then see the inputs it sees (an `include` passes on only the ones its workflow declares). A workflow that names `dependsOn` is refused at compile.
 
-- `dependsOn` lists node ids that must end first. A dependency that was skipped skips this node too. A node with no `dependsOn` waits for the node before it to end, but is not skipped with it. Two nodes run side by side only when each names its dependency.
-- `when` is an expression. False means skipped, with the reason recorded.
+- `when` is an expression. False means skipped, with the reason recorded. A skip touches only that node: the node below it still runs. To skip several steps together, put them in a `group` and give the group the `when`.
 - `allowFailure: true` means this node failing does not fail the run.
 - `always: true` means this node still starts after an earlier node in its scope failed. The retro node uses it.
+- `skippable: false` refuses a per-run skip of this node, or of a container around it. task.yaml's `design` and `planning` use it.
+
+Every container is closed. Its children read the container's `input` as `inputs`, and the nodes above them in their own list; a `parallel` child reads none of its siblings. A node after the container reads one inside it by walking in by id, `{{ nodes.prep.nodes.plan.nodes.planning.output }}`. Walking into a loop reads its last pass; a node in a switch case that did not run, or inside a skipped container, reads as `skipped`. Compile refuses a read of a node below, or beside in a `parallel`, and a walk to an id the container does not hold. [ADR 0022](../adr/0022-workflow-nodes-run-in-written-order-with-parallel-and-group.md).
 
 A **node run** is one execution of a node. A node inside a loop gets a new node run on each pass, so state keeps them apart.
 
@@ -58,12 +70,25 @@ Anything in double braces, resolved by [evaluate.ts](../../packages/core/src/wor
 | `{{ inputs.prompt }}` | a run input |
 | `{{ nodes.design.output }}` | an earlier sibling node's whole output |
 | `{{ nodes.ticket-fetcher.output.task }}` | one field of it |
+| `{{ nodes.prep.nodes.plan.nodes.planning.output }}` | a node inside a container above, walked into by id |
 | `{{ iteration.index }}`, `{{ iteration.max }}` | inside a loop, which pass this is |
 | `{{ iteration.previous.bugs }}` | the previous pass's output |
 | `{{ iteration.nodes.qa.output.status }}` | a child's output in this pass, used by `until` |
 | `{{ inputs.mode == 'quick' }}`, `{{ a != 'FAIL' }}`, `{{ n > 1 }}` | comparisons, for `when` and `until` |
+| `{{ nodes.qa-loop.output ?? null }}` | the right side when the left read fails or gives null; binds tighter than comparisons |
 
-Today an expression reaches only sibling nodes. Reading into a loop or include from outside is on the to-do list in `todo.md`.
+## Skipping a stage
+
+A person can leave a stage out of one run: `yok run WORKFLOW --skip PATH` (repeatable) at start, or `yok orchestrate skip PATH` from the run's session for a stage that has not started. A run started with `interaction: false` refuses the mid-run skip, since no person is there to ask for it. PATH is the node's id, or the container ids down to it (`prep.baseline`). A skipped stage ends `skipped` with the reason `user-skipped`, and the run page shows "skipped by you". Inside a loop it is skipped on every pass, and only that node is skipped.
+
+Yok checks a skip before it stores it ([checkSkips](../../packages/core/src/workflow/compile.ts)) and refuses it when:
+
+- the path names no node;
+- the node, or a node inside it, is `skippable: false`;
+- a later expression reads its input or output without first checking `nodes.X.status` in the same expression, or without a `??` fallback;
+- a later stage needs, and has not marked optional, an artifact the node writes.
+
+task.yaml's `publish` shows the guarded form: `when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"` and `qa: "{{ nodes.qa-loop.output ?? null }}"`. [ADR 0023](../adr/0023-a-per-run-skip-is-checked-before-it-is-stored.md).
 
 ## Stage
 

@@ -43,6 +43,7 @@ const toRun = (row: RunRow): WorkflowRun =>
     config: row.config,
     tiers: row.tiers,
     ...(row.policies === null ? {} : { policies: row.policies }),
+    ...(row.skips === null ? {} : { skips: row.skips }),
     ...(row.permissionMode === null ? {} : { permissionMode: row.permissionMode }),
     ...(row.source === null ? {} : { source: row.source }),
     ...(row.userId === null ? {} : { user: row.userId }),
@@ -64,6 +65,7 @@ const toRunRow = (run: RunDraft) => ({
   sessions: run.sessions,
   tiers: run.tiers,
   policies: run.policies ?? null,
+  skips: run.skips ?? null,
   createdAt: run.createdAt,
   updatedAt: now(),
 });
