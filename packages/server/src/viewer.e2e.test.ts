@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -25,6 +34,7 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import {
   type ISessionStore,
   memorySessionStore,
@@ -2194,7 +2204,13 @@ describe("terminal tab in a browser", () => {
     const cwd = tempDir();
     mkdirSync(join(cwd, ".yok", "demo", "artifacts"), { recursive: true });
     writeFileSync(join(cwd, ".yok", "demo", "artifacts", "design.md"), DESIGN);
-    const host = yokTerminalHost({ YOK_HOME: home, YOK_TMUX_SOCKET: socket });
+    const env = spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      YOK_HOME: home,
+      YOK_TMUX_SOCKET: socket,
+    });
+    const host = yokTerminalHost();
+    env.mockRestore();
     const created = await host.create({
       name: pane,
       cwd,

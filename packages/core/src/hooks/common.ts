@@ -11,15 +11,15 @@ import {
   type State,
   type ToolVerdict,
 } from "@yok/sdk";
-import { appendRunEventIf } from "@yok/sdk/internal";
+import { appendRunEventIf, processEnv } from "@yok/sdk/internal";
 import * as z from "zod";
 
 // The initialized run that YOK_RUN_ID names, whichever session is asking. A session that
 // starts before init has no named run yet.
 export const findEnvRun = async (
   deps: HookDeps,
+  runId: string | undefined = processEnv().YOK_RUN_ID,
 ): Promise<Readonly<{ ref: RunRef; sessions: readonly RunSession[] }> | undefined> => {
-  const runId = deps.env.YOK_RUN_ID;
   if (!runId) return undefined;
   const run = await deps.storage.runs.findRun(runId);
   if (run === undefined || run.name === null) return undefined;

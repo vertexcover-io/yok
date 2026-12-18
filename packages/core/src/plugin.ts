@@ -3,7 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Check, type Exec, fail, ok, type Result } from "@yok/sdk";
-import { isCompiled } from "@yok/sdk/internal";
+import { isCompiled, processEnv } from "@yok/sdk/internal";
 import * as z from "zod";
 import type { WorkflowAgent } from "./workflow/types.ts";
 
@@ -150,15 +150,13 @@ const ownMarketplace = async (agent: WorkflowAgent, run: Run): Promise<Result<bo
 };
 
 // pi's config folder: PI_CODING_AGENT_DIR, else ~/.pi/agent.
-const piAgentDir = (env: NodeJS.ProcessEnv): string =>
-  env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+const piAgentDir = (): string =>
+  processEnv().PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 
 // `yok plugin install --agent pi` clones each version's tag under this folder, mirroring Claude's
 // ~/.claude/plugins/cache/yok/yok/<version>.
-export const piPluginCacheRoot = (env: NodeJS.ProcessEnv): string =>
-  join(piAgentDir(env), "plugins", "cache", "yok", "yok");
-export const piPluginDir = (env: NodeJS.ProcessEnv, version: string): string =>
-  join(piPluginCacheRoot(env), version);
+export const piPluginCacheRoot = (): string => join(piAgentDir(), "plugins", "cache", "yok", "yok");
+export const piPluginDir = (version: string): string => join(piPluginCacheRoot(), version);
 
 // pi has no plugin command, and installing the repo as a pi git package would run npm install on
 // this workspace. So the version's tag is cloned into pi's cache, and yok passes its extension and
@@ -227,7 +225,7 @@ export const installPlugin = async (
   exec: Exec,
   cwd: string,
 ): Promise<Result<string, string>> => {
-  if (agent === "pi") return installPiPlugin(piPluginDir(process.env, version), version, exec);
+  if (agent === "pi") return installPiPlugin(piPluginDir(version), version, exec);
   const run = runner(binary, exec, cwd);
   const listed = await run(listArgs(agent));
   if (!listed.ok) return listed;
@@ -271,7 +269,7 @@ export const uninstallPlugin = async (
   exec: Exec,
   cwd: string,
 ): Promise<Result<string, string>> => {
-  if (agent === "pi") return uninstallPiPlugin(piPluginCacheRoot(process.env));
+  if (agent === "pi") return uninstallPiPlugin(piPluginCacheRoot());
   const run = runner(binary, exec, cwd);
   const own = await ownMarketplace(agent, run);
   if (!own.ok) return own;

@@ -6,7 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { Command } from "@commander-js/extra-typings";
 import { agentBinary, uninstallPlugin, type WorkflowAgent, YOK_REPO } from "@yok/core";
 import { execWithTimeout, type Result, spawnInteractive, yokHome } from "@yok/sdk";
-import { isCompiled, VERSION } from "@yok/sdk/internal";
+import { isCompiled, processEnv, VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
 import { fail, runningServer, stopServer, updateWarning } from "./client.ts";
 import {
@@ -100,11 +100,8 @@ const ghAuthToken = (): string | null => {
 };
 
 // The repo is private, so every API call needs a token from someone who can see it.
-export const githubToken = (
-  env: Readonly<Record<string, string | undefined>>,
-  gh: () => string | null = ghAuthToken,
-): string | null => {
-  const token = env.GH_TOKEN || env.GITHUB_TOKEN || gh()?.trim();
+export const githubToken = (gh: () => string | null = ghAuthToken): string | null => {
+  const token = processEnv().GH_TOKEN || processEnv().GITHUB_TOKEN || gh()?.trim();
   return token ? token : null;
 };
 
@@ -235,11 +232,10 @@ const update = async (
   named: readonly WorkflowAgent[] | undefined,
   preRelease: boolean,
   source: ReleaseSource,
-  env: Readonly<Record<string, string | undefined>>,
 ): Promise<UpdateOutcome> => {
   const execPath = realpathSync(source.execPath);
   const manager = installedBy(execPath);
-  if (manager === null) return runUpdate({ ...source, token: githubToken(env) }, named, preRelease);
+  if (manager === null) return runUpdate({ ...source, token: githubToken() }, named, preRelease);
   const managed = managedUpdate(manager, execPath, preRelease);
   return managed.ok ? runManagedUpdate(managed.value, named) : failed(managed.error);
 };
@@ -247,26 +243,25 @@ const update = async (
 export type UpdateRequest = Readonly<{
   agent: readonly WorkflowAgent[] | undefined;
   preRelease: boolean;
-  env: Readonly<Record<string, string | undefined>>;
   // The release this binary updates from; built from this process when absent.
   target?: ReleaseSource;
 }>;
 
 // The update command without the restart warning, which the action prints once the binary is ready.
 export const updateYok = async (
-  { agent, preRelease, env, target }: UpdateRequest,
+  { agent, preRelease, target }: UpdateRequest,
   compiled: boolean = isCompiled,
 ): Promise<UpdateOutcome> => {
   if (!compiled) return failed(DEV_UPDATE);
   // Checked before the download, so no binary moves when there is no plugin to move with it.
-  const agents = updateAgents(agent, env);
+  const agents = updateAgents(agent);
   if (!agents.ok) return failed(agents.error);
   const from = target ?? {
     releasesUrl: RELEASES_URL,
     execPath: process.execPath,
     version: VERSION,
   };
-  return update(agent, preRelease, from, env);
+  return update(agent, preRelease, from);
 };
 
 export const updateCommand = () =>
@@ -280,7 +275,6 @@ export const updateCommand = () =>
       const { code, binaryReady } = await updateYok({
         agent,
         preRelease: preRelease === true,
-        env: process.env,
       });
       process.exitCode = code;
       if (!binaryReady) return;
@@ -350,8 +344,8 @@ const askYes = async (question: string): Promise<boolean> => {
 
 // An agent that is not installed has no plugin to remove.
 const removePlugins = async (): Promise<boolean> => {
-  for (const agent of agentsOnPath(process.env)) {
-    const binary = agentBinary(agent, process.env);
+  for (const agent of agentsOnPath()) {
+    const binary = agentBinary(agent);
     const result = await uninstallPlugin(agent, binary, execWithTimeout(120_000), process.cwd());
     if (!result.ok) {
       fail(result.error);

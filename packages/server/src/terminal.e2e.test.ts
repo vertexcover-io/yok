@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync } from "node:fs";
@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { summarize, yokTerminalHost } from "@yok/core";
 import { noopLogger, type WorkflowRun } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { openStorage, withStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
@@ -44,7 +45,13 @@ const seedHome = async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-term-")));
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-term-cwd-")));
   const socket = `yok-test-${randomUUID()}`;
-  const host = yokTerminalHost({ YOK_HOME: home, YOK_TMUX_SOCKET: socket });
+  const env = spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    YOK_HOME: home,
+    YOK_TMUX_SOCKET: socket,
+  });
+  const host = yokTerminalHost();
+  env.mockRestore();
   const pane = await host.create({
     name: SESSION,
     cwd,

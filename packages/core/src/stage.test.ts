@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type CheckoutConfig, type ConfigInput, ConfigSchema } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { devCheckout, VERSION } from "@yok/sdk/internal";
 import { claudeSettings } from "./agents/claude-hooks.ts";
 import {
@@ -58,41 +59,45 @@ describe("the skills folder", () => {
     return dir;
   };
   const emptyDir = (): Promise<string> => mkdtemp(join(tmpdir(), "skills-home-"));
+  const useEnv = (env: Readonly<Record<string, string>>): void => {
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
+  };
+  afterEach(() => mock.restore());
 
   test("SC80: a compiled binary finds the stages in Claude's plugin folder for its own version", async () => {
     const claude = await emptyDir();
     const skills = await pluginSkills(claude, "0.0.1");
-    const env = { CLAUDE_CONFIG_DIR: claude, CODEX_HOME: await emptyDir() };
+    useEnv({ CLAUDE_CONFIG_DIR: claude, CODEX_HOME: await emptyDir() });
 
-    expect(findPluginSkills(env, "0.0.1")).toEqual({ ok: true, value: skills });
+    expect(findPluginSkills("0.0.1")).toEqual({ ok: true, value: skills });
   });
 
   test("SC81: with only Codex's plugin installed, its folder is used", async () => {
     const codex = await emptyDir();
     const skills = await pluginSkills(codex, "0.0.1");
-    const env = { CLAUDE_CONFIG_DIR: await emptyDir(), CODEX_HOME: codex };
+    useEnv({ CLAUDE_CONFIG_DIR: await emptyDir(), CODEX_HOME: codex });
 
-    expect(findPluginSkills(env, "0.0.1")).toEqual({ ok: true, value: skills });
+    expect(findPluginSkills("0.0.1")).toEqual({ ok: true, value: skills });
   });
 
   test("with only pi's plugin installed, the clone in pi's folder is used", async () => {
     const pi = await emptyDir();
     const skills = await pluginSkills(pi, "0.0.1");
-    const env = {
+    useEnv({
       CLAUDE_CONFIG_DIR: await emptyDir(),
       CODEX_HOME: await emptyDir(),
       PI_CODING_AGENT_DIR: pi,
-    };
+    });
 
-    expect(findPluginSkills(env, "0.0.1")).toEqual({ ok: true, value: skills });
+    expect(findPluginSkills("0.0.1")).toEqual({ ok: true, value: skills });
   });
 
   test("SC82: a plugin folder for another version is never used, and the error names the version and the fix", async () => {
     const claude = await emptyDir();
     await pluginSkills(claude, "0.0.2");
-    const env = { CLAUDE_CONFIG_DIR: claude, CODEX_HOME: await emptyDir() };
+    useEnv({ CLAUDE_CONFIG_DIR: claude, CODEX_HOME: await emptyDir() });
 
-    const result = findPluginSkills(env, "0.0.1", await emptyDir());
+    const result = findPluginSkills("0.0.1", await emptyDir());
 
     if (result.ok) throw new Error("expected a failure");
     expect(result.error).toContain("0.0.1");
@@ -107,7 +112,8 @@ describe("the skills folder", () => {
     const repo = devCheckout();
     if (repo === undefined) throw new Error("expected a source run");
 
-    expect(yokSkillsDir({ CLAUDE_CONFIG_DIR: claude })).toBe(join(repo, "skills"));
+    useEnv({ CLAUDE_CONFIG_DIR: claude });
+    expect(yokSkillsDir()).toBe(join(repo, "skills"));
     expect(existsSync(join(repo, "skills", "planning", "SKILL.md"))).toBe(true);
   });
 
@@ -115,9 +121,8 @@ describe("the skills folder", () => {
     const claude = await emptyDir();
     await pluginSkills(claude, VERSION);
 
-    expect(yokSkillsDir({ YOK_SKILLS_DIR: "/demo/skills", CLAUDE_CONFIG_DIR: claude })).toBe(
-      "/demo/skills",
-    );
+    useEnv({ YOK_SKILLS_DIR: "/demo/skills", CLAUDE_CONFIG_DIR: claude });
+    expect(yokSkillsDir()).toBe("/demo/skills");
   });
 });
 

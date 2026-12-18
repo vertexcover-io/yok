@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { type Exec, type ITerminalHost, noopLogger } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { agentProvider, findSessionAgent } from "./index.ts";
 import { yokTerminalHost } from "./tmux.ts";
 
@@ -26,9 +27,9 @@ describe("findSessionAgent", () => {
 
 describe("agentProvider", () => {
   test("each workflow agent gets a provider of its own type", () => {
-    const host = yokTerminalHost({}, noopLogger);
+    const host = yokTerminalHost(noopLogger);
     for (const agent of ["claude", "codex", "pi"] as const) {
-      expect(agentProvider({ agent, host, env: {}, log: noopLogger }).type).toBe(agent);
+      expect(agentProvider({ agent, host, log: noopLogger }).type).toBe(agent);
     }
   });
 });
@@ -47,12 +48,15 @@ const recordingHost = (argvs: (readonly string[])[]): ITerminalHost => ({
 });
 
 describe("agentProvider binaries", () => {
+  afterEach(() => mock.restore());
+
   test("SC5: YOK_CLAUDE_BIN, YOK_CODEX_BIN and YOK_PI_BIN choose the program each provider checks and launches", async () => {
     const env = {
       YOK_CLAUDE_BIN: "/bin/fake-claude",
       YOK_CODEX_BIN: "/bin/fake-codex",
       YOK_PI_BIN: "/bin/fake-pi",
     };
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
     const cases = [
       { agent: "claude", binary: "/bin/fake-claude" },
       { agent: "codex", binary: "/bin/fake-codex" },
@@ -68,7 +72,6 @@ describe("agentProvider binaries", () => {
       const provider = agentProvider({
         agent,
         host: recordingHost(launched),
-        env,
         log: noopLogger,
       });
 

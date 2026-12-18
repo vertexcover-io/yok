@@ -62,7 +62,7 @@ export const doctorCommand = () =>
     .action(async ({ json, workflow, project }, command) => {
       if (isRemote(command)) {
         if (project === undefined) return fail(PROJECT_REQUIRED);
-        const { client } = await connect(process.env, yokHome());
+        const { client } = await connect(yokHome());
         const checked = await client.doctor({
           project,
           ...(workflow === undefined ? {} : { workflow }),

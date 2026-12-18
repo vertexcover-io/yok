@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as sdk from "@yok/sdk";
 import { noopLogger, runDirOf, type StopFailureInput, type TranscriptEntry } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { memoryStorage } from "@yok/sdk/internal";
 import { orchestrateArgv } from "../stage.ts";
 import { recordAgentError, resumeAfterLimit } from "./stop-failure.ts";
@@ -43,7 +44,7 @@ const setUp = async () => {
   });
   const runDir = runDirOf(cwd, "feat-x");
   await mkdir(runDir, { recursive: true });
-  const deps = { storage, env: { YOK_RUN_ID: "r-1" }, log: noopLogger };
+  const deps = { storage, log: noopLogger };
   return { runDir, cwd, deps, readEvents: () => storage.runs.readEvents("r-1") };
 };
 
@@ -58,6 +59,15 @@ const failure = (error: string, sessionId = "s1"): StopFailureInput => ({
 });
 
 // The wait is a detached orchestrate process, so the spawn is the boundary these tests stop at.
+let processEnv: ReturnType<typeof spyOn<typeof sdkInternal, "processEnv">>;
+beforeEach(() => {
+  processEnv = spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    YOK_RUN_ID: "r-1",
+  });
+});
+afterEach(() => processEnv.mockRestore());
+
 let spawn: ReturnType<typeof spyOn<typeof sdk, "spawnDetached">>;
 beforeAll(() => {
   spawn = spyOn(sdk, "spawnDetached");

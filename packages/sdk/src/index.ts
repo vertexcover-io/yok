@@ -245,6 +245,7 @@ export {
   execWithTimeout,
   killRunning,
   NOT_FOUND,
+  processEnv,
   type SpawnDetachedOptions,
   type SpawnEnv,
   type SpawnInteractiveOptions,

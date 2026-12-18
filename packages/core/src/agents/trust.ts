@@ -14,6 +14,7 @@ import {
   readIfExists,
   warn,
 } from "@yok/sdk";
+import { processEnv } from "@yok/sdk/internal";
 import * as z from "zod";
 
 // Claude asks once whether to trust a folder and shows a few more one-time dialogs on a new
@@ -156,20 +157,20 @@ export const trustClaudeFolder = async (cwd: string, env: Env): Promise<Result<b
   }
 };
 
-export const answerClaudeDialogs = async (env: Env): Promise<Result<boolean>> => {
+export const answerClaudeDialogs = async (): Promise<Result<boolean>> => {
   try {
-    return await editClaudeConfig(env, addMachineFlags);
+    return await editClaudeConfig(processEnv(), addMachineFlags);
   } catch (error) {
     return { ok: false, error: String(error) };
   }
 };
 
 // Only a warning: the next launch writes whatever is missing.
-export const claudeConfigCheck = (env: Env): Check => ({
+export const claudeConfigCheck = (): Check => ({
   name: "claude-config",
   fix: ["yok plugin install"],
   run: async () => {
-    const path = claudeConfigPath(env);
+    const path = claudeConfigPath(processEnv());
     const config = parseClaudeConfig(await readIfExists(await realpathOr(path)));
     if (!config.ok) return warn(`${path}: ${config.error}`);
     const missing = missingMachineFlags(config.value);
@@ -184,7 +185,7 @@ export const trustLaunchFolder = async (
   options: Readonly<{ cwd: string; env?: Readonly<Record<string, string>> | undefined }>,
   log: ILogger,
 ): Promise<void> => {
-  const trusted = await trustClaudeFolder(options.cwd, { ...process.env, ...options.env });
+  const trusted = await trustClaudeFolder(options.cwd, { ...processEnv(), ...options.env });
   if (!trusted.ok) log.warn({ cwd: options.cwd, err: trusted.error }, "folder not trusted");
   else if (trusted.value) log.info({ cwd: options.cwd }, "folder trusted");
 };

@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { NonEmptyStringSchema, readProjectEnv } from "@yok/sdk";
+import { NonEmptyStringSchema, processEnv, readProjectEnv } from "@yok/sdk";
 import * as z from "zod";
 
 // Backticks, pipes and control characters would break the design index's table row.
@@ -515,7 +515,7 @@ export const loadApiKey = async (cwd: string, keyVar: string): Promise<string> =
 };
 
 export const loadApi = async (cwd: string, source: ApiSource): Promise<Api> => {
-  const override = process.env[source.urlVar];
+  const override = processEnv()[source.urlVar];
   return {
     url: override ?? source.defaultUrl,
     key: await loadApiKey(cwd, source.keyVar),

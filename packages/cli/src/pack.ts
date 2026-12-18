@@ -143,7 +143,6 @@ export const packCommand = () =>
       const run = await requireRun({
         name,
         id: opts.runId,
-        env: process.env,
         cwd: process.cwd(),
       });
       if (!run.ok) return fail(run.error);

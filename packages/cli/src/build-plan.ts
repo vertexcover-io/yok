@@ -11,7 +11,7 @@ export const buildPlanCommand = () =>
     .option("--run-id <id>", "build by run id instead of name")
     .action(async (name, opts) => {
       const run = await withStorage(yokHome(), (storage) =>
-        requireRun({ storage, name, id: opts.runId, env: process.env, cwd: process.cwd() }),
+        requireRun({ storage, name, id: opts.runId, cwd: process.cwd() }),
       );
       if (!run.ok) return fail(run.error);
       try {

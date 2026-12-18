@@ -11,6 +11,7 @@ import {
   NameSchema,
   NOT_FOUND,
   NonEmptyStringSchema,
+  processEnv,
   type Result,
   type RunRef,
   readState,
@@ -240,7 +241,7 @@ export const captureBaseline = async (
 };
 
 // Logs go to stderr, so stdout carries only the report.
-const log = jsonLogger({ level: LogLevelSchema.catch("warn").parse(process.env.LOG_LEVEL) });
+const log = jsonLogger({ level: LogLevelSchema.catch("warn").parse(processEnv().LOG_LEVEL) });
 
 const USAGE = `usage: baseline.ts [--run NAME | --run-id ID] [--packages A,B] [--dir DIR]
 
@@ -274,7 +275,6 @@ export const main = async (argv: readonly string[]): Promise<void> => {
   const run = await requireRun({
     name: flags.run,
     id: flags["run-id"],
-    env: process.env,
     cwd: process.cwd(),
   });
   if (!run.ok) return fail(run.error);

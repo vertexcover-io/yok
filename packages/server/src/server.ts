@@ -16,7 +16,7 @@ import {
 } from "@yok/core";
 import type { Check, IAgentProvider, ILogger, IStorage, ITerminalHost, Result } from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
-import { openSessionStore, openStorage, VERSION } from "@yok/sdk/internal";
+import { openSessionStore, openStorage, processEnv, VERSION } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
 import prettyFactory from "pino-pretty";
@@ -73,10 +73,10 @@ export const openPullRequestHost = (
 };
 
 export const defaultRuntime = (log: ILogger = noopLogger): Runtime => {
-  const host = yokTerminalHost(process.env, log);
+  const host = yokTerminalHost(log);
   return {
     host,
-    providerFor: (agent) => agentProvider({ agent, host, env: process.env, log }),
+    providerFor: (agent) => agentProvider({ agent, host, log }),
     checkCheckout,
   };
 };
@@ -187,7 +187,7 @@ export const startServer = async ({
   port?: number;
 }): Promise<Readonly<{ stop: () => Promise<void> }>> => {
   const isTTY = process.stdout.isTTY === true;
-  const level = resolveLevel(process.env);
+  const level = resolveLevel();
   const log = createLogger(
     { service: "yok-server" },
     isTTY
@@ -272,7 +272,7 @@ export const startServer = async ({
     domain,
     gated,
     now: () => new Date(),
-    openInEditor: (target) => openInEditor({ ...target, env: process.env }),
+    openInEditor: (target) => openInEditor({ ...target, env: processEnv() }),
   });
   server.reload({ fetch: root.fetch, websocket });
   await writeFile(portPath(home), String(boundPort));

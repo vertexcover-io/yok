@@ -11,7 +11,7 @@ export const viewCommand = () =>
     .option("--print", "print the page URL without opening it")
     .action(async (name, opts) => {
       const run = await withStorage(yokHome(), (storage) =>
-        pickRun({ storage, name, id: opts.runId, env: process.env, cwd: process.cwd() }),
+        pickRun({ storage, name, id: opts.runId, cwd: process.cwd() }),
       );
       if (!run.ok) return fail(run.error);
       await ensureServer();

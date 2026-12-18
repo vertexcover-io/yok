@@ -67,7 +67,7 @@ export const serverCommand = () => {
     .description("Show whether the yok server is running; with --remote, the saved server's")
     .action(async (_opts, command) => {
       if (isRemote(command)) {
-        const { url, health } = await connect(process.env, yokHome());
+        const { url, health } = await connect(yokHome());
         console.log(
           [
             `server   ${url}`,

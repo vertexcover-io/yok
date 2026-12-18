@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   cpSync,
@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { agentBinary, summarize } from "@yok/core";
 import type { WorkflowRun } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { VERSION, withStorage } from "@yok/sdk/internal";
 import { createYokClient } from "./client.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
@@ -184,9 +185,12 @@ test("SC15: a started gated server with neither SUPER_ADMIN_LOGINS nor GITHUB_OR
 test("SC128: each agent's runtime checks carry its plugin check, run against the binary agentBinary names", () => {
   expect(runtimeChecks("claude").map((check) => check.name)).toContain("claude-plugin");
   expect(runtimeChecks("codex").map((check) => check.name)).toContain("codex-plugin");
-  expect(agentBinary("claude", { YOK_CLAUDE_BIN: "/x/claude" })).toBe("/x/claude");
-  expect(agentBinary("codex", { YOK_CODEX_BIN: "/x/codex" })).toBe("/x/codex");
-  expect([agentBinary("claude", {}), agentBinary("codex", {})]).toEqual(["claude", "codex"]);
+  const env = spyOn(sdkInternal, "processEnv");
+  env.mockReturnValue({ ...process.env, YOK_CLAUDE_BIN: "/x/claude", YOK_CODEX_BIN: "/x/codex" });
+  expect([agentBinary("claude"), agentBinary("codex")]).toEqual(["/x/claude", "/x/codex"]);
+  env.mockReturnValue({ ...process.env, YOK_CLAUDE_BIN: undefined, YOK_CODEX_BIN: undefined });
+  expect([agentBinary("claude"), agentBinary("codex")]).toEqual(["claude", "codex"]);
+  env.mockRestore();
 });
 
 test("SC716: claude's runtime checks, which a run start and yok doctor run, carry claude-config beside claude-plugin", () => {

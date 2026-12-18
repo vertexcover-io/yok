@@ -177,6 +177,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "parseYaml",
   "pickRun",
   "planFrameTable",
+  "processEnv",
   "pullRequestConflicts",
   "readBitbucketAuth",
   "readDesignFrames",
@@ -390,5 +391,22 @@ describe("source boundaries", () => {
     expect(
       filesContaining("skills/**/*.{ts,mts,js,mjs}", internalImport, { excludeTests: true }),
     ).toEqual(["skills/learn/evals/sim/seed.ts"]);
+  });
+});
+
+describe("environment", () => {
+  test("SC3: only processEnv reads process.env in source", () => {
+    // a read outside a comment; the YOK_SELF write in packages/cli/src/index.ts is allowed
+    const reads = /^(?!\s*(\/\/|\*)).*process\.env\b(?!\.YOK_SELF = )/m;
+    const readers = [
+      ...filesContaining("packages/*/src/**/*.ts", reads, { excludeTests: true }),
+      ...filesContaining("skills/*/scripts/*.ts", reads, { excludeTests: true }),
+    ].filter(
+      (file) =>
+        file !== "packages/sdk/src/process.ts" &&
+        !file.includes("/fixtures/") &&
+        !file.startsWith("packages/agent-sessions/"),
+    );
+    expect(readers).toEqual([]);
   });
 });

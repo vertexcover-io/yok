@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -10,6 +10,7 @@ import {
 import { mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import * as sdkInternal from "@yok/sdk/internal";
 import { devCheckout } from "./process.ts";
 import { devPluginDir, yokHome } from "./registry.ts";
 
@@ -17,6 +18,20 @@ import { devPluginDir, yokHome } from "./registry.ts";
 const OLD_NAME = ["har", "ness"].join("");
 
 describe("yokHome", () => {
+  afterEach(() => mock.restore());
+
+  test("SC1: a spy on processEnv through @yok/sdk/internal reaches yokHome, and restoring it brings back the preload's home", () => {
+    const preloadHome = process.env.YOK_HOME;
+    const spy = spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      YOK_HOME: "/tmp/x",
+    });
+
+    expect(yokHome()).toBe("/tmp/x");
+    spy.mockRestore();
+    expect(yokHome()).toBe(preloadHome ?? "");
+  });
+
   test.each([
     ["SC34: from source the home is ~/.yok-dev", {}, false, join(homedir(), ".yok-dev")],
     ["SC1: a compiled binary's home is ~/.yok", {}, true, join(homedir(), ".yok")],
@@ -29,7 +44,9 @@ describe("yokHome", () => {
       join(homedir(), ".yok"),
     ],
   ])("%s", (_label, env, compiled, expected) => {
-    expect(yokHome(env, compiled)).toBe(expected);
+    const { YOK_HOME: _dropped, ...rest } = process.env;
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...rest, ...env });
+    expect(yokHome(compiled)).toBe(expected);
   });
 });
 

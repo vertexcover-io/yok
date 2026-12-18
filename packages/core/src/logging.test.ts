@@ -1,14 +1,27 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import * as sdkInternal from "@yok/sdk/internal";
 import { createLogger, resolveLevel } from "./logging.ts";
 
+const useEnv = (env: Readonly<Record<string, string>>): void => {
+  spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    LOG_LEVEL: undefined,
+    NODE_ENV: undefined,
+    ...env,
+  });
+};
+
 describe("resolveLevel", () => {
+  afterEach(() => mock.restore());
+
   test.each([
     ["LOG_LEVEL wins over any fallback", { LOG_LEVEL: "info" }, undefined, "info"],
     ["NODE_ENV=production falls back to info", { NODE_ENV: "production" }, undefined, "info"],
     ["NODE_ENV=test falls back to silent", { NODE_ENV: "test" }, undefined, "silent"],
     ["an explicit fallback wins when LOG_LEVEL is unset", {}, "warn", "warn"],
   ] as const)("SC34: %s", (_name, env, fallback, expected) => {
-    expect(resolveLevel(env, fallback)).toBe(expected);
+    useEnv(env);
+    expect(resolveLevel(fallback)).toBe(expected);
   });
 
   test("SC34: an invalid LOG_LEVEL warns once and uses the fallback", () => {
@@ -16,7 +29,8 @@ describe("resolveLevel", () => {
     const original = console.warn;
     console.warn = (...args: unknown[]) => warnings.push(args);
     try {
-      expect(resolveLevel({ LOG_LEVEL: "loud" })).toBe("debug");
+      useEnv({ LOG_LEVEL: "loud" });
+      expect(resolveLevel()).toBe("debug");
     } finally {
       console.warn = original;
     }

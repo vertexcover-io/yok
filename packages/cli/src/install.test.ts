@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -13,7 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import * as sdkInternal from "@yok/sdk/internal";
 import {
   assetName,
   checksumFor,
@@ -102,8 +103,13 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
 
 const servers: { stop: () => void }[] = [];
 afterEach(() => {
+  mock.restore();
   for (const server of servers.splice(0)) server.stop();
 });
+
+const useEnv = (env: Readonly<Record<string, string>>): void => {
+  spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
+};
 
 type Published = Readonly<{ tag: string; script: string; checksum?: string }>;
 
@@ -328,19 +334,22 @@ describe("updateAgents", () => {
   ] as const)(
     "SC640: without --agent, PATH holding %s targets those agents",
     (_label, env, expected) => {
-      expect(updateAgents(undefined, env())).toEqual({ ok: true, value: expected });
+      useEnv(env());
+      expect(updateAgents(undefined)).toEqual({ ok: true, value: expected });
     },
   );
 
   test("SC641: with --agent, targets exactly the named agents whatever is on PATH", () => {
-    expect(updateAgents(["codex"], { PATH: binDir(["claude"]) })).toEqual({
+    useEnv({ PATH: binDir(["claude"]) });
+    expect(updateAgents(["codex"])).toEqual({
       ok: true,
       value: ["codex"],
     });
   });
 
   test("SC642: with no agent on PATH and no --agent, refuses and names --agent", () => {
-    const result = updateAgents(undefined, { PATH: binDir([]) });
+    useEnv({ PATH: binDir([]) });
+    const result = updateAgents(undefined);
     expect(result.ok).toBe(false);
     expect(result.ok ? "" : result.error).toContain("--agent");
   });
@@ -352,12 +361,12 @@ describe("updateYok", () => {
     const execPath = installed(log);
     const { target } = serveReleases({ tag: "v0.0.2", script: fakeYok("0.0.2", log) });
     const lines = spyOn(console, "log").mockImplementation(() => undefined);
+    useEnv({ PATH: binDir(["claude"]), GH_TOKEN: TOKEN });
 
     const { code, binaryReady } = await updateYok(
       {
         agent: undefined,
         preRelease: false,
-        env: { PATH: binDir(["claude"]), GH_TOKEN: TOKEN },
         target: { releasesUrl: target.releasesUrl, execPath, version: "0.0.1" },
       },
       true,
@@ -383,21 +392,17 @@ describe("updateYok", () => {
       writeFileSync(path, script);
       chmodSync(path, 0o755);
     }
-    const saved = { ...process.env };
-    process.env.PATH = join(prefix, "bin");
+    useEnv({ PATH: [join(prefix, "bin"), binDir(["claude"])].join(delimiter) });
 
     // Nothing listens on port 1, so a release download would fail instead of reaching brew.
     const { code, binaryReady } = await updateYok(
       {
         agent: undefined,
         preRelease: false,
-        env: { PATH: binDir(["claude"]) },
         target: { releasesUrl: "http://127.0.0.1:1/releases", execPath, version: "0.0.1" },
       },
       true,
-    ).finally(() => {
-      process.env = saved;
-    });
+    );
 
     expect(code).toBe(0);
     expect(binaryReady).toBe(true);
@@ -409,13 +414,13 @@ describe("updateYok", () => {
     const execPath = installed(log);
     const before = readFileSync(execPath, "utf8");
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
+    useEnv({ PATH: binDir([]) });
 
     // Nothing listens on port 1, so any fetch would throw instead of returning.
     const { code, binaryReady } = await updateYok(
       {
         agent: undefined,
         preRelease: false,
-        env: { PATH: binDir([]) },
         target: {
           releasesUrl: "http://127.0.0.1:1/releases",
           execPath,
@@ -447,9 +452,10 @@ describe("installAll", () => {
       chmodSync(join(dir, name), 0o755);
     }
     const env = { YOK_CLAUDE_BIN: join(dir, "claude"), YOK_CODEX_BIN: join(dir, "codex") };
+    useEnv(env);
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
-    const code = await installAll(["claude", "codex"], env);
+    const code = await installAll(["claude", "codex"]);
 
     const printed = errors.mock.calls.flat().join("\n");
     errors.mockRestore();
@@ -487,9 +493,10 @@ describe("installAll", () => {
     );
     for (const name of ["claude", "codex"]) chmodSync(join(dir, name), 0o755);
     const env = { YOK_CLAUDE_BIN: join(dir, "claude"), YOK_CODEX_BIN: join(dir, "codex") };
+    useEnv(env);
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
-    const code = await installAll(["claude", "codex"], env);
+    const code = await installAll(["claude", "codex"]);
 
     const printed = errors.mock.calls.flat().join("\n");
     errors.mockRestore();
@@ -514,11 +521,12 @@ describe("installAll", () => {
     );
     for (const name of ["claude", "codex"]) chmodSync(join(dir, name), 0o755);
     const env = { YOK_CLAUDE_BIN: join(dir, "claude"), YOK_CODEX_BIN: join(dir, "codex") };
+    useEnv(env);
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
     const logs = spyOn(console, "log").mockImplementation(() => undefined);
 
     try {
-      const code = await installAll(["claude", "codex"], env);
+      const code = await installAll(["claude", "codex"]);
 
       expect(code).toBe(1);
       expect(logLines(log)).toContain("codex plugin add yok --marketplace yok");
@@ -545,18 +553,16 @@ describe("installPlugins", () => {
     const log = join(dir, "log");
     writeFileSync(join(dir, "codex"), codexStub(log));
     chmodSync(join(dir, "codex"), 0o755);
-    const saved = process.env.PATH;
-    process.env.PATH = dir;
+    useEnv({ PATH: dir });
     const logs = spyOn(console, "log").mockImplementation(() => undefined);
 
     try {
-      const code = await installPlugins(undefined, { PATH: dir });
+      const code = await installPlugins(undefined);
 
       expect(code).toBe(0);
       expect(logLines(log)).toContain("codex plugin add yok --marketplace yok");
       expect(logLines(log).every((line) => line.startsWith("codex "))).toBe(true);
     } finally {
-      process.env.PATH = saved;
       logs.mockRestore();
     }
   });
@@ -569,10 +575,8 @@ describe("installPlugins", () => {
     const logs = spyOn(console, "log").mockImplementation(() => undefined);
 
     try {
-      const code = await installPlugins(undefined, {
-        PATH: binDir([]),
-        YOK_CODEX_BIN: join(dir, "my-codex"),
-      });
+      useEnv({ PATH: binDir([]), YOK_CODEX_BIN: join(dir, "my-codex") });
+      const code = await installPlugins(undefined);
 
       expect(code).toBe(0);
       expect(logLines(log)).toContain("codex plugin add yok --marketplace yok");
@@ -586,7 +590,8 @@ describe("installPlugins", () => {
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
     try {
-      const code = await installPlugins(undefined, { PATH: binDir([]) });
+      useEnv({ PATH: binDir([]) });
+      const code = await installPlugins(undefined);
 
       expect(code).toBe(0);
       expect(errors).not.toHaveBeenCalled();
@@ -619,10 +624,8 @@ describe("installPlugins and Claude's first-run dialogs", () => {
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
     try {
-      const code = await installPlugins(["claude"], {
-        YOK_CLAUDE_BIN: claudeStub(dir, join(dir, "log"), 1),
-        CLAUDE_CONFIG_DIR: home,
-      });
+      useEnv({ YOK_CLAUDE_BIN: claudeStub(dir, join(dir, "log"), 1), CLAUDE_CONFIG_DIR: home });
+      const code = await installPlugins(["claude"]);
 
       expect(code).toBe(1);
       expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8"))).toEqual(MACHINE_FLAGS);
@@ -636,17 +639,15 @@ describe("installPlugins and Claude's first-run dialogs", () => {
     const home = temp("yok-claude-home-");
     writeFileSync(join(dir, "codex"), codexStub(join(dir, "log")));
     chmodSync(join(dir, "codex"), 0o755);
-    const saved = process.env.PATH;
-    process.env.PATH = dir;
+    useEnv({ PATH: dir, CLAUDE_CONFIG_DIR: home });
     const logs = spyOn(console, "log").mockImplementation(() => undefined);
 
     try {
-      const code = await installPlugins(undefined, { PATH: dir, CLAUDE_CONFIG_DIR: home });
+      const code = await installPlugins(undefined);
 
       expect(code).toBe(0);
       expect(existsSync(join(home, ".claude.json"))).toBe(false);
     } finally {
-      process.env.PATH = saved;
       logs.mockRestore();
     }
   });
@@ -660,10 +661,8 @@ describe("installPlugins and Claude's first-run dialogs", () => {
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
     try {
-      await installPlugins(["claude"], {
-        YOK_CLAUDE_BIN: claudeStub(dir, log, 1),
-        CLAUDE_CONFIG_DIR: home,
-      });
+      useEnv({ YOK_CLAUDE_BIN: claudeStub(dir, log, 1), CLAUDE_CONFIG_DIR: home });
+      await installPlugins(["claude"]);
 
       expect(readFileSync(file, "utf8")).toBe("[1]");
       expect(errors.mock.calls.flat().join("\n")).toContain(file);
@@ -810,10 +809,16 @@ describe("managedUpdate", () => {
 describe("githubToken", () => {
   test("takes GH_TOKEN, then GITHUB_TOKEN, then what gh prints, else none", () => {
     const gh = (printed: string | null) => () => printed;
-    expect(githubToken({ GH_TOKEN: "a", GITHUB_TOKEN: "b" }, gh("c"))).toBe("a");
-    expect(githubToken({ GITHUB_TOKEN: "b" }, gh("c"))).toBe("b");
-    expect(githubToken({}, gh("c\n"))).toBe("c");
-    expect(githubToken({ GH_TOKEN: "" }, gh(null))).toBeNull();
+    const cases = [
+      [{ GH_TOKEN: "a", GITHUB_TOKEN: "b" }, gh("c"), "a"],
+      [{ GH_TOKEN: "", GITHUB_TOKEN: "b" }, gh("c"), "b"],
+      [{ GH_TOKEN: "", GITHUB_TOKEN: "" }, gh("c\n"), "c"],
+      [{ GH_TOKEN: "", GITHUB_TOKEN: "" }, gh(null), null],
+    ] as const;
+    for (const [env, printed, expected] of cases) {
+      useEnv(env);
+      expect(githubToken(printed)).toBe(expected);
+    }
   });
 });
 

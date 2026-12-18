@@ -23,6 +23,7 @@ import {
   noopLogger,
   openGitHost,
   pickRun,
+  processEnv,
   type Result,
   type RunRef,
   SlugSchema,
@@ -655,7 +656,7 @@ export const workspaceInfo = (config: Config): WorkspaceInfo => {
 };
 
 // Logs go to stderr, so stdout carries only the report.
-const log = jsonLogger({ level: LogLevelSchema.catch("warn").parse(process.env.LOG_LEVEL) });
+const log = jsonLogger({ level: LogLevelSchema.catch("warn").parse(processEnv().LOG_LEVEL) });
 
 const USAGE = `usage: workspace.ts COMMAND [flags]
 
@@ -794,7 +795,6 @@ const findTarget = async (flags: Flags): Promise<Result<Target>> => {
   const run = await pickRun({
     name: flags.run,
     id: flags["run-id"],
-    env: process.env,
     cwd: process.cwd(),
   });
   if (!run.ok) return run;

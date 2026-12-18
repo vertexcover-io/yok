@@ -67,7 +67,14 @@ export {
   parsePolicyFlags,
   resolvePolicies,
 } from "./policies.ts";
-export { devCheckout, isCompiled, prependPath, selfArgv, writeShim } from "./process.ts";
+export {
+  devCheckout,
+  isCompiled,
+  prependPath,
+  processEnv,
+  selfArgv,
+  writeShim,
+} from "./process.ts";
 export {
   devPluginDir,
   findProjectConflict,

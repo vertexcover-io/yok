@@ -11,6 +11,7 @@ import {
 import { isRunLive, type Result, type State } from "./contracts.ts";
 import { type RunRef, runDirOf } from "./events.ts";
 import { createGit } from "./git.ts";
+import { processEnv } from "./process.ts";
 import type { WorkflowRun } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
 import { useStorage } from "./storage.ts";
@@ -74,7 +75,7 @@ export const loadStartConfig = (
 // The config init recorded in the run's state. A recorded file that is gone is an error, never
 // a fallback, since reading another config would hide the mistake.
 export const loadRunConfig = (run: RunRef, storage?: IStorage): Promise<Result<CheckoutConfig>> =>
-  useStorage(storage, process.env, async (opened) =>
+  useStorage(storage, async (opened) =>
     loadRecordedConfig((await opened.runs.readState(run.id))?.config, run.cwd),
   );
 
@@ -126,7 +127,7 @@ const resolveRunIn = async (
 };
 
 export const resolveRun = ({ storage, root, name }: RunLookup): Promise<Result<RunRef>> =>
-  useStorage(storage, process.env, (opened) => resolveRunIn(opened, root, name));
+  useStorage(storage, (opened) => resolveRunIn(opened, root, name));
 
 const findRunById = async (storage: IStorage, runId: string): Promise<Result<WorkflowRun>> => {
   const run = await storage.runs.findRun(runId);
@@ -158,20 +159,15 @@ export type PickRunInput = Readonly<{
   storage?: IStorage;
   name?: string | undefined;
   id?: string | undefined;
-  env: Readonly<Record<string, string | undefined>>;
   // runs are named per main checkout, the one this folder belongs to
   cwd: string;
 }>;
 
-const pickRunIn = async (
+const pickRunById = async (
   storage: IStorage,
-  input: PickRunInput,
+  id: string,
+  name: string | undefined,
 ): Promise<Result<RunRef | undefined>> => {
-  const { name, cwd } = input;
-  const id = input.id ?? (name === undefined ? input.env.YOK_RUN_ID || undefined : undefined);
-  if (id === undefined) {
-    return name === undefined ? { ok: true, value: undefined } : findRunByName(storage, name, cwd);
-  }
   const run = await findInitializedRun(storage, id);
   if (!run.ok || name === undefined || run.value.name === name) return run;
   return {
@@ -181,9 +177,16 @@ const pickRunIn = async (
 };
 
 // --run-id, else --run, else $YOK_RUN_ID: a flag always wins over the session's environment.
-// Nothing naming a run picks none, for the commands that can go on without one.
-export const pickRun = (input: PickRunInput): Promise<Result<RunRef | undefined>> =>
-  useStorage(input.storage, input.env, (opened) => pickRunIn(opened, input));
+// Nothing naming a run picks none without opening yok.db, for the commands that can go on
+// without one.
+export const pickRun = async (input: PickRunInput): Promise<Result<RunRef | undefined>> => {
+  const { name, cwd } = input;
+  const id = input.id ?? (name === undefined ? processEnv().YOK_RUN_ID || undefined : undefined);
+  if (id === undefined && name === undefined) return { ok: true, value: undefined };
+  return useStorage(input.storage, (opened) =>
+    id === undefined ? findRunByName(opened, name ?? "", cwd) : pickRunById(opened, id, name),
+  );
+};
 
 export const requireRun = async (input: PickRunInput): Promise<Result<RunRef>> => {
   const picked = await pickRun(input);
@@ -222,7 +225,7 @@ export const findRunPane = async (
   if (run.terminal === null) return { ok: false, error: `run ${run.id} has no terminal yet` };
   const pane = host.find(run.terminal);
   if (await pane.isAlive()) return { ok: true, value: pane };
-  const gone = await useStorage(storage, process.env, (opened) => goneMessage(opened, run));
+  const gone = await useStorage(storage, (opened) => goneMessage(opened, run));
   return { ok: false, error: gone };
 };
 

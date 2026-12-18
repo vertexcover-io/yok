@@ -1,5 +1,5 @@
 import type { SessionStartHandler } from "@yok/sdk";
-import { appendRunEvent } from "@yok/sdk/internal";
+import { appendRunEvent, processEnv } from "@yok/sdk/internal";
 import { completeContextOnSessionStart } from "../context-step.ts";
 
 // Links by YOK_RUN_ID even before `init` names the run: an agent's first SessionStart comes
@@ -7,7 +7,7 @@ import { completeContextOnSessionStart } from "../context-step.ts";
 export const linkSession: SessionStartHandler = {
   name: "link-session",
   run: async (input, deps) => {
-    const runId = deps.env.YOK_RUN_ID;
+    const runId = processEnv().YOK_RUN_ID;
     if (!runId) return;
     const run = await deps.storage.runs.findRun(runId);
     if (run === undefined) return;

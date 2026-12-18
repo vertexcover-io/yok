@@ -25,11 +25,15 @@ const CANNOT_RUN = 126;
 // Bun places every module of a compiled binary under /$bunfs/; source files have real paths.
 export const isCompiled = import.meta.path.startsWith("/$bunfs/");
 
+// The only reader of the process environment: a test swaps it with spyOn(…, "processEnv") and
+// restores it after each test, and always spreads the real one so YOK_HOME is never dropped.
+export const processEnv = (): Readonly<Record<string, string | undefined>> => process.env;
+
 const SelfArgvSchema = z.tuple([NonEmptyStringSchema], NonEmptyStringSchema);
 
 // The argv that starts this program again. The CLI entry sets YOK_SELF and every child inherits it.
 export const selfArgv = (): readonly [string, ...string[]] => {
-  const raw = process.env.YOK_SELF;
+  const raw = processEnv().YOK_SELF;
   if (raw === undefined) {
     throw new Error("YOK_SELF is unset: selfArgv runs only inside the yok CLI");
   }
@@ -70,7 +74,7 @@ export type SpawnDetachedOptions = Readonly<{
 
 const buildEnv = (env: SpawnEnv = {}): NodeJS.ProcessEnv =>
   Object.fromEntries(
-    Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined),
+    Object.entries({ ...processEnv(), ...env }).filter(([, value]) => value !== undefined),
   );
 
 // Process groups still running, so a caller interrupted by a signal can take them down with it.

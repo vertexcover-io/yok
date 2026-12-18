@@ -47,6 +47,7 @@ import {
   messageText,
   openSessionStoreReadOnly,
   openStorage,
+  processEnv,
   runMode,
   runScriptFile,
   type StepOutcome,
@@ -104,7 +105,7 @@ const log = createLogger(
   { service: "yok-orchestrate" },
   {
     destination: { write: (chunk: string) => void process.stderr.write(chunk) },
-    level: resolveLevel(process.env, "warn"),
+    level: resolveLevel("warn"),
   },
 );
 
@@ -171,7 +172,7 @@ const initCommand = () =>
     .argument("<name>", "spec name of the run, used for its folder")
     .option("--run-id <id>", "run id (default: $YOK_RUN_ID)")
     .action(async (name, opts) => {
-      const runId = opts.runId ?? process.env.YOK_RUN_ID;
+      const runId = opts.runId ?? processEnv().YOK_RUN_ID;
       if (!runId) return fail("no run: pass --run-id or run inside a yok session");
       await runWorkflowCommand(async () => {
         const linked = await storage().runs.findRun(runId);
@@ -184,7 +185,7 @@ const initCommand = () =>
           terminal: currentTerminal(),
           provider: sessionProvider(linked, linked?.sessions[0]?.sessionId ?? "", log),
           modelSwitchAgents: MODEL_SWITCH_AGENTS,
-          notifyThread: notifyThreadFromEnv(process.env),
+          notifyThread: notifyThreadFromEnv(),
         });
         printResult(result.ok ? { ok: true, value: { runId, dir: result.value.dir } } : result);
       });
@@ -193,10 +194,12 @@ const initCommand = () =>
 type RunFlags = Readonly<{ run?: string | undefined; runId?: string | undefined }>;
 
 const runInputFromFlags = (flags: RunFlags): PickRunInput => ({
-  storage: storage(),
+  // a getter, so pickRun opens yok.db only once it knows a run is named
+  get storage() {
+    return storage();
+  },
   name: flags.run,
   id: flags.runId,
-  env: process.env,
   cwd: process.cwd(),
 });
 
@@ -282,10 +285,7 @@ const retryCommand = () =>
         if (!run.ok) return fail(run.error);
         // The run's own agent must not reopen the step it failed: that would reset its done cap.
         const terminal = (await storage().runs.findRun(run.value.id))?.terminal ?? null;
-        if (
-          terminal !== null &&
-          (await yokTerminalHost(process.env, log).find(terminal).isAlive())
-        ) {
+        if (terminal !== null && (await yokTerminalHost(log).find(terminal).isAlive())) {
           const { name } = run.value;
           return fail(`run ${name} still has its agent session; use yok attach ${name}`);
         }
@@ -417,7 +417,7 @@ const doneCommand = () =>
           kind: "configuration",
           retryable: false,
           code: "run",
-          path: opts.runId ?? opts.run ?? (process.env.YOK_RUN_ID || ""),
+          path: opts.runId ?? opts.run ?? (processEnv().YOK_RUN_ID || ""),
           message: run.error,
         });
       const report = await finishStep(
@@ -629,7 +629,16 @@ const addHookCommand = <H>(hook: Command, spec: HookSpec<H>): void => {
       const stdin = await Bun.stdin.text();
       // A yok.db that cannot open, like any other failure here, must not trap the session.
       const reply = await Promise.resolve()
-        .then(() => answer(stdin, { storage: storage(), env: process.env, log }, handler))
+        .then(() => {
+          // a getter, so a hook outside a yok run never opens yok.db
+          const deps: HookDeps = {
+            get storage() {
+              return storage();
+            },
+            log,
+          };
+          return answer(stdin, deps, handler);
+        })
         .catch((error: unknown) => {
           log.error({ err: error }, `hook ${spec.name} failed`);
           return "";
@@ -676,8 +685,8 @@ const hookCommand = () => {
 };
 
 const renderRunStatusline = async (runId: string, stdin: string): Promise<string> => {
-  const deps = { storage: storage(), env: { ...process.env, YOK_RUN_ID: runId }, log };
-  const found = await findEnvRun(deps);
+  const deps = { storage: storage(), log };
+  const found = await findEnvRun(deps, runId);
   return renderStatusline(deps.storage, stdin, found?.ref);
 };
 
@@ -687,7 +696,7 @@ const statuslineCommand = () =>
     .description("Print the status line Claude Code shows for this run's session")
     .option("--run-id <id>", "look the run up by id and read no stdin (the tmux status bar)")
     .action(async (options: { runId?: string }) => {
-      const runId = options.runId ?? process.env.YOK_RUN_ID;
+      const runId = options.runId ?? processEnv().YOK_RUN_ID;
       if (!runId) return;
       const stdin = options.runId === undefined ? await Bun.stdin.text().catch(() => "") : "";
       const line = await renderRunStatusline(runId, stdin).catch((error: unknown) => {
@@ -704,8 +713,8 @@ const sessionProvider = (
 ) => {
   const agent = findSessionAgent(linked?.sessions ?? [], sessionId);
   if (agent === undefined) return undefined;
-  const host = yokTerminalHost(process.env, helperLog);
-  return agentProvider({ agent, host, env: process.env, log: helperLog });
+  const host = yokTerminalHost(helperLog);
+  return agentProvider({ agent, host, log: helperLog });
 };
 
 // What a helper the Stop hook starts works with: its run, a log file in the run's folder and the
@@ -754,7 +763,7 @@ const contextCommand = () =>
         run,
         nodeRunId,
         oldSessionId: opts.sessionId,
-        terminal: currentTerminal(process.env, log),
+        terminal: currentTerminal(log),
         storage: storage(),
         provider,
         launch: {
@@ -787,7 +796,7 @@ const modelCommand = () =>
         run,
         seq: Number(seq),
         sessionId: opts.sessionId,
-        terminal: currentTerminal(process.env, log),
+        terminal: currentTerminal(log),
         provider,
         launch: {
           cwd: run.cwd,
@@ -833,7 +842,7 @@ const autoResumeCommand = () =>
         eventId,
         agents: provider === undefined ? {} : { [provider.type]: provider },
         // the hook that started this helper ran in the agent's terminal and left it in env
-        terminal: currentTerminal(process.env, log),
+        terminal: currentTerminal(log),
         log,
       }).catch((error: unknown) => log.error({ err: error }, "auto-resume threw"));
     });
