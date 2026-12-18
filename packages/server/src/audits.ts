@@ -1,5 +1,4 @@
 import { mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
 import {
   auditRunName,
   buildAuditWorkflow,
@@ -42,12 +41,12 @@ export const startAudit = async (
     const message = `audit ${audit} measures ${workflows.join(", ")} runs; ${run.value.name} is ${run.value.workflow}`;
     return refused(400, "bad-request", message);
   }
-  const built = buildAuditWorkflow(loaded.value, run.value, join(yokRoot, "metrics", "schemas.ts"));
+  const name = auditRunName(audit, run.value.name, new Date());
+  const runDir = runDirOf(project.path, name);
+  const built = buildAuditWorkflow(loaded.value, run.value, { yokRoot, runDir });
   if (built === null) {
     return refused(400, "bad-request", `no metric of audit ${audit} fits run ${run.value.name}`);
   }
-  const name = auditRunName(audit, run.value.name, new Date());
-  const runDir = runDirOf(project.path, name);
   // names have one-second resolution: a folder that is already there is another start's to keep
   if ((await mkdir(runDir, { recursive: true })) === undefined) {
     return refused(409, "conflict", `audit run name ${name} is taken; try again in a second`);

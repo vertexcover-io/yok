@@ -410,21 +410,66 @@ const metricNode = (metric: Metric, schemasModule: string): JsonObject => ({
   allowFailure: true,
 });
 
-// One agent node per needed stage, the first metric's input winning when two give one.
-const needNodes = (metrics: readonly Metric[]): readonly JsonObject[] => {
+// The stage the builder runs as code: its script checks the repos out, so no agent is needed.
+export const AUDIT_WORKSPACE = "audit-workspace";
+export const AUDIT_CLEANUP = "audit-cleanup";
+
+export type BuildOptions = Readonly<{
+  // the folder holding yok's metrics/ and skills/
+  yokRoot: string;
+  // the audit run's folder, .yok/RUN
+  runDir: string;
+}>;
+
+const checkoutScript = (yokRoot: string): string =>
+  join(yokRoot, "skills", AUDIT_WORKSPACE, "scripts", "checkout.ts");
+
+// One node per needed stage, the first metric's input winning when two give one: audit-workspace
+// as an exec node that checks out into the run's checkout/ folder, any other as an agent stage.
+const needNodes = (metrics: readonly Metric[], options: BuildOptions): readonly JsonObject[] => {
   const needs = metrics.flatMap((metric) => metric.needs);
   const first = needs.filter(
     (need, index) => needs.findIndex((other) => other.stage === need.stage) === index,
   );
-  return first.map(({ stage, input }) => ({
-    id: findNeedId(stage),
-    type: "agent",
-    stage,
-    input,
-    dependsOn: [AUDIT_START],
-    allowFailure: true,
-  }));
+  const script = checkoutScript(options.yokRoot);
+  return first.map(({ stage, input }) =>
+    stage === AUDIT_WORKSPACE
+      ? {
+          id: AUDIT_WORKSPACE,
+          type: "exec",
+          module: script,
+          functionName: "checkOutRepos",
+          input: { ...input, dir: join(options.runDir, "checkout") },
+          // the project's setup, such as bun install, takes longer than an inline exec's 10 minutes
+          mode: "background",
+          output: { module: script, zodSchema: "audit-workspace.output.v1" },
+          dependsOn: [AUDIT_START],
+          allowFailure: true,
+        }
+      : {
+          id: findNeedId(stage),
+          type: "agent",
+          stage,
+          input,
+          dependsOn: [AUDIT_START],
+          allowFailure: true,
+        },
+  );
 };
+
+// Removes the checkouts once every other node has ended, passed or failed. An always node may not
+// read another node's output, so it is handed the folder itself.
+const cleanupNode = (waits: readonly string[], options: BuildOptions): JsonObject => ({
+  id: AUDIT_CLEANUP,
+  type: "exec",
+  module: checkoutScript(options.yokRoot),
+  functionName: "removeCheckouts",
+  input: { dir: join(options.runDir, "checkout") },
+  dependsOn: [...waits],
+  always: true,
+  allowFailure: true,
+  notify: false,
+});
 
 const STRING_INPUTS = ["audit", "forRun", "workflow", "periodStart", "periodEnd"] as const;
 
@@ -435,10 +480,11 @@ export type BuiltAudit = Readonly<{ workflow: JsonObject; input: AuditRunInput }
 export const buildAuditWorkflow = (
   loaded: LoadedAudit,
   run: MeasuredRun,
-  schemasModule: string,
+  options: BuildOptions,
 ): BuiltAudit | null => {
   const fitted = loaded.metrics.filter((metric) => findMisfit(metric, run) === null);
   if (fitted.length === 0) return null;
+  const schemasModule = join(options.yokRoot, "metrics", "schemas.ts");
   const skipped = loaded.metrics.flatMap((metric) => {
     const reason = findMisfit(metric, run);
     return reason === null ? [] : [{ metric: metric.name, ...findNamedStage(metric), reason }];
@@ -460,6 +506,10 @@ export const buildAuditWorkflow = (
     })),
     skipped,
   };
+  const needs = needNodes(fitted, options);
+  const metrics = fitted.map((metric) => metricNode(metric, schemasModule));
+  const checksOut = needs.some((node) => node.id === AUDIT_WORKSPACE);
+  const waits = [...needs, ...metrics].map((node) => String(node.id));
   // parsed, so the run, which carries no undefined, is known to be plain JSON
   const workflow = JsonObjectSchema.parse({
     name: `audit-${loaded.name}`,
@@ -472,11 +522,7 @@ export const buildAuditWorkflow = (
       skipped: { type: "array", required: true },
       run: { type: "object", default: run },
     },
-    nodes: [
-      START_NODE,
-      ...needNodes(fitted),
-      ...fitted.map((metric) => metricNode(metric, schemasModule)),
-    ],
+    nodes: [START_NODE, ...needs, ...metrics, ...(checksOut ? [cleanupNode(waits, options)] : [])],
   });
   return { workflow, input };
 };

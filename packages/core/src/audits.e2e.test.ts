@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { JsonObjectSchema } from "@yok/sdk";
@@ -13,14 +13,7 @@ import {
   readMeasuredRun,
   writeAuditWorkflow,
 } from "./audits.ts";
-import {
-  orchestrate,
-  parseStep,
-  savedRun,
-  seedRuns,
-  startedRun,
-  tempDir,
-} from "./test-orchestrate.ts";
+import { orchestrate, savedRun, seedRuns, startedRun, tempDir } from "./test-orchestrate.ts";
 import { writeStages } from "./workflow/test-stages.ts";
 
 const YOK_ROOT = join(import.meta.dir, "..", "..", "..");
@@ -110,11 +103,10 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together, the run 
   if (!loaded.ok) throw new Error(loaded.error);
   const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
   if (!measured.ok) throw new Error(measured.error);
-  const built = buildAuditWorkflow(
-    loaded.value,
-    measured.value,
-    join(YOK_ROOT, "metrics", "schemas.ts"),
-  );
+  const built = buildAuditWorkflow(loaded.value, measured.value, {
+    yokRoot: YOK_ROOT,
+    runDir: tempDir(),
+  });
   if (built === null) throw new Error("no metric fits");
 
   const audit = async (
@@ -180,8 +172,6 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together, the run 
   expect(second.metrics.length).toBe(first.metrics.length);
 }, 120_000);
 
-const CHECKOUT_SCRIPT = join(YOK_ROOT, "skills", "audit-workspace", "scripts", "checkout.ts");
-
 const git = (cwd: string, ...args: string[]): string => {
   const ran = spawnSync("git", args, {
     cwd,
@@ -232,94 +222,104 @@ packages:
   return tree;
 };
 
-test("SC18: an audit run records a coverage row for the repo after the duration rows, and audit-workspace records none", async () => {
-  const skills = tempDir();
-  writeStages(skills, { "create-workspace": {}, "audit-workspace": {} });
-  const env = { YOK_SKILLS_DIR: skills };
-  const source = `name: task
+const BROKEN = `- name: broken
+  scope: { type: workflow }
+  description: Always throws
+  category: quality
+  kind: code
+  limit: 1
+  prefer: lower
+  implementation: metrics/broken.ts
+`;
+
+test.each<[string, string, readonly string[]]>([
+  ["every metric passing", "standard", ["duration", "qa-cycles", "coverage"]],
+  ["a metric throwing", "audits/failing.yaml", ["duration", "coverage", "broken"]],
+])(
+  "SC18, SC9713: with %s, the audit run checks out by exec alone, records the repo's coverage row, and leaves no checkout behind",
+  async (_label, ref, metrics) => {
+    const skills = tempDir();
+    writeStages(skills, { "create-workspace": {} });
+    const env = { YOK_SKILLS_DIR: skills };
+    const source = `name: task
 inputs:
   prompt: { type: string, required: true }
 nodes:
   - { id: create-workspace, type: agent, stage: create-workspace, input: {} }
 `;
-  const { repo, home } = await startedRun(source, undefined, { workflow: "task" }, { env });
-  const tree = appRepo();
-  const workspace = JSON.stringify({ branch: "feat", repos: [{ name: "app", worktreeDir: tree }] });
-  const first = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"], env).stdout);
-  const done = (nodeRunId: string, name: string, output: string) =>
-    orchestrate(
+    const { repo, home } = await startedRun(source, undefined, { workflow: "task" }, { env });
+    const dir = { repo, home, env };
+    const tree = appRepo();
+    const workspace = JSON.stringify({
+      branch: "feat",
+      repos: [{ name: "app", worktreeDir: tree }],
+    });
+    const [first] = next(dir, "feat-x").steps;
+    if (first === undefined) throw new Error("create-workspace was not handed out");
+    const done = orchestrate(
       repo,
       home,
-      ["done", nodeRunId, "--run", name, "--summary", "Did it.", "--output", output],
+      ["done", first.nodeRunId, "--run", "feat-x", "--summary", "Did it.", "--output", workspace],
       env,
     );
-  expect(done(first.nodeRunId, "feat-x", workspace).stderr).toBe("");
-  expect(parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"], env).stdout).kind).toBe(
-    "finished",
-  );
+    expect(done.stderr).toBe("");
+    expect(next(dir, "feat-x").kind).toBe("finished");
 
-  const loaded = await loadAudit("standard", repo, YOK_ROOT);
-  if (!loaded.ok) throw new Error(loaded.error);
-  const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
-  if (!measured.ok) throw new Error(measured.error);
-  const built = buildAuditWorkflow(
-    loaded.value,
-    measured.value,
-    join(YOK_ROOT, "metrics", "schemas.ts"),
-  );
-  if (built === null) throw new Error("no metric fits");
-  const workflowPath = await writeAuditWorkflow(tempDir(), built.workflow);
-  await seedRuns(home, [
-    savedRun(repo, {
-      id: "r-2",
-      workflow: "audit-standard",
-      workflowPath,
-      inputs: JsonObjectSchema.parse(built.input),
-      source: "audit",
-    }),
-  ]);
-  const name = "standard-feat-x";
-  expect(orchestrate(repo, home, ["init", name, "--run-id", "r-2"], env).stderr).toBe("");
-
-  const NeedSchema = z.object({
-    nodeId: z.literal("audit-workspace"),
-    nodeRunId: z.string(),
-    input: z.object({
-      branch: z.string(),
-      repos: z.array(z.object({ name: z.string(), worktreeDir: z.string() })),
-    }),
-  });
-  for (let guard = 0; guard < 20; guard++) {
-    const reply = next({ repo, home, env }, name);
-    if (reply.kind === "finished") break;
-    if (reply.kind !== "steps") throw new Error(`run ${name} replied ${reply.kind}`);
-    for (const step of reply.steps.filter((each) => each.kind === "exec")) {
-      finish({ repo, home, env }, name, step);
-    }
-    const need = reply.steps.find((each) => each.kind !== "exec");
-    if (need === undefined) continue;
-    const { nodeRunId, input } = NeedSchema.parse(need);
-    const { branch, repos } = input;
-    const args = repos.map((each) => `--repo=${each.name}=${each.worktreeDir}`);
-    const ran = spawnSync(
-      "bun",
-      [
-        CHECKOUT_SCRIPT,
-        `--dir=${join(repo, ".yok", name, "checkout")}`,
-        `--branch=${branch}`,
-        ...args,
-      ],
-      { encoding: "utf8" },
+    write(repo, "metrics/metrics.yaml", BROKEN);
+    write(
+      repo,
+      "metrics/broken.ts",
+      'export const measure = () => { throw new Error("kaboom"); };\n',
     );
-    expect(ran.status).toBe(0);
-    expect(done(nodeRunId, name, ran.stdout.trim()).stderr).toBe("");
-  }
+    write(
+      repo,
+      "audits/failing.yaml",
+      `name: failing\ntype: per-run\nworkflows: [task]\nmetrics: [${metrics.join(", ")}]\n`,
+    );
+    const loaded = await loadAudit(ref, repo, YOK_ROOT);
+    if (!loaded.ok) throw new Error(loaded.error);
+    const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
+    if (!measured.ok) throw new Error(measured.error);
+    const name = `${loaded.value.name}-feat-x`;
+    const runDir = join(repo, ".yok", name);
+    const built = buildAuditWorkflow(loaded.value, measured.value, { yokRoot: YOK_ROOT, runDir });
+    if (built === null) throw new Error("no metric fits");
+    const workflowPath = await writeAuditWorkflow(tempDir(), built.workflow);
+    await seedRuns(home, [
+      savedRun(repo, {
+        id: "r-2",
+        workflow: `audit-${loaded.value.name}`,
+        workflowPath,
+        inputs: JsonObjectSchema.parse(built.input),
+        source: "audit",
+      }),
+    ]);
+    expect(orchestrate(repo, home, ["init", name, "--run-id", "r-2"], env).stderr).toBe("");
 
-  const rows = await withStorage(home, async (storage) => {
-    const run = await storage.audits.findByRun("r-2");
-    return run === undefined ? [] : storage.audits.listMetrics(run.id);
-  });
-  expect(rows.map((row) => row.metric)).toEqual(["duration", "qa-cycles", "coverage"]);
-  expect(rows[2]).toMatchObject({ repo: "app", value: 66.7, status: "failed" });
-  expect(rows.some((row) => row.metric === "audit-workspace")).toBe(false);
-}, 120_000);
+    const kinds: string[] = [];
+    for (let guard = 0; guard < 20; guard++) {
+      const reply = next(dir, name);
+      if (reply.kind === "finished") break;
+      expect(reply.kind).toBe("steps");
+      kinds.push(...reply.steps.map((step) => step.kind));
+      for (const step of reply.steps.filter((each) => each.kind === "exec")) {
+        orchestrate(repo, home, ["exec", step.nodeRunId, "--run", name], env);
+      }
+    }
+
+    expect(new Set(kinds)).toEqual(new Set(["exec"]));
+    const rows = await withStorage(home, async (storage) => {
+      const run = await storage.audits.findByRun("r-2");
+      return run === undefined ? [] : storage.audits.listMetrics(run.id);
+    });
+    expect(rows.find((row) => row.metric === "coverage")).toMatchObject({
+      repo: "app",
+      value: 66.7,
+      status: "failed",
+    });
+    expect(rows.some((row) => row.metric === "audit-workspace")).toBe(false);
+    expect(readdirSync(join(runDir, "checkout"))).toEqual([]);
+    expect(git(tree, "worktree", "list")).not.toContain(join(runDir, "checkout"));
+  },
+  120_000,
+);

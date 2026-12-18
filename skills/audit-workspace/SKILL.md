@@ -31,9 +31,12 @@ RUN below is this audit run's name. This stage only reads: it never pushes, comm
 the measured run's branch.
 
 Each checkout is a detached git worktree with the project's workspace setup (such as a full
-`bun install`) run in it, and nothing removes it when the audit ends: it stays under
-`.yok/RUN/checkout`, with an entry in the measured repo's `.git/worktrees`. To reclaim the space,
-run `git worktree remove --force PATH` for each checkout once the audit run has finished.
+`bun install`) run in it, under `.yok/RUN/checkout`. An audit run does not run this stage through
+the agent: its `audit-workspace` exec node calls the script's `checkOutRepos`, and its last node,
+`audit-cleanup`, runs `git worktree remove --force` on every checkout when the audit run passes or
+fails. A checkout made by running this stage by hand stays until you remove it the same way.
+In a multi-repo project the setup is the package's `commands.workspaceSetup`, else
+`workspace.setup`, from the project's own config.
 
 ## Steps
 
@@ -41,8 +44,8 @@ run `git worktree remove --force PATH` for each checkout once the audit run has 
    `yok orchestrate skill run audit-workspace.checkout --dir .yok/RUN/checkout --branch BRANCH`
    with one `--repo NAME=WORKTREE_DIR` for each repo in the input, through the Bash tool with a
    10-minute timeout, since it runs the project's workspace setup.
-   Run it from the project's checkout: when a repo's worktree folder was removed, the script
-   checks the branch out from the repo there, or `origin/BRANCH` once the local branch is gone.
+   Run it from the project's root: when a repo's worktree folder was removed, the script checks
+   the branch out from that repo inside the project, or `origin/BRANCH` once the local branch is gone.
 2. **Stop on a failure.** If the script exits non-zero, finish the stage with `--error -` and
    its error output.
 3. **Reply with its JSON.** The script prints the `audit-workspace.output.v1` object; it is the

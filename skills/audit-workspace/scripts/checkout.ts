@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadConfig } from "@yok/sdk";
+import { type CheckoutConfig, loadCheckoutConfig } from "@yok/sdk";
 import * as z from "zod";
 
 const RepoSchema = z.strictObject({ name: z.string().min(1), worktreeDir: z.string().min(1) });
@@ -21,6 +21,12 @@ const CheckoutSchema = z.strictObject({
 });
 export type Checkout = z.infer<typeof CheckoutSchema>;
 export const AuditWorkspaceOutputSchema = z.strictObject({ repos: z.array(CheckoutSchema).min(1) });
+
+// What the audit run's exec node passes: the stage's input and the folder to check out into.
+const CheckOutReposInputSchema = AuditWorkspaceInputSchema.extend({ dir: z.string().min(1) });
+const RemoveCheckoutsInputSchema = z.strictObject({ dir: z.string().min(1) });
+
+type ExecContext = Readonly<{ cwd: string }>;
 
 export const schemas = {
   "audit-workspace.input.v1": AuditWorkspaceInputSchema,
@@ -55,37 +61,83 @@ const findRef = (cwd: string, branch: string): string => {
   return local.status === 0 ? branch : `origin/${branch}`;
 };
 
-// The project's workspace.setup, such as bun install, so the checkout's tests can run.
-const runSetup = async (path: string): Promise<void> => {
-  const config = await loadConfig(path);
-  const setup = config.ok ? config.value.workspace.setup : undefined;
+// The repo NAME inside the project, and the setup its checkout runs: in a multi layout the package
+// named NAME gives both, with its own commands.workspaceSetup over workspace.setup.
+const findRepo = (
+  project: CheckoutConfig,
+  name: string,
+): Readonly<{ source: string; setup: string | undefined }> => {
+  const { config, root } = project;
+  const pkg = config.workspace.layout === "multi" ? config.packages[name] : undefined;
+  if (pkg === undefined) return { source: root, setup: config.workspace.setup };
+  const own = Object.hasOwn(pkg.commands, "workspaceSetup");
+  return {
+    source: resolve(root, pkg.path),
+    setup: own ? pkg.commands.workspaceSetup?.command : config.workspace.setup,
+  };
+};
+
+// The setup, such as bun install, so the checkout's tests can run.
+const runSetup = (path: string, setup: string | undefined): void => {
   if (setup === undefined) return;
   const ran = spawnSync("sh", ["-c", setup], { cwd: path, encoding: "utf8" });
   if (ran.status !== 0) throw new Error(`workspace setup failed in ${path}: ${ran.stderr.trim()}`);
 };
 
-// Checks BRANCH out detached at DIR/NAME from the repo holding WORKTREE, or from PROJECT_DIR once
-// WORKTREE was removed: in a mono layout that is the same repo. Run again, it reuses the checkout
-// it made.
-export const checkOut = async ({
+// Checks BRANCH out detached at DIR/NAME from the repo holding WORKTREE, or from that repo inside
+// the project once WORKTREE was removed. Run again, it reuses the checkout it made.
+const checkOut = ({
   dir,
   branch,
   repo,
-  projectDir,
+  project,
 }: Readonly<{
   dir: string;
   branch: string;
   repo: z.infer<typeof RepoSchema>;
-  projectDir: string;
-}>): Promise<Checkout> => {
+  project: CheckoutConfig;
+}>): Checkout => {
   const path = join(dir, repo.name);
-  const repoDir = existsSync(repo.worktreeDir) ? repo.worktreeDir : projectDir;
+  const { source, setup } = findRepo(project, repo.name);
+  const repoDir = existsSync(repo.worktreeDir) ? repo.worktreeDir : source;
   if (!existsSync(path)) {
     git(repoDir, ["worktree", "add", "--detach", path, findRef(repoDir, branch)]);
   }
-  await runSetup(path);
+  runSetup(path, setup);
   const base = git(path, ["merge-base", "HEAD", findDefaultBranch(path)]);
   return { name: repo.name, path, base, head: git(path, ["rev-parse", "HEAD"]) };
+};
+
+const checkOutAll = async (
+  input: z.infer<typeof CheckOutReposInputSchema>,
+  projectDir: string,
+): Promise<z.infer<typeof AuditWorkspaceOutputSchema>> => {
+  const loaded = await loadCheckoutConfig(projectDir);
+  if (!loaded.ok) throw new Error(`no project config at ${projectDir}: ${loaded.error}`);
+  const dir = resolve(input.dir);
+  // one repo at a time: two setups at once would fight over the machine
+  const repos = input.repos.map((repo) =>
+    checkOut({ dir, branch: input.branch, repo, project: loaded.value }),
+  );
+  return { repos };
+};
+
+// The audit run's audit-workspace node. Its cwd is the audit run's, the project root.
+export const checkOutRepos = (input: unknown, context: ExecContext) =>
+  checkOutAll(CheckOutReposInputSchema.parse(input), context.cwd);
+
+// The audit run's last node: removes every checkout in DIR, through the repo each came from.
+export const removeCheckouts = (input: unknown): { removed: string[] } => {
+  const { dir } = RemoveCheckoutsInputSchema.parse(input);
+  if (!existsSync(dir)) return { removed: [] };
+  const removed = readdirSync(dir).map((name) => {
+    const path = join(dir, name);
+    const common = resolve(path, git(path, ["rev-parse", "--git-common-dir"]));
+    // run from the source repo: git refuses to remove the worktree it runs in
+    git(dirname(common), ["--git-dir", common, "worktree", "remove", "--force", path]);
+    return name;
+  });
+  return { removed };
 };
 
 const USAGE = "usage: checkout --dir DIR --branch BRANCH --repo NAME=WORKTREE [--repo …]\n";
@@ -109,13 +161,8 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     const [name = "", worktreeDir = ""] = entry.split("=");
     return RepoSchema.parse({ name, worktreeDir });
   });
-  const checkouts: Checkout[] = [];
-  for (const each of repos) {
-    checkouts.push(
-      await checkOut({ dir: resolve(dir), branch, repo: each, projectDir: process.cwd() }),
-    );
-  }
-  process.stdout.write(`${JSON.stringify({ repos: checkouts })}\n`);
+  const output = await checkOutAll({ dir, branch, repos }, process.cwd());
+  process.stdout.write(`${JSON.stringify(output)}\n`);
 };
 
 if (import.meta.main) {

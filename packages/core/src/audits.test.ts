@@ -437,9 +437,11 @@ const LOADED: LoadedAudit = {
   ],
 };
 
+const BUILD = { yokRoot: "/yok", runDir: "/p/.yok/audit-x" };
+
 describe("buildAuditWorkflow", () => {
   test("SC9: one exec node per fitting metric, the rest skipped with why, the run as the input default", () => {
-    const built = buildAuditWorkflow(LOADED, measured(["design", "qa"]), "/yok/metrics/schemas.ts");
+    const built = buildAuditWorkflow(LOADED, measured(["design", "qa"]), BUILD);
     expect(built?.workflow).toMatchObject({
       nodes: [
         { id: "audit-start" },
@@ -462,14 +464,14 @@ describe("buildAuditWorkflow", () => {
   });
 
   test("SC9: without a qa pass qa-cycles is skipped, and with nothing fitting there is no workflow", () => {
-    const built = buildAuditWorkflow(LOADED, measured(["design"]), "/yok/metrics/schemas.ts");
+    const built = buildAuditWorkflow(LOADED, measured(["design"]), BUILD);
     expect(built?.input.skipped).toContainEqual({
       metric: "qa-cycles",
       stage: "qa",
       reason: "stage qa did not run",
     });
     const only = { ...LOADED, metrics: [LOADED.metrics[2] as Metric] };
-    expect(buildAuditWorkflow(only, measured(["design"]), "/yok/metrics/schemas.ts")).toBeNull();
+    expect(buildAuditWorkflow(only, measured(["design"]), BUILD)).toBeNull();
   });
 
   test("SC9701: duration and qa-cycles wait on audit-start, and two metrics needing audit-workspace wait on it alone, not on each other", () => {
@@ -487,7 +489,7 @@ describe("buildAuditWorkflow", () => {
         metric("cov-b", workflowScope, [need]),
       ],
     };
-    const built = buildAuditWorkflow(loaded, measured(["design", "qa"]), "/yok/metrics/schemas.ts");
+    const built = buildAuditWorkflow(loaded, measured(["design", "qa"]), BUILD);
     const nodes = z.array(JsonObjectSchema).parse(built?.workflow.nodes);
     const byId = (id: string): JsonObject | undefined => nodes.find((node) => node.id === id);
     expect(nodes[0]).toEqual({
@@ -513,6 +515,68 @@ describe("buildAuditWorkflow", () => {
     const judged = built?.input.metrics ?? [];
     expect(judged.find((m) => m.name === "cov-a")).toMatchObject({ needs: ["audit-workspace"] });
     expect(judged.find((m) => m.name === "duration")).not.toHaveProperty("needs");
+  });
+});
+
+describe("buildAuditWorkflow checkouts", () => {
+  const workspace = {
+    stage: "audit-workspace",
+    input: {
+      branch: "{{ inputs.run.nodes.create-workspace.output.branch }}",
+      repos: "{{ inputs.run.nodes.create-workspace.output.repos }}",
+    },
+  };
+  const workflowScope: Metric["scope"] = { type: "workflow", workflowLimit: [] };
+  const anyStage: Metric["scope"] = { type: "stage", stageName: "*", workflowLimit: [] };
+  const nodesOf = (metrics: readonly Metric[]) =>
+    z
+      .array(JsonObjectSchema)
+      .parse(
+        buildAuditWorkflow({ ...LOADED, metrics }, measured(["design"]), BUILD)?.workflow.nodes,
+      );
+
+  test("SC9709: audit-workspace is a background exec node of the checkout script, and audit-cleanup comes last, always, removing the checkouts", () => {
+    const nodes = nodesOf([
+      metric("duration", anyStage),
+      metric("coverage", workflowScope, [workspace]),
+    ]);
+    const script = "/yok/skills/audit-workspace/scripts/checkout.ts";
+    expect(nodes.find((node) => node.id === "audit-workspace")).toEqual({
+      id: "audit-workspace",
+      type: "exec",
+      module: script,
+      functionName: "checkOutRepos",
+      input: { ...workspace.input, dir: "/p/.yok/audit-x/checkout" },
+      mode: "background",
+      output: { module: script, zodSchema: "audit-workspace.output.v1" },
+      dependsOn: ["audit-start"],
+      allowFailure: true,
+    });
+    expect(nodes.at(-1)).toEqual({
+      id: "audit-cleanup",
+      type: "exec",
+      module: script,
+      functionName: "removeCheckouts",
+      input: { dir: "/p/.yok/audit-x/checkout" },
+      dependsOn: ["audit-workspace", "duration", "coverage"],
+      always: true,
+      allowFailure: true,
+      notify: false,
+    });
+  });
+
+  test("SC9709: an audit with no audit-workspace need has no cleanup, and a need on another stage stays an agent stage", () => {
+    const build = { stage: ".yok/stages/build-app", input: {} };
+    const nodes = nodesOf([metric("duration", anyStage), metric("size", workflowScope, [build])]);
+    expect(nodes.map((node) => node.id)).not.toContain("audit-cleanup");
+    expect(nodes.find((node) => node.id === "build-app")).toEqual({
+      id: "build-app",
+      type: "agent",
+      stage: ".yok/stages/build-app",
+      input: {},
+      dependsOn: ["audit-start"],
+      allowFailure: true,
+    });
   });
 });
 
@@ -769,7 +833,7 @@ describe("buildAuditWorkflow scopes", () => {
     ],
   ])("SC9707: %s", (_label, scope, stages, reason) => {
     const loaded = { ...LOADED, metrics: [anyWorkflow, metric("probe", scope)] };
-    const built = buildAuditWorkflow(loaded, measured(stages), "/yok/metrics/schemas.ts");
+    const built = buildAuditWorkflow(loaded, measured(stages), BUILD);
     const skipped = built?.input.skipped.find((entry) => entry.metric === "probe");
     expect(skipped?.reason ?? null).toBe(reason);
   });
