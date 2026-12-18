@@ -1141,6 +1141,16 @@ describe("recordEvent wrappers", () => {
       expect(rows[0]?.reason).not.toContain("removed");
     },
   );
+
+  test("defects-4: lead-time whose wrapper vanished in an audit with no wrap-metrics step gives its own failure, not wrap-metrics", async () => {
+    const { rows } = await endLeadTime({
+      type: "workflow.node.failed",
+      node: metricNodeRun("failed", { message: "Cannot find module lead-time-0123456789ab.ts" }),
+      written: false,
+    });
+    expect(rows[0]?.reason).toStartWith("failed: Cannot find module lead-time-0123456789ab.ts");
+    expect(rows[0]?.reason).not.toContain("wrap-metrics");
+  });
 });
 
 describe("buildAuditSubscribers", () => {

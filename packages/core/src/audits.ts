@@ -832,10 +832,11 @@ export const recordEvent = async (
   }
   // wrap-metrics never wrote this metric's wrapper, so the metric failed on the missing file
   const { wrapper } = metric;
-  if (type === "workflow.node.failed" && wrapper !== undefined && !existsSync(wrapper)) {
-    const wrap = state.nodeRuns[WRAP_METRICS];
+  const wrap = state.nodeRuns[WRAP_METRICS];
+  const missing = wrapper !== undefined && !existsSync(wrapper);
+  if (type === "workflow.node.failed" && wrap !== undefined && missing) {
     const how =
-      wrap?.status === "failed"
+      wrap.status === "failed"
         ? describeEnd("workflow.node.failed", wrap)
         : "wrote no draft for it";
     const reason = `its wrapper ${wrapper} was not written: ${WRAP_METRICS} ${how}`;
