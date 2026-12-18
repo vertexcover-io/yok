@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { JsonObjectSchema } from "@yok/sdk";
@@ -36,6 +44,14 @@ nodes:
 const write = (root: string, file: string, text: string): void => {
   mkdirSync(dirname(join(root, file)), { recursive: true });
   writeFileSync(join(root, file), text);
+};
+
+// The wrapper the audit run calls for ROOT's metric NAME: .yok/wrappers/NAME-HASH.ts, HASH from
+// metrics/NAME.ts. Its path from ROOT.
+const wrapperOf = (root: string, name: string): string => {
+  const code = readFileSync(join(root, "metrics", `${name}.ts`));
+  const hash = createHash("sha256").update(code).digest("hex").slice(0, 12);
+  return join(".yok", "wrappers", `${name}-${hash}.ts`);
 };
 
 type Dir = Readonly<{ repo: string; home: string; env: Record<string, string> }>;
@@ -89,11 +105,9 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together, the run 
   implementation: metrics/broken.ts
 `,
   );
-  write(
-    project,
-    "metrics/broken.ts",
-    'export const measure = () => { throw new Error("kaboom"); };\n',
-  );
+  const kaboom = 'export const measure = () => { throw new Error("kaboom"); };\n';
+  write(project, "metrics/broken.ts", kaboom);
+  write(project, wrapperOf(project, "broken"), kaboom);
   write(
     project,
     "audits/standard.yaml",
@@ -288,11 +302,9 @@ nodes:
     expect(next(dir, "feat-x").kind).toBe("finished");
 
     write(repo, "metrics/metrics.yaml", BROKEN);
-    write(
-      repo,
-      "metrics/broken.ts",
-      'export const measure = () => { throw new Error("kaboom"); };\n',
-    );
+    const kaboom = 'export const measure = () => { throw new Error("kaboom"); };\n';
+    write(repo, "metrics/broken.ts", kaboom);
+    write(repo, wrapperOf(repo, "broken"), kaboom);
     write(
       repo,
       "audits/failing.yaml",
@@ -334,6 +346,141 @@ nodes:
   },
   120_000,
 );
+
+const LEAD_TIME = `- name: lead-time
+  scope: { type: workflow }
+  description: Hours from start to end
+  category: time
+  kind: code
+  limit: 24
+  prefer: lower
+  implementation: metrics/lead-time.ts
+`;
+
+// The wrapper an agent would write for lead-time: it calls leadHours and returns yok's rows.
+const LEAD_WRAPPER = `import { leadHours } from "../../metrics/lead-time.ts";
+export const measure = (input: { run: unknown }) => [{ value: leadHours(input.run) }];
+`;
+
+// A finished task run r-1 named feat-x in a project whose own metric lead-time exports
+// leadHours, not measure, and an audit run r-2 of duration and lead-time initialized on it.
+const leadTimeAudit = async (wrapper: string | null) => {
+  const skills = tempDir();
+  writeStages(skills, { design: {}, qa: {} });
+  const env = { YOK_SKILLS_DIR: skills };
+  const { repo, home } = await startedRun(TASK, undefined, { workflow: "task" }, { env });
+  const dir = { repo, home, env };
+  drive(dir, "feat-x");
+  write(repo, "metrics/metrics.yaml", LEAD_TIME);
+  write(repo, "metrics/lead-time.ts", "export const leadHours = (_run: unknown) => 3;\n");
+  write(
+    repo,
+    "audits/lead.yaml",
+    "name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [duration, lead-time]\n",
+  );
+  const wrapperPath = wrapperOf(repo, "lead-time");
+  if (wrapper !== null) write(repo, wrapperPath, wrapper);
+  const loaded = await loadAudit("audits/lead.yaml", repo, YOK_ROOT);
+  if (!loaded.ok) throw new Error(loaded.error);
+  const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
+  if (!measured.ok) throw new Error(measured.error);
+  const name = "lead-feat-x";
+  const runDir = join(repo, ".yok", name);
+  const built = buildAuditWorkflow(loaded.value, measured.value, { yokRoot: YOK_ROOT, runDir });
+  if (built === null) throw new Error("no metric fits");
+  const workflowPath = await writeAuditWorkflow(tempDir(), built.workflow);
+  await seedRuns(home, [
+    savedRun(repo, {
+      id: "r-2",
+      workflow: "audit-lead",
+      workflowPath,
+      inputs: JsonObjectSchema.parse(built.input),
+      source: "audit",
+    }),
+  ]);
+  expect(orchestrate(repo, home, ["init", name, "--run-id", "r-2"], env).stderr).toBe("");
+  const rows = () =>
+    withStorage(home, async (storage) => {
+      const run = await storage.audits.findByRun("r-2");
+      return run === undefined ? [] : storage.audits.listMetrics(run.id);
+    });
+  const state = () => withStorage(home, (storage) => storage.runs.readState("r-2"));
+  return { dir, name, repo, wrapperPath, rows, state };
+};
+
+test("SC9730: an audit run calls lead-time's existing wrapper with no agent step, and stores the hours leadHours returned", async () => {
+  const { dir, name, rows } = await leadTimeAudit(LEAD_WRAPPER);
+
+  expect(new Set(driveExecs(dir, name))).toEqual(new Set(["exec"]));
+
+  const stored = await rows();
+  expect(stored.find((row) => row.metric === "lead-time")).toMatchObject({
+    value: 3,
+    status: "passed",
+  });
+  expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
+}, 120_000);
+
+test("SC9730: a wrapper returning { hours: 3 } fails lead-time on its output, stores no lead-time value, and duration's row is still stored", async () => {
+  const { dir, name, rows, state } = await leadTimeAudit(
+    "export const measure = () => ({ hours: 3 });\n",
+  );
+
+  driveExecs(dir, name);
+
+  expect((await state())?.nodeRuns["lead-time"]?.status).toBe("failed");
+  const stored = await rows();
+  expect(stored.find((row) => row.metric === "lead-time")?.value ?? null).toBeNull();
+  expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
+}, 120_000);
+
+test("SC9731: with no wrapper, wrap-lead-time comes out beside duration, lead-time waits for it, and its done lists the wrapper as an artifact", async () => {
+  const { dir, name, repo, wrapperPath, rows, state } = await leadTimeAudit(null);
+  const [start] = next(dir, name).steps;
+  if (start === undefined) throw new Error("audit-start was not handed out");
+  finish(dir, name, start);
+
+  const handed = next(dir, name).steps;
+  const byNode = Object.fromEntries(handed.map((step) => [step.nodeId, step]));
+  expect(Object.keys(byNode).toSorted()).toEqual(["duration", "wrap-lead-time"]);
+  expect(byNode["wrap-lead-time"]?.kind).toBe("agent");
+  const duration = byNode.duration;
+  if (duration !== undefined) finish(dir, name, duration);
+  expect(next(dir, name).steps.map((step) => step.nodeId)).not.toContain("lead-time");
+
+  // what the agent does: write the wrapper, copy it into the run's artifacts, finish with it
+  write(repo, wrapperPath, LEAD_WRAPPER);
+  const artifact = join("artifacts", "wrappers", wrapperPath.split("/").at(-1) ?? "");
+  mkdirSync(join(repo, ".yok", name, "artifacts", "wrappers"), { recursive: true });
+  copyFileSync(join(repo, wrapperPath), join(repo, ".yok", name, artifact));
+  const wrap = byNode["wrap-lead-time"];
+  if (wrap === undefined) throw new Error("wrap-lead-time was not handed out");
+  const ref = JSON.stringify({ type: "metric-wrapper", name: "lead-time", path: artifact });
+  const done = orchestrate(
+    repo,
+    dir.home,
+    [
+      "done",
+      wrap.nodeRunId,
+      "--run",
+      name,
+      "--summary",
+      "Wrote it.",
+      "--artifact",
+      ref,
+      "--output",
+      "{}",
+    ],
+    dir.env,
+  );
+  expect(done.stderr).toBe("");
+  driveExecs(dir, name);
+
+  expect((await rows()).find((row) => row.metric === "lead-time")).toMatchObject({ value: 3 });
+  expect((await state())?.nodeRuns["wrap-lead-time"]?.artifacts).toEqual([
+    { type: "metric-wrapper", name: "lead-time", path: artifact },
+  ]);
+}, 120_000);
 
 // Repo NAME inside META, on main from its own bare origin with the fixture lcov, and branch feat
 // in a worktree outside it adding the three lines of src/a.ts.

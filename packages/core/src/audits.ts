@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -36,7 +37,17 @@ import { parse } from "yaml";
 import * as z from "zod";
 import { isWorkflowFile, projectWorkflowsDir } from "./stage.ts";
 
-export type LoadedAudit = Readonly<{ name: string; audit: Audit; metrics: readonly Metric[] }>;
+// The wrapper the audit run calls in place of a project's own metric: absolute path, and whether
+// it was already written for the metric's file as it is now.
+export type Wrapper = Readonly<{ path: string; written: boolean }>;
+
+export type LoadedAudit = Readonly<{
+  name: string;
+  audit: Audit;
+  metrics: readonly Metric[];
+  // by metric name; yok's own metrics have none
+  wrappers: ReadonlyMap<string, Wrapper>;
+}>;
 
 // The function every code metric's module exports, and the name its output is checked under.
 export const METRIC_FUNCTION = "measure";
@@ -215,6 +226,33 @@ const resolveMetric = (
   return { ok: true, value: typeof ref === "string" ? metric : { ...metric, limit: ref.limit } };
 };
 
+// .yok/wrappers/NAME-HASH.ts, HASH from the metric's file, so an edit to it gives a new wrapper.
+const findWrapper = async (metric: Metric, projectRoot: string): Promise<Wrapper> => {
+  const hash = createHash("sha256")
+    .update(await readFile(metric.implementation))
+    .digest("hex");
+  const path = join(projectRoot, ".yok", "wrappers", `${metric.name}-${hash.slice(0, 12)}.ts`);
+  return { path, written: existsSync(path) };
+};
+
+// By where each file really is, so yok auditing itself calls its own metrics directly, and a
+// project metric that shadows one of yok's by name is still wrapped.
+const findWrappers = async (
+  metrics: readonly Metric[],
+  projectRoot: string,
+  yokRoot: string,
+): Promise<ReadonlyMap<string, Wrapper>> => {
+  const yokMetrics = `${await realpath(join(yokRoot, "metrics"))}/`;
+  const wrapped = await Promise.all(
+    metrics.map(async (metric) =>
+      (await realpath(metric.implementation)).startsWith(yokMetrics)
+        ? []
+        : [[metric.name, await findWrapper(metric, projectRoot)] as const],
+    ),
+  );
+  return new Map(wrapped.flat());
+};
+
 // The audit REF: a yok audit by its name, or the project's own by its path from the project root.
 export const loadAudit = async (
   ref: string,
@@ -249,7 +287,8 @@ export const loadAudit = async (
       error: `metric ${missing.name} has no implementation at ${missing.implementation}`,
     };
   }
-  return { ok: true, value: { name, audit: audit.value, metrics: list } };
+  const wrappers = await findWrappers(list, projectRoot, yokRoot);
+  return { ok: true, value: { name, audit: audit.value, metrics: list, wrappers } };
 };
 
 const ENDINGS: Readonly<Record<string, string>> = {
@@ -363,14 +402,25 @@ const START_NODE: JsonObject = {
   notify: false,
 };
 
-// The node ids a metric waits for: its needed stages, else the start node.
-const findWaits = (metric: Metric): readonly string[] =>
-  metric.needs.length > 0 ? metric.needs.map(({ stage }) => findNeedId(stage)) : [AUDIT_START];
+const wrapId = (metric: Metric): string => `wrap-${metric.name}`;
 
-const metricNode = (metric: Metric, schemasModule: string): JsonObject => ({
+// The node ids a metric waits for: its needed stages and its wrapper's writer, else the start node.
+const findWaits = (metric: Metric, wrapper: Wrapper | undefined): readonly string[] => {
+  const waits = [
+    ...metric.needs.map(({ stage }) => findNeedId(stage)),
+    ...(wrapper !== undefined && !wrapper.written ? [wrapId(metric)] : []),
+  ];
+  return waits.length > 0 ? waits : [AUDIT_START];
+};
+
+const metricNode = (
+  metric: Metric,
+  schemasModule: string,
+  wrapper: Wrapper | undefined,
+): JsonObject => ({
   id: metric.name,
   type: "exec",
-  module: metric.implementation,
+  module: wrapper?.path ?? metric.implementation,
   functionName: METRIC_FUNCTION,
   input: {
     run: "{{ inputs.run }}",
@@ -383,7 +433,7 @@ const metricNode = (metric: Metric, schemasModule: string): JsonObject => ({
   },
   // a metric after a needed stage runs test suites: longer than the 10 minutes an inline exec gets
   ...(metric.needs.length > 0 ? { mode: "background" } : {}),
-  dependsOn: [...findWaits(metric)],
+  dependsOn: [...findWaits(metric, wrapper)],
   output: { module: schemasModule, zodSchema: METRIC_OUTPUT_SCHEMA },
   // one metric that fails leaves the others to run
   allowFailure: true,
@@ -450,6 +500,51 @@ const cleanupNode = (waits: readonly string[], options: BuildOptions): JsonObjec
   notify: false,
 });
 
+const WRAP_PROMPT = `Write a wrapper that lets yok call a project's own metric.
+
+Read the metric's code at input.implementation, and its description, limit and prefer in
+input.metric. Write input.wrapper, a TypeScript module that imports the code from
+input.implementation by a relative import and exports one function:
+
+  export const measure = async (input: { run, needs }, context: { cwd: string }) => rows
+
+input.run is the measured run (its passes, workflow, startedAt and completedAt) and input.needs
+the outputs of the stages the metric needs. measure calls the metric's own function with what it
+needs from them and returns an array of rows { repo?, stage?, value, reason?, details? } that
+matches input.outputSchema (a module path and the name of the Zod schema in it). Change nothing
+in the metric's code.
+
+Then copy the wrapper to input.artifact, and finish with that file as an artifact of type
+"metric-wrapper", named after the metric, by its path under the run folder: artifacts/wrappers/
+and the wrapper's file name.`;
+
+// Writes a project metric's wrapper before its first audit; later audits reuse the file.
+const wrapNode = (
+  metric: Metric,
+  wrapper: Wrapper,
+  schemasModule: string,
+  options: BuildOptions,
+): JsonObject => ({
+  id: wrapId(metric),
+  type: "agent",
+  prompt: WRAP_PROMPT,
+  input: {
+    implementation: metric.implementation,
+    wrapper: wrapper.path,
+    artifact: join(options.runDir, "artifacts", "wrappers", basename(wrapper.path)),
+    metric: {
+      name: metric.name,
+      description: metric.description,
+      limit: metric.limit,
+      prefer: metric.prefer,
+    },
+    outputSchema: `${schemasModule} ${METRIC_OUTPUT_SCHEMA}`,
+  },
+  dependsOn: [AUDIT_START],
+  // its metric then fails on the missing file, and the others still run
+  allowFailure: true,
+});
+
 const STRING_INPUTS = ["audit", "forRun", "workflow", "periodStart", "periodEnd"] as const;
 
 export type BuiltAudit = Readonly<{ workflow: JsonObject; input: AuditRunInput }>;
@@ -486,9 +581,16 @@ export const buildAuditWorkflow = (
     skipped,
   };
   const needs = needNodes(fitted, options);
-  const metrics = fitted.map((metric) => metricNode(metric, schemasModule));
+  const wraps = fitted.flatMap((metric) => {
+    const wrapper = loaded.wrappers.get(metric.name);
+    if (wrapper === undefined || wrapper.written) return [];
+    return [wrapNode(metric, wrapper, schemasModule, options)];
+  });
+  const metrics = fitted.map((metric) =>
+    metricNode(metric, schemasModule, loaded.wrappers.get(metric.name)),
+  );
   const checksOut = needs.some((node) => node.id === AUDIT_WORKSPACE);
-  const waits = [...needs, ...metrics].map((node) => String(node.id));
+  const waits = [...needs, ...wraps, ...metrics].map((node) => String(node.id));
   // parsed, so the run, which carries no undefined, is known to be plain JSON
   const workflow = JsonObjectSchema.parse({
     name: `audit-${loaded.name}`,
@@ -501,7 +603,13 @@ export const buildAuditWorkflow = (
       skipped: { type: "array", required: true },
       run: { type: "object", default: run },
     },
-    nodes: [START_NODE, ...needs, ...metrics, ...(checksOut ? [cleanupNode(waits, options)] : [])],
+    nodes: [
+      START_NODE,
+      ...needs,
+      ...wraps,
+      ...metrics,
+      ...(checksOut ? [cleanupNode(waits, options)] : []),
+    ],
   });
   return { workflow, input };
 };
