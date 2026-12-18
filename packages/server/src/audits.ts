@@ -22,7 +22,7 @@ export type StartedAudit = Readonly<{ audit: string; runId: string; name: string
 // Builds the audit's workflow for a run that passed or failed, writes it to the audit run's
 // folder and starts it there as an audit run.
 export const startAudit = async (
-  audit: string,
+  ref: string,
   measured: WorkflowRun,
   deps: RunDeps & GitDeps,
   log: ILogger,
@@ -32,8 +32,9 @@ export const startAudit = async (
   const run = await readMeasuredRun(deps.storage, measured.id);
   if (!run.ok) return refused(400, "bad-request", run.error);
   const yokRoot = pluginRoot();
-  const loaded = await loadAudit(audit, [project.path], yokRoot);
+  const loaded = await loadAudit(ref, project.path, yokRoot);
   if (!loaded.ok) return refused(400, "bad-request", loaded.error);
+  const audit = loaded.value.name;
   const { type, workflows } = loaded.value.audit;
   if (type !== "per-run")
     return refused(400, "bad-request", `audit ${audit} is ${type}, not per-run`);
@@ -148,11 +149,12 @@ const startForRun = async (
   const project = await deps.storage.projects.find(run.project);
   if (project === undefined) return;
   const log = deps.log.child({ component: "audits", runId: run.id });
-  const { names, errors } = await listRunEndAudits(run.workflow, [project.path], pluginRoot());
+  const { audits, errors } = await listRunEndAudits(run.workflow, project.path, pluginRoot());
   for (const error of errors) log.warn({ error }, "audit file not loaded");
-  for (const audit of names.filter((name) => !started.has(auditKey(run.id, name)))) {
+  const unstarted = audits.filter(({ name }) => !started.has(auditKey(run.id, name)));
+  for (const { name: audit, ref } of unstarted) {
     // one audit that throws leaves the run's other audits to start
-    const outcome = await startAudit(audit, run, deps, log).catch((error: unknown) =>
+    const outcome = await startAudit(ref, run, deps, log).catch((error: unknown) =>
       refused(502, "agent-failed", String(error)),
     );
     if (outcome.ok) log.info({ audit, auditRun: outcome.value.runId }, "run-end audit started");

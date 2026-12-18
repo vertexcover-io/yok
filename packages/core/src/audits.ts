@@ -9,6 +9,7 @@ import {
   type IStorage,
   type JsonObject,
   JsonObjectSchema,
+  loadCheckoutConfig,
   type MeasuredRun,
   type Metric,
   MetricOutputSchema,
@@ -33,6 +34,7 @@ import {
 } from "@yok/sdk/internal";
 import { parse } from "yaml";
 import * as z from "zod";
+import { isWorkflowFile, projectWorkflowsDir } from "./stage.ts";
 
 export type LoadedAudit = Readonly<{ name: string; audit: Audit; metrics: readonly Metric[] }>;
 
@@ -63,39 +65,123 @@ const readMetricsAt = async (root: string): Promise<Result<readonly Metric[]>> =
   };
 };
 
-// The project roots minus yok's own: yok's repo is both when yok audits itself.
-const projectOnly = async (roots: readonly string[], yokRoot: string): Promise<string[]> => {
-  const yok = await realpath(yokRoot);
-  const real = await Promise.all(roots.map((root) => realpath(root)));
-  return [...new Set(real)].filter((root) => root !== yok);
-};
+// True when the project is yok itself, so its metrics are yok's own.
+const isYok = async (projectRoot: string, yokRoot: string): Promise<boolean> =>
+  (await realpath(projectRoot)) === (await realpath(yokRoot));
 
-// Project roots first: a project metric wins over yok's of the same name, and one name in two
-// project roots is refused.
+// The project's metrics win over yok's of the same name. A project keeps one metrics/metrics.yaml,
+// next to its orchestrate.config.yaml.
 const loadMetrics = async (
-  projectRoots: readonly string[],
+  projectRoot: string,
   yokRoot: string,
 ): Promise<Result<ReadonlyMap<string, Metric>>> => {
-  const found = new Map<string, Readonly<{ metric: Metric; root: string }>>();
-  for (const root of projectRoots) {
-    const read = await readMetricsAt(root);
-    if (!read.ok) return read;
-    for (const metric of read.value) {
-      const held = found.get(metric.name);
-      if (held !== undefined) {
-        return {
-          ok: false,
-          error: `metric ${metric.name} is defined in both ${held.root} and ${root}`,
-        };
-      }
-      found.set(metric.name, { metric, root });
-    }
-  }
+  const project = (await isYok(projectRoot, yokRoot))
+    ? { ok: true as const, value: [] }
+    : await readMetricsAt(projectRoot);
+  if (!project.ok) return project;
   const yok = await readMetricsAt(yokRoot);
   if (!yok.ok) return yok;
-  const own = yok.value.filter((metric) => !found.has(metric.name));
-  const all = [...[...found.values()].map(({ metric }) => metric), ...own];
+  const named = new Set(project.value.map((metric) => metric.name));
+  const all = [...project.value, ...yok.value.filter((metric) => !named.has(metric.name))];
   return { ok: true, value: new Map(all.map((metric) => [metric.name, metric])) };
+};
+
+const NamedSchema = z.looseObject({ name: z.string() });
+
+// The YAML files in DIR; none when the folder is absent.
+const listYaml = async (dir: string): Promise<readonly string[]> =>
+  existsSync(dir)
+    ? (await readdir(dir)).filter((file) => /\.ya?ml$/.test(file)).map((file) => join(dir, file))
+    : [];
+
+const readYaml = async (path: string): Promise<unknown> => parse(await readFile(path, "utf8"));
+
+// Every stage a workflow file names by path, found through loops and switches.
+const listStageRefs = (nodes: unknown): readonly string[] =>
+  z
+    .array(z.looseObject({}))
+    .catch([])
+    .parse(nodes)
+    .flatMap((node) => [
+      ...(typeof node.stage === "string" ? [node.stage] : []),
+      ...listStageRefs(node.nodes),
+      ...listStageRefs(node.default),
+      ...z
+        .array(z.looseObject({ nodes: z.unknown() }))
+        .catch([])
+        .parse(node.cases)
+        .flatMap((each) => listStageRefs(each.nodes)),
+    ]);
+
+type KnownNames = Readonly<{ workflows: ReadonlySet<string>; stages: ReadonlySet<string> }>;
+
+// The workflow names a run can carry and the stage names a pass can carry, in yok and the project.
+const listKnownNames = async (projectRoot: string, yokRoot: string): Promise<KnownNames> => {
+  const checkout = await loadCheckoutConfig(projectRoot);
+  const projectDir = checkout.ok ? projectWorkflowsDir(checkout.value) : null;
+  const files = [
+    ...(await listYaml(join(yokRoot, "workflows"))),
+    ...(projectDir === null ? [] : await listYaml(projectDir)),
+  ];
+  const workflows = await Promise.all(files.map(readYaml));
+  const names = workflows.flatMap((workflow) => {
+    const named = NamedSchema.safeParse(workflow);
+    return named.success ? [named.data.name] : [];
+  });
+  const skillsDir = join(yokRoot, "skills");
+  const skills = existsSync(skillsDir) ? await readdir(skillsDir) : [];
+  const yokStages = skills.filter((dir) => existsSync(join(skillsDir, dir, "SKILL.md")));
+  // a project stage's pass carries its folder's name
+  const projectStages = workflows
+    .flatMap((workflow) => listStageRefs(z.looseObject({}).catch({}).parse(workflow).nodes))
+    .filter((ref) => ref.includes("/"))
+    .map((ref) => basename(ref));
+  return { workflows: new Set(names), stages: new Set([...yokStages, ...projectStages]) };
+};
+
+// Why the audit or one of its metrics names something yok and the project lack; null when not.
+const findUnknownName = (
+  audit: Audit,
+  metrics: readonly Metric[],
+  known: KnownNames,
+): string | null => {
+  const workflow = audit.workflows.find((name) => !known.workflows.has(name));
+  if (workflow !== undefined) {
+    return `audit ${audit.name}: workflows names unknown workflow ${workflow}`;
+  }
+  for (const metric of metrics) {
+    const { scope } = metric;
+    const limited = scope.workflowLimit.find((name) => !known.workflows.has(name));
+    if (limited !== undefined) {
+      return `metric ${metric.name}: scope.workflowLimit names unknown workflow ${limited}`;
+    }
+    if (scope.type === "stage" && scope.stageName !== "*" && !known.stages.has(scope.stageName)) {
+      return `metric ${metric.name}: scope.stageName names unknown stage ${scope.stageName}`;
+    }
+  }
+  return null;
+};
+
+// A path is the project's own audit file; a bare name is the yok audit whose name: it is.
+const findAuditFile = async (
+  ref: string,
+  projectRoot: string,
+  yokRoot: string,
+): Promise<Result<string>> => {
+  if (isWorkflowFile(ref)) {
+    const path = resolve(projectRoot, ref);
+    return existsSync(path)
+      ? { ok: true, value: path }
+      : { ok: false, error: `no audit file ${path}` };
+  }
+  for (const path of await listYaml(join(yokRoot, "audits"))) {
+    const named = NamedSchema.safeParse(await readYaml(path));
+    if (named.success && named.data.name === ref) return { ok: true, value: path };
+  }
+  return {
+    ok: false,
+    error: `no audit ${ref} in yok; a project's own audit is started by its path, such as audits/${ref}.yaml`,
+  };
 };
 
 type MetricRef = Audit["metrics"][number];
@@ -116,31 +202,33 @@ const resolveMetric = (
   return { ok: true, value: typeof ref === "string" ? metric : { ...metric, limit: ref.limit } };
 };
 
-// The audit NAME: the first project root holding audits/NAME.yaml, else yok's.
+// The audit REF: a yok audit by its name, or the project's own by its path from the project root.
 export const loadAudit = async (
-  name: string,
-  roots: readonly string[],
+  ref: string,
+  projectRoot: string,
   yokRoot: string,
 ): Promise<Result<LoadedAudit>> => {
-  const projectRoots = await projectOnly(roots, yokRoot);
-  const path = [...projectRoots, yokRoot]
-    .map((root) => join(root, "audits", `${name}.yaml`))
-    .find((candidate) => existsSync(candidate));
-  if (path === undefined) {
-    return {
-      ok: false,
-      error: `no audit ${name}: no audits/${name}.yaml in the project or in yok`,
-    };
-  }
-  const audit = await parseFile(path, AuditSchema);
+  const path = await findAuditFile(ref, projectRoot, yokRoot);
+  if (!path.ok) return path;
+  const audit = await parseFile(path.value, AuditSchema);
   if (!audit.ok) return audit;
-  const metrics = await loadMetrics(projectRoots, yokRoot);
+  const { name } = audit.value;
+  const metrics = await loadMetrics(projectRoot, yokRoot);
   if (!metrics.ok) return metrics;
-  const root = dirname(dirname(path));
+  const root = dirname(dirname(path.value));
   const resolved = audit.value.metrics.map((ref) => resolveMetric(ref, metrics.value, root, name));
   const refused = resolved.find((result) => !result.ok);
   if (refused !== undefined && !refused.ok) return refused;
   const list = resolved.flatMap((result) => (result.ok ? [result.value] : []));
+  const judgement = list.find((metric) => metric.kind === "judgement");
+  if (judgement !== undefined) {
+    return {
+      ok: false,
+      error: `metric ${judgement.name}: judgement metrics are not supported yet`,
+    };
+  }
+  const unknown = findUnknownName(audit.value, list, await listKnownNames(projectRoot, yokRoot));
+  if (unknown !== null) return { ok: false, error: unknown };
   const missing = list.find((metric) => !existsSync(metric.implementation));
   if (missing !== undefined) {
     return {
@@ -151,40 +239,38 @@ export const loadAudit = async (
   return { ok: true, value: { name, audit: audit.value, metrics: list } };
 };
 
-// The names of ROOT/audits/*.yaml; none when the folder is absent.
-const listAuditNames = async (root: string): Promise<readonly string[]> => {
-  const dir = join(root, "audits");
-  if (!existsSync(dir)) return [];
-  const files = await readdir(dir);
-  return files.filter((file) => file.endsWith(".yaml")).map((file) => file.slice(0, -5));
-};
-
-const describeBadName = (name: string): string =>
-  `audit file audits/${name}.yaml is not started: its name must be lowercase words joined by -`;
-
-export type RunEndAudits = Readonly<{ names: readonly string[]; errors: readonly string[] }>;
+export type RunEndAudits = Readonly<{
+  // each audit's name: and the absolute path it is started by
+  audits: readonly Readonly<{ name: string; ref: string }>[];
+  errors: readonly string[];
+}>;
 
 // Every per-run audit that starts on run-end for a run of WORKFLOW, and an error for each audit
 // file that does not load.
 export const listRunEndAudits = async (
   workflow: string,
-  roots: readonly string[],
+  projectRoot: string,
   yokRoot: string,
 ): Promise<RunEndAudits> => {
-  const found = await Promise.all([...roots, yokRoot].map(listAuditNames));
-  const all = [...new Set(found.flat())];
-  // an audit's name is part of its runs' names, which must be slugs
-  const names = all.filter((name) => SlugSchema.safeParse(name).success);
-  const badNames = all.filter((name) => !names.includes(name)).map(describeBadName);
-  const loaded = await Promise.all(names.map((name) => loadAudit(name, roots, yokRoot)));
-  const starts = loaded.flatMap((result) => {
+  const files = [
+    ...(await listYaml(join(projectRoot, "audits"))),
+    ...(await listYaml(join(yokRoot, "audits"))),
+  ];
+  const loaded = await Promise.all(
+    files.map(async (ref) => ({ ref, result: await loadAudit(ref, projectRoot, yokRoot) })),
+  );
+  const named = new Set<string>();
+  const audits = loaded.flatMap(({ ref, result }) => {
     if (!result.ok) return [];
     const { type, trigger, workflows } = result.value.audit;
     const fits = type === "per-run" && trigger?.on === "run-end" && workflows.includes(workflow);
-    return fits ? [result.value.name] : [];
+    // the project's file comes first, so it wins over yok's of the same name
+    if (!fits || named.has(result.value.name)) return [];
+    named.add(result.value.name);
+    return [{ name: result.value.name, ref }];
   });
-  const errors = loaded.flatMap((result) => (result.ok ? [] : [result.error]));
-  return { names: starts, errors: [...badNames, ...errors] };
+  const errors = loaded.flatMap(({ result }) => (result.ok ? [] : [result.error]));
+  return { audits, errors };
 };
 
 const ENDINGS: Readonly<Record<string, string>> = {
@@ -266,23 +352,22 @@ export const readMeasuredRun = async (
 // Why a metric's scope does not fit the run, or null when it does.
 const findMisfit = (metric: Metric, run: MeasuredRun): string | null => {
   const { scope } = metric;
-  if (scope.type === "workflow") {
-    if (scope.name === "*" || scope.name === run.workflow) return null;
-    return `it measures ${scope.name} runs, and this run is ${run.workflow}`;
+  if (scope.workflowLimit.length > 0 && !scope.workflowLimit.includes(run.workflow)) {
+    return `it measures only ${scope.workflowLimit.join(", ")} runs`;
   }
-  if (scope.limit.length > 0 && !scope.limit.includes(run.workflow)) {
-    return `it measures only ${scope.limit.join(", ")} runs`;
-  }
+  if (scope.type === "workflow") return null;
   const stages = new Set(
     run.passes.flatMap((pass) => (pass.stage === undefined ? [] : [pass.stage])),
   );
-  if (scope.name === "*") return stages.size > 0 ? null : "no stage ran";
-  return stages.has(scope.name) ? null : `stage ${scope.name} did not run`;
+  if (scope.stageName === "*") return stages.size > 0 ? null : "no stage ran";
+  return stages.has(scope.stageName) ? null : `stage ${scope.stageName} did not run`;
 };
 
 // The stage a metric scoped to one named stage measures.
 const findNamedStage = (metric: Metric): Readonly<{ stage?: string }> =>
-  metric.scope.type === "stage" && metric.scope.name !== "*" ? { stage: metric.scope.name } : {};
+  metric.scope.type === "stage" && metric.scope.stageName !== "*"
+    ? { stage: metric.scope.stageName }
+    : {};
 
 // A needed stage's node id: the stage's last path part, so .yok/stages/build-app is build-app.
 const findNeedId = (stage: string): string => basename(stage);

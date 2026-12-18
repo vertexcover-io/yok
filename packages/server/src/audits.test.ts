@@ -97,6 +97,9 @@ const run = (cwd: string, extra: Partial<WorkflowRun>): WorkflowRun => ({
   ...extra,
 });
 
+// The project's own audit file, which a start names by its path.
+const STANDARD = "audits/standard.yaml";
+
 // A project with its own standard audit and a measured run r-101 with a design and a qa pass.
 const setup = async (extra: Partial<WorkflowRun> = {}, status: State["status"] = "completed") => {
   const storage = memoryStorage();
@@ -105,7 +108,7 @@ const setup = async (extra: Partial<WorkflowRun> = {}, status: State["status"] =
   mkdirSync(join(cwd, "audits"));
   writeFileSync(
     join(cwd, "audits", "standard.yaml"),
-    "type: per-run\nworkflows: [task]\nmetrics: [duration, qa-cycles]\n",
+    "name: standard\ntype: per-run\nworkflows: [task]\nmetrics: [duration, qa-cycles]\n",
   );
   const state: State = {
     ...seedState(cwd, {}),
@@ -141,7 +144,7 @@ describe("POST /audits/runs", () => {
     async (ref) => {
       const { app, storage, cwd } = await setup();
 
-      const res = await post(app, { run: ref, audit: "standard" });
+      const res = await post(app, { run: ref, audit: STANDARD });
 
       expect(res.status).toBe(201);
       const body = (await res.json()) as { runId: string; name: string; view: string };
@@ -165,6 +168,23 @@ describe("POST /audits/runs", () => {
     },
   );
 
+  test("SC9708: a project audit started by its path is named by its file's name:", async () => {
+    const { app, storage, cwd } = await setup();
+    writeFileSync(
+      join(cwd, "audits", "mine.yaml"),
+      "name: nightly\ntype: per-run\nworkflows: [task]\nmetrics: [duration]\n",
+    );
+
+    const res = await post(app, { run: "r-101", audit: "audits/mine.yaml" });
+
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { audit: string; runId: string; name: string };
+    expect(body.audit).toBe("nightly");
+    expect(body.name).toStartWith("nightly-feat-x-");
+    // the recorder copies inputs.audit into the audit_runs row
+    expect((await storage.runs.findRun(body.runId))?.inputs).toMatchObject({ audit: "nightly" });
+  });
+
   test("a start whose run name is taken this second is 409 and leaves the other run's folder", async () => {
     const { app, cwd } = await setup();
     // the names of the next few seconds, so the start's own second is among them
@@ -177,7 +197,7 @@ describe("POST /audits/runs", () => {
       writeFileSync(join(dir, "workflow.yaml"), "the other run's\n");
     }
 
-    const res = await post(app, { run: "r-101", audit: "standard" });
+    const res = await post(app, { run: "r-101", audit: STANDARD });
 
     expect(res.status).toBe(409);
     expect(await errorOf(res)).toContain("is taken");
@@ -188,21 +208,21 @@ describe("POST /audits/runs", () => {
 
   test("SC12: an unknown run is 404 naming it", async () => {
     const { app } = await setup();
-    const res = await post(app, { run: "r-nope", audit: "standard" });
+    const res = await post(app, { run: "r-nope", audit: STANDARD });
     expect(res.status).toBe(404);
     expect(await errorOf(res)).toBe("no run r-nope");
   });
 
   test.each([
-    ["a running run", {}, "running" as const, "standard", "only a run that passed or failed"],
+    ["a running run", {}, "running" as const, STANDARD, "only a run that passed or failed"],
     [
       "an audit run",
       { source: "audit" as const },
       "completed" as const,
-      "standard",
+      STANDARD,
       "is an audit run",
     ],
-    ["a quick run", { workflow: "quick" }, "completed" as const, "standard", "measures task runs"],
+    ["a quick run", { workflow: "quick" }, "completed" as const, STANDARD, "measures task runs"],
     ["an unknown audit", {}, "completed" as const, "nope", "no audit nope"],
   ])("SC12: %s is 400 and says why", async (_label, extra, status, audit, message) => {
     const { app } = await setup(extra, status);
@@ -228,7 +248,7 @@ const setupEnded = async (rows: readonly Ended[]) => {
   mkdirSync(join(cwd, "audits"));
   writeFileSync(
     join(cwd, "audits", "standard.yaml"),
-    "type: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration, qa-cycles]\n",
+    "name: standard\ntype: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration, qa-cycles]\n",
   );
   const now = new Date();
   for (const row of rows) {
@@ -318,7 +338,7 @@ describe("startRunEndAudits", () => {
     const cwd = (await storage.runs.findRun("r-done"))?.cwd ?? "";
     writeFileSync(
       join(cwd, "audits", "second.yaml"),
-      "type: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration]\n",
+      "name: second\ntype: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration]\n",
     );
     writeFileSync(join(cwd, "audits", "broken.yaml"), "type: [not, an, audit]\n");
     let checks = 0;

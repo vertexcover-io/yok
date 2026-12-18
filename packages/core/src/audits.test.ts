@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -42,7 +43,7 @@ const write = (root: string, file: string, text: string): void => {
 
 const METRICS = `
 - name: duration
-  scope: { type: stage, name: "*" }
+  scope: { type: stage, stageName: "*" }
   description: Minutes the stage took
   category: time
   kind: code
@@ -50,7 +51,7 @@ const METRICS = `
   prefer: lower
   implementation: metrics/duration.ts
 - name: qa-cycles
-  scope: { type: stage, name: qa }
+  scope: { type: stage, stageName: qa }
   description: How many times qa ran
   category: quality
   kind: code
@@ -64,77 +65,193 @@ const yokRoot = (): string => {
   write(root, "metrics/metrics.yaml", METRICS);
   write(root, "metrics/duration.ts", "export const measure = () => ({ value: 1 });");
   write(root, "metrics/qa-cycles.ts", "export const measure = () => ({ value: 1 });");
-  write(
-    root,
-    "audits/standard.yaml",
-    "type: per-run\nworkflows: [task]\nmetrics:\n  - duration\n  - qa-cycles\n",
-  );
+  write(root, "audits/standard.yaml", STANDARD);
+  write(root, "workflows/task.yaml", "name: task\nnodes: []\n");
+  write(root, "workflows/quick.yaml", "name: quick\nnodes: []\n");
+  for (const stage of ["design", "qa"]) write(root, `skills/${stage}/SKILL.md`, `# ${stage}\n`);
+  return root;
+};
+
+const STANDARD =
+  "name: standard\ntype: per-run\nworkflows: [task]\nmetrics:\n  - duration\n  - qa-cycles\n";
+
+// A project checkout: a git repo, so its orchestrate.config.yaml is found.
+const project = (): string => {
+  const root = tmp();
+  spawnSync("git", ["init", "-q"], { cwd: root });
   return root;
 };
 
 const projectDuration = (limit: number): string =>
   METRICS.split("- name: qa-cycles")[0]?.replace("limit: 30", `limit: ${limit}`) ?? "";
 
+const YOK_REPO = join(import.meta.dir, "..", "..", "..");
+
 describe("loadAudit", () => {
   test("SC5: an { id, limit } reference overrides the limit and keeps yok's absolute implementation", async () => {
     const yok = yokRoot();
-    const project = tmp();
+    const root = project();
     write(
-      project,
-      "audits/standard.yaml",
-      "type: per-run\nworkflows: [task]\nmetrics:\n  - { id: duration, limit: 45 }\n",
+      root,
+      "audits/mine.yaml",
+      "name: mine\ntype: per-run\nworkflows: [task]\nmetrics:\n  - { id: duration, limit: 45 }\n",
     );
-    const loaded = await loadAudit("standard", [project], yok);
+    const loaded = await loadAudit("audits/mine.yaml", root, yok);
     if (!loaded.ok) throw new Error(loaded.error);
     const [duration] = loaded.value.metrics;
     expect(duration).toMatchObject({ name: "duration", limit: 45 });
     expect(duration?.implementation.startsWith(join(yok, "metrics"))).toBe(true);
   });
 
-  test("SC5: a project metric of the same name wins over yok's, with the project's implementation", async () => {
+  test("SC5, SC9706: a project metric of the same name wins over yok's, with the project's limit and implementation", async () => {
     const yok = yokRoot();
-    const project = tmp();
-    write(project, "metrics/metrics.yaml", projectDuration(10));
-    write(project, "metrics/duration.ts", "export const measure = () => ({ value: 2 });");
-    const loaded = await loadAudit("standard", [project], yok);
+    const root = project();
+    write(root, "metrics/metrics.yaml", projectDuration(10));
+    write(root, "metrics/duration.ts", "export const measure = () => ({ value: 2 });");
+    const loaded = await loadAudit("standard", root, yok);
     if (!loaded.ok) throw new Error(loaded.error);
     const duration = loaded.value.metrics.find((metric) => metric.name === "duration");
     expect(duration?.limit).toBe(10);
-    expect(duration?.implementation.startsWith(join(project, "metrics"))).toBe(true);
+    expect(duration?.implementation.startsWith(join(root, "metrics"))).toBe(true);
   });
 
   test("SC6: an audit naming an unknown metric is refused with its name", async () => {
     const yok = yokRoot();
-    write(yok, "audits/standard.yaml", "type: per-run\nworkflows: [task]\nmetrics: [nope]\n");
-    const loaded = await loadAudit("standard", [tmp()], yok);
+    write(
+      yok,
+      "audits/standard.yaml",
+      "name: standard\ntype: per-run\nworkflows: [task]\nmetrics: [nope]\n",
+    );
+    const loaded = await loadAudit("standard", project(), yok);
     expect(loaded).toEqual({ ok: false, error: "audit standard names unknown metric nope" });
   });
 
   test("SC6: a metric with no implementation file is refused", async () => {
     const yok = yokRoot();
     rmSync(join(yok, "metrics/duration.ts"));
-    const loaded = await loadAudit("standard", [tmp()], yok);
+    const loaded = await loadAudit("standard", project(), yok);
     expect(loaded.ok).toBe(false);
     if (!loaded.ok) {
       expect(loaded.error).toStartWith("metric duration has no implementation at ");
     }
   });
 
-  test("SC6: one metric defined in two project roots is refused", async () => {
-    const yok = yokRoot();
-    const [a, b] = [tmp(), tmp()];
-    for (const root of [a, b]) write(root, "metrics/metrics.yaml", projectDuration(10));
-    const loaded = await loadAudit("standard", [a, b], yok);
+  test("SC6: an audit name yok lacks is refused naming the audit", async () => {
+    const loaded = await loadAudit("ghost", project(), yokRoot());
     expect(loaded.ok).toBe(false);
-    if (!loaded.ok) {
-      expect(loaded.error).toStartWith("metric duration is defined in both ");
-    }
+    if (!loaded.ok) expect(loaded.error).toStartWith("no audit ghost in yok");
   });
 
-  test("SC6: a missing audit file is refused naming the audit", async () => {
-    const loaded = await loadAudit("ghost", [tmp()], yokRoot());
+  test.each<[string, (yok: string) => void, string | null]>([
+    [
+      "an audit whose workflows name a workflow nobody has",
+      (yok) => write(yok, "audits/standard.yaml", STANDARD.replace("[task]", "[tsak]")),
+      "audit standard: workflows names unknown workflow tsak",
+    ],
+    [
+      "a metric whose workflowLimit names a workflow nobody has",
+      (yok) =>
+        write(
+          yok,
+          "metrics/metrics.yaml",
+          METRICS.replace('stageName: "*"', 'stageName: "*", workflowLimit: [tsak]'),
+        ),
+      "metric duration: scope.workflowLimit names unknown workflow tsak",
+    ],
+    [
+      "a metric whose stageName names a stage nobody has",
+      (yok) =>
+        write(yok, "metrics/metrics.yaml", METRICS.replace("stageName: qa", "stageName: qaa")),
+      "metric qa-cycles: scope.stageName names unknown stage qaa",
+    ],
+    [
+      "a metric whose stageName is *",
+      (yok) =>
+        write(yok, "metrics/metrics.yaml", METRICS.replace("stageName: qa", 'stageName: "*"')),
+      null,
+    ],
+    [
+      "a judgement metric",
+      (yok) => write(yok, "metrics/metrics.yaml", METRICS.replace("kind: code", "kind: judgement")),
+      "metric duration: judgement metrics are not supported yet",
+    ],
+  ])("SC9703: %s", async (_label, edit, error) => {
+    const yok = yokRoot();
+    edit(yok);
+    const loaded = await loadAudit("standard", project(), yok);
+    expect(loaded.ok ? null : loaded.error).toBe(error);
+  });
+
+  test.each<[string, string, string, string]>([
+    ["an audit file without name:", STANDARD.replace("name: standard\n", ""), METRICS, "name"],
+    [
+      "an audit name that is not a slug",
+      STANDARD.replace("name: standard", "name: Standard Audit"),
+      METRICS,
+      "name",
+    ],
+    [
+      "a metric with the old scope.name field",
+      STANDARD,
+      METRICS.replace('stageName: "*"', 'name: "*"'),
+      'Unrecognized key: "name"',
+    ],
+  ])("SC9703: %s is refused naming the field", async (_label, audit, metrics, field) => {
+    const root = project();
+    write(root, "audits/mine.yaml", audit);
+    write(root, "metrics/metrics.yaml", metrics);
+    const loaded = await loadAudit("audits/mine.yaml", root, yokRoot());
     expect(loaded.ok).toBe(false);
-    if (!loaded.ok) expect(loaded.error).toStartWith("no audit ghost: ");
+    if (!loaded.ok) expect(loaded.error).toContain(field);
+  });
+
+  test("SC9704: a workflow and a stage the project's own workflows name are known, and a stage none names is refused", async () => {
+    const yok = yokRoot();
+    const root = project();
+    write(root, "orchestrate.config.yaml", "version: 2\nworkflowPath: flows\n");
+    write(
+      root,
+      "flows/release.yaml",
+      "name: release\nnodes:\n  - { id: build, type: agent, stage: .yok/stages/build-app, input: {} }\n",
+    );
+    const buildTime = (stage: string): string =>
+      `- name: build-time\n  scope: { type: stage, stageName: ${stage} }\n  description: Minutes the build took\n  category: time\n  kind: code\n  limit: 5\n  prefer: lower\n  implementation: metrics/build-time.ts\n`;
+    write(root, "metrics/build-time.ts", "export const measure = () => ({ value: 1 });");
+    write(
+      root,
+      "audits/release.yaml",
+      "name: release\ntype: per-run\nworkflows: [release]\nmetrics: [build-time]\n",
+    );
+
+    write(root, "metrics/metrics.yaml", buildTime("build-app"));
+    const loaded = await loadAudit("audits/release.yaml", root, yok);
+    expect(loaded.ok ? null : loaded.error).toBeNull();
+
+    write(root, "metrics/metrics.yaml", buildTime("deploy-app"));
+    const refused = await loadAudit("audits/release.yaml", root, yok);
+    expect(refused).toEqual({
+      ok: false,
+      error: "metric build-time: scope.stageName names unknown stage deploy-app",
+    });
+  });
+
+  test("SC9705: yok's audit is found by its name:, the project's by its path, and a project audit's bare name is refused", async () => {
+    const yok = yokRoot();
+    const root = project();
+    write(root, "audits/mine.yaml", STANDARD.replace("name: standard", "name: nightly"));
+
+    const standard = await loadAudit("standard", root, yok);
+    expect(standard.ok && standard.value.name).toBe("standard");
+    const mine = await loadAudit("audits/mine.yaml", root, yok);
+    expect(mine.ok && mine.value.name).toBe("nightly");
+    const bare = await loadAudit("mine", root, yok);
+    expect(bare.ok).toBe(false);
+    if (!bare.ok) expect(bare.error).toContain("audits/mine.yaml");
+  });
+
+  test("SC9705: yok auditing itself loads its shipped standard audit and metrics", async () => {
+    const loaded = await loadAudit("standard", YOK_REPO, YOK_REPO);
+    expect(loaded.ok ? loaded.value.name : loaded.error).toBe("standard");
   });
 });
 
@@ -312,11 +429,11 @@ const measured = (stages: readonly string[]): MeasuredRun => ({
 
 const LOADED: LoadedAudit = {
   name: "standard",
-  audit: { type: "per-run", workflows: ["task"], metrics: ["duration"] },
+  audit: { name: "standard", type: "per-run", workflows: ["task"], metrics: ["duration"] },
   metrics: [
-    metric("duration", { type: "stage", name: "*", limit: [] }),
-    metric("qa-cycles", { type: "stage", name: "qa", limit: [] }),
-    metric("quick-only", { type: "workflow", name: "quick" }),
+    metric("duration", { type: "stage", stageName: "*", workflowLimit: [] }),
+    metric("qa-cycles", { type: "stage", stageName: "qa", workflowLimit: [] }),
+    metric("quick-only", { type: "workflow", workflowLimit: ["quick"] }),
   ],
 };
 
@@ -340,7 +457,7 @@ describe("buildAuditWorkflow", () => {
       inputs: { run: { default: measured(["design", "qa"]) } },
     });
     expect(built?.input.skipped).toEqual([
-      { metric: "quick-only", reason: "it measures quick runs, and this run is task" },
+      { metric: "quick-only", reason: "it measures only quick runs" },
     ]);
   });
 
@@ -360,13 +477,13 @@ describe("buildAuditWorkflow", () => {
       stage: "audit-workspace",
       input: { branch: "{{ inputs.run.nodes.create-workspace.output.branch }}" },
     };
-    const workflowScope = { type: "workflow", name: "*" } as const;
+    const workflowScope: Metric["scope"] = { type: "workflow", workflowLimit: [] };
     const loaded: LoadedAudit = {
       ...LOADED,
       metrics: [
         metric("cov-a", workflowScope, [need]),
-        metric("duration", { type: "stage", name: "*", limit: [] }),
-        metric("qa-cycles", { type: "stage", name: "qa", limit: [] }),
+        metric("duration", { type: "stage", stageName: "*", workflowLimit: [] }),
+        metric("qa-cycles", { type: "stage", stageName: "qa", workflowLimit: [] }),
         metric("cov-b", workflowScope, [need]),
       ],
     };
@@ -400,30 +517,30 @@ describe("buildAuditWorkflow", () => {
 });
 
 describe("listRunEndAudits", () => {
-  test("SC20: lists only the per-run run-end audits of the workflow, the project's file winning, and reports files that do not load", async () => {
+  test("SC20: lists only the per-run run-end audits of the workflow by path, the project's file winning, and reports files that do not load", async () => {
     const yok = yokRoot();
-    const project = tmp();
-    const audit = (kind: string, trigger: string, workflows: string): string =>
-      `type: ${kind}\n${trigger}workflows: [${workflows}]\nmetrics: [duration]\n`;
+    const root = project();
+    const audit = (name: string, kind: string, trigger: string, workflows: string): string =>
+      `name: ${name}\ntype: ${kind}\n${trigger}workflows: [${workflows}]\nmetrics: [duration]\n`;
     const runEnd = "trigger:\n  on: run-end\n";
-    write(yok, "audits/standard.yaml", audit("per-run", runEnd, "task"));
-    write(yok, "audits/manual.yaml", audit("per-run", "", "task"));
-    write(yok, "audits/quick-only.yaml", audit("per-run", runEnd, "quick"));
-    write(yok, "audits/weekly.yaml", audit("weekly", runEnd, "task"));
+    write(yok, "audits/standard.yaml", audit("standard", "per-run", runEnd, "task"));
+    write(yok, "audits/manual.yaml", audit("manual", "per-run", "", "task"));
+    write(yok, "audits/quick-only.yaml", audit("quick-only", "per-run", runEnd, "quick"));
+    write(yok, "audits/weekly.yaml", audit("weekly", "weekly", runEnd, "task"));
     write(yok, "audits/broken.yaml", "type: nonsense\n");
-    write(project, "audits/standard.yaml", audit("per-run", runEnd, "task, quick"));
-    write(project, "audits/Bad Name.yaml", audit("per-run", runEnd, "task"));
-    write(project, "metrics/metrics.yaml", projectDuration(10));
-    write(project, "metrics/duration.ts", "export const measure = () => ({ value: 2 });");
+    write(root, "audits/Mine Too.yaml", audit("standard", "per-run", runEnd, "task, quick"));
+    write(root, "metrics/metrics.yaml", projectDuration(10));
+    write(root, "metrics/duration.ts", "export const measure = () => ({ value: 2 });");
 
-    const listed = await listRunEndAudits("task", [project], yok);
+    const listed = await listRunEndAudits("task", root, yok);
 
-    expect(listed.names).toEqual(["standard"]);
-    expect(listed.errors).toHaveLength(2);
-    expect(listed.errors.some((line) => line.includes("broken"))).toBe(true);
-    expect(listed.errors.some((line) => line.includes("Bad Name"))).toBe(true);
-    const quick = await listRunEndAudits("quick", [project], yok);
-    expect(quick.names).toEqual(["standard", "quick-only"]);
+    expect(listed.audits).toEqual([
+      { name: "standard", ref: join(root, "audits", "Mine Too.yaml") },
+    ]);
+    expect(listed.errors).toHaveLength(1);
+    expect(listed.errors[0]).toContain("broken");
+    const quick = await listRunEndAudits("quick", root, yok);
+    expect(quick.audits.map((each) => each.name)).toEqual(["standard", "quick-only"]);
   });
 });
 
@@ -616,31 +733,41 @@ describe("buildAuditSubscribers", () => {
 });
 
 describe("buildAuditWorkflow scopes", () => {
-  const anyWorkflow = metric("any-run", { type: "workflow", name: "*" });
+  const anyWorkflow = metric("any-run", { type: "workflow", workflowLimit: [] });
 
   test.each<[string, Metric["scope"], readonly string[], string | null]>([
     [
       "a stage metric limited to other workflows",
-      { type: "stage", name: "qa", limit: ["quick"] },
+      { type: "stage", stageName: "qa", workflowLimit: ["quick"] },
       ["qa"],
       "it measures only quick runs",
     ],
     [
       "a stage metric limited to this workflow",
-      { type: "stage", name: "qa", limit: ["task"] },
+      { type: "stage", stageName: "qa", workflowLimit: ["task"] },
       ["qa"],
       null,
     ],
-    ["any stage when no stage ran", { type: "stage", name: "*", limit: [] }, [], "no stage ran"],
-    ["any stage when one ran", { type: "stage", name: "*", limit: [] }, ["design"], null],
-    ["any workflow", { type: "workflow", name: "*" }, [], null],
     [
-      "another workflow",
-      { type: "workflow", name: "quick" },
+      "any stage when no stage ran",
+      { type: "stage", stageName: "*", workflowLimit: [] },
       [],
-      "it measures quick runs, and this run is task",
+      "no stage ran",
     ],
-  ])("%s", (_label, scope, stages, reason) => {
+    [
+      "any stage when one ran",
+      { type: "stage", stageName: "*", workflowLimit: [] },
+      ["design"],
+      null,
+    ],
+    ["a workflow metric with no limit", { type: "workflow", workflowLimit: [] }, [], null],
+    [
+      "a workflow metric limited to other workflows",
+      { type: "workflow", workflowLimit: ["quick"] },
+      [],
+      "it measures only quick runs",
+    ],
+  ])("SC9707: %s", (_label, scope, stages, reason) => {
     const loaded = { ...LOADED, metrics: [anyWorkflow, metric("probe", scope)] };
     const built = buildAuditWorkflow(loaded, measured(stages), "/yok/metrics/schemas.ts");
     const skipped = built?.input.skipped.find((entry) => entry.metric === "probe");

@@ -87,7 +87,7 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together, the run 
     project,
     "metrics/metrics.yaml",
     `- name: broken
-  scope: { type: workflow, name: "*" }
+  scope: { type: workflow }
   description: Always throws
   category: quality
   kind: code
@@ -104,9 +104,9 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together, the run 
   write(
     project,
     "audits/standard.yaml",
-    "type: per-run\nworkflows: [task]\nmetrics: [duration, qa-cycles, broken]\n",
+    "name: standard\ntype: per-run\nworkflows: [task]\nmetrics: [duration, qa-cycles, broken]\n",
   );
-  const loaded = await loadAudit("standard", [project], YOK_ROOT);
+  const loaded = await loadAudit("audits/standard.yaml", project, YOK_ROOT);
   if (!loaded.ok) throw new Error(loaded.error);
   const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
   if (!measured.ok) throw new Error(measured.error);
@@ -258,7 +258,7 @@ nodes:
     "finished",
   );
 
-  const loaded = await loadAudit("standard", [], YOK_ROOT);
+  const loaded = await loadAudit("standard", repo, YOK_ROOT);
   if (!loaded.ok) throw new Error(loaded.error);
   const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
   if (!measured.ok) throw new Error(measured.error);

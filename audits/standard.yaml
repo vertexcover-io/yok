@@ -1,4 +1,5 @@
 # Measures every task run that passes or fails.
+name: standard
 type: per-run
 trigger:
   on: run-end

@@ -3,15 +3,17 @@ import { JsonObjectSchema, NonEmptyStringSchema, SlugSchema } from "./contracts.
 
 const ScopeNameSchema = z.union([z.literal("*"), SlugSchema]);
 
-// Where a metric applies: one stage ("*" for every stage) or the whole workflow ("*" for any).
+// Only in these workflows, by their name:; empty means every workflow.
+const WorkflowLimitSchema = z.array(SlugSchema).default([]);
+
+// Where a metric applies: one stage ("*" for every stage) or the whole run.
 const ScopeSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("stage"),
-    name: ScopeNameSchema,
-    // only in these workflows; empty means every workflow
-    limit: z.array(SlugSchema).default([]),
+    stageName: ScopeNameSchema,
+    workflowLimit: WorkflowLimitSchema,
   }),
-  z.strictObject({ type: z.literal("workflow"), name: ScopeNameSchema }),
+  z.strictObject({ type: z.literal("workflow"), workflowLimit: WorkflowLimitSchema }),
 ]);
 
 export const MetricSchema = z.strictObject({
@@ -19,7 +21,8 @@ export const MetricSchema = z.strictObject({
   scope: ScopeSchema,
   description: NonEmptyStringSchema,
   category: z.enum(["quality", "human", "time", "cost"]),
-  kind: z.enum(["code", "skill"]),
+  // judgement metrics are refused by the loader until they are built
+  kind: z.enum(["code", "judgement"]),
   limit: z.number(),
   prefer: z.enum(["higher", "lower"]),
   // a code metric's module, relative to the folder holding metrics/ and audits/; the builder runs
@@ -36,8 +39,10 @@ export type Metric = z.infer<typeof MetricSchema>;
 // metrics/metrics.yaml
 export const MetricsFileSchema = z.array(MetricSchema);
 
-// audits/NAME.yaml
+// audits/*.yaml. yok's own audits are started by name, a project's by its file's path.
 export const AuditSchema = z.strictObject({
+  // what audit_runs.audit stores and audit run names start with
+  name: SlugSchema,
   type: z.enum(["per-run", "weekly"]),
   trigger: z.strictObject({ on: z.literal("run-end") }).optional(),
   workflows: z.array(SlugSchema).min(1),

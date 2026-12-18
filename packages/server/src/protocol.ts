@@ -129,8 +129,8 @@ export type StartRunBody = z.infer<typeof StartRunBodySchema>;
 export const StartAuditBodySchema = z.strictObject({
   // the run to measure: its id, or its name
   run: NonEmptyStringSchema,
-  // an audit file's name, e.g. standard
-  audit: SlugSchema,
+  // yok's audit by its name, e.g. standard, or the project's own by its path, e.g. audits/mine.yaml
+  audit: NonEmptyStringSchema,
 });
 export type StartAuditBody = z.infer<typeof StartAuditBodySchema>;
 

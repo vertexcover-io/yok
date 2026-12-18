@@ -267,7 +267,7 @@ _Avoid_: Post-mortem
 ## Audits
 
 **Audit**:
-A file in `audits/` that names the metrics to take of a finished run and the workflows it applies to.
+A file in `audits/` that gives the audit its `name:` and names the metrics to take of a finished run and the workflows it applies to. yok's own audits are started by that name, a project's by the file's path.
 
 **Audit run**:
 The run an audit starts, with one exec node per metric; it stores its rows in `audit_metrics` while it goes and is never audited itself.
