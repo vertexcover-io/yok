@@ -79,6 +79,13 @@ const isClash = (stored: Trigger, draft: TriggerDraft): boolean =>
   (stored.name === draft.name) !==
   (stored.kind === draft.kind && findTarget(stored) === findTarget(draft));
 
+// A run-end trigger audits runs that end after it was saved with its workflows, so widening them
+// re-dates it: else every past run of an added workflow would be audited at once.
+const keepsCreatedAt = (stored: Trigger, draft: TriggerDraft): boolean =>
+  stored.kind !== "run-end" ||
+  draft.kind !== "run-end" ||
+  stored.workflows.join("\n") === draft.workflows.join("\n");
+
 const saveTriggerIn = (db: Db, draft: TriggerDraft, at: string): Result<Trigger, Trigger> =>
   db.transaction((tx): Result<Trigger, Trigger> => {
     const inProject = tx
@@ -93,7 +100,8 @@ const saveTriggerIn = (db: Db, draft: TriggerDraft, at: string): Result<Trigger,
     const trigger = TriggerSchema.parse({
       ...draft,
       id: existing?.id ?? `t-${randomBytes(4).toString("hex")}`,
-      createdAt: existing?.createdAt ?? at,
+      createdAt:
+        existing !== undefined && keepsCreatedAt(existing, draft) ? existing.createdAt : at,
     });
     if (existing === undefined) {
       tx.insert(tables.triggers)

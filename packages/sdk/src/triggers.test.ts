@@ -252,18 +252,17 @@ describe("storage.triggers", () => {
     expect(await store.save(draft({ name: "standard" }))).toEqual({ ok: false, error: saved });
   });
 
-  test("SC9720: saving a run-end trigger again keeps its id and createdAt, and removing it takes its fires", async () => {
+  test("SC9720: saving a run-end trigger again keeps its id, keeps createdAt for the same workflows and moves it to the save for new ones, and removing it takes its fires", async () => {
     const { triggers: store } = await storageWithProjects();
     const first = await saveOk(store, RUN_END);
     await store.claimRunEnd(fire(first.id, "2026-10-23T09:00:00.000Z", { forRun: "r-1" }));
+    await Bun.sleep(5);
 
+    expect(await saveOk(store, RUN_END)).toMatchObject({ createdAt: first.createdAt });
     const again = await saveOk(store, { ...RUN_END, workflows: ["task", "quick"] });
 
-    expect(again).toMatchObject({
-      id: first.id,
-      createdAt: first.createdAt,
-      workflows: ["task", "quick"],
-    });
+    expect(again).toMatchObject({ id: first.id, workflows: ["task", "quick"] });
+    expect(again.createdAt > first.createdAt).toBe(true);
     expect(await store.remove(first.id)).toBe(true);
     expect(await store.readFires(first.id, 20)).toEqual([]);
   });
