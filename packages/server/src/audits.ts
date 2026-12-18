@@ -133,12 +133,17 @@ const fireRunEnd = async (
   endedAt: string,
   deps: TriggerDeps,
 ): Promise<void> => {
-  const claimed: Fire = {
+  const base = {
     triggerId: trigger.id,
     slot: endedAt,
     forRun: run.id,
-    status: "started",
     at: deps.now().toISOString(),
+  };
+  // claimed as failed, so a server that dies before the audit starts leaves no fire reading started
+  const claimed: Fire = {
+    ...base,
+    status: "failed",
+    reason: "server stopped before the audit started",
   };
   if (!(await deps.storage.triggers.claimRunEnd(claimed))) return;
   const log = deps.log.child({ component: "audits", runId: run.id, trigger: trigger.name });
@@ -147,8 +152,8 @@ const fireRunEnd = async (
     (error: unknown) => refused(502, "agent-failed", String(error)),
   );
   const fire: Fire = outcome.ok
-    ? { ...claimed, runId: outcome.value.runId, runName: outcome.value.name }
-    : { ...claimed, status: "failed", reason: outcome.error.message };
+    ? { ...base, status: "started", runId: outcome.value.runId, runName: outcome.value.name }
+    : { ...base, status: "failed", reason: outcome.error.message };
   await deps.storage.triggers.settleRunEnd(fire);
   log.info(fire, `run-end trigger ${fire.status}`);
 };

@@ -420,6 +420,38 @@ describe("fireRunEndTriggers", () => {
     expect(await auditRunsOf(storage)).toEqual([]);
   });
 
+  test("SC9721: while its audit is starting a run-end fire reads failed as server stopped, so a crash there leaves that, and the start then settles it started", async () => {
+    const { storage, trigger, deps } = await setupEnded([
+      { id: "r-done", status: "completed", ended: "after" },
+    ]);
+    const checking = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const held = {
+      ...deps,
+      checkCheckout: async (args: Parameters<CheckCheckout>[0]) => {
+        checking.resolve();
+        await release.promise;
+        return readyCheckout(args);
+      },
+    };
+
+    const firing = fireRunEndTriggers(held, new Set());
+    await checking.promise;
+    expect(await storage.triggers.readFires(trigger.id, 20)).toEqual([
+      expect.objectContaining({
+        forRun: "r-done",
+        status: "failed",
+        reason: "server stopped before the audit started",
+      }),
+    ]);
+    release.resolve();
+    await firing;
+
+    const [fire] = await storage.triggers.readFires(trigger.id, 20);
+    expect(fire).toMatchObject({ forRun: "r-done", status: "started" });
+    expect(fire?.reason).toBeUndefined();
+  });
+
   test("an audit whose start throws leaves no folder, is logged failed, and the other trigger's audit still starts", async () => {
     const { storage, cwd, deps } = await setupEnded([]);
     writeFileSync(
