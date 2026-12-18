@@ -129,6 +129,8 @@ const JudgedMetricSchema = z.strictObject({
   stage: SlugSchema.optional(),
   // the node ids of the stages it needs, so a failed one can say why the metric never ran
   needs: z.array(NonEmptyStringSchema).optional(),
+  // the absolute path of the wrapper a project's code metric is called through, removed if it fails
+  wrapper: NonEmptyStringSchema.optional(),
 });
 export type JudgedMetric = z.infer<typeof JudgedMetricSchema>;
 

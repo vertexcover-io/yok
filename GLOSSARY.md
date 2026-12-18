@@ -279,7 +279,7 @@ The finished run an audit measures, handed to every metric as `inputs.run` with 
 A named measurement, defined in `metrics/metrics.yaml`, with a limit, a preferred direction and a module whose `measure` function returns its rows.
 
 **Metric wrapper**:
-`.yok/wrappers/METRIC-HASH.ts` in a project, which an audit run's `wrap-METRIC` agent node writes the first time the project's own code metric is measured: it calls the metric's code, written any way, and returns yok's rows. HASH comes from the metric's file, so an edit to it gives a new wrapper; it stays out of git, and the audit run that wrote it lists a copy as an artifact. yok's own metrics are called directly.
+`.yok/wrappers/METRIC-HASH.ts` in a project, which an audit run's `wrap-METRIC` agent node writes the first time the project's own code metric is measured: it calls the metric's code, written any way, and returns yok's rows. HASH comes from the metric's file and yok's side of the contract, so an edit to either gives a new wrapper, and a metric that fails through its wrapper has it removed, so the next audit writes it again; it stays out of git, and the audit run that wrote it lists a copy as an artifact. yok's own metrics are called directly.
 
 **Metric row**:
 One value a metric returns for a stage or repo, stored with its status in `audit_metrics`.

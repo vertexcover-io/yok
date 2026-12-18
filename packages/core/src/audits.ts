@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   AUDITS_SUBSCRIBER,
@@ -226,9 +226,11 @@ const resolveMetric = (
   return { ok: true, value: typeof ref === "string" ? metric : { ...metric, limit: ref.limit } };
 };
 
-// .yok/wrappers/NAME-HASH.ts, HASH from the metric's file, so an edit to it gives a new wrapper.
+// .yok/wrappers/NAME-HASH.ts, HASH from the metric's file and yok's side of the contract the
+// agent writes to, so an edit to either gives a new wrapper.
 const findWrapper = async (metric: Metric, projectRoot: string): Promise<Wrapper> => {
   const hash = createHash("sha256")
+    .update(`${METRIC_OUTPUT_SCHEMA}\n${WRAP_PROMPT}\n`)
     .update(await readFile(metric.implementation))
     .digest("hex");
   const path = join(projectRoot, ".yok", "wrappers", `${metric.name}-${hash.slice(0, 12)}.ts`);
@@ -569,15 +571,19 @@ export const buildAuditWorkflow = (
     workflow: run.workflow,
     periodStart: run.startedAt,
     periodEnd: run.completedAt,
-    metrics: fitted.map((metric) => ({
-      name: metric.name,
-      limit: metric.limit,
-      prefer: metric.prefer,
-      ...findNamedStage(metric),
-      ...(metric.needs.length > 0
-        ? { needs: metric.needs.map(({ stage }) => findNeedId(stage)) }
-        : {}),
-    })),
+    metrics: fitted.map((metric) => {
+      const wrapper = loaded.wrappers.get(metric.name);
+      return {
+        name: metric.name,
+        limit: metric.limit,
+        prefer: metric.prefer,
+        ...findNamedStage(metric),
+        ...(metric.needs.length > 0
+          ? { needs: metric.needs.map(({ stage }) => findNeedId(stage)) }
+          : {}),
+        ...(wrapper === undefined ? {} : { wrapper: wrapper.path }),
+      };
+    }),
     skipped,
   };
   const needs = needNodes(fitted, options);
@@ -777,6 +783,10 @@ export const recordEvent = async (
       ? toMetrics(input, metric, node?.output)
       : [notMeasured(input, metric.name, metric.stage, describeEnd(type, node))];
   await storage.audits.saveMetrics(audit.id, rows);
+  // a wrapper the agent got wrong would fail every later audit; removed, the next one rewrites it
+  if (type === "workflow.node.failed" && metric.wrapper !== undefined) {
+    await rm(metric.wrapper, { force: true });
+  }
 };
 
 // The audit run's subscriber, served as yok:audits. Metrics and stages never touch the DB.

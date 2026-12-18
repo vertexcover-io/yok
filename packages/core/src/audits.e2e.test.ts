@@ -1,16 +1,8 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { JsonObjectSchema } from "@yok/sdk";
 import { withStorage } from "@yok/sdk/internal";
 import * as z from "zod";
@@ -46,12 +38,13 @@ const write = (root: string, file: string, text: string): void => {
   writeFileSync(join(root, file), text);
 };
 
-// The wrapper the audit run calls for ROOT's metric NAME: .yok/wrappers/NAME-HASH.ts, HASH from
-// metrics/NAME.ts. Its path from ROOT.
-const wrapperOf = (root: string, name: string): string => {
-  const code = readFileSync(join(root, "metrics", `${name}.ts`));
-  const hash = createHash("sha256").update(code).digest("hex").slice(0, 12);
-  return join(".yok", "wrappers", `${name}-${hash}.ts`);
+// The wrapper ROOT's audit REF calls for its metric NAME, by its path from ROOT.
+const wrapperOf = async (root: string, ref: string, name: string): Promise<string> => {
+  const loaded = await loadAudit(ref, root, YOK_ROOT);
+  if (!loaded.ok) throw new Error(loaded.error);
+  const path = loaded.value.wrappers.get(name)?.path;
+  if (path === undefined) throw new Error(`${name} has no wrapper`);
+  return relative(root, path);
 };
 
 type Dir = Readonly<{ repo: string; home: string; env: Record<string, string> }>;
@@ -107,12 +100,12 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together, the run 
   );
   const kaboom = 'export const measure = () => { throw new Error("kaboom"); };\n';
   write(project, "metrics/broken.ts", kaboom);
-  write(project, wrapperOf(project, "broken"), kaboom);
   write(
     project,
     "audits/standard.yaml",
     "name: standard\ntype: per-run\nworkflows: [task]\nmetrics: [duration, qa-cycles, broken]\n",
   );
+  write(project, await wrapperOf(project, "audits/standard.yaml", "broken"), kaboom);
   const loaded = await loadAudit("audits/standard.yaml", project, YOK_ROOT);
   if (!loaded.ok) throw new Error(loaded.error);
   const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
@@ -304,12 +297,14 @@ nodes:
     write(repo, "metrics/metrics.yaml", BROKEN);
     const kaboom = 'export const measure = () => { throw new Error("kaboom"); };\n';
     write(repo, "metrics/broken.ts", kaboom);
-    write(repo, wrapperOf(repo, "broken"), kaboom);
     write(
       repo,
       "audits/failing.yaml",
       `name: failing\ntype: per-run\nworkflows: [task]\nmetrics: [${metrics.join(", ")}]\n`,
     );
+    if (metrics.includes("broken")) {
+      write(repo, await wrapperOf(repo, "audits/failing.yaml", "broken"), kaboom);
+    }
     const loaded = await loadAudit(ref, repo, YOK_ROOT);
     if (!loaded.ok) throw new Error(loaded.error);
     const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
@@ -378,7 +373,7 @@ const leadTimeAudit = async (wrapper: string | null) => {
     "audits/lead.yaml",
     "name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [duration, lead-time]\n",
   );
-  const wrapperPath = wrapperOf(repo, "lead-time");
+  const wrapperPath = await wrapperOf(repo, "audits/lead.yaml", "lead-time");
   if (wrapper !== null) write(repo, wrapperPath, wrapper);
   const loaded = await loadAudit("audits/lead.yaml", repo, YOK_ROOT);
   if (!loaded.ok) throw new Error(loaded.error);
