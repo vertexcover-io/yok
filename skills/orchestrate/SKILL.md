@@ -145,7 +145,9 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
 
      Relay its questions to the user and send back the answers. Its messages reach you between
      your own tool calls, so a question waits only while one long command runs: relay each one
-     at once, naming the node it came from, then carry on with the inline node. For an approval
+     at once, naming the node it came from, then carry on with the inline node. With the run's
+     `interaction` policy off, open the question with `allow-question` first, as
+     `references/policies.md` says. For an approval
      request, run
      `yok orchestrate await-approval NODE_RUN_ID --run NAME --file FILE`, end the turn, then send
      it each `[review]` message and the approval. While an inline node is open, finish it and its

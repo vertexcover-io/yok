@@ -240,9 +240,14 @@ an approval for "nothing is wrong".
 
 Give every finding an id, `AXIS-N` (`defects-1`, `simplify-3`), unique in the report and kept
 across passes. Its `file` is relative to its repo's checkout; in a multi-repo workspace, `repo`
-names that repo. Set `askUser: true` on a finding whose fix would go against the plan or
-`design.md`, or needs a bigger change than the finding names — a new component, a changed
-contract, more scope. It stays in the fix list; the fix stage asks the user before touching it.
+names that repo.
+
+**Set `askUser: true` on a finding whose fix needs a person's call**: it would go against the
+plan or `design.md`, or needs a bigger change than the finding names — a new component, a
+changed contract, more scope. It stays in the fix list; the fix stage asks the user before
+touching it. With the run's `interaction` policy off, make the call yourself, write it into the
+finding's `hint`, and set `askUser: false`; set `askUser: true` only when you truly cannot
+decide, such as a security trade-off or a product call.
 
 Close with one line per axis: total findings, and the worst issue *within that axis*. Don't
 pick a single winner across axes.
