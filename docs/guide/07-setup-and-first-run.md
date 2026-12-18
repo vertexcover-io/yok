@@ -227,7 +227,7 @@ Every `--remote` command checks the server first. If the versions differ, it pri
 
 A remote run prints its id and dashboard link, and does not attach. Nobody sits at its terminal, so it runs with `interaction: false` unless you pass `--interaction true`. While its agent runs, answer it from the run's page: the Terminal tab attaches to the run's tmux session in the browser, as `yok attach` does on the server.
 
-With `interaction: false`, a step that needs an answer fails the run instead of waiting. Deal with what it asked, then click Retry on the run's page and choose Retry as answered, or run:
+With `interaction: false`, a step decides what it can for itself. When a code-review, qa or fix step truly cannot decide, it runs `yok orchestrate allow-question` and asks once: the run shows as blocked until you answer it in the Terminal tab, and with Slack on its thread says "Waiting for you". A step that cannot go on at all fails the run instead of waiting. Deal with what it asked, then click Retry on the run's page and choose Retry as answered, or run:
 
 ```bash
 yok-remote retry fix-login --project web --answered

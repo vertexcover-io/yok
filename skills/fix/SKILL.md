@@ -62,7 +62,17 @@ sub-agents below start from here, since a sub-agent cannot start one.
 - **`askUser: true`** — the fix is a product call, or goes against the plan, or needs a bigger
   change than the item names. Ask the user before changing code, and
   record the answer as the item's `decision`. When the answer is "leave it" or "that is
-  intended", the item is `left` with that answer as its reason.
+  intended", the item is `left` with that answer as its reason. With the run's `interaction`
+  policy off, ask once, at the end:
+  1. **Work every other item first**, and leave the `askUser` items until they are done.
+  2. **Open the question** with `yok orchestrate allow-question --reason "askUser: ID, ID"`,
+     naming every `askUser` item's id. Running as a sub-agent, send the questions to the agent
+     that started you instead and wait for its answers; it opens the question and asks.
+  3. **Ask about every `askUser` item in one question call**, one question per item with the
+     item's id in it. A call holds up to 4 questions; for more items, run `allow-question` again
+     before each further call.
+  4. **Record each answer as that item's `decision`**, then fix or leave the item as it says.
+     Write a `decision` only from the person's answer.
 - **Already fixed by an earlier attempt?** A stage restarted after an interruption may find a
   commit whose subject starts `fix(SOURCE-ROUND ID):`. Run the test that commit added. If it
   passes on the current code, the item is `closed` with that commit. If it fails (step 3

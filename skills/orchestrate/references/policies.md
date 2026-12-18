@@ -8,21 +8,33 @@ there is nothing to do. Stage skills never mention policies; this file is the on
 
 ## interaction: false
 
-No one will answer in this run.
+Stages decide for themselves and ask the person only what they truly cannot decide. The run
+waits for that answer.
 
-- Never ask. The question tool is refused, and so is ending the turn to ask in plain text.
-- After the `pr` stage completes, a person is reviewing. The learn offer that follows a push may
-  ask its one question with the question tool, in the turn the offer is made; the offer closes
-  when that turn ends. The learn session it starts asks in plain text and waits for the answer.
-- The learn stage after planning finishes without writing, logging or marking anything: its
-  corrections wait for a learn session after the PR.
 - Sort each open question:
   - An assumption has a sensible answer from the task or the code. Use it, and write it down
     where the stage's document lists assumptions. A stage with no document says it in its
     `--summary`.
-  - A blocker needs information only a person has, or is a guess that is expensive to undo.
-    Finish the node with `done NODE_RUN_ID --error -` and list the questions a person must
-    answer, in under 500 characters. This fails the run.
+  - A question needs a call only a person can make, such as a security trade-off or a product
+    call. In the code-review, qa and fix stages, ask it as the next item says. In any other
+    stage, such as design or planning, it is a blocker. It is a blocker in every stage on
+    Codex, and in a run a trigger started, where `allow-question` refuses.
+  - A blocker stops the node outright. Finish the node with `done NODE_RUN_ID --error -` and
+    list the questions a person must answer, in under 500 characters. This fails the run.
+- **Open the question before asking.** Run
+  `yok orchestrate allow-question --run NAME --reason TEXT`, the reason naming what cannot be
+  decided, then ask in one question call of up to 4 questions. That call's answer, or the
+  node's end, closes the question; to ask more, run `allow-question` again. Ending the turn to
+  ask in plain text is still refused.
+- **Relay a sub-agent's question the same way.** A sub-agent cannot open a question itself, so
+  when one sends you a question, run `allow-question` with a reason naming its node and what it
+  asks, then ask it and send back the answer.
+- After the `pr` stage completes, a person is reviewing. The learn offer that follows a push may
+  ask its one question with the question tool without `allow-question`, in the turn the offer
+  is made; the offer closes when that turn ends. The learn session it starts asks in plain text
+  and waits for the answer.
+- The learn stage after planning finishes without writing, logging or marking anything: its
+  corrections wait for a learn session after the PR.
 - When `await-approval` prints `autoApproved: true`, the file is approved. Finish the stage at
   once; do not end the turn to wait.
 
