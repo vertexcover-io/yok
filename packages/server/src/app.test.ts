@@ -783,6 +783,51 @@ describe("POST /runs", () => {
     expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
 
+  test("a run deleted while its agent window opens is 409 run was deleted, its new window is killed and no run is left", async () => {
+    const killed: string[] = [];
+    const deps = await buildDeps(async (options) => {
+      await createApi(deps).request(`/runs/${options.env?.YOK_RUN_ID}`, { method: "DELETE" });
+      const pane = {
+        ...fakePane("%7"),
+        kill: async () => {
+          killed.push("%7");
+          return { ok: true as const, value: undefined };
+        },
+      };
+      return { ok: true, value: { terminalName: "session-xyz", terminal: pane } };
+    });
+    await tempWorkspace(deps.storage);
+
+    const res = await postRun(createApi(deps));
+
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).message).toMatch(
+      /^run r-[0-9a-f]{8} was deleted while its agent was starting$/,
+    );
+    expect(killed).toEqual(["%7"]);
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
+  });
+
+  test("a run deleted while its agent window opens, whose window then fails to close, is still 409 and logs an error naming session-xyz", async () => {
+    const { log, at } = captureLogger();
+    const deps = await buildDeps(async (options) => {
+      await createApi(deps).request(`/runs/${options.env?.YOK_RUN_ID}`, { method: "DELETE" });
+      const pane = {
+        ...fakePane("%7"),
+        kill: async () => ({ ok: false as const, error: "no server running" }),
+      };
+      return { ok: true, value: { terminalName: "session-xyz", terminal: pane } };
+    }, log);
+    await tempWorkspace(deps.storage);
+
+    const res = await postRun(createApi(deps));
+
+    expect(res.status).toBe(409);
+    expect(at("error").find((line) => line.terminalName === "session-xyz")).toMatchObject({
+      err: "no server running",
+    });
+  });
+
   test("a handler that throws answers 500 with an internal error body and logs it", async () => {
     const { log, at } = captureLogger();
     const deps = await buildDeps(() => Promise.reject(new Error("tmux timed out")), log);
@@ -3071,36 +3116,28 @@ describe("DELETE /runs/:id", () => {
     expect(calls).not.toContain("kill");
   });
 
-  test("SC607: run r-starting launched a moment ago with no terminal yet is refused with 409 and kept", async () => {
-    const { deps } = await projectDeps();
-    await addProjectEntry(deps.storage, "demo", gitRepo());
-    await storeUnnamedRun(deps.storage, "r-starting", new Date().toISOString());
+  test.each([
+    ["launched a moment ago", new Date().toISOString()],
+    ["left starting since 2026-01-01 by a dead server", "2026-01-01T00:00:00.000Z"],
+  ])(
+    "SC607, SC608: run r-starting with no terminal yet, %s, is removed, leaving the project's .yok folder alone",
+    async (_case, createdAt) => {
+      const { deps } = await projectDeps();
+      const root = gitRepo();
+      await addProjectEntry(deps.storage, "demo", root);
+      const other = join(runDirOf(root, "other"), "notes.md");
+      mkdirSync(dirname(other), { recursive: true });
+      writeFileSync(other, "another run's\n");
+      await storeUnnamedRun(deps.storage, "r-starting", createdAt);
 
-    const res = await deleteRun(deps, "r-starting");
+      const res = await deleteRun(deps, "r-starting");
 
-    expect(res.status).toBe(409);
-    expect((await errorOf(res)).message).toBe(
-      "run r-starting is still going and has not started its agent session yet; try again in a minute, then stop it",
-    );
-    expect(await deps.storage.runs.findRun("r-starting")).toBeDefined();
-  });
-
-  test("SC608: run r-stale left starting since 2026-01-01 by a dead server is removed, leaving the project's .yok folder alone", async () => {
-    const { deps } = await projectDeps();
-    const root = gitRepo();
-    await addProjectEntry(deps.storage, "demo", root);
-    const other = join(runDirOf(root, "other"), "notes.md");
-    mkdirSync(dirname(other), { recursive: true });
-    writeFileSync(other, "another run's\n");
-    await storeUnnamedRun(deps.storage, "r-stale", "2026-01-01T00:00:00.000Z");
-
-    const res = await deleteRun(deps, "r-stale");
-
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ removed: "r-stale" });
-    expect(await deps.storage.runs.findRun("r-stale")).toBeUndefined();
-    expect(readFileSync(other, "utf8")).toBe("another run's\n");
-  });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ removed: "r-starting" });
+      expect(await deps.storage.runs.findRun("r-starting")).toBeUndefined();
+      expect(readFileSync(other, "utf8")).toBe("another run's\n");
+    },
+  );
 
   test("SC609: removing r-nope, which does not exist, is 404 not-found no run with id r-nope", async () => {
     const { deps } = await projectDeps();
@@ -3246,7 +3283,7 @@ describe("POST /runs/:id/stop", () => {
 
     expect(res.status).toBe(409);
     expect((await errorOf(res)).message).toBe(
-      "run r-starting has not started its agent session yet; nothing to stop",
+      "run r-starting has not started its agent session yet; nothing to stop, delete it with yok rm r-starting",
     );
     expect(calls).not.toContain("kill");
   });
@@ -3543,40 +3580,37 @@ describe("/projects", () => {
   });
 
   test.each([
-    [
-      "started a moment ago holds it",
-      new Date().toISOString(),
-      "demo has runs still going: r-starting; --force does not remove a run still going",
-    ],
-    [
-      "left starting for over ten minutes holds only its row",
-      "2026-01-01T00:00:00.000Z",
-      "demo has runs: r-starting; remove them with yok rm RUN, or pass --force",
-    ],
-  ])("SC207: a run still starting with no terminal yet, %s", async (_case, createdAt, message) => {
-    const root = gitRepo();
-    const { deps } = await projectDeps();
-    const app = createApi(deps);
-    expect((await post(app, { name: "demo", path: root })).status).toBe(201);
-    await deps.storage.runs.addRun({
-      id: "r-starting",
-      project: "demo",
-      workflow: "ok",
-      workflowPath: join(root, "ok.yaml"),
-      inputs: {},
-      sessions: [],
-      name: null,
-      terminal: null,
-      config: null,
-      tiers: null,
-      createdAt,
-    });
+    ["started a moment ago", new Date().toISOString()],
+    ["left starting for over ten minutes", "2026-01-01T00:00:00.000Z"],
+  ])(
+    "SC207: a run still starting with no terminal yet, %s, holds only its row",
+    async (_case, createdAt) => {
+      const root = gitRepo();
+      const { deps } = await projectDeps();
+      const app = createApi(deps);
+      expect((await post(app, { name: "demo", path: root })).status).toBe(201);
+      await deps.storage.runs.addRun({
+        id: "r-starting",
+        project: "demo",
+        workflow: "ok",
+        workflowPath: join(root, "ok.yaml"),
+        inputs: {},
+        sessions: [],
+        name: null,
+        terminal: null,
+        config: null,
+        tiers: null,
+        createdAt,
+      });
 
-    const res = await app.request("/projects/demo", { method: "DELETE" });
+      const res = await app.request("/projects/demo", { method: "DELETE" });
 
-    expect(res.status).toBe(409);
-    expect((await errorOf(res)).message).toBe(message);
-  });
+      expect(res.status).toBe(409);
+      expect((await errorOf(res)).message).toBe(
+        "demo has runs: r-starting; remove them with yok rm RUN, or pass --force",
+      );
+    },
+  );
 
   test("SC223 (SC207, SC2015): a project removed while its run is being checked stops the start with project demo was removed, recording and launching nothing", async () => {
     let launched = false;
@@ -3818,6 +3852,53 @@ describe("/projects", () => {
     expect(gone.calls).not.toContain("kill");
     expect(readFileSync(join(root, "README.md"), "utf8")).toBe("# demo\n");
     expect(await listProjects(createApi(deps))).toEqual([]);
+  });
+
+  test("--force on demo with starting run r-starting, no window yet, is 200 and removes the run and the project", async () => {
+    const { deps } = await projectDeps();
+    await storeFinished(deps.storage, "demo", gitRepo(), "r-done");
+    await storeUnnamedRun(deps.storage, "r-starting", new Date().toISOString());
+
+    const res = await removeWith(deps, "/projects/demo?force=true");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ removed: "demo", runs: ["r-done", "r-starting"] });
+    expect(await deps.storage.runs.findRun("r-starting")).toBeUndefined();
+    expect(await listProjects(createApi(deps))).toEqual([]);
+  });
+
+  test("--force on demo kills window t-s that starting run r-starting got while r-check's pane was being checked, and removes both runs", async () => {
+    const { deps } = await projectDeps();
+    const root = gitRepo();
+    await storeNamedRun(deps.storage, {
+      project: "demo",
+      root,
+      id: "r-check",
+      name: "check-run",
+      status: "running",
+      terminal: "t-check",
+    });
+    await storeUnnamedRun(deps.storage, "r-starting", new Date().toISOString());
+    const faked = fakeHost(EMPTY_BOX, true);
+    const host = {
+      ...faked.host,
+      find: (name: string) =>
+        name === "t-check"
+          ? {
+              ...faked.host.find(name),
+              isAlive: async () => {
+                await deps.storage.runs.setTerminal("r-starting", "t-s");
+                return false;
+              },
+            }
+          : faked.host.find(name),
+    };
+
+    const res = await removeWith({ ...deps, host }, "/projects/demo?force=true");
+
+    expect(res.status).toBe(200);
+    expect(faked.killed).toEqual(["t-s"]);
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
 
   // Project cloned at HOME/projects/cloned, as yok project add --git leaves it, with finished run r-a.

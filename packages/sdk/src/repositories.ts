@@ -69,7 +69,8 @@ export interface IRunRepository {
   initRun(runId: string, name: string, state: State): Promise<Result<void>>;
   // undoes initRun: the name, state and events go, so init can run again
   releaseRun(runId: string): Promise<void>;
-  setTerminal(runId: string, terminal: string): Promise<void>;
+  // false when the run is gone, such as one deleted while its agent was launching
+  setTerminal(runId: string, terminal: string): Promise<boolean>;
   linkSession(runId: string, session: RunSession): Promise<void>;
   // In seq order. When afterSeq is given, only the events with a higher seq: storing an event
   // relies on this, so an implementation must not return the whole log instead.

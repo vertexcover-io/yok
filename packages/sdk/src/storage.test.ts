@@ -518,6 +518,16 @@ describe("runs, events and projects", () => {
     expect(await storage.runs.readEvents("r-1")).toEqual([]);
   });
 
+  test("setting r-1's terminal to t1 answers true and stores it; setting it on removed r-1 answers false and stores nothing", async () => {
+    storage = memoryStorage();
+    await seedRun(storage);
+    expect(await storage.runs.setTerminal("r-1", "t1")).toBe(true);
+    expect((await storage.runs.findRun("r-1"))?.terminal).toBe("t1");
+    await storage.runs.removeRun("r-1");
+    expect(await storage.runs.setTerminal("r-1", "t2")).toBe(false);
+    expect(await storage.runs.findRun("r-1")).toBeUndefined();
+  });
+
   test("SC5: a run with tiers, policies, permission mode, source and user, in a project with a git address, reads back as saved", async () => {
     storage = memoryStorage();
     const project = { ...PROJECT, git: "https://github.com/acme/repo.git" };
