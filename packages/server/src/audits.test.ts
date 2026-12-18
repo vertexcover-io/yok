@@ -240,13 +240,17 @@ type Ended = Readonly<{
   // whether the run ended before or after the run-end trigger was added
   ended: "before" | "after";
   source?: WorkflowRun["source"];
+  project?: string;
 }>;
 
 const RUN_END_AUDIT =
   "name: standard\ntype: per-run\ntrigger:\n  on: run-end\nworkflows: [task]\nmetrics: [duration, qa-cycles]\n";
 
-// Seeds run ROW in CWD, ended at ENDED_AT unless it is still running, with a design and qa pass.
-const seedEnded = async (storage: IStorage, cwd: string, row: Ended, endedAt: string) => {
+// Seeds run ROW in CWD, or for another project in a folder of its own, ended at ENDED_AT unless
+// it is still running, with a design and qa pass.
+const seedEnded = async (storage: IStorage, demo: string, row: Ended, endedAt: string) => {
+  const cwd =
+    row.project === undefined ? demo : realpathSync(mkdtempSync(join(tmpdir(), "yok-run-end-")));
   const workflow = row.workflow ?? "task";
   const state: State = {
     ...seedState(cwd, {}),
@@ -259,7 +263,11 @@ const seedEnded = async (storage: IStorage, cwd: string, row: Ended, endedAt: st
   };
   await seedRun(
     storage,
-    { ...run(cwd, { workflow, source: row.source }), id: row.id, name: row.id },
+    {
+      ...run(cwd, { workflow, source: row.source, project: row.project ?? "demo" }),
+      id: row.id,
+      name: row.id,
+    },
     state,
   );
   if (row.status === "running") return;
@@ -353,6 +361,17 @@ describe("fireRunEndTriggers", () => {
     }
     await fireRunEndTriggers(deps, seen);
     expect(await auditRunsOf(storage)).toEqual(["r-done", "r-failed", "r-going"]);
+  });
+
+  test("SC9722: a task run of another project, ended after the trigger was added, gets no audit and no fire", async () => {
+    const { storage, trigger, deps } = await setupEnded([
+      { id: "r-other", status: "completed", ended: "after", project: "other" },
+    ]);
+
+    await fireRunEndTriggers(deps, new Set());
+
+    expect(await auditRunsOf(storage)).toEqual([]);
+    expect(await storage.triggers.readFires(trigger.id, 20)).toEqual([]);
   });
 
   test("SC9722: an audit that cannot start is logged failed with why, and is not tried again", async () => {
