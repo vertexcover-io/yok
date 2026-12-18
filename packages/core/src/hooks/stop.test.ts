@@ -28,6 +28,7 @@ import {
 } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { appendRunEvent, memoryStorage } from "@yok/sdk/internal";
+import { allowQuestion } from "../runs.ts";
 import { orchestrateArgv } from "../stage.ts";
 import { questionGuard, recordGuard, runPreToolUse } from "./pre-tool-use.ts";
 import { decideStop, finishedBySession, offerLearn, runStopHook, type StopCheck } from "./stop.ts";
@@ -102,6 +103,8 @@ const decide = (overrides: Partial<State>, check: Partial<Omit<StopCheck, "run" 
     maxBlocks: 1,
     waitingOnBackground: false,
     pendingSwitch: null,
+    agent: "claude",
+    fromTrigger: false,
     ...check,
   });
 
@@ -197,6 +200,24 @@ describe("decideStop", () => {
     });
     expect(atMax).toMatchObject({ reason: "unanswered-stop", blockStreak: 2, nodeRunId: "plan" });
   });
+
+  test.each([
+    ["claude", true],
+    ["pi", true],
+    ["codex", false],
+  ] as const)(
+    "with interaction off, the stop message on %s names allow-question: %p",
+    (agent, named) => {
+      const decision = decide({ nodeRuns: planOpen, policies: UNATTENDED }, { agent });
+      const message = "message" in decision ? decision.message : "";
+      expect(message).toContain("`yok orchestrate done plan --run feat-x --error -`");
+      expect(
+        message.includes(
+          "In a code-review, qa or fix step, if you truly cannot decide, run `yok orchestrate allow-question --run feat-x --reason TEXT`",
+        ),
+      ).toBe(named);
+    },
+  );
 
   test("SC6 — a chat turn with a node open still blocks", () => {
     const decision = decide({ nodeRuns: planOpen }, { touchedRun: false });
@@ -345,6 +366,7 @@ const setUp = async (
   nodeRuns: State["nodeRuns"],
   agent: "claude" | "codex" | "pi" = "claude",
   overrides: Partial<State> = {},
+  source?: "trigger",
 ) => {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "hooks-repo-")));
   const storage = memoryStorage();
@@ -357,6 +379,7 @@ const setUp = async (
     workflowPath: join(cwd, "workflow.yaml"),
     inputs: {},
     sessions: [{ agent, sessionId: "s1" }],
+    ...(source === undefined ? {} : { source }),
     name: null,
     terminal: null,
     config: null,
@@ -616,6 +639,40 @@ describe("runStopHook", () => {
       return stop.success ? [stop.data.payload.reason] : [];
     });
     expect(reasons).toEqual(["node-not-done", "node-not-done", "unanswered-stop"]);
+  });
+
+  test("with interaction off, opening the question gate is not work, so an agent that opens it and asks in plain text still fails the node on the second stop", async () => {
+    const { deps, cwd } = await setUp(planOpen, "claude", { policies: UNATTENDED });
+    const opened: TranscriptEntry[] = [
+      { kind: "prompt", text: "go" },
+      { kind: "command", command: "yok orchestrate allow-question --run feat-x --reason db" },
+    ];
+
+    await runStopHook(input(opened), deps);
+    const gate = await allowQuestion(deps.storage, { id: "r-1", cwd, name: "feat-x" }, "db");
+    expect(gate.ok).toBe(true);
+    await runStopHook(input([...opened, ...opened.slice(1)]), deps);
+
+    const events = await deps.storage.runs.readEvents("r-1");
+    const reasons = events.flatMap((event) => {
+      const stop = sdk.StopCalledEvent.safeParse(event);
+      return stop.success ? [stop.data.payload.reason] : [];
+    });
+    expect(reasons).toEqual(["node-not-done", "unanswered-stop"]);
+  });
+
+  test("with interaction off, in a run a trigger started, where allow-question refuses, the stop message leaves out allow-question", async () => {
+    const { deps } = await setUp(planOpen, "claude", { policies: UNATTENDED }, "trigger");
+    const ran: TranscriptEntry[] = [
+      { kind: "prompt", text: "go" },
+      { kind: "command", command: "ls" },
+    ];
+
+    const reply = await runStopHook(input(ran), deps);
+
+    const message = reply.kind === "continue" ? reply.message : "";
+    expect(message).toContain("`yok orchestrate done plan --run feat-x --error -`");
+    expect(message).not.toContain("allow-question");
   });
 
   test("with interaction off, a question tried between stops is not work, so the stop after it still fails the node", async () => {

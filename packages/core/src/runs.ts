@@ -1085,6 +1085,35 @@ export const requestApproval = async (
   return stored.ok ? { ok: true, value: { nodeRunId, path } } : stored;
 };
 
+// With interaction off, opens the gate for the running agent step to ask the person one question
+// call; the hooks let that call through and the answer or the step's end closes it. A trigger's
+// run has no one attached, and while it waited its trigger would skip every later firing.
+export const allowQuestion = async (
+  storage: IStorage,
+  run: RunRef,
+  reason: string,
+): Promise<Result<Readonly<{ nodeRunId: string; reason: string }>>> => {
+  if ((await storage.runs.findRun(run.id))?.source === "trigger") {
+    return {
+      ok: false,
+      error: `run ${run.name} was started by a trigger and no one will answer; decide, or fail the step`,
+    };
+  }
+  const leaf = findRunningNode((await readRunState(storage, run)).nodeRuns);
+  if (leaf?.run.nodeType !== "agent") {
+    return { ok: false, error: `no agent step is running in run ${run.name}, so none can ask` };
+  }
+  const gate = { nodeRunId: leaf.run.nodeRunId, reason };
+  const stored = await appendRunEvent(storage, run, {
+    type: "orchestrate.question.allowed",
+    source: "orchestrate",
+    nodeId: leaf.path.slice(leaf.path.lastIndexOf(".") + 1),
+    nodeRunId: gate.nodeRunId,
+    payload: gate,
+  });
+  return stored.ok ? { ok: true, value: gate } : stored;
+};
+
 type ContextLeaf = RunningLeaf & Readonly<{ node: PlanContextNode }>;
 
 const loadContextLeaf = async (
@@ -1481,7 +1510,11 @@ export const orchestrateLine = ({
   verb,
   run,
   nodeRunId,
-}: Readonly<{ verb: "next" | "exec" | "done"; run: RunRef; nodeRunId?: string }>): string =>
+}: Readonly<{
+  verb: "next" | "exec" | "done" | "allow-question";
+  run: RunRef;
+  nodeRunId?: string;
+}>): string =>
   [
     "yok orchestrate",
     verb,

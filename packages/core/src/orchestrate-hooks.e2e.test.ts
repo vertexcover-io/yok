@@ -482,6 +482,94 @@ describe("SC26: a question blocks the run", () => {
   });
 });
 
+describe("allow-question: with interaction off, a step asks the person once", () => {
+  const FIX_STEP = `name: fixer
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - id: fix
+    type: agent
+    prompt: fix every item; item 03 needs the person to decide
+    input: {}
+`;
+  const policies: SavedPolicies = {
+    values: { interaction: false, learning: true },
+    sources: { interaction: "cli" },
+  };
+  const allowQuestion = (run: Readonly<{ repo: string; home: string }>) =>
+    orchestrate(run.repo, run.home, [
+      "allow-question",
+      "--run",
+      "feat-x",
+      "--reason",
+      "askUser: 03",
+    ]);
+
+  test("SC7: allow-question with no agent step running exits non-zero, names why, and writes no orchestrate.question.allowed", async () => {
+    const run = await startedRun(FIX_STEP, undefined, { policies });
+
+    const reply = allowQuestion(run);
+
+    expect(reply.code).toBe(1);
+    expect(reply.stderr).toContain("no agent step is running");
+    const types = (await eventsOf(run.home)).map((event) => event.type);
+    expect(types).not.toContain("orchestrate.question.allowed");
+    expect(await stateIn(run.home)).not.toHaveProperty("questionAllowed");
+  });
+
+  test("SC8: at a fix step with one askUser item, allow-question lets the question through, the run blocks on it, and the answer leaves it running with the gate closed", async () => {
+    const run = await startedRun(FIX_STEP, undefined, { policies });
+    const link = ["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "s1"];
+    expect(orchestrate(run.repo, run.home, link).code).toBe(0);
+    const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
+    expect(next).toMatchObject({ kind: "agent", nodeId: "fix" });
+    const question = "03: keep the old login route for the mobile app?";
+    const toolInput = {
+      questions: [{ question, header: "03", options: [{ label: "Keep" }, { label: "Drop" }] }],
+    };
+    const call = { session_id: "s1", tool_name: "AskUserQuestion", tool_use_id: "tu-1" };
+    const hook = (event: string, handler: string, input: Record<string, unknown>) =>
+      orchestrate(
+        run.repo,
+        run.home,
+        ["hook", event, "--agent", "claude", "--handler", handler],
+        { YOK_RUN_ID: "r-1" },
+        JSON.stringify({ ...call, ...input }),
+      );
+    const asked = { tool_input: toolInput, cwd: run.repo };
+    const refused = hook("pre-tool-use", "question-guard", asked);
+    expect(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecisionReason).toContain(
+      "yok orchestrate allow-question --run feat-x --reason TEXT",
+    );
+
+    const allowed = allowQuestion(run);
+
+    expect(allowed.code).toBe(0);
+    expect(JSON.parse(allowed.stdout)).toEqual({
+      nodeRunId: next.nodeRunId,
+      reason: "askUser: 03",
+    });
+    expect(hook("pre-tool-use", "question-guard", asked)).toMatchObject({ code: 0, stdout: "" });
+    expect(hook("pre-tool-use", "question-notice", asked).code).toBe(0);
+    expect(await stateIn(run.home)).toMatchObject({
+      status: "blocked",
+      blocker: { reason: "question", node: "fix" },
+      questionAllowed: { nodeRunId: next.nodeRunId, reason: "askUser: 03" },
+    });
+
+    const answered = hook("post-tool-use", "answer-notice", {
+      tool_input: toolInput,
+      tool_response: { answers: { [question]: "Keep" } },
+    });
+
+    expect(answered.code).toBe(0);
+    const state = await stateIn(run.home);
+    expect(state.status).toBe("running");
+    expect(state).not.toHaveProperty("blocker");
+    expect(state).not.toHaveProperty("questionAllowed");
+  });
+});
+
 describe("SC26: orchestrate hook session-start", () => {
   const RUN_ENV = { YOK_RUN_ID: "r-1" };
   const START = JSON.stringify({ session_id: "B", source: "clear", cwd: "/x" });

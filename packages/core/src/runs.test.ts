@@ -34,6 +34,7 @@ import { agentAdapters, agentProvider } from "./agents/index.ts";
 import { currentTerminal } from "./agents/tmux.ts";
 import { NOTIFIER_EVENTS, NOTIFIER_MODULE } from "./notifier.ts";
 import {
+  allowQuestion,
   type InitOptions,
   initializeRun,
   linkRunSession,
@@ -1022,13 +1023,21 @@ const CLAUDE_TIERS: ResolvedTiers = {
 // a run and the storage it is kept in
 type StagedRef = RunRef & Readonly<{ storage: IStorage }>;
 
-type StagedRunOptions = Partial<{ tiers: ResolvedTiers | null; config: object; header: string }>;
+type StagedRunOptions = Partial<{
+  tiers: ResolvedTiers | null;
+  config: object;
+  header: string;
+  source: WorkflowRun["source"];
+}>;
 
 // An initialized run of NODES registered with TIERS, with the demo stages under stages/, the
 // config CONFIG and HEADER at the top of its workflow.
 const stagedRun = async (nodes: string, options: StagedRunOptions = {}) => {
-  const { tiers = CLAUDE_TIERS, config = {}, header = "" } = options;
-  const { cwd, workflowPath, init, run, storage } = await savedRun({ tiers });
+  const { tiers = CLAUDE_TIERS, config = {}, header = "", source } = options;
+  const { cwd, workflowPath, init, run, storage } = await savedRun({
+    tiers,
+    ...(source === undefined ? {} : { source }),
+  });
   writeStages(join(cwd, "stages"), {
     ...DEMO_STAGES,
     odd: { tier: "balanced" },
@@ -1318,4 +1327,24 @@ ${execNode("d", ", dependsOn: [b]")}`,
       },
     });
   });
+});
+
+describe("allowQuestion", () => {
+  test.each([
+    ["started through the API", "api", true],
+    ["started by a trigger, which no one is attached to answer", "trigger", false],
+  ] as const)(
+    "a run %s opens the gate for its running agent step: %p",
+    async (_name, source, opens) => {
+      const { ref } = await stagedRun(stageNode("fix", "producer"), { source });
+      await nextSingleStep(ref);
+
+      const opened = await allowQuestion(ref.storage, ref, "askUser: 03");
+
+      expect(opened.ok).toBe(opens);
+      if (!opened.ok) expect(opened.error).toContain("started by a trigger");
+      const state = await ref.storage.runs.readState(ref.id);
+      expect(state?.questionAllowed !== undefined).toBe(opens);
+    },
+  );
 });
