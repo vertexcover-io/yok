@@ -69,14 +69,14 @@ const MetricRowSchema = z
     value: z.number().nullable(),
     reason: NonEmptyStringSchema.optional(),
     // there was nothing to measure, such as no changed lines: stored as skipped, not not_measured
-    skip: z.literal(true).optional(),
+    skip: z.boolean().optional(),
     details: z.json().optional(),
   })
   .refine((row) => (row.value === null) === (row.reason !== undefined), {
     path: ["reason"],
     message: "a row has a value, or a null value and a reason",
   })
-  .refine((row) => row.skip === undefined || row.value === null, {
+  .refine((row) => row.skip !== true || row.value === null, {
     path: ["skip"],
     message: "a skipped row has a null value",
   });

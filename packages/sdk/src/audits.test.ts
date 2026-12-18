@@ -34,6 +34,7 @@ describe("MetricOutputSchema", () => {
       [{ stage: "run_tests", value: 8 }],
       true,
     ],
+    ["defects-2: a measured row with skip false parses", { value: 3, skip: false }, true],
   ])("%s", (_name, input, ok) => {
     expect(MetricOutputSchema.safeParse(input).success).toBe(ok);
   });
