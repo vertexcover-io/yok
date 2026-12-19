@@ -1,9 +1,9 @@
 name: setup
 description: >-
   Set a project up for yok: detect its packages and commands, write orchestrate.config.yaml, run
-  every command once, ask how the team works, and loop on the doctor until the task workflow is
-  ready, then commit the config. yok init starts it; run it again with yok run setup when the
-  project changes.
+  every command once, ask how the team works, loop on the doctor until the task workflow is
+  ready, agree the project's conventions into AGENTS.md, then commit. yok init starts it; run it
+  again with yok run setup when the project changes.
 # The setup run asks for the Slack keys itself, so it never needs them to start.
 notifier:
   enabled: false
@@ -12,3 +12,11 @@ nodes:
     type: agent
     stage: setup
     input: {}
+
+  # Its own stage, so the instructions can be settled, skipped or resumed apart from the config.
+  - id: agents-md
+    type: agent
+    stage: agents-md
+    dependsOn: [setup]
+    input:
+      setup: "{{ nodes.setup.output }}"
