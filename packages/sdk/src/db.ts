@@ -83,7 +83,7 @@ export const schemaProblem = (
   if (found < needed) {
     return `${file} is at schema ${found}; this yok needs ${needed}. ${migrateFix(compiled)}`;
   }
-  const update = compiled ? "update yok" : "update yok-dev: bun run dev:update";
+  const update = compiled ? "update yok" : "update yok-dev: git pull";
   return `${file} is at schema ${found}, newer than this yok's ${needed}: ${update}`;
 };
 

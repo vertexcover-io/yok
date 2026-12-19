@@ -37,13 +37,13 @@ You know it worked when `bun install` ends without errors and `ls node_modules/@
 ## 3. Put `yok-dev` on your PATH
 
 ```bash
-bun run dev:update
+cd packages/cli && bun link && cd ../..
 echo 'export PATH="$HOME/.bun/bin:$PATH"' >> ~/.zshrc
 exec zsh
 yok-dev --version
 ```
 
-You know it worked when `yok-dev --version` prints a version and `which yok-dev` points into `~/.bun/bin` at a link into `~/.yok-dev/source`.
+You know it worked when `yok-dev --version` prints a version and `which yok-dev` points into `~/.bun/bin`.
 
 ## 4. Check the machine
 
@@ -328,11 +328,11 @@ LOG_LEVEL=debug yok-dev run …   # stacks and debug lines on stderr
 
 **`bun run lint` finds no files inside `.worktrees/`.** `biome.json` excludes that path. Lint from the main checkout, or use a temporary Biome config without the exclusion.
 
-**Claude says the plugin version does not match.** That is a release-build message. With `yok-dev`, the pinned checkout in `~/.yok-dev/source` is the plugin, so you should not see it. If you do, you ran `yok` instead of `yok-dev`.
+**Claude says the plugin version does not match.** That is a release-build message. With `yok-dev`, the checkout is the plugin, so you should not see it. If you do, you ran `yok` instead of `yok-dev`.
 
 ## The dev loop
 
-Edit TypeScript here and test it with `bun test` and `bun run cli`; `yok-dev` keeps running `~/.yok-dev/source` until `bun run dev:update` moves it to `origin`'s newest commit. There is nothing to build. The agent sessions `yok-dev` starts call `yok-dev` back whenever a skill says `yok`.
+Edit TypeScript, run again. `yok-dev` runs the source, so there is nothing to build. The agent sessions it starts call `yok-dev` back whenever a skill says `yok`.
 
 ```bash
 bun test packages/core                      # one package's tests

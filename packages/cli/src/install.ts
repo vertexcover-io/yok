@@ -64,7 +64,7 @@ export const checksumFor = (checksums: string, asset: string): string | null =>
     .map((line) => line.trim().split(/\s+/))
     .find(([, name]) => name === asset)?.[0] ?? null;
 
-const DEV_UPDATE = "yok-dev runs from its own checkout: update it with bun run dev:update";
+const DEV_UPDATE = "yok-dev is this checkout: run git pull";
 const START_SERVER = "Start the server: yok server start";
 // For the newest release already in place: the release it replaced is unknown here.
 const RELEASE_ROLLBACK_HINT =
@@ -213,7 +213,7 @@ const failed = (message: string): UpdateOutcome => {
   return { code: 1, binaryReady: false };
 };
 
-// The migration a yok being installed runs on HOME, from yok update or install.sh: never while
+// The migration a yok being installed runs on HOME, from yok update: never while
 // the server holds the old schema open, and both files or neither.
 export const migrateOnly = async (home: string = yokHome()): Promise<number> => {
   const running = await runningServer(home);

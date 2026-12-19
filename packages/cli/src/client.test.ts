@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as sdkInternal from "@yok/sdk/internal";
@@ -9,7 +9,6 @@ import {
   checkServerUrl,
   connect,
   isCurrentServer,
-  replaceBeforeFor,
   runBlocked,
   shouldOpenBrowser,
   versionWarning,
@@ -61,29 +60,6 @@ describe("isCurrentServer", () => {
     ["starts a server when none is running", null, 0, false],
   ])("%s", (_label, running, replaceBefore, expected) => {
     expect(isCurrentServer(running, replaceBefore)).toBe(expected);
-  });
-});
-
-describe("replaceBeforeFor", () => {
-  test("from source, only the dev home's own pinned checkout replaces an older server", () => {
-    const root = mkdtempSync(join(tmpdir(), "yok-replace-"));
-    const checkout = join(root, "working");
-    mkdirSync(checkout);
-    const unpinned = join(root, "unpinned");
-    mkdirSync(unpinned);
-    const pinnedHere = join(root, "pinned-here");
-    mkdirSync(pinnedHere);
-    symlinkSync(checkout, join(pinnedHere, "source"));
-    const pinnedElsewhere = join(root, "pinned-elsewhere");
-    mkdirSync(join(pinnedElsewhere, "source"), { recursive: true });
-    try {
-      expect(replaceBeforeFor(unpinned, checkout, false)).toBe(performance.timeOrigin);
-      expect(replaceBeforeFor(pinnedHere, checkout, false)).toBe(performance.timeOrigin);
-      expect(replaceBeforeFor(pinnedElsewhere, checkout, false)).toBe(0);
-      expect(replaceBeforeFor(unpinned, checkout, true)).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 });
 

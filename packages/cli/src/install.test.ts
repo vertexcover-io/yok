@@ -1089,7 +1089,7 @@ describe("the plugin, update and uninstall commands from source", () => {
 
     const update = fromSource(["update", "--agent", "claude"]);
     expect(update.code).toBe(1);
-    expect(update.output).toContain("bun run dev:update");
+    expect(update.output).toContain("git pull");
     expect(update.calls).toEqual([]);
 
     const uninstall = fromSource(["uninstall", "--plugin"]);
@@ -1110,7 +1110,7 @@ describe("the plugin, update and uninstall commands from source", () => {
   test("SC644: update and plugin install both accept a bare call", () => {
     const update = fromSource(["update"]);
     expect(update.code).toBe(1);
-    expect(update.output).toContain("bun run dev:update");
+    expect(update.output).toContain("git pull");
     expect(update.calls).toEqual([]);
 
     const install = fromSource(["plugin", "install"]);

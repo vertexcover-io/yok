@@ -2,12 +2,10 @@ import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -124,26 +122,5 @@ describe("bun run db:migrate", () => {
     expect(result.code).toBe(0);
     expect(schemaOf(join(home, "yok.db"))).toBe(N);
     expect(schemaOf(join(home, "sessions.db"))).toBe(SESSION_MIGRATIONS.length);
-  });
-
-  test("a home with a pinned checkout in source is migrated only from that checkout", async () => {
-    const pinnedElsewhere = olderHome();
-    mkdirSync(join(pinnedElsewhere, "source"));
-    const before = readFileSync(join(pinnedElsewhere, "yok.db"));
-
-    const refused = await dbMigrate(pinnedElsewhere);
-
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain(
-      `${pinnedElsewhere}/yok.db belongs to the yok-dev checkout ${join(pinnedElsewhere, "source")}; update it with: bun run dev:update`,
-    );
-    expect(readFileSync(join(pinnedElsewhere, "yok.db"))).toEqual(before);
-    expect(existsSync(join(pinnedElsewhere, "yok.db.backup"))).toBe(false);
-
-    const pinnedHere = olderHome();
-    symlinkSync(ROOT, join(pinnedHere, "source"));
-    const migrated = await dbMigrate(pinnedHere);
-    expect(migrated.code).toBe(0);
-    expect(schemaOf(join(pinnedHere, "yok.db"))).toBe(N);
   });
 });

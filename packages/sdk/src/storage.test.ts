@@ -144,7 +144,7 @@ describe("opening yok.db", () => {
     raw.run("PRAGMA user_version = 7");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db is at schema 7, newer than this yok's 6: update yok-dev: bun run dev:update",
+      "yok.db is at schema 7, newer than this yok's 6: update yok-dev: git pull",
     );
     expect(readPragma(path, "user_version")).toBe(7);
   });

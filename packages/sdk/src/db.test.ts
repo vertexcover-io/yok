@@ -225,7 +225,7 @@ describe("openDatabase", () => {
       {
         name: "(f) one past the known count",
         make: (at: string) => setUserVersion(at, N + 1),
-        error: `yok.db is at schema ${N + 1}, newer than this yok's ${N}: update yok-dev: bun run dev:update`,
+        error: `yok.db is at schema ${N + 1}, newer than this yok's ${N}: update yok-dev: git pull`,
       },
     ];
     const snapshot = (path: string) =>
