@@ -7,7 +7,6 @@ set -eu
 
 REPO="vertexcover-io/yok"
 BIN_DIR="$HOME/.yok/bin"
-YOK_HOME_DIR="${YOK_HOME:-$HOME/.yok}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'yok install: %s\n' "$*" >&2; exit 1; }
@@ -48,35 +47,6 @@ sha256_of() {
   fi
 }
 
-# The new yok migrates yok.db before it replaces the old one, and refuses while the server runs.
-# A release from before `update --migrate-only` does not know the option: it migrates yok.db
-# itself when it opens it.
-migrate_with() {
-  if out=$("$1" update --migrate-only 2>&1); then
-    [ -z "$out" ] || say "$out"
-    return 0
-  fi
-  case "$out" in *"unknown option '--migrate-only'"*) return 0 ;; esac
-  printf '%s\n' "$out" >&2
-  return 1
-}
-
-# A backup's checksum, or nothing when there is none: a backup that changed was made by this
-# migration, and only those are put back.
-backup_sum() {
-  if [ -f "$YOK_HOME_DIR/$1.backup" ]; then cksum < "$YOK_HOME_DIR/$1.backup"; fi
-}
-
-# After a good migration whose binary could not be moved into place, as yok update does.
-restore_backups() {
-  for f in yok.db sessions.db; do
-    [ -f "$YOK_HOME_DIR/$f.backup" ] || continue
-    [ "$(backup_sum "$f")" = "$(cat "$tmp/$f.sum")" ] && continue
-    rm -f "$YOK_HOME_DIR/$f-wal" "$YOK_HOME_DIR/$f-shm"
-    cp "$YOK_HOME_DIR/$f.backup" "$YOK_HOME_DIR/$f"
-  done
-}
-
 install_binary() {
   asset=$(asset_name)
   tmp=$(mktemp -d)
@@ -87,12 +57,8 @@ install_binary() {
   [ -n "$want" ] || die "checksums.txt has no line for $asset; nothing installed"
   [ "$(sha256_of "$tmp/$asset")" = "$want" ] || die "checksum mismatch for $asset; nothing installed"
   chmod 755 "$tmp/$asset"
-  for f in yok.db sessions.db; do backup_sum "$f" > "$tmp/$f.sum"; done
-  migrate_with "$tmp/$asset" || die "yok.db was not migrated; nothing installed"
-  if ! { mkdir -p "$BIN_DIR" && mv "$tmp/$asset" "$BIN_DIR/yok"; }; then
-    restore_backups
-    die "could not install $BIN_DIR/yok; yok.db is back as it was"
-  fi
+  mkdir -p "$BIN_DIR"
+  mv "$tmp/$asset" "$BIN_DIR/yok"
   say "Installed $BIN_DIR/yok"
 }
 
@@ -140,4 +106,4 @@ install_remote_shortcut
 add_to_path
 check_tools
 install_plugins
-say "yok $("$BIN_DIR/yok" --version) is ready. Start the server: yok server start. Then run yok doctor inside a project."
+say "yok $("$BIN_DIR/yok" --version) is ready. Run yok doctor inside a project."

@@ -79,6 +79,8 @@ brew install vertexcover-io/tap/yok      # or: npm i -g @vertexcover/yok
 yok plugin install                       # every agent found on PATH; --agent claude limits it
 ```
 
+However you installed it, run `yok update` once before first use: a new install has no `yok.db` yet, and `yok update` creates it.
+
 ### 2. Check it
 
 Open a new shell, then:
