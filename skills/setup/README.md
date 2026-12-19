@@ -4,7 +4,7 @@ Takes a project from a starter config to one `yok run task` starts on. It reads 
 
 ## When it runs
 
-`yok init` writes the starter files and starts the `setup` workflow, whose only stage is this skill; `yok init --agent codex` starts `setup-codex`, the same stage on Codex. Run it again with `yok run setup` (or `yok run setup-codex`) when the project changes.
+`yok init` writes the starter files and starts the `setup` workflow, whose first stage is this skill; the [agents-md](../agents-md/README.md) stage after it writes the project's `AGENTS.md`. `yok init --agent codex` starts `setup-codex`, the same stages on Codex. Run it again with `yok run setup` (or `yok run setup-codex`) when the project changes.
 
 ## What it changes
 

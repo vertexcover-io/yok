@@ -11,3 +11,10 @@ nodes:
     type: agent
     stage: setup
     input: {}
+
+  - id: agents-md
+    type: agent
+    stage: agents-md
+    dependsOn: [setup]
+    input:
+      setup: "{{ nodes.setup.output }}"
