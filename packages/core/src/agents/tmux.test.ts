@@ -60,11 +60,13 @@ const waitFor = async (
   }
 };
 
+// The fake agent creates its file before it writes a record, so a read can find it empty or
+// mid-line: only the text up to the last newline counts.
 const readLines = (path: string): Array<Record<string, unknown>> =>
   existsSync(path)
     ? readFileSync(path, "utf8")
-        .trim()
         .split("\n")
+        .slice(0, -1)
         .filter((line) => line !== "")
         .map((line) => JSON.parse(line) as Record<string, unknown>)
     : [];
@@ -178,7 +180,7 @@ describe("tmuxHost against a real tmux", () => {
       env: { FAKE_AGENT_OUT: outFile, K: "V", PATH: `/shim-dir:${process.env.PATH}` },
     });
 
-    await waitFor(() => existsSync(outFile));
+    await waitFor(() => readLines(outFile).length > 0);
     const [record] = readLines(outFile);
     expect(record?.argv).toEqual([weird]);
     expect((record?.env as Record<string, string> | undefined)?.K).toBe("V");
