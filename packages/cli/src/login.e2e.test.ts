@@ -3,7 +3,7 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withStorage } from "@yok/sdk/internal";
+import { migrateHome, withStorage } from "@yok/sdk/internal";
 import { readPort, signValue } from "@yok/server";
 
 const CLI = join(import.meta.dir, "index.ts");
@@ -42,6 +42,7 @@ const until = async (predicate: () => boolean): Promise<void> => {
 // A real yok server that started gated (SERVER_DOMAIN set) with Ada as its one user.
 const gatedServer = async () => {
   const home = mkdtempSync(join(tmpdir(), "yok-login-e2e-"));
+  migrateHome(home);
   writeFileSync(
     join(home, ".env"),
     `SERVER_DOMAIN=${DOMAIN}\nSUPER_ADMIN_LOGINS=ada\nYOK_SESSION_SECRET=${SECRET}\n`,

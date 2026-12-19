@@ -37,7 +37,7 @@ It has two entry points, by design. `@yok/sdk` is a short curated list for peopl
 | `events.ts` | every event type, and the built-in handler that folds each one into state |
 | `state.ts` | `appendRunEvent`, the fold, the retry when another process stored an event first |
 | `registry.ts` | `yokHome`, the run record |
-| `db.ts` | opens `yok.db`: the SQLite version check, the connection settings, the migrations |
+| `db.ts` | `openDatabase` opens `yok.db` or `sessions.db` only at this yok's schema and otherwise throws the fix; `migrateDatabase` is the one migrator, called by `yok update`, `bun run db:migrate` and test setup |
 | `schema.ts` | the Drizzle tables |
 | `repositories.ts` | `IStorage` and the repository interfaces, types only |
 | `storage.ts` | `openStorage`, which builds `IStorage` from the repositories in `storage/` |

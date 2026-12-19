@@ -17,7 +17,7 @@ import {
   type RunRef,
   runDirOf,
 } from "@yok/sdk";
-import { withStorage } from "@yok/sdk/internal";
+import { migrateHome, withStorage } from "@yok/sdk/internal";
 import {
   addRepositories as addWith,
   createWorkspace as createWith,
@@ -99,6 +99,7 @@ const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "wt-")));
 const newRun = async (): Promise<RunRef> => {
   const run = { id: "r-1", cwd: tempDir(), name: "feat-x" };
   mkdirSync(runDirOf(run.cwd, run.name), { recursive: true });
+  migrateHome(homeOf(run));
   const createdAt = new Date().toISOString();
   await withStorage(homeOf(run), async (storage) => {
     const added = await storage.projects.add("repo", {

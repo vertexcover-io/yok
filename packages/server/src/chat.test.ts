@@ -13,7 +13,13 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { noopLogger, runDirOf } from "@yok/sdk";
-import { appendRunEvent, type IStorage, memoryStorage, openStorage } from "@yok/sdk/internal";
+import {
+  appendRunEvent,
+  type IStorage,
+  memoryStorage,
+  migrateHome,
+  openStorage,
+} from "@yok/sdk/internal";
 import { FOLDER_GONE, NO_ANSWER } from "./chat.ts";
 import {
   deliverEndedRunQuestions,
@@ -511,6 +517,7 @@ describe("asking a finished run's questions", () => {
 
   test("SC9515: after a restart, an agent comment written while the run went that never reached its agent is asked; one from before yok recorded the run's state stays sent", async () => {
     const dbHome = realpathSync(mkdtempSync(join(tmpdir(), "yok-ask-db-")));
+    migrateHome(dbHome);
     const made = await seedFinishedRun("r-9515-old", {}, "completed", openStorage(dbHome));
     const { run, home, storage, artifactId } = made;
     await storage.comments.add(

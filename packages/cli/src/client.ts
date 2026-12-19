@@ -311,9 +311,6 @@ export const versionWarning = (server: string, cli: string): string | null =>
     ? null
     : `warning: this CLI is ${cli}, the yok server is ${server}; restart the server to use ${cli}.\n${RESTART_HINT}`;
 
-export const updateWarning = (pid: number): string =>
-  `warning: restart the yok server (pid ${pid}) so it runs the installed version.\n${RESTART_HINT}`;
-
 export const runBlocked = (server: string, cli: string): string =>
   `the yok server is on version ${server} and this CLI is ${cli}; restart the server before starting a run.\n${RESTART_HINT}`;
 

@@ -82,12 +82,12 @@ Every shape is a Zod schema, and its TypeScript type is inferred from it. Config
 
 **If you ignore it.** You write an interface and a schema that drift apart. Delete the interface.
 
-## 11. No backward compatibility, yet.
+## 11. A db changes schema only on purpose.
 
-This repo is not in production. Old runs, old state files, old config shapes are broken freely. No migrations.
+yok has users with runs in `yok.db`, so a schema change ships as a migration, and opening a db never runs one: `yok update` migrates in prod and `bun run db:migrate` in dev, each with the server stopped and a backup taken first.
 
-**Why.** Every migration is code that exists only to carry a mistake forward. While nobody depends on the old shape, fix the shape.
+**Why.** A yok that migrated on open let a run's tests move the dev db past the yok driving that run, and every hook of the run failed.
 
-**If you ignore it.** You write a `schemaVersion` branch to read last month's state. Bump the literal and move on. This changes the day a release has users we cannot ask to re-run.
+**If you ignore it.** You call `migrateDatabase` from a code path that runs during a run, and the next branch with a new migration breaks every live run on the machine.
 
 Next: [Architecture](04-architecture.md).

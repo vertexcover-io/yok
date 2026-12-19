@@ -39,6 +39,7 @@ import {
   type ISessionStore,
   memorySessionStore,
   memoryStorage,
+  migrateHome,
   openStorage,
   type SessionRowsInput,
   withStorage,
@@ -305,6 +306,7 @@ describe("viewer in a browser", () => {
 
   beforeAll(async () => {
     home = tempDir();
+    migrateHome(home);
     storage = openStorage(home);
     cwd = tempDir();
     execFileSync("git", ["init", "-q"], { cwd });
@@ -1866,6 +1868,7 @@ describe("asking after the run in a browser", () => {
 
   beforeAll(async () => {
     home = tempDir();
+    migrateHome(home);
     storage = openStorage(home);
     cwd = tempDir();
     execFileSync("git", ["init", "-q"], { cwd });
@@ -2201,6 +2204,7 @@ describe("terminal tab in a browser", () => {
 
   beforeAll(async () => {
     const home = tempDir();
+    migrateHome(home);
     const cwd = tempDir();
     mkdirSync(join(cwd, ".yok", "demo", "artifacts"), { recursive: true });
     writeFileSync(join(cwd, ".yok", "demo", "artifacts", "design.md"), DESIGN);
@@ -3085,6 +3089,7 @@ describe("a shared server's dashboard in a browser", () => {
   // A started server with SERVER_DOMAIN set, holding run r-1 and the user Ada.
   const sharedServer = async () => {
     const home = tempDir();
+    migrateHome(home);
     writeFileSync(join(home, ".env"), "SERVER_DOMAIN=yok.example.com\n");
     const cwd = tempDir();
     const userId = await withStorage(home, async (store) => {
@@ -5455,6 +5460,7 @@ describe("posting on the PR tab in a browser", () => {
   beforeAll(async () => {
     // a file storage: the orchestrate command SC9416 spawns opens the same home's yok.db
     home = tempDir();
+    migrateHome(home);
     storage = openStorage(home);
     alpha = alphaOrigin();
     featSha = alpha.featSha;

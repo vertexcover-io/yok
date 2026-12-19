@@ -2,6 +2,7 @@ import { afterAll } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { migrateHome } from "../packages/sdk/src/storage.ts";
 
 // Bun 1.4.2 and older hang `bun test --parallel` (oven-sh/bun#44581) and drop process.env changes
 // from the processes a test starts, so a run on one never ends. Fail before the first test instead.
@@ -29,6 +30,7 @@ afterAll(() => rmSync(testTmp, { recursive: true, force: true }));
 // A run function given no storage opens the yok home's database, so tests get a home of their own
 // and never write the person's yok.db; a test that needs a home sets its own.
 process.env.YOK_HOME = join(testTmp, "yok-home");
+migrateHome(process.env.YOK_HOME);
 
 // Launching Claude adds its folder to Claude's trusted list, so tests get a config of their own
 // and never write the person's ~/.claude.json.

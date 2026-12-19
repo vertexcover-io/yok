@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Event, EventSchema, type Rec, runDirOf } from "@yok/sdk";
-import { withStorage } from "@yok/sdk/internal";
+import { migrateHome, withStorage } from "@yok/sdk/internal";
 import { seedEvents } from "../../../packages/cli/src/test-runs.ts";
 import { exchanges, lastReviewedAt, listRun, main } from "./candidates.ts";
 
@@ -86,6 +86,7 @@ const fixture = (
 // The fixture's run and its events in a fresh yok home's yok.db, and $YOK_RUN_ID set to it.
 const inRun = async (runDir: string, events: readonly Event[]): Promise<void> => {
   const home = mkdtempSync(join(tmpdir(), "learn-home-"));
+  migrateHome(home);
   const cwd = join(runDir, "..", "..");
   await withStorage(home, async (storage) => {
     const project = { path: cwd, addedBy: { channel: "cli" }, addedAt: at(0) };

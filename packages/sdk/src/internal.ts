@@ -22,7 +22,15 @@ export {
   PullRequestCommitsSchema,
   pickTierModel,
 } from "./contracts.ts";
-export { checkSqliteVersion, sqliteVersion } from "./db.ts";
+export {
+  checkSqliteVersion,
+  MIGRATIONS,
+  migrateDatabase,
+  SESSION_MIGRATIONS,
+  schemaOf,
+  schemaProblem,
+  sqliteVersion,
+} from "./db.ts";
 export {
   homeEnvPath,
   publicOrigin,
@@ -122,11 +130,17 @@ export {
 } from "./state.ts";
 export { messageText } from "./storage/session-logs.ts";
 export {
+  backedUpSince,
+  backupHome,
+  backupStamps,
   memorySessionStore,
   memoryStorage,
+  migrateHome,
+  migrateHomeWithBackup,
   openSessionStore,
   openSessionStoreReadOnly,
   openStorage,
+  restoreHome,
   useStorage,
   withStorage,
 } from "./storage.ts";

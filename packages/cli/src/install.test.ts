@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,14 +15,17 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import type { WorkflowRun } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import {
   assetName,
   checksumFor,
   githubToken,
   managedUpdate,
+  migrateOnly,
   pickRelease,
   removeInstall,
+  rollbackHint,
   runUpdate,
   updateYok,
 } from "./install.ts";
@@ -32,6 +36,7 @@ import {
   updateAgents,
   writeRemoteShortcut,
 } from "./plugin.ts";
+import { savedRun, seedRuns } from "./test-runs.ts";
 
 const dirs: string[] = [];
 const temp = (prefix: string): string => {
@@ -95,9 +100,17 @@ describe("release lookup", () => {
 
 const ASSET = assetName(process.platform, process.arch);
 
-// A stand-in yok: logs "VERSION ARGS" and exits with `code`.
-const fakeYok = (version: string, log: string, code = 0): string =>
-  `#!/bin/sh\necho "${version} $*" >> "${log}"\nexit ${code}\n`;
+type FakeExits = Readonly<{ code?: number; migrated?: number }>;
+
+// A stand-in yok: logs "VERSION ARGS"; `update --migrate-only` writes YOK_HOME/migrated-by and
+// exits with `migrated`, anything else exits with `code`.
+const fakeYok = (version: string, log: string, { code = 0, migrated = 0 }: FakeExits = {}) =>
+  [
+    "#!/bin/sh",
+    `echo "${version} $*" >> "${log}"`,
+    `if [ "$*" = "update --migrate-only" ]; then echo ${version} > "$YOK_HOME/migrated-by"; exit ${migrated}; fi`,
+    `exit ${code}`,
+  ].join("\n");
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -163,23 +176,138 @@ const installed = (log: string) => {
 const logLines = (log: string): readonly string[] =>
   existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 
+const seededRun: WorkflowRun = {
+  id: "r-1",
+  project: "repo",
+  workflow: "feature",
+  workflowPath: "/w.yaml",
+  inputs: {},
+  cwd: "/abs/repo",
+  sessions: [],
+  name: null,
+  terminal: null,
+  config: null,
+  tiers: null,
+  createdAt: "2026-12-18T10:00:00.000Z",
+};
+
+const migratedHome = (): string => {
+  const home = temp("yok-home-");
+  sdkInternal.migrateHome(home);
+  return home;
+};
+
+// A migrated temp home holding run r-1.
+const seededHome = async (): Promise<string> => {
+  const home = temp("yok-home-");
+  await seedRuns(home, [seededRun]);
+  return home;
+};
+
 describe("runUpdate", () => {
+  test("SC19: (a) from an older release, v0.0.2 migrates the home before it is swapped in, leaving no .update folder", async () => {
+    const log = join(temp("yok-log-"), "log");
+    const execPath = installed(log);
+    const home = await seededHome();
+    const script = fakeYok("0.0.2", log);
+    const { target } = serveReleases({ tag: "v0.0.2", script });
+    spyOn(console, "log").mockImplementation(() => undefined);
+
+    const { code } = await runUpdate(
+      { ...target, execPath, version: "0.0.1", home },
+      ["claude"],
+      false,
+    );
+
+    expect(code).toBe(0);
+    expect(existsSync(join(home, "migrated-by"))).toBe(true);
+    expect(readFileSync(execPath, "utf8")).toBe(script);
+    expect(existsSync(join(dirname(execPath), ".update"))).toBe(false);
+  });
+
+  test("SC19: (b) when v0.0.2 fails to migrate, the old binary and its run stay and no .update folder is left", async () => {
+    const log = join(temp("yok-log-"), "log");
+    const execPath = installed(log);
+    const before = readFileSync(execPath, "utf8");
+    const home = await seededHome();
+    const { target } = serveReleases({
+      tag: "v0.0.2",
+      script: fakeYok("0.0.2", log, { migrated: 1 }),
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
+
+    const { code, binaryReady } = await runUpdate(
+      { ...target, execPath, version: "0.0.1", home },
+      ["claude"],
+      false,
+    );
+
+    expect(code).toBe(1);
+    expect(binaryReady).toBe(false);
+    expect(errors.mock.calls.flat()).toContain(
+      "v0.0.2 did not migrate yok.db; the installed yok 0.0.1 and yok.db are unchanged",
+    );
+    expect(readFileSync(execPath, "utf8")).toBe(before);
+    expect(existsSync(join(dirname(execPath), ".update"))).toBe(false);
+    expect((await savedRun(home, "r-1"))?.workflow).toBe("feature");
+  });
+
+  test("SC20: when the swap fails after a good migration, yok.db is put back from its backup and no .update folder is left", async () => {
+    const execPath = join(temp("yok-update-"), "yok");
+    mkdirSync(execPath);
+    writeFileSync(join(execPath, "held"), "");
+    const home = await seededHome();
+    // The seeded run sits in the -wal until a checkpoint, which the stand-in's plain cp would miss.
+    const db = new Database(join(home, "yok.db"));
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+    const before = readFileSync(join(home, "yok.db"));
+    // A backup from an earlier update, of a sessions.db this migration does not touch.
+    writeFileSync(join(home, "sessions.db.backup"), "a stale backup");
+    const sessionsBefore = readFileSync(join(home, "sessions.db"));
+    // A good migration as the new yok runs it: back up yok.db, then change it.
+    const script = [
+      "#!/bin/sh",
+      'cp "$YOK_HOME/yok.db" "$YOK_HOME/yok.db.backup"',
+      'printf x >> "$YOK_HOME/yok.db"',
+    ].join("\n");
+    const { target } = serveReleases({ tag: "v0.0.2", script });
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
+
+    const { code } = await runUpdate(
+      { ...target, execPath, version: "0.0.1", home },
+      ["claude"],
+      false,
+    );
+
+    expect(code).toBe(1);
+    expect(errors.mock.calls.flat().join("\n")).toMatch(
+      new RegExp(`^could not put v0\\.0\\.2 at ${execPath} \\(.+\\); yok\\.db is back as it was$`),
+    );
+    expect(readFileSync(join(home, "yok.db"))).toEqual(before);
+    expect(readFileSync(join(home, "sessions.db"))).toEqual(sessionsBefore);
+    expect(existsSync(join(dirname(execPath), ".update"))).toBe(false);
+  });
+
   test("SC146: swaps in v0.0.2 and returns the exit code of its plugin install, with the binary ready even when that install fails", async () => {
     const log = join(temp("yok-log-"), "log");
     const execPath = installed(log);
-    const script = fakeYok("0.0.2", log, 3);
+    const script = fakeYok("0.0.2", log, { code: 3 });
     const { target, tokensAtStorage } = serveReleases({ tag: "v0.0.2", script });
 
     const { code, binaryReady } = await runUpdate(
-      { ...target, execPath, version: "0.0.1" },
+      { ...target, execPath, version: "0.0.1", home: migratedHome() },
       ["claude"],
       false,
     );
 
     expect(readFileSync(execPath, "utf8")).toBe(script);
     expect(tokensAtStorage).toEqual([null, null]);
-    expect(existsSync(`${execPath}.new`)).toBe(false);
-    expect(logLines(log)).toEqual(["0.0.2 plugin install --agent claude"]);
+    expect(existsSync(join(dirname(execPath), ".update"))).toBe(false);
+    expect(logLines(log)).toEqual([
+      "0.0.2 update --migrate-only",
+      "0.0.2 plugin install --agent claude",
+    ]);
     expect(code).toBe(3);
     expect(binaryReady).toBe(true);
   });
@@ -189,10 +317,17 @@ describe("runUpdate", () => {
     const execPath = installed(log);
     const { target } = serveReleases({ tag: "v0.0.2", script: fakeYok("0.0.2", log) });
 
-    await runUpdate({ ...target, execPath, version: "0.0.1" }, ["claude"], false);
+    await runUpdate(
+      { ...target, execPath, version: "0.0.1", home: migratedHome() },
+      ["claude"],
+      false,
+    );
 
     expect(existsSync(join(dirname(execPath), "yok-remote"))).toBe(false);
-    expect(logLines(log)).toEqual(["0.0.2 plugin install --agent claude"]);
+    expect(logLines(log)).toEqual([
+      "0.0.2 update --migrate-only",
+      "0.0.2 plugin install --agent claude",
+    ]);
   });
 
   test("SC147: keeps the 0.0.1 binary and runs no plugin install when the checksum is wrong", async () => {
@@ -207,7 +342,7 @@ describe("runUpdate", () => {
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
     const { code, binaryReady } = await runUpdate(
-      { ...target, execPath, version: "0.0.1" },
+      { ...target, execPath, version: "0.0.1", home: migratedHome() },
       ["claude"],
       false,
     );
@@ -215,32 +350,34 @@ describe("runUpdate", () => {
     const printed = errors.mock.calls.flat();
     errors.mockRestore();
     expect(readFileSync(execPath, "utf8")).toBe(before);
-    expect(existsSync(`${execPath}.new`)).toBe(false);
+    expect(existsSync(join(dirname(execPath), ".update"))).toBe(false);
     expect(printed).toContain(`checksum mismatch for ${ASSET}; the installed yok is unchanged`);
     expect(code).toBe(1);
     expect(binaryReady).toBe(false);
     expect(logLines(log)).toEqual([]);
   });
 
-  test("SC148: on the newest release keeps the binary and still runs its plugin install", async () => {
+  test("SC21: on the newest release keeps the binary, backs up and migrates a home one schema behind, and still runs its plugin install", async () => {
     const log = join(temp("yok-log-"), "log");
     const execPath = installed(log);
     const before = readFileSync(execPath, "utf8");
+    const home = temp("yok-home-");
+    const n = sdkInternal.MIGRATIONS.length;
+    sdkInternal.migrateDatabase(join(home, "yok.db"), sdkInternal.MIGRATIONS.slice(0, -1)).close();
     const { target } = serveReleases({ tag: "v0.0.1", script: before });
-    const lines = spyOn(console, "log").mockImplementation(() => undefined);
+    spyOn(console, "log").mockImplementation(() => undefined);
 
     const { code, binaryReady } = await runUpdate(
-      { ...target, execPath, version: "0.0.1" },
+      { ...target, execPath, version: "0.0.1", home },
       ["claude"],
       false,
     );
 
-    const printed = lines.mock.calls.flat();
-    lines.mockRestore();
     expect(code).toBe(0);
     expect(binaryReady).toBe(true);
     expect(readFileSync(execPath, "utf8")).toBe(before);
-    expect(printed).toContain("yok 0.0.1 is up to date: the newest release is v0.0.1");
+    expect(sdkInternal.schemaOf(join(home, "yok.db"))).toBe(n);
+    expect(sdkInternal.schemaOf(join(home, "yok.db.backup"))).toBe(n - 1);
     expect(logLines(log)).toEqual(["0.0.1 plugin install --agent claude"]);
   });
 
@@ -252,7 +389,7 @@ describe("runUpdate", () => {
     const lines = spyOn(console, "log").mockImplementation(() => undefined);
 
     const { code, binaryReady } = await runUpdate(
-      { ...target, execPath, version: "0.0.2-rc.1" },
+      { ...target, execPath, version: "0.0.2-rc.1", home: migratedHome() },
       ["claude"],
       false,
     );
@@ -265,6 +402,30 @@ describe("runUpdate", () => {
     expect(printed).toContain("yok 0.0.2-rc.1 is up to date: the newest release is v0.0.1");
   });
 
+  test("when the newest release is already in place and its migration fails, says how to go back to the yok you had", async () => {
+    const log = join(temp("yok-log-"), "log");
+    const execPath = installed(log);
+    const home = migratedHome();
+    const sessions = new Database(join(home, "sessions.db"));
+    sessions.run(`PRAGMA user_version = ${sdkInternal.SESSION_MIGRATIONS.length + 1}`);
+    sessions.close();
+    const { target } = serveReleases({ tag: "v0.0.2", script: fakeYok("0.0.2", log) });
+    spyOn(console, "log").mockImplementation(() => undefined);
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
+
+    const { code, binaryReady } = await runUpdate(
+      { ...target, execPath, version: "0.0.2", home },
+      ["claude"],
+      false,
+    );
+
+    expect(code).toBe(1);
+    expect(binaryReady).toBe(false);
+    expect(errors.mock.calls.flat().join("\n")).toContain(
+      'To go back to the yok you had, install its release again: gh api repos/vertexcover-io/yok/contents/install.sh -H "Accept: application/vnd.github.raw" | YOK_VERSION=vOLD_VERSION sh',
+    );
+  });
+
   test("without a token, a private repo's 404 says how to get access and leaves the binary", async () => {
     const log = join(temp("yok-log-"), "log");
     const execPath = installed(log);
@@ -273,7 +434,7 @@ describe("runUpdate", () => {
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
     const { code, binaryReady } = await runUpdate(
-      { ...target, token: null, execPath, version: "0.0.1" },
+      { ...target, token: null, execPath, version: "0.0.1", home: migratedHome() },
       ["claude"],
       false,
     );
@@ -295,17 +456,23 @@ describe("runUpdate", () => {
     const lines = spyOn(console, "log").mockImplementation(() => undefined);
 
     const named = await runUpdate(
-      { ...target, execPath, version: "0.0.1" },
+      { ...target, execPath, version: "0.0.1", home: migratedHome() },
       ["claude", "codex"],
       false,
     );
-    const bare = await runUpdate({ ...target, execPath, version: "0.0.1" }, undefined, false);
+    const bare = await runUpdate(
+      { ...target, execPath, version: "0.0.1", home: migratedHome() },
+      undefined,
+      false,
+    );
 
     lines.mockRestore();
     expect(named.code).toBe(0);
     expect(bare.code).toBe(0);
     expect(logLines(log)).toEqual([
+      "0.0.2 update --migrate-only",
       "0.0.2 plugin install --agent claude --agent codex",
+      "0.0.2 update --migrate-only",
       "0.0.2 plugin install",
     ]);
   });
@@ -367,7 +534,12 @@ describe("updateYok", () => {
       {
         agent: undefined,
         preRelease: false,
-        target: { releasesUrl: target.releasesUrl, execPath, version: "0.0.1" },
+        target: {
+          releasesUrl: target.releasesUrl,
+          execPath,
+          version: "0.0.1",
+          home: migratedHome(),
+        },
       },
       true,
     );
@@ -375,7 +547,7 @@ describe("updateYok", () => {
     lines.mockRestore();
     expect(code).toBe(0);
     expect(binaryReady).toBe(true);
-    expect(logLines(log)).toEqual(["0.0.2 plugin install"]);
+    expect(logLines(log)).toEqual(["0.0.2 update --migrate-only", "0.0.2 plugin install"]);
   });
 
   test("a Homebrew install with neither gh on PATH nor a token runs brew upgrade, then the upgraded binary's plugin install", async () => {
@@ -399,14 +571,23 @@ describe("updateYok", () => {
       {
         agent: undefined,
         preRelease: false,
-        target: { releasesUrl: "http://127.0.0.1:1/releases", execPath, version: "0.0.1" },
+        target: {
+          releasesUrl: "http://127.0.0.1:1/releases",
+          execPath,
+          version: "0.0.1",
+          home: migratedHome(),
+        },
       },
       true,
     );
 
     expect(code).toBe(0);
     expect(binaryReady).toBe(true);
-    expect(logLines(log)).toEqual(["brew upgrade yok", "0.0.2 plugin install"]);
+    expect(logLines(log)).toEqual([
+      "brew upgrade yok",
+      "0.0.2 update --migrate-only",
+      "0.0.2 plugin install",
+    ]);
   });
 
   test("without --agent and with an empty PATH, exits 1 naming --agent and downloads nothing", async () => {
@@ -425,6 +606,7 @@ describe("updateYok", () => {
           releasesUrl: "http://127.0.0.1:1/releases",
           execPath,
           version: "0.0.1",
+          home: migratedHome(),
         },
       },
       true,
@@ -804,6 +986,66 @@ describe("managedUpdate", () => {
   ] as const)("%s", (_label, manager, binary, prerelease, expected) => {
     expect(managedUpdate(manager, binary, prerelease)).toEqual(expected);
   });
+});
+
+// A yok server answering for HOME: server.pid holds this test's pid and server.port the port of a
+// server whose health check names it.
+const fakeRunningServer = (home: string): void => {
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: () => Response.json({ pid: process.pid, version: "0.0.0", startedAt: 1 }),
+  });
+  servers.push(server);
+  writeFileSync(join(home, "server.pid"), String(process.pid));
+  writeFileSync(join(home, "server.port"), String(server.port));
+};
+
+describe("migrateOnly", () => {
+  test("SC18: while the home's server runs, returns 1 naming its pid and leaves yok.db unchanged with no backup", async () => {
+    const home = temp("yok-home-");
+    sdkInternal.migrateHome(home);
+    fakeRunningServer(home);
+    const before = readFileSync(join(home, "yok.db"));
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
+
+    const code = await migrateOnly(home);
+
+    expect(code).toBe(1);
+    expect(errors.mock.calls.flat()).toContain(
+      `the yok server is running (pid ${process.pid}); stop it first (yok server stop), then run yok update again`,
+    );
+    expect(readFileSync(join(home, "yok.db"))).toEqual(before);
+    expect(existsSync(join(home, "yok.db.backup"))).toBe(false);
+  });
+});
+
+describe("rollbackHint", () => {
+  test.each([
+    [
+      "npm and 0.9.0",
+      "npm",
+      "0.9.0",
+      "yok.db is unchanged. To go back to the yok you had: npm i -g @vertexcover/yok@0.9.0",
+    ],
+    [
+      "homebrew and 0.9.0",
+      "homebrew",
+      "0.9.0",
+      "yok.db is unchanged. Homebrew keeps no older yok; to go back to the yok you had: npm i -g @vertexcover/yok@0.9.0",
+    ],
+    [
+      "npm and OLD_VERSION",
+      "npm",
+      "OLD_VERSION",
+      "yok.db is unchanged. To go back to the yok you had: npm i -g @vertexcover/yok@OLD_VERSION",
+    ],
+  ] as const)(
+    "SC17: %s names the npm command that goes back to that yok",
+    (_label, manager, version, expected) => {
+      expect(rollbackHint(manager, version)).toBe(expected);
+    },
+  );
 });
 
 describe("githubToken", () => {

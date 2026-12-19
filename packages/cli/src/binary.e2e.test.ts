@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DoctorJsonSchema } from "@yok/core";
 import type { WorkflowRun } from "@yok/sdk";
-import { VERSION } from "@yok/sdk/internal";
+import { MIGRATIONS, migrateDatabase, migrateHome, schemaOf, VERSION } from "@yok/sdk/internal";
 import { chromium } from "playwright";
 import { savedEvents, savedState, seedRuns } from "./test-runs.ts";
 
@@ -85,6 +85,26 @@ export const runBinary = (
   });
   if (result.error) throw result.error;
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+};
+
+// As runBinary, but the test process keeps serving while the binary runs.
+const runBinaryAsync = async (
+  args: readonly string[],
+  opts: Readonly<{ cwd: string; env: Readonly<Record<string, string>> }>,
+) => {
+  const proc = Bun.spawn([BIN, ...args], {
+    cwd: opts.cwd,
+    env: { ...baseEnv(), FORCE_COLOR: "0", PATH: cleanPath(), ...opts.env },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [code, stdout, stderr] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  return { code, stdout, stderr };
 };
 
 const tempRepo = (files: Readonly<Record<string, string>> = {}): string => {
@@ -183,6 +203,7 @@ const registerRun = async (options: RunOptions) => {
   const repo = options.repo ?? tempRepo(files);
   if (options.repo !== undefined) writeFiles(repo, { ".gitignore": ".yok/\n", ...files });
   const home = temp("yok-home-");
+  migrateHome(home);
   await seedRuns(home, [savedRun(repo, join(repo, "alone.yaml"))]);
   const env = {
     YOK_HOME: home,
@@ -553,7 +574,9 @@ esac
     });
 
     // yok run starts the server before it is blocked, so the same home is used to stop it
-    const env = { YOK_CLAUDE_BIN: claude, YOK_HOME: temp("yok-home-") };
+    const home = temp("yok-home-");
+    migrateHome(home);
+    const env = { YOK_CLAUDE_BIN: claude, YOK_HOME: home };
     try {
       const run = runBinary(["run", "ok.yaml", "--prompt", "hi", "--no-open"], { cwd, env });
 
@@ -566,6 +589,110 @@ esac
       expect(runBinary(["server", "stop"], { cwd, env }).code).toBe(0);
     }
   }, 60_000);
+
+  describe("SC22: yok update", () => {
+    const servers: { stop: (force?: boolean) => void }[] = [];
+    afterAll(() => {
+      for (const server of servers.splice(0)) server.stop(true);
+    });
+
+    // A release list naming this version as the newest, counting the requests it gets.
+    const serveNewest = () => {
+      const asset = `yok-${process.platform}-${process.arch}`;
+      const requests: string[] = [];
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: (request) => {
+          const { origin, pathname } = new URL(request.url);
+          requests.push(pathname);
+          const assets = [asset, "checksums.txt"].map((name) => ({
+            name,
+            url: `${origin}/assets/${name}`,
+          }));
+          return Response.json([
+            { tag_name: `v${VERSION}`, draft: false, prerelease: false, assets },
+          ]);
+        },
+      });
+      servers.push(server);
+      return { url: `${server.url}releases`, requests };
+    };
+
+    // A claude that already has this version's plugin.
+    const fakeClaude = (): string => {
+      const claude = join(temp("yok-fake-claude-"), "claude");
+      const listed = JSON.stringify([
+        { id: "yok@yok", version: VERSION, scope: "user", enabled: true },
+      ]);
+      writeFileSync(claude, `#!/bin/sh\necho '${listed}'\n`);
+      chmodSync(claude, 0o755);
+      return claude;
+    };
+
+    const updateEnv = (home: string, releasesUrl: string): Record<string, string> => ({
+      YOK_HOME: home,
+      YOK_RELEASES_URL: releasesUrl,
+      GH_TOKEN: "t0k",
+      YOK_CLAUDE_BIN: fakeClaude(),
+      CLAUDE_CONFIG_DIR: temp("yok-claude-"),
+    });
+
+    test("(a) refuses while the home's server runs, and lists no release", async () => {
+      const home = temp("yok-home-");
+      migrateHome(home);
+      const health = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () => Response.json({ pid: process.pid, version: VERSION, startedAt: 1 }),
+      });
+      servers.push(health);
+      writeFileSync(join(home, "server.pid"), String(process.pid));
+      writeFileSync(join(home, "server.port"), String(health.port));
+      const releases = serveNewest();
+
+      const result = await runBinaryAsync(["update", "--agent", "claude"], {
+        cwd: home,
+        env: updateEnv(home, releases.url),
+      });
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain(
+        `the yok server is running (pid ${process.pid}); stop it first (yok server stop), then run yok update again`,
+      );
+      expect(releases.requests).toEqual([]);
+    }, 60_000);
+
+    test("(b) on the newest release with no server, exits 0 and ends with the start line", async () => {
+      const home = temp("yok-home-");
+      migrateHome(home);
+      const releases = serveNewest();
+
+      const result = await runBinaryAsync(["update", "--agent", "claude"], {
+        cwd: home,
+        env: updateEnv(home, releases.url),
+      });
+
+      expect([result.code, result.stderr]).toEqual([0, ""]);
+      expect(result.stdout.trimEnd().split("\n").at(-1)).toBe("Start the server: yok server start");
+    }, 60_000);
+
+    test("(c) from source, --migrate-only refuses, names bun run db:migrate, and leaves yok.db unchanged", () => {
+      const home = temp("yok-home-");
+      migrateDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, -1)).close();
+      const before = readFileSync(join(home, "yok.db"));
+
+      const result = spawnSync("bun", ["--no-env-file", ENTRY, "update", "--migrate-only"], {
+        encoding: "utf8",
+        env: { ...baseEnv(), YOK_HOME: home },
+      });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("from source, migrate with: bun run db:migrate");
+      expect(readFileSync(join(home, "yok.db"))).toEqual(before);
+      expect(schemaOf(join(home, "yok.db"))).toBe(MIGRATIONS.length - 1);
+    }, 60_000);
+  });
 
   test("uninstall deletes ~/.yok and leaves a YOK_HOME pointing elsewhere alone", () => {
     const user = temp("yok-user-");

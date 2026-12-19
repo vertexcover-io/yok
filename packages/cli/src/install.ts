@@ -1,14 +1,22 @@
 import { existsSync, realpathSync } from "node:fs";
-import { chmod, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { Command } from "@commander-js/extra-typings";
+import { Command, Option } from "@commander-js/extra-typings";
 import { agentBinary, uninstallPlugin, type WorkflowAgent, YOK_REPO } from "@yok/core";
 import { execWithTimeout, type Result, spawnInteractive, yokHome } from "@yok/sdk";
-import { isCompiled, processEnv, VERSION } from "@yok/sdk/internal";
+import {
+  backedUpSince,
+  backupStamps,
+  isCompiled,
+  migrateHomeWithBackup,
+  processEnv,
+  restoreHome,
+  VERSION,
+} from "@yok/sdk/internal";
 import * as z from "zod";
-import { fail, runningServer, stopServer, updateWarning } from "./client.ts";
+import { fail, runningServer, stopServer } from "./client.ts";
 import {
   agentOption,
   agentsOnPath,
@@ -57,6 +65,14 @@ export const checksumFor = (checksums: string, asset: string): string | null =>
     .find(([, name]) => name === asset)?.[0] ?? null;
 
 const DEV_UPDATE = "yok-dev is this checkout: run git pull";
+const START_SERVER = "Start the server: yok server start";
+// For the newest release already in place: the release it replaced is unknown here.
+const RELEASE_ROLLBACK_HINT =
+  'To go back to the yok you had, install its release again: gh api repos/vertexcover-io/yok/contents/install.sh -H "Accept: application/vnd.github.raw" | YOK_VERSION=vOLD_VERSION sh';
+const MIGRATE_FROM_SOURCE = "from source, migrate with: bun run db:migrate";
+
+const serverRunning = (pid: number): string =>
+  `the yok server is running (pid ${pid}); stop it first (yok server stop), then run yok update again`;
 
 export type ManagedUpdate = Readonly<{ upgrade: readonly [string, ...string[]]; binary: string }>;
 
@@ -128,6 +144,8 @@ export type UpdateTarget = Readonly<{
   releasesUrl: string;
   token: string | null;
   version: string;
+  // the yok home whose yok.db the new binary migrates
+  home: string;
 }>;
 
 type ReleaseSource = Omit<UpdateTarget, "token">;
@@ -142,7 +160,8 @@ const assetUrl = (releases: Releases, tag: string, name: string): string => {
   return url;
 };
 
-// Returns the problem, or null once the new binary is in place. Nothing is written on a mismatch.
+// Returns the problem, or null once the new binary has migrated the home and is in place. A
+// failed migration leaves the old binary and db; a failed swap puts the db back from its backup.
 const replaceBinary = async (
   target: UpdateTarget,
   releases: Releases,
@@ -158,11 +177,31 @@ const replaceBinary = async (
   if (checksumFor(checksums, asset) !== sha256(binary)) {
     return `checksum mismatch for ${asset}; the installed yok is unchanged`;
   }
-  // Renaming over the running file is safe on macOS and Linux: the process keeps its open copy.
-  const next = `${target.execPath}.new`;
+  // Beside the installed binary, so the final rename never crosses filesystems.
+  const side = join(dirname(target.execPath), ".update");
+  const next = join(side, asset);
+  await mkdir(side, { recursive: true });
   await writeFile(next, binary);
   await chmod(next, 0o755);
-  await rename(next, target.execPath);
+  const stamps = backupStamps(target.home);
+  const migrated = await spawnInteractive(next, ["update", "--migrate-only"], {
+    cwd: process.cwd(),
+    env: { YOK_HOME: target.home },
+  });
+  if (migrated !== 0) {
+    await rm(side, { recursive: true, force: true });
+    return `${tag} did not migrate yok.db; the installed yok ${target.version} and yok.db are unchanged`;
+  }
+  // Renaming over the running file is safe on macOS and Linux: the process keeps its open copy.
+  try {
+    await rename(next, target.execPath);
+  } catch (error) {
+    restoreHome(backedUpSince(stamps));
+    const message = error instanceof Error ? error.message : String(error);
+    return `could not put ${tag} at ${target.execPath} (${message}); yok.db is back as it was`;
+  } finally {
+    await rm(side, { recursive: true, force: true });
+  }
   return null;
 };
 
@@ -172,6 +211,20 @@ export type UpdateOutcome = Readonly<{ code: number; binaryReady: boolean }>;
 const failed = (message: string): UpdateOutcome => {
   console.error(message);
   return { code: 1, binaryReady: false };
+};
+
+// The migration a yok being installed runs on HOME, from yok update: never while
+// the server holds the old schema open, and both files or neither.
+export const migrateOnly = async (home: string = yokHome()): Promise<number> => {
+  const running = await runningServer(home);
+  if (running !== null) return failed(serverRunning(running.pid)).code;
+  try {
+    migrateHomeWithBackup(home);
+    return 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return failed(`yok.db was not migrated and is unchanged: ${message}`).code;
+  }
 };
 
 // Only the agents the user named go along: the new binary picks the rest, since it alone knows
@@ -207,6 +260,8 @@ export const runUpdate = async (
   // Not newer is not the same tag: a pre-release is ahead of the newest stable release.
   if (Bun.semver.order(tag.slice(1), target.version) <= 0) {
     console.log(`yok ${target.version} is up to date: the newest release is ${tag}`);
+    const migrated = await migrateOnly(target.home);
+    if (migrated !== 0) return failed(RELEASE_ROLLBACK_HINT);
   } else {
     const problem = await replaceBinary(target, releases, tag, asset);
     if (problem !== null) return failed(problem);
@@ -216,14 +271,37 @@ export const runUpdate = async (
   return { code, binaryReady: true };
 };
 
-// Runs Homebrew or npm, then the plugin install in the upgraded binary.
+// How to go back to the yok VERSION names, through the manager that installed yok.
+export const rollbackHint = (manager: PackageManager, version: string): string =>
+  manager === "npm"
+    ? `yok.db is unchanged. To go back to the yok you had: npm i -g @vertexcover/yok@${version}`
+    : `yok.db is unchanged. Homebrew keeps no older yok; to go back to the yok you had: npm i -g @vertexcover/yok@${version}`;
+
+const readVersion = (binary: string): string =>
+  Bun.spawnSync([binary, "--version"], { stdout: "pipe", stderr: "ignore" })
+    .stdout.toString()
+    .trim();
+
+// Runs Homebrew or npm, has the upgraded binary migrate HOME, then runs its plugin install. When
+// the manager had upgraded yok before this ran, this process is the new version too, so the hint
+// cannot name the old one.
 const runManagedUpdate = async (
+  manager: PackageManager,
   update: ManagedUpdate,
   named: readonly WorkflowAgent[] | undefined,
+  home: string,
 ): Promise<UpdateOutcome> => {
   const [command, ...args] = update.upgrade;
   const upgraded = await spawnInteractive(command, args, { cwd: process.cwd() });
   if (upgraded !== 0) return failed(`${update.upgrade.join(" ")} exited with ${upgraded}`);
+  const migrated = await spawnInteractive(update.binary, ["update", "--migrate-only"], {
+    cwd: process.cwd(),
+    env: { YOK_HOME: home },
+  });
+  if (migrated !== 0) {
+    const changed = readVersion(update.binary) !== VERSION;
+    return failed(rollbackHint(manager, changed ? VERSION : "OLD_VERSION"));
+  }
   return { code: await installPluginWith(update.binary, named), binaryReady: true };
 };
 
@@ -237,7 +315,8 @@ const update = async (
   const manager = installedBy(execPath);
   if (manager === null) return runUpdate({ ...source, token: githubToken() }, named, preRelease);
   const managed = managedUpdate(manager, execPath, preRelease);
-  return managed.ok ? runManagedUpdate(managed.value, named) : failed(managed.error);
+  if (!managed.ok) return failed(managed.error);
+  return runManagedUpdate(manager, managed.value, named, source.home);
 };
 
 export type UpdateRequest = Readonly<{
@@ -247,19 +326,25 @@ export type UpdateRequest = Readonly<{
   target?: ReleaseSource;
 }>;
 
-// The update command without the restart warning, which the action prints once the binary is ready.
+// The update command without the start line, which the action prints once the binary is ready.
+// The server is checked before anything else, so it never holds a db the update migrates.
 export const updateYok = async (
   { agent, preRelease, target }: UpdateRequest,
   compiled: boolean = isCompiled,
 ): Promise<UpdateOutcome> => {
   if (!compiled) return failed(DEV_UPDATE);
+  const home = target?.home ?? yokHome();
+  const running = await runningServer(home);
+  if (running !== null) return failed(serverRunning(running.pid));
   // Checked before the download, so no binary moves when there is no plugin to move with it.
   const agents = updateAgents(agent);
   if (!agents.ok) return failed(agents.error);
   const from = target ?? {
-    releasesUrl: RELEASES_URL,
+    // YOK_RELEASES_URL stands in for GitHub in tests of the compiled binary.
+    releasesUrl: processEnv().YOK_RELEASES_URL || RELEASES_URL,
     execPath: process.execPath,
     version: VERSION,
+    home,
   };
   return update(agent, preRelease, from);
 };
@@ -267,21 +352,24 @@ export const updateYok = async (
 export const updateCommand = () =>
   new Command("update")
     .description(
-      "Install the newest yok release (through Homebrew or npm if they installed it), move the plugin to it, and warn when a running server needs a restart",
+      "Install the newest yok release (through Homebrew or npm if they installed it), migrate yok.db to it, and move the plugin to it; refuses while the server runs",
     )
     .option("--pre-release", "take the newest release of any kind, not only stable")
+    .addOption(
+      new Option("--migrate-only", "migrate yok.db to this yok and nothing else").hideHelp(),
+    )
     .addOption(agentOption("claude, codex or pi; repeatable; default: every one found on PATH"))
-    .action(async ({ agent, preRelease }) => {
+    .action(async ({ agent, preRelease, migrateOnly: onlyMigrate }) => {
+      if (onlyMigrate === true) {
+        process.exitCode = isCompiled ? await migrateOnly() : failed(MIGRATE_FROM_SOURCE).code;
+        return;
+      }
       const { code, binaryReady } = await updateYok({
         agent,
         preRelease: preRelease === true,
       });
       process.exitCode = code;
-      if (!binaryReady) return;
-      // The server keeps running the binary it started from. Whatever started it restarts it:
-      // a restart from here would take a server away from systemd or the terminal that runs it.
-      const running = await runningServer();
-      if (running !== null) console.error(updateWarning(running.pid));
+      if (binaryReady && code === 0) console.log(START_SERVER);
     });
 
 // Must match the line install.sh appends to the shell's rc file.

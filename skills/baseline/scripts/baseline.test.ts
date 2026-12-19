@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigSchema, noopLogger, type RunRef, runDirOf, type State } from "@yok/sdk";
-import { createState, withStorage } from "@yok/sdk/internal";
+import { createState, migrateHome, withStorage } from "@yok/sdk/internal";
 import { type Baseline, captureBaseline } from "./baseline.ts";
 
 const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "baseline-")));
@@ -48,6 +48,7 @@ const setup = async (
 ): Promise<Setup> => {
   const root = tempDir();
   const home = tempDir();
+  migrateHome(home);
   writeFileSync(join(root, "orchestrate.config.json"), JSON.stringify({ version: 2, ...config }));
   const run = { id: "r-1", cwd: root, name: "feat-x" };
   const runDir = runDirOf(root, run.name);

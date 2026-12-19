@@ -11,7 +11,6 @@ import {
   isCurrentServer,
   runBlocked,
   shouldOpenBrowser,
-  updateWarning,
   versionWarning,
   yokClient,
 } from "./client.ts";
@@ -80,12 +79,6 @@ describe("the restart warnings", () => {
   test("a run is stopped on a server of another version, naming both versions and the restart command", () => {
     expect(runBlocked("1.2.3", "1.2.4")).toBe(
       `the yok server is on version 1.2.3 and this CLI is 1.2.4; restart the server before starting a run.\n${HINT}`,
-    );
-  });
-
-  test("after an update the running server is named by pid, with the restart command", () => {
-    expect(updateWarning(42)).toBe(
-      `warning: restart the yok server (pid 42) so it runs the installed version.\n${HINT}`,
     );
   });
 });
