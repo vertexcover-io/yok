@@ -8,9 +8,11 @@ import {
   type ITerminal,
   type LimitWaitingEvent,
   type RunRef,
+  SessionStartCalledEvent,
 } from "@yok/sdk";
 import { appendRunEvent } from "@yok/sdk/internal";
 import * as z from "zod";
+import { type HelperLaunch, logDraft, relaunchSession, waitForResume } from "./context-step.ts";
 import { spawnOrchestrateHelper } from "./stage.ts";
 
 // With no reset time to read, a retry that hits the limit again schedules the next wait.
@@ -37,6 +39,9 @@ export type AutoResumeOptions = Readonly<{
   agents: Readonly<Partial<Record<AgentType, IAgentProvider>>>;
   // the agent's terminal; undefined when the helper cannot reach it
   terminal: ITerminal | undefined;
+  // how the agent was launched, for the restart after a usage limit
+  launch: HelperLaunch;
+  home: string;
   log: ILogger;
 }>;
 
@@ -57,9 +62,14 @@ const isActivity = (event: Event): boolean =>
 const sessionActivity = (events: readonly Event[], sessionId: string): readonly Event[] =>
   events.filter((event) => isActivity(event) && sessionOf(event) === sessionId);
 
+// The session restarted on itself, as auto-resume does after a limit: no sign of progress.
+const isResumeStart = (event: Event): boolean =>
+  event.type === "hooks.session-start.called" &&
+  SessionStartCalledEvent.safeParse(event).data?.payload.source === "resume";
+
 // An API error after the agent called a tool is a new problem, not the last one coming back.
 const startsTheCountAgain = (event: Event): boolean =>
-  event.type.startsWith("hooks.") ||
+  (event.type.startsWith("hooks.") && !isResumeStart(event)) ||
   ApiErrorReachedEvent.safeParse(event).data?.payload.progressed === true;
 
 // The trailing run of this type in the session's activity; the other kind of stop neither breaks
@@ -132,8 +142,52 @@ const planErrorRetry = (
   };
 };
 
-// Started detached when an agent hits a usage limit or an API error that may pass: waits, then has
-// the agent continue in its terminal. When it cannot, it records agent.stopped so a person is told.
+// The first message of the session restarted after a usage limit. Not the --resume skill: that
+// restarts the open step from scratch, and a limit hits mid-step.
+const limitNote = (run: RunRef): string =>
+  `You were stopped by a usage limit on yok run ${run.name} and Claude was restarted. Background helpers and background shells you started are gone, and notifications they queued may be lost. Check each helper's output, restart any that did not finish, then carry on with the workflow.`;
+
+// A restart, not continue typed at the limit menu: Claude may still be busy with queued
+// notifications then, so reading its screen is fragile. The restart counts once the session's
+// SessionStart arrives. Gives back why it failed, or undefined.
+const restartAfterLimit = async (
+  options: AutoResumeOptions,
+  agent: IAgentProvider,
+  terminal: ITerminal,
+): Promise<string | undefined> => {
+  const { storage, run, sessionId, log } = options;
+  await logDraft(terminal, log);
+  const afterSeq = (await storage.runs.readEvents(run.id)).at(-1)?.seq ?? 0;
+  try {
+    await relaunchSession({ ...options, provider: agent, terminal, prompt: limitNote(run) });
+    await waitForResume({
+      runs: storage.runs,
+      runId: run.id,
+      sessionId,
+      afterSeq,
+      agent: agent.type,
+      after: "after the restart past a usage limit",
+    });
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+};
+
+// An API error leaves helpers that are still healthy, which a restart would kill, so continue is
+// typed instead.
+const continueAfterError = async (
+  agent: IAgentProvider,
+  terminal: ITerminal,
+): Promise<string | undefined> => {
+  const prompted = await agent.promptWhenReady(terminal, CONTINUE);
+  if (!prompted.ok) return prompted.error;
+  return prompted.value === "not-ready" ? "the agent was not ready for input" : undefined;
+};
+
+// Started detached when an agent hits a usage limit or an API error that may pass: waits, then
+// restarts the agent on its session after a limit, or has it continue after an error. When it
+// cannot, it records agent.stopped so a person is told.
 export const runAutoResume = async (options: AutoResumeOptions): Promise<void> => {
   const { storage, run, sessionId, eventId, terminal, log } = options;
   const activity = sessionActivity(await storage.runs.readEvents(run.id), sessionId);
@@ -166,14 +220,16 @@ export const runAutoResume = async (options: AutoResumeOptions): Promise<void> =
   const hasMovedOn = async () => movedOn(await storage.runs.readEvents(run.id), sessionId, eventId);
   if (!(await sleepUnlessMovedOn(start.now.getTime() + retry.ms, hasMovedOn)))
     return log.info({ sessionId }, "auto-resume: the session moved on");
-  const prompted = await agent.promptWhenReady(terminal, CONTINUE);
-  if (!prompted.ok || prompted.value === "not-ready") {
+  const failure = isError
+    ? await continueAfterError(agent, terminal)
+    : await restartAfterLimit(options, agent, terminal);
+  if (failure !== undefined) {
     await appendRunEvent(storage, run, stopped);
     return log.warn(
-      { sessionId, prompted },
-      "auto-resume: continue not typed; recorded agent.stopped",
+      { sessionId, failure },
+      "auto-resume: agent not resumed; recorded agent.stopped",
     );
   }
   await appendRunEvent(storage, run, { ...retry.resumed, source: "orchestrate" });
-  log.info({ sessionId }, "auto-resume: continue typed");
+  log.info({ sessionId, restarted: !isError }, "auto-resume: agent resumed");
 };

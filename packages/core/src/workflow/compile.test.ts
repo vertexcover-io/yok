@@ -1263,21 +1263,28 @@ describe("the shipped quick workflow", () => {
 describe("the shipped setup workflow", () => {
   const SETUP_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "setup.yaml");
 
-  test("SC4: compiles to one node, setup on the setup stage, with the Slack notifier off", async () => {
+  test("SC4: runs setup, then agents-md with setup's summary, with the Slack notifier off", async () => {
     const plan = await compileWorkflow(SETUP_WORKFLOW);
 
-    expect(plan.nodes).toHaveLength(1);
+    expect(plan.nodes).toHaveLength(2);
     expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
+    expect(plan.nodes[1]).toMatchObject({
+      id: "agents-md",
+      stage: { name: "agents-md" },
+      dependsOn: ["setup"],
+      input: { setup: "{{ nodes.setup.output }}" },
+    });
     expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
     expect(plan.doctor).toEqual([]);
   });
 
-  test("its Codex twin runs the same setup stage on Codex, with the Slack notifier off", async () => {
+  test("its Codex twin runs the same stages on Codex, with the Slack notifier off", async () => {
     const plan = await compileWorkflow(join(dirname(SETUP_WORKFLOW), "setup-codex.yaml"));
 
     expect(plan.agent).toBe("codex");
-    expect(plan.nodes).toHaveLength(1);
+    expect(plan.nodes).toHaveLength(2);
     expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
+    expect(plan.nodes[1]).toMatchObject({ id: "agents-md", stage: { name: "agents-md" } });
     expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
   });
 });

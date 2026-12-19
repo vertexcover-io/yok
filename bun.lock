@@ -54,7 +54,7 @@
     },
     "packages/figma-plugin": {
       "name": "@yok/figma-plugin",
-      "version": "0.0.13",
+      "version": "0.0.20",
       "dependencies": {
         "fflate": "^0.8.3",
         "zod": "^4",

@@ -2025,13 +2025,13 @@ function applyAgent({ state, reason }) {
 /* ---------- resume, retry, stop and delete ---------- */
 
 // The server refuses to relaunch a run whose session is still up, so Resume and Retry wait for the
-// agent to stop. It refuses to stop or delete a run still starting, so neither shows for one.
+// agent to stop.
 function renderRunActions() {
   const stopped = agentState === "stopped" && runStatus !== null;
   $("#resumeBtn").hidden = !(stopped && runStatus !== "completed");
   $("#retryBtn").hidden = !(stopped && runStatus === "failed");
   $("#stopBtn").hidden = !STOPPABLE_STATUSES.has(runStatus);
-  $("#deleteBtn").hidden = runStatus === null || runStatus === "starting";
+  $("#deleteBtn").hidden = runStatus === null;
 }
 
 // The message, then each failed doctor check and its fixes, as yok run prints a blocked start.
@@ -2074,7 +2074,7 @@ $("#answeredBtn").addEventListener("click", () => relaunch("retry", true));
 $("#relaunchDismiss").addEventListener("click", () => showRelaunchError(null, false));
 
 async function stopThisRun() {
-  if (!confirm(stopQuestion(runName ?? runId))) return;
+  if (!confirm(stopQuestion(runName ?? runId, runStatus))) return;
   showRelaunchError(null, false);
   $("#stopBtn").disabled = true;
   const res = await stopRunRequest(runId).catch(() => null);

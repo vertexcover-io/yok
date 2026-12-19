@@ -3,9 +3,9 @@ name: setup
 description: >
   Set a project up for yok: detect its packages and commands, write its orchestrate config, run
   every command once to prove it, ask how the team works, and loop on yok doctor until the task
-  workflow is ready, then commit the config. Runs as the only stage of the setup workflow (or
-  setup-codex, on Codex), which yok init starts; also use it for "set up yok here" or "fix my yok
-  config".
+  workflow is ready, then commit the config. Runs as the first stage of the setup workflow (or
+  setup-codex, on Codex), which yok init starts, before agents-md writes AGENTS.md; also use it for
+  "set up yok here" or "fix my yok config".
 mode: inline
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion]
 tier: deep

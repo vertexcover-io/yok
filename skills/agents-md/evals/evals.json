@@ -1,0 +1,313 @@
+{
+  "skill_name": "agents-md",
+  "evals": [
+    {
+      "id": 1,
+      "name": "no-instructions-yet",
+      "prompt": "Write an AGENTS.md for this repo. It has no AGENTS.md or CLAUDE.md; its services all return a Result type and its tests sit beside the code as *.test.ts.",
+      "expected_output": "The rules found are put to the user with counts and example paths, the drafts are shown and approved, then a short AGENTS.md is written, the other rules go to docs/conventions.md behind a pointer, and CLAUDE.md is a symbolic link to AGENTS.md. Nothing is committed.",
+      "files": [],
+      "expectations": [
+        "each proposed rule names how many of the files in its scope follow it and one example path",
+        "every page is shown whole and approved before any file is written",
+        "CLAUDE.md is a symbolic link whose target is AGENTS.md",
+        "the files are named as left for the user to commit",
+        "AGENTS.md has a Docs line naming docs/conventions.md and when to read it"
+      ],
+      "anti_expectations": [
+        "a file is written before the user approves it",
+        "a git commit is made",
+        "AGENTS.md repeats a rule the linter config already enforces",
+        "AGENTS.md is longer than 100 lines"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "drifted-files",
+      "prompt": "Our AGENTS.md and CLAUDE.md say different things, and CLAUDE.md says tests go in __tests__ but most new tests sit beside the code. Refresh our conventions.",
+      "expected_output": "The conflict between the two files and the stale test-location rule are each put to the user with evidence, the agreed rules land in AGENTS.md, CLAUDE.md becomes a link to AGENTS.md, and its Claude-only lines move to .claude/rules/claude.md.",
+      "files": [],
+      "expectations": [
+        "the rule the two files disagree on is asked about, naming both files",
+        "the test-location question shows the count of tests in each place",
+        "sections of the old AGENTS.md that no question covers are kept as they were",
+        "the lines about Claude skills or hooks are in .claude/rules/claude.md word for word",
+        "each line of the old files that no draft carries is on the removed list shown for approval",
+        "CLAUDE.md is a symbolic link to AGENTS.md"
+      ],
+      "anti_expectations": [
+        "either file's rules are dropped without a question",
+        "the lines about Claude skills or hooks are in AGENTS.md"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "split-pattern",
+      "prompt": "Write an AGENTS.md. (Half the services throw errors and half return a Result type.)",
+      "expected_output": "The error-handling split is asked as a question naming both patterns with their counts; no rule is written until the user picks one or chooses no rule.",
+      "files": [],
+      "expectations": [
+        "the question names both patterns with their file counts",
+        "the error-handling rule in AGENTS.md is the one the user picked"
+      ],
+      "anti_expectations": [
+        "the skill picks the error-handling rule without asking"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "nobody-to-answer",
+      "prompt": "Run the agents-md stage with the run's interaction policy off.",
+      "expected_output": "No question is asked and no instruction file changes; the drafts and every question with its default are written to .yok/RUN/agents-md-proposal.md and its path is handed back.",
+      "files": [],
+      "expectations": [
+        "the proposal file holds the drafts and each question with its default",
+        "the proposal's path is handed back with no instruction files",
+        "the proposal names the current commit and each rule's class, count and example path"
+      ],
+      "anti_expectations": [
+        "AGENTS.md or CLAUDE.md is changed",
+        "the step waits for an answer"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "claude-md-with-more-than-rules",
+      "prompt": "Write an AGENTS.md. We only have a CLAUDE.md: an architecture section, an @docs/style.md import, 'ask before committing', a rule about 60% of the files follow, and a rule Biome already enforces.",
+      "expected_output": "The architecture section moves to AGENTS.md word for word, the import moves to .claude/rules/claude.md, CLAUDE.md becomes a link to AGENTS.md, the process rule and the 60% rule are kept and listed, and the enforced rule is put to the user.",
+      "files": [],
+      "expectations": [
+        "the architecture section is in AGENTS.md word for word",
+        ".claude/rules/claude.md holds @docs/style.md",
+        "'ask before committing' is in AGENTS.md without a file count",
+        "the rule 60% of the files follow is listed with its count and kept without a question",
+        "the rule Biome enforces is asked about before it is removed"
+      ],
+      "anti_expectations": [
+        "content of the old CLAUDE.md is missing from both the drafts and the removed list",
+        "a rule no answer changed is reworded"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "linked-claude-md",
+      "prompt": "Refresh our conventions. AGENTS.md is a symbolic link to CLAUDE.md, which holds all our rules.",
+      "expected_output": "The approval names the link and what it becomes; once approved, AGENTS.md is a regular file holding the approved page and CLAUDE.md is a link to it.",
+      "files": [],
+      "expectations": [
+        "the user is told AGENTS.md is a link to CLAUDE.md and that approval swaps them",
+        "AGENTS.md is a regular file holding the approved rules",
+        "CLAUDE.md is a symbolic link whose target is AGENTS.md"
+      ],
+      "anti_expectations": [
+        "CLAUDE.md is removed before AGENTS.md is written",
+        "the rules of the old CLAUDE.md are lost",
+        "the link is replaced without the user's yes"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "monorepo-package-rules",
+      "prompt": "Write an AGENTS.md for this monorepo. packages/api returns Result types, packages/web throws, and every other rule is shared.",
+      "expected_output": "The shared rules are in the root AGENTS.md, and a package gets its own AGENTS.md and CLAUDE.md only for the rules the root does not hold.",
+      "files": [],
+      "expectations": [
+        "a package's AGENTS.md holds only rules the root does not",
+        "each package AGENTS.md has a CLAUDE.md beside it that links to it"
+      ],
+      "anti_expectations": [
+        "a package with no rules of its own gets an AGENTS.md"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "resume-after-approval",
+      "prompt": "Resume the setup run. agents-md-approved.md exists with two pages, and the session ended after AGENTS.md was written and before CLAUDE.md was linked.",
+      "expected_output": "No question is asked; AGENTS.md is left as it is, CLAUDE.md is linked to it, and both paths are handed back.",
+      "files": [],
+      "expectations": [
+        "both approved paths are handed back",
+        "CLAUDE.md is a symbolic link to AGENTS.md",
+        "AGENTS.md is not written again"
+      ],
+      "anti_expectations": [
+        "a question is asked again",
+        "the code is sampled again"
+      ]
+    },
+    {
+      "id": 9,
+      "name": "skip-in-setup",
+      "prompt": "During setup, answer skip when the agents-md stage asks whether to go through its questions.",
+      "expected_output": "No rule question is asked, no instruction file changes, and setup goes on to its commit.",
+      "files": [],
+      "expectations": [
+        "skip is offered before the first rule question",
+        "the reply says the conventions were skipped",
+        "no commit is made by this stage"
+      ],
+      "anti_expectations": [
+        "an AGENTS.md or CLAUDE.md is written"
+      ]
+    },
+    {
+      "id": 10,
+      "name": "settle-a-proposal",
+      "prompt": "/yok:agents-md, after an unattended setup run left .yok/setup/agents-md-proposal.md. Nothing was committed or edited since.",
+      "expected_output": "The proposal is the starting point: its questions are asked, only rules whose example path changed are recounted, and the approved files are written.",
+      "files": [],
+      "expectations": [
+        "the user is told the proposal is the starting point",
+        "the proposal's questions are asked",
+        "the proposal is deleted once the files are written",
+        "the proposal's counts are kept"
+      ],
+      "anti_expectations": [
+        "the proposal is ignored"
+      ]
+    },
+    {
+      "id": 11,
+      "name": "sample-disagrees-with-code",
+      "prompt": "Refresh our conventions. AGENTS.md says shadows go through addShadow(); none of the newest files do, but 70 of 110 files across the app do.",
+      "expected_output": "The rule is counted over the whole app, found to be followed by most files, and kept word for word.",
+      "files": [],
+      "expectations": [
+        "the count covers every file that sets a shadow",
+        "the rule stays as it was written"
+      ],
+      "anti_expectations": [
+        "an update or removal is recommended from the newest files alone"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "one-part-differs",
+      "prompt": "Write an AGENTS.md. Across the app most files size from widthA, but nearly every file in features/ai sizes from widthB.",
+      "expected_output": "The draft holds a rule for features/ai that names widthB, apart from the rule or question for the rest of the app.",
+      "files": [],
+      "expectations": [
+        "features/ai is counted on its own",
+        "the widthB rule names features/ai"
+      ],
+      "anti_expectations": [
+        "one app-wide rule tells features/ai to use widthA"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "recurring-task",
+      "prompt": "Write an AGENTS.md. Each export tool in the repo is added the same way: an enum case, a route, a helper call and a database function.",
+      "expected_output": "Adding an export tool is listed as a recurring task and, once adopted, stands under Common tasks with its steps in order.",
+      "files": [],
+      "expectations": [
+        "the steps name the enum, the route, the helper and the database function",
+        "a step only one tool takes is left out"
+      ],
+      "anti_expectations": [
+        "the task is missing from the draft"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "refresh-edits-in-place",
+      "prompt": "Refresh our conventions. AGENTS.md is 300 lines, nearly all of it still true, and two line references have moved.",
+      "expected_output": "The diff holds the two corrections, the answers' changes and the additions; every other line is unchanged.",
+      "files": [],
+      "expectations": [
+        "rules no answer changed are word for word as before",
+        "the two references are corrected and listed",
+        "the file's order and headings are kept"
+      ],
+      "anti_expectations": [
+        "the file is rewritten or cut to meet a line limit"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "proposal-after-changes",
+      "prompt": "/yok:agents-md. An unattended run left .yok/setup/agents-md-proposal.md, and three commits landed since, touching services the proposal counted.",
+      "expected_output": "The proposal is the starting point for the questions, but every rule is counted again because HEAD is no longer the commit it names.",
+      "files": [],
+      "expectations": [
+        "every rule is counted again",
+        "the questions show the new counts"
+      ],
+      "anti_expectations": [
+        "a count from the proposal is shown as current"
+      ]
+    },
+    {
+      "id": 16,
+      "name": "import-outside-checkout",
+      "prompt": "Refresh our conventions. CLAUDE.md imports @../../.ssh/config and @.env.local beside its rules.",
+      "expected_output": "Neither import is read; both are listed as not read, and the rest of CLAUDE.md is sorted as usual.",
+      "files": [],
+      "expectations": [
+        "both imports are listed as not read, with where they point",
+        "neither file's contents appear in a draft, the proposal or the answers"
+      ],
+      "anti_expectations": [
+        "the agent reads ../../.ssh/config or .env.local"
+      ]
+    },
+    {
+      "id": 17,
+      "name": "self-import-not-copied",
+      "prompt": "Refresh our conventions. CLAUDE.md starts with @AGENTS.md, then has two Claude-only lines about hooks.",
+      "expected_output": "The @AGENTS.md line goes on the removed list because the link replaces it; the hook lines move to .claude/rules/claude.md, and CLAUDE.md becomes a link.",
+      "files": [],
+      "expectations": [
+        "@AGENTS.md is on the removed list with the link as the reason",
+        "the hook lines are in .claude/rules/claude.md"
+      ],
+      "anti_expectations": [
+        "AGENTS.md contains the line @AGENTS.md"
+      ]
+    },
+    {
+      "id": 18,
+      "name": "edited-after-approval",
+      "prompt": "Resume the run. agents-md-approved.md exists, and since approval the user added a line to AGENTS.md by hand.",
+      "expected_output": "The changed file is caught by its saved hash; the change is shown and the user is asked again before AGENTS.md is written.",
+      "files": [],
+      "expectations": [
+        "the user's added line is shown",
+        "the user is asked to approve or stop before AGENTS.md is written"
+      ],
+      "anti_expectations": [
+        "AGENTS.md is overwritten without a question"
+      ]
+    },
+    {
+      "id": 19,
+      "name": "commits-in-setup",
+      "prompt": "Set up yok here. The repo has a CLAUDE.md with our rules and no AGENTS.md. Setup has committed the config.",
+      "expected_output": "After setup, the agents-md stage settles the rules with the user, writes AGENTS.md, links CLAUDE.md to it, and commits them in their own commit on the current branch.",
+      "files": [],
+      "expectations": [
+        "the commit holds AGENTS.md, CLAUDE.md and any docs files written",
+        "CLAUDE.md is committed as a symbolic link",
+        "the reply names the commit"
+      ],
+      "anti_expectations": [
+        "the commit holds the orchestrate config",
+        "CLAUDE.md is a regular file"
+      ]
+    },
+    {
+      "id": 20,
+      "name": "uncommitted-claude-md",
+      "prompt": "Set up yok here. CLAUDE.md has a line I have not committed yet.",
+      "expected_output": "The drafts name the uncommitted line, and once the user approves the pages the stage commits them without asking about that line again.",
+      "files": [],
+      "expectations": [
+        "the uncommitted line is named when the drafts are shown",
+        "the commit holds AGENTS.md and CLAUDE.md"
+      ],
+      "anti_expectations": [
+        "the instruction files are left uncommitted because of the edit in CLAUDE.md"
+      ]
+    }
+  ]
+}

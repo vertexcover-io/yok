@@ -3003,6 +3003,23 @@ describe("stop and delete in a browser", () => {
     expect(await env.storage.runs.findRun("r2")).toBeUndefined();
   }, 30000);
 
+  test("starting run r3, whose agent session has not opened, shows Stop and Delete, and Delete removes it and lands on the runs list", async () => {
+    const env = await start([{ id: "r3", name: null }], []);
+    await page.goto(`${env.origin}/runs/r3`);
+    await until("!document.querySelector('#deleteBtn').hidden", 10_000);
+    expect(await shown("stopBtn")).toBe(true);
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.click("#deleteBtn");
+
+    await page.waitForURL(`${env.origin}/`);
+    expect(env.requests.filter((r) => r.includes("/runs/r3/") || r.endsWith("/runs/r3"))).toEqual([
+      "POST /api/runs/r3/stop",
+      "DELETE /api/runs/r3",
+    ]);
+    expect(await env.storage.runs.findRun("r3")).toBeUndefined();
+  }, 30000);
+
   test("SC9708 (b): a refused Stop shows the server's message in the page's error bar", async () => {
     const env = await start([{ id: "r1", name: "demo" }], ["r1"]);
     await page.route("**/api/runs/r1/stop", (route) => route.fulfill(refusal("demo")));
@@ -3049,7 +3066,7 @@ describe("stop and delete in a browser", () => {
       r1: await acts("r1"),
       r2: await acts("r2"),
       r3: await acts("r3"),
-    }).toEqual({ r1: ["stop", "delete"], r2: ["delete"], r3: [] });
+    }).toEqual({ r1: ["stop", "delete"], r2: ["delete"], r3: ["stop", "delete"] });
 
     // O23
     await clickAct("r1", "delete");
@@ -3065,6 +3082,15 @@ describe("stop and delete in a browser", () => {
     await clickAct("r2", "delete");
     await until(`!${item("r2")}`, 10_000);
     expect(await env.storage.runs.findRun("r2")).toBeUndefined();
+
+    // r3 is still starting with no agent session: stop has nothing to stop, so the delete goes on
+    await clickAct("r3", "delete");
+    await until(`!${item("r3")}`, 10_000);
+    expect(env.requests.filter((r) => r.includes("/runs/r3"))).toEqual([
+      "POST /api/runs/r3/stop",
+      "DELETE /api/runs/r3",
+    ]);
+    expect(await env.storage.runs.findRun("r3")).toBeUndefined();
 
     // O28
     await clickAct("r4", "delete");

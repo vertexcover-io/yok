@@ -170,7 +170,7 @@ type LaunchReply = Readonly<{
 }>;
 export type LaunchError = Readonly<{
   status: 400 | 409 | 422 | 502;
-  code: "bad-request" | "conflict" | "agent-failed" | "git-failed";
+  code: "bad-request" | "conflict" | "not-found" | "agent-failed" | "git-failed";
   message: string;
   details?: JsonValue;
 }>;
@@ -299,7 +299,18 @@ export const launchRun = async (
   }
 
   const { terminalName, terminal } = launched.value;
-  await deps.storage.runs.setTerminal(id, terminalName);
+  // Found and written in one step, so a delete can't land between the check and the write.
+  if (!(await deps.storage.runs.setTerminal(id, terminalName))) {
+    const killed = await terminal.kill();
+    if (!killed.ok) {
+      runLog.error(
+        { terminalName, err: String(killed.error) },
+        "agent window left open: its run was deleted while it was starting",
+      );
+    }
+    runLog.info({ terminalName }, "run not started: it was deleted while its agent was starting");
+    return refused(409, "not-found", `run ${id} was deleted while its agent was starting`);
+  }
   const run = (await deps.storage.runs.findRun(id)) ?? { ...pending, cwd, terminal: terminalName };
   runLog.info({ workflow, cwd, agent, terminalName }, "run started");
   return {
@@ -683,12 +694,6 @@ const removeRun = async (
   if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
   if (await holdsCheckout(deps.storage, run, deps.host)) {
     const named = run.name ?? id;
-    if (run.terminal === null) {
-      return conflict(
-        c,
-        `run ${named} is still going and has not started its agent session yet; try again in a minute, then stop it`,
-      );
-    }
     return conflict(c, `run ${named} is still going; stop it first with yok stop ${named}`);
   }
   await deleteRun(deps.storage, run, deps.host, deps.sessions);
@@ -701,9 +706,10 @@ const stopRun = async (c: Context<{ Variables: Vars }>, deps: RunDeps, id: strin
   const run = await deps.storage.runs.findRun(id);
   if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
   if (run.terminal === null) {
+    const named = run.name ?? id;
     return conflict(
       c,
-      `run ${run.name ?? id} has not started its agent session yet; nothing to stop`,
+      `run ${named} has not started its agent session yet; nothing to stop, delete it with yok rm ${named}`,
     );
   }
   // A run with no name never reached yok orchestrate init, so it has no state.
