@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { notifierHooks } from "@yok/core";
+import { processEnv } from "@yok/sdk/internal";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import * as z from "zod";
@@ -23,7 +24,7 @@ export type SlackHookDeps = DispatchDeps &
 // ~/.yok/.env first, then the process environment: a deploy delivers the keys through the unit's
 // EnvironmentFile, and a hand-run server has them in .env.
 const slackKey = (home: string, key: string): string | undefined =>
-  readHomeEnv(home)[key] ?? process.env[key];
+  readHomeEnv(home)[key] ?? processEnv()[key];
 
 // Slack signs every request: v0= and the hex HMAC-SHA256 of "v0:TIMESTAMP:BODY" under the
 // app's signing secret.
