@@ -1,11 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CheckContext, ITerminal, ITerminalHost, Result, RunRequest } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
 import { installedPiPluginArgs, piArgs, piPluginRoot, piProvider, readPiScreen } from "./pi.ts";
+
+afterEach(() => mock.restore());
 
 const screen = (name: string): string =>
   readFileSync(join(import.meta.dir, "fixtures", `pi-screen-${name}.txt`), "utf8");
@@ -36,16 +39,23 @@ describe("piArgs", () => {
 
 describe("piPluginRoot", () => {
   test("testing-1: a release build, with no source checkout, takes yok's pi plugin from this version's folder in pi's cache", () => {
-    const env = { PI_CODING_AGENT_DIR: "/pi-agent" };
-    expect(piPluginRoot(env, undefined)).toBe(`/pi-agent/plugins/cache/yok/yok/${VERSION}`);
-    expect(piPluginRoot(env, "/repo")).toBe("/repo");
+    spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      PI_CODING_AGENT_DIR: "/pi-agent",
+    });
+    expect(piPluginRoot(undefined)).toBe(`/pi-agent/plugins/cache/yok/yok/${VERSION}`);
+    expect(piPluginRoot("/repo")).toBe("/repo");
   });
 });
 
 describe("installedPiPluginArgs", () => {
   test("defects-1: a release yok pi gets yok's extension and skills from this version's cache folder only once that folder holds the extension", () => {
     const agentDir = mkdtempSync(join(tmpdir(), "yok-pi-agent-"));
-    const root = piPluginRoot({ PI_CODING_AGENT_DIR: agentDir }, undefined);
+    spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      PI_CODING_AGENT_DIR: agentDir,
+    });
+    const root = piPluginRoot(undefined);
     expect(installedPiPluginArgs(root)).toBeUndefined();
 
     mkdirSync(join(root, "pi"), { recursive: true });

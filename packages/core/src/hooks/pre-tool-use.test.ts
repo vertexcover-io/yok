@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import {
   type ToolUse,
   type ToolVerdict,
 } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { appendRunEvent, memoryStorage } from "@yok/sdk/internal";
 import {
   bashAntipatterns,
@@ -50,6 +51,8 @@ describe("databaseFileOf", () => {
 
 const NOW = "2026-09-26T10:00:00Z";
 
+afterEach(() => mock.restore());
+
 // Run r-1 in a temp repo, owned by claude session s1: named feat-x with no state, or, given a
 // state, named and started with it as init leaves it.
 const setUp = async (state?: (runDir: string, cwd: string) => State) => {
@@ -76,7 +79,12 @@ const setUp = async (state?: (runDir: string, cwd: string) => State) => {
     const claimed = await storage.runs.initRun("r-1", "feat-x", state(runDir, cwd));
     if (!claimed.ok) throw new Error(claimed.error);
   }
-  const deps = { storage, env: { YOK_RUN_ID: "r-1", YOK_HOME: home }, log: noopLogger };
+  spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    YOK_RUN_ID: "r-1",
+    YOK_HOME: home,
+  });
+  const deps = { storage, log: noopLogger };
   const events = () => storage.runs.readEvents("r-1");
   return { cwd, home, runDir, deps, events };
 };
@@ -660,11 +668,7 @@ describe("a question in a run", () => {
 });
 
 describe("bashAntipatterns", () => {
-  const deps = {
-    env: {},
-    log: noopLogger,
-    storage: memoryStorage(),
-  };
+  const deps = { log: noopLogger, storage: memoryStorage() };
   const run = (command: string) => bashAntipatterns.run(use(tmpdir(), shell(command)), deps);
 
   test("SC19 — the vendored script keeps its license and upstream pointer", async () => {

@@ -579,7 +579,7 @@ const runExtract = async (values: Values, rest: readonly string[]): Promise<Resu
   }
   const shared = { out: values.out, zone: values.tz, gateTime: values["gate-time"] };
   if (values.run) {
-    const run = await requireRun({ name: values.run, env: process.env, cwd: process.cwd() });
+    const run = await requireRun({ name: values.run, cwd: process.cwd() });
     if (!run.ok) return run;
     return extractRun({
       ...shared,

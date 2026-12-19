@@ -26,7 +26,7 @@ import {
   type Samskara,
   warn,
 } from "@yok/sdk";
-import { checkSqliteVersion, sqliteVersion } from "@yok/sdk/internal";
+import { checkSqliteVersion, processEnv, sqliteVersion } from "@yok/sdk/internal";
 import * as z from "zod";
 import { findMissingNotifierKeys } from "./notifier.ts";
 import { pickNotifier } from "./notifier-subscriber.ts";
@@ -164,7 +164,7 @@ const checkNotifier = async (
   const notifier = pickNotifier(workflowNotifier, configNotifier);
   if (notifier?.enabled !== true) return ok("off");
   if (!env.ok) return fail(env.error);
-  const missing = findMissingNotifierKeys({ ...process.env, ...env.value });
+  const missing = findMissingNotifierKeys({ ...processEnv(), ...env.value });
   if (missing.length === 0) return ok(`${notifier.type} on`);
   return fail(`${notifier.type} on, but ${missing.join(" and ")} not set`);
 };
@@ -436,7 +436,7 @@ const runDeclared = async (
 ): Promise<Outcome> => {
   if (check === "env") {
     if (!env.ok) return fail(env.error);
-    return (env.value[key] ?? process.env[key]) ? ok("set") : fail("missing");
+    return (env.value[key] ?? processEnv()[key]) ? ok("set") : fail("missing");
   }
   if (check === "binary") {
     const path = Bun.which(key);

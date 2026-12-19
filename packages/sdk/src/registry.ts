@@ -16,15 +16,14 @@ import {
   devCheckout,
   isCompiled,
   isDanglingLink,
+  processEnv,
   removeDeadFolders,
   shortHash,
 } from "./process.ts";
 
 // The release binary and yok-dev never share a home, so they never share a server.
-export const yokHome = (
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  compiled: boolean = isCompiled,
-): string => env.YOK_HOME ?? join(homedir(), compiled ? ".yok" : ".yok-dev");
+export const yokHome = (compiled: boolean = isCompiled): string =>
+  processEnv().YOK_HOME ?? join(homedir(), compiled ? ".yok" : ".yok-dev");
 
 const PLUGIN_PARTS = [".claude-plugin", "skills", "pi"] as const;
 

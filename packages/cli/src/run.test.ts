@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import * as sdkInternal from "@yok/sdk/internal";
 import {
   followUps,
   printWarnings,
@@ -43,7 +44,13 @@ describe("followUps", () => {
 });
 
 describe("runPick", () => {
-  test.each<[string, Parameters<typeof runPick>, ReturnType<typeof runPick>]>([
+  type PickCase = [
+    name: string | undefined,
+    flags: Parameters<typeof runPick>[1],
+    env: Readonly<Record<string, string>>,
+    remote: boolean,
+  ];
+  test.each<[string, PickCase, ReturnType<typeof runPick>]>([
     [
       "--run-id r-1 wins over a name",
       ["demo", { runId: "r-1" }, {}, true],
@@ -86,8 +93,10 @@ describe("runPick", () => {
       [undefined, {}, { YOK_RUN_ID: "" }, false],
       { ok: true, value: null },
     ],
-  ])("SC1 (SC7111): %s", (_label, args, expected) => {
-    expect(runPick(...args)).toEqual(expected);
+  ])("SC1 (SC7111): %s", (_label, [name, flags, env, remote], expected) => {
+    const spy = spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
+    expect(runPick(name, flags, remote)).toEqual(expected);
+    spy.mockRestore();
   });
 });
 

@@ -349,7 +349,7 @@ export const claudeProvider = ({
         run: checkBinary(binary),
       },
       pluginCheck("claude", binary, VERSION),
-      claudeConfigCheck(process.env),
+      claudeConfigCheck(),
     ],
     launch,
     relaunch,

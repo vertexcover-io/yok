@@ -23,6 +23,7 @@ import {
   foldModelSwitch,
   isRunLive,
   type ModelSwitch,
+  processEnv,
 } from "@yok/sdk/internal";
 import * as z from "zod";
 import { stopTerminal } from "../agents/common.ts";
@@ -56,7 +57,7 @@ export const finishedBySession = (events: readonly Event[], sessionId: string): 
 const closeRunTerminal = async (run: RunRef, agent: AgentType, deps: HookDeps): Promise<void> => {
   const terminalName = (await deps.storage.runs.findRun(run.id))?.terminal ?? null;
   if (terminalName === null) return;
-  await stopTerminal(agent, yokTerminalHost(deps.env, deps.log).find(terminalName), deps.log);
+  await stopTerminal(agent, yokTerminalHost(deps.log).find(terminalName), deps.log);
 };
 
 export const DEFAULT_STOP_MAX_BLOCKS = 1;
@@ -143,8 +144,8 @@ const touchedRunSinceLastPrompt = (
     .some((entry) => entry.kind === "command" && ORCHESTRATE.test(entry.command));
 };
 
-const maxBlocksOf = (env: HookDeps["env"]): number => {
-  const maxBlocks = Number(env.YOK_STOP_MAX_BLOCKS);
+const maxBlocksOf = (): number => {
+  const maxBlocks = Number(processEnv().YOK_STOP_MAX_BLOCKS);
   return Number.isInteger(maxBlocks) && maxBlocks > 0 ? maxBlocks : DEFAULT_STOP_MAX_BLOCKS;
 };
 
@@ -387,7 +388,7 @@ export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<Hoo
       state,
       touchedRun,
       progressSinceCheck: progressSince(events, seq) || workedSince(events, seq, toolCalls),
-      maxBlocks: maxBlocksOf(deps.env),
+      maxBlocks: maxBlocksOf(),
       waitingOnBackground: input.waitingOnBackground,
       pendingSwitch: foldModelSwitch(events, state.tiers).pending,
     };

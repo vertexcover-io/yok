@@ -13,6 +13,7 @@ import {
   humanMessages,
   loadRecords,
   parseTime,
+  processEnv,
   type Rec,
   type Result,
   readRunEvents,
@@ -116,11 +117,10 @@ const pick = async (argv: readonly string[]): Promise<Result<string>> => {
   });
   const projectsDir =
     values.projects ??
-    join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
+    join(processEnv().CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
   const run = await requireRun({
     name: values.run,
     id: values["run-id"],
-    env: process.env,
     cwd: process.cwd(),
   });
   if (!run.ok) return { ok: false, error: `learn works only in a yok run: ${run.error}` };

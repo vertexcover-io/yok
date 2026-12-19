@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -27,6 +27,7 @@ import {
   SubscriberRefSchema,
   type WorkflowRun,
 } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { appendRunEvent, memoryStorage, openStorage } from "@yok/sdk/internal";
 import corePackage from "../package.json";
 import { agentAdapters, agentProvider } from "./agents/index.ts";
@@ -43,6 +44,7 @@ import {
 } from "./runs.ts";
 import { DEMO_STAGES, writeStages } from "./workflow/test-stages.ts";
 
+afterEach(() => mock.restore());
 const makeRun = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
   id: "r-1",
   project: "repo",
@@ -193,7 +195,8 @@ describe("initializeRun", () => {
       undefined,
     ],
   ])("SC916: the thread init stores from a session env holds %s", (_case, env, expected) => {
-    expect(notifyThreadFromEnv(env)).toEqual(expected);
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
+    expect(notifyThreadFromEnv()).toEqual(expected);
   });
 
   test("SC19 (regression): init without notifyThread stores no thread event and leaves state.notification unset", async () => {
@@ -860,7 +863,14 @@ const privateTmux = () => {
   tmux(socket, "new-session", "-d", "-s", "old-name", "sleep", "60");
   const path = tmux(socket, "display-message", "-p", "#{socket_path}");
   const pane = tmux(socket, "list-panes", "-a", "-F", "#{pane_id}");
-  return { socket, terminal: currentTerminal({ TMUX: `${path},1,0`, TMUX_PANE: pane }) };
+  const spy = spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    TMUX: `${path},1,0`,
+    TMUX_PANE: pane,
+  });
+  const terminal = currentTerminal();
+  spy.mockRestore();
+  return { socket, terminal };
 };
 
 describe("terminal naming", () => {
@@ -967,7 +977,6 @@ describe("terminal naming", () => {
     const provider = agentProvider({
       agent,
       host: {} as ITerminalHost,
-      env: {},
       log: noopLogger,
     });
     const { run, init } = await savedRun({ sessions: [{ agent, sessionId: "s1" }] });

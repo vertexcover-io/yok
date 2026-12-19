@@ -135,7 +135,6 @@ export type GitHostDeps = Readonly<{
   exec?: Exec;
   fetch?: Fetch;
   home?: string;
-  env?: Readonly<Record<string, string | undefined>>;
   storage?: IStorage;
 }>;
 
@@ -949,7 +948,7 @@ const bitbucketAccess = async (cwd: string, deps: GitHostDeps): Promise<Bitbucke
 // Inside a run ($YOK_RUN_ID) the config the run started with, else the checkout's.
 const hostConfig = async (cwd: string, deps: GitHostDeps): Promise<Config> => {
   const storage = deps.storage === undefined ? {} : { storage: deps.storage };
-  const run = unwrap(await pickRun({ ...storage, env: deps.env ?? process.env, cwd }));
+  const run = unwrap(await pickRun({ ...storage, cwd }));
   if (run !== undefined) return unwrap(await loadRunConfig(run, deps.storage)).config;
   const folder = await findConfigRoot(cwd);
   return unwrap(await loadConfigOrDefault(folder.ok ? folder.value : cwd));

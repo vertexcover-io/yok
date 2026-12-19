@@ -10,7 +10,7 @@ import {
   WorkflowAgentSchema,
 } from "@yok/core";
 import { execWithTimeout, type Result } from "@yok/sdk";
-import { isCompiled, VERSION } from "@yok/sdk/internal";
+import { isCompiled, processEnv, VERSION } from "@yok/sdk/internal";
 import { fail } from "./client.ts";
 
 // The custom parser replaces the one `.choices()` installs, so it validates the value itself.
@@ -32,21 +32,18 @@ export const agentOption = (description: string) =>
 
 const DEV_PLUGIN = "yok-dev loads the plugin from this checkout: start Claude with yok-dev claude";
 
-type Env = Readonly<Record<string, string | undefined>>;
-
 // An agent counts as installed when its CLI is on PATH.
-export const agentsOnPath = (env: Env): readonly WorkflowAgent[] =>
+export const agentsOnPath = (): readonly WorkflowAgent[] =>
   WorkflowAgentSchema.options.filter(
-    (agent) => Bun.which(agentBinary(agent, env), { PATH: env.PATH ?? "" }) !== null,
+    (agent) => Bun.which(agentBinary(agent), { PATH: processEnv().PATH ?? "" }) !== null,
   );
 
 // No agent to move would leave the new binary without a matching plugin, so nothing runs.
 export const updateAgents = (
   named: readonly WorkflowAgent[] | undefined,
-  env: Env,
 ): Result<readonly WorkflowAgent[]> => {
   if (named !== undefined) return { ok: true, value: named };
-  const found = agentsOnPath(env);
+  const found = agentsOnPath();
   if (found.length > 0) return { ok: true, value: found };
   return {
     ok: false,
@@ -55,8 +52,8 @@ export const updateAgents = (
 };
 
 // installPlugin also throws: on a timeout, or on agent output it cannot parse.
-const tryInstall = async (agent: WorkflowAgent, env: Env): Promise<Result<string, string>> => {
-  const binary = agentBinary(agent, env);
+const tryInstall = async (agent: WorkflowAgent): Promise<Result<string, string>> => {
+  const binary = agentBinary(agent);
   try {
     return await installPlugin(agent, binary, VERSION, execWithTimeout(120_000), process.cwd());
   } catch (error) {
@@ -67,8 +64,8 @@ const tryInstall = async (agent: WorkflowAgent, env: Env): Promise<Result<string
 
 // Every agent is tried, so one broken agent does not keep the others on the old plugin. Each agent
 // writes only its own config, so they run at once; results print in the order named.
-export const installAll = async (agents: readonly WorkflowAgent[], env: Env): Promise<number> => {
-  const results = await Promise.all(agents.map((agent) => tryInstall(agent, env)));
+export const installAll = async (agents: readonly WorkflowAgent[]): Promise<number> => {
+  const results = await Promise.all(agents.map((agent) => tryInstall(agent)));
   for (const result of results) {
     if (result.ok) console.log(result.value);
     else console.error(result.error);
@@ -84,8 +81,8 @@ export const installAll = async (agents: readonly WorkflowAgent[], env: Env): Pr
 };
 
 // Runs start Claude in panes nobody watches, so its one-time dialogs are answered at install.
-const answerDialogs = async (env: Env): Promise<void> => {
-  const answered = await answerClaudeDialogs({ ...process.env, ...env });
+const answerDialogs = async (): Promise<void> => {
+  const answered = await answerClaudeDialogs();
   if (!answered.ok) console.error(`Claude's first-run dialogs stay unanswered: ${answered.error}`);
 };
 
@@ -93,15 +90,14 @@ const answerDialogs = async (env: Env): Promise<void> => {
 // binary without an agent is still a working install.
 export const installPlugins = async (
   named: readonly WorkflowAgent[] | undefined,
-  env: Env,
 ): Promise<number> => {
-  const agents = named ?? agentsOnPath(env);
+  const agents = named ?? agentsOnPath();
   if (agents.length === 0) {
     console.log("No claude, codex or pi found. Install one, then run: yok plugin install");
     return 0;
   }
-  if (agents.includes("claude")) await answerDialogs(env);
-  return installAll(agents, env);
+  if (agents.includes("claude")) await answerDialogs();
+  return installAll(agents);
 };
 
 export type PackageManager = "homebrew" | "npm";
@@ -131,6 +127,6 @@ export const pluginCommand = () =>
       .action(async ({ agent }) => {
         if (!isCompiled) return fail(DEV_PLUGIN);
         await writeRemoteShortcut(realpathSync(process.execPath));
-        process.exitCode = await installPlugins(agent, process.env);
+        process.exitCode = await installPlugins(agent);
       }),
   );

@@ -56,6 +56,7 @@ import {
   foldModelSwitch,
   isRunLive,
   nodePath,
+  processEnv,
   type StepOutcome,
   type StepReport,
   syncState,
@@ -130,10 +131,12 @@ type NotifyThread = Readonly<{ threadId: string; channel?: string; user?: string
 // The Slack thread a run started from chat replies in. The server hands it to the run's first
 // session as YOK_SLACK_THREAD, with the thread's channel and the requester laid over SLACK_CHANNEL_ID
 // and SLACK_MEMBER_ID; init keeps all three in the run's events, which every later session reads.
-export const notifyThreadFromEnv = (
-  env: Readonly<Record<string, string | undefined>>,
-): NotifyThread | undefined => {
-  const { YOK_SLACK_THREAD: threadId, SLACK_CHANNEL_ID: channel, SLACK_MEMBER_ID: user } = env;
+export const notifyThreadFromEnv = (): NotifyThread | undefined => {
+  const {
+    YOK_SLACK_THREAD: threadId,
+    SLACK_CHANNEL_ID: channel,
+    SLACK_MEMBER_ID: user,
+  } = processEnv();
   if (!threadId) return undefined;
   return { threadId, ...(channel ? { channel } : {}), ...(user ? { user } : {}) };
 };

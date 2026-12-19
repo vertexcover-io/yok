@@ -95,8 +95,8 @@ const folderRefusal = (call: ToolCall, base: PathBase): Refusal | undefined => {
 // Refuses a call that writes, moves or deletes yok's database.
 export const recordGuard: PreToolUseHandler = {
   name: "record-guard",
-  run: async (use, deps) => {
-    const base = { cwd: use.cwd, home: homedir(), yokHome: yokHome(deps.env) };
+  run: async (use) => {
+    const base = { cwd: use.cwd, home: homedir(), yokHome: yokHome() };
     const refusal = fileRefusal(use.call, base) ?? folderRefusal(use.call, base);
     return refusal === undefined ? ALLOW : { kind: "deny", ...refusal };
   },

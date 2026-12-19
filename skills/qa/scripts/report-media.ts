@@ -733,11 +733,21 @@ function backgroundMain(recording: string): number {
     console.error("ffmpeg is not on PATH — the recording keeps its size");
     return 2;
   }
-  // BUN_BE_BUN makes the compiled yok binary run the script as bun would.
+  // BUN_BE_BUN makes the compiled yok binary run the script as bun would. env sets it for the
+  // child alone: this script imports nothing of yok's, since the child runs it as plain bun.
   const child = spawn(
-    "nice",
-    ["-n", "10", process.execPath, fileURLToPath(import.meta.url), "--shrink", recording],
-    { detached: true, stdio: "ignore", env: { ...process.env, BUN_BE_BUN: "1" } },
+    "env",
+    [
+      "BUN_BE_BUN=1",
+      "nice",
+      "-n",
+      "10",
+      process.execPath,
+      fileURLToPath(import.meta.url),
+      "--shrink",
+      recording,
+    ],
+    { detached: true, stdio: "ignore" },
   );
   child.unref();
   console.log(`shrinking ${basename(recording)} in the background`);

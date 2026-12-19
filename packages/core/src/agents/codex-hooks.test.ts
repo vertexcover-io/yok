@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGit, noopLogger, readState, runDirOf, type SavedPolicies } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { memoryStorage } from "@yok/sdk/internal";
 import { questionGuard, recordGuard } from "../hooks/pre-tool-use.ts";
 import { continueWorkflow } from "../hooks/stop.ts";
@@ -12,11 +13,16 @@ import { claudeAdapter } from "./claude-hooks.ts";
 import { codexAdapter, readCodexTranscript } from "./codex-hooks.ts";
 import { agentAdapters } from "./index.ts";
 
-const deps = {
-  storage: memoryStorage(),
-  env: { YOK_RUN_ID: "r-1", YOK_HOME: "/home/u/.yok" },
-  log: noopLogger,
-};
+beforeEach(() => {
+  spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    YOK_RUN_ID: "r-1",
+    YOK_HOME: "/home/u/.yok",
+  });
+});
+afterEach(() => mock.restore());
+
+const deps = { storage: memoryStorage(), log: noopLogger };
 
 const line = (type: string, payload: unknown): string =>
   JSON.stringify({ timestamp: "2026-01-01T00:00:00Z", type, payload });
@@ -69,7 +75,7 @@ const openAgentRun = async (policies?: SavedPolicies, agent: "codex" | "claude" 
   const opened = await nextStep(storage, run, agentAdapters);
   if (!opened.ok) throw new Error(opened.error);
   const runDir = runDirOf(cwd, "feat-x");
-  const deps = { storage, env: { YOK_RUN_ID: "r-1" }, log: noopLogger };
+  const deps = { storage, log: noopLogger };
   const events = () => storage.runs.readEvents("r-1");
   return { run, runDir, deps, events };
 };

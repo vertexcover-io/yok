@@ -40,8 +40,7 @@ export const PI_QUESTION_TOOL = "ask_user_question";
 // The yok plugin root: devPluginDir's folder linking to the repo in a dev run, the clone
 // `yok plugin install --agent pi` made for this version in a release. pi gets its extension and
 // every skill under skills/ at launch.
-export const piPluginRoot = (env: NodeJS.ProcessEnv, devDir: string | undefined): string =>
-  devDir ?? piPluginDir(env, VERSION);
+export const piPluginRoot = (devDir: string | undefined): string => devDir ?? piPluginDir(VERSION);
 
 // pi's thinking levels are the same words yok's Effort uses (low, medium, high, max), so the
 // effort passes straight through as --thinking.
@@ -72,7 +71,7 @@ export const installedPiPluginArgs = (pluginDir: string): string[] | undefined =
 const PI_RUN_PACKAGES = ["npm:pi-subagents", "npm:@juicesharp/rpiv-ask-user-question"];
 
 export const piArgs = (options: PiArgOptions): string[] => {
-  const pluginDir = options.pluginDir ?? piPluginRoot(process.env, devPluginDir());
+  const pluginDir = options.pluginDir ?? piPluginRoot(devPluginDir());
   return [
     // An unattended pane has no one to answer pi's project-trust prompt.
     "--approve",
@@ -298,7 +297,7 @@ export const piProvider = ({
       fix: [PI_UPDATE],
       run: (context) => checkPi(binary, context),
     },
-    piPluginCheck(piPluginDir(process.env, VERSION), VERSION),
+    piPluginCheck(piPluginDir(VERSION), VERSION),
   ];
 
   return {

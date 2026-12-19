@@ -1,10 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { noopLogger, runDirOf } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { memoryStorage, type RunDraft } from "@yok/sdk/internal";
 import { linkSession } from "./session-start.ts";
+
+afterEach(() => mock.restore());
 
 const setup = async (name: string | null) => {
   const home = mkdtempSync(join(tmpdir(), "yok-session-start-"));
@@ -27,7 +30,12 @@ const setup = async (name: string | null) => {
   await storage.projects.add("repo", { path: cwd, addedBy: { channel: "cli" }, addedAt });
   await storage.runs.addRun(run);
   if (name !== null) mkdirSync(runDirOf(cwd, name), { recursive: true });
-  const deps = { storage, env: { YOK_RUN_ID: "r-1", YOK_HOME: home }, log: noopLogger };
+  spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    YOK_RUN_ID: "r-1",
+    YOK_HOME: home,
+  });
+  const deps = { storage, log: noopLogger };
   return { storage, deps, events: () => storage.runs.readEvents("r-1") };
 };
 

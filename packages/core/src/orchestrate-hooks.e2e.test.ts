@@ -390,6 +390,39 @@ describe("SC26: orchestrate hook pre-tool-use", () => {
     expect(state).not.toHaveProperty("blocker");
   });
 
+  test("SC5: outside a run, record-guard still denies rm of yok.db and stop allows, with no yok.db created in the yok home", () => {
+    const run = { repo: tempDir(), home: tempDir() };
+
+    const denied = orchestrate(
+      run.repo,
+      run.home,
+      ["hook", "pre-tool-use", "--agent", "claude", "--handler", "record-guard"],
+      {},
+      JSON.stringify({
+        session_id: "s1",
+        tool_name: "Bash",
+        tool_input: { command: `rm ${run.home}/yok.db` },
+        cwd: run.repo,
+      }),
+    );
+    const stopped = orchestrate(
+      run.repo,
+      run.home,
+      ["hook", "stop", "--agent", "claude", "--handler", "continue-workflow"],
+      {},
+      JSON.stringify({ session_id: "s1", stop_hook_active: false }),
+    );
+
+    expect(JSON.parse(denied.stdout).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: expect.stringContaining(
+        "Change a run only through `yok orchestrate`",
+      ),
+    });
+    expect(stopped).toMatchObject({ code: 0, stdout: "" });
+    expect(existsSync(join(run.home, "yok.db"))).toBe(false);
+  });
+
   test("an unknown handler prints nothing, so no agent is ever trapped", async () => {
     const run = await openNodeRun();
 

@@ -1,8 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as sdkInternal from "@yok/sdk/internal";
 import type { Exec } from "./check.ts";
 import { execWithTimeout } from "./process.ts";
 import {
@@ -1368,6 +1376,20 @@ describe("opening an existing pull request", () => {
 });
 
 describe("which config picks the host", () => {
+  afterEach(() => mock.restore());
+
+  test("SC4: outside a run, openGitHost picks the checkout's GitHub config and creates no yok.db in the yok home", async () => {
+    const repo = makeRepo("gitHost: github\n");
+    const home = tempDir();
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, YOK_HOME: home });
+    const exec = async () => ({ code: 0, stdout: "", stderr: "" });
+
+    const host = await openGitHost(repo, { exec });
+
+    expect(host.ok && host.value.name).toBe("github");
+    expect(existsSync(join(home, "yok.db"))).toBe(false);
+  });
+
   test("inside a run, the config the run started with picks the host, not the checkout's", async () => {
     const { repo, home } = bitbucketRepo();
     writeFileSync(join(repo, "orchestrate.config.yaml"), "version: 2\n");
@@ -1402,8 +1424,9 @@ describe("which config picks the host", () => {
     const claimed = await storage.runs.initRun("r-1", "feat-x", state);
     if (!claimed.ok) throw new Error(claimed.error);
 
-    const outside = await openGitHost(repo, { home, storage, env: {} });
-    const inside = await openGitHost(repo, { home, storage, env: { YOK_RUN_ID: "r-1" } });
+    const outside = await openGitHost(repo, { home, storage });
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, YOK_RUN_ID: "r-1" });
+    const inside = await openGitHost(repo, { home, storage });
     expect(outside.ok && outside.value.name).toBe("github");
     expect(inside.ok && inside.value.name).toBe("bitbucket");
   });

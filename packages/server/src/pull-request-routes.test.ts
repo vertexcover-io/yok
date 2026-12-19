@@ -881,7 +881,7 @@ describe("posting to GitHub", () => {
         envs.push(env);
         if (options.hostName === "bitbucket")
           return { ok: true, value: fakePullRequests([], "bitbucket") };
-        return openGitHost(dir, { exec, env: {} });
+        return openGitHost(dir, { exec });
       },
       gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
       gated: options.gated,
