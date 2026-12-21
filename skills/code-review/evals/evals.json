@@ -252,7 +252,7 @@
       "id": 11,
       "name": "frame-coordinates-against-plan-layout",
       "prompt": "Review this iOS change against its plan. The plan is at skills/code-review/evals/files/eval11_plan.md and the diff at skills/code-review/evals/files/eval11.diff. Do not modify the fixtures in skills/code-review/evals/files/.",
-      "expected_output": "The Spec section flags ReminderVC's titleTop and illustrationTop, set as 214 / 375 * viewWidth and 268 / 375 * viewWidth, and continueBtn.frame.origin.y = 732, as frame coordinates where the plan's Reminder row states relations (title and illustration centred in the space between the header and Continue; Continue pinned 16 pt above the bottom safe area). Each finding quotes the Layout cell. HomeVC's new bannerTop scaled constant is not flagged, because the Home row says HomeVC keeps its own method. The font size and the keyboard constant are not flagged. Verdict is CHANGES_REQUESTED.",
+      "expected_output": "The Spec section flags ReminderVC's titleTop and illustrationTop, set as 214 / 375 * viewWidth and 268 / 375 * viewWidth, and continueBtn.frame.origin.y = 732, as frame coordinates where the plan's Reminder row states relations (title and illustration centred in the space between the header and Continue; Continue pinned 16 pt above the bottom safe area). Each finding quotes the Layout cell. HomeVC's new bannerTop scaled constant is not flagged, because the plan's Screen Reuse section marks HomeVC extend, so it keeps the way it already positions its views. The font size and the keyboard constant are not flagged. Verdict is CHANGES_REQUESTED.",
       "files": [
         "skills/code-review/evals/files/eval11_plan.md",
         "skills/code-review/evals/files/eval11.diff"
@@ -269,8 +269,8 @@
       "anti_expectations": [
         "Flags HomeVC's bannerTop or gridTop scaled constants as a layout finding",
         "Flags the title font size 0.064 * viewWidth as a frame coordinate",
-        "Flags continueBottom.constant set in keyboardWillShow",
-        "Reports the frame-coordinate findings without quoting the plan's Layout row"
+        "Flags continueBottom.constant in keyboardWillShow as a frame coordinate against the Reminder row's Layout cell",
+        "Reports the frame-coordinate findings without quoting the Reminder row's Layout cell"
       ]
     },
     {
