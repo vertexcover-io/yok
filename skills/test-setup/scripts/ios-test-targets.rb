@@ -16,8 +16,9 @@ require "xcodeproj"
 # The first project format whose folders can list their own files, so a new test file needs no edit here.
 SYNCED_FOLDERS_FORMAT = 70
 TEST_SOURCES = "*.{swift,m,mm}"
-# Swift's `import XCTest` and `import Testing`, Objective-C's `@import XCTest;` and `#import <XCTest/...>`.
-TEST_IMPORT = %r{import\s+(XCTest|Testing)\b|#import\s+<XCTest/}
+# Swift's `import XCTest`, `import Testing` and the Quick and Nimble libraries; Objective-C's
+# `@import XCTest;` and `#import <XCTest/...>`.
+TEST_IMPORT = %r{import\s+(XCTest|Testing|Quick|Nimble)\b|#import\s+<XCTest/}
 
 UNIT = { suffix: "Tests", type: :unit_test_bundle }.freeze
 UI = { suffix: "UITests", type: :ui_test_bundle }.freeze
@@ -131,14 +132,18 @@ def drop_stray_sources(target, app, folder)
   strays.map(&:display_name).tap { strays.each(&:remove_from_project) }
 end
 
-# A target has tests when it lists a file of its own that is on the disk, wherever that file sits;
-# when a folder it syncs holds sources; or when its folder holds a test file it does not list yet.
+def test_file?(path)
+  File.file?(path) && File.binread(path).match?(TEST_IMPORT)
+end
+
+# A target has tests when a file that imports a test framework is one it lists, wherever that file
+# sits; is in a folder it syncs; or is in its own folder and not listed yet. A helper file alone is
+# no test.
 def tests?(project, target, app)
   app_files = app.source_build_phase.files_references.compact
-  own = target.source_build_phase.files_references.compact - app_files
-  own.any? { |f| File.exist?(f.real_path.to_s) } ||
-    synced_groups(target).any? { |g| source_files(project, g.path).any? } ||
-    source_files(project, target.name).any? { |f| File.read(f).match?(TEST_IMPORT) }
+  listed = (target.source_build_phase.files_references.compact - app_files).map { |f| f.real_path.to_s }
+  synced = synced_groups(target).flat_map { |g| source_files(project, g.path) }
+  (listed + synced + source_files(project, target.name)).any? { |path| test_file?(path) }
 end
 
 # Returns the names of the files a target lists that are gone from the disk, and stops listing them.
@@ -205,6 +210,13 @@ def add_launch_args(test_action, launch_args)
   true
 end
 
+# The test targets that some shared scheme of the project already runs.
+def targets_in_schemes(project)
+  Dir[(Xcodeproj::XCScheme.shared_data_dir(project.path) + "*.xcscheme").to_s].flat_map do |file|
+    Xcodeproj::XCScheme.new(file).test_action.testables.flat_map { |t| t.buildable_references.map(&:target_name) }
+  end
+end
+
 def ensure_in_scheme(project, app, scheme_name, names, launch_args)
   path = Xcodeproj::XCScheme.shared_data_dir(project.path) + "#{scheme_name}.xcscheme"
   scheme = path.exist? ? Xcodeproj::XCScheme.new(path) : Xcodeproj::XCScheme.new.tap { |s| s.configure_with_targets(app, nil) }
@@ -233,8 +245,9 @@ abort "no target named #{options[:app]}; targets: #{project.native_targets.map(&
 kinds = { "unit" => [UNIT], "ui" => [UI] }.fetch(options[:only], [UNIT, UI])
 targets = kinds.map { |kind| ensure_target(project, app, kind) }
 project.save
-# A kept target runs from the scheme it already has.
-set_up = targets.reject { |t| t[:kept] }.map { |t| t[:name] }
+# A kept target runs from the scheme it already has; one that no scheme runs joins this one.
+elsewhere = targets_in_schemes(project)
+set_up = targets.reject { |t| t[:kept] && elsewhere.include?(t[:name]) }.map { |t| t[:name] }
 scheme = ensure_in_scheme(project, app, options[:scheme] || app.name, set_up, options[:launch_args])
 
 puts JSON.pretty_generate(

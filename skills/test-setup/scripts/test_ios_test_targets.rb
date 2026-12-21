@@ -185,6 +185,53 @@ class IosTestTargetsTest < Minitest::Test
     end
   end
 
+  def test_a_target_that_lists_only_a_helper_file_is_repaired
+    in_project do |project, _app, path|
+      dead = project.new_target(:unit_test_bundle, "ShopTests", :ios, "15.0", nil, :swift)
+      File.write(File.join(File.dirname(path), "TestSupport.swift"), "import Foundation\n")
+      dead.add_file_references([project.main_group.new_file("TestSupport.swift")])
+      project.save
+      assert_equal "repaired", run_script(path, "--only", "unit")["targets"].first["state"]
+      assert_equal "$(BUILT_PRODUCTS_DIR)/Shop.app/Shop", settings(path, "ShopTests")["TEST_HOST"]
+      assert_equal ["TestSupport.swift"], files_of(path, "ShopTests")
+    end
+  end
+
+  def scheme_tests(path, name)
+    Xcodeproj::XCScheme.new(File.join(path, "xcshareddata", "xcschemes", "#{name}.xcscheme"))
+                       .test_action.testables.map { |t| t.buildable_references.first.target_name }
+  end
+
+  def with_working_target
+    in_project do |project, app, path|
+      live = project.new_target(:unit_test_bundle, "ShopTests", :ios, "15.0", nil, :swift)
+      Dir.mkdir(File.join(File.dirname(path), "ShopTests"))
+      File.write(File.join(File.dirname(path), "ShopTests", "CartTests.swift"), "import XCTest\n")
+      project.save
+      yield project, app, path, live
+    end
+  end
+
+  def test_a_working_target_no_scheme_runs_joins_the_apps_scheme
+    with_working_target do |_project, _app, path, _live|
+      run_script(path, "--only", "unit")
+      assert_equal ["ShopTests"], scheme_tests(path, "Shop")
+    end
+  end
+
+  def test_a_working_target_with_a_scheme_of_its_own_stays_out_of_the_apps
+    with_working_target do |project, app, path, live|
+      own = Xcodeproj::XCScheme.new
+      own.add_test_target(live)
+      own.save_as(path, "ShopTests", true)
+      app_scheme = Xcodeproj::XCScheme.new
+      app_scheme.configure_with_targets(app, nil)
+      app_scheme.save_as(path, "Shop", true)
+      run_script(path, "--only", "unit")
+      assert_empty scheme_tests(path, "Shop")
+    end
+  end
+
   def test_an_old_project_format_lists_each_test_file
     in_project(format: 54) do |project, _app, path|
       project.save

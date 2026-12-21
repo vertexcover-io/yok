@@ -105,10 +105,16 @@ tests, and do not prove that the app starts.
            yield url
        finally:
            process.terminate()
-           process.wait(timeout=10)
+           try:
+               process.wait(timeout=10)
+           except subprocess.TimeoutExpired:
+               process.kill()
+               process.wait()
    ```
 
-   Use the project's own start command, and a route that answers without signing in.
+   Use the project's own start command, and a route that answers without signing in. When that
+   command starts children of its own, such as a reloader or workers, pass `start_new_session=True` and
+   stop the group with `os.killpg`.
 3. A database the app needs is made for the run: a temporary SQLite file, or a container started by the
    same fixture. Never the one in `.env`.
 4. Command: `pytest tests/e2e`.

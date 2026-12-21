@@ -79,7 +79,8 @@ tests are written with XCTest whichever unit framework was picked: Swift Testing
    It creates `APPTests` and `APPUITests`, or repairs targets that are declared but have no tests: it
    drops app files left in them, replaces a missing `Info.plist`, and adds both to the scheme. It points
    the unit tests at the app and its Pods, so `Podfile` and `Pods/` stay as they are. A target that has
-   tests stays as it is, hosted or not. Running it again changes nothing.
+   tests stays as it is, hosted or not; when no shared scheme runs it, it joins the app's scheme.
+   Running it again changes nothing.
 5. **Read its report:** `module` is the name to import, `removedSources` the leftovers it dropped. With
    `syncedFolders: true`, a test file put in the target's folder joins the target by itself. With
    `false`, run the script again after adding or deleting a test file.
@@ -132,8 +133,9 @@ the Python that comes with Xcode's tools. On an older Xcode, call `xcodebuild te
 the hand-back that a run of zero tests passes.
 
 Add this function to the script that already builds the app, with that script's own workspace, scheme,
-build folder, signing flags and simulator in place of the names in capitals. A project with no such
-script gets a new `scripts/test.sh` that holds it:
+build folder, signing flags and simulator in place of the names in capitals, and call it from that
+script's commands. A project with no such script gets a new executable `scripts/test.sh` that holds
+all of this:
 
 ```bash
 # test [FILE] runs the unit tests, e2e [FILE] the UI tests. A FILE in the UI tests' folder runs there.
@@ -144,9 +146,15 @@ run_tests() {
     -workspace WORKSPACE -scheme SCHEME -configuration Debug -derivedDataPath BUILD_FOLDER \
     -destination "platform=iOS Simulator,name=SIMULATOR"
 }
+
+case "${1:-}" in
+  test) run_tests APPTests "${2:-}" ;;
+  e2e) run_tests APPUITests "${2:-}" ;;
+  *) echo "usage: $0 test|e2e [FILE]" >&2; exit 2 ;;
+esac
 ```
 
-- Unit: `run_tests APPTests`. One file: `run_tests APPTests FILE`. E2e: `run_tests APPUITests`.
+- Unit: `scripts/test.sh test`. One file: `scripts/test.sh test {FILE}`. E2e: `scripts/test.sh e2e`.
 - **One file, one type of the same name.** The one-file command selects tests by type name.
 - The deadline covers the build too. Set `DEADLINE_SECONDS` to about three times a run that starts from
   a clean build, and set the package's `timeoutSeconds` above it.
