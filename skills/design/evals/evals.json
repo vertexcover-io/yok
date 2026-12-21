@@ -70,6 +70,21 @@
         "Lists more than 3 decisions or pads Risks with a checklist",
         "Writes 'None' or 'N/A' under a section header instead of dropping the section"
       ]
+    },
+    {
+      "id": 5,
+      "name": "sizes-line-from-config-devices",
+      "prompt": "design this: a new onboarding screen for the iOS app, drawn in the Figma export at .yok/onboarding/artifacts/design/ (one 375x812 frame). orchestrate.config.yaml has environments.entries.ios.devices: [iPhone 17 Pro, iPhone SE (3rd generation), iPad Air 11-inch (M3)].",
+      "expected_output": "design.md's Screens block opens with the Fidelity line, then a Sizes line naming the three devices from environments.entries.ios.devices and citing the config, so the build is held to all three and not only the frame's 375 pt width.",
+      "files": [],
+      "expectations": [
+        "The Screens block has a Sizes: line directly after the Fidelity: line.",
+        "The Sizes line names iPhone 17 Pro, iPhone SE (3rd generation) and iPad Air 11-inch (M3), and cites orchestrate.config.yaml."
+      ],
+      "anti_expectations": [
+        "Names only the frame's 375 pt width as the size the build must match",
+        "Adds an Unsure line about sizes although the config lists devices"
+      ]
     }
   ]
 }

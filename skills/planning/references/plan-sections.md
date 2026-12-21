@@ -39,6 +39,7 @@ stage's `done` fails.
 | scenario ids | tdd | the format in `test-scenarios.md`, unique across the whole plan |
 | the `## Design Frames` heading | implement, qa | exact text |
 | the `## Design Frames` table's `Screen`, `File`, `Width` and `Route` columns | qa, `done` | exact text |
+| the `## Design Frames` table's `Layout` column | implement, code-review | exact text |
 | the `## Screen Reuse` heading | code-review | exact text |
 | the `## Test Matrix` heading and its `Outcome`, `Type` and `Home` columns | `done` | exact text |
 | the `ID` and `Expected` columns of a `## Test Scenarios` table | `done` | exact text |
@@ -178,20 +179,27 @@ and reads a section with no such line as `exact`. Where the project's `AGENTS.md
 names a design fidelity, that value wins over design.md's: copy the project's value and cite it.
 
 **Then one row per frame of the design export**, each once, in a table with the columns `Screen`,
-`File`, `Width` and `Route`. The frames come from `design/INDEX.md`, or from the export's own frame
-list (`spec.yaml`, `manifest.json`) when there is no index; a frame of a state or a sheet is a row
+`File`, `Width`, `Layout` and `Route`. The frames come from `design/INDEX.md`, or from the export's
+own frame list (`spec.yaml`, `manifest.json`) when there is no index; a frame of a state or a sheet is a row
 like any other. This table is the one frame list: qa and its checker capture every built row and nothing
 else, so a frame with no row is one nobody checks. The plan page shows every frame as a card under
 this section.
 
-| Screen | File | Width | Route |
-|---|---|---|---|
-| Offer, yearly plan | design/screens/012.png | 375 | Launch with the offer screen opened directly, by the launch option AGENTS.md documents, as a free user; tap the Yearly plan. |
-| Offer, purchase sheet | design/screens/013.png | 375 | The row above, then tap Continue: the sheet opens over the offer. |
-| Offer, permission prompt | design/screens/014.png — not built: the device draws it | 375 | The row above, then tap Enable. |
+| Screen | File | Width | Layout | Route |
+|---|---|---|---|---|
+| Offer, yearly plan | design/screens/012.png | 375 | Close pinned to the top-left safe area; the title and the plan list stacked under it, centred; the plan list takes the spare height; Continue pinned to the bottom safe area, full width less the margins. | Launch with the offer screen opened directly, by the launch option AGENTS.md documents, as a free user; tap the Yearly plan. |
+| Offer, purchase sheet | design/screens/013.png | 375 | Guess: sheet pinned to the bottom edge, its height from its content; price and terms stacked; Buy pinned to the sheet's bottom. | The row above, then tap Continue: the sheet opens over the offer. |
+| Offer, permission prompt | design/screens/014.png — not built: the device draws it | 375 | | The row above, then tap Enable. |
 
 **A built row fills every cell.** `done` rejects one with no `Screen`, `Width` or `Route`; a row marked
 not built needs only its `File` and `Route`. When the export gives no width, read it from the picture.
+
+**`Layout` says how the screen holds at every size, as relations.** What is pinned and to what,
+what is centred, what stacks under what, and which one region takes the spare height on a taller
+screen. Read it from the export's `constraints`, `layoutMode` and `layoutSizing*` where they are set;
+where they are not, read it off the picture and open the cell with `Guess:`. Never a coordinate or a
+frame offset: the frame is one example of the layout at one width, and the step builds the
+relations. `done` does not check this cell; a row not built leaves it empty.
 
 **`Route` says how to reach the state the frame draws, in words.** It gives the launch options the
 project documents for opening a screen or state directly, read from the project's `AGENTS.md` and

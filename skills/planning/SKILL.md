@@ -62,6 +62,10 @@ When the design leaves a detail open, choose it yourself and write the choice in
 anything hard to undo, ask the user and record the answer in plan.md's `## Decisions`. Code
 that disproves the design is step 3's.
 
+**Name a frame by its screen.** A question, or an option in one, that points at a frame names it by
+its screen name in `design/INDEX.md` (or the export's frame list), never by its Figma node id: the
+user knows the screens, not the ids.
+
 **Never assume.** State a claim about the code only after you read the code, the user confirmed
 it, or you recorded it in `## Assumptions`. The same holds for what a screen shows: a size,
 colour, spacing, wording or behaviour you chose with no frame, spec rule or design line behind it
@@ -191,8 +195,8 @@ These rules bind every step:
 These rules bind the scenarios:
 
 - **Take every `ask:` outcome to the user** before step 5, with what the plan does today and the
-  choice you recommend. On the answer, give the outcome its home, or drop it when the answer
-  removes it, and record the answer in plan.md's `## Decisions`.
+  choice you recommend, naming any frame by its screen. On the answer, give the outcome its home,
+  or drop it when the answer removes it, and record the answer in plan.md's `## Decisions`.
 - **Write every `deploy:` outcome into `## Acceptance`** as a check a person can run.
 
 **Done when:** every phase file and `plan.md` exist, every file a step edits was opened, every

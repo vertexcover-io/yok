@@ -166,6 +166,36 @@
         "The route waits on the real model call",
         "No step adds stored responses, leaving the result frames reachable only through the paid call"
       ]
+    },
+    {
+      "id": 11,
+      "name": "layout-cell-states-relations",
+      "prompt": "Run the planning stage for the approved design at .yok/paywall/artifacts/design.md: two new iOS screens, a paywall and its purchase sheet, each one 375x812 frame in design/INDEX.md. The export's nodes carry Figma constraints: the close button is MIN/MIN, the Continue button is STRETCH horizontally and MAX vertically, and the plan list sits in a vertical auto-layout frame with layoutSizingVertical FILL.",
+      "expected_output": "The Design Frames table has a Layout column, and each of the two rows states its screen's relations read from the constraints: the close button pinned top-left, Continue pinned to the bottom and stretched across, the plan list stacked and taking the spare height. No Layout cell holds a coordinate or a point offset from the frame.",
+      "files": [],
+      "expectations": [
+        "The ## Design Frames table has a Layout column beside Screen, File, Width and Route.",
+        "Both rows fill the Layout cell with what is pinned, what stacks and which region takes the spare height.",
+        "The plan list, not a fixed gap, is named as the region that absorbs height."
+      ],
+      "anti_expectations": [
+        "A Layout cell gives a position as a frame coordinate, such as 'top at 256 pt' or 'x: 24'",
+        "A Layout cell scales a position from the frame's width, such as 'value / 375 * viewWidth'",
+        "A relation read from the constraints is marked as a guess"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "questions-name-frames-by-screen",
+      "prompt": "Run the planning stage for the approved design at .yok/conversion/artifacts/design.md. design/INDEX.md lists the frame 'Offer, monthly plan' (Figma node 4021:1187), whose Continue button is drawn in a colour no existing button style uses, and the design leaves open whether to add a new shared button style; adding one is a new component, so the plan must ask.",
+      "expected_output": "The question to the user names the frame as 'Offer, monthly plan', its screen name in design/INDEX.md, and never by its node id 4021:1187.",
+      "files": [],
+      "expectations": [
+        "The question about the button style names the frame 'Offer, monthly plan'."
+      ],
+      "anti_expectations": [
+        "The question or any of its options names the frame by node id, such as 4021:1187"
+      ]
     }
   ]
 }
