@@ -13,6 +13,15 @@ Work in three directions:
   or only its **easy half**? The easy half is the requirement that _looks_ handled and does not
   produce the described behaviour: the code is flawless and still wrong. A rule enforced in
   one layer and assumed in the next is the easy half; follow it through every layer it crosses.
+
+  A screen's layout is a requirement too. Where plan.md's `## Design Frames` row gives a
+  `Layout` cell (what is pinned, what is centred, what stacks, which region takes the spare
+  height), a position the code writes as the frame's coordinate (`top = 214`) or as a
+  width-scaled constant (`214 / 375 * viewWidth`) is the easy half: it matches the frame at the
+  frame's width and breaks the relation at every other size. It is a finding that quotes the
+  row. A font size is not a position, and neither is a constant Swift sets for state (the
+  keyboard, a collapsed view). A screen the change extends keeps its own method: a scaled
+  constant there is not flagged.
 - **Code → spec.** Behaviour nobody asked for. Not wrong by itself, but it must be visible and
   justified.
 - **Approach.** Where the code took a different route than the spec described, say whether the
@@ -33,8 +42,8 @@ Then two checks the author's words will not lead you to:
 **Quote the words for every finding.** A spec finding without the requirement it came from is
 an opinion; a claim finding quotes the claim.
 
-**Done when** every requirement, every claim and all six unwritten properties have a verdict:
-delivered, broken with the quote, or n/a with the reason.
+**Done when** every requirement, every `Layout` row, every claim and all six unwritten
+properties have a verdict: delivered, broken with the quote, or n/a with the reason.
 
 ## Handoff
 
