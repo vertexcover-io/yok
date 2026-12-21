@@ -107,7 +107,7 @@ the most recently changed, half spread over its main feature folders. When one c
 of the files, take the newest by the dates in their headers, or by the newest features. Look for
 rules in these areas, each where the package has it:
 
-- **Layout:** where source, tests, fixtures and generated code live; how test files are named.
+- **Files:** where source, tests, fixtures and generated code live; how test files are named.
 - **Types and data:** strictness settings; where outside data is validated and with what.
 - **Errors:** thrown, returned as a result type, or logged; what a caller is handed.
 - **Naming and modules:** file, type and function naming; import style, aliases, barrel files.
@@ -154,7 +154,8 @@ position their views takes no class: a document's rule on it and the habit the c
 to step 3's Layout question.
 
 **Done when:** every rule and candidate kept has a class, and each one but the process rules has a
-count, its scope and one example path. A recurring task has the examples it was read from.
+count, its scope and one example path. A recurring task has the examples it was read from. For an
+app, how its screens position their views has a count and one example path for each method.
 
 ## Step 3 — Settle the open rules with the user
 
@@ -189,8 +190,9 @@ is web, iOS or Android, also ask:
 - **Layout:** how new screens place their views: by relations (pins to edges and safe areas,
   centring, stacks, proportional sizes), or the method the project's screens use now. The
   default: the current `## Layout` section, else by relations. When step 2 found screens that
-  position views with constants scaled by the screen's width, show that habit in this question as
-  a finding, with its count and one example path. It never becomes a rule on its own count.
+  position views another way, such as with constants scaled by the screen's width, show each such
+  habit in this question as a finding, with its count and one example path. It never becomes a
+  rule on its own count.
 - **Launch options and test modes:** confirm each one step 2 found, and ask for any the user knows
   that the code does not show.
 
@@ -202,7 +204,7 @@ every app question; or the user skipped or stopped.
 **A project with instructions:** start from its current `AGENTS.md`, or its `CLAUDE.md` when that is
 the only one, and edit it in place. A rule that was agreed, kept or a process rule stays word for
 word. Change the rules whose answer changed them, make the corrections from step 1, and put each
-addition where the layout below places it. Then move in the rules and kept content of the other
+addition where the order below places it. Then move in the rules and kept content of the other
 `CLAUDE.md` files, word for word.
 
 **A project with none:** draft each file from the answers, as below.
@@ -220,9 +222,10 @@ addition where the layout below places it. Then move in the rules and kept conte
   6. `## Layout`: from the Layout answer, for new screens. By relations: position views only by
      relations, in the files the project lays screens out in; name the one region per screen that
      absorbs extra height, such as a scroll view or a spacer; let text size itself; keep numbers
-     for gaps, paddings, radii, icons and fonts; set a constraint's value in code only for state,
-     such as the keyboard. Add that a screen being extended keeps the method it uses, naming that
-     method with its example path. For the existing method: one line naming it, with that path.
+     for gaps, paddings, radii, icons and fonts; change a position in code only for state, such as
+     the keyboard. When step 3 showed screens placed another way, add that a screen being
+     extended keeps the method it uses, naming that method with step 3's example path. For the
+     existing method: one line naming it, with its example path.
   7. `## Launch options and test modes`: how to open each screen or state directly.
   8. `## Learnings and decisions`: one pointer line each to `docs/learnings/index.md`, `docs/adr/`
      and every file a `CLAUDE.md` imports.

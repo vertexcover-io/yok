@@ -320,7 +320,8 @@
         "a Layout question is asked, offering by relations or the project's existing method",
         "the scaled-constant habit is shown with its count and an example path",
         "the draft has a ## Layout section that follows the answer",
-        "the 8 pt tolerance is on the removed list"
+        "the 8 pt tolerance is on the removed list",
+        "the value / 375 * viewWidth rule is on the removed list"
       ],
       "anti_expectations": [
         "the draft keeps a point, percent or font-size limit",
