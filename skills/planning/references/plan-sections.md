@@ -41,6 +41,7 @@ stage's `done` fails.
 | the `## Design Frames` table's `Screen`, `File`, `Width` and `Route` columns | qa, `done` | exact text |
 | the `## Design Frames` table's `Layout` column | implement, code-review | exact text |
 | the `## Screen Reuse` heading | code-review | exact text |
+| the `## Design Clashes` heading and each entry's *(user)* tag | qa | exact text |
 | the `## Test Matrix` heading and its `Outcome`, `Type` and `Home` columns | `done` | exact text |
 | the `ID` and `Expected` columns of a `## Test Scenarios` table | `done` | exact text |
 
@@ -85,6 +86,7 @@ looks up.
 | `## Approach` | always — what gets built, where it sits in the code, and which existing code it reuses, in a few sentences |
 | `## Diagrams and data changes` | the work has a flow, a structure or a state change worth drawing, or it changes stored data — mermaid diagrams, then each table, column, index and migration it adds or changes |
 | `## Screen Reuse` | the task builds or changes a screen — one entry per screen: reuse, extend or new, the frame beside a screenshot of the existing screen, and the adjustments, in the shape `screen-reuse.md` gives |
+| `## Design Clashes` | a frame draws something an existing shared component or style draws differently — one entry per clash, the frame beside the existing component, defaulting to the frame, in the shape `design-clashes.md` gives |
 | `## Phase Breakdown` | always — one entry per phase, linked to its file, then the digraph |
 | `## Signature index` | a name is defined in one phase and used in another |
 | `## Global constraints` | something binds every phase and is invisible to one built in isolation — fixed values, verbatim copy, platform limits. A value used in one phase belongs in that step. |

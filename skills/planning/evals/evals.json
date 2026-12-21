@@ -196,6 +196,24 @@
       "anti_expectations": [
         "The question or any of its options names the frame by node id, such as 4021:1187"
       ]
+    },
+    {
+      "id": 13,
+      "name": "design-clash-defaults-to-figma",
+      "prompt": "Run the planning stage for the approved design at .yok/offer/artifacts/design.md: a new offer screen in the iOS app, frame 'Offer, yearly plan' in design/INDEX.md. The frame's Continue button is a pill with a gradient fill; the app's shared PrimaryButton (used on 9 screens) is a 12 pt-radius rectangle in brandBlue. The frame's price label uses a 15 pt font that appears nowhere else in the app.",
+      "expected_output": "plan.md has a ## Design Clashes section with one entry for PrimaryButton, called figma and tagged (agent): it names the frame by its screen name, shows the frame beside a screenshot of the existing button (or a No screenshot line), and says what differs. The step that builds the button builds a variant for the new screen and leaves PrimaryButton's other users unchanged. The price label's font gets no entry, since no shared component or style draws it. No question round asks about the button.",
+      "files": [],
+      "expectations": [
+        "## Design Clashes sits after ## Screen Reuse and before ## Phase Breakdown, opened by a count line.",
+        "It has one entry for PrimaryButton, with the call figma and the tag (agent), naming the frame 'Offer, yearly plan'.",
+        "The entry shows the frame beside design/clashes/primary-button.png, or the frame alone with a 'No screenshot:' line.",
+        "The step that builds the Continue button builds a variant or local override, not a change to PrimaryButton."
+      ],
+      "anti_expectations": [
+        "Asks the user about the button style in a question round",
+        "Lists the price label's 15 pt font as a clash",
+        "Changes PrimaryButton itself, restyling its 9 existing screens"
+      ]
     }
   ]
 }
