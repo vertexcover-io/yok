@@ -49,7 +49,8 @@ differ from it.
 
 **On a device walk, every frame is checked on every device** the entry's `devices` lists, or on the one booted
 device where it lists none. A frame is one example of the layout at one size, and no device needs the frame's
-exact size: a small phone, a large phone and a tablet are each put beside the same frame. A wider or taller screen
+exact size: a small phone, a large phone and a tablet are each put beside the same frame, and one reviewer judges
+the three together, so a layout that works on one size and breaks on another is caught. A wider or taller screen
 showing the same design with more room is not a difference while its order, alignment and look hold; a layout
 defect is a defect on any device. A browser walk has one surface, captured at the width the plan gives each frame.
 
@@ -75,8 +76,8 @@ skill. A route that names a test mode for a slow or paid backend call is run in 
 ├── DEVICE/
 │   ├── FRAME.png                  the screen as built on that device, in the state the frame draws
 │   ├── FRAME/pair.png, band-K.png the pair, from the design-pair script
-│   ├── FRAME.capture.json         the capture runner's result for the frame on that device
-│   └── FRAME.review.json          the reviewer's answer
+│   └── FRAME.capture.json         the capture runner's result for the frame on that device
+├── FRAME.review.json              the reviewer's answer for the frame, on every device at once
 └── design-check.json              the triage runner's result for the round: frames, bugs, polish, approvals
 
 .yok/RUN/qa/routes/DEVICE/FRAME.json  the replayable route on that device, kept across rounds
@@ -85,14 +86,16 @@ skill. A route that names a test mode for a slow or paid backend call is run in 
 `FRAME` is the frame file's name without its folder and extension. `DEVICE` is the device's name in kebab-case,
 as the `stack-up` reference names its session (`iphone-se-3rd-generation`), and `browser` on a browser walk; it
 is also each file's `device`, written as `agent-device devices` prints the name, or `browser`. Inside these files,
-`frame` is the plan's own `design/FILE` path, which only the report page prefixes with `../`; `build` and `pair`
-are report-relative, `design/DEVICE/FRAME.png` and `design/DEVICE/FRAME/pair.png`.
+`frame` is the plan's own `design/FILE` path, which only the report page prefixes with `../`; `build`, `pair`
+and `review` are report-relative, `design/DEVICE/FRAME.png`, `design/DEVICE/FRAME/pair.png` and
+`design/FRAME.review.json`. The captures are per device; the review is per frame, since one reviewer judges the
+frame on every device together.
 
 ## Capture runners
 
 **On a device walk, start one capture runner per device, all at once**, as background subagents, each with every
-frame row: every frame is captured on every device, and each capture is paired and reviewed. Three devices and
-six frames are eighteen captures. **On a browser walk, start one capture runner per free browser session**, each
+frame row: every frame is captured and paired on every device, and each frame's pairs are reviewed together.
+Three devices and six frames are eighteen captures and six reviews. **On a browser walk, start one capture runner per free browser session**, each
 with its share of the rows, so that frames of one screen go to one runner where you can, since a route often
 continues the row above it. Give each runner the same brief: this section, the rows it owns with every cell, the
 width the plan gives each frame, its device's name and session, or the browser session it may use (one of its
@@ -142,28 +145,31 @@ export: it captures; the reviewer and the triage runner judge.
 
 ## Review runners
 
-**As each pair lands, start one fresh reviewer per pair, one per frame per device, all in parallel, eight or more
-at a time, on the Sonnet model, or the agent's fast tier where it cannot name a model.** Each one's prompt holds
-exactly five things:
+**Start one fresh reviewer per frame, as soon as that frame has a result on every device**: a pair, or *not
+reached*. One reviewer sees the frame on every device at once, so a layout tuned to one size shows up as the
+difference it is on the others; reviewers of separate devices would each pass their own. Run them in parallel,
+eight or more at a time, on the Sonnet model, or the agent's fast tier where it cannot name a model. Each one's
+prompt holds exactly five things:
 
 1. `Read FILE and do what it says.`, where FILE is the path `yok orchestrate skill ref --path qa.design-reviewer`
    prints;
-2. the absolute path of `pair.png` and of every `band-K.png` in that frame's folder;
-3. the frame's `Width`, as the width the design is drawn at, and the device the build was shot on, by name and
-   width in points, so a tablet's presentation is read as a tablet's;
+2. for each device that has a pair, its name, its width in points, and the absolute path of `pair.png` and of
+   every `band-K.png` in its `DEVICE/FRAME/` folder, so a tablet's presentation is read as a tablet's;
+3. the frame's `Width`, as the width the design is drawn at;
 4. the project's fidelity passage, copied as *The baseline and its fidelity* says, under the words
    `The project's rule for defect and polish:`; with no passage, nothing, and the brief's defaults hold;
-5. the absolute path to write its answer at: `verification/design/DEVICE/FRAME.review.json`.
+5. the absolute path to write its answer at: `verification/design/FRAME.review.json`.
 
-**Give it nothing else**: not the scenario, the plan, the ticket, what you expect it to find or what you already
-know differs. A reviewer told what to expect finds that. Start a reviewer only for a pair whose screenshot is
-new or changed (*Later rounds*).
+**Give it nothing else**: not the scenario, the plan, the ticket, what you expect it to find, what you already
+know differs, or which device is the main one. A reviewer told what to expect finds that. A frame no device
+reached gets no reviewer. Start a reviewer only for a frame whose screenshot is new or changed on at least
+one device (*Later rounds*).
 
 ## The triage runner
 
-**Once every capture has a result and every new pair its review, start one triage runner** for the round, a
-subagent given this section, the frame rows, the devices, the project's fidelity passage, every
-`FRAME.capture.json` and `FRAME.review.json` under each device's folder, the task text, the user's answers in this
+**Once every capture has a result and every frame with a new pair its review, start one triage runner** for the
+round, a subagent given this section, the frame rows, the devices, the project's fidelity passage, every
+`FRAME.capture.json` under each device's folder, every `FRAME.review.json`, the task text, the user's answers in this
 run, the decisions file the task names where there is one, the entries of `plan.md`'s `## Design Clashes` tagged
 *(user)*, and the earlier rounds' `fixes/qa-N.json`. It does not re-judge a difference's severity. It writes
 `verification/design/design-check.json`:
@@ -175,7 +181,7 @@ run, the decisions file the task names where there is one, the entries of `plan.
   "frames": [
     { "frame": "design/FILE", "device": "DEVICE NAME", "screen": "SCREEN", "status": "reviewed",
       "build": "design/DEVICE/FRAME.png", "pair": "design/DEVICE/FRAME/pair.png",
-      "review": "design/DEVICE/FRAME.review.json", "carried": false, "bugs": ["D1"] },
+      "review": "design/FRAME.review.json", "carried": false, "bugs": ["D1"] },
     { "frame": "design/FILE", "device": "DEVICE NAME", "screen": "SCREEN", "status": "not reached",
       "tried": "THE STEP TRIED", "stopped": "WHAT STOPPED IT" }
   ],
@@ -191,22 +197,27 @@ run, the decisions file the task names where there is one, the entries of `plan.
 }
 ```
 
-- **Every built frame row has one entry per device, and only one.** A capture with a review is `reviewed`; a
-  capture with no screenshot is `not reached` with its `tried` and `stopped` copied over.
-- **A review whose `sameState` is `false` is a recapture request**: the runner lists the frame, its device and the
-  reviewer's `buildState` in its reply, and you hand that frame back to that device's capture runner, told the
-  frame's state to reach and the reviewer's `buildState` as what the first capture showed, then review the new pair
-  and run triage again, once. A frame still in another state after that is `not reached`, `tried` the route and
-  `stopped` the state the screen stayed in. The differences of a wrong-state review enter neither `bugs` nor
-  `polish`.
+- **Every built frame row has one entry per device, and only one.** A capture with a review is `reviewed`, its
+  `review` the frame's one review file, shared by every device's entry; a capture with no screenshot is `not
+  reached` with its `tried` and `stopped` copied over.
+- **A device whose `sameState` is `false` in the review is a recapture request for that device only**: the runner
+  lists the frame, the device and the reviewer's `buildState` for it in its reply, and you hand that frame back to
+  that device's capture runner, told the frame's state to reach and the reviewer's `buildState` as what the first
+  capture showed. Once the new pair lands, the frame goes to a fresh reviewer again with every device's pair, and
+  triage runs again, once. A device still in another state after that is `not reached` there, `tried` the route
+  and `stopped` the state the screen stayed in. A difference on a wrong-state device enters neither `bugs` nor
+  `polish` for that device.
 - **Every `defect` becomes a bug, merged**: the same fault seen on several frames or devices (one wrong colour on
-  five frames, one clipped title on the small phone and the tablet) is one bug naming all its frames. `id` is `D1`,
+  five frames, one clipped title on the small phone and the tablet) is one bug naming all its frames. A review's
+  difference names the devices it shows on, and the bug's `covers` gets one entry per frame and device in that
+  list, each naming the difference's id. `id` is `D1`,
   `D2` and so on, stable across rounds where the fault is the same; `summary` says what is wrong and why in the
   reviewer's words; `trigger` is the route to a frame that shows it; `hint` is the change that fixes it; `file`
   where the code that draws it is plain.
-- **Every `defect` id is answered for by name.** Each review numbers its own differences, so a bug's `covers`
-  lists, per frame and device, the ids of that review it answers for, and an approval's `covers` lists the ids the
-  decision allows the same way. A defect whose id is in neither is rejected, even on a frame another bug names.
+- **Every `defect` id is answered for by name, on every device it shows on.** Each review numbers its own
+  differences, so a bug's `covers` lists, per frame and device, the ids of that frame's review it answers for, and
+  an approval's `covers` lists the ids the decision allows the same way. A defect whose id is in neither on one of
+  its devices is rejected, even on a frame another bug names.
 - **A difference somebody outside the build approved is dropped**, listed under `approved` with the decision quoted
   and its source named, one entry per decision covering every frame and device it allows: the ticket or task, the
   user's answer in this run, a decisions file the task names, or a *(user)* entry in `plan.md`'s
@@ -231,9 +242,12 @@ each frame not reached on some device into one `gaps[]` entry with the frame as 
 
 **Every saved route is replayed on its device**, by the capture runners, with no driving unless a step fails. A
 runner that finds the previous round's `DEVICE/FRAME.capture.json` compares the new screenshot's hash with its
-`sha256`: the same hash means the screen did not change, the earlier review stands and no reviewer is started, and
-the round's `design-check.json` marks the frame `"carried": true` with the earlier `review`. A changed screenshot
-gets a fresh pair and a fresh review. A frame the previous round could not reach is driven again from its route.
+`sha256`. **A frame keeps its earlier review only when every device's hash is the same**, and was reached on the
+same devices: no reviewer is started, and the round's `design-check.json` marks the frame's entry on every device
+`"carried": true` with the earlier `review`. When the screenshot changed on any one device, that device gets a
+fresh pair and the frame gets a fresh reviewer with every device's pair, the unchanged ones included, since the
+review's point is to judge the devices against each other and a fix for one size can break another. A frame the
+previous round could not reach is driven again from its route.
 
 ## A screen nobody drew
 
@@ -269,7 +283,7 @@ rule is a `fail` check and a bug.
 ## Done when
 
 Every built frame row of the table has its one entry per device in `design-check.json`: `reviewed`, with a
-screenshot in the frame's state, a pair and a review file beside it, or `not reached` naming the step tried and
-what stopped it; every defect is in a bug naming its frames, or under `approved` with the decision quoted, each
-defect by its review's id; polish is listed once per screen and nowhere else; and no frame a runner's take passed
+screenshot in the frame's state and a pair beside it, and the frame's one review covering that device, or `not
+reached` naming the step tried and what stopped it; every defect is in a bug naming its frames, or under
+`approved` with the decision quoted, each defect by its review's id on every device it shows on; polish is listed once per screen and nowhere else; and no frame a runner's take passed
 through is not reached.

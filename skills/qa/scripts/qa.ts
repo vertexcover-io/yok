@@ -65,21 +65,36 @@ export const QaOutputSchema = z
 
 export const schemas = { "qa.output.v1": QaOutputSchema };
 
-// What the reviewer wrote for one pair: whether both sides show one state, and each difference
-// with the severity the reviewer gave it, knowing nothing of the plan.
-export const ReviewSchema = z.looseObject({
-  sameState: z.boolean(),
-  differences: z
-    .array(
-      z.looseObject({
-        id: NonEmptyStringSchema,
-        severity: z.enum(["defect", "polish", "not-app"]),
+// What the reviewer wrote for one frame on every device at once: whether each device's build shows
+// the frame's state, and each difference with the severity the reviewer gave it and the devices it
+// shows on, knowing nothing of the plan.
+export const ReviewSchema = z
+  .looseObject({
+    devices: z
+      .array(z.looseObject({ device: NonEmptyStringSchema, sameState: z.boolean() }))
+      .min(1)
+      .refine((devices) => unique(devices.map(({ device }) => device)), {
+        message: "each device appears once",
       }),
-    )
-    .refine((differences) => unique(differences.map(({ id }) => id)), {
-      message: "each difference id appears once",
-    }),
-});
+    differences: z
+      .array(
+        z.looseObject({
+          id: NonEmptyStringSchema,
+          severity: z.enum(["defect", "polish", "not-app"]),
+          devices: z.array(NonEmptyStringSchema).min(1),
+        }),
+      )
+      .refine((differences) => unique(differences.map(({ id }) => id)), {
+        message: "each difference id appears once",
+      }),
+  })
+  .refine(
+    (review) =>
+      review.differences.every((difference) =>
+        difference.devices.every((name) => review.devices.some(({ device }) => device === name)),
+      ),
+    { path: ["differences"], message: "a difference names only devices the review covers" },
+  );
 
 // One frame of the plan's Design Frames table on one device, as the triage runner settled it:
 // reviewed, with the screen as built, its pair and the reviewer's answer beside the report; or not
@@ -205,9 +220,9 @@ type Verdict = {
   bugs: readonly { id: string }[];
 };
 
-// The ways one reviewed frame departs from what a passing design check owes: its review is beside
-// the report, is the reviewer's answer, shows the frame's state, and every defect it lists is a bug
-// or an approval.
+// The ways one reviewed frame on one device departs from what a passing design check owes: the
+// frame's review is beside the report, is the reviewer's answer, covers this device in the frame's
+// state, and every defect it lists on this device is a bug or an approval.
 const reviewProblems = async (
   entry: Extract<DesignCheck["frames"][number], { status: "reviewed" }>,
   check: DesignCheck,
@@ -222,9 +237,14 @@ const reviewProblems = async (
     return [
       `${on} has a review, ${entry.review}, that is not the reviewer's answer: have it reviewed again`,
     ];
-  if (!review.data.sameState)
+  const state = review.data.devices.find(({ device }) => device === entry.device);
+  if (state === undefined)
     return [
-      `${on} was reviewed in another state than the design draws: capture it in that state and have it reviewed again, or mark it not reached`,
+      `${on}: the review ${entry.review} does not cover ${entry.device}: have the frame reviewed again with every device's pair`,
+    ];
+  if (!state.sameState)
+    return [
+      `${on} was reviewed in another state than the design draws: capture it in that state on ${entry.device} and have the frame reviewed again, or mark it not reached there`,
     ];
   const covered = new Set(
     [...check.bugs, ...check.approved]
@@ -233,7 +253,10 @@ const reviewProblems = async (
       .flatMap(({ differences }) => differences),
   );
   const open = review.data.differences
-    .filter(({ id, severity }) => severity === "defect" && !covered.has(id))
+    .filter(
+      ({ id, severity, devices }) =>
+        severity === "defect" && devices.includes(entry.device) && !covered.has(id),
+    )
     .map(({ id }) => id);
   return open.length === 0
     ? []

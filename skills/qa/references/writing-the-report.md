@@ -224,14 +224,15 @@ as the triage runner wrote it (`visual-verification.md`, *The triage runner*), c
 `frames[]`, `bugs[]`, `polish[]` and `approved[]`, with one `frames[]` entry per frame per device. The page
 shows one block per screen: each frame beside the screen as built on each device, at one scale, labelled by its
 device and marked by its status, then the screen's polish, folded. A frame's `frame` is the plan's `design/`
-path, which the page shows from `../`; its `build` and `pair` are report-relative, under the device's folder. No scenario
+path, which the page shows from `../`; its `build` and `pair` are report-relative, under the device's folder, and
+its `review` is the frame's one review, `design/FRAME.review.json`, shared by every device's entry. No scenario
 carries a design check of its own: a screen no frame draws is read by the questions in `visual-verification.md`'s
 *A screen nobody drew*, and a `design/spec.md` rule by its *Spec rules*, each as a check of the step that showed
 the screen, in the shape *Given, steps and checks* gives.
 
 **A frame passes on a review, never on a look.** A frame with no entry on a device the check covers, a reviewed
-frame whose review is not beside the report or shows another state, a defect whose id no bug and no approval
-covers, or a frame not reached without the step tried and what stopped it: the `design-coverage` verifier rejects
+frame whose review is not beside the report, leaves out the device or shows another state on it, a defect whose id
+no bug and no approval covers on a device it shows on, or a frame not reached without the step tried and what stopped it: the `design-coverage` verifier rejects
 the round, on every verdict.
 
 ## Grading — two tracks

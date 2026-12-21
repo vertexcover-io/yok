@@ -176,21 +176,38 @@ describe("the frame list", () => {
   });
 });
 
-const review = (...severities: readonly string[]) =>
+const PHONE = "iPhone 17 Pro";
+const SE = "iPhone SE (3rd generation)";
+const TABLET = "iPad Air 13-inch (M3)";
+
+// One frame's review on the given devices, each difference with its severity and the devices it
+// shows on.
+const reviewOf = (
+  devices: readonly string[],
+  differences: readonly { severity: string; devices: readonly string[] }[],
+  wrongState: readonly string[] = [],
+) =>
   JSON.stringify({
     designState: "home",
-    buildState: "home",
-    sameState: true,
-    differences: severities.map((severity, i) => ({
+    devices: devices.map((device) => ({
+      device,
+      buildState: "home",
+      sameState: !wrongState.includes(device),
+    })),
+    differences: differences.map((difference, i) => ({
       id: `d${i + 1}`,
-      severity,
+      ...difference,
       where: "the header",
       design: "a",
       build: "b",
     })),
   });
+const review = (...severities: readonly string[]) =>
+  reviewOf(
+    [PHONE],
+    severities.map((severity) => ({ severity, devices: [PHONE] })),
+  );
 
-const PHONE = "iPhone 17 Pro";
 const reviewed = (frame: string, more: Record<string, unknown> = {}) => ({
   frame,
   device: PHONE,
@@ -281,9 +298,7 @@ describe("DesignCheckSchema and ReviewSchema", () => {
 
   test("one frame on several devices is one entry per device, and a frame missing its device is rejected", () => {
     const threeDevices = designCheck(
-      [PHONE, "iPhone SE (3rd generation)", "iPad Air 13-inch (M3)"].map((device) =>
-        reviewed("design/a.png", { device }),
-      ),
+      [PHONE, SE, TABLET].map((device) => reviewed("design/a.png", { device })),
     );
     const noDevice = designCheck([{ ...reviewed("design/a.png"), device: undefined }]);
 
@@ -304,19 +319,32 @@ describe("DesignCheckSchema and ReviewSchema", () => {
   });
 
   test("a review that gives two differences one id is rejected, since a bug covers them by id", () => {
-    const difference = { id: "d1", severity: "defect" };
+    const difference = { id: "d1", severity: "defect", devices: [PHONE] };
 
     expect(
-      ReviewSchema.safeParse({ sameState: true, differences: [difference, difference] }).success,
+      ReviewSchema.safeParse({
+        devices: [{ device: PHONE, sameState: true }],
+        differences: [difference, difference],
+      }).success,
     ).toBe(false);
   });
 
-  test("a review carries sameState and a severity per difference, and nothing a reviewer did not write", () => {
+  test("a review carries each device's sameState and a severity per difference, and nothing a reviewer did not write", () => {
     expect(ReviewSchema.safeParse(JSON.parse(review("defect", "polish", "not-app"))).success).toBe(
       true,
     );
     expect(ReviewSchema.safeParse(JSON.parse(review("minor"))).success).toBe(false);
     expect(ReviewSchema.safeParse({ differences: [] }).success).toBe(false);
+  });
+
+  test("a review of one frame on three devices names each difference's devices, and a difference on a device it was not given is rejected", () => {
+    const onSE = reviewOf([PHONE, SE, TABLET], [{ severity: "defect", devices: [SE] }]);
+    const noDevices = reviewOf([PHONE, SE], [{ severity: "defect", devices: [] }]);
+    const elsewhere = reviewOf([PHONE], [{ severity: "defect", devices: [SE] }]);
+
+    expect(ReviewSchema.safeParse(JSON.parse(onSE)).success).toBe(true);
+    expect(ReviewSchema.safeParse(JSON.parse(noDevices)).success).toBe(false);
+    expect(ReviewSchema.safeParse(JSON.parse(elsewhere)).success).toBe(false);
   });
 });
 
@@ -529,7 +557,7 @@ describe("checkDesignCoverage", () => {
     const otherState = artifactsWith({
       plan: PLAN,
       check: designCheck(bothReviewed),
-      review: JSON.stringify({ sameState: false, differences: [] }),
+      review: reviewOf([PHONE], [], [PHONE]),
     });
 
     expect(await messagesOf(verifyRound(elsewhere, { status: "FAIL" }))).toContain(
@@ -622,61 +650,95 @@ describe("checkDesignCoverage", () => {
     expect(await messagesOf(verifyRound(noPolish))).toContain("design block");
   });
 
-  test("every frame is checked on every device: three devices and two frames pass with six entries, and a frame missing one device fails naming it", async () => {
-    const devices = [PHONE, "iPhone SE (3rd generation)", "iPad Air 13-inch (M3)"];
+  test("every frame is checked on every device: three devices and two frames pass with six entries sharing one review per frame, and a frame missing one device fails naming it", async () => {
+    const devices = [PHONE, SE, TABLET];
     const onEvery = devices.flatMap((device) =>
       bothReviewed.map((entry) => ({ ...entry, device })),
     );
-    const whole = artifactsWith({ plan: PLAN, check: designCheck(onEvery) });
+    const clean = reviewOf(devices, []);
+    const whole = artifactsWith({
+      plan: PLAN,
+      check: designCheck(onEvery),
+      review: clean,
+      reviews: { "design/b.review.json": clean },
+    });
     const short = artifactsWith({
       plan: PLAN,
       check: designCheck(
-        onEvery.filter(
-          ({ frame, device }) => !(frame === "design/b.png" && device === "iPad Air 13-inch (M3)"),
-        ),
+        onEvery.filter(({ frame, device }) => !(frame === "design/b.png" && device === TABLET)),
       ),
+      review: clean,
+      reviews: { "design/b.review.json": clean },
     });
 
     expect(await verifyRound(whole, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
     const result = await verifyRound(short, { status: "FAIL" });
     expect(result.findings).toHaveLength(1);
-    expect(result.findings[0]?.message).toContain(
-      "design/b.png has no entry on iPad Air 13-inch (M3)",
+    expect(result.findings[0]?.message).toContain(`design/b.png has no entry on ${TABLET}`);
+  });
+
+  test("a frame's review that leaves out a device the check reviewed it on fails naming the device", async () => {
+    const dir = artifactsWith({
+      plan: PLAN,
+      check: designCheck([...bothReviewed, reviewed("design/a.png", { device: SE })]),
+    });
+
+    expect(await messagesOf(verifyRound(dir, { status: "FAIL" }))).toContain(
+      `the review design/a.review.json does not cover ${SE}`,
     );
   });
 
-  test("a bug covering a defect on one device does not answer for the same frame's review on another", async () => {
-    const tablet = "iPad Air 13-inch (M3)";
-    const dir = artifactsWith({
+  test("a defect the review names on the SE only is answered for on the SE alone; a bug covering it on another device does not", async () => {
+    const devices = [PHONE, SE, TABLET];
+    const entries = devices.flatMap((device) =>
+      bothReviewed.map((entry) => ({ ...entry, device })),
+    );
+    const files = {
       plan: PLAN,
-      check: designCheck(
-        [
-          ...bothReviewed,
-          ...bothReviewed.map((entry) => ({
-            ...entry,
-            device: tablet,
-            review: entry.review.replace("design/", "design/ipad/"),
-          })),
+      review: reviewOf(devices, [
+        { severity: "defect", devices: [SE] },
+        { severity: "not-app", devices: [TABLET] },
+      ]),
+      reviews: { "design/b.review.json": reviewOf(devices, []) },
+    };
+    const onSE = artifactsWith({
+      ...files,
+      check: designCheck(entries, {
+        bugs: [
+          { ...designBug, covers: [{ frame: "design/a.png", device: SE, differences: ["d1"] }] },
         ],
-        { bugs: [designBug] },
-      ),
-      review: review("defect"),
-      reviews: {
-        "design/ipad/a.review.json": review("defect"),
-        "design/ipad/b.review.json": review(),
-      },
+      }),
+    });
+    const onPhone = artifactsWith({
+      ...files,
+      check: designCheck(entries, { bugs: [designBug] }),
     });
 
-    const result = await messagesOf(verifyRound(dir, failWithBug));
+    expect(await verifyRound(onSE, failWithBug)).toEqual({ pass: true, findings: [] });
+    const result = await messagesOf(verifyRound(onPhone, failWithBug));
+    expect(result).toContain(`design/a.png on ${SE}: the review lists the defect(s) d1`);
+    expect(result).not.toContain(`design/a.png on ${PHONE}`);
+    expect(result).not.toContain(`design/a.png on ${TABLET}`);
+  });
 
-    expect(result).toContain(`design/a.png on ${tablet}: the review lists the defect(s) d1`);
+  test("a review naming one device in another state fails that device's entry alone", async () => {
+    const dir = artifactsWith({
+      plan: PLAN,
+      check: designCheck([...bothReviewed, reviewed("design/a.png", { device: SE })]),
+      review: reviewOf([PHONE, SE], [], [SE]),
+    });
+
+    const result = await messagesOf(verifyRound(dir, { status: "FAIL" }));
+
+    expect(result).toContain(`design/a.png on ${SE} was reviewed in another state`);
     expect(result).not.toContain(`design/a.png on ${PHONE}`);
   });
 
   test("a frame not reached on two devices owes one gap, whose req is the frame", async () => {
-    const tablet = "iPad Air 13-inch (M3)";
+    const tablet = TABLET;
     const dir = artifactsWith({
       plan: PLAN,
+      review: reviewOf([PHONE, TABLET], []),
       check: designCheck([
         reviewed("design/a.png"),
         reviewed("design/a.png", { device: tablet }),

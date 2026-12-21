@@ -52,10 +52,10 @@ references:
     description: The parts of a headless walk and the guards that prove the code under test ran.
   visual-verification:
     path: references/visual-verification.md
-    description: The design check the main session orchestrates, with capture runners that reach each frame's state by its route on every device and save a replayable script, one fresh reviewer per pair, and a triage runner that merges defects into bugs, polish listed and never a bug.
+    description: The design check the main session orchestrates, with capture runners that reach each frame's state by its route on every device and save a replayable script, one fresh reviewer per frame judging every device's pair together, and a triage runner that merges defects into bugs, polish listed and never a bug.
   design-reviewer:
     path: references/design-reviewer.md
-    description: The brief a design reviewer is given with a pair of pictures and the project's fidelity rule, and the answer it writes, each difference a defect, polish or not-app by how it looks.
+    description: The brief a design reviewer is given with one frame's pair on every device and the project's fidelity rule, and the answer it writes, each difference a defect, polish or not-app by how it looks, naming the devices it shows on.
   design-pair:
     path: scripts/design-pair.ts
     description: The script that puts a design frame beside the screen as built, at one scale, whole and in bands.
@@ -213,10 +213,10 @@ Everything this skill produces lives in the feature's `verification/` folder, fl
 ├── NN_SLUG.EXT                              files the product produced: webhook bodies, downloads
 ├── screenshots/
 │   └── NN_SLUG__SS_STEP.png                 every promoted frame, flat
-└── design/                                  the design check: a screenshot, pair, capture result and
-    └── design-check.json                    review per frame, and the triage runner's result (Step 2b)
+└── design/                                  the design check: a screenshot, pair and capture result per
+    └── design-check.json                    frame per device, a review per frame, and triage's result (Step 2b)
 
-.yok/RUN/qa/routes/FRAME.json            the replayable route to each frame's state, kept across rounds
+.yok/RUN/qa/routes/DEVICE/FRAME.json     the replayable route to each frame's state, kept across rounds
 .yok/RUN/verify-staging/                 scratch; frames land here first, and Step 8 deletes it
 ```
 
@@ -465,14 +465,14 @@ their results and derive what follows; you drive no route and grade no differenc
 1. **Start the capture runners** once the flows are filmed and the devices or browser sessions are free: on a
    device walk one per device, each capturing every frame row; on a browser walk one per free session, each with
    its share of the rows. Go on with Steps 3 and 4 while they run.
-2. **Start one fresh reviewer per pair as each lands**, one pair per frame per device, all in parallel, eight or
-   more at a time, on the Sonnet model, or the agent's fast tier where it cannot name a model, with the
-   five-part prompt the reference gives and nothing else. On a later round a frame whose screenshot did not change keeps its earlier review
-   and gets no reviewer.
+2. **Start one fresh reviewer per frame once it has a result on every device**, given every device's pair at
+   once so it judges the devices together, all in parallel, eight or more at a time, on the Sonnet model, or the
+   agent's fast tier where it cannot name a model, with the five-part prompt the reference gives and nothing
+   else. On a later round a frame keeps its earlier review only when its screenshot changed on no device.
 3. **Start the triage runner** once every capture has a result and every new pair its review; it writes
-   `verification/design/design-check.json`. A frame it reports in another state than its frame draws goes
-   back to that device's capture runner, told the frame's state and the state the reviewer saw, then to a
-   reviewer and to triage again, once.
+   `verification/design/design-check.json`. A device it reports in another state than the frame draws goes
+   back to that device's capture runner, told the frame's state and the state the reviewer saw, then the frame
+   to a reviewer with every device's pair and to triage again, once.
 4. **Carry the result forward**: each bug into the round's `bugs[]`, each frame not reached on any device into
    one `gaps[]` entry with the frame as its `req`, and the file whole into the report's `design` block (Step 7).
 

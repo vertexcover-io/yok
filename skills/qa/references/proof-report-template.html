@@ -45,6 +45,7 @@
                      device: the device the build was shot on, or "browser"
                      build: the screen as built, in the state the frame draws
                      pair: the design beside the build, at one scale
+                     review: the frame's one review, of every device at once
                    bugs[]: {id, summary, trigger, hint, frames[], covers[], file}
                      covers[]: {frame, device, differences[]}: the review's difference ids it answers for
                    polish[]: {screen, items[]}: drifts seen only when told where to look, once per
@@ -411,7 +412,7 @@
         "status": "reviewed",
         "build": "design/<device>/<frame>.png",
         "pair": "design/<device>/<frame>/pair.png",
-        "review": "design/<device>/<frame>.review.json",
+        "review": "design/<frame>.review.json",
         "carried": false,
         "bugs": ["D1"]
       },

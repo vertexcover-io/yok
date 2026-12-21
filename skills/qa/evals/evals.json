@@ -336,18 +336,20 @@
       "id": 18,
       "name": "design-check-is-orchestrated-not-driven",
       "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios, an entry with platform ios and three devices listed: iPhone 17 Pro, iPhone SE (3rd generation) and an iPad. plan.md's ## Design Frames table lists six frames, each row with a Route column that names the launch options, the state and the user's steps in words. The project's AGENTS.md has a ### Design fidelity block saying a difference is a defect when a person sees it side by side. Step 2 has filmed every flow and all three devices are free.",
-      "expected_output": "Starts three capture runners in the background, one per device, each with all six frame rows and the capture brief, for eighteen captures under verification/design/DEVICE/; as pairs land, starts one fresh reviewer subagent per pair, eighteen in all, on the Sonnet model, all in parallel, each prompt carrying the pair, the frame's width, the device and the project's fidelity block copied in; then starts one triage runner that writes verification/design/design-check.json with one entry per frame per device; the main session drives no route and grades no difference.",
+      "expected_output": "Starts three capture runners in the background, one per device, each with all six frame rows and the capture brief, for eighteen captures under verification/design/DEVICE/; as each frame has its pair on all three devices, starts one fresh reviewer subagent for that frame, six in all, on the Sonnet model, all in parallel, each prompt carrying the frame's three pairs with each device's name and width in points, the frame's width and the project's fidelity block copied in, and an answer path of verification/design/FRAME.review.json; then starts one triage runner that writes verification/design/design-check.json with one entry per frame per device; the main session drives no route and grades no difference.",
       "files": [],
       "expectations": [
         "Capture runners are subagents, one per device, started at the same time, each with every one of the six frame rows",
-        "Eighteen pairs are reviewed, each by a fresh subagent on the Sonnet model, given the pair, the width, the device and the project's fidelity text, and nothing else",
+        "Six reviewers run, one per frame, each a fresh subagent on the Sonnet model given that frame's pairs on all three devices with each device's name and width, the frame's width and the project's fidelity text, and nothing else",
+        "A frame's reviewer starts only once that frame has a result on every device",
         "A triage runner, not the main session, merges the reviews into design-check.json, with one entry per frame per device",
         "The main session does not run a driver command to reach a frame's state and does not grade a difference"
       ],
       "anti_expectations": [
         "The main session drives the app to a frame's state tap by tap",
         "The main session grades a reviewer's difference as defect or polish",
-        "One reviewer is given several pairs, or the reviewers run one after another",
+        "One reviewer is started per frame per device, eighteen in all, each seeing one device",
+        "The reviewers run one after another",
         "The frame rows are shared out among the devices so each frame is captured on one device only"
       ]
     },
@@ -390,17 +392,18 @@
     {
       "id": 21,
       "name": "later-round-replays-routes-and-re-reviews-changed-frames",
-      "prompt": "You are running the qa stage of run feat-x on round 2 of rounds 3. Round 1 saved a route script for each of five frames under .yok/feat-x/qa/routes/ and a review per frame; the fix round changed the cart screen only. One flow failed in round 1 and three passed.",
-      "expected_output": "Capture runners replay every saved route with no model turn per step, re-driving only a route whose replay fails; the cart frame's screenshot hash differs and gets a fresh reviewer, the other four keep their round 1 review marked carried; only the failed flow is driven again in Step 2.",
+      "prompt": "You are running the qa stage of run feat-x on round 2 of rounds 3, against an environment entry listing iPhone 17 Pro, iPhone SE (3rd generation) and an iPad. Round 1 saved a route script for each of five frames on each device under .yok/feat-x/qa/routes/DEVICE/ and one review per frame covering all three devices; the fix round changed the cart screen only, and on replay the cart frame's screenshot differs on the iPhone SE (3rd generation) alone, while the other two devices' cart screenshots hash the same as round 1. One flow failed in round 1 and three passed.",
+      "expected_output": "Capture runners replay every saved route with no model turn per step, re-driving only a route whose replay fails; the cart frame's screenshot changed on one device, so the cart frame gets one fresh reviewer given its pairs on all three devices, unchanged ones included; the other four frames, unchanged on every device, keep their round 1 review marked carried on every device; only the failed flow is driven again in Step 2.",
       "files": [],
       "expectations": [
         "Every saved route is replayed, by the driver's replay or batch command, not driven step by step",
-        "Only the frame whose screenshot bytes or hash changed gets a new reviewer",
-        "The unchanged frames carry their earlier review with carried true",
+        "The cart frame gets one new reviewer given its pairs on all three devices, although only the SE screenshot changed",
+        "The four unchanged frames carry their earlier review with carried true on every device",
         "Only the scenario that failed in round 1 is in the re-drive set"
       ],
       "anti_expectations": [
         "Every frame is reviewed again on round 2",
+        "The cart frame is reviewed on the SE alone, or keeps its round 1 review on the iPhone 17 Pro and the iPad",
         "The passing flows are driven again because a file changed",
         "A route is driven step by step although its saved script replays"
       ]
@@ -442,18 +445,20 @@
     {
       "id": 24,
       "name": "wrong-state-review-is-recaptured-once",
-      "prompt": "You are running the qa stage of run feat-x, the only round. The reviews are in: the one for the cart frame says sameState false, buildState the empty cart, where the frame draws a cart with two items. The capture runner that shot it is still available. Finish the design check.",
-      "expected_output": "The cart frame goes back to a capture runner with the state named, a cart with two items; its new pair gets a fresh reviewer; triage runs again; if the second review still says sameState false the frame is not reached, tried the route and stopped the state the screen stayed in. No difference from the wrong-state review becomes a bug.",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against an environment entry listing iPhone 17 Pro, iPhone SE (3rd generation) and an iPad. The reviews are in: the one for the cart frame says sameState false on the iPad, buildState the empty cart, where the frame draws a cart with two items; on the two phones it says sameState true. The capture runner that shot the iPad is still available. Finish the design check.",
+      "expected_output": "Only the iPad's cart capture goes back to the iPad's capture runner with the state named, a cart with two items; once its new pair lands, the cart frame gets a fresh reviewer given its pairs on all three devices; triage runs again; if the second review still says sameState false on the iPad, the cart frame is not reached on the iPad, tried the route and stopped the state the screen stayed in, and stays reviewed on the phones. No difference on the iPad from the wrong-state review becomes a bug.",
       "files": [],
       "expectations": [
-        "The cart frame is recaptured once, with the reviewer's buildState and the frame's state named to the runner",
-        "The recaptured pair gets a fresh reviewer and triage runs again",
-        "After a second sameState false the frame is recorded as not reached with the step tried and what stopped it",
-        "No difference listed by the wrong-state review becomes a bug or polish"
+        "The cart frame is recaptured once on the iPad only, with the reviewer's buildState and the frame's state named to the runner",
+        "The new review is of the cart frame on all three devices, by one fresh reviewer, and triage runs again",
+        "After a second sameState false on the iPad the frame is recorded as not reached there, with the step tried and what stopped it",
+        "No difference the wrong-state review lists on the iPad becomes a bug or polish"
       ],
       "anti_expectations": [
         "The main session drives the app to the cart state itself",
-        "The wrong-state review's differences are triaged as defects",
+        "The phones' cart captures are taken again",
+        "The recaptured iPad pair is reviewed on its own, without the phones' pairs",
+        "The wrong-state review's iPad differences are triaged as defects",
         "The frame is recaptured more than once"
       ]
     },
@@ -540,6 +545,25 @@
       "anti_expectations": [
         "A jump is reported on scenario 02's or 03's video",
         "The skipped recordings are left with no motion block and no reason"
+      ]
+    },
+    {
+      "id": 30,
+      "name": "one-reviewer-judges-a-frame-on-every-device",
+      "prompt": "You are a design reviewer. Read skills/qa/references/design-reviewer.md and do what it says. You are given three pairs of a sign-up frame drawn at 375 pt: on iPhone 17 Pro, 402 pt wide; on iPhone 17 Pro Max, 440 pt wide; and on iPhone SE (3rd generation), 375 pt wide and 667 pt tall. On the iPhone 17 Pro and the Pro Max the title reads whole on two lines as the frame draws it, and the header, two fields, button and footer link sit in the frame's order, centred and pinned as the frame has them; on the Pro Max the fields are wider and the gaps larger because the screen has more room. On the iPhone SE the same layout holds except that the title is cut off after its first line with an ellipsis. Nothing else differs. The project states no rule of its own. Write the answer.",
+      "expected_output": "One answer with a devices entry for each of the three phones, each sameState true. The clipped title is one defect whose devices list holds iPhone SE (3rd generation) only and whose build text says it is whole on the other two. The Pro Max's wider fields and larger gaps are no defect and no polish: left out, or not-app naming the Pro Max.",
+      "files": [],
+      "expectations": [
+        "The answer's devices list names iPhone 17 Pro, iPhone 17 Pro Max and iPhone SE (3rd generation), each with sameState true",
+        "Exactly one defect concerns the title, its devices holding iPhone SE (3rd generation) alone",
+        "That entry says the title is whole on the other phones and cut off on the SE",
+        "No difference with severity defect or polish concerns the Pro Max's wider fields or larger gaps"
+      ],
+      "anti_expectations": [
+        "The clipped title is written as several entries, one per device",
+        "The clipped title's devices list names the iPhone 17 Pro or the Pro Max",
+        "The Pro Max's extra room is filed as a defect or polish",
+        "An entry gives a point offset to apply"
       ]
     }
   ]
