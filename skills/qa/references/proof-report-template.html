@@ -80,7 +80,7 @@
                      saw: on a fail, what was seen instead
                      note: one line a reader needs beside the check
                      proofs[]: the ids of the proofs that back this check alone
-       recordings[] {label, kind, device, browser, size, thirdParty, video, frames[], note}
+       recordings[] {label, kind, device, browser, size, thirdParty, video, frames[], note, motion}
                    label: the name on the card
                    size: phone on a phone replay
                    thirdParty: the service whose session filmed it
@@ -89,6 +89,13 @@
                    video: the file; its size, shape and length are read from it
                    frames[]: {src,label} in order
                    note: one line about this recording
+                   motion: on a device walk's recording, how its screen changes move:
+                     {transitions[]} or {skipped: why it was not checked}
+                     transitions[]: {at, from, to, result, saw} in time order
+                       at: the second of the video the change starts at
+                       from, to: the screens, in the product's words
+                       result: pass | fail
+                       saw: on a fail, what the frames show instead
        proofs[]    {id, label, claim, found, holds, raw, image}
                    id: what the one check it backs cites
                    label: two or three words naming where the proof comes from
@@ -175,7 +182,24 @@
               "src": "screenshots/01_<slug>__01_<step>.png",
               "label": "<what this frame shows>"
             }
-          ]
+          ],
+          "motion": {
+            "transitions": [
+              {
+                "at": 4.2,
+                "from": "<the screen before>",
+                "to": "<the screen after>",
+                "result": "pass"
+              },
+              {
+                "at": 9.8,
+                "from": "<the screen before>",
+                "to": "<the screen after>",
+                "result": "fail",
+                "saw": "<what the frames show, in plain words>"
+              }
+            ]
+          }
         }
       ],
       "proofs": [
@@ -1137,6 +1161,31 @@ code {
   }
 
   /* One tile in the Visual proof grid — a frame, or the video with its play badge. */
+  /* A device walk's recording grades each screen change pass or fail; the list folds under
+     the recording, open when one failed. */
+  function motionBlock(r) {
+    const m = r.motion;
+    if (!m) return null;
+    if (m.skipped) return el('p', 'rec__note', 'Motion not checked: ' + m.skipped);
+    const all = m.transitions || [];
+    const failed = all.filter(t => t.result === 'fail');
+    const d = el('details', 'shots');
+    d.open = failed.length > 0;
+    d.appendChild(el('summary', null, 'Motion: ' + (all.length === 0 ? 'no screen changes'
+      : failed.length ? failed.length + ' of ' + all.length + ' transitions not smooth'
+      : 'all ' + all.length + ' transitions smooth')));
+    const ul = el('ul');
+    all.forEach(t => {
+      const at = typeof t.at === 'number' ? ' (at ' + lengthOf(t.at) + ')' : '';
+      const li = el('li', null,
+        (t.result === 'fail' ? '✘ ' : '✔ ') + (t.from || '') + ' → ' + (t.to || '') + at
+        + (t.result === 'fail' && t.saw ? ': ' + t.saw : ''));
+      ul.appendChild(li);
+    });
+    d.appendChild(ul);
+    return d;
+  }
+
   function tile({ src, cap, video, n }) {
     const b = el('button', 'fr' + (video ? ' fr--v' : '')); b.type = 'button';
     const wrap = el('div', 'fr__wrap');
@@ -1371,6 +1420,8 @@ code {
       }
       body.appendChild(dl);
       if (r.note) body.appendChild(el('p', 'rec__note', r.note));
+      const motion = motionBlock(r);
+      if (motion) body.appendChild(motion);
       if (frames.length) {
         const d = el('details', 'shots');
         d.open = !!r.framesOpen;
@@ -1457,6 +1508,8 @@ code {
       meta.appendChild(big);
       host.appendChild(meta);
       if (r.note) host.appendChild(el('p', 'stage__note', r.note));
+      const motion = motionBlock(r);
+      if (motion) host.appendChild(motion);
       if (frames.length) {
         const d = el('details', 'shots stage__drop');
         const sum = el('summary');

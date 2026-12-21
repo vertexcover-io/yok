@@ -171,6 +171,10 @@ under it. Each entry:
 - **`video`** — the file. The report reads its size, shape and length from the file itself.
 - **`frames[]`** — `{src, label}` for each promoted frame of that recording, in order.
 - **`note`** — one line about how this recording was made, where a reader needs it.
+- **`motion`** — on a device walk's recording, a pass or fail for each screen change in its video, as the
+  `motion-check` reference writes it: `{transitions[]}`, each `{at, from, to, result, saw}`, or `{skipped}`
+  with the reason a recording made through screenshots or built from frames holds no motion. A failed
+  transition is also a failed check under the step that led to it, so the reader meets it with the scenario.
 
 Every video comes from one of three places:
 
@@ -420,6 +424,8 @@ the return.
 - Every reading's `raw` holds only the values its check rests on, in fifteen lines or fewer.
 - Every side-effect scenario carries the receipt Step 3 names for its sink, or is `NOT VERIFIED` with that sink
   named.
+- Every device walk recording with a recorded video carries its `motion`, each transition `pass` or `fail`, or
+  `skipped` with its reason, and every failed transition is a `fail` check citing its contact sheet.
 - `design` is `design-check.json` copied whole: every frame the plan builds has its entry on every device,
   reviewed with its pair and review beside the report or not reached with the step tried and what stopped it; every design bug
   is in `bugs[]` and in the stage's output; polish is listed once per screen and nowhere else; and every

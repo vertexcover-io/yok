@@ -59,6 +59,9 @@ references:
   design-pair:
     path: scripts/design-pair.ts
     description: The script that puts a design frame beside the screen as built, at one scale, whole and in bands.
+  motion-check:
+    path: references/motion-check.md
+    description: How each device walk video's screen changes are found with ffmpeg scene detection, cut into contact sheets, graded pass or fail by a fresh reviewer, and written onto the recording.
   writing-the-report:
     path: references/writing-the-report.md
     description: A scenario's Given, steps and checks, its proofs and recordings, the report's design block, the proof report field contract, the derived verdict, and the completion checklist.
@@ -131,7 +134,7 @@ RUN below is the run's name; standalone, use a short kebab-case name for the fea
 `yok orchestrate skill ref qa.NAME`, and get the path of the template or the script with
 `yok orchestrate skill ref --path qa.NAME`. Standalone, read them from this skill's folder: `stack-up.md`,
 `driving-the-browser.md`, `driving-the-device.md`, `headless-verification.md`, `visual-verification.md`,
-`design-reviewer.md`, `writing-the-report.md` and `proof-report-template.html` in `references/`,
+`design-reviewer.md`, `motion-check.md`, `writing-the-report.md` and `proof-report-template.html` in `references/`,
 `scripts/report-media.ts` and `scripts/design-pair.ts`, and `README.md` as the overview. In a run, the input may hold:
 
 | Field | Meaning |
@@ -623,13 +626,16 @@ the round after it finishes from them.
    the bars. The canvas width on a portrait frame is a stretched frame and a failure.
 4. **Append a ledger line per scenario the script built a video for**: the `.mp4` in that recording's `video`,
    every other field as the line it supersedes had it, `round` and `commits` copied across.
+5. **Check the motion of every device walk video**, as the `motion-check` reference says; read it whole first.
+   Each transition passes or fails, a failed one becomes a failed check, and the verdict is derived again: a
+   `FAIL` with rounds left makes this a deferred round after all.
 
 **Done when:**
 
 - `coverage[]` and the derived verdict are fixed, and the round is deferred or not;
 - on a round that is not deferred, every recording the script printed `ok` for has its `.mp4` beside the
-  report, every built portrait recording's `crop` is a portrait picture, and the last ledger line per scenario
-  names each recording's `video`.
+  report, every built portrait recording's `crop` is a portrait picture, the last ledger line per scenario
+  names each recording's `video`, and the `motion-check` reference's *Done when* holds.
 
 ## Step 7 — Write the Proof Report
 
