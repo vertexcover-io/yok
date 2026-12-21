@@ -46,7 +46,9 @@
                      build: the screen as built, in the state the frame draws
                      pair: the design beside the build, at one scale
                      review: the frame's one review, of every device at once
-                   bugs[]: {id, summary, trigger, hint, frames[], covers[], file}
+                   bugs[]: {id, summary, trigger, hint, frames[], covers[], devices, file}
+                     hint: the relation to fix, holding on every device, never a point value
+                     devices: {seenOn[], mustHoldOn[]}: where the defect shows, and every device checked
                      covers[]: {frame, device, differences[]}: the review's difference ids it answers for
                    polish[]: {screen, items[]}: drifts seen only when told where to look, once per
                      screen, never a bug
@@ -430,9 +432,10 @@
         "id": "D1",
         "summary": "<what is wrong and why>",
         "trigger": "<the route to a frame that shows it>",
-        "hint": "<the change that fixes it>",
+        "hint": "<the relation that must hold on every device>",
         "frames": ["design/<file>.png"],
-        "covers": [{ "frame": "design/<file>.png", "device": "<the device's name>", "differences": ["d1"] }]
+        "covers": [{ "frame": "design/<file>.png", "device": "<the device's name>", "differences": ["d1"] }],
+        "devices": { "seenOn": ["<the device's name>"], "mustHoldOn": ["<every device the walk checked>"] }
       }
     ],
     "polish": [

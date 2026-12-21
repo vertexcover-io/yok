@@ -721,6 +721,39 @@ describe("checkDesignCoverage", () => {
     expect(result).not.toContain(`design/a.png on ${TABLET}`);
   });
 
+  test("a bug seen on the SE whose devices note leaves out a device the check covers fails, and one naming every device passes", async () => {
+    const devices = [PHONE, SE, TABLET];
+    const entries = devices.flatMap((device) =>
+      bothReviewed.map((entry) => ({ ...entry, device })),
+    );
+    const onSE = {
+      ...designBug,
+      covers: [{ frame: "design/a.png", device: SE, differences: ["d1"] }],
+    };
+    const files = {
+      plan: PLAN,
+      review: reviewOf(devices, [{ severity: "defect", devices: [SE] }]),
+      reviews: { "design/b.review.json": reviewOf(devices, []) },
+    };
+    const narrow = artifactsWith({
+      ...files,
+      check: designCheck(entries, {
+        bugs: [{ ...onSE, devices: { seenOn: [SE], mustHoldOn: [SE] } }],
+      }),
+    });
+    const every = artifactsWith({
+      ...files,
+      check: designCheck(entries, {
+        bugs: [{ ...onSE, devices: { seenOn: [SE], mustHoldOn: devices } }],
+      }),
+    });
+
+    expect(await messagesOf(verifyRound(narrow, failWithBug))).toContain(
+      `D1's devices.mustHoldOn leaves out ${PHONE}, ${TABLET}`,
+    );
+    expect(await verifyRound(every, failWithBug)).toEqual({ pass: true, findings: [] });
+  });
+
   test("a review naming one device in another state fails that device's entry alone", async () => {
     const dir = artifactsWith({
       plan: PLAN,

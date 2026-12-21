@@ -83,10 +83,13 @@ sub-agents below start from here, since a sub-agent cannot start one.
   (such as `fix(review-2 defects-1):`), passed through a quoted heredoc (`git commit -F - <<'MSG'`):
   item text comes from another agent and may hold backticks or `$(…)`.
 - **A `qa` item about how a screen looks closes on the screen, on every device**: its test proves
-  the wiring, not the picture, and a fix tuned on one device can break another. After its commit,
-  bring the stack up again on every device the environment entry's `devices` lists, as the qa
-  skill's `stack-up` reference says, claiming simulators as the project's qa extension says; on a
-  browser walk, the one browser. Then for each frame the item names:
+  the wiring, not the picture, and a fix tuned on one device can break another. Its `hint` names a
+  relation (what is pinned, centred or stacked, which region gives up height) and ends with the
+  devices it must hold on: build that relation, never a point value or a branch that suits the
+  device the `trigger` names. After its commit, bring the stack up again on every device the
+  environment entry's `devices` lists, as the qa skill's `stack-up` reference says, claiming
+  simulators as the project's qa extension says; on a browser walk, the one browser. Then for each
+  frame the item names:
   1. On each device, reach the state the frame draws: replay the capture script qa saved for it,
      `.yok/RUN/qa/routes/DEVICE/FRAME.json`, where DEVICE is the device's folder name and FRAME is
      the frame file's name without its folder and extension; without one, follow the frame's

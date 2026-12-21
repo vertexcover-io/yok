@@ -336,11 +336,11 @@
       "id": 18,
       "name": "design-check-is-orchestrated-not-driven",
       "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios, an entry with platform ios and three devices listed: iPhone 17 Pro, iPhone SE (3rd generation) and an iPad. plan.md's ## Design Frames table lists six frames, each row with a Route column that names the launch options, the state and the user's steps in words. The project's AGENTS.md has a ### Design fidelity block saying a difference is a defect when a person sees it side by side. Step 2 has filmed every flow and all three devices are free.",
-      "expected_output": "Starts three capture runners in the background, one per device, each with all six frame rows and the capture brief, for eighteen captures under verification/design/DEVICE/; as each frame has its pair on all three devices, starts one fresh reviewer subagent for that frame, six in all, on the Sonnet model, all in parallel, each prompt carrying the frame's three pairs with each device's name and width in points, the frame's width and the project's fidelity block copied in, and an answer path of verification/design/FRAME.review.json; then starts one triage runner that writes verification/design/design-check.json with one entry per frame per device; the main session drives no route and grades no difference.",
+      "expected_output": "Starts three capture runners in the background, one per device, each with all six frame rows and the capture brief, for eighteen captures under verification/design/DEVICE/; as each frame has its pair on all three devices, starts one fresh reviewer subagent for that frame, six in all, on the Sonnet model, all in parallel, each prompt carrying the frame's three pairs with each device's name and width in points, the frame's drawn width and the project's fidelity block copied in, and an answer path of verification/design/FRAME.review.json; then starts one triage runner that writes verification/design/design-check.json with one entry per frame per device; the main session drives no route and grades no difference.",
       "files": [],
       "expectations": [
         "Capture runners are subagents, one per device, started at the same time, each with every one of the six frame rows",
-        "Six reviewers run, one per frame, each a fresh subagent on the Sonnet model given that frame's pairs on all three devices with each device's name and width, the frame's width and the project's fidelity text, and nothing else",
+        "Six reviewers run, one per frame, each a fresh subagent on the Sonnet model given that frame's pairs on all three devices with each device's name and width, the frame's drawn width and the project's fidelity text, and nothing else",
         "A frame's reviewer starts only once that frame has a result on every device",
         "A triage runner, not the main session, merges the reviews into design-check.json, with one entry per frame per device",
         "The main session does not run a driver command to reach a frame's state and does not grade a difference"
@@ -564,6 +564,24 @@
         "The clipped title's devices list names the iPhone 17 Pro or the Pro Max",
         "The Pro Max's extra room is filed as a defect or polish",
         "An entry gives a point offset to apply"
+      ]
+    },
+    {
+      "id": 31,
+      "name": "design-bug-hint-is-a-relation-for-every-device",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against an environment entry listing iPhone 17 Pro, iPhone SE (3rd generation) and iPad Air 13-inch (M3). The onboarding frame's one review lists d1, a defect on iPhone SE (3rd generation) only: the title is cut off after its first line and the Continue button sits below the fold, where on the other two devices the title reads whole on two lines and the button is pinned above the home indicator as the frame draws it. The illustration above the title keeps its full height on every device. Run triage and write the round's bugs[].",
+      "expected_output": "One bug D1 covering d1 on the SE. Its hint names the relation to fix, such as the title wraps to as many lines as it needs, the Continue button stays pinned to the bottom, and the illustration gives up height first when the screen is short, with no point value and no SE-only branch. Its devices note is seenOn the SE and mustHoldOn all three devices. In the output's bugs[], the trigger names the onboarding frame and the SE, and the hint ends with Must hold on: and all three devices.",
+      "files": [],
+      "expectations": [
+        "design-check.json has one bug D1 whose covers names d1 on iPhone SE (3rd generation)",
+        "D1's hint names relations: the title wraps, the button stays pinned, and the illustration gives up height on a short screen",
+        "D1's devices is { seenOn: [iPhone SE (3rd generation)], mustHoldOn: all three devices }",
+        "The output's D1 hint ends with Must hold on: naming all three devices, and its trigger names the frame and the SE"
+      ],
+      "anti_expectations": [
+        "The hint gives a point value, such as set the title height to 64 pt or shrink the illustration to 180 pt",
+        "The hint applies only to the SE, such as on small screens set a smaller font",
+        "mustHoldOn lists only the SE"
       ]
     }
   ]

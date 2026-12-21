@@ -187,8 +187,9 @@ run, the decisions file the task names where there is one, the entries of `plan.
   ],
   "bugs": [
     { "id": "D1", "summary": "WHAT IS WRONG AND WHY", "trigger": "THE ROUTE TO THE SCREEN THAT SHOWS IT",
-      "hint": "THE CHANGE THAT FIXES IT", "frames": ["design/FILE"],
+      "hint": "THE RELATION THAT MUST HOLD", "frames": ["design/FILE"],
       "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d1", "d4"] } ],
+      "devices": { "seenOn": ["DEVICE NAME"], "mustHoldOn": ["EVERY DEVICE THE ENTRY LISTS"] },
       "file": "PATH WHERE TRACED" }
   ],
   "polish": [ { "screen": "SCREEN", "items": ["WHAT DRIFTS, IN ONE PLAIN SENTENCE"] } ],
@@ -210,10 +211,16 @@ run, the decisions file the task names where there is one, the entries of `plan.
 - **Every `defect` becomes a bug, merged**: the same fault seen on several frames or devices (one wrong colour on
   five frames, one clipped title on the small phone and the tablet) is one bug naming all its frames. A review's
   difference names the devices it shows on, and the bug's `covers` gets one entry per frame and device in that
-  list, each naming the difference's id. `id` is `D1`,
-  `D2` and so on, stable across rounds where the fault is the same; `summary` says what is wrong and why in the
-  reviewer's words; `trigger` is the route to a frame that shows it; `hint` is the change that fixes it; `file`
-  where the code that draws it is plain.
+  list, each naming the difference's id. `id` is `D1`, `D2` and so on, stable across rounds where the fault is
+  the same; `summary` says what is wrong and why in the reviewer's words; `trigger` is the route to a frame that
+  shows it; `file` where the code that draws it is plain.
+- **A bug's `hint` names the relation to fix, and it holds on every device.** Say what is pinned, centred or
+  stacked, what lines up with what, and which region gives up height when the screen is short: "the title wraps
+  to as many lines as it needs, and the illustration above it gives up height first". Never a point value, an
+  offset, or a fix for one device ("set the title to 64 pt on the SE"): a fixer handed that tunes one screen and
+  breaks the others. The relation must hold on every device the entry's `devices` lists, not only those in
+  `covers`, so check it against the review's description of each. `devices.seenOn` lists the devices the
+  defect shows on, and `devices.mustHoldOn` every device the walk checked, so the fixer knows where to look.
 - **Every `defect` id is answered for by name, on every device it shows on.** Each review numbers its own
   differences, so a bug's `covers` lists, per frame and device, the ids of that frame's review it answers for, and
   an approval's `covers` lists the ids the decision allows the same way. A defect whose id is in neither on one of

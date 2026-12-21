@@ -158,6 +158,13 @@ export const DesignCheckSchema = z.strictObject({
           hint: NonEmptyStringSchema,
           frames: z.array(NonEmptyStringSchema).min(1),
           covers: CoversSchema,
+          // where the defect shows, and every device its hint's relation must hold on
+          devices: z
+            .strictObject({
+              seenOn: z.array(NonEmptyStringSchema).min(1),
+              mustHoldOn: z.array(NonEmptyStringSchema).min(1),
+            })
+            .optional(),
           file: NonEmptyStringSchema.optional(),
         })
         .refine((bug) => bug.covers.every(({ frame }) => bug.frames.includes(frame)), {
@@ -320,7 +327,18 @@ const checkFrames = async (
             ({ id }) =>
               `design-check.json names the bug ${id}, but bugs[] has no ${id}: add it, so the fix stage receives it`,
           );
-  return [...missing, ...reviews.flat(), ...gapProblems, ...bugProblems];
+  // A hint tuned to the devices that show the defect breaks the others, so it must hold on all.
+  const narrowBugs = check.bugs.flatMap(({ id, devices: note }) => {
+    const left = devices.filter(
+      (device) => note !== undefined && !note.mustHoldOn.includes(device),
+    );
+    return left.length === 0
+      ? []
+      : [
+          `${id}'s devices.mustHoldOn leaves out ${left.join(", ")}: its hint must name a relation that holds on every device the check covers`,
+        ];
+  });
+  return [...missing, ...reviews.flat(), ...gapProblems, ...bugProblems, ...narrowBugs];
 };
 
 // spec.md has no fixed format, so its rules cannot be counted; a ledger with no spec row at all

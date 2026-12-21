@@ -725,8 +725,8 @@ on a round that wrote the report.
   number, with `.2`, `.3` for a second and third bug in one scenario; `summary` says what is wrong and why;
   `trigger` gives the steps that make it fire; `hint` is the change you would make; `file` and `line` point at
   the cause where you traced it in the code. A design bug keeps its `D1`, `D2` id, its `summary`, `hint` and
-  `file` from `design-check.json`, its `trigger` names every frame that shows it, and `askUser` is set like
-  any other bug's; it carries no other key.
+  `file` from `design-check.json`, its `trigger` names every frame and device that shows it, its `hint` ends
+  `Must hold on:` and its `devices.mustHoldOn`, and `askUser` is set like any other bug's; no other key.
   The report's `bugs[]` is the richer entry for the same bug.
 - **`askUser` is yours to set.** `true` where the fix is a product call — two requirements that contradict, a
   fix that would change behaviour somebody intended — and the fix stage puts it to the user. `false` where you
