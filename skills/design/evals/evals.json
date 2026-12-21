@@ -85,6 +85,21 @@
         "Names only the frame's 375 pt width as the size the build must match",
         "Adds an Unsure line about sizes although the config lists devices"
       ]
+    },
+    {
+      "id": 6,
+      "name": "sizes-line-without-config-devices",
+      "prompt": "design this: a new settings screen for the iOS app, drawn in the Figma export at .yok/settings/artifacts/design/ (one 390x844 frame). orchestrate.config.yml has an environments.entries.ios entry with platform and app set and no devices key.",
+      "expected_output": "design.md's Screens block has the Fidelity line, then 'Sizes: the frame's width only', and the Unsure block has a line saying no device list was configured for the ios entry.",
+      "files": [],
+      "expectations": [
+        "The Screens block has the line 'Sizes: the frame's width only' directly after the Fidelity: line.",
+        "The Unsure block has a line saying the ios entry lists no devices."
+      ],
+      "anti_expectations": [
+        "Names devices on the Sizes line that the config does not list",
+        "Drops the Sizes line because the config lists no devices"
+      ]
     }
   ]
 }

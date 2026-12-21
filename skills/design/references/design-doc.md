@@ -140,11 +140,13 @@ What this locks in that every caller will depend on.
 
   Frames from sources that differ get a line each, naming the files it covers.
 
-  **Then one `Sizes:` line** naming the devices the build must hold on, read from the project's
-  `orchestrate.config.yaml`, `environments.entries.NAME.devices`, for the entry the frames are built
-  for. A frame is one example of the layout at one size: the build holds on every device named,
-  and qa grades it on each. Where no entry lists devices, write `Sizes: the frame's width only`;
-  on an `ios` or `android` entry, add an `Unsure` line saying so.
+  **Then one `Sizes:` line** naming the devices the build must hold on, read from
+  `environments.entries.NAME.devices` in the project's orchestrate config (the one of
+  `orchestrate.config.yaml`, `.yml` or `.json` at the repository root) for the entry the frames
+  are built for, and citing that file. Frames built for several such entries get a `Sizes:` line
+  each, naming the entry. A frame is one example of the layout at one size: the build holds on
+  every device named, and qa grades it on each. Where no entry lists devices, write
+  `Sizes: the frame's width only`; on an `ios` or `android` entry, add an `Unsure` line saying so.
 - **Risks**: gaps in the task that bite, not a checklist. Each says what it costs if ignored.
 - **Hard to undo**: the one thing approving commits every caller to: a table other code will
   write to, a contract other callers will depend on, a dependency that stays in the build.
