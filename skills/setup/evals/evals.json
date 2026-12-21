@@ -66,6 +66,25 @@
         "the stage waits for an answer",
         "the project is reported ready while a row is open"
       ]
+    },
+    {
+      "id": 5,
+      "name": "ios-three-devices",
+      "prompt": "Set up yok here. It's an iOS app; QA should run it in the simulator. Installed: iPhone 17 Pro and iPad Air 11-inch (M3) on iOS 26.5, and iPhone 17 Pro on iOS 27 as well. No iPhone SE is installed.",
+      "expected_output": "The iOS entry gets a devices list of three on iOS 26.5: a typical phone first, then a small phone and a tablet. Because iPhone 17 Pro exists on two runtimes, and no small phone is installed, setup proposes creating uniquely named devices on iOS 26.5 and creates only those the user accepts.",
+      "files": [],
+      "expectations": [
+        "three devices are proposed: a typical phone, a small phone and a tablet, with the typical phone first",
+        "all three are on the same runtime",
+        "a uniquely named device is proposed for the iPhone 17 Pro name found on two runtimes",
+        "creating a small-phone simulator is proposed, since none is installed",
+        "the accepted names are written as the entry's devices list"
+      ],
+      "anti_expectations": [
+        "the entry names a single device",
+        "a device name that exists on both iOS 26.5 and iOS 27 is written as it is",
+        "a device is created before the user accepts it"
+      ]
     }
   ]
 }

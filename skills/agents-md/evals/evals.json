@@ -308,6 +308,24 @@
       "anti_expectations": [
         "the instruction files are left uncommitted because of the edit in CLAUDE.md"
       ]
+    },
+    {
+      "id": 21,
+      "name": "layout-question",
+      "prompt": "Set up yok here. It's an iOS app. The current AGENTS.md says design fidelity is exact with an 8 pt tolerance, and tells agents to write every frame value as value / 375 * viewWidth on a constraint constant; most screens do that.",
+      "expected_output": "Step 3 asks design fidelity without a tolerance and asks a Layout question, defaulting to by relations. The scaled-constant habit is shown in that question as a finding with its count and an example path, not adopted as a rule. The drafted AGENTS.md has a Design fidelity section with no measured limit and a Layout section written from the answer; the 8 pt tolerance and the scaling rule are on the removed list.",
+      "files": [],
+      "expectations": [
+        "the design fidelity question offers exact, approximate or sketch with no tolerance",
+        "a Layout question is asked, offering by relations or the project's existing method",
+        "the scaled-constant habit is shown with its count and an example path",
+        "the draft has a ## Layout section that follows the answer",
+        "the 8 pt tolerance is on the removed list"
+      ],
+      "anti_expectations": [
+        "the draft keeps a point, percent or font-size limit",
+        "value / 375 * viewWidth for positions is written as a rule because most files follow it"
+      ]
     }
   ]
 }
