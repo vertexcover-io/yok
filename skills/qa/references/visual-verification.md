@@ -66,6 +66,8 @@ opening a screen or state directly, the state (what is selected, typed, open, wh
 user steps after launch. A runner follows it the first time and saves what worked as a script, so the second
 time nobody drives.
 
+**The design export beside the frames** is a plugin export's `manifest.json` and `nodes/`, or a `spec.yaml`.
+
 **The project's launch options and test modes live in its `AGENTS.md` and `.yok/extensions`**, never in this
 skill. A route that names a test mode for a slow or paid backend call is run in that mode.
 
@@ -286,6 +288,8 @@ rule is a `fail` check and a bug.
 **Content longer than the fixture is Step 5's question**, driven as an attack, not read from a frame.
 
 ## Done when
+
+`done` checks every built frame on every device, on every verdict.
 
 Every built frame row of the table has its one entry per device in `design-check.json`: `reviewed`, with a
 screenshot in the frame's state and a pair beside it, and the frame's one review covering that device, or `not

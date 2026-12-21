@@ -46,6 +46,37 @@ write.
 - **Shared datastores.** Where a scenario asserts an absence, count the pre-existing rows before and after — a row
   another run left behind reads exactly like one your walk wrote.
 
+## The order of a headless scenario
+
+This is SKILL.md's Step 3, in the order things happen in.
+
+**Before the first request**
+
+- **Plan, name and set the bar of each scenario as Step 2's *Before the first walk* does** — the fewest
+  complete walks that reach every behaviour.
+- **Know where each effect lands before a walk fires it**, from Step 1's second answer.
+
+**Each scenario, in this order**
+
+1. **Fire the trigger and keep what the checks rest on.** The request path is the scenario's `url`. Each check
+   the reply settles gets a reading of its own, holding the request line, the status and the values that check
+   rests on.
+2. **Read the written state back** through the product's own API, quoting the fields, and where the datastore
+   is directly reachable, the stored row too. That read-back is the reading behind the check on what was saved.
+3. **Show the guard.** Give the guard *Prove the code under test ran* asks for a reading of its own, cited by
+   the check it guards, whose `found` says in plain words why it shows the code under test ran.
+4. **Prove every effect the walk fired at its sink, polling to a hard deadline:**
+   - **Email** — open the mail viewer and shoot the received message, as frames.
+   - **A job queue** — read the job out of the queue's own storage into a proof naming the queue, the job id
+     and its state, dated by the worker's log line. Establish that the queue exists before believing a count.
+   - **Webhooks and delivered files** — keep the file as `verification/NN_SLUG.EXT`, listed in `artifacts[]`.
+
+   Where the project says the effect is neutralized in this stack, prove the enqueue and say so. Where the
+   stack has no sink for it, the scenario is `NOT VERIFIED` naming that sink.
+5. **Give every check its result** by exact-matching what came back against the check's text.
+6. **Write it up from the exchange, and append its ledger line**, whatever the verdict. Each step says in
+   plain words what was asked of the system and on whose behalf, in the order it was asked.
+
 ## Evidence in the report
 
 Frames and videos do not exist here, so the exchange is the whole evidence. Each step says, in one plain

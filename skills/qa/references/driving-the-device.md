@@ -24,7 +24,8 @@ appears first — is knowledge the project owns, held in its own skills and `CLA
 
 **Keep `AGENT_DEVICE_SESSION` exported**, with the value Step 1 set for the device you are driving, for every
 command here and for Step 8's close. A session is bound to one device, so switching device means exporting that
-device's session name; every command then lands on it.
+device's session name; every command then lands on it. **Step 8 closes each device's session** with
+`agent-device close` once per device, with that device's `AGENT_DEVICE_SESSION` exported.
 
 **Step 1 opened the app** on each device under that device's session name, as the `stack-up` reference says,
 and its reply was the first interactive snapshot, with refs. Resume from that session and continue from its
