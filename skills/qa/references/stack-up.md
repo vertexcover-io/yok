@@ -25,7 +25,8 @@ from the config's `environments` block, and again at teardown.
    - every device the entry names.
 2. **Match each need to what you already hold.** Look in the environment entry, the project's env files, the
    shell's environment, the stack skill and `CLAUDE.md` for keys and accounts. Check that each key is set
-   without printing its value. Check each saved sign-in still holds, as SKILL.md's Step 1 says.
+   without printing its value. Check each saved sign-in still holds, as item 1 of the
+   sign-in steps in `driving-the-browser.md` says.
 3. **Ask the user once for everything still missing**, in one message: name each missing item and the
    scenarios that wait on it. A key or a password is never pasted into the chat; ask the user to put it where
    the stack reads it, naming the variable and the file, and to reply once it is there. For a third party's

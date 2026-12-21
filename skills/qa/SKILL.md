@@ -49,7 +49,7 @@ references:
     description: How to drive agent-device on an iOS or Android app, assert without eval, batch, and capture and promote frames.
   headless-verification:
     path: references/headless-verification.md
-    description: The parts of a headless walk and the guards that prove the code under test ran.
+    description: The parts of a headless walk, the guards that prove the code under test ran, and the order a headless scenario is driven in, each effect proven at its sink.
   visual-verification:
     path: references/visual-verification.md
     description: The design check the main session orchestrates, with capture runners that reach each frame's state by its route on every device and save a replayable script, one fresh reviewer per frame judging every device's pair together, and a triage runner that merges defects into bugs, polish listed and never a bug.
@@ -227,7 +227,7 @@ gains a line each time it gains a recording.
 A scenario in the set is driven again in every one of its recordings. Every other scenario stands on its
 ledger line, whatever changed: the design check replays every frame on every round (Step 2b), so a screen a
 fix moved is caught there. An `INVALID` scenario stays out of the set. **Then clear the old evidence of every
-scenario in the set**, as that same section says.
+scenario in the set**, as *Reading the ledger on a later round* says.
 
 **Done when:**
 
@@ -245,7 +245,7 @@ through a walk. Items 1 to 3 run as the `stack-up` reference's *Taking stock of 
 2. **Match each need to what you already hold**, checking that each key is set without printing its value.
    Check each saved sign-in still holds, as item 1 of the `driving-the-browser` reference's sign-in steps says.
 3. **Ask the user once for everything still missing**, in one message. A key or a password is never pasted into
-   the chat. What you can settle without a person, settle in step 4.
+   the chat. What you can settle without a person, settle in item 4.
 4. **Then settle what is still missing.** A tool, or a key the stack cannot start without, ends the round
    `BLOCKED` (*The Return*). Anything else makes the scenarios that need it `NOT VERIFIED`, each with a
    `gaps[]` entry naming the missing item; carry on with the rest.
@@ -525,8 +525,9 @@ script printed `ok` for every file.
 
 ## Step 8 — Clean Up
 
-**Close every session the round opened**, each by the name it was opened under, with the close command the
-surface's reference gives under *Setup*.
+**Close every session the round opened**, each by the name it was opened under, with the close command its
+driver's reference gives under *Setup*: `driving-the-browser` for every browser session, on either walk, and
+`driving-the-device` for a device's.
 
 **A deferred round leaves the stack up, the fixtures in place and the staging dir where it is**, and lists
 them in *The Return*: that list is what a person releases by hand if no later round comes.

@@ -27,7 +27,8 @@ Produces the `proof-report` artifact, `.yok/RUN_NAME/artifacts/verification/proo
 
 ## Files
 
-- `SKILL.md`: the stage contract, the return contract and steps 0 to 8.
+- `SKILL.md`: the stage contract and steps 0 to 8.
+- `references/the-return.md`: the return contract: what the round's closing prose holds and how each field of the JSON block is filled.
 - `references/stack-up.md`: bringing up and tearing down the environment entry.
 - `references/driving-the-browser.md`, `driving-the-device.md`, `headless-verification.md`: how to drive each surface and prove and read the frames.
 - `references/visual-verification.md`: the design check: the frame list and its routes, the capture, review and triage runners and what each writes, later rounds, and the questions for a screen nobody drew.

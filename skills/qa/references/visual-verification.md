@@ -219,7 +219,7 @@ run, the decisions file the task names where there is one, the entries of `plan.
   stacked, what lines up with what, and which region gives up height when the screen is short: "the title wraps
   to as many lines as it needs, and the illustration above it gives up height first". Never a point value, an
   offset, or a fix for one device ("set the title to 64 pt on the SE"): a fixer handed that tunes one screen and
-  breaks the others. The relation must hold on every device the entry's `devices` lists, not only those in
+  breaks the others. The relation must hold on every device the walk checked, not only those in
   `covers`, so check it against the review's description of each. `devices.seenOn` lists the devices the
   defect shows on, and `devices.mustHoldOn` every device the walk checked, so the fixer knows where to look.
 - **Every `defect` id is answered for by name, on every device it shows on.** Each review numbers its own

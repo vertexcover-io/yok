@@ -115,7 +115,7 @@ replays, labelled by the device, and its checks sit under that part's steps. A r
 is filmed as one recording per part.
 
 **`group` is the heading the report lists the scenario under** — `journey` for a primary journey, else the
-broad heading for the kind of check it is — set when it is planned, as Step 2 says: sort the scenarios by the
+broad heading for the kind of check it is — set when it is planned: sort the scenarios by the
 kind of check each one is into a few broad sets, and name each set in a few plain words that could head a section
 of any feature's report. A scenario the ledger carries keeps its `group`, and a new one joins a heading already
 in use where its kind matches.
@@ -273,10 +273,10 @@ A recording whose video cannot be had keeps its frames and leaves `video` unset.
 
 ### A replay's recording
 
-Update the scenario and append its ledger line: the replay joins that part's `recordings[]`, a check that
-broke on it becomes a `fail` whose `saw` names that device, and a check only that device can show sits under the
-step of that part that reached its screen. A flow
-whose steps differ on the other device is a scenario of its own, with that one recording.
+Update the scenario and append its ledger line: the replay joins the `recordings[]` of the part whose screens
+it replays, a check that broke on it becomes a `fail` whose `saw` names that device, and a check only that
+device can show sits under the step of that part that reached its screen. A flow whose steps differ on the
+other device is a scenario of its own, with that one recording.
 
 ### An automated test's recording
 

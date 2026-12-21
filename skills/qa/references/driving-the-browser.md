@@ -57,14 +57,14 @@ agent-browser skills get core --full   # ~2400 lines (~19k tokens). A lookup sur
 
 **Plan these before the first walk, on either walk:**
 
-1. **Give every check a person reads on a third party's screen to a scenario that names that service** in
-   plain words as its `thirdParty`. Prove from the request, as checks of that same scenario, only what the
-   service's screen cannot show.
-2. **Get a person signed in to each third party's screen this stack delivers to**, as the steps below say. A
-   sign-in an earlier run saved serves. Every other service goes straight to item 3.
-3. **Grade `NOT VERIFIED` every scenario whose service has no signed-in session**, and carry on with the rest.
-   Whatever such a scenario reaches on the product's own screens is driven as a scenario of its own, opened at
-   the address the product sent.
+- **Give every check a person reads on a third party's screen to a scenario that names that service** in
+  plain words as its `thirdParty`. Prove from the request, as checks of that same scenario, only what the
+  service's screen cannot show.
+- **Get a person signed in to each third party's screen this stack delivers to**, by the numbered sign-in
+  steps below. A sign-in an earlier run saved serves. A service this stack does not deliver to has no session.
+- **Grade `NOT VERIFIED` every scenario whose service has no signed-in session**, and carry on with the rest.
+  Whatever such a scenario reaches on the product's own screens is driven as a scenario of its own, opened at
+  the address the product sent.
 
 **Each third party's screen gets a session of its own, on a profile that outlives the run.** Export the
 session's launch settings once, in one file sourced before every command that drives it, so each command

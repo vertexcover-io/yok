@@ -59,8 +59,7 @@ This is SKILL.md's Step 3, in the order things happen in.
 **Each scenario, in this order**
 
 1. **Fire the trigger and keep what the checks rest on.** The request path is the scenario's `url`. Each check
-   the reply settles gets a reading of its own, holding the request line, the status and the values that check
-   rests on.
+   the reply settles gets a reading of its own, as *Evidence in the report* says.
 2. **Read the written state back** through the product's own API, quoting the fields, and where the datastore
    is directly reachable, the stored row too. That read-back is the reading behind the check on what was saved.
 3. **Show the guard.** Give the guard *Prove the code under test ran* asks for a reading of its own, cited by
@@ -74,8 +73,8 @@ This is SKILL.md's Step 3, in the order things happen in.
    Where the project says the effect is neutralized in this stack, prove the enqueue and say so. Where the
    stack has no sink for it, the scenario is `NOT VERIFIED` naming that sink.
 5. **Give every check its result** by exact-matching what came back against the check's text.
-6. **Write it up from the exchange, and append its ledger line**, whatever the verdict. Each step says in
-   plain words what was asked of the system and on whose behalf, in the order it was asked.
+6. **Write it up from the exchange, as *Evidence in the report* says, and append its ledger line**, whatever
+   the verdict.
 
 ## Evidence in the report
 
