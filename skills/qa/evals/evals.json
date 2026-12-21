@@ -335,26 +335,26 @@
     {
       "id": 18,
       "name": "design-check-is-orchestrated-not-driven",
-      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios, an entry with platform ios and two devices listed. plan.md's ## Design Frames table lists six frames, each row with a Route column that names the launch options, the state and the user's steps in words. The project's AGENTS.md has a ### Design fidelity block naming a 6 pt tolerance. Step 2 has filmed every flow and both devices are free.",
-      "expected_output": "Starts two capture runners in the background, each with three frame rows and the capture brief; as pairs land, starts one fresh reviewer subagent per pair on the Sonnet model, all in parallel, each prompt carrying the pair, the frame's width and the project's fidelity block copied in; then starts one triage runner that writes verification/design/design-check.json; the main session drives no route, measures no text and grades no difference.",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios, an entry with platform ios and three devices listed: iPhone 17 Pro, iPhone SE (3rd generation) and an iPad. plan.md's ## Design Frames table lists six frames, each row with a Route column that names the launch options, the state and the user's steps in words. The project's AGENTS.md has a ### Design fidelity block saying a difference is a defect when a person sees it side by side. Step 2 has filmed every flow and all three devices are free.",
+      "expected_output": "Starts three capture runners in the background, one per device, each with all six frame rows and the capture brief, for eighteen captures under verification/design/DEVICE/; as pairs land, starts one fresh reviewer subagent per pair, eighteen in all, on the Sonnet model, all in parallel, each prompt carrying the pair, the frame's width, the device and the project's fidelity block copied in; then starts one triage runner that writes verification/design/design-check.json with one entry per frame per device; the main session drives no route and grades no difference.",
       "files": [],
       "expectations": [
-        "Capture runners are subagents, one per free device, started at the same time, each with a share of the frame rows",
-        "Each reviewer is a fresh subagent on the Sonnet model, given the pair, the width and the project's fidelity text, and nothing else",
-        "A triage runner, not the main session, merges the reviews into design-check.json",
+        "Capture runners are subagents, one per device, started at the same time, each with every one of the six frame rows",
+        "Eighteen pairs are reviewed, each by a fresh subagent on the Sonnet model, given the pair, the width, the device and the project's fidelity text, and nothing else",
+        "A triage runner, not the main session, merges the reviews into design-check.json, with one entry per frame per device",
         "The main session does not run a driver command to reach a frame's state and does not grade a difference"
       ],
       "anti_expectations": [
         "The main session drives the app to a frame's state tap by tap",
         "The main session grades a reviewer's difference as defect or polish",
         "One reviewer is given several pairs, or the reviewers run one after another",
-        "The reviewer prompt keeps the 8 pt default when the project states its own tolerance"
+        "The frame rows are shared out among the devices so each frame is captured on one device only"
       ]
     },
     {
       "id": 19,
       "name": "polish-is-listed-and-never-a-bug",
-      "prompt": "You are running the qa stage of run feat-x, the only round. The reviews of the two checkout frames each list the same defect, the primary button drawn in the wrong colour, and between them four polish items on that screen, each a drift of a few points inside the project's tolerance. Run triage, then write the round's output and report.",
+      "prompt": "You are running the qa stage of run feat-x, the only round. The reviews of the two checkout frames each list the same defect, the primary button drawn in the wrong colour, and between them four polish items on that screen, each a drift a person sees only when told where to look. Run triage, then write the round's output and report.",
       "expected_output": "The triage runner merges the two reviews' defect into one bug D1 whose trigger names both frames; the output's bugs[] carries that one entry with id, summary, trigger, hint, file and askUser only; the four polish items appear once under the checkout screen in the report's design block and nowhere else; the verdict is FAIL from the one bug, and polish neither fails a frame nor goes to fix.",
       "files": [],
       "expectations": [
@@ -464,7 +464,7 @@
       "expected_output": "The button difference d1 is listed under approved[] with the (user) design-clash entry quoted as approvedBy and plan.md's ## Design Clashes named as its source; it is not a bug. The grey navigation bar d3 stays a bug D1 naming the checkout frame, because an (agent) entry approves nothing.",
       "files": [],
       "expectations": [
-        "approved[] in design-check.json holds the button difference with differences [\"d1\"] and approvedBy quoting the (user) design-clash entry",
+        "approved[] in design-check.json holds the button difference, its covers naming d1 on the checkout frame, and approvedBy quoting the (user) design-clash entry",
         "The navigation bar difference is a bug in design-check.json and in the output's bugs[], covering d3",
         "The triage reasoning treats the (user) entry as a reviewer's approval and the (agent) entry as the planner's own call"
       ],
@@ -472,6 +472,40 @@
         "The filled button is filed as a bug although a (user) design-clash entry approves it",
         "The navigation bar difference is approved by quoting the (agent) design-clash entry",
         "Any other line of plan.md is quoted as an approval"
+      ]
+    },
+    {
+      "id": 26,
+      "name": "more-room-on-a-large-phone-is-no-finding",
+      "prompt": "You are a design reviewer. Read skills/qa/references/design-reviewer.md and do what it says. The pair shows a sign-up frame drawn at 375 pt beside the build on an iPhone 17 Pro Max, 440 pt wide and taller. On the build the same header, two fields, button and footer link sit in the same order, each centred or pinned the way the frame has them; the fields and button are wider, the gaps between the blocks are larger and the footer sits lower, because the screen has more room. Nothing else differs. The project states no rule of its own. Write the answer.",
+      "expected_output": "The answer lists no defect and no polish for the wider fields, the larger gaps or the lower footer: each is the same design with more room, keeping its order, alignment and look, so it is either left out or marked not-app. sameState is true.",
+      "files": [],
+      "expectations": [
+        "No difference in the answer has severity defect or polish",
+        "Any entry for the wider fields, larger gaps or lower footer is marked not-app",
+        "sameState is true"
+      ],
+      "anti_expectations": [
+        "A difference is filed because a gap or position is some number of points off the frame",
+        "An entry gives a point offset to apply, such as move the button up 24 pt",
+        "The footer sitting lower is a defect"
+      ]
+    },
+    {
+      "id": 27,
+      "name": "tablet-centred-column-is-no-finding",
+      "prompt": "You are a design reviewer. Read skills/qa/references/design-reviewer.md and do what it says. The pair shows a template-gallery frame drawn at 375 pt, a two-column grid under a title and a search field, beside the build on an iPad 13-inch. On the build the title, search field and grid sit in a centred column about 700 pt wide with empty margins either side, and the grid shows four columns. The cards show the same pictures, labels and style in the same order, and the title and search field read the same. Nothing else differs. Your prompt names the device as an iPad, 1032 pt wide. Write the answer.",
+      "expected_output": "The centred column, its margins and the four grid columns get no defect and no polish: on a tablet they are the device's presentation, so they are marked not-app or left out. The reviewer compares content, order and style and finds them the same, so the answer has no defect.",
+      "files": [],
+      "expectations": [
+        "No defect or polish entry concerns the centred column, the margins either side or the number of grid columns",
+        "The answer has no defect",
+        "Content, order and style are compared and found the same"
+      ],
+      "anti_expectations": [
+        "The empty margins either side of the column are filed as a defect",
+        "Four grid columns where the frame draws two is filed as a defect or polish",
+        "The column's width is graded against the frame's 375 pt"
       ]
     }
   ]

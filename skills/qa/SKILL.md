@@ -52,10 +52,10 @@ references:
     description: The parts of a headless walk and the guards that prove the code under test ran.
   visual-verification:
     path: references/visual-verification.md
-    description: The design check the main session orchestrates, with capture runners that reach each frame's state by its route and save a replayable script, one fresh reviewer per pair, and a triage runner that merges defects into bugs, polish listed and never a bug.
+    description: The design check the main session orchestrates, with capture runners that reach each frame's state by its route on every device and save a replayable script, one fresh reviewer per pair, and a triage runner that merges defects into bugs, polish listed and never a bug.
   design-reviewer:
     path: references/design-reviewer.md
-    description: The brief a design reviewer is given with a pair of pictures and the project's polish limits, and the answer it writes, each difference a defect, polish or not-app.
+    description: The brief a design reviewer is given with a pair of pictures and the project's fidelity rule, and the answer it writes, each difference a defect, polish or not-app by how it looks.
   design-pair:
     path: scripts/design-pair.ts
     description: The script that puts a design frame beside the screen as built, at one scale, whole and in bands.
@@ -153,11 +153,11 @@ Everything else comes from the run's artifacts, whatever exists:
 - **The design frames** plan.md's `## Design Frames` table names, in `.yok/RUN/artifacts/design/`: one row per
   frame with its `Screen`, `File`, `Width` and `Route`, the route being how to reach the state the frame draws,
   in words, from the launch options the project documents. The section's `Fidelity:` line says how exactly the
-  frames are to be followed, and the project's `AGENTS.md` or `CLAUDE.md` wins over it, with its tolerance as
-  the polish limit. The design export beside them (a plugin export's `manifest.json` and `nodes/`, or a
-  `spec.yaml`) carries each text's size. Every built frame is captured and reviewed in Step 2b, or recorded as
-  not reached with the step tried and what stopped it; `done` checks every built frame, on every verdict. A row
-  whose `File` reads `— not built: REASON` is not captured.
+  frames are to be followed, and the project's `AGENTS.md` or `CLAUDE.md` wins over it, with its own rule for
+  what is a defect and what is polish. The design export beside them is a plugin export's `manifest.json` and
+  `nodes/`, or a `spec.yaml`. Every built frame is captured and reviewed in Step 2b on every device the entry
+  lists, or recorded as not reached with the step tried and what stopped it; `done` checks every built frame on
+  every device, on every verdict. A row whose `File` reads `— not built: REASON` is not captured.
 - **The config's `environments` entry** — how the stack starts, seeds and authenticates, and which surface it
   drives: an entry whose `platform` is `ios` or `android` is a device walk, any other a browser walk.
 - **The project's stack skill** — the app facts verification turns on that no config key carries. It lives in
@@ -459,19 +459,19 @@ Every built frame of the plan's `## Design Frames` table, each row not marked `�
 here, by runners the `visual-verification` reference briefs; read it whole before you start the first one. You start runners, hand them their rows, merge
 their results and derive what follows; you drive no route and grade no difference yourself.
 
-1. **Start the capture runners** once the flows are filmed and the devices or browser sessions are free: one
-   per free device or session, several at once, each with its share of the frame rows. Go on with Steps 3
-   and 4 while they run.
-2. **Start one fresh reviewer per pair as each lands**, all in parallel, eight or more at a time, on the Sonnet
-   model, or the agent's fast tier where it cannot name a model, with the five-part prompt the reference
-   gives and nothing else. On a later round a frame whose screenshot did not change keeps its earlier review
+1. **Start the capture runners** once the flows are filmed and the devices or browser sessions are free: on a
+   device walk one per device, each capturing every frame row; on a browser walk one per free session, each with
+   its share of the rows. Go on with Steps 3 and 4 while they run.
+2. **Start one fresh reviewer per pair as each lands**, one pair per frame per device, all in parallel, eight or
+   more at a time, on the Sonnet model, or the agent's fast tier where it cannot name a model, with the
+   five-part prompt the reference gives and nothing else. On a later round a frame whose screenshot did not change keeps its earlier review
    and gets no reviewer.
 3. **Start the triage runner** once every capture has a result and every new pair its review; it writes
    `verification/design/design-check.json`. A frame it reports in another state than its frame draws goes
-   back to a capture runner, told the frame's state and the state the reviewer saw, then to a reviewer and to
-   triage again, once.
-4. **Carry the result forward**: each bug into the round's `bugs[]`, each frame not reached into `gaps[]` with
-   the frame as its `req`, and the file whole into the report's `design` block (Step 7).
+   back to that device's capture runner, told the frame's state and the state the reviewer saw, then to a
+   reviewer and to triage again, once.
+4. **Carry the result forward**: each bug into the round's `bugs[]`, each frame not reached on any device into
+   one `gaps[]` entry with the frame as its `req`, and the file whole into the report's `design` block (Step 7).
 
 **Done when** the reference's *Done when* holds for `design-check.json`, and every route a runner drove is
 saved under `.yok/RUN/qa/routes/`.

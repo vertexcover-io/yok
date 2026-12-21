@@ -29,14 +29,13 @@ Where `plan.md`'s `## Design Frames` names a frame, **that frame is the baseline
 by the plan's own `design/FILE` path, in `.yok/RUN/artifacts/design/`.
 
 **The project says how exactly a design is to be followed**, in its `AGENTS.md` or `CLAUDE.md`, under a design
-fidelity heading. Copy that whole passage, fidelity and tolerance, into every reviewer's prompt: where the project
-states a tolerance, that is the polish limit, and the reviewer's own 8 pt / 10% numbers are only the default for a
-project that states none. Where the project states nothing, the plan's `Fidelity:` line holds, and a plan with no
-line means `exact`:
+fidelity heading. Copy that whole passage into every reviewer's prompt: where the project says what is a defect
+and what is polish, that replaces the reviewer's own rows. Where the project states nothing, the plan's
+`Fidelity:` line holds, and a plan with no line means `exact`:
 
 - **`exact`**: the frame was drawn for this surface at this size, and the build is meant to look like it.
 - **`approximate`**: the frame fixes what is on the screen and how it reads; small measurements were nobody's
-  decision. The reviewer's polish row is the tolerance.
+  decision, so a drift seen only when told where to look is polish.
 - **`sketch`**: the frame fixes what is on the screen, in what order, with which controls and what words. How it
   looks is the product's own style, so only a thing missing, added, reordered, swapped or saying something else
   is a defect.
@@ -47,6 +46,12 @@ one element: it approves nothing.
 **A baseline is a frame file from the table, and nothing else.** A screen no frame draws has no baseline and is
 read as *A screen nobody drew* says. A desktop frame is no baseline for a phone layout, which is supposed to
 differ from it.
+
+**On a device walk, every frame is checked on every device** the entry's `devices` lists, or on the one booted
+device where it lists none. A frame is one example of the layout at one size, and no device needs the frame's
+exact size: a small phone, a large phone and a tablet are each put beside the same frame. A wider or taller screen
+showing the same design with more room is not a difference while its order, alignment and look hold; a layout
+defect is a defect on any device. A browser walk has one surface, captured at the width the plan gives each frame.
 
 ## The frame list and its routes
 
@@ -67,89 +72,88 @@ skill. A route that names a test mode for a slow or paid backend call is run in 
 
 ```
 .yok/RUN/artifacts/verification/design/
-├── FRAME.png                  the screen as built, in the state the frame draws
-├── FRAME/pair.png, band-K.png the pair, from the design-pair script
-├── FRAME.capture.json         the capture runner's result for the frame
-├── FRAME.review.json          the reviewer's answer
-└── design-check.json          the triage runner's result for the round: frames, bugs, polish, approvals
+├── DEVICE/
+│   ├── FRAME.png                  the screen as built on that device, in the state the frame draws
+│   ├── FRAME/pair.png, band-K.png the pair, from the design-pair script
+│   ├── FRAME.capture.json         the capture runner's result for the frame on that device
+│   └── FRAME.review.json          the reviewer's answer
+└── design-check.json              the triage runner's result for the round: frames, bugs, polish, approvals
 
-.yok/RUN/qa/routes/FRAME.json  the replayable route, kept across rounds
+.yok/RUN/qa/routes/DEVICE/FRAME.json  the replayable route on that device, kept across rounds
 ```
 
-`FRAME` is the frame file's name without its folder and extension. Inside these files, `frame` is the plan's
-own `design/FILE` path, which only the report page prefixes with `../`; `build` and `pair` are report-relative,
-`design/FRAME.png` and `design/FRAME/pair.png`.
+`FRAME` is the frame file's name without its folder and extension. `DEVICE` is the device's name in kebab-case,
+as the `stack-up` reference names its session (`iphone-se-3rd-generation`), and `browser` on a browser walk; it
+is also each file's `device`, written as `agent-device devices` prints the name, or `browser`. Inside these files,
+`frame` is the plan's own `design/FILE` path, which only the report page prefixes with `../`; `build` and `pair`
+are report-relative, `design/DEVICE/FRAME.png` and `design/DEVICE/FRAME/pair.png`.
 
 ## Capture runners
 
-**Start one capture runner per free device or browser session, several at once**, as background subagents, each
-with its share of the frame rows. Give each the same brief: this section, the rows it owns with every cell, the
-width the plan gives each frame, the device's session name or the browser session it may use (one of its own,
-opened and signed in as `driving-the-browser.md` says, since a session takes one command at a time), the project's
-fidelity passage, the path of the design export, and the project's `AGENTS.md`. Share rows out so that frames of
-one screen go to one runner where you can, since a route often continues the row above it.
+**On a device walk, start one capture runner per device, all at once**, as background subagents, each with every
+frame row: every frame is captured on every device, and each capture is paired and reviewed. Three devices and
+six frames are eighteen captures. **On a browser walk, start one capture runner per free browser session**, each
+with its share of the rows, so that frames of one screen go to one runner where you can, since a route often
+continues the row above it. Give each runner the same brief: this section, the rows it owns with every cell, the
+width the plan gives each frame, its device's name and session, or the browser session it may use (one of its
+own, opened and signed in as `driving-the-browser.md` says, since a session takes one command at a time), the
+project's fidelity passage, the path of the design export, and the project's `AGENTS.md`.
 
 For each row, in order, a runner:
 
-1. **Reaches the state by the row's route.** With no script for the frame under `qa/routes/`, it drives the route
-   as the surface's reference says, with the recorder off, and once the state is on screen saves what worked as
-   `qa/routes/FRAME.json`: `{ "open": "the exact command or address that launched into the route",
-   "steps": [ ... ] }`, the steps being the driver's own batch steps (`driving-the-device.md` *Batches*;
+1. **Reaches the state by the row's route.** With no script for the frame under `qa/routes/DEVICE/`, it drives
+   the route as the surface's reference says, with the recorder off, and once the state is on screen saves what
+   worked as `qa/routes/DEVICE/FRAME.json`, since a tablet may reach a state another way than a phone:
+   `{ "open": "the exact command or address that launched into the route", "steps": [ ... ] }`, the steps being the driver's own batch steps (`driving-the-device.md` *Batches*;
    `driving-the-browser.md` *Film the take*). With a script, it runs `open` and then the steps as one batch,
    with no turn of its own per step, and drives again only when a step fails, then saves the script that
    worked. A route whose row says it cannot be reached, or one it could not reach after driving, ends as *not
    reached* below.
-2. **Takes the screenshot in the frame's state**, to `verification/design/FRAME.png`: the same thing open,
+2. **Takes the screenshot in the frame's state**, to `verification/design/DEVICE/FRAME.png`: the same thing open,
    selected, typed, expanded, scrolled, loading or covered, with the keyboard, sheet or dialog up where the frame
    has one. In a browser, at the width the plan gives the frame. On a device, at the export's pixels per point
    where the driver offers it (`agent-device screenshot --pixel-density 2` on an iOS simulator for a two-times
    export), so the build side is as sharp as the frame. A picture of another state is never saved in its place.
-3. **Pairs the pictures** with the `design-pair` script, into `verification/design/FRAME/`:
+3. **Pairs the pictures** with the `design-pair` script, into `verification/design/DEVICE/FRAME/`:
 
    ```bash
    bun "$(yok orchestrate skill ref --path qa.design-pair)" DESIGN BUILD \
-     .yok/RUN/artifacts/verification/design/FRAME --design-width POINTS --build-width POINTS
+     .yok/RUN/artifacts/verification/design/DEVICE/FRAME --design-width POINTS --build-width POINTS
    ```
 
    `--design-width` is the frame's `Width`; `--build-width` is the viewport's width in a browser and the device's
    width in points on a device. The script prints `ok` for `pair.png` and each `band-K.png`; a `FAILED` line
    means that picture does not exist, so fix its input and run it again.
-4. **Checks the text sizes, once per screen**, on the first frame of a screen it captures, and on a later frame
-   of that screen only for text its state adds. For each text the frame draws: the design's size from the
-   export (the text style the element names in a `spec.yaml`, or the `segments` of its node in a plugin
-   export's `nodes/ID.json`); the size the build should have, by the project's rule for a frame value on a wider
-   screen where its `AGENTS.md` states one, else the design's size; and the size the build has, read from the
-   running app where the driver exposes a font size, else the element's rendered height, which for a single
-   line of text is its line height. A text off by more than the project's polish limit for font size (2 pt where
-   the project states none) goes in `texts`.
-5. **Writes `verification/design/FRAME.capture.json`**, one of two shapes:
+4. **Writes `verification/design/DEVICE/FRAME.capture.json`**, one of two shapes:
 
    ```json
-   { "frame": "design/FILE", "screen": "SCREEN", "build": "design/FRAME.png", "pair": "design/FRAME/pair.png",
-     "sha256": "HASH OF FRAME.png", "texts": [ { "text": "THE TEXT", "design": 17, "build": 15 } ] }
-   { "frame": "design/FILE", "screen": "SCREEN", "tried": "THE LAST STEP TRIED", "stopped": "WHAT STOPPED IT" }
+   { "frame": "design/FILE", "device": "DEVICE NAME", "screen": "SCREEN", "build": "design/DEVICE/FRAME.png",
+     "pair": "design/DEVICE/FRAME/pair.png", "sha256": "HASH OF FRAME.png" }
+   { "frame": "design/FILE", "device": "DEVICE NAME", "screen": "SCREEN", "tried": "THE LAST STEP TRIED",
+     "stopped": "WHAT STOPPED IT" }
    ```
 
-   `texts` lists only the texts off by more than the limit; a clean screen gives an empty list. A *not reached*
-   names the step it tried and what it saw instead, in plain words: a frame the walk passed through is never not
-   reached.
+   A *not reached* names the step it tried and what it saw instead, in plain words: a frame the walk passed
+   through is never not reached.
 
 Then it puts back whatever the route changed, so the next row opens where it expects to, and goes on. It ends
 with the list of its result files. Give it nothing about what the frames should show beyond the row and the
-export: it captures and measures; the reviewer and the triage runner judge.
+export: it captures; the reviewer and the triage runner judge.
 
 ## Review runners
 
-**As each pair lands, start one fresh reviewer per pair, all in parallel, eight or more at a time, on the Sonnet
-model, or the agent's fast tier where it cannot name a model.** Each one's prompt holds exactly five things:
+**As each pair lands, start one fresh reviewer per pair, one per frame per device, all in parallel, eight or more
+at a time, on the Sonnet model, or the agent's fast tier where it cannot name a model.** Each one's prompt holds
+exactly five things:
 
 1. `Read FILE and do what it says.`, where FILE is the path `yok orchestrate skill ref --path qa.design-reviewer`
    prints;
 2. the absolute path of `pair.png` and of every `band-K.png` in that frame's folder;
-3. the frame's `Width`, as the width the design is drawn at;
+3. the frame's `Width`, as the width the design is drawn at, and the device the build was shot on, by name and
+   width in points, so a tablet's presentation is read as a tablet's;
 4. the project's fidelity passage, copied as *The baseline and its fidelity* says, under the words
    `The project's rule for defect and polish:`; with no passage, nothing, and the brief's defaults hold;
-5. the absolute path to write its answer at: `verification/design/FRAME.review.json`.
+5. the absolute path to write its answer at: `verification/design/DEVICE/FRAME.review.json`.
 
 **Give it nothing else**: not the scenario, the plan, the ticket, what you expect it to find or what you already
 know differs. A reviewer told what to expect finds that. Start a reviewer only for a pair whose screenshot is
@@ -158,72 +162,76 @@ new or changed (*Later rounds*).
 ## The triage runner
 
 **Once every capture has a result and every new pair its review, start one triage runner** for the round, a
-subagent given this section, the frame rows, the project's fidelity passage, every `FRAME.capture.json` and
-`FRAME.review.json`, the task text, the user's answers in this run, the decisions file the task names where there
-is one, the entries of `plan.md`'s `## Design Clashes` tagged *(user)*, and the earlier rounds' `fixes/qa-N.json`. It does not re-measure a difference or re-judge its severity.
-It writes `verification/design/design-check.json`:
+subagent given this section, the frame rows, the devices, the project's fidelity passage, every
+`FRAME.capture.json` and `FRAME.review.json` under each device's folder, the task text, the user's answers in this
+run, the decisions file the task names where there is one, the entries of `plan.md`'s `## Design Clashes` tagged
+*(user)*, and the earlier rounds' `fixes/qa-N.json`. It does not re-judge a difference's severity. It writes
+`verification/design/design-check.json`:
 
 ```json
 {
   "round": 1,
   "fidelity": "approximate",
   "frames": [
-    { "frame": "design/FILE", "screen": "SCREEN", "status": "reviewed", "build": "design/FRAME.png",
-      "pair": "design/FRAME/pair.png", "review": "design/FRAME.review.json", "carried": false, "bugs": ["D1"] },
-    { "frame": "design/FILE", "screen": "SCREEN", "status": "not reached",
+    { "frame": "design/FILE", "device": "DEVICE NAME", "screen": "SCREEN", "status": "reviewed",
+      "build": "design/DEVICE/FRAME.png", "pair": "design/DEVICE/FRAME/pair.png",
+      "review": "design/DEVICE/FRAME.review.json", "carried": false, "bugs": ["D1"] },
+    { "frame": "design/FILE", "device": "DEVICE NAME", "screen": "SCREEN", "status": "not reached",
       "tried": "THE STEP TRIED", "stopped": "WHAT STOPPED IT" }
   ],
   "bugs": [
     { "id": "D1", "summary": "WHAT IS WRONG AND WHY", "trigger": "THE ROUTE TO THE SCREEN THAT SHOWS IT",
       "hint": "THE CHANGE THAT FIXES IT", "frames": ["design/FILE"],
-      "covers": [ { "frame": "design/FILE", "differences": ["d1", "d4"] } ], "file": "PATH WHERE TRACED" }
+      "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d1", "d4"] } ],
+      "file": "PATH WHERE TRACED" }
   ],
   "polish": [ { "screen": "SCREEN", "items": ["WHAT DRIFTS, IN ONE PLAIN SENTENCE"] } ],
-  "approved": [ { "frame": "design/FILE", "text": "WHAT DIFFERS", "approvedBy": "THE QUOTED DECISION",
-      "differences": ["d2"] } ]
+  "approved": [ { "text": "WHAT DIFFERS", "approvedBy": "THE QUOTED DECISION",
+      "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d2"] } ] } ]
 }
 ```
 
-- **Every built frame row has one entry, and only one.** A capture with a review is `reviewed`; a capture with no screenshot is
-  `not reached` with its `tried` and `stopped` copied over.
-- **A review whose `sameState` is `false` is a recapture request**: the runner lists the frame and the reviewer's
-  `buildState` in its reply, and you hand that frame back to a capture runner, told the frame's state to reach
-  and the reviewer's `buildState` as what the first capture showed, then review the new pair and run triage
-  again, once. A frame still in another state after that is `not reached`, `tried` the route and `stopped` the
-  state the screen stayed in. The differences of a wrong-state review enter neither `bugs` nor `polish`.
-- **Every `defect` and every text in `texts` becomes a bug, merged**: the same fault seen on several frames (one
-  wrong colour on five frames, one text size on three states) is one bug naming all its frames. `id` is `D1`,
+- **Every built frame row has one entry per device, and only one.** A capture with a review is `reviewed`; a
+  capture with no screenshot is `not reached` with its `tried` and `stopped` copied over.
+- **A review whose `sameState` is `false` is a recapture request**: the runner lists the frame, its device and the
+  reviewer's `buildState` in its reply, and you hand that frame back to that device's capture runner, told the
+  frame's state to reach and the reviewer's `buildState` as what the first capture showed, then review the new pair
+  and run triage again, once. A frame still in another state after that is `not reached`, `tried` the route and
+  `stopped` the state the screen stayed in. The differences of a wrong-state review enter neither `bugs` nor
+  `polish`.
+- **Every `defect` becomes a bug, merged**: the same fault seen on several frames or devices (one wrong colour on
+  five frames, one clipped title on the small phone and the tablet) is one bug naming all its frames. `id` is `D1`,
   `D2` and so on, stable across rounds where the fault is the same; `summary` says what is wrong and why in the
   reviewer's words; `trigger` is the route to a frame that shows it; `hint` is the change that fixes it; `file`
   where the code that draws it is plain.
 - **Every `defect` id is answered for by name.** Each review numbers its own differences, so a bug's `covers`
-  lists, per frame, the ids of that frame's review it answers for, and an approval's `differences` lists the ids
-  the decision allows. A defect whose id is in neither is rejected, even on a frame another bug names. A bug or
-  an approval that rests only on `texts` has no review id: its list is empty.
-- **A difference somebody outside the build approved is dropped**, listed under `approved` with the decision
-  quoted and its source named: the ticket or task, the user's answer in this run, a decisions file the task
-  names, or a *(user)* entry in `plan.md`'s `## Design Clashes`. The quoted line names the element or the change;
-  a general line approves nothing. **The build's own documents approve nothing**: `design.md`, `plan.md`, a phase
-  file or `implementation.md` says what the build chose, not that anyone allowed it. The one exception is a
-  design-clash entry tagged *(user)*: a reviewer chose it with a comment on the plan page, so the difference it
-  names is an approved deviation, not a bug. An entry still tagged *(agent)* is the planner's own call and
-  approves nothing. A bug that undoes what an earlier round's fix put in names that fix in its
-  `summary` and the source that overrides it.
+  lists, per frame and device, the ids of that review it answers for, and an approval's `covers` lists the ids the
+  decision allows the same way. A defect whose id is in neither is rejected, even on a frame another bug names.
+- **A difference somebody outside the build approved is dropped**, listed under `approved` with the decision quoted
+  and its source named, one entry per decision covering every frame and device it allows: the ticket or task, the
+  user's answer in this run, a decisions file the task names, or a *(user)* entry in `plan.md`'s
+  `## Design Clashes`. The quoted line names the element or the change; a general line approves nothing. **The build's own
+  documents approve nothing**: `design.md`, `plan.md`, a phase file or `implementation.md` says what the build
+  chose, not that anyone allowed it. The one exception is a design-clash entry tagged *(user)*: a reviewer chose it
+  with a comment on the plan page, so the difference it names is an approved deviation, not a bug. An entry still
+  tagged *(agent)* is the planner's own call and approves nothing. A bug that undoes what an earlier round's fix
+  put in names that fix in its `summary` and the source that overrides it.
 - **Polish is listed once per screen**, every `polish` entry of the screen's reviews in a few words each, with
   repeats folded. Polish is never a bug, never fails a frame, and is never sent to fix.
 - **`not-app` entries are dropped** without a word.
 
-A frame with a bug is a failed frame. The main session carries `bugs` into the round's `bugs[]`, each `not
-reached` frame into `gaps[]` with the frame as its `req` and `tried` and `stopped` as its `mechanism`, and the
-whole file into the report's `design` block (`writing-the-report.md`, *The design check*).
+A frame with a bug on any device is a failed frame. The main session carries `bugs` into the round's `bugs[]`,
+each frame not reached on some device into one `gaps[]` entry with the frame as its `req` and, as its
+`mechanism`, each such device with its `tried` and `stopped`, and the whole file into the report's `design` block
+(`writing-the-report.md`, *The design check*).
 
 ## Later rounds
 
-**Every saved route is replayed**, by the capture runners, with no driving unless a step fails. A runner that
-finds the previous round's `FRAME.capture.json` compares the new screenshot's hash with its `sha256`: the same
-hash means the screen did not change, the earlier review stands and no reviewer is started, and the round's
-`design-check.json` marks the frame `"carried": true` with the earlier `review`. A changed screenshot gets a
-fresh pair and a fresh review. A frame the previous round could not reach is driven again from its route.
+**Every saved route is replayed on its device**, by the capture runners, with no driving unless a step fails. A
+runner that finds the previous round's `DEVICE/FRAME.capture.json` compares the new screenshot's hash with its
+`sha256`: the same hash means the screen did not change, the earlier review stands and no reviewer is started, and
+the round's `design-check.json` marks the frame `"carried": true` with the earlier `review`. A changed screenshot
+gets a fresh pair and a fresh review. A frame the previous round could not reach is driven again from its route.
 
 ## A screen nobody drew
 
@@ -258,8 +266,8 @@ rule is a `fail` check and a bug.
 
 ## Done when
 
-Every built frame row of the table has its one entry in `design-check.json`: `reviewed`, with a screenshot in the frame's
-state, a pair and a review file beside it, or `not reached` naming the step tried and what stopped it; every
-defect and oversize text is in a bug naming its frames, or under `approved` with the decision quoted, each defect
-by its review's id; polish is
-listed once per screen and nowhere else; and no frame a runner's take passed through is not reached.
+Every built frame row of the table has its one entry per device in `design-check.json`: `reviewed`, with a
+screenshot in the frame's state, a pair and a review file beside it, or `not reached` naming the step tried and
+what stopped it; every defect is in a bug naming its frames, or under `approved` with the decision quoted, each
+defect by its review's id; polish is listed once per screen and nowhere else; and no frame a runner's take passed
+through is not reached.

@@ -38,15 +38,18 @@
        gaps[]      {scenario,req,mechanism,attempted,wouldClose}
        design      the design check, design-check.json as the triage runner wrote it:
                    {round, fidelity, frames[], bugs[], polish[], approved[]}
-                   frames[]: {frame, screen, status, build, pair, review, carried, bugs[]}
-                     or {frame, screen, status: "not reached", tried, stopped}
+                   frames[]: {frame, device, screen, status, build, pair, review, carried, bugs[]}
+                     or {frame, device, screen, status: "not reached", tried, stopped}
+                     one entry per frame per device
                      frame: the plan's design/ path, shown from ../
+                     device: the device the build was shot on, or "browser"
                      build: the screen as built, in the state the frame draws
                      pair: the design beside the build, at one scale
                    bugs[]: {id, summary, trigger, hint, frames[], covers[], file}
-                     covers[]: {frame, differences[]}: the review's difference ids it answers for
-                   polish[]: {screen, items[]}: small drifts, once per screen, never a bug
-                   approved[]: {frame, text, approvedBy, differences[]}: what somebody decided
+                     covers[]: {frame, device, differences[]}: the review's difference ids it answers for
+                   polish[]: {screen, items[]}: drifts seen only when told where to look, once per
+                     screen, never a bug
+                   approved[]: {text, approvedBy, covers[]}: what somebody decided, once per decision
 
      SCENARIO
        n           stable two-digit number
@@ -379,16 +382,18 @@
     "frames": [
       {
         "frame": "design/<file>.png",
+        "device": "<the device's name>",
         "screen": "<the screen the frame draws>",
         "status": "reviewed",
-        "build": "design/<frame>.png",
-        "pair": "design/<frame>/pair.png",
-        "review": "design/<frame>.review.json",
+        "build": "design/<device>/<frame>.png",
+        "pair": "design/<device>/<frame>/pair.png",
+        "review": "design/<device>/<frame>.review.json",
         "carried": false,
         "bugs": ["D1"]
       },
       {
         "frame": "design/<another file>.png",
+        "device": "<the device's name>",
         "screen": "<the screen the frame draws>",
         "status": "not reached",
         "tried": "<the last step tried>",
@@ -402,7 +407,7 @@
         "trigger": "<the route to a frame that shows it>",
         "hint": "<the change that fixes it>",
         "frames": ["design/<file>.png"],
-        "covers": [{ "frame": "design/<file>.png", "differences": ["d1"] }]
+        "covers": [{ "frame": "design/<file>.png", "device": "<the device's name>", "differences": ["d1"] }]
       }
     ],
     "polish": [
@@ -413,10 +418,9 @@
     ],
     "approved": [
       {
-        "frame": "design/<file>.png",
         "text": "<what differs>",
         "approvedBy": "<the decision, quoted, and where it was made>",
-        "differences": ["d2"]
+        "covers": [{ "frame": "design/<file>.png", "device": "<the device's name>", "differences": ["d2"] }]
       }
     ]
   }
@@ -981,9 +985,10 @@ code {
     'Run the qa skill\'s report-media script with --inline and fix whatever it prints as FAILED.';
   const S = D.scenarios || [], BUGS = D.bugs || [], GAPS = D.gaps || [];
   const DESIGN = D.design && Array.isArray(D.design.frames) ? D.design : null;
-  /* a bug may name the frame while the frame's own entry does not name the bug */
+  /* a bug may cover a frame on a device while that entry does not name the bug */
   const frameBugs = f => [...new Set([...(f.bugs || []),
-    ...(DESIGN.bugs || []).filter(b => (b.frames || []).includes(f.frame)).map(b => b.id)])];
+    ...(DESIGN.bugs || []).filter(b => (b.covers || [])
+      .some(c => c.frame === f.frame && c.device === f.device)).map(b => b.id)])];
 
   const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -1676,13 +1681,13 @@ code {
   }
 
   /* Design check — D.design, the design check as the triage runner wrote it. One
-     block per screen: each frame as its pair (the design beside the build) with
-     its status, then the screen's polish, which is listed and never a bug. */
+     block per screen: each frame on each device as its pair (the design beside the
+     build) with its status, then the screen's polish, which is listed and never a bug. */
   function drawDesign() {
     pane.textContent = '';
     const frames = DESIGN.frames;
-    const failed = frames.filter(f => frameBugs(f).length).length;
-    const unreached = frames.filter(f => f.status === 'not reached').length;
+    const failed = new Set(frames.filter(f => frameBugs(f).length).map(f => f.frame)).size;
+    const unreached = new Set(frames.filter(f => f.status === 'not reached').map(f => f.frame)).size;
     const head = el('div', 'head');
     head.appendChild(el('h2', 'head__t', L.design));
     head.appendChild(el('span', 'head__v v--' + (failed ? 'fail' : unreached ? 'hold' : 'pass'),
@@ -1690,7 +1695,7 @@ code {
         : unreached ? unreached + ' not reached' : 'Every frame matches'));
     pane.appendChild(head);
     const sec = el('div', 'sec');
-    sec.appendChild(el('p', 'dsg__ref', 'Each frame is shown beside the screen as built, at one scale.'
+    sec.appendChild(el('p', 'dsg__ref', 'Each frame is shown beside the screen as built on each device, at one scale.'
       + (DESIGN.fidelity ? ' Fidelity: ' + DESIGN.fidelity + '.' : '')
       + ' A frame fails only on a bug; polish is listed and is never a bug.'));
     [...new Set(frames.map(f => f.screen))].forEach(screen => {
@@ -1704,7 +1709,8 @@ code {
           : tone === 'fail' ? 'Bug ' + bugs.join(', ')
           : f.carried ? 'Matches, unchanged since the last round' : 'Matches';
         const src = f.pair || '../' + f.frame;
-        const t = tile({ src, cap, n: String(f.frame).split('/').pop() });
+        const name = String(f.frame).split('/').pop() + (f.device ? ' · ' + f.device : '');
+        const t = tile({ src, cap, n: name });
         t.classList.add('fr--' + tone);
         t.addEventListener('click', () => openModal({ kind: 'image', gallery: [{ src, cap }], index: 0 }));
         grid.appendChild(t);

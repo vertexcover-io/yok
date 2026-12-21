@@ -217,16 +217,18 @@ the order it runs them, the checks from their `Expected`, and each `result` from
 
 **The design check is the report's own page, from the top-level `design` block**, and it is `design-check.json`
 as the triage runner wrote it (`visual-verification.md`, *The triage runner*), copied whole: `round`, `fidelity`,
-`frames[]`, `bugs[]`, `polish[]` and `approved[]`. The page shows one block per screen: each frame beside the
-screen as built, at one scale, marked by its status, then the screen's polish, folded. A frame's `frame` is the
-plan's `design/` path, which the page shows from `../`; its `build` and `pair` are report-relative. No scenario
+`frames[]`, `bugs[]`, `polish[]` and `approved[]`, with one `frames[]` entry per frame per device. The page
+shows one block per screen: each frame beside the screen as built on each device, at one scale, labelled by its
+device and marked by its status, then the screen's polish, folded. A frame's `frame` is the plan's `design/`
+path, which the page shows from `../`; its `build` and `pair` are report-relative, under the device's folder. No scenario
 carries a design check of its own: a screen no frame draws is read by the questions in `visual-verification.md`'s
 *A screen nobody drew*, and a `design/spec.md` rule by its *Spec rules*, each as a check of the step that showed
 the screen, in the shape *Given, steps and checks* gives.
 
-**A frame passes on a review, never on a look.** A frame with no entry, a reviewed frame whose review is not
-beside the report or shows another state, a defect whose id no bug and no approval covers, or a frame not reached
-without the step tried and what stopped it: the `design-coverage` verifier rejects the round, on every verdict.
+**A frame passes on a review, never on a look.** A frame with no entry on a device the check covers, a reviewed
+frame whose review is not beside the report or shows another state, a defect whose id no bug and no approval
+covers, or a frame not reached without the step tried and what stopped it: the `design-coverage` verifier rejects
+the round, on every verdict.
 
 ## Grading — two tracks
 
@@ -418,8 +420,8 @@ the return.
 - Every reading's `raw` holds only the values its check rests on, in fifteen lines or fewer.
 - Every side-effect scenario carries the receipt Step 3 names for its sink, or is `NOT VERIFIED` with that sink
   named.
-- `design` is `design-check.json` copied whole: every frame the plan builds has its entry, reviewed with its
-  pair and review beside the report or not reached with the step tried and what stopped it; every design bug
+- `design` is `design-check.json` copied whole: every frame the plan builds has its entry on every device,
+  reviewed with its pair and review beside the report or not reached with the step tried and what stopped it; every design bug
   is in `bugs[]` and in the stage's output; polish is listed once per screen and nowhere else; and every
   spec rule a step cites, and every screen no frame draws, is covered by a check of the step that showed it.
 - Every scenario that drove a page or a request carries its `url` as *The report format* shapes it.

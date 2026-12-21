@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { VerifierInput } from "@yok/sdk";
 import {
   checkDesignCoverage,
@@ -190,8 +190,10 @@ const review = (...severities: readonly string[]) =>
     })),
   });
 
+const PHONE = "iPhone 17 Pro";
 const reviewed = (frame: string, more: Record<string, unknown> = {}) => ({
   frame,
+  device: PHONE,
   screen: "Home",
   status: "reviewed",
   build: "design/a.png",
@@ -199,8 +201,9 @@ const reviewed = (frame: string, more: Record<string, unknown> = {}) => ({
   review: "design/a.review.json",
   ...more,
 });
-const notReached = (frame: string) => ({
+const notReached = (frame: string, device: string = PHONE) => ({
   frame,
+  device,
   screen: "Home",
   status: "not reached",
   tried: "tapped the menu button",
@@ -212,7 +215,7 @@ const designBug = {
   trigger: "open the home route",
   hint: "use the title text style",
   frames: ["design/a.png"],
-  covers: [{ frame: "design/a.png", differences: ["d1"] }],
+  covers: [{ frame: "design/a.png", device: PHONE, differences: ["d1"] }],
 };
 const failWithBug = { status: "FAIL", bugs: [{ id: "D1" }] };
 const designCheck = (frames: readonly unknown[], more: Record<string, unknown> = {}) => ({
@@ -234,10 +237,9 @@ describe("DesignCheckSchema and ReviewSchema", () => {
         polish: [{ screen: "Home", items: ["The chevron sits 4 pt lower."] }],
         approved: [
           {
-            frame: "design/a.png",
             text: "no badge",
             approvedBy: "ticket: drop the badge",
-            differences: ["d2"],
+            covers: [{ frame: "design/a.png", device: PHONE, differences: ["d2"] }],
           },
         ],
       },
@@ -268,11 +270,37 @@ describe("DesignCheckSchema and ReviewSchema", () => {
   test("a frame listed twice, or a bug covering a frame it does not name, is rejected", () => {
     const twice = designCheck([reviewed("design/a.png"), notReached("design/a.png")]);
     const elsewhere = designCheck([reviewed("design/a.png")], {
-      bugs: [{ ...designBug, covers: [{ frame: "design/b.png", differences: ["d1"] }] }],
+      bugs: [
+        { ...designBug, covers: [{ frame: "design/b.png", device: PHONE, differences: ["d1"] }] },
+      ],
     });
 
     expect(DesignCheckSchema.safeParse(twice).success).toBe(false);
     expect(DesignCheckSchema.safeParse(elsewhere).success).toBe(false);
+  });
+
+  test("one frame on several devices is one entry per device, and a frame missing its device is rejected", () => {
+    const threeDevices = designCheck(
+      [PHONE, "iPhone SE (3rd generation)", "iPad Air 13-inch (M3)"].map((device) =>
+        reviewed("design/a.png", { device }),
+      ),
+    );
+    const noDevice = designCheck([{ ...reviewed("design/a.png"), device: undefined }]);
+
+    expect(DesignCheckSchema.safeParse(threeDevices).success).toBe(true);
+    expect(DesignCheckSchema.safeParse(noDevice).success).toBe(false);
+  });
+
+  test("a bug or an approval that answers for no review difference is rejected", () => {
+    const bugCoversNothing = designCheck([reviewed("design/a.png")], {
+      bugs: [{ ...designBug, covers: [] }],
+    });
+    const approvalCoversNothing = designCheck([reviewed("design/a.png")], {
+      approved: [{ text: "no badge", approvedBy: "ticket: drop the badge", covers: [] }],
+    });
+
+    expect(DesignCheckSchema.safeParse(bugCoversNothing).success).toBe(false);
+    expect(DesignCheckSchema.safeParse(approvalCoversNothing).success).toBe(false);
   });
 
   test("a review that gives two differences one id is rejected, since a bug covers them by id", () => {
@@ -302,6 +330,8 @@ const artifactsWith = (files: {
   specYaml?: string;
   check?: unknown;
   review?: string;
+  // more review files, by their path under verification/
+  reviews?: Readonly<Record<string, string>>;
 }): string => {
   const dir = join(mkdtempSync(join(tmpdir(), "qa-")), "artifacts");
   mkdirSync(join(dir, "verification", "design"), { recursive: true });
@@ -316,6 +346,10 @@ const artifactsWith = (files: {
     );
   writeFileSync(join(dir, "verification", "design", "a.review.json"), files.review ?? review());
   writeFileSync(join(dir, "verification", "design", "b.review.json"), review());
+  for (const [path, body] of Object.entries(files.reviews ?? {})) {
+    mkdirSync(dirname(join(dir, "verification", path)), { recursive: true });
+    writeFileSync(join(dir, "verification", path), body);
+  }
   if (files.index !== undefined) writeFileSync(join(dir, "design", "INDEX.md"), files.index);
   if (files.spec !== undefined) writeFileSync(join(dir, "design", "spec.md"), files.spec);
   if (files.specYaml !== undefined) writeFileSync(join(dir, "design", "spec.yaml"), files.specYaml);
@@ -524,10 +558,9 @@ describe("checkDesignCoverage", () => {
       check: designCheck(bothReviewed, {
         approved: [
           {
-            frame: "design/a.png",
             text: "no badge",
             approvedBy: "ticket line 4: drop the badge",
-            differences: ["d1"],
+            covers: [{ frame: "design/a.png", device: PHONE, differences: ["d1"] }],
           },
         ],
       }),
@@ -587,6 +620,76 @@ describe("checkDesignCoverage", () => {
 
     expect(await messagesOf(verifyRound(dir))).toContain("design block");
     expect(await messagesOf(verifyRound(noPolish))).toContain("design block");
+  });
+
+  test("every frame is checked on every device: three devices and two frames pass with six entries, and a frame missing one device fails naming it", async () => {
+    const devices = [PHONE, "iPhone SE (3rd generation)", "iPad Air 13-inch (M3)"];
+    const onEvery = devices.flatMap((device) =>
+      bothReviewed.map((entry) => ({ ...entry, device })),
+    );
+    const whole = artifactsWith({ plan: PLAN, check: designCheck(onEvery) });
+    const short = artifactsWith({
+      plan: PLAN,
+      check: designCheck(
+        onEvery.filter(
+          ({ frame, device }) => !(frame === "design/b.png" && device === "iPad Air 13-inch (M3)"),
+        ),
+      ),
+    });
+
+    expect(await verifyRound(whole, { status: "FAIL" })).toEqual({ pass: true, findings: [] });
+    const result = await verifyRound(short, { status: "FAIL" });
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.message).toContain(
+      "design/b.png has no entry on iPad Air 13-inch (M3)",
+    );
+  });
+
+  test("a bug covering a defect on one device does not answer for the same frame's review on another", async () => {
+    const tablet = "iPad Air 13-inch (M3)";
+    const dir = artifactsWith({
+      plan: PLAN,
+      check: designCheck(
+        [
+          ...bothReviewed,
+          ...bothReviewed.map((entry) => ({
+            ...entry,
+            device: tablet,
+            review: entry.review.replace("design/", "design/ipad/"),
+          })),
+        ],
+        { bugs: [designBug] },
+      ),
+      review: review("defect"),
+      reviews: {
+        "design/ipad/a.review.json": review("defect"),
+        "design/ipad/b.review.json": review(),
+      },
+    });
+
+    const result = await messagesOf(verifyRound(dir, failWithBug));
+
+    expect(result).toContain(`design/a.png on ${tablet}: the review lists the defect(s) d1`);
+    expect(result).not.toContain(`design/a.png on ${PHONE}`);
+  });
+
+  test("a frame not reached on two devices owes one gap, whose req is the frame", async () => {
+    const tablet = "iPad Air 13-inch (M3)";
+    const dir = artifactsWith({
+      plan: PLAN,
+      check: designCheck([
+        reviewed("design/a.png"),
+        reviewed("design/a.png", { device: tablet }),
+        notReached("design/b.png"),
+        notReached("design/b.png", tablet),
+      ]),
+    });
+    const oneGap = {
+      status: "PARTIAL",
+      gaps: [{ scenario: "design", req: "design/b.png", mechanism: "x" }],
+    };
+
+    expect(await verifyRound(dir, oneGap)).toEqual({ pass: true, findings: [] });
   });
 
   test("with no plan the frames come from design/INDEX.md, and with neither from spec.yaml", async () => {

@@ -29,17 +29,18 @@ decides.
 ## What to write for each difference
 
 One entry for each thing that differs, saying where it is, what the design shows there and what the build
-shows there, in words a person could check against the picture. Give sizes and distances as you see them in
-points of the design, whose width your prompt names: about 4 pt, a third larger, about twice.
+shows there, in words a person could check against the picture. Where a placement differs, name the relation that
+broke, not an offset to apply: "not centred between the title and the button", "no longer lined up with the card's
+left edge", "the list no longer takes the spare height".
 
 **Give each entry a `severity`.** Your prompt may carry the project's own rule for what is a defect and what
-is polish; where it does, that rule replaces the limits in the two rows below. Otherwise:
+is polish; where it does, that rule replaces the two rows below. Otherwise:
 
 | `severity` | When |
 |---|---|
-| `defect` | A user would notice it with the two screens side by side at phone size. Always a defect, whatever its size: something missing, added, reordered or swapped for another control; different words, numbers or icon; text cut off, overlapping or touching; two things that line up in the design and not in the build; a different colour (not a nearby shade); a prominent effect missing (a whole gradient, glow or panel). Also anything beyond the polish limits. |
-| `polish` | A small drift only: position or spacing off by 8 pt or less; a size off by 10% or less (or by 8 pt or less, whichever is larger); a font size off by 2 pt or less; a font weight one step off (Regular against Medium); a corner radius off by 4 pt or less; a nearby shade of the same colour; a subtle effect weaker, stronger or missing (a thin edge line, a soft shadow, a glow's strength, a blur amount). |
-| `not-app` | Not the app's doing. Anything the server or sample data supplies, where the build shows its own data in the same place, size and style: a chat message, a generated picture, a name, a date, a price, a count. Any system screen or system control: the photo picker, the keyboard, the share sheet, a permission dialog, the home indicator. An element that only scaled or moved because the built screen is wider or taller, keeping its distance from its neighbours. |
+| `defect` | A user would notice it with the two screens side by side on the device in the pair. Always a defect, whatever its size: something missing, added, reordered or swapped for another control; different words, numbers or icon; text cut off, overlapping or touching; two things that line up in the design and not in the build; something no longer centred, pinned or stacked the way the design has it; a different colour (not a nearby shade); a prominent effect missing (a whole gradient, glow or panel). |
+| `polish` | A drift a person sees only when told where to look: a gap a little wider or narrower, a size a little larger or smaller, a font weight one step off (Regular against Medium), a corner a little rounder or squarer, a nearby shade of the same colour, a subtle effect weaker, stronger or missing (a thin edge line, a soft shadow, a glow's strength, a blur amount). |
+| `not-app` | Not the app's doing. Anything the server or sample data supplies, where the build shows its own data in the same place, size and style: a chat message, a generated picture, a name, a date, a price, a count. Any system screen or system control: the photo picker, the keyboard, the share sheet, a permission dialog, the home indicator. An element that only scaled or moved because the built screen is wider or taller, keeping its order, alignment and look. On a tablet, a centred content column and a grid with more columns are the device's way of presenting the screen: compare the content, its order and its style, not the column or the column count. |
 
 When unsure between `polish` and `defect`, pick `defect`. When unsure between `not-app` and anything else, it is
 not `not-app`.

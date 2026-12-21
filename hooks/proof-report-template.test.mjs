@@ -82,6 +82,7 @@ test("the design scaffold demonstrates every documented field of a frame, a bug,
   assert.deepEqual(Object.keys(d), ["round", "fidelity", "frames", "bugs", "polish", "approved"]);
   assert.deepEqual(Object.keys(d.frames[0]), [
     "frame",
+    "device",
     "screen",
     "status",
     "build",
@@ -90,12 +91,33 @@ test("the design scaffold demonstrates every documented field of a frame, a bug,
     "carried",
     "bugs",
   ]);
-  assert.deepEqual(Object.keys(d.frames[1]), ["frame", "screen", "status", "tried", "stopped"]);
+  assert.deepEqual(Object.keys(d.frames[1]), [
+    "frame",
+    "device",
+    "screen",
+    "status",
+    "tried",
+    "stopped",
+  ]);
   assert.deepEqual(Object.keys(d.bugs[0]), ["id", "summary", "trigger", "hint", "frames", "covers"]);
   assert.deepEqual(Object.keys(d.polish[0]), ["screen", "items"]);
-  assert.deepEqual(Object.keys(d.approved[0]), ["frame", "text", "approvedBy", "differences"]);
-  for (const key of ["f.pair", "f.frame", "f.screen", "f.bugs", "DESIGN.bugs", "f.stopped", "DESIGN.polish", "DESIGN.approved"])
+  assert.deepEqual(Object.keys(d.bugs[0].covers[0]), ["frame", "device", "differences"]);
+  assert.deepEqual(Object.keys(d.approved[0]), ["text", "approvedBy", "covers"]);
+  for (const key of ["f.pair", "f.frame", "f.device", "f.screen", "f.bugs", "DESIGN.bugs", "f.stopped", "DESIGN.polish", "DESIGN.approved"])
     assert.ok(TEMPLATE.includes(key), key);
+});
+
+// A bug fails the frame only on the devices whose reviews it covers: a title clipped on the small
+// phone does not fail the same frame on the tablet.
+test("a design bug marks only the frame-and-device entries its covers name", () => {
+  const source = TEMPLATE.match(/const frameBugs = ([\s\S]*?\]\)\]);\n/)?.[1];
+  assert.ok(source, "the template carries frameBugs");
+  const DESIGN = {
+    bugs: [{ id: "D1", frames: ["design/a.png"], covers: [{ frame: "design/a.png", device: "iPhone SE (3rd generation)", differences: ["d1"] }] }],
+  };
+  const frameBugs = new Function("DESIGN", `return (${source});`)(DESIGN);
+  assert.deepEqual(frameBugs({ frame: "design/a.png", device: "iPhone SE (3rd generation)" }), ["D1"]);
+  assert.deepEqual(frameBugs({ frame: "design/a.png", device: "iPad Air 13-inch (M3)" }), []);
 });
 
 // Only a proof that says it holds is shown as one that does.

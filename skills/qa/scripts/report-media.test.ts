@@ -802,6 +802,26 @@ test("SC21 (design): the design check's frames, builds and pairs are inlined onc
   ]);
 });
 
+test("one frame checked on three devices inlines its design once and each device's build and pair", () => {
+  const devices = ["iphone-17-pro", "iphone-se-3rd-generation", "ipad-air-13-inch-m3"];
+  const data = {
+    design: {
+      frames: devices.map((device) => ({
+        frame: "design/a.png",
+        device,
+        status: "reviewed",
+        build: `design/${device}/a.png`,
+        pair: `design/${device}/a/pair.png`,
+      })),
+    },
+  };
+
+  assert.deepEqual(mediaPaths(data), [
+    "../design/a.png",
+    ...devices.flatMap((device) => [`design/${device}/a.png`, `design/${device}/a/pair.png`]),
+  ]);
+});
+
 test("SC18: the report data is read out of its island, and anything else reads as null", () => {
   assert.deepEqual(parseReportData(reportHtml({ scenarios: [] })), { scenarios: [] });
   assert.equal(parseReportData("<html></html>"), null);

@@ -81,12 +81,14 @@ export const ReviewSchema = z.looseObject({
     }),
 });
 
-// One frame of the plan's Design Frames table, as the triage runner settled it: reviewed, with the
-// screen as built, its pair and the reviewer's answer beside the report; or not reached, naming the
-// step tried and what stopped it. A frame carries no grade of its own: its bugs are the whole verdict.
+// One frame of the plan's Design Frames table on one device, as the triage runner settled it:
+// reviewed, with the screen as built, its pair and the reviewer's answer beside the report; or not
+// reached, naming the step tried and what stopped it. A frame carries no grade of its own: its bugs
+// are the whole verdict. `device` is the device's name, or "browser" on a browser walk.
 const FrameEntrySchema = z.discriminatedUnion("status", [
   z.strictObject({
     frame: NonEmptyStringSchema,
+    device: NonEmptyStringSchema,
     screen: NonEmptyStringSchema,
     status: z.literal("reviewed"),
     build: NonEmptyStringSchema,
@@ -98,6 +100,7 @@ const FrameEntrySchema = z.discriminatedUnion("status", [
   }),
   z.strictObject({
     frame: NonEmptyStringSchema,
+    device: NonEmptyStringSchema,
     screen: NonEmptyStringSchema,
     status: z.literal("not reached"),
     tried: NonEmptyStringSchema,
@@ -105,13 +108,29 @@ const FrameEntrySchema = z.discriminatedUnion("status", [
   }),
 ]);
 
+// The review differences a bug or an approval answers for, per frame and device, since each review
+// numbers its own.
+const CoversSchema = z
+  .array(
+    z.strictObject({
+      frame: NonEmptyStringSchema,
+      device: NonEmptyStringSchema,
+      differences: z.array(NonEmptyStringSchema).min(1),
+    }),
+  )
+  .min(1);
+
+// One review is one frame on one device.
+const pairKey = ({ frame, device }: Readonly<{ frame: string; device: string }>): string =>
+  JSON.stringify([frame, device]);
+
 // The round's design check, verification/design/design-check.json, as the triage runner writes it
 // and the report's design block carries it.
 export const DesignCheckSchema = z.strictObject({
   round: z.int().positive(),
   fidelity: z.enum(["exact", "approximate", "sketch"]),
-  frames: z.array(FrameEntrySchema).refine((frames) => unique(frames.map(({ frame }) => frame)), {
-    message: "each frame appears once",
+  frames: z.array(FrameEntrySchema).refine((frames) => unique(frames.map(pairKey)), {
+    message: "each frame appears once per device",
   }),
   // the same fault seen on several frames is one bug naming all of them
   bugs: z
@@ -123,14 +142,7 @@ export const DesignCheckSchema = z.strictObject({
           trigger: NonEmptyStringSchema,
           hint: NonEmptyStringSchema,
           frames: z.array(NonEmptyStringSchema).min(1),
-          // the review differences it answers for, per frame since each review numbers its own;
-          // empty for a bug that came from a text measurement
-          covers: z.array(
-            z.strictObject({
-              frame: NonEmptyStringSchema,
-              differences: z.array(NonEmptyStringSchema).min(1),
-            }),
-          ),
+          covers: CoversSchema,
           file: NonEmptyStringSchema.optional(),
         })
         .refine((bug) => bug.covers.every(({ frame }) => bug.frames.includes(frame)), {
@@ -143,14 +155,12 @@ export const DesignCheckSchema = z.strictObject({
   polish: z.array(
     z.strictObject({ screen: NonEmptyStringSchema, items: z.array(NonEmptyStringSchema) }),
   ),
-  // a difference somebody outside the build decided, with the decision quoted
+  // a difference somebody outside the build decided, with the decision quoted, once per decision
   approved: z.array(
     z.strictObject({
-      frame: NonEmptyStringSchema,
       text: NonEmptyStringSchema,
       approvedBy: NonEmptyStringSchema,
-      // the ids of the frame's review differences the decision allows
-      differences: z.array(NonEmptyStringSchema),
+      covers: CoversSchema,
     }),
   ),
 });
@@ -204,20 +214,22 @@ const reviewProblems = async (
   verificationDir: string,
 ): Promise<readonly string[]> => {
   const raw = await readOptional(resolve(verificationDir, entry.review));
+  const on = `${entry.frame} on ${entry.device}`;
   if (raw === undefined)
-    return [`${entry.frame} names the review ${entry.review}, which is not beside the report`];
+    return [`${on} names the review ${entry.review}, which is not beside the report`];
   const review = ReviewSchema.safeParse(parseJson(raw));
   if (!review.success)
     return [
-      `${entry.frame} has a review, ${entry.review}, that is not the reviewer's answer: have it reviewed again`,
+      `${on} has a review, ${entry.review}, that is not the reviewer's answer: have it reviewed again`,
     ];
   if (!review.data.sameState)
     return [
-      `${entry.frame} was reviewed in another state than the design draws: capture it in that state and have it reviewed again, or mark it not reached`,
+      `${on} was reviewed in another state than the design draws: capture it in that state and have it reviewed again, or mark it not reached`,
     ];
   const covered = new Set(
-    [...check.bugs.flatMap(({ covers }) => covers), ...check.approved]
-      .filter(({ frame }) => frame === entry.frame)
+    [...check.bugs, ...check.approved]
+      .flatMap(({ covers }) => covers)
+      .filter((cover) => pairKey(cover) === pairKey(entry))
       .flatMap(({ differences }) => differences),
   );
   const open = review.data.differences
@@ -226,34 +238,44 @@ const reviewProblems = async (
   return open.length === 0
     ? []
     : [
-        `${entry.frame}'s review lists the defect(s) ${open.join(", ")}, which no bug or approval covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
+        `${on}: the review lists the defect(s) ${open.join(", ")}, which no bug or approval covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
       ];
 };
 
-// Every frame the plan builds has its entry, reviewed or not reached, and the round's verdict
-// carries what the entries say: a bug makes it FAIL and is in its bugs, and a frame not reached
-// keeps it from PASS and has a gap naming the frame.
+// Every frame the plan builds has its entry on every device the check names, reviewed or not
+// reached, and the round's verdict carries what the entries say: a bug makes it FAIL and is in its
+// bugs, and a frame not reached keeps it from PASS and has a gap naming the frame.
 const checkFrames = async (
   frames: readonly DesignFrame[],
   check: DesignCheck,
   verdict: Verdict,
   verificationDir: string,
 ): Promise<readonly string[]> => {
-  const entries = new Map(check.frames.map((entry) => [entry.frame, entry]));
-  const missing = frames
-    .filter(({ frame }) => !entries.has(frame))
-    .map(
-      ({ frame }) =>
-        `${frame} is a frame the plan builds, but design-check.json has no entry for it: capture and review it, or mark it not reached with the step tried and what stopped it`,
-    );
+  const entries = new Set(check.frames.map(pairKey));
+  const devices = [...new Set(check.frames.map(({ device }) => device))];
+  const named = new Set(check.frames.map(({ frame }) => frame));
+  const missing = frames.flatMap(({ frame }) =>
+    !named.has(frame)
+      ? [
+          `${frame} is a frame the plan builds, but design-check.json has no entry for it: capture and review it on every device, or mark it not reached with the step tried and what stopped it`,
+        ]
+      : devices
+          .filter((device) => !entries.has(pairKey({ frame, device })))
+          .map(
+            (device) =>
+              `${frame} has no entry on ${device}, which other frames were checked on: capture and review every frame on every device, or mark it not reached there`,
+          ),
+  );
   const reviews = await Promise.all(
     check.frames.map((entry) =>
       entry.status === "reviewed" ? reviewProblems(entry, check, verificationDir) : [],
     ),
   );
-  const unreached = check.frames.flatMap((entry) =>
-    entry.status === "not reached" ? [entry.frame] : [],
-  );
+  const unreached = [
+    ...new Set(
+      check.frames.flatMap((entry) => (entry.status === "not reached" ? [entry.frame] : [])),
+    ),
+  ];
   const excused = new Set(verdict.gaps.map(({ req }) => req));
   const gapProblems =
     verdict.status === "PASS" && unreached.length > 0
