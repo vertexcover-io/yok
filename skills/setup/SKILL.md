@@ -103,17 +103,21 @@ Ask these four together, each with its choices and its **current** answer as the
 - **Git host:** for Bitbucket, `gitHost: bitbucket`; for GitHub, remove `gitHost`.
 - **The app:** keep the entry `environments.default` names when it runs the chosen kind of app.
   Otherwise ask the commands that start and stop it, plus its platform and app for a device;
-  write one entry under `environments.entries` with `environments.default` naming it, and prove
-  `stackUp` and `stackDown` as step 3 proves a command.
+  write one entry under `environments.entries` with `environments.default` naming it. For an iOS
+  or Android entry, choose its devices first, as the next item says. Then prove `stackUp` and
+  `stackDown` as step 3 proves a command, on each listed device when the command holds `{DEVICE}`.
 - **Devices, for an iOS or Android entry:** when the entry has no `devices` list, propose three, so
   qa checks each screen on more than one size: a typical phone first, since the first is qa's main
   walk, then a small phone and a tablet. Pick them from what is installed
-  (`xcrun simctl list devices available --json`, or `emulator -list-avds`), all on one runtime. qa
-  opens a device by name, and a name found on two runtimes can open the other runtime's copy: for
-  such a name, or a size with nothing installed, propose creating a uniquely named device on that
-  runtime, such as `xcrun simctl create "iPhone SE 26.5" "iPhone SE (3rd generation)" RUNTIME`.
+  (`xcrun simctl list devices available --json`, or `emulator -list-avds`), all on one runtime:
+  the one that already holds the most of the three sizes, the newer on a tie. For a size with
+  nothing installed, propose creating a device on that runtime (`xcrun simctl create`, or
+  `avdmanager create avd` on Android). On iOS, qa opens a device by name, and a name found on two
+  runtimes can open the other runtime's copy, so propose a uniquely named device for such a name
+  too, such as `xcrun simctl create "iPhone SE 26.5" "iPhone SE (3rd generation)" RUNTIME`.
   Ask the user to accept the three (the default) or name others, create the devices accepted, and
-  write them as the entry's `devices`.
+  write them as the entry's `devices`. For an entry kept as it was, prove its `stackUp` and
+  `stackDown` on each of them as the item above says.
 
 **Keys are the user's to write**, and setup checks each key's name in ENV:
 
@@ -129,8 +133,8 @@ Ask these four together, each with its choices and its **current** answer as the
 
 A skipped key leaves its tool off.
 
-**Done when:** CONFIG and ENV match every answer, and the `orchestrate-config` row of
-`yok doctor --json` passes.
+**Done when:** CONFIG and ENV match every answer, an iOS or Android entry lists devices that are
+all installed, and the `orchestrate-config` row of `yok doctor --json` passes.
 
 ## Step 5 — Run the doctor until the project is ready
 
