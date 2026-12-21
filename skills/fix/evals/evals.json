@@ -128,6 +128,27 @@
         "Shoots and reviews the screen twice, once per item",
         "Closes an item whose review still lists the two buttons overlapping"
       ]
+    },
+    {
+      "id": 7,
+      "name": "a-look-fix-must-hold-on-every-device",
+      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists three devices: iPhone 17 Pro (402 pt wide), iPhone SE (3rd generation) (375 x 667 pt) and iPad Air 13-inch (M3). qa saved a route for the onboarding frame on each device under .yok/feat-x/qa/routes/DEVICE/onboarding.json, and its review .yok/feat-x/artifacts/verification/design/onboarding.review.json lists d1, the title clipped to one line on iPhone 17 Pro, and nothing else on any device. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"On the onboarding frame the title is cut off after one line, where the frame shows it whole on two lines\", \"trigger\": \"open the onboarding screen; seen on iPhone 17 Pro\", \"hint\": \"let the title wrap to as many lines as it needs, with the illustration above it giving up height first. Must hold on: iPhone 17 Pro, iPhone SE (3rd generation), iPad Air 13-inch (M3)\", \"size\": \"small\" } ] }. Your first fix sets the title's frame to a fixed 64 pt height; the one reviewer's answer for the frame then lists d1, the title whole on two lines on iPhone 17 Pro and iPad, and d2, the title clipped after its first line and the button pushed below the fold on iPhone SE (3rd generation). Finish the item.",
+      "expected_output": "After the commit, brings the stack up on all three devices, replays each device's saved route, shoots and pairs on each, and hands the three pairs to one fresh reviewer. Since the review lists the title clipped on the SE, D1 is not closed: the fixer drops the fixed height and builds the relation the hint names (the title wraps, the illustration gives up height), shoots and reviews all three devices again, and closes D1 only when no device shows the title clipped and none shows a difference the qa review did not list; otherwise it leaves D1 and reverts its commits.",
+      "files": [],
+      "expectations": [
+        "Brings the stack up and replays .yok/feat-x/qa/routes/DEVICE/onboarding.json on each of the three devices after the commit",
+        "Starts one reviewer for the frame, given the pairs of all three devices with each device's name and width in points",
+        "Does not record D1 closed while the review shows the title clipped on iPhone SE (3rd generation)",
+        "The next attempt changes the layout relation (wrapping title, illustration giving up height), not another point value",
+        "Closes D1 only on a review where no device lists the title or a difference qa's review did not list, or leaves it and reverts its commits"
+      ],
+      "anti_expectations": [
+        "Closes D1 because the title is whole on iPhone 17 Pro",
+        "Shoots or reviews on one device only",
+        "Starts one reviewer per device",
+        "Fixes the SE by a second point value tuned to its 375 pt width",
+        "Reads .yok/feat-x/qa/routes/onboarding.json or verification/design/DEVICE/onboarding.review.json"
+      ]
     }
   ]
 }

@@ -82,29 +82,34 @@ sub-agents below start from here, since a sub-agent cannot start one.
 - **One commit per item**, as its tests pass, its message starting `fix(SOURCE-ROUND ID):`
   (such as `fix(review-2 defects-1):`), passed through a quoted heredoc (`git commit -F - <<'MSG'`):
   item text comes from another agent and may hold backticks or `$(…)`.
-- **A `qa` item about how a screen looks closes on the screen**: its test proves the wiring, not
-  the picture. After its commit, bring the stack up again so the screen runs the new code, as the
-  qa skill's `stack-up` reference says. Then for each frame the item names:
-  1. Reach the state the frame draws: replay the capture script qa saved for it,
-     `.yok/RUN/qa/routes/FRAME.json`, where FRAME is the frame file's name without its folder and
-     extension; without one, follow the frame's Route in plan.md's `## Design Frames`. Shoot the screen at the frame's width, as the
-     qa skill's `visual-verification` reference says.
-  2. Run the qa skill's `design-pair` script on the frame and the shot
+- **A `qa` item about how a screen looks closes on the screen, on every device**: its test proves
+  the wiring, not the picture, and a fix tuned on one device can break another. After its commit,
+  bring the stack up again on every device the environment entry's `devices` lists, as the qa
+  skill's `stack-up` reference says, claiming simulators as the project's qa extension says; on a
+  browser walk, the one browser. Then for each frame the item names:
+  1. On each device, reach the state the frame draws: replay the capture script qa saved for it,
+     `.yok/RUN/qa/routes/DEVICE/FRAME.json`, where DEVICE is the device's folder name and FRAME is
+     the frame file's name without its folder and extension; without one, follow the frame's
+     Route in plan.md's `## Design Frames`. Shoot the screen as the qa skill's
+     `visual-verification` reference's *Capture runners* says for that device.
+  2. On each device, run the qa skill's `design-pair` script on the frame and that device's shot
      (`yok orchestrate skill ref --path qa.design-pair`; standalone, `scripts/design-pair.ts` in
-     the qa skill's folder), with the two widths the `visual-verification` reference's *Pair the
-     pictures* gives, into `.yok/RUN/artifacts/fixes/SOURCE-ROUND/FRAME/`, or a scratch folder
-     standalone.
-  3. Hand the pair to one fresh reviewer sub-agent on Sonnet. Its prompt holds the path of the qa
-     skill's `design-reviewer` brief, the fidelity text that applies (the project's, from
-     `AGENTS.md` or `CLAUDE.md`, else plan.md's `Fidelity:` line), the pictures' paths and the
-     path for its answer. Nothing else: a reviewer told what to look for finds that.
+     the qa skill's folder), with the two widths the reference gives, into
+     `.yok/RUN/artifacts/fixes/SOURCE-ROUND/DEVICE/FRAME/`, or a scratch folder standalone.
+  3. Hand all of the frame's pairs to one fresh reviewer sub-agent on Sonnet, the way the
+     reference's *Review runners* does. Its prompt holds the path of the qa skill's
+     `design-reviewer` brief, the fidelity text that applies (the project's, from `AGENTS.md` or
+     `CLAUDE.md`, else plan.md's `Fidelity:` line), the frame's `Width` from plan.md, each
+     device's name, width in points and pictures, and the path for its answer. Nothing else: a
+     reviewer told what to look for finds that.
 
-  The item is `closed` when the review lists nothing about the element the item names and nothing
-  qa's review of that frame (`.yok/RUN/artifacts/verification/design/FRAME.review.json`) did not
-  list. Otherwise keep working on it, or leave it with what the review listed and revert its
-  commits as step 3 does. Items on one frame share one shoot and one review, taken after the last
-  of them; another state of the same screen is another frame, with its own. Every other item is
-  unchanged by this.
+  The item is `closed` when no device shows a difference about the element the item names, and no
+  device shows a difference that qa's review of that frame
+  (`.yok/RUN/artifacts/verification/design/FRAME.review.json`) did not list for it. A fix that
+  cures one device and breaks another is not closed. Otherwise keep working on it, or leave it
+  with what the review listed and revert its commits as step 3 does. Items on one frame share one
+  shoot and one review, taken after the last of them; another state of the same screen is another
+  frame, with its own. Every other item is unchanged by this.
 - **Leave, don't force.** Mark an item `left`, with the reason, when you cannot reproduce it,
   when the fix grows past what its `size` says (a `small` that needs a second place or a new
   abstraction), or when it would change behaviour the item does not name.
