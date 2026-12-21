@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDesignCoverage, checkFrameRoutes, checkOutcomeHomes } from "./plan.ts";
+import {
+  checkDesignCoverage,
+  checkFrameRoutes,
+  checkIconCoverage,
+  checkOutcomeHomes,
+} from "./plan.ts";
 
 const INDEX = `| Screen | Local file | Width | Source | Source of truth for |
 |---|---|---|---|---|
@@ -465,5 +470,65 @@ describe("checkFrameRoutes", () => {
 
     expect(result.pass).toBe(false);
     expect(result.findings[0]?.message).toContain('"## Design Frames"');
+  });
+});
+
+const checkIcons = (dir: string) =>
+  checkIconCoverage({
+    run: "r",
+    nodeRunId: "nr-1",
+    output: null,
+    artifacts: [{ type: "plan", name: "plan", path: join(dir, "plan.md") }],
+    args: null,
+    nodeInput: null,
+  });
+
+// An artifacts/ folder whose plugin export holds the given icons.
+const withIcons = (plan: string, icons: string[]): string => {
+  const dir = artifactsWith({ plan });
+  mkdirSync(join(dir, "figma", "icons"), { recursive: true });
+  for (const icon of icons) writeFileSync(join(dir, "figma", "icons", icon), "<svg/>");
+  return dir;
+};
+
+const ICON_REUSE = `## Icon Reuse
+
+2 icons: 1 reuse · 0 possible · 1 new.
+
+| Icon | Candidates | Call |
+|---|---|---|
+| \`camera.svg\` ![](figma/icons/camera.svg) | \`cameraAlert\` 0.96 | reuse \`cameraAlert\` *(agent)* |
+| \`wand.svg\` ![](figma/icons/wand.svg) | \`search_tag_close\` 0.32 | new *(agent)* |
+
+## Phase Breakdown
+`;
+
+describe("checkIconCoverage", () => {
+  test("a plan with a row for every icon in the export passes", async () => {
+    const result = await checkIcons(withIcons(ICON_REUSE, ["camera.svg", "wand.svg"]));
+
+    expect(result).toEqual({ pass: true, findings: [] });
+  });
+
+  test("an icon with no row fails and names the icon", async () => {
+    const result = await checkIcons(withIcons(ICON_REUSE, ["camera.svg", "wand.svg", "plus.svg"]));
+
+    expect(result.pass).toBe(false);
+    expect(result.findings.map((f) => f.message)).toEqual([
+      'figma/icons/plus.svg has no "## Icon Reuse" row: add one with its call',
+    ]);
+  });
+
+  test("icons with no Icon Reuse section fail", async () => {
+    const result = await checkIcons(withIcons("# Plan\n", ["camera.svg"]));
+
+    expect(result.pass).toBe(false);
+    expect(result.findings[0]?.message).toContain('plan.md has no "## Icon Reuse" section');
+  });
+
+  test("a design with no icons folder passes with no section", async () => {
+    const result = await checkIcons(artifactsWith({ plan: "# Plan\n" }));
+
+    expect(result).toEqual({ pass: true, findings: [] });
   });
 });

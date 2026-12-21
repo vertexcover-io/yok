@@ -13,7 +13,8 @@
 // --cache (default ~/.cache/yok/icon-reuse) by file path, mtime and size.
 // Only *.imageset folders are candidates, each by its largest bitmap, else its PDF or SVG.
 // Needs ffmpeg for PNG and JPG, and macOS sips for PDF; an image set it cannot read is skipped.
-// Exits 0 when the file was written, 2 when the arguments make the run impossible.
+// Exits 0 when the file was written, 2 when the arguments make the run impossible or ffmpeg is
+// not on PATH.
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -687,8 +688,27 @@ const previewName = (candidate: Candidate): string => {
   return `${slug}${suffix === ".pdf" ? ".png" : suffix}`;
 };
 
-const writePreview = async (candidate: Candidate, dir: string): Promise<string | undefined> => {
-  const name = previewName(candidate);
+// Each candidate's preview file name, by its path. Two image sets can share a name (an app and
+// its extension, or two repos); those get a hash of their path so neither overwrites the other.
+const previewNames = (candidates: readonly Candidate[]): Map<string, string> => {
+  const plain = candidates.map((c) => previewName(c).toLowerCase());
+  return new Map(
+    candidates.map((c, i) => {
+      const name = previewName(c);
+      if (plain.indexOf(plain[i] ?? "") === plain.lastIndexOf(plain[i] ?? ""))
+        return [c.path, name];
+      const id = createHash("sha1").update(c.path).digest("hex").slice(0, 8);
+      const suffix = extname(name);
+      return [c.path, `${name.slice(0, -suffix.length)}-${id}${suffix}`];
+    }),
+  );
+};
+
+const writePreview = async (
+  candidate: Candidate,
+  name: string,
+  dir: string,
+): Promise<string | undefined> => {
   const target = join(dir, name);
   try {
     if (extname(candidate.path).toLowerCase() === ".pdf") {
@@ -719,11 +739,13 @@ export const withPreviews = async (report: Report, dir: string): Promise<Report>
   const unique = [
     ...new Map(report.icons.flatMap((row) => row.candidates).map((c) => [c.path, c])).values(),
   ];
+  const names = previewNames(unique);
   const written = new Map(
     await mapLimit(
       unique,
       availableParallelism(),
-      async (c) => [c.path, await writePreview(c, dir)] as const,
+      async (c) =>
+        [c.path, await writePreview(c, names.get(c.path) ?? previewName(c), dir)] as const,
     ),
   );
   return {
@@ -755,6 +777,12 @@ const usageError = (message: string): number => {
   return 2;
 };
 
+const hasFfmpeg = (): Promise<boolean> =>
+  run("ffmpeg", ["-version"]).then(
+    () => true,
+    () => false,
+  );
+
 export const main = async (argv: readonly string[]): Promise<number> => {
   const parsed = (() => {
     try {
@@ -780,6 +808,13 @@ export const main = async (argv: readonly string[]): Promise<number> => {
     await Promise.all([icons, ...assets].map(async (d) => ((await isDir(d)) ? [] : [d])))
   ).flat();
   if (missing.length > 0) return usageError(`not a folder: ${missing.join(", ")}`);
+  // Without ffmpeg every PNG, JPG and PDF image set would be skipped and every icon read as new.
+  if (!(await hasFfmpeg())) {
+    process.stderr.write(
+      "ffmpeg is not on PATH: install it (macOS: brew install ffmpeg) and run again\n",
+    );
+    return 2;
+  }
   const ranked = await iconReuse({ icons: resolve(icons), assets, top, cacheDir: cache });
   const report = previews === undefined ? ranked : await withPreviews(ranked, previews);
   await writeFile(out, `${JSON.stringify(report, null, 2)}\n`);

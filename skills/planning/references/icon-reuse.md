@@ -22,8 +22,14 @@ yok orchestrate skill run planning.match-icons \
 
 REPO_DIR is each app repo's `worktreeDir`; the script finds every `*.imageset` under it. It writes
 one row per icon with its top 3 candidates, and copies each candidate into the previews folder as a
-file the plan page shows. It needs ffmpeg; PDF image sets need macOS `sips` and are skipped with a
-reason elsewhere. Image sets it could not read are listed under `skipped`.
+file the plan page shows, under the file name in the candidate's `preview` field. PDF image sets need
+macOS `sips` and are skipped with a reason elsewhere. Image sets it could not read are listed under
+`skipped`.
+
+It needs ffmpeg, and exits 2 naming it when ffmpeg is not on PATH. Then install ffmpeg and run it
+again; when it cannot be installed, write every row as **new** with no candidates and add the line
+`No candidates: ffmpeg is not installed.` under the table, so the reviewer knows nothing was
+compared.
 
 Each candidate has three scores in [0, 1]:
 
@@ -73,8 +79,8 @@ before `## Phase Breakdown`. Open it with one line counting the calls:
 
 | Part | Rule |
 |---|---|
-| Icon | the icon's file name and the icon itself, path relative to plan.md |
-| Candidates | up to 3, best first: the preview, the image set's name and its `score` to two places |
+| Icon | the icon's file name first, in backticks (the `done` check reads it), then the icon itself, path relative to plan.md |
+| Candidates | up to 3, best first: the preview (`design/icon-reuse/` and the candidate's `preview` file name), the image set's name and its `score` to two places |
 | Call | reuse NAME, possible NAME or new, its tag, and after a colon what differs when it is not the obvious one |
 
 List the image sets the script skipped in one line under the table when there are any:

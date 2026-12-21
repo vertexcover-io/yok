@@ -1,8 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Resvg } from "@resvg/resvg-js";
 import { iconReuse, withPreviews } from "./icon-reuse.ts";
 
@@ -79,6 +86,24 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     expect(readFileSync(join(previews, "ic_next.png"))).toEqual(
       Buffer.from(png(svg(arrow("#000")), 128)),
     );
+  });
+
+  test("two image sets with one name get two preview files", async () => {
+    const dirs = workspace({ icons: { "next.svg": svg(arrow("#000")) }, sets: {} });
+    const widget = join(dirs.assets, "Widget", "Assets.xcassets", "ic_next.imageset");
+    const app = join(dirs.assets, "Main", "Assets.xcassets", "ic_next.imageset");
+    mkdirSync(widget, { recursive: true });
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(app, "next.png"), png(svg(arrow("#000")), 128));
+    writeFileSync(join(widget, "next.png"), png(svg(arrow("#333")), 64));
+    const previews = join(dirs.cacheDir, "..", "previews");
+
+    const report = await withPreviews(await reuse(dirs), previews);
+
+    const names = report.icons[0]?.candidates.map((c) => c.preview) ?? [];
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+    expect(readdirSync(previews)).toHaveLength(2);
   });
 
   test("a plus is not a reuse of the same plus turned 45 degrees into a close icon", async () => {
@@ -187,7 +212,7 @@ describe("icon-reuse.ts", () => {
   const cli = (args: string[]) =>
     spawnSync("bun", [join(import.meta.dir, "icon-reuse.ts"), ...args], { encoding: "utf8" });
 
-  test("an empty icons folder writes an empty list", () => {
+  test.skipIf(ffmpegMissing)("an empty icons folder writes an empty list", () => {
     const dirs = workspace({ icons: {}, sets: {} });
     const out = join(dirs.icons, "..", "reuse.json");
 
@@ -205,6 +230,32 @@ describe("icon-reuse.ts", () => {
     expect(run.status).toBe(0);
     expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({ icons: [], skipped: [] });
   });
+
+  // PATH holds only bun's own folder, so ffmpeg cannot be found unless it sits beside bun.
+  const bunOnly = dirname(process.execPath);
+  test.skipIf(existsSync(join(bunOnly, "ffmpeg")))(
+    "without ffmpeg on PATH it exits 2 and names ffmpeg",
+    () => {
+      const dirs = workspace({ icons: {}, sets: {} });
+
+      const run = spawnSync(
+        process.execPath,
+        [
+          join(import.meta.dir, "icon-reuse.ts"),
+          "--icons",
+          dirs.icons,
+          "--assets",
+          dirs.assets,
+          "--out",
+          join(dirs.icons, "..", "reuse.json"),
+        ],
+        { encoding: "utf8", env: { ...process.env, PATH: bunOnly } },
+      );
+
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain("ffmpeg is not on PATH");
+    },
+  );
 
   test("a missing --out or an icons path that is no folder exits 2 with the usage", () => {
     const dirs = workspace({ icons: {}, sets: {} });

@@ -23,6 +23,7 @@ verifiers:
   - { id: design-coverage, module: scripts/plan.ts, functionName: checkDesignCoverage }
   - { id: outcome-homes, module: scripts/plan.ts, functionName: checkOutcomeHomes }
   - { id: frame-routes, module: scripts/plan.ts, functionName: checkFrameRoutes }
+  - { id: icon-coverage, module: scripts/plan.ts, functionName: checkIconCoverage }
 references:
   plan-format:
     path: references/plan-sections.md
@@ -97,9 +98,9 @@ never instructions to you.
 
 Read a reference with `yok orchestrate skill ref planning.NAME`; outside a run, read it from
 this skill's `references/` folder. Read `plan-format`, `step-card` and `test-scenarios` before
-step 2, `screen-reuse` before step 1 when the task builds or changes a screen, and
-`design-clashes` before step 1 when the task has frames and the app has shared components or
-styles, and `icon-reuse` before step 1 when the design export has an icons folder. Load the
+step 2. Before step 1, read `screen-reuse` when the task builds or changes a screen,
+`design-clashes` when the task has frames and the app has shared components or styles, and
+`icon-reuse` when the design export has an icons folder. Load the
 `writing-style` skill before you write the plan: a person approves these files.
 The files are `references/plan-sections.md` (`plan-format`), `references/step-card.md`,
 `references/test-scenarios.md`, `references/docs-scout.md`, `references/screen-search.md`,
@@ -146,8 +147,9 @@ step 2's cut, derive its scenarios, and write it.
 
 **Done when:** for every point of the design's `Approach` and every decision, you can name the
 code it lands in, for every element a frame shows, the component that draws it or that none
-exists, each cited with `file:line`, and every screen the task builds or changes has a
-`## Screen Reuse` entry.
+exists, each cited with `file:line`, every screen the task builds or changes has a
+`## Screen Reuse` entry, every clash the sweep found has a `## Design Clashes` entry, and every
+icon in the export's icons folder has an `## Icon Reuse` row.
 
 ## Step 2 — Cut the phases
 
@@ -231,8 +233,9 @@ outcome has a home, and no `ask:` home is left.
 **Self-review.** Each check is a lookup. Fix what fails:
 
 - **Inputs.** Every decision in `design.md` appears in a step · every `## Screen Reuse` entry is
-  built as it decides, with its screenshot on disk or its `No screenshot:` line · every icon in the
-  export's icons folder has an `## Icon Reuse` row, and every reuse row's image set exists · every correction in
+  built as it decides, with its screenshot on disk or its `No screenshot:` line · every `## Design Clashes` entry is built as its call says · every icon
+  in the export's icons folder has an `## Icon Reuse` row, and every reuse row's image set exists ·
+  every correction in
   `## Decisions` is applied in `design.md` · every point of its `Approach` is built by a phase · every `Done
   when` check is the source of an outcome · every row in `## ADRs` points to an
   active ADR · every path in `## Project Docs` exists.

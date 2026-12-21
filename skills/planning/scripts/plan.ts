@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, extname, join, relative } from "node:path";
 import {
   type FileArtifact,
   isBuiltTo,
@@ -269,4 +269,60 @@ export const checkFrameRoutes = async (input: VerifierInput): Promise<VerifierRe
       .map(({ frame }) => `${frame} is in ${design?.source}, but has no Design Frames row`),
   ];
   return messages.length === 0 ? { pass: true, findings: [] } : failing(plan.path, messages);
+};
+
+// Where a design export keeps its icons, under artifacts/: a plugin export, then a spec.yaml export.
+const ICON_FOLDERS = [join("figma", "icons"), join("design", "assets", "icons")] as const;
+const ICON_SUFFIXES = new Set([".svg", ".png", ".jpg", ".jpeg", ".pdf"]);
+
+const iconFiles = async (dir: string): Promise<string[] | undefined> => {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(
+    () => undefined,
+  );
+  return entries
+    ?.filter((e) => e.isFile() && ICON_SUFFIXES.has(extname(e.name).toLowerCase()))
+    .map((e) => relative(dir, join(e.parentPath, e.name)))
+    .sort();
+};
+
+// The planning stage's verifier: every icon in the design export's icons folder has a row in
+// plan.md's "## Icon Reuse" table, its file name opening the Icon cell.
+export const checkIconCoverage = async (input: VerifierInput): Promise<VerifierResult> => {
+  const plan = input.artifacts.find(
+    (artifact): artifact is FileArtifact => artifact.type === "plan" && "path" in artifact,
+  );
+  if (plan === undefined) return { pass: true, findings: [] };
+  const artifactsDir = dirname(plan.path);
+  const found = await Promise.all(
+    ICON_FOLDERS.map(async (folder) => ({
+      folder,
+      icons: await iconFiles(join(artifactsDir, folder)),
+    })),
+  );
+  const export_ = found.find(({ icons }) => icons !== undefined && icons.length > 0);
+  if (export_?.icons === undefined) return { pass: true, findings: [] };
+  const planText = await readFile(plan.path, "utf8").catch(() => "");
+  const parts = planText.split(/^## Icon Reuse\s*$/m);
+  if (parts.length < 2) {
+    return failing(plan.path, [
+      `${export_.folder} holds ${export_.icons.length} icons, but plan.md has no "## Icon Reuse" section: one row per icon`,
+    ]);
+  }
+  const table = markdownTables(parts[1]?.split(/^## /m)[0] ?? "")[0];
+  const column = table?.header.indexOf("Icon") ?? -1;
+  // markdownTables drops the backticks, so a cell's first word is the icon's file name.
+  const named = new Set(
+    table === undefined || column === -1
+      ? []
+      : table.rows.map((row) => (row[column] ?? "").trim().split(/\s+/)[0] ?? ""),
+  );
+  const missing = export_.icons.filter((icon) => !named.has(icon) && !named.has(basename(icon)));
+  return missing.length === 0
+    ? { pass: true, findings: [] }
+    : failing(
+        plan.path,
+        missing.map(
+          (icon) => `${export_.folder}/${icon} has no "## Icon Reuse" row: add one with its call`,
+        ),
+      );
 };

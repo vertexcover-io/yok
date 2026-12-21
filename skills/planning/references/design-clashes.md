@@ -32,8 +32,9 @@ The other calls are the reviewer's: **existing**, the new screens use the compon
 differ from the frame there; **shared**, the shared component changes to match the frame,
 everywhere it is used.
 
-Never ask about a clash in a question round. The reviewer flips one with a comment on the plan
-page. A comment that changes a call changes its whole entry: the call, its tag to *(user)*, the
+Never ask about a clash in a question round, even when the figma call's variant is a new
+component: the entry on the plan page is where the reviewer decides it. The reviewer flips one with
+a comment on the plan page. A comment that changes a call changes its whole entry: the call, its tag to *(user)*, the
 reason, and every step built on it.
 
 ## Picture

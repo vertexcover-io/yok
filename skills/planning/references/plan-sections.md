@@ -42,6 +42,7 @@ stage's `done` fails.
 | the `## Design Frames` table's `Layout` column | implement, code-review | exact text |
 | the `## Screen Reuse` heading | code-review | exact text |
 | the `## Design Clashes` heading and each entry's *(user)* tag | qa | exact text |
+| the `## Icon Reuse` heading and its table's `Icon` column | `done` | exact text |
 | the `## Test Matrix` heading and its `Outcome`, `Type` and `Home` columns | `done` | exact text |
 | the `ID` and `Expected` columns of a `## Test Scenarios` table | `done` | exact text |
 
