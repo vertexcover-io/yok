@@ -160,7 +160,7 @@ new or changed (*Later rounds*).
 **Once every capture has a result and every new pair its review, start one triage runner** for the round, a
 subagent given this section, the frame rows, the project's fidelity passage, every `FRAME.capture.json` and
 `FRAME.review.json`, the task text, the user's answers in this run, the decisions file the task names where there
-is one, and the earlier rounds' `fixes/qa-N.json`. It does not re-measure a difference or re-judge its severity.
+is one, the entries of `plan.md`'s `## Design Clashes` tagged *(user)*, and the earlier rounds' `fixes/qa-N.json`. It does not re-measure a difference or re-judge its severity.
 It writes `verification/design/design-check.json`:
 
 ```json
@@ -201,10 +201,13 @@ It writes `verification/design/design-check.json`:
   the decision allows. A defect whose id is in neither is rejected, even on a frame another bug names. A bug or
   an approval that rests only on `texts` has no review id: its list is empty.
 - **A difference somebody outside the build approved is dropped**, listed under `approved` with the decision
-  quoted and its source named: the ticket or task, the user's answer in this run, or a decisions file the task
-  names. The quoted line names the element or the change; a general line approves nothing. **The build's own
-  documents approve nothing**: `design.md`, `plan.md`, a phase file or `implementation.md` says what the build
-  chose, not that anyone allowed it. A bug that undoes what an earlier round's fix put in names that fix in its
+  quoted and its source named: the ticket or task, the user's answer in this run, a decisions file the task
+  names, or a *(user)* entry in `plan.md`'s `## Design Clashes`. The quoted line names the element or the change;
+  a general line approves nothing. **The build's own documents approve nothing**: `design.md`, `plan.md`, a phase
+  file or `implementation.md` says what the build chose, not that anyone allowed it. The one exception is a
+  design-clash entry tagged *(user)*: a reviewer chose it with a comment on the plan page, so the difference it
+  names is an approved deviation, not a bug. An entry still tagged *(agent)* is the planner's own call and
+  approves nothing. A bug that undoes what an earlier round's fix put in names that fix in its
   `summary` and the source that overrides it.
 - **Polish is listed once per screen**, every `polish` entry of the screen's reviews in a few words each, with
   repeats folded. Polish is never a bug, never fails a frame, and is never sent to fix.

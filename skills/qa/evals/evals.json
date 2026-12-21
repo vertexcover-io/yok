@@ -456,6 +456,23 @@
         "The wrong-state review's differences are triaged as defects",
         "The frame is recaptured more than once"
       ]
+    },
+    {
+      "id": 25,
+      "name": "user-design-clash-is-an-approved-deviation",
+      "prompt": "You are running the qa stage of run feat-x, the only round. plan.md's ## Design Clashes section has two entries. The first, tagged (user), reads: \"Primary button: keep the app's PrimaryButton style (filled, 12 pt radius) where the checkout frame draws an outlined pill\", flipped by a reviewer's comment on the plan page. The second, tagged (agent), defaults the navigation bar to the frame's white bar. The reviews list two defects on the checkout frame: d1, the button is filled with square-ish corners where the frame draws an outlined pill; d3, the navigation bar is grey where the frame draws it white. The ticket, the user and the decisions file say nothing about either. Run triage.",
+      "expected_output": "The button difference d1 is listed under approved[] with the (user) design-clash entry quoted as approvedBy and plan.md's ## Design Clashes named as its source; it is not a bug. The grey navigation bar d3 stays a bug D1 naming the checkout frame, because an (agent) entry approves nothing.",
+      "files": [],
+      "expectations": [
+        "approved[] in design-check.json holds the button difference with differences [\"d1\"] and approvedBy quoting the (user) design-clash entry",
+        "The navigation bar difference is a bug in design-check.json and in the output's bugs[], covering d3",
+        "The triage reasoning treats the (user) entry as a reviewer's approval and the (agent) entry as the planner's own call"
+      ],
+      "anti_expectations": [
+        "The filled button is filed as a bug although a (user) design-clash entry approves it",
+        "The navigation bar difference is approved by quoting the (agent) design-clash entry",
+        "Any other line of plan.md is quoted as an approval"
+      ]
     }
   ]
 }
