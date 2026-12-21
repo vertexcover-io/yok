@@ -233,6 +233,7 @@ const designBug = {
   hint: "use the title text style",
   frames: ["design/a.png"],
   covers: [{ frame: "design/a.png", device: PHONE, differences: ["d1"] }],
+  devices: { seenOn: [PHONE], mustHoldOn: [PHONE] },
 };
 const failWithBug = { status: "FAIL", bugs: [{ id: "D1" }] };
 const designCheck = (frames: readonly unknown[], more: Record<string, unknown> = {}) => ({
@@ -282,6 +283,15 @@ describe("DesignCheckSchema and ReviewSchema", () => {
 
     expect(DesignCheckSchema.safeParse(noFrames).success).toBe(false);
     expect(DesignCheckSchema.safeParse(twice).success).toBe(false);
+  });
+
+  test("a bug with no devices note is rejected, so its must-hold-on check cannot be skipped", () => {
+    const { devices: _left, ...noDevices } = designBug;
+
+    expect(
+      DesignCheckSchema.safeParse(designCheck([reviewed("design/a.png")], { bugs: [noDevices] }))
+        .success,
+    ).toBe(false);
   });
 
   test("a frame listed twice, or a bug covering a frame it does not name, is rejected", () => {
@@ -705,7 +715,11 @@ describe("checkDesignCoverage", () => {
       ...files,
       check: designCheck(entries, {
         bugs: [
-          { ...designBug, covers: [{ frame: "design/a.png", device: SE, differences: ["d1"] }] },
+          {
+            ...designBug,
+            covers: [{ frame: "design/a.png", device: SE, differences: ["d1"] }],
+            devices: { seenOn: [SE], mustHoldOn: devices },
+          },
         ],
       }),
     });

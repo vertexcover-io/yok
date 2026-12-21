@@ -146,10 +146,9 @@ export: it captures; the reviewer and the triage runner judge.
 ## Review runners
 
 **Start one fresh reviewer per frame, as soon as that frame has a result on every device**: a pair, or *not
-reached*. One reviewer sees the frame on every device at once, so a layout tuned to one size shows up as the
-difference it is on the others; reviewers of separate devices would each pass their own. Run them in parallel,
-eight or more at a time, on the Sonnet model, or the agent's fast tier where it cannot name a model. Each one's
-prompt holds exactly five things:
+reached*. One reviewer sees the frame on every device at once (*The baseline and its fidelity* says why);
+reviewers of separate devices would each pass their own. Run them in parallel, eight or more at a time, on the
+Sonnet model, or the agent's fast tier where it cannot name a model. Each one's prompt holds exactly five things:
 
 1. `Read FILE and do what it says.`, where FILE is the path `yok orchestrate skill ref --path qa.design-reviewer`
    prints;
@@ -189,7 +188,7 @@ run, the decisions file the task names where there is one, the entries of `plan.
     { "id": "D1", "summary": "WHAT IS WRONG AND WHY", "trigger": "THE ROUTE TO THE SCREEN THAT SHOWS IT",
       "hint": "THE RELATION THAT MUST HOLD", "frames": ["design/FILE"],
       "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d1", "d4"] } ],
-      "devices": { "seenOn": ["DEVICE NAME"], "mustHoldOn": ["EVERY DEVICE THE ENTRY LISTS"] },
+      "devices": { "seenOn": ["DEVICE NAME"], "mustHoldOn": ["EVERY DEVICE THE WALK CHECKED"] },
       "file": "PATH WHERE TRACED" }
   ],
   "polish": [ { "screen": "SCREEN", "items": ["WHAT DRIFTS, IN ONE PLAIN SENTENCE"] } ],
@@ -252,9 +251,8 @@ runner that finds the previous round's `DEVICE/FRAME.capture.json` compares the 
 `sha256`. **A frame keeps its earlier review only when every device's hash is the same**, and was reached on the
 same devices: no reviewer is started, and the round's `design-check.json` marks the frame's entry on every device
 `"carried": true` with the earlier `review`. When the screenshot changed on any one device, that device gets a
-fresh pair and the frame gets a fresh reviewer with every device's pair, the unchanged ones included, since the
-review's point is to judge the devices against each other and a fix for one size can break another. A frame the
-previous round could not reach is driven again from its route.
+fresh pair and the frame gets a fresh reviewer with every device's pair, the unchanged ones included, since a
+fix for one size can break another. A frame the previous round could not reach is driven again from its route.
 
 ## A screen nobody drew
 

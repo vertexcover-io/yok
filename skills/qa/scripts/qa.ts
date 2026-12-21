@@ -159,12 +159,10 @@ export const DesignCheckSchema = z.strictObject({
           frames: z.array(NonEmptyStringSchema).min(1),
           covers: CoversSchema,
           // where the defect shows, and every device its hint's relation must hold on
-          devices: z
-            .strictObject({
-              seenOn: z.array(NonEmptyStringSchema).min(1),
-              mustHoldOn: z.array(NonEmptyStringSchema).min(1),
-            })
-            .optional(),
+          devices: z.strictObject({
+            seenOn: z.array(NonEmptyStringSchema).min(1),
+            mustHoldOn: z.array(NonEmptyStringSchema).min(1),
+          }),
           file: NonEmptyStringSchema.optional(),
         })
         .refine((bug) => bug.covers.every(({ frame }) => bug.frames.includes(frame)), {
@@ -329,9 +327,7 @@ const checkFrames = async (
           );
   // A hint tuned to the devices that show the defect breaks the others, so it must hold on all.
   const narrowBugs = check.bugs.flatMap(({ id, devices: note }) => {
-    const left = devices.filter(
-      (device) => note !== undefined && !note.mustHoldOn.includes(device),
-    );
+    const left = devices.filter((device) => !note.mustHoldOn.includes(device));
     return left.length === 0
       ? []
       : [

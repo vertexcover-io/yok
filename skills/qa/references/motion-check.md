@@ -34,6 +34,10 @@ A browser walk's recordings and an automated test's video get no motion check an
 that replaces another has no platform animation to be held to. A recording whose ledger line already carries a
 `motion` block for the same `.mp4` keeps it and is not checked again.
 
+**Every file this check reads or writes is named by the recording's own prefix**, written PREFIX below:
+`NN_SLUG` for the take, `NN_SLUG-NAME` for a replay or a part, the prefix of its video. One scenario has a
+recording per device, so a file named by the scenario alone is overwritten by the next device's.
+
 ## Find the transitions
 
 The capture loop records no action times of its own. The recorder does write each tap's and swipe's time,
@@ -43,7 +47,7 @@ cut a time no longer points at the same moment of the kept video, and typed text
 own has no event at all. The changes are read from the kept video instead, by ffmpeg's scene detection:
 
 ```bash
-ffmpeg -nostdin -hide_banner -i /abs/path/to/.yok/RUN/artifacts/verification/NN_SLUG.mp4 \
+ffmpeg -nostdin -hide_banner -i /abs/path/to/.yok/RUN/artifacts/verification/PREFIX.mp4 \
   -vf "select='gt(scene,0.02)',showinfo" -f null - 2>&1 | grep -oE 'pts_time:[0-9.]+' | cut -d: -f2
 ```
 
@@ -59,13 +63,13 @@ to a row, into the staging dir:
 
 ```bash
 mkdir -p /abs/path/to/.yok/RUN/verify-staging/motion
-ffmpeg -nostdin -v error -y -ss FROM -to TO -i /abs/path/to/.yok/RUN/artifacts/verification/NN_SLUG.mp4 \
+ffmpeg -nostdin -v error -y -ss FROM -to TO -i /abs/path/to/.yok/RUN/artifacts/verification/PREFIX.mp4 \
   -vf "fps=10,scale=200:-2,tile=8x4:padding=4:margin=4:color=white" -frames:v 1 \
-  /abs/path/to/.yok/RUN/verify-staging/motion/NN_SLUG__T01.png
+  /abs/path/to/.yok/RUN/verify-staging/motion/PREFIX__T01.png
 ```
 
 `FROM` and `TO` are seconds. A sheet holds up to 32 frames, read left to right and top to bottom; the cells after
-the last frame are blank. A replay's sheets carry its prefix, `NN_SLUG-NAME__T01.png`.
+the last frame are blank.
 
 ## Review runners
 
@@ -76,7 +80,7 @@ it cannot name a model, once its sheets exist. Each one's prompt holds exactly f
    `yok orchestrate skill ref --path qa.motion-check` prints;
 2. the absolute path of each sheet, in order, each with its span's first and last change in seconds;
 3. the platform, `ios` or `android`;
-4. the absolute path to write its answer at: `verify-staging/motion/NN_SLUG.motion.json`.
+4. the absolute path to write its answer at: `verify-staging/motion/PREFIX.motion.json`.
 
 **Give it nothing else**: not the scenario, the steps or what the flow should show. A reviewer told where the
 screens change and what they should be judges what it was told, not what it sees.
@@ -138,10 +142,10 @@ screens it goes from and to in the product's words, and its result:
 
 A recording with no transition at all has an empty `transitions`; one skipped has `{ "skipped": "REASON" }`.
 
-**A failed transition is a failed check**, so it reaches the fix round like any other bug. Add it under the step
-whose action led to the screen it was going to, with `text` `The screen moves smoothly from FROM to TO`, the
+**A failed transition is a failed check**, so it lands in the round's `bugs[]` like any other. Add it under the
+step whose action led to the screen it was going to, with `text` `The screen moves smoothly from FROM to TO`, the
 `req` of that step's other checks, `result` `fail`, `saw` the reviewer's `saw` in plain words, and one proof:
-the sheet moved to `screenshots/NN_SLUG.motion-T01.png` as its `image`, its `claim` saying what the frames
+the sheet moved to `screenshots/PREFIX.motion-T01.png` as its `image`, its `claim` saying what the frames
 show. The scenario becomes `FAILURE`, and its bug, `reachedBy` and `origin` follow as for any failed check.
 
 **Append a ledger line per scenario** whose recordings gained a `motion` block or whose checks gained a failed
