@@ -33,5 +33,6 @@ Produces the `plan` artifact: `.yok/RUN_NAME/artifacts/plan.md` plus `artifacts/
 - `references/screen-search.md`: what each screen search agent follows to find the existing screens that could show one design, by layout and job.
 - `references/screen-reuse.md`: how the plan decides reuse, extend or new per screen, and the `## Screen Reuse` section's shape.
 - `references/design-clashes.md`: how the plan lists each place a frame differs from an existing shared component or style, and the `## Design Clashes` section's shape.
+- `references/icon-reuse.md` and `scripts/icon-reuse.ts`: how the plan scores the export's icons against the app's image sets, and the `## Icon Reuse` section's shape.
 - `scripts/plan.ts`: the `design-coverage` verifier, which rejects a plan that leaves a frame of the design, from `design/INDEX.md` or the export's own list, unclaimed. The `outcome-homes` verifier rejects a plan whose Test Matrix leaves an outcome without one home or its type, holds an unanswered `ask:`, is not numbered in order, or disagrees with the outcome ids on the scenario rows. Tests beside it.
 - `evals/evals.json`: an eval suite.

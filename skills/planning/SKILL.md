@@ -45,6 +45,12 @@ references:
   design-clashes:
     path: references/design-clashes.md
     description: How the plan finds where a frame differs from an existing shared component or style, and the Design Clashes section that shows each beside the component, defaulting to the frame.
+  icon-reuse:
+    path: references/icon-reuse.md
+    description: How the plan matches the export's icons against the app's image sets, and the Icon Reuse section that shows each icon beside its closest existing ones.
+  match-icons:
+    path: scripts/icon-reuse.ts
+    description: Scores each exported icon against the app's image sets and writes the top candidates, with previews for the plan page.
 ---
 
 # Planning
@@ -93,11 +99,12 @@ Read a reference with `yok orchestrate skill ref planning.NAME`; outside a run, 
 this skill's `references/` folder. Read `plan-format`, `step-card` and `test-scenarios` before
 step 2, `screen-reuse` before step 1 when the task builds or changes a screen, and
 `design-clashes` before step 1 when the task has frames and the app has shared components or
-styles. Load the
+styles, and `icon-reuse` before step 1 when the design export has an icons folder. Load the
 `writing-style` skill before you write the plan: a person approves these files.
 The files are `references/plan-sections.md` (`plan-format`), `references/step-card.md`,
 `references/test-scenarios.md`, `references/docs-scout.md`, `references/screen-search.md`,
-`references/screen-reuse.md` and `references/design-clashes.md`; `README.md` is the summary for
+`references/screen-reuse.md`, `references/design-clashes.md` and `references/icon-reuse.md`, and
+the script `scripts/icon-reuse.ts` (`match-icons`); `README.md` is the summary for
 people.
 
 ## Step 1 — Read the design and the code
@@ -130,6 +137,9 @@ people.
    component or style that draws it differently, follow the `design-clashes` reference: write
    the `## Design Clashes` section, each entry defaulting to the frame. Never ask about one in a
    question round.
+7. **Match the icons.** When the design export has an icons folder, run the icon-reuse script as
+   the `icon-reuse` reference says, open the top candidates, and write the `## Icon Reuse`
+   section. Never ask about an icon in a question round.
 
 When the design's front matter says `route: atomic`, the plan is one phase with one step. Skip
 step 2's cut, derive its scenarios, and write it.
@@ -199,6 +209,8 @@ These rules bind every step:
   with the adjustments it lists, and build new only the screens it marks new.
 - **Follow plan.md's `## Design Clashes` section.** Each step that draws a clashing element builds
   its entry's call, as the `design-clashes` reference says.
+- **Follow plan.md's `## Icon Reuse` section.** A step uses the image set an entry marks reuse and
+  adds a new one only for an icon marked new or possible.
 - **Every spec rule gets a pointer.** A step that builds a surface `design/spec.md` governs
   names the parts that hold its rules on its Spec line, `design/spec.md — PART · PART`, in the
   spec's own words. The rule text stays in spec.md. A rule about a screen, viewport or state no
@@ -219,7 +231,8 @@ outcome has a home, and no `ask:` home is left.
 **Self-review.** Each check is a lookup. Fix what fails:
 
 - **Inputs.** Every decision in `design.md` appears in a step · every `## Screen Reuse` entry is
-  built as it decides, with its screenshot on disk or its `No screenshot:` line · every correction in
+  built as it decides, with its screenshot on disk or its `No screenshot:` line · every icon in the
+  export's icons folder has an `## Icon Reuse` row, and every reuse row's image set exists · every correction in
   `## Decisions` is applied in `design.md` · every point of its `Approach` is built by a phase · every `Done
   when` check is the source of an outcome · every row in `## ADRs` points to an
   active ADR · every path in `## Project Docs` exists.
@@ -259,7 +272,7 @@ In the reply:
 2. The outcomes: how many in all, and how many a scenario, an existing test and a deploy check
    each hold. Then the scenario counts per level, and each deploy check on its own line.
 3. The `## Screen Reuse` decisions, one line each: the screen, reuse, extend or new, and the
-   existing screen it names. Then the `## Design Clashes` count line.
+   existing screen it names. Then the `## Design Clashes` and `## Icon Reuse` count lines.
 4. Every entry in `## Decisions`, ADR written, deferred item and repo added to the workspace, one
    line each.
 5. The paths to `plan.html`, `plan.md` and each phase file as `file://` links.
@@ -276,8 +289,8 @@ Then ask for approval:
   `Approve the plan (Recommended)` and `Revise`.
 - **Reply to each comment.** Comments arrive as `[review]` messages: reply to each, apply what
   they change to the markdown files (a comment that changes a screen's reuse decision or a
-  clash's call changes its whole entry and every step built on it, as the `screen-reuse` and
-  `design-clashes` references say), run the same `await-approval` again so the page shows the
+  clash's or an icon's call changes its whole entry and every step built on it, as the
+  `screen-reuse`, `design-clashes` and `icon-reuse` references say), run the same `await-approval` again so the page shows the
   change, and end the turn again.
 - **Take only an approve as approval.** An `approve` entry in a `[review]` message, or the user
   typing approve, is the approval; reply to that comment as `answered`. When `await-approval`

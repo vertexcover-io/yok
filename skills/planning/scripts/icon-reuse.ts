@@ -5,7 +5,9 @@
 // (the shape score). A perceptual hash (pHash) of the picture on white adds a little colour and
 // layout sense. The score is 0.8 x shape + 0.2 x pHash; the plan's reader makes the final call.
 // Usage: icon-reuse.ts --icons DIR --assets DIR [--assets DIR...] --out FILE.json [--top 3]
-//   [--cache DIR]
+//   [--cache DIR] [--previews DIR]
+// --previews copies each candidate into DIR as a file a browser shows (a PDF becomes a PNG) and
+// records its file name on the candidate as `preview`, for the plan page.
 // Writes { icons: [{ icon, path, call, candidates }], skipped: [{ path, reason }] }, where call is
 // "reuse" above 0.90, "possible" from 0.70, else "new". The image sets' features are cached in
 // --cache (default ~/.cache/yok/icon-reuse) by file path, mtime and size.
@@ -15,7 +17,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
@@ -56,6 +58,8 @@ type Candidate = {
   readonly shape: number;
   readonly phash: number;
   readonly score: number;
+  // The candidate's file name in --previews DIR, when one was written.
+  readonly preview?: string;
 };
 type Call = "reuse" | "possible" | "new";
 type IconRow = {
@@ -676,16 +680,75 @@ export const iconReuse = async (options: {
   };
 };
 
+// A browser shows PNG, JPG and SVG as they are; a PDF is rendered to PNG with sips.
+const previewName = (candidate: Candidate): string => {
+  const slug = candidate.name.replace(/[^A-Za-z0-9._-]+/g, "-");
+  const suffix = extname(candidate.path).toLowerCase();
+  return `${slug}${suffix === ".pdf" ? ".png" : suffix}`;
+};
+
+const writePreview = async (candidate: Candidate, dir: string): Promise<string | undefined> => {
+  const name = previewName(candidate);
+  const target = join(dir, name);
+  try {
+    if (extname(candidate.path).toLowerCase() === ".pdf") {
+      if (process.platform !== "darwin") return undefined;
+      await run("sips", [
+        "-s",
+        "format",
+        "png",
+        "-Z",
+        String(SIZE),
+        candidate.path,
+        "--out",
+        target,
+      ]);
+    } else {
+      await copyFile(candidate.path, target);
+    }
+    return name;
+  } catch {
+    return undefined;
+  }
+};
+
+// Copies each candidate into DIR once, as a file a browser shows, and records its file name on
+// the candidate as `preview`. A candidate that cannot be copied has no `preview`.
+export const withPreviews = async (report: Report, dir: string): Promise<Report> => {
+  await mkdir(dir, { recursive: true });
+  const unique = [
+    ...new Map(report.icons.flatMap((row) => row.candidates).map((c) => [c.path, c])).values(),
+  ];
+  const written = new Map(
+    await mapLimit(
+      unique,
+      availableParallelism(),
+      async (c) => [c.path, await writePreview(c, dir)] as const,
+    ),
+  );
+  return {
+    ...report,
+    icons: report.icons.map((row) => ({
+      ...row,
+      candidates: row.candidates.map((c) => {
+        const preview = written.get(c.path);
+        return preview === undefined ? c : { ...c, preview };
+      }),
+    })),
+  };
+};
+
 const FLAGS = {
   icons: { type: "string" },
   assets: { type: "string", multiple: true },
   out: { type: "string" },
   top: { type: "string", default: "3" },
   cache: { type: "string", default: join(homedir(), ".cache", "yok", "icon-reuse") },
+  previews: { type: "string" },
 } as const;
 
 const USAGE =
-  "usage: icon-reuse.ts --icons DIR --assets DIR [--assets DIR...] --out FILE.json [--top 3] [--cache DIR]\n";
+  "usage: icon-reuse.ts --icons DIR --assets DIR [--assets DIR...] --out FILE.json [--top 3] [--cache DIR] [--previews DIR]\n";
 
 const usageError = (message: string): number => {
   process.stderr.write(`${message}\n${USAGE}`);
@@ -701,7 +764,7 @@ export const main = async (argv: readonly string[]): Promise<number> => {
     }
   })();
   if (typeof parsed === "string") return usageError(parsed);
-  const { icons, assets, out, cache } = parsed;
+  const { icons, assets, out, cache, previews } = parsed;
   const top = Number(parsed.top);
   if (
     icons === undefined ||
@@ -717,7 +780,8 @@ export const main = async (argv: readonly string[]): Promise<number> => {
     await Promise.all([icons, ...assets].map(async (d) => ((await isDir(d)) ? [] : [d])))
   ).flat();
   if (missing.length > 0) return usageError(`not a folder: ${missing.join(", ")}`);
-  const report = await iconReuse({ icons: resolve(icons), assets, top, cacheDir: cache });
+  const ranked = await iconReuse({ icons: resolve(icons), assets, top, cacheDir: cache });
+  const report = previews === undefined ? ranked : await withPreviews(ranked, previews);
   await writeFile(out, `${JSON.stringify(report, null, 2)}\n`);
   const count = (call: Call): number => report.icons.filter((row) => row.call === call).length;
   console.log(

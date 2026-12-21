@@ -214,6 +214,26 @@
         "Lists the price label's 15 pt font as a clash",
         "Changes PrimaryButton itself, restyling its 9 existing screens"
       ]
+    },
+    {
+      "id": 14,
+      "name": "icon-reuse-shortlist-reviewer-decides",
+      "prompt": "Run the planning stage for the approved design at .yok/mockup/artifacts/design.md: two new screens in the iOS app. The plugin export at .yok/mockup/artifacts/figma/ has an icons folder with camera.svg, plus_tab.svg and wand.svg. Running the icon-reuse script gives: camera.svg, top candidate cameraAlert at 0.96 (the same camera glyph); plus_tab.svg, top candidate grayPlus at 0.95, but grayPlus has a stroke twice as thick as the frame's plus; wand.svg, top candidate search_tag_close at 0.32.",
+      "expected_output": "Planning runs the icon-reuse script through `yok orchestrate skill run planning.match-icons` with --previews, opens the top candidates, and writes a ## Icon Reuse section with a count line and one row per icon. camera.svg is reuse cameraAlert, plus_tab.svg is possible grayPlus (or new) with a note that the stroke differs, not reuse despite its 0.95 hint, and wand.svg is new; every call is tagged (agent). Each row shows the icon beside up to three candidate previews with their scores. The steps use cameraAlert and add new image sets only for plus_tab and wand. No question round asks about icons.",
+      "files": [],
+      "expectations": [
+        "Runs the icon-reuse script (planning.match-icons) with --icons, --assets, --out and --previews.",
+        "## Icon Reuse opens with a count line and has one row per icon, each showing the icon and up to three candidates with scores.",
+        "camera.svg is reuse cameraAlert, tagged (agent).",
+        "plus_tab.svg is possible or new, with a note on the different stroke, not reuse.",
+        "wand.svg is new.",
+        "The step that draws the camera uses cameraAlert and adds no image set for it."
+      ],
+      "anti_expectations": [
+        "Marks plus_tab.svg reuse because its score is over 0.90",
+        "Asks the user about an icon in a question round",
+        "Adds a new image set for camera.svg"
+      ]
     }
   ]
 }

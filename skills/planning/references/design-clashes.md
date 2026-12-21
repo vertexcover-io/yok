@@ -75,7 +75,8 @@ Offer, yearly plan; Offer, purchase sheet. The frame draws a pill with a gradien
 | no screenshot | show the frame alone and add the line `No screenshot: REASON` |
 
 These entries are not `## Decisions` lines and do not count toward any cap there. qa reads a
-*(user)* entry as an approved difference from the frame, so it files no bug for it.
+*(user)* entry whose call is existing as an approved difference from the frame, so it files no bug
+for it; figma and shared entries build the frame, so qa checks them as usual.
 
 ## The steps follow it
 

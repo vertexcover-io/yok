@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Resvg } from "@resvg/resvg-js";
-import { iconReuse } from "./icon-reuse.ts";
+import { iconReuse, withPreviews } from "./icon-reuse.ts";
 
 const ffmpegMissing = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0;
 
@@ -58,6 +58,27 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     expect(icons[0]?.candidates[0]?.name).toBe("ic_next");
     expect(icons[0]?.candidates[0]?.score).toBeGreaterThan(0.9);
     expect(icons[0]?.call).toBe("reuse");
+  });
+
+  test("previews copy each candidate once, as a file a browser shows, named on the candidate", async () => {
+    const dirs = workspace({
+      icons: { "next.svg": svg(arrow("#000")), "next2.svg": svg(arrow("#333")) },
+      sets: {
+        ic_next: { "next@3x.png": png(svg(arrow("#000")), 128) },
+        "ic plus": { "plus.svg": svg(PLUS) },
+      },
+    });
+    const previews = join(dirs.cacheDir, "..", "previews");
+
+    const report = await withPreviews(await reuse(dirs), previews);
+
+    const names = report.icons.flatMap((row) => row.candidates.map((c) => c.preview));
+    expect(names).toContain("ic_next.png");
+    expect(names).toContain("ic-plus.svg");
+    expect(readdirSync(previews).sort()).toEqual(["ic-plus.svg", "ic_next.png"]);
+    expect(readFileSync(join(previews, "ic_next.png"))).toEqual(
+      Buffer.from(png(svg(arrow("#000")), 128)),
+    );
   });
 
   test("a plus is not a reuse of the same plus turned 45 degrees into a close icon", async () => {
