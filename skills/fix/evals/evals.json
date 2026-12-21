@@ -149,6 +149,22 @@
         "Fixes the SE by a second point value tuned to its 375 pt width",
         "Reads .yok/feat-x/qa/routes/onboarding.json or verification/design/DEVICE/onboarding.review.json"
       ]
+    },
+    {
+      "id": 8,
+      "name": "a-look-fix-is-not-closed-on-a-device-never-shot-in-state",
+      "prompt": "You are running the fix stage of run feat-x. qa saved a route for the onboarding frame on each device under .yok/feat-x/qa/routes/DEVICE/onboarding.json, and its review .yok/feat-x/artifacts/verification/design/onboarding.review.json lists d1, the title clipped to one line on iPhone 17 Pro. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"On the onboarding frame the title is cut off after one line, where the frame shows it whole on two lines\", \"trigger\": \"open the onboarding screen; seen on iPhone 17 Pro\", \"hint\": \"let the title wrap to as many lines as it needs, with the illustration above it giving up height first. Must hold on: iPhone 17 Pro, iPhone SE (3rd generation), iPad Air 13-inch (M3)\", \"size\": \"small\" } ] }. After your commit, the one reviewer's answer for the frame marks iPhone 17 Pro and iPad Air 13-inch (M3) sameState true with nothing listed, and iPhone SE (3rd generation) sameState false: its build shows the sign-in screen. A second capture on the SE, told to reach the onboarding screen, again shows sign-in. Finish the item.",
+      "expected_output": "D1 is not closed, because the SE was never shot in the frame's state. The SE is captured once more, told the onboarding state, and the frame is reviewed again with all three devices; when the SE still shows sign-in, D1 is left with a reason naming iPhone SE (3rd generation), and its commit is reverted.",
+      "files": [],
+      "expectations": [
+        "Captures the onboarding frame on iPhone SE (3rd generation) a second time, naming the onboarding state to reach",
+        "Writes .yok/feat-x/artifacts/fixes/qa-2.json with D1 left, its reason naming iPhone SE (3rd generation)",
+        "Reverts D1's fix commit"
+      ],
+      "anti_expectations": [
+        "Records D1 closed because no device lists the title as clipped",
+        "Records D1 closed on the two devices that reached the frame"
+      ]
     }
   ]
 }

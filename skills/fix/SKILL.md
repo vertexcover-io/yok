@@ -83,13 +83,13 @@ sub-agents below start from here, since a sub-agent cannot start one.
   (such as `fix(review-2 defects-1):`), passed through a quoted heredoc (`git commit -F - <<'MSG'`):
   item text comes from another agent and may hold backticks or `$(…)`.
 - **A `qa` item about how a screen looks closes on the screen, on every device**: its test proves
-  the wiring, not the picture, and a fix tuned on one device can break another. Its `hint` names a
-  relation (what is pinned, centred or stacked, which region gives up height) and ends with the
-  devices it must hold on: build that relation, never a point value or a branch that suits the
-  device the `trigger` names. After its commit, bring the stack up again on every device the
-  environment entry's `devices` lists, as the qa skill's `stack-up` reference says, claiming
-  simulators as the project's qa extension says; on a browser walk, the one browser. Then for each
-  frame the item names:
+  the wiring, not the picture, and a fix tuned on one device can break another. Where its `hint`
+  names a relation (what is pinned, centred or stacked, which region gives up height), build that
+  relation, never a point value or a branch that suits the device the `trigger` names. The devices
+  are the ones the `hint`'s closing `Must hold on:` list names: every device qa's walk checked. A
+  browser walk has no such list and one surface, the browser. After its commit, bring the stack up
+  again on each device, as the qa skill's `stack-up` reference says, claiming simulators as the
+  project's qa extension says. Then for each frame the item names:
   1. On each device, reach the state the frame draws: replay the capture script qa saved for it,
      `.yok/RUN/qa/routes/DEVICE/FRAME.json`, where DEVICE is the device's folder name and FRAME is
      the frame file's name without its folder and extension; without one, follow the frame's
@@ -106,11 +106,14 @@ sub-agents below start from here, since a sub-agent cannot start one.
      device's name, width in points and pictures, and the path for its answer. Nothing else: a
      reviewer told what to look for finds that.
 
-  The item is `closed` when no device shows a difference about the element the item names, and no
-  device shows a difference that qa's review of that frame
-  (`.yok/RUN/artifacts/verification/design/FRAME.review.json`) did not list for it. A fix that
-  cures one device and breaks another is not closed. Otherwise keep working on it, or leave it
-  with what the review listed and revert its commits as step 3 does. Items on one frame share one
+  The item is `closed` when every device has a pair the review marks `sameState: true`, no device
+  shows a difference about the element the item names, and no device shows a difference that qa's
+  review of that frame (`.yok/RUN/artifacts/verification/design/FRAME.review.json`) did not list
+  for it. A device with no pair, or in another state, is captured once more, told the state to
+  reach, and reviewed again with the others; still without one, the item is `left`, naming that
+  device, and its commits are reverted as step 3 does. A fix that cures one device and breaks
+  another is not closed. Otherwise keep working on it, or leave it with what the review listed and
+  revert its commits as step 3 does. Items on one frame share one
   shoot and one review, taken after the last of them; another state of the same screen is another
   frame, with its own. Every other item is unchanged by this.
 - **Leave, don't force.** Mark an item `left`, with the reason, when you cannot reproduce it,
