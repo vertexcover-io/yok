@@ -210,12 +210,14 @@ run, the decisions file the task names where there is one, the entries of `plan.
 - **A difference somebody outside the build approved is dropped**, listed under `approved` with the decision quoted
   and its source named, one entry per decision covering every frame and device it allows: the ticket or task, the
   user's answer in this run, a decisions file the task names, or a *(user)* entry in `plan.md`'s
-  `## Design Clashes`. The quoted line names the element or the change; a general line approves nothing. **The build's own
-  documents approve nothing**: `design.md`, `plan.md`, a phase file or `implementation.md` says what the build
-  chose, not that anyone allowed it. The one exception is a design-clash entry tagged *(user)*: a reviewer chose it
-  with a comment on the plan page, so the difference it names is an approved deviation, not a bug. An entry still
-  tagged *(agent)* is the planner's own call and approves nothing. A bug that undoes what an earlier round's fix
-  put in names that fix in its `summary` and the source that overrides it.
+  `## Design Clashes`. The quoted line names the element or the change; a general line approves nothing.
+  **The build's own documents approve nothing**: `design.md`, `plan.md`, a phase file or `implementation.md` says
+  what the build chose, not that anyone allowed it. The one exception is a design-clash entry tagged *(user)*: a
+  reviewer set its call with a comment on the plan page. Its call `existing` keeps the app's shared component
+  where the frame draws it differently, so that difference is an approved deviation, not a bug. A call of `figma`
+  or `shared` means the screen draws what the frame draws, so it approves nothing, and neither does an entry
+  still tagged *(agent)*, the planner's own default. A bug that undoes what an earlier round's fix put in names
+  that fix in its `summary` and the source that overrides it.
 - **Polish is listed once per screen**, every `polish` entry of the screen's reviews in a few words each, with
   repeats folded. Polish is never a bug, never fails a frame, and is never sent to fix.
 - **`not-app` entries are dropped** without a word.
