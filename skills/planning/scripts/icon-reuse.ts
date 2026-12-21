@@ -1,0 +1,729 @@
+#!/usr/bin/env bun
+// Ranks an app's existing image sets as reuse candidates for each icon in a design export.
+// Icons are compared by shape, not bytes: both pictures are cropped to what they draw, a filled
+// plate behind a glyph is removed, and the outline and inner edges are compared on a 32x32 grid
+// (the shape score). A perceptual hash (pHash) of the picture on white adds a little colour and
+// layout sense. The score is 0.8 x shape + 0.2 x pHash; the plan's reader makes the final call.
+// Usage: icon-reuse.ts --icons DIR --assets DIR [--assets DIR...] --out FILE.json [--top 3]
+//   [--cache DIR]
+// Writes { icons: [{ icon, path, call, candidates }], skipped: [{ path, reason }] }, where call is
+// "reuse" above 0.90, "possible" from 0.70, else "new". The image sets' features are cached in
+// --cache (default ~/.cache/yok/icon-reuse) by file path, mtime and size.
+// Only *.imageset folders are candidates, each by its largest bitmap, else its PDF or SVG.
+// Needs ffmpeg for PNG and JPG, and macOS sips for PDF; an image set it cannot read is skipped.
+// Exits 0 when the file was written, 2 when the arguments make the run impossible.
+
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { availableParallelism, homedir, tmpdir } from "node:os";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { parseArgs, promisify } from "node:util";
+import { Resvg } from "@resvg/resvg-js";
+import { z } from "zod";
+
+const RASTER = new Set([".png", ".jpg", ".jpeg"]);
+const VECTOR = new Set([".pdf", ".svg"]);
+const SKIP_DIRS = new Set(["Pods", "DerivedData", "build", "node_modules", "Carthage"]);
+// Pictures are rendered with their longer side at most this many pixels.
+const SIZE = 256;
+// Icons are cropped and scaled to CANVAS before edges are taken, so resolution does not matter;
+// shapes are then compared on a MASK x MASK grid.
+const CANVAS = 96;
+const MASK = 32;
+const SHAPE_WEIGHT = 0.8;
+const REUSE = 0.9;
+const POSSIBLE = 0.7;
+const CACHE_VERSION = 1;
+
+// Interleaved pixels in [0, 1]: RGBA with straight alpha when channels is 4, grey when 1.
+type Pixels = {
+  readonly width: number;
+  readonly height: number;
+  readonly channels: number;
+  readonly data: Float32Array;
+};
+// mask: the outline grid then the edge grid, each cell k/255 stored as k.
+type Features = { readonly mask: Uint8Array; readonly phash: bigint };
+type Result<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly reason: string };
+type ImageSet = { readonly name: string; readonly path: string };
+type Skip = { readonly path: string; readonly reason: string };
+type Candidate = {
+  readonly name: string;
+  readonly path: string;
+  readonly shape: number;
+  readonly phash: number;
+  readonly score: number;
+};
+type Call = "reuse" | "possible" | "new";
+type IconRow = {
+  readonly icon: string;
+  readonly path: string;
+  readonly call: Call;
+  readonly candidates: readonly Candidate[];
+};
+export type Report = { readonly icons: readonly IconRow[]; readonly skipped: readonly Skip[] };
+
+const px = (data: ArrayLike<number>, i: number): number => data[i] ?? 0;
+const clip01 = (v: number): number => Math.min(1, Math.max(0, v));
+const maxOf = (data: Float32Array): number => data.reduce((m, v) => Math.max(m, v), 0);
+const minOf = (data: Float32Array): number => data.reduce((m, v) => Math.min(m, v), 1);
+const channel = (im: Pixels, c: number): Float32Array =>
+  new Float32Array(im.width * im.height).map((_, i) => px(im.data, i * im.channels + c));
+const failure = (reason: string): Result<never> => ({ ok: false, reason });
+const errorText = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).trim().split("\n").slice(-1)[0] ?? "";
+
+// ---------- resampling, after Pillow's two-pass convolution ----------
+
+type Filter = { readonly support: number; readonly weight: (x: number) => number };
+const BOX: Filter = { support: 0.5, weight: (x) => (x > -0.5 && x <= 0.5 ? 1 : 0) };
+const sinc = (x: number): number => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x));
+const LANCZOS: Filter = {
+  support: 3,
+  weight: (x) => (x > -3 && x < 3 ? sinc(x) * sinc(x / 3) : 0),
+};
+
+type Taps = { readonly start: number; readonly weights: Float64Array };
+
+// Pillow's precompute_coeffs: each output pixel is a normalised weighted sum of the input pixels
+// under the filter, which is widened by the scale when shrinking.
+const taps = (inSize: number, outSize: number, filter: Filter): Taps[] => {
+  const scale = inSize / outSize;
+  const filterScale = Math.max(scale, 1);
+  const support = filter.support * filterScale;
+  return Array.from({ length: outSize }, (_, i) => {
+    const center = (i + 0.5) * scale;
+    const start = Math.max(Math.trunc(center - support + 0.5), 0);
+    const end = Math.min(Math.trunc(center + support + 0.5), inSize);
+    const raw = Array.from({ length: end - start }, (_, j) =>
+      filter.weight((j + start - center + 0.5) / filterScale),
+    );
+    const total = raw.reduce((sum, w) => sum + w, 0);
+    return { start, weights: Float64Array.from(raw, (w) => (total === 0 ? 0 : w / total)) };
+  });
+};
+
+const resizePass = (im: Pixels, size: number, filter: Filter, horizontal: boolean): Pixels => {
+  const width = horizontal ? size : im.width;
+  const height = horizontal ? im.height : size;
+  const coeffs = taps(horizontal ? im.width : im.height, size, filter);
+  const { channels } = im;
+  // the distance in data between two neighbouring input pixels along the pass
+  const step = horizontal ? channels : im.width * channels;
+  const data = new Float32Array(width * height * channels);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const tap = coeffs[horizontal ? x : y];
+      if (tap === undefined) continue;
+      const first = horizontal
+        ? (y * im.width + tap.start) * channels
+        : (tap.start * im.width + x) * channels;
+      for (let c = 0; c < channels; c++) {
+        let sum = 0;
+        for (let j = 0, at = first + c; j < tap.weights.length; j++, at += step) {
+          sum += (tap.weights[j] ?? 0) * (im.data[at] ?? 0);
+        }
+        data[(y * width + x) * channels + c] = sum;
+      }
+    }
+  }
+  return { width, height, channels, data };
+};
+
+const resize = (im: Pixels, width: number, height: number, filter: Filter): Pixels => {
+  const across = im.width === width ? im : resizePass(im, width, filter, true);
+  const resized = across.height === height ? across : resizePass(across, height, filter, false);
+  return { ...resized, data: resized.data.map(clip01) };
+};
+
+// Pillow resizes RGBA premultiplied, so transparent pixels' colour does not bleed into the edge.
+const resizeRgba = (im: Pixels, width: number, height: number, filter: Filter): Pixels => {
+  const premultiplied = new Float32Array(im.data);
+  for (let i = 0; i < premultiplied.length; i += 4) {
+    const a = premultiplied[i + 3] ?? 0;
+    for (let c = i; c < i + 3; c++) premultiplied[c] = (premultiplied[c] ?? 0) * a;
+  }
+  const out = resize({ ...im, data: premultiplied }, width, height, filter);
+  for (let i = 0; i < out.data.length; i += 4) {
+    const a = out.data[i + 3] ?? 0;
+    for (let c = i; c < i + 3; c++) out.data[c] = a === 0 ? 0 : clip01((out.data[c] ?? 0) / a);
+  }
+  return out;
+};
+
+// ---------- rendering ----------
+
+const run = promisify(execFile);
+
+// ffmpeg's PAM output is a short text header naming the size, then the raw RGBA bytes.
+const decodePam = (bytes: Buffer): Result<Pixels> => {
+  const end = bytes.indexOf("ENDHDR\n");
+  const header = bytes.subarray(0, Math.max(end, 0)).toString("latin1");
+  const field = (name: string): number => Number(new RegExp(`${name} (\\d+)`).exec(header)?.[1]);
+  const width = field("WIDTH");
+  const height = field("HEIGHT");
+  if (end === -1 || !(width > 0 && height > 0) || field("DEPTH") !== 4) {
+    return failure("ffmpeg returned no RGBA picture");
+  }
+  const body = bytes.subarray(end + 7, end + 7 + width * height * 4);
+  return {
+    ok: true,
+    value: { width, height, channels: 4, data: Float32Array.from(body, (v) => v / 255) },
+  };
+};
+
+// Decodes a bitmap to RGBA, shrunk (never enlarged) to fit SIZE x SIZE.
+const decodeBitmap = async (path: string): Promise<Result<Pixels>> => {
+  const fit = `scale='min(iw,${SIZE})':'min(ih,${SIZE})':force_original_aspect_ratio=decrease:flags=area`;
+  const args = ["-v", "error", "-i", path, "-vf", fit, "-frames:v", "1"];
+  try {
+    const { stdout } = await run(
+      "ffmpeg",
+      [...args, "-f", "image2pipe", "-c:v", "pam", "-pix_fmt", "rgba", "-"],
+      { encoding: "buffer", maxBuffer: 16 * SIZE * SIZE * 4 },
+    );
+    return decodePam(stdout);
+  } catch (error) {
+    return failure(`ffmpeg could not decode it: ${errorText(error)}`);
+  }
+};
+
+// resvg hands back premultiplied RGBA bytes.
+const fromPremultiplied = (width: number, height: number, bytes: Uint8Array): Pixels => {
+  const data = Float32Array.from(bytes, (v, i) => {
+    if (i % 4 === 3) return v / 255;
+    const a = px(bytes, i - (i % 4) + 3);
+    return a === 0 ? 0 : Math.min(255, (v * 255) / a) / 255;
+  });
+  return { width, height, channels: 4, data };
+};
+
+// The SVG as the shape comparison wants it drawn. resvg reads Figma's #RRGGBBAA colours with their
+// alpha, but reads mask-type only as an attribute: Figma's style="mask-type:alpha" would hide the
+// icon. Gradient paint becomes opaque black and filters (shadows, blurs) are dropped, as MuPDF drew
+// them when the scores' thresholds were tuned: a faint glass-gradient plate otherwise is not seen as
+// a plate, and its glyph never matches the app's solid-plate twin.
+const forShape = (svg: string): string =>
+  svg
+    .replace(/style="([^"]*?)mask-type:\s*alpha;?([^"]*)"/g, 'style="$1$2" mask-type="alpha"')
+    .replace(/(fill|stroke)="url\(#[^)]*\)"/g, '$1="#000000"')
+    .replace(/ filter="url\(#[^)]*\)"/g, "");
+
+// System fonts are not loaded: exported icons have their text outlined, and loading fonts is slow.
+const renderSvg = async (path: string): Promise<Result<Pixels>> => {
+  try {
+    const svg = forShape(await readFile(path, "utf8"));
+    const font = { loadSystemFonts: false };
+    const natural = new Resvg(svg, { font });
+    const zoom = SIZE / Math.max(natural.width, natural.height, 1);
+    const image = new Resvg(svg, { font, fitTo: { mode: "zoom", value: zoom } }).render();
+    return { ok: true, value: fromPremultiplied(image.width, image.height, image.pixels) };
+  } catch (error) {
+    return failure(`resvg could not render it: ${errorText(error)}`);
+  }
+};
+
+const renderPdf = async (path: string): Promise<Result<Pixels>> => {
+  if (process.platform !== "darwin") return failure("PDF needs macOS sips, which is not here");
+  const dir = await mkdtemp(join(tmpdir(), "icon-reuse-"));
+  try {
+    const png = join(dir, "page.png");
+    await run("sips", ["-s", "format", "png", "-Z", String(SIZE), path, "--out", png]);
+    return await decodeBitmap(png);
+  } catch (error) {
+    return failure(`sips could not render it: ${errorText(error)}`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+
+const render = (path: string): Promise<Result<Pixels>> => {
+  const suffix = extname(path).toLowerCase();
+  if (suffix === ".svg") return renderSvg(path);
+  if (suffix === ".pdf") return renderPdf(path);
+  return decodeBitmap(path);
+};
+
+// ---------- features ----------
+
+// The picture's grey level once composited on white, as Pillow's convert("L") weighs it.
+const greyOnWhite = (im: Pixels): Float32Array =>
+  new Float32Array(im.width * im.height).map((_, i) => {
+    const a = px(im.data, i * 4 + 3);
+    const on = (c: number): number => px(im.data, i * 4 + c) * a + (1 - a);
+    return 0.299 * on(0) + 0.587 * on(1) + 0.114 * on(2);
+  });
+
+// What the icon draws, as ink in [0, 1]: its alpha if it has transparency, else its distance from
+// the background colour (the corner pixel).
+const shape = (im: Pixels): Float32Array => {
+  const alpha = channel(im, 3);
+  if (minOf(alpha) < 0.98) return alpha;
+  return alpha.map((_, i) => {
+    const far = [0, 1, 2].map((c) => Math.abs(px(im.data, i * 4 + c) - px(im.data, c)));
+    return clip01(Math.max(...far) * 2);
+  });
+};
+
+// numpy.gradient: central differences inside, one-sided at the borders.
+const gradient = (
+  ch: Float32Array,
+  i: number,
+  at: number,
+  length: number,
+  stride: number,
+): number => {
+  if (length < 2) return 0;
+  if (at === 0) return px(ch, i + stride) - px(ch, i);
+  if (at === length - 1) return px(ch, i) - px(ch, i - stride);
+  return (px(ch, i + stride) - px(ch, i - stride)) / 2;
+};
+
+// Where the colour or the alpha changes, in [0, 1], whatever the colours are: catches detail
+// inside a filled shape (the cross in a filled circle) that the outline alone misses.
+const edges = (im: Pixels): Float32Array => {
+  const { width, height } = im;
+  const magnitude = (ch: Float32Array, i: number): number =>
+    Math.hypot(
+      gradient(ch, i, i % width, width, 1),
+      gradient(ch, i, Math.trunc(i / width), height, width),
+    );
+  const grey = greyOnWhite(im);
+  const alpha = channel(im, 3);
+  return grey.map((_, i) => clip01(Math.max(magnitude(grey, i), magnitude(alpha, i)) * 4));
+};
+
+const toGrid = (ch: Float32Array, size: number): Uint8Array => {
+  const quantised = ch.map((v) => Math.trunc(clip01(v) * 255) / 255);
+  const grid = resize({ width: size, height: size, channels: 1, data: quantised }, MASK, MASK, BOX);
+  return Uint8Array.from(grid.data, (v) => Math.round(v * 255));
+};
+
+type Box = {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+
+const inkBox = (ink: Float32Array, width: number): Box | undefined => {
+  let [x, y, right, bottom] = [Infinity, Infinity, -1, -1];
+  for (let i = 0; i < ink.length; i++) {
+    if (px(ink, i) <= 0.1) continue;
+    const [col, row] = [i % width, Math.trunc(i / width)];
+    [x, y, right, bottom] = [
+      Math.min(x, col),
+      Math.min(y, row),
+      Math.max(right, col),
+      Math.max(bottom, row),
+    ];
+  }
+  return right === -1 ? undefined : { x, y, width: right - x + 1, height: bottom - y + 1 };
+};
+
+const median = (values: ArrayLike<number>): number => {
+  const sorted = Float64Array.from(values).sort();
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 1 ? px(sorted, mid) : (px(sorted, mid - 1) + px(sorted, mid)) / 2;
+};
+
+// The cells whose whole (2r+1)-square window is ink, outside the picture counting as empty;
+// a summed-area table gives each window's ink count in four lookups.
+const erode = (ink: Uint8Array, width: number, height: number, r: number): Uint8Array => {
+  const sums = new Float64Array((width + 1) * (height + 1));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = (y + 1) * (width + 1) + x + 1;
+      sums[at] =
+        px(ink, y * width + x) +
+        px(sums, at - 1) +
+        px(sums, at - width - 1) -
+        px(sums, at - width - 2);
+    }
+  }
+  const sumAt = (x: number, y: number): number => px(sums, y * (width + 1) + x);
+  return ink.map((_, i) => {
+    const x = i % width;
+    const y = Math.trunc(i / width);
+    if (x < r || y < r || x + r >= width || y + r >= height) return 0;
+    const count =
+      sumAt(x + r + 1, y + r + 1) -
+      sumAt(x - r, y + r + 1) -
+      sumAt(x + r + 1, y - r) +
+      sumAt(x - r, y - r);
+    return count === (2 * r + 1) ** 2 ? 1 : 0;
+  });
+};
+
+// An icon drawn on a filled circle or rounded square, as just the glyph on it. Without this the
+// plate dominates the outline and every icon on a round button looks alike. The plate may be
+// translucent, and the glyph may be a shade of the plate's colour.
+const stripPlate = (im: Pixels): Pixels => {
+  const { width, height, data } = im;
+  const alpha = channel(im, 3);
+  if (minOf(alpha) >= 0.98) return im;
+  const ink = Uint8Array.from(alpha, (a) => (a > 0.1 ? 1 : 0));
+  const box = inkBox(alpha, width);
+  if (box === undefined) return im;
+  const inked = Uint32Array.from(ink.keys()).filter((i) => px(ink, i) === 1);
+  // mostly empty inside its box: an outline icon, not a plate
+  if (inked.length / (box.width * box.height) < 0.6) return im;
+  const plate = [0, 1, 2, 3].map((c) =>
+    median(Float32Array.from(inked, (i) => px(data, i * 4 + c))),
+  );
+  const away = (i: number, channels: number): number => {
+    let far = 0;
+    for (let c = 0; c < channels; c++)
+      far = Math.max(far, Math.abs(px(data, i * 4 + c) - px(plate, c)));
+    return far;
+  };
+  // Only what lies well inside the plate counts, which drops a border drawn around its edge.
+  const inner = erode(
+    ink,
+    width,
+    height,
+    Math.max(3, Math.trunc(Math.max(box.width, box.height) * 0.06)) | 1,
+  );
+  const glyph = ink.map((v, i) => {
+    if (v === 0 || px(inner, i) === 0 || away(i, 4) <= 0.08) return 0;
+    // the plate's anti-aliased rim differs from the plate only in alpha
+    const rim = away(i, 3) <= 0.08 && px(alpha, i) < px(plate, 3);
+    return rim ? 0 : 1;
+  });
+  const glyphCount = glyph.reduce((s, v) => s + v, 0);
+  // a plain filled shape, or no single plate colour
+  if (!(0.02 * inked.length < glyphCount && glyphCount < 0.6 * inked.length)) return im;
+  return { ...im, data: data.map((v, j) => (j % 4 === 3 ? px(glyph, j >> 2) : v)) };
+};
+
+// The icon's outline and its inner edges, cropped to what it draws and scaled to one size.
+const maskOf = (picture: Pixels): Uint8Array => {
+  const im = stripPlate(picture);
+  const box = inkBox(shape(im), im.width);
+  if (box === undefined) return new Uint8Array(2 * MASK * MASK);
+  const side = Math.max(box.width, box.height);
+  const corner = im.data.slice(0, 4);
+  // an opaque picture is padded with its own background colour
+  const background = px(corner, 3) * 255 > 250 ? corner : new Float32Array(4);
+  const left = (side - box.width) >> 1;
+  const top = (side - box.height) >> 1;
+  const data = new Float32Array(side * side * 4).map((_, j) => px(background, j % 4));
+  for (let y = 0; y < box.height; y++) {
+    const from = ((box.y + y) * im.width + box.x) * 4;
+    data.set(im.data.subarray(from, from + box.width * 4), ((top + y) * side + left) * 4);
+  }
+  const square = resizeRgba(
+    { width: side, height: side, channels: 4, data },
+    CANVAS,
+    CANVAS,
+    LANCZOS,
+  );
+  const e = edges(square);
+  const peak = Math.max(maxOf(e), 1e-6);
+  const mask = new Uint8Array(2 * MASK * MASK);
+  mask.set(toGrid(shape(square), CANVAS));
+  mask.set(
+    toGrid(
+      e.map((v) => v / peak),
+      CANVAS,
+    ),
+    MASK * MASK,
+  );
+  return mask;
+};
+
+const DCT = Array.from({ length: 8 }, (_, u) =>
+  Array.from({ length: 32 }, (_, x) => Math.cos((Math.PI * u * (2 * x + 1)) / 64)),
+);
+
+// imagehash.phash: grey, 32x32, the 8x8 lowest frequencies of its 2-D DCT-II, each bit set when
+// that coefficient is above their median.
+const phash = (im: Pixels): bigint => {
+  const grey = { width: im.width, height: im.height, channels: 1, data: greyOnWhite(im) };
+  const small = resize(grey, 32, 32, LANCZOS).data.map((v) => Math.round(v * 255));
+  const low = Array.from({ length: 64 }, (_, k) => {
+    const [u, v] = [k >> 3, k % 8];
+    return small.reduce((sum, p, i) => {
+      const weight = px(DCT[u] ?? [], i >> 5) * px(DCT[v] ?? [], i % 32);
+      return sum + p * weight;
+    }, 0);
+  });
+  const middle = median(low);
+  return low.reduce((bits, value, k) => (value > middle ? bits | (1n << BigInt(k)) : bits), 0n);
+};
+
+const features = async (path: string): Promise<Result<Features>> => {
+  const picture = await render(path);
+  if (!picture.ok) return picture;
+  return { ok: true, value: { mask: maskOf(picture.value), phash: phash(picture.value) } };
+};
+
+// ---------- scoring ----------
+
+// Overlap (intersection over union) of the outlines and of the inner edges, averaged.
+const shapeScore = (a: Uint8Array, b: Uint8Array): number => {
+  const half = MASK * MASK;
+  // a loop, not reduce: this runs once per icon per image set
+  const overlap = (from: number): number => {
+    let inter = 0;
+    let union = 0;
+    for (let i = from; i < from + half; i++) {
+      inter += Math.min(px(a, i), px(b, i));
+      union += Math.max(px(a, i), px(b, i));
+    }
+    return union > 0 ? inter / union : 0;
+  };
+  return (overlap(0) + overlap(half)) / 2;
+};
+
+const phashScore = (a: bigint, b: bigint): number =>
+  1 - [...(a ^ b).toString(2)].filter((bit) => bit === "1").length / 64;
+
+const round = (v: number): number => Math.round(v * 10000) / 10000;
+
+const rank = (icon: Features, library: readonly Indexed[], top: number): Candidate[] =>
+  library
+    .map(({ set, features: f }) => {
+      const s = shapeScore(icon.mask, f.mask);
+      const p = phashScore(icon.phash, f.phash);
+      const score = SHAPE_WEIGHT * s + (1 - SHAPE_WEIGHT) * p;
+      return {
+        name: set.name,
+        path: set.path,
+        shape: round(s),
+        phash: round(p),
+        score: round(score),
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, top);
+
+const callFor = (best: Candidate | undefined): Call => {
+  const score = best?.score ?? 0;
+  if (score > REUSE) return "reuse";
+  return score >= POSSIBLE ? "possible" : "new";
+};
+
+// ---------- scanning ----------
+
+const isPicture = (file: string): boolean => {
+  const suffix = extname(file).toLowerCase();
+  return RASTER.has(suffix) || VECTOR.has(suffix);
+};
+
+// The file that stands for an image set: its largest bitmap, else its PDF or SVG.
+const bestFile = async (dir: string): Promise<string | undefined> => {
+  const files = (await readdir(dir)).filter(isPicture).sort();
+  const rasters = files.filter((f) => RASTER.has(extname(f).toLowerCase()));
+  if (rasters.length === 0) return files[0] === undefined ? undefined : join(dir, files[0]);
+  const sized = await Promise.all(
+    rasters.map(async (f) => ({ f, size: (await stat(join(dir, f))).size })),
+  );
+  const largest = sized.reduce((a, b) => (b.size >= a.size ? b : a));
+  return join(dir, largest.f);
+};
+
+const imageSetDirs = async (dir: string): Promise<string[]> => {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const dirs = entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !SKIP_DIRS.has(e.name))
+    .map((e) => join(dir, e.name))
+    .sort();
+  const nested = await Promise.all(
+    dirs.map((d) => (d.endsWith(".imageset") ? Promise.resolve([d]) : imageSetDirs(d))),
+  );
+  return nested.flat();
+};
+
+const scan = async (roots: readonly string[]): Promise<{ sets: ImageSet[]; skipped: Skip[] }> => {
+  const dirs = (await Promise.all(roots.map(imageSetDirs))).flat();
+  const picked = await Promise.all(dirs.map(async (dir) => ({ dir, file: await bestFile(dir) })));
+  return {
+    sets: picked.flatMap(({ dir, file }) =>
+      file === undefined ? [] : [{ name: basename(dir, ".imageset"), path: file }],
+    ),
+    skipped: picked
+      .filter(({ file }) => file === undefined)
+      .map(({ dir }) => ({ path: dir, reason: "no PNG, JPG, PDF or SVG file in the image set" })),
+  };
+};
+
+const pictureFiles = async (dir: string): Promise<string[]> => {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((e) => e.isFile() && isPicture(e.name))
+    .map((e) => join(e.parentPath, e.name))
+    .sort();
+};
+
+// Runs fn over items, at most `limit` at a time, keeping their order.
+const mapLimit = async <T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> => {
+  const results: R[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let i = next++; i < items.length; i = next++) {
+      const item = items[i];
+      if (item !== undefined) results[i] = await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, worker));
+  return results;
+};
+
+// ---------- the cache of the image sets' features ----------
+
+type Indexed = { readonly set: ImageSet; readonly features: Features };
+
+const CacheSchema = z.object({
+  version: z.literal(CACHE_VERSION),
+  entries: z.record(z.string(), z.object({ mask: z.string(), phash: z.string() })),
+});
+type CacheEntries = z.infer<typeof CacheSchema>["entries"];
+
+const cacheFile = (cacheDir: string, roots: readonly string[]): string => {
+  const id = createHash("sha1")
+    .update(`${CACHE_VERSION}:${[...roots].sort().join("\n")}`)
+    .digest("hex");
+  return join(cacheDir, `${id.slice(0, 16)}.json`);
+};
+
+const readCache = async (file: string): Promise<CacheEntries> => {
+  const text = await readFile(file, "utf8").catch(() => "");
+  try {
+    const parsed = CacheSchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data.entries : {};
+  } catch {
+    return {};
+  }
+};
+
+// undefined when the file went away after the scan; features() then reports it unreadable
+const fileKey = async (path: string): Promise<string | undefined> => {
+  const info = await stat(path).catch(() => undefined);
+  return info === undefined ? undefined : `${path}|${info.mtimeMs}|${info.size}`;
+};
+
+const index = async (
+  sets: readonly ImageSet[],
+  cache: { readonly file: string; readonly limit: number },
+): Promise<{ library: Indexed[]; skipped: Skip[] }> => {
+  const cached = await readCache(cache.file);
+  const rows = await mapLimit(sets, cache.limit, async (set) => {
+    const key = await fileKey(set.path);
+    const hit = key === undefined ? undefined : cached[key];
+    if (hit === undefined) return { key, set, result: await features(set.path), fresh: true };
+    const mask = Uint8Array.from(Buffer.from(hit.mask, "base64"));
+    const value = { mask, phash: BigInt(`0x${hit.phash}`) };
+    return { key, set, result: { ok: true, value } satisfies Result<Features>, fresh: false };
+  });
+  const library = rows.flatMap(({ set, result }) =>
+    result.ok ? [{ set, features: result.value }] : [],
+  );
+  if (rows.some((row) => row.fresh)) {
+    const entries = Object.fromEntries(
+      rows.flatMap(({ key, result }) => {
+        if (!result.ok || key === undefined) return [];
+        const { mask, phash } = result.value;
+        return [[key, { mask: Buffer.from(mask).toString("base64"), phash: phash.toString(16) }]];
+      }),
+    );
+    await mkdir(dirname(cache.file), { recursive: true });
+    await writeFile(cache.file, JSON.stringify({ version: CACHE_VERSION, entries }));
+  }
+  const skipped = rows.flatMap(({ set, result }) =>
+    result.ok ? [] : [{ path: set.path, reason: result.reason }],
+  );
+  return { library, skipped };
+};
+
+// ---------- the report ----------
+
+export const iconReuse = async (options: {
+  readonly icons: string;
+  readonly assets: readonly string[];
+  readonly top: number;
+  readonly cacheDir: string;
+}): Promise<Report> => {
+  const roots = options.assets.map((dir) => resolve(dir));
+  const limit = availableParallelism();
+  const scanned = await scan(roots);
+  const indexed = await index(scanned.sets, { file: cacheFile(options.cacheDir, roots), limit });
+  const iconFiles = await pictureFiles(options.icons);
+  const icons = await mapLimit(iconFiles, limit, async (path) => ({
+    path,
+    result: await features(path),
+  }));
+  return {
+    icons: icons.flatMap(({ path, result }) => {
+      if (!result.ok) return [];
+      const candidates = rank(result.value, indexed.library, options.top);
+      return [
+        { icon: relative(options.icons, path), path, call: callFor(candidates[0]), candidates },
+      ];
+    }),
+    skipped: [
+      ...icons.flatMap(({ path, result }) => (result.ok ? [] : [{ path, reason: result.reason }])),
+      ...scanned.skipped,
+      ...indexed.skipped,
+    ],
+  };
+};
+
+const FLAGS = {
+  icons: { type: "string" },
+  assets: { type: "string", multiple: true },
+  out: { type: "string" },
+  top: { type: "string", default: "3" },
+  cache: { type: "string", default: join(homedir(), ".cache", "yok", "icon-reuse") },
+} as const;
+
+const USAGE =
+  "usage: icon-reuse.ts --icons DIR --assets DIR [--assets DIR...] --out FILE.json [--top 3] [--cache DIR]\n";
+
+const usageError = (message: string): number => {
+  process.stderr.write(`${message}\n${USAGE}`);
+  return 2;
+};
+
+export const main = async (argv: readonly string[]): Promise<number> => {
+  const parsed = (() => {
+    try {
+      return parseArgs({ args: [...argv], options: FLAGS }).values;
+    } catch (error) {
+      return errorText(error);
+    }
+  })();
+  if (typeof parsed === "string") return usageError(parsed);
+  const { icons, assets, out, cache } = parsed;
+  const top = Number(parsed.top);
+  if (
+    icons === undefined ||
+    assets === undefined ||
+    out === undefined ||
+    !(Number.isInteger(top) && top > 0)
+  ) {
+    return usageError("--icons, --assets and --out are required; --top is a positive whole number");
+  }
+  const isDir = async (dir: string): Promise<boolean> =>
+    (await stat(dir).catch(() => undefined))?.isDirectory() === true;
+  const missing = (
+    await Promise.all([icons, ...assets].map(async (d) => ((await isDir(d)) ? [] : [d])))
+  ).flat();
+  if (missing.length > 0) return usageError(`not a folder: ${missing.join(", ")}`);
+  const report = await iconReuse({ icons: resolve(icons), assets, top, cacheDir: cache });
+  await writeFile(out, `${JSON.stringify(report, null, 2)}\n`);
+  const count = (call: Call): number => report.icons.filter((row) => row.call === call).length;
+  console.log(
+    `${report.icons.length} icons: ${count("reuse")} reuse, ${count("possible")} possible, ${count("new")} new; ${report.skipped.length} skipped; wrote ${out}`,
+  );
+  return 0;
+};
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

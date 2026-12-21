@@ -26,6 +26,9 @@
     "test:hooks": "node --test hooks/*.test.mjs",
     "test:python": "python3 -B -m unittest discover -s skills/test-audit/scripts -p 'test_*.py' && python3 -B skills/skill-audit/scripts/test_check.py && python3 -B deploy/test_inventory.py"
   },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  },
   "devDependencies": {
     "@ast-grep/cli": "^0.51.1",
     "@biomejs/biome": "^2.5.14",
