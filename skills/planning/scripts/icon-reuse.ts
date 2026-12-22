@@ -553,7 +553,8 @@ const glyphInk = (picture: Pixels): Uint8Array => {
 // scikit-image's Zhang-Suen lookup table (skeletonize's 2-D method), which the scores were tuned
 // with: for each of the 256 neighbourhoods, 1 removes the pixel in the first half-pass, 2 in the
 // second, 3 in both. Unlike the textbook rules it keeps a 2x2 block, so a filled disc thins to a
-// point rather than to nothing.
+// point rather than to nothing. Copied from scikit-image v0.24 (skimage/morphology/
+// _skeletonize_cy.pyx), BSD-3-Clause, Copyright (C) 2019, the scikit-image team.
 const THIN_LUT = Uint8Array.from([
   0, 0, 0, 1, 0, 0, 1, 3, 0, 0, 3, 1, 1, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 3, 0, 3, 3, 0,
   0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 0, 2, 2, 0, 0,
