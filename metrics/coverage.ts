@@ -11,6 +11,7 @@ import {
 } from "@yok/sdk";
 import * as z from "zod";
 import {
+  diffSince,
   measureCoverage,
   parseChangedLines,
   parseLcov,
@@ -25,9 +26,6 @@ const CheckoutsSchema = z.looseObject({
   repos: z.array(z.looseObject({ name: z.string(), path: z.string(), base: z.string() })),
 });
 type Checkout = z.infer<typeof CheckoutsSchema>["repos"][number];
-
-// A big change's diff is megabytes; spawnSync's 1 MB default would cut it off.
-const GIT_OUTPUT_LIMIT = 256 * 1024 * 1024;
 
 // cwd is relative to the repo's folder, as config commands are
 type Coverage = Readonly<{ command: string; cwd: string; timeoutSeconds: number }>;
@@ -85,15 +83,9 @@ const runCoverage = (repo: string, coverage: Coverage): string | null => {
   }
 };
 
-// The lines BASE..HEAD changed, or null with git's error when the diff failed. The flags keep
-// paths plain and uncolored whatever the repo's git settings, as parseChangedLines reads them.
+// The lines BASE..HEAD changed, or git's error when the diff failed.
 const diffChangedLines = (path: string, base: string) => {
-  const args = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-U0"];
-  const diff = spawnSync("git", [...args, base, "HEAD"], {
-    cwd: path,
-    encoding: "utf8",
-    maxBuffer: GIT_OUTPUT_LIMIT,
-  });
+  const diff = diffSince(path, base);
   if (diff.status !== 0) return { error: `git diff failed: ${diff.stderr.trim()}` } as const;
   return { changed: parseChangedLines(diff.stdout) } as const;
 };

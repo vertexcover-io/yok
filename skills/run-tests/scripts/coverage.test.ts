@@ -205,6 +205,20 @@ describe("main", () => {
     });
   });
 
+  test("with diff.external set to a tool that prints nothing, the changed line still counts", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "coverage-"));
+    gitAt(repo, "2026-11-01T00:00:00Z", ["init", "-q", "-b", "main"]);
+    gitAt(repo, "2026-11-01T00:00:00Z", ["config", "diff.external", "true"]);
+    commitFile(repo, "2026-11-01T00:00:00Z", "start.ts");
+    commitFile(repo, "2026-11-04T00:00:00Z", "a.ts");
+    const lcovPath = join(repo, "lcov.info");
+    writeFileSync(lcovPath, lcov({ "a.ts": [1] }));
+
+    expect(
+      await printedBy([lcovPath, "--repo", repo, "--since", "2026-11-03T00:00:00Z"]),
+    ).toMatchObject({ coverageChanged: 100, changedLines: 1 });
+  });
+
   test("with color.ui=always, a changed file named é.ts still counts its changed line", async () => {
     const repo = mkdtempSync(join(tmpdir(), "coverage-"));
     gitAt(repo, "2026-11-01T00:00:00Z", ["init", "-q", "-b", "main"]);
