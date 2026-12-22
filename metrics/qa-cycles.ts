@@ -1,5 +1,5 @@
 import type { MetricInput, MetricRow } from "@yok/sdk";
-import { printRows } from "./schemas.ts";
+import { printRows } from "./print-rows.ts";
 
 // Run as a script: yok orchestrate script metrics/qa-cycles.ts, with { run, needs } as JSON on
 // stdin; prints the row.

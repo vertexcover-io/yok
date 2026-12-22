@@ -16,7 +16,7 @@ import {
   parseChangedLines,
   parseLcov,
 } from "../skills/run-tests/scripts/coverage.ts";
-import { printRows } from "./schemas.ts";
+import { printRows } from "./print-rows.ts";
 
 // Run as a script from the project root: yok orchestrate script metrics/coverage.ts, with
 // { run, needs } as JSON on stdin, needs holding audit-workspace's checkouts; prints one row per
