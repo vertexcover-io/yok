@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { JsonObjectSchema } from "@yok/sdk";
@@ -17,6 +24,15 @@ import { orchestrate, savedRun, seedRuns, startedRun, tempDir } from "./test-orc
 import { writeStages } from "./workflow/test-stages.ts";
 
 const YOK_ROOT = join(import.meta.dir, "..", "..", "..");
+
+// A test skills folder with the given fake stages and yok's real measure-metric stage, linked so
+// its schema module still resolves @yok/sdk from the repo.
+const testSkills = (stages: Parameters<typeof writeStages>[1]): string => {
+  const skills = tempDir();
+  writeStages(skills, stages);
+  symlinkSync(join(YOK_ROOT, "skills", "measure-metric"), join(skills, "measure-metric"));
+  return skills;
+};
 
 const TASK = `name: task
 inputs:
@@ -131,7 +147,7 @@ const answerStep = (dir: Dir, name: string, step: Step, answer: Answer): readonl
 };
 
 // Runs every step of the audit run NAME until it is finished, as the session would: exec steps
-// by exec, each metric's agent step answered by ANSWER (by default, running its implementation).
+// by exec, each metric's measure-metric step answered by ANSWER (by default, running its implementation).
 // Returns every step handed out.
 const driveAudit = (
   dir: Dir,
@@ -165,9 +181,8 @@ const shellMetric = (name: string, limit = 24, file = `${name}.sh`): string => `
   implementation: metrics/${file}
 `;
 
-test("SC13, SC9702: one next hands out duration and qa-cycles together as agent steps, the agent runs each implementation, the run records their rows and a failing script's, and a second audit replaces them", async () => {
-  const skills = tempDir();
-  writeStages(skills, { design: {}, qa: {} });
+test("SC13, SC9702: one next hands out duration and qa-cycles together as measure-metric steps, the agent runs each implementation, the run records their rows and a failing script's, and a second audit replaces them", async () => {
+  const skills = testSkills({ design: {}, qa: {} });
   const env = { YOK_SKILLS_DIR: skills };
   const { repo, home } = await startedRun(TASK, undefined, { workflow: "task" }, { env });
   const dir = { repo, home, env };
@@ -225,7 +240,11 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together as agent 
     const byNode = Object.fromEntries(metrics.steps.map((step) => [step.nodeId, step]));
     expect(Object.keys(byNode).toSorted()).toEqual(["broken", "duration", "qa-cycles"]);
     for (const id of ["duration", "qa-cycles", "broken"]) {
-      expect(byNode[id]).toMatchObject({ kind: "agent", mode: "subagent" });
+      expect(byNode[id]).toMatchObject({
+        kind: "stage",
+        stage: "measure-metric",
+        mode: "subagent",
+      });
     }
     expect(byNode.duration?.input).toMatchObject({
       name: "duration",
@@ -313,10 +332,9 @@ test.each<[string, string, readonly string[]]>([
   ["every metric passing", "standard", ["duration", "qa-cycles", "coverage"]],
   ["a metric failing", "audits/failing.yaml", ["duration", "coverage", "broken"]],
 ])(
-  "SC18, SC9713: with %s, the audit run checks out by exec, runs each metric as an agent step, records the repo's coverage row, and leaves no checkout behind",
+  "SC18, SC9713: with %s, the audit run checks out by exec, runs each metric as a measure-metric step, records the repo's coverage row, and leaves no checkout behind",
   async (_label, ref, metrics) => {
-    const skills = tempDir();
-    writeStages(skills, { "create-workspace": {} });
+    const skills = testSkills({ "create-workspace": {} });
     const env = { YOK_SKILLS_DIR: skills };
     const source = `name: task
 inputs:
@@ -379,7 +397,7 @@ nodes:
     const kinds = Object.fromEntries(handed.map((step) => [step.nodeId, step.kind]));
     expect(kinds).toMatchObject({ "audit-workspace": "exec", "audit-cleanup": "exec" });
     // qa-cycles has no qa stage to measure in this run, so it is skipped, not handed out
-    for (const metric of ["duration", "coverage"]) expect(kinds[metric]).toBe("agent");
+    for (const metric of ["duration", "coverage"]) expect(kinds[metric]).toBe("stage");
     const rows = await withStorage(home, async (storage) => {
       const run = await storage.audits.findByRun("r-2");
       return run === undefined ? [] : storage.audits.listMetrics(run.id);
@@ -405,8 +423,7 @@ const LEAD_TIME_SH = {
 // prints the run's hours (a shell script unless LEAD says otherwise), and an audit run r-2 of
 // duration and lead-time initialized on it.
 const leadTimeAudit = async (lead = LEAD_TIME_SH) => {
-  const skills = tempDir();
-  writeStages(skills, { design: {}, qa: {} });
+  const skills = testSkills({ design: {}, qa: {} });
   const env = { YOK_SKILLS_DIR: skills };
   const { repo, home } = await startedRun(TASK, undefined, { workflow: "task" }, { env });
   const dir = { repo, home, env };
@@ -446,13 +463,17 @@ const leadTimeAudit = async (lead = LEAD_TIME_SH) => {
   return { dir, name, repo, rows, state };
 };
 
-test("an agent step runs the project's shell-script metric lead-time as it is and returns the 3 it printed as its row, beside yok's duration", async () => {
+test("the measure-metric stage runs the project's shell-script metric lead-time as it is and returns the 3 it printed as its row, beside yok's duration", async () => {
   const { dir, name, rows, state } = await leadTimeAudit();
 
   const handed = driveAudit(dir, name);
 
   const lead = handed.find((step) => step.nodeId === "lead-time");
-  expect(lead).toMatchObject({ kind: "agent", input: { name: "lead-time" } });
+  expect(lead).toMatchObject({
+    kind: "stage",
+    stage: "measure-metric",
+    input: { name: "lead-time" },
+  });
   expect(String(MetricStepInputSchema.parse(lead?.input).implementation)).toEndWith(
     "metrics/lead-time.sh",
   );
@@ -521,8 +542,7 @@ const metaRepo = (meta: string, name: string): string => {
 };
 
 test("SC9718: a two-repo meta project gets a checkout and a coverage row per repo, and no checkout is left", async () => {
-  const skills = tempDir();
-  writeStages(skills, { "create-workspace": {} });
+  const skills = testSkills({ "create-workspace": {} });
   const env = { YOK_SKILLS_DIR: skills };
   const coverage = { coverage: "cp fixture.lcov {COVERAGE_DIR}/lcov.info" };
   const config = {

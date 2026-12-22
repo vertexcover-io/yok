@@ -84,7 +84,7 @@ test coverage, or "the Jira ticket is 'In review' and links the PR". A check whe
 stage's work and decides, such as "the findings are real problems, not style preferences", is
 planned but not supported yet.
 
-Each metric runs as one agent step of the audit: the agent runs the metric's code as it is, in
+Each metric runs as one step of the audit, through yok's `measure-metric` stage: its agent runs the metric's code as it is, in
 whatever language it was written, and hands yok its rows. You never write yok's row format, and
 yok writes no code around yours.
 
@@ -107,7 +107,7 @@ these for every workflow.
 | Metric | Number of duplicate tests added this week |
 | Better when | Lower |
 | Limit | 0 |
-| How it is measured | Its code (a script compares the tests), run by the audit's agent step |
+| How it is measured | Its code (a script compares the tests), run by the audit's measure-metric step |
 | Fix it now | Delete the duplicate tests (a PR) |
 | Stop it happening again | Change the skill, AGENTS.md or the workflow (for example, add a stage) |
 

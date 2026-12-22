@@ -276,10 +276,10 @@ The run an audit starts, with one agent node per metric that runs the metric's c
 The finished run an audit measures, with its nodes and its passes. The audit run writes it to `measured-run.json` in its folder, and every metric node names that file, so the run reaches the metric's code as it was saved; stages the audit needs read it as `inputs.run`.
 
 **Metric**:
-A named measurement, defined in `metrics/metrics.yaml`, with a limit, a preferred direction and an implementation: code in any form, such as a TypeScript file or a shell script, that the metric's agent node runs as it is at audit time and turns into its rows.
+A named measurement, defined in `metrics/metrics.yaml`, with a limit, a preferred direction and an implementation: code in any form, such as a TypeScript file or a shell script, that the metric's node runs as it is at audit time and turns into its rows.
 
 **Metric node**:
-The agent step of an audit run that measures one metric: it runs the metric's implementation as it is, reads what it printed or returned, and finishes with rows in `metric.output.v1`, which its output schema checks, so a wrong shape fails that metric alone. yok writes no code around the metric's own.
+The node of an audit run that measures one metric. It runs yok's `measure-metric` stage (`skills/measure-metric/SKILL.md`), whose agent runs the metric's implementation as it is, reads what it printed or returned, and finishes with rows in `metric.output.v1`, which the stage's output schema checks, so a wrong shape fails that metric alone. yok writes no code around the metric's own.
 
 **Metric row**:
 One value a metric returns for a stage or repo, stored with its status in `audit_metrics`.

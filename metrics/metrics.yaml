@@ -1,5 +1,5 @@
 # yok's own metrics. A project's metrics/metrics.yaml adds its own; one with the same name wins.
-# Each metric is one agent step of the audit run, which runs its implementation as it is and
+# Each metric is one measure-metric step of the audit run, which runs its implementation as it is and
 # returns its rows; yok's own run through yok orchestrate script, which loads @yok/sdk for them,
 # with { run, needs } as JSON on stdin.
 - name: duration

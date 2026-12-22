@@ -438,7 +438,7 @@ describe("yok's metrics run as scripts through yok orchestrate script", () => {
 
   test("duration and qa-cycles copied to a folder with no node_modules still load @yok/sdk and print their rows", () => {
     const bare = mkdtempSync(join(tmpdir(), "yok-bare-metrics-"));
-    for (const file of ["duration.ts", "qa-cycles.ts", "print-rows.ts", "schemas.ts"]) {
+    for (const file of ["duration.ts", "qa-cycles.ts", "print-rows.ts"]) {
       copyFileSync(join(import.meta.dir, file), join(bare, file));
     }
     // an installed yok's metrics sit in the plugin cache, with no node_modules up the tree
