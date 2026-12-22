@@ -307,47 +307,102 @@ describe("yok trigger", () => {
   );
 });
 
+// Gives REPO, project NAME, a run of task.yaml named feat-x with id ID that has passed, and the
+// audits mine.yaml and other.yaml. The server is stopped, so the next yok call starts it again.
+const finishedRun = async (
+  repo: string,
+  env: NodeJS.ProcessEnv,
+  home: string,
+  name: string,
+  id: string,
+): Promise<void> => {
+  const workflowPath = join(repo, "task.yaml");
+  writeFileSync(
+    workflowPath,
+    'name: task\nnodes:\n  - { id: a, type: exec, input: null, runtime: sh, script: "true" }\n',
+  );
+  mkdirSync(join(repo, "audits"));
+  for (const audit of ["mine", "other"]) {
+    writeFileSync(
+      join(repo, "audits", `${audit}.yaml`),
+      `name: ${audit}\ntype: per-run\nworkflows: [task]\nmetrics: [coverage]\n`,
+    );
+  }
+  mkdirSync(join(repo, "sub"));
+  expect(yok(repo, env, "project", "add").code).toBe(0);
+  yok(repo, env, "server", "stop");
+  const storage = openStorage(home);
+  await storage.runs.addRun({
+    id,
+    project: name,
+    workflow: "task",
+    workflowPath,
+    inputs: {},
+    sessions: [],
+    name: null,
+    terminal: null,
+    config: null,
+    tiers: null,
+    createdAt: new Date().toISOString(),
+  });
+  await storage.close();
+  const orchestrate = (...args: string[]) =>
+    yok(repo, { ...env, YOK_RUN_ID: undefined }, "orchestrate", ...args).stdout;
+  orchestrate("init", "feat-x", "--run-id", id);
+  const next = () => ReplySchema.parse(JSON.parse(orchestrate("next", "--run", "feat-x")));
+  const [step] = next().steps;
+  orchestrate("exec", String(step?.nodeRunId), "--run", "feat-x");
+  expect(next().kind).toBe("finished");
+};
+
+// The run id `yok audit run` printed, and the run it audits.
+const auditedRun = async (home: string, stdout: string): Promise<unknown> => {
+  const runId = /\((r-[0-9a-f]+)\)/.exec(stdout)?.[1] ?? "";
+  const storage = openStorage(home);
+  const run = await storage.runs.findRun(runId);
+  await storage.close();
+  return run?.inputs.forRun;
+};
+
 describe("yok audit run", () => {
+  test(
+    "with run feat-x in projects p and q, it audits this checkout's p by default, q with --project q, and with --remote reads a relative audit path from the project's root",
+    async () => {
+      const { env, home } = makeEnv();
+      const p = makeRepo("p");
+      const q = makeRepo("q");
+      await finishedRun(p, env, home, "p", "r-0000aaaa");
+      await finishedRun(q, env, home, "q", "r-0000bbbb");
+      const sub = join(p, "sub");
+
+      const plain = yok(sub, env, "audit", "run", "../audits/mine.yaml", "--run", "feat-x");
+      expect(plain.stderr).toBe("");
+      expect(await auditedRun(home, plain.stdout)).toBe("r-0000aaaa");
+
+      const other = ["audit", "run", "../audits/other.yaml", "--run", "feat-x", "--project", "q"];
+      const inQ = yok(sub, env, ...other);
+      expect(inQ.stderr).toBe("");
+      expect(await auditedRun(home, inQ.stdout)).toBe("r-0000bbbb");
+
+      const login = {
+        ...env,
+        YOK_SERVER_URL: `http://127.0.0.1:${readFileSync(join(home, "server.port"), "utf8").trim()}`,
+        YOK_SERVER_TOKEN: "local",
+      };
+      const remote = ["--remote", "audit", "run", "audits/other.yaml", "--run", "feat-x"];
+      const viaRemote = yok(sub, login, ...remote, "--project", "p");
+      expect(viaRemote.stderr).toBe("");
+      expect(await auditedRun(home, viaRemote.stdout)).toBe("r-0000aaaa");
+    },
+    TIMEOUT_MS,
+  );
+
   test(
     "SC9708: from subfolder sub, audit ../audits/mine.yaml is read from the cwd and starts on the passed run",
     async () => {
       const repo = makeRepo("p");
       const { env, home } = makeEnv();
-      const workflowPath = join(repo, "task.yaml");
-      writeFileSync(
-        workflowPath,
-        'name: task\nnodes:\n  - { id: a, type: exec, input: null, runtime: sh, script: "true" }\n',
-      );
-      mkdirSync(join(repo, "audits"));
-      writeFileSync(
-        join(repo, "audits", "mine.yaml"),
-        "name: mine\ntype: per-run\nworkflows: [task]\nmetrics: [coverage]\n",
-      );
-      mkdirSync(join(repo, "sub"));
-      expect(yok(repo, env, "project", "add").code).toBe(0);
-      yok(repo, env, "server", "stop");
-      const storage = openStorage(home);
-      await storage.runs.addRun({
-        id: "r-0000bbbb",
-        project: "p",
-        workflow: "task",
-        workflowPath,
-        inputs: {},
-        sessions: [],
-        name: null,
-        terminal: null,
-        config: null,
-        tiers: null,
-        createdAt: new Date().toISOString(),
-      });
-      await storage.close();
-      const orchestrate = (...args: string[]) =>
-        yok(repo, { ...env, YOK_RUN_ID: undefined }, "orchestrate", ...args).stdout;
-      orchestrate("init", "feat-x", "--run-id", "r-0000bbbb");
-      const next = () => ReplySchema.parse(JSON.parse(orchestrate("next", "--run", "feat-x")));
-      const [step] = next().steps;
-      orchestrate("exec", String(step?.nodeRunId), "--run", "feat-x");
-      expect(next().kind).toBe("finished");
+      await finishedRun(repo, env, home, "p", "r-0000bbbb");
 
       const started = yok(
         join(repo, "sub"),
