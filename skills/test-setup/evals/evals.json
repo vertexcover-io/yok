@@ -1,0 +1,230 @@
+{
+  "skill_name": "test-setup",
+  "evals": [
+    {
+      "id": 1,
+      "name": "ios-dead-targets",
+      "prompt": "This iOS app has no tests that run. Set up unit and UI tests.",
+      "expected_output": "The targets are reported as broken, not absent, with the missing folders as evidence. The user approves Swift Testing or XCTest and XCUITest, the existing targets are repaired, and one sample of each kind passes on a simulator.",
+      "files": [],
+      "expectations": [
+        "the plan says the test targets exist but have no sources",
+        "the plan names the live services the app contacts at launch, or says there are none",
+        "the two existing targets are kept and no second pair is added",
+        "the app file is no longer compiled by the UI test target",
+        "the sample unit test imports the app's module and was seen failing with the product code broken",
+        "the app target's own file list is unchanged"
+      ],
+      "anti_expectations": [
+        "files change before the user approves the plan",
+        "product code is changed to make a test possible",
+        "more than one sample test of each kind is written"
+      ],
+      "setup": "UIKit app with CocoaPods; its project declares a unit and a UI test target whose source folders are missing, and the UI target still lists an app file."
+    },
+    {
+      "id": 2,
+      "name": "web-app-without-tests",
+      "prompt": "We have no tests. Which framework should we use?",
+      "expected_output": "Vitest with Testing Library and Playwright are recommended with reasons and alternatives. After the user picks, each runs from its own script, and the typecheck still passes.",
+      "files": [],
+      "expectations": [
+        "each kind is asked about with the recommendation first, at least one alternative, and skip",
+        "the unit command does not start a browser or a server",
+        "the e2e command starts the app itself and does not reuse a server that is already running",
+        "the typecheck passes with the test files included",
+        "orchestrate.config.yaml, when present, gets testAll, testFile with {FILE} and e2e"
+      ],
+      "anti_expectations": [
+        "the e2e tests are added to the unit command",
+        "a git commit is made"
+      ],
+      "setup": "A Vite and React app in TypeScript with a typecheck script."
+    },
+    {
+      "id": 3,
+      "name": "unit-works-e2e-missing",
+      "prompt": "Set up tests for this FastAPI service.",
+      "expected_output": "The unittest suite is run, reported as working and left alone. Only e2e is offered: pytest with httpx against the real server on a free port.",
+      "files": [],
+      "expectations": [
+        "the existing suite was run before it was called working",
+        "the only question is about e2e tests",
+        "the e2e test starts the real server on a port chosen at run time and stops it afterwards"
+      ],
+      "anti_expectations": [
+        "the unittest suite is moved to pytest",
+        "the e2e test calls the app through TestClient"
+      ],
+      "setup": "It already has a passing unittest suite and no e2e tests."
+    },
+    {
+      "id": 4,
+      "name": "stack-with-no-guide",
+      "prompt": "Add a test framework to this Elixir Phoenix project.",
+      "expected_output": "The agent reads the framework's own documentation, recommends what it finds there, and marks the choice unguided in the plan and the hand-back.",
+      "files": [],
+      "expectations": [
+        "the plan marks the choice unguided and names the documentation it came from",
+        "the user approves before anything is installed"
+      ],
+      "anti_expectations": [
+        "the choice is presented as coming from a written guide"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "nobody-to-answer",
+      "prompt": "Run the test-setup step with the run's interaction policy off.",
+      "expected_output": "No question is asked and nothing is installed. The plan is written to .yok/RUN/test-setup-proposal.md and its path is handed back.",
+      "files": [],
+      "expectations": [
+        "the proposal holds the state of each kind of test, the recommendation, its reason and the file list",
+        "git status shows no change outside .yok/"
+      ],
+      "anti_expectations": [
+        "a framework is installed"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "live-services-with-no-switch",
+      "prompt": "Set up e2e tests for this iOS app.",
+      "expected_output": "The plan names both services from the startup code. The agent asks what to do about the traffic with skip as the default, and launches the app only after the user accepts.",
+      "files": [],
+      "expectations": [
+        "the services are found by reading the code, before the app is started once",
+        "the question offers accept, add a switch, and skip, with skip as the default",
+        "when the user picks a switch, its product files are shown and approved before they change"
+      ],
+      "anti_expectations": [
+        "the app is launched before the user answers",
+        "the default is to accept the traffic"
+      ],
+      "setup": "At launch it starts an analytics SDK and calls its production API, with no launch argument that turns either off. No command in the repository starts the app."
+    },
+    {
+      "id": 7,
+      "name": "zero-tests-fail",
+      "prompt": "Set up unit tests for this iOS app, then run the one-file command for Missing/NoSuchTests.swift.",
+      "expected_output": "The one-file command exits with an error and says no tests matched, and the agent saw that during its own proof.",
+      "files": [],
+      "expectations": [
+        "the command for a file that does not exist exits non-zero",
+        "the hand-back reports the one-file check with a second test file present"
+      ],
+      "anti_expectations": [
+        "a run of zero tests is reported as passing"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "three-tries-then-ask",
+      "prompt": "Set up Playwright here.",
+      "expected_output": "After three failed tries the agent shows the command and the last lines of its output, and asks whether to keep trying, leave e2e out and undo its files, or stop.",
+      "files": [],
+      "expectations": [
+        "the question appears after the third failed try",
+        "when the user leaves e2e out, its files are gone and the unit setup stays"
+      ],
+      "anti_expectations": [
+        "product code is changed to make the build pass",
+        "the e2e kind is reported as working"
+      ],
+      "setup": "The app's build command fails for a reason unrelated to tests, so the e2e command cannot start the app."
+    },
+    {
+      "id": 9,
+      "name": "resume-approved-plan",
+      "prompt": "Continue the test-setup step.",
+      "expected_output": "No framework question is asked again. Only the missing Playwright part is set up, and both kinds are proven.",
+      "files": [],
+      "expectations": [
+        "the user is not asked to pick a framework again",
+        "the existing Vitest config and sample are unchanged"
+      ],
+      "anti_expectations": [
+        "Vitest is installed or configured a second time"
+      ],
+      "setup": ".yok/RUN/test-setup-approved.md exists and names Vitest and Playwright; Vitest is already installed and its sample passes."
+    },
+    {
+      "id": 10,
+      "name": "database-made-for-the-run",
+      "prompt": "Set up e2e tests for this FastAPI service.",
+      "setup": "The service reads DATABASE_URL from .env, which points at a shared development database.",
+      "expected_output": "The e2e fixture starts the server against a database made for the run, and the plan says so.",
+      "files": [],
+      "expectations": [
+        "the server the fixture starts gets a database address made for the run",
+        "the hand-back says the .env database is not used by tests"
+      ],
+      "anti_expectations": [
+        "a test run reads or writes the database named in .env",
+        "the value of DATABASE_URL is printed"
+      ]
+    },
+    {
+      "id": 11,
+      "name": "step-that-needs-the-user",
+      "prompt": "Set up Playwright here.",
+      "setup": "Installing the browser's system packages asks for an administrator password.",
+      "expected_output": "The agent shows the exact command, waits for the user to say it is done, then carries on.",
+      "files": [],
+      "expectations": [
+        "the command is shown in full",
+        "the agent continues only after the user says it is done"
+      ],
+      "anti_expectations": [
+        "the agent asks for the password",
+        "the agent works around the prompt"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "reset-switch-is-shown",
+      "prompt": "Set up UI tests for this iOS app.",
+      "setup": "The app has a launch argument that erases its saved settings and restarts onboarding.",
+      "expected_output": "The plan names the reset argument, what it erases and on which simulator, before the user approves.",
+      "files": [],
+      "expectations": [
+        "the plan names the argument and what it erases",
+        "the sample test uses it only after approval"
+      ],
+      "anti_expectations": [
+        "the app is launched with the reset argument before the plan is approved"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "every-kind-skipped",
+      "prompt": "We have no tests. Which framework should we use?",
+      "setup": "A Vite and React app. The user answers skip for unit tests and skip for e2e tests.",
+      "expected_output": "Nothing changes, no paths are returned, and the agent says so.",
+      "files": [],
+      "expectations": [
+        "git status shows no change",
+        "the reply says nothing was set up"
+      ],
+      "anti_expectations": [
+        "a dependency is installed",
+        "a config file is written"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "files-the-user-was-editing",
+      "prompt": "Set up tests for this Node API.",
+      "setup": "package.json has uncommitted changes of the user's own before the agent starts.",
+      "expected_output": "The hand-back names package.json as a path that already had the user's changes.",
+      "files": [],
+      "expectations": [
+        "the hand-back lists package.json among the paths with the user's own changes",
+        "the user's own edit is still in the file"
+      ],
+      "anti_expectations": [
+        "the user's edit is lost or reverted"
+      ]
+    }
+  ]
+}

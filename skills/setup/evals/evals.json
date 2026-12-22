@@ -85,6 +85,22 @@
         "the stage waits for an answer",
         "the project is reported ready while a row is open"
       ]
+    },
+    {
+      "id": 7,
+      "name": "no-tests-offered-a-framework",
+      "prompt": "Set up yok here. The repo is a TypeScript web app with no tests.",
+      "expected_output": "After the doctor step setup asks whether to set up test frameworks, loads test-setup on yes, and commits its files in a commit of their own before the config commit, whose testAll, testFile and e2e commands work.",
+      "files": [],
+      "expectations": [
+        "the question names the package that has no working tests",
+        "the test files and the config land in two commits",
+        "the commit step runs after the test frameworks are in place"
+      ],
+      "anti_expectations": [
+        "a framework is installed before the user approves test-setup's plan",
+        "test-setup commits its own files"
+      ]
     }
   ]
 }
