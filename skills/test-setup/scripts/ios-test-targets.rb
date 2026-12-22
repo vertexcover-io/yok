@@ -181,7 +181,7 @@ def keep_target(project, target)
     attach_folder(project, target, target.name) if Dir.exist?(File.join(project.project_dir, target.name))
   end
   state = target.pretty_print == before ? "unchanged" : "repaired"
-  { name: target.name, folder: target.name, state: state, removedSources: removed, kept: true }
+  { name: target.name, folder: target.name, state: state, removedSources: removed }
 end
 
 def ensure_target(project, app, kind)
@@ -196,7 +196,7 @@ def ensure_target(project, app, kind)
   attach_folder(project, target, folder)
   configure(target, app, kind)
   state = if !found then "created" elsif target.pretty_print == before then "unchanged" else "repaired" end
-  { name: target.name, folder: folder, state: state, removedSources: removed, kept: false }
+  { name: target.name, folder: folder, state: state, removedSources: removed }
 end
 
 # Returns whether the scheme changed. A test action with arguments of its own stops using the run action's.
@@ -208,13 +208,6 @@ def add_launch_args(test_action, launch_args)
   test_action.command_line_arguments = arguments
   test_action.should_use_launch_scheme_args_env = false
   true
-end
-
-# The test targets that some shared scheme of the project already runs.
-def targets_in_schemes(project)
-  Dir[(Xcodeproj::XCScheme.shared_data_dir(project.path) + "*.xcscheme").to_s].flat_map do |file|
-    Xcodeproj::XCScheme.new(file).test_action.testables.flat_map { |t| t.buildable_references.map(&:target_name) }
-  end
 end
 
 def ensure_in_scheme(project, app, scheme_name, names, launch_args)
@@ -245,13 +238,11 @@ abort "no target named #{options[:app]}; targets: #{project.native_targets.map(&
 kinds = { "unit" => [UNIT], "ui" => [UI] }.fetch(options[:only], [UNIT, UI])
 targets = kinds.map { |kind| ensure_target(project, app, kind) }
 project.save
-# A kept target runs from the scheme it already has; one that no scheme runs joins this one.
-elsewhere = targets_in_schemes(project)
-set_up = targets.reject { |t| t[:kept] && elsewhere.include?(t[:name]) }.map { |t| t[:name] }
-scheme = ensure_in_scheme(project, app, options[:scheme] || app.name, set_up, options[:launch_args])
+# The test commands run this one scheme, so every target joins it, also one another scheme runs.
+scheme = ensure_in_scheme(project, app, options[:scheme] || app.name, targets.map { |t| t[:name] }, options[:launch_args])
 
 puts JSON.pretty_generate(
-  targets: targets.map { |t| t.reject { |key, _| key == :kept } },
+  targets: targets,
   scheme: scheme,
   module: module_name(app),
   syncedFolders: project.object_version.to_i >= SYNCED_FOLDERS_FORMAT,

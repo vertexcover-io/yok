@@ -79,7 +79,7 @@ tests are written with XCTest whichever unit framework was picked: Swift Testing
    It creates `APPTests` and `APPUITests`, or repairs targets that are declared but have no tests: it
    drops app files left in them, replaces a missing `Info.plist`, and adds both to the scheme. It points
    the unit tests at the app and its Pods, so `Podfile` and `Pods/` stay as they are. A target that has
-   tests stays as it is, hosted or not; when no shared scheme runs it, it joins the app's scheme.
+   tests stays as it is, hosted or not, and joins the scheme too, since the test commands run that one.
    Running it again changes nothing.
 5. **Read its report:** `module` is the name to import, `removedSources` the leftovers it dropped. With
    `syncedFolders: true`, a test file put in the target's folder joins the target by itself. With

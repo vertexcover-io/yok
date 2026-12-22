@@ -219,15 +219,36 @@ class IosTestTargetsTest < Minitest::Test
     end
   end
 
-  def test_a_working_target_with_a_scheme_of_its_own_stays_out_of_the_apps
-    with_working_target do |project, app, path, live|
+  # A working ShopTests that its own shared scheme runs, beside an app scheme Shop with no testables.
+  def with_target_in_its_own_scheme
+    with_working_target do |_project, app, path, live|
       own = Xcodeproj::XCScheme.new
       own.add_test_target(live)
       own.save_as(path, "ShopTests", true)
       app_scheme = Xcodeproj::XCScheme.new
       app_scheme.configure_with_targets(app, nil)
       app_scheme.save_as(path, "Shop", true)
+      yield path
+    end
+  end
+
+  def test_sc1_a_working_target_with_a_scheme_of_its_own_joins_the_apps_too
+    with_target_in_its_own_scheme do |path|
+      report = run_script(path, "--only", "unit")
+      assert_equal ["ShopTests"], scheme_tests(path, "Shop")
+      assert_equal ["ShopTests"], scheme_tests(path, "ShopTests")
+      refute report["targets"].first.key?("kept")
+      files = %w[project.pbxproj xcshareddata/xcschemes/Shop.xcscheme xcshareddata/xcschemes/ShopTests.xcscheme].map { |f| File.join(path, f) }
+      before = files.map { |f| File.read(f) }
       run_script(path, "--only", "unit")
+      assert_equal before, files.map { |f| File.read(f) }
+    end
+  end
+
+  def test_sc3_a_working_target_with_a_scheme_of_its_own_joins_the_scheme_the_caller_names
+    with_target_in_its_own_scheme do |path|
+      run_script(path, "--only", "unit", "--scheme", "ShopCI")
+      assert_equal ["ShopTests"], scheme_tests(path, "ShopCI")
       assert_empty scheme_tests(path, "Shop")
     end
   end
