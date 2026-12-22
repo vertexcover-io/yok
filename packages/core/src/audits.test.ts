@@ -540,7 +540,7 @@ describe("buildAuditWorkflow", () => {
             limit: 5,
             prefer: "lower",
             implementation: "/yok/metrics/duration.ts",
-            run: "{{ inputs.run }}",
+            runFile: "/p/.yok/audit-x/measured-run.json",
             needs: {},
           },
           output: { module: "/yok/metrics/schemas.ts", zodSchema: "metric.output.v1" },
@@ -553,6 +553,10 @@ describe("buildAuditWorkflow", () => {
     expect(built?.input.skipped).toEqual([
       { metric: "quick-only", reason: "it measures only quick runs" },
     ]);
+    // the run reaches the code from its file, never copied through an agent's context
+    for (const node of z.array(JsonObjectSchema).parse(built?.workflow.nodes)) {
+      expect(node.input).not.toHaveProperty("run");
+    }
   });
 
   test("a metric node's prompt has the agent run the implementation as it is and gives it the row shape", () => {
@@ -564,6 +568,8 @@ describe("buildAuditWorkflow", () => {
     expect(prompt).toContain("as it is");
     // yok's own metrics import @yok/sdk, which only yok can load where no node_modules sit beside them
     expect(prompt).toContain("yok orchestrate script");
+    expect(prompt).toContain("input.runFile");
+    expect(prompt).not.toContain("input.run,");
     expect(prompt).toContain("metric.output.v1");
     for (const field of ['"stage"', '"repo"', '"value"', '"reason"', '"skip"', '"details"']) {
       expect(prompt).toContain(field);
@@ -724,7 +730,7 @@ describe("buildAuditWorkflow metric nodes", () => {
         name: "lead-time",
         description: "Hours from start to end",
         implementation: "/p/metrics/lead-time.sh",
-        run: "{{ inputs.run }}",
+        runFile: "/p/.yok/audit-x/measured-run.json",
         needs: {},
       },
       output: { module: "/yok/metrics/schemas.ts", zodSchema: "metric.output.v1" },

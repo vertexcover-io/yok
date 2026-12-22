@@ -273,7 +273,7 @@ A file in `audits/` that gives the audit its `name:` and names the metrics to ta
 The run an audit starts, with one agent node per metric that runs the metric's code and returns its rows; it stores its rows in `audit_metrics` while it goes and is never audited itself.
 
 **Measured run**:
-The finished run an audit measures, handed to every metric as `inputs.run` with its nodes and its passes.
+The finished run an audit measures, with its nodes and its passes. The audit run writes it to `measured-run.json` in its folder, and every metric node names that file, so the run reaches the metric's code as it was saved; stages the audit needs read it as `inputs.run`.
 
 **Metric**:
 A named measurement, defined in `metrics/metrics.yaml`, with a limit, a preferred direction and an implementation: code in any form, such as a TypeScript file or a shell script, that the metric's agent node runs as it is at audit time and turns into its rows.

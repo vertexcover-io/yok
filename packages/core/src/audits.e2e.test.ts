@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { JsonObjectSchema } from "@yok/sdk";
@@ -75,7 +75,7 @@ const drive = (dir: Dir, name: string): void => {
 
 const MetricStepInputSchema = z.looseObject({
   implementation: z.string(),
-  run: z.unknown(),
+  runFile: z.string(),
   needs: z.unknown(),
 });
 
@@ -87,8 +87,8 @@ type Answer = Readonly<{ output: unknown } | { error: string }>;
 // yok orchestrate script, read { run, needs } on stdin and print their rows; these tests' project
 // metrics are shell scripts that print one number.
 const runMetric = (dir: Dir, step: Step): Answer => {
-  const { implementation, run, needs } = MetricStepInputSchema.parse(step.input);
-  const stdin = JSON.stringify({ run, needs });
+  const { implementation, runFile, needs } = MetricStepInputSchema.parse(step.input);
+  const stdin = JSON.stringify({ run: JSON.parse(readFileSync(runFile, "utf8")), needs });
   if (implementation.endsWith(".sh")) {
     const ran = spawnSync("sh", [implementation], {
       cwd: dir.repo,
@@ -180,10 +180,8 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together as agent 
   if (!loaded.ok) throw new Error(loaded.error);
   const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
   if (!measured.ok) throw new Error(measured.error);
-  const built = buildAuditWorkflow(loaded.value, measured.value, {
-    yokRoot: YOK_ROOT,
-    runDir: tempDir(),
-  });
+  const runDir = tempDir();
+  const built = buildAuditWorkflow(loaded.value, measured.value, { yokRoot: YOK_ROOT, runDir });
   if (built === null) throw new Error("no metric fits");
 
   const audit = async (
@@ -192,7 +190,7 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together as agent 
     beforeDrive: (name: string) => void = () => {},
   ): Promise<void> => {
     const name = auditRunName("standard", "feat-x", new Date(Date.UTC(2026, 11, 12, 10, minute)));
-    const workflowPath = await writeAuditWorkflow(tempDir(), built.workflow);
+    const workflowPath = await writeAuditWorkflow(runDir, built.workflow, measured.value);
     await seedRuns(home, [
       savedRun(repo, {
         id,
@@ -228,7 +226,7 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together as agent 
     expect(byNode.duration?.input).toMatchObject({
       name: "duration",
       implementation: join(YOK_ROOT, "metrics", "duration.ts"),
-      run: { id: "r-1", workflow: "task" },
+      runFile: join(runDir, "measured-run.json"),
       needs: {},
     });
     for (const step of metrics.steps) answerStep(dir, name, step, runMetric(dir, step));
@@ -361,7 +359,7 @@ nodes:
     const runDir = join(repo, ".yok", name);
     const built = buildAuditWorkflow(loaded.value, measured.value, { yokRoot: YOK_ROOT, runDir });
     if (built === null) throw new Error("no metric fits");
-    const workflowPath = await writeAuditWorkflow(tempDir(), built.workflow);
+    const workflowPath = await writeAuditWorkflow(runDir, built.workflow, measured.value);
     await seedRuns(home, [
       savedRun(repo, {
         id: "r-2",
@@ -418,7 +416,7 @@ const leadTimeAudit = async () => {
   const runDir = join(repo, ".yok", name);
   const built = buildAuditWorkflow(loaded.value, measured.value, { yokRoot: YOK_ROOT, runDir });
   if (built === null) throw new Error("no metric fits");
-  const workflowPath = await writeAuditWorkflow(tempDir(), built.workflow);
+  const workflowPath = await writeAuditWorkflow(runDir, built.workflow, measured.value);
   await seedRuns(home, [
     savedRun(repo, {
       id: "r-2",
@@ -546,7 +544,7 @@ nodes:
     savedRun(meta, {
       id: "r-2",
       workflow: "audit-standard",
-      workflowPath: await writeAuditWorkflow(tempDir(), built.workflow),
+      workflowPath: await writeAuditWorkflow(runDir, built.workflow, measured.value),
       inputs: JsonObjectSchema.parse(built.input),
       source: "audit",
     }),

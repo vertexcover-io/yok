@@ -397,9 +397,12 @@ TypeScript module, a shell script, anything), then run it as it is, from the fol
 the project root. Run a .ts, .js or .mjs file with \`yok orchestrate script FILE\`, which loads
 yok's SDK for it, and anything else the way the file says, such as a shell script with sh.
 Change nothing in it and write no code around it. Hand it what it reads from
-input.run, the measured run (its workflow, start and end, each node's status and output, and
-every pass of every node), and input.needs, the outputs of the stages it needs, by node id. One
-that reads JSON on stdin takes { "run": input.run, "needs": input.needs }.
+input.runFile, the path of a JSON file holding the measured run (its workflow, start and end,
+each node's status and output, and every pass of every node), and input.needs, the outputs of
+the stages it needs, by node id. One that reads JSON on stdin takes
+{ "run": the file's JSON, "needs": input.needs }: build that from the file with a tool, such as
+\`jq -c --argjson needs 'INPUT_NEEDS_JSON' '{run: ., needs: $needs}' RUN_FILE\`, piped into the
+code, and never type the run out yourself.
 
 Read what it printed or returned, and finish with its rows as your output, in ${METRIC_OUTPUT_SCHEMA}: one
 row, or a list of one row per stage or repo it measured:
@@ -412,8 +415,12 @@ null value and a reason. A row with nothing to measure, such as no changed lines
 value, "skip": true and a reason. Keep the numbers it gave; never make one up. If the code fails,
 finish with an error that gives its message.`;
 
+// The file in the audit run's folder that holds the measured run, so the run reaches each
+// metric's code as it was saved, not as an agent copied it.
+const measuredRunFile = (runDir: string): string => join(runDir, "measured-run.json");
+
 // One agent per metric, side by side as subagents when the session can start them.
-const metricNode = (metric: Metric, schemasModule: string): JsonObject => ({
+const metricNode = (metric: Metric, schemasModule: string, runFile: string): JsonObject => ({
   id: metric.name,
   type: "agent",
   mode: "subagent",
@@ -424,7 +431,7 @@ const metricNode = (metric: Metric, schemasModule: string): JsonObject => ({
     limit: metric.limit,
     prefer: metric.prefer,
     implementation: metric.implementation,
-    run: "{{ inputs.run }}",
+    runFile,
     needs: Object.fromEntries(
       metric.needs.map(({ stage }) => [
         findNeedId(stage),
@@ -535,7 +542,8 @@ export const buildAuditWorkflow = (
     skipped,
   };
   const needs = needNodes(fitted, options);
-  const metrics = fitted.map((metric) => metricNode(metric, schemasModule));
+  const runFile = measuredRunFile(options.runDir);
+  const metrics = fitted.map((metric) => metricNode(metric, schemasModule, runFile));
   const checksOut = needs.some((node) => node.id === AUDIT_WORKSPACE);
   const waits = [...needs, ...metrics].map((node) => String(node.id));
   // parsed, so the run, which carries no undefined, is known to be plain JSON
@@ -560,11 +568,17 @@ export const buildAuditWorkflow = (
 export const auditRunName = (audit: string, run: string, at: Date): string =>
   `${audit}-${run}-${at.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
 
-// Writes the workflow to RUN_DIR/workflow.yaml, where init copies it to anyway; JSON is YAML.
-export const writeAuditWorkflow = async (runDir: string, workflow: JsonObject): Promise<string> => {
+// Writes the workflow to RUN_DIR/workflow.yaml, where init copies it to anyway (JSON is YAML),
+// and RUN, the run it measures, to the file every metric node names.
+export const writeAuditWorkflow = async (
+  runDir: string,
+  workflow: JsonObject,
+  run: MeasuredRun,
+): Promise<string> => {
   await mkdir(runDir, { recursive: true });
   const path = join(runDir, "workflow.yaml");
   await writeFile(path, `${JSON.stringify(workflow, null, 2)}\n`);
+  await writeFile(measuredRunFile(runDir), `${JSON.stringify(run, null, 2)}\n`);
   return path;
 };
 

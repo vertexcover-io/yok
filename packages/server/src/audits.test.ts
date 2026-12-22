@@ -165,6 +165,12 @@ describe("POST /audits/runs", () => {
         "qa-cycles",
       ]);
       expect(written.inputs.run.default.id).toBe("r-101");
+      const runFile = join(runDirOf(cwd, body.name), "measured-run.json");
+      expect(JSON.parse(readFileSync(runFile, "utf8"))).toMatchObject({
+        id: "r-101",
+        name: "feat-x",
+      });
+      expect(written.nodes[1].input.runFile).toBe(runFile);
     },
   );
 
