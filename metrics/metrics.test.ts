@@ -321,6 +321,19 @@ describe("coverage", () => {
     expect(await measureRepo(twoPackages(commands, files))).toMatchObject([row]);
   });
 
+  test("a root package at . with no coverage command owns only the changed lines outside the other packages", async () => {
+    const repo = twoPackages({ a: copy("a"), b: copy("b") });
+    const config = join(repo.path, "orchestrate.config.yaml");
+    writeFileSync(config, `${readFileSync(config, "utf8")}  root:\n    path: .\n    runner: bun\n`);
+    expect(await measureRepo(repo)).toMatchObject([{ value: 80 }]);
+    writeFileSync(join(repo.path, "tool.ts"), "one\n");
+    git(repo.path, "add", ".");
+    git(repo.path, "commit", "-m", "root change");
+    expect(await measureRepo(repo)).toMatchObject([
+      { value: null, reason: "root has changed lines but no coverage command" },
+    ]);
+  });
+
   test("xhawk: a coverage command run in its package's folder has its relative SF: paths read from that folder", async () => {
     const repo = twoPackages({ a: "cp a.lcov {COVERAGE_DIR}/lcov.info", b: null }, ["pkgs/a/x.ts"]);
     writeFileSync(

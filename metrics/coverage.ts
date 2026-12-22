@@ -100,10 +100,27 @@ const diffChangedLines = (path: string, base: string) => {
 
 type Changed = ReturnType<typeof parseChangedLines>;
 
-// The changed lines of the files under FOLDER, every file when FOLDER is "". The trailing / keeps
-// packages/sdk from matching packages/sdk-extra.
+// Whether FILE is under FOLDER, every file being under "". The trailing / keeps packages/sdk from
+// matching packages/sdk-extra.
+const isUnder = (file: string, folder: string): boolean =>
+  folder === "" || file.startsWith(`${folder}/`);
+
+// The changed lines of the files under FOLDER.
 const changedIn = (changed: Changed, folder: string): Changed =>
-  folder === "" ? changed : new Map([...changed].filter(([file]) => file.startsWith(`${folder}/`)));
+  new Map([...changed].filter(([file]) => isUnder(file, folder)));
+
+// The changed lines PKG owns: its files that no deeper package of PACKAGES holds, so a root
+// package at . owns only the files outside the repo's other packages.
+const ownedBy = (changed: Changed, pkg: RepoPackage, packages: readonly RepoPackage[]): Changed => {
+  const deeper = packages.filter(
+    ({ folder }) => folder.length > pkg.folder.length && isUnder(folder, pkg.folder),
+  );
+  return new Map(
+    [...changedIn(changed, pkg.folder)].filter(
+      ([file]) => !deeper.some(({ folder }) => isUnder(file, folder)),
+    ),
+  );
+};
 
 type Lcov = ReturnType<typeof parseLcov>;
 
@@ -144,7 +161,7 @@ const measureRepo = (project: CheckoutConfig, { name, path, base }: Checkout): M
   }
   // its changed lines are in no report, so the repo's percent would leave them out
   const unmeasured = repoPackages.filter(
-    (pkg) => pkg.coverage === null && changedIn(diff.changed, pkg.folder).size > 0,
+    (pkg) => pkg.coverage === null && ownedBy(diff.changed, pkg, repoPackages).size > 0,
   );
   if (unmeasured.length > 0) {
     const names = unmeasured.map((pkg) => pkg.name).join(", ");
