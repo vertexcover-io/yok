@@ -48,10 +48,10 @@ references:
     description: How the plan finds where a frame differs from an existing shared component or style, and the Design Clashes section that shows each beside the component, defaulting to the frame.
   icon-reuse:
     path: references/icon-reuse.md
-    description: How the plan matches the export's icons against the app's image sets, and the Icon Reuse section that shows each icon beside its closest existing ones.
+    description: How the plan shortlists the app's image sets for each exported icon, has an Opus sub-agent call reuse, reuse-with-change or new from contact sheets, and shows the calls in the Icon Reuse section.
   match-icons:
     path: scripts/icon-reuse.ts
-    description: Scores each exported icon against the app's image sets and writes the top candidates, with previews for the plan page.
+    description: Shortlists the app's image sets for each exported icon in two passes (gradients black, true colour), with each candidate's file facts, previews and one contact sheet per icon.
 ---
 
 # Planning
@@ -139,8 +139,10 @@ people.
    the `## Design Clashes` section, each entry defaulting to the frame. Never ask about one in a
    question round.
 7. **Match the icons.** When the design export has an icons folder, run the icon-reuse script as
-   the `icon-reuse` reference says, open the top candidates, and write the `## Icon Reuse`
-   section. Never ask about an icon in a question round.
+   the `icon-reuse` reference says, then hand its contact sheets to one sub-agent on Opus (in the
+   session under Codex), which makes each icon's call: reuse, reuse-with-change or new. Never
+   decide from the scores. Write the `## Icon Reuse` section from the calls. Never ask about an
+   icon in a question round.
 
 When the design's front matter says `route: atomic`, the plan is one phase with one step. Skip
 step 2's cut, derive its scenarios, and write it.
@@ -211,8 +213,9 @@ These rules bind every step:
   with the adjustments it lists, and build new only the screens it marks new.
 - **Follow plan.md's `## Design Clashes` section.** Each step that draws a clashing element builds
   its entry's call, as the `design-clashes` reference says.
-- **Follow plan.md's `## Icon Reuse` section.** A step uses the image set an entry marks reuse and
-  adds a new one only for an icon marked new or possible.
+- **Follow plan.md's `## Icon Reuse` section.** A step uses the image set an entry marks reuse,
+  uses it and applies the How line for reuse-with-change, and adds the design's SVG as a new image
+  set only for an icon marked new.
 - **Every spec rule gets a pointer.** A step that builds a surface `design/spec.md` governs
   names the parts that hold its rules on its Spec line, `design/spec.md — PART · PART`, in the
   spec's own words. The rule text stays in spec.md. A rule about a screen, viewport or state no
@@ -234,7 +237,9 @@ outcome has a home, and no `ask:` home is left.
 
 - **Inputs.** Every decision in `design.md` appears in a step · every `## Screen Reuse` entry is
   built as it decides, with its screenshot on disk or its `No screenshot:` line · every `## Design Clashes` entry is built as its call says · every icon
-  in the export's icons folder has an `## Icon Reuse` row, and every reuse row's image set exists ·
+  in the export's icons folder has an `## Icon Reuse` row, every reuse and reuse-with-change row's
+  image set exists and is one of that icon's candidates, and every reuse-with-change row's How
+  uses only the allowed changes ·
   every correction in
   `## Decisions` is applied in `design.md` · every point of its `Approach` is built by a phase · every `Done
   when` check is the source of an outcome · every row in `## ADRs` points to an

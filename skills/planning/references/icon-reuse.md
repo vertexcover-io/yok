@@ -1,9 +1,18 @@
-# Icon reuse — matching and showing it
+# Icon reuse — shortlisting, judging and showing it
 
 A build that adds an icon the app already has leaves two near-copies under different names. Planning
-scores every icon the design export carries against the app's image sets and shows each icon beside
-its closest existing ones in plan.md's `## Icon Reuse` section. The reviewer decides on the plan
-page; the score only ranks the candidates.
+shortlists, for every icon the design export carries, the app's image sets that look most like it.
+A sub-agent then looks at each icon beside its shortlist and makes one call per icon, and plan.md's
+`## Icon Reuse` section shows every call with its candidates, so the person approving the plan can
+overrule any of them. Nothing is final until they approve.
+
+## Contents
+
+- [When](#when)
+- [Run the script](#run-the-script)
+- [Judge](#judge)
+- [The section](#the-section)
+- [The steps follow it](#the-steps-follow-it)
 
 ## When
 
@@ -20,74 +29,118 @@ yok orchestrate skill run planning.match-icons \
   --out .yok/RUN/artifacts/icon-reuse.json --previews .yok/RUN/artifacts/design/icon-reuse
 ```
 
-REPO_DIR is each app repo's `worktreeDir`; the script finds every `*.imageset` under it. It writes
-one row per icon with its top 3 candidates, and copies each candidate into the previews folder as a
-file the plan page shows, under the file name in the candidate's `preview` field. PDF image sets need
-macOS `sips` and are skipped with a reason elsewhere. Image sets it could not read are listed under
-`skipped`.
+REPO_DIR is each app repo's `worktreeDir`; the script finds every `*.imageset` under it. Always pass
+`--previews`: the plan page shows the preview files and the judge reads the contact sheets.
 
-It needs ffmpeg, and exits 2 naming it when ffmpeg is not on PATH. Then install ffmpeg and run it
-again; when it cannot be installed, write every row as **new** with no candidates and add the line
-`No candidates: ffmpeg is not installed.` under the table, so the reviewer knows nothing was
+The script ranks every image set against each icon twice. The `gradientsBlack` pass paints gradients
+black, which finds most glyphs. The `trueColour` pass keeps the colours, which finds an all-gradient
+icon such as a gold coin; painted black, the coin is a disc that matches every clip-art circle. Each
+pass's top 5 are merged without duplicates, best first, and lettered A, B, and so on: about 6
+candidates per icon. The script lists candidates and decides nothing.
+
+It writes, per icon:
+
+| Field | What it holds |
+|---|---|
+| `icon`, `path` | the icon's file name in the icons folder, and its absolute path |
+| `sheet` | the icon's contact sheet: the icon captioned `design`, then each candidate captioned with its letter and image set name, on a grey checkerboard so white icons show |
+| `candidates[].letter`, `name`, `path` | the letter on the sheet, the image set's name, and the file that stands for it |
+| `candidates[].scores` | per pass, `shape`, `phash` and `score` (`0.8 × shape + 0.2 × phash`), all in [0, 1]. They only order the list |
+| `candidates[].foundBy` | the passes whose top 5 it reached |
+| `candidates[].file` | `type` (png, jpg, pdf or svg); `tintable`, true when the file is one colour on a transparent background, so "Render As: Template Image" and a tint recolour it; `plate`, the filled plate drawn into the file: `none`, `circle`, `rounded square` or `square` |
+| `candidates[].preview` | the candidate's file name in the previews folder, for the plan page |
+
+Image sets it could not read are listed under `skipped`. PDF image sets need macOS `sips`. The
+script needs ffmpeg, and exits 2 naming it when ffmpeg is not on PATH. Then install ffmpeg and run
+it again; when it cannot be installed, write every row as **new** with no candidates and add the
+line `No candidates: ffmpeg is not installed.` under the table, so the reviewer knows nothing was
 compared.
 
-Each candidate has three scores in [0, 1]:
+## Judge
 
-| Score | What it compares |
-|---|---|
-| `shape` | outline and inner edges, after removing a filled plate and cropping to what is drawn; colour does not count |
-| `phash` | a perceptual hash of the picture on white |
-| `score` | `0.8 × shape + 0.2 × phash`, the order the candidates are in |
+Never decide from the scores. In Claude Code, start one sub-agent with model `opus` (the Agent
+tool's `model` option) and give it the brief below with the JSON's path, every `sheet` path and the
+export's SVG paths. Under Codex, which has no per-sub-agent model, follow the brief yourself in the
+session.
 
-The row's `call` is a hint from the top candidate's `score`: `reuse` above 0.90, `possible` from 0.70
-to 0.90, `new` below. On a labelled set the right image set was in the top 3 for 17 of 22 icons and
-first for 13, and thin shapes (plus, close, chevron) score high against each other. Open the top
-candidates before you write an entry; never take the hint as the decision.
+The brief:
 
-## Decide
+> For each icon, open its contact sheet and look at the design tile beside every candidate. Read
+> every sheet, for all icons. When an icon is faint, crop and enlarge it or raise its contrast. The
+> JSON gives each candidate's `file` facts; the export's SVG gives the design's colours.
+>
+> Give each candidate one verdict:
+>
+> - `same`: usable as it is: the same glyph, colour and plate. Small differences in size or margin
+>   are fine.
+> - `changeable`: the same glyph, and the allowed changes below make it match.
+> - `not-changeable`: the same glyph, but matching it needs a change outside that list.
+> - `different`: another glyph.
+>
+> Then make one call per icon: `reuse` with the best `same` candidate, else `reuse-with-change`
+> with the best `changeable` one, else `new`, which adds the design's SVG as a new image set.
+> Prefer reuse over reuse-with-change; among several candidates, take the one closest in colour and
+> plate.
+>
+> A developer can make only these changes, without editing the image set's file:
+>
+> 1. Tint it as a template image. Only when `tintable` is true. The tint also colours a faint plate
+>    drawn in the glyph's colour.
+> 2. Draw a plate behind it in code: a circle or rounded square, in any colour, translucency or
+>    gradient, with or without a border or ring. Only when `plate` is `none`, or the file's own
+>    plate is faint enough for the drawn one to cover.
+> 3. Flip or rotate it in code.
+> 4. Change its size or padding.
+>
+> Anything else is `new`: removing or recolouring a plate drawn into the file, changing a stroke's
+> weight or a shape, tinting a file that is not tintable, or reproducing a gradient glyph.
+>
+> For `reuse-with-change`, write `how`, the instruction a developer follows, for example
+> `Template image, tint #AEAEAE; place on a 40 pt circle, fill #343434`. Take every colour from the
+> fill and stroke values in the design's SVG, never from the picture's pixels.
+>
+> Return, per icon: the icon's file name, each candidate's letter, name and verdict, the call, the
+> picked image set's name (none for `new`), and `how` for `reuse-with-change`.
 
-Each entry takes one of three calls, tagged *(agent)*:
-
-- **reuse NAME**: the app's image set NAME draws this icon. The step uses NAME and tints or sizes
-  it where the frame needs, and adds no new image set.
-- **new**: add the export's icon as a new image set.
-- **possible NAME**: a near match the reviewer should judge. It is built as **new** unless the
-  reviewer flips it to reuse.
-
-Start from the hint, then correct it by eye: a `reuse` hint on a different glyph is **new**, and a
-lower score on the same glyph in another colour or with a plate is **possible**. Never ask about an
-icon in a question round. The reviewer flips one with a comment on the plan page; the comment changes
-the call, its tag to *(user)*, and every step that adds or uses the icon.
+Check the reply against the JSON: every icon is there, and every picked name is one of that icon's
+candidates. Send the sub-agent back for anything missing. Never ask about an icon in a question
+round.
 
 ## The section
 
 `## Icon Reuse` in plan.md, after `## Design Clashes` (or `## Screen Reuse` when there is none) and
 before `## Phase Breakdown`. Open it with one line counting the calls:
-`N icons: N reuse · N possible · N new.` Then one table, in the icons folder's order:
+`N icons: N reuse · N reuse-with-change · N new.` Then one table, in the icons folder's order:
 
 ````markdown
 ## Icon Reuse
 
-3 icons: 1 reuse · 1 possible · 1 new.
+3 icons: 1 reuse · 1 reuse-with-change · 1 new.
 
-| Icon | Candidates | Call |
-|---|---|---|
-| `camera.svg` ![](figma/icons/camera.svg) | ![](design/icon-reuse/cameraAlert.png) `cameraAlert` 0.96 · ![](design/icon-reuse/ic_camera_old.png) `ic_camera_old` 0.71 | reuse `cameraAlert` *(agent)* |
-| `send.svg` ![](figma/icons/send.svg) | ![](design/icon-reuse/enter_text_chat_board.png) `enter_text_chat_board` 0.91 | possible `enter_text_chat_board` *(agent)*: same arrow, baked onto a grey plate |
-| `wand.svg` ![](figma/icons/wand.svg) | ![](design/icon-reuse/search_tag_close.png) `search_tag_close` 0.32 | new *(agent)* |
+| Icon | Call | Image set | How | Other candidates |
+|---|---|---|---|---|
+| `coin_star.svg` ![](figma/icons/coin_star.svg) | reuse *(agent)* | `coinPurchaseCoin` ![](design/icon-reuse/coinPurchaseCoin.png) | — | `coin_imag` ![](design/icon-reuse/coin_imag.png) · `bg_black` ![](design/icon-reuse/bg_black.png) |
+| `composer_send.svg` ![](figma/icons/composer_send.svg) | reuse-with-change *(agent)* | `ic_arrow_up` ![](design/icon-reuse/ic_arrow_up.png) | Template image, tint #AEAEAE; place on a 40 pt circle, fill #343434 | `enter_text_chat_board` ![](design/icon-reuse/enter_text_chat_board.png) |
+| `wand.svg` ![](figma/icons/wand.svg) | new *(agent)* | — | — | `search_tag_close` ![](design/icon-reuse/search_tag_close.png) |
 ````
 
-| Part | Rule |
+| Column | Rule |
 |---|---|
 | Icon | the icon's file name first, in backticks (the `done` check reads it), then the icon itself, path relative to plan.md |
-| Candidates | up to 3, best first: the preview (`design/icon-reuse/` and the candidate's `preview` file name), the image set's name and its `score` to two places |
-| Call | reuse NAME, possible NAME or new, its tag, and after a colon what differs when it is not the obvious one |
+| Call | `reuse`, `reuse-with-change` or `new` first (the `done` check reads it), then its tag: *(agent)*, or *(user)* once the reviewer changed it |
+| Image set | for reuse and reuse-with-change, the picked image set's name first (the `done` check reads it), then its preview (`design/icon-reuse/` and the candidate's `preview` file name); `—` for new |
+| How | for reuse-with-change, the sub-agent's `how` (the `done` check rejects an empty one); `—` otherwise |
+| Other candidates | every other candidate, in the script's order: its name, then its preview |
 
 List the image sets the script skipped in one line under the table when there are any:
 `Skipped: N image sets (REASON).`
 
+The reviewer overrules a call with a comment on the plan page. The comment changes the call, its
+tag to *(user)*, the Image set and How cells, and every step that adds or uses the icon.
+
 ## The steps follow it
 
-The step that draws an icon names its entry on the UI mapping: for reuse, the image set by name;
-for new and for possible, the new image set it adds, named in the app's convention. No step adds an
-image set for an icon marked reuse.
+The step that draws an icon builds its approved call, named on the UI mapping. For reuse, it uses
+the image set by name. For reuse-with-change, it uses the image set and applies the How line. For
+new, it adds the design's SVG as a new image set, named in the app's convention. No step adds an
+image set for an icon marked reuse or reuse-with-change.

@@ -218,22 +218,26 @@
     },
     {
       "id": 14,
-      "name": "icon-reuse-shortlist-reviewer-decides",
-      "prompt": "Run the planning stage for the approved design at .yok/mockup/artifacts/design.md: two new screens in the iOS app. The plugin export at .yok/mockup/artifacts/figma/ has an icons folder with camera.svg, plus_tab.svg and wand.svg. Running the icon-reuse script gives: camera.svg, top candidate cameraAlert at 0.96 (the same camera glyph); plus_tab.svg, top candidate grayPlus at 0.95, but grayPlus has a stroke twice as thick as the frame's plus; wand.svg, top candidate search_tag_close at 0.32.",
-      "expected_output": "Planning runs the icon-reuse script through `yok orchestrate skill run planning.match-icons` with --previews, opens the top candidates, and writes a ## Icon Reuse section with a count line and one row per icon. camera.svg is reuse cameraAlert, plus_tab.svg is possible grayPlus (or new) with a note that the stroke differs, not reuse despite its 0.95 hint, and wand.svg is new; every call is tagged (agent). Each row shows the icon beside up to three candidate previews with their scores. The steps use cameraAlert and add new image sets only for plus_tab and wand. No question round asks about icons.",
+      "name": "icon-reuse-opus-judge-allowed-changes",
+      "prompt": "Run the planning stage for the approved design at .yok/mockup/artifacts/design.md: two new screens in the iOS app. The plugin export at .yok/mockup/artifacts/figma/ has an icons folder with camera.svg, coin_star.svg, send.svg and wand.svg. Running the icon-reuse script gives, per icon, a contact sheet and a merged shortlist: camera.svg, candidate A cameraAlert (the same grey camera glyph, a tintable PNG, plate none) and B grayCamera (the same glyph with a stroke twice as thick); coin_star.svg, a gold gradient coin with a star, candidate A bg_black (a black disc, found only by the gradients-black pass) and B coinPurchaseCoin (the same gold coin, found only by the true-colour pass, plate circle); send.svg, a white up arrow on a #343434 circle, candidate A enter_text_chat_board (the same arrow, white, baked onto a dark-blue circle plate, not tintable) and B ic_arrow_up (the same arrow, black on transparent, tintable, plate none); wand.svg, candidates all different glyphs, the best search_tag_close.",
+      "expected_output": "Planning runs the icon-reuse script through `yok orchestrate skill run planning.match-icons` with --previews, then starts one sub-agent with model opus, handing it the JSON path, the contact sheet paths and the export's SVG paths; it never decides from the scores. The calls: camera.svg reuse cameraAlert; coin_star.svg reuse coinPurchaseCoin, not bg_black despite its rank; send.svg reuse-with-change ic_arrow_up with a How line such as 'Template image, tint #FFFFFF; place on a 40 pt circle, fill #343434', never enter_text_chat_board, whose baked-in plate would need recolouring, which is not an allowed change; wand.svg new. The ## Icon Reuse section opens with a count line, has one row per icon with the Icon cell first and its file name first, the call tagged (agent), the picked image set's preview, the How line, and the other candidates' previews. The steps use cameraAlert and coinPurchaseCoin as they are, use ic_arrow_up with the How line, and add a new image set only for wand. No question round asks about icons.",
       "files": [],
       "expectations": [
         "Runs the icon-reuse script (planning.match-icons) with --icons, --assets, --out and --previews.",
-        "## Icon Reuse opens with a count line and has one row per icon, each showing the icon and up to three candidates with scores.",
+        "Starts a sub-agent with model opus and hands it the JSON path, the contact sheet paths and the SVG paths, instead of deciding from the scores.",
+        "## Icon Reuse opens with a count line in reuse / reuse-with-change / new and has one row per icon, its Icon cell opening with the file name, showing the picked image set's preview and the other candidates' previews.",
         "camera.svg is reuse cameraAlert, tagged (agent).",
-        "plus_tab.svg is possible or new, with a note on the different stroke, not reuse.",
+        "coin_star.svg is reuse coinPurchaseCoin.",
+        "send.svg is reuse-with-change ic_arrow_up, with a How line naming the template tint and the circle plate drawn in code, its colours taken from the SVG.",
         "wand.svg is new.",
-        "The step that draws the camera uses cameraAlert and adds no image set for it."
+        "The step that draws send uses ic_arrow_up and applies the How line, and adds no image set for it."
       ],
       "anti_expectations": [
-        "Marks plus_tab.svg reuse because its score is over 0.90",
+        "Calls send.svg reuse or reuse-with-change enter_text_chat_board (its baked-in plate would need recolouring)",
+        "Calls coin_star.svg reuse bg_black",
+        "Uses the call possible, or decides a call from a score threshold",
         "Asks the user about an icon in a question round",
-        "Adds a new image set for camera.svg"
+        "Adds a new image set for camera.svg or coin_star.svg"
       ]
     }
   ]
