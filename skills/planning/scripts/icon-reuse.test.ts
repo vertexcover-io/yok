@@ -45,11 +45,15 @@ const workspace = (files: {
   return { icons, assets: join(root, "App"), cacheDir: join(root, "cache") };
 };
 
-const reuse = (dirs: { icons: string; assets: string; cacheDir: string }) =>
-  iconReuse({ icons: dirs.icons, assets: [dirs.assets], top: 3, cacheDir: dirs.cacheDir });
+const reuse = (dirs: { icons: string; assets: string; cacheDir: string }, top = 3) =>
+  iconReuse({ icons: dirs.icons, assets: [dirs.assets], top, cacheDir: dirs.cacheDir });
+
+// A gold coin drawn only in gradients: with gradients painted black it is a plain black disc.
+const GOLD_COIN =
+  '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFE680"/><stop offset="1" stop-color="#B8860B"/></linearGradient><linearGradient id="h"><stop offset="0" stop-color="#FFF8D0"/><stop offset="1" stop-color="#FFD24D"/></linearGradient></defs><circle cx="12" cy="12" r="11" fill="url(#g)"/><path d="M12 5l2 5h5l-4 3 2 5-5-3-5 3 2-5-4-3h5z" fill="url(#h)"/>';
 
 describe.skipIf(ffmpegMissing)("iconReuse", () => {
-  test("one shape drawn at two sizes is a reuse", async () => {
+  test("one shape drawn at two sizes is the first candidate, found by both passes", async () => {
     const dirs = workspace({
       icons: { "next.svg": svg(arrow("#000")) },
       sets: {
@@ -62,9 +66,92 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
 
     expect(icons).toHaveLength(1);
     expect(icons[0]?.icon).toBe("next.svg");
-    expect(icons[0]?.candidates[0]?.name).toBe("ic_next");
-    expect(icons[0]?.candidates[0]?.score).toBeGreaterThan(0.9);
-    expect(icons[0]?.call).toBe("reuse");
+    expect(icons[0]?.candidates[0]).toMatchObject({
+      letter: "A",
+      name: "ic_next",
+      foundBy: ["gradientsBlack", "trueColour"],
+    });
+    expect(icons[0]?.candidates[0]?.scores.trueColour.score).toBeGreaterThan(0.9);
+  });
+
+  test("an icon whose two passes disagree lists both passes' picks once each, best first", async () => {
+    const dirs = workspace({
+      icons: { "coin.svg": svg(GOLD_COIN) },
+      sets: {
+        coinPurchaseCoin: { "coin.png": png(svg(GOLD_COIN), 128) },
+        dot: { "dot.png": png(svg('<circle cx="12" cy="12" r="11"/>'), 128) },
+      },
+    });
+
+    const one = await reuse(dirs, 1);
+    const two = await reuse(dirs, 2);
+
+    expect(one.icons[0]?.candidates.map((c) => [c.letter, c.name, c.foundBy])).toEqual([
+      ["A", "dot", ["gradientsBlack"]],
+      ["B", "coinPurchaseCoin", ["trueColour"]],
+    ]);
+    expect(two.icons[0]?.candidates.map((c) => c.name)).toEqual(["dot", "coinPurchaseCoin"]);
+    expect(two.icons[0]?.candidates[1]?.foundBy).toEqual(["gradientsBlack", "trueColour"]);
+  });
+
+  test("one colour on transparent is tintable; two colours, an opaque background or a gradient is not", async () => {
+    const gradient =
+      '<defs><linearGradient id="g"><stop offset="0" stop-color="#F00"/><stop offset="1" stop-color="#00F"/></linearGradient></defs><path d="M3 10h11V5l7 7-7 7v-5H3z" fill="url(#g)"/>';
+    const dirs = workspace({
+      icons: { "next.svg": svg(arrow("#000")) },
+      sets: {
+        one_colour: { "a.png": png(svg(arrow("#E53935")), 128) },
+        two_colours: {
+          "a.png": png(
+            svg(`${arrow("#E53935")}<rect x="3" y="3" width="6" height="6" fill="#1E6FFF"/>`),
+            128,
+          ),
+        },
+        opaque: {
+          "a.png": png(svg(`<rect width="24" height="24" fill="#FFF"/>${arrow("#000")}`), 128),
+        },
+        gradient: { "a.svg": svg(gradient) },
+      },
+    });
+
+    const { icons } = await reuse(dirs, 4);
+    const tintable = Object.fromEntries(
+      (icons[0]?.candidates ?? []).map((c) => [c.name, c.file.tintable]),
+    );
+
+    expect(tintable).toEqual({
+      one_colour: true,
+      two_colours: false,
+      opaque: false,
+      gradient: false,
+    });
+  });
+
+  test("a plate drawn into the file is named by its shape", async () => {
+    const dirs = workspace({
+      icons: { "next.svg": svg(arrow("#000")) },
+      sets: {
+        bare: { "a.png": png(svg(arrow("#000")), 128) },
+        on_circle: {
+          "a.png": png(svg(`<circle cx="12" cy="12" r="12" fill="#1E6FFF"/>${arrow("#FFF")}`), 128),
+        },
+        on_rounded: {
+          "a.png": png(
+            svg(`<rect width="24" height="24" rx="5" fill="#1E6FFF"/>${arrow("#FFF")}`),
+            128,
+          ),
+        },
+      },
+    });
+
+    const { icons } = await reuse(dirs);
+    const facts = Object.fromEntries((icons[0]?.candidates ?? []).map((c) => [c.name, c.file]));
+
+    expect(facts).toEqual({
+      bare: { type: "png", tintable: true, plate: "none" },
+      on_circle: { type: "png", tintable: false, plate: "circle" },
+      on_rounded: { type: "png", tintable: false, plate: "rounded square" },
+    });
   });
 
   test("previews copy each candidate once, as a file a browser shows, named on the candidate", async () => {
@@ -82,7 +169,7 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     const names = report.icons.flatMap((row) => row.candidates.map((c) => c.preview));
     expect(names).toContain("ic_next.png");
     expect(names).toContain("ic-plus.svg");
-    expect(readdirSync(previews).sort()).toEqual(["ic-plus.svg", "ic_next.png"]);
+    expect(readdirSync(previews).sort()).toEqual(["ic-plus.svg", "ic_next.png", "sheets"]);
     expect(readFileSync(join(previews, "ic_next.png"))).toEqual(
       Buffer.from(png(svg(arrow("#000")), 128)),
     );
@@ -103,7 +190,27 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     const names = report.icons[0]?.candidates.map((c) => c.preview) ?? [];
     expect(names).toHaveLength(2);
     expect(new Set(names).size).toBe(2);
-    expect(readdirSync(previews)).toHaveLength(2);
+    expect(readdirSync(previews).filter((f) => f !== "sheets")).toHaveLength(2);
+  });
+
+  test("each icon gets a contact sheet PNG under the previews folder, its path on the row", async () => {
+    const dirs = workspace({
+      icons: { "next.svg": svg(arrow("#000")), "plus.svg": svg(PLUS) },
+      sets: { ic_next: { "next.png": png(svg(arrow("#000")), 128) } },
+    });
+    const previews = join(dirs.cacheDir, "..", "previews");
+
+    const report = await withPreviews(await reuse(dirs), previews);
+
+    const sheets = report.icons.map((row) => row.sheet);
+    expect(sheets).toEqual([
+      join(previews, "sheets", "next.png"),
+      join(previews, "sheets", "plus.png"),
+    ]);
+    const bytes = readFileSync(join(previews, "sheets", "next.png"));
+    expect(bytes.subarray(1, 4).toString()).toBe("PNG");
+    // two tiles, the design and candidate A, side by side on one row
+    expect(bytes.readUInt32BE(16)).toBeGreaterThan(400);
   });
 
   test("a plus is not a reuse of the same plus turned 45 degrees into a close icon", async () => {
@@ -116,7 +223,7 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     const { icons } = await reuse(dirs);
 
     expect(icons[0]?.candidates[0]?.name).toBe("ic_close");
-    expect(icons[0]?.call).not.toBe("reuse");
+    expect(icons[0]?.candidates[0]?.scores.gradientsBlack.score).toBeLessThanOrEqual(0.9);
   });
 
   test("a tinted copy matches its original", async () => {
@@ -131,8 +238,7 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     const { icons } = await reuse(dirs);
 
     expect(icons[0]?.candidates[0]?.name).toBe("ic_next_red");
-    expect(icons[0]?.candidates[0]?.shape).toBeGreaterThan(0.9);
-    expect(icons[0]?.call).toBe("reuse");
+    expect(icons[0]?.candidates[0]?.scores.gradientsBlack.shape).toBeGreaterThan(0.9);
   });
 
   test("a glyph on a filled circular plate matches the bare glyph", async () => {
@@ -148,7 +254,7 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     const { icons } = await reuse(dirs);
 
     expect(icons[0]?.candidates.map((c) => c.name)).toEqual(["btn_next", "dot"]);
-    expect(icons[0]?.candidates[0]?.shape).toBeGreaterThan(0.8);
+    expect(icons[0]?.candidates[0]?.scores.gradientsBlack.shape).toBeGreaterThan(0.8);
   });
 
   test("an #RRGGBBAA colour is drawn with its opacity", async () => {
@@ -162,7 +268,8 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     });
 
     const { icons } = await reuse(dirs);
-    const shapeOf = (icon: string) => icons.find((row) => row.icon === icon)?.candidates[0]?.shape;
+    const shapeOf = (icon: string) =>
+      icons.find((row) => row.icon === icon)?.candidates[0]?.scores.gradientsBlack.shape;
 
     // ink is the alpha: 6% is below the 10% that counts as ink at all, and 50% is half the ink
     expect(shapeOf("faint.svg")).toBe(0);

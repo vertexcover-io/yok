@@ -1,16 +1,23 @@
 #!/usr/bin/env bun
-// Ranks an app's existing image sets as reuse candidates for each icon in a design export.
+// Shortlists an app's existing image sets as reuse candidates for each icon in a design export.
+// It lists candidates only; whoever reads the list decides.
 // Icons are compared by shape, not bytes: both pictures are cropped to what they draw, a filled
 // plate behind a glyph is removed, and the outline and inner edges are compared on a 32x32 grid
 // (the shape score). A perceptual hash (pHash) of the picture on white adds a little colour and
-// layout sense. The score is 0.8 x shape + 0.2 x pHash; the plan's reader makes the final call.
-// Usage: icon-reuse.ts --icons DIR --assets DIR [--assets DIR...] --out FILE.json [--top 3]
+// layout sense. The score is 0.8 x shape + 0.2 x pHash.
+// Each icon is ranked twice: with gradients painted black (the gradientsBlack pass), which finds
+// most glyphs, and in true colour (the trueColour pass), without which an all-gradient icon such
+// as a gold coin becomes a black disc that matches clip-art circles. SVG image sets are drawn the
+// same way as the icon in each pass. The top --top of each pass are merged, without duplicates,
+// best score first, and lettered A, B, ...
+// Usage: icon-reuse.ts --icons DIR --assets DIR [--assets DIR...] --out FILE.json [--top 5]
 //   [--cache DIR] [--previews DIR]
-// --previews copies each candidate into DIR as a file a browser shows (a PDF becomes a PNG) and
-// records its file name on the candidate as `preview`, for the plan page.
-// Writes { icons: [{ icon, path, call, candidates }], skipped: [{ path, reason }] }, where call is
-// "reuse" above 0.90, "possible" from 0.70, else "new". The image sets' features are cached in
-// --cache (default ~/.cache/yok/icon-reuse) by file path, mtime and size.
+// --previews copies each candidate into DIR as a file a browser shows (a PDF becomes a PNG),
+// records its file name on the candidate as `preview`, and draws one contact sheet per icon into
+// DIR/sheets/: the icon captioned "design", then each candidate captioned with its letter and name.
+// Writes { icons: [{ icon, path, sheet?, candidates: [{ letter, name, path, scores, foundBy, file,
+// preview? }] }], skipped: [{ path, reason }] }. The image sets' features are cached in --cache
+// (default ~/.cache/yok/icon-reuse) by file path, mtime and size.
 // Only *.imageset folders are candidates, each by its largest bitmap, else its PDF or SVG.
 // Needs ffmpeg for PNG and JPG, and macOS sips for PDF; an image set it cannot read is skipped.
 // Exits 0 when the file was written, 2 when the arguments make the run impossible or ffmpeg is
@@ -35,9 +42,11 @@ const SIZE = 256;
 const CANVAS = 96;
 const MASK = 32;
 const SHAPE_WEIGHT = 0.8;
-const REUSE = 0.9;
-const POSSIBLE = 0.7;
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
+const PASSES = ["gradientsBlack", "trueColour"] as const;
+type Pass = (typeof PASSES)[number];
+const FILE_TYPES = ["png", "jpg", "pdf", "svg"] as const;
+const PLATES = ["none", "circle", "rounded square", "square"] as const;
 
 // Interleaved pixels in [0, 1]: RGBA with straight alpha when channels is 4, grey when 1.
 type Pixels = {
@@ -53,20 +62,32 @@ type Result<T> =
   | { readonly ok: false; readonly reason: string };
 type ImageSet = { readonly name: string; readonly path: string };
 type Skip = { readonly path: string; readonly reason: string };
+// What a developer can do with the file as it is, measured on its true-colour drawing.
+// tintable: one colour on a transparent background, so "Render As: Template Image" and a tint
+// recolour it. plate: a filled plate drawn into the file, which code cannot remove or recolour.
+type FileFacts = {
+  readonly type: (typeof FILE_TYPES)[number];
+  readonly tintable: boolean;
+  readonly plate: (typeof PLATES)[number];
+};
+type Analysis = { readonly passes: Readonly<Record<Pass, Features>>; readonly file: FileFacts };
+type Scores = { readonly shape: number; readonly phash: number; readonly score: number };
 type Candidate = {
+  readonly letter: string;
   readonly name: string;
   readonly path: string;
-  readonly shape: number;
-  readonly phash: number;
-  readonly score: number;
+  readonly scores: Readonly<Record<Pass, Scores>>;
+  // The passes whose top --top it reached.
+  readonly foundBy: readonly Pass[];
+  readonly file: FileFacts;
   // The candidate's file name in --previews DIR, when one was written.
   readonly preview?: string;
 };
-type Call = "reuse" | "possible" | "new";
 type IconRow = {
   readonly icon: string;
   readonly path: string;
-  readonly call: Call;
+  // The contact sheet's absolute path, when --previews drew one.
+  readonly sheet?: string;
   readonly candidates: readonly Candidate[];
 };
 export type Report = { readonly icons: readonly IconRow[]; readonly skipped: readonly Skip[] };
@@ -206,48 +227,68 @@ const fromPremultiplied = (width: number, height: number, bytes: Uint8Array): Pi
   return { width, height, channels: 4, data };
 };
 
-// The SVG as the shape comparison wants it drawn. resvg reads Figma's #RRGGBBAA colours with their
-// alpha, but reads mask-type only as an attribute: Figma's style="mask-type:alpha" would hide the
-// icon. Gradient paint becomes opaque black and filters (shadows, blurs) are dropped, as MuPDF drew
-// them when the scores' thresholds were tuned: a faint glass-gradient plate otherwise is not seen as
-// a plate, and its glyph never matches the app's solid-plate twin.
+// The SVG as it looks. resvg reads Figma's #RRGGBBAA colours with their alpha, but reads mask-type
+// only as an attribute: Figma's style="mask-type:alpha" would hide the icon.
+const maskFix = (svg: string): string =>
+  svg.replace(/style="([^"]*?)mask-type:\s*alpha;?([^"]*)"/g, 'style="$1$2" mask-type="alpha"');
+
+// The SVG for the gradientsBlack pass. Gradient paint becomes opaque black and filters (shadows,
+// blurs) are dropped, as MuPDF drew them when the score was tuned: a faint glass-gradient plate
+// otherwise is not seen as a plate, and its glyph never matches the app's solid-plate twin.
 const forShape = (svg: string): string =>
-  svg
-    .replace(/style="([^"]*?)mask-type:\s*alpha;?([^"]*)"/g, 'style="$1$2" mask-type="alpha"')
+  maskFix(svg)
     .replace(/(fill|stroke)="url\(#[^)]*\)"/g, '$1="#000000"')
     .replace(/ filter="url\(#[^)]*\)"/g, "");
 
 // System fonts are not loaded: exported icons have their text outlined, and loading fonts is slow.
-const renderSvg = async (path: string): Promise<Result<Pixels>> => {
+const drawSvg = (svg: string) => {
+  const font = { loadSystemFonts: false };
+  const natural = new Resvg(svg, { font });
+  const zoom = SIZE / Math.max(natural.width, natural.height, 1);
+  return new Resvg(svg, { font, fitTo: { mode: "zoom", value: zoom } }).render();
+};
+
+const renderSvg = async (path: string, pass: Pass): Promise<Result<Pixels>> => {
   try {
-    const svg = forShape(await readFile(path, "utf8"));
-    const font = { loadSystemFonts: false };
-    const natural = new Resvg(svg, { font });
-    const zoom = SIZE / Math.max(natural.width, natural.height, 1);
-    const image = new Resvg(svg, { font, fitTo: { mode: "zoom", value: zoom } }).render();
+    const text = await readFile(path, "utf8");
+    const image = drawSvg(pass === "trueColour" ? maskFix(text) : forShape(text));
     return { ok: true, value: fromPremultiplied(image.width, image.height, image.pixels) };
   } catch (error) {
     return failure(`resvg could not render it: ${errorText(error)}`);
   }
 };
 
-const renderPdf = async (path: string): Promise<Result<Pixels>> => {
+// Draws a PDF into a PNG file with sips, its longer side SIZE.
+const pdfToPng = async (path: string, png: string): Promise<Result<string>> => {
   if (process.platform !== "darwin") return failure("PDF needs macOS sips, which is not here");
-  const dir = await mkdtemp(join(tmpdir(), "icon-reuse-"));
   try {
-    const png = join(dir, "page.png");
     await run("sips", ["-s", "format", "png", "-Z", String(SIZE), path, "--out", png]);
-    return await decodeBitmap(png);
+    return { ok: true, value: png };
   } catch (error) {
     return failure(`sips could not render it: ${errorText(error)}`);
+  }
+};
+
+// Runs fn on a scratch folder that is removed afterwards.
+const inScratch = async <T>(fn: (dir: string) => Promise<T>): Promise<T> => {
+  const dir = await mkdtemp(join(tmpdir(), "icon-reuse-"));
+  try {
+    return await fn(dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 };
 
-const render = (path: string): Promise<Result<Pixels>> => {
+const renderPdf = (path: string): Promise<Result<Pixels>> =>
+  inScratch(async (dir) => {
+    const png = await pdfToPng(path, join(dir, "page.png"));
+    return png.ok ? decodeBitmap(png.value) : png;
+  });
+
+// The two passes differ only for an SVG: a bitmap or PDF is drawn one way.
+const render = (path: string, pass: Pass): Promise<Result<Pixels>> => {
   const suffix = extname(path).toLowerCase();
-  if (suffix === ".svg") return renderSvg(path);
+  if (suffix === ".svg") return renderSvg(path, pass);
   if (suffix === ".pdf") return renderPdf(path);
   return decodeBitmap(path);
 };
@@ -460,10 +501,64 @@ const phash = (im: Pixels): bigint => {
   return low.reduce((bits, value, k) => (value > middle ? bits | (1n << BigInt(k)) : bits), 0n);
 };
 
-const features = async (path: string): Promise<Result<Features>> => {
-  const picture = await render(path);
-  if (!picture.ok) return picture;
-  return { ok: true, value: { mask: maskOf(picture.value), phash: phash(picture.value) } };
+const featuresOf = (picture: Pixels): Features => ({
+  mask: maskOf(picture),
+  phash: phash(picture),
+});
+
+// One colour on a transparent background: of the pixels drawn more than half opaque (at least
+// 10), 95% lie within 0.15 per channel of their median colour.
+const isTintable = (im: Pixels): boolean => {
+  const alpha = channel(im, 3);
+  if (minOf(alpha) >= 0.98) return false;
+  const solid = Uint32Array.from(alpha.keys()).filter((i) => px(alpha, i) > 0.5);
+  if (solid.length < 10) return false;
+  const main = [0, 1, 2].map((c) =>
+    median(Float32Array.from(solid, (i) => px(im.data, i * 4 + c))),
+  );
+  const near = solid.filter((i) =>
+    main.every((m, c) => Math.abs(px(im.data, i * 4 + c) - m) <= 0.15),
+  );
+  return near.length >= 0.95 * solid.length;
+};
+
+// A plate's kind by how much of its drawn box it fills: a circle fills pi/4 of it.
+const plateOf = (im: Pixels): FileFacts["plate"] => {
+  if (stripPlate(im) === im) return "none";
+  const alpha = channel(im, 3);
+  const box = inkBox(alpha, im.width);
+  if (box === undefined) return "none";
+  const fill = alpha.filter((a) => a > 0.1).length / (box.width * box.height);
+  if (fill < 0.83) return "circle";
+  return fill < 0.97 ? "rounded square" : "square";
+};
+
+const typeOf = (path: string): FileFacts["type"] => {
+  const suffix = extname(path).toLowerCase().slice(1);
+  if (suffix === "jpeg" || suffix === "jpg") return "jpg";
+  return suffix === "pdf" || suffix === "svg" ? suffix : "png";
+};
+
+// Both passes' features and the file facts, from the true-colour drawing and, for an SVG, the
+// gradients-black one.
+const analyse = async (path: string): Promise<Result<Analysis>> => {
+  const colour = await render(path, "trueColour");
+  if (!colour.ok) return colour;
+  const trueColour = featuresOf(colour.value);
+  const file = {
+    type: typeOf(path),
+    tintable: isTintable(colour.value),
+    plate: plateOf(colour.value),
+  };
+  if (extname(path).toLowerCase() !== ".svg") {
+    return { ok: true, value: { passes: { gradientsBlack: trueColour, trueColour }, file } };
+  }
+  const black = await render(path, "gradientsBlack");
+  if (!black.ok) return black;
+  return {
+    ok: true,
+    value: { passes: { gradientsBlack: featuresOf(black.value), trueColour }, file },
+  };
 };
 
 // ---------- scoring ----------
@@ -489,27 +584,43 @@ const phashScore = (a: bigint, b: bigint): number =>
 
 const round = (v: number): number => Math.round(v * 10000) / 10000;
 
-const rank = (icon: Features, library: readonly Indexed[], top: number): Candidate[] =>
-  library
-    .map(({ set, features: f }) => {
-      const s = shapeScore(icon.mask, f.mask);
-      const p = phashScore(icon.phash, f.phash);
-      const score = SHAPE_WEIGHT * s + (1 - SHAPE_WEIGHT) * p;
-      return {
-        name: set.name,
-        path: set.path,
-        shape: round(s),
-        phash: round(p),
-        score: round(score),
-      };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, top);
+const scoresOf = (icon: Features, set: Features): Scores => {
+  const s = shapeScore(icon.mask, set.mask);
+  const p = phashScore(icon.phash, set.phash);
+  return {
+    shape: round(s),
+    phash: round(p),
+    score: round(SHAPE_WEIGHT * s + (1 - SHAPE_WEIGHT) * p),
+  };
+};
 
-const callFor = (best: Candidate | undefined): Call => {
-  const score = best?.score ?? 0;
-  if (score > REUSE) return "reuse";
-  return score >= POSSIBLE ? "possible" : "new";
+// Each pass's top `top`, merged without duplicates, best score in either pass first.
+const shortlist = (icon: Analysis, library: readonly Indexed[], top: number): Candidate[] => {
+  const scored = library.map((entry) => ({
+    entry,
+    scores: {
+      gradientsBlack: scoresOf(icon.passes.gradientsBlack, entry.analysis.passes.gradientsBlack),
+      trueColour: scoresOf(icon.passes.trueColour, entry.analysis.passes.trueColour),
+    },
+  }));
+  const picks = PASSES.flatMap((pass) =>
+    [...scored]
+      .sort((a, b) => b.scores[pass].score - a.scores[pass].score)
+      .slice(0, top)
+      .map((row) => ({ row, pass })),
+  );
+  const best = (row: (typeof scored)[number]): number =>
+    Math.max(...PASSES.map((pass) => row.scores[pass].score));
+  return [...new Set(picks.map(({ row }) => row))]
+    .sort((a, b) => best(b) - best(a))
+    .map((row, i) => ({
+      letter: String.fromCharCode(65 + i),
+      name: row.entry.set.name,
+      path: row.entry.set.path,
+      scores: row.scores,
+      foundBy: PASSES.filter((pass) => picks.some((p) => p.row === row && p.pass === pass)),
+      file: row.entry.analysis.file,
+    }));
 };
 
 // ---------- scanning ----------
@@ -584,13 +695,43 @@ const mapLimit = async <T, R>(
 
 // ---------- the cache of the image sets' features ----------
 
-type Indexed = { readonly set: ImageSet; readonly features: Features };
+type Indexed = { readonly set: ImageSet; readonly analysis: Analysis };
 
+const FeaturesSchema = z.object({ mask: z.string(), phash: z.string() });
+const EntrySchema = z.object({
+  gradientsBlack: FeaturesSchema,
+  trueColour: FeaturesSchema,
+  file: z.object({ type: z.enum(FILE_TYPES), tintable: z.boolean(), plate: z.enum(PLATES) }),
+});
 const CacheSchema = z.object({
   version: z.literal(CACHE_VERSION),
-  entries: z.record(z.string(), z.object({ mask: z.string(), phash: z.string() })),
+  entries: z.record(z.string(), EntrySchema),
 });
 type CacheEntries = z.infer<typeof CacheSchema>["entries"];
+type Entry = z.infer<typeof EntrySchema>;
+
+const toEntry = ({ passes, file }: Analysis): Entry => {
+  const encode = ({ mask, phash }: Features) => ({
+    mask: Buffer.from(mask).toString("base64"),
+    phash: phash.toString(16),
+  });
+  return {
+    gradientsBlack: encode(passes.gradientsBlack),
+    trueColour: encode(passes.trueColour),
+    file,
+  };
+};
+
+const fromEntry = (entry: Entry): Analysis => {
+  const decode = ({ mask, phash }: z.infer<typeof FeaturesSchema>): Features => ({
+    mask: Uint8Array.from(Buffer.from(mask, "base64")),
+    phash: BigInt(`0x${phash}`),
+  });
+  return {
+    passes: { gradientsBlack: decode(entry.gradientsBlack), trueColour: decode(entry.trueColour) },
+    file: entry.file,
+  };
+};
 
 const cacheFile = (cacheDir: string, roots: readonly string[]): string => {
   const id = createHash("sha1")
@@ -623,21 +764,18 @@ const index = async (
   const rows = await mapLimit(sets, cache.limit, async (set) => {
     const key = await fileKey(set.path);
     const hit = key === undefined ? undefined : cached[key];
-    if (hit === undefined) return { key, set, result: await features(set.path), fresh: true };
-    const mask = Uint8Array.from(Buffer.from(hit.mask, "base64"));
-    const value = { mask, phash: BigInt(`0x${hit.phash}`) };
-    return { key, set, result: { ok: true, value } satisfies Result<Features>, fresh: false };
+    if (hit === undefined) return { key, set, result: await analyse(set.path), fresh: true };
+    const result: Result<Analysis> = { ok: true, value: fromEntry(hit) };
+    return { key, set, result, fresh: false };
   });
   const library = rows.flatMap(({ set, result }) =>
-    result.ok ? [{ set, features: result.value }] : [],
+    result.ok ? [{ set, analysis: result.value }] : [],
   );
   if (rows.some((row) => row.fresh)) {
     const entries = Object.fromEntries(
-      rows.flatMap(({ key, result }) => {
-        if (!result.ok || key === undefined) return [];
-        const { mask, phash } = result.value;
-        return [[key, { mask: Buffer.from(mask).toString("base64"), phash: phash.toString(16) }]];
-      }),
+      rows.flatMap(({ key, result }) =>
+        !result.ok || key === undefined ? [] : [[key, toEntry(result.value)]],
+      ),
     );
     await mkdir(dirname(cache.file), { recursive: true });
     await writeFile(cache.file, JSON.stringify({ version: CACHE_VERSION, entries }));
@@ -663,16 +801,20 @@ export const iconReuse = async (options: {
   const iconFiles = await pictureFiles(options.icons);
   const icons = await mapLimit(iconFiles, limit, async (path) => ({
     path,
-    result: await features(path),
+    result: await analyse(path),
   }));
   return {
-    icons: icons.flatMap(({ path, result }) => {
-      if (!result.ok) return [];
-      const candidates = rank(result.value, indexed.library, options.top);
-      return [
-        { icon: relative(options.icons, path), path, call: callFor(candidates[0]), candidates },
-      ];
-    }),
+    icons: icons.flatMap(({ path, result }) =>
+      result.ok
+        ? [
+            {
+              icon: relative(options.icons, path),
+              path,
+              candidates: shortlist(result.value, indexed.library, options.top),
+            },
+          ]
+        : [],
+    ),
     skipped: [
       ...icons.flatMap(({ path, result }) => (result.ok ? [] : [{ path, reason: result.reason }])),
       ...scanned.skipped,
@@ -710,32 +852,102 @@ const writePreview = async (
   dir: string,
 ): Promise<string | undefined> => {
   const target = join(dir, name);
+  if (extname(candidate.path).toLowerCase() === ".pdf") {
+    return (await pdfToPng(candidate.path, target)).ok ? name : undefined;
+  }
+  return copyFile(candidate.path, target).then(
+    () => name,
+    () => undefined,
+  );
+};
+
+// ---------- contact sheets ----------
+
+const TILE = 200;
+const CAPTION = 22;
+const GAP = 8;
+const COLUMNS = 6;
+const CAPTION_CHARS = 33;
+
+type Tile = { readonly caption: string; readonly image: string | undefined };
+
+// The file as a data URL resvg can embed, drawn in true colour; undefined when it cannot be read.
+const dataUrl = async (path: string): Promise<string | undefined> => {
+  const suffix = extname(path).toLowerCase();
+  const encode = (mime: string, bytes: Uint8Array): string =>
+    `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
   try {
-    if (extname(candidate.path).toLowerCase() === ".pdf") {
-      if (process.platform !== "darwin") return undefined;
-      await run("sips", [
-        "-s",
-        "format",
-        "png",
-        "-Z",
-        String(SIZE),
-        candidate.path,
-        "--out",
-        target,
-      ]);
-    } else {
-      await copyFile(candidate.path, target);
+    if (suffix === ".svg")
+      return encode("image/png", drawSvg(maskFix(await readFile(path, "utf8"))).asPng());
+    if (suffix === ".pdf") {
+      return await inScratch(async (dir) => {
+        const png = await pdfToPng(path, join(dir, "page.png"));
+        return png.ok ? encode("image/png", await readFile(png.value)) : undefined;
+      });
     }
-    return name;
+    return encode(suffix === ".png" ? "image/png" : "image/jpeg", await readFile(path));
   } catch {
     return undefined;
   }
 };
 
+const escapeXml = (text: string): string =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+// Tiles on a grey checkerboard, so a white icon shows, each with its caption under it.
+const sheetSvg = (tiles: readonly Tile[]): string => {
+  const width = COLUMNS * (TILE + GAP);
+  const height = Math.ceil(tiles.length / COLUMNS) * (TILE + CAPTION + GAP);
+  const cells = tiles.map(({ caption, image }, i) => {
+    const x = (i % COLUMNS) * (TILE + GAP);
+    const y = Math.trunc(i / COLUMNS) * (TILE + CAPTION + GAP);
+    const text =
+      caption.length > CAPTION_CHARS ? `${caption.slice(0, CAPTION_CHARS - 1)}…` : caption;
+    const picture =
+      image === undefined
+        ? ""
+        : `<image x="${x + 6}" y="${y + 6}" width="${TILE - 12}" height="${TILE - 12}" href="${image}"/>`;
+    return `<rect x="${x}" y="${y}" width="${TILE}" height="${TILE}" fill="url(#checker)"/>${picture}<text x="${x + 2}" y="${y + TILE + 16}" font-size="12" font-family="Helvetica, Arial, sans-serif">${escapeXml(text)}</text>`;
+  });
+  const checker =
+    '<pattern id="checker" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="#A0A0A0"/><rect width="8" height="8" fill="#BEBEBE"/><rect x="8" y="8" width="8" height="8" fill="#BEBEBE"/></pattern>';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><defs>${checker}</defs><rect width="100%" height="100%" fill="#FFFFFF"/>${cells.join("")}</svg>`;
+};
+
+// The design icon captioned "design", then each candidate captioned with its letter and name.
+// The captions need fonts, so this, unlike the icons' drawing, loads the system's.
+const writeSheet = async (row: IconRow, file: string): Promise<string | undefined> => {
+  const tiles = await Promise.all(
+    [
+      { caption: "design", path: row.path },
+      ...row.candidates.map((c) => ({ caption: `${c.letter}  ${c.name}`, path: c.path })),
+    ].map(async ({ caption, path }) => ({ caption, image: await dataUrl(path) })),
+  );
+  try {
+    const png = new Resvg(sheetSvg(tiles), { font: { loadSystemFonts: true } }).render().asPng();
+    await writeFile(file, png);
+    return file;
+  } catch {
+    return undefined;
+  }
+};
+
+const sheetName = (icon: string): string =>
+  `${icon.slice(0, icon.length - extname(icon).length).replace(/[^A-Za-z0-9._-]+/g, "-")}.png`;
+
 // Copies each candidate into DIR once, as a file a browser shows, and records its file name on
-// the candidate as `preview`. A candidate that cannot be copied has no `preview`.
+// the candidate as `preview`; a candidate that cannot be copied has no `preview`. Then draws each
+// icon's contact sheet into DIR/sheets/ and records its path on the row as `sheet`.
 export const withPreviews = async (report: Report, dir: string): Promise<Report> => {
-  await mkdir(dir, { recursive: true });
+  await mkdir(join(dir, "sheets"), { recursive: true });
+  const sheets = new Map(
+    await mapLimit(
+      report.icons,
+      availableParallelism(),
+      async (row) =>
+        [row.path, await writeSheet(row, resolve(dir, "sheets", sheetName(row.icon)))] as const,
+    ),
+  );
   const unique = [
     ...new Map(report.icons.flatMap((row) => row.candidates).map((c) => [c.path, c])).values(),
   ];
@@ -750,13 +962,14 @@ export const withPreviews = async (report: Report, dir: string): Promise<Report>
   );
   return {
     ...report,
-    icons: report.icons.map((row) => ({
-      ...row,
-      candidates: row.candidates.map((c) => {
+    icons: report.icons.map((row) => {
+      const sheet = sheets.get(row.path);
+      const candidates = row.candidates.map((c) => {
         const preview = written.get(c.path);
         return preview === undefined ? c : { ...c, preview };
-      }),
-    })),
+      });
+      return sheet === undefined ? { ...row, candidates } : { ...row, sheet, candidates };
+    }),
   };
 };
 
@@ -764,13 +977,15 @@ const FLAGS = {
   icons: { type: "string" },
   assets: { type: "string", multiple: true },
   out: { type: "string" },
-  top: { type: "string", default: "3" },
+  top: { type: "string", default: "5" },
   cache: { type: "string", default: join(homedir(), ".cache", "yok", "icon-reuse") },
   previews: { type: "string" },
 } as const;
+// Two passes' top 13 are at most 26 candidates, one per letter A-Z.
+const MAX_TOP = 13;
 
 const USAGE =
-  "usage: icon-reuse.ts --icons DIR --assets DIR [--assets DIR...] --out FILE.json [--top 3] [--cache DIR] [--previews DIR]\n";
+  "usage: icon-reuse.ts --icons DIR --assets DIR [--assets DIR...] --out FILE.json [--top 5] [--cache DIR] [--previews DIR]\n";
 
 const usageError = (message: string): number => {
   process.stderr.write(`${message}\n${USAGE}`);
@@ -798,9 +1013,11 @@ export const main = async (argv: readonly string[]): Promise<number> => {
     icons === undefined ||
     assets === undefined ||
     out === undefined ||
-    !(Number.isInteger(top) && top > 0)
+    !(Number.isInteger(top) && top > 0 && top <= MAX_TOP)
   ) {
-    return usageError("--icons, --assets and --out are required; --top is a positive whole number");
+    return usageError(
+      `--icons, --assets and --out are required; --top is a whole number from 1 to ${MAX_TOP}`,
+    );
   }
   const isDir = async (dir: string): Promise<boolean> =>
     (await stat(dir).catch(() => undefined))?.isDirectory() === true;
@@ -818,9 +1035,10 @@ export const main = async (argv: readonly string[]): Promise<number> => {
   const ranked = await iconReuse({ icons: resolve(icons), assets, top, cacheDir: cache });
   const report = previews === undefined ? ranked : await withPreviews(ranked, previews);
   await writeFile(out, `${JSON.stringify(report, null, 2)}\n`);
-  const count = (call: Call): number => report.icons.filter((row) => row.call === call).length;
+  const listed = report.icons.reduce((sum, row) => sum + row.candidates.length, 0);
+  const average = report.icons.length === 0 ? 0 : listed / report.icons.length;
   console.log(
-    `${report.icons.length} icons: ${count("reuse")} reuse, ${count("possible")} possible, ${count("new")} new; ${report.skipped.length} skipped; wrote ${out}`,
+    `${report.icons.length} icons, ${average.toFixed(1)} candidates each on average; ${report.skipped.length} skipped; wrote ${out}`,
   );
   return 0;
 };
