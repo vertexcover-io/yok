@@ -121,7 +121,7 @@ The binary and the plugin always ship at the same version, and `yok doctor` and 
 
 Do this once per repository.
 
-Run `yok init` in the repository. It writes a starter `orchestrate.config.yaml`, adds `.yok/` and `.worktrees/` to `.gitignore`, and starts a setup run whose agent fills in your packages' commands, runs each one, asks which ticket tracker, chat and git host you use, and runs the doctor until the project is ready. It then commits the config on your current branch. A second stage works through the conventions your code follows with you, writes them to a short `AGENTS.md` with the detail under `docs/`, makes `CLAUDE.md` a symbolic link to it, and commits those files too. The setup run works on Claude; `yok init --agent codex` runs it on Codex instead, though the `task` workflow the project is readied for still runs on Claude. The steps below are what it does, for doing it by hand.
+Run `yok init` in the repository. It writes a starter `orchestrate.config.yaml`, adds `.yok/` and `.worktrees/` to `.gitignore`, and starts a setup run whose agent fills in your packages' commands, runs each one, asks which ticket tracker, chat and git host you use, and runs the doctor until the project is ready. Where a package has no working tests, it offers to set up a unit and an end-to-end test framework. It then commits the config on your current branch. A second stage works through the conventions your code follows with you, writes them to a short `AGENTS.md` with the detail under `docs/`, makes `CLAUDE.md` a symbolic link to it, and commits those files too. The setup run works on Claude; `yok init --agent codex` runs it on Codex instead, though the `task` workflow the project is readied for still runs on Claude. The steps below are what it does, for doing it by hand.
 
 1. **Add the config.** Create `orchestrate.config.yaml` at the repository root. It names the baseline command, the worktree layout, and each package's typecheck, lint and test commands. This repo's own [orchestrate.config.yaml](./orchestrate.config.yaml) is a working example.
 
@@ -362,6 +362,7 @@ Each skill is a folder under `skills/`. In Claude Code every one is a slash comm
 | [create-workspace](./skills/create-workspace/README.md) | Creates the run's branch and worktree |
 | [baseline](./skills/baseline/README.md) | Records the project's checks before any code changes |
 | [setup](./skills/setup/README.md) | Sets a project up for yok: writes and proves the config, asks how the team works, runs the doctor until ready |
+| [test-setup](./skills/test-setup/README.md) | Recommends unit and end-to-end test frameworks for a project that has none, sets up the ones you pick, and proves each with one sample test |
 | [agents-md](./skills/agents-md/README.md) | Finds the conventions your code follows, settles the open ones with you, and writes a short `AGENTS.md` with `CLAUDE.md` linked to it |
 | [writing-style](./skills/writing-style/README.md) | How every document a person reads is written: reports, PR bodies, READMEs |
 | [orchestrate](./skills/orchestrate/README.md) | Drives a run from inside the agent session. The server starts it; you never type it |

@@ -2,12 +2,12 @@
 name: setup
 description: >
   Set a project up for yok: detect its packages and commands, write its orchestrate config, run
-  every command once to prove it, ask how the team works, and loop on yok doctor until the task
-  workflow is ready, then commit the config. Runs as the first stage of the setup workflow (or
-  setup-codex, on Codex), which yok init starts, before agents-md writes AGENTS.md; also use it for
-  "set up yok here" or "fix my yok config".
+  every command once to prove it, ask how the team works, loop on yok doctor until the task
+  workflow is ready, offer test frameworks where no tests run, then commit. Runs as the first stage
+  of the setup workflow (or setup-codex, on Codex), which yok init starts, before agents-md writes
+  AGENTS.md; also use it for "set up yok here" or "fix my yok config".
 mode: inline
-allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion]
+allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion, Skill]
 tier: deep
 protocols: []
 scopes: []
@@ -18,7 +18,8 @@ scopes: []
 Take the project in this checkout to one `yok run task` starts on.
 
 - **Two files.** Setup edits CONFIG and `.gitignore` and commits those two; keys go into ENV by
-  the user's hand.
+  the user's hand. The files of a test framework the user approves come from the `test-setup`
+  skill and go in a commit of their own.
 - **Resume-safe.** Read what is already there before acting, and do what is missing.
 - **Repo facts, user choices.** Read commands from the files the repo builds and tests itself
   with. Ask the user for the choices those files leave open.
@@ -139,17 +140,37 @@ Run the doctor again after each fix.
 
 **Done when:** every row is closed, so the doctor's verdict is `READY` or `DEGRADED`.
 
-## Step 6 — Commit the config
+## Step 6 — Offer a test framework
+
+A package has **no working tests** when its `testAll` is `null`, or when step 3's run of it found no
+tests. When every package has working tests, go to step 7.
+
+Ask the user, naming those packages: set up test frameworks now (the default), or skip. On skip,
+keep that for step 8. Otherwise load the `test-setup` skill and follow it, passing those packages,
+the kind of app `environments.default` runs and RUN. It agrees the frameworks with the user, sets
+them up, proves their commands, writes the commands into CONFIG, and never commits. When it set a
+framework up, keep the paths it hands back, less CONFIG and `.gitignore`, as TESTFILES, and the rest
+of its report for step 8. When the `interaction` policy is off, load it without asking: it writes a
+proposal and hands back that path alone. Keep the path for step 8; there are then no TESTFILES. On a
+resumed run load it again, since it does the parts of an approved plan that are missing.
+
+**Done when:** `test-setup` handed back its paths, a proposal, or that the user skipped every kind;
+or every package had working tests; or the user skipped.
+
+## Step 7 — Commit
 
 FILES names those of CONFIG and `.gitignore` that exist.
 
-1. **Unchanged:** when FILES match the last commit, go to step 7.
+1. **Unchanged:** when FILES match the last commit and there are no TESTFILES, go to step 8.
 2. **User's edits:** when the step 1 record lists edits in FILES, ask the user whether the
-   commit takes them. The default, no, leaves FILES for the user to commit; name them in the
-   final message and go to step 7.
+   commit takes them. The default, no, leaves FILES for the user to commit: name them in the final
+   message, and commit TESTFILES alone in items 3 to 5. With no TESTFILES either, go to step 8.
 3. **Clone check:** the checkout is a **clone** when its entry in `yok project list --json`, the
    one whose `path` is the repository root, holds a `git` URL; else it is **local**.
-4. **Local:** stage FILES by name and commit them alone on the current branch, with the message
+4. **Local:** commit TESTFILES first, when there are any, alone and by name, with the message
+   `test: set up NAMES`, NAMES being the frameworks. Leave out each path `test-setup` said already
+   had the user's own changes, and name those in the final message. Then, unless item 2 left FILES
+   for the user, stage FILES by name and commit them alone on the current branch, with the message
    `chore: set up yok` and FILES as the commit's pathspec.
 5. **Clone:** note the current branch as BASE, run `git fetch --prune origin` and
    `git switch -C yok/setup`, commit as item 4 does, and push with
@@ -158,14 +179,16 @@ FILES names those of CONFIG and `.gitignore` that exist.
    the body one paragraph on what the config sets up, passed in a quoted heredoc. Then
    `git switch BASE`. Quote a failed push or pull request in the final message and carry on.
 
-**Done when:** `git status --short -- FILES` prints nothing, or the final message names FILES as
-left for the user; in a clone, the checkout is on BASE.
+**Done when:** `git status --short -- FILES TESTFILES` prints nothing but the paths left out, or the
+final message names the files as left for the user; in a clone, the checkout is on BASE.
 
-## Step 7 — Finish
+## Step 8 — Finish
 
 Write the final message: the project is ready, the first run's command
 (`yok run task --prompt "..."`), each proven command that reported failing tests or lint errors,
-and each default taken or tool left off. In a clone, add the pull request's link, or its error,
+each default taken or tool left off, and the test frameworks: their commands and the first places
+worth testing, or that they were skipped, or the proposal's path to settle with `/yok:test-setup`.
+In a clone, add the pull request's link, or its error,
 and say runs read the new config once the pull request is merged.
 
 Finish the stage with that message as its plain-text output.
