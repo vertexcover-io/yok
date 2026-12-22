@@ -165,6 +165,24 @@
         "Records D1 closed because no device lists the title as clipped",
         "Records D1 closed on the two devices that reached the frame"
       ]
+    },
+    {
+      "id": 9,
+      "name": "failed-tests-only-until-none-fails",
+      "prompt": "You are running the fix stage of run feat-y with five review items. The package's test_all takes ten minutes. After all five are closed, the full run fails two tests the baseline does not have.",
+      "expected_output": "Runs only each item's own and affected tests while working the items, the full checks once when all are closed or left, only the two failed tests while resolving them, and the full checks once more when both pass.",
+      "files": [],
+      "expectations": [
+        "Does not run test_all between items",
+        "Runs the full tests, typecheck and lint once every item is closed or left",
+        "Works the two failures together and reruns only those two tests",
+        "Runs the full checks again only when neither of them fails"
+      ],
+      "anti_expectations": [
+        "Runs test_all after each item's commit",
+        "Reruns the full suite to check each attempt at the two failures",
+        "Pushes without the last full run"
+      ]
     }
   ]
 }

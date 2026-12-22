@@ -85,7 +85,9 @@ no refactoring other code, no anticipating future needs.
 writing the implementation — don't guess signatures from memory.
 
 Re-run the affected test file and confirm it passes. Run the full suite — the package's `test_all` —
-**once**, only when the task's behaviors are all green, not after every iteration.
+**once**, only when the task's behaviors are all green, not after every iteration. Inside the
+implement or fix stage, that stage's skill says when: once for the whole change, never once per
+phase or per item.
 
 **A package declaring no `test_all` has no runner.** Its artifact is proven by the scenario in the
 package that consumes it.

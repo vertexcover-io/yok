@@ -13,6 +13,19 @@ failure from a regression.
 
 Load `code-quality` before edits and `tdd` before changing code.
 
+## Running checks
+
+A run that can say nothing new is not made:
+
+- **Smallest run that answers the question.** One test while writing it, its file once it
+  passes, the failed tests while fixing a failure. `test_all` runs where the stage's skill says,
+  and nowhere else.
+- **Never the same run twice.** A command that passed on this `HEAD`, with no file changed since,
+  is not run again: reuse its result, this stage's or an earlier stage's when its artifact names
+  the same `HEAD`.
+- **Build once.** Where the runner can test an existing build, build once and run each later test
+  command against that build until a source file changes.
+
 ## Push
 
 In a run, push each repo's branch to its remote branch: the branch's upstream when it has one

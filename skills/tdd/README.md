@@ -11,7 +11,7 @@ Not a stage of its own. The `implement` stage loads it before changing code, in 
 - Reads the project's `orchestrate.config.yaml` or `orchestrate.config.json` for each package's test commands, and any override in `.claude/yok/tdd-reference.md`.
 - Agrees the seams first: the public boundaries (exported function, endpoint, CLI command) the tests will target.
 - RED: writes one minimal test, runs only that file, and watches it fail for the right reason. A test that passes at once or errors instead of failing is fixed before moving on.
-- GREEN: writes the least code that passes, then runs the full suite once when all behaviors are green.
+- GREEN: writes the least code that passes, then runs the full suite once when all behaviors are green (inside implement or fix, once for the whole change).
 - REFACTOR: cleans up after green, merges near-duplicate tests, and fixes lint on the touched files.
 - Repeats one seam at a time. Changes with an externally visible effect also get an end-to-end test that actually ran.
 

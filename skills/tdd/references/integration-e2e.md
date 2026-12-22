@@ -211,6 +211,20 @@ Each e2e test should start from a known state:
 
 The suite must bring up its own DB/services on runtime-allocated free ports and tear them down — never depend on a human/agent having started the stack first, and never hardcode a host port or credentials. One env-driven source of truth (a shared `_infra` module) feeds the app server, the seed client, and the runner's base URL. Every wait fails fast (<30s, not minutes). See `hermetic-e2e.md` for the discovery procedure (how to derive the bring-up from any project) plus the lifecycle traps to check on your runner.
 
+**8. Start each test at the screen it proves, and prove each step once.**
+
+A suite's time is the sum of its tests, and every run pays it again. Before writing a test, read
+what the suite already walks and checks:
+
+- **One test walks the journey from the front door.** Every other test of a later screen starts
+  at that screen with its state seeded: a deep link, a launch argument, stored session state or
+  seeded data. Ten tests that each pick a photo and crop it to reach the screen they check pay
+  for the picker ten times and prove it once.
+- **A step another test already proves is not walked again.** A scenario that needs the same
+  walk as an existing test adds its checks to that test. It is still one journey; only an
+  unrelated workflow needs a test of its own.
+- **Share the setup in one helper**, so a faster way in is changed in one place.
+
 ### E2E Test Structure
 
 Role-and-name selectors already name each step, so the journey reads without labels — blank
@@ -264,6 +278,8 @@ E2e tests need a more careful analysis phase because failures are expensive to d
 | Brittle CSS selectors | Break on every style change | Use role, label, text locators |
 | `sleep()` / hard-coded waits | Either too slow or flaky | Wait for specific conditions |
 | Full login in every test | Wastes time, adds flakiness | Store auth state, reuse across tests |
+| Walking the whole journey in every test | Every run pays for the same steps again and proves them once | One test walks it; the others start at their screen with seeded state |
+| A second test for steps one already walks | Doubles the run time for one more check | Add the check to the test that walks them |
 | No failure artifacts | Can't debug failures | Capture screenshots, video, console, network |
 | Shared database state | Tests interfere with each other | Seed and clean up per test |
 

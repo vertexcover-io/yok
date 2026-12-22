@@ -79,7 +79,7 @@ The node's mode decides who builds each phase:
   phase still gets its sub-agent. No intermediate sub-agent sits between you and the phase
   sub-agents. Each phase sub-agent works in the same worktree. Give it: the paths to its
   phase file and `plan.md`, the worktree, the commands, and these parts of this skill:
-  section 2, "For each phase", "The E2E leg" and section 4. It returns `COMPLETED` or
+  section 2, "For each phase", "The E2E leg" and section 5. It returns `COMPLETED` or
   `BLOCKED` and its commit SHA. You brief it, collect its result and write the report.
 - `mode: inline`, or run standalone: build every phase here, inline.
 
@@ -90,8 +90,11 @@ For each phase:
 - **Build one behavior at a time** with `tdd`, at each scenario's assigned level.
 - **Count a scenario done** only when a test at its assigned level is green. Moving it to a
   cheaper level is `BLOCKED`, not a pass.
-- **Test as you go:** affected tests and typecheck while iterating; full tests, typecheck and
-  lint once the phase is built. Docs-only changes need the artifact checked, not invented tests.
+- **Test as you go:** affected tests and typecheck while iterating. Once the phase is built, run
+  the tests it added or changed, then typecheck and lint: their files with the package's
+  `test_file`, or, where a file also holds earlier phases' tests, the runner's own filter for
+  this phase's tests alone. A phase never runs a package's `test_all`: section 4 runs it once,
+  after the last phase. Docs-only changes need the artifact checked, not invented tests.
 - **Account for every spec rule.** In `implementation.md`, list each rule the phase's steps point
   at with its test, or `visual, for qa`. Build any rule with neither; one the code cannot meet
   is `BLOCKED` with the reason.
@@ -107,7 +110,8 @@ For each phase:
 
 `tdd` owns when an e2e test is required and what makes one hermetic. A phase also owes evidence:
 
-- **The report.** The runner writes its own JSON to `.yok/RUN/artifacts/phase-N-e2e.json`.
+- **The report.** The runner writes its own JSON to `.yok/RUN/artifacts/phase-N-e2e.json`, from
+  the run of the phase's own e2e tests.
   The flag each runner needs is in the `tdd` skill's `references/hermetic-e2e.md`. Nothing in
   the file is hand-written.
 - **The flow is given.** The phase's `e2e` scenario rows are the spec; use it as written. Before
@@ -119,7 +123,27 @@ For each phase:
   refactor, docs, config with no runtime effect. Write
   `.yok/RUN/artifacts/phase-N-e2e-skipped.md` naming the reason.
 
-## 4. When blocked
+## 4. Check the whole change once
+
+One full run after the last phase proves the phases together. A full run per phase proves the
+early phases again each time, and on a slow suite that is most of the stage's time.
+
+When the last phase is committed, the stage itself, never a phase sub-agent, runs the `test_all`
+of every package the phases changed, its e2e tests included, with typecheck and lint. When all
+pass, or fail only where the baseline fails, go on to section 6.
+
+Otherwise do one round of fixes, and only one:
+
+1. **Batch the failures.** Read every failure of that run before changing code: several often
+   share one cause. Fix them together, here or in one sub-agent given the whole list.
+2. **Rerun only what failed.** While fixing, run the failed tests alone, by `test_file` or the
+   runner's own filter for one test. Never run `test_all` to see whether one fix worked.
+3. **Sanity check.** When none of them fails, commit the batch with a `fix:` message naming what
+   broke, then run the full checks once more.
+4. **Stop there.** A failure in that second full run is not fixed here. It is blocked: section 5,
+   with each failing test's name and error as the evidence.
+
+## 5. When blocked
 
 Try the configured setup and investigate within the assigned scope first. When what is left
 needs a decision, missing access or a change of scope:
@@ -129,7 +153,7 @@ needs a decision, missing access or a change of scope:
 - The stage itself asks the user the one open question. When the answer cannot unblock it,
   finish the stage with `--error -` and that evidence. Never report unfinished work as done.
 
-## 5. Report and finish
+## 6. Report and finish
 
 Push as the working instructions' Push section says.
 
@@ -138,7 +162,8 @@ Load `writing-style`, then write `.yok/RUN/artifacts/implementation.md`:
 - one row per phase: `COMPLETED` or `BLOCKED`, its commit SHA, the files changed
 - per repo, the branch and the pushed head
 - each scenario id and the test that proves it
-- each check run, with pass and fail counts, and every justified skip
+- each check run, with pass and fail counts, and every justified skip; for section 4, the first
+  full run's failures and the commit that fixed them
 - the E2E report or skip note per phase
 - per phase, each spec.md rule its steps point at, with the test that covers it or `visual, for qa`
 - `## Guesses`: every guess the phases recorded, one line each, or `None` where every value had a

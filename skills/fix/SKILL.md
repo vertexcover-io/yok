@@ -124,7 +124,8 @@ sub-agents below start from here, since a sub-agent cannot start one.
 
 ## 3. Check the whole change
 
-Once every item is closed or left, run the full tests, typecheck and lint. For each failure the
+Until every item is closed or left, run only each item's own tests and the ones its change
+affects, as step 2 says. Then run the full tests, typecheck and lint, once. For each failure the
 baseline (step 1) did not have, find the item whose commit caused it:
 
 - If the failing test was checking the bug that item fixed, update the test.
@@ -132,8 +133,10 @@ baseline (step 1) did not have, find the item whose commit caused it:
   changes a screen reviewed in step 2 sends each of its reviewed frames through its shoot and
   review again.
 
-Repeat until the checks match the baseline, then push, as the working instructions say: in a
-run only.
+Work that run's failures as one batch, rerunning only the tests that failed, never the full
+suite. When none of them fails, run the full checks once more as the sanity check; a new failure
+in it goes through the same loop. When the checks match the baseline, push, as the working
+instructions say: in a run only.
 
 ## 4. Record the result and finish
 
