@@ -87,11 +87,11 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     const two = await reuse(dirs, 2);
 
     expect(one.icons[0]?.candidates.map((c) => [c.letter, c.name, c.foundBy])).toEqual([
-      ["A", "dot", ["gradientsBlack"]],
-      ["B", "coinPurchaseCoin", ["trueColour"]],
+      ["A", "coinPurchaseCoin", ["trueColour"]],
+      ["B", "dot", ["gradientsBlack"]],
     ]);
-    expect(two.icons[0]?.candidates.map((c) => c.name)).toEqual(["dot", "coinPurchaseCoin"]);
-    expect(two.icons[0]?.candidates[1]?.foundBy).toEqual(["gradientsBlack", "trueColour"]);
+    expect(two.icons[0]?.candidates.map((c) => c.name)).toEqual(["coinPurchaseCoin", "dot"]);
+    expect(two.icons[0]?.candidates[0]?.foundBy).toEqual(["gradientsBlack", "trueColour"]);
   });
 
   test("one colour on transparent is tintable; two colours, an opaque background or a gradient is not", async () => {
@@ -125,6 +125,63 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
       opaque: false,
       gradient: false,
     });
+  });
+
+  test("the glyph score is 1 for the same glyph and lower for a shifted part or another glyph", async () => {
+    // a T, then the same T with its stem moved right
+    const tee = '<path d="M3 3h18v3H3zM10.5 6h3v15h-3z"/>';
+    const shifted = '<path d="M3 3h18v3H3zM12.5 6h3v15h-3z"/>';
+    const dirs = workspace({
+      icons: { "tee.svg": svg(tee) },
+      sets: {
+        same: { "a.svg": svg(tee) },
+        shifted: { "a.svg": svg(shifted) },
+        plus: { "a.svg": svg(PLUS) },
+      },
+    });
+
+    const { icons } = await reuse(dirs);
+    const glyph = Object.fromEntries(
+      (icons[0]?.candidates ?? []).map((c) => [c.name, c.scores.gradientsBlack.glyph]),
+    );
+
+    expect(glyph.same).toBe(1);
+    expect(glyph.shifted).toBeLessThan(1);
+    expect(glyph.plus).toBeLessThan(glyph.shifted ?? 0);
+  });
+
+  test("a ring scores near 1 against the same ring drawn on a filled plate", async () => {
+    const ring = (colour: string) =>
+      `<circle cx="12" cy="12" r="7" fill="none" stroke="${colour}" stroke-width="2"/>`;
+    const dirs = workspace({
+      icons: { "ring.svg": svg(ring("#000")) },
+      sets: {
+        ring_on_plate: {
+          "a.png": png(svg(`<circle cx="12" cy="12" r="12" fill="#1E6FFF"/>${ring("#FFF")}`), 128),
+        },
+      },
+    });
+
+    const { icons } = await reuse(dirs);
+
+    expect(icons[0]?.candidates[0]?.scores.gradientsBlack.glyph).toBeGreaterThan(0.9);
+  });
+
+  test("an image set with the exact glyph ranks above one that draws it inside a frame", async () => {
+    const badge = '<path d="M4 8h3v3h3V8h3v8h-3v-3H7v3H4zM14 8h3l3 4-3 4h-3z"/>';
+    const frame =
+      '<rect x="1" y="4" width="22" height="16" rx="3" fill="none" stroke="#000" stroke-width="1.5"/>';
+    const dirs = workspace({
+      icons: { "badge.svg": svg(badge) },
+      sets: {
+        badge_framed: { "a.png": png(svg(`${frame}${badge}`), 128) },
+        badge: { "a.png": png(svg(badge), 128) },
+      },
+    });
+
+    const { icons } = await reuse(dirs);
+
+    expect(icons[0]?.candidates.map((c) => c.name)).toEqual(["badge", "badge_framed"]);
   });
 
   test("a plate drawn into the file is named by its shape", async () => {

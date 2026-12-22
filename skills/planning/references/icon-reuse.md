@@ -45,7 +45,7 @@ It writes, per icon:
 | `icon`, `path` | the icon's file name in the icons folder, and its absolute path |
 | `sheet` | the icon's contact sheet: the icon captioned `design`, then each candidate captioned with its letter and image set name, on a grey checkerboard so white icons show |
 | `candidates[].letter`, `name`, `path` | the letter on the sheet, the image set's name, and the file that stands for it |
-| `candidates[].scores` | per pass, `shape`, `phash` and `score` (`0.8 × shape + 0.2 × phash`), all in [0, 1]. They only order the list |
+| `candidates[].scores` | per pass, all in [0, 1]: `glyph`, how close the two glyphs' 1-pixel centrelines lie, so stroke weight and small offsets cost little; `shape`, how much the outlines and inner edges overlap; `score`, `0.5 × glyph + 0.5 × shape`, the order of the list; and `phash`, a perceptual hash of the picture, reported but not ranked. Both pictures lose a filled plate and are cropped to what they draw first. The scores only order the list |
 | `candidates[].foundBy` | the passes whose top 5 it reached |
 | `candidates[].file` | `type` (png, jpg, pdf or svg); `tintable`, true when the file is one colour on a transparent background, so "Render As: Template Image" and a tint recolour it; `plate`, the filled plate drawn into the file: `none`, `circle`, `rounded square` or `square` |
 | `candidates[].preview` | the candidate's file name in the previews folder, for the plan page |

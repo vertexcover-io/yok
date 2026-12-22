@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
 // Shortlists an app's existing image sets as reuse candidates for each icon in a design export.
 // It lists candidates only; whoever reads the list decides.
-// Icons are compared by shape, not bytes: both pictures are cropped to what they draw, a filled
-// plate behind a glyph is removed, and the outline and inner edges are compared on a 32x32 grid
-// (the shape score). A perceptual hash (pHash) of the picture on white adds a little colour and
-// layout sense. The score is 0.8 x shape + 0.2 x pHash.
+// Icons are compared by shape, not bytes. Both pictures lose a filled plate behind the glyph and
+// are cropped to what they draw. The shape score compares the outline and inner edges on a 32x32
+// grid. The glyph score thins the glyph to a 1-pixel centreline on a 64x64 grid and measures how
+// far each centreline lies from the other (chamfer distance), so stroke weight and small offsets
+// cost little. The score is 0.5 x glyph + 0.5 x shape. A perceptual hash (pHash) of the picture
+// on white is reported beside them but does not rank.
 // Each icon is ranked twice: with gradients painted black (the gradientsBlack pass), which finds
 // most glyphs, and in true colour (the trueColour pass), without which an all-gradient icon such
 // as a gold coin becomes a black disc that matches clip-art circles. SVG image sets are drawn the
@@ -41,8 +43,13 @@ const SIZE = 256;
 // shapes are then compared on a MASK x MASK grid.
 const CANVAS = 96;
 const MASK = 32;
-const SHAPE_WEIGHT = 0.8;
-const CACHE_VERSION = 2;
+// The glyph grid; chamfer distances are capped at GLYPH_CAP pixels so one stray part does not
+// dominate, and exp(-distance / GLYPH_TAU) gives 1 for identical glyphs, about 0.5 at 2 pixels.
+const GLYPH = 64;
+const GLYPH_CAP = 10;
+const GLYPH_TAU = 3;
+const GLYPH_WEIGHT = 0.5;
+const CACHE_VERSION = 5;
 const PASSES = ["gradientsBlack", "trueColour"] as const;
 type Pass = (typeof PASSES)[number];
 const FILE_TYPES = ["png", "jpg", "pdf", "svg"] as const;
@@ -55,8 +62,14 @@ type Pixels = {
   readonly channels: number;
   readonly data: Float32Array;
 };
-// mask: the outline grid then the edge grid, each cell k/255 stored as k.
-type Features = { readonly mask: Uint8Array; readonly phash: bigint };
+// mask: the outline grid then the edge grid, each cell k/255 stored as k. skeleton: the glyph's
+// centreline cells on the GLYPH x GLYPH grid; distance: each cell's distance to the nearest one.
+type Features = {
+  readonly mask: Uint8Array;
+  readonly phash: bigint;
+  readonly skeleton: Uint16Array;
+  readonly distance: Float32Array;
+};
 type Result<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly reason: string };
@@ -71,7 +84,12 @@ type FileFacts = {
   readonly plate: (typeof PLATES)[number];
 };
 type Analysis = { readonly passes: Readonly<Record<Pass, Features>>; readonly file: FileFacts };
-type Scores = { readonly shape: number; readonly phash: number; readonly score: number };
+type Scores = {
+  readonly glyph: number;
+  readonly shape: number;
+  readonly phash: number;
+  readonly score: number;
+};
 type Candidate = {
   readonly letter: string;
   readonly name: string;
@@ -501,10 +519,147 @@ const phash = (im: Pixels): bigint => {
   return low.reduce((bits, value, k) => (value > middle ? bits | (1n << BigInt(k)) : bits), 0n);
 };
 
-const featuresOf = (picture: Pixels): Features => ({
-  mask: maskOf(picture),
-  phash: phash(picture),
-});
+// The glyph as ink on the GLYPH x GLYPH grid: plate removed, cropped to its ink, centred in a
+// square padded by 6% of its side, and resized with Lanczos, as the tuned harness drew it.
+const glyphInk = (picture: Pixels): Uint8Array => {
+  const ink = shape(stripPlate(picture));
+  const box = inkBox(ink, picture.width);
+  if (box === undefined) return new Uint8Array(GLYPH * GLYPH);
+  const side = Math.max(box.width, box.height);
+  const pad = Math.trunc(side * 0.06) + 1;
+  const full = side + 2 * pad;
+  const square = new Float32Array(full * full);
+  const left = pad + ((side - box.width) >> 1);
+  const top = pad + ((side - box.height) >> 1);
+  for (let y = 0; y < box.height; y++) {
+    for (let x = 0; x < box.width; x++) {
+      const v = px(ink, (box.y + y) * picture.width + box.x + x);
+      square[(top + y) * full + left + x] = Math.trunc(clip01(v) * 255) / 255;
+    }
+  }
+  // Pillow resizes an 8-bit image one axis at a time and rounds to 8 bits after each pass; a
+  // thin stroke near the 0.35 threshold keeps or loses cells by that rounding.
+  const to8 = (im: Pixels): Pixels => ({
+    ...im,
+    data: im.data.map((v) => Math.round(clip01(v) * 255) / 255),
+  });
+  const across = to8(
+    resizePass({ width: full, height: full, channels: 1, data: square }, GLYPH, LANCZOS, true),
+  );
+  const small = to8(resizePass(across, GLYPH, LANCZOS, false));
+  return Uint8Array.from(small.data, (v) => (v > 0.35 ? 1 : 0));
+};
+
+// scikit-image's Zhang-Suen lookup table (skeletonize's 2-D method), which the scores were tuned
+// with: for each of the 256 neighbourhoods, 1 removes the pixel in the first half-pass, 2 in the
+// second, 3 in both. Unlike the textbook rules it keeps a 2x2 block, so a filled disc thins to a
+// point rather than to nothing.
+const THIN_LUT = Uint8Array.from([
+  0, 0, 0, 1, 0, 0, 1, 3, 0, 0, 3, 1, 1, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 3, 0, 3, 3, 0,
+  0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 0, 2, 2, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0,
+  0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 3, 0, 2, 0, 0, 0, 3, 1,
+  0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 3, 0, 0,
+  1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 0, 1, 0, 0, 0,
+  1, 0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 0, 1, 0, 0, 0, 0, 2, 2, 0, 0, 2, 0, 0, 0,
+]);
+
+// Thins ink to a 1-pixel centreline, outside the grid counting as empty. Each half-pass reads the
+// grid as it was before the half-pass started.
+const thin = (ink: Uint8Array, size: number): Uint8Array => {
+  const im = Uint8Array.from(ink);
+  const at = (x: number, y: number): number =>
+    x < 0 || y < 0 || x >= size || y >= size ? 0 : px(im, y * size + x);
+  // the neighbours weighted 1, 2, 4, ... clockwise from the top-left
+  const kind = (i: number): number => {
+    const [x, y] = [i % size, Math.trunc(i / size)];
+    const code =
+      at(x - 1, y - 1) +
+      2 * at(x, y - 1) +
+      4 * at(x + 1, y - 1) +
+      8 * at(x + 1, y) +
+      16 * at(x + 1, y + 1) +
+      32 * at(x, y + 1) +
+      64 * at(x - 1, y + 1) +
+      128 * at(x - 1, y);
+    return px(THIN_LUT, code);
+  };
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const pass of [1, 2]) {
+      const gone = Uint32Array.from(im.keys()).filter((i) => {
+        if (px(im, i) === 0) return false;
+        const k = kind(i);
+        return k === 3 || k === pass;
+      });
+      for (const i of gone) im[i] = 0;
+      changed ||= gone.length > 0;
+    }
+  }
+  return im;
+};
+
+// Felzenszwalb and Huttenlocher's exact squared distance transform of one line.
+const squaredDistance1d = (f: Float64Array): Float64Array => {
+  const n = f.length;
+  const vertex = new Int32Array(n);
+  const bound = new Float64Array(n + 1);
+  let k = 0;
+  bound[0] = -Infinity;
+  bound[1] = Infinity;
+  const meet = (q: number, v: number): number =>
+    (px(f, q) + q * q - (px(f, v) + v * v)) / (2 * q - 2 * v);
+  for (let q = 1; q < n; q++) {
+    let s = meet(q, px(vertex, k));
+    while (s <= px(bound, k)) {
+      k--;
+      s = meet(q, px(vertex, k));
+    }
+    k++;
+    vertex[k] = q;
+    bound[k] = s;
+    bound[k + 1] = Infinity;
+  }
+  const out = new Float64Array(n);
+  k = 0;
+  for (let q = 0; q < n; q++) {
+    while (px(bound, k + 1) < q) k++;
+    const v = px(vertex, k);
+    out[q] = (q - v) ** 2 + px(f, v);
+  }
+  return out;
+};
+
+// Each cell's Euclidean distance to the nearest skeleton cell, capped at GLYPH_CAP.
+const distanceTo = (skeleton: Uint16Array, size: number): Float32Array => {
+  if (skeleton.length === 0) return new Float32Array(size * size).fill(GLYPH_CAP);
+  const grid = new Float64Array(size * size).fill(1e20);
+  for (const i of skeleton) grid[i] = 0;
+  for (let x = 0; x < size; x++) {
+    const column = squaredDistance1d(
+      Float64Array.from({ length: size }, (_, y) => px(grid, y * size + x)),
+    );
+    column.forEach((v, y) => {
+      grid[y * size + x] = v;
+    });
+  }
+  for (let y = 0; y < size; y++) {
+    grid.set(squaredDistance1d(grid.slice(y * size, (y + 1) * size)), y * size);
+  }
+  return Float32Array.from(grid, (v) => Math.min(Math.sqrt(v), GLYPH_CAP));
+};
+
+const featuresOf = (picture: Pixels): Features => {
+  const centreline = thin(glyphInk(picture), GLYPH);
+  const skeleton = Uint16Array.from(centreline.keys()).filter((i) => px(centreline, i) === 1);
+  return {
+    mask: maskOf(picture),
+    phash: phash(picture),
+    skeleton,
+    distance: distanceTo(skeleton, GLYPH),
+  };
+};
 
 // One colour on a transparent background: of the pixels drawn more than half opaque (at least
 // 10), 95% lie within 0.15 per channel of their median colour.
@@ -584,13 +739,21 @@ const phashScore = (a: bigint, b: bigint): number =>
 
 const round = (v: number): number => Math.round(v * 10000) / 10000;
 
+// Chamfer: the mean distance from each centreline's cells to the other centreline, both ways.
+const glyphScore = (a: Features, b: Features): number => {
+  const mean = (cells: Uint16Array, distance: Float32Array): number =>
+    cells.reduce((sum, i) => sum + px(distance, i), 0) / Math.max(cells.length, 1);
+  return Math.exp(-((mean(a.skeleton, b.distance) + mean(b.skeleton, a.distance)) / 2) / GLYPH_TAU);
+};
+
 const scoresOf = (icon: Features, set: Features): Scores => {
+  const g = glyphScore(icon, set);
   const s = shapeScore(icon.mask, set.mask);
-  const p = phashScore(icon.phash, set.phash);
   return {
+    glyph: round(g),
     shape: round(s),
-    phash: round(p),
-    score: round(SHAPE_WEIGHT * s + (1 - SHAPE_WEIGHT) * p),
+    phash: round(phashScore(icon.phash, set.phash)),
+    score: round(GLYPH_WEIGHT * g + (1 - GLYPH_WEIGHT) * s),
   };
 };
 
@@ -697,7 +860,7 @@ const mapLimit = async <T, R>(
 
 type Indexed = { readonly set: ImageSet; readonly analysis: Analysis };
 
-const FeaturesSchema = z.object({ mask: z.string(), phash: z.string() });
+const FeaturesSchema = z.object({ mask: z.string(), phash: z.string(), skeleton: z.string() });
 const EntrySchema = z.object({
   gradientsBlack: FeaturesSchema,
   trueColour: FeaturesSchema,
@@ -711,9 +874,12 @@ type CacheEntries = z.infer<typeof CacheSchema>["entries"];
 type Entry = z.infer<typeof EntrySchema>;
 
 const toEntry = ({ passes, file }: Analysis): Entry => {
-  const encode = ({ mask, phash }: Features) => ({
+  const encode = ({ mask, phash, skeleton }: Features) => ({
     mask: Buffer.from(mask).toString("base64"),
     phash: phash.toString(16),
+    skeleton: Buffer.from(skeleton.buffer, skeleton.byteOffset, skeleton.byteLength).toString(
+      "base64",
+    ),
   });
   return {
     gradientsBlack: encode(passes.gradientsBlack),
@@ -723,10 +889,18 @@ const toEntry = ({ passes, file }: Analysis): Entry => {
 };
 
 const fromEntry = (entry: Entry): Analysis => {
-  const decode = ({ mask, phash }: z.infer<typeof FeaturesSchema>): Features => ({
-    mask: Uint8Array.from(Buffer.from(mask, "base64")),
-    phash: BigInt(`0x${phash}`),
-  });
+  const decode = (features: z.infer<typeof FeaturesSchema>): Features => {
+    // copied into a fresh buffer, which a Uint16Array view needs to be aligned
+    const skeleton = new Uint16Array(
+      Uint8Array.from(Buffer.from(features.skeleton, "base64")).buffer,
+    );
+    return {
+      mask: Uint8Array.from(Buffer.from(features.mask, "base64")),
+      phash: BigInt(`0x${features.phash}`),
+      skeleton,
+      distance: distanceTo(skeleton, GLYPH),
+    };
+  };
   return {
     passes: { gradientsBlack: decode(entry.gradientsBlack), trueColour: decode(entry.trueColour) },
     file: entry.file,
