@@ -1,8 +1,16 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { MetricInput, Pass } from "@yok/sdk";
 import { measure as coverage } from "./coverage.ts";
 import { measure as duration } from "./duration.ts";
@@ -394,7 +402,7 @@ const spawnScript = (file: string, stdin: string, cwd: string) => {
   const { YOK_RUN_ID: _runId, ...env } = process.env;
   return spawnSync(
     "bun",
-    ["--no-env-file", CLI, "orchestrate", "script", join(import.meta.dir, file)],
+    ["--no-env-file", CLI, "orchestrate", "script", resolve(import.meta.dir, file)],
     {
       cwd,
       input: stdin,
@@ -426,6 +434,23 @@ describe("yok's metrics run as scripts through yok orchestrate script", () => {
     expect(runScript("coverage.ts", stdin, repo.path)).toMatchObject([
       { repo: "app", value: 66.7 },
     ]);
+  });
+
+  test("duration and qa-cycles copied to a folder with no node_modules still load @yok/sdk and print their rows", () => {
+    const bare = mkdtempSync(join(tmpdir(), "yok-bare-metrics-"));
+    for (const file of ["duration.ts", "qa-cycles.ts", "print-rows.ts", "schemas.ts"]) {
+      copyFileSync(join(import.meta.dir, file), join(bare, file));
+    }
+    // an installed yok's metrics sit in the plugin cache, with no node_modules up the tree
+    for (let dir = bare; dir !== dirname(dir); dir = dirname(dir)) {
+      expect(existsSync(join(dir, "node_modules"))).toBe(false);
+    }
+    const stdin = input([pass("qa-loop.qa", "qa", 5), pass("qa-loop.qa", "qa", 6)]);
+    expect(runScript(join(bare, "duration.ts"), stdin, bare)).toEqual([
+      { stage: "qa", value: 11, details: { "qa-loop.qa": [5, 6] } },
+    ]);
+    expect(runScript(join(bare, "qa-cycles.ts"), stdin, bare)).toEqual({ value: 2 });
+    rmSync(bare, { recursive: true, force: true });
   });
 
   test("a script handed input that is not { run, needs } fails, saying why", () => {
