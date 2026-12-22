@@ -4,6 +4,7 @@ import {
   type FileArtifact,
   isBuiltTo,
   isNotBuilt,
+  type MarkdownTable,
   markdownTables,
   type PlanFrameRow,
   planFrameTable,
@@ -285,8 +286,35 @@ const iconFiles = async (dir: string): Promise<string[] | undefined> => {
     .sort();
 };
 
+const ICON_CALLS = new Set(["reuse", "reuse-with-change", "new"]);
+
+// What one "## Icon Reuse" row leaves out: a call outside the three, a reuse with no image set
+// named first in its Image set cell, or a reuse-with-change with no How.
+const iconRowProblems = (table: MarkdownTable): string[] => {
+  const cell = (row: readonly string[], name: string): string =>
+    (row[table.header.indexOf(name)] ?? "").trim();
+  const filled = (text: string): boolean => text !== "" && text !== "—" && text !== "-";
+  return table.rows.flatMap((row) => {
+    const icon = cell(row, "Icon").split(/\s+/)[0] ?? "";
+    const call = cell(row, "Call").split(/\s+/)[0] ?? "";
+    if (!ICON_CALLS.has(call)) {
+      return [`${icon}'s Call is "${call}": it opens with reuse, reuse-with-change or new`];
+    }
+    const missingSet =
+      call !== "new" && !filled(cell(row, "Image set").split(/\s+/)[0] ?? "")
+        ? [`${icon} is ${call} but names no image set: put its name first in the Image set cell`]
+        : [];
+    const missingHow =
+      call === "reuse-with-change" && !filled(cell(row, "How"))
+        ? [`${icon} is reuse-with-change but has no How: say what the developer changes`]
+        : [];
+    return [...missingSet, ...missingHow];
+  });
+};
+
 // The planning stage's verifier: every icon in the design export's icons folder has a row in
-// plan.md's "## Icon Reuse" table, its file name opening the Icon cell.
+// plan.md's "## Icon Reuse" table, its file name opening the Icon cell, and every row's call is
+// complete.
 export const checkIconCoverage = async (input: VerifierInput): Promise<VerifierResult> => {
   const plan = input.artifacts.find(
     (artifact): artifact is FileArtifact => artifact.type === "plan" && "path" in artifact,
@@ -317,12 +345,11 @@ export const checkIconCoverage = async (input: VerifierInput): Promise<VerifierR
       : table.rows.map((row) => (row[column] ?? "").trim().split(/\s+/)[0] ?? ""),
   );
   const missing = export_.icons.filter((icon) => !named.has(icon) && !named.has(basename(icon)));
-  return missing.length === 0
-    ? { pass: true, findings: [] }
-    : failing(
-        plan.path,
-        missing.map(
-          (icon) => `${export_.folder}/${icon} has no "## Icon Reuse" row: add one with its call`,
-        ),
-      );
+  const messages = [
+    ...missing.map(
+      (icon) => `${export_.folder}/${icon} has no "## Icon Reuse" row: add one with its call`,
+    ),
+    ...(table === undefined ? [] : iconRowProblems(table)),
+  ];
+  return messages.length === 0 ? { pass: true, findings: [] } : failing(plan.path, messages);
 };

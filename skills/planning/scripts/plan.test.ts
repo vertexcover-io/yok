@@ -493,29 +493,52 @@ const withIcons = (plan: string, icons: string[]): string => {
 
 const ICON_REUSE = `## Icon Reuse
 
-2 icons: 1 reuse · 0 possible · 1 new.
+3 icons: 1 reuse · 1 reuse-with-change · 1 new.
 
-| Icon | Candidates | Call |
-|---|---|---|
-| \`camera.svg\` ![](figma/icons/camera.svg) | \`cameraAlert\` 0.96 | reuse \`cameraAlert\` *(agent)* |
-| \`wand.svg\` ![](figma/icons/wand.svg) | \`search_tag_close\` 0.32 | new *(agent)* |
+| Icon | Call | Image set | How | Other candidates |
+|---|---|---|---|---|
+| \`camera.svg\` ![](figma/icons/camera.svg) | reuse *(agent)* | \`cameraAlert\` ![](design/icon-reuse/cameraAlert.png) | — | \`ic_camera_old\` |
+| \`send.svg\` ![](figma/icons/send.svg) | reuse-with-change *(agent)* | \`ic_send\` ![](design/icon-reuse/ic_send.png) | Template image, tint #FFFFFF; place on a 40 pt circle, fill #343434 | — |
+| \`wand.svg\` ![](figma/icons/wand.svg) | new *(agent)* | — | — | \`search_tag_close\` |
 
 ## Phase Breakdown
 `;
 
+const ICONS = ["camera.svg", "send.svg", "wand.svg"];
+
 describe("checkIconCoverage", () => {
   test("a plan with a row for every icon in the export passes", async () => {
-    const result = await checkIcons(withIcons(ICON_REUSE, ["camera.svg", "wand.svg"]));
+    const result = await checkIcons(withIcons(ICON_REUSE, ICONS));
 
     expect(result).toEqual({ pass: true, findings: [] });
   });
 
   test("an icon with no row fails and names the icon", async () => {
-    const result = await checkIcons(withIcons(ICON_REUSE, ["camera.svg", "wand.svg", "plus.svg"]));
+    const result = await checkIcons(withIcons(ICON_REUSE, [...ICONS, "plus.svg"]));
 
     expect(result.pass).toBe(false);
     expect(result.findings.map((f) => f.message)).toEqual([
       'figma/icons/plus.svg has no "## Icon Reuse" row: add one with its call',
+    ]);
+  });
+
+  test("a call outside the three, a reuse with no image set or a change with no How fails", async () => {
+    const plan = ICON_REUSE.replace(
+      "reuse *(agent)* | `cameraAlert`",
+      "possible *(agent)* | `cameraAlert`",
+    )
+      .replace("| Template image, tint #FFFFFF; place on a 40 pt circle, fill #343434 |", "| — |")
+      .replace(
+        "| `wand.svg` ![](figma/icons/wand.svg) | new *(agent)* | — |",
+        "| `wand.svg` ![](figma/icons/wand.svg) | reuse *(agent)* | — |",
+      );
+
+    const result = await checkIcons(withIcons(plan, ICONS));
+
+    expect(result.findings.map((f) => f.message)).toEqual([
+      'camera.svg\'s Call is "possible": it opens with reuse, reuse-with-change or new',
+      "send.svg is reuse-with-change but has no How: say what the developer changes",
+      "wand.svg is reuse but names no image set: put its name first in the Image set cell",
     ]);
   });
 
