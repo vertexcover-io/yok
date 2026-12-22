@@ -229,6 +229,9 @@ export const decideStop = ({
   const { interaction } = readPolicies(state.policies);
   if (!interaction && position.kind === "open-node" && position.leaf.nodeType === "agent") {
     const { leaf } = position;
+    // A helper does a subagent node, and its answer wakes the session once delivered: Claude stops
+    // listing the helper before that, so this stop waits for it, as for a background task.
+    if (leaf.mode === "subagent") return { reason: "background-task", blockStreak: prior };
     const { nodeRunId } = leaf;
     if (prior >= maxBlocks) {
       return {

@@ -262,6 +262,19 @@ describe("decideStop", () => {
     expect(decision).toEqual({ reason: "background-task", blockStreak: 0 });
   });
 
+  test("qa-2 01: with interaction off and only subagent coverage open, stops while its finished helper's answer is still on its way let the turn end, never failing coverage", () => {
+    const coverage = { ...nodeRun("coverage", "running"), mode: "subagent" as const };
+    const first = decide({ nodeRuns: { coverage }, policies: UNATTENDED });
+    const atMax = decide({
+      nodeRuns: { coverage },
+      policies: UNATTENDED,
+      stopHook: { blockStreak: 1, seq: 12 },
+      lastEventSeq: 12,
+    });
+    expect(first).toEqual({ reason: "background-task", blockStreak: 0 });
+    expect(atMax).toEqual({ reason: "background-task", blockStreak: 1 });
+  });
+
   test("SC21: with interaction off, a second stop in a row with subagent review listed before inline write is unanswered-stop for write", () => {
     const review = { ...nodeRun("review", "running"), mode: "subagent" as const };
     const write = { ...nodeRun("write", "running"), mode: "inline" as const };
