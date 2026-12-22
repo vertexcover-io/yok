@@ -79,16 +79,14 @@ still audited.
 already; you can switch them on or off and add your own. A node you built has none until you add
 them.
 
-There are two kinds of check:
+Each check is a metric with its own code: a script or command that measures it. For example,
+test coverage, or "the Jira ticket is 'In review' and links the PR". A check where an AI reads the
+stage's work and decides, such as "the findings are real problems, not style preferences", is
+planned but not supported yet.
 
-- **Code check:** a command or rule measures it. No AI. For example, test coverage, or "the Jira
-  ticket is 'In review' and links the PR".
-- **Judgement check:** you write what should be true, and an AI reads the stage's work and decides.
-  For example, "the findings are real problems, not style preferences".
-
-Either way, each metric runs as one agent step of the audit: the agent runs the metric's code as
-it is, in whatever language it was written, and hands yok its rows. You never write yok's row
-format, and yok writes no code around yours.
+Each metric runs as one agent step of the audit: the agent runs the metric's code as it is, in
+whatever language it was written, and hands yok its rows. You never write yok's row format, and
+yok writes no code around yours.
 
 ![Evaluation: a yok stage](images/audits/3b-evaluation-stage.png)
 
@@ -109,7 +107,7 @@ these for every workflow.
 | Metric | Number of duplicate tests added this week |
 | Better when | Lower |
 | Limit | 0 |
-| How it is measured | Judgement (a skill compares the tests) |
+| How it is measured | Its code (a script compares the tests), run by the audit's agent step |
 | Fix it now | Delete the duplicate tests (a PR) |
 | Stop it happening again | Change the skill, AGENTS.md or the workflow (for example, add a stage) |
 
