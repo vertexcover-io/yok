@@ -109,7 +109,7 @@ describe("checkRemoteFlag", () => {
     ["server status", true],
     ["resume", true],
     ["retry", true],
-    ["audit run", true],
+    ["audit", true],
     ["run", false],
     ["attach", false],
     ["server start", false],

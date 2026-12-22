@@ -355,7 +355,7 @@ const finishedRun = async (
   expect(next().kind).toBe("finished");
 };
 
-// The run id `yok audit run` printed, and the run it audits.
+// The run id `yok audit` printed, and the run it audits.
 const auditedRun = async (home: string, stdout: string): Promise<unknown> => {
   const runId = /\((r-[0-9a-f]+)\)/.exec(stdout)?.[1] ?? "";
   const storage = openStorage(home);
@@ -364,7 +364,7 @@ const auditedRun = async (home: string, stdout: string): Promise<unknown> => {
   return run?.inputs.forRun;
 };
 
-describe("yok audit run", () => {
+describe("yok audit", () => {
   test(
     "with run feat-x in projects p and q, it audits this checkout's p by default, q with --project q, and with --remote reads a relative audit path from the project's root",
     async () => {
@@ -375,11 +375,11 @@ describe("yok audit run", () => {
       await finishedRun(q, env, home, "q", "r-0000bbbb");
       const sub = join(p, "sub");
 
-      const plain = yok(sub, env, "audit", "run", "../audits/mine.yaml", "--run", "feat-x");
+      const plain = yok(sub, env, "audit", "../audits/mine.yaml", "--run", "feat-x");
       expect(plain.stderr).toBe("");
       expect(await auditedRun(home, plain.stdout)).toBe("r-0000aaaa");
 
-      const other = ["audit", "run", "../audits/other.yaml", "--run", "feat-x", "--project", "q"];
+      const other = ["audit", "../audits/other.yaml", "--run", "feat-x", "--project", "q"];
       const inQ = yok(sub, env, ...other);
       expect(inQ.stderr).toBe("");
       expect(await auditedRun(home, inQ.stdout)).toBe("r-0000bbbb");
@@ -389,7 +389,7 @@ describe("yok audit run", () => {
         YOK_SERVER_URL: `http://127.0.0.1:${readFileSync(join(home, "server.port"), "utf8").trim()}`,
         YOK_SERVER_TOKEN: "local",
       };
-      const remote = ["--remote", "audit", "run", "audits/other.yaml", "--run", "feat-x"];
+      const remote = ["--remote", "audit", "audits/other.yaml", "--run", "feat-x"];
       const viaRemote = yok(sub, login, ...remote, "--project", "p");
       expect(viaRemote.stderr).toBe("");
       expect(await auditedRun(home, viaRemote.stdout)).toBe("r-0000aaaa");
@@ -408,7 +408,6 @@ describe("yok audit run", () => {
         join(repo, "sub"),
         env,
         "audit",
-        "run",
         "../audits/mine.yaml",
         "--run",
         "feat-x",

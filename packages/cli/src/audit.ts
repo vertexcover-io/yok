@@ -20,18 +20,15 @@ const pickProject = async (
   return known.ok ? (known.value ?? undefined) : undefined;
 };
 
-export const auditCommand = () => {
-  const audit = new Command("audit").description("Measure runs with the project's audits");
-
-  audit
-    .command("run")
+export const auditCommand = () =>
+  new Command("audit")
     .argument(
       "<audit>",
       "yok's audit by its name, such as standard, or the project's own by its path, such as audits/mine.yaml",
     )
     .requiredOption("--run <run>", "the run to measure, which passed or failed: its id or name")
     .option("--project <name>", "the project the named run is in (default: this checkout's)")
-    .description("Start the audit on the run; its rows are stored when the audit run ends")
+    .description("Start an audit on a run; its rows are stored when the audit run ends")
     .action(async (name, opts, command) => {
       const remote = isRemote(command);
       const client = await resolveClient(remote);
@@ -49,6 +46,3 @@ export const auditCommand = () => {
       console.log(`started audit ${name} of ${opts.run} as run ${started.name} (${started.runId})`);
       console.log(started.view);
     });
-
-  return audit;
-};

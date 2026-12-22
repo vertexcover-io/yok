@@ -19,7 +19,7 @@ An audit file can say `trigger: { on: run-end }`, and the server must start that
 
 ## Decision Outcome
 
-A `run-end` row in the triggers table, because it makes starting an audit something a person turns on, which `list`, `log` and `rm` already show and remove; the unique (trigger, run) fire stops a second audit after a restart without a time window; and the tick no longer reads every audit file and every run each 15 seconds. A row audits only runs that end after it was added. `yok trigger fire` refuses a run-end row and points to `yok audit run`.
+A `run-end` row in the triggers table, because it makes starting an audit something a person turns on, which `list`, `log` and `rm` already show and remove; the unique (trigger, run) fire stops a second audit after a restart without a time window; and the tick no longer reads every audit file and every run each 15 seconds. A row audits only runs that end after it was added. `yok trigger fire` refuses a run-end row and points to `yok audit NAME --run RUN`.
 
 ## Consequences
 

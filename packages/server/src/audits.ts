@@ -177,7 +177,7 @@ const fireRunEnd = async (
     at: deps.now().toISOString(),
   };
   // Claimed once per run, so the audit is never started twice. One still starting 2 minutes on had
-  // its server stop first: the log shows it failed, and the person audits the run with yok audit run.
+  // its server stop first: the log shows it failed, and the person audits the run with yok audit.
   const claimed: Fire = { ...base, status: "starting" };
   if (!(await deps.storage.triggers.claimRunEnd(claimed))) return;
   const log = deps.log.child({ component: "audits", runId: run.id, trigger: trigger.name });

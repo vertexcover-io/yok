@@ -912,7 +912,7 @@ describe("/triggers routes", () => {
     ["yok's standard audit", "standard", "standard", "standard"],
     ["the project's audits/mine.yaml", "audits/mine.yaml", "nightly", "audits/mine.yaml"],
   ])(
-    "SC9725: fire on the run-end trigger of %s is 400 pointing to yok audit run by its name or path, and logs no fire",
+    "SC9725: fire on the run-end trigger of %s is 400 pointing to yok audit by its name or path, and logs no fire",
     async (_label, ref, name, typed) => {
       const { cwd, store, call } = await appFor();
       mkdirSync(join(cwd, "audits"), { recursive: true });
@@ -923,7 +923,7 @@ describe("/triggers routes", () => {
 
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: { message: string } }).error.message).toBe(
-        `${name} fires when a run of task passes or fails; to audit one run now, run yok audit run ${typed} --run RUN`,
+        `${name} fires when a run of task passes or fails; to audit one run now, run yok audit ${typed} --run RUN`,
       );
       const [trigger] = await store.list();
       expect(await store.readFires(trigger?.id ?? "", 20)).toEqual([]);

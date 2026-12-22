@@ -384,7 +384,7 @@ export const triggerRoutes = (deps: TriggerRouteDeps) =>
           isWorkflowFile(trigger.audit) && root !== undefined
             ? relative(root, trigger.audit)
             : trigger.audit;
-        const message = `${trigger.name} fires when a run of ${workflows} passes or fails; to audit one run now, run yok audit run ${audit} --run RUN`;
+        const message = `${trigger.name} fires when a run of ${workflows} passes or fails; to audit one run now, run yok audit ${audit} --run RUN`;
         return errorResponse(c, 400, "bad-request", message);
       }
       const fire = await inTurn(() =>

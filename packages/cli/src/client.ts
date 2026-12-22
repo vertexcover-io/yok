@@ -211,7 +211,7 @@ export const commandPath = (command: CommandUnknownOpts): string =>
 
 const REMOTE_COMMANDS = new Set([
   "run",
-  "audit run",
+  "audit",
   "project",
   "trigger",
   "doctor",
