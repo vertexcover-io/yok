@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { judgeValue, MetricOutputSchema } from "./audits.ts";
+import * as z from "zod";
+import { AuditSchema, judgeValue, MetricOutputSchema, MetricSchema } from "./audits.ts";
 
 describe("judgeValue", () => {
   test.each<
@@ -35,7 +36,58 @@ describe("MetricOutputSchema", () => {
       true,
     ],
     ["defects-2: a measured row with skip false parses", { value: 3, skip: false }, true],
+    ["xhawk: an empty list of rows is refused", [], false],
   ])("%s", (_name, input, ok) => {
     expect(MetricOutputSchema.safeParse(input).success).toBe(ok);
+  });
+});
+
+const METRIC = {
+  name: "lead-time",
+  scope: { type: "workflow" },
+  description: "Hours from start to end",
+  category: "time",
+  limit: 24,
+  prefer: "lower",
+  implementation: "metrics/lead-time.sh",
+};
+
+describe("MetricSchema", () => {
+  test("a metric with no kind parses", () => {
+    expect(MetricSchema.safeParse(METRIC).success).toBe(true);
+  });
+
+  test.each(["code", "judgement"])(
+    "a metric that still has kind: %s is refused, naming kind",
+    (kind) => {
+      const parsed = MetricSchema.safeParse({ ...METRIC, kind });
+      expect(parsed.success).toBe(false);
+      expect(parsed.success ? "" : z.prettifyError(parsed.error)).toContain('"kind"');
+    },
+  );
+});
+
+describe("AuditSchema", () => {
+  const audit = (metrics: unknown[]) => ({
+    name: "mine",
+    type: "per-run",
+    workflows: ["task"],
+    metrics,
+  });
+
+  test.each<[string, unknown[]]>([
+    ["the same name twice", ["duration", "duration"]],
+    ["a name and its override", ["duration", { id: "duration", limit: 5 }]],
+    ["a name and an inline metric of that name", ["lead-time", METRIC]],
+  ])("xhawk: an audit naming one metric twice, as %s, is refused naming it", (_name, metrics) => {
+    const parsed = AuditSchema.safeParse(audit(metrics));
+    expect(parsed.success).toBe(false);
+    expect(parsed.success ? "" : z.prettifyError(parsed.error)).toContain(
+      `names metric ${typeof metrics[0] === "string" ? metrics[0] : "lead-time"} twice`,
+    );
+  });
+
+  test("xhawk: an audit naming each metric once parses", () => {
+    expect(AuditSchema.safeParse(audit(["duration", "qa-cycles", METRIC])).success).toBe(true);
   });
 });

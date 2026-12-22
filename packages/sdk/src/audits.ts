@@ -21,12 +21,10 @@ export const MetricSchema = z.strictObject({
   scope: ScopeSchema,
   description: NonEmptyStringSchema,
   category: z.enum(["quality", "human", "time", "cost"]),
-  // judgement metrics are refused by the loader until they are built
-  kind: z.enum(["code", "judgement"]),
   limit: z.number(),
   prefer: z.enum(["higher", "lower"]),
-  // a code metric's module, relative to the folder holding metrics/ and audits/; the builder runs
-  // its `measure` export
+  // the metric's code, relative to the folder holding metrics/ and audits/: any file an agent can
+  // run, such as a TypeScript module or a shell script. The audit run's agent runs it as it is.
   implementation: NonEmptyStringSchema,
   // stages that run before this metric, each added once to the audit run however many metrics
   // need it: a bare name is yok's skill, a path the project's own; input templates read inputs.run
@@ -42,20 +40,37 @@ export const MetricsFileSchema = z.array(MetricSchema);
 // An audit's trigger: start when a run of one of its workflows passes or fails.
 export const RunEndTriggerBlockSchema = z.strictObject({ on: z.literal("run-end") });
 
+type MetricRef = string | Readonly<{ id: string }> | Readonly<{ name: string }>;
+
+const refName = (ref: MetricRef): string =>
+  typeof ref === "string" ? ref : "id" in ref ? ref.id : ref.name;
+
 // audits/*.yaml. yok's own audits are started by name, a project's by its file's path.
-export const AuditSchema = z.strictObject({
-  // what audit_runs.audit stores and audit run names start with
-  name: SlugSchema,
-  type: z.enum(["per-run", "weekly"]),
-  trigger: RunEndTriggerBlockSchema.optional(),
-  workflows: z.array(SlugSchema).min(1),
-  // a metric by name, one by name with its own limit, or one written here in full
-  metrics: z
-    .array(
-      z.union([SlugSchema, z.strictObject({ id: SlugSchema, limit: z.number() }), MetricSchema]),
-    )
-    .min(1),
-});
+export const AuditSchema = z
+  .strictObject({
+    // what audit_runs.audit stores and audit run names start with
+    name: SlugSchema,
+    type: z.enum(["per-run", "weekly"]),
+    trigger: RunEndTriggerBlockSchema.optional(),
+    workflows: z.array(SlugSchema).min(1),
+    // a metric by name, one by name with its own limit, or one written here in full
+    metrics: z
+      .array(
+        z.union([SlugSchema, z.strictObject({ id: SlugSchema, limit: z.number() }), MetricSchema]),
+      )
+      .min(1),
+  })
+  // each metric is one node of the audit run, by its name
+  .superRefine((audit, ctx) => {
+    const names = audit.metrics.map(refName);
+    const twice = names.find((name, index) => names.indexOf(name) !== index);
+    if (twice === undefined) return;
+    ctx.addIssue({
+      code: "custom",
+      path: ["metrics"],
+      message: `audit ${audit.name} names metric ${twice} twice`,
+    });
+  });
 export type Audit = z.infer<typeof AuditSchema>;
 
 const MetricRowSchema = z
@@ -82,8 +97,8 @@ const MetricRowSchema = z
   });
 export type MetricRow = z.infer<typeof MetricRowSchema>;
 
-// What a metric's measure export returns: one row, or one per stage or repo.
-export const MetricOutputSchema = z.union([MetricRowSchema, z.array(MetricRowSchema)]);
+// What a metric node returns: one row, or one per stage or repo.
+export const MetricOutputSchema = z.union([MetricRowSchema, z.array(MetricRowSchema).min(1)]);
 
 // One pass of one node of the measured run: a node inside a loop has one per pass.
 const PassSchema = z.strictObject({
@@ -121,7 +136,7 @@ export const MeasuredRunSchema = z.strictObject({
 });
 export type MeasuredRun = z.infer<typeof MeasuredRunSchema>;
 
-// What a metric's measure export receives.
+// What a metric's code is handed: the measured run and its needed stages' outputs.
 export const MetricInputSchema = z.strictObject({
   run: MeasuredRunSchema,
   // each needed stage's output, by its node id
@@ -138,8 +153,6 @@ const JudgedMetricSchema = z.strictObject({
   stage: SlugSchema.optional(),
   // the node ids of the stages it needs, so a failed one can say why the metric never ran
   needs: z.array(NonEmptyStringSchema).optional(),
-  // the absolute path of the wrapper a project's code metric is called through, removed if it fails
-  wrapper: NonEmptyStringSchema.optional(),
 });
 export type JudgedMetric = z.infer<typeof JudgedMetricSchema>;
 

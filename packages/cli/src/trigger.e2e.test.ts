@@ -71,6 +71,9 @@ const makeEnv = () => {
   const fakeOut = join(mkdtempSync(join(tmpdir(), "yok-trigger-e2e-out-")), "out.jsonl");
   const env = {
     ...process.env,
+    // orchestrate init renames the tmux session it runs in: never the one these tests run in
+    TMUX: undefined,
+    TMUX_PANE: undefined,
     YOK_HOME: home,
     YOK_TMUX_SOCKET: socket,
     YOK_CLAUDE_BIN: FAKE_AGENT,
@@ -264,7 +267,20 @@ describe("yok trigger", () => {
       expect(log.code).toBe(0);
       expect(log.stdout).toContain("started");
       expect(log.stdout).toContain("for run r-0000aaaa");
-      expect(log.stdout).toMatch(/standard-feat-x-\d{8}-\d{6}/);
+      const auditRun = /standard-feat-x-\d{8}-\d{6}/.exec(log.stdout)?.[0];
+      expect(auditRun).toBeDefined();
+      // each metric that fits the run is one agent step, and no step writes a wrapper
+      const built = z
+        .looseObject({ nodes: z.array(z.looseObject({ id: z.string(), type: z.string() })) })
+        .parse(
+          JSON.parse(readFileSync(join(repo, ".yok", String(auditRun), "workflow.yaml"), "utf8")),
+        );
+      expect(built.nodes.map((node) => `${node.id}:${node.type}`)).toEqual([
+        "audit-start:exec",
+        "audit-workspace:exec",
+        "coverage:agent",
+        "audit-cleanup:exec",
+      ]);
       expect(yok(repo, env, "trigger", "list").stdout).toMatch(
         /standard {2}p {2}.* {2}last started/,
       );

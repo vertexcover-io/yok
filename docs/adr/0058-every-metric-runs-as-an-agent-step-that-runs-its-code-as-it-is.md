@@ -1,0 +1,26 @@
+---
+status: active
+date: 2026-12-21
+source: PR 136 review (vertexcover-io/yok), agreed with Ritesh on 2026-12-21
+tags: [harness-server, workflow-engine]
+---
+
+# Every metric runs as an agent step of the audit run, which runs the metric's code as it is and returns yok's rows
+
+## Context and Problem Statement
+
+A metric's author, yok's or a project's, must be able to write its code in any shape (a TypeScript module, a shell script, anything) without learning yok's input or row schema, and yok must still store rows it can check.
+
+## Considered Options
+
+- One agent node per metric in the built audit workflow: its input is the metric's name, description, limit, prefer, `implementation` path, the measured run and its needed stages' outputs, and its prompt tells the agent to run the implementation as it is, read what it printed or returned, and finish with rows in `metric.output.v1`, whose shape the prompt spells out
+- An agent-written wrapper per project metric, kept in `.yok/wrappers/` and keyed by a hash of the metric's file and yok's contract, which a `wrap-metrics` agent node writes and an `install-wrappers` exec node moves into place, with yok's own metrics called directly as exec nodes
+- Requiring every metric module to export `measure(input)` returning yok's rows
+
+## Decision Outcome
+
+One agent node per metric, because yok must not write code around the author's code (agreed with Ritesh on Dec 21): an agent runs the author's code at audit time and returns yok's rows, so there is no generated file to hash, install, keep out of git, or delete when it goes wrong. yok's own three metrics (duration, qa-cycles, coverage) run the same way, as scripts that read `{ run, needs }` on stdin and print their rows. The builder still puts the `metric.output.v1` output schema on every metric node, so a wrong shape is refused at `done` and, after three refusals, fails that metric alone; the others still run.
+
+## Consequences
+
+Every audit run starts one agent step per metric that fits the run (as subagents side by side where the session can start them), so each audit costs agent time per metric. The `kind` field (`code` / `judgement`) is gone: a metric file that still has it is refused, naming the field. `.yok/wrappers/` is no longer read or written.

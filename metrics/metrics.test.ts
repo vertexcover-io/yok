@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { MetricInput, Pass } from "@yok/sdk";
@@ -69,7 +69,7 @@ describe("duration", () => {
         pass("qa-loop.check", undefined, 1, "completed", "exec"),
         pass("qa-loop.check", undefined, 2, "completed", "exec"),
         pass("compact-after-planning", undefined, 1, "completed", "context"),
-        pass("wrap-metrics", undefined, 4, "completed", "agent"),
+        pass("measure-lines", undefined, 4, "completed", "agent"),
         pass("lint", undefined, null, "running", "exec"),
       ]),
     );
@@ -78,6 +78,21 @@ describe("duration", () => {
       { stage: "build", value: 8, details: { build: [8] } },
       { stage: "check", value: 3, details: { "qa-loop.check": [1, 2] } },
     ]);
+  });
+});
+
+describe("duration rounding", () => {
+  test("xhawk: ten 3-second passes of one stage add up to 0.5 minutes, rounded once at the end", () => {
+    const short = (index: number): Pass => ({
+      path: "qa-loop.qa",
+      nodeType: "agent",
+      stage: "qa",
+      status: "completed",
+      start: at(index),
+      end: new Date(Date.parse(at(index)) + 3_000).toISOString(),
+    });
+    const rows = duration(input(Array.from({ length: 10 }, (_, index) => short(index))));
+    expect(rows).toMatchObject([{ stage: "qa", value: 0.5 }]);
   });
 });
 
@@ -271,9 +286,19 @@ describe("coverage", () => {
 
   test.each<[string, Readonly<{ a: string | null; b: string | null }>, readonly string[], object]>([
     [
-      "b has no coverage command: the row is a's alone",
+      "xhawk: b has changed lines but no coverage command: the row is not measured, naming b",
       { a: copy("a"), b: null },
       ["pkgs/a/x.ts", "pkgs/b/y.ts"],
+      {
+        value: null,
+        reason: "b has changed lines but no coverage command",
+        details: { packages: { b: { reason: "no coverage command" } } },
+      },
+    ],
+    [
+      "b has no coverage command and no changed lines: the row is a's alone",
+      { a: copy("a"), b: null },
+      ["pkgs/a/x.ts"],
       { value: 66.7, details: { packages: { b: { reason: "no coverage command" } } } },
     ],
     [
@@ -296,6 +321,34 @@ describe("coverage", () => {
     expect(await measureRepo(twoPackages(commands, files))).toMatchObject([row]);
   });
 
+  test("xhawk: a coverage command run in its package's folder has its relative SF: paths read from that folder", async () => {
+    const repo = twoPackages({ a: "cp a.lcov {COVERAGE_DIR}/lcov.info", b: null }, ["pkgs/a/x.ts"]);
+    writeFileSync(
+      join(repo.path, "pkgs", "a", "a.lcov"),
+      "SF:x.ts\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n",
+    );
+    const config = join(repo.path, "orchestrate.config.yaml");
+    writeFileSync(
+      config,
+      readFileSync(config, "utf8").replace(
+        'coverage: "cp a.lcov {COVERAGE_DIR}/lcov.info"',
+        'coverage: { command: "cp a.lcov {COVERAGE_DIR}/lcov.info", cwd: pkgs/a }',
+      ),
+    );
+    expect(await measureRepo(repo)).toMatchObject([{ repo: "app", value: 66.7 }]);
+  });
+
+  test("xhawk: the diff is read with paths unquoted and no color, whatever the repo's git settings", async () => {
+    const repo = changedRepo("cp fixture.lcov {COVERAGE_DIR}/lcov.info", "src/é.ts");
+    writeFileSync(
+      join(repo.path, "fixture.lcov"),
+      "SF:src/é.ts\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n",
+    );
+    git(repo.path, "config", "core.quotePath", "true");
+    git(repo.path, "config", "color.diff", "always");
+    expect(await measureRepo(repo)).toMatchObject([{ repo: "app", value: 66.7 }]);
+  });
+
   test("SC9716: a repo of a multi-repo project is scored with the meta repo's config, as its one package", async () => {
     const meta = mkdtempSync(join(tmpdir(), "yok-coverage-meta-"));
     dirs.push(meta);
@@ -316,5 +369,44 @@ describe("coverage", () => {
         details: { changedLines: 3, packages: { api: { coverage: 66.7, changedLines: 3 } } },
       },
     ]);
+  });
+});
+
+// What the audit run's agent does with a yok metric: runs its file as it is, with { run, needs }
+// on stdin, from the project root, and reads the rows it prints.
+const runScript = (file: string, stdin: unknown, cwd: string) => {
+  const ran = spawnSync("bun", [join(import.meta.dir, file)], {
+    cwd,
+    input: JSON.stringify(stdin),
+    encoding: "utf8",
+  });
+  if (ran.status !== 0) throw new Error(`${file}: ${ran.stderr}`);
+  return JSON.parse(ran.stdout);
+};
+
+describe("yok's metrics run as scripts", () => {
+  test("duration and qa-cycles read { run, needs } on stdin and print their rows as JSON", () => {
+    const stdin = input([pass("qa-loop.qa", "qa", 5), pass("qa-loop.qa", "qa", 6)]);
+    expect(runScript("duration.ts", stdin, import.meta.dir)).toEqual([
+      { stage: "qa", value: 11, details: { "qa-loop.qa": [5, 6] } },
+    ]);
+    expect(runScript("qa-cycles.ts", stdin, import.meta.dir)).toEqual({ value: 2 });
+  });
+
+  test("coverage reads the project's config from the folder it runs in", () => {
+    const repo = changedRepo(COPY_FIXTURE, "src/a.ts");
+    const stdin = { ...input([]), needs: { "audit-workspace": { repos: [repo] } } };
+    expect(runScript("coverage.ts", stdin, repo.path)).toMatchObject([
+      { repo: "app", value: 66.7 },
+    ]);
+  });
+
+  test("a script handed input that is not { run, needs } fails, saying why", () => {
+    const ran = spawnSync("bun", [join(import.meta.dir, "qa-cycles.ts")], {
+      input: "{}",
+      encoding: "utf8",
+    });
+    expect(ran.status).not.toBe(0);
+    expect(ran.stderr).toContain("run");
   });
 });

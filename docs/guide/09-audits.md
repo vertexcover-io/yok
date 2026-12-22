@@ -86,6 +86,10 @@ There are two kinds of check:
 - **Judgement check:** you write what should be true, and an AI reads the stage's work and decides.
   For example, "the findings are real problems, not style preferences".
 
+Either way, each metric runs as one agent step of the audit: the agent runs the metric's code as
+it is, in whatever language it was written, and hands yok its rows. You never write yok's row
+format, and yok writes no code around yours.
+
 ![Evaluation: a yok stage](images/audits/3b-evaluation-stage.png)
 
 ![Evaluation: your own node](images/audits/3c-evaluation-own-node.png)

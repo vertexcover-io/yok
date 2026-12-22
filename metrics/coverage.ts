@@ -15,6 +15,10 @@ import {
   parseChangedLines,
   parseLcov,
 } from "../skills/run-tests/scripts/coverage.ts";
+import { printRows } from "./schemas.ts";
+
+// Run as a script from the project root: bun metrics/coverage.ts, with { run, needs } as JSON on
+// stdin, needs holding audit-workspace's checkouts; prints one row per repo.
 
 const CheckoutsSchema = z.looseObject({
   repos: z.array(z.looseObject({ name: z.string(), path: z.string(), base: z.string() })),
@@ -58,25 +62,33 @@ const findPackages = (project: CheckoutConfig, repo: string): readonly RepoPacka
   }));
 };
 
+// A report's SF: paths made absolute from the folder its command ran in, so reports from
+// commands run in different folders all read against the repo.
+const absoluteSources = (report: string, cwd: string): string =>
+  report.replace(/^SF:(.*)$/gm, (_line, file: string) => `SF:${resolve(cwd, file.trim())}`);
+
 // One package's lcov report, or null when its command wrote none.
 const runCoverage = (repo: string, coverage: Coverage): string | null => {
   const dir = mkdtempSync(join(tmpdir(), "yok-coverage-"));
+  const cwd = resolve(repo, coverage.cwd);
   try {
     spawnSync("sh", ["-c", coverage.command.replaceAll("{COVERAGE_DIR}", dir)], {
-      cwd: resolve(repo, coverage.cwd),
+      cwd,
       timeout: coverage.timeoutSeconds * 1000,
       stdio: "ignore",
     });
     const report = join(dir, "lcov.info");
-    return existsSync(report) ? readFileSync(report, "utf8") : null;
+    return existsSync(report) ? absoluteSources(readFileSync(report, "utf8"), cwd) : null;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 };
 
-// The lines BASE..HEAD changed, or null with git's error when the diff failed.
+// The lines BASE..HEAD changed, or null with git's error when the diff failed. The flags keep
+// paths plain and uncolored whatever the repo's git settings, as parseChangedLines reads them.
 const diffChangedLines = (path: string, base: string) => {
-  const diff = spawnSync("git", ["diff", "-U0", base, "HEAD"], {
+  const args = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-U0"];
+  const diff = spawnSync("git", [...args, base, "HEAD"], {
     cwd: path,
     encoding: "utf8",
     maxBuffer: GIT_OUTPUT_LIMIT,
@@ -129,6 +141,15 @@ const measureRepo = (project: CheckoutConfig, { name, path, base }: Checkout): M
   if ("error" in diff) {
     return { repo: name, value: null, reason: diff.error, details: { packages } };
   }
+  // its changed lines are in no report, so the repo's percent would leave them out
+  const unmeasured = repoPackages.filter(
+    (pkg) => pkg.coverage === null && changedIn(diff.changed, pkg.folder).size > 0,
+  );
+  if (unmeasured.length > 0) {
+    const names = unmeasured.map((pkg) => pkg.name).join(", ");
+    const reason = `${names} ${unmeasured.length > 1 ? "have" : "has"} changed lines but no coverage command`;
+    return { repo: name, value: null, reason, details: { packages } };
+  }
   const lcov = parseLcov([...reports.values()].join("\n"), path);
   const { coverageChanged, changedLines } = measureCoverage(lcov, diff.changed);
   const details = { changedLines, packages };
@@ -152,3 +173,5 @@ export const measure = async (
   // one repo at a time: two suites at once would fight over the machine
   return repos.map((repo) => measureRepo(project.value, repo));
 };
+
+if (import.meta.main) await printRows(measure);

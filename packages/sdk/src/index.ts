@@ -21,6 +21,7 @@ export {
   type MeasuredRun,
   type Metric,
   type MetricInput,
+  MetricInputSchema,
   MetricOutputSchema,
   type MetricRow,
   MetricSchema,

@@ -270,16 +270,16 @@ _Avoid_: Post-mortem
 A file in `audits/` that gives the audit its `name:` and names the metrics to take of a finished run and the workflows it applies to. yok's own audits are started by that name, a project's by the file's path.
 
 **Audit run**:
-The run an audit starts, with one exec node per metric, and one wrap-metrics and install-wrappers node when a project metric's wrapper is missing; it stores its rows in `audit_metrics` while it goes and is never audited itself.
+The run an audit starts, with one agent node per metric that runs the metric's code and returns its rows; it stores its rows in `audit_metrics` while it goes and is never audited itself.
 
 **Measured run**:
 The finished run an audit measures, handed to every metric as `inputs.run` with its nodes and its passes.
 
 **Metric**:
-A named measurement, defined in `metrics/metrics.yaml`, with a limit, a preferred direction and a module whose `measure` function returns its rows.
+A named measurement, defined in `metrics/metrics.yaml`, with a limit, a preferred direction and an implementation: code in any form, such as a TypeScript file or a shell script, that the metric's agent node runs as it is at audit time and turns into its rows.
 
-**Metric wrapper**:
-`.yok/wrappers/METRIC-HASH.ts` in a project, which an audit run's one `wrap-metrics` agent node writes, with every other missing wrapper, the first time the project's own code metric is measured, as a draft beside it that the always-run `install-wrappers` step renames into place, so no audit reads it half written: it calls the metric's code, written any way, and returns yok's rows. A metric whose wrapper is still missing after that is not measured, and the others still run. HASH comes from the metric's file and yok's side of the contract, so an edit to either gives a new wrapper, and a metric that fails through its wrapper has it removed, and its reason names the file, so the next audit writes it again (deleting the file by hand does the same); it stays out of git, and the audit run that wrote it lists a copy as an artifact. yok's own metrics are called directly.
+**Metric node**:
+The agent step of an audit run that measures one metric: it runs the metric's implementation as it is, reads what it printed or returned, and finishes with rows in `metric.output.v1`, which its output schema checks, so a wrong shape fails that metric alone. yok writes no code around the metric's own.
 
 **Metric row**:
 One value a metric returns for a stage or repo, stored with its status in `audit_metrics`.

@@ -1,9 +1,16 @@
 import type { MetricInput, MetricRow, Pass } from "@yok/sdk";
+import { printRows } from "./schemas.ts";
+
+// Run as a script: bun metrics/duration.ts, with { run, needs } as JSON on stdin; prints the rows.
 
 type EndedPass = Pass & { end: string };
 
-const minutes = (pass: EndedPass): number =>
-  Math.round(((Date.parse(pass.end) - Date.parse(pass.start)) / 60_000) * 10) / 10;
+const rawMinutes = (pass: EndedPass): number =>
+  (Date.parse(pass.end) - Date.parse(pass.start)) / 60_000;
+
+const toTenths = (value: number): number => Math.round(value * 10) / 10;
+
+const minutes = (pass: EndedPass): number => toTenths(rawMinutes(pass));
 
 const isEnded = (pass: Pass): pass is EndedPass => pass.end !== null;
 
@@ -29,7 +36,10 @@ export const measure = ({ run }: MetricInput): readonly MetricRow[] => {
     const details = Object.fromEntries(
       paths.map((path) => [path, own.filter((pass) => pass.path === path).map(minutes)]),
     );
-    const total = own.reduce((sum, pass) => sum + minutes(pass), 0);
-    return { stage, value: Math.round(total * 10) / 10, details };
+    // summed unrounded, so many short passes do not pile up rounding
+    const total = own.reduce((sum, pass) => sum + rawMinutes(pass), 0);
+    return { stage, value: toTenths(total), details };
   });
 };
+
+if (import.meta.main) await printRows(measure);

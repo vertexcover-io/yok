@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { JsonObjectSchema } from "@yok/sdk";
 import { withStorage } from "@yok/sdk/internal";
 import * as z from "zod";
@@ -38,18 +38,15 @@ const write = (root: string, file: string, text: string): void => {
   writeFileSync(join(root, file), text);
 };
 
-// The wrapper ROOT's audit REF calls for its metric NAME, by its path from ROOT.
-const wrapperOf = async (root: string, ref: string, name: string): Promise<string> => {
-  const loaded = await loadAudit(ref, root, YOK_ROOT);
-  if (!loaded.ok) throw new Error(loaded.error);
-  const path = loaded.value.wrappers.get(name)?.path;
-  if (path === undefined) throw new Error(`${name} has no wrapper`);
-  return relative(root, path);
-};
-
 type Dir = Readonly<{ repo: string; home: string; env: Record<string, string> }>;
 
-const StepSchema = z.looseObject({ kind: z.string(), nodeRunId: z.string() });
+const StepSchema = z.looseObject({
+  kind: z.string(),
+  nodeRunId: z.string(),
+  nodeId: z.string().optional(),
+  input: z.unknown().optional(),
+});
+type Step = z.infer<typeof StepSchema>;
 const ReplySchema = z.looseObject({ kind: z.string(), steps: z.array(StepSchema).default([]) });
 
 const next = (dir: Dir, name: string) =>
@@ -57,7 +54,7 @@ const next = (dir: Dir, name: string) =>
     JSON.parse(orchestrate(dir.repo, dir.home, ["next", "--run", name], dir.env).stdout),
   );
 
-const finish = (dir: Dir, name: string, step: z.infer<typeof StepSchema>): void => {
+const finish = (dir: Dir, name: string, step: Step): void => {
   const args =
     step.kind === "exec"
       ? ["exec", step.nodeRunId, "--run", name]
@@ -76,7 +73,90 @@ const drive = (dir: Dir, name: string): void => {
   throw new Error(`run ${name} never finished`);
 };
 
-test("SC13, SC9702: one next hands out duration and qa-cycles together, the run records their rows and a failed metric's, and a second audit replaces them", async () => {
+const MetricStepInputSchema = z.looseObject({
+  implementation: z.string(),
+  run: z.unknown(),
+  needs: z.unknown(),
+});
+
+// What a metric node's agent answers: rows as its output, or the error it finishes with.
+type Answer = Readonly<{ output: unknown } | { error: string }>;
+
+// What the metric node's agent does, as its prompt says: runs the implementation as it is from
+// the project root and returns what it printed as rows. yok's TypeScript metrics read
+// { run, needs } on stdin and print their rows; these tests' project metrics are shell scripts
+// that print one number.
+const runMetric = (repo: string, step: Step): Answer => {
+  const { implementation, run, needs } = MetricStepInputSchema.parse(step.input);
+  const shell = implementation.endsWith(".sh");
+  const ran = spawnSync(shell ? "sh" : "bun", [implementation], {
+    cwd: repo,
+    input: JSON.stringify({ run, needs }),
+    encoding: "utf8",
+  });
+  if (ran.status !== 0) return { error: ran.stderr.trim() || `exited ${ran.status}` };
+  return { output: shell ? { value: Number(ran.stdout.trim()) } : JSON.parse(ran.stdout) };
+};
+
+// Finishes the agent step with ANSWER, sent again as an agent would until done takes it or
+// fails the node, and returns each done's exit code.
+const answerStep = (dir: Dir, name: string, step: Step, answer: Answer): readonly number[] => {
+  const base = ["done", step.nodeRunId, "--run", name];
+  if ("error" in answer) {
+    const failed = orchestrate(dir.repo, dir.home, [...base, "--error", answer.error], dir.env);
+    return [failed.code ?? -1];
+  }
+  const output = JSON.stringify(answer.output);
+  const codes: number[] = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const done = orchestrate(
+      dir.repo,
+      dir.home,
+      [...base, "--summary", "Measured it.", "--output", output],
+      dir.env,
+    );
+    codes.push(done.code ?? -1);
+    if (done.code === 0 || !/"retryable":\s*true/.test(done.stderr)) return codes;
+  }
+  return codes;
+};
+
+// Runs every step of the audit run NAME until it is finished, as the session would: exec steps
+// by exec, each metric's agent step answered by ANSWER (by default, running its implementation).
+// Returns every step handed out.
+const driveAudit = (
+  dir: Dir,
+  name: string,
+  answer: (step: Step) => Answer = (step) => runMetric(dir.repo, step),
+): readonly Step[] => {
+  const handed: Step[] = [];
+  for (let guard = 0; guard < 30; guard++) {
+    const reply = next(dir, name);
+    if (reply.kind === "finished") return handed;
+    expect(reply.kind).toBe("steps");
+    handed.push(...reply.steps);
+    for (const step of reply.steps) {
+      if (step.kind === "exec") {
+        orchestrate(dir.repo, dir.home, ["exec", step.nodeRunId, "--run", name], dir.env);
+      } else {
+        answerStep(dir, name, step, answer(step));
+      }
+    }
+  }
+  throw new Error(`run ${name} never finished`);
+};
+
+// A project metric NAME of the workflow whose implementation is metrics/NAME.sh.
+const shellMetric = (name: string, limit = 24): string => `- name: ${name}
+  scope: { type: workflow }
+  description: ${name} of the run
+  category: time
+  limit: ${limit}
+  prefer: lower
+  implementation: metrics/${name}.sh
+`;
+
+test("SC13, SC9702: one next hands out duration and qa-cycles together as agent steps, the agent runs each implementation, the run records their rows and a failing script's, and a second audit replaces them", async () => {
   const skills = tempDir();
   writeStages(skills, { design: {}, qa: {} });
   const env = { YOK_SKILLS_DIR: skills };
@@ -84,29 +164,14 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together, the run 
   const dir = { repo, home, env };
   drive(dir, "feat-x");
 
-  const project = tempDir();
+  write(repo, "metrics/metrics.yaml", shellMetric("broken", 1));
+  write(repo, "metrics/broken.sh", "echo kaboom >&2\nexit 1\n");
   write(
-    project,
-    "metrics/metrics.yaml",
-    `- name: broken
-  scope: { type: workflow }
-  description: Always throws
-  category: quality
-  kind: code
-  limit: 1
-  prefer: lower
-  implementation: metrics/broken.ts
-`,
-  );
-  const kaboom = 'export const measure = () => { throw new Error("kaboom"); };\n';
-  write(project, "metrics/broken.ts", kaboom);
-  write(
-    project,
+    repo,
     "audits/standard.yaml",
     "name: standard\ntype: per-run\nworkflows: [task]\nmetrics: [duration, qa-cycles, broken]\n",
   );
-  write(project, await wrapperOf(project, "audits/standard.yaml", "broken"), kaboom);
-  const loaded = await loadAudit("audits/standard.yaml", project, YOK_ROOT);
+  const loaded = await loadAudit("audits/standard.yaml", repo, YOK_ROOT);
   if (!loaded.ok) throw new Error(loaded.error);
   const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
   if (!measured.ok) throw new Error(measured.error);
@@ -135,7 +200,7 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together, the run 
     const init = orchestrate(repo, home, ["init", name, "--run-id", id], env);
     expect(init.stderr).toBe("");
     beforeDrive(name);
-    drive(dir, name);
+    driveAudit(dir, name);
   };
   const read = (id: string) =>
     withStorage(home, async (storage) => {
@@ -151,9 +216,17 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together, the run 
     finish(dir, name, first);
     const metrics = next(dir, name);
     const byNode = Object.fromEntries(metrics.steps.map((step) => [step.nodeId, step]));
-    expect(byNode.duration).toMatchObject({ kind: "exec", mode: "background" });
-    expect(byNode["qa-cycles"]).toMatchObject({ kind: "exec", mode: "background" });
-    for (const step of metrics.steps) finish(dir, name, step);
+    expect(Object.keys(byNode).toSorted()).toEqual(["broken", "duration", "qa-cycles"]);
+    for (const id of ["duration", "qa-cycles", "broken"]) {
+      expect(byNode[id]).toMatchObject({ kind: "agent", mode: "subagent" });
+    }
+    expect(byNode.duration?.input).toMatchObject({
+      name: "duration",
+      implementation: join(YOK_ROOT, "metrics", "duration.ts"),
+      run: { id: "r-1", workflow: "task" },
+      needs: {},
+    });
+    for (const step of metrics.steps) answerStep(dir, name, step, runMetric(repo, step));
   });
   const first = await read("r-2");
   expect(first.run).toMatchObject({ audit: "standard", forRun: "r-1", status: "partial" });
@@ -229,37 +302,11 @@ packages:
   return tree;
 };
 
-// Runs every exec step of the run NAME until it is finished, a failed one included, and returns
-// the kind of every step handed out, so a test can tell no agent step came.
-const driveExecs = (dir: Dir, name: string): readonly string[] => {
-  const kinds: string[] = [];
-  for (let guard = 0; guard < 20; guard++) {
-    const reply = next(dir, name);
-    if (reply.kind === "finished") return kinds;
-    expect(reply.kind).toBe("steps");
-    kinds.push(...reply.steps.map((step) => step.kind));
-    for (const step of reply.steps.filter((each) => each.kind === "exec")) {
-      orchestrate(dir.repo, dir.home, ["exec", step.nodeRunId, "--run", name], dir.env);
-    }
-  }
-  throw new Error(`run ${name} never finished`);
-};
-
-const BROKEN = `- name: broken
-  scope: { type: workflow }
-  description: Always throws
-  category: quality
-  kind: code
-  limit: 1
-  prefer: lower
-  implementation: metrics/broken.ts
-`;
-
 test.each<[string, string, readonly string[]]>([
   ["every metric passing", "standard", ["duration", "qa-cycles", "coverage"]],
-  ["a metric throwing", "audits/failing.yaml", ["duration", "coverage", "broken"]],
+  ["a metric failing", "audits/failing.yaml", ["duration", "coverage", "broken"]],
 ])(
-  "SC18, SC9713: with %s, the audit run checks out by exec alone, records the repo's coverage row, and leaves no checkout behind",
+  "SC18, SC9713: with %s, the audit run checks out by exec, runs each metric as an agent step, records the repo's coverage row, and leaves no checkout behind",
   async (_label, ref, metrics) => {
     const skills = tempDir();
     writeStages(skills, { "create-workspace": {} });
@@ -294,17 +341,13 @@ nodes:
     expect(done.stderr).toBe("");
     expect(next(dir, "feat-x").kind).toBe("finished");
 
-    write(repo, "metrics/metrics.yaml", BROKEN);
-    const kaboom = 'export const measure = () => { throw new Error("kaboom"); };\n';
-    write(repo, "metrics/broken.ts", kaboom);
+    write(repo, "metrics/metrics.yaml", shellMetric("broken", 1));
+    write(repo, "metrics/broken.sh", "echo kaboom >&2\nexit 1\n");
     write(
       repo,
       "audits/failing.yaml",
       `name: failing\ntype: per-run\nworkflows: [task]\nmetrics: [${metrics.join(", ")}]\n`,
     );
-    if (metrics.includes("broken")) {
-      write(repo, await wrapperOf(repo, "audits/failing.yaml", "broken"), kaboom);
-    }
     const loaded = await loadAudit(ref, repo, YOK_ROOT);
     if (!loaded.ok) throw new Error(loaded.error);
     const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
@@ -325,7 +368,11 @@ nodes:
     ]);
     expect(orchestrate(repo, home, ["init", name, "--run-id", "r-2"], env).stderr).toBe("");
 
-    expect(new Set(driveExecs(dir, name))).toEqual(new Set(["exec"]));
+    const handed = driveAudit(dir, name);
+    const kinds = Object.fromEntries(handed.map((step) => [step.nodeId, step.kind]));
+    expect(kinds).toMatchObject({ "audit-workspace": "exec", "audit-cleanup": "exec" });
+    // qa-cycles has no qa stage to measure in this run, so it is skipped, not handed out
+    for (const metric of ["duration", "coverage"]) expect(kinds[metric]).toBe("agent");
     const rows = await withStorage(home, async (storage) => {
       const run = await storage.audits.findByRun("r-2");
       return run === undefined ? [] : storage.audits.listMetrics(run.id);
@@ -342,52 +389,22 @@ nodes:
   120_000,
 );
 
-const LEAD_TIME = `- name: lead-time
-  scope: { type: workflow }
-  description: Hours from start to end
-  category: time
-  kind: code
-  limit: 24
-  prefer: lower
-  implementation: metrics/lead-time.ts
-`;
-
-// The wrapper an agent would write for lead-time: it calls leadHours and returns yok's rows.
-const LEAD_WRAPPER = `import { leadHours } from "../../metrics/lead-time.ts";
-export const measure = (input: { run: unknown }) => [{ value: leadHours(input.run) }];
-`;
-
-const CYCLE_TIME = `- name: cycle-time
-  scope: { type: workflow }
-  description: Hours from first commit to end
-  category: time
-  kind: code
-  limit: 24
-  prefer: lower
-  implementation: metrics/cycle-time.ts
-`;
-
-// A finished task run r-1 named feat-x in a project whose own metric lead-time exports
-// leadHours, not measure, and an audit run r-2 of duration and lead-time initialized on it;
-// with cycleTime, a second project metric cycle-time with no wrapper is audited too.
-const leadTimeAudit = async (wrapper: string | null, cycleTime = false) => {
+// A finished task run r-1 named feat-x in a project whose own metric lead-time is a shell script
+// that prints the run's hours, and an audit run r-2 of duration and lead-time initialized on it.
+const leadTimeAudit = async () => {
   const skills = tempDir();
   writeStages(skills, { design: {}, qa: {} });
   const env = { YOK_SKILLS_DIR: skills };
   const { repo, home } = await startedRun(TASK, undefined, { workflow: "task" }, { env });
   const dir = { repo, home, env };
   drive(dir, "feat-x");
-  write(repo, "metrics/metrics.yaml", cycleTime ? LEAD_TIME + CYCLE_TIME : LEAD_TIME);
-  write(repo, "metrics/lead-time.ts", "export const leadHours = (_run: unknown) => 3;\n");
-  write(repo, "metrics/cycle-time.ts", "export const cycleHours = (_run: unknown) => 2;\n");
-  const metrics = cycleTime ? "duration, lead-time, cycle-time" : "duration, lead-time";
+  write(repo, "metrics/metrics.yaml", shellMetric("lead-time"));
+  write(repo, "metrics/lead-time.sh", "#!/bin/sh\n# the run's hours, start to end\necho 3\n");
   write(
     repo,
     "audits/lead.yaml",
-    `name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [${metrics}]\n`,
+    "name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [duration, lead-time]\n",
   );
-  const wrapperPath = await wrapperOf(repo, "audits/lead.yaml", "lead-time");
-  if (wrapper !== null) write(repo, wrapperPath, wrapper);
   const loaded = await loadAudit("audits/lead.yaml", repo, YOK_ROOT);
   if (!loaded.ok) throw new Error(loaded.error);
   const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
@@ -413,138 +430,46 @@ const leadTimeAudit = async (wrapper: string | null, cycleTime = false) => {
       return run === undefined ? [] : storage.audits.listMetrics(run.id);
     });
   const state = () => withStorage(home, (storage) => storage.runs.readState("r-2"));
-  return { dir, name, repo, wrapperPath, rows, state };
+  return { dir, name, repo, rows, state };
 };
 
-test("SC9730: an audit run calls lead-time's existing wrapper with no agent step, and stores the hours leadHours returned", async () => {
-  const { dir, name, rows } = await leadTimeAudit(LEAD_WRAPPER);
+test("an agent step runs the project's shell-script metric lead-time as it is and returns the 3 it printed as its row, beside yok's duration", async () => {
+  const { dir, name, rows, state } = await leadTimeAudit();
 
-  expect(new Set(driveExecs(dir, name))).toEqual(new Set(["exec"]));
+  const handed = driveAudit(dir, name);
 
+  const lead = handed.find((step) => step.nodeId === "lead-time");
+  expect(lead).toMatchObject({ kind: "agent", input: { name: "lead-time" } });
+  expect(String(MetricStepInputSchema.parse(lead?.input).implementation)).toEndWith(
+    "metrics/lead-time.sh",
+  );
+  expect(handed.map((step) => step.nodeId)).not.toContain("wrap-metrics");
   const stored = await rows();
   expect(stored.find((row) => row.metric === "lead-time")).toMatchObject({
     value: 3,
     status: "passed",
   });
   expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
+  expect((await state())?.status).toBe("completed");
 }, 120_000);
 
-test("SC9730: a wrapper returning { hours: 3 } fails lead-time on its output, stores no lead-time value, and duration's row is still stored", async () => {
-  const { dir, name, rows, state } = await leadTimeAudit(
-    "export const measure = () => ({ hours: 3 });\n",
+test("a wrong-shaped answer, { hours: 3 }, is refused by the output check until lead-time fails alone; duration's rows are still stored", async () => {
+  const { dir, name, rows, state } = await leadTimeAudit();
+
+  driveAudit(dir, name, (step) =>
+    step.nodeId === "lead-time" ? { output: { hours: 3 } } : runMetric(dir.repo, step),
   );
-
-  driveExecs(dir, name);
-
-  expect((await state())?.nodeRuns["lead-time"]?.status).toBe("failed");
-  const stored = await rows();
-  expect(stored.find((row) => row.metric === "lead-time")?.value ?? null).toBeNull();
-  expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
-}, 120_000);
-
-const WrapInputSchema = z.object({
-  input: z.object({
-    metrics: z.array(z.object({ name: z.string(), draft: z.string(), artifact: z.string() })),
-  }),
-});
-
-test("SC9809: wrap-metrics comes out beside duration and writes only lead-time's draft: lead-time is measured through its installed wrapper, cycle-time fails alone, and done lists the wrapper", async () => {
-  const { dir, name, repo, wrapperPath, rows, state } = await leadTimeAudit(null, true);
-  const [start] = next(dir, name).steps;
-  if (start === undefined) throw new Error("audit-start was not handed out");
-  finish(dir, name, start);
-
-  const handed = next(dir, name).steps;
-  const byNode = Object.fromEntries(handed.map((step) => [step.nodeId, step]));
-  expect(Object.keys(byNode).toSorted()).toEqual(["duration", "wrap-metrics"]);
-  expect(byNode["wrap-metrics"]?.kind).toBe("agent");
-  const duration = byNode.duration;
-  if (duration !== undefined) finish(dir, name, duration);
-  const waiting = next(dir, name).steps.map((step) => step.nodeId);
-  expect(waiting).not.toContain("lead-time");
-  expect(waiting).not.toContain("cycle-time");
-
-  // what the agent does when it manages only lead-time: write its draft, copy it to its
-  // artifact, and finish with that artifact
-  const wrap = byNode["wrap-metrics"];
-  if (wrap === undefined) throw new Error("wrap-metrics was not handed out");
-  const { metrics } = WrapInputSchema.parse(wrap).input;
-  expect(metrics.map((metric) => metric.name)).toEqual(["lead-time", "cycle-time"]);
-  const lead = metrics.find((metric) => metric.name === "lead-time");
-  if (lead === undefined) throw new Error("wrap-metrics has no lead-time");
-  expect(lead.draft).toBe(join(repo, wrapperPath.replace(/\.ts$/, `.${name}.ts`)));
-  write(repo, relative(repo, lead.draft), LEAD_WRAPPER);
-  mkdirSync(dirname(lead.artifact), { recursive: true });
-  copyFileSync(lead.draft, lead.artifact);
-  const artifact = relative(join(repo, ".yok", name), lead.artifact);
-  const ref = JSON.stringify({ type: "metric-wrapper", name: "lead-time", path: artifact });
-  const done = orchestrate(
-    repo,
-    dir.home,
-    [
-      "done",
-      wrap.nodeRunId,
-      "--run",
-      name,
-      "--summary",
-      "Wrote one.",
-      "--artifact",
-      ref,
-      "--output",
-      "{}",
-    ],
-    dir.env,
-  );
-  expect(done.stderr).toBe("");
-  driveExecs(dir, name);
-
-  const stored = await rows();
-  expect(stored.find((row) => row.metric === "lead-time")).toMatchObject({ value: 3 });
-  expect(readdirSync(join(repo, ".yok", "wrappers"))).toEqual([basename(wrapperPath)]);
-  expect(stored.find((row) => row.metric === "cycle-time")).toMatchObject({
-    value: null,
-    status: "not_measured",
-    reason: expect.stringMatching(
-      /^its wrapper \S+cycle-time-\w+\.ts was not written: wrap-metrics wrote no draft for it$/,
-    ),
-  });
-  expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
-  expect((await state())?.nodeRuns["wrap-metrics"]?.artifacts).toEqual([
-    { type: "metric-wrapper", name: "lead-time", path: artifact },
-  ]);
-}, 120_000);
-
-test("SC9810: wrap-metrics failing still runs install-wrappers, and lead-time alone is not measured with why", async () => {
-  const { dir, name, repo, rows, state } = await leadTimeAudit(null);
-  const [start] = next(dir, name).steps;
-  if (start === undefined) throw new Error("audit-start was not handed out");
-  finish(dir, name, start);
-  const handed = next(dir, name).steps;
-  const wrap = handed.find((step) => step.nodeId === "wrap-metrics");
-  if (wrap === undefined) throw new Error("wrap-metrics was not handed out");
-  for (const step of handed.filter((each) => each.kind === "exec")) finish(dir, name, step);
-
-  const failed = orchestrate(
-    repo,
-    dir.home,
-    ["done", wrap.nodeRunId, "--run", name, "--error", "the agent timed out"],
-    dir.env,
-  );
-  expect(failed.stderr).toBe("");
-  driveExecs(dir, name);
 
   const nodeRuns = (await state())?.nodeRuns;
-  expect(nodeRuns?.["wrap-metrics"]?.status).toBe("failed");
-  expect(nodeRuns?.["install-wrappers"]?.status).toBe("completed");
+  expect(nodeRuns?.["lead-time"]?.status).toBe("failed");
+  expect(nodeRuns?.duration?.status).toBe("completed");
   const stored = await rows();
   expect(stored.find((row) => row.metric === "lead-time")).toMatchObject({
     value: null,
     status: "not_measured",
-    reason: expect.stringMatching(
-      /^its wrapper \S+lead-time-\w+\.ts was not written: wrap-metrics failed: the agent timed out$/,
-    ),
+    reason: expect.stringContaining("rejected 3 times"),
   });
-  expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
+  expect(stored.find((row) => row.metric === "duration")?.status).toBe("passed");
 }, 120_000);
 
 // Repo NAME inside META, on main from its own bare origin with the fixture lcov, and branch feat
@@ -623,7 +548,7 @@ nodes:
   ]);
   expect(orchestrate(meta, home, ["init", name, "--run-id", "r-2"], env).stderr).toBe("");
 
-  expect(new Set(driveExecs(dir, name))).toEqual(new Set(["exec"]));
+  driveAudit(dir, name);
 
   const rows = await withStorage(home, async (storage) => {
     const run = await storage.audits.findByRun("r-2");

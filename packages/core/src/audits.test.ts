@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -46,7 +45,6 @@ const METRICS = `
   scope: { type: stage, stageName: "*" }
   description: Minutes the stage took
   category: time
-  kind: code
   limit: 30
   prefer: lower
   implementation: metrics/duration.ts
@@ -54,7 +52,6 @@ const METRICS = `
   scope: { type: stage, stageName: qa }
   description: How many times qa ran
   category: quality
-  kind: code
   limit: 2
   prefer: lower
   implementation: metrics/qa-cycles.ts
@@ -92,82 +89,10 @@ const LEAD_TIME = `
   scope: { type: workflow }
   description: Hours from start to end
   category: time
-  kind: code
   limit: 24
   prefer: lower
   implementation: metrics/lead-time.ts
 `;
-
-// PROJECT/.yok/wrappers/NAME-HASH.ts as an earlier yok named it: HASH from the metric's file alone.
-const fileOnlyWrapperOf = (root: string, name: string): string => {
-  const code = readFileSync(join(root, "metrics", `${name}.ts`));
-  const hash = createHash("sha256").update(code).digest("hex").slice(0, 12);
-  return join(root, ".yok", "wrappers", `${name}-${hash}.ts`);
-};
-
-describe("loadAudit wrappers", () => {
-  const leadTimeProject = (): string => {
-    const root = project();
-    write(root, "metrics/metrics.yaml", LEAD_TIME);
-    write(root, "metrics/lead-time.ts", "export const leadHours = () => 3;\n");
-    write(
-      root,
-      "audits/mine.yaml",
-      "name: mine\ntype: per-run\nworkflows: [task]\nmetrics: [lead-time, duration]\n",
-    );
-    return root;
-  };
-  const wrappersOf = async (root: string, ref = "audits/mine.yaml", yok = yokRoot()) => {
-    const loaded = await loadAudit(ref, root, yok);
-    if (!loaded.ok) throw new Error(loaded.error);
-    return loaded.value.wrappers;
-  };
-  const leadWrapperOf = async (root: string): Promise<string> => {
-    const wrapper = (await wrappersOf(root)).get("lead-time");
-    if (wrapper === undefined) throw new Error("lead-time has no wrapper");
-    return wrapper.path;
-  };
-
-  test("SC9728: project metric lead-time gets an unwritten wrapper .yok/wrappers/lead-time-HASH.ts, and yok's duration none", async () => {
-    const root = leadTimeProject();
-    const wrappers = await wrappersOf(root);
-    expect([...wrappers.keys()]).toEqual(["lead-time"]);
-    const wrapper = wrappers.get("lead-time");
-    expect(wrapper?.written).toBe(false);
-    expect(wrapper?.path).toStartWith(join(root, ".yok", "wrappers", "lead-time-"));
-    expect(wrapper?.path).toMatch(/-[0-9a-f]{12}\.ts$/);
-  });
-
-  test("SC9728: a wrapper named by lead-time.ts's hash alone, as before yok's contract was hashed in, is not reused", async () => {
-    const root = leadTimeProject();
-    const old = fileOnlyWrapperOf(root, "lead-time");
-    write(root, old.slice(root.length + 1), "export const measure = () => [];\n");
-
-    const wrapper = (await wrappersOf(root)).get("lead-time");
-    expect(wrapper?.path).not.toBe(old);
-    expect(wrapper?.written).toBe(false);
-  });
-
-  test("SC9728: a wrapper on disk is written, and an edit to lead-time.ts gives a new path not yet written", async () => {
-    const root = leadTimeProject();
-    const first = await leadWrapperOf(root);
-    write(root, first.slice(root.length + 1), "export const measure = () => [];\n");
-    expect((await wrappersOf(root)).get("lead-time")).toEqual({ path: first, written: true });
-
-    write(root, "metrics/lead-time.ts", "export const leadHours = () => 4;\n");
-    const second = (await wrappersOf(root)).get("lead-time");
-    expect(second?.path).not.toBe(first);
-    expect(second?.written).toBe(false);
-  });
-
-  test("SC9728: a project duration shadowing yok's gets a wrapper, and yok auditing itself wraps none", async () => {
-    const root = project();
-    write(root, "metrics/metrics.yaml", projectDuration(10));
-    write(root, "metrics/duration.ts", "export const measure = () => ({ value: 2 });");
-    expect([...(await wrappersOf(root, "standard")).keys()]).toEqual(["duration"]);
-    expect((await wrappersOf(YOK_REPO, "standard", YOK_REPO)).size).toBe(0);
-  });
-});
 
 describe("loadAudit", () => {
   test("SC5: an { id, limit } reference overrides the limit and keeps yok's absolute implementation", async () => {
@@ -252,11 +177,6 @@ describe("loadAudit", () => {
         write(yok, "metrics/metrics.yaml", METRICS.replace("stageName: qa", 'stageName: "*"')),
       null,
     ],
-    [
-      "a judgement metric",
-      (yok) => write(yok, "metrics/metrics.yaml", METRICS.replace("kind: code", "kind: judgement")),
-      "metric duration: judgement metrics are not supported yet",
-    ],
   ])("SC9703: %s", async (_label, edit, error) => {
     const yok = yokRoot();
     edit(yok);
@@ -271,6 +191,12 @@ describe("loadAudit", () => {
       STANDARD.replace("name: standard", "name: Standard Audit"),
       METRICS,
       "name",
+    ],
+    [
+      "a metric that still has kind:",
+      STANDARD,
+      METRICS.replace("  category: time\n", "  category: time\n  kind: code\n"),
+      'Unrecognized key: "kind"',
     ],
     [
       "a metric with the old scope.name field",
@@ -297,7 +223,7 @@ describe("loadAudit", () => {
       "name: release\nnodes:\n  - { id: build, type: agent, stage: .yok/stages/build-app, input: {} }\n",
     );
     const buildTime = (stage: string): string =>
-      `- name: build-time\n  scope: { type: stage, stageName: ${stage} }\n  description: Minutes the build took\n  category: time\n  kind: code\n  limit: 5\n  prefer: lower\n  implementation: metrics/build-time.ts\n`;
+      `- name: build-time\n  scope: { type: stage, stageName: ${stage} }\n  description: Minutes the build took\n  category: time\n  limit: 5\n  prefer: lower\n  implementation: metrics/build-time.ts\n`;
     write(root, "metrics/build-time.ts", "export const measure = () => ({ value: 1 });");
     write(
       root,
@@ -340,7 +266,6 @@ describe("loadAudit", () => {
     scope: { type: workflow }
     description: Hours from start to end
     category: time
-    kind: code
     limit: 24
     prefer: lower
     implementation: metrics/lead.ts
@@ -353,6 +278,33 @@ describe("loadAudit", () => {
       );
     },
   );
+
+  test.each<[string, string]>([
+    ["audits/mine.yaml", "name: mine\nmetrics: [duration\n"],
+    ["metrics/metrics.yaml", "- name: lead\n  scope: { type: workflow\n"],
+  ])("xhawk: %s that is not YAML is refused naming the file, not thrown", async (file, text) => {
+    const root = project();
+    write(root, "audits/mine.yaml", STANDARD);
+    write(root, file, text);
+    const loaded = await loadAudit("audits/mine.yaml", root, yokRoot());
+    expect(loaded.ok).toBe(false);
+    if (!loaded.ok) expect(loaded.error).toStartWith(join(root, file));
+  });
+
+  test("a project metric whose implementation is a shell script loads with its absolute path", async () => {
+    const root = project();
+    write(root, "metrics/metrics.yaml", LEAD_TIME.replace("lead-time.ts", "lead-time.sh"));
+    write(root, "metrics/lead-time.sh", "echo 3\n");
+    write(
+      root,
+      "audits/mine.yaml",
+      "name: mine\ntype: per-run\nworkflows: [task]\nmetrics: [lead-time]\n",
+    );
+    const loaded = await loadAudit("audits/mine.yaml", root, yokRoot());
+    expect(loaded.ok ? loaded.value.metrics.map((m) => m.implementation) : loaded.error).toEqual([
+      join(root, "metrics", "lead-time.sh"),
+    ]);
+  });
 
   test("SC9705: yok auditing itself loads its shipped standard audit and metrics", async () => {
     const loaded = await loadAudit("standard", YOK_REPO, YOK_REPO);
@@ -537,7 +489,6 @@ const metric = (name: string, scope: Metric["scope"], needs: Metric["needs"] = [
   needs,
   description: name,
   category: "time",
-  kind: "code",
   limit: 5,
   prefer: "lower",
   implementation: `/yok/metrics/${name}.ts`,
@@ -569,27 +520,33 @@ const LOADED: LoadedAudit = {
     metric("qa-cycles", { type: "stage", stageName: "qa", workflowLimit: [] }),
     metric("quick-only", { type: "workflow", workflowLimit: ["quick"] }),
   ],
-  wrappers: new Map(),
 };
 
 const BUILD = { yokRoot: "/yok", runDir: "/p/.yok/audit-x" };
 
 describe("buildAuditWorkflow", () => {
-  test("SC9: one exec node per fitting metric, the rest skipped with why, the run as the input default", () => {
+  test("SC9: one agent node per fitting metric, the rest skipped with why, the run as the input default", () => {
     const built = buildAuditWorkflow(LOADED, measured(["design", "qa"]), BUILD);
     expect(built?.workflow).toMatchObject({
       nodes: [
         { id: "audit-start" },
         {
           id: "duration",
-          type: "exec",
-          module: "/yok/metrics/duration.ts",
-          functionName: "measure",
-          input: { run: "{{ inputs.run }}", needs: {} },
+          type: "agent",
+          mode: "subagent",
+          input: {
+            name: "duration",
+            description: "duration",
+            limit: 5,
+            prefer: "lower",
+            implementation: "/yok/metrics/duration.ts",
+            run: "{{ inputs.run }}",
+            needs: {},
+          },
           output: { module: "/yok/metrics/schemas.ts", zodSchema: "metric.output.v1" },
           allowFailure: true,
         },
-        { id: "qa-cycles" },
+        { id: "qa-cycles", type: "agent" },
       ],
       inputs: { run: { default: measured(["design", "qa"]) } },
     });
@@ -598,6 +555,19 @@ describe("buildAuditWorkflow", () => {
     ]);
   });
 
+  test("a metric node's prompt has the agent run the implementation as it is and gives it the row shape", () => {
+    const nodes = z
+      .array(JsonObjectSchema)
+      .parse(buildAuditWorkflow(LOADED, measured(["design", "qa"]), BUILD)?.workflow.nodes);
+    const prompt = String(nodes.find((node) => node.id === "duration")?.prompt);
+    expect(prompt).toContain("input.implementation");
+    expect(prompt).toContain("as it is");
+    expect(prompt).toContain("metric.output.v1");
+    for (const field of ['"stage"', '"repo"', '"value"', '"reason"', '"skip"', '"details"']) {
+      expect(prompt).toContain(field);
+    }
+    expect(nodes.find((node) => node.id === "qa-cycles")?.prompt).toBe(prompt);
+  });
   test("SC9: without a qa pass qa-cycles is skipped, and with nothing fitting there is no workflow", () => {
     const built = buildAuditWorkflow(LOADED, measured(["design"]), BUILD);
     expect(built?.input.skipped).toContainEqual({
@@ -636,13 +606,12 @@ describe("buildAuditWorkflow", () => {
       notify: false,
     });
     expect(byId("duration")).toMatchObject({ dependsOn: ["audit-start"], input: { needs: {} } });
-    expect(byId("duration")).not.toHaveProperty("mode");
     expect(byId("qa-cycles")).toMatchObject({ dependsOn: ["audit-start"] });
     expect(byId("audit-workspace")).toMatchObject({ dependsOn: ["audit-start"] });
     for (const id of ["cov-a", "cov-b"]) {
       expect(byId(id)).toMatchObject({
+        type: "agent",
         input: { needs: { "audit-workspace": "{{ nodes.audit-workspace.output }}" } },
-        mode: "background",
         dependsOn: ["audit-workspace"],
       });
     }
@@ -717,119 +686,62 @@ describe("buildAuditWorkflow checkouts", () => {
 
 type Step = Readonly<{ type: string; nodeId?: string; node?: State["nodeRuns"][string] }>;
 
-describe("buildAuditWorkflow wrappers", () => {
-  const LEAD = "/p/.yok/wrappers/lead-time-0123456789ab.ts";
-  const CYCLE = "/p/.yok/wrappers/cycle-time-0123456789ab.ts";
-  const projectMetric = (name: string): Metric => ({
-    ...metric(name, { type: "workflow", workflowLimit: [] }),
-    description: `${name} in hours`,
-    implementation: `/p/metrics/${name}.ts`,
-  });
+describe("buildAuditWorkflow metric nodes", () => {
+  const shellMetric: Metric = {
+    ...metric("lead-time", { type: "workflow", workflowLimit: [] }),
+    description: "Hours from start to end",
+    implementation: "/p/metrics/lead-time.sh",
+  };
   const coverage = metric("coverage", { type: "workflow", workflowLimit: [] }, [
     { stage: "audit-workspace", input: {} },
   ]);
-  // duration, lead-time and cycle-time, with lead-time's and cycle-time's wrappers written or not
-  const nodesOf = (lead: boolean, cycle: boolean, extra: readonly Metric[] = []) => {
-    const loaded: LoadedAudit = {
-      ...LOADED,
-      metrics: [
-        metric("duration", { type: "stage", stageName: "*", workflowLimit: [] }),
-        projectMetric("lead-time"),
-        projectMetric("cycle-time"),
-        ...extra,
-      ],
-      wrappers: new Map([
-        ["lead-time", { path: LEAD, written: lead }],
-        ["cycle-time", { path: CYCLE, written: cycle }],
-      ]),
-    };
-    const nodes = buildAuditWorkflow(loaded, measured(["design"]), BUILD)?.workflow.nodes;
-    return z.array(JsonObjectSchema).parse(nodes);
-  };
-  const byId = (nodes: readonly JsonObject[], id: string) => nodes.find((node) => node.id === id);
-  const ids = (nodes: readonly JsonObject[]) => nodes.map((node) => node.id);
-  const entry = (name: string, wrapper: string) => ({
-    name,
-    description: `${name} in hours`,
-    limit: 5,
-    prefer: "lower",
-    implementation: `/p/metrics/${name}.ts`,
-    wrapper,
-    draft: wrapper.replace(/\.ts$/, ".audit-x.ts"),
-    artifact: `/p/.yok/audit-x/artifacts/wrappers/${name}-0123456789ab.ts`,
-  });
+  const nodesOf = (metrics: readonly Metric[]) =>
+    z
+      .array(JsonObjectSchema)
+      .parse(
+        buildAuditWorkflow({ ...LOADED, metrics }, measured(["design"]), BUILD)?.workflow.nodes,
+      );
 
-  test("SC9806: two missing wrappers get one wrap-metrics agent and one always-run install-wrappers, and both metrics wait on the install", () => {
-    const nodes = nodesOf(false, false, [coverage]);
-    expect(byId(nodes, "wrap-metrics")).toMatchObject({
+  test("a project shell-script metric is an agent node like yok's own, handed its script's path, and no wrap node is added", () => {
+    const nodes = nodesOf([
+      metric("duration", { type: "stage", stageName: "*", workflowLimit: [] }),
+      shellMetric,
+      coverage,
+    ]);
+    expect(nodes.map((node) => node.id)).toEqual([
+      "audit-start",
+      "audit-workspace",
+      "duration",
+      "lead-time",
+      "coverage",
+      "audit-cleanup",
+    ]);
+    expect(nodes.find((node) => node.id === "lead-time")).toMatchObject({
       type: "agent",
-      input: { metrics: [entry("lead-time", LEAD), entry("cycle-time", CYCLE)] },
-      dependsOn: ["audit-start"],
-      allowFailure: true,
-    });
-    expect(byId(nodes, "install-wrappers")).toMatchObject({
-      type: "exec",
-      runtime: "bun",
       input: {
-        moves: [
-          { from: entry("lead-time", LEAD).draft, to: LEAD },
-          { from: entry("cycle-time", CYCLE).draft, to: CYCLE },
-        ],
+        name: "lead-time",
+        description: "Hours from start to end",
+        implementation: "/p/metrics/lead-time.sh",
+        run: "{{ inputs.run }}",
+        needs: {},
       },
-      dependsOn: ["wrap-metrics"],
-      always: true,
+      output: { module: "/yok/metrics/schemas.ts", zodSchema: "metric.output.v1" },
+      dependsOn: ["audit-start"],
       allowFailure: true,
     });
-    expect(byId(nodes, "lead-time")).toMatchObject({
-      module: LEAD,
-      dependsOn: ["install-wrappers"],
-    });
-    expect(byId(nodes, "cycle-time")).toMatchObject({
-      module: CYCLE,
-      dependsOn: ["install-wrappers"],
-    });
-    expect(byId(nodes, "duration")).toMatchObject({
-      module: "/yok/metrics/duration.ts",
-      dependsOn: ["audit-start"],
-    });
-    expect(ids(nodes).filter((id) => id === "wrap-metrics")).toHaveLength(1);
-    expect(ids(nodes)).not.toContain("wrap-lead-time");
-    expect(ids(nodes)).not.toContain("install-lead-time");
-    expect(byId(nodes, "audit-cleanup")?.dependsOn).toEqual(
-      expect.arrayContaining(["wrap-metrics", "install-wrappers"]),
+    for (const node of nodes) expect(String(node.id)).not.toMatch(/wrap/);
+  });
+
+  test("the audit run's input judges each metric by name, limit and prefer, with no wrapper", () => {
+    const built = buildAuditWorkflow(
+      { ...LOADED, metrics: [shellMetric, coverage] },
+      measured(["design"]),
+      BUILD,
     );
-  });
-
-  test("SC9807: wrap-metrics lists only the missing wrapper, and the written one is called after audit-start", () => {
-    const nodes = nodesOf(true, false);
-    expect(byId(nodes, "wrap-metrics")?.input).toMatchObject({
-      metrics: [entry("cycle-time", CYCLE)],
-    });
-    expect(byId(nodes, "install-wrappers")?.input).toEqual({
-      moves: [{ from: entry("cycle-time", CYCLE).draft, to: CYCLE }],
-    });
-    expect(byId(nodes, "lead-time")).toMatchObject({ module: LEAD, dependsOn: ["audit-start"] });
-  });
-
-  test("SC9807: no missing wrapper adds neither wrap-metrics nor install-wrappers", () => {
-    const nodes = nodesOf(true, true);
-    expect(ids(nodes)).not.toContain("wrap-metrics");
-    expect(ids(nodes)).not.toContain("install-wrappers");
-    expect(byId(nodes, "lead-time")).toMatchObject({ module: LEAD, dependsOn: ["audit-start"] });
-    expect(byId(nodes, "cycle-time")).toMatchObject({ module: CYCLE, dependsOn: ["audit-start"] });
-  });
-
-  test("SC9732: the audit run's input gives lead-time its wrapper's path, and duration none", () => {
-    const loaded: LoadedAudit = {
-      ...LOADED,
-      metrics: [
-        metric("duration", { type: "workflow", workflowLimit: [] }),
-        projectMetric("lead-time"),
-      ],
-      wrappers: new Map([["lead-time", { path: LEAD, written: true }]]),
-    };
-    const metrics = buildAuditWorkflow(loaded, measured(["design"]), BUILD)?.input.metrics;
-    expect(metrics?.map((each) => each.wrapper)).toEqual([undefined, LEAD]);
+    expect(built?.input.metrics).toEqual([
+      { name: "lead-time", limit: 5, prefer: "lower" },
+      { name: "coverage", limit: 5, prefer: "lower", needs: ["audit-workspace"] },
+    ]);
   });
 });
 
@@ -845,7 +757,7 @@ const AUDIT_INPUT: AuditRunInput = {
 
 const metricNodeRun = (status: "completed" | "failed", output: unknown) => ({
   nodeRunId: "n1",
-  nodeType: "exec" as const,
+  nodeType: "agent" as const,
   status,
   startedAt: AT,
   completedAt: at(1),
@@ -894,6 +806,26 @@ describe("recordEvent", () => {
       ],
       "partial",
       [{ ...DURATION_ROW, value: null, status: "not_measured" }],
+    ],
+    [
+      "xhawk: a metric that returned no rows is not measured, not taken as never run",
+      {},
+      [
+        {
+          type: "workflow.node.completed",
+          nodeId: "duration",
+          node: metricNodeRun("completed", []),
+        },
+        WORKFLOW_DONE,
+      ],
+      "partial",
+      [
+        {
+          ...DURATION_ROW,
+          status: "not_measured",
+          reason: expect.stringContaining("is not metric.output.v1"),
+        },
+      ],
     ],
     [
       "a metric that never ran is backfilled as ended before it ran",
@@ -1028,22 +960,14 @@ describe("recordEvent", () => {
   });
 });
 
-describe("recordEvent wrappers", () => {
-  // A started audit run of lead-time through its wrapper, a file in a temp project unless
-  // unwritten, which ends NODE; others are node runs besides it, such as wrap-metrics.
-  const endLeadTime = async ({
-    type,
-    node,
-    needs = {},
-    others = {},
-    written = true,
-  }: {
-    type: string;
-    node: State["nodeRuns"][string];
-    needs?: State["nodeRuns"];
-    others?: State["nodeRuns"];
-    written?: boolean;
-  }) => {
+describe("recordEvent needed stages", () => {
+  // A started audit run whose coverage needs audit-workspace, which ended as WORKSPACE; then
+  // coverage's node ends as TYPE with NODE.
+  const endCoverage = async (
+    workspace: State["nodeRuns"][string],
+    type: string,
+    node: State["nodeRuns"][string],
+  ) => {
     const storage = memoryStorage();
     await storage.projects.add("repo", {
       path: "/abs/repo",
@@ -1051,118 +975,41 @@ describe("recordEvent wrappers", () => {
       addedAt: AT,
     });
     await seed(storage, "r-audit", "audit-run", "running");
-    const wrapper = join(project(), ".yok", "wrappers", "lead-time-0123456789ab.ts");
-    if (written) {
-      write(dirname(wrapper), "lead-time-0123456789ab.ts", "export const measure = () => [];\n");
-    }
-    const needed = Object.keys(needs);
-    const metrics = [
-      {
-        name: "lead-time",
-        limit: 24,
-        prefer: "lower",
-        wrapper,
-        ...(needed.length > 0 ? { needs: needed } : {}),
-      },
-    ];
+    const metrics = [{ name: "coverage", limit: 80, prefer: "higher", needs: ["audit-workspace"] }];
     const input = JsonObjectSchema.parse({ ...AUDIT_INPUT, metrics });
     const base: State = { ...stateOf("r-audit", "audit-run", "running"), input };
     await recordEvent(storage, base, "workflow.started");
-    const nodeRuns = { ...needs, ...others, "lead-time": node };
-    await recordEvent(storage, { ...base, nodeRuns }, type, "lead-time");
+    const nodeRuns = { "audit-workspace": workspace, coverage: node };
+    await recordEvent(storage, { ...base, nodeRuns }, type, "coverage");
     const audit = await storage.audits.findByRun("r-audit");
-    return { wrapper, rows: await storage.audits.listMetrics(audit?.id ?? "") };
+    return storage.audits.listMetrics(audit?.id ?? "");
   };
 
-  test("SC9732: lead-time failing through its wrapper removes the wrapper and its reason names it, so the next audit writes it again", async () => {
-    const { wrapper, rows } = await endLeadTime({
-      type: "workflow.node.failed",
-      node: metricNodeRun("failed", { message: "leadHours is not a function" }),
-    });
-    expect(existsSync(wrapper)).toBe(false);
-    expect(rows).toMatchObject([
-      {
-        metric: "lead-time",
-        status: "not_measured",
-        reason: `failed: leadHours is not a function; yok removed its wrapper ${wrapper}, so the next audit writes it again`,
-      },
-    ]);
-  });
-
-  test("SC9732: lead-time failing because its needed audit-workspace failed keeps its wrapper, and its reason blames the checkout alone", async () => {
-    const { wrapper, rows } = await endLeadTime({
-      type: "workflow.node.failed",
-      node: metricNodeRun("failed", {
+  test("xhawk: coverage failing after its needed audit-workspace failed keeps the checkout's reason, not its own", async () => {
+    const rows = await endCoverage(
+      metricNodeRun("failed", { message: "no folder /gone" }),
+      "workflow.node.failed",
+      metricNodeRun("failed", {
         message: 'nodes.audit-workspace.output: "audit-workspace" failed and has no output',
       }),
-      needs: { "audit-workspace": metricNodeRun("failed", { message: "no branch" }) },
-    });
-    expect(existsSync(wrapper)).toBe(true);
+    );
     expect(rows).toMatchObject([
       {
-        metric: "lead-time",
+        metric: "coverage",
         status: "not_measured",
-        reason: 'failed: nodes.audit-workspace.output: "audit-workspace" failed and has no output',
+        reason: "audit-workspace failed: no folder /gone",
       },
     ]);
   });
 
-  test("SC9732: lead-time measured through its wrapper keeps the wrapper", async () => {
-    const { wrapper } = await endLeadTime({
-      type: "workflow.node.completed",
-      node: metricNodeRun("completed", { value: 3 }),
-    });
-    expect(existsSync(wrapper)).toBe(true);
-  });
-
-  test.each<[string, State["nodeRuns"][string], string]>([
-    [
-      "failed",
-      metricNodeRun("failed", { message: "the agent timed out" }),
-      "wrap-metrics failed: the agent timed out",
-    ],
-    ["completed", metricNodeRun("completed", {}), "wrap-metrics wrote no draft for it"],
-  ])(
-    "SC9808: lead-time whose wrapper was never written, after wrap-metrics %s, is not measured and names the missing wrapper",
-    async (_label, wrap, how) => {
-      const { wrapper, rows } = await endLeadTime({
-        type: "workflow.node.failed",
-        node: metricNodeRun("failed", { message: "Cannot find module lead-time-0123456789ab.ts" }),
-        others: { "wrap-metrics": wrap },
-        written: false,
-      });
-      expect(rows).toEqual([
-        expect.objectContaining({
-          metric: "lead-time",
-          status: "not_measured",
-          reason: `its wrapper ${wrapper} was not written: ${how}`,
-        }),
-      ]);
-      expect(rows[0]?.reason).not.toContain("removed");
-    },
-  );
-
-  test("defects-4: lead-time whose wrapper vanished in an audit with no wrap-metrics step gives its own failure, not wrap-metrics", async () => {
-    const { rows } = await endLeadTime({
-      type: "workflow.node.failed",
-      node: metricNodeRun("failed", { message: "Cannot find module lead-time-0123456789ab.ts" }),
-      written: false,
-    });
-    expect(rows[0]?.reason).toStartWith("failed: Cannot find module lead-time-0123456789ab.ts");
-    expect(rows[0]?.reason).not.toContain("wrap-metrics");
-  });
-
-  test("testing-1: lead-time with no wrapper whose needed audit-workspace failed blames the checkout, not wrap-metrics", async () => {
-    const message = 'nodes.audit-workspace.output: "audit-workspace" failed and has no output';
-    const { rows } = await endLeadTime({
-      type: "workflow.node.failed",
-      node: metricNodeRun("failed", { message }),
-      needs: { "audit-workspace": metricNodeRun("failed", { message: "no branch" }) },
-      others: { "wrap-metrics": metricNodeRun("completed", {}) },
-      written: false,
-    });
+  test("coverage failing on its own after audit-workspace passed gives its own failure", async () => {
+    const rows = await endCoverage(
+      metricNodeRun("completed", { repos: [] }),
+      "workflow.node.failed",
+      metricNodeRun("failed", { message: "the output is not metric.output.v1" }),
+    );
     expect(rows).toMatchObject([
-      { metric: "lead-time", status: "not_measured", reason: `failed: ${message}` },
+      { metric: "coverage", reason: "failed: the output is not metric.output.v1" },
     ]);
   });
 });
