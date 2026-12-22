@@ -396,7 +396,9 @@ input.implementation is the absolute path of its code. Read the file to learn ho
 TypeScript module, a shell script, anything), then run it as it is, from the folder you are in,
 the project root. Run a .ts, .js or .mjs file with \`yok orchestrate script FILE\`, which loads
 yok's SDK for it, and anything else the way the file says, such as a shell script with sh.
-Change nothing in it and write no code around it. Hand it what it reads from
+Change nothing in it and write no code around it.
+Run it as a background task and wait for it to end: it may run as long as the project's tests.
+Hand it what it reads from
 input.runFile, the path of a JSON file holding the measured run (its workflow, start and end,
 each node's status and output, and every pass of every node), and input.needs, the outputs of
 the stages it needs, by node id. One that reads JSON on stdin takes
