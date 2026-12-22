@@ -39,7 +39,7 @@ The command runs that screen's layout test, which goes to each state and writes 
 }
 ```
 
-The test holds no expected numbers. XCUITest passes a variable to the test only with the prefix `TEST_RUNNER_`, so an iOS command sets `TEST_RUNNER_YOK_LAYOUT_OUT="$YOK_LAYOUT_OUT"`.
+The test holds no expected numbers. Before it saves a state it asserts something only that state shows: after a missed tap it would otherwise save the previous state under this one's name, and the script cannot tell. In a plain e2e run the variable is not set: the test still goes to each state, and saves nothing. XCUITest passes a variable to the test only with the prefix `TEST_RUNNER_`, so an iOS command sets `TEST_RUNNER_YOK_LAYOUT_OUT="$YOK_LAYOUT_OUT"`.
 
 ## Inputs and outputs
 
