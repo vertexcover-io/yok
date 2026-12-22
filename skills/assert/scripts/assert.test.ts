@@ -1,13 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigSchema, runDirOf } from "@yok/sdk";
 import { createState, withStorage } from "@yok/sdk/internal";
 import { ConstraintsSchema } from "../../constraints/scripts/constraints.ts";
-import { AssertOutputSchema, assertLayout, type Capture, compare } from "./assert.ts";
+import {
+  AssertOutputSchema,
+  assertLayout,
+  type Capture,
+  compare,
+  isCurrent,
+  measureLayout,
+} from "./assert.ts";
 
 const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 const file = {
@@ -107,7 +121,7 @@ describe("compare", () => {
 });
 
 describe("assertLayout", () => {
-  const setup = (command: string | null) => {
+  const setup = (command: string | null, layoutTestsBuild: string | null = null) => {
     const runDir = mkdtempSync(join(tmpdir(), "assert-"));
     mkdirSync(join(runDir, "artifacts"));
     const text = JSON.stringify(file);
@@ -117,12 +131,18 @@ describe("assertLayout", () => {
       environments: {
         default: "ios",
         entries: {
-          ios: { platform: "ios", app: "a", devices: ["iPhone SE", "Pro"], layoutTests: command },
+          ios: {
+            platform: "ios",
+            app: "a",
+            devices: ["iPhone SE", "Pro"],
+            layoutTests: command,
+            layoutTestsBuild,
+          },
         },
       },
     });
     const sha256 = createHash("sha256").update(text).digest("hex");
-    return { config, environment: "default", workspace: runDir, runDir, round: 1, sha256 };
+    return { config, environment: "default", workspace: runDir, runDir, name: "round-1", sha256 };
   };
   const save = (state: string): string =>
     `echo '${JSON.stringify({ screen, elements: good })}' > "$YOK_LAYOUT_OUT/${state}.json"`;
@@ -155,6 +175,60 @@ describe("assertLayout", () => {
 
   test("skips when the environment has no layoutTests command", async () => {
     expect(await assertLayout(setup(null))).toMatchObject({ status: "SKIPPED" });
+  });
+
+  test("builds once, then runs every device at the same time", async () => {
+    // Each device waits for the other to start, so this passes only when they overlap.
+    const meet = `touch "$PWD/{DEVICE}.on"; for i in $(seq 50); do [ -f "$PWD/iPhone SE.on" ] && [ -f "$PWD/Pro.on" ] && break; sleep 0.1; done; [ -f "$PWD/iPhone SE.on" ] && [ -f "$PWD/Pro.on" ]`;
+    const options = setup(
+      `${meet} && ${save("empty")} && ${save("tall")}`,
+      `echo "{DEVICE}" >> "$PWD/built.txt"`,
+    );
+    expect(await assertLayout(options)).toMatchObject({ status: "PASS" });
+    expect(readFileSync(join(options.runDir, "built.txt"), "utf8")).toBe("iPhone SE\n");
+  });
+
+  test("a test that saved nothing beside the others runs once more, alone", async () => {
+    const flaky = `if [ "{DEVICE}" = Pro ] && [ ! -f "$PWD/tried" ]; then touch "$PWD/tried"; exit 65; fi; ${save("empty")}; ${save("tall")}`;
+    expect(await assertLayout(setup(flaky, "true"))).toMatchObject({ status: "PASS" });
+  });
+
+  test("a test that saves nothing twice is a finding", async () => {
+    const options = setup(`echo "{DEVICE}" >> "$PWD/ran.txt"; exit 65`, "true");
+    expect(await assertLayout(options)).toMatchObject({ status: "FAIL" });
+    expect(readFileSync(join(options.runDir, "ran.txt"), "utf8").trim().split("\n")).toHaveLength(
+      4,
+    );
+  });
+
+  test("a build that fails is the reason for every state, and no test runs", async () => {
+    const options = setup(`touch "$PWD/ran"`, `echo "no such module"; exit 65`);
+    const output = await assertLayout(options);
+    expect(output.findings.map(({ id }) => id)).toEqual([
+      "Choose.reached-empty",
+      "Choose.reached-tall",
+    ]);
+    expect(output.findings[0]?.trigger).toContain("no such module");
+    expect(existsSync(join(options.runDir, "ran"))).toBe(false);
+  });
+
+  test("a report is current until the app's commit changes or its files are edited", async () => {
+    const options = setup(`${save("empty")}; ${save("tall")}`);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+        cwd: options.workspace,
+      });
+    writeFileSync(join(options.workspace, "app.txt"), "1");
+    git("init", "-q");
+    git("add", "app.txt");
+    git("commit", "-q", "-m", "one");
+    const report = await measureLayout(options);
+    if (report === null) throw new Error("the environment has a layoutTests command");
+    expect(await isCurrent(report, options)).toBe(true);
+    writeFileSync(join(options.workspace, "app.txt"), "2");
+    expect(await isCurrent(report, options)).toBe(false);
+    git("commit", "-q", "-am", "two");
+    expect(await isCurrent(report, options)).toBe(false);
   });
 
   test("refuses a constraints file that changed after its stage wrote it", async () => {

@@ -8,16 +8,16 @@ In the `task` workflow's `assert-loop`, after `implement` and before `code-revie
 
 ## What it does
 
-1. Runs the environment's `layoutTests` command once for each screen on each of its `devices`.
+1. Runs the environment's `layoutTestsBuild` command once, when it has one, then its `layoutTests` command for each screen on each of its `devices`. With a build command the devices run at the same time, and a test that saves nothing runs once more, alone, before it counts; without one each test builds for itself, so they take turns.
 2. Reads the positions each test saved, one file per state.
 3. Compares them with the rules, and checks by itself that every element stays between the screen's left and right edges and that every `steady` element keeps its size from state to state.
 4. Fails a state no test reached and an element no test found, so a missing check never passes.
 
-It does not see looks: colours, icons, outlines and a cropped picture are `qa`'s.
+It does not see looks: colours, icons, outlines and a cropped picture are `qa`'s, which takes these screenshots for its design check and runs the tests again when a later commit changed the app.
 
 ## Setting a project up
 
-Add a `layoutTests` step to the environment in `orchestrate.config.yaml`. `{DEVICE}` and `{SCREEN}` are filled in:
+Add a `layoutTests` step to the environment in `orchestrate.config.yaml`. `{DEVICE}` and `{SCREEN}` are filled in. `layoutTestsBuild` is optional and saves the most time: it builds the app and its tests once, and `layoutTests` then only runs them, without building:
 
 ```yaml
 environments:
@@ -27,10 +27,11 @@ environments:
       platform: ios
       app: com.example.app
       devices: ["iPhone 17 Pro", "iPhone SE (3rd generation)"]
+      layoutTestsBuild: scripts/layout-build.sh "{DEVICE}"
       layoutTests: scripts/layout-test.sh "{DEVICE}" "{SCREEN}"
 ```
 
-The command runs that screen's layout test, which goes to each state and writes `$YOK_LAYOUT_OUT/STATE.json`, in points:
+The command runs that screen's layout test, which goes to each state and writes `$YOK_LAYOUT_OUT/STATE.png`, the screenshot, and `$YOK_LAYOUT_OUT/STATE.json`, in points:
 
 ```json
 {
@@ -44,7 +45,7 @@ The test holds no expected numbers. Before it saves a state it asserts something
 ## Inputs and outputs
 
 - Reads: `constraints` (the constraints stage's output), `environment` and `round`.
-- Produces: `artifacts/layout/round-N/report.json`, with every measured position, and the output `{ status, report, findings }`. Each finding is a fix request naming the rule and what was measured on each device and state.
+- Produces: `artifacts/layout/round-N/report.json`, with every measured position and the commit it measured, and the output `{ status, report, findings }`. Each finding is a fix request naming the rule and what was measured on each device and state.
 
 ## Files
 

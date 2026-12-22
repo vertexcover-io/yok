@@ -1,5 +1,5 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
   type Config,
@@ -28,6 +28,7 @@ import {
 } from "../../constraints/scripts/constraints.ts";
 
 const STEP = "layoutTests";
+const BUILD_STEP = "layoutTestsBuild";
 const TIMEOUT_SECONDS = 2400;
 const LOG_TAIL_LINES = 15;
 // Points an element may reach past the screen's sides, or change between states, before it counts.
@@ -168,13 +169,18 @@ const unsteadyFailures = (
       }),
     );
 
+const REACHED = "reached-";
+
+// Whether a finding says a test did not show a state, rather than that a rule is broken.
+export const isUnreached = ({ id }: FixRequest): boolean => id.includes(`.${REACHED}`);
+
 const missingFailures = (screen: string, captures: readonly Capture[]): readonly Failure[] =>
   captures.flatMap((capture) =>
     "missing" in capture
       ? [
           {
             screen,
-            check: `reached-${capture.state}`,
+            check: `${REACHED}${capture.state}`,
             says: `the layout test shows the "${capture.state}" state and saves its positions`,
             hint: "Make the screen reach this state in its layout test, or fix what stops the test",
             where: capture.device,
@@ -237,12 +243,8 @@ export const AssertOutputSchema = z.discriminatedUnion("status", [
 export type AssertOutput = z.infer<typeof AssertOutputSchema>;
 export const schemas = { "assert.output.v1": AssertOutputSchema };
 
-type LayoutCommand = Readonly<{
-  command: string;
-  cwd: string;
-  timeoutSeconds: number;
-  devices: readonly string[];
-}>;
+type Command = Readonly<{ command: string; cwd: string; timeoutSeconds: number }>;
+type LayoutCommand = Command & Readonly<{ build: Command | null; devices: readonly string[] }>;
 
 // The environment's layoutTests step, or null when the project has none.
 export const findLayoutCommand = (
@@ -253,14 +255,18 @@ export const findLayoutCommand = (
   const { environments } = config;
   const name = environment === "default" ? environments?.default : environment;
   const entry = name === undefined ? undefined : environments?.entries[name];
-  const step = entry?.steps[STEP];
-  if (entry === undefined || !step) return null;
-  return {
-    command: step.command,
-    cwd: step.cwd === undefined ? workspace : join(workspace, step.cwd),
-    timeoutSeconds: step.timeoutSeconds ?? TIMEOUT_SECONDS,
-    devices: entry.devices ?? ["default"],
+  const readStep = (key: string): Command | null => {
+    const step = entry?.steps[key];
+    if (!step) return null;
+    return {
+      command: step.command,
+      cwd: step.cwd === undefined ? workspace : join(workspace, step.cwd),
+      timeoutSeconds: step.timeoutSeconds ?? TIMEOUT_SECONDS,
+    };
   };
+  const tests = readStep(STEP);
+  if (tests === null) return null;
+  return { ...tests, build: readStep(BUILD_STEP), devices: entry?.devices ?? ["default"] };
 };
 
 const readCapture = async (
@@ -277,27 +283,35 @@ const readCapture = async (
   return { ...at, positions: parsed.data };
 };
 
+// Runs a command to its end and keeps its output in LOG; null when it passed, else what went wrong.
+const runCommand = async (
+  { cwd, timeoutSeconds }: Command,
+  line: string,
+  log: string,
+  env: Readonly<Record<string, string>>,
+): Promise<string | null> => {
+  const run = await spawn("sh", ["-c", line], { cwd, timeoutMs: timeoutSeconds * 1000, env });
+  const output = `${run.stdout}\n${run.stderr}`.trim();
+  await writeFile(log, `$ ${line}\n${output}\n`);
+  if (run.code === 0 && run.stopped === null) return null;
+  const ended = run.stopped === "timeout" ? "timed out" : `exited ${run.code}`;
+  return `${ended}, see ${log}: ${output.split("\n").slice(-LOG_TAIL_LINES).join("\n")}`;
+};
+
 // Runs one screen's layout test on one device. The test writes STATE.json files into
-// $YOK_LAYOUT_OUT, emptied first so an earlier round's positions are never read as this one's.
+// $YOK_LAYOUT_OUT, emptied first so an earlier try's positions are never read as this one's.
 const captureScreen = async (
-  { command, cwd, timeoutSeconds }: LayoutCommand,
+  layout: LayoutCommand,
   device: string,
   { screen, states }: ScreenConstraints,
   out: string,
 ): Promise<readonly Capture[]> => {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
-  const line = command.replaceAll("{DEVICE}", device).replaceAll("{SCREEN}", screen);
-  const run = await spawn("sh", ["-c", line], {
-    cwd,
-    timeoutMs: timeoutSeconds * 1000,
-    env: { CI: "1", YOK_LAYOUT_OUT: out },
-  });
-  const log = join(out, "test.log");
-  await writeFile(log, `$ ${line}\n${run.stdout}\n${run.stderr}\n`);
-  const tail = `${run.stdout}\n${run.stderr}`.trim().split("\n").slice(-LOG_TAIL_LINES).join("\n");
-  const ended = run.stopped === "timeout" ? "timed out" : `exited ${run.code}`;
-  const failed = run.code === 0 ? null : `the layout test ${ended}, see ${log}: ${tail}`;
+  const line = layout.command.replaceAll("{DEVICE}", device).replaceAll("{SCREEN}", screen);
+  const env = { CI: "1", YOK_LAYOUT_OUT: out };
+  const problem = await runCommand(layout, line, join(out, "test.log"), env);
+  const failed = problem === null ? null : `the layout test ${problem}`;
   return Promise.all(
     Object.keys(states).map((state) =>
       readCapture(join(out, `${state}.json`), { device, screen, state }, failed),
@@ -305,66 +319,171 @@ const captureScreen = async (
   );
 };
 
-const toFolderName = (device: string): string =>
+export const toFolderName = (device: string): string =>
   device
     .toLowerCase()
     .replaceAll(/[^a-z0-9]+/g, "-")
     .replaceAll(/^-|-$/g, "");
 
-const captureAll = async (
+const captureDevice = async (
   layout: LayoutCommand,
+  device: string,
   { screens }: Constraints,
   out: string,
 ): Promise<readonly Capture[]> => {
   const captures: Capture[] = [];
-  // One at a time: devices share one build folder and the machine's cores.
-  for (const device of layout.devices) {
-    for (const screen of screens) {
-      const folder = join(out, toFolderName(device), screen.screen);
-      captures.push(...(await captureScreen(layout, device, screen, folder)));
-    }
+  for (const screen of screens) {
+    const folder = join(out, toFolderName(device), screen.screen);
+    captures.push(...(await captureScreen(layout, device, screen, folder)));
   }
   return captures;
 };
+
+// With a build step the tests only run what it built, so the devices go at once. Without one each
+// test builds for itself in the project's one build folder, so the devices take turns.
+const captureAll = async (
+  layout: LayoutCommand,
+  constraints: Constraints,
+  out: string,
+): Promise<readonly Capture[]> => {
+  const { build, devices } = layout;
+  if (build === null) {
+    const captures: Capture[] = [];
+    for (const device of devices) {
+      captures.push(...(await captureDevice(layout, device, constraints, out)));
+    }
+    return captures;
+  }
+  const line = build.command.replaceAll("{DEVICE}", devices[0] ?? "default");
+  await mkdir(out, { recursive: true });
+  const problem = await runCommand(build, line, join(out, "build.log"), { CI: "1" });
+  if (problem !== null) {
+    const missing = `the ${BUILD_STEP} command ${problem}`;
+    return devices.flatMap((device) =>
+      constraints.screens.flatMap(({ screen, states }) =>
+        Object.keys(states).map((state) => ({ device, screen, state, missing })),
+      ),
+    );
+  }
+  const perDevice = devices.map((device) => captureDevice(layout, device, constraints, out));
+  const captures = (await Promise.all(perDevice)).flat();
+  // A test that saved nothing may have lost its device to the load of the others, which is no fault
+  // of the app: it runs once more, alone, and that result stands.
+  const settled: Capture[] = [];
+  for (const device of devices) {
+    for (const constraint of constraints.screens) {
+      const { screen } = constraint;
+      const mine = captures.filter((one) => one.device === device && one.screen === screen);
+      const folder = join(out, toFolderName(device), screen);
+      const silent = mine.every((capture) => "missing" in capture);
+      settled.push(...(silent ? await captureScreen(layout, device, constraint, folder) : mine));
+    }
+  }
+  return settled;
+};
+
+// The commit the app is built from, or null when no commit describes it: uncommitted changes, or no
+// git repo.
+const readCommit = async (cwd: string): Promise<string | null> => {
+  const [head, changes] = await Promise.all([
+    spawn("git", ["rev-parse", "HEAD"], { cwd }),
+    spawn("git", ["status", "--porcelain", "--untracked-files=no"], { cwd }),
+  ]);
+  return head.code === 0 && changes.stdout.trim() === "" ? head.stdout.trim() : null;
+};
+
+// What one measurement of the app found. folder holds DEVICE/SCREEN/STATE.json, and STATE.png where
+// the test saves one.
+const CaptureSchema = z.union([
+  z.strictObject({
+    device: z.string(),
+    screen: z.string(),
+    state: z.string(),
+    positions: PositionsSchema,
+  }),
+  z.strictObject({
+    device: z.string(),
+    screen: z.string(),
+    state: z.string(),
+    missing: z.string(),
+  }),
+]);
+export const LayoutReportSchema = z.strictObject({
+  commit: z.string().nullable(),
+  sha256: NonEmptyStringSchema,
+  environment: NonEmptyStringSchema,
+  findings: z.array(FixRequestSchema),
+  captures: z.array(CaptureSchema),
+});
+export type LayoutReport = z.infer<typeof LayoutReportSchema>;
+
+export const layoutFolder = (name: string): string => join("artifacts", "layout", name);
 
 export type AssertOptions = Readonly<{
   config: Config;
   environment: string;
   workspace: string;
   runDir: string;
-  round: number;
+  // the folder under artifacts/layout/ the measurement goes in
+  name: string;
   sha256: string;
+  // the screens to measure, or every screen without it
+  screens?: readonly string[];
 }>;
 
 const skip = (reason: string): AssertOutput => ({ status: "SKIPPED", reason, findings: [] });
 
-export const assertLayout = async (options: AssertOptions): Promise<AssertOutput> => {
-  const { config, environment, workspace, runDir, round, sha256 } = options;
+// Measures every screen on every device and writes the report; null when the environment has no
+// layoutTests command.
+export const measureLayout = async (options: AssertOptions): Promise<LayoutReport | null> => {
+  const { config, environment, workspace, runDir, name, sha256 } = options;
   const layout = findLayoutCommand(config, environment, workspace);
-  if (layout === null) return skip(`the ${environment} environment has no ${STEP} command`);
+  if (layout === null) return null;
   const file = await readConstraints(join(runDir, CONSTRAINTS_PATH));
   if (!file.ok) throw new Error(file.error);
   if (file.value.sha256 !== sha256) {
     throw new Error(`${CONSTRAINTS_PATH} changed after the constraints stage wrote it: restore it`);
   }
-  const captures = await captureAll(
-    layout,
-    file.value.constraints,
-    join(runDir, "artifacts", "layout", `round-${round}`),
-  );
-  const findings = compare(file.value.constraints, captures);
-  const report = `artifacts/layout/round-${round}/report.json`;
-  await mkdir(dirname(join(runDir, report)), { recursive: true });
-  await writeFile(join(runDir, report), `${JSON.stringify({ findings, captures }, null, 2)}\n`);
+  const { screens } = file.value.constraints;
+  const constraints = {
+    screens: screens.filter(({ screen }) => options.screens?.includes(screen) ?? true),
+  };
+  const out = join(runDir, layoutFolder(name));
+  const commit = await readCommit(layout.cwd);
+  const captures = await captureAll(layout, constraints, out);
+  const findings = compare(constraints, captures);
+  const report = { commit, sha256, environment, findings: [...findings], captures: [...captures] };
+  await mkdir(out, { recursive: true });
+  await writeFile(join(out, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  return report;
+};
+
+// Whether a report measured the app as it stands now.
+export const isCurrent = async (
+  { commit, environment }: LayoutReport,
+  options: Pick<AssertOptions, "config" | "environment" | "workspace">,
+): Promise<boolean> => {
+  const layout = findLayoutCommand(options.config, options.environment, options.workspace);
+  if (layout === null || commit === null || environment !== options.environment) return false;
+  return commit === (await readCommit(layout.cwd));
+};
+
+export const assertLayout = async (options: AssertOptions): Promise<AssertOutput> => {
+  const measured = await measureLayout(options);
+  if (measured === null)
+    return skip(`the ${options.environment} environment has no ${STEP} command`);
+  const report = `${layoutFolder(options.name)}/report.json`;
+  const { findings } = measured;
   return findings.length === 0
     ? { status: "PASS", report, findings: [] }
-    : { status: "FAIL", report, findings: [...findings] };
+    : { status: "FAIL", report, findings };
 };
 
 const USAGE = `usage: assert.ts --round N [--sha256 HASH] [--environment NAME] [--run NAME | --run-id ID] [--dir DIR]
 
 Runs the environment's ${STEP} command for each screen of ${CONSTRAINTS_PATH} on each device, compares
-the positions the tests save with the file's rules, and prints the stage's output. HASH is the
+the positions the tests save with the file's rules, and prints the stage's output. With a
+${BUILD_STEP} command it builds once and runs the devices at the same time. HASH is the
 constraints stage's sha256; without it there is nothing to check. DIR is the workspace, else the run's own.
 `;
 
@@ -400,7 +519,7 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     environment: flags.environment,
     workspace,
     runDir: runDirOf(run.value.cwd, run.value.name),
-    round: round.data,
+    name: `round-${round.data}`,
     sha256,
   });
   console.log(JSON.stringify(output));
