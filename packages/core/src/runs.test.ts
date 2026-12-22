@@ -28,7 +28,7 @@ import {
   type WorkflowRun,
 } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
-import { appendRunEvent, memoryStorage, openStorage } from "@yok/sdk/internal";
+import { appendRunEvent, memoryStorage, migrateHome, openStorage } from "@yok/sdk/internal";
 import corePackage from "../package.json";
 import { agentAdapters, agentProvider } from "./agents/index.ts";
 import { currentTerminal } from "./agents/tmux.ts";
@@ -596,6 +596,7 @@ describe("the notifier at init", () => {
     // the notifier's detached runner inherits YOK_HOME and opens the same yok.db
     const home = tempDir();
     process.env.YOK_HOME = home;
+    migrateHome(home);
     return savedRun({ cwd, workflowPath }, openStorage(home));
   };
 

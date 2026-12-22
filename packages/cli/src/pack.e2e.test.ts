@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WorkflowRun } from "@yok/sdk";
-import { openStorage } from "@yok/sdk/internal";
+import { migrateHome, openStorage } from "@yok/sdk/internal";
 
 const CLI = join(import.meta.dir, "index.ts");
 
@@ -26,6 +26,7 @@ const setup = async () => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-pack-repo-")));
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
   const home = mkdtempSync(join(tmpdir(), "yok-pack-home-"));
+  migrateHome(home);
   const runDir = join(cwd, ".yok", "fix-login");
   mkdirSync(join(runDir, "artifacts", "design"), { recursive: true });
   writeFileSync(join(runDir, "state.json"), '{"status":"running"}');

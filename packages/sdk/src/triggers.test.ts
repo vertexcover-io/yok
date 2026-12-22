@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IStorage, ITriggerRepository } from "./repositories.ts";
-import { memoryStorage, openStorage } from "./storage.ts";
+import { memoryStorage, migrateHome, openStorage } from "./storage.ts";
 import type { Fire, Trigger, TriggerDraft } from "./triggers.ts";
 
 const addProjects = async (storage: IStorage): Promise<IStorage> => {
@@ -105,6 +105,7 @@ describe("storage.triggers", () => {
 
   test("SC506: two clashing saves started together on one yok.db through two connections leave one trigger and refuse the other", async () => {
     const home = mkdtempSync(join(tmpdir(), "yok-triggers-"));
+    migrateHome(home);
     const first = await addProjects(openStorage(home));
     const second = openStorage(home);
 

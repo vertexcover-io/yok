@@ -1,14 +1,32 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Comment } from "./comments.ts";
 import type { Event, JsonValue, NodeRun, Result, State } from "./contracts.ts";
-import { MIGRATIONS, openDatabase } from "./db.ts";
+import { MIGRATIONS, migrateDatabase, SESSION_MIGRATIONS, schemaOf } from "./db.ts";
 import type { Project, RunDraft } from "./registry.ts";
 import type { CommentAuthor, IStorage, StoredDraft } from "./repositories.ts";
-import { memoryStorage, openStorage } from "./storage.ts";
+import {
+  backupHome,
+  memoryStorage,
+  migrateHome,
+  migrateHomeWithBackup,
+  openSessionStore,
+  openSessionStoreReadOnly,
+  openStorage,
+  restoreHome,
+} from "./storage.ts";
 
 const TABLES = [
   "api_tokens",
@@ -36,6 +54,11 @@ const freshHome = (): string => {
 afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
+const migratedHome = (): string => {
+  const home = freshHome();
+  migrateHome(home);
+  return home;
+};
 
 const mode = (path: string): number => statSync(path).mode & 0o777;
 
@@ -75,8 +98,8 @@ const RITESH = {
 };
 
 describe("opening yok.db", () => {
-  test("SC107: a fresh home gets yok.db, -wal and -shm at mode 0600 in a 0700 home, WAL, foreign keys and all fourteen tables", async () => {
-    const home = freshHome();
+  test("SC107: a migrated home gets yok.db, -wal and -shm at mode 0600 in a 0700 home, WAL, foreign keys and all fourteen tables", async () => {
+    const home = migratedHome();
     const storage = openStorage(home);
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
@@ -92,8 +115,7 @@ describe("opening yok.db", () => {
   });
 
   test("SC108: reopening a yok.db whose three files another program made 0644 sets each back to 0600", async () => {
-    const home = freshHome();
-    await openStorage(home).close();
+    const home = migratedHome();
     const db = join(home, "yok.db");
     const first = openStorage(home);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) chmodSync(file, 0o644);
@@ -103,33 +125,33 @@ describe("opening yok.db", () => {
     await first.close();
   });
 
-  test("SC109: reopening a migrated home migrates nothing and keeps the saved user", async () => {
-    const home = freshHome();
+  test("SC109: migrating a migrated home again migrates nothing and keeps the saved user", async () => {
+    const home = migratedHome();
     const first = openStorage(home);
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
+    migrateHome(home);
     const second = openStorage(home);
     expect(readPragma(join(home, "yok.db"), "user_version")).toBe(6);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 7 is refused as written by a newer yok and left at 7", async () => {
-    const home = freshHome();
-    await openStorage(home).close();
+  test("SC110: a yok.db at user_version 7 is refused as newer than this yok and left at 7", async () => {
+    const home = migratedHome();
     const path = join(home, "yok.db");
     const raw = new Database(path);
     raw.run("PRAGMA user_version = 7");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 7); update yok",
+      "yok.db is at schema 7, newer than this yok's 6: update yok-dev: git pull",
     );
     expect(readPragma(path, "user_version")).toBe(7);
   });
 
-  test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
+  test("SC111: four processes migrating one fresh home at once all exit 0 and leave it migrated once", async () => {
     const home = freshHome();
-    const code = `const { openStorage } = await import(${JSON.stringify(STORAGE_TS)}); await openStorage(${JSON.stringify(home)}).close();`;
+    const code = `const { migrateHome } = await import(${JSON.stringify(STORAGE_TS)}); migrateHome(${JSON.stringify(home)});`;
     const procs = [1, 2, 3, 4].map(() => runBun(code));
     const exits = await Promise.all(procs.map((proc) => proc.exited));
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
@@ -176,7 +198,7 @@ describe("users", () => {
   });
 
   test("SC115: two processes signing in GitHub id 42 for the first time at once make one user", async () => {
-    const home = freshHome();
+    const home = migratedHome();
     storage = openStorage(home);
     const signIn = { id: 42, login: "asha", name: "Asha", email: "", token: "gho_x" };
     const code = `const { openStorage } = await import(${JSON.stringify(STORAGE_TS)}); const s = openStorage(${JSON.stringify(home)}); const [id] = await s.users.saveGitHubUser(${JSON.stringify(signIn)}); await s.close(); process.stdout.write(id);`;
@@ -547,7 +569,7 @@ describe("runs, events and projects", () => {
   });
 
   test("SC6: removing a run takes its artifact rows, and a trigger's fire keeps the run's name with no run id", async () => {
-    const home = freshHome();
+    const home = migratedHome();
     storage = openStorage(home);
     await seedRun(storage);
     const make: NodeRun = {
@@ -661,7 +683,7 @@ describe("runs, events and projects", () => {
   });
 
   test("SC213: a stored state's node-run artifacts, nested ones too, become one artifacts row each, once", async () => {
-    const home = freshHome();
+    const home = migratedHome();
     storage = openStorage(home);
     await seedRun(storage);
     const nodeRun = (
@@ -860,7 +882,7 @@ describe("comments", () => {
   });
 
   test("SC303: four processes each adding ten batches of two and answering c1 ten times on one yok.db keep comments c1 to c81 and all 40 answers on c1", async () => {
-    const home = freshHome();
+    const home = migratedHome();
     storage = openStorage(home);
     await seedRun(storage);
     await storage.comments.add("r-1", [wholeComment("first")], BY);
@@ -1178,7 +1200,7 @@ describe("artifact metadata", () => {
   test("migration 0004 adds metadata as null to every artifacts row and keeps the comments on them", async () => {
     const home = freshHome();
     mkdirSync(home, { recursive: true });
-    const before = openDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 4));
+    const before = migrateDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 4));
     before.run(
       "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('repo', '/abs/repo', 'cli', ?, ?)",
       [AT, AT],
@@ -1197,6 +1219,7 @@ describe("artifact metadata", () => {
     );
     before.close();
 
+    migrateHome(home);
     storage = openStorage(home);
 
     expect(await storage.artifacts.list("r1")).toEqual([
@@ -1211,7 +1234,7 @@ describe("artifact metadata", () => {
     const home = freshHome();
     mkdirSync(home, { recursive: true });
     const path = join(home, "yok.db");
-    const before = openDatabase(path, MIGRATIONS.slice(0, 5));
+    const before = migrateDatabase(path, MIGRATIONS.slice(0, 5));
     before.run(
       "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('repo', '/abs/repo', 'cli', ?, ?)",
       [AT, AT],
@@ -1237,6 +1260,7 @@ describe("artifact metadata", () => {
     insert("c2", "team", "sent");
     before.close();
 
+    migrateHome(home);
     storage = openStorage(home);
 
     expect(readPragma(path, "user_version")).toBe(6);
@@ -1265,7 +1289,7 @@ describe("comment places", () => {
   test("SC9405: migration 0003 keeps every comment, each on its file's newest artifacts row, gives every row an id, and keeps old events", async () => {
     const home = freshHome();
     mkdirSync(home, { recursive: true });
-    const before = openDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 3));
+    const before = migrateDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 3));
     const T1 = "2026-11-19T10:00:00.000Z";
     const T2 = "2026-11-19T11:00:00.000Z";
     const n1: NodeRun = {
@@ -1332,6 +1356,7 @@ describe("comment places", () => {
     oldEvent(2, "c2");
     before.close();
 
+    migrateHome(home);
     storage = openStorage(home);
     const comments = await storage.comments.list("r1");
     expect(
@@ -1447,5 +1472,203 @@ describe("comment places", () => {
       runState: "finished",
     });
     expect(replied.ok && replied.value.status).toBe("sent");
+  });
+});
+
+describe("migrating a home", () => {
+  const setUserVersion = (path: string, version: number): void => {
+    const db = new Database(path);
+    db.run(`PRAGMA user_version = ${version}`);
+    db.close();
+  };
+
+  test("SC9: sessions.db opens only at this yok's schema, for the writer and the read-only reader", async () => {
+    const opened = freshHome();
+    migrateHome(opened);
+    await openSessionStore(opened).close();
+    await openSessionStoreReadOnly(opened)?.close();
+
+    const newer = freshHome();
+    migrateHome(newer);
+    const path = join(newer, "sessions.db");
+    setUserVersion(path, SESSION_MIGRATIONS.length + 1);
+    const bytes = readFileSync(path);
+    const message = `sessions.db is at schema ${SESSION_MIGRATIONS.length + 1}, newer than this yok's ${SESSION_MIGRATIONS.length}`;
+    expect(() => openSessionStore(newer)).toThrow(message);
+    expect(() => openSessionStoreReadOnly(newer)).toThrow(message);
+    expect(readFileSync(path)).toEqual(bytes);
+
+    const deleted = freshHome();
+    migrateHome(deleted);
+    rmSync(join(deleted, "sessions.db"));
+    expect(() => openSessionStore(deleted)).toThrow("sessions.db is missing or empty");
+    expect(openSessionStoreReadOnly(deleted)).toBeNull();
+  });
+
+  const olderHome = (): string => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const before = migrateDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, -1));
+    before.run(
+      "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('repo', '/abs/repo', 'cli', ?, ?)",
+      [AT, AT],
+    );
+    before.run(
+      "INSERT INTO runs (id, project, name, workflow, workflow_path, inputs, sessions, state, last_event_seq, created_at, updated_at) VALUES ('r1', 'repo', 'one', 'feature', '/w.yaml', '{}', '[]', ?, 0, ?, ?)",
+      [JSON.stringify(state("r1", "one")), AT, AT],
+    );
+    before.close();
+    return home;
+  };
+
+  const runIdsIn = (path: string): readonly unknown[] => {
+    const db = new Database(path, { readonly: true });
+    try {
+      return db.query("SELECT id FROM runs").all();
+    } finally {
+      db.close();
+    }
+  };
+
+  test("SC10: (a) migrateHomeWithBackup brings an older home to this schema and keeps the old one in an owner-only yok.db.backup", async () => {
+    const home = olderHome();
+    migrateHomeWithBackup(home);
+    const path = join(home, "yok.db");
+    expect(schemaOf(path)).toBe(MIGRATIONS.length);
+    expect(schemaOf(join(home, "sessions.db"))).toBe(SESSION_MIGRATIONS.length);
+    const storage = openStorage(home);
+    expect((await storage.runs.findRun("r1"))?.name).toBe("one");
+    await storage.close();
+    expect(schemaOf(`${path}.backup`)).toBe(MIGRATIONS.length - 1);
+    expect(runIdsIn(`${path}.backup`)).toEqual([{ id: "r1" }]);
+    expect(mode(`${path}.backup`)).toBe(0o600);
+  });
+
+  test("an older home whose yok.db -wal and -shm another SQLite tool removed on close is backed up and migrated, not refused as unable to open", () => {
+    const home = olderHome();
+    const path = join(home, "yok.db");
+    for (const sidecar of [`${path}-wal`, `${path}-shm`]) rmSync(sidecar, { force: true });
+    migrateHomeWithBackup(home);
+    expect(schemaOf(path)).toBe(MIGRATIONS.length);
+    expect(schemaOf(`${path}.backup`)).toBe(MIGRATIONS.length - 1);
+    expect(runIdsIn(`${path}.backup`)).toEqual([{ id: "r1" }]);
+  });
+
+  test("SC10: (b) a migration that fails on sessions.db puts yok.db back at its old schema with its run", () => {
+    const home = olderHome();
+    const sessions = migrateDatabase(join(home, "sessions.db"), SESSION_MIGRATIONS);
+    sessions.run(`PRAGMA user_version = ${SESSION_MIGRATIONS.length + 1}`);
+    sessions.close();
+    expect(() => migrateHomeWithBackup(home)).toThrow("sessions.db is at schema");
+    const path = join(home, "yok.db");
+    expect(schemaOf(path)).toBe(MIGRATIONS.length - 1);
+    expect(runIdsIn(path)).toEqual([{ id: "r1" }]);
+  });
+
+  test("a home with sessions.db newer than this yok is refused before any backup is touched: the older yok.db.backup stays", () => {
+    const home = olderHome();
+    const sessions = migrateDatabase(join(home, "sessions.db"), SESSION_MIGRATIONS);
+    sessions.run(`PRAGMA user_version = ${SESSION_MIGRATIONS.length + 1}`);
+    sessions.close();
+    const backup = join(home, "yok.db.backup");
+    writeFileSync(backup, "the only older copy");
+
+    expect(() => migrateHomeWithBackup(home)).toThrow("newer than this yok");
+
+    expect(readFileSync(backup, "utf8")).toBe("the only older copy");
+    expect(schemaOf(join(home, "yok.db"))).toBe(MIGRATIONS.length - 1);
+  });
+
+  test("restoring puts back only the backups made this time, never a stale one beside a current file", () => {
+    const home = olderHome();
+    migrateDatabase(join(home, "sessions.db"), SESSION_MIGRATIONS).close();
+    const sessions = join(home, "sessions.db");
+    writeFileSync(`${sessions}.backup`, "a stale backup");
+    const before = readFileSync(sessions);
+
+    const backedUp = backupHome(home);
+    restoreHome(backedUp);
+
+    expect(backedUp).toEqual([join(home, "yok.db")]);
+    expect(readFileSync(sessions)).toEqual(before);
+    expect(schemaOf(join(home, "yok.db"))).toBe(MIGRATIONS.length - 1);
+  });
+
+  test("a failed sessions.db migration in a home with no yok.db leaves no yok.db behind: both files, or neither", () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const sessions = migrateDatabase(join(home, "sessions.db"), SESSION_MIGRATIONS.slice(0, 1));
+    // The next migration adds this column, so it fails.
+    sessions.run("ALTER TABLE `sessions` ADD `revision` integer DEFAULT 0 NOT NULL");
+    sessions.close();
+
+    expect(() => migrateHomeWithBackup(home)).toThrow("revision");
+
+    expect(existsSync(join(home, "yok.db"))).toBe(false);
+    expect(existsSync(join(home, "yok.db-wal"))).toBe(false);
+    expect(schemaOf(join(home, "sessions.db"))).toBe(1);
+  });
+
+  test("a yok.db the user deleted is not brought back from its stale backup when the migration fails", () => {
+    const home = olderHome();
+    const path = join(home, "yok.db");
+    migrateHomeWithBackup(home);
+    rmSync(path);
+    const sessions = join(home, "sessions.db");
+    rmSync(sessions);
+    const broken = migrateDatabase(sessions, SESSION_MIGRATIONS.slice(0, 1));
+    broken.run("ALTER TABLE `sessions` ADD `revision` integer DEFAULT 0 NOT NULL");
+    broken.close();
+
+    expect(() => migrateHomeWithBackup(home)).toThrow("revision");
+
+    expect(existsSync(path)).toBe(false);
+    expect(runIdsIn(`${path}.backup`)).toEqual([{ id: "r1" }]);
+  });
+
+  test("the backup is owner-only from the moment it exists, not only after the copy", async () => {
+    const home = olderHome();
+    const db = new Database(join(home, "yok.db"));
+    db.run("CREATE TABLE padding (blob BLOB)");
+    for (let i = 0; i < 400; i++) db.run("INSERT INTO padding VALUES (randomblob(65536))");
+    db.close();
+    const backup = join(home, "yok.db.backup");
+    const done = join(home, "done");
+    // Records every mode the backup has while it is being written.
+    const watcher = Bun.spawn(
+      [
+        "bun",
+        "-e",
+        `const { statSync, existsSync } = require("node:fs"); const seen = new Set();
+         while (!existsSync(${JSON.stringify(done)})) {
+           const mode = statSync(${JSON.stringify(backup)}, { throwIfNoEntry: false })?.mode;
+           if (mode !== undefined) seen.add((mode & 0o777).toString(8));
+         }
+         console.log([...seen].join(","));`,
+      ],
+      { stdout: "pipe" },
+    );
+    await Bun.sleep(300);
+    const umask = process.umask(0o022);
+    try {
+      backupHome(home);
+    } finally {
+      process.umask(umask);
+      writeFileSync(done, "");
+    }
+    const seen = (await new Response(watcher.stdout).text()).trim();
+
+    expect(seen).toBe("600");
+  });
+
+  test("migrating a home already at this schema again keeps the backup of the schema before it", () => {
+    const home = olderHome();
+    const backup = join(home, "yok.db.backup");
+    migrateHomeWithBackup(home);
+
+    migrateHomeWithBackup(home);
+
+    expect(schemaOf(backup)).toBe(MIGRATIONS.length - 1);
+    expect(runIdsIn(backup)).toEqual([{ id: "r1" }]);
   });
 });

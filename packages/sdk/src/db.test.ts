@@ -1,7 +1,24 @@
-import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkSqliteVersion, MIGRATIONS, openDatabase, SESSION_MIGRATIONS } from "./db.ts";
+import {
+  checkSqliteVersion,
+  MIGRATIONS,
+  migrateDatabase,
+  openDatabase,
+  SESSION_MIGRATIONS,
+  schemaProblem,
+} from "./db.ts";
 
 describe("checkSqliteVersion", () => {
   test("SC101: 3.37.2 is refused with Update macOS. on darwin and Update yok. on linux; 3.38.0, 3.43.2 and 3.100.0 pass", () => {
@@ -43,7 +60,7 @@ describe("migrations", () => {
 
 describe("schema checks", () => {
   const seeded = () => {
-    const db = openDatabase(":memory:");
+    const db = migrateDatabase(":memory:");
     const at = "2026-11-19T00:00:00.000Z";
     db.run(
       "INSERT INTO users (id, name, email, created_at, updated_at) VALUES ('u_1', 'R', '', ?, ?)",
@@ -110,5 +127,150 @@ describe("schema checks", () => {
       { audit_run_id: "a-1" },
     ]);
     db.close();
+  });
+});
+
+const folders: string[] = [];
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+const setUserVersion = (path: string, version: number): void => {
+  const db = new Database(path);
+  db.run(`PRAGMA user_version = ${version}`);
+  db.close();
+};
+
+const N = MIGRATIONS.length;
+const FIX = "Stop the server (yok-dev server stop), then run: bun run db:migrate";
+
+describe("openDatabase", () => {
+  const prepare = (make: (path: string) => void): string => {
+    const folder = mkdtempSync(join(tmpdir(), "yok-db-"));
+    folders.push(folder);
+    const path = join(folder, "yok.db");
+    make(path);
+    return path;
+  };
+
+  test("opening waits for another process opening and closing the same db instead of failing as locked", async () => {
+    const path = prepare((at) => migrateDatabase(at).close());
+    const stop = `${path}.stop`;
+    const churn = Bun.spawn(
+      [
+        "bun",
+        "-e",
+        `const { existsSync } = require("node:fs");
+         const { openDatabase } = require(${JSON.stringify(join(import.meta.dir, "db.ts"))});
+         while (!existsSync(${JSON.stringify(stop)})) openDatabase(${JSON.stringify(path)}).close();`,
+      ],
+      { stdout: "ignore", stderr: "pipe" },
+    );
+    await Bun.sleep(300);
+    const failures: string[] = [];
+    try {
+      for (let i = 0; i < 2000; i++) {
+        try {
+          openDatabase(path).close();
+        } catch (error) {
+          failures.push(String(error));
+        }
+      }
+    } finally {
+      writeFileSync(stop, "");
+    }
+    await churn.exited;
+
+    expect(failures.slice(0, 1)).toEqual([]);
+    expect(failures.length).toBe(0);
+  });
+
+  test("SC7: (a) a db migrateDatabase made opens with its tables readable", () => {
+    const path = prepare((at) => migrateDatabase(at).close());
+    const db = openDatabase(path);
+    expect(db.query("SELECT count(*) AS runs FROM runs").get()).toEqual({ runs: 0 });
+    db.close();
+  });
+
+  test("a db whose -wal and -shm another SQLite tool removed on close opens at this schema, and one migration behind still gets the fix, not 'unable to open database file'", () => {
+    const withoutSidecars = (migrations: readonly string[]) =>
+      prepare((at) => {
+        migrateDatabase(at, migrations).close();
+        for (const sidecar of [`${at}-wal`, `${at}-shm`]) rmSync(sidecar, { force: true });
+      });
+    const current = withoutSidecars(MIGRATIONS);
+    const db = openDatabase(current);
+    expect(db.query("SELECT count(*) AS runs FROM runs").get()).toEqual({ runs: 0 });
+    db.close();
+
+    const older = withoutSidecars(MIGRATIONS.slice(0, -1));
+    const before = readFileSync(older);
+    expect(() => openDatabase(older)).toThrow(
+      `yok.db is at schema ${N - 1}; this yok needs ${N}. ${FIX}`,
+    );
+    expect(readFileSync(older)).toEqual(before);
+  });
+
+  test("SC7: (b)-(f) a missing, empty, unmigrated, older or newer yok.db throws the fix and is left byte for byte as it was", () => {
+    const missing = `yok.db is missing or empty; this yok needs schema ${N}. ${FIX}`;
+    const cases = [
+      { name: "(b) missing", make: () => undefined, error: missing },
+      { name: "(c) zero bytes", make: (at: string) => writeFileSync(at, ""), error: missing },
+      { name: "(d) user_version 0", make: (at: string) => setUserVersion(at, 0), error: missing },
+      {
+        name: "(e) one migration behind",
+        make: (at: string) => migrateDatabase(at, MIGRATIONS.slice(0, -1)).close(),
+        error: `yok.db is at schema ${N - 1}; this yok needs ${N}. ${FIX}`,
+      },
+      {
+        name: "(f) one past the known count",
+        make: (at: string) => setUserVersion(at, N + 1),
+        error: `yok.db is at schema ${N + 1}, newer than this yok's ${N}: update yok-dev: git pull`,
+      },
+    ];
+    const snapshot = (path: string) =>
+      existsSync(path) ? { bytes: readFileSync(path), mode: statSync(path).mode } : null;
+    const outcomes = cases.map(({ name, make }) => {
+      const path = prepare(make);
+      const before = snapshot(path);
+      const error = (() => {
+        try {
+          openDatabase(path).close();
+          return "opened";
+        } catch (thrown) {
+          return thrown instanceof Error ? thrown.message : String(thrown);
+        }
+      })();
+      return {
+        name,
+        error,
+        unchanged: Bun.deepEquals(snapshot(path), before),
+        exists: existsSync(path),
+      };
+    });
+    expect(outcomes).toEqual(
+      cases.map(({ name, error }) => ({
+        name,
+        error,
+        unchanged: true,
+        exists: name !== "(b) missing",
+      })),
+    );
+  });
+});
+
+describe("schemaProblem", () => {
+  test("SC8: the compiled binary's messages name yok server stop, yok update and update yok", () => {
+    const fix = "Stop the server (yok server stop), then run: yok update";
+    expect(schemaProblem("yok.db", 0, 7, true)).toBe(
+      `yok.db is missing or empty; this yok needs schema 7. ${fix}`,
+    );
+    expect(schemaProblem("yok.db", 6, 7, true)).toBe(
+      `yok.db is at schema 6; this yok needs 7. ${fix}`,
+    );
+    expect(schemaProblem("yok.db", 8, 7, true)).toBe(
+      "yok.db is at schema 8, newer than this yok's 7: update yok",
+    );
+    expect(schemaProblem("yok.db", 7, 7, true)).toBeNull();
   });
 });

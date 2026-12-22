@@ -1,9 +1,10 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type JsonValue, runDirOf, type SavedPolicies, type WorkflowRun } from "@yok/sdk";
-import { appendRunEvent, withStorage } from "@yok/sdk/internal";
+import { appendRunEvent, MIGRATIONS, withStorage } from "@yok/sdk/internal";
 import {
   type Env,
   eventsOf,
@@ -153,6 +154,26 @@ nodes:
     writeFileSync(join(run.home, "yok.db"), "corrupt");
 
     expect(stop(run)).toMatchObject({ code: 0, stdout: "" });
+  });
+
+  test("SC12: against a yok.db one schema behind, the stop hook lets the turn end, next fails with the fix, and the db's bytes stay as they were", async () => {
+    const run = await openNodeRun();
+    const path = join(run.home, "yok.db");
+    const db = new Database(path);
+    db.run(`PRAGMA user_version = ${MIGRATIONS.length - 1}`);
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+    const before = readFileSync(path);
+
+    const stopped = stop(run);
+    const next = orchestrate(run.repo, run.home, ["next", "--run", "feat-x"], RUN_ENV);
+
+    expect(stopped).toMatchObject({ code: 0, stdout: "" });
+    expect(next.code).not.toBe(0);
+    expect(next.stderr).toContain(
+      `yok.db is at schema ${MIGRATIONS.length - 1}; this yok needs ${MIGRATIONS.length}`,
+    );
+    expect(readFileSync(path)).toEqual(before);
   });
 
   describe("orchestrate await-approval", () => {
