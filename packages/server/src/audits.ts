@@ -83,13 +83,50 @@ export const startAudit = async (
   };
 };
 
+type NotFound = Readonly<{ status: 400 | 404; message: string }>;
+
+const notFound = (status: NotFound["status"], message: string): Result<never, NotFound> => ({
+  ok: false,
+  error: { status, message },
+});
+
+// The run RUN names: by its id, else by its name in PROJECT, else by a name only one project has.
+const findMeasured = async (
+  storage: RunDeps["storage"],
+  run: string,
+  project: string | undefined,
+): Promise<Result<WorkflowRun, NotFound>> => {
+  const byId = await storage.runs.findRun(run);
+  if (byId !== undefined) return { ok: true, value: byId };
+  const named = await storage.runs.findRunsByName(run);
+  if (project !== undefined) {
+    const own = named.find((candidate) => candidate.project === project);
+    return own === undefined
+      ? notFound(404, `no run ${run} in project ${project}`)
+      : { ok: true, value: own };
+  }
+  const projects = [...new Set(named.map((candidate) => candidate.project))];
+  if (projects.length > 1) {
+    const listed = projects.toSorted().join(", ");
+    return notFound(
+      400,
+      `run ${run} is in more than one project (${listed}); name the project or the run's id`,
+    );
+  }
+  const [only] = named;
+  return only === undefined ? notFound(404, `no run ${run}`) : { ok: true, value: only };
+};
+
 // Mounted at /audits by app.ts.
 export const auditRoutes = (deps: RunDeps & GitDeps) =>
   new Hono<{ Variables: Vars }>().post("/runs", jsonBody(StartAuditBodySchema), async (c) => {
-    const { run, audit } = c.req.valid("json");
-    const measured =
-      (await deps.storage.runs.findRun(run)) ?? (await deps.storage.runs.findRunsByName(run))[0];
-    if (measured === undefined) return errorResponse(c, 404, "not-found", `no run ${run}`);
+    const { run, project, audit } = c.req.valid("json");
+    const found = await findMeasured(deps.storage, run, project);
+    if (!found.ok) {
+      const { status, message } = found.error;
+      return errorResponse(c, status, status === 404 ? "not-found" : "bad-request", message);
+    }
+    const measured = found.value;
     if (measured.source === "audit") {
       return errorResponse(
         c,

@@ -1,5 +1,7 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkSqliteVersion, MIGRATIONS, openDatabase, SESSION_MIGRATIONS } from "./db.ts";
 
@@ -38,6 +40,53 @@ describe("migrations", () => {
     expect(SESSION_MIGRATIONS).toEqual(
       files.map((file) => readFileSync(join(folder, file), "utf8")),
     );
+  });
+});
+
+describe("upgrades", () => {
+  test("xhawk: a schema-4 database holding old audit rows opens, with its audit tables emptied into the new shape", () => {
+    const dir = mkdtempSync(join(tmpdir(), "yok-db-"));
+    const file = join(dir, "yok.db");
+    try {
+      const old = new Database(file);
+      for (const migration of MIGRATIONS.slice(0, 4)) {
+        for (const statement of migration.split("--> statement-breakpoint")) {
+          if (statement.trim() !== "") old.run(statement);
+        }
+      }
+      old.run("PRAGMA user_version = 4");
+      old.run(
+        "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('web', '/w', 'cli', 'x', 'x')",
+      );
+      old.run(
+        "INSERT INTO runs (id, project, workflow, workflow_path, inputs, sessions, created_at, updated_at) VALUES ('r-1', 'web', 'task', '/w/task.yaml', '{}', '[]', 'x', 'x')",
+      );
+      old.run(
+        "INSERT INTO audit_runs (id, run_id, project, audit, period_start, period_end, commits, status, created_at, updated_at) VALUES ('a-1', 'r-1', 'web', 'test', 's', 'e', '{}', 'running', 'x', 'x')",
+      );
+      old.run(
+        "INSERT INTO audit_metrics (audit_run_id, repo, metric, scope, status, how, updated_at) VALUES ('a-1', 'web', 'coverage', '', 'measured', '{}', 'x')",
+      );
+      old.close();
+
+      const db = openDatabase(file);
+      expect(db.query("SELECT count(*) AS n FROM audit_runs").get()).toEqual({ n: 0 });
+      expect(db.query("SELECT count(*) AS n FROM audit_metrics").get()).toEqual({ n: 0 });
+      const columns = (table: string) =>
+        db
+          .query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${table}')`)
+          .all()
+          .map((column) => column.name);
+      expect(columns("audit_runs")).toContain("for_run");
+      expect(columns("audit_metrics")).toEqual(expect.arrayContaining(["id", "workflow", "stage"]));
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("xhawk: migration 0005 copies no column out of the schema-4 audit tables, which lack the new ones", () => {
+    expect(MIGRATIONS[5]).not.toMatch(/INSERT INTO `__new_audit/);
   });
 });
 

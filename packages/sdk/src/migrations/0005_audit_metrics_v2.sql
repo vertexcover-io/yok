@@ -19,7 +19,6 @@ CREATE TABLE `__new_audit_metrics` (
 	CONSTRAINT "audit_metrics_details_json" CHECK(json_valid("details"))
 );
 --> statement-breakpoint
-INSERT INTO `__new_audit_metrics`("id", "audit_run_id", "repo", "metric", "workflow", "stage", "value", "status", "reason", "details", "created_at") SELECT "id", "audit_run_id", "repo", "metric", "workflow", "stage", "value", "status", "reason", "details", "created_at" FROM `audit_metrics`;--> statement-breakpoint
 DROP TABLE `audit_metrics`;--> statement-breakpoint
 ALTER TABLE `__new_audit_metrics` RENAME TO `audit_metrics`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
@@ -39,7 +38,6 @@ CREATE TABLE `__new_audit_runs` (
 	FOREIGN KEY (`project`) REFERENCES `projects`(`name`) ON UPDATE no action ON DELETE restrict
 );
 --> statement-breakpoint
-INSERT INTO `__new_audit_runs`("id", "run_id", "project", "audit", "for_run", "period_start", "period_end", "status", "created_at", "updated_at") SELECT "id", "run_id", "project", "audit", "for_run", "period_start", "period_end", "status", "created_at", "updated_at" FROM `audit_runs`;--> statement-breakpoint
 DROP TABLE `audit_runs`;--> statement-breakpoint
 ALTER TABLE `__new_audit_runs` RENAME TO `audit_runs`;--> statement-breakpoint
 CREATE UNIQUE INDEX `audit_runs_run_id_unique` ON `audit_runs` (`run_id`);--> statement-breakpoint

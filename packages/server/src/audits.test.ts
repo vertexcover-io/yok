@@ -146,7 +146,6 @@ describe("POST /audits/runs", () => {
       const { app, storage, cwd } = await setup();
 
       const res = await post(app, { run: ref, audit: STANDARD });
-
       expect(res.status).toBe(201);
       const body = (await res.json()) as { runId: string; name: string; view: string };
       expect(body.name).toMatch(/^standard-feat-x-\d{8}-\d{6}$/);
@@ -205,6 +204,55 @@ describe("POST /audits/runs", () => {
     for (const dir of taken) {
       expect(readFileSync(join(dir, "workflow.yaml"), "utf8")).toBe("the other run's\n");
     }
+  });
+
+  // A second project, other, with its own newer run named feat-x.
+  const otherFeatX = async (storage: IStorage) => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-audit-other-")));
+    const state: State = {
+      ...seedState(cwd, {}),
+      runId: "r-202",
+      runName: "feat-x",
+      workflow: { name: "task", path: "workflow.yaml" },
+      startedAt: at(20),
+      status: "completed",
+      completedAt: at(30),
+    };
+    await seedRun(storage, run(cwd, { id: "r-202", project: "other", createdAt: at(20) }), state);
+  };
+
+  test("xhawk: a run name is looked up in the project the start names, not the newest run of that name anywhere", async () => {
+    const { app, storage } = await setup();
+    await otherFeatX(storage);
+
+    const res = await post(app, { run: "feat-x", project: "demo", audit: STANDARD });
+
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { runId: string };
+    expect((await storage.runs.findRun(body.runId))?.inputs).toMatchObject({ forRun: "r-101" });
+  });
+
+  test("xhawk: a run name two projects share, with no project named, is refused asking for one", async () => {
+    const { app, storage } = await setup();
+    await otherFeatX(storage);
+
+    const res = await post(app, { run: "feat-x", audit: STANDARD });
+
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toBe(
+      "run feat-x is in more than one project (demo, other); name the project or the run's id",
+    );
+  });
+
+  test("xhawk: a run name the named project lacks is 404 naming both", async () => {
+    const { app, storage } = await setup();
+    await otherFeatX(storage);
+    await storage.projects.add("empty", { path: "/e", addedBy: { channel: "cli" }, addedAt: AT });
+
+    const res = await post(app, { run: "feat-x", project: "empty", audit: STANDARD });
+
+    expect(res.status).toBe(404);
+    expect(await errorOf(res)).toBe("no run feat-x in project empty");
   });
 
   test("SC12: an unknown run is 404 naming it", async () => {
