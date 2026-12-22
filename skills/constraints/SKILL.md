@@ -76,9 +76,10 @@ screens:
         rule: "choose_mockup_plus.left - choose_mockup_logo_slot.right = choose_mockup_mockup_slot.left - choose_mockup_plus.right"
 ```
 
-- **States.** List each state a frame draws. For an element filled at runtime (a picture, a name, a
-  list), also list it empty, with a tall picture and with a wide one, or with long text, whichever
-  can happen. `frame` is `null` where no frame draws the state.
+- **States.** List each state a frame draws, with `frame` exactly as the plan's `File` cell names it
+  (`design/…`): qa takes that frame's screenshot from the state's test. For an element filled at
+  runtime (a picture, a name, a list), also list it empty, with a tall picture and with a wide one,
+  or with long text, whichever can happen. `frame` is `null` where no frame draws the state.
 - **Elements.** The key is the name a test finds the element by: the accessibility identifier or
   test id the plan gives it, else one you choose in the project's style, which implement then uses.
   `layout` says in words what it is attached to and what gives way when there is less room or more.

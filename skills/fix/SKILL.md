@@ -89,7 +89,12 @@ sub-agents below start from here, since a sub-agent cannot start one.
   are the ones the `hint`'s closing `Must hold on:` list names: every device qa's walk checked. A
   browser walk has no such list and one surface, the browser. After its commit, bring the stack up
   again on each device, as the qa skill's `stack-up` reference says, claiming simulators as the
-  project's qa extension says. Then for each frame the item names:
+  project's qa extension says. Shoot the frames with the layout tests first:
+  `yok orchestrate skill run qa.layout-shots --run RUN --name fix-ROUND --frame design/FILE --dir .yok/RUN/artifacts/fixes/SOURCE-ROUND`,
+  with one `--frame` for each frame the items name. It shoots and pairs them on every device; steps 1
+  and 2 are for the frames in its `left`, or for all of them when it prints `SKIPPED`. A rule in its
+  `broken` that qa's `design-check.json` does not list under `layout` is one this fix broke. Then for
+  each frame the item names:
   1. On each device, reach the state the frame draws: replay the capture script qa saved for it,
      `.yok/RUN/qa/routes/DEVICE/FRAME.json`, where DEVICE is the device's folder name and FRAME is
      the frame file's name without its folder and extension; without one, follow the frame's
@@ -116,14 +121,15 @@ sub-agents below start from here, since a sub-agent cannot start one.
   revert its commits as step 3 does. Items on one frame share one
   shoot and one review, taken after the last of them; another state of the same screen is another
   frame, with its own. Every other item is unchanged by this.
-- **An `assert` item is a layout rule the running app breaks**, and its `trigger` gives what was
-  measured on each device and state. The project's layout test is its failing test: write no other.
-  Change the app only, never `constraints.yaml`, its copy beside the tests, or what the layout test
-  records; for a state the test did not reach, fix the screen or the test's steps to it. Build the
-  relation the `hint` names so it holds on every device. Run the environment's `layoutTests` command,
-  with `YOK_LAYOUT_OUT` set to a scratch folder, on one device the `trigger` names, and close the
-  item when the positions there satisfy the rule; the assert stage then measures every device. A rule
-  that contradicts its frame is `left`, with what the frame shows as the reason.
+- **An `assert` item, or a `qa` item whose `id` opens `layout-`, is a layout rule the running app
+  breaks**, and its `trigger` gives what was measured on each device and state. The project's layout
+  test is its failing test: write no other. Change the app only, never `constraints.yaml`, its copy
+  beside the tests, or what the layout test records; for a state the test did not reach, fix the
+  screen or the test's steps to it. Build the relation the `hint` names so it holds on every device.
+  Run the environment's `layoutTestsBuild` command when it has one, then its `layoutTests` command,
+  with `YOK_LAYOUT_OUT` set to a scratch folder, on one device the `trigger` names, and close the item
+  when the positions there satisfy the rule; assert or qa then measures every device. A rule that
+  contradicts its frame is `left`, with what the frame shows as the reason.
 - **Leave, don't force.** Mark an item `left`, with the reason, when you cannot reproduce it,
   when the fix grows past what its `size` says (a `small` that needs a second place or a new
   abstraction), or when it would change behaviour the item does not name.

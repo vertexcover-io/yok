@@ -171,6 +171,18 @@ export const DesignCheckSchema = z.strictObject({
         }),
     )
     .refine((bugs) => unique(bugs.map((bug) => bug.id)), { message: "each bug id appears once" }),
+  // each layout rule the layout-shots script measured as broken, as its `broken` list gives it: a
+  // bug like the ones above, though no reviewer saw it
+  layout: z
+    .array(
+      z.looseObject({
+        id: NonEmptyStringSchema,
+        summary: NonEmptyStringSchema,
+        trigger: NonEmptyStringSchema,
+        hint: NonEmptyStringSchema,
+      }),
+    )
+    .optional(),
   // small drifts, listed once per screen, never a bug
   polish: z.array(
     z.strictObject({ screen: NonEmptyStringSchema, items: z.array(NonEmptyStringSchema) }),
@@ -314,12 +326,13 @@ const checkFrames = async (
           .filter((frame) => !excused.has(frame))
           .map((frame) => `${frame} was not reached but no gaps[] entry has it as its req`);
   const reported = new Set(verdict.bugs.map(({ id }) => id));
+  const owed = [...check.bugs, ...(check.layout ?? [])];
   const bugProblems =
-    check.bugs.length > 0 && verdict.status !== "FAIL"
+    owed.length > 0 && verdict.status !== "FAIL"
       ? [
-          `design-check.json names ${check.bugs.length} bug(s), which makes the round FAIL: report FAIL with them in bugs[]`,
+          `design-check.json names ${owed.length} bug(s), which makes the round FAIL: report FAIL with them in bugs[]`,
         ]
-      : check.bugs
+      : owed
           .filter(({ id }) => !reported.has(id))
           .map(
             ({ id }) =>
@@ -656,7 +669,8 @@ const derivedVerdict = (
 ): string => {
   const verdicts = coverage.map((row) => text(row["verdict"]));
   const frames = list(design?.["frames"]).map((frame) => text(frame["status"]));
-  if (verdicts.includes("FAILURE") || list(design?.["bugs"]).length > 0) return "FAIL";
+  const designBugs = [...list(design?.["bugs"]), ...list(design?.["layout"])];
+  if (verdicts.includes("FAILURE") || designBugs.length > 0) return "FAIL";
   return verdicts.includes("NOT VERIFIED") || frames.includes("not reached") ? "PARTIAL" : "PASS";
 };
 

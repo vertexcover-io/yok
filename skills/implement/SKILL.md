@@ -124,11 +124,12 @@ For each phase:
 - **A layout test for each screen of `constraints.yaml`**, when the config's environment has a
   `layoutTests` command. In the e2e folder, write a test that goes to every state the file lists,
   asserts something only that state shows (the tapped tile is selected, never just that the screen is
-  open), and then saves each element's position as the project's `layoutTests` command
+  open), and then saves a screenshot and each element's position as the project's `layoutTests` command
   expects. For a picture's states use fixed tall and wide test pictures, never ones from the network.
   It holds no expected position: the assert stage compares them with the file. With no
   `YOK_LAYOUT_OUT` set, as in a full e2e run, it saves nothing and still passes. Copy
-  `constraints.yaml` beside the tests, unchanged, and commit both.
+  `constraints.yaml` beside the tests, unchanged, and commit both. qa compares these screenshots with
+  the design, so show each state as its frame draws it: the same thing selected, typed or open.
 - **The environment is the first task, not a blocker.** Bring the stack up, and confirm the
   behavior under test is switched on. Only when setup still cannot run is the phase `BLOCKED`.
 - **Skipping.** Only when the phase changes no behavior seen from outside: an internal

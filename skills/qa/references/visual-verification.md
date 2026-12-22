@@ -15,6 +15,7 @@ what to expect, which is why your reading is not what the check rests on, and wh
 - The baseline and its fidelity
 - The frame list and its routes
 - Files
+- Shots from the layout tests
 - Capture runners
 - Review runners
 - The triage runner
@@ -93,16 +94,46 @@ and `review` are report-relative, `design/DEVICE/FRAME.png`, `design/DEVICE/FRAM
 `design/FRAME.review.json`. The captures are per device; the review is per frame, since one reviewer judges the
 frame on every device together.
 
+## Shots from the layout tests
+
+The run's layout tests already open each screen in each state its frames draw, on every device, and save a
+screenshot there, so no agent drives to those frames. Run, in the background, since it may build the app and run
+its tests:
+
+```bash
+yok orchestrate skill run qa.layout-shots --run RUN --name qa-ROUND --environment ENVIRONMENT
+```
+
+It takes the shots assert made while the app's commit is still the one assert measured, and otherwise runs the
+tests again on the devices, so nothing else may use them meanwhile. It writes each shot, its pair and its
+`FRAME.capture.json` as *Files* draws them, and prints:
+
+- `shots`: the frames done, one entry per device. `changed` is false when the screenshot is the one the last round
+  had.
+- `left`: the frames it could not shoot, one entry per device, with why: no test state draws the frame, the test
+  never reached the state, or an earlier round had to drive there. **These, and only these, are the capture
+  runners' rows.**
+- `broken`: each layout rule the app breaks now. The triage runner copies the list into `design-check.json` as
+  `layout`, and each entry is a bug in the round's `bugs[]`, by its `id`. A rule that a reviewer's difference also
+  shows is still its own bug.
+- `status` `SKIPPED`: the run has no layout tests. Every row goes to the capture runners.
+
+**A test's shot is judged like any other.** Where the review says a device shows another state than the frame
+draws, that device's capture runner drives there and saves its route, and from then on the script leaves that frame
+on that device to the route.
+
 ## Capture runners
 
-**On a device walk, start one capture runner per device, all at once**, as background subagents, each with every
-frame row: every frame is captured and paired on every device, and each frame's pairs are reviewed together.
-Three devices and six frames are eighteen captures and six reviews. **On a browser walk, start one capture runner per free browser session**, each
-with its share of the rows, so that frames of one screen go to one runner where you can, since a route often
-continues the row above it. Give each runner the same brief: this section, the rows it owns with every cell, the
-width the plan gives each frame, its device's name and session, or the browser session it may use (one of its
-own, opened and signed in as `driving-the-browser.md` says, since a session takes one command at a time), the
-project's fidelity passage, the path of the design export, and the project's `AGENTS.md`.
+**The rows are the ones the layout tests left.** **On a device walk, start one capture runner per device that has
+any, all at once**, as background subagents, each with that device's
+rows: every frame is captured and paired on every device, and each frame's pairs are reviewed together.
+Three devices and six frames are eighteen captures and six reviews, whoever takes the shots. **On a browser walk,
+start one capture runner per free browser session**, each with its share of the rows, so that frames of one screen
+go to one runner where you can, since a route often continues the row above it. Give each runner the same brief:
+this section, the rows it owns with every cell, the width the plan gives each frame, its device's name and session,
+or the browser session it may use (one of its own, opened and signed in as `driving-the-browser.md` says, since a
+session takes one command at a time), the project's fidelity passage, the path of the design export, and the
+project's `AGENTS.md`.
 
 For each row, in order, a runner:
 
@@ -171,7 +202,8 @@ one device (*Later rounds*).
 **Once every capture has a result and every frame with a new pair its review, start one triage runner** for the
 round, a subagent given this section, the frame rows, the devices, the project's fidelity passage, every
 `FRAME.capture.json` under each device's folder, every `FRAME.review.json`, the task text, the user's answers in this
-run, the decisions file the task names where there is one, the entries of `plan.md`'s `## Design Clashes` tagged
+run, the layout tests' `broken` list, the decisions file the task names where there is one, the entries of
+`plan.md`'s `## Design Clashes` tagged
 *(user)*, and the earlier rounds' `fixes/qa-N.json`. It does not re-judge a difference's severity. It writes
 `verification/design/design-check.json`:
 
@@ -193,6 +225,7 @@ run, the decisions file the task names where there is one, the entries of `plan.
       "devices": { "seenOn": ["DEVICE NAME"], "mustHoldOn": ["EVERY DEVICE THE WALK CHECKED"] },
       "file": "PATH WHERE TRACED" }
   ],
+  "layout": [ { "id": "layout-SCREEN.RULE", "summary": "…", "trigger": "…", "hint": "…" } ],
   "polish": [ { "screen": "SCREEN", "items": ["WHAT DRIFTS, IN ONE PLAIN SENTENCE"] } ],
   "approved": [ { "text": "WHAT DIFFERS", "approvedBy": "THE QUOTED DECISION",
       "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d2"] } ] } ]
@@ -248,6 +281,7 @@ each frame not reached on some device into one `gaps[]` entry with the frame as 
 
 ## Later rounds
 
+**The layout tests shoot again first**, and a frame counts as unchanged on a device where its `changed` is false.
 **Every saved route is replayed on its device**, by the capture runners, with no driving unless a step fails. A
 runner that finds the previous round's `DEVICE/FRAME.capture.json` compares the new screenshot's hash with its
 `sha256`. **A frame keeps its earlier review only when every device's hash is the same**, and was reached on the

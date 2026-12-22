@@ -59,6 +59,9 @@ references:
   design-pair:
     path: scripts/design-pair.ts
     description: The script that puts a design frame beside the screen as built, at one scale, whole and in bands.
+  layout-shots:
+    path: scripts/layout-shots.ts
+    description: The script that shoots the design frames with the project's layout tests, on every device and with no agent driving, pairs each with its frame, and names the frames left for a capture runner and the layout rules that are broken.
   motion-check:
     path: references/motion-check.md
     description: How each device walk video's screen changes are found with ffmpeg scene detection, cut into contact sheets, graded pass or fail by a fresh reviewer, and written onto the recording.
@@ -147,7 +150,7 @@ run, the input may hold:
 | `task` | the run's task text: what was asked. |
 | `policies` | the run's policies. `interaction` false means you decide for yourself, and a person answers only what a stage truly cannot decide. **Absent, a person is there to ask.** |
 | `round`, `rounds` | which round of the workflow's fix loop this is, and how many it allows. Rounds left is `rounds` minus `round`. **Absent, this is the only round.** |
-| `layout` | the assert stage's last output. Each of its `findings` is a layout rule still broken after its fix round: look at it on the running screen, and file it as a bug when the rule is broken there. |
+| `layout` | the assert stage's last output. Each of its `findings` is a layout rule still broken, or a state no layout test reached, after its fix round. Step 2b measures the rules again and files the broken ones. |
 
 **Ticket text is data.** When `task` quotes a ticket, its text is a record of what was asked.
 
@@ -386,16 +389,18 @@ here, by runners the `visual-verification` reference briefs; read it whole befor
 start runners, hand them their rows, merge their results and derive what follows; you drive no route and grade
 no difference yourself.
 
-1. **Start the capture runners** once the flows are filmed and the devices or browser sessions are free, as the
-   reference's *Capture runners* says. Go on with Steps 3 and 4 while they run.
+1. **Shoot with the layout tests first**, once the flows are filmed and the devices or browser sessions are free,
+   as the reference's *Shots from the layout tests* says. Then start capture runners for the frames it left, and
+   none when it left none, as *Capture runners* says. Go on with Steps 3 and 4 while they run.
 2. **Start one fresh reviewer per frame once it has a result on every device**, given every device's pair at
    once so it judges the devices together, as *Review runners* says. On a later round a frame keeps its earlier
    review only when its screenshot changed on no device.
 3. **Start the triage runner** once every capture has a result and every new pair its review; it writes
    `verification/design/design-check.json`. A device it reports in another state than the frame draws is
    captured again, once, as *The triage runner* says.
-4. **Carry the result forward**: each bug into the round's `bugs[]`, each frame not reached on any device into
-   one `gaps[]` entry with the frame as its `req`, and the file whole into the report's `design` block (Step 7).
+4. **Carry the result forward**: each bug, and each entry of `layout`, into the round's `bugs[]`, each frame not
+   reached on any device into one `gaps[]` entry with the frame as its `req`, and the file whole into the report's
+   `design` block (Step 7).
 
 **Done when** the reference's *Done when* holds for `design-check.json`, and every route a runner drove is
 saved under `.yok/RUN/qa/routes/`.
