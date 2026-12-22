@@ -19,7 +19,7 @@ A metric's author, yok's or a project's, must be able to write its code in any s
 
 ## Decision Outcome
 
-One agent node per metric, because yok must not write code around the author's code (agreed with Ritesh on Dec 21): an agent runs the author's code at audit time and returns yok's rows, so there is no generated file to hash, install, keep out of git, or delete when it goes wrong. yok's own three metrics (duration, qa-cycles, coverage) run the same way, as scripts that read `{ run, needs }` on stdin and print their rows. The builder still puts the `metric.output.v1` output schema on every metric node, so a wrong shape is refused at `done` and, after three refusals, fails that metric alone; the others still run.
+One agent node per metric, because yok must not write code around the author's code (agreed with Ritesh on Dec 21): an agent runs the author's code at audit time and returns yok's rows, so there is no generated file to hash, install, keep out of git, or delete when it goes wrong. yok's own three metrics (duration, qa-cycles, coverage) run the same way, as scripts that read `{ run, needs }` on stdin and print their rows; the agent runs them with `yok orchestrate script`, since they import `@yok/sdk` and an installed yok has no `node_modules` beside them. The builder still puts the `metric.output.v1` output schema on every metric node, so a wrong shape is refused at `done` and, after three refusals, fails that metric alone; the others still run.
 
 ## Consequences
 

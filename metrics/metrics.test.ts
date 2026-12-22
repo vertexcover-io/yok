@@ -372,19 +372,33 @@ describe("coverage", () => {
   });
 });
 
-// What the audit run's agent does with a yok metric: runs its file as it is, with { run, needs }
-// on stdin, from the project root, and reads the rows it prints.
+const CLI = join(import.meta.dir, "..", "packages", "cli", "src", "index.ts");
+
+// What the audit run's agent does with a yok metric: runs its file as it is through
+// yok orchestrate script, which loads @yok/sdk for it where no node_modules sit beside the file,
+// with STDIN on stdin, from the folder CWD.
+const spawnScript = (file: string, stdin: string, cwd: string) => {
+  const { YOK_RUN_ID: _runId, ...env } = process.env;
+  return spawnSync(
+    "bun",
+    ["--no-env-file", CLI, "orchestrate", "script", join(import.meta.dir, file)],
+    {
+      cwd,
+      input: stdin,
+      encoding: "utf8",
+      env: { ...env, YOK_HOME: mkdtempSync(join(tmpdir(), "yok-metric-home-")) },
+    },
+  );
+};
+
+// Runs FILE as above with { run, needs } on stdin and reads the rows it prints.
 const runScript = (file: string, stdin: unknown, cwd: string) => {
-  const ran = spawnSync("bun", [join(import.meta.dir, file)], {
-    cwd,
-    input: JSON.stringify(stdin),
-    encoding: "utf8",
-  });
+  const ran = spawnScript(file, JSON.stringify(stdin), cwd);
   if (ran.status !== 0) throw new Error(`${file}: ${ran.stderr}`);
   return JSON.parse(ran.stdout);
 };
 
-describe("yok's metrics run as scripts", () => {
+describe("yok's metrics run as scripts through yok orchestrate script", () => {
   test("duration and qa-cycles read { run, needs } on stdin and print their rows as JSON", () => {
     const stdin = input([pass("qa-loop.qa", "qa", 5), pass("qa-loop.qa", "qa", 6)]);
     expect(runScript("duration.ts", stdin, import.meta.dir)).toEqual([
@@ -402,10 +416,7 @@ describe("yok's metrics run as scripts", () => {
   });
 
   test("a script handed input that is not { run, needs } fails, saying why", () => {
-    const ran = spawnSync("bun", [join(import.meta.dir, "qa-cycles.ts")], {
-      input: "{}",
-      encoding: "utf8",
-    });
+    const ran = spawnScript("qa-cycles.ts", "{}", import.meta.dir);
     expect(ran.status).not.toBe(0);
     expect(ran.stderr).toContain("run");
   });

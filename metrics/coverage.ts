@@ -17,8 +17,9 @@ import {
 } from "../skills/run-tests/scripts/coverage.ts";
 import { printRows } from "./schemas.ts";
 
-// Run as a script from the project root: bun metrics/coverage.ts, with { run, needs } as JSON on
-// stdin, needs holding audit-workspace's checkouts; prints one row per repo.
+// Run as a script from the project root: yok orchestrate script metrics/coverage.ts, with
+// { run, needs } as JSON on stdin, needs holding audit-workspace's checkouts; prints one row per
+// repo.
 
 const CheckoutsSchema = z.looseObject({
   repos: z.array(z.looseObject({ name: z.string(), path: z.string(), base: z.string() })),
@@ -174,4 +175,7 @@ export const measure = async (
   return repos.map((repo) => measureRepo(project.value, repo));
 };
 
-if (import.meta.main) await printRows(measure);
+// yok orchestrate script imports the file and calls main; bun FILE runs it as the main module.
+export const main = (): Promise<void> => printRows(measure);
+
+if (import.meta.main) await main();

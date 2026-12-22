@@ -83,19 +83,24 @@ const MetricStepInputSchema = z.looseObject({
 type Answer = Readonly<{ output: unknown } | { error: string }>;
 
 // What the metric node's agent does, as its prompt says: runs the implementation as it is from
-// the project root and returns what it printed as rows. yok's TypeScript metrics read
-// { run, needs } on stdin and print their rows; these tests' project metrics are shell scripts
-// that print one number.
-const runMetric = (repo: string, step: Step): Answer => {
+// the project root and returns what it printed as rows. yok's TypeScript metrics run through
+// yok orchestrate script, read { run, needs } on stdin and print their rows; these tests' project
+// metrics are shell scripts that print one number.
+const runMetric = (dir: Dir, step: Step): Answer => {
   const { implementation, run, needs } = MetricStepInputSchema.parse(step.input);
-  const shell = implementation.endsWith(".sh");
-  const ran = spawnSync(shell ? "sh" : "bun", [implementation], {
-    cwd: repo,
-    input: JSON.stringify({ run, needs }),
-    encoding: "utf8",
-  });
-  if (ran.status !== 0) return { error: ran.stderr.trim() || `exited ${ran.status}` };
-  return { output: shell ? { value: Number(ran.stdout.trim()) } : JSON.parse(ran.stdout) };
+  const stdin = JSON.stringify({ run, needs });
+  if (implementation.endsWith(".sh")) {
+    const ran = spawnSync("sh", [implementation], {
+      cwd: dir.repo,
+      input: stdin,
+      encoding: "utf8",
+    });
+    if (ran.status !== 0) return { error: ran.stderr.trim() || `exited ${ran.status}` };
+    return { output: { value: Number(ran.stdout.trim()) } };
+  }
+  const ran = orchestrate(dir.repo, dir.home, ["script", implementation], dir.env, stdin);
+  if (ran.code !== 0) return { error: ran.stderr.trim() || `exited ${ran.code}` };
+  return { output: JSON.parse(ran.stdout) };
 };
 
 // Finishes the agent step with ANSWER, sent again as an agent would until done takes it or
@@ -127,7 +132,7 @@ const answerStep = (dir: Dir, name: string, step: Step, answer: Answer): readonl
 const driveAudit = (
   dir: Dir,
   name: string,
-  answer: (step: Step) => Answer = (step) => runMetric(dir.repo, step),
+  answer: (step: Step) => Answer = (step) => runMetric(dir, step),
 ): readonly Step[] => {
   const handed: Step[] = [];
   for (let guard = 0; guard < 30; guard++) {
@@ -226,7 +231,7 @@ test("SC13, SC9702: one next hands out duration and qa-cycles together as agent 
       run: { id: "r-1", workflow: "task" },
       needs: {},
     });
-    for (const step of metrics.steps) answerStep(dir, name, step, runMetric(repo, step));
+    for (const step of metrics.steps) answerStep(dir, name, step, runMetric(dir, step));
   });
   const first = await read("r-2");
   expect(first.run).toMatchObject({ audit: "standard", forRun: "r-1", status: "partial" });
@@ -457,7 +462,7 @@ test("a wrong-shaped answer, { hours: 3 }, is refused by the output check until 
   const { dir, name, rows, state } = await leadTimeAudit();
 
   driveAudit(dir, name, (step) =>
-    step.nodeId === "lead-time" ? { output: { hours: 3 } } : runMetric(dir.repo, step),
+    step.nodeId === "lead-time" ? { output: { hours: 3 } } : runMetric(dir, step),
   );
 
   const nodeRuns = (await state())?.nodeRuns;

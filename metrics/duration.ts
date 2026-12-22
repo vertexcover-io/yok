@@ -1,7 +1,8 @@
 import type { MetricInput, MetricRow, Pass } from "@yok/sdk";
 import { printRows } from "./schemas.ts";
 
-// Run as a script: bun metrics/duration.ts, with { run, needs } as JSON on stdin; prints the rows.
+// Run as a script: yok orchestrate script metrics/duration.ts, with { run, needs } as JSON on
+// stdin; prints the rows.
 
 type EndedPass = Pass & { end: string };
 
@@ -42,4 +43,7 @@ export const measure = ({ run }: MetricInput): readonly MetricRow[] => {
   });
 };
 
-if (import.meta.main) await printRows(measure);
+// yok orchestrate script imports the file and calls main; bun FILE runs it as the main module.
+export const main = (): Promise<void> => printRows(measure);
+
+if (import.meta.main) await main();

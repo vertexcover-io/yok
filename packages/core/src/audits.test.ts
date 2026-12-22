@@ -562,6 +562,8 @@ describe("buildAuditWorkflow", () => {
     const prompt = String(nodes.find((node) => node.id === "duration")?.prompt);
     expect(prompt).toContain("input.implementation");
     expect(prompt).toContain("as it is");
+    // yok's own metrics import @yok/sdk, which only yok can load where no node_modules sit beside them
+    expect(prompt).toContain("yok orchestrate script");
     expect(prompt).toContain("metric.output.v1");
     for (const field of ['"stage"', '"repo"', '"value"', '"reason"', '"skip"', '"details"']) {
       expect(prompt).toContain(field);
