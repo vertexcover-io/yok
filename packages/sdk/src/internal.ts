@@ -141,8 +141,6 @@ export {
   CronTriggerSchema,
   type Fire,
   FireSchema,
-  type LegacyTrigger,
-  LegacyTriggerSchema,
   type RunEndTrigger,
   type Trigger,
   type TriggerDraft,

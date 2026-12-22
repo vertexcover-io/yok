@@ -44,16 +44,6 @@ export type TriggerDraft =
   | Omit<CronTrigger, "id" | "createdAt">
   | Omit<RunEndTrigger, "id" | "createdAt">;
 
-// Saved in triggers.json before triggers named a project. yok import-files moves each one to
-// the project at its cwd; the server neither reads nor fires it.
-export const LegacyTriggerSchema = z.strictObject({
-  ...idFields,
-  ...scheduleFields,
-  workflowPath: AbsolutePathSchema,
-  cwd: AbsolutePathSchema,
-});
-export type LegacyTrigger = z.infer<typeof LegacyTriggerSchema>;
-
 export const FireSchema = z.strictObject({
   triggerId: SlugSchema,
   // the cron time this firing is for; for a run-end fire, when the audited run ended
