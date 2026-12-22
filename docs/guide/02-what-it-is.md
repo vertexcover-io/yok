@@ -22,7 +22,7 @@ flowchart LR
 
 **You type one command.** `yok run task --prompt "…"` in your repo. Everything else is automatic until a stage needs your answer or your approval.
 
-**A workflow is a YAML file of nodes.** The shipped one, `task`, has twelve: fetch the ticket, make a worktree, record a baseline, design, plan, implement, review, QA in a loop, commit, open the PR, run a retro. You can write your own.
+**A workflow is a YAML file of nodes.** The shipped one, `task`, has fourteen: fetch the ticket, make a worktree, record a baseline, design, plan, write the layout rules, implement, check the layout, review, QA in a loop, commit, open the PR, run a retro. You can write your own.
 
 **Most nodes are stages, and a stage is a skill with a contract.** A skill is a folder with a `SKILL.md` the agent reads. The contract, in its frontmatter, says what the stage takes, what it must return, which files it must produce, and which checks must pass before it counts as done.
 

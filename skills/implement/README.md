@@ -15,6 +15,7 @@ Standalone, invoke it with `/yok:implement` in Claude Code or `$implement` in Co
 - Builds the phases one at a time in the order of the plan's dependency graph. With `mode: subagent`, each phase gets its own sub-agent in the same worktree; with `mode: inline`, the stage builds them itself.
 - Each phase: one test per scenario at the level the plan assigns, then the test files it added or changed, typecheck and lint, then its E2E leg with the runner's JSON saved as evidence. A phase never runs the whole suite.
 - After the last phase: the full tests, typecheck and lint, once. Failures get one round of fixes, worked as a batch while rerunning only the failed tests, then one more full run. A failure after that is reported as blocked, not fixed again.
+- Builds the layout to the run's `constraints.yaml` when it has one, and writes a layout test per screen that saves each element's position in every state, for the `assert` stage to compare.
 - Commits each completed phase with the plan's `## Commit` message. Never pushes.
 - Asks the user one question when blocked; if the answer cannot unblock it, finishes the stage with an error rather than reporting unfinished work.
 

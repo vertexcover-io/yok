@@ -1,7 +1,7 @@
 name: task
 description: >-
   The full pipeline for a change that needs decisions, touches more than one part, or must be
-  verified in the running app: baseline, design, plan, implement, review, qa, commit, PR.
+  verified in the running app: baseline, design, plan, layout rules, implement, layout check, review, qa, commit, PR.
 inputs:
   prompt:
     type: string
@@ -71,19 +71,59 @@ nodes:
     prompt: "Keep the approved plan, the workspace path, and the run name."
     dependsOn: [learn]
 
+  # Written once, before any code: implement builds the layout from it and assert measures the app against it.
+  - id: constraints
+    type: agent
+    stage: constraints
+    mode: subagent
+    dependsOn: [compact-after-planning]
+    input: {}
+
   - id: implement
     type: agent
     stage: implement
     mode: subagent
-    dependsOn: [compact-after-planning, baseline]
+    dependsOn: [constraints, baseline]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
+
+  # Pass 1 measures the built screens against constraints.yaml; a later pass fixes the broken rules, then measures
+  # again. Rules still broken on the last pass go on to qa. With no design or no layout tests, assert is SKIPPED.
+  - id: assert-loop
+    type: loop
+    dependsOn: [implement]
+    until: "{{ iteration.nodes.assert.output.status != 'FAIL' or iteration.index == iteration.max }}"
+    maxIterations: 2
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      constraints: "{{ nodes.constraints.output }}"
+      environment: "{{ inputs.environment }}"
+    nodes:
+      - id: fix
+        type: agent
+        stage: fix
+        mode: subagent
+        when: "{{ iteration.index > 1 }}"
+        input:
+          workspace: "{{ inputs.workspace }}"
+          fixes: "{{ iteration.previous.findings }}"
+          source: assert
+          round: "{{ iteration.index }}"
+
+      - id: assert
+        type: agent
+        stage: assert
+        mode: subagent
+        input:
+          constraints: "{{ inputs.constraints }}"
+          environment: "{{ inputs.environment }}"
+          round: "{{ iteration.index }}"
 
   - id: compact-after-implement
     type: context
     action: compact
     prompt: "Keep what was implemented, the files touched, and the workspace path."
-    dependsOn: [implement]
+    dependsOn: [assert-loop]
 
   # Pass 1 reviews; a later pass runs the fix stage on the previous pass's findings, then reviews only the fix
   # commits. It stops on APPROVED, or after its last pass with the rest left in the report.
@@ -138,6 +178,7 @@ nodes:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ nodes.ticket-fetcher.output.task }}"
       environment: "{{ inputs.environment }}"
+      layout: "{{ nodes.assert-loop.output }}"
     nodes:
       - id: fix
         type: agent
@@ -158,6 +199,7 @@ nodes:
         input:
           workspace: "{{ inputs.workspace }}"
           task: "{{ inputs.task }}"
+          layout: "{{ inputs.layout }}"
           round: "{{ iteration.index }}"
           rounds: "{{ iteration.max }}"
 

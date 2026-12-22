@@ -87,6 +87,10 @@ For each phase:
 
 - **Read the design first.** When a step names a frame or a `Spec: design/spec.md` part, open
   both before the step's first test and build to them; qa checks the running screen.
+- **Take the layout from `.yok/RUN/artifacts/constraints.yaml`** when the run has it: what each
+  element is attached to, what gives way, and how its pictures fit. Name each element as its key
+  there. The file is locked: build to it, and where a rule cannot hold, keep the rule and record why
+  under `## Guesses`.
 - **Build one behavior at a time** with `tdd`, at each scenario's assigned level.
 - **Count a scenario done** only when a test at its assigned level is green. Moving it to a
   cheaper level is `BLOCKED`, not a pass.
@@ -117,6 +121,12 @@ For each phase:
 - **The flow is given.** The phase's `e2e` scenario rows are the spec; use it as written. Before
   creating a spec file, grep the e2e directory for the surface and extend the spec that covers
   it.
+- **A layout test for each screen of `constraints.yaml`**, when the config's environment has a
+  `layoutTests` command. In the e2e folder, write a test that goes to every state the file lists,
+  proves it got there, and saves each element's position as the project's `layoutTests` command
+  expects. For a picture's states use fixed tall and wide test pictures, never ones from the network.
+  It holds no expected position: the assert stage compares them with the file. Copy
+  `constraints.yaml` beside the tests, unchanged, and commit both.
 - **The environment is the first task, not a blocker.** Bring the stack up, and confirm the
   behavior under test is switched on. Only when setup still cannot run is the phase `BLOCKED`.
 - **Skipping.** Only when the phase changes no behavior seen from outside: an internal
