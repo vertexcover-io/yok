@@ -83,14 +83,18 @@ const MetricStepInputSchema = z.looseObject({
 type Answer = Readonly<{ output: unknown } | { error: string }>;
 
 // What the metric node's agent does, as its prompt says: runs the implementation as it is from
-// the project root and returns what it printed as rows. yok's TypeScript metrics run through
-// yok orchestrate script, read { run, needs } on stdin and print their rows; these tests' project
-// metrics are shell scripts that print one number.
+// the project root and returns what it printed as rows. yok's TypeScript metrics export main, so
+// they run through yok orchestrate script, read { run, needs } on stdin and print their rows;
+// these tests' project metrics are shell or plain bun scripts that print one number.
 const runMetric = (dir: Dir, step: Step): Answer => {
   const { implementation, runFile, needs } = MetricStepInputSchema.parse(step.input);
   const stdin = JSON.stringify({ run: JSON.parse(readFileSync(runFile, "utf8")), needs });
-  if (implementation.endsWith(".sh")) {
-    const ran = spawnSync("sh", [implementation], {
+  const exportsMain = /export (const|async function|function) main\b/.test(
+    readFileSync(implementation, "utf8"),
+  );
+  if (!exportsMain) {
+    const runner = implementation.endsWith(".sh") ? "sh" : "bun";
+    const ran = spawnSync(runner, [implementation], {
       cwd: dir.repo,
       input: stdin,
       encoding: "utf8",
@@ -152,13 +156,13 @@ const driveAudit = (
 };
 
 // A project metric NAME of the workflow whose implementation is metrics/NAME.sh.
-const shellMetric = (name: string, limit = 24): string => `- name: ${name}
+const shellMetric = (name: string, limit = 24, file = `${name}.sh`): string => `- name: ${name}
   scope: { type: workflow }
   description: ${name} of the run
   category: time
   limit: ${limit}
   prefer: lower
-  implementation: metrics/${name}.sh
+  implementation: metrics/${file}
 `;
 
 test("SC13, SC9702: one next hands out duration and qa-cycles together as agent steps, the agent runs each implementation, the run records their rows and a failing script's, and a second audit replaces them", async () => {
@@ -392,17 +396,23 @@ nodes:
   120_000,
 );
 
-// A finished task run r-1 named feat-x in a project whose own metric lead-time is a shell script
-// that prints the run's hours, and an audit run r-2 of duration and lead-time initialized on it.
-const leadTimeAudit = async () => {
+const LEAD_TIME_SH = {
+  file: "lead-time.sh",
+  code: "#!/bin/sh\n# the run's hours, start to end\necho 3\n",
+};
+
+// A finished task run r-1 named feat-x in a project whose own metric lead-time is a script that
+// prints the run's hours (a shell script unless LEAD says otherwise), and an audit run r-2 of
+// duration and lead-time initialized on it.
+const leadTimeAudit = async (lead = LEAD_TIME_SH) => {
   const skills = tempDir();
   writeStages(skills, { design: {}, qa: {} });
   const env = { YOK_SKILLS_DIR: skills };
   const { repo, home } = await startedRun(TASK, undefined, { workflow: "task" }, { env });
   const dir = { repo, home, env };
   drive(dir, "feat-x");
-  write(repo, "metrics/metrics.yaml", shellMetric("lead-time"));
-  write(repo, "metrics/lead-time.sh", "#!/bin/sh\n# the run's hours, start to end\necho 3\n");
+  write(repo, "metrics/metrics.yaml", shellMetric("lead-time", 24, lead.file));
+  write(repo, `metrics/${lead.file}`, lead.code);
   write(
     repo,
     "audits/lead.yaml",
@@ -453,6 +463,20 @@ test("an agent step runs the project's shell-script metric lead-time as it is an
     status: "passed",
   });
   expect(stored.find((row) => row.metric === "duration")?.value).toEqual(expect.any(Number));
+  expect((await state())?.status).toBe("completed");
+}, 120_000);
+
+test("qa-2 03: a project TypeScript metric written as a plain bun script, with no main export, is run as its author runs it and its printed 3 is stored", async () => {
+  const code = "// the run's hours\nif (import.meta.main) console.log(3);\n";
+  const { dir, name, rows, state } = await leadTimeAudit({ file: "lead-time.ts", code });
+
+  driveAudit(dir, name);
+
+  const stored = await rows();
+  expect(stored.find((row) => row.metric === "lead-time")).toMatchObject({
+    value: 3,
+    status: "passed",
+  });
   expect((await state())?.status).toBe("completed");
 }, 120_000);
 

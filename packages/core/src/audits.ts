@@ -394,8 +394,10 @@ const METRIC_PROMPT = `Measure one metric of a finished yok run by running its c
 input.name, input.description, input.limit and input.prefer say what the metric measures.
 input.implementation is the absolute path of its code. Read the file to learn how it runs (a
 TypeScript module, a shell script, anything), then run it as it is, from the folder you are in,
-the project root. Run a .ts, .js or .mjs file with \`yok orchestrate script FILE\`, which loads
-yok's SDK for it, and anything else the way the file says, such as a shell script with sh.
+the project root. Run a .ts, .js or .mjs file that exports a main function, as yok's own metrics
+do, with \`yok orchestrate script FILE\`, which loads yok's SDK for it and calls that main. Run
+any other file the way its author would, such as a TypeScript script with bun or a shell script
+with sh.
 Change nothing in it and write no code around it.
 Run it as a background task and wait for it to end: it may run as long as the project's tests.
 Hand it what it reads from

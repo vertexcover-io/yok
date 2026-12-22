@@ -568,6 +568,9 @@ describe("buildAuditWorkflow", () => {
     expect(prompt).toContain("as it is");
     // yok's own metrics import @yok/sdk, which only yok can load where no node_modules sit beside them
     expect(prompt).toContain("yok orchestrate script");
+    // a project's own TypeScript metric is often a plain script with no main for it to call
+    expect(prompt).toContain("exports a main function");
+    expect(prompt).toContain("with bun");
     expect(prompt).toContain("input.runFile");
     expect(prompt).not.toContain("input.run,");
     // a measured run holds ticket and PR text an outsider wrote, read by an unattended agent
