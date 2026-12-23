@@ -79,7 +79,8 @@ sub-agents below start from here, since a sub-agent cannot start one.
   reverted the fix, or later work undid it), fix the item again.
 - **Reproduce first.** Write a test that fails the way `trigger` says, at the lowest level that
   shows it, unit or integration, then fix the code, then run that test and typecheck. **Never start a
-  simulator, an emulator or a browser, and never run an e2e test**: qa proves the fix in the running app
+  simulator, an emulator or a browser, and never run an e2e test**, but for step 3's
+  full run where no qa follows: qa proves the fix in the running app
   next round. A bug qa met in a flow has its cause in logic more often than not; find the function that
   decides it, and move it where a test can call it when it sits in a screen.
 - **An e2e test that is itself wrong** (a locator, a wait, a step that changed) is corrected in its page object
@@ -110,8 +111,12 @@ sub-agents below start from here, since a sub-agent cannot start one.
 ## 3. Check the whole change
 
 Until every item is closed or left, run only each item's own tests, as step 2 says. Then run the full unit
-and integration tests, typecheck and lint, once. No e2e test runs here: qa runs the flows. Where `test_all`
-also runs e2e tests, run the unit and integration test files instead.
+and integration tests, typecheck and lint, once.
+
+- **When qa runs later in this run** (`.yok/RUN/workflow.yaml` has a `stage: qa` node), no e2e test runs here: qa
+  runs the flows once, after the last fix. Where `test_all` also runs e2e tests, run the unit and integration
+  test files instead.
+- **Otherwise** (the `quick` workflow, or standalone), run the e2e tests too in that full run, since no later stage does.
 
 For each failure the baseline (step 1) did not have, find the item whose commit caused it:
 

@@ -241,8 +241,8 @@ gains a line each time it gains a recording.
    of its verdict.
 
 A scenario in the set is driven again in every one of its recordings. Every other scenario stands on its
-ledger line, whatever changed: the design check replays every frame on every round (Step 2b), so a screen a
-fix moved is caught there. An `INVALID` scenario stays out of the set. **Then clear the old evidence of every
+ledger line, whatever changed: from round 2 on the design check covers the screens that failed and the ones a fix
+might have changed (Step 2b), each on every device, so a screen a fix moved is caught there. An `INVALID` scenario stays out of the set. **Then clear the old evidence of every
 scenario in the set**, as *Reading the ledger on a later round* says.
 
 **Done when:**
@@ -303,8 +303,9 @@ Read the `tdd` skill's `page-objects` reference, then the project's e2e folder: 
 what you drive with for the rest of the round. **While anything still changes, run small pieces**: one exploring
 file, one section, on one device. The long flows run once, at the end (Step 5).
 
-1. **On a later round, start with what the fixes touched**: each bug's test, and the sections whose frames they can have
-   changed.
+1. **On a later round, start with what the fixes touched**: each bug's test, then the sections of the screens that
+   failed and of the ones a fix might have changed, as *Later rounds* in `visual-verification` names them. Each runs
+   on every device: a fix judged on one device is tuned to it, and breaks another unseen.
 2. **Explore**, as *Explore* below says.
 3. **Give every built design frame a section.** A section is a short test that opens one screen the quickest way the app
    allows, goes through that screen's states and saves each with `capture`. Write one for the frames none saves. A long
@@ -312,7 +313,7 @@ file, one section, on one device. The long flows run once, at the end (Step 5).
 4. **Try each section you wrote or changed on the first device, alone**: `frame-shots` with its frames as `--frame` and
    that device as `--device`. Look at every shot: it stands in the state its frame draws, with the same thing selected,
    typed or open. Correct the section and shoot only its frames again, twice at most.
-5. **Shoot every section on every device**: `frame-shots` once, as *Shots from the sections* in `visual-verification`
+5. **Shoot every section on every device**, on a later round only the ones item 1 names: `frame-shots` once, as *Shots from the sections* in `visual-verification`
    says. A frame left or in the wrong state sends only its section again, on that device. A failure in the app is a bug.
    Commit the sections as `test:`.
 6. **Prove what needs the real server** (*Scope*) with one short test that goes straight to the call, on the first device.
@@ -570,8 +571,11 @@ not, for *The Return*. Every scenario this step added is written up and appended
 - **With no bug left to fix, or on the last round, run it**: every flow on every device, every recording on, as the
   `writing-the-report` reference's *An automated test's recording* says. Where the environment has an `e2eShots` step
   that is `frame-shots --name qa-ROUND-flows --flows`; else it is the package's `e2e` command.
-- **Read the log of each failed test.** The app's fault is a bug, its `trigger` the steps the test ran. The test's own
-  fault is corrected, and that one flow run again, alone, on the device it failed on. Never run the whole suite twice.
+- **Compare the failures with the run's `baseline.json`**, which holds the same tests from before the change. A test
+  that failed there too is a note in `extra[]`, not this change's. With no baseline, every failure counts.
+- **Read the log of each other failed test.** The app's fault is a bug, its `trigger` the steps the test ran. The test's own
+  fault is corrected, and that one flow run again, alone, on the device it failed on. A test that
+  then passes with nothing changed is a note in `extra[]`. Never run the whole suite twice.
 
 Then write every test up, from its results and its recording:
 

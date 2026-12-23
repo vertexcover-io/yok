@@ -283,9 +283,21 @@ each frame not reached on some device into one `gaps[]` entry with the frame as 
 
 ## Later rounds
 
-**The e2e flows shoot again first**, and a frame counts as unchanged on a device where its `changed` is false.
-**With no `e2eShots` step, every saved route is replayed on its device**, by the capture runners, with no driving
-unless a step fails. A runner that finds the previous round's `DEVICE/FRAME.capture.json` compares the new screenshot's hash with its
+**Only two kinds of screen are checked again, each on every device**: the ones that failed, and the ones a fix
+might have changed. Never the failed device alone.
+
+- **Failed**: a screen that draws a frame with a bug, or one not reached, in the last round's `design-check.json`,
+  on any device.
+- **Might have changed**: read everything the last fix round changed, `git diff PARENT..HEAD`, where PARENT is the
+  parent of the first commit its `fixes/qa-ROUND.json` lists, so a revert is in the diff too. Take each screen that
+  shows anything the diff touches: its own view, a component, style, asset or text it uses, or the data it draws.
+  Where the diff touches something every screen shares, or you cannot tell which screens show it, take them all. A
+  fix round that closed nothing changed none.
+
+**Shoot them with the sections first**: `frame-shots` with one `--frame` for each frame of those screens, and no
+`--device`. A frame counts as unchanged on a device where its `changed` is false, and every frame left out is unchanged
+too: it keeps its earlier shot and review. **With no `e2eShots` step, the saved routes of those frames are replayed on
+each device**, by the capture runners, with no driving unless a step fails. A runner that finds the previous round's `DEVICE/FRAME.capture.json` compares the new screenshot's hash with its
 `sha256`. **A frame keeps its earlier review only when every device's hash is the same**, and was reached on the
 same devices: no reviewer is started, and the round's `design-check.json` marks the frame's entry on every device
 `"carried": true` with the earlier `review`. When the screenshot changed on any one device, that device gets a
