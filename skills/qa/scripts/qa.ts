@@ -6,9 +6,12 @@ import {
   type FileArtifact,
   FixRequestSchema,
   isNotBuilt,
+  loadConfigFile,
+  loadRunConfig,
   NonEmptyStringSchema,
   planFrameTable,
   readDesignFrames,
+  resolveRun,
   type VerifierInput,
   type VerifierResult,
 } from "@yok/sdk";
@@ -271,7 +274,35 @@ const reviewProblems = async (
       ];
 };
 
-// Every frame the plan builds has its entry on every device the check names, reviewed or not
+// The device list of each environment entry of the run's config that names devices: the config
+// recorded when the run started, else the one in CWD. None when neither can be read.
+const configuredDevices = async (run: string, cwd: string): Promise<readonly string[][]> => {
+  const ref = await resolveRun({ root: cwd, name: run }).catch(() => undefined);
+  const loaded = ref?.ok
+    ? await loadRunConfig(ref.value).catch(() => undefined)
+    : await loadConfigFile(cwd).catch(() => undefined);
+  if (!loaded?.ok) return [];
+  return Object.values(loaded.value.config.environments?.entries ?? {}).flatMap(({ devices }) =>
+    devices === undefined ? [] : [[...new Set(devices)]],
+  );
+};
+
+// The devices every frame owes an entry on. A verifier is not told which environment entry the
+// round ran on, so it is the entry whose devices the check names: when the check names every
+// device of one entry, those; when it names only some, the shortest list that holds them all,
+// so a device left out of every frame is still owed. With no such list, the devices the check names.
+const owedDevices = (
+  checked: readonly string[],
+  configured: readonly (readonly string[])[],
+): readonly string[] => {
+  if (checked.length === 0) return checked;
+  const lists = configured
+    .filter((list) => checked.every((device) => list.includes(device)))
+    .toSorted((a, b) => a.length - b.length);
+  return lists[0] ?? checked;
+};
+
+// Every frame the plan builds has its entry on every device the environment lists, reviewed or not
 // reached, and the round's verdict carries what the entries say: a bug makes it FAIL and is in its
 // bugs, and a frame not reached keeps it from PASS and has a gap naming the frame.
 const checkFrames = async (
@@ -279,9 +310,11 @@ const checkFrames = async (
   check: DesignCheck,
   verdict: Verdict,
   verificationDir: string,
+  configured: readonly (readonly string[])[],
 ): Promise<readonly string[]> => {
   const entries = new Set(check.frames.map(pairKey));
-  const devices = [...new Set(check.frames.map(({ device }) => device))];
+  const checked = [...new Set(check.frames.map(({ device }) => device))];
+  const devices = owedDevices(checked, configured);
   const named = new Set(check.frames.map(({ frame }) => frame));
   const missing = frames.flatMap(({ frame }) =>
     !named.has(frame)
@@ -292,7 +325,7 @@ const checkFrames = async (
           .filter((device) => !entries.has(pairKey({ frame, device })))
           .map(
             (device) =>
-              `${frame} has no entry on ${device}, which other frames were checked on: capture and review every frame on every device, or mark it not reached there`,
+              `${frame} has no entry on ${device}, which ${checked.includes(device) ? "other frames were checked on" : "the environment lists in its devices"}: capture and review every frame on every device, or mark it not reached there`,
           ),
   );
   const reviews = await Promise.all(
@@ -343,7 +376,7 @@ const checkFrames = async (
     return left.length === 0
       ? []
       : [
-          `${id}'s devices.mustHoldOn leaves out ${left.join(", ")}: its hint must name a relation that holds on every device the check covers`,
+          `${id}'s devices.mustHoldOn leaves out ${left.join(", ")}: its hint must name a relation that holds on every device of the environment`,
         ];
   });
   return [
@@ -449,8 +482,15 @@ export const checkDesignCoverage = async (
         },
       ],
     };
+  const configured = context === undefined ? [] : await configuredDevices(input.run, context.cwd);
   const frameFindings = (
-    await checkFrames(frames, parsed.data, verdict.data, dirname(dirname(designCheck.path)))
+    await checkFrames(
+      frames,
+      parsed.data,
+      verdict.data,
+      dirname(dirname(designCheck.path)),
+      configured,
+    )
   ).map((message) => ({ message, path: designCheck.path }));
   const reportFindings =
     shipped && report !== undefined ? checkReportDesign(data, parsed.data, report.path) : [];

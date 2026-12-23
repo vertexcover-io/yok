@@ -687,6 +687,56 @@ describe("checkDesignCoverage", () => {
     expect(result.findings[0]?.message).toContain(`design/b.png has no entry on ${TABLET}`);
   });
 
+  test("a device the environment lists and no frame was checked on is owed by every frame, and a check on every device of one entry passes", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "qa-cwd-"));
+    const entry = (devices: readonly string[]) => ({ platform: "ios", app: "a", devices });
+    writeFileSync(
+      join(cwd, "orchestrate.config.json"),
+      JSON.stringify({
+        version: 2,
+        environments: {
+          default: "ios",
+          entries: { ios: entry([PHONE, SE, TABLET]), other: entry(["Pixel 9"]) },
+        },
+      }),
+    );
+    const clean = reviewOf([PHONE, SE, TABLET], []);
+    const round = (devices: readonly string[]) => {
+      const dir = artifactsWith({
+        plan: PLAN,
+        check: designCheck(
+          devices.flatMap((device) => bothReviewed.map((frame) => ({ ...frame, device }))),
+        ),
+        review: clean,
+        reviews: { "design/b.review.json": clean },
+      });
+      return checkDesignCoverage(
+        {
+          run: "r",
+          nodeRunId: "nr-1",
+          output: { status: "FAIL" },
+          artifacts: [{ type: "design-check", name: "design-check", path: checkPath(dir) }],
+          args: null,
+          nodeInput: null,
+        },
+        { cwd },
+      );
+    };
+
+    const short = await round([PHONE]);
+    expect(short.findings.map(({ message }) => message)).toEqual([
+      expect.stringContaining(`design/a.png has no entry on ${SE}, which the environment lists`),
+      expect.stringContaining(
+        `design/a.png has no entry on ${TABLET}, which the environment lists`,
+      ),
+      expect.stringContaining(`design/b.png has no entry on ${SE}, which the environment lists`),
+      expect.stringContaining(
+        `design/b.png has no entry on ${TABLET}, which the environment lists`,
+      ),
+    ]);
+    expect(await round([PHONE, SE, TABLET])).toEqual({ pass: true, findings: [] });
+  });
+
   test("a frame's review that leaves out a device the check reviewed it on fails naming the device", async () => {
     const dir = artifactsWith({
       plan: PLAN,
