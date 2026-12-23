@@ -201,6 +201,8 @@ const formatProblems = (spec: Spec): readonly string[] => {
   ];
 };
 
+const FORMAT = "yok-figma-export";
+
 // The export's side of the check: what Figma recorded, read from the plugin's files.
 const PaintSchema = z.looseObject({
   type: z.string(),
@@ -209,28 +211,38 @@ const PaintSchema = z.looseObject({
   visible: z.boolean().optional(),
   stops: z.array(z.looseObject({ color: z.string() })).optional(),
 });
+type Fields = Readonly<Record<string, unknown>>;
 type Node = Readonly<{
+  id?: string | undefined;
   name?: string | undefined;
+  visible?: boolean | undefined;
   fills?: readonly z.infer<typeof PaintSchema>[] | undefined;
   strokes?: readonly z.infer<typeof PaintSchema>[] | undefined;
   segments?: readonly Readonly<{ fontSize: number; fontWeight: number }>[] | undefined;
   svg?: string | undefined;
   componentId?: string | undefined;
+  overrides?: readonly Readonly<{ id: string; fields: Fields }>[] | undefined;
   children?: readonly Node[] | undefined;
 }>;
+const SegmentsSchema = z.array(z.looseObject({ fontSize: z.number(), fontWeight: z.number() }));
 const NodeSchema: z.ZodType<Node> = z.lazy(() =>
   z.looseObject({
+    id: z.string().optional(),
     name: z.string().optional(),
+    visible: z.boolean().optional(),
     fills: z.array(PaintSchema).optional(),
     strokes: z.array(PaintSchema).optional(),
-    segments: z.array(z.looseObject({ fontSize: z.number(), fontWeight: z.number() })).optional(),
+    segments: SegmentsSchema.optional(),
     svg: z.string().optional(),
     componentId: z.string().optional(),
+    overrides: z
+      .array(z.looseObject({ id: z.string(), fields: z.record(z.string(), z.unknown()) }))
+      .optional(),
     children: z.array(NodeSchema).optional(),
   }),
 );
 const ManifestSchema = z.looseObject({
-  format: z.literal("yok-figma-export"),
+  format: z.literal(FORMAT),
   screens: z.array(z.looseObject({ id: z.string(), name: z.string(), nodes: z.string() })),
 });
 const ComponentsSchema = z.record(z.string(), z.looseObject({ node: NodeSchema.nullish() }));
@@ -238,18 +250,86 @@ type Components = z.infer<typeof ComponentsSchema>;
 
 type Tree = Readonly<{ components: Components; leftOut: ReadonlySet<string> }>;
 
-// A layer, its descendants, and the layers of each component an instance uses, without the layers
-// the spec leaves out.
-const layersOf = (node: Node, tree: Tree, inside: readonly string[] = []): readonly Node[] => {
+// The paints of an overridden field. The plugin writes a paint it could not read, which is always a
+// hidden one, in Figma's raw shape: it draws nothing, so it is dropped.
+const paintsIn = (value: unknown): readonly z.infer<typeof PaintSchema>[] =>
+  (Array.isArray(value) ? value : []).flatMap((paint) => {
+    const read = PaintSchema.safeParse(paint);
+    return read.success ? [read.data] : [];
+  });
+
+// A layer as an instance changes it: only the fields the check reads.
+const withFields = (node: Node, fields: Fields | undefined): Node => {
+  if (fields === undefined) return node;
+  const segments = SegmentsSchema.safeParse(fields["segments"]);
+  const { svg, componentId, visible } = fields;
+  return {
+    ...node,
+    ...("fills" in fields ? { fills: paintsIn(fields["fills"]) } : {}),
+    ...("strokes" in fields ? { strokes: paintsIn(fields["strokes"]) } : {}),
+    ...(segments.success ? { segments: segments.data } : {}),
+    ...(typeof svg === "string" ? { svg } : {}),
+    ...(typeof componentId === "string" ? { componentId } : {}),
+    ...(typeof visible === "boolean" ? { visible } : {}),
+  };
+};
+
+// The instance being read into: the id its component's layers carry in an override, less their own,
+// and the fields each one is given.
+type Scope = Readonly<{ prefix: string; overrides: ReadonlyMap<string, Fields> }>;
+
+// A layer, its descendants, and the layers of each component an instance uses as that instance
+// changes them, without the layers the spec leaves out. An override names a layer of the component
+// as INSTANCE;LAYER, with one more id for each instance between them.
+const layersOf = (
+  raw: Node,
+  tree: Tree,
+  inside: readonly string[] = [],
+  scope?: Scope,
+): readonly Node[] => {
+  const id = scope === undefined || raw.id === undefined ? raw.id : `${scope.prefix};${raw.id}`;
+  const own = raw.overrides ?? [];
+  const node = withFields(
+    withFields(raw, own.find((override) => override.id === raw.id)?.fields),
+    id === undefined ? undefined : scope?.overrides.get(id),
+  );
   const { name, componentId, children = [] } = node;
-  if (name !== undefined && tree.leftOut.has(name)) return [];
+  if (node.visible === false || (name !== undefined && tree.leftOut.has(name))) return [];
   const isNew = componentId !== undefined && !inside.includes(componentId);
   const main = isNew ? tree.components[componentId]?.node : null;
-  const within = isNew ? [...inside, componentId] : inside;
+  const below = children.flatMap((child) => layersOf(child, tree, inside, scope));
+  if (!main || (main.name !== undefined && tree.leftOut.has(main.name))) return [node, ...below];
+  // The instance's own overrides are written from its id in its own component; an outer instance's
+  // are already written from the top, and win.
+  const prefix = scope === undefined ? `I${id ?? ""}` : (id ?? scope.prefix);
+  const ownPrefix = `I${raw.id ?? ""};`;
+  const inner: Scope = {
+    prefix,
+    overrides: new Map([
+      ...own
+        .filter((override) => override.id.startsWith(ownPrefix))
+        .map(
+          (override) =>
+            [`${prefix};${override.id.slice(ownPrefix.length)}`, override.fields] as const,
+        ),
+      ...(scope?.overrides ?? []),
+    ]),
+  };
+  // The component's own layer is the instance: what the instance sets stands in for it.
+  const root: Node = {
+    ...main,
+    ...("fills" in node ? { fills: node.fills } : {}),
+    ...("strokes" in node ? { strokes: node.strokes } : {}),
+    ...("segments" in node ? { segments: node.segments } : {}),
+    children: undefined,
+  };
   return [
     node,
-    ...children.flatMap((child) => layersOf(child, tree, inside)),
-    ...(main ? layersOf(main, tree, within) : []),
+    ...below,
+    root,
+    ...(main.children ?? []).flatMap((child) =>
+      layersOf(child, tree, [...inside, componentId ?? ""], inner),
+    ),
   ];
 };
 
@@ -304,10 +384,16 @@ const refsOfPart = (spec: Spec, part: Part, inside: readonly string[] = []): rea
     }),
 ];
 
+// Throws one readable line when the file is missing, is not JSON, or is in another shape.
 const readJsonAs = async <T>(path: string, schema: z.ZodType<T>): Promise<T> => {
-  const json = parseJson(await readFile(path, "utf8"));
+  const text = await readIfExists(path);
+  if (text === null) throw new Error(`${path} is missing: the export is incomplete`);
+  const json = parseJson(text);
   if (!json.ok) throw new Error(`${path}: ${json.error}`);
-  return schema.parse(json.value);
+  const read = schema.safeParse(json.value);
+  if (read.success) return read.data;
+  const issues = read.error.issues.map(({ path: at, message }) => `${at.join(".")}: ${message}`);
+  throw new Error(`${path} is not the plugin's export: ${issues.slice(0, 3).join("; ")}`);
 };
 
 const SCREENS_NAMED = 3;
@@ -326,7 +412,10 @@ const describeGaps = (gaps: readonly Gap[]): readonly string[] =>
 // What the export draws and the spec leaves out. Gradients are checked screen by screen, since one
 // left off a background is the miss a reader of the picture makes most.
 const coverageProblems = async (spec: Spec, dir: string): Promise<readonly string[]> => {
-  if ((await readIfExists(join(dir, "manifest.json"))) === null) return [];
+  const found = parseJson((await readIfExists(join(dir, "manifest.json"))) ?? "null");
+  // Another tool's manifest, or none: there is no export to compare with.
+  const format = z.looseObject({ format: z.string() }).safeParse(found.ok ? found.value : null);
+  if (found.ok && format.data?.format !== FORMAT) return [];
   const manifest = await readJsonAs(join(dir, "manifest.json"), ManifestSchema);
   const components: Components =
     (await readIfExists(join(dir, "components.json"))) === null
@@ -384,7 +473,10 @@ export const checkSpecFolder = async (dir: string): Promise<readonly string[]> =
   if (text === null) return [`${join(dir, SPEC_FILE)} does not exist`];
   const parsed = parseSpec(text);
   if ("problems" in parsed) return parsed.problems;
-  return [...formatProblems(parsed.spec), ...(await coverageProblems(parsed.spec, dir))];
+  const coverage = await coverageProblems(parsed.spec, dir).catch((error: unknown) => [
+    error instanceof Error ? error.message : String(error),
+  ]);
+  return [...formatProblems(parsed.spec), ...coverage];
 };
 
 export type SpecElement = Readonly<{ id: string; owner: string; element: Element }>;
@@ -426,14 +518,20 @@ export const builtParts = (spec: Spec, isBuilt: (file: string) => boolean): Read
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const resolveRefs = (spec: Spec, value: unknown): unknown => {
+// A value with every $GROUP.NAME in it replaced by the entry it names, at any depth. A reference
+// that comes back to itself is left as written.
+const resolveRefs = (spec: Spec, value: unknown, seen: readonly string[] = []): unknown => {
   if (typeof value === "string") {
     const [, group = "", name = ""] = /^\$(\w+)\.(\w+)$/.exec(value) ?? [];
-    return spec.properties[group]?.[name] ?? value;
+    const found = spec.properties[group]?.[name];
+    const ref = `${group}.${name}`;
+    if (found === undefined || found === null || seen.includes(ref)) return value;
+    return resolveRefs(spec, found, [...seen, ref]);
   }
+  if (Array.isArray(value)) return value.map((child) => resolveRefs(spec, child, seen));
   if (!isRecord(value)) return value;
   return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [key, resolveRefs(spec, child)]),
+    Object.entries(value).map(([key, child]) => [key, resolveRefs(spec, child, seen)]),
   );
 };
 
@@ -459,7 +557,9 @@ export type ExpectedValue = Readonly<{
 export const expectedValues = (spec: Spec): readonly ExpectedValue[] => {
   const { base_frame, scaling, devices } = spec.meta;
   const valueOn = (property: string, figma: unknown, width: number): unknown => {
-    const last = property.split(".").at(-1) ?? property;
+    // layout.top.offset is the top's distance, as layout.top is when written as a number
+    const named = /^layout\.(\w+)\.offset$/.exec(property)?.[1];
+    const last = named ?? property.split(".").at(-1) ?? property;
     if (typeof figma !== "number" || !scaling?.properties.includes(last)) return figma;
     return round((figma / base_frame.width) * Math.min(width, scaling.max_width ?? width));
   };

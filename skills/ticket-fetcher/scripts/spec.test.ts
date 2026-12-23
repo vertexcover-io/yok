@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkSpec, checkSpecFolder, expectedValues, parseSpec, specElements } from "./spec.ts";
@@ -92,6 +92,55 @@ describe("checkSpecFolder", () => {
     expect(await checkSpecFolder(setup(SPEC, nodes, components))).toEqual([
       "no colour #123456, drawn by Choose Mockup (1:1)",
     ]);
+  });
+
+  test("what an instance changes in its component is what the screen draws", async () => {
+    const grey = [{ type: "SOLID", color: "#808080" }];
+    const pink = [{ type: "SOLID", color: "#FF00AA" }];
+    const hidden = [{ type: "GRADIENT_LINEAR", visible: false, gradientStops: [] }];
+    const instance = {
+      id: "3:3",
+      componentId: "5:5",
+      overrides: [
+        { id: "3:3", fields: { fills: hidden } },
+        { id: "I3:3;5:6", fields: { fills: pink } },
+        { id: "I3:3;5:7", fields: { visible: false } },
+        { id: "I3:3;5:8;6:2", fields: { strokes: pink } },
+        { id: "I3:3;5:9", fields: { componentId: "7:7" } },
+      ],
+    };
+    const components = {
+      "5:5": {
+        node: {
+          id: "5:5",
+          fills: [{ type: "SOLID", color: "#111111" }],
+          children: [
+            { id: "5:6", fills: grey },
+            { id: "5:7", fills: [{ type: "SOLID", color: "#222222" }] },
+            { id: "5:8", componentId: "6:6" },
+            { id: "5:9", componentId: "6:6" },
+          ],
+        },
+      },
+      "6:6": { node: { id: "6:6", children: [{ id: "6:2", strokes: grey }] } },
+      "7:7": { node: { id: "7:7", fills: [{ type: "SOLID", color: "#333333" }] } },
+    };
+    expect(await checkSpecFolder(setup(SPEC, { children: [instance] }, components))).toEqual([
+      "no colour #FF00AA, drawn by Choose Mockup (1:1)",
+      "no colour #333333, drawn by Choose Mockup (1:1)",
+    ]);
+  });
+
+  test("an export that is incomplete or not the plugin's is a problem to read, not an error", async () => {
+    const missing = setup(SPEC);
+    rmSync(join(missing, "nodes", "1-1.json"));
+    expect((await checkSpecFolder(missing)).join()).toContain("1-1.json is missing");
+    const broken = setup(SPEC);
+    writeFileSync(join(broken, "components.json"), "{");
+    expect(await checkSpecFolder(broken)).toHaveLength(1);
+    const other = setup(SPEC);
+    writeFileSync(join(other, "manifest.json"), JSON.stringify({ format: "another", pages: [] }));
+    expect(await checkSpecFolder(other)).toEqual([]);
   });
 
   test.each([
@@ -206,6 +255,29 @@ describe("expectedValues", () => {
     const fixed = SPEC.replace(/scaling: .*/, "scaling: null");
     const font = find(fixed, "PrimaryButton.label", "font.fontSize");
     expect(font?.devices).toEqual({ Small: 23, Phone: 23, Tablet: 23 });
+  });
+
+  test("a reference inside a referenced entry, or in a list, is its value, and is scaled", () => {
+    const nested = SPEC.replace("colors: { white", "sizes: { title: 23 }\n  colors: { white")
+      .replace("fontSize: 23 }", "fontSize: $sizes.title, stack: [$colors.white] }")
+      .replace("scaling: { properties: [fontSize]", "scaling: { properties: [fontSize, top]");
+    expect(find(nested, "PrimaryButton.label", "font.fontSize")).toMatchObject({
+      figma: 23,
+      devices: { Small: 23, Phone: 24.66 },
+    });
+    expect(find(nested, "PrimaryButton.label", "font.stack")?.figma).toEqual(["#FFFFFF"]);
+  });
+
+  test("a scaled layout value is scaled as an offset too, and a ratio never is", () => {
+    const scaled = SPEC.replace("properties: [fontSize]", "properties: [top, width]").replace(
+      "next: { use: PrimaryButton, layout: {",
+      "next: { use: PrimaryButton, layout: { width: { ratio: 0.5, of: parent.width }, top: 8,",
+    );
+    const onPhone = (id: string, property: string) => find(scaled, id, property)?.devices["Phone"];
+    expect(onPhone("Choose.back", "layout.top.offset")).toBe(8.58);
+    expect(onPhone("Choose.next", "layout.top")).toBe(8.58);
+    expect(onPhone("Choose.next", "layout.width.ratio")).toBe(0.5);
+    expect(onPhone("Choose.next", "layout.bottom.offset")).toBe(16);
   });
 });
 

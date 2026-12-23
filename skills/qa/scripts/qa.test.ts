@@ -806,15 +806,18 @@ describe("checkDesignCoverage", () => {
       plan: PLAN,
       check: designCheck([
         reviewed("design/a.png"),
-        { ...notReached("design/b.png"), bugs: ["D1"] },
+        { ...notReached("design/b.png"), bugs: ["B1"] },
       ]),
     });
-    const oneGap = {
-      status: "PARTIAL",
-      gaps: [{ scenario: "design", req: "design/b.png", mechanism: "x" }],
-    };
+    const gaps = [{ scenario: "design", req: "design/b.png", mechanism: "x" }];
 
-    expect(await verifyRound(dir, oneGap)).toEqual({ pass: true, findings: [] });
+    expect(await verifyRound(dir, { status: "FAIL", bugs: [{ id: "B1" }], gaps })).toEqual({
+      pass: true,
+      findings: [],
+    });
+    const { pass, findings } = await verifyRound(dir, { status: "PARTIAL", gaps });
+    expect(pass).toBe(false);
+    expect(findings[0]?.message).toContain("names the bug B1");
   });
 
   test("with no plan the frames come from design/INDEX.md, and with neither from spec.yaml", async () => {

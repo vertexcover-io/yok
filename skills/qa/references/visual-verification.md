@@ -109,10 +109,10 @@ only that device: use both, repeated as needed, to try or correct a section. Giv
 device's output is in `artifacts/frame-shots/NAME/DEVICE/flows.log`. It writes each shot, its pair and its
 `FRAME.capture.json` as *Files* draws them, and prints:
 
-- `shots`: the frames done, one entry per device. `changed` is false when the screenshot is the one the last round
-  had.
-- `left`: the frames it could not shoot, one entry per device, with why: no section saves the frame, or one failed
-  before it. Write or correct the section and run it alone. A frame its section still cannot reach after two
+- `shots`: the frames done, one entry per device. `changed` is false when the screenshot is the one the last round's
+  design check had, however many times the frame was shot since.
+- `left`: the frames it could not shoot, one entry per device, with why: no section saves the frame, one failed
+  before it, the device's `width.txt` is missing, the pair could not be made, or two frames share a file name. Write or correct the section and run it alone. A frame its section still cannot reach after two
   corrections is *not reached*: `tried` is the section and its last step, `stopped` the runner's error. Nobody drives
   there by hand.
 - `failed`: each device a section failed on, with the end of its log. A failure in the app is a bug.
@@ -234,7 +234,7 @@ run, the decisions file the task names where there is one, the entries of
 
 - **Every built frame row has one entry per device, and only one.** A capture with a review is `reviewed`, its
   `review` the frame's one review file, shared by every device's entry; a capture with no screenshot is `not
-  reached` with its `tried` and `stopped` copied over, and `bugs` where a bug is what stopped it.
+  reached` with its `tried` and `stopped` copied over, and `bugs` where a bug is what stopped it: each id is a bug of this file or of the round's `bugs[]`.
 - **A device whose `sameState` is `false` in the review is a recapture request for that device only**: the runner
   lists the frame, the device and the reviewer's `buildState` for it in its reply. You correct the flow that
   saves the frame, so it reaches the frame's state there, and shoot it again with `--frame`; with no `e2eShots`

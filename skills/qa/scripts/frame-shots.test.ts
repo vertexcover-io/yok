@@ -66,6 +66,7 @@ describe("shootFrames", () => {
       build: "design/small/empty.png",
       pair: "design/small/empty/pair.png",
       sha256: expect.any(String),
+      since: 0,
     });
     expect(existsSync(join(outDir, "large", "filled", "pair.png"))).toBe(true);
   });
@@ -113,12 +114,41 @@ describe("shootFrames", () => {
     expect(failed.map(({ device }) => device)).toEqual(["Small", "Large"]);
   });
 
-  test("a later round says which shots changed", async () => {
-    const { run, workspace } = setup();
+  test("a later round says which shots changed since the last design check", async () => {
+    const { run, workspace, outDir } = setup();
+    const endRound = (round: number): void =>
+      writeFileSync(join(outDir, "design-check.json"), JSON.stringify({ round }));
     expect((await run()).shots.every(({ changed }) => changed)).toBe(true);
+    endRound(1);
     expect((await run({ name: "qa-2" })).shots.some(({ changed }) => changed)).toBe(false);
+    endRound(2);
     picture(join(workspace, "app.png"), "blue");
     expect((await run({ name: "qa-3" })).shots.every(({ changed }) => changed)).toBe(true);
+  });
+
+  test("a try on one device does not hide the change from the run on every device", async () => {
+    const { run, workspace, outDir } = setup();
+    await run();
+    writeFileSync(join(outDir, "design-check.json"), JSON.stringify({ round: 1 }));
+    picture(join(workspace, "app.png"), "blue");
+    await run({ name: "qa-2-try", frames: ["design/empty.png"], devices: ["Small"] });
+    const { shots } = await run({ name: "qa-2" });
+    expect(shots.every(({ changed }) => changed)).toBe(true);
+    picture(join(workspace, "app.png"), "red");
+    expect((await run({ name: "qa-2b" })).shots.some(({ changed }) => changed)).toBe(false);
+  });
+
+  test("two frames with one file name are left, since a test saves one picture for both", async () => {
+    const { run, runDir } = setup();
+    mkdirSync(join(runDir, "artifacts", "design", "screens"));
+    picture(join(runDir, "artifacts", "design", "screens", "empty.png"), "white");
+    const plan = join(runDir, "artifacts", "plan.md");
+    const twice = "| Choose | design/screens/empty.png | 60 | open it |";
+    writeFileSync(plan, `${readFileSync(plan, "utf8")}${twice}\n`);
+    const { shots, left } = await run({ devices: ["Small"] });
+    expect(names(shots)).toEqual(["design/filled.png Small"]);
+    expect(left.map(({ frame }) => frame)).toContain("design/screens/empty.png");
+    expect(left.find(({ frame }) => frame === "design/empty.png")?.why).toContain("rename");
   });
 
   test("a failed build leaves every frame, and runs no flow", async () => {
@@ -129,9 +159,14 @@ describe("shootFrames", () => {
     expect(existsSync(join(workspace, "runs.txt"))).toBe(false);
   });
 
-  test("a shot with no device width is an error, since its scale is unknown", async () => {
-    const { options } = setup({ e2eShots: `cp app.png "$YOK_SHOTS_OUT/empty.png"` });
-    expect(shootFrames(options)).rejects.toThrow("width.txt");
+  test("a shot with no device width is left on that device, and the other devices keep theirs", async () => {
+    const { run } = setup({
+      e2eShots: `[ "{DEVICE}" = Small ] || echo 60 > "$YOK_SHOTS_OUT/width.txt"; cp app.png "$YOK_SHOTS_OUT/empty.png"`,
+    });
+    const { shots, left } = await run({ frames: ["design/empty.png"] });
+    expect(names(shots)).toEqual(["design/empty.png Large"]);
+    expect(left).toMatchObject([{ device: "Small" }]);
+    expect(left[0]?.why).toContain("width.txt");
   });
 
   test("skips when the environment has no e2eShots command", async () => {

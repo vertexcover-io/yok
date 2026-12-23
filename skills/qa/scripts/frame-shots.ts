@@ -166,15 +166,35 @@ const runDevices = async (
   return Promise.all(devices.map((device) => runFlows(flows, device, out, frames)));
 };
 
-const CaptureFileSchema = z.looseObject({ sha256: z.string() });
+// `since` is the last round whose design check was written when the shot was taken, and `before`
+// the screenshot that round reviewed.
+const CaptureFileSchema = z.looseObject({
+  sha256: z.string(),
+  since: z.int().optional(),
+  before: z.string().optional(),
+});
+
+// The round of the last design check written in DIR, or 0 before the first.
+const lastRound = async (dir: string): Promise<number> => {
+  const check = parseJson((await readIfExists(join(dir, "design-check.json"))) ?? "null");
+  const read = z.looseObject({ round: z.int() }).safeParse(check.ok ? check.value : null);
+  return read.data?.round ?? 0;
+};
 
 // Puts one screenshot beside its frame, or says why there is none.
 const pairShot = async (
   { frame, screen, width }: PlanFrameRow,
   { device, folder, problem }: DeviceRun,
   { runDir, outDir }: ShotsOptions,
+  round: number,
+  shared: ReadonlyMap<string, readonly string[]>,
 ): Promise<Shot | Left> => {
   const file = fileName(frame);
+  const others = (shared.get(file) ?? []).filter((other) => other !== frame);
+  if (others.length > 0) {
+    const why = `${others.join(", ")} has the file name ${file} too, and a test saves one ${file}.png: rename one of the frames`;
+    return { frame, device, why };
+  }
   const deviceDir = toFolderName(device);
   const png = join(folder, `${file}.png`);
   if (!existsSync(png)) {
@@ -186,20 +206,22 @@ const pairShot = async (
   const sha256 = createHash("sha256")
     .update(await readFile(png))
     .digest("hex");
-  const before = parseJson((await readIfExists(record)) ?? "null");
-  const earlier = CaptureFileSchema.safeParse(before.ok ? before.value : null);
-  const changed = earlier.data?.sha256 !== sha256;
-  if (!changed && existsSync(join(pairDir, "pair.png"))) {
+  const recorded = parseJson((await readIfExists(record)) ?? "null");
+  const earlier = CaptureFileSchema.safeParse(recorded.ok ? recorded.value : null);
+  // A record written since the last design check is a try or an earlier run of this round: the
+  // shot is compared with the one that round reviewed, not with the try.
+  const before = earlier.data?.since === round ? earlier.data.before : earlier.data?.sha256;
+  const changed = before !== sha256;
+  if (earlier.data?.sha256 === sha256 && existsSync(join(pairDir, "pair.png"))) {
     return { frame, device, capture: record, changed };
+  }
+  const buildWidth = Number.parseFloat((await readIfExists(join(folder, WIDTH_FILE))) ?? "");
+  if (!(buildWidth > 0)) {
+    const why = `${folder} has no ${WIDTH_FILE}: the flows' capture helper writes the screen's width in points there`;
+    return { frame, device, why };
   }
   await mkdir(pairDir, { recursive: true });
   await copyFile(png, build);
-  const buildWidth = Number.parseFloat((await readIfExists(join(folder, WIDTH_FILE))) ?? "");
-  if (!(buildWidth > 0)) {
-    throw new Error(
-      `${folder} has no ${WIDTH_FILE}: the flows' capture helper writes the screen's width in points there`,
-    );
-  }
   const paired = await pairPictures({
     design: join(runDir, "artifacts", frame),
     build,
@@ -207,10 +229,19 @@ const pairShot = async (
     designWidth: Number.parseFloat(width) || undefined,
     buildWidth,
   });
-  if (!paired.ok) throw new Error(`${frame} on ${device}: ${paired.error}`);
+  if (!paired.ok) return { frame, device, why: `the pair could not be made: ${paired.error}` };
   const named = (path: string): string => relative(dirname(outDir), path);
   const pair = named(join(pairDir, "pair.png"));
-  const capture = { frame, device, screen, build: named(build), pair, sha256 };
+  const capture = {
+    frame,
+    device,
+    screen,
+    build: named(build),
+    pair,
+    sha256,
+    since: round,
+    before,
+  };
   await writeFile(record, `${JSON.stringify(capture, null, 2)}\n`);
   return { frame, device, capture: record, changed };
 };
@@ -232,10 +263,12 @@ export const shootFrames = async (options: ShotsOptions): Promise<FrameShots> =>
   const out = join(options.runDir, "artifacts", "frame-shots", options.name);
   const frames = rows.map(({ frame }) => frame);
   const runs = await runDevices(flows, out, frames);
+  const round = await lastRound(options.outDir);
+  const shared = Map.groupBy(frames, fileName);
   // One frame at a time on each device, the devices at once: a pair is several ffmpeg runs.
   const perDevice = runs.map(async (run): Promise<readonly (Shot | Left)[]> => {
     const results: (Shot | Left)[] = [];
-    for (const row of rows) results.push(await pairShot(row, run, options));
+    for (const row of rows) results.push(await pairShot(row, run, options, round, shared));
     return results;
   });
   const results = (await Promise.all(perDevice)).flat();

@@ -58,9 +58,11 @@ export const checkSpecCoverage = async (input: VerifierInput): Promise<VerifierR
   if ("problems" in parsed) return { pass: true, findings: [] };
   const text = await readPlanText(artifactsDir);
   const owed = builtParts(parsed.spec, (file) => !isNotBuilt(`design/${file}`, text));
-  const named = new Set(text.match(/\b[A-Z]\w*(?:\.\w+)+/g) ?? []);
+  // The id whole, whatever characters its names hold: not the start of a longer id, nor the end of one.
+  const isNamed = (id: string): boolean =>
+    new RegExp(`(?<![\\w.-])${RegExp.escape(id)}(?![\\w-]|\\.\\w)`).test(text);
   const missing = specElements(parsed.spec)
-    .filter(({ id, owner }) => owed.has(owner) && !named.has(id))
+    .filter(({ id, owner }) => owed.has(owner) && !isNamed(id))
     .map(({ id }) => `${id} is in design/${SPEC_FILE}, but no UI mapping row or step names it`);
   const more = missing.length - NAMED_FINDINGS;
   const messages = [

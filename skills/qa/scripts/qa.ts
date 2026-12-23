@@ -327,6 +327,16 @@ const checkFrames = async (
             ({ id }) =>
               `design-check.json names the bug ${id}, but bugs[] has no ${id}: add it, so the fix stage receives it`,
           );
+  // A frame's bug is one the fix stage receives: a design bug of this check, or a bug of the verdict.
+  const known = new Set([...reported, ...check.bugs.map(({ id }) => id)]);
+  const strayBugs = check.frames.flatMap(({ frame, device, bugs = [] }) =>
+    bugs
+      .filter((id) => !known.has(id))
+      .map(
+        (id) =>
+          `${frame} on ${device} names the bug ${id}, but neither design-check.json's bugs nor bugs[] has ${id}: report the bug, or take the id off the frame`,
+      ),
+  );
   // A hint tuned to the devices that show the defect breaks the others, so it must hold on all.
   const narrowBugs = check.bugs.flatMap(({ id, devices: note }) => {
     const left = devices.filter((device) => !note.mustHoldOn.includes(device));
@@ -336,7 +346,14 @@ const checkFrames = async (
           `${id}'s devices.mustHoldOn leaves out ${left.join(", ")}: its hint must name a relation that holds on every device the check covers`,
         ];
   });
-  return [...missing, ...reviews.flat(), ...gapProblems, ...bugProblems, ...narrowBugs];
+  return [
+    ...missing,
+    ...reviews.flat(),
+    ...gapProblems,
+    ...bugProblems,
+    ...strayBugs,
+    ...narrowBugs,
+  ];
 };
 
 // spec.md has no fixed format, so its rules cannot be counted; a ledger with no spec row at all

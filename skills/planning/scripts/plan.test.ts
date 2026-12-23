@@ -515,6 +515,14 @@ describe("checkSpecCoverage", () => {
     expect(await checkSpec(phase)).toEqual(["Home.background", "Home.card"]);
   });
 
+  test("an id is matched whole, whatever characters its names hold", async () => {
+    const spec = DESIGN_SPEC.replaceAll("Home", "home").replaceAll("card:", "primary-card:");
+    const named = [row("home.background"), row("home.primary-card"), row("Card.title")].join("\n");
+    expect(await checkSpec(named, spec)).toEqual([]);
+    const cut = [row("home.background"), row("home.primary"), row("Card.title")].join("\n");
+    expect(await checkSpec(cut, spec)).toEqual(["home.primary-card"]);
+  });
+
   test("a spec.yaml in another shape is not checked", async () => {
     expect(await checkSpec("", SPEC_YAML)).toEqual([]);
   });
