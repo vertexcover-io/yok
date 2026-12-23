@@ -419,10 +419,23 @@ const LEAD_TIME_SH = {
   code: "#!/bin/sh\n# the run's hours, start to end\necho 3\n",
 };
 
+const JUDGE_STAGE = `---
+name: judge
+description: judges the run
+mode: inline
+allowed-tools: [Bash]
+protocols: []
+scopes: []
+---
+# judge
+`;
+
 // A finished task run r-1 named feat-x in a project whose own metric lead-time is a script that
 // prints the run's hours (a shell script unless LEAD says otherwise), and an audit run r-2 of
 // duration and lead-time initialized on it.
-const leadTimeAudit = async (lead = LEAD_TIME_SH) => {
+// With JUDGE, the audit also has the project metric judge, whose implementation is the project's
+// stage folder stages/judge (inline, no outputs).
+const leadTimeAudit = async (lead = LEAD_TIME_SH, judge = false) => {
   const skills = testSkills({ design: {}, qa: {} });
   const env = { YOK_SKILLS_DIR: skills };
   const { repo, home } = await startedRun(TASK, undefined, { workflow: "task" }, { env });
@@ -430,10 +443,18 @@ const leadTimeAudit = async (lead = LEAD_TIME_SH) => {
   drive(dir, "feat-x");
   write(repo, "metrics/metrics.yaml", shellMetric("lead-time", 24, lead.file));
   write(repo, `metrics/${lead.file}`, lead.code);
+  if (judge) {
+    write(repo, "stages/judge/SKILL.md", JUDGE_STAGE);
+    write(
+      repo,
+      "metrics/metrics.yaml",
+      `${shellMetric("lead-time", 24, lead.file)}${shellMetric("judge", 1, "x").replace("metrics/x", "stages/judge")}`,
+    );
+  }
   write(
     repo,
     "audits/lead.yaml",
-    "name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [duration, lead-time]\n",
+    `name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [duration, lead-time${judge ? ", judge" : ""}]\n`,
   );
   const loaded = await loadAudit("audits/lead.yaml", repo, YOK_ROOT);
   if (!loaded.ok) throw new Error(loaded.error);
@@ -519,6 +540,34 @@ test("a wrong-shaped answer, { hours: 3 }, is refused by the output check until 
   });
   expect(stored.find((row) => row.metric === "duration")?.status).toBe("passed");
 }, 120_000);
+
+test("SC9814: a stage-folder metric's right answer is stored as its row, and a wrong-shaped one fails only that metric while duration stays passed", async () => {
+  const right = await leadTimeAudit(LEAD_TIME_SH, true);
+  const handed = driveAudit(right.dir, right.name, (step) =>
+    step.nodeId === "judge"
+      ? { output: { value: 0.5, details: { n: 2 } } }
+      : runMetric(right.dir, step),
+  );
+  const judgeStep = handed.find((step) => step.nodeId === "judge");
+  expect(judgeStep?.input).not.toHaveProperty("implementation");
+  expect((await right.rows()).find((row) => row.metric === "judge")).toMatchObject({
+    value: 0.5,
+    details: { n: 2 },
+    status: "passed",
+  });
+
+  const wrong = await leadTimeAudit(LEAD_TIME_SH, true);
+  driveAudit(wrong.dir, wrong.name, (step) =>
+    step.nodeId === "judge" ? { output: { hours: 3 } } : runMetric(wrong.dir, step),
+  );
+  const stored = await wrong.rows();
+  expect(stored.find((row) => row.metric === "judge")).toMatchObject({
+    value: null,
+    status: "not_measured",
+    reason: expect.stringContaining("rejected 3 times"),
+  });
+  expect(stored.find((row) => row.metric === "duration")?.status).toBe("passed");
+}, 180_000);
 
 // Repo NAME inside META, on main from its own bare origin with the fixture lcov, and branch feat
 // in a worktree outside it adding the three lines of src/a.ts.

@@ -81,10 +81,12 @@ them.
 
 Each check is a metric with its own code: a script or command that measures it. For example,
 test coverage, or "the Jira ticket is 'In review' and links the PR". A check where an AI reads the
-stage's work and decides, such as "the findings are real problems, not style preferences", is
-planned but not supported yet.
+stage's work and decides, such as "which of the outside reviewer's findings did our review miss",
+is a stage: set the metric's `implementation` to the stage's folder (a bare name for one of yok's
+own, such as `review-misses`). yok runs that stage as the metric's step, tells it the row format
+and checks its answer, so you never write the format.
 
-Each metric runs as one step of the audit, through yok's `measure-metric` stage: its agent runs the metric's code as it is, in
+A code metric runs as one step of the audit, through yok's `measure-metric` stage: its agent runs the metric's code as it is, in
 whatever language it was written, and hands yok its rows. You never write yok's row format, and
 yok writes no code around yours.
 

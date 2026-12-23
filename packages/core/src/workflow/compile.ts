@@ -370,16 +370,23 @@ async function compileNode(
           : await resolveOutputSchema(node.output, at.cwd, node.id);
       return { ...rest, ...placed, outputSchema };
     }
-    if (node.output !== undefined) {
+    const loaded = await loadPlanStage(stage, at);
+    checkVariables(node, loaded);
+    if (node.output === undefined) return { ...rest, ...placed, stage: loaded };
+    if (loaded.output !== undefined) {
       throw new WorkflowError(
         "schema",
         `${node.id}: stage output schema is declared in SKILL.md; remove the node output override`,
         node.id,
       );
     }
-    const loaded = await loadPlanStage(stage, at);
-    checkVariables(node, loaded);
-    return { ...rest, ...placed, stage: loaded };
+    // a stage with no outputs of its own, such as a metric's stage, takes the node's schema
+    const schema = await resolveOutputSchema(node.output, at.cwd, node.id);
+    return {
+      ...rest,
+      ...placed,
+      stage: { ...loaded, output: { name: node.output.zodSchema, schema } },
+    };
   }
   if (node.type === "exec") {
     const outputSchema =

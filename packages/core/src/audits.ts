@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
@@ -66,20 +66,33 @@ const parseFile = async <T>(path: string, schema: z.ZodType<T>): Promise<Result<
   return { ok: false, error: `${path}: ${z.prettifyError(parsed.error)}` };
 };
 
-const withAbsoluteImplementation = (metric: Metric, root: string): Metric => ({
+// The file a stage folder holds, which tells a stage from code.
+const SKILL_FILE = "SKILL.md";
+
+// True when PATH is a stage folder, so its metric runs that stage, not measure-metric.
+export const isStageFolder = (path: string): boolean => existsSync(join(path, SKILL_FILE));
+
+// A bare name, such as review-misses, is yok's stage skills/NAME; anything else is a path from ROOT,
+// to a code file or the project's own stage folder.
+const resolveImplementation = (implementation: string, root: string, yokRoot: string): string =>
+  SlugSchema.safeParse(implementation).success
+    ? join(yokRoot, "skills", implementation)
+    : resolve(root, implementation);
+
+const withAbsoluteImplementation = (metric: Metric, root: string, yokRoot: string): Metric => ({
   ...metric,
-  implementation: resolve(root, metric.implementation),
+  implementation: resolveImplementation(metric.implementation, root, yokRoot),
 });
 
 // ROOT/metrics/metrics.yaml with its implementations made absolute; none when it is absent.
-const readMetricsAt = async (root: string): Promise<Result<readonly Metric[]>> => {
+const readMetricsAt = async (root: string, yokRoot: string): Promise<Result<readonly Metric[]>> => {
   const path = join(root, "metrics", "metrics.yaml");
   if (!existsSync(path)) return { ok: true, value: [] };
   const parsed = await parseFile(path, MetricsFileSchema);
   if (!parsed.ok) return parsed;
   return {
     ok: true,
-    value: parsed.value.map((metric) => withAbsoluteImplementation(metric, root)),
+    value: parsed.value.map((metric) => withAbsoluteImplementation(metric, root, yokRoot)),
   };
 };
 
@@ -95,9 +108,9 @@ const loadMetrics = async (
 ): Promise<Result<ReadonlyMap<string, Metric>>> => {
   const project = (await isYok(projectRoot, yokRoot))
     ? { ok: true as const, value: [] }
-    : await readMetricsAt(projectRoot);
+    : await readMetricsAt(projectRoot, yokRoot);
   if (!project.ok) return project;
-  const yok = await readMetricsAt(yokRoot);
+  const yok = await readMetricsAt(yokRoot, yokRoot);
   if (!yok.ok) return yok;
   const named = new Set(project.value.map((metric) => metric.name));
   const all = [...project.value, ...yok.value.filter((metric) => !named.has(metric.name))];
@@ -225,16 +238,27 @@ const resolveMetric = (
   ref: MetricRef,
   metrics: ReadonlyMap<string, Metric>,
   root: string,
+  yokRoot: string,
   audit: string,
 ): Result<Metric> => {
   if (typeof ref !== "string" && !("id" in ref)) {
-    return { ok: true, value: withAbsoluteImplementation(ref, root) };
+    return { ok: true, value: withAbsoluteImplementation(ref, root, yokRoot) };
   }
   const id = typeof ref === "string" ? ref : ref.id;
   const metric = metrics.get(id);
   if (metric === undefined)
     return { ok: false, error: `audit ${audit} names unknown metric ${id}` };
   return { ok: true, value: typeof ref === "string" ? metric : { ...metric, limit: ref.limit } };
+};
+
+// Why the metric's implementation cannot run: missing, or a folder that is not a stage.
+const findMissingImplementation = ({ name, implementation }: Metric): string | null => {
+  if (!existsSync(implementation))
+    return `metric ${name} has no implementation at ${implementation}`;
+  if (statSync(implementation).isDirectory() && !isStageFolder(implementation)) {
+    return `metric ${name}: ${implementation} is a folder with no ${SKILL_FILE}, so it is neither code nor a stage`;
+  }
+  return null;
 };
 
 // The audit REF: a yok audit by its name, or the project's own by its path from the project root.
@@ -252,19 +276,16 @@ export const loadAudit = async (
   if (!metrics.ok) return metrics;
   // an inline metric's implementation is a path from the root its audit belongs to
   const root = isWorkflowFile(ref) ? projectRoot : yokRoot;
-  const resolved = audit.value.metrics.map((ref) => resolveMetric(ref, metrics.value, root, name));
+  const resolved = audit.value.metrics.map((ref) =>
+    resolveMetric(ref, metrics.value, root, yokRoot, name),
+  );
   const refused = resolved.find((result) => !result.ok);
   if (refused !== undefined && !refused.ok) return refused;
   const list = resolved.flatMap((result) => (result.ok ? [result.value] : []));
   const unknown = findUnknownName(audit.value, list, await listKnownNames(projectRoot, yokRoot));
   if (unknown !== null) return { ok: false, error: unknown };
-  const missing = list.find((metric) => !existsSync(metric.implementation));
-  if (missing !== undefined) {
-    return {
-      ok: false,
-      error: `metric ${missing.name} has no implementation at ${missing.implementation}`,
-    };
-  }
+  const missing = list.map(findMissingImplementation).find((reason) => reason !== null);
+  if (missing !== undefined && missing !== null) return { ok: false, error: missing };
   return { ok: true, value: { name, audit: audit.value, metrics: list } };
 };
 
@@ -396,31 +417,56 @@ export const MEASURE_METRIC = "measure-metric";
 // metric's code as it was saved, not as an agent copied it.
 const measuredRunFile = (runDir: string): string => join(runDir, "measured-run.json");
 
-// One measure-metric stage node per metric, side by side as subagents when the session can
-// start them.
-const metricNode = (metric: Metric, runFile: string): JsonObject => ({
-  id: metric.name,
-  type: "agent",
-  stage: MEASURE_METRIC,
-  mode: "subagent",
-  input: {
-    name: metric.name,
-    description: metric.description,
-    limit: metric.limit,
-    prefer: metric.prefer,
-    implementation: metric.implementation,
-    runFile,
-    needs: Object.fromEntries(
-      metric.needs.map(({ stage }) => [
-        findNeedId(stage),
-        `{{ nodes.${findNeedId(stage)}.output }}`,
-      ]),
-    ),
-  },
-  dependsOn: [...findWaits(metric)],
-  // one metric that fails leaves the others to run
-  allowFailure: true,
+// What a metric's own stage is told about the rows, so its author never writes the shape.
+export const METRIC_ROWS_PROMPT = [
+  "Finish with the metric's rows as your output, in metric.output.v1: one row, or a list of one row per stage or repo it measured:",
+  '  { "stage"?: string, "repo"?: string, "value": number | null, "reason"?: string, "skip"?: true, "details"?: any JSON }',
+  "A measured row has a number for value and no reason. A row that could not be measured has a null value and a reason.",
+  'A row with nothing to measure has a null value, "skip": true and a reason. Never make a number up.',
+].join("\n");
+
+// measure-metric's schema module, which every metric node's output is checked against.
+const metricSchemaModule = (yokRoot: string): string =>
+  join(yokRoot, "skills", MEASURE_METRIC, "scripts", "schemas.ts");
+
+const metricInput = (metric: Metric, runFile: string): JsonObject => ({
+  name: metric.name,
+  description: metric.description,
+  limit: metric.limit,
+  prefer: metric.prefer,
+  runFile,
+  needs: Object.fromEntries(
+    metric.needs.map(({ stage }) => [findNeedId(stage), `{{ nodes.${findNeedId(stage)}.output }}`]),
+  ),
 });
+
+// One node per metric, side by side: a code metric runs the measure-metric stage as a subagent;
+// a metric whose implementation is a stage folder runs that stage, told the row shape and checked
+// against it.
+const metricNode = (metric: Metric, runFile: string, yokRoot: string): JsonObject => {
+  const shared = {
+    id: metric.name,
+    type: "agent",
+    dependsOn: [...findWaits(metric)],
+    // one metric that fails leaves the others to run
+    allowFailure: true,
+  };
+  if (!isStageFolder(metric.implementation)) {
+    return {
+      ...shared,
+      stage: MEASURE_METRIC,
+      mode: "subagent",
+      input: { ...metricInput(metric, runFile), implementation: metric.implementation },
+    };
+  }
+  return {
+    ...shared,
+    stage: metric.implementation,
+    input: metricInput(metric, runFile),
+    prompt: METRIC_ROWS_PROMPT,
+    output: { module: metricSchemaModule(yokRoot), zodSchema: METRIC_OUTPUT_SCHEMA },
+  };
+};
 
 // The stage the builder runs as code: its script checks the repos out, so no agent is needed.
 export const AUDIT_WORKSPACE = "audit-workspace";
@@ -519,7 +565,7 @@ export const buildAuditWorkflow = (
   };
   const needs = needNodes(fitted, options);
   const runFile = measuredRunFile(options.runDir);
-  const metrics = fitted.map((metric) => metricNode(metric, runFile));
+  const metrics = fitted.map((metric) => metricNode(metric, runFile, options.yokRoot));
   const checksOut = needs.some((node) => node.id === AUDIT_WORKSPACE);
   const waits = [...needs, ...metrics].map((node) => String(node.id));
   // parsed, so the run, which carries no undefined, is known to be plain JSON

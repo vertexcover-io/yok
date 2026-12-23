@@ -24,3 +24,7 @@ One node per metric, running yok's `measure-metric` stage (`skills/measure-metri
 ## Consequences
 
 Every audit run starts one measure-metric step per metric that fits the run (as subagents side by side where the session can start them), so each audit costs agent time per metric. The `kind` field (`code` / `judgement`) is gone: a metric file that still has it is refused, naming the field. `.yok/wrappers/` is no longer read or written.
+
+## Amendment (2026-12-24): a metric may name a stage folder
+
+A metric's `implementation` may also be a stage folder: a bare name is yok's `skills/NAME`, a path the project's own folder holding `SKILL.md`. Its node runs that stage instead of `measure-metric`, with the same input but `implementation`, a prompt the builder writes spelling out `metric.output.v1`, and the node's output schema set to `metric.output.v1`, so a wrong shape still fails that metric alone. Such a stage declares no `outputs` of its own. A metric that needs an agent's judgement, such as `review-misses`, is written this way; code metrics still run through `measure-metric` as above. A folder with no `SKILL.md` is refused at load.
