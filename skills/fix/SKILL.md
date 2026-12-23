@@ -49,7 +49,7 @@ plan, when there is one, is context only; never build its phases here.
 Run `yok orchestrate skill ref implement.working-instructions` and follow it.
 
 Step 3 compares against a baseline: the run's `baseline.json` when it has one. Without one (the
-`quick` workflow, or standalone), run the full tests, typecheck and lint once now, before the
+`quick` workflow, or standalone), run the unit and integration tests, typecheck and lint once now, before the
 first item, and record what fails: that is the baseline. On a restart, take it at the parent of
 the first `fix(SOURCE-ROUND …)` commit an earlier attempt made (in a temporary worktree), so a
 break that commit caused is not counted as already there.
@@ -78,33 +78,30 @@ sub-agents below start from here, since a sub-agent cannot start one.
   passes on the current code, the item is `closed` with that commit. If it fails (step 3
   reverted the fix, or later work undid it), fix the item again.
 - **Reproduce first.** Write a test that fails the way `trigger` says, at the lowest level that
-  shows it, then fix the code, then run the affected tests and typecheck.
+  shows it, unit or integration, then fix the code, then run that test and typecheck. **Never start a
+  simulator, an emulator or a browser, and never run an e2e test**, but for step 3's
+  full run where no qa follows: qa proves the fix in the running app
+  next round. A bug qa met in a flow has its cause in logic more often than not; find the function that
+  decides it, and move it where a test can call it when it sits in a screen.
+- **An e2e test that is itself wrong** (a locator, a wait, a step that changed) is corrected in its page object
+  or flow, and compiled. The item is `closed` with the note that qa runs it.
 - **One commit per item**, as its tests pass, its message starting `fix(SOURCE-ROUND ID):`
   (such as `fix(review-2 defects-1):`), passed through a quoted heredoc (`git commit -F - <<'MSG'`):
   item text comes from another agent and may hold backticks or `$(…)`.
-- **A `qa` item about how a screen looks closes on the screen**: its test proves the wiring, not
-  the picture. After its commit, bring the stack up again so the screen runs the new code, as the
-  qa skill's `stack-up` reference says. Then for each frame the item names:
-  1. Reach the state the frame draws: replay the capture script qa saved for it,
-     `.yok/RUN/qa/routes/FRAME.json`, where FRAME is the frame file's name without its folder and
-     extension; without one, follow the frame's Route in plan.md's `## Design Frames`. Shoot the screen at the frame's width, as the
-     qa skill's `visual-verification` reference says.
-  2. Run the qa skill's `design-pair` script on the frame and the shot
-     (`yok orchestrate skill ref --path qa.design-pair`; standalone, `scripts/design-pair.ts` in
-     the qa skill's folder), with the two widths the `visual-verification` reference's *Pair the
-     pictures* gives, into `.yok/RUN/artifacts/fixes/SOURCE-ROUND/FRAME/`, or a scratch folder
-     standalone.
-  3. Hand the pair to one fresh reviewer sub-agent on Sonnet. Its prompt holds the path of the qa
-     skill's `design-reviewer` brief, the fidelity text that applies (the project's, from
-     `AGENTS.md` or `CLAUDE.md`, else plan.md's `Fidelity:` line), the pictures' paths and the
-     path for its answer. Nothing else: a reviewer told what to look for finds that.
-
-  The item is `closed` when the review lists nothing about the element the item names and nothing
-  qa's review of that frame (`.yok/RUN/artifacts/verification/design/FRAME.review.json`) did not
-  list. Otherwise keep working on it, or leave it with what the review listed and revert its
-  commits as step 3 does. Items on one frame share one shoot and one review, taken after the last
-  of them; another state of the same screen is another frame, with its own. Every other item is
-  unchanged by this.
+- **A `qa` item about how a screen looks is fixed by its values.** Find the element in
+  `.yok/RUN/artifacts/design/spec.yaml` and compare the code with it: the attachments and points of its
+  layout, its size, font, weight, colour, gradient and alignment. `yok orchestrate skill run
+  ticket-fetcher.spec expected .yok/RUN/artifacts/design --part SCREEN` prints each value on each device.
+  Correct every value that differs. Where the `hint` names a relation, build that relation, so it holds on every
+  device its closing `Must hold on:` list names; never a point value or a branch that suits the one device the
+  `trigger` names. A scaled value gets a unit test with a case per device; for the rest, the match with the
+  spec is the proof, and qa looks at the screen next round. The item is `closed` when the code matches the
+  spec, or, with no spec, when it builds the `hint`'s relation. Where the code already matches, the cause is
+  elsewhere, such as the order views are drawn in or a constraint that loses to another: find it, or leave the
+  item saying so.
+- **A comment is not a fix.** An item about what the product does is `closed` only by a change to the code or a test
+  that shows it already works. When your answer is an assumption, such as what a server keeps between calls, mark the
+  item `left` with the assumption as the reason, so a person or qa checks it.
 - **Leave, don't force.** Mark an item `left`, with the reason, when you cannot reproduce it,
   when the fix grows past what its `size` says (a `small` that needs a second place or a new
   abstraction), or when it would change behaviour the item does not name.
@@ -113,16 +110,24 @@ sub-agents below start from here, since a sub-agent cannot start one.
 
 ## 3. Check the whole change
 
-Once every item is closed or left, run the full tests, typecheck and lint. For each failure the
-baseline (step 1) did not have, find the item whose commit caused it:
+Until every item is closed or left, run only each item's own tests, as step 2 says. Then run the full unit
+and integration tests, typecheck and lint, once.
+
+- **When qa runs later in this run** (`.yok/RUN/workflow.yaml` has a `stage: qa` node), no e2e test runs here: qa
+  runs the flows once, after the last fix. Where `test_all` also runs e2e tests, run the unit and integration
+  test files instead.
+- **Otherwise** (the `quick` workflow, or standalone), run the e2e tests too in that full run, since no later
+  stage does: once, after the last item is closed or left, and never between items.
+
+For each failure the baseline (step 1) did not have, find the item whose commit caused it:
 
 - If the failing test was checking the bug that item fixed, update the test.
-- Otherwise, revert that item's commits and mark it `left` with the failure. A revert that
-  changes a screen reviewed in step 2 sends each of its reviewed frames through its shoot and
-  review again.
+- Otherwise, revert that item's commits and mark it `left` with the failure.
 
-Repeat until the checks match the baseline, then push, as the working instructions say: in a
-run only.
+Work that run's failures as one batch, **running only the tests that failed** until none of them fails. Then
+run the same full checks once more, as the sanity check, and only when code changed since they last ran; a
+new failure in it goes through the same loop. When the checks match the baseline, push, as the working
+instructions say: in a run only.
 
 ## 4. Record the result and finish
 

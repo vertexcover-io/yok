@@ -1,6 +1,41 @@
 # Stack Up
 
-**Read this when:** Step 1 brings up the stack from the config's `environments` block, and again at teardown.
+**Read this when:** Step 1 takes stock of access (*Taking stock of access*, on every round), brings up the stack
+from the config's `environments` block, and again at teardown.
+
+**Contents:**
+
+- Taking stock of access
+- Pick the entry
+- The surface
+- The steps
+- Fill the placeholders
+- Seeding
+
+## Taking stock of access
+
+1. **List what the round needs**, from the scope, the plan's scenario rows, the environment entry and the stack
+   skill:
+   - the tools: `bun` for the `report-media` script on every round; on a feature with a screen, the entry's
+     driver (`agent-browser` on a browser walk, `agent-device` on a device walk) and `ffmpeg`; and
+     `agent-browser` and `ffmpeg` for a plan with an e2e test that drives a CLI, to draw its terminal video;
+   - every key and secret the stack and its services read;
+   - every account a scenario signs in as;
+   - a signed-in session on each third party's screen a scenario reads;
+   - every device the entry names.
+2. **Match each need to what you already hold.** Look in the environment entry, the project's env files, the
+   shell's environment, the stack skill and `CLAUDE.md` for keys and accounts. Check that each key is set
+   without printing its value. Check each saved sign-in still holds, as item 1 of the
+   sign-in steps in `driving-the-browser.md` says.
+3. **Ask the user once for everything still missing**, in one message: name each missing item and the
+   scenarios that wait on it. A key or a password is never pasted into the chat; ask the user to put it where
+   the stack reads it, naming the variable and the file, and to reply once it is there. For a third party's
+   sign-in, ask whether they will sign in when Step 2 shows them the browser. Ask through your own question tool
+   when you have one; running as a subagent, send the question to the agent that started you, and wait for its
+   answer. With the run's `interaction` policy off, ask only for what a person alone can supply, and only
+   once: first run `yok orchestrate allow-question --run RUN --reason TEXT`, the reason naming each missing
+   item, then ask in one question call. Running as a subagent, send the question to the agent that started you;
+   it opens the question. What you can settle without a person, settle in SKILL.md's Step 1, item 4.
 
 ## Pick the entry
 
@@ -79,3 +114,10 @@ Where the values come from:
   it.
 
 Record each command exactly as it ran, placeholders filled, in the return's environment findings.
+
+## Seeding
+
+Every scenario's fixtures exist, and its session is authenticated, before it is driven. Beyond
+what the environment's `seed` step covers, write fixtures through the product's own API, and go to the
+datastore only for what the API cannot express. Name each fixture uniquely and touch only what you created. A
+seeded record stands in for what the real source would have produced.

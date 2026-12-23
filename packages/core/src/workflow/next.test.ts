@@ -1638,11 +1638,13 @@ describe("the shipped task workflow's qa and review loops", () => {
     sizes: readonly number[];
   }>;
 
-  type Answers = Readonly<{ qa?: readonly string[]; review?: readonly JsonObject[] }>;
+  type Answers = Readonly<{
+    qa?: readonly string[];
+    review?: readonly JsonObject[];
+  }>;
 
-  // Walks task.yaml as the session would, answering each qa pass with the next verdict and each
-  // code-review pass with the next review (PASS and APPROVED once they run out), and keeps every
-  // leaf it was handed. Nodes named in `failing` end failed.
+  // Walks task.yaml as the session would, answering each qa and code-review pass with the next
+  // verdict and review (PASS and APPROVED once they run out), and keeps every leaf it was handed. Nodes named in `failing` end failed.
   const walkTask = async (
     plan: WorkflowPlan,
     state: State,
@@ -1662,11 +1664,11 @@ describe("the shipped task workflow's qa and review loops", () => {
     const { node, nodeRunId, input, variables } = first;
     const { qa = [], review = [] } = answers;
     const output =
-      node.id === "qa"
-        ? (VERDICTS[qa[0] ?? "PASS"] ?? null)
-        : node.id === "code-review"
-          ? (review[0] ?? APPROVED)
-          : (OUTPUTS[node.id] ?? {});
+      {
+        ...OUTPUTS,
+        qa: VERDICTS[qa[0] ?? "PASS"] ?? null,
+        "code-review": review[0] ?? APPROVED,
+      }[node.id] ?? {};
     const ended = failing.includes(node.id)
       ? end(next.state, nodeRunId, "failed", {
           nodeType: "agent",
@@ -1918,7 +1920,10 @@ describe("the shipped task workflow's qa and review loops", () => {
     const { stop, handed, sizes } = await walkTask(
       await compileWorkflow(TASK_WORKFLOW),
       start({ prompt: "p" }),
-      { review: [CHANGES_REQUESTED, APPROVED], qa: ["FAIL", "PASS"] },
+      {
+        review: [CHANGES_REQUESTED, APPROVED],
+        qa: ["FAIL", "PASS"],
+      },
     );
 
     expect(sizes.every((size) => size === 1)).toBe(true);

@@ -154,15 +154,17 @@ An e2e test exercises **a complete user journey through the full deployed system
 
 ### Principles
 
-**1. Test critical user journeys, not features.**
+**1. Cover every user flow, in few tests.**
 
-An e2e test should map to something a user actually does end-to-end: "sign up and complete first purchase," "create a project and invite a team member," "submit a report and verify it appears in the dashboard." These are the flows whose failure costs the most.
+List the flows a user can take: each way in, each branch, each way back. Then write the fewest tests that
+together walk them all. What one step decides is logic, and its test is a unit or integration test.
 
-Start with 5-10 journeys. Resist the temptation to cover every feature with e2e tests.
+**2. One launch, one long flow.**
 
-**2. One journey per test.**
-
-Do not chain unrelated workflows into a single test. If the checkout test also verifies the search feature and the account settings page, a failure in any of those three sections gives you a useless error message.
+Starting the app and walking to a screen is most of an e2e test's time. So a test goes on from flow to flow
+where a user could: pick an image, generate, edit the result, save it, open it again. A test that ends
+halfway, beside another that repeats its steps and goes a little further, pays for the same walk twice.
+Build each from page objects (`page-objects.md`), whose names say in a failure which step broke.
 
 **3. Use accessible locators.**
 
@@ -211,6 +213,12 @@ Each e2e test should start from a known state:
 
 The suite must bring up its own DB/services on runtime-allocated free ports and tear them down — never depend on a human/agent having started the stack first, and never hardcode a host port or credentials. One env-driven source of truth (a shared `_infra` module) feeds the app server, the seed client, and the runner's base URL. Every wait fails fast (<30s, not minutes). See `hermetic-e2e.md` for the discovery procedure (how to derive the bring-up from any project) plus the lifecycle traps to check on your runner.
 
+**8. Walk each step once across the suite.**
+
+Before writing a test, read what the suite already walks. A flow that passes the same screens is extended,
+not copied. One test enters by the front door; another that needs a different start state may use a launch
+option, a deep link or seeded data to begin there.
+
 ### E2E Test Structure
 
 Role-and-name selectors already name each step, so the journey reads without labels — blank
@@ -249,7 +257,7 @@ E2e tests need a more careful analysis phase because failures are expensive to d
 4. **Plan authentication** — how will the test get past login without repeating the login flow every time?
 
 **After writing:**
-1. **Run 5 times locally** (5× here vs 3× for integration — more moving parts, more flake) — if it fails even once, fix the flakiness before committing
+1. **Run it once.** Run it again only when it failed or its waits are new, and then only that test
 2. **Run in CI** — environment differences often reveal real flakiness (different timing, screen size, network)
 3. **Mutate it** — remove a UI element or break an API endpoint and confirm the test fails with a useful message
 4. **Check artifacts** — does the screenshot show the right moment? Does the video tell you what happened?
@@ -260,10 +268,12 @@ E2e tests need a more careful analysis phase because failures are expensive to d
 |---|---|---|
 | E2e tests for everything | Slow, flaky, expensive to maintain | Reserve for critical user journeys only |
 | Testing business logic via e2e | 12 code paths = 12 slow e2e tests when 12 fast unit tests suffice | Push logic tests down to unit level |
-| Chaining unrelated workflows | Failures are uninformative | One journey per test |
+| Splitting one flow into stages | Each stage starts the app and repeats the steps before it | One test that walks the flow to its end |
 | Brittle CSS selectors | Break on every style change | Use role, label, text locators |
 | `sleep()` / hard-coded waits | Either too slow or flaky | Wait for specific conditions |
 | Full login in every test | Wastes time, adds flakiness | Store auth state, reuse across tests |
+| Raw locators in a test | Every screen change breaks many tests, and qa cannot reuse them | Page objects and flows |
+| A second test for steps one already walks | Doubles the run time for one more check | Extend the flow that walks them |
 | No failure artifacts | Can't debug failures | Capture screenshots, video, console, network |
 | Shared database state | Tests interfere with each other | Seed and clean up per test |
 
@@ -279,7 +289,7 @@ Ask these questions in order:
 2. **Is this pure logic with clear inputs and outputs?** → Unit test.
 3. **Does the behavior depend on a real database, filesystem, or cross-module interaction?** → Integration test.
 4. **Does this cross a network boundary between independently deployed services?** → Contract test + integration test on each side.
-5. **Is this a critical user journey through the full deployed system?** → E2e test.
+5. **Is this a whole user flow through the running app?** → E2e test, joined to the flows that pass the same screens.
 6. **Has this bug escaped to production despite passing lower-level tests?** → Regression test at the lowest level that reproduces it.
 
 **Push every test to the lowest level that provides the confidence you need.** Higher-level tests cost more to write, run, and maintain.

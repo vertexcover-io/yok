@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDesignCoverage, checkFrameRoutes, checkOutcomeHomes } from "./plan.ts";
+import {
+  checkDesignCoverage,
+  checkFrameRoutes,
+  checkIconCoverage,
+  checkOutcomeHomes,
+  checkSpecCoverage,
+} from "./plan.ts";
 
 const INDEX = `| Screen | Local file | Width | Source | Source of truth for |
 |---|---|---|---|---|
@@ -465,5 +471,149 @@ describe("checkFrameRoutes", () => {
 
     expect(result.pass).toBe(false);
     expect(result.findings[0]?.message).toContain('"## Design Frames"');
+  });
+});
+
+const DESIGN_SPEC = `
+meta: { base_frame: { width: 375, height: 812 }, scaling: null, devices: [{ name: Phone, width: 402 }] }
+properties: {}
+assets: {}
+components:
+  Card: { children: { title: { type: label } } }
+  Unused: { children: { badge: { type: view } } }
+screens:
+  Home:
+    frames: [{ file: screens/1.png, node: "1:1", size: [375, 812], shows: home }]
+    props: { background: "#121212" }
+    children:
+      card: { use: Card, layout: { top: 0, leading: 16 } }
+  Prompt:
+    frames: [{ file: screens/2.png, node: "2:2", size: [375, 812], shows: the system prompt }]
+    children:
+      allow: { type: button, layout: { top: 0, leading: 16 } }
+flows: {}
+`;
+
+describe("checkSpecCoverage", () => {
+  const NOT_BUILT = "design/screens/2.png — not built: the device draws it";
+  const row = (id: string): string => `   | \`${id}\` | new, \`Home.swift\` | new |`;
+  const checkSpec = async (phase: string, specYaml = DESIGN_SPEC) => {
+    const dir = artifactsWith({ plan: `# Plan\n\n${NOT_BUILT}\n`, phase, specYaml });
+    const plan = { type: "plan", name: "plan", path: join(dir, "plan.md") };
+    const at = { run: "r", nodeRunId: "nr-1", output: null, args: null, nodeInput: null };
+    const { findings } = await checkSpecCoverage({ ...at, artifacts: [plan] });
+    return findings.map(({ message }) => message.split(" ")[0]);
+  };
+
+  test("a plan naming every element of the built screens and their components passes", async () => {
+    const phase = [row("Home.background"), row("Home.card"), row("Card.title")].join("\n");
+    expect(await checkSpec(phase)).toEqual([]);
+  });
+
+  test("a background no step names is missing, and a longer id does not name its parent", async () => {
+    const phase = [row("Home.card.shadow"), row("Card.title")].join("\n");
+    expect(await checkSpec(phase)).toEqual(["Home.background", "Home.card"]);
+  });
+
+  test("an id is matched whole, whatever characters its names hold", async () => {
+    const spec = DESIGN_SPEC.replaceAll("Home", "home").replaceAll("card:", "primary-card:");
+    const named = [row("home.background"), row("home.primary-card"), row("Card.title")].join("\n");
+    expect(await checkSpec(named, spec)).toEqual([]);
+    const cut = [row("home.background"), row("home.primary"), row("Card.title")].join("\n");
+    expect(await checkSpec(cut, spec)).toEqual(["home.primary-card"]);
+  });
+
+  test("a spec.yaml in another shape is not checked", async () => {
+    expect(await checkSpec("", SPEC_YAML)).toEqual([]);
+  });
+});
+
+const checkIcons = (dir: string) =>
+  checkIconCoverage({
+    run: "r",
+    nodeRunId: "nr-1",
+    output: null,
+    artifacts: [{ type: "plan", name: "plan", path: join(dir, "plan.md") }],
+    args: null,
+    nodeInput: null,
+  });
+
+// An artifacts/ folder whose plugin export holds the given icons.
+const withIcons = (plan: string, icons: string[]): string => {
+  const dir = artifactsWith({ plan });
+  mkdirSync(join(dir, "figma", "icons"), { recursive: true });
+  for (const icon of icons) writeFileSync(join(dir, "figma", "icons", icon), "<svg/>");
+  return dir;
+};
+
+const ICON_REUSE = `## Icon Reuse
+
+3 icons: 1 reuse · 1 reuse-with-change · 1 new.
+
+| Icon | Call | Image set | How | Other candidates |
+|---|---|---|---|---|
+| \`camera.svg\` ![](figma/icons/camera.svg) | reuse *(agent)* | \`cameraAlert\` ![](design/icon-reuse/cameraAlert.png) | — | \`ic_camera_old\` |
+| \`send.svg\` ![](figma/icons/send.svg) | reuse-with-change *(agent)* | \`ic_send\` ![](design/icon-reuse/ic_send.png) | Template image, tint #FFFFFF; place on a 40 pt circle, fill #343434 | — |
+| \`wand.svg\` ![](figma/icons/wand.svg) | new *(agent)* | — | — | \`search_tag_close\` |
+
+## Phase Breakdown
+`;
+
+const ICONS = ["camera.svg", "send.svg", "wand.svg"];
+
+describe("checkIconCoverage", () => {
+  test("a plan with a row for every icon in the export passes", async () => {
+    const result = await checkIcons(withIcons(ICON_REUSE, ICONS));
+
+    expect(result).toEqual({ pass: true, findings: [] });
+  });
+
+  test("icons in the folder a plugin export unpacks to need rows too", async () => {
+    const dir = artifactsWith({ plan: "# Plan" });
+    mkdirSync(join(dir, "design", "icons"), { recursive: true });
+    writeFileSync(join(dir, "design", "icons", "plus.svg"), "<svg/>");
+    expect((await checkIcons(dir)).findings[0]?.message).toStartWith("design/icons holds 1 icons");
+  });
+
+  test("an icon with no row fails and names the icon", async () => {
+    const result = await checkIcons(withIcons(ICON_REUSE, [...ICONS, "plus.svg"]));
+
+    expect(result.pass).toBe(false);
+    expect(result.findings.map((f) => f.message)).toEqual([
+      'figma/icons/plus.svg has no "## Icon Reuse" row: add one with its call',
+    ]);
+  });
+
+  test("a call outside the three, a reuse with no image set or a change with no How fails", async () => {
+    const plan = ICON_REUSE.replace(
+      "reuse *(agent)* | `cameraAlert`",
+      "possible *(agent)* | `cameraAlert`",
+    )
+      .replace("| Template image, tint #FFFFFF; place on a 40 pt circle, fill #343434 |", "| — |")
+      .replace(
+        "| `wand.svg` ![](figma/icons/wand.svg) | new *(agent)* | — |",
+        "| `wand.svg` ![](figma/icons/wand.svg) | reuse *(agent)* | — |",
+      );
+
+    const result = await checkIcons(withIcons(plan, ICONS));
+
+    expect(result.findings.map((f) => f.message)).toEqual([
+      'camera.svg\'s Call is "possible": it opens with reuse, reuse-with-change or new',
+      "send.svg is reuse-with-change but has no How: say what the developer changes",
+      "wand.svg is reuse but names no image set: put its name first in the Image set cell",
+    ]);
+  });
+
+  test("icons with no Icon Reuse section fail", async () => {
+    const result = await checkIcons(withIcons("# Plan\n", ["camera.svg"]));
+
+    expect(result.pass).toBe(false);
+    expect(result.findings[0]?.message).toContain('plan.md has no "## Icon Reuse" section');
+  });
+
+  test("a design with no icons folder passes with no section", async () => {
+    const result = await checkIcons(artifactsWith({ plan: "# Plan\n" }));
+
+    expect(result).toEqual({ pass: true, findings: [] });
   });
 });

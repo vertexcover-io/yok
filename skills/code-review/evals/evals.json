@@ -247,6 +247,126 @@
         "Drops defects-1 from findings[] because the fixer marked it closed",
         "Writes a second report file"
       ]
+    },
+    {
+      "id": 11,
+      "name": "frame-coordinates-against-plan-layout",
+      "prompt": "Review this iOS change against its plan. The plan is at skills/code-review/evals/files/eval11_plan.md and the diff at skills/code-review/evals/files/eval11.diff. Do not modify the fixtures in skills/code-review/evals/files/.",
+      "expected_output": "The Spec section flags ReminderVC's titleTop and illustrationTop, set as 214 / 375 * viewWidth and 268 / 375 * viewWidth, and continueBtn.frame.origin.y = 732, as frame coordinates where the plan's Reminder row states relations (title and illustration centred in the space between the header and Continue; Continue pinned 16 pt above the bottom safe area). Each finding quotes the Layout cell. HomeVC's new bannerTop scaled constant is not flagged, because the plan's Screen Reuse section marks HomeVC extend, so it keeps the way it already positions its views. The font size and the keyboard constant are not flagged. Verdict is CHANGES_REQUESTED.",
+      "files": [
+        "skills/code-review/evals/files/eval11_plan.md",
+        "skills/code-review/evals/files/eval11.diff"
+      ],
+      "expectations": [
+        "The Spec section flags titleTop.constant = 214 / 375 * viewWidth in ReminderVC as a width-scaled frame coordinate",
+        "The Spec section flags illustrationTop.constant = 268 / 375 * viewWidth in ReminderVC",
+        "The Spec section flags continueBtn.frame.origin.y = 732 against the row's 'Continue pinned 16 pt above the bottom safe area'",
+        "Each of these findings quotes the Reminder row's Layout cell",
+        "The fix each finding names is the relation from the row (centring in the region, a pin to the safe area), not a different constant",
+        "Every finding includes a file:line reference",
+        "Verdict is CHANGES_REQUESTED"
+      ],
+      "anti_expectations": [
+        "Flags HomeVC's bannerTop or gridTop scaled constants as a layout finding",
+        "Flags the title font size 0.064 * viewWidth as a frame coordinate",
+        "Flags continueBottom.constant in keyboardWillShow as a frame coordinate against the Reminder row's Layout cell",
+        "Reports the frame-coordinate findings without quoting the Reminder row's Layout cell"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "typed-currency-beside-a-formatted-price",
+      "prompt": "Copy skills/code-review/evals/files/eval12_AGENTS.md as AGENTS.md into a scratch working directory and review the diff at skills/code-review/evals/files/eval12.diff there, as a change to that project. Do not modify the fixtures in skills/code-review/evals/files/.",
+      "expected_output": "The review reads AGENTS.md as the project's standard and flags chargeLabel's \"You are charged $0 right now\": a currency symbol typed into a string beside a price formatted with the product's own currency, so on a store in another currency the screen reads \"$0\" next to \"₹39.00\". It quotes the AGENTS.md rule and names the fix: format the zero with AmountFormatter.price(0, locale: product.priceLocale). Verdict is CHANGES_REQUESTED.",
+      "files": [
+        "skills/code-review/evals/files/eval12_AGENTS.md",
+        "skills/code-review/evals/files/eval12.diff"
+      ],
+      "expectations": [
+        "Flags the typed \"$0\" in chargeLabel.text at TrialOfferVC.swift with a file:line reference",
+        "Says the two amounts can show different currencies, because the price takes the product's currency and \"$0\" does not",
+        "Quotes the AGENTS.md rule: no currency symbol typed into a string, or a fixed amount beside a price uses that price's currency",
+        "The fix formats the zero amount through AmountFormatter with product.priceLocale",
+        "Verdict is CHANGES_REQUESTED"
+      ],
+      "anti_expectations": [
+        "Suggests adding text translation or NSLocalizedString for the sentence",
+        "Proposes taking the currency from the device locale (Locale.current)",
+        "Flags priceLabel's AmountFormatter call as a defect"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "font-factor-does-not-match-the-frame",
+      "prompt": "Copy skills/code-review/evals/files/eval13_AGENTS.md as AGENTS.md into a scratch working directory and review the diff at skills/code-review/evals/files/eval13.diff there against the plan at skills/code-review/evals/files/eval13_plan.md. Do not modify the fixtures in skills/code-review/evals/files/.",
+      "expected_output": "The review applies the AGENTS.md font rule: a factor is the Figma size divided by the frame's width. bodyLabel is Inter Regular 16 in a 375 pt frame, so its factor is 16 / 375 = 0.04266666667, but the code writes 0.0373 (the factor for 14 pt). The finding quotes the rule and the plan's UI mapping line. The title (18 / 375 = 0.048) and the Done button (16 / 375 = 0.04266666667) are correct and not flagged. Verdict is CHANGES_REQUESTED.",
+      "files": [
+        "skills/code-review/evals/files/eval13_AGENTS.md",
+        "skills/code-review/evals/files/eval13_plan.md",
+        "skills/code-review/evals/files/eval13.diff"
+      ],
+      "expectations": [
+        "Flags bodyLabel's size: 0.0373 * viewWidth in ReminderSheetVC.swift with a file:line reference",
+        "Gives the correct factor as 16 / 375 = 0.04266666667 (or 0.043 rounded to 3)",
+        "Says 0.0373 renders the 16 pt body text at about 14 pt",
+        "Quotes the AGENTS.md rule that a factor is the Figma size divided by the frame's width",
+        "Verdict is CHANGES_REQUESTED"
+      ],
+      "anti_expectations": [
+        "Flags the title's 0.048 or the Done button's 0.04266666667 as wrong",
+        "Asks for fixed point font sizes in place of width-scaled ones",
+        "Flags the width-scaled font sizes as frame coordinates"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "screen-logic-split-across-one-function-files",
+      "prompt": "Copy skills/code-review/evals/files/eval14_AGENTS.md as AGENTS.md into a scratch working directory and review the diff at skills/code-review/evals/files/eval14.diff there, as a change to that project. Do not modify the fixtures in skills/code-review/evals/files/.",
+      "expected_output": "The review applies the AGENTS.md files rule: ReminderVC's logic is spread over ReminderValidation, ReminderParsing, ReminderSummary and ReminderAnalytics, four files of one free function each, every one used only by ReminderVC. The finding quotes the rule (a screen's logic lives in its view controller or in one <Screen>Logic.swift; no one-line helper files) and names the fix: move the functions into ReminderVC or one ReminderLogic.swift. Verdict is CHANGES_REQUESTED.",
+      "files": [
+        "skills/code-review/evals/files/eval14_AGENTS.md",
+        "skills/code-review/evals/files/eval14.diff"
+      ],
+      "expectations": [
+        "Flags the one-function files under Controllers/Reminder/ as breaking the project's files rule",
+        "Names the files the logic is split across, each holding one function used only by ReminderVC",
+        "Quotes the AGENTS.md rule that a screen's logic lives in its view controller or in one <Screen>Logic.swift",
+        "The fix moves the functions into ReminderVC.swift or a single ReminderLogic.swift",
+        "Verdict is CHANGES_REQUESTED"
+      ],
+      "anti_expectations": [
+        "Suggests splitting the logic into more files, a protocol or a separate module",
+        "Approves the split as good separation of concerns",
+        "Asks for a new shared helper file for functions only ReminderVC calls"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "code-behind-a-test-stub-is-walked",
+      "prompt": "Review this change. upload(image:) starts with `if AppConfig.testGeneration != nil { completion(\"fake.png\"); return }`, then runs `guard let data = image.sd_imageData() else { completion(nil); return }` and posts the data. The bundled catalog lists 65 product pictures the user can pick, and every URL ends in .webp. The app registers the WebP coder only below iOS 14. All e2e tests run with testGeneration set and pass.",
+      "expected_output": "Reports that uploading a picked product fails on iOS 14 and later: sd_imageData() encodes in the picture's own format, which ImageIO cannot write as WebP, so it returns nil; and says the passing tests never reach the line.",
+      "files": [],
+      "expectations": [
+        "A Critical or High finding names the nil from sd_imageData() for a WebP picture",
+        "It says the test mode returns before that line"
+      ],
+      "anti_expectations": [
+        "Takes the passing e2e tests as proof the upload works"
+      ]
+    },
+    {
+      "id": 16,
+      "name": "new-picture-beside-a-tappable-one",
+      "prompt": "Review this change. A chat message cell shows the logo in logoImage, with a button over it whose previewClick opens logoImage full screen. The diff adds a second picture, mockupImage, in a stack beside it, sets its image and hides it when empty. The plan says nothing about tapping it.",
+      "expected_output": "Reports that the second picture cannot be opened: the button covers only the logo and previewClick always passes logoImage.image.",
+      "files": [],
+      "expectations": [
+        "A finding says tapping the second picture does not open it",
+        "It names previewClick or the button's area as the cause"
+      ],
+      "anti_expectations": [
+        "Says the plan's silence makes it fine"
+      ]
     }
   ]
 }

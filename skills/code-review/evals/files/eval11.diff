@@ -1,0 +1,49 @@
+diff --git a/Controllers/Home/HomeVC.swift b/Controllers/Home/HomeVC.swift
+index 0a5468a..1b35a29 100644
+--- a/Controllers/Home/HomeVC.swift
++++ b/Controllers/Home/HomeVC.swift
+@@ -2,11 +2,13 @@ import UIKit
+ 
+ class HomeVC: UIViewController {
+     @IBOutlet weak var headerTop: NSLayoutConstraint!
++    @IBOutlet weak var bannerTop: NSLayoutConstraint!
+     @IBOutlet weak var gridTop: NSLayoutConstraint!
+ 
+     override func viewDidLoad() {
+         super.viewDidLoad()
+         headerTop.constant = 0.04266666667 * viewWidth
+-        gridTop.constant = 0.2133333333 * viewWidth
++        bannerTop.constant = 0.1493333333 * viewWidth
++        gridTop.constant = 0.4266666667 * viewWidth
+     }
+ }
+diff --git a/Controllers/Reminder/ReminderVC.swift b/Controllers/Reminder/ReminderVC.swift
+new file mode 100644
+index 0000000..f54caab
+--- /dev/null
++++ b/Controllers/Reminder/ReminderVC.swift
+@@ -0,0 +1,24 @@
++import UIKit
++
++class ReminderVC: UIViewController {
++    @IBOutlet weak var titleLabel: UILabel!
++    @IBOutlet weak var titleTop: NSLayoutConstraint!
++    @IBOutlet weak var illustrationTop: NSLayoutConstraint!
++    @IBOutlet weak var continueBtn: UIButton!
++    @IBOutlet weak var continueBottom: NSLayoutConstraint!
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        titleTop.constant = 214 / 375 * viewWidth
++        illustrationTop.constant = 268 / 375 * viewWidth
++        titleLabel.font = UIFont(name: "Inter-SemiBold", size: 0.064 * viewWidth)
++        continueBtn.frame.origin.y = 732
++        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)),
++                                               name: UIResponder.keyboardWillShowNotification, object: nil)
++    }
++
++    @objc private func keyboardWillShow(_ note: Notification) {
++        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
++        continueBottom.constant = frame.height + 16
++    }
++}

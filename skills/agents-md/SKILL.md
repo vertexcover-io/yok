@@ -107,13 +107,14 @@ the most recently changed, half spread over its main feature folders. When one c
 of the files, take the newest by the dates in their headers, or by the newest features. Look for
 rules in these areas, each where the package has it:
 
-- **Layout:** where source, tests, fixtures and generated code live; how test files are named.
+- **Files:** where source, tests, fixtures and generated code live; how test files are named.
 - **Types and data:** strictness settings; where outside data is validated and with what.
 - **Errors:** thrown, returned as a result type, or logged; what a caller is handed.
 - **Naming and modules:** file, type and function naming; import style, aliases, barrel files.
 - **Testing:** the framework, what is mocked and what never is, how e2e tests reach the app.
 - **App code:** component, state and styling patterns; for an app, how a screen or state is opened
-  directly (launch arguments, deep links, test modes, debug menus, `.yok/extensions`).
+  directly (launch arguments, deep links, test modes, debug menus, `.yok/extensions`); for an app,
+  how screens position their views, by relations or by constants scaled from the screen's width.
 - **Shared look:** for an app, the colours, fonts, gradients and spacing its screens repeat, the
   helpers that apply them, and how a main control looks enabled, disabled and selected.
 - **Build registration:** a file or list that each new source file, route or asset must be added to.
@@ -148,10 +149,13 @@ Give every rule and candidate the first class that fits:
 | task | a recurring task no document describes in full; asked about with the missing rules |
 | split | no document states it, 5 or more files do the thing, and no way reaches 80% in the package or any part |
 
-Leave out a candidate that fits no class, and an enforced one no document states.
+Leave out a candidate that fits no class, and an enforced one no document states. How screens
+position their views takes no class: a document's rule on it and the habit the code shows both go
+to step 3's Layout question.
 
 **Done when:** every rule and candidate kept has a class, and each one but the process rules has a
-count, its scope and one example path. A recurring task has the examples it was read from.
+count, its scope and one example path. A recurring task has the examples it was read from. For an
+app, how its screens position their views has a count and one example path for each method.
 
 ## Step 3 — Settle the open rules with the user
 
@@ -180,8 +184,15 @@ with the count beside each agreed rule under 80%, so the user can object to one.
 is web, iOS or Android, also ask:
 
 - **Design fidelity:** how exactly design frames are followed: `exact`, `approximate` or
-  `sketch`, with the polish tolerance, if any. The default: the current value in `AGENTS.md`
-  or `CLAUDE.md`, else `exact` with no tolerance.
+  `sketch`. The default: the current value in `AGENTS.md` or `CLAUDE.md`, else `exact`. Drop any
+  point, percent or font-size limit the current section states, and put it on the removed list:
+  qa compares a screen with its frame by how they look side by side, not by measuring.
+- **Layout:** how new screens place their views: by relations (pins to edges and safe areas,
+  centring, stacks, proportional sizes), or the method the project's screens use now. The
+  default: the current `## Layout` section, else by relations. When step 2 found screens that
+  position views another way, such as with constants scaled by the screen's width, show each such
+  habit in this question as a finding, with its count and one example path. It never becomes a
+  rule on its own count.
 - **Launch options and test modes:** confirm each one step 2 found, and ask for any the user knows
   that the code does not show.
 
@@ -193,7 +204,7 @@ every app question; or the user skipped or stopped.
 **A project with instructions:** start from its current `AGENTS.md`, or its `CLAUDE.md` when that is
 the only one, and edit it in place. A rule that was agreed, kept or a process rule stays word for
 word. Change the rules whose answer changed them, make the corrections from step 1, and put each
-addition where the layout below places it. Then move in the rules and kept content of the other
+addition where the order below places it. Then move in the rules and kept content of the other
 `CLAUDE.md` files, word for word.
 
 **A project with none:** draft each file from the answers, as below.
@@ -206,10 +217,17 @@ addition where the layout below places it. Then move in the rules and kept conte
      project, one line each as an instruction, with the reason when the rule alone does not show it.
   4. `## Docs`: one line per file under `docs/` this skill writes: its path and when to read it,
      such as "read the area you change in `docs/conventions.md` before changing code there".
-  5. `## Design fidelity`: the value, its reason and its tolerance. It stays here: qa and fix read it
-     from `AGENTS.md`.
-  6. `## Launch options and test modes`: how to open each screen or state directly.
-  7. `## Learnings and decisions`: one pointer line each to `docs/learnings/index.md`, `docs/adr/`
+  5. `## Design fidelity`: the value and its reason. It stays here: qa and fix read it from
+     `AGENTS.md`.
+  6. `## Layout`: from the Layout answer, for new screens. By relations: position views only by
+     relations, in the files the project lays screens out in; name the one region per screen that
+     absorbs extra height, such as a scroll view or a spacer; let text size itself; keep numbers
+     for gaps, paddings, radii, icons and fonts; change a position in code only for state, such as
+     the keyboard. When step 3 showed screens placed another way, add that a screen being
+     extended keeps the method it uses, naming that method with step 3's example path. For the
+     existing method: one line naming it, with its example path.
+  7. `## Launch options and test modes`: how to open each screen or state directly.
+  8. `## Learnings and decisions`: one pointer line each to `docs/learnings/index.md`, `docs/adr/`
      and every file a `CLAUDE.md` imports.
 - **`docs/conventions.md`**: one sentence on what it holds, then every other rule, one line each as
   an instruction with its reason when needed, under one `##` heading per step 2 area.

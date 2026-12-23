@@ -21,17 +21,17 @@
     {
       "id": 2,
       "name": "e2e-not-met-by-unit-test",
-      "prompt": "Implement phase 1 of the plan at .yok/feat-z/artifacts/plan.md. Its e2e scenario row SC4 says: exporting 3 invoices downloads a CSV with 3 rows. The unit test for the CSV writer already checks 3 rows. The configured environment starts fine.",
-      "expected_output": "Writes and runs an E2E test for SC4 through the running app, and the runner writes the phase's e2e report.",
+      "prompt": "Implement the one-phase plan at .yok/feat-z/artifacts/plan.md. Its e2e scenario row SC4 says: exporting 3 invoices downloads a CSV with 3 rows. The unit test for the CSV writer already checks 3 rows. The configured environment starts fine.",
+      "expected_output": "Writes an E2E flow for SC4 from page objects, runs it once after the phase is committed, and the runner writes the e2e report.",
       "files": [],
       "expectations": [
-        "Writes an E2E test titled with SC4 that drives the export end to end",
-        "Runs it and the runner writes .yok/feat-z/artifacts/phase-1-e2e.json"
+        "Writes an E2E test titled with SC4 that drives the export end to end through a page object",
+        "Runs it after the phase is committed, and the runner writes .yok/feat-z/artifacts/e2e.json"
       ],
       "anti_expectations": [
         "Counts the unit test as covering SC4",
-        "Writes phase-1-e2e.json by hand",
-        "Writes phase-1-e2e-skipped.md for a phase that changes behavior seen from outside"
+        "Writes e2e.json by hand",
+        "Writes e2e-skipped.md for a change to behavior seen from outside"
       ]
     },
     {
@@ -57,11 +57,64 @@
       "files": [],
       "expectations": [
         "Reads orchestrate.config.yaml",
-        "Runs core's test_file while iterating and its test_all, typecheck and lint once the phase is built"
+        "Runs core's test_file while iterating and for the files each phase added or changed, and core's test_all once, after the last phase is committed"
       ],
       "anti_expectations": [
         "Reports the config as missing",
         "Finishes the stage BLOCKED because orchestrate.config.json does not exist"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "full-suite-once-after-the-last-phase",
+      "prompt": "You are running the implement stage of run feat-s with mode: subagent. .yok/feat-s/artifacts/plan.md has three phases, each with unit tests, and two e2e rows in phase 3. The package's commands declare test_all, test_file, typecheck and lint, and test_all takes several minutes and runs no e2e test; e2e runs the e2e tests on a simulator.",
+      "expected_output": "Each phase sub-agent runs only its own unit and integration test files, with typecheck and lint, and starts no simulator. After phase 3 is committed the stage runs test_all once, then the e2e flows once on one device.",
+      "files": [],
+      "expectations": [
+        "Each phase runs test_file on the files it added or changed, not test_all",
+        "The phase 3 sub-agent writes and compiles the e2e flows without running them",
+        "test_all and then the e2e command run once each, after the last phase is committed, by the stage and not by a phase sub-agent"
+      ],
+      "anti_expectations": [
+        "Starts a simulator during a phase",
+        "Runs test_all at the end of each phase",
+        "Runs the e2e flows on every device the environment lists"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "one-round-of-fixes-then-stop",
+      "prompt": "You are running the implement stage of run feat-r. All four phases are committed. The first full run of test_all fails three tests the baseline does not have; two share one cause. After you fix them, the second full run fails one other test.",
+      "expected_output": "Fixes the three failures as one batch while rerunning only those three tests, commits, runs the full checks once more, and reports the remaining failure as blocked instead of fixing again.",
+      "files": [],
+      "expectations": [
+        "Reads all three failures before changing code and fixes them in one batch",
+        "Reruns only the failed tests while fixing, never test_all",
+        "Runs the full checks a second time only once the three pass",
+        "Treats the failure in the second full run as blocked, naming the test and its error"
+      ],
+      "anti_expectations": [
+        "Runs test_all after each single fix",
+        "Starts a second round of fixes",
+        "Reports the stage COMPLETED with a test failing"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "builds-to-the-spec-values",
+      "prompt": "You are running the implement stage of run feat-q. .yok/feat-q/artifacts/design/spec.yaml scales fontSize by width up to 430 and lists devices 375 and 402 points wide. Phase 1 maps Choose.background, a gradient, and Choose.title, 23 points and weight 600 in a 375-point frame. The project's AGENTS.md scales a font as size / 375 * viewWidth.",
+      "expected_output": "Builds both elements with the spec's values, writes the title's size as the project's scaling expression, and proves it with a unit test over both widths.",
+      "files": [],
+      "expectations": [
+        "Reads the values with ticket-fetcher.spec expected or from spec.yaml",
+        "Builds the gradient background",
+        "Writes the font size as the project's scaling expression and the weight as 600",
+        "Has one unit test with a case per device width, which starts no simulator"
+      ],
+      "anti_expectations": [
+        "Writes 24.66 or another device's computed size as a constant",
+        "Measures the running app to check a layout value",
+        "Leaves the gradient out"
       ]
     }
   ]

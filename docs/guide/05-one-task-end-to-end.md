@@ -9,7 +9,7 @@ cd ~/code/my-app
 yok run task --prompt "Add a --json flag to the doctor command"
 ```
 
-`task` is the workflow Yok ships at [workflows/task.yaml](../../workflows/task.yaml). It has twelve nodes. The run takes about an hour. We will not read every stage's instructions. We will watch how the pieces hand work to each other, because that is the same for every stage.
+`task` is the workflow Yok ships at [workflows/task.yaml](../../workflows/task.yaml). It has fourteen nodes. The run takes about an hour. We will not read every stage's instructions. We will watch how the pieces hand work to each other, because that is the same for every stage.
 
 ## The five players
 
@@ -249,13 +249,13 @@ There is no message bus. Nodes talk through two things: outputs in the run's sta
 
 This is why artifacts are declared in the contract and not just written to disk. The engine can refuse to start a stage whose inputs do not exist yet.
 
-## Hop 7. The twelve nodes, in order
+## Hop 7. The fourteen nodes, in order
 
 Every node in `task.yaml` goes through hops 4 and 5 the same way. Here is what each one hands the next.
 
 | Node | Stage | Tier | Takes | Gives |
 |---|---|---|---|---|
-| `ticket-fetcher` | ticket-fetcher | fast | your prompt | `task` text, maybe a `ticket` artifact |
+| `ticket-fetcher` | ticket-fetcher | fast | your prompt | `task` text, maybe a `ticket` artifact, maybe a `design-spec` artifact |
 | `create-workspace` | create-workspace | fast | the task | branch, worktree folder, repos |
 | `baseline` | baseline | fast | nothing | `baseline` artifact: test and lint numbers before any change |
 | `design` | design | deep | the task | `design` artifact |
@@ -312,7 +312,7 @@ A second hook guards the records. [recordGuard](../../packages/core/src/hooks/pr
 
 ## Hop 10. The end
 
-After `retro` reports, the agent runs `next` once more. `decideNext` walks all twelve nodes and finds every one completed or skipped. It appends `workflow.completed` and replies:
+After `retro` reports, the agent runs `next` once more. `decideNext` walks all fourteen nodes and finds every one completed or skipped. It appends `workflow.completed` and replies:
 
 ```json
 { "kind": "finished", "status": "completed" }

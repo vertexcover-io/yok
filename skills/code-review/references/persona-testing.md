@@ -27,6 +27,14 @@ test-by-test read misses:
   queues, or multi-module coordination where *the interaction is the risky part*, covered only
   by unit tests with mocks. Mocking the dependency hides the bug you need to catch.
   (testing.md, "Assess what test level is needed".)
+- **Logic tested through the app** — an e2e test whose point is what a tap selects, fills, clears or
+  enables. It belongs in a unit or component test on the state behind the screen, which starts no
+  simulator, browser or server. (`../../tdd/SKILL.md`, "Three levels".)
+- **A flow cut into stages** — e2e tests that repeat each other's steps and go a little further each
+  time, or a raw locator in a test instead of a page object.
+  (`../../tdd/references/page-objects.md`.) The other way round is a finding too: a user flow the change
+  adds that no e2e test walks.
+- **A unit or component test that needs a simulator, browser window or server to run.**
 - **Behavioural change, zero test work** — logic, state, control flow, or an API contract
   changed and no test file touched at all. Distinct from gaps *within* tested code.
   (Config, formatting, comments, type-only, dep bumps: excluded.)
