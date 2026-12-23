@@ -31,3 +31,11 @@
       input:
         branch: "{{ inputs.run.nodes.create-workspace.output.branch }}"
         repos: "{{ inputs.run.nodes.create-workspace.output.repos }}"
+
+- name: review-misses
+  scope: { type: stage, stageName: code-review }
+  description: Share of the real bugs found on the run's PR that our code review missed, outside reviewers' and ours together
+  category: quality
+  limit: 0.2
+  prefer: lower
+  implementation: review-misses

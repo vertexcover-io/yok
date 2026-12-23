@@ -276,6 +276,22 @@ describe("SC26: orchestrate skill", () => {
     expect(run.stdout).toBe("base text\n\nextension text\n");
   });
 
+  test("SC9825: skill ref prints review-misses.categories and review-misses.matching from yok's own skills", async () => {
+    const skills = join(import.meta.dir, "..", "..", "..", "skills");
+    for (const [ref, file] of [
+      ["review-misses.categories", "categories.md"],
+      ["review-misses.matching", "matching.md"],
+    ] as const) {
+      const run = orchestrate(configuredRepo({}), tempDir(), ["skill", "ref", ref], {
+        YOK_SKILLS_DIR: skills,
+      });
+      expect(run.code).toBe(0);
+      expect(run.stdout).toBe(
+        readFileSync(join(skills, "review-misses", "references", file), "utf8"),
+      );
+    }
+  });
+
   test("skill ref --path prints the path of the skill's own file", async () => {
     const skillsDir = demoSkills();
     const args = ["skill", "ref", "--path", "demo.notes"];

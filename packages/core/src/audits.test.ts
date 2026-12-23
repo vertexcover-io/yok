@@ -1224,3 +1224,36 @@ describe("listPasses endings", () => {
     ]);
   });
 });
+
+describe("SC9826: yok's review-misses metric", () => {
+  test("is skipped on a run with no code-review stage and runs yok's stage on one that had it", async () => {
+    const root = project();
+    write(
+      root,
+      "audits/r.yaml",
+      "name: r\ntype: per-run\nworkflows: [task]\nmetrics: [review-misses, duration]\n",
+    );
+    const loaded = await loadAudit("audits/r.yaml", root, YOK_REPO);
+    if (!loaded.ok) throw new Error(loaded.error);
+    const options = { yokRoot: YOK_REPO, runDir: "/p/.yok/audit-x" };
+
+    const without = buildAuditWorkflow(loaded.value, measured(["design", "implement"]), options);
+    expect(without?.input.skipped).toContainEqual({
+      metric: "review-misses",
+      stage: "code-review",
+      reason: "stage code-review did not run",
+    });
+
+    const withReview = buildAuditWorkflow(
+      loaded.value,
+      measured(["design", "code-review"]),
+      options,
+    );
+    const nodes = z.array(JsonObjectSchema).parse(withReview?.workflow.nodes);
+    expect(nodes.find((node) => node.id === "review-misses")).toMatchObject({
+      stage: join(YOK_REPO, "skills", "review-misses"),
+      prompt: METRIC_ROWS_PROMPT,
+      output: { zodSchema: "metric.output.v1" },
+    });
+  });
+});
