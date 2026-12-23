@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IStorage, ITriggerRepository } from "./repositories.ts";
 import { memoryStorage, openStorage } from "./storage.ts";
-import type { CronTrigger, Fire, RunEndTrigger, Trigger, TriggerDraft } from "./triggers.ts";
+import type {
+  AuditCronTrigger,
+  CronTrigger,
+  Fire,
+  RunEndTrigger,
+  Trigger,
+  TriggerDraft,
+} from "./triggers.ts";
 
 const addProjects = async (storage: IStorage): Promise<IStorage> => {
   for (const name of ["web", "api"]) {
@@ -285,6 +292,40 @@ describe("storage.triggers", () => {
       );
 
     expect(insert).toThrow("triggers_kind_fields");
+    db.close();
+  });
+
+  test("SC9833: an audit-cron trigger is stored, found, moved on and listed, and a row missing its cron is refused", async () => {
+    const { triggers: store } = await storageWithProjects();
+    const nightly: Omit<AuditCronTrigger, "id" | "createdAt"> = {
+      kind: "audit-cron",
+      name: "review",
+      project: "web",
+      audit: "review",
+      workflows: ["task"],
+      cron: "30 23 * * *",
+      timezone: "UTC",
+      nextFireAt: "2026-10-24T23:30:00.000Z",
+    };
+
+    const saved = await saveOk(store, nightly);
+    expect(saved).toEqual({ ...nightly, id: expect.any(String), createdAt: expect.any(String) });
+    if (saved.kind !== "audit-cron") throw new Error(`saved a ${saved.kind} trigger`);
+    expect(await store.setNextFireAt(saved, "2026-10-25T23:30:00.000Z")).toBe(true);
+
+    const moved = { ...saved, nextFireAt: "2026-10-25T23:30:00.000Z" };
+    expect(await store.find("web", "review")).toEqual(moved);
+    expect(await store.list()).toEqual([moved]);
+
+    const home = mkdtempSync(join(tmpdir(), "yok-triggers-"));
+    const raw = await addProjects(openStorage(home));
+    await raw.close();
+    const db = new Database(join(home, "yok.db"));
+    expect(() =>
+      db.run(
+        "INSERT INTO triggers (id, project, name, kind, audit, workflows, timezone, next_fire_at, created_at, updated_at) VALUES ('t-1', 'web', 'x', 'audit-cron', 'review', '[\"task\"]', 'UTC', '2026-10-24T09:00:00.000Z', 'now', 'now')",
+      ),
+    ).toThrow("triggers_kind_fields");
     db.close();
   });
 

@@ -96,6 +96,18 @@ const LEAD_TIME = `
 `;
 
 describe("loadAudit", () => {
+  test("SC9831: yok's review audit loads as a nightly per-run audit of task with the review-misses metric", async () => {
+    const loaded = await loadAudit("review", project(), YOK_REPO);
+    if (!loaded.ok) throw new Error(loaded.error);
+    expect(loaded.value.audit).toMatchObject({
+      type: "per-run",
+      workflows: ["task"],
+      trigger: { cron: "30 23 * * *" },
+    });
+    expect(loaded.value.metrics.map((metric) => metric.name)).toEqual(["review-misses"]);
+    expect(loaded.value.metrics[0]?.implementation).toBe(join(YOK_REPO, "skills", "review-misses"));
+  });
+
   test("SC5: an { id, limit } reference overrides the limit and keeps yok's absolute implementation", async () => {
     const yok = yokRoot();
     const root = project();

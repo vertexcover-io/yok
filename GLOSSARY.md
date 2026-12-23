@@ -293,6 +293,9 @@ The status of a metric row that could not be measured because something went wro
 **Run-end trigger**:
 A row in the triggers table, added by `yok trigger add AUDIT`, that starts its per-run audit once for each run of the audit's workflows that passes or fails after the row was added. The row keeps the workflows the audit listed then: after editing them, run `yok trigger add` again, and only runs that end after that are audited. An audit file's `trigger: { on: run-end }` only allows the row; without the row nothing starts.
 
+**Audit-cron trigger**:
+A trigger row, added by `yok trigger add AUDIT` for a per-run audit whose file says `trigger: { cron }`, that at each slot audits each run of the audit's workflows that ended that day or the day before and whose PR has a comment from someone other than yok and the PR's author; once per run.
+
 **skipped**:
 The status of a metric row with nothing to measure, such as no changed lines or a stage that did not run in the measured run, with the reason why; it leaves the audit `complete`.
 

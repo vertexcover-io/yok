@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -419,5 +420,170 @@ describe("yok audit", () => {
       );
     },
     TIMEOUT_MS,
+  );
+});
+
+// A finished task run whose one stage is code-review and whose pull request has a comment from
+// someone other than yok and the PR's author, read through a gh stand-in first on PATH.
+const reviewedRun = async (repo: string, env: NodeJS.ProcessEnv, home: string) => {
+  const url = "https://github.com/o/r/pull/7";
+  writeFileSync(
+    join(repo, "task.yaml"),
+    'name: task\nnodes:\n  - { id: a, type: exec, input: null, runtime: sh, script: "true" }\n',
+  );
+  expect(yok(repo, env, "project", "add").code).toBe(0);
+  yok(repo, env, "server", "stop");
+  const storage = openStorage(home);
+  await storage.runs.addRun({
+    id: "r-0000cccc",
+    project: "repo",
+    workflow: "task",
+    workflowPath: join(repo, "task.yaml"),
+    inputs: {},
+    sessions: [],
+    name: null,
+    terminal: null,
+    config: null,
+    tiers: null,
+    createdAt: new Date().toISOString(),
+  });
+  await storage.close();
+  const orchestrate = (...args: string[]) =>
+    yok(repo, { ...env, YOK_RUN_ID: undefined }, "orchestrate", ...args).stdout;
+  orchestrate("init", "feat-x", "--run-id", "r-0000cccc");
+  const [step] = ReplySchema.parse(JSON.parse(orchestrate("next", "--run", "feat-x"))).steps;
+  orchestrate("exec", String(step?.nodeRunId), "--run", "feat-x");
+  expect(ReplySchema.parse(JSON.parse(orchestrate("next", "--run", "feat-x"))).kind).toBe(
+    "finished",
+  );
+  // the run's pull request, as an agent's done would have recorded it
+  const after = openStorage(home);
+  const state = await after.runs.readState("r-0000cccc");
+  if (state === null) throw new Error("the run has no state");
+  const [first] = Object.values(state.nodeRuns);
+  if (first === undefined) throw new Error("the run has no node run");
+  const pr = {
+    ...first,
+    nodeRunId: "pr",
+    stage: "code-review",
+    agentState: { agent: "claude", tier: "deep", model: "m", sessionId: "s1", tokens: null },
+    artifacts: [{ type: "pull-request", name: "repo", url }],
+  };
+  const base = state.lastEventSeq;
+  const reviewEvent = (
+    offset: number,
+    type: "workflow.node.started" | "workflow.node.completed",
+  ) => ({
+    schemaVersion: 1 as const,
+    seq: base + offset,
+    id: `e-review-${offset}`,
+    ts: new Date().toISOString(),
+    type,
+    source: "test",
+    runId: "r-0000cccc",
+    nodeId: "review",
+    nodeRunId: "pr",
+    payload:
+      type === "workflow.node.started"
+        ? { nodeType: "agent", stage: "code-review" }
+        : { nodeType: "agent", attempts: 1 },
+  });
+  const withPr = { ...state, nodeRuns: { ...state.nodeRuns, pr } };
+  for (const [offset, type] of [
+    [1, "workflow.node.started"],
+    [2, "workflow.node.completed"],
+  ] as const) {
+    await after.runs.appendEvent("r-0000cccc", {
+      event: reviewEvent(offset, type),
+      state: { ...withPr, lastEventSeq: base + offset },
+      expectedSeq: base + offset - 1,
+    });
+  }
+  await after.close();
+  const shim = mkdtempSync(join(tmpdir(), "yok-gh-"));
+  const author = { login: "ann" };
+  const said = (login: string, body: string) => ({
+    id: `c-${login}`,
+    author: { login },
+    authorAssociation: "MEMBER",
+    body,
+    url,
+    createdAt: "2026-12-24T09:00:00Z",
+  });
+  const files = {
+    "pr.json": {
+      number: 7,
+      url,
+      state: "OPEN",
+      title: "Say hello",
+      body: "",
+      headRefName: "feat",
+      baseRefName: "main",
+      headRefOid: "a".repeat(40),
+      isDraft: false,
+      isCrossRepository: false,
+      author,
+    },
+    "conversation.json": { comments: [said("bob", "this loop never ends")], reviews: [] },
+    "threads.json": {
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          },
+        },
+      },
+    },
+  };
+  for (const [file, body] of Object.entries(files))
+    writeFileSync(join(shim, file), JSON.stringify(body));
+  const script = [
+    "#!/bin/sh",
+    `dir=${JSON.stringify(shim)}`,
+    'case "$*" in',
+    '  *"--json comments,reviews"*) cat "$dir/conversation.json";;',
+    '  *"api graphql"*) cat "$dir/threads.json";;',
+    '  *"pr view"*) cat "$dir/pr.json";;',
+    '  *) echo "unexpected gh $*" >&2; exit 1;;',
+    "esac",
+    "",
+  ].join("\n");
+  writeFileSync(join(shim, "gh"), script);
+  chmodSync(join(shim, "gh"), 0o755);
+  return { ...env, TZ: "UTC", PATH: `${shim}:${process.env.PATH ?? ""}` };
+};
+
+describe("yok trigger for a nightly audit", () => {
+  test(
+    "SC9840: trigger add review stores an audit-cron trigger, and fire audits the run with an outside comment once, not twice",
+    async () => {
+      const repo = makeRepo("repo");
+      const { env: baseEnv, home } = makeEnv();
+      const env = await reviewedRun(repo, baseEnv, home);
+
+      const added = yok(repo, env, "trigger", "add", "review");
+      expect(added.stderr).toBe("");
+      expect(added.stdout).toContain("review in repo: 30 23 * * *");
+      const listed = yok(repo, env, "trigger", "list");
+      expect(listed.stdout).toContain("each run of task that ended that day or the day before");
+      expect(listed.stdout).toMatch(/next \d{4}-\d{2}-\d{2}T23:30:00\.000Z/);
+
+      const first = yok(repo, env, "trigger", "fire", "review");
+      expect([first.code, first.stderr]).toEqual([0, ""]);
+      const second = yok(repo, env, "trigger", "fire", "review");
+      expect(second.code).toBe(0);
+
+      const log = yok(repo, env, "trigger", "log", "review");
+      expect(log.stdout.match(/for run r-0000cccc/g)).toHaveLength(1);
+      expect(log.stdout).toContain("started");
+      const storage = openStorage(home);
+      const audits = (await storage.runs.listRuns()).filter((run) => run.source === "audit");
+      await storage.close();
+      expect(audits.map((run) => run.inputs.forRun)).toEqual(["r-0000cccc"]);
+
+      expect(yok(repo, env, "trigger", "rm", "review").code).toBe(0);
+      expect(yok(repo, env, "trigger", "list").stdout).not.toContain("review");
+    },
+    TIMEOUT_MS * 2,
   );
 });

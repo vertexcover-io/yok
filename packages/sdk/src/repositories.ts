@@ -4,7 +4,7 @@ import type { AgentReply, Comment, ImportedComment, RunState } from "./comments.
 import type { Event, EventSchema, Result, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
 import type { Project, RunDraft, RunSession, WorkflowRun } from "./registry.ts";
-import type { CronTrigger, Fire, Trigger, TriggerDraft } from "./triggers.ts";
+import type { Fire, ScheduledTrigger, Trigger, TriggerDraft } from "./triggers.ts";
 import type { ApiToken, User, UserEntry } from "./users.ts";
 
 // What a GitHub sign-in learns of the person, and the token it was granted.
@@ -176,11 +176,12 @@ export interface ITriggerRepository {
   save(draft: TriggerDraft): Promise<Result<Trigger, Trigger>>;
   remove(id: string): Promise<boolean>;
   // False, and nothing written, if the trigger was removed or its schedule changed since read.
-  setNextFireAt(trigger: CronTrigger, nextFireAt: string): Promise<boolean>;
+  setNextFireAt(trigger: ScheduledTrigger, nextFireAt: string): Promise<boolean>;
   // Stores nothing for a trigger removed meanwhile: its fire log went with it.
   appendFire(fire: Fire): Promise<void>;
-  // A run-end fire for its trigger and forRun: false, and nothing written, when that trigger
-  // already has a fire for the run or was removed. Never twice for one run, across restarts too.
+  // A run-end or audit-cron fire for its trigger and forRun: false, and nothing written, when
+  // that trigger already has a fire for the run or was removed. Never twice for one run, across
+  // restarts too.
   claimRunEnd(fire: Fire): Promise<boolean>;
   // Writes the outcome into the fire claimRunEnd wrote for the same trigger and forRun.
   settleRunEnd(fire: Fire): Promise<void>;
@@ -198,6 +199,8 @@ export interface IAuditRepository {
   start(draft: AuditRunDraft): Promise<AuditRun>;
   // the audit this run records; undefined once a later audit of the same run replaced it
   findByRun(runId: string): Promise<AuditRun | undefined>;
+  // true when PROJECT holds an audit named AUDIT of run FOR_RUN, whatever its status
+  hasAudit(project: string, audit: string, forRun: string): Promise<boolean>;
   // a metric already stored for the same repo, metric, workflow and stage is replaced
   saveMetrics(auditRunId: string, metrics: readonly AuditMetric[]): Promise<void>;
   finish(auditRunId: string, status: AuditRun["status"]): Promise<void>;

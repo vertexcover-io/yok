@@ -7,8 +7,15 @@ import {
   readMeasuredRun,
   writeAuditWorkflow,
 } from "@yok/core";
-import { type ILogger, JsonObjectSchema, type Result, runDirOf, type WorkflowRun } from "@yok/sdk";
-import type { Fire, RunEndTrigger } from "@yok/sdk/internal";
+import {
+  type ILogger,
+  type IPullRequests,
+  JsonObjectSchema,
+  type Result,
+  runDirOf,
+  type WorkflowRun,
+} from "@yok/sdk";
+import type { AuditCronTrigger, Fire, RunEndTrigger } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { errorResponse, jsonBody, type Vars } from "./api.ts";
 import { StartAuditBodySchema } from "./protocol.ts";
@@ -37,7 +44,7 @@ export const startAudit = async (
   const audit = loaded.value.name;
   const { type, workflows, trigger } = loaded.value.audit;
   if (from === "trigger" && trigger === undefined) {
-    return refused(400, "bad-request", `audit ${audit} has no trigger: { on: run-end } any more`);
+    return refused(400, "bad-request", `audit ${audit} has no trigger block any more`);
   }
   if (type !== "per-run")
     return refused(400, "bad-request", `audit ${audit} is ${type}, not per-run`);
@@ -165,11 +172,11 @@ const judgeRun = async (
 };
 
 const fireRunEnd = async (
-  trigger: RunEndTrigger,
+  trigger: RunEndTrigger | AuditCronTrigger,
   run: WorkflowRun,
   endedAt: string,
   deps: TriggerDeps,
-): Promise<void> => {
+): Promise<Fire["status"] | null> => {
   const base = {
     triggerId: trigger.id,
     slot: endedAt,
@@ -179,7 +186,7 @@ const fireRunEnd = async (
   // Claimed once per run, so the audit is never started twice. One still starting 2 minutes on had
   // its server stop first: the log shows it failed, and the person audits the run with yok audit.
   const claimed: Fire = { ...base, status: "starting" };
-  if (!(await deps.storage.triggers.claimRunEnd(claimed))) return;
+  if (!(await deps.storage.triggers.claimRunEnd(claimed))) return null;
   const log = deps.log.child({ component: "audits", runId: run.id, trigger: trigger.name });
   // one audit that throws leaves the other triggers to fire
   const outcome = await startAudit(trigger.audit, run, deps, log, "trigger").catch(
@@ -190,6 +197,7 @@ const fireRunEnd = async (
     : { ...base, status: "failed", reason: outcome.error.message };
   await deps.storage.triggers.settleRunEnd(fire);
   log.info(fire, `run-end trigger ${fire.status}`);
+  return fire.status;
 };
 
 // Starts each run-end trigger's audit for every run of its workflows that passed or failed after
@@ -211,4 +219,126 @@ export const fireRunEndTriggers = async (deps: TriggerDeps, seen: Set<string>): 
       seen.add(`${trigger.id}:${run.id}`);
     }
   }
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// AT's calendar day in TIMEZONE, as YYYY-MM-DD.
+const dayIn = (at: Date, timezone: string): string =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(at);
+
+// True when ENDED_AT falls on SLOT's day or the day before, in TIMEZONE.
+export const endedTodayOrYesterday = (endedAt: string, slot: Date, timezone: string): boolean => {
+  const ended = dayIn(new Date(endedAt), timezone);
+  return (
+    ended === dayIn(slot, timezone) || ended === dayIn(new Date(slot.getTime() - DAY_MS), timezone)
+  );
+};
+
+// When the run passed or failed, if that was on the slot's day or the day before; else null.
+const findEndedAt = async (
+  run: WorkflowRun,
+  trigger: AuditCronTrigger,
+  slot: Date,
+  deps: TriggerDeps,
+): Promise<string | null> => {
+  const state = await deps.storage.runs.readState(run.id);
+  if (state === null || (state.status !== "completed" && state.status !== "failed")) return null;
+  const { completedAt } = state;
+  if (completedAt === null) return null;
+  return endedTodayOrYesterday(completedAt, slot, trigger.timezone) ? completedAt : null;
+};
+
+// True when the pull request has a comment, line comment or review body that is not yok's and
+// not by the pull request's author.
+export const hasOutsideComment = async (host: IPullRequests, url: string): Promise<boolean> => {
+  const viewed = await host.view(url);
+  if (!viewed.ok) throw new Error(viewed.error);
+  const discussion = await host.discussion(url);
+  if (!discussion.ok) throw new Error(discussion.error);
+  const { threads, comments, reviews } = discussion.value;
+  const said = [...threads.flatMap((thread) => thread.comments), ...comments, ...reviews];
+  return said.some(
+    (comment) =>
+      !comment.byYok && comment.body.trim() !== "" && comment.author !== viewed.value.author,
+  );
+};
+
+// True when one of the run's pull requests has an outside comment.
+const prHasOutsideComment = async (run: WorkflowRun, deps: TriggerDeps): Promise<boolean> => {
+  const urls = (await deps.storage.artifacts.list(run.id)).flatMap((row) =>
+    row.type === "pull-request" && row.url !== null ? [row.url] : [],
+  );
+  if (urls.length === 0) return false;
+  const host = await deps.gitHost(run.cwd);
+  if (!host.ok) throw new Error(host.error);
+  for (const url of urls) if (await hasOutsideComment(host.value, url)) return true;
+  return false;
+};
+
+type Checked = "started" | "failed" | "unreadable" | "passed-over";
+
+const checkRun = async (
+  trigger: AuditCronTrigger,
+  run: WorkflowRun,
+  slot: Date,
+  deps: TriggerDeps,
+): Promise<Checked> => {
+  const endedAt = await findEndedAt(run, trigger, slot, deps);
+  if (endedAt === null) return "passed-over";
+  if (await deps.storage.audits.hasAudit(trigger.project, trigger.name, run.id)) {
+    return "passed-over";
+  }
+  const outside = await prHasOutsideComment(run, deps).catch((error: unknown) => {
+    deps.log.warn(
+      { err: error, runId: run.id, trigger: trigger.name },
+      "could not read the run's PR",
+    );
+    return null;
+  });
+  if (outside === null) return "unreadable";
+  if (!outside) return "passed-over";
+  const status = await fireRunEnd(trigger, run, endedAt, deps);
+  if (status === null) return "passed-over";
+  return status === "started" ? "started" : "failed";
+};
+
+// One slot of an audit-cron trigger: audits each run that ended that day or the day before and
+// whose PR has an outside comment, once per run, and logs one fire for the slot.
+export const fireAuditCron = async (
+  trigger: AuditCronTrigger,
+  slot: Date,
+  deps: TriggerDeps,
+): Promise<Fire> => {
+  const runs = (await deps.storage.runs.listRuns()).filter(
+    (run) =>
+      run.source !== "audit" &&
+      run.project === trigger.project &&
+      trigger.workflows.includes(run.workflow),
+  );
+  // one after another: a night with many runs never opens many `gh` calls at once
+  const checked: Checked[] = [];
+  for (const run of runs) checked.push(await checkRun(trigger, run, slot, deps));
+  const count = (kind: Checked) => checked.filter((each) => each === kind).length;
+  const [started, failed, unreadable] = [count("started"), count("failed"), count("unreadable")];
+  const reason = `started ${started} audit(s); ${failed} failed to start; ${unreadable} PR(s) could not be read`;
+  const status = started > 0 ? "started" : failed > 0 ? "failed" : "skipped";
+  const fire: Fire = {
+    triggerId: trigger.id,
+    slot: slot.toISOString(),
+    status,
+    reason: started + failed + unreadable === 0 ? "no run to audit" : reason,
+    at: deps.now().toISOString(),
+  };
+  await deps.storage.triggers.appendFire(fire);
+  deps.log.info(
+    { trigger: trigger.name, project: trigger.project, ...fire },
+    `audit-cron ${fire.status}`,
+  );
+  return fire;
 };

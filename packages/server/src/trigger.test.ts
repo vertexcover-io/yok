@@ -12,7 +12,7 @@ import {
   type Trigger,
 } from "@yok/sdk/internal";
 import { createApi } from "./app.ts";
-import { fakeHost, fakePane, fakeProvider, seedState } from "./fake-host.ts";
+import { fakeHost, fakePane, fakeProvider, fakePullRequests, seedState } from "./fake-host.ts";
 import { checkCheckoutWith } from "./server.ts";
 import {
   dueSlot,
@@ -188,6 +188,7 @@ const setup = async (workflow?: string) => {
     home,
     publicOrigin: "http://localhost:1",
     git: createGit(),
+    gitHost: async () => ({ ok: true, value: fakePullRequests([]) }),
     // the fake host and provider bring no runtime checks of their own
     checkCheckout: (input) => checkCheckoutWith([], input),
     log: noopLogger,
@@ -856,6 +857,62 @@ describe("/triggers routes", () => {
         audit: "standard",
         workflows: ["task"],
       });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9837: add stores an audit-cron trigger, the tick fires it at its slot, and fire, log, list and rm work",
+    async () => {
+      const { cwd, store, deps, call } = await appFor();
+      const cronAudit = (cron: string) =>
+        `name: nightly\ntype: per-run\ntrigger: { cron: "${cron}", timezone: UTC }\nworkflows: [task]\nmetrics: [duration]\n`;
+      mkdirSync(join(cwd, "audits"));
+      writeFileSync(join(cwd, "audits", "nightly.yaml"), cronAudit("30 23 * * *"));
+
+      const added = await call("POST", "/triggers", {
+        project: "web",
+        workflow: "audits/nightly.yaml",
+      });
+      expect(added.status).toBe(201);
+      const { trigger } = (await added.json()) as { trigger: Trigger };
+      expect(trigger).toMatchObject({
+        kind: "audit-cron",
+        name: "nightly",
+        workflows: ["task"],
+        cron: "30 23 * * *",
+        timezone: "UTC",
+      });
+      expect(trigger.kind === "audit-cron" && trigger.nextFireAt).toMatch(/T23:30:00\.000Z$/);
+
+      writeFileSync(
+        join(cwd, "audits", "bad.yaml"),
+        cronAudit("61 * * * *").replace("nightly", "bad"),
+      );
+      const bad = await call("POST", "/triggers", { project: "web", workflow: "audits/bad.yaml" });
+      expect(bad.status).toBe(400);
+      expect(await bad.text()).toContain("61 * * * *");
+
+      if (trigger.kind !== "audit-cron") throw new Error("not an audit-cron trigger");
+      await store.setNextFireAt(trigger, "2026-10-23T23:30:00.000Z");
+      await tick(deps("2026-10-23T23:30:05.000Z"));
+      const moved = await store.find("web", "nightly");
+      expect(moved?.kind === "audit-cron" && moved.nextFireAt).toBe("2026-10-24T23:30:00.000Z");
+      expect(await store.readFires(trigger.id, 20)).toEqual([
+        expect.objectContaining({ slot: "2026-10-23T23:30:00.000Z", status: "skipped" }),
+      ]);
+
+      const fired = await call("POST", "/triggers/fire", { project: "web", name: "nightly" });
+      expect(fired.status).toBe(200);
+      const { fire } = (await fired.json()) as { fire: { status: string } };
+      expect(fire.status).toBe("skipped");
+      const log = await call("GET", "/triggers/log?project=web&name=nightly");
+      expect(((await log.json()) as { fires: unknown[] }).fires).toHaveLength(2);
+      const listed = await call("GET", "/triggers");
+      expect(await listed.text()).toContain("audit-cron");
+      const removed = await call("DELETE", "/triggers?project=web&name=nightly");
+      expect(removed.status).toBe(200);
+      expect(await store.list()).toEqual([]);
     },
     TIMEOUT_MS,
   );

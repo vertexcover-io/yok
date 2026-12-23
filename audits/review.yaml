@@ -1,0 +1,7 @@
+# Each night, measures review-misses on every task run that ended that day or the day before and
+# whose PR has an outside reviewer's comments; once per run.
+name: review
+type: per-run
+trigger: { cron: "30 23 * * *" }
+workflows: [task]
+metrics: [review-misses]

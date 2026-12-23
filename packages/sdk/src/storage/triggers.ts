@@ -17,6 +17,20 @@ type TriggerRow = typeof tables.triggers.$inferSelect;
 // The row as its kind's trigger, without the other kind's empty columns.
 const toTrigger = (row: TriggerRow): Trigger => {
   const { id, project, name, kind, createdAt } = row;
+  if (kind === "audit-cron") {
+    return TriggerSchema.parse({
+      id,
+      project,
+      name,
+      kind,
+      createdAt,
+      audit: row.audit,
+      workflows: row.workflows,
+      cron: row.cron,
+      timezone: row.timezone,
+      nextFireAt: row.nextFireAt,
+    });
+  }
   if (kind === "run-end") {
     return TriggerSchema.parse({
       id,
@@ -159,7 +173,8 @@ export const triggerRepository = (db: Db): ITriggerRepository => ({
       .where(eq(tables.triggers.id, id))
       .returning({ id: tables.triggers.id })
       .all().length > 0,
-  // Matching the cron and timezone read leaves alone a trigger re-saved since (ADR 0023).
+  // Matching the cron and timezone read leaves alone a trigger re-saved since (ADR 0023). A
+  // workflow's and an audit's schedule move on alike.
   setNextFireAt: async (trigger, nextFireAt) =>
     db
       .update(tables.triggers)

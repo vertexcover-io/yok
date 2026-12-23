@@ -37,6 +37,19 @@ const RUN_END: Trigger = {
   createdAt: AT,
 };
 
+const AUDIT_CRON: Trigger = {
+  id: "t-cccccccc",
+  kind: "audit-cron",
+  name: "review",
+  project: "web",
+  audit: "review",
+  workflows: ["task"],
+  cron: "30 23 * * *",
+  timezone: "Asia/Kolkata",
+  nextFireAt: "2026-10-24T18:00:00.000Z",
+  createdAt: AT,
+};
+
 const CRON_FIRE: Fire = {
   triggerId: CRON.id,
   slot: "2026-10-23T09:00:00.000Z",
@@ -66,6 +79,24 @@ describe("trigger lines", () => {
     );
     expect(triggerTable([{ ...RUN_END, lastFire: null }], NOW).rows).toEqual([
       ["standard", "web", when, "-", "never"],
+    ]);
+  });
+
+  test("SC9838: an audit-cron trigger reads its cron and zone, the runs it audits and its next fire", () => {
+    const when =
+      "30 23 * * * (Asia/Kolkata): each run of task that ended that day or the day before";
+    const listed = { ...AUDIT_CRON, lastFire: null };
+    expect(describeSchedule(AUDIT_CRON)).toBe(
+      `review in web: ${when}, next fire 2026-10-24T18:00:00.000Z`,
+    );
+    expect(scheduleLine(AUDIT_CRON)).toBe(
+      "*review* in *web*: `30 23 * * *` (Asia/Kolkata), each run of task that ended that day or the day before, next fire 10-24 18:00 UTC",
+    );
+    expect(describeTrigger(listed, NOW)).toBe(
+      `review  web  ${when}  next 2026-10-24T18:00:00.000Z  never fired`,
+    );
+    expect(triggerTable([listed], NOW).rows).toEqual([
+      ["review", "web", when, "10-24 18:00", "never"],
     ]);
   });
 

@@ -63,7 +63,7 @@ Three choices: start a new run, see the runs, or see the audits.
 
 | | Per-run audit | Weekly combined audit |
 |---|---|---|
-| When | When a run finishes | Every Saturday, over all the week's runs |
+| When | When a run finishes, or each night with `trigger: { cron }` (yok's `review` audit) | Every Saturday, over all the week's runs |
 | Answers | What went wrong in this run | What keeps going wrong, and how to stop it |
 | Fixes | — | Fix it now, and stop it happening again |
 

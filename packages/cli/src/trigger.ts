@@ -24,14 +24,14 @@ const resolveTriggerProject = async (
 
 export const triggerCommand = () => {
   const trigger = new Command("trigger").description(
-    "Run a workflow on a cron schedule, or an audit when a run passes or fails",
+    "Run a workflow on a cron schedule, or an audit when a run passes or fails or each night",
   );
 
   trigger
     .command("add")
     .argument(
       "<workflow>",
-      "a workflow with a cron trigger, or a per-run audit with trigger: { on: run-end }; a name yok ships or a file",
+      "a workflow with a cron trigger, or a per-run audit with trigger: { on: run-end } or { cron }; a name yok ships or a file",
     )
     .option("--project <name>", "project the runs start in (default: this checkout, added if new)")
     .option("--config <file>", "orchestrate config file the runs read (default: the checkout's)")
