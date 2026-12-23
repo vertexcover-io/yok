@@ -303,6 +303,14 @@ Read the `tdd` skill's `page-objects` reference, then the project's e2e folder: 
 what you drive with for the rest of the round. **While anything still changes, run small pieces**: one exploring
 file, one section, on one device. The long flows run once, at the end (Step 5).
 
+**This step needs what the project already has, and adds no framework:**
+
+- **No e2e framework for this surface**: skip this step. Write the risks of *Explore* items 1 to 3 into
+  `explore.md` and drive the ones you took by hand in Step 2, as *Driving by hand* says. The frames are
+  reached by Step 2b's capture runners.
+- **A framework, but no `e2eShots` step in the environment**: do items 1, 2 and 6, and write no section. The
+  frames are reached by Step 2b's capture runners.
+
 1. **On a later round, start with what the fixes touched**: each bug's test, then the sections of the screens that
    failed and of the ones a fix might have changed, as *Later rounds* in `visual-verification` names them. Each runs
    on every device: a fix judged on one device is tuned to it, and breaks another unseen.
@@ -364,8 +372,10 @@ A later round lists and ranks only what the fixes changed.
 
 **Done when:**
 
-- every line of `explore.md` has its result, and the `Explore` file is deleted;
-- every built frame has its shot on every device, in the state it draws, or is not reached;
+- every line of `explore.md` has its result, and the `Explore` file is deleted, or with no e2e framework every
+  line is listed for Step 2;
+- where the environment has an `e2eShots` step, every built frame has its shot on every device, in the state it
+  draws, or is not reached;
 - no long flow has run yet.
 
 ## Step 2 — UI Verification: Film the Whole Life of the Scenario
