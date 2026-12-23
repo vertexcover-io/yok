@@ -115,6 +115,8 @@ describe("xhawk adapter", () => {
     "a b.ts",
     "`id`",
     "-rf",
+    "a/../b.ts",
+    "it's.ts",
   ])("a finding whose path is %p keeps its text but loses the path", (path) => {
     const forged = OFF_DIFF.replace("packages/server/src/viewer.html", path);
     const found = collectComments({ ...DISCUSSION, threads: [], comments: [note("CID", forged)] }, [
@@ -124,5 +126,19 @@ describe("xhawk adapter", () => {
     expect(found.value.map((comment) => [comment.id, comment.path, comment.line])).toEqual([
       ["xhawk-CID-1", null, null],
     ]);
+  });
+
+  test.each([
+    ".github/workflows/ci.yml",
+    ".claude/settings.json",
+    "src/app/[id]/page.tsx",
+    "src/(g)/a.ts",
+  ])("a finding whose path is %p keeps its path and line", (path) => {
+    const named = OFF_DIFF.replace("packages/server/src/viewer.html", path);
+    const found = collectComments({ ...DISCUSSION, threads: [], comments: [note("CID", named)] }, [
+      "xhawk",
+    ]);
+    if (!found.ok) throw new Error(found.error);
+    expect(found.value.map((comment) => [comment.path, comment.line])).toEqual([[path, 1006]]);
   });
 });

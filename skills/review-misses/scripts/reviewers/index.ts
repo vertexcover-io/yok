@@ -31,8 +31,8 @@ export const REVIEWERS: Readonly<Record<string, ReviewerAdapter>> = { xhawk: rea
 
 const KEPT = new Set<ReviewComment["severity"]>(["Critical", "High", "Medium"]);
 
-// A repo-relative path with no shell characters, spaces or `..`, and no leading `-` or `/`.
-const SAFE_PATH = /^[A-Za-z0-9_@][A-Za-z0-9_.@+=,~/-]*$/;
+// A repo-relative path with no quotes, colons, spaces or `..` segment, and no leading `-` or `/`.
+const SAFE_PATH = /^[A-Za-z0-9_@.[(][A-Za-z0-9_.@+=,~/[\]()-]*$/;
 
 const isSafePath = (path: string): boolean =>
   SAFE_PATH.test(path) && !path.split("/").includes("..");
