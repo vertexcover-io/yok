@@ -101,9 +101,9 @@ export interface ISessionStore {
   // the run's sessions in the order they were linked, each with its subagents
   listForRun(runId: string): Promise<readonly SessionSummary[]>;
   readLog(runId: string, sessionId: string): Promise<SessionDetail | undefined>;
-  // up to `limit` message lines of the run's sessions that hold `text`, oldest first; % and _ in
+  // every message line of the run's sessions that holds `text`, whole, oldest first; % and _ in
   // it match only themselves
-  search(runId: string, text: string, limit: number): Promise<readonly SessionMatch[]>;
+  search(runId: string, text: string): Promise<readonly SessionMatch[]>;
   removeForRun(runId: string): Promise<void>;
   close(): Promise<void>;
 }

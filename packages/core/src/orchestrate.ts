@@ -44,7 +44,6 @@ import {
   foldModelSwitch,
   type ISessionStore,
   isOpen,
-  messageText,
   openSessionStoreReadOnly,
   openStorage,
   runMode,
@@ -57,6 +56,7 @@ import { agentAdapters, agentProvider, findSessionAgent, HOOK_AGENTS } from "./a
 import { currentTerminal, yokTerminalHost } from "./agents/tmux.ts";
 import { runAutoResume } from "./auto-resume.ts";
 import { runContextStep, runModelStep } from "./context-step.ts";
+import { findAgent, listAgents, listItems, pageOf, splitLong } from "./history.ts";
 import { findEnvRun } from "./hooks/common.ts";
 import { postToolUseHandlers } from "./hooks/post-tool-use.ts";
 import { preToolUseHandlers } from "./hooks/pre-tool-use.ts";
@@ -934,6 +934,20 @@ const parseCount = (text: string, flag: string, least: number): Result<number> =
     : { ok: false, error: `${flag} must be a whole number of at least ${least}` };
 };
 
+// --from and --limit as numbers, or why one is not.
+const parsePage = (
+  opts: Readonly<{ from: string; limit: string }>,
+): Result<{ from: number; limit: number }> => {
+  const from = parseCount(opts.from, "--from", 0);
+  if (!from.ok) return from;
+  const limit = parseCount(opts.limit, "--limit", 1);
+  if (!limit.ok) return limit;
+  return { ok: true, value: { from: from.value, limit: limit.value } };
+};
+
+const FROM_HELP = "the first item to print, counted from 0";
+const LIMIT_HELP = "the most items to print; more: true says there are others after them";
+
 const historyCommand = () => {
   const history = new Command("history").description(
     "Read what a run left behind, for the agent that answers questions after it",
@@ -953,51 +967,80 @@ const historyCommand = () => {
   history
     .command("search")
     .description(
-      "Print the message lines of the run's sessions that hold TEXT, oldest first, as JSON",
+      "Print the message lines of the run's sessions that hold TEXT, oldest first, a page at a time, as JSON",
     )
     .argument("<text>", "the words to find; ASCII letters match in either case")
-    .option("--limit <n>", "the most lines to print", "50")
+    .option("--from <n>", FROM_HELP, "0")
+    .option("--limit <n>", LIMIT_HELP, "50")
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)
     .action(async (text, opts) => {
-      const limit = parseCount(opts.limit, "--limit", 1);
-      if (!limit.ok) return fail(limit.error);
+      const page = parsePage(opts);
+      if (!page.ok) return fail(page.error);
       const run = await requireRun(runInputFromFlags(opts));
       if (!run.ok) return fail(run.error);
-      await withSessionLogs(async (sessions) =>
-        printJson({ matches: await sessions.search(run.value.id, text, limit.value) }),
-      );
+      await withSessionLogs(async (sessions) => {
+        const matches = await sessions.search(run.value.id, text);
+        const { items, ...rest } = pageOf(matches, page.value.from, page.value.limit);
+        printJson({ ...rest, matches: items });
+      });
     });
   history
-    .command("read")
-    .description("Print one of the run's sessions as its messages, oldest first, as JSON")
+    .command("agents")
+    .description("Print a session's agents, main first, with each one's message count, as JSON")
     .argument("<sessionId>", "a session id from history show")
-    .option("--from <n>", "the first message to print, counted from 0", "0")
-    .option("--limit <n>", "the most messages to print", "200")
+    .option("--from <n>", FROM_HELP, "0")
+    .option("--limit <n>", LIMIT_HELP, "200")
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)
     .action(async (sessionId, opts) => {
-      const from = parseCount(opts.from, "--from", 0);
-      if (!from.ok) return fail(from.error);
-      const limit = parseCount(opts.limit, "--limit", 1);
-      if (!limit.ok) return fail(limit.error);
+      const page = parsePage(opts);
+      if (!page.ok) return fail(page.error);
       const run = await requireRun(runInputFromFlags(opts));
       if (!run.ok) return fail(run.error);
       await withSessionLogs(async (sessions) => {
         const log = await sessions.readLog(run.value.id, sessionId);
         if (log === undefined) return fail(`run ${run.value.name} has no session ${sessionId}`);
-        const messages = log.entries.flatMap((entry) => {
-          const text = messageText(entry.content ?? null);
-          const { timestamp: at, agentId: agent, role } = entry;
-          return text === null ? [] : [{ at, agent, role, text }];
-        });
-        printJson({
-          sessionId,
-          agent: log.session.agent,
-          total: messages.length,
-          from: from.value,
-          messages: messages.slice(from.value, from.value + limit.value),
-        });
+        const { items, ...rest } = pageOf(listAgents(log), page.value.from, page.value.limit);
+        printJson({ sessionId, ...rest, agents: items });
+      });
+    });
+  history
+    .command("read")
+    .description(
+      "Print one of the run's sessions as its messages, oldest first, a page at a time, as JSON",
+    )
+    .argument("<sessionId>", "a session id from history show")
+    .option(
+      "--agent <agent>",
+      "only this agent: its id, or its description or type from history agents",
+    )
+    .option(
+      "--tools",
+      "also each tool call: its tool, and the file, pattern and command it was given",
+    )
+    .option("--from <n>", FROM_HELP, "0")
+    .option("--limit <n>", LIMIT_HELP, "200")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (sessionId, opts) => {
+      const page = parsePage(opts);
+      if (!page.ok) return fail(page.error);
+      const run = await requireRun(runInputFromFlags(opts));
+      if (!run.ok) return fail(run.error);
+      await withSessionLogs(async (sessions) => {
+        const log = await sessions.readLog(run.value.id, sessionId);
+        if (log === undefined) return fail(`run ${run.value.name} has no session ${sessionId}`);
+        const agent = opts.agent === undefined ? undefined : findAgent(log, opts.agent);
+        if (agent !== undefined && !agent.ok) return fail(agent.error);
+        const items = splitLong(
+          listItems(log, {
+            tools: opts.tools === true,
+            ...(agent === undefined ? {} : { agent: agent.value }),
+          }),
+        );
+        const { items: messages, ...rest } = pageOf(items, page.value.from, page.value.limit);
+        printJson({ sessionId, agent: log.session.agent, ...rest, messages });
       });
     });
   return history;
