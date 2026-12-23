@@ -269,7 +269,8 @@ export const hasOutsideComment = async (host: IPullRequests, url: string): Promi
   );
 };
 
-// True when one of the run's pull requests has an outside comment.
+// True when one of the run's pull requests has an outside comment. An unreadable pull request
+// is an error only when no readable one has a comment.
 const prHasOutsideComment = async (run: WorkflowRun, deps: TriggerDeps): Promise<boolean> => {
   const urls = (await deps.storage.artifacts.list(run.id)).flatMap((row) =>
     row.type === "pull-request" && row.url !== null ? [row.url] : [],
@@ -277,7 +278,15 @@ const prHasOutsideComment = async (run: WorkflowRun, deps: TriggerDeps): Promise
   if (urls.length === 0) return false;
   const host = await deps.gitHost(run.cwd);
   if (!host.ok) throw new Error(host.error);
-  for (const url of urls) if (await hasOutsideComment(host.value, url)) return true;
+  const failures: unknown[] = [];
+  for (const url of urls) {
+    try {
+      if (await hasOutsideComment(host.value, url)) return true;
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw failures[0];
   return false;
 };
 

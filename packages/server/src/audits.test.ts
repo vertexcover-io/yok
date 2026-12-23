@@ -311,8 +311,8 @@ type Ended = Readonly<{
   ended: "before" | "after";
   source?: WorkflowRun["source"];
   project?: string;
-  // the url of the run's pull-request artifact
-  pr?: string;
+  // the url of the run's pull-request artifact, or of each of its pull-request artifacts
+  pr?: string | readonly string[];
 }>;
 
 const RUN_END_AUDIT =
@@ -342,7 +342,11 @@ const seedEnded = async (storage: IStorage, demo: string, row: Ended, endedAt: s
               status: "completed",
               startedAt: null,
               completedAt: null,
-              artifacts: [{ type: "pull-request", name: "app", url: row.pr }],
+              artifacts: [row.pr].flat().map((url, index) => ({
+                type: "pull-request",
+                name: `app-${index}`,
+                url,
+              })),
             },
           },
   };
@@ -625,7 +629,13 @@ describe("endedTodayOrYesterday", () => {
   );
 });
 
-type Said = Readonly<{ author: string; byYok?: boolean }>;
+type Said = Readonly<{
+  author: string;
+  byYok?: boolean;
+  // where it was said: the PR's own comments (the default), a line comment in a thread, a review
+  where?: "comment" | "thread" | "review";
+  body?: string;
+}>;
 type PrWorld = Record<string, readonly Said[] | "unreadable">;
 
 // A git host whose pull requests, by url, are authored by `author` and carry these comments.
@@ -635,7 +645,7 @@ const hostOf = (world: PrWorld) => {
     author: said.author,
     trusted: true,
     byYok: said.byYok ?? false,
-    body: "a comment",
+    body: said.body ?? "a comment",
     url: "https://github.com/o/app/pull/1#c",
     createdAt: "2026-12-24T09:00:00.000Z",
   });
@@ -665,7 +675,31 @@ const hostOf = (world: PrWorld) => {
     discussion: async (url) => {
       const said = world[url];
       if (said === undefined || said === "unreadable") return { ok: false, error: "unreadable" };
-      return { ok: true, value: { threads: [], comments: said.map(comment), reviews: [] } };
+      const inPlace = (where: Said["where"]) =>
+        said.filter((each) => (each.where ?? "comment") === where).map(comment);
+      const thread = {
+        id: "T1",
+        path: "a.ts",
+        line: 1,
+        startLine: null,
+        originalLine: 1,
+        side: "new" as const,
+        onFile: false,
+        originalCommit: "a".repeat(40),
+        diffHunk: "",
+        outdated: false,
+        resolved: false,
+        comments: inPlace("thread"),
+      };
+      const reviews = inPlace("review").map((each) => ({ ...each, state: "COMMENTED" as const }));
+      return {
+        ok: true,
+        value: {
+          threads: thread.comments.length === 0 ? [] : [thread],
+          comments: inPlace("comment"),
+          reviews,
+        },
+      };
     },
   };
   return async () => ({ ok: true as const, value: host });
@@ -705,7 +739,7 @@ const setupNightly = async (rows: readonly Ended[], world: PrWorld) => {
 
 describe("fireAuditCron", () => {
   test("SC9835: audits exactly the runs that qualify, once each, and logs the slot", async () => {
-    const { storage, cwd, trigger, deps } = await setupNightly(
+    const { storage, trigger, deps } = await setupNightly(
       [
         { id: "r-a", status: "completed", ended: "after", pr: prUrl("a") },
         { id: "r-b", status: "failed", ended: "after", pr: prUrl("b") },
@@ -753,21 +787,16 @@ describe("fireAuditCron", () => {
 
     const nextSlot = new Date(SLOT.getTime() + 60_000);
     const second = await fireAuditCron(trigger, nextSlot, deps);
-    const restarted = await fireAuditCron(trigger, new Date(SLOT.getTime() + 120_000), {
-      ...deps,
-      storage,
-    });
     const both = await Promise.all([
       fireAuditCron(trigger, new Date(SLOT.getTime() + 180_000), deps),
       fireAuditCron(trigger, new Date(SLOT.getTime() + 180_000), deps),
     ]);
 
     expect(await auditRunsOf(storage)).toEqual(["r-a", "r-b"]);
-    for (const fire of [second, restarted, ...both]) {
+    for (const fire of [second, ...both]) {
       expect(fire.status).toBe("skipped");
       expect(fire.reason).toContain("1 PR(s) could not be read");
     }
-    expect(cwd).toBeTruthy();
   });
 
   test("SC9836: a run whose PR gets its outside comment later is audited the next night", async () => {
@@ -786,5 +815,34 @@ describe("fireAuditCron", () => {
     await fireAuditCron(trigger, new Date(SLOT.getTime() + 24 * 3_600_000), deps);
 
     expect(await auditRunsOf(storage)).toEqual(["r-h"]);
+  });
+
+  const A = prUrl("a");
+  const B = prUrl("b");
+  test.each<[string, PrWorld, readonly string[], boolean]>([
+    ["a line comment in a thread", { [A]: [{ author: "reviewer", where: "thread" }] }, [A], true],
+    ["a line comment by the author", { [A]: [{ author: "author", where: "thread" }] }, [A], false],
+    ["an outside review body", { [A]: [{ author: "reviewer", where: "review" }] }, [A], true],
+    [
+      "an empty outside review body",
+      { [A]: [{ author: "reviewer", where: "review", body: "  " }] },
+      [A],
+      false,
+    ],
+    ["no comment on the first PR, one on the second", { [A]: QUIET, [B]: OUTSIDE }, [A, B], true],
+    [
+      "an unreadable first PR, a comment on the second",
+      { [A]: "unreadable", [B]: OUTSIDE },
+      [A, B],
+      true,
+    ],
+    ["an unreadable first PR, a quiet second", { [A]: "unreadable", [B]: QUIET }, [A, B], false],
+  ])("SC9838: %s", async (_name, world, prs, audited) => {
+    const { storage, trigger, deps } = await setupNightly(
+      [{ id: "r-a", status: "completed", ended: "after", pr: prs }],
+      world,
+    );
+    await fireAuditCron(trigger, SLOT, deps);
+    expect(await auditRunsOf(storage)).toEqual(audited ? ["r-a"] : []);
   });
 });
