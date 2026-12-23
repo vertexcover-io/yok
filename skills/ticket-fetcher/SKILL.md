@@ -90,8 +90,11 @@ this skill and the provider's reference list.
 
 1. **Decide what the request is.** It is a ticket request when it holds a tracker URL (such as
    `linear.app/...` or `app.asana.com/...`), an issue key like `ENG-123`, or asks to work on a
-   ticket. Otherwise it is a plain task: do step 9 when the request names a Figma export, then reply
-   `{ "task": REQUEST }`, and stop.
+   ticket. Otherwise it is a plain task: reply `{ "task": REQUEST }`, with no `ticket`, and stop. When
+   the request names a Figma export, do step 9 first; where it wrote a spec, end the task with a
+   `Files:` line naming `.yok/RUN/artifacts/design/spec.yaml`, and finish the stage with the
+   `design-spec` artifact as the reference says. A spec that is not registered is never checked, and
+   no later stage is told of it.
    A `Pull request: URL` or `Asked in URL` line names the pull request a comment started the
    run from, not a ticket: decide from the rest of the request, and when the request is a ticket,
    end the task with those lines unchanged so the later stages still see them.
