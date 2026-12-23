@@ -24,7 +24,7 @@ import {
   type State,
   type WorkflowRun,
 } from "@yok/sdk";
-import { memorySessionStore, memoryStorage } from "@yok/sdk/internal";
+import { memorySessionStore, memoryStorage, openStorage } from "@yok/sdk/internal";
 import { createApi } from "./app.ts";
 import { endedTodayOrYesterday, fireAuditCron, fireRunEndTriggers } from "./audits.ts";
 import {
@@ -708,8 +708,11 @@ const hostOf = (world: PrWorld) => {
 const OUTSIDE: readonly Said[] = [{ author: "reviewer" }, { author: "yok", byYok: true }];
 const QUIET: readonly Said[] = [{ author: "author" }, { author: "yok", byYok: true }];
 
-const setupNightly = async (rows: readonly Ended[], world: PrWorld) => {
-  const storage = memoryStorage();
+const setupNightly = async (
+  rows: readonly Ended[],
+  world: PrWorld,
+  storage: IStorage = memoryStorage(),
+) => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-nightly-")));
   execFileSync("git", ["init", "-q"], { cwd });
   mkdirSync(join(cwd, "audits"));
@@ -815,6 +818,28 @@ describe("fireAuditCron", () => {
     await fireAuditCron(trigger, new Date(SLOT.getTime() + 24 * 3_600_000), deps);
 
     expect(await auditRunsOf(storage)).toEqual(["r-h"]);
+  });
+
+  test("SC9837: the once-per-run claim survives a restart on a real database", async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-nightly-db-")));
+    const world: PrWorld = { [prUrl("a")]: OUTSIDE };
+    const rows: readonly Ended[] = [
+      { id: "r-a", status: "completed", ended: "after", pr: prUrl("a") },
+    ];
+    const first = await setupNightly(rows, world, openStorage(home));
+    await fireAuditCron(first.trigger, SLOT, first.deps);
+    expect(await auditRunsOf(first.storage)).toEqual(["r-a"]);
+    await first.storage.close();
+
+    const reopened = openStorage(home);
+    try {
+      const deps = { ...first.deps, ...buildDeps(reopened, hostOf(world)), log: noopLogger };
+      const again = await fireAuditCron(first.trigger, new Date(SLOT.getTime() + 60_000), deps);
+      expect(again.status).toBe("skipped");
+      expect(await auditRunsOf(reopened)).toEqual(["r-a"]);
+    } finally {
+      await reopened.close();
+    }
   });
 
   const A = prUrl("a");
