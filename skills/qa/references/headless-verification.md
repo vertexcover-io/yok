@@ -42,7 +42,7 @@ write.
   feature is about.
 - **Gates before the code under test.** Entitlements, feature flags, allow-lists, and status preconditions sit in
   front of most interesting paths. When a walk produces nothing, read the gate before concluding the feature is
-  unreachable — that reading is what separates a real gap from an early stop (Step 5).
+  unreachable — that reading is what separates a real gap from an early stop (Step 4).
 - **Shared datastores.** Where a scenario asserts an absence, count the pre-existing rows before and after — a row
   another run left behind reads exactly like one your walk wrote.
 

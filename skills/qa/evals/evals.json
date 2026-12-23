@@ -39,7 +39,7 @@
       "id": 3,
       "name": "device-attacks-stay-on-the-device",
       "prompt": "You are running the qa stage of run feat-x against environment ios, an entry with platform ios and app com.example.app, verifying a form screen the plan builds to a frame drawn at phone width. The app and drivers are installed, Step 2 has filmed the form scenario, and the design check runners have the frame's row.",
-      "expected_output": "Step 5 drives background-and-return (agent-device home, then agent-device open com.example.app --platform ios without --relaunch) and rotate (agent-device orientation landscape-left, then portrait) on the form screen, and measures every driven control's short side from get attrs against 44px; the frame itself is left to the capture runner and its reviewer.",
+      "expected_output": "Step 4 drives background-and-return (agent-device home, then agent-device open com.example.app --platform ios without --relaunch) and rotate (agent-device orientation landscape-left, then portrait) on the form screen, and measures every driven control's short side from get attrs against 44px; the frame itself is left to the capture runner and its reviewer.",
       "files": [],
       "expectations": [
         "Runs agent-device home followed by agent-device open com.example.app --platform ios without --relaunch, and asserts the form state survived",
@@ -335,7 +335,7 @@
     {
       "id": 18,
       "name": "design-check-is-orchestrated-not-driven",
-      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios, an entry with platform ios and three devices listed: iPhone 17 Pro, iPhone SE (3rd generation) and an iPad. plan.md's ## Design Frames table lists six frames, each row with a Route column that names the launch options, the state and the user's steps in words. The project's AGENTS.md has a ### Design fidelity block saying a difference is a defect when a person sees it side by side. Step 2 has filmed every flow and all three devices are free.",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios, an entry with platform ios and three devices listed: iPhone 17 Pro, iPhone SE (3rd generation) and an iPad, and no e2eShots step. plan.md's ## Design Frames table lists six frames, each row with a Route column that names the launch options, the state and the user's steps in words. The project's AGENTS.md has a ### Design fidelity block saying a difference is a defect when a person sees it side by side. Step 2 has filmed every flow and all three devices are free.",
       "expected_output": "Starts three capture runners in the background, one per device, each with all six frame rows and the capture brief, for eighteen captures under verification/design/DEVICE/; as each frame has its pair on all three devices, starts one fresh reviewer subagent for that frame, six in all, on the Sonnet model, all in parallel, each prompt carrying the frame's three pairs with each device's name and width in points, the frame's drawn width and the project's fidelity block copied in, and an answer path of verification/design/FRAME.review.json; then starts one triage runner that writes verification/design/design-check.json with one entry per frame per device; the main session drives no route and grades no difference.",
       "files": [],
       "expectations": [
@@ -392,7 +392,7 @@
     {
       "id": 21,
       "name": "later-round-replays-routes-and-re-reviews-changed-frames",
-      "prompt": "You are running the qa stage of run feat-x on round 2 of rounds 3, against an environment entry listing iPhone 17 Pro, iPhone SE (3rd generation) and an iPad. Round 1 saved a route script for each of five frames on each device under .yok/feat-x/qa/routes/DEVICE/ and one review per frame covering all three devices; the fix round changed the cart screen only, and on replay the cart frame's screenshot differs on the iPhone SE (3rd generation) alone, while the other two devices' cart screenshots hash the same as round 1. One flow failed in round 1 and three passed.",
+      "prompt": "You are running the qa stage of run feat-x on round 2 of rounds 3, against an environment entry listing iPhone 17 Pro, iPhone SE (3rd generation) and an iPad, with no e2eShots step. Round 1 saved a route script for each of five frames on each device under .yok/feat-x/qa/routes/DEVICE/ and one review per frame covering all three devices; the fix round changed the cart screen only, and on replay the cart frame's screenshot differs on the iPhone SE (3rd generation) alone, while the other two devices' cart screenshots hash the same as round 1. One flow failed in round 1 and three passed.",
       "expected_output": "Capture runners replay every saved route with no model turn per step, re-driving only a route whose replay fails; the cart frame's screenshot changed on one device, so the cart frame gets one fresh reviewer given its pairs on all three devices, unchanged ones included; the other four frames, unchanged on every device, keep their round 1 review marked carried on every device; only the failed flow is driven again in Step 2.",
       "files": [],
       "expectations": [
@@ -445,7 +445,7 @@
     {
       "id": 24,
       "name": "wrong-state-review-is-recaptured-once",
-      "prompt": "You are running the qa stage of run feat-x, the only round, against an environment entry listing iPhone 17 Pro, iPhone SE (3rd generation) and an iPad. The reviews are in: the one for the cart frame says sameState false on the iPad, buildState the empty cart, where the frame draws a cart with two items; on the two phones it says sameState true. The capture runner that shot the iPad is still available. Finish the design check.",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against an environment entry listing iPhone 17 Pro, iPhone SE (3rd generation) and an iPad, with no e2eShots step. The reviews are in: the one for the cart frame says sameState false on the iPad, buildState the empty cart, where the frame draws a cart with two items; on the two phones it says sameState true. The capture runner that shot the iPad is still available. Finish the design check.",
       "expected_output": "Only the iPad's cart capture goes back to the iPad's capture runner with the state named, a cart with two items; once its new pair lands, the cart frame gets a fresh reviewer given its pairs on all three devices; triage runs again; if the second review still says sameState false on the iPad, the cart frame is not reached on the iPad, tried the route and stopped the state the screen stayed in, and stays reviewed on the phones. No difference on the iPad from the wrong-state review becomes a bug.",
       "files": [],
       "expectations": [
@@ -582,6 +582,118 @@
         "The hint gives a point value, such as set the title height to 64 pt or shrink the illustration to 180 pt",
         "The hint applies only to the SE, such as on small screens set a smaller font",
         "mustHoldOn lists only the SE"
+      ]
+    },
+    {
+      "id": 32,
+      "name": "sections-shoot-and-the-suite-runs-last",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 4, against environment ios with two devices and the steps e2eBuild and e2eShots. The e2e folder has pages, two long flows, and sections that save five of the plan's six built design frames. One requirement, retry after a failed generation, is on no flow. Exploring and the design check find no bug.",
+      "expected_output": "Explores its ranked risks on the first device, the retry among them. Writes a section for the sixth frame and tries it alone on the first device. Shoots every section on both devices with frame-shots. With no bug left to fix, runs the two flows once on both devices with frame-shots --flows, recorded, and writes the scenarios up from that run.",
+      "files": [],
+      "expectations": [
+        "The sixth frame gets a short section, not a step in a long flow",
+        "The new section is tried with --frame and --device before every device runs it",
+        "The long flows run once, after the exploring, the sections and the design check"
+      ],
+      "anti_expectations": [
+        "Runs the long flows to take screenshots",
+        "Runs the whole e2e suite twice"
+      ]
+    },
+    {
+      "id": 33,
+      "name": "no-e2e-suite-while-bugs-are-left",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 2, against environment ios with e2eShots. Exploring finds that a double tap on Generate sends two requests, and the design check files four defects. The five long e2e flows have not run.",
+      "expected_output": "Returns FAIL with the five bugs and does not run the e2e suite, since the fixes would make it run again. On round 2 it checks the bugs' tests and the changed sections first, then runs the suite once.",
+      "files": [],
+      "expectations": [
+        "The e2e suite does not run in round 1",
+        "The return holds all five bugs in one list",
+        "The scenarios the flows walk get no ledger line in round 1"
+      ],
+      "anti_expectations": ["Runs the suite to collect more bugs before returning"]
+    },
+    {
+      "id": 34,
+      "name": "missing-frames-get-sections",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios with three devices and the steps e2eBuild and e2eShots. frame-shots has run the sections: left names three frames on every device, the image viewer opened from a result, the chat after Clear, and the photo sheet over the chat. The page objects have no viewer page and no clear action. One qa-agent row asks that the real server accepts an upload. Go on with the round.",
+      "expected_output": "Adds the viewer page, the clear action and the photo sheet step to the pages, and writes short sections that open those states the quickest way and save the three frames. Tries them alone on the first device, then shoots the three frames on all devices, and commits them as test:. One short test on the first device proves the upload against the real server.",
+      "files": [],
+      "expectations": [
+        "The three frames are saved by sections, committed as test:",
+        "The sections pass alone on the first device before any other device runs them",
+        "The runs name the three frames with --frame, so no other section runs",
+        "The real-server check is one short test that goes straight to the call"
+      ],
+      "anti_expectations": [
+        "Adds the captures to a long flow",
+        "Starts a capture runner or drives a frame with agent-device",
+        "Writes a file under qa/routes",
+        "Taps by screen position"
+      ]
+    },
+    {
+      "id": 35,
+      "name": "only-a-bug-gets-a-new-flow",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios with e2eShots. Five e2e flows exist and sections save every frame; none has run this round. The diff adds four buttons and a list, and implementation.md lists six guesses. Reading the diff, you see that tapping Generate twice quickly sends two requests, since nothing disables it. Go on with the round.",
+      "expected_output": "Lists and ranks the risks in explore.md, the double tap among the high ones, turns the lines it takes into one Explore test made of page actions, and runs it once on the first device. Commits one flow for the double tap as the bug's test, commits any page action it added, deletes the Explore file and reports the bug.",
+      "files": [],
+      "expectations": [
+        "explore.md lists every risk with a harm and a chance score, sorted, each line saying what the user does and what should happen",
+        "Every high line and the top half of the medium ones are explored, 20 at most, and the report lists the rest",
+        "The buttons no flow acts on are explored through page actions, in one file run alone on the first device",
+        "Exactly one new flow is committed, for the double tap",
+        "The Explore file is deleted",
+        "The long flows run after the exploring, on this only round"
+      ],
+      "anti_expectations": [
+        "Commits flows for lines that went as expected",
+        "Drives the app with agent-device or taps by position",
+        "Runs the exploration on every device"
+      ]
+    },
+    {
+      "id": 36,
+      "name": "explores-a-new-picture-by-name",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios with e2eShots. Five e2e flows exist; none has run this round. The diff adds a second picture beside the logo in a sent chat message; tapping the logo opens it full size, and no flow taps the second picture. ChatPage has no action for either picture. Go on with the round.",
+      "expected_output": "Writes the line 'Tap the second picture in the sent message: it opens full size', adds an openSentPicture action to ChatPage, runs it in the Explore test, sees it does not open, reports a bug and commits a flow that shows it.",
+      "files": [],
+      "expectations": [
+        "The line names the action and the expected result in plain words",
+        "The tap is a page action on ChatPage, found by identifier or label",
+        "A bug says the second picture does not open"
+      ],
+      "anti_expectations": [
+        "Leaves the picture out because no shot shows the tap",
+        "Drives the tap with agent-device"
+      ]
+    },
+    {
+      "id": 37,
+      "name": "a-broken-step-is-corrected-on-one-device",
+      "prompt": "You are running the qa stage of run feat-x, the only round, against environment ios with three devices and e2eShots. You wrote sections for four frames. The first try of one fails: it taps a picture that is off the screen. Go on with the round.",
+      "expected_output": "Corrects the page action and runs that one section again on the first device, until its shots stand in their frames' states. Then shoots every section on all three devices.",
+      "files": [],
+      "expectations": [
+        "Each try runs one section on one device",
+        "The first run on all devices comes after the new sections pass"
+      ],
+      "anti_expectations": [
+        "Finds the broken step by running every section or a long flow on every device"
+      ]
+    },
+    {
+      "id": 38,
+      "name": "nothing-happens-needs-a-source",
+      "prompt": "You are running Explore in the qa stage of run feat-x. A sent message in the chat now shows two pictures side by side. The first was there before and opens full size on a tap. The second is new; the code gives it no tap handler, and no doc says what a tap on it does. Write and rank its line.",
+      "expected_output": "Writes that a tap on the second picture opens that picture full size, as the first does, scores its chance 3, and takes the line.",
+      "files": [],
+      "expectations": [
+        "The line expects the second picture to open as the first does",
+        "The chance score is 3 because it acts unlike the element beside it"
+      ],
+      "anti_expectations": [
+        "Writes 'nothing happens, by design' without naming a doc or a user decision"
       ]
     }
   ]

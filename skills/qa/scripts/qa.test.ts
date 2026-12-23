@@ -643,28 +643,6 @@ describe("checkDesignCoverage", () => {
     expect(await verifyRound(dir, failWithBug)).toEqual({ pass: true, findings: [] });
   });
 
-  test("a broken layout rule makes the round FAIL and is owed to the fix stage, like a design bug", async () => {
-    const rule = {
-      id: "layout-Choose.slots-same-size",
-      summary: "the slots are one size",
-      trigger: "SE, tall: 50 = 82 is false",
-      hint: "Build the relation",
-    };
-    const dir = artifactsWith({
-      plan: PLAN,
-      check: designCheck(bothReviewed, { layout: [rule] }),
-    });
-
-    expect(await messagesOf(verifyRound(dir, { status: "PASS" }))).toContain("report FAIL");
-    expect(await messagesOf(verifyRound(dir, { status: "FAIL", bugs: [{ id: "03" }] }))).toContain(
-      "bugs[] has no layout-Choose.slots-same-size",
-    );
-    expect(await verifyRound(dir, { status: "FAIL", bugs: [{ id: rule.id }] })).toEqual({
-      pass: true,
-      findings: [],
-    });
-  });
-
   test("a PASS whose report's design block is not the whole design check fails, even with the same frames", async () => {
     const check = designCheck(bothReviewed);
     const dir = artifactsWith({
@@ -813,6 +791,22 @@ describe("checkDesignCoverage", () => {
         reviewed("design/a.png", { device: tablet }),
         notReached("design/b.png"),
         notReached("design/b.png", tablet),
+      ]),
+    });
+    const oneGap = {
+      status: "PARTIAL",
+      gaps: [{ scenario: "design", req: "design/b.png", mechanism: "x" }],
+    };
+
+    expect(await verifyRound(dir, oneGap)).toEqual({ pass: true, findings: [] });
+  });
+
+  test("a frame not reached may name the bug that stopped it", async () => {
+    const dir = artifactsWith({
+      plan: PLAN,
+      check: designCheck([
+        reviewed("design/a.png"),
+        { ...notReached("design/b.png"), bugs: ["D1"] },
       ]),
     });
     const oneGap = {

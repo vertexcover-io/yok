@@ -120,6 +120,7 @@ const FrameEntrySchema = z.discriminatedUnion("status", [
     status: z.literal("not reached"),
     tried: NonEmptyStringSchema,
     stopped: NonEmptyStringSchema,
+    bugs: z.array(NonEmptyStringSchema).optional(),
   }),
 ]);
 
@@ -171,18 +172,6 @@ export const DesignCheckSchema = z.strictObject({
         }),
     )
     .refine((bugs) => unique(bugs.map((bug) => bug.id)), { message: "each bug id appears once" }),
-  // each layout rule the layout-shots script measured as broken, as its `broken` list gives it: a
-  // bug like the ones above, though no reviewer saw it
-  layout: z
-    .array(
-      z.looseObject({
-        id: NonEmptyStringSchema,
-        summary: NonEmptyStringSchema,
-        trigger: NonEmptyStringSchema,
-        hint: NonEmptyStringSchema,
-      }),
-    )
-    .optional(),
   // small drifts, listed once per screen, never a bug
   polish: z.array(
     z.strictObject({ screen: NonEmptyStringSchema, items: z.array(NonEmptyStringSchema) }),
@@ -326,7 +315,7 @@ const checkFrames = async (
           .filter((frame) => !excused.has(frame))
           .map((frame) => `${frame} was not reached but no gaps[] entry has it as its req`);
   const reported = new Set(verdict.bugs.map(({ id }) => id));
-  const owed = [...check.bugs, ...(check.layout ?? [])];
+  const owed = check.bugs;
   const bugProblems =
     owed.length > 0 && verdict.status !== "FAIL"
       ? [
@@ -493,7 +482,7 @@ const shapeProblems = (scenario: Record<string, unknown>): readonly string[] => 
     const takes = list(part["recordings"]);
     return takes.length > 0 && takes.every((recording) => recording["size"] === "phone");
   };
-  const drivenByHand = recordings.some((recording) => list(recording["frames"]).length > 0);
+  const hasFrames = recordings.some((recording) => list(recording["frames"]).length > 0);
   const phone = record.safeParse(scenario["phone"]).data ?? {};
   const phoneDecided =
     ["required", "not needed"].includes(text(phone["replay"])) && text(phone["why"]) !== "";
@@ -564,8 +553,8 @@ const shapeProblems = (scenario: Record<string, unknown>): readonly string[] => 
       `has a group heading longer than ${GROUP_WORDS} words: name what its scenarios share in a few words`,
     ],
     [
-      group === "journey" && recordings.length > 0 && !drivenByHand,
-      "is a primary journey with no driven recording: drive it, or list it under the heading of the group it belongs to",
+      group === "journey" && recordings.length > 0 && !hasFrames,
+      "is a primary journey whose recording has no frames[]: take one out of the video at each moment a check rests on, or list it under the heading of the group it belongs to",
     ],
     [
       recordings.some((recording) => text(recording["browser"]) !== "") && !phoneDecided,
@@ -669,7 +658,7 @@ const derivedVerdict = (
 ): string => {
   const verdicts = coverage.map((row) => text(row["verdict"]));
   const frames = list(design?.["frames"]).map((frame) => text(frame["status"]));
-  const designBugs = [...list(design?.["bugs"]), ...list(design?.["layout"])];
+  const designBugs = list(design?.["bugs"]);
   if (verdicts.includes("FAILURE") || designBugs.length > 0) return "FAIL";
   return verdicts.includes("NOT VERIFIED") || frames.includes("not reached") ? "PARTIAL" : "PASS";
 };

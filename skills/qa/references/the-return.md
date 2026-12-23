@@ -11,7 +11,7 @@ Step 1 or a later step ends the round `BLOCKED`.
 - every bug, and which need a decision rather than a fix;
 - the `verification/` path and its videos — or that this round is deferred;
 - the stack you drove: how it was brought up, its base URL or its app and devices, and at which commit;
-- the closing sentence of Step 5;
+- the closing sentence of Step 4;
 - the environment findings: every config value that was wrong, service that would not boot, fixture you had to
   build, command that was documented and gone;
 - what Step 8 left running and which fixtures it kept.

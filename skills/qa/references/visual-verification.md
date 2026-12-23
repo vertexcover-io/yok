@@ -15,7 +15,7 @@ what to expect, which is why your reading is not what the check rests on, and wh
 - The baseline and its fidelity
 - The frame list and its routes
 - Files
-- Shots from the layout tests
+- Shots from the sections
 - Capture runners
 - Review runners
 - The triage runner
@@ -64,8 +64,7 @@ with neither from the `screens` of its `manifest.json`; there the route is what 
 
 **`Route` says how to reach the state the frame draws, in words**: the launch options the project documents for
 opening a screen or state directly, the state (what is selected, typed, open, which kind of user), and the few
-user steps after launch. A runner follows it the first time and saves what worked as a script, so the second
-time nobody drives.
+user steps after launch. The section that saves the frame walks it.
 
 **The design export beside the frames** is a plugin export's `manifest.json` and `nodes/`, or a `spec.yaml`.
 
@@ -94,39 +93,41 @@ and `review` are report-relative, `design/DEVICE/FRAME.png`, `design/DEVICE/FRAM
 `design/FRAME.review.json`. The captures are per device; the review is per frame, since one reviewer judges the
 frame on every device together.
 
-## Shots from the layout tests
+## Shots from the sections
 
-The run's layout tests already open each screen in each state its frames draw, on every device, and save a
-screenshot there, so no agent drives to those frames. Run, in the background, since it may build the app and run
-its tests:
+A section is a short e2e test that opens one screen the quickest way, goes through its states and saves each one a
+frame draws, so no agent drives there and no long flow has to pass there. Step 1b shoots them with this command, in the
+background, since it may build the app:
 
 ```bash
-yok orchestrate skill run qa.layout-shots --run RUN --name qa-ROUND --environment ENVIRONMENT
+yok orchestrate skill run qa.frame-shots --run RUN --name qa-ROUND --environment ENVIRONMENT
 ```
 
-It takes the shots assert made while the app's commit is still the one assert measured, and otherwise runs the
-tests again on the devices, so nothing else may use them meanwhile. It writes each shot, its pair and its
+It tells the tests which frames are wanted, so only the sections run, on every device the entry lists; nothing else may
+use them meanwhile. `--frame design/FILE` shoots only that frame, so only its section runs, and `--device NAME` runs on
+only that device: use both, repeated as needed, to try or correct a section. Give each run its own `--name`. Each
+device's output is in `artifacts/frame-shots/NAME/DEVICE/flows.log`. It writes each shot, its pair and its
 `FRAME.capture.json` as *Files* draws them, and prints:
 
 - `shots`: the frames done, one entry per device. `changed` is false when the screenshot is the one the last round
   had.
-- `left`: the frames it could not shoot, one entry per device, with why: no test state draws the frame, the test
-  never reached the state, or an earlier round had to drive there. **These, and only these, are the capture
-  runners' rows.**
-- `broken`: each layout rule the app breaks now. The triage runner copies the list into `design-check.json` as
-  `layout`, and each entry is a bug in the round's `bugs[]`, by its `id`. A rule that a reviewer's difference also
-  shows is still its own bug.
-- `status` `SKIPPED`: the run has no layout tests. Every row goes to the capture runners.
+- `left`: the frames it could not shoot, one entry per device, with why: no section saves the frame, or one failed
+  before it. Write or correct the section and run it alone. A frame its section still cannot reach after two
+  corrections is *not reached*: `tried` is the section and its last step, `stopped` the runner's error. Nobody drives
+  there by hand.
+- `failed`: each device a section failed on, with the end of its log. A failure in the app is a bug.
+- `status` `SKIPPED`: the environment has no `e2eShots` step, or the plan builds no frame. With frames, every row
+  goes to the capture runners.
 
-**A test's shot is judged like any other.** Where the review says a device shows another state than the frame
-draws, that device's capture runner drives there and saves its route, and from then on the script leaves that frame
-on that device to the route.
+**A section's shot is judged like any other.** Where the review says a device shows another state than the frame
+draws, correct the section so it reaches that state, and shoot its frames again on that device, once. A step that
+differs by device, such as a popover on a tablet, is a branch inside the page's action.
 
 ## Capture runners
 
-**The rows are the ones the layout tests left.** **On a device walk, start one capture runner per device that has
-any, all at once**, as background subagents, each with that device's
-rows: every frame is captured and paired on every device, and each frame's pairs are reviewed together.
+**Only for an environment with no `e2eShots` step**: a project whose e2e framework cannot save the frames, or that
+has none. **On a device walk, start one capture runner per device, all at once**, as background subagents, each
+with every row: every frame is captured and paired on every device, and each frame's pairs are reviewed together.
 Three devices and six frames are eighteen captures and six reviews, whoever takes the shots. **On a browser walk,
 start one capture runner per free browser session**, each with its share of the rows, so that frames of one screen
 go to one runner where you can, since a route often continues the row above it. Give each runner the same brief:
@@ -202,7 +203,7 @@ one device (*Later rounds*).
 **Once every capture has a result and every frame with a new pair its review, start one triage runner** for the
 round, a subagent given this section, the frame rows, the devices, the project's fidelity passage, every
 `FRAME.capture.json` under each device's folder, every `FRAME.review.json`, the task text, the user's answers in this
-run, the layout tests' `broken` list, the decisions file the task names where there is one, the entries of
+run, the decisions file the task names where there is one, the entries of
 `plan.md`'s `## Design Clashes` tagged
 *(user)*, and the earlier rounds' `fixes/qa-N.json`. It does not re-judge a difference's severity. It writes
 `verification/design/design-check.json`:
@@ -225,7 +226,6 @@ run, the layout tests' `broken` list, the decisions file the task names where th
       "devices": { "seenOn": ["DEVICE NAME"], "mustHoldOn": ["EVERY DEVICE THE WALK CHECKED"] },
       "file": "PATH WHERE TRACED" }
   ],
-  "layout": [ { "id": "layout-SCREEN.RULE", "summary": "…", "trigger": "…", "hint": "…" } ],
   "polish": [ { "screen": "SCREEN", "items": ["WHAT DRIFTS, IN ONE PLAIN SENTENCE"] } ],
   "approved": [ { "text": "WHAT DIFFERS", "approvedBy": "THE QUOTED DECISION",
       "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d2"] } ] } ]
@@ -234,11 +234,11 @@ run, the layout tests' `broken` list, the decisions file the task names where th
 
 - **Every built frame row has one entry per device, and only one.** A capture with a review is `reviewed`, its
   `review` the frame's one review file, shared by every device's entry; a capture with no screenshot is `not
-  reached` with its `tried` and `stopped` copied over.
+  reached` with its `tried` and `stopped` copied over, and `bugs` where a bug is what stopped it.
 - **A device whose `sameState` is `false` in the review is a recapture request for that device only**: the runner
-  lists the frame, the device and the reviewer's `buildState` for it in its reply, and you hand that frame back to
-  that device's capture runner, told the frame's state to reach and the reviewer's `buildState` as what the first
-  capture showed. Once the new pair lands, the frame goes to a fresh reviewer again with every device's pair, and
+  lists the frame, the device and the reviewer's `buildState` for it in its reply. You correct the flow that
+  saves the frame, so it reaches the frame's state there, and shoot it again with `--frame`; with no `e2eShots`
+  step, that device's capture runner gets it back, told the state to reach and the `buildState` first captured. Once the new pair lands, the frame goes to a fresh reviewer again with every device's pair, and
   triage runs again, once. A device still in another state after that is `not reached` there, `tried` the route
   and `stopped` the state the screen stayed in. A difference on a wrong-state device enters neither `bugs` nor
   `polish` for that device.
@@ -255,6 +255,8 @@ run, the layout tests' `broken` list, the decisions file the task names where th
   breaks the others. The relation must hold on every device the walk checked, not only those in
   `covers`, so check it against the review's description of each. `devices.seenOn` lists the devices the
   defect shows on, and `devices.mustHoldOn` every device the walk checked, so the fixer knows where to look.
+  Where the run has a `design/spec.yaml`, the `hint` also names the element's id there, `Choose.header.title`: the
+  fixer compares the code with its values and never opens the app.
 - **Every `defect` id is answered for by name, on every device it shows on.** Each review numbers its own
   differences, so a bug's `covers` lists, per frame and device, the ids of that frame's review it answers for, and
   an approval's `covers` lists the ids the decision allows the same way. A defect whose id is in neither on one of
@@ -281,14 +283,14 @@ each frame not reached on some device into one `gaps[]` entry with the frame as 
 
 ## Later rounds
 
-**The layout tests shoot again first**, and a frame counts as unchanged on a device where its `changed` is false.
-**Every saved route is replayed on its device**, by the capture runners, with no driving unless a step fails. A
-runner that finds the previous round's `DEVICE/FRAME.capture.json` compares the new screenshot's hash with its
+**The e2e flows shoot again first**, and a frame counts as unchanged on a device where its `changed` is false.
+**With no `e2eShots` step, every saved route is replayed on its device**, by the capture runners, with no driving
+unless a step fails. A runner that finds the previous round's `DEVICE/FRAME.capture.json` compares the new screenshot's hash with its
 `sha256`. **A frame keeps its earlier review only when every device's hash is the same**, and was reached on the
 same devices: no reviewer is started, and the round's `design-check.json` marks the frame's entry on every device
 `"carried": true` with the earlier `review`. When the screenshot changed on any one device, that device gets a
 fresh pair and the frame gets a fresh reviewer with every device's pair, the unchanged ones included, since a
-fix for one size can break another. A frame the previous round could not reach is driven again from its route.
+fix for one size can break another. A frame the previous round could not reach is tried again.
 
 ## A screen nobody drew
 
@@ -319,7 +321,7 @@ and check each rule from `getComputedStyle()` or a measurement during the filmed
 check of the step that showed it with the rule as the spec writes it and the values read in its proof. A broken
 rule is a `fail` check and a bug.
 
-**Content longer than the fixture is Step 5's question**, driven as an attack, not read from a frame.
+**Content longer than the fixture is Step 4's question**, driven as an attack, not read from a frame.
 
 ## Done when
 

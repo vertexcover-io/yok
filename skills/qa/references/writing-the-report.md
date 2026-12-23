@@ -243,8 +243,8 @@ Every video comes from one of three places:
   for over three seconds down to two. A take that followed the user across tabs or sessions was recorded in
   numbered files, which Step 6 joins into the one video, with a card saying the recording paused before each
   file recorded after a wait.
-- **Recorded by the e2e runner.** A browser test's video is the one Step 4 saved beside the report. Step 6
-  checks and compresses it like a take.
+- **Recorded by the e2e runner.** A browser or device test's video is the one Step 5 saved beside the report.
+  Step 6 checks and compresses it like a take.
 - **Assembled.** A CLI test's terminal recording, and a browser or device recording whose recorder
   failed, gets its video built by ffmpeg from its promoted frames in `screenshots/`, grouped by the prefix before
   the `__`.
@@ -280,15 +280,22 @@ other device is a scenario of its own, with that one recording.
 
 ### An automated test's recording
 
-**Step 4 runs the tests once with every recording on**: the package's `e2e` command from the config, limited to
-those tests, its JSON report written under `.yok/RUN/verify-staging/`, the browser runner's video on, and
-`E2E_TERMINAL_DIR` set to `.yok/RUN/verify-staging/terminal/`. The `tdd` skill's `hermetic-e2e` reference
-says how each one records.
+**Step 5 runs the tests once with every recording on**: its JSON report written under
+`.yok/RUN/verify-staging/`, the browser runner's video on, and `E2E_TERMINAL_DIR` set to
+`.yok/RUN/verify-staging/terminal/`. The `tdd` skill's `hermetic-e2e` reference says how each one records.
+
+**On a device, record its screen for the length of the run**, one recorder per device: on an iOS simulator
+`xcrun simctl io DEVICE_UDID recordVideo --codec=h264 FILE`, started just before the run and ended with an
+interrupt signal; on Android, `adb -s SERIAL shell screenrecord`, which stops after three minutes and is started again
+until the run ends. Note the time each recorder starts. Then cut one video per test with ffmpeg, from the start
+and end times the runner's report gives.
 
 An e2e test joins the scenario whose behaviour it covers, by what it drives:
 
-- **A browser test adds its video** as one more recording, with no `frames[]`, saved beside the report as an
-  `.mp4`.
+- **A browser test adds its video** as one more recording, saved beside the report as an `.mp4`.
+- **A device test adds its cut** from each device's recording, one recording per device, saved the same way.
+- **For either, take a frame out of the video** with ffmpeg at each moment a check rests on, read it, and promote it
+  under the usual name into the recording's `frames[]`.
 - **A CLI test adds its terminal recording**: its promoted frames, one per command in its transcript, `device`
   naming the terminal, `browser` unset, and a `note` saying the frames are drawn from the transcript the test's
   run wrote. Step 6 builds its video from them.
@@ -335,7 +342,7 @@ where every check passed, `FAILURE` where any failed.
 The **open visual review** asks what's wrong regardless of what was asked for: alignment, contrast, clipping,
 overlap, a broken empty state, copy issues. Run it on every scenario, including the ones that passed cleanly.
 Treat `truncate` and `line-clamp` on a primary headline as a bug to justify. Anything real you find here is a
-bug, and Step 5 owns it. Against the design, the design check (Step 2b) is the one pass; against the screen's
+bug, and Step 4 owns it. Against the design, the design check (Step 2b) is the one pass; against the screen's
 own coherence, `visual-verification.md`'s *A screen nobody drew*.
 
 ## The report format
@@ -446,7 +453,7 @@ with every frame matching is `PASS`. Compute it once every id has its row and wr
 `bugs[]` at the top level is **bugs in the application** — defects that will bite a user or a developer. Each
 entry is `{severity, origin, reachedBy, scenario, title, body}`:
 
-- **`scenario`** is the `n` of the scenario that reproduces it — the Step 5 walk you filmed for this bug. It
+- **`scenario`** is the `n` of the scenario that reproduces it — the Step 4 walk you filmed for this bug. It
   carries the reader to the failed check, what was seen and the recording, so the entry leaves those to it.
 - **`reachedBy`** is one sentence: the actor who reached it and the surface they used. An entry with no actor to
   name goes to `extra[]` as a note on what the feature trusts.
@@ -462,7 +469,7 @@ the bug's `summary` from `design`, its `body` names the frames and the route tha
 is the user on that screen. With no bugs, `bugs` is empty.
 
 What this run could not reach goes in `gaps[]` — one entry per `NOT VERIFIED` scenario, every field filled:
-`{scenario, req, mechanism, attempted, wouldClose}`. `mechanism` is the cause Step 5 made you read the blocking
+`{scenario, req, mechanism, attempted, wouldClose}`. `mechanism` is the cause Step 4 made you read the blocking
 path for: the line, condition, credential or absent datum. `attempted` lists the distinct approaches you ran.
 `wouldClose` is the concrete thing a human or a later run can supply. **A frame not reached** is a gap whose
 `scenario` is `design`, whose `req` is the frame's `design/` path and whose `mechanism` is the step tried and

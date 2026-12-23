@@ -1,7 +1,7 @@
 # Driving the Browser
 
-**Read this when:** planning and driving UI scenarios (Step 2), drawing a CLI test's terminal frames (Step 4), or
-re-driving a bug's repro (Step 5). Everything here is done with a browser open; grading, videos, and the report
+**Read this when:** planning and driving UI scenarios (Step 2), drawing a CLI test's terminal frames (Step 5), or
+re-driving a bug's repro (Step 4). Everything here is done with a browser open; grading, videos, and the report
 are in `writing-the-report.md`.
 
 **Contents:**
@@ -406,7 +406,7 @@ a scenario of its own**, with the phone take as its one recording.
 
 ## Terminal frames — a CLI test's recording
 
-**A CLI test's recording is drawn from its transcript**, the file Step 4's run wrote for it under
+**A CLI test's recording is drawn from its transcript**, the file Step 5's run wrote for it under
 `E2E_TERMINAL_DIR`, one line per command it ran. Draw it in the desktop session, opened as *Setup* says where
 no walk opened it:
 

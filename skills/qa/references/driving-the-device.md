@@ -1,7 +1,6 @@
 # Driving the Device
 
-**Read this when:** driving UI scenarios on a device (Step 2) or re-driving a bug's repro there (Step 5), for an
-environment entry whose `platform` is `ios` or `android`. Everything here is done with the app open on a simulator,
+**Read this when:** a scenario is one of the exceptions Step 2's *Driving by hand* names, for an environment entry whose `platform` is `ios` or `android`. Everything here is done with the app open on a simulator,
 emulator or phone through the `agent-device` CLI; grading, videos and the report are in `writing-the-report.md`.
 The browser twin of this file is `driving-the-browser.md`, and the two never apply to the same scenario.
 
@@ -14,7 +13,7 @@ The browser twin of this file is `driving-the-browser.md`, and the two never app
 - The capture loop — record, act, assert, capture to staging, promote
 - Fresh state
 - Replaying on another device
-- The two attacks Step 5 owes
+- The two attacks Step 4 owes
 
 What depends on the app — how sign-in works, which screens lie about their own state, which permission prompt
 appears first — is knowledge the project owns, held in its own skills and `CLAUDE.md`. Look for it before your first
@@ -158,7 +157,8 @@ State the app keeps on disk survives a relaunch; clearing it is the project's ow
 ## Replaying on another device
 
 A device walk is already on a real device, so there is no `agent-browser` phone replay. Its second widths are the
-later devices the entry's `devices` list names — a smaller phone, a tablet — and each one replays every flow.
+later devices the entry's `devices` list names — a smaller phone, a tablet — and each one replays every flow you
+drove by hand. The e2e flows already ran on all of them.
 
 **Drive the whole scenario again on each later device.** Export that device's session name, then walk it from its
 first press — the same batches and the same asserts as the main walk, recorded the same way, under the
@@ -179,7 +179,7 @@ that fails on it fails the scenario, with a `bugs[]` entry like any other whose 
 user on that device, and the surface they touched. A project that ships both platforms declares two entries,
 and each is its own run.
 
-## The two attacks Step 5 owes
+## The two attacks Step 4 owes
 
 Run both on the first device, on each screen the change landed on, with the state the scenario built still on it:
 

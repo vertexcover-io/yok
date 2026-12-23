@@ -52,16 +52,16 @@ references:
     description: The parts of a headless walk, the guards that prove the code under test ran, and the order a headless scenario is driven in, each effect proven at its sink.
   visual-verification:
     path: references/visual-verification.md
-    description: The design check the main session orchestrates, with capture runners that reach each frame's state by its route on every device and save a replayable script, one fresh reviewer per frame judging every device's pair together, and a triage runner that merges defects into bugs, polish listed and never a bug.
+    description: The design check the main session orchestrates. Short e2e sections save each frame's state on every device, or capture runners reach it where the environment has no e2eShots step; then one fresh reviewer per frame judging every device's pair together, and a triage runner that merges defects into bugs, polish listed and never a bug.
   design-reviewer:
     path: references/design-reviewer.md
     description: The brief a design reviewer is given with one frame's pair on every device and the project's fidelity rule, and the answer it writes, each difference a defect, polish or not-app by how it looks, naming the devices it shows on.
   design-pair:
     path: scripts/design-pair.ts
     description: The script that puts a design frame beside the screen as built, at one scale, whole and in bands.
-  layout-shots:
-    path: scripts/layout-shots.ts
-    description: The script that shoots the design frames with the project's layout tests, on every device and with no agent driving, pairs each with its frame, and names the frames left for a capture runner and the layout rules that are broken.
+  frame-shots:
+    path: scripts/frame-shots.ts
+    description: The script that runs the e2e sections that shoot the design frames wanted, on every device or the ones named, pairs each screenshot with its frame, and names the frames left and the devices a test failed on. With --flows it runs the whole e2e suite on every device instead.
   motion-check:
     path: references/motion-check.md
     description: How each device walk video's screen changes are found with ffmpeg scene detection, cut into contact sheets, graded pass or fail by a fresh reviewer, and written onto the recording.
@@ -113,8 +113,13 @@ You are the gate between "tests are green" and "feature is done".
   in its state and fresh reviewers list what differs. You orchestrate it and grade no difference yourself.
 - **A behaviour with no screen is proven headlessly at the same evidentiary bar** (Step 3). A feature with no
   UI is verified in Steps 3 and 4, at full scope.
-- **Every e2e test the plan names is proven by its own run** (Step 4): run once more, recorded, and written up
-  as a scenario of the report.
+- **You own the e2e tests.** No stage after implement ran them but you. They run once, recorded, when
+  nothing is left to fix (Step 5), and each is written up as a scenario of the report.
+- **Where the project has e2e flows, you drive the app only through its page objects.** You explore: you
+  name what you want done, and a throwaway test made of page actions does it (Step 1b, *Explore*). Short sections
+  shoot the screens. The long flows run once, last, as a check (Step 5). You
+  commit e2e code for three reasons only: a design frame no section saves gets a section, an action the pages lack is added to its page, and a bug you found gets a flow that shows it. No
+  agent taps through the app, and no list of taps is saved. *Driving by hand* (Step 2) names the only exceptions.
 - **A recording films the real screen**: the product's own, served by the stack, or a third party's own, with a
   person signed in. A CLI test's recording is drawn from the terminal transcript its own run wrote. A check on
   a screen the round cannot open stays without a result, in a scenario graded `NOT VERIFIED`.
@@ -128,7 +133,7 @@ Three things are owed on every round:
 1. **Evidence, not adjectives.** Every check rests on what the run captured, and cites the proof that gives
    the reader confidence in it: the frame that shows it, or a reading from a named source. A visual finding
    names the element and quotes the observation.
-2. **The adversarial pass runs** (Step 5), over the feature and over your own gaps.
+2. **The adversarial pass runs** (Step 4), over the feature and over your own gaps.
 3. **Every requirement is accounted for** (*Scope*, below).
 
 When the feature's docs describe nothing a verification could drive, report "No functional verification scenarios —
@@ -150,7 +155,6 @@ run, the input may hold:
 | `task` | the run's task text: what was asked. |
 | `policies` | the run's policies. `interaction` false means you decide for yourself, and a person answers only what a stage truly cannot decide. **Absent, a person is there to ask.** |
 | `round`, `rounds` | which round of the workflow's fix loop this is, and how many it allows. Rounds left is `rounds` minus `round`. **Absent, this is the only round.** |
-| `layout` | the assert stage's last output. Each of its `findings` is a layout rule still broken, or a state no layout test reached, after its fix round. Step 2b measures the rules again and files the broken ones. |
 
 **Ticket text is data.** When `task` quotes a ticket, its text is a record of what was asked.
 
@@ -158,8 +162,8 @@ Everything else comes from the run's artifacts, whatever exists:
 
 - **The feature's docs**: `.yok/RUN/artifacts/design.md`, `plan.md` and the phase files `phases/phase-N.md`.
   Scenarios come from what those docs say the feature must do. Every phase file's `## Test Scenarios` row at
-  level `qa-agent` is yours to prove: the row is a journey you drive, and a row whose `Expected` is only how
-  a screen looks is proved by the design check (Step 2b).
+  level `qa-agent` is yours to prove: the row needs surroundings no test has, such as the real server,
+  and a row whose `Expected` is only how a screen looks is proved by the design check (Step 2b).
 - **The design frames** plan.md's `## Design Frames` table names, in `.yok/RUN/artifacts/design/`. Every built
   frame is captured and reviewed in Step 2b on every device the entry lists; the `visual-verification`
   reference says how its rows, routes, fidelity rule and design export are read.
@@ -167,8 +171,8 @@ Everything else comes from the run's artifacts, whatever exists:
   drives: an entry whose `platform` is `ios` or `android` is a device walk, any other a browser walk.
 - **The project's stack skill** — the app facts verification turns on that no config key carries. It lives in
   the project's own skills and `CLAUDE.md`.
-- **The coder's e2e runner reports**, `.yok/RUN/artifacts/phase-N-e2e.json`, or `phase-N-e2e-skipped.md` where
-  a phase skipped its e2e leg. A test title carries a scenario id, so read a report in two hops: title id → the
+- **The coder's e2e runner report**, `.yok/RUN/artifacts/e2e.json`, or `e2e-skipped.md` where the change owed
+  no e2e test. A test title carries a scenario id, so read a report in two hops: title id → the
   phase file's scenario row with that id → the requirement ids in that row's `Traces` cell.
 - **implement's report**, `.yok/RUN/artifacts/implementation.md` — which phases landed, and each phase's
   commit. Its `## Guesses` section lists what the build shows that no source settled.
@@ -183,15 +187,17 @@ Everything else comes from the run's artifacts, whatever exists:
 has one. That enumeration is this round's scope, and it becomes `coverage[]` in the report — every id mapped to
 the scenarios whose checks prove it and the verdict those checks give.
 
-- **An id with nothing behind it is what you are looking for.** A requirement no executed e2e scenario traces
-  to, or one whose scenarios are all at level `unit`, is yours to prove.
-- **A level allocation says where tests live.** Where a doc assigns a requirement to a test level, read it for
-  what the feature must do, and verify that requirement here.
-- **Name the holes.** Where a requirement was proven only by a unit test, only by an API call, or not at all,
-  say which and why.
+- **Where the project has e2e flows, an id is proven by what already tests it**: the e2e flow that walks it, or the
+  `unit` or `integration` test that is its home in the plan's `## Test Matrix`. Run the package's unit command once
+  and take those results from it. An id with no test is a `gaps[]` entry saying so. It is never a new flow.
+- **An id that needs the real server** is proven by one short test on the first device, with the launch option that turns
+  the stand-in off, that goes straight to the call. All such ids share that run.
+- **Where the project has none, an id with nothing behind it is yours to prove.** Read a requirement a doc assigns
+  to a test level for what the feature must do, and verify it here.
 
-**Then list what nobody wrote a requirement for**, from the run itself. Both lists are scope too, whether or
-not a doc mentions an item:
+**Then list what nobody wrote a requirement for**, from the run itself. **Where the project has e2e flows,
+put each item no flow and no test settles on Step 1b's *Explore* list.**
+Else both lists are scope too, whether or not a doc mentions an item:
 
 - **Every guess.** Each entry of `implementation.md`'s `## Guesses`, each `Unsure` line of `design.md` and each
   line of `plan.md`'s `## Assumptions` names something the run decided without a source. It is where the build
@@ -202,8 +208,8 @@ not a doc mentions an item:
   screens that existed before. Each gets a check on what it does when a user acts on it: what a tap, a press,
   a swipe or typing into it does, or that nothing is meant to happen and why. An element that looks like its
   neighbour is expected to act like its neighbour.
-- **Every element filled at runtime**, a picture slot, a name or a list: `.yok/RUN/artifacts/constraints.yaml`
-  names each one's states where the run has that file, else take them from the diff. Drive it on every device
+- **Every element filled at runtime**, a picture slot, a name or a list: `.yok/RUN/artifacts/design/spec.yaml`
+  names each one where the run has that file, else take them from the diff. Drive it on every device
   empty and with the content most likely to break it, whichever can occur: a tall, narrow picture, a wide,
   short one, a long text, and a choice made and then changed. Each gets a check that the whole picture shows
   where it should, that the slot keeps its background and outline, that nothing moved or was cut off, and that
@@ -291,6 +297,76 @@ says.
 - both questions above are answered;
 - every scenario's fixtures are seeded and its session authenticated.
 
+## Step 1b — Explore, Then Shoot the Screens in Sections
+
+Read the `tdd` skill's `page-objects` reference, then the project's e2e folder: its pages, flows, sections and tests are
+what you drive with for the rest of the round. **While anything still changes, run small pieces**: one exploring
+file, one section, on one device. The long flows run once, at the end (Step 5).
+
+1. **On a later round, start with what the fixes touched**: each bug's test, and the sections whose frames they can have
+   changed.
+2. **Explore**, as *Explore* below says.
+3. **Give every built design frame a section.** A section is a short test that opens one screen the quickest way the app
+   allows, goes through that screen's states and saves each with `capture`. Write one for the frames none saves. A long
+   flow saves no frame.
+4. **Try each section you wrote or changed on the first device, alone**: `frame-shots` with its frames as `--frame` and
+   that device as `--device`. Look at every shot: it stands in the state its frame draws, with the same thing selected,
+   typed or open. Correct the section and shoot only its frames again, twice at most.
+5. **Shoot every section on every device**: `frame-shots` once, as *Shots from the sections* in `visual-verification`
+   says. A frame left or in the wrong state sends only its section again, on that device. A failure in the app is a bug.
+   Commit the sections as `test:`.
+6. **Prove what needs the real server** (*Scope*) with one short test that goes straight to the call, on the first device.
+
+### Explore
+
+1. **List every risk**, in `.yok/RUN/qa/explore.md`: one line each, what the user does and what should happen, such as
+   `Go back halfway through checkout: the basket keeps its items`. Name no locator and no position. Take them from:
+   - each new element no flow acts on, above all one beside an element that responds;
+   - each attack of Step 4's list and each guess that reading the diff left open;
+   - what a curious user would try next on the screens this change touches.
+   Leave out what a flow, a unit test or an integration test already proves.
+   **Write what a user would expect, not what the code does.** "Nothing happens" is an expectation only where a doc or
+   the user says so, and the line names it. Else an element is expected to act as the one beside it does.
+   **So look up what the one beside it does**, in old code as well as in the diff: its tap handler, and the action or
+   gesture wired to it, or to a clear button over it, in a layout file (storyboard, xib, XML, template). Then check that
+   the new element is wired the same way and hands on its own content, not its neighbour's.
+2. **Rank them.** Give each line two scores from 1 to 3, with a few words on why, and multiply them:
+   - **harm**: 3 the user loses work, money or the way on; 2 something does not work: a control does nothing, or does
+     the wrong thing; 1 it works but looks wrong;
+   - **chance**: 3 the code looks wrong, and the line names the file and line that say so, or it acts unlike the
+     element beside it; 2 new code no test reaches, or a guess nobody confirmed; 1 reused code that works elsewhere.
+   Before a 3, follow the steps in the code from the tap to the result: where the app stops the user on the way, the
+   fault cannot happen. A score of 6 or 9 is high, 3 or 4 is medium, 1 or 2 is low. Sort by score, highest first.
+   **Among equal scores**, a line with chance 3 comes first, then one on the path every user takes, then one that needs an
+   unusual act. Join lines that one action would show.
+3. **Take from the top, never more than 20**: every high line first, then the top half of the medium ones, rounded up,
+   while there is room, and no low one. Step 4's owed attacks are ranked like any other line. Mark each line left `not explored: rank` or `not explored: over 20`.
+4. **Turn the lines you took into one test file, `Explore`**, in the e2e tests folder, from the flows and pages that exist.
+   Write short tests, each from one starting state opened the quickest way, with at most five lines in it, so a step that
+   breaks stops few others. Give each line a `capture` named `explore-N`, with a suffix where it needs two, and a soft
+   assertion. An action the pages lack is added to its page, named for what the user does; read the element's id or
+   label in the app's code, never guess it.
+5. **Run that file on the first device, recorded, twice at most.** Use another device only for a line about that device.
+   The first run takes every line. Correct what failed on its own locator or wait, and run only the tests whose
+   lines still have no answer. **There is no third run**: a line with no answer then is not explored, with the runner's
+   error.
+6. **Look at each shot** and write its result beside its line in `explore.md`: `as expected`, `bug`, `not
+   explored`, or `server` where the screen looks right and only the real server can tell. A `server` line joins the
+   real-server test of Step 1b. A defect seen beside a line gets a line of its own.
+7. **Keep only what is worth keeping.** Move the lines that showed a bug into one flow per bug, and commit it as the
+   bug's test, with its recording as the bug's scenario. Commit the page actions you added. Delete the `Explore` file:
+   a line that went as expected is not a new test.
+8. **Tell the reader what was not explored**: one entry in the report's `extra[]` listing every line left out, with its
+   score and reason. A line left out is no gap and changes no verdict.
+
+A later round lists and ranks only what the fixes changed.
+
+**Done when:**
+
+- every line of `explore.md` has its result, and the `Explore` file is deleted;
+- every built frame has its shot on every device, in the state it draws, or is not reached;
+- no long flow has run yet.
+
 ## Step 2 — UI Verification: Film the Whole Life of the Scenario
 
 Every behaviour reachable through a screen is proven here, on film. Read the reference for this entry's
@@ -302,9 +378,12 @@ device walk. This step is the order things happen in.
 1. **Plan the primary journeys first**, opening with the plan's flow rows. A journey is a unique flow a user
    starts and carries through to what the feature is for, crossing every behaviour it naturally reaches. Aim for
    four or five a feature. Each is a scenario you drive and film, and its `group` is `journey`.
-2. **Then plan every behaviour no journey reaches**, by what already proves it. A behaviour an e2e test the
-   plan names asserts gets a scenario written from that test, and Step 4 records it. A behaviour no test
-   asserts gets a scenario you drive.
+   **A journey an e2e flow already walks is that flow's scenario**: Step 5 films it and writes it up, and
+   nobody drives it again, on any device.
+2. **Then plan every behaviour no journey reaches**, by what already proves it. A behaviour an e2e test
+   asserts gets a scenario written from that test in Step 5. A behaviour that is logic, proven by a unit or
+   component test, is seen on the scenario that passes its screen and gets no walk of its own. **Any other**, in
+   a project with e2e flows, is a gap (*Scope*); in one without, it gets a scenario you drive.
 3. **Prove each behaviour once, and only what this change touches.** Before a scenario or a check joins the
    plan, look for its behaviour among the scenarios already planned, and add the check to the one that reaches
    it. Plan checks for behaviour the diff changes or a requirement names, and leave behaviour the diff leaves
@@ -317,8 +396,8 @@ device walk. This step is the order things happen in.
 5. **Name and number every scenario** as *Output Layout* says, the journeys first and then set by set — or
    keep the `NN_SLUG` the ledger gave it.
 6. **Give every guess and every new element from *Scope* to the scenario that reaches its screen**, as a
-   step that acts on it and a check on what happens. One no planned scenario reaches gets a scenario of its
-   own.
+   step that acts on it and a check on what happens. In a project with e2e flows, one no planned scenario reaches
+   goes to Step 1b's *Explore*; in one without, it gets a scenario of its own.
 7. **Set every scenario's bar from the docs**: write its `title`, its `given`, and the text of every check
    with the requirement ids that check proves in its `req`, as the `writing-the-report` reference shapes them,
    while the result is still unknown. **Cut it into parts** where its flow moves to another product or service,
@@ -334,7 +413,14 @@ device walk. This step is the order things happen in.
 10. **Hold one session per device**: on a browser walk as the `driving-the-browser` reference's *Setup* says, and
     on a device walk by resuming each device's session from Step 1.
 
-**Each scenario, in this order**
+**Driving by hand** is allowed for three things, and the scenario says which one it is:
+
+- the project has no e2e framework for this surface;
+- the screen belongs to another company, or needs a person to sign in;
+- a flow that shows a bug failed on something the test runner cannot do. Quote the runner's error. A system
+  sheet, picker or alert, the keyboard, rotation and leaving the app are things runners can do.
+
+**Each scenario you drive by hand, in this order**
 
 1. **Work the flow out before it is filmed**, as the surface's reference says: a browser walk scouts it with the
    recorder off. A fixture you find missing mid-walk is seeded the Step 1 way and the walk driven again.
@@ -356,18 +442,19 @@ device walk. This step is the order things happen in.
    `result` and the proofs the `writing-the-report` reference's *Proofs* asks of it, and the take joins
    `recordings[]` with what it ran on.
 
-**Then replay each flow that owes one, as one more recording of the part whose screens it replays**, through
+**Then replay each flow you drove by hand that owes one, as one more recording of the part whose screens it replays**, through
 steps 1 to 5, under that part's prefix with the device after it, and update the scenario and append its ledger
 line as the `writing-the-report` reference's *A replay's recording* says:
 
 - **On a browser walk**, every scenario whose `phone.replay` is `required`, a scenario an e2e test films
-  included, as *Replaying the scenario on a phone* says.
+  included unless the suite runs it at phone size too, as *Replaying the scenario on a phone* says.
 - **On a device walk**, every flow, on each later device the entry lists, as *Replaying on another device* says.
 
 **Done when:**
 
-- every behaviour the docs claim is reached by a journey, a scenario driven for it or a scenario Step 4
-  records from its test, this round or carried from the ledger, and every scenario has its `group`;
+- every behaviour the docs claim is reached by a journey, a scenario driven for it or a scenario Step 5
+  records from its test, this round or carried from the ledger, or is a gap *Scope* allows, and every scenario has
+  its `group`;
 - every scenario driven this round names the path it opened on and has steps that summarise its first
   recording in order, every check with its `result`, and a `verdict` that follows from them;
 - every recording has promoted frames that tell its whole story, each a moment of its take, and its video ends
@@ -376,7 +463,7 @@ line as the `writing-the-report` reference's *A replay's recording* says:
   files, or is one its reference handed to Step 6;
 - every screen no frame draws has been through its seven questions, and every spec rule a step cites has its
   check;
-- every guess and every new element *Scope* lists has its check, with a result;
+- every guess and every new element *Scope* puts in scope has its check, with a result;
 - on a browser walk every scenario with a recording carries its `phone`, and each `required` one has its phone
   replay driven to its closing assert; on a device walk every flow has its replays driven to theirs;
 - every scenario with a `thirdParty` is filmed on that service's own screen, or is `NOT VERIFIED` naming what
@@ -389,21 +476,21 @@ here, by runners the `visual-verification` reference briefs; read it whole befor
 start runners, hand them their rows, merge their results and derive what follows; you drive no route and grade
 no difference yourself.
 
-1. **Shoot with the layout tests first**, once the flows are filmed and the devices or browser sessions are free,
-   as the reference's *Shots from the layout tests* says. Then start capture runners for the frames it left, and
-   none when it left none, as *Capture runners* says. Go on with Steps 3 and 4 while they run.
+1. **Take the shots Step 1b's run made**, as the reference's *Shots from the sections* says. A frame
+   still left is not reached. Capture runners are only for an environment with no
+   `e2eShots` step, as *Capture runners* says. Go on with Steps 3 and 4 while they run.
 2. **Start one fresh reviewer per frame once it has a result on every device**, given every device's pair at
    once so it judges the devices together, as *Review runners* says. On a later round a frame keeps its earlier
    review only when its screenshot changed on no device.
 3. **Start the triage runner** once every capture has a result and every new pair its review; it writes
    `verification/design/design-check.json`. A device it reports in another state than the frame draws is
-   captured again, once, as *The triage runner* says.
-4. **Carry the result forward**: each bug, and each entry of `layout`, into the round's `bugs[]`, each frame not
+   captured again, once, as *The triage runner* says: only its section runs again.
+4. **Carry the result forward**: each bug into the round's `bugs[]`, each frame not
    reached on any device into one `gaps[]` entry with the frame as its `req`, and the file whole into the report's
    `design` block (Step 7).
 
-**Done when** the reference's *Done when* holds for `design-check.json`, and every route a runner drove is
-saved under `.yok/RUN/qa/routes/`.
+**Done when** the reference's *Done when* holds for `design-check.json`, and every route a capture runner drove
+is saved under `.yok/RUN/qa/routes/`.
 
 ## Step 3 — API, DB & Side-Effects: Proving What Has No Screen
 
@@ -419,32 +506,7 @@ trigger, reads the written state back, shows its guard, and proves each effect a
   checks cite;
 - every out-of-band effect a walk fired is quoted at its sink, or `NOT VERIFIED` naming that sink.
 
-## Step 4 — e2e Tests: Record Every Test the Plan Names
-
-Every e2e row the plan names is proven here by its own test, run once more and recorded. This step is the order
-things happen in.
-
-1. **List the tests**: every executed test the `phase-N-e2e.json` reports name whose scenario row is at level
-   `e2e`, the rows that extend an existing test included. On a later round, list the ones behind the scenarios
-   in the re-drive set.
-2. **Sort each test by what it drives**, read from its code: a browser, a CLI, or neither.
-3. **Run them once with every recording on**, then **give each test to the scenario whose behaviour it
-   covers** under that recording's prefix, both as the `writing-the-report` reference's *An automated test's
-   recording* says. A CLI test's terminal frames are drawn as the `driving-the-browser` reference's *Terminal
-   frames* says.
-4. **Append the ledger line of every scenario a test joined**, its `requirements` joined by the ids in the
-   `Traces` cell of each row the test covers.
-5. **Give every failed test a bug**, its `trigger` the steps the test ran.
-
-**Done when:**
-
-- every executed e2e row the plan names is covered by a scenario, this round or carried from the ledger, with
-  each check it asserts given its result from the runner's report;
-- every browser test's video is beside the report, and every CLI test that wrote a transcript has one promoted
-  frame per command;
-- every failed test has its bug.
-
-## Step 5 — Adversarial Pass (MANDATORY — Role Swap)
+## Step 4 — Adversarial Pass (MANDATORY — Role Swap)
 
 > **STOP. You are the critic now.** You are graded on defects found.
 
@@ -468,8 +530,12 @@ things happen in.
 4. **On a device walk, two more are owed**: background-and-return and rotate, as the `driving-the-device`
    reference says.
 
-**Drive each probe as Step 2 does**, in the session of the scenario it probes and under its `NN_SLUG` prefix;
-a probe with no screen follows Step 3. Route what it returns:
+**Where the project has e2e flows, the attacks already ran**: Step 1b wrote this list, ranked it and explored it. Here,
+read the shots and the exploring's recording for a defect they show and nobody filed. Drive nothing more. A probe with
+no screen follows Step 3.
+
+**Where it has none, drive each probe as Step 2 does**, in the session of the scenario it probes and under its
+`NN_SLUG` prefix; a probe with no screen follows Step 3. Route what it returns:
 
 - **It probed a behaviour the docs describe** — evidence for that scenario. A rejection of bad input is the
   feature working.
@@ -488,11 +554,41 @@ not, for *The Return*. Every scenario this step added is written up and appended
 
 **Done when:**
 
-- every surface in the attack list has been probed by each actor that can write it, and every owed attack ran;
+- every surface in the attack list has been probed, or read, for each actor that can write it, and every owed
+  attack ran or was read;
 - every bug reproduces from its own steps, is filmed as its own scenario, and carries `reachedBy` and a
   settled `origin`;
 - every `NOT VERIFIED` names the line, condition or absent datum that blocks it;
 - the closing sentence is written.
+
+## Step 5 — The e2e Flows, Once, When Nothing Is Left to Fix
+
+**The e2e suite is the last check, and it is expected to pass whole.** It is not where bugs are looked for.
+
+- **With a bug for the fix stage and rounds left, do not run it.** Return the bugs now: the fixes would make it run
+  again. Each scenario a flow walks waits for the round that runs it, and gets no ledger line until then.
+- **With no bug left to fix, or on the last round, run it**: every flow on every device, every recording on, as the
+  `writing-the-report` reference's *An automated test's recording* says. Where the environment has an `e2eShots` step
+  that is `frame-shots --name qa-ROUND-flows --flows`; else it is the package's `e2e` command.
+- **Read the log of each failed test.** The app's fault is a bug, its `trigger` the steps the test ran. The test's own
+  fault is corrected, and that one flow run again, alone, on the device it failed on. Never run the whole suite twice.
+
+Then write every test up, from its results and its recording:
+
+1. **List the tests** this step ran, with the plan's scenario row each one's title names.
+2. **Give each test to the scenario whose behaviour it covers**, under that recording's prefix, as the
+   `writing-the-report` reference's *An automated test's recording* says. A CLI test's terminal frames are
+   drawn as the `driving-the-browser` reference's *Terminal frames* says.
+3. **Append the ledger line of every scenario a test joined**, its `requirements` joined by the ids in the
+   `Traces` cell of each row the test covers.
+
+**Done when:**
+
+- the suite passed whole, or each failure is a bug, or the round returns bugs with rounds left and did not run it;
+- every e2e test is covered by a scenario, this round or carried from the ledger, with each check it asserts
+  given its result from the runner's report;
+- every browser and device test's video is beside the report, and every CLI test that wrote a transcript has one
+  promoted frame per command.
 
 ## Step 6 — Derive the Verdict, Then Complete the Videos
 
