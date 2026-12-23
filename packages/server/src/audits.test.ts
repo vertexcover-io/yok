@@ -722,11 +722,12 @@ const setupNightly = async (
   rows: readonly Ended[],
   world: PrWorld,
   storage: IStorage = memoryStorage(),
+  audit = NIGHTLY_AUDIT,
 ) => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-nightly-")));
   execFileSync("git", ["init", "-q"], { cwd });
   mkdirSync(join(cwd, "audits"));
-  writeFileSync(join(cwd, "audits", "review.yaml"), NIGHTLY_AUDIT);
+  writeFileSync(join(cwd, "audits", "review.yaml"), audit);
   await seedRun(storage, { ...run(cwd, {}), id: "r-seed", name: null });
   const saved = await storage.triggers.save({
     kind: "audit-cron",
@@ -810,6 +811,29 @@ describe("fireAuditCron", () => {
       expect(fire.status).toBe("skipped");
       expect(fire.reason).toContain("1 PR(s) could not be read");
     }
+  });
+
+  test("SC9835: a run with an outside comment but no stage the audit's metrics need is skipped once, and the slot is not failed", async () => {
+    const { storage, trigger, deps } = await setupNightly(
+      [{ id: "r-a", status: "completed", ended: "after", pr: prUrl("a") }],
+      { [prUrl("a")]: OUTSIDE },
+      memoryStorage(),
+      NIGHTLY_AUDIT.replace("[duration]", "[review-misses]"),
+    );
+
+    const fire = await fireAuditCron(trigger, SLOT, deps);
+    await fireAuditCron(trigger, new Date(SLOT.getTime() + 60_000), deps);
+
+    expect(await auditRunsOf(storage)).toEqual([]);
+    expect(fire.status).toBe("skipped");
+    expect(fire.reason).toContain("0 failed to start");
+    expect(fire.reason).toContain("1 run(s) skipped");
+    const perRun = (await storage.triggers.readFires(trigger.id, 20)).filter(
+      (each) => each.forRun !== undefined,
+    );
+    expect(perRun.map(({ forRun, status, reason }) => ({ forRun, status, reason }))).toEqual([
+      { forRun: "r-a", status: "skipped", reason: "stage code-review did not run" },
+    ]);
   });
 
   test("SC9836: a run whose PR gets its outside comment later is audited the next night", async () => {

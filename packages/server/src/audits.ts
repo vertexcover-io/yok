@@ -2,6 +2,7 @@ import { mkdir, rm } from "node:fs/promises";
 import {
   auditRunName,
   buildAuditWorkflow,
+  findNoFit,
   loadAudit,
   pluginRoot,
   readMeasuredRun,
@@ -293,7 +294,43 @@ const prHasOutsideComment = async (run: WorkflowRun, deps: TriggerDeps): Promise
   return false;
 };
 
-type Checked = "started" | "failed" | "unreadable" | "passed-over";
+type Checked = "started" | "failed" | "skipped" | "unreadable" | "passed-over";
+
+// Why no metric of the trigger's audit fits the run; null when one fits, or when the project,
+// audit or run cannot be read, which the audit's start then reports.
+const findAuditMisfit = async (
+  trigger: AuditCronTrigger,
+  run: WorkflowRun,
+  deps: TriggerDeps,
+): Promise<string | null> => {
+  const project = await deps.storage.projects.find(run.project);
+  if (project === undefined) return null;
+  const measured = await readMeasuredRun(deps.storage, run.id);
+  const loaded = await loadAudit(trigger.audit, project.path, pluginRoot());
+  if (!measured.ok || !loaded.ok) return null;
+  return findNoFit(loaded.value, measured.value);
+};
+
+// Records the run as skipped, once, so a later slot passes it over.
+const skipRun = async (
+  trigger: AuditCronTrigger,
+  run: WorkflowRun,
+  endedAt: string,
+  reason: string,
+  deps: TriggerDeps,
+): Promise<Checked> => {
+  const fire: Fire = {
+    triggerId: trigger.id,
+    slot: endedAt,
+    forRun: run.id,
+    status: "skipped",
+    reason,
+    at: deps.now().toISOString(),
+  };
+  if (!(await deps.storage.triggers.claimRunEnd(fire))) return "passed-over";
+  deps.log.info({ ...fire, trigger: trigger.name }, "audit-cron skipped a run");
+  return "skipped";
+};
 
 const checkRun = async (
   trigger: AuditCronTrigger,
@@ -315,6 +352,8 @@ const checkRun = async (
   });
   if (outside === null) return "unreadable";
   if (!outside) return "passed-over";
+  const misfit = await findAuditMisfit(trigger, run, deps);
+  if (misfit !== null) return skipRun(trigger, run, endedAt, misfit, deps);
   const status = await fireRunEnd(trigger, run, endedAt, deps);
   if (status === null) return "passed-over";
   return status === "started" ? "started" : "failed";
@@ -337,14 +376,19 @@ export const fireAuditCron = async (
   const checked: Checked[] = [];
   for (const run of runs) checked.push(await checkRun(trigger, run, slot, deps));
   const count = (kind: Checked) => checked.filter((each) => each === kind).length;
-  const [started, failed, unreadable] = [count("started"), count("failed"), count("unreadable")];
-  const reason = `started ${started} audit(s); ${failed} failed to start; ${unreadable} PR(s) could not be read`;
+  const [started, failed, skipped, unreadable] = [
+    count("started"),
+    count("failed"),
+    count("skipped"),
+    count("unreadable"),
+  ];
+  const reason = `started ${started} audit(s); ${failed} failed to start; ${skipped} run(s) skipped as no metric fits; ${unreadable} PR(s) could not be read`;
   const status = started > 0 ? "started" : failed > 0 ? "failed" : "skipped";
   const fire: Fire = {
     triggerId: trigger.id,
     slot: slot.toISOString(),
     status,
-    reason: started + failed + unreadable === 0 ? "no run to audit" : reason,
+    reason: started + failed + skipped + unreadable === 0 ? "no run to audit" : reason,
     at: deps.now().toISOString(),
   };
   await deps.storage.triggers.appendFire(fire);

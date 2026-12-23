@@ -381,6 +381,13 @@ const findMisfit = (metric: Metric, run: MeasuredRun): string | null => {
   return stages.has(scope.stageName) ? null : `stage ${scope.stageName} did not run`;
 };
 
+// Why no metric of the audit fits the run, or null when one does.
+export const findNoFit = (loaded: LoadedAudit, run: MeasuredRun): string | null => {
+  const reasons = loaded.metrics.map((metric) => findMisfit(metric, run));
+  if (reasons.some((reason) => reason === null)) return null;
+  return [...new Set(reasons)].join("; ");
+};
+
 // The stage a metric scoped to one named stage measures.
 const findNamedStage = (metric: Metric): Readonly<{ stage?: string }> =>
   metric.scope.type === "stage" && metric.scope.stageName !== "*"
