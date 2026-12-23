@@ -1607,13 +1607,10 @@ describe("the shipped task workflow's qa and review loops", () => {
     BLOCKED: { status: "BLOCKED", reason: "no environment", report: null, gaps: [], bugs: [] },
   };
   const workspace = { path: "/work/ws" };
-  const constraints = { path: "artifacts/constraints.yaml", sha256: "c1", screens: ["Choose"] };
   const OUTPUTS: Readonly<Record<string, JsonObject>> = {
     "ticket-fetcher": { task: "do X" },
     "create-workspace": workspace,
-    constraints,
   };
-  const LAYOUT_SKIPPED: JsonObject = { status: "SKIPPED", reason: "no design", findings: [] };
   const APPROVED: JsonObject = {
     verdict: "APPROVED",
     report: "artifacts/review.md",
@@ -1644,12 +1641,10 @@ describe("the shipped task workflow's qa and review loops", () => {
   type Answers = Readonly<{
     qa?: readonly string[];
     review?: readonly JsonObject[];
-    layout?: readonly JsonObject[];
   }>;
 
-  // Walks task.yaml as the session would, answering each qa, code-review and assert pass with the
-  // next verdict, review and layout result (PASS, APPROVED and SKIPPED once they run out), and
-  // keeps every leaf it was handed. Nodes named in `failing` end failed.
+  // Walks task.yaml as the session would, answering each qa and code-review pass with the next
+  // verdict and review (PASS and APPROVED once they run out), and keeps every leaf it was handed. Nodes named in `failing` end failed.
   const walkTask = async (
     plan: WorkflowPlan,
     state: State,
@@ -1667,13 +1662,12 @@ describe("the shipped task workflow's qa and review loops", () => {
     const [first] = stop.kind === "steps" ? stop.steps : [{ ...stop, input: null, variables: {} }];
     if (first === undefined) throw new Error("a steps reply with no steps");
     const { node, nodeRunId, input, variables } = first;
-    const { qa = [], review = [], layout = [] } = answers;
+    const { qa = [], review = [] } = answers;
     const output =
       {
         ...OUTPUTS,
         qa: VERDICTS[qa[0] ?? "PASS"] ?? null,
         "code-review": review[0] ?? APPROVED,
-        assert: layout[0] ?? LAYOUT_SKIPPED,
       }[node.id] ?? {};
     const ended = failing.includes(node.id)
       ? end(next.state, nodeRunId, "failed", {
@@ -1684,7 +1678,6 @@ describe("the shipped task workflow's qa and review loops", () => {
     const rest = {
       qa: node.id === "qa" ? qa.slice(1) : qa,
       review: node.id === "code-review" ? review.slice(1) : review,
-      layout: node.id === "assert" ? layout.slice(1) : layout,
     };
     return walkTask(
       plan,
@@ -1722,15 +1715,13 @@ describe("the shipped task workflow's qa and review loops", () => {
       { id: "planning", input: { task, workspace } },
       { id: "learn" },
       { id: "compact-after-planning", node: { type: "context", action: "compact" } },
-      { id: "constraints", input: {} },
       { id: "implement", input: { workspace } },
-      { id: "assert", input: { constraints, environment: "default", round: 1 } },
       { id: "compact-after-implement", node: { type: "context", action: "compact" } },
       { id: "code-review", input: { workspace } },
       { id: "compact-after-review", node: { type: "context", action: "compact" } },
       {
         id: "qa",
-        input: { workspace, task, layout: LAYOUT_SKIPPED, round: 1, rounds: 4 },
+        input: { workspace, task, round: 1, rounds: 4 },
         variables: { environment: "default" },
       },
       { id: "commit", input: { workspace } },
@@ -1925,65 +1916,11 @@ describe("the shipped task workflow's qa and review loops", () => {
     expect(findRun(state, "qa-loop", "qa")?.status).toBe("completed");
   });
 
-  const LAYOUT_PASS: JsonObject = {
-    status: "PASS",
-    report: "artifacts/layout/round-2/report.json",
-    findings: [],
-  };
-  const LAYOUT_FAIL: JsonObject = {
-    status: "FAIL",
-    report: "artifacts/layout/round-1/report.json",
-    findings: [
-      {
-        id: "Choose.steady-slot",
-        summary: "Choose: slot keeps its size in every state",
-        trigger: "SE, tall: 50 x 50 in empty, 82 x 82 here",
-        hint: "Its size must come from its constraints",
-      },
-    ],
-  };
-
-  test("a layout FAIL hands fix its findings, then assert runs as round 2, and PASS ends the loop", async () => {
-    const { state, handed } = await walkTask(
-      await compileWorkflow(TASK_WORKFLOW),
-      start({ prompt: "p" }),
-      { layout: [LAYOUT_FAIL, LAYOUT_PASS] },
-    );
-
-    const loop = handed.filter(({ id }) => id === "assert" || id === "fix");
-    expect(loop.map(({ id }) => id)).toEqual(["assert", "fix", "assert"]);
-    expect(loop[1]?.input).toEqual({
-      workspace,
-      fixes: LAYOUT_FAIL.findings ?? null,
-      source: "assert",
-      round: 2,
-    });
-    expect(loop[2]?.input).toEqual({ constraints, environment: "default", round: 2 });
-    expect(findRun(state, "assert-loop")).toMatchObject({
-      status: "completed",
-      output: LAYOUT_PASS,
-    });
-  });
-
-  test("two layout FAILs end the loop completed after one fix, and qa gets what still fails", async () => {
-    const { state, stop, handed } = await walkTask(
-      await compileWorkflow(TASK_WORKFLOW),
-      start({ prompt: "p" }),
-      { layout: [LAYOUT_FAIL, LAYOUT_FAIL] },
-    );
-
-    expect(handed.filter(({ id }) => id === "assert" || id === "fix")).toHaveLength(3);
-    expect(findRun(state, "assert-loop")).toMatchObject({ status: "completed", iteration: 2 });
-    expect(handed.find(({ id }) => id === "qa")?.input).toMatchObject({ layout: LAYOUT_FAIL });
-    expect(stop).toEqual({ kind: "finished", status: "completed" });
-  });
-
   test("SC14 (regression): driven to the end through a fix round in each loop, task.yaml hands out exactly one node per next, in the order the file lists them", async () => {
     const { stop, handed, sizes } = await walkTask(
       await compileWorkflow(TASK_WORKFLOW),
       start({ prompt: "p" }),
       {
-        layout: [LAYOUT_FAIL, LAYOUT_PASS],
         review: [CHANGES_REQUESTED, APPROVED],
         qa: ["FAIL", "PASS"],
       },
@@ -1998,11 +1935,7 @@ describe("the shipped task workflow's qa and review loops", () => {
       "planning",
       "learn",
       "compact-after-planning",
-      "constraints",
       "implement",
-      "assert",
-      "fix",
-      "assert",
       "compact-after-implement",
       "code-review",
       "compact-before-fix",

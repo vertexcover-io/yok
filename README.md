@@ -188,21 +188,19 @@ A workflow is a YAML file of nodes. Yok ships seven: `task`, `quick`, `regressio
 
 ### task: the full pipeline
 
-[workflows/task.yaml](./workflows/task.yaml) runs fourteen stages. Each one is a skill under `skills/`.
+[workflows/task.yaml](./workflows/task.yaml) runs twelve stages. Each one is a skill under `skills/`.
 
 | Stage | What it does | What it needs |
 |---|---|---|
-| `ticket-fetcher` | Turns your prompt into the task. A plain prompt passes through unchanged; a Linear or Asana URL or key is fetched into a ticket bundle. | `LINEAR_API_KEY` or `ASANA_API_KEY` in `.env`, only for a ticket |
+| `ticket-fetcher` | Turns your prompt into the task. A plain prompt passes through unchanged; a Linear or Asana URL or key is fetched into a ticket bundle. With a Figma export it also writes `spec.yaml`: every element of the design with its exact values, which planning, implement and code-review work from. | `LINEAR_API_KEY` or `ASANA_API_KEY` in `.env`, only for a ticket |
 | `create-workspace` | Creates the run's branch in a worktree under `.worktrees/`. | the `workspace` block in the config |
 | `baseline` | Runs the config's `baseline` command and saves the result, so later stages know what was already broken. | the `baseline` command in the config |
 | `design` | Reads the code, asks you about the choices that change the shape of the build, writes a one-page `design.md` you approve. | you, at the terminal and in the browser |
 | `planning` | Turns the design into phases, each change written as a diff with its test scenarios, in `plan.md`. You approve it. | you |
-| `constraints` | Writes each designed screen's layout rules as `constraints.yaml`, once: what each element is attached to, what gives way, its states. Nothing changes it afterwards. | design frames in the plan |
-| `implement` | Builds each phase test-first and commits it. Independent phases run in parallel. | each package's commands in the config |
-| `assert` | Runs the project's layout tests on each device and compares the measured positions with `constraints.yaml`. If a rule fails, `fix` repairs it and it measures again, up to 2 passes. Skipped with no design or no layout tests. | `layoutTests` in the config's environment |
-| `fix` | Fixes a list from qa, code-review or assert test-first, one commit per item, and records what happened to each. Runs inside the assert, review and qa loops. | each package's commands in the config |
-| `code-review` | Five reviewer personas read the diff in parallel. If they ask for changes, `fix` repairs them and the personas re-check only the fix commits, up to 2 passes. | nothing extra |
-| `qa` | Drives the feature in a browser or a terminal, films the proof, and writes a proof report. A `FAIL` sends the bugs to `fix`, up to 4 rounds. | `agent-browser`, `ffmpeg` |
+| `implement` | Builds each phase test-first with unit and integration tests, which start no simulator, and commits it. Runs the end-to-end flows once, at the end. | each package's commands in the config |
+| `fix` | Fixes a list from qa or code-review test-first, one commit per item, and records what happened to each. Reruns only failing tests, and never the end-to-end ones. Runs inside the review and qa loops. | each package's commands in the config |
+| `code-review` | Five reviewer personas read the diff in parallel, and never start the app. If they ask for changes, `fix` repairs them and the personas re-check only the fix commits, up to 2 passes. | nothing extra |
+| `qa` | Runs the end-to-end flows on every device, drives what they cannot, films the proof, and writes a proof report. A `FAIL` sends the bugs to `fix`, up to 4 rounds. | `agent-browser`, `ffmpeg` |
 | `git-commit` | Squashes the branch, then regroups the changes into conventional commits. Skipped when QA ended `BLOCKED` (it could not verify the change). | git |
 | `visual-pr` | Pushes the branch and opens a pull request with a visual change outline and the proof. Skipped with `git-commit`. | `gh`, logged in |
 | `retro` | Audits the run's transcripts and writes a ranked report of yok's own defects. Runs after a failed stage too. | nothing extra |
@@ -343,8 +341,6 @@ Each skill is a folder under `skills/`. In Claude Code every one is a slash comm
 | [design](./skills/design/README.md) | Reads the code, asks you the questions that shape the build, writes a one-page design you approve |
 | [planning](./skills/planning/README.md) | Turns an approved design into phases, each change as a diff with its test scenarios |
 | [implement](./skills/implement/README.md) | Builds a change or a plan test-first and commits each phase |
-| [constraints](./skills/constraints/README.md) | Writes each screen's layout rules, once, as a file a script can check |
-| [assert](./skills/assert/README.md) | Measures the built screens on every device and compares them with those rules |
 | [fix](./skills/fix/README.md) | Fixes a list another stage found, test-first, one commit per item |
 | [tdd](./skills/tdd/README.md) | The RED-GREEN-REFACTOR cycle `implement` follows |
 | [code-review](./skills/code-review/README.md) | Five reviewer personas read a diff; in a run a separate fix pass repairs and they re-check it |

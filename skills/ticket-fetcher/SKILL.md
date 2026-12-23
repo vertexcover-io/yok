@@ -3,10 +3,11 @@ name: ticket-fetcher
 description: >
   Turn the run's request into a task. A plain prompt passes through unchanged; a ticket request
   (a tracker URL, an issue key, or an ask to work on a ticket) is fetched through a provider
-  reference into a validated ticket bundle. Runs as the pipeline's ticket-fetcher stage.
-summary: Name the ticket title, the assignee and the ticket link; for a plain prompt, say what the task asks.
+  reference into a validated ticket bundle. When the request brings a Figma export, also writes the
+  design's spec.yaml. Runs as the pipeline's ticket-fetcher stage.
+summary: Name the ticket title, the assignee and the ticket link; for a plain prompt, say what the task asks. With a Figma export, add how many screens, states and elements the spec holds.
 mode: inline
-allowed-tools: [Bash, Read, Write, AskUserQuestion]
+allowed-tools: [Agent, Bash, Read, Write, AskUserQuestion]
 tier: fast
 inputs:
   description: The request text, as the user gave it.
@@ -20,8 +21,12 @@ produces:
     optional: true
   - artifact: design-refs
     optional: true
+  - artifact: design-spec
+    optional: true
 protocols: []
 scopes: []
+verifiers:
+  - { id: design-spec, module: scripts/spec.ts, functionName: checkSpec }
 references:
   linear:
     path: references/linear.md
@@ -39,6 +44,19 @@ references:
   design:
     path: scripts/ticket.ts
     description: The script that moves a ticket's designs into one folder and indexes them. A script, not a provider.
+  figma-spec:
+    path: references/figma-spec.md
+    description: >-
+      How a Figma export becomes design/spec.yaml. Read it only when the request or the ticket
+      brings one. Not a provider.
+  spec-format:
+    path: references/spec-format.md
+    description: The shape of design/spec.yaml, for whoever writes or reads one. Not a provider.
+  spec:
+    path: scripts/spec.ts
+    description: >-
+      The script that checks a spec.yaml against its Figma export, lists its elements, and computes
+      each value on each device. A script, not a provider.
   linear-api:
     path: scripts/linear.ts
     description: The script the linear reference calls Linear's API with. A script, not a provider.
@@ -72,7 +90,8 @@ this skill and the provider's reference list.
 
 1. **Decide what the request is.** It is a ticket request when it holds a tracker URL (such as
    `linear.app/...` or `app.asana.com/...`), an issue key like `ENG-123`, or asks to work on a
-   ticket. Otherwise it is a plain task: reply `{ "task": REQUEST }` with no artifact, and stop.
+   ticket. Otherwise it is a plain task: do step 9 when the request names a Figma export, then reply
+   `{ "task": REQUEST }`, and stop.
    A `Pull request: URL` or `Asked in URL` line names the pull request a comment started the
    run from, not a ticket: decide from the rest of the request, and when the request is a ticket,
    end the task with those lines unchanged so the later stages still see them.
@@ -80,7 +99,7 @@ this skill and the provider's reference list.
    is `auto`, run `yok orchestrate skill ref --list ticket-fetcher`: it prints every
    reference as `{ name, description }`, the project's added ones included, and each description
    names the URLs and keys that provider handles. PROVIDER is the one reference whose description
-   matches the request's URL or key; the ones described as scripts are not providers. When none matches, or more than one does, stop and finish
+   matches the request's URL or key; the ones described as scripts or as not a provider are out. When none matches, or more than one does, stop and finish
    the stage with an error that names the request's URL or key and the listed providers.
 3. **Read the provider's reference** with `yok orchestrate skill ref ticket-fetcher.PROVIDER`.
    If it fails, stop and report its message. `linear` and `asana` ship with this skill. A
@@ -117,7 +136,11 @@ this skill and the provider's reference list.
    or stop and set the tool up. Going on is the default: pass each skipped design as
    `--unavailable "NAME — REASON"`. Stopping finishes the stage with `--error -` naming the
    tool. Then run step 7's command again, with those flags.
-9. **Register the bundle and reply** with the `ticket-fetcher.output.v1` JSON:
+9. **Write the design's spec when there is a Figma export**: a zip or a folder whose `manifest.json` has
+   the format `yok-figma-export`, named by the request or attached to the ticket. Read the `figma-spec`
+   reference (`yok orchestrate skill ref ticket-fetcher.figma-spec`) and follow it. With no export, read
+   nothing and go on.
+10. **Register the bundle and reply** with the `ticket-fetcher.output.v1` JSON:
 
    ```json
    {
@@ -140,4 +163,5 @@ this skill and the provider's reference list.
    `--artifact '{"type":"ticket","name":"ticket","path":"artifacts/ticket/ticket.json"}'`.
    When step 7 printed an `index`, also register
    `--artifact '{"type":"design-refs","name":"design-refs","path":"artifacts/design/INDEX.md"}'`
-   and list `INDEX.md` among the task's files.
+   and list `INDEX.md` among the task's files. When step 9 wrote a spec, register it as the reference
+   says and list `design/spec.yaml` too.

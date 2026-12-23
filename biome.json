@@ -9,8 +9,6 @@
       "skills/qa/**",
       "!skills/qa/references",
       "skills/retro/**",
-      "skills/constraints/**",
-      "skills/assert/**",
       "skills/fix/**",
       "!skills/fix/evals",
       "skills/code-review/**",
