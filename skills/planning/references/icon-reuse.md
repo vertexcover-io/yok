@@ -1,36 +1,35 @@
-# Icon reuse — shortlisting, judging and showing it
+# Icon reuse — comparing the design's icons with the app's
 
-A build that adds an icon the app already has leaves two near-copies under different names. Planning
-shortlists, for every icon the design export carries, the app's image sets that look most like it.
-A sub-agent then looks at each icon beside its shortlist and makes one call per icon, and plan.md's
-`## Icon Reuse` section shows every call with its candidates, so the person approving the plan can
-overrule any of them. Nothing is final until they approve.
+A build that adds an icon the app already has leaves two near-copies under different names. One
+sub-agent on Sonnet compares every icon of the design export with the app's image sets, in the
+background while the plan is written, and leaves its calls in `.yok/RUN/artifacts/icon-reuse.md`.
+Planning points at icons by file name meanwhile, and copies that document into plan.md as its
+`## Icon Reuse` section before the review. Nothing is final until the person approving the plan agrees.
 
 ## Contents
 
-- [When](#when)
-- [Run the script](#run-the-script)
-- [Judge](#judge)
-- [The section](#the-section)
-- [The steps follow it](#the-steps-follow-it)
+- [Brief](#brief), for the sub-agent: [run the script](#run-the-script), [judge](#judge), [write the document](#write-the-document)
+- [How the plan uses it](#how-the-plan-uses-it), for the planner
 
-## When
+## Brief
 
-The task has a design export with an icons folder, and the app keeps its pictures in asset catalogs
-(`*.imageset` folders). The icons folder is `figma/icons/` in a plugin export and
-`design/assets/icons/` in a `spec.yaml` export, under `.yok/RUN/artifacts/`. An icon baked into a
-picture is not in that folder and gets no row.
+You compare icons and write one file. Change no code, and ask nobody anything. Do the three parts in order.
 
-## Run the script
+ICONS is the export's icons folder, the first of `design/icons/`, `figma/icons/` and
+`design/assets/icons/` under `.yok/RUN/artifacts/` that holds icons. An icon baked into a picture is not
+in that folder and gets no row. When the app has no asset catalog (`*.imageset` folders), every icon is
+**new**: skip to the document.
+
+### Run the script
 
 ```bash
 yok orchestrate skill run planning.match-icons \
-  --icons .yok/RUN/artifacts/ICONS --assets REPO_DIR [--assets REPO_DIR...] \
+  --icons ICONS --assets REPO_DIR [--assets REPO_DIR...] \
   --out .yok/RUN/artifacts/icon-reuse.json --previews .yok/RUN/artifacts/design/icon-reuse
 ```
 
 REPO_DIR is each app repo's `worktreeDir`; the script finds every `*.imageset` under it. Always pass
-`--previews`: the plan page shows the preview files and the judge reads the contact sheets.
+`--previews`: the plan page shows the preview files, and you read the contact sheets.
 
 The script ranks every image set against each icon twice. The `gradientsBlack` pass paints gradients
 black, which finds most glyphs. The `trueColour` pass keeps the colours, which finds an all-gradient
@@ -56,60 +55,48 @@ it again; when it cannot be installed, write every row as **new** with no candid
 line `No candidates: ffmpeg is not installed.` under the table, so the reviewer knows nothing was
 compared.
 
-## Judge
+### Judge
 
-Never decide from the scores. In Claude Code, start one sub-agent with model `opus` (the Agent
-tool's `model` option) and give it the brief below with the JSON's path, every `sheet` path and the
-export's SVG paths. Under Codex, which has no per-sub-agent model, follow the brief yourself in the
-session.
+Never decide from the scores.
 
-The brief:
+For each icon, open its contact sheet and look at the design tile beside every candidate. Read
+every sheet, for all icons. When an icon is faint, crop and enlarge it or raise its contrast. The
+JSON gives each candidate's `file` facts; the export's SVG gives the design's colours.
 
-> For each icon, open its contact sheet and look at the design tile beside every candidate. Read
-> every sheet, for all icons. When an icon is faint, crop and enlarge it or raise its contrast. The
-> JSON gives each candidate's `file` facts; the export's SVG gives the design's colours.
->
-> Give each candidate one verdict:
->
-> - `same`: usable as it is: the same glyph, colour and plate. Small differences in size or margin
->   are fine.
-> - `changeable`: the same glyph, and the allowed changes below make it match.
-> - `not-changeable`: the same glyph, but matching it needs a change outside that list.
-> - `different`: another glyph.
->
-> Then make one call per icon: `reuse` with the best `same` candidate, else `reuse-with-change`
-> with the best `changeable` one, else `new`, which adds the design's SVG as a new image set.
-> Prefer reuse over reuse-with-change; among several candidates, take the one closest in colour and
-> plate.
->
-> A developer can make only these changes, without editing the image set's file:
->
-> 1. Tint it as a template image. Only when `tintable` is true. The tint also colours a faint plate
->    drawn in the glyph's colour.
-> 2. Draw a plate behind it in code: a circle or rounded square, in any colour, translucency or
->    gradient, with or without a border or ring. Only when `plate` is `none`, or the file's own
->    plate is faint enough for the drawn one to cover.
-> 3. Flip or rotate it in code.
-> 4. Change its size or padding.
->
-> Anything else is `new`: removing or recolouring a plate drawn into the file, changing a stroke's
-> weight or a shape, tinting a file that is not tintable, or reproducing a gradient glyph.
->
-> For `reuse-with-change`, write `how`, the instruction a developer follows, for example
-> `Template image, tint #AEAEAE; place on a 40 pt circle, fill #343434`. Take every colour from the
-> fill and stroke values in the design's SVG, never from the picture's pixels.
->
-> Return, per icon: the icon's file name, each candidate's letter, name and verdict, the call, the
-> picked image set's name (none for `new`), and `how` for `reuse-with-change`.
+Give each candidate one verdict:
 
-Check the reply against the JSON: every icon is there, and every picked name is one of that icon's
-candidates. Send the sub-agent back for anything missing. Never ask about an icon in a question
-round.
+- `same`: usable as it is: the same glyph, colour and plate. Small differences in size or margin
+  are fine.
+- `changeable`: the same glyph, and the allowed changes below make it match.
+- `not-changeable`: the same glyph, but matching it needs a change outside that list.
+- `different`: another glyph.
 
-## The section
+Then make one call per icon: `reuse` with the best `same` candidate, else `reuse-with-change`
+with the best `changeable` one, else `new`, which adds the design's SVG as a new image set.
+Prefer reuse over reuse-with-change; among several candidates, take the one closest in colour and
+plate.
 
-`## Icon Reuse` in plan.md, after `## Design Clashes` (or `## Screen Reuse` when there is none) and
-before `## Phase Breakdown`. Open it with one line counting the calls:
+A developer can make only these changes, without editing the image set's file:
+
+1. Tint it as a template image. Only when `tintable` is true. The tint also colours a faint plate
+   drawn in the glyph's colour.
+2. Draw a plate behind it in code: a circle or rounded square, in any colour, translucency or
+   gradient, with or without a border or ring. Only when `plate` is `none`, or the file's own
+   plate is faint enough for the drawn one to cover.
+3. Flip or rotate it in code.
+4. Change its size or padding.
+
+Anything else is `new`: removing or recolouring a plate drawn into the file, changing a stroke's
+weight or a shape, tinting a file that is not tintable, or reproducing a gradient glyph.
+
+For `reuse-with-change`, write `how`, the instruction a developer follows, for example
+`Template image, tint #AEAEAE; place on a 40 pt circle, fill #343434`. Take every colour from the
+fill and stroke values in the design's SVG, never from the picture's pixels.
+
+### Write the document
+
+Write `.yok/RUN/artifacts/icon-reuse.md`, ready to be a section of plan.md: the heading
+`## Icon Reuse`, then one line counting the calls:
 `N icons: N reuse · N reuse-with-change · N new.` Then one table, in the icons folder's order:
 
 ````markdown
@@ -119,28 +106,35 @@ before `## Phase Breakdown`. Open it with one line counting the calls:
 
 | Icon | Call | Image set | How | Other candidates |
 |---|---|---|---|---|
-| `coin_star.svg` ![](figma/icons/coin_star.svg) | reuse *(agent)* | `coinPurchaseCoin` ![](design/icon-reuse/coinPurchaseCoin.png) | — | `coin_imag` ![](design/icon-reuse/coin_imag.png) · `bg_black` ![](design/icon-reuse/bg_black.png) |
-| `composer_send.svg` ![](figma/icons/composer_send.svg) | reuse-with-change *(agent)* | `ic_arrow_up` ![](design/icon-reuse/ic_arrow_up.png) | Template image, tint #AEAEAE; place on a 40 pt circle, fill #343434 | `enter_text_chat_board` ![](design/icon-reuse/enter_text_chat_board.png) |
-| `wand.svg` ![](figma/icons/wand.svg) | new *(agent)* | — | — | `search_tag_close` ![](design/icon-reuse/search_tag_close.png) |
+| `coin_star.svg` ![](design/icons/coin_star.svg) | reuse *(agent)* | `coinPurchaseCoin` ![](design/icon-reuse/coinPurchaseCoin.png) | — | `coin_imag` ![](design/icon-reuse/coin_imag.png) · `bg_black` ![](design/icon-reuse/bg_black.png) |
+| `composer_send.svg` ![](design/icons/composer_send.svg) | reuse-with-change *(agent)* | `ic_arrow_up` ![](design/icon-reuse/ic_arrow_up.png) | Template image, tint #AEAEAE; place on a 40 pt circle, fill #343434 | `enter_text_chat_board` ![](design/icon-reuse/enter_text_chat_board.png) |
+| `wand.svg` ![](design/icons/wand.svg) | new *(agent)* | — | — | `search_tag_close` ![](design/icon-reuse/search_tag_close.png) |
 ````
 
 | Column | Rule |
 |---|---|
 | Icon | the icon's file name first, in backticks (the `done` check reads it), then the icon itself, path relative to plan.md |
-| Call | `reuse`, `reuse-with-change` or `new` first (the `done` check reads it), then its tag: *(agent)*, or *(user)* once the reviewer changed it |
+| Call | `reuse`, `reuse-with-change` or `new` first (the `done` check reads it), then its tag *(agent)* |
 | Image set | for reuse and reuse-with-change, the picked image set's name first (the `done` check reads it), then its preview (`design/icon-reuse/` and the candidate's `preview` file name); `—` for new |
-| How | for reuse-with-change, the sub-agent's `how` (the `done` check rejects an empty one); `—` otherwise |
+| How | for reuse-with-change, your `how` (the `done` check rejects an empty one); `—` otherwise |
 | Other candidates | every other candidate, in the script's order: its name, then its preview |
 
 List the image sets the script skipped in one line under the table when there are any:
 `Skipped: N image sets (REASON).`
 
-The reviewer overrules a call with a comment on the plan page. The comment changes the call, its
-tag to *(user)*, the Image set and How cells, and every step that adds or uses the icon.
+Before you finish, check the table against the JSON: every icon has a row, every picked name is one of
+that icon's candidates, and every How uses only the allowed changes. Reply with the count line.
 
-## The steps follow it
+## How the plan uses it
 
-The step that draws an icon builds its approved call, named on the UI mapping. For reuse, it uses
-the image set by name. For reuse-with-change, it uses the image set and applies the How line. For
-new, it adds the design's SVG as a new image set, named in the app's convention. No step adds an
-image set for an icon marked reuse or reuse-with-change.
+**Steps point, the table decides.** A UI mapping row names an icon by its file, `back.svg, as ## Icon
+Reuse calls it`, so a step is written before its icon is judged and stays right when the call changes.
+The coder reads the call in plan.md: for reuse, use the image set by name; for reuse-with-change, use it
+and apply the How line; for new, add the design's SVG as a new image set, named in the app's convention.
+No step adds an image set for an icon marked reuse or reuse-with-change.
+
+**The section goes in plan.md** after `## Design Clashes` (or `## Screen Reuse` when there is none) and before
+`## Phase Breakdown`.
+
+**The reviewer overrules a call** with a comment on the plan page. It changes the row's call, its tag to
+*(user)*, and its Image set and How cells. No step changes.

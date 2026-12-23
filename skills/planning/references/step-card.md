@@ -120,7 +120,8 @@ The rule text stays in spec.md: implement and qa read those parts there and chec
 ```
 
 One row per element the step's frames show. **Element** names what the user sees, in the frame's own
-words. **Component** names the component that draws it: a component from the repo with its
+words. Where the design has a `spec.yaml`, the cell opens with the element's id there, as
+`Choose.background`, and every element of the part this step builds has its row. **Component** names the component that draws it: a component from the repo with its
 repo-relative file, a library component with its package name, or the new component this step
 creates. **Use** is `reuse` when the component is taken as it is, `extend` when the diff changes it,
 and `new` when this step builds it. The plan page shows the mapping under the step's frames, closed

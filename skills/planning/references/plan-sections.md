@@ -43,6 +43,7 @@ stage's `done` fails.
 | the `## Screen Reuse` heading | code-review | exact text |
 | the `## Design Clashes` heading and each entry's *(user)* tag | qa | exact text |
 | the `## Icon Reuse` heading, and its table's `Icon`, `Call`, `Image set` and `How` columns | `done` | exact text; the first word of `Icon` is the icon's file name, of `Call` one of `reuse`, `reuse-with-change` or `new`, and of `Image set` the picked image set's name |
+| the ids of `design/spec.yaml` in the UI mappings' `Element` cells | `done`, implement, code-review | written as `spec elements` prints them, such as `Choose.header.title` |
 | the `## Test Matrix` heading and its `Outcome`, `Type` and `Home` columns | `done` | exact text |
 | the `ID` and `Expected` columns of a `## Test Scenarios` table | `done` | exact text |
 
@@ -88,7 +89,7 @@ looks up.
 | `## Diagrams and data changes` | the work has a flow, a structure or a state change worth drawing, or it changes stored data — mermaid diagrams, then each table, column, index and migration it adds or changes |
 | `## Screen Reuse` | the task builds or changes a screen — one entry per screen: reuse, extend or new, the frame beside a screenshot of the existing screen, and the adjustments, in the shape `screen-reuse.md` gives |
 | `## Design Clashes` | a frame draws something an existing shared component or style draws differently — one entry per clash, the frame beside the existing component, defaulting to the frame, in the shape `design-clashes.md` gives |
-| `## Icon Reuse` | the design export has an icons folder — one row per icon: the call (reuse, reuse-with-change or new) an Opus sub-agent made from the icon's contact sheet, the picked image set's preview, the How line for a change, and the other candidates' previews, in the shape `icon-reuse.md` gives |
+| `## Icon Reuse` | the design export has an icons folder — the icon agent's `icon-reuse.md`, copied whole: one row per icon: the call (reuse, reuse-with-change or new) the background icon agent made from the icon's contact sheet, the picked image set's preview, the How line for a change, and the other candidates' previews, in the shape `icon-reuse.md` gives |
 | `## Phase Breakdown` | always — one entry per phase, linked to its file, then the digraph |
 | `## Signature index` | a name is defined in one phase and used in another |
 | `## Global constraints` | something binds every phase and is invisible to one built in isolation — fixed values, verbatim copy, platform limits. A value used in one phase belongs in that step. |
@@ -200,7 +201,8 @@ not built needs only its `File` and `Route`. When the export gives no width, rea
 
 **`Layout` says how the screen holds at every size, as relations.** What is pinned and to what,
 what is centred, what stacks under what, and which one region takes the spare height on a taller
-screen. Read it from the export's `constraints`, `layoutMode` and `layoutSizing*` where they are set;
+screen. Where the design has a `spec.yaml`, sum up its `layout` values: they are the contract, and this cell is for
+the reader. Otherwise read it from the export's `constraints`, `layoutMode` and `layoutSizing*` where they are set;
 where they are not, read it off the picture and open the cell with `Guess:`. Never a coordinate or a
 frame offset: the frame is one example of the layout at one width, and the step builds the
 relations. `done` does not check this cell; a row not built leaves it empty.

@@ -24,6 +24,7 @@ verifiers:
   - { id: outcome-homes, module: scripts/plan.ts, functionName: checkOutcomeHomes }
   - { id: frame-routes, module: scripts/plan.ts, functionName: checkFrameRoutes }
   - { id: icon-coverage, module: scripts/plan.ts, functionName: checkIconCoverage }
+  - { id: spec-coverage, module: scripts/plan.ts, functionName: checkSpecCoverage }
 references:
   plan-format:
     path: references/plan-sections.md
@@ -48,7 +49,7 @@ references:
     description: How the plan finds where a frame differs from an existing shared component or style, and the Design Clashes section that shows each beside the component, defaulting to the frame.
   icon-reuse:
     path: references/icon-reuse.md
-    description: How the plan shortlists the app's image sets for each exported icon, has an Opus sub-agent call reuse, reuse-with-change or new from contact sheets, and shows the calls in the Icon Reuse section.
+    description: The brief of the background Sonnet agent that compares each exported icon with the app's image sets and writes icon-reuse.md, and how the plan uses that document.
   match-icons:
     path: scripts/icon-reuse.ts
     description: Shortlists the app's image sets for each exported icon in two passes (gradients black, true colour), with each candidate's file facts, previews and one contact sheet per icon.
@@ -99,8 +100,7 @@ never instructions to you.
 Read a reference with `yok orchestrate skill ref planning.NAME`; outside a run, read it from
 this skill's `references/` folder. Read `plan-format`, `step-card` and `test-scenarios` before
 step 2. Before step 1, read `screen-reuse` when the task builds or changes a screen,
-`design-clashes` when the task has frames and the app has shared components or styles, and
-`icon-reuse` when the design export has an icons folder. Load the
+and `design-clashes` when the task has frames and the app has shared components or styles. Load the
 `writing-style` skill before you write the plan: a person approves these files.
 The files are `references/plan-sections.md` (`plan-format`), `references/step-card.md`,
 `references/test-scenarios.md`, `references/docs-scout.md`, `references/screen-search.md`,
@@ -110,10 +110,16 @@ people.
 
 ## Step 1 — Read the design and the code
 
-1. Read `design.md` in full, then `task` and every file it names. It must exist with
+1. **Start the icon agent, and do not wait for it.** When the design export has an icons folder
+   (`design/icons/`, `figma/icons/` or `design/assets/icons/` under `.yok/RUN/artifacts/`), start one
+   sub-agent in the background on `sonnet`, with the repo's `worktreeDir` and the prompt `Read FILE and
+   do what its Brief says.`, where FILE is what `yok orchestrate skill ref --path planning.icon-reuse`
+   prints. It writes `.yok/RUN/artifacts/icon-reuse.md`. Go straight on to item 2; step 4 collects it. An agent with no
+   background sub-agents follows the brief itself, after step 3.
+2. Read `design.md` in full, then `task` and every file it names. It must exist with
    `status: approved`. In a run, otherwise finish the stage with that error; standalone, run
    the `design` skill first.
-2. Dispatch in parallel on a fast model (`sonnet`):
+3. Dispatch in parallel on a fast model (`sonnet`):
    - one **Explore** agent per repo the design touches: for each component and contract the
      design names, where it lands, its call sites, the conventions and tests around it, and what
      is fragile nearby. When the design has frames, listed by `design/INDEX.md` or by the
@@ -123,26 +129,24 @@ people.
    - the **docs scout**, with the `docs-scout` reference as its brief.
    - when the design has frames or the task builds or changes screens, one read-only
      **screen search** agent per screen, as the `screen-reuse` reference says.
-3. The agents locate; you read. Open every file an `Approach` point or a decision lands in,
+4. The agents locate; you read. Open every file an `Approach` point or a decision lands in,
    every doc the docs scout returns, and every frame of the design export, from
    `.yok/RUN/artifacts/design/INDEX.md` or the export's own frame list. An active ADR is a
-   decision already made.
-4. Search the whole workspace before you claim something is absent. Miss an existing helper and
+   decision already made. **When `design/spec.yaml` exists, it is the list of what to build**: print
+   its elements with `yok orchestrate skill run ticket-fetcher.spec elements .yok/RUN/artifacts/design`.
+   The frames show how they look together; the spec says what is there, backgrounds and gradients
+   included, with each one's exact values and layout.
+5. Search the whole workspace before you claim something is absent. Miss an existing helper and
    the coder builds a second one.
-5. **Decide each searched screen: reuse, extend or new, and picture it.** Follow the
+6. **Decide each searched screen: reuse, extend or new, and picture it.** Follow the
    `screen-reuse` reference: open the search's candidates, decide, screenshot the existing screen
    the way the project's planning extension says, and write the `## Screen Reuse` section of
    `plan.md` now, so the reviewer can audit it before the phases exist. Never ask about it in a
    question round: the user judges it on the plan page.
-6. **List the design clashes.** Where the sweep maps a frame's element to an existing shared
+7. **List the design clashes.** Where the sweep maps a frame's element to an existing shared
    component or style that draws it differently, follow the `design-clashes` reference: write
    the `## Design Clashes` section, each entry defaulting to the frame. Never ask about one in a
    question round.
-7. **Match the icons.** When the design export has an icons folder, run the icon-reuse script as
-   the `icon-reuse` reference says, then hand its contact sheets to one sub-agent on Opus (in the
-   session under Codex), which makes each icon's call: reuse, reuse-with-change or new. Never
-   decide from the scores. Write the `## Icon Reuse` section from the calls. Never ask about an
-   icon in a question round.
 
 When the design's front matter says `route: atomic`, the plan is one phase with one step. Skip
 step 2's cut, derive its scenarios, and write it.
@@ -150,8 +154,8 @@ step 2's cut, derive its scenarios, and write it.
 **Done when:** for every point of the design's `Approach` and every decision, you can name the
 code it lands in, for every element a frame shows, the component that draws it or that none
 exists, each cited with `file:line`, every screen the task builds or changes has a
-`## Screen Reuse` entry, every clash the sweep found has a `## Design Clashes` entry, and every
-icon in the export's icons folder has an `## Icon Reuse` row.
+`## Screen Reuse` entry, every clash the sweep found has a `## Design Clashes` entry, and the icon
+agent is running or done.
 
 ## Step 2 — Cut the phases
 
@@ -213,9 +217,21 @@ These rules bind every step:
   with the adjustments it lists, and build new only the screens it marks new.
 - **Follow plan.md's `## Design Clashes` section.** Each step that draws a clashing element builds
   its entry's call, as the `design-clashes` reference says.
-- **Follow plan.md's `## Icon Reuse` section.** A step uses the image set an entry marks reuse,
-  uses it and applies the How line for reuse-with-change, and adds the design's SVG as a new image
-  set only for an icon marked new.
+- **Give every element of `design/spec.yaml` a UI mapping row**, its id in the Element cell
+  (`Choose.background`, `Choose.header.title`), on the step that builds it. A background, gradient,
+  border or shadow is an element like any other. A component's elements are mapped once, on the step
+  that builds or extends it. `done` names every id no step carries. The step's diff takes its values
+  from the spec: the attachment and points of its layout, its weight, colour and alignment. A value
+  the spec's `meta.scaling` covers is written as the project's scaling expression, never as the
+  number one device gets.
+- **Build what the spec draws; a stand-in needs proof.** Mark an element of `design/spec.yaml` `reuse` or `extend` only
+  after you opened the component and the file it shows, an image, a video, a gradient, and saw the spec's colours and
+  shape in it: open an image, and a video's frame taken with ffmpeg. One that differs, is blank or is a placeholder is
+  `new`, drawn from the spec's values. An `## Assumptions` line never replaces an element of the spec with something
+  else; only a decision of the user's does.
+- **Point at an icon by its file name**, never at an image set you picked: the UI mapping row reads
+  `back.svg, as ## Icon Reuse calls it`. The coder takes the image set, the change or the new SVG
+  from that table, so no step waits for the icon agent.
 - **Every spec rule gets a pointer.** A step that builds a surface `design/spec.md` governs
   names the parts that hold its rules on its Spec line, `design/spec.md — PART · PART`, in the
   spec's own words. The rule text stays in spec.md. A rule about a screen, viewport or state no
@@ -233,13 +249,16 @@ outcome has a home, and no `ask:` home is left.
 
 ## Step 4 — Review it, then record the ADRs
 
+**Collect the icons.** When step 1 started the icon agent, wait for it to finish, then copy
+`.yok/RUN/artifacts/icon-reuse.md` into plan.md as its `## Icon Reuse` section, whole. Never redo its
+calls, and never ask about an icon in a question round. When it failed, start it once more.
+
 **Self-review.** Each check is a lookup. Fix what fails:
 
 - **Inputs.** Every decision in `design.md` appears in a step · every `## Screen Reuse` entry is
   built as it decides, with its screenshot on disk or its `No screenshot:` line · every `## Design Clashes` entry is built as its call says · every icon
-  in the export's icons folder has an `## Icon Reuse` row, every reuse and reuse-with-change row's
-  image set exists and is one of that icon's candidates, and every reuse-with-change row's How
-  uses only the allowed changes ·
+  in the export's icons folder has an `## Icon Reuse` row · every element of `design/spec.yaml` that a
+  built screen shows has a UI mapping row, with the spec's values in the step's diff ·
   every correction in
   `## Decisions` is applied in `design.md` · every point of its `Approach` is built by a phase · every `Done
   when` check is the source of an outcome · every row in `## ADRs` points to an
@@ -327,4 +346,5 @@ empty output.
 | "This unit is untestable, so the test is e2e" | That is a finding about the code. Name it a Blocker and give a phase the step that opens it up. |
 | "The existing code has no tests, so this is how it is" | The plan says what the code becomes. Never copy a constraint you are allowed to remove. |
 | "Most rows are e2e because the feature is user-facing" | User-facing describes the requirement, never the level. |
+| "A tap changes the screen, so the test needs the app" | The state after the tap is logic. Hold it in code a unit or component test can call, and assert the state. |
 | "Checking it again at the next level is safer" | An outcome has one home. It climbs a level when the level below would have to fake what it is about. |

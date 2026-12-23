@@ -7,6 +7,7 @@ import {
   checkFrameRoutes,
   checkIconCoverage,
   checkOutcomeHomes,
+  checkSpecCoverage,
 } from "./plan.ts";
 
 const INDEX = `| Screen | Local file | Width | Source | Source of truth for |
@@ -473,6 +474,52 @@ describe("checkFrameRoutes", () => {
   });
 });
 
+const DESIGN_SPEC = `
+meta: { base_frame: { width: 375, height: 812 }, scaling: null, devices: [{ name: Phone, width: 402 }] }
+properties: {}
+assets: {}
+components:
+  Card: { children: { title: { type: label } } }
+  Unused: { children: { badge: { type: view } } }
+screens:
+  Home:
+    frames: [{ file: screens/1.png, node: "1:1", size: [375, 812], shows: home }]
+    props: { background: "#121212" }
+    children:
+      card: { use: Card, layout: { top: 0, leading: 16 } }
+  Prompt:
+    frames: [{ file: screens/2.png, node: "2:2", size: [375, 812], shows: the system prompt }]
+    children:
+      allow: { type: button, layout: { top: 0, leading: 16 } }
+flows: {}
+`;
+
+describe("checkSpecCoverage", () => {
+  const NOT_BUILT = "design/screens/2.png — not built: the device draws it";
+  const row = (id: string): string => `   | \`${id}\` | new, \`Home.swift\` | new |`;
+  const checkSpec = async (phase: string, specYaml = DESIGN_SPEC) => {
+    const dir = artifactsWith({ plan: `# Plan\n\n${NOT_BUILT}\n`, phase, specYaml });
+    const plan = { type: "plan", name: "plan", path: join(dir, "plan.md") };
+    const at = { run: "r", nodeRunId: "nr-1", output: null, args: null, nodeInput: null };
+    const { findings } = await checkSpecCoverage({ ...at, artifacts: [plan] });
+    return findings.map(({ message }) => message.split(" ")[0]);
+  };
+
+  test("a plan naming every element of the built screens and their components passes", async () => {
+    const phase = [row("Home.background"), row("Home.card"), row("Card.title")].join("\n");
+    expect(await checkSpec(phase)).toEqual([]);
+  });
+
+  test("a background no step names is missing, and a longer id does not name its parent", async () => {
+    const phase = [row("Home.card.shadow"), row("Card.title")].join("\n");
+    expect(await checkSpec(phase)).toEqual(["Home.background", "Home.card"]);
+  });
+
+  test("a spec.yaml in another shape is not checked", async () => {
+    expect(await checkSpec("", SPEC_YAML)).toEqual([]);
+  });
+});
+
 const checkIcons = (dir: string) =>
   checkIconCoverage({
     run: "r",
@@ -511,6 +558,13 @@ describe("checkIconCoverage", () => {
     const result = await checkIcons(withIcons(ICON_REUSE, ICONS));
 
     expect(result).toEqual({ pass: true, findings: [] });
+  });
+
+  test("icons in the folder a plugin export unpacks to need rows too", async () => {
+    const dir = artifactsWith({ plan: "# Plan" });
+    mkdirSync(join(dir, "design", "icons"), { recursive: true });
+    writeFileSync(join(dir, "design", "icons", "plus.svg"), "<svg/>");
+    expect((await checkIcons(dir)).findings[0]?.message).toStartWith("design/icons holds 1 icons");
   });
 
   test("an icon with no row fails and names the icon", async () => {

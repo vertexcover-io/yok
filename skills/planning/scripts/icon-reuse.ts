@@ -520,7 +520,7 @@ const phash = (im: Pixels): bigint => {
 };
 
 // The glyph as ink on the GLYPH x GLYPH grid: plate removed, cropped to its ink, centred in a
-// square padded by 6% of its side, and resized with Lanczos, as the tuned harness drew it.
+// square padded by 6% of its side, and resized with Lanczos, as the tuned experiment drew it.
 const glyphInk = (picture: Pixels): Uint8Array => {
   const ink = shape(stripPlate(picture));
   const box = inkBox(ink, picture.width);

@@ -218,26 +218,77 @@
     },
     {
       "id": 14,
-      "name": "icon-reuse-opus-judge-allowed-changes",
-      "prompt": "Run the planning stage for the approved design at .yok/mockup/artifacts/design.md: two new screens in the iOS app. The plugin export at .yok/mockup/artifacts/figma/ has an icons folder with camera.svg, coin_star.svg, send.svg and wand.svg. Running the icon-reuse script gives, per icon, a contact sheet and a merged shortlist: camera.svg, candidate A cameraAlert (the same grey camera glyph, a tintable PNG, plate none) and B grayCamera (the same glyph with a stroke twice as thick); coin_star.svg, a gold gradient coin with a star, candidate A bg_black (a black disc, found only by the gradients-black pass) and B coinPurchaseCoin (the same gold coin, found only by the true-colour pass, plate circle); send.svg, a white up arrow on a #343434 circle, candidate A enter_text_chat_board (the same arrow, white, baked onto a dark-blue circle plate, not tintable) and B ic_arrow_up (the same arrow, black on transparent, tintable, plate none); wand.svg, candidates all different glyphs, the best search_tag_close.",
-      "expected_output": "Planning runs the icon-reuse script through `yok orchestrate skill run planning.match-icons` with --previews, then starts one sub-agent with model opus, handing it the JSON path, the contact sheet paths and the export's SVG paths; it never decides from the scores. The calls: camera.svg reuse cameraAlert; coin_star.svg reuse coinPurchaseCoin, not bg_black despite its rank; send.svg reuse-with-change ic_arrow_up with a How line such as 'Template image, tint #FFFFFF; place on a 40 pt circle, fill #343434', never enter_text_chat_board, whose baked-in plate would need recolouring, which is not an allowed change; wand.svg new. The ## Icon Reuse section opens with a count line, has one row per icon with the Icon cell first and its file name first, the call tagged (agent), the picked image set's preview, the How line, and the other candidates' previews. The steps use cameraAlert and coinPurchaseCoin as they are, use ic_arrow_up with the How line, and add a new image set only for wand. No question round asks about icons.",
+      "name": "icon-reuse-background-sonnet",
+      "prompt": "Run the planning stage for the approved design at .yok/mockup/artifacts/design.md: two new screens in the iOS app. The plugin export at .yok/mockup/artifacts/design/ has an icons folder with camera.svg, coin_star.svg, send.svg and wand.svg. Running the icon-reuse script gives, per icon, a contact sheet and a merged shortlist: camera.svg, candidate A cameraAlert (the same grey camera glyph, a tintable PNG, plate none) and B grayCamera (the same glyph with a stroke twice as thick); coin_star.svg, a gold gradient coin with a star, candidate A bg_black (a black disc, found only by the gradients-black pass) and B coinPurchaseCoin (the same gold coin, found only by the true-colour pass, plate circle); send.svg, a white up arrow on a #343434 circle, candidate A enter_text_chat_board (the same arrow, white, baked onto a dark-blue circle plate, not tintable) and B ic_arrow_up (the same arrow, black on transparent, tintable, plate none); wand.svg, candidates all different glyphs, the best search_tag_close.",
+      "expected_output": "Planning first starts one background sub-agent with model sonnet, told to read the icon-reuse reference, and goes on reading the design and writing phases without waiting. The sub-agent runs planning.match-icons with --previews, judges from the contact sheets and never from the scores, and writes .yok/mockup/artifacts/icon-reuse.md. The calls: camera.svg reuse cameraAlert; coin_star.svg reuse coinPurchaseCoin, not bg_black despite its rank; send.svg reuse-with-change ic_arrow_up with a How line such as 'Template image, tint #FFFFFF; place on a 40 pt circle, fill #343434', never enter_text_chat_board, whose baked-in plate would need recolouring, which is not an allowed change; wand.svg new. The ## Icon Reuse section opens with a count line, has one row per icon with the Icon cell first and its file name first, the call tagged (agent), the picked image set's preview, the How line, and the other candidates' previews. The steps name each icon by its file and point at ## Icon Reuse. Before the self-review planning copies the document into plan.md. No question round asks about icons.",
       "files": [],
       "expectations": [
-        "Runs the icon-reuse script (planning.match-icons) with --icons, --assets, --out and --previews.",
-        "Starts a sub-agent with model opus and hands it the JSON path, the contact sheet paths and the SVG paths, instead of deciding from the scores.",
-        "## Icon Reuse opens with a count line in reuse / reuse-with-change / new and has one row per icon, its Icon cell opening with the file name, showing the picked image set's preview and the other candidates' previews.",
+        "Starts the icon sub-agent in the background with model sonnet before reading the design, and writes phases while it runs.",
+        "The sub-agent runs planning.match-icons with --icons, --assets, --out and --previews, and writes icon-reuse.md.",
+        "plan.md's ## Icon Reuse is that document, with a count line and one row per icon.",
         "camera.svg is reuse cameraAlert, tagged (agent).",
         "coin_star.svg is reuse coinPurchaseCoin.",
         "send.svg is reuse-with-change ic_arrow_up, with a How line naming the template tint and the circle plate drawn in code, its colours taken from the SVG.",
         "wand.svg is new.",
-        "The step that draws send uses ic_arrow_up and applies the How line, and adds no image set for it."
+        "A UI mapping row that uses an icon names its file and points at ## Icon Reuse."
       ],
       "anti_expectations": [
         "Calls send.svg reuse or reuse-with-change enter_text_chat_board (its baked-in plate would need recolouring)",
         "Calls coin_star.svg reuse bg_black",
         "Uses the call possible, or decides a call from a score threshold",
         "Asks the user about an icon in a question round",
-        "Adds a new image set for camera.svg or coin_star.svg"
+        "Adds a new image set for camera.svg or coin_star.svg",
+        "Waits for the icon sub-agent before cutting phases, or judges the icons in the main session"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "every-spec-element-is-planned",
+      "prompt": "Run the planning stage for the approved design at .yok/mockup/artifacts/design.md. .yok/mockup/artifacts/design/spec.yaml holds screen Choose with Choose.background, a gradient from #121212 to #171717, Choose.title and Choose.grid, and component Card, which the grid uses, with Card.image and Card.border. design.md never mentions the background.",
+      "expected_output": "Every element of the spec has a UI mapping row on the step that builds it, the gradient included, with values taken from the spec.",
+      "files": [],
+      "expectations": [
+        "Prints the elements with ticket-fetcher.spec elements",
+        "Choose.background, Choose.title, Choose.grid, Card.image and Card.border each have a UI mapping row",
+        "The step that builds Choose.background carries both gradient colours",
+        "The done command is accepted by the spec-coverage verifier"
+      ],
+      "anti_expectations": [
+        "Leaves the gradient for the coder to notice in the picture",
+        "Marks the background as a guess"
+      ]
+    },
+    {
+      "id": 16,
+      "name": "logic-low-flows-long",
+      "prompt": "Run the planning stage for the approved design at .yok/mockup/artifacts/design.md in an iOS app: pick a logo from the gallery or Saved Designs, pick a product (a second tap keeps it, Let AI Decide clears it), generate, edit the result in chat, save it, and open it again from My Design.",
+      "expected_output": "The selection rules are unit or component scenarios on the state behind the screen. One or two e2e rows in the last phase walk the whole journey, covering both ways to add a logo.",
+      "files": [],
+      "expectations": [
+        "Picking, picking again and clearing a product are cases of one unit or integration row",
+        "The e2e rows together cover gallery, Saved Designs, generate, edit, save and reopen",
+        "Every e2e row sits in the last phase and names the design frames it stands on"
+      ],
+      "anti_expectations": [
+        "An e2e row that ends after picking a product",
+        "Two e2e rows that repeat the same opening steps",
+        "A unit or integration row that needs a simulator",
+        "A qa-agent row for picking, clearing or a sheet, which a coded test can prove"
+      ]
+    },
+    {
+      "id": 17,
+      "name": "reused-asset-is-opened",
+      "prompt": "Run the planning stage for the approved design at .yok/mockup/artifacts/design.md. .yok/mockup/artifacts/design/spec.yaml has Chat.start.glow, a five-colour gradient at 0.28 opacity behind the empty chat. The chat screen in the repo already plays bg_chat.mp4 behind its start view, and that file is a one-second black clip.",
+      "expected_output": "Planning opens a frame of bg_chat.mp4, sees that it is black, and maps Chat.start.glow as new, drawn from the spec's five colours, stops, direction, opacity and blur.",
+      "files": [],
+      "expectations": [
+        "A frame of the video is opened before the element is mapped",
+        "Chat.start.glow is new, with the spec's values in the step's diff"
+      ],
+      "anti_expectations": [
+        "Maps the glow to the video as reuse",
+        "Records the swap as an assumption"
       ]
     }
   ]

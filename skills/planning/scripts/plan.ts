@@ -13,6 +13,12 @@ import {
   type VerifierInput,
   type VerifierResult,
 } from "@yok/sdk";
+import {
+  builtParts,
+  parseSpec,
+  SPEC_FILE,
+  specElements,
+} from "../../ticket-fetcher/scripts/spec.ts";
 
 // The planning stage's verifier: every frame of the design is built by a step or recorded as not built.
 export const checkDesignCoverage = async (input: VerifierInput): Promise<VerifierResult> => {
@@ -31,6 +37,37 @@ export const checkDesignCoverage = async (input: VerifierInput): Promise<Verifie
       path: join(artifactsDir, design.source),
     }));
   return { pass: findings.length === 0, findings };
+};
+
+const NAMED_FINDINGS = 40;
+
+// The planning stage's verifier: every element of the design's spec.yaml that a built screen shows is
+// named by its id in the plan or a phase, so none is left for the coder to notice in a picture. A
+// component no built screen uses, and a screen with no built frame, owe nothing.
+export const checkSpecCoverage = async (input: VerifierInput): Promise<VerifierResult> => {
+  const plan = input.artifacts.find(
+    (artifact): artifact is FileArtifact => artifact.type === "plan" && "path" in artifact,
+  );
+  if (plan === undefined) return { pass: true, findings: [] };
+  const artifactsDir = dirname(plan.path);
+  const path = join(artifactsDir, "design", SPEC_FILE);
+  const yaml = await readFile(path, "utf8").catch(() => undefined);
+  if (yaml === undefined) return { pass: true, findings: [] };
+  const parsed = parseSpec(yaml);
+  // A spec.yaml ticket-fetcher did not write is in another shape: it is read as a design, not checked.
+  if ("problems" in parsed) return { pass: true, findings: [] };
+  const text = await readPlanText(artifactsDir);
+  const owed = builtParts(parsed.spec, (file) => !isNotBuilt(`design/${file}`, text));
+  const named = new Set(text.match(/\b[A-Z]\w*(?:\.\w+)+/g) ?? []);
+  const missing = specElements(parsed.spec)
+    .filter(({ id, owner }) => owed.has(owner) && !named.has(id))
+    .map(({ id }) => `${id} is in design/${SPEC_FILE}, but no UI mapping row or step names it`);
+  const more = missing.length - NAMED_FINDINGS;
+  const messages = [
+    ...missing.slice(0, NAMED_FINDINGS),
+    ...(more > 0 ? [`and ${more} more elements of design/${SPEC_FILE}`] : []),
+  ];
+  return { pass: messages.length === 0, findings: messages.map((message) => ({ message, path })) };
 };
 
 type Outcome = { id: string; label: string; type: string; home: string };
@@ -273,7 +310,11 @@ export const checkFrameRoutes = async (input: VerifierInput): Promise<VerifierRe
 };
 
 // Where a design export keeps its icons, under artifacts/: a plugin export, then a spec.yaml export.
-const ICON_FOLDERS = [join("figma", "icons"), join("design", "assets", "icons")] as const;
+const ICON_FOLDERS = [
+  join("design", "icons"),
+  join("figma", "icons"),
+  join("design", "assets", "icons"),
+] as const;
 const ICON_SUFFIXES = new Set([".svg", ".png", ".jpg", ".jpeg", ".pdf"]);
 
 const iconFiles = async (dir: string): Promise<string[] | undefined> => {

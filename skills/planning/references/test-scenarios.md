@@ -38,6 +38,7 @@ the change has:
 
 **Each `Done when` check also gives one journey outcome:** the path an actor takes carrying the
 feature from their first action to the result the check names, in one line. Label it `(journey)`.
+No other outcome is a journey: what a tap, a sheet or a card does on the way is an outcome of its own.
 
 **Each `design/spec.md` rule only eyes can judge** gives one outcome labelled `(design)`. How a
 screen looks against its frame is no outcome: its `## Design Frames` row carries that check.
@@ -56,18 +57,31 @@ it lists that yours lacks, and keep every outcome yours has that it lacks.
 | Home | Holds an outcome that |
 |---|---|
 | a coded test at `unit` | one function or component, constructed alone, makes true or false |
-| a coded test at `integration` | needs the real pieces of one running process together |
-| a coded test at `e2e` | needs pieces that run separately, started as they run in use, or a rendering browser |
-| a QA walk, `qa-agent` | is labelled `(journey)` or `(design)`, or needs the feature's real surroundings; the QA agent (the `qa` stage) drives it after all phases land |
+| a coded test at `integration` | needs several real pieces of one process together: a screen's state with its store, a component with its children |
+| a coded test at `e2e` | is labelled `(journey)`: a whole user flow through the running app |
+| a QA walk, `qa-agent` | is labelled `(design)`, or shows only in surroundings the tests stand in for: the real server, a real payment, data saved by the shipped build; the QA agent (the `qa` stage) checks it after all phases land |
 | `existing: TEST` | a test the repo has, and the plan keeps, already proves by reaching the code the outcome is about |
 | `deploy: CHECK` | is a release order, a migration run or a state of production data; write the check in plan.md's `## Acceptance` |
 | `ask: QUESTION` | needs a product or design decision, or names something no step builds |
 
-- **Choose the cheapest level that exercises the outcome for real.** An outcome climbs a level
-  when the level below would have to fake the thing the outcome is about.
-- **Give every flow the feature exists for an outcome at `e2e` as well,** wherever a coded test
-  can drive it through the product's own surfaces, so the flow keeps running on every later
-  change. Word it as what that test proves; a QA walk of the same flow may repeat part of it.
+- **All logic is proven at `unit` or `integration`.** What a tap selects, fills, clears, enables or
+  sends is logic, however visible it is: "picking a product fills the slot, a second tap keeps it,
+  another tab clears it" is one component test on the state behind the screen. These tests are plain
+  asserts in code. They start no simulator, emulator, browser window or server, so they run in seconds.
+- **`e2e` proves that whole flows work, not what each step decides.** List the user flows the feature
+  adds or changes, from the front door to the result, every way through and every way back. Then
+  chain them into the fewest rows that cover them all: one launch goes on from one flow to the next
+  where a user could, picking an image, generating, editing the result, saving it, opening it again.
+  A row that stops halfway, or repeats another row's steps to go a little further, is merged into it.
+- **A failure a user can meet is a step of a flow** where the flow can go on after it, such as a retry.
+- **`qa-agent` is never the home of what a coded test can prove.** qa runs the `e2e` flows itself, on every
+  device, so a tap, a sheet, a toast, a double tap or a kept screen gets a `unit` or `integration` row, or is a
+  step of a flow. For each `qa-agent` row, name the surroundings only qa has. Where there are none, move it.
+  A project with no e2e framework keeps its journeys at `qa-agent`.
+- **A look is never a coded test.** A size, colour, font or position is compared with
+  `design/spec.yaml` in review, and seen by qa. The one exception is a value the code computes, such as
+  a font scaled to the screen: one `unit` row with a case per device, the expected numbers taken from
+  `spec expected`.
 - **Produce a failure where it happens.** An outcome about a lost, failed or refused reply sits
   at the level that makes the real boundary fail; where no coded test can, it goes to a QA walk.
 - **An outcome a plain function could decide, held in code no test can construct alone,** is a
@@ -78,14 +92,21 @@ it lists that yours lacks, and keep every outcome yours has that it lacks.
 
 ## 4. Pack the rows
 
-A row is one starting state and one trigger, at one level.
+A row is one starting state and one trigger, at one level. An `e2e` row is the exception: it is a flow.
 
 - **Put every outcome observable in that scene into the row.**
 - **Keep inputs as cases of one row.** A case changes one input value and nothing else.
 - **Open a new row** for a different actor, starting state, trigger or level.
-- **Gather the `e2e` outcomes along one journey into one row,** on the shortest path that
-  crosses them. Extend the existing `e2e` test where one drives that journey; the row's `Given`
-  names it.
+- **Write an `e2e` row as one long flow,** its steps numbered in `Given` and named as the page objects
+  the tests are built from (`tdd`'s `page-objects` reference). Extend the existing `e2e` flow where one
+  passes the same screens. A flow saves no design frame.
+- **List the sections under the last phase's `e2e` rows**, where the project has an e2e framework: one line per screen,
+  sheet or dialog, with the launch option or state it opens from and the frames it saves (`page-objects`,
+  *Sections*). Together they save **every built row of `## Design Frames`**: a sheet over a sheet, a viewer per picture
+  shape, a cleared chat and a waiting state included. A section is no scenario and gets no id. A screen with no quick way
+  in gets a step that adds the launch option.
+- **Put every `e2e` row in the last phase.** The flows are written and run once, when everything they
+  pass through exists; each earlier phase is proven by its `unit` and `integration` rows.
 - **Merge what an `e2e` or `qa-agent` row proves along its one path into one outcome,** worded
   from the actor's first action to the last result, carrying the sources of every outcome it
   merges.
@@ -139,6 +160,11 @@ files' `Expected` lines and in `## Acceptance` to match.
 ## 7. Check the set
 
 - **Every source has an outcome.**
+- **No two `e2e` rows share a run of steps** beyond opening the app, and none checks something a `unit`
+  or `integration` row could. Every flow a user can take through the feature is on one of them.
+- **Every built `## Design Frames` row is on one section line.** Go down the table one row at a
+  time; a project with no e2e framework skips this.
+- **Every `qa-agent` row is a `(design)` outcome or names in `Given` the real surroundings it needs.**
 - **Every outcome has one home and that home's type,** every `Expected` line opens with the id of
   an outcome whose home is that row, and the matrix is numbered in order. The planning stage's
   `done` checks all of these.
