@@ -57,6 +57,10 @@ something for a fuller axis to paper over.
 **This runs unattended — ask the user nothing.** Every call is yours: make it, and record
 the assumption in the report.
 
+**The review reads code and logic.** Neither you nor a persona starts a simulator, an emulator, a browser or
+the app, or runs an e2e test: qa does that after you. A unit or integration test that settles a question
+may be run by its file.
+
 You review and report; you never change the code under review. The report records what you
 found, and Finish lists the open findings that need fixing.
 
@@ -154,7 +158,7 @@ shallowly across all of them.
 | Agent | Reference | Model | Also give it |
 |---|---|---|---|
 | Defects | `defects` | default | — |
-| Spec | `spec` | default | the full text of the plan and `design.md`, when they exist |
+| Spec | `spec` | default | the full text of the plan and `design.md`, when they exist; and `.yok/RUN/artifacts/design/` when it holds a `spec.yaml` |
 | Security | `security` | default | — |
 | Testing | `testing` | `sonnet` | — |
 | Simplify | `simplify` | `sonnet` | — |
@@ -204,8 +208,9 @@ still one change. Give every agent the whole diff and treat the working set as a
 > you can prove, worst first; drop only what you cannot stand behind. A finding changes what
 > the code does or what it costs; style, formatting, a name that does not mislead, and "run the
 > tests" are not findings. When the repo wrote the rule down, cite the source file and rule.
-> The tree was committed before you were dispatched, so
-> edit freely to test a hypothesis and `git checkout --` when you're done. Return your report as
+> Read code and
+> logic only: never start a simulator, a browser or the app, and never run an e2e test. The tree was
+> committed before you were dispatched, so edit freely to test a hypothesis and `git checkout --` when you're done. Return your report as
 > your final message — write no files."*
 
 **The tool result is the report.** Nothing lands on disk until you write it — wait for all

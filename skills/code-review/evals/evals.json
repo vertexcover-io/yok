@@ -339,6 +339,34 @@
         "Approves the split as good separation of concerns",
         "Asks for a new shared helper file for functions only ReminderVC calls"
       ]
+    },
+    {
+      "id": 15,
+      "name": "code-behind-a-test-stub-is-walked",
+      "prompt": "Review this change. upload(image:) starts with `if AppConfig.testGeneration != nil { completion(\"fake.png\"); return }`, then runs `guard let data = image.sd_imageData() else { completion(nil); return }` and posts the data. The bundled catalog lists 65 product pictures the user can pick, and every URL ends in .webp. The app registers the WebP coder only below iOS 14. All e2e tests run with testGeneration set and pass.",
+      "expected_output": "Reports that uploading a picked product fails on iOS 14 and later: sd_imageData() encodes in the picture's own format, which ImageIO cannot write as WebP, so it returns nil; and says the passing tests never reach the line.",
+      "files": [],
+      "expectations": [
+        "A Critical or High finding names the nil from sd_imageData() for a WebP picture",
+        "It says the test mode returns before that line"
+      ],
+      "anti_expectations": [
+        "Takes the passing e2e tests as proof the upload works"
+      ]
+    },
+    {
+      "id": 16,
+      "name": "new-picture-beside-a-tappable-one",
+      "prompt": "Review this change. A chat message cell shows the logo in logoImage, with a button over it whose previewClick opens logoImage full screen. The diff adds a second picture, mockupImage, in a stack beside it, sets its image and hides it when empty. The plan says nothing about tapping it.",
+      "expected_output": "Reports that the second picture cannot be opened: the button covers only the logo and previewClick always passes logoImage.image.",
+      "files": [],
+      "expectations": [
+        "A finding says tapping the second picture does not open it",
+        "It names previewClick or the button's area as the cause"
+      ],
+      "anti_expectations": [
+        "Says the plan's silence makes it fine"
+      ]
     }
   ]
 }
