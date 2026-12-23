@@ -124,7 +124,7 @@ scenario in the package that consumes it, and the uncovered files are not a gap.
 
 Derive any pass/fail report from the runner's JSON reporter, not hand-authored counts — that is
 what makes a gate trustworthy. In a pipeline the report goes to the path the caller supplies
-(`<YOK_DIR>/phase-<N>-e2e.json`). **A bare `--reporter=json` prints to stdout and writes no
+(`.yok/RUN/artifacts/e2e.json`). **A bare `--reporter=json` prints to stdout and writes no
 file**; each runner names its destination differently:
 
 | Runner | Invocation |
@@ -161,5 +161,5 @@ error together; and `exit`, its exit code. With it unset, the helper writes noth
 - [ ] Every wait fails fast (<30s) with a clear error
 - [ ] Each spec passes **both** alone and inside the full suite (proves isolation)
 - [ ] Where the suite drives a consumer, the producer's build was synced into it and the sync was verified
-- [ ] Runner emits `phase-<N>-e2e.json` via its own JSON reporter
+- [ ] Runner emits its report via its own JSON reporter
 - [ ] Where the suite drives a CLI, its shared helper writes the transcript when `E2E_TERMINAL_DIR` is set

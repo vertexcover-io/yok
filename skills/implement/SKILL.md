@@ -79,7 +79,7 @@ The node's mode decides who builds each phase:
   phase still gets its sub-agent. No intermediate sub-agent sits between you and the phase
   sub-agents. Each phase sub-agent works in the same worktree. Give it: the paths to its
   phase file and `plan.md`, the worktree, the commands, and these parts of this skill:
-  section 2, "For each phase", "The E2E leg" and section 5. It returns `COMPLETED` or
+  section 2, "For each phase" and section 5; the last phase also gets "The e2e flows". It returns `COMPLETED` or
   `BLOCKED` and its commit SHA. You brief it, collect its result and write the report.
 - `mode: inline`, or run standalone: build every phase here, inline.
 
@@ -87,14 +87,20 @@ For each phase:
 
 - **Read the design first.** When a step names a frame or a `Spec: design/spec.md` part, open
   both before the step's first test and build to them; qa checks the running screen.
-- **Take the layout from `.yok/RUN/artifacts/constraints.yaml`** when the run has it: what each
-  element is attached to, what gives way, and how its pictures fit. Name each element as its key
-  there. The file is locked: build to it, and where a rule cannot hold, keep the rule and record why
-  under `## Guesses`.
+- **Build to the values in `.yok/RUN/artifacts/design/spec.yaml`** when the run has it. For each element id
+  a step's UI mapping names, take its layout, weight, colour, gradient and alignment from there, and build
+  every element the phase maps. `yok orchestrate skill run ticket-fetcher.spec expected
+  .yok/RUN/artifacts/design --part NAME` prints each value on each device. A value that differs between
+  devices is scaled: write the project's scaling expression, never one device's number. Where a value
+  cannot hold, keep the attachment and record why under `## Guesses`.
+- **Take each icon as plan.md's `## Icon Reuse` table calls it.**
 - **Build one behavior at a time** with `tdd`, at each scenario's assigned level.
 - **Count a scenario done** only when a test at its assigned level is green. Moving it to a
-  cheaper level is `BLOCKED`, not a pass.
-- **Test as you go:** affected tests and typecheck while iterating. Once the phase is built, run
+  cheaper level is `BLOCKED`, not a pass. An `e2e` row counts once section 4 has run it.
+- **Put logic where a test can call it.** What a screen selects, fills, enables or sends goes in code the
+  unit and component tests construct without the screen, as `tdd`'s *Three levels* says.
+- **Test as you go, without a simulator:** affected unit and integration tests and typecheck while
+  iterating. No phase starts a simulator, an emulator or a browser: the e2e flows are section 4's. Once the phase is built, run
   the tests it added or changed, then typecheck and lint: their files with the package's
   `test_file`, or, where a file also holds earlier phases' tests, the runner's own filter for
   this phase's tests alone. A phase never runs a package's `test_all`: section 4 runs it once,
@@ -110,51 +116,46 @@ For each phase:
 - **Commit the phase** with its `## Commit` message, staging only its changes. Commit without
   asking.
 
-### The E2E leg
+### The e2e flows
 
-`tdd` owns when an e2e test is required and what makes one hermetic. A phase also owes evidence:
+Read `tdd`'s `page-objects` reference first. The last phase writes the plan's `e2e` rows and sections, once everything
+they pass through exists, and does not run them:
 
-- **The report.** The runner writes its own JSON to `.yok/RUN/artifacts/phase-N-e2e.json`, from
-  the run of the phase's own e2e tests.
-  The flag each runner needs is in the `tdd` skill's `references/hermetic-e2e.md`. Nothing in
-  the file is hand-written.
-- **The flow is given.** The phase's `e2e` scenario rows are the spec; use it as written. Before
-  creating a spec file, grep the e2e directory for the surface and extend the spec that covers
-  it.
-- **A layout test for each screen of `constraints.yaml`**, when the config's environment has a
-  `layoutTests` command. In the e2e folder, write a test that goes to every state the file lists,
-  asserts something only that state shows (the tapped tile is selected, never just that the screen is
-  open), and then saves a screenshot and each element's position as the project's `layoutTests` command
-  expects. For a picture's states use fixed tall and wide test pictures, never ones from the network.
-  It holds no expected position: the assert stage compares them with the file. With no
-  `YOK_LAYOUT_OUT` set, as in a full e2e run, it saves nothing and still passes. Copy
-  `constraints.yaml` beside the tests, unchanged, and commit both. qa compares these screenshots with
-  the design, so show each state as its frame draws it: the same thing selected, typed or open.
-- **The environment is the first task, not a blocker.** Bring the stack up, and confirm the
-  behavior under test is switched on. Only when setup still cannot run is the phase `BLOCKED`.
-- **Skipping.** Only when the phase changes no behavior seen from outside: an internal
-  refactor, docs, config with no runtime effect. Write
-  `.yok/RUN/artifacts/phase-N-e2e-skipped.md` naming the reason.
+- **One test per row, one long flow**, built from pages and flows. Before creating a file, read what the
+  e2e folder has, and extend the flow that passes the same screens.
+- **The plan's sections**, one short test per screen, as `page-objects` says: each opens its screen the quickest way and
+  calls `capture(FRAME)` at every state a design frame draws, FRAME being the file name of its row in `## Design
+  Frames` without the extension. Every built row is saved by one. qa compares those pictures with the design. The long
+  flows save none.
+- **Compile them** with the project's build, so section 4 meets only failures of the flow.
+- **Skipping.** Only when the change alters no behavior seen from outside: an internal refactor, docs, config
+  with no runtime effect. Write `.yok/RUN/artifacts/e2e-skipped.md` naming the reason.
 
 ## 4. Check the whole change once
 
-One full run after the last phase proves the phases together. A full run per phase proves the
-early phases again each time, and on a slow suite that is most of the stage's time.
+When the last phase is committed, the stage itself, never a phase sub-agent, proves the phases together, in
+this order:
 
-When the last phase is committed, the stage itself, never a phase sub-agent, runs the `test_all`
-of every package the phases changed, its e2e tests included, with typecheck and lint. When all
-pass, or fail only where the baseline fails, go on to section 6.
+1. **Every unit and integration test**, with typecheck and lint, for each package the phases changed.
+2. **Every e2e flow of the change, once**, with the package's `e2e` command, on the environment's first device
+   only: qa covers the others. Bring the stack up first; that is the stage's first task and not a blocker.
+   The runner writes its own JSON to `.yok/RUN/artifacts/e2e.json`; `tdd`'s `hermetic-e2e` reference has the flag
+   each runner needs. Nothing in the file is hand-written.
+3. **Every section, once**, on the same device, with `YOK_SHOTS_OUT` set to a new folder and `YOK_SHOTS_FRAMES` to every
+   built frame. Look at each picture: one missing, or in another state than its frame draws, is a section to correct and
+   run again alone.
 
-Otherwise do one round of fixes, and only one:
+Failures the baseline has too are not yours. For the others, do one round of fixes, and only one:
 
-1. **Batch the failures.** Read every failure of that run before changing code: several often
-   share one cause. Fix them together, here or in one sub-agent given the whole list.
-2. **Rerun only what failed.** While fixing, run the failed tests alone, by `test_file` or the
-   runner's own filter for one test. Never run `test_all` to see whether one fix worked.
-3. **Sanity check.** When none of them fails, commit the batch with a `fix:` message naming what
-   broke, then run the full checks once more.
-4. **Stop there.** A failure in that second full run is not fixed here. It is blocked: section 5,
-   with each failing test's name and error as the evidence.
+1. **Batch the failures.** Read every failure before changing code: several often share one cause. Prove a
+   logic fault with a unit or component test, and fix them together.
+2. **Rerun only what failed**, by `test_file` or the runner's own filter for one test, until none of them
+   fails. Never rerun a test that passed to see whether one fix worked.
+3. **Sanity check, once.** With no failing test left, commit the batch with a `fix:` message naming what
+   broke, then run every unit and integration test, typecheck and lint once more. Run no e2e flow again but
+   the ones that failed.
+4. **Stop there.** A failure in that run is not fixed here. It is blocked: section 5, with each failing
+   test's name and error as the evidence.
 
 ## 5. When blocked
 
@@ -177,7 +178,7 @@ Load `writing-style`, then write `.yok/RUN/artifacts/implementation.md`:
 - each scenario id and the test that proves it
 - each check run, with pass and fail counts, and every justified skip; for section 4, the first
   full run's failures and the commit that fixed them
-- the E2E report or skip note per phase
+- the e2e report or the skip note, and the design frames the sections save
 - per phase, each spec.md rule its steps point at, with the test that covers it or `visual, for qa`
 - `## Guesses`: every guess the phases recorded, one line each, or `None` where every value had a
   source. qa checks each line on the built screen

@@ -3,7 +3,8 @@
 ## Contents
 
 - Unit tests: what to pick
-- Where unit tests run: inside the app or on their own
+- Where unit tests run: on the Mac or inside the app
+- Set up the package
 - E2e tests: what to pick
 - Set up the targets
 - Write the samples
@@ -23,23 +24,49 @@ target, so the choice binds new tests only.
 Quick and Nimble, or a snapshot library, are additions for a team that asks for them. Leave them out of
 the setup.
 
-## Where unit tests run: inside the app or on their own
+## Where unit tests run: on the Mac or inside the app
 
 Show the user this choice in step 3, with the costs measured or estimated for their app:
 
-| | Inside the app (hosted) | On their own (hostless) |
+| | On the Mac (a local Swift package) | Inside the app (hosted) |
 |---|---|---|
-| Reaches | every internal type and function, through `@testable import` | only files also added to the test target |
-| Starting a run | launches the app, with everything its `AppDelegate` starts | starts at once |
-| Live services | reached at launch, unless a switch turns them off | none |
-| Each new file to test | nothing to do | must be added to the test target, and may import Foundation only |
+| Runs with | `swift test`, no simulator | a simulator, and the app with everything its `AppDelegate` starts |
+| A run takes | about a second once built | a minute or more |
+| Reaches | the logic in the package: state, rules, formatting, requests | every internal type, through `@testable import` |
+| Live services | none | reached at launch, unless a switch turns them off |
+| What it asks | logic lives in the package and imports Foundation, never UIKit | nothing |
 
-- **Recommend hosted** for an app whose code sits in the app target, which is most apps. The script
-  below sets it up.
-- **Recommend hostless** when the app's logic already lives in a Swift package: test the package with a
-  test target of its own.
-- Offer hostless for new logic when the app reaches live services at launch with no switch, and the
-  user does not accept that traffic.
+- **Recommend the package**, beside the app target, for every app: what a screen selects, fills, enables and
+  sends is a plain type there, and the view controller draws it. Existing code stays where it is; new logic, and
+  logic a change touches, goes in the package.
+- **Offer hosted** only for code that must be tested and cannot leave the app target yet. Its command is kept apart
+  from `testAll`, since it starts a simulator.
+
+## Set up the package
+
+1. Create `Packages/APPCore` with this `Package.swift`, `Sources/APPCore` and `Tests/APPCoreTests`. The macOS
+   platform is what lets the tests run on the Mac:
+
+   ```swift
+   // swift-tools-version: 6.0
+   import PackageDescription
+
+   let package = Package(
+       name: "APPCore",
+       platforms: [.iOS(.v15), .macOS(.v13)],
+       products: [.library(name: "APPCore", targets: ["APPCore"])],
+       targets: [
+           .target(name: "APPCore"),
+           .testTarget(name: "APPCoreTests", dependencies: ["APPCore"]),
+       ]
+   )
+   ```
+
+   Set the iOS version to the app's own deployment target.
+2. Add it to the Xcode project as a local package, and its library to the app target.
+3. Command: `swift test --package-path Packages/APPCore`. One file adds `--filter 'TYPE/'`, TYPE being the file's
+   test type. **`swift test` exits 0 when nothing matches**, with the line `No matching test cases were run`: the
+   project's script fails the run when its output has that line.
 
 ## E2e tests: what to pick
 
@@ -90,7 +117,8 @@ tests are written with XCTest whichever unit framework was picked: Swift Testing
 
 ## Write the samples
 
-Unit, in the `APPTests` folder, with `module` from the report:
+Unit, in the package's `Tests/APPCoreTests`, or in the `APPTests` folder for a hosted target, with `module` from
+the report:
 
 ```swift
 import Testing
@@ -154,7 +182,14 @@ case "${1:-}" in
 esac
 ```
 
-- Unit: `scripts/test.sh test`. One file: `scripts/test.sh test {FILE}`. E2e: `scripts/test.sh e2e`.
+- Unit, with a package: its `swift test` command. Hosted: `scripts/test.sh test`, one file
+  `scripts/test.sh test {FILE}`. E2e: `scripts/test.sh e2e`.
+- **For qa, two more commands**: `e2e-build DEVICE` runs `xcodebuild build-for-testing`, and `e2e-run DEVICE` runs
+  `xcodebuild test-without-building` on that device, each with the flags above and its device in the
+  destination.
+- **A variable reaches a UI test only with the prefix `TEST_RUNNER_`**, which `xcodebuild` strips. `e2e-run`
+  exports `TEST_RUNNER_YOK_SHOTS_OUT="$YOK_SHOTS_OUT"` and `TEST_RUNNER_YOK_SHOTS_FRAMES="$YOK_SHOTS_FRAMES"`,
+  each only when it is set; without them `capture` saves nothing and no test fails.
 - **One file, one type of the same name.** The one-file command selects tests by type name.
 - The deadline covers the build too. Set `DEADLINE_SECONDS` to about three times a run that starts from
   a clean build, and set the package's `timeoutSeconds` above it.

@@ -24,6 +24,7 @@ TDD governs the *order* you write in; `code-quality` governs *what you write*.
 - `references/testing.md` — what a good test is. The standard for every test you write here.
 - `references/anti-patterns.md` — mock and assertion failures to avoid
 - `references/integration-e2e.md` — when unit tests aren't enough, and how to write the rest
+- `references/page-objects.md` — how e2e tests are built from pages and flows, for tests and qa alike
 - `references/hermetic-e2e.md` — e2e suites that provision themselves and fail fast
 
 Dispatched by orchestrate? `implement` owns the pipeline side: phase inputs, the E2E report
@@ -85,7 +86,10 @@ no refactoring other code, no anticipating future needs.
 writing the implementation — don't guess signatures from memory.
 
 Re-run the affected test file and confirm it passes. Run the full suite — the package's `test_all` —
-**once**, only when the task's behaviors are all green, not after every iteration. Inside the
+**once**, only when the task's behaviors are all green, not after every iteration.
+
+**Once a run has shown which tests fail, run only those** until none of them fails. A test that passed is
+not run again to see whether another one is fixed. Then run the full suite once, as the sanity check. Inside the
 implement or fix stage, that stage's skill says when: once for the whole change, never once per
 phase or per item.
 
@@ -139,17 +143,30 @@ in small steps keeping them green, then replace them with proper behavior tests
 (`references/testing.md`, "Assess testability"). If refactoring reveals a missing behavior
 test: stop, RED, GREEN, resume.
 
-## E2E
+## Three levels
 
-Any change with an externally-observable effect — UI, API, CLI, job, consumer — gets an e2e
-test exercising that effect end-to-end (real services, no mocks at the boundary), and
-**authored ≠ run**: a spec file that never executed green does not count as done. If you cannot
-run it, the work is blocked — say so plainly; never silently downgrade the scenario to a unit
-test to claim completion.
+| Level | Proves | Runs |
+|---|---|---|
+| **unit** | one function or component, alone | in seconds, as plain asserts in code |
+| **integration / component** | several real pieces of one process together: a screen's state with its store, a component with its children | in seconds, as plain asserts in code |
+| **e2e** | a whole user flow through the running app | slowly, so few of them, and seldom |
 
-The suite must be hermetic (`references/hermetic-e2e.md`). Code that ships as an artifact another
-program consumes proves its e2e leg in that consumer — and a consumer loads its *installed* copy,
-so sync your build in first or the run proves nothing (same file, *Testing through a consumer*).
+**Logic is proven at the first two.** What a tap selects, fills, clears, enables or sends is logic. Neither
+level ever starts a simulator, an emulator, a browser window or a server. When the logic can only be reached
+through a screen, move it into code a test can construct (a state type, a reducer, a view model) and test that.
+On a platform whose UI classes need a simulator, that code imports none of them and its tests run on the
+development machine itself.
+
+**E2e proves that flows work.** Read `references/page-objects.md` before writing one: tests are long flows
+built from page objects, and together they cover every flow a user can take. The suite must be hermetic
+(`references/hermetic-e2e.md`). Code that ships as an artifact another program consumes proves its e2e leg in
+that consumer, which loads its *installed* copy, so sync your build in first (same file, *Testing through a
+consumer*).
+
+**E2e tests run at two points only**: once at the end of implement, and in qa. While building, fixing or
+reviewing, run unit and integration tests. **Authored is not run**: an e2e test that never passed does not
+count as done, and when it cannot run at its point the work is blocked. Never downgrade a flow to a unit test
+to claim completion.
 
 ## Test Budget
 

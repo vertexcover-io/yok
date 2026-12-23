@@ -141,14 +141,15 @@ Follow the guide's setup section for the choice. In every stack:
 - Install with the project's own package manager, as development dependencies, so its lock file
   changes with them.
 - Put unit and e2e tests where one command runs each kind alone. The unit command never starts the
-  app's servers, a browser or a UI test.
+  app's servers, a browser, a simulator or emulator, or a UI test.
 - An e2e command starts what it needs, on a free port where it uses one, waits with a deadline that
   fails with a clear message, and stops what it started.
 - Both commands exit with an error when they ran no tests.
 - Write one sample test per kind:
   - Unit: a small pure function the product uses, checked through its result. Where the setup
     includes a component library, one component instead, so the sample proves the whole setup.
-  - E2e: the first thing a user sees or does, with no account and no purchase, started from the
+  - E2e: built as the `tdd` skill's `page-objects` reference lays the folder out, with a page, a flow and
+    `support/capture`. The sample does the first thing a user sees or does, with no account and no purchase, started from the
     saved state step 1 found a reset for.
 - Cover the new tests and config files with the project's typecheck, where it has one.
 - Ignore the reports and caches the tools write, in `.gitignore`.
@@ -194,6 +195,8 @@ When CONFIG exists, set for each package, keeping its other values. Under the pa
 - `testFile`: the one-file command, with `{FILE}` where the path goes. It takes a unit test file;
   where one command can tell the kinds apart by the file's folder, it takes an e2e file too.
 - `e2e`: the e2e command. `null` where the package has no e2e tests.
+- In the entry of `environments` that starts the app, when it has one: `e2eShots`, the command that runs every
+  e2e test on `{DEVICE}`, and `e2eBuild`, which builds them once first, so qa runs the devices together.
 - `bootstrap`: one command; extend it with each download a fresh checkout needs, such as
   Playwright's browser.
 

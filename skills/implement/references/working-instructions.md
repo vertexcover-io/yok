@@ -20,6 +20,11 @@ A run that can say nothing new is not made:
 - **Smallest run that answers the question.** One test while writing it, its file once it
   passes, the failed tests while fixing a failure. `test_all` runs where the stage's skill says,
   and nowhere else.
+- **Once the failing tests are known, only those run** until none of them fails. Then the full unit and
+  integration suite runs once, as the sanity check.
+- **Never a simulator to check a small thing.** E2e tests run where the stage's skill says, and nowhere
+  else; the fix and code-review stages never run them. `test_all` that also runs e2e tests is replaced by the
+  unit and integration test files.
 - **Never the same run twice.** A command that passed on this `HEAD`, with no file changed since,
   is not run again: reuse its result, this stage's or an earlier stage's when its artifact names
   the same `HEAD`.
