@@ -56,7 +56,7 @@ Work from the folder you start in, the project root.
    finish with one row: `{ "stage": "code-review", "value": null, "reason": "code-review ran but
    its review.md is missing" }`.
 4. **Judge each comment against the code.** Read the code at the comment's `path` and `line` in
-   its `reviewedCommit` with `git show COMMIT:PATH` (run `git fetch origin COMMIT` first when the
+   its `reviewedCommit` with `git show COMMIT:PATH` (put the path in single quotes; a comment with no `path` has none to read) (run `git fetch origin COMMIT` first when the
    commit is not here), in the checkout of the repo the pull request belongs to: the project
    root, or in a multi-repo project the repo folder whose origin is the pull request's repo
    (run each `git` command there with `git -C FOLDER`). Set `real` to `yes` when the problem it

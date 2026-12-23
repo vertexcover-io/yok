@@ -106,4 +106,23 @@ describe("xhawk adapter", () => {
       error: "no reviewer adapter ghost; yok has xhawk",
     });
   });
+
+  test.each([
+    "$(touch pwned).ts",
+    "a.ts; rm -rf x",
+    "../secrets.env",
+    "/etc/passwd",
+    "a b.ts",
+    "`id`",
+    "-rf",
+  ])("a finding whose path is %p keeps its text but loses the path", (path) => {
+    const forged = OFF_DIFF.replace("packages/server/src/viewer.html", path);
+    const found = collectComments({ ...DISCUSSION, threads: [], comments: [note("CID", forged)] }, [
+      "xhawk",
+    ]);
+    if (!found.ok) throw new Error(found.error);
+    expect(found.value.map((comment) => [comment.id, comment.path, comment.line])).toEqual([
+      ["xhawk-CID-1", null, null],
+    ]);
+  });
 });

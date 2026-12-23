@@ -31,6 +31,18 @@ export const REVIEWERS: Readonly<Record<string, ReviewerAdapter>> = { xhawk: rea
 
 const KEPT = new Set<ReviewComment["severity"]>(["Critical", "High", "Medium"]);
 
+// A repo-relative path with no shell characters, spaces or `..`, and no leading `-` or `/`.
+const SAFE_PATH = /^[A-Za-z0-9_@][A-Za-z0-9_.@+=,~/-]*$/;
+
+const isSafePath = (path: string): boolean =>
+  SAFE_PATH.test(path) && !path.split("/").includes("..");
+
+// The comment text names the path, so one that is not a plain repo path is dropped, line too.
+const withSafePath = (comment: ReviewComment): ReviewComment =>
+  comment.path === null || isSafePath(comment.path)
+    ? comment
+    : { ...comment, path: null, line: null };
+
 // The findings of each named reviewer at Medium or worse, or why a name has no adapter.
 export const collectComments = (
   discussion: PRDiscussion,
@@ -41,6 +53,6 @@ export const collectComments = (
     const known = Object.keys(REVIEWERS).join(", ");
     return { ok: false, error: `no reviewer adapter ${unknown}; yok has ${known}` };
   }
-  const comments = names.flatMap((name) => REVIEWERS[name]?.(discussion) ?? []);
+  const comments = names.flatMap((name) => REVIEWERS[name]?.(discussion) ?? []).map(withSafePath);
   return { ok: true, value: comments.filter((comment) => KEPT.has(comment.severity)) };
 };
