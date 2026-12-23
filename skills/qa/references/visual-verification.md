@@ -101,8 +101,11 @@ screenshot there, so no agent drives to those frames. Run, in the background, si
 its tests:
 
 ```bash
-yok orchestrate skill run qa.layout-shots --run RUN --name qa-ROUND --environment ENVIRONMENT
+yok orchestrate skill run qa.layout-shots --run RUN --round ROUND --environment ENVIRONMENT
 ```
+
+It keeps what it prints in `artifacts/layout/qa-ROUND/shots.json`. From round 2 on, add the flags *Later rounds*
+gives.
 
 It takes the shots assert made while the app's commit is still the one assert measured, and otherwise runs the
 tests again on the devices, so nothing else may use them meanwhile. It writes each shot, its pair and its
@@ -281,8 +284,25 @@ each frame not reached on some device into one `gaps[]` entry with the frame as 
 
 ## Later rounds
 
-**The layout tests shoot again first**, and a frame counts as unchanged on a device where its `changed` is false.
-**Every saved route is replayed on its device**, by the capture runners, with no driving unless a step fails. A
+**Only two kinds of screen are checked again, each on every device**: the ones that failed, and the ones a fix
+might have changed. Never the failed device alone: a fix judged on one device is tuned to it, and breaks another
+unseen. A rule broken on any device is a bug.
+
+- **Failed** the script finds itself: a screen that draws a frame with a bug or not reached in the last round's
+  `design-check.json`, on any device, and a screen with a rule in the last round's `broken`.
+- **Might have changed** you name. Read everything the last fix round changed: `git diff PARENT..HEAD`, where
+  PARENT is the parent of the first commit its `fixes/qa-ROUND.json` lists, so a revert it made is in the diff
+  too. Name each screen, as `constraints.yaml` or the plan's frame table names it, that shows anything the diff
+  touches: its own view, a component, style, token, asset or text it uses, or the data it draws. Add one
+  `--changed SCREEN` for each. Where the diff touches something every screen shares, or you cannot tell which
+  screens show it, pass `--all` instead: every screen is measured. A fix round that closed nothing changed none.
+
+**Run the layout tests first**, with `--round ROUND` and those flags. They narrow only while `design-check.json` is
+still the last round's, so start them before the triage runner replaces it; after that they measure every screen.
+Every frame of a screen left out is printed with `changed` false and keeps its earlier shot. Only a rule in this
+round's `broken` goes into the new `layout`.
+**The saved route of each frame in `left` is replayed on its device**, by the capture runners, with no driving unless
+a step fails; a frame the script printed as a shot is not replayed. A
 runner that finds the previous round's `DEVICE/FRAME.capture.json` compares the new screenshot's hash with its
 `sha256`. **A frame keeps its earlier review only when every device's hash is the same**, and was reached on the
 same devices: no reviewer is started, and the round's `design-check.json` marks the frame's entry on every device

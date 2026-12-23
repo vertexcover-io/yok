@@ -235,9 +235,10 @@ gains a line each time it gains a recording.
    of its verdict.
 
 A scenario in the set is driven again in every one of its recordings. Every other scenario stands on its
-ledger line, whatever changed: the design check replays every frame on every round (Step 2b), so a screen a
-fix moved is caught there. An `INVALID` scenario stays out of the set. **Then clear the old evidence of every
-scenario in the set**, as *Reading the ledger on a later round* says.
+ledger line, whatever changed. From round 2 on the design check covers the screens that failed and the ones
+a fix might have changed (Step 2b), each on every device, so a screen a fix moved is caught there. An
+`INVALID` scenario stays out of the set. **Then clear the old evidence of every scenario in the set**, as
+*Reading the ledger on a later round* says.
 
 **Done when:**
 
@@ -390,7 +391,8 @@ start runners, hand them their rows, merge their results and derive what follows
 no difference yourself.
 
 1. **Shoot with the layout tests first**, once the flows are filmed and the devices or browser sessions are free,
-   as the reference's *Shots from the layout tests* says. Then start capture runners for the frames it left, and
+   as the reference's *Shots from the layout tests* says; from round 2 on, first name the screens the fixes
+   might have changed, as its *Later rounds* says. Then start capture runners for the frames it left, and
    none when it left none, as *Capture runners* says. Go on with Steps 3 and 4 while they run.
 2. **Start one fresh reviewer per frame once it has a result on every device**, given every device's pair at
    once so it judges the devices together, as *Review runners* says. On a later round a frame keeps its earlier
@@ -493,6 +495,27 @@ not, for *The Return*. Every scenario this step added is written up and appended
   settled `origin`;
 - every `NOT VERIFIED` names the line, condition or absent datum that blocks it;
 - the closing sentence is written.
+
+## Step 5b — The Full e2e Suite, Once
+
+The fix stage runs only the e2e tests its fixes affect, so this is the one check that no fix broke
+something elsewhere. **Run it when this round has found no bug, or is the last round.** A round with a bug
+and rounds left skips it: the next fix would make it stale.
+
+1. **Run the whole e2e suite once**, as a baseline of the finished change: every e2e test of every package
+   the change touches, by the package's own e2e command, or its `test_all` kept to the files its `testTypes`
+   marks `e2e`. Skip no file for having passed earlier in the run: nothing records what passed on which
+   commit. Leave out only the layout tests, where the runner can: the assert stage and Step 2b run those.
+   Run it in the background and wait for it.
+2. **Compare the result with the run's `baseline.json`**, which holds the output of the same tests before
+   the change. A test that fails now and failed there is not this change's: note it in `extra[]`. With no
+   baseline, every failure counts.
+3. **Give every other failed test a bug.** It joins the scenario whose behaviour it covers, or one of its
+   own, as Step 4 says, and its `trigger` is the steps the test ran. A test that fails and then passes alone,
+   with no change, is a note in `extra[]`.
+
+**Done when** the whole e2e suite has run on the current commit and every test that fails has its bug or
+was failing in the baseline; or the round has a bug and rounds left.
 
 ## Step 6 — Derive the Verdict, Then Complete the Videos
 
