@@ -629,6 +629,16 @@ describe("endedTodayOrYesterday", () => {
   );
 });
 
+describe("endedTodayOrYesterday across a spring-forward day", () => {
+  test("SC9839: at a slot just after midnight on the day after the clocks went forward, yesterday is the 14th", () => {
+    const slot = new Date("2027-03-15T04:30:00.000Z"); // 00:30 on the 15th in New York
+    const onThe14th = "2027-03-14T16:00:00.000Z"; // noon on the 14th
+    const onThe13th = "2027-03-13T16:00:00.000Z";
+    expect(endedTodayOrYesterday(onThe14th, slot, "America/New_York")).toBe(true);
+    expect(endedTodayOrYesterday(onThe13th, slot, "America/New_York")).toBe(false);
+  });
+});
+
 type Said = Readonly<{
   author: string;
   byYok?: boolean;

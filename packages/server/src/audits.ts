@@ -232,12 +232,15 @@ const dayIn = (at: Date, timezone: string): string =>
     day: "2-digit",
   }).format(at);
 
+// The calendar day before DAY (YYYY-MM-DD).
+const dayBefore = (day: string): string =>
+  new Date(Date.parse(`${day}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10);
+
 // True when ENDED_AT falls on SLOT's day or the day before, in TIMEZONE.
 export const endedTodayOrYesterday = (endedAt: string, slot: Date, timezone: string): boolean => {
   const ended = dayIn(new Date(endedAt), timezone);
-  return (
-    ended === dayIn(slot, timezone) || ended === dayIn(new Date(slot.getTime() - DAY_MS), timezone)
-  );
+  const today = dayIn(slot, timezone);
+  return ended === today || ended === dayBefore(today);
 };
 
 // When the run passed or failed, if that was on the slot's day or the day before; else null.
