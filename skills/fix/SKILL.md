@@ -127,8 +127,9 @@ sub-agents below start from here, since a sub-agent cannot start one.
   beside the tests, or what the layout test records; for a state the test did not reach, fix the
   screen or the test's steps to it. Build the relation the `hint` names so it holds on every device.
   Run the environment's `layoutTestsBuild` command when it has one, then its `layoutTests` command,
-  with `YOK_LAYOUT_OUT` set to a scratch folder, on one device the `trigger` names, and close the item
-  when the positions there satisfy the rule; assert or qa then measures every device. A rule that
+  with `YOK_LAYOUT_OUT` set to a scratch folder, on every device the environment lists, never on one
+  alone: a fix measured on one device is tuned to it. Close the item when the positions satisfy the
+  rule on every device; assert or qa then measures the screen on every device again. A rule that
   contradicts its frame is `left`, with what the frame shows as the reason.
 - **Leave, don't force.** Mark an item `left`, with the reason, when you cannot reproduce it,
   when the fix grows past what its `size` says (a `small` that needs a second place or a new
@@ -139,8 +140,17 @@ sub-agents below start from here, since a sub-agent cannot start one.
 ## 3. Check the whole change
 
 Until every item is closed or left, run only each item's own tests and the ones its change
-affects, as step 2 says. Then run the full tests, typecheck and lint, once. For each failure the
-baseline (step 1) did not have, find the item whose commit caused it:
+affects, as step 2 says. Then run the checks below, once.
+
+- **When qa runs later in this run** (`.yok/RUN/workflow.yaml` has a `stage: qa` node): the full unit
+  tests, typecheck and lint, and only the e2e test files the fixes change or whose screens or flows they
+  touch. Never the full e2e suite: qa runs it once, after the last fix. When the fixes changed only
+  tests or test setup, the e2e files are the ones that use it. Where `test_all` also runs the e2e tests,
+  run the unit test files by `test_file` instead.
+- **Otherwise** (the `quick` workflow, or standalone): the full tests, typecheck and lint, since no
+  later stage runs them.
+
+For each failure the baseline (step 1) did not have, find the item whose commit caused it:
 
 - If the failing test was checking the bug that item fixed, update the test.
 - Otherwise, revert that item's commits and mark it `left` with the failure. A revert that
@@ -148,9 +158,9 @@ baseline (step 1) did not have, find the item whose commit caused it:
   review again.
 
 Work that run's failures as one batch, rerunning only the tests that failed, never the full
-suite. When none of them fails, run the full checks once more as the sanity check; a new failure
-in it goes through the same loop. When the checks match the baseline, push, as the working
-instructions say: in a run only.
+suite. When none of them fails, run the same checks once more as the sanity check, and only when code
+changed since they last ran; a new failure in it goes through the same loop. When the checks match
+the baseline, push, as the working instructions say: in a run only.
 
 ## 4. Record the result and finish
 
