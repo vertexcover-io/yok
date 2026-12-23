@@ -143,11 +143,80 @@ describe("checkSpecFolder", () => {
     expect(await checkSpecFolder(other)).toEqual([]);
   });
 
+  test("a text style is matched on its family, line height, letter spacing and case, a percentage read as points", async () => {
+    const style = "{ fontFamily: Inter, fontWeight: 600, fontSize: 23 }";
+    const spec = SPEC.replace(
+      `title: ${style}`,
+      [
+        `title: ${style}`,
+        "    loose: { fontFamily: inter, fontWeight: 500, fontSize: 15, lineHeight: 24, letterSpacing: 0.1, textCase: upper }",
+        "    tight: { fontFamily: Inter, fontWeight: 600, fontSize: 14, lineHeight: 14.8 }",
+      ].join("\n"),
+    );
+    expect(spec).not.toBe(SPEC);
+    const segment = (fields: object) => ({
+      fills: [{ type: "SOLID", color: "#FFFFFF" }],
+      segments: [{ fontFamily: "Inter", ...fields }],
+    });
+    const auto = { unit: "AUTO" };
+    const none = { unit: "PERCENT", value: 0 };
+    const layers = [
+      segment({
+        fontSize: 23,
+        fontWeight: 600,
+        lineHeight: auto,
+        letterSpacing: none,
+        textCase: "ORIGINAL",
+      }),
+      segment({
+        fontSize: 15,
+        fontWeight: 500,
+        lineHeight: { unit: "PERCENT", value: 160 },
+        letterSpacing: { unit: "PIXELS", value: 0.1 },
+        textCase: "UPPER",
+      }),
+      segment({
+        fontSize: 14,
+        fontWeight: 600,
+        lineHeight: { unit: "PERCENT", value: 105.69 },
+        letterSpacing: none,
+      }),
+    ];
+    const problems = await checkSpecFolder(setup(spec, { children: layers }));
+    expect(problems.filter((line) => line.includes("typography"))).toEqual([]);
+  });
+
   test.each([
     [
       "a font size",
       { segments: [{ fontSize: 14, fontWeight: 400 }] },
       "no typography at 14 pt, weight 400",
+    ],
+    [
+      "a font family",
+      { segments: [{ fontSize: 23, fontWeight: 600, fontFamily: "Roboto" }] },
+      "no typography at Roboto 23 pt, weight 600",
+    ],
+    [
+      "a line height",
+      {
+        segments: [{ fontSize: 23, fontWeight: 600, lineHeight: { unit: "PERCENT", value: 160 } }],
+      },
+      "no typography at 23 pt, weight 600, line height 36.8",
+    ],
+    [
+      "a letter spacing",
+      {
+        segments: [
+          { fontSize: 23, fontWeight: 600, letterSpacing: { unit: "PIXELS", value: 0.1 } },
+        ],
+      },
+      "no typography at 23 pt, weight 600, letter spacing 0.1",
+    ],
+    [
+      "a text case",
+      { segments: [{ fontSize: 23, fontWeight: 600, textCase: "UPPER" }] },
+      "no typography at 23 pt, weight 600, upper case",
     ],
     ["an icon", { svg: "icons/7-7.svg" }, "no assets entry for 7-7.svg"],
     ["an image", { fills: [{ type: "IMAGE", imageHash: "abc" }] }, "no assets entry for abc"],

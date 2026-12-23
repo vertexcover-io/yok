@@ -26,7 +26,10 @@ other the design needs. The rest of the file points to one with `$GROUP.NAME`.
 - **Colour:** `"#RRGGBB"`, or `{ hex, alpha }` when translucent.
 - **Gradient:** `{ type, colors, locations, startPoint, endPoint }`, each colour as above.
 - **Type style:** `{ fontFamily, fontWeight, fontSize, lineHeight }`, and `letterSpacing` and `textCase` when set.
-  `fontWeight` is a number.
+  `fontFamily` is the family Figma draws and `fontWeight` a number. `lineHeight` is in points, or `auto`;
+  `letterSpacing` is in points. Where Figma gives either as a percentage, write that share of the font size:
+  160% of 15 is `24`. `textCase` is `upper`, `lower`, `title` or `smallcaps`. `check` compares all six with every
+  text style the export draws, so two texts that differ in any one are two entries.
 - **Shadow:** `{ color, opacity, offset: { width, height }, radius }`.
 
 ## assets

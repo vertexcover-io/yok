@@ -212,19 +212,29 @@ const PaintSchema = z.looseObject({
   stops: z.array(z.looseObject({ color: z.string() })).optional(),
 });
 type Fields = Readonly<Record<string, unknown>>;
+// A run of text in one style. Figma writes a line height or a letter spacing with its unit.
+const MeasureSchema = z.looseObject({ unit: z.string(), value: z.number().optional() });
+const SegmentSchema = z.looseObject({
+  fontSize: z.number(),
+  fontWeight: z.number(),
+  fontFamily: z.string().optional(),
+  lineHeight: MeasureSchema.optional(),
+  letterSpacing: MeasureSchema.optional(),
+  textCase: z.string().optional(),
+});
 type Node = Readonly<{
   id?: string | undefined;
   name?: string | undefined;
   visible?: boolean | undefined;
   fills?: readonly z.infer<typeof PaintSchema>[] | undefined;
   strokes?: readonly z.infer<typeof PaintSchema>[] | undefined;
-  segments?: readonly Readonly<{ fontSize: number; fontWeight: number }>[] | undefined;
+  segments?: readonly z.infer<typeof SegmentSchema>[] | undefined;
   svg?: string | undefined;
   componentId?: string | undefined;
   overrides?: readonly Readonly<{ id: string; fields: Fields }>[] | undefined;
   children?: readonly Node[] | undefined;
 }>;
-const SegmentsSchema = z.array(z.looseObject({ fontSize: z.number(), fontWeight: z.number() }));
+const SegmentsSchema = z.array(SegmentSchema);
 const NodeSchema: z.ZodType<Node> = z.lazy(() =>
   z.looseObject({
     id: z.string().optional(),
@@ -347,10 +357,107 @@ const gradientKey = (colours: readonly string[]): string =>
 const paintsOf = ({ fills = [], strokes = [] }: Node) =>
   [...fills, ...strokes].filter(({ visible }) => visible !== false);
 
+// A text style as both sides are compared: sizes in points, and a field the export does not state
+// left undefined, so it is not compared.
+type TextStyle = Readonly<{
+  size: number;
+  weight: number;
+  family?: string | undefined;
+  lineHeight?: number | "auto" | undefined;
+  letterSpacing?: number | undefined;
+  textCase?: string | undefined;
+}>;
+
+const toPoints = (value: number): number => Math.round(value * 100) / 100;
+
+// upper, lower, title or smallcaps, and nothing for text left as typed.
+const caseOf = (written: string | undefined): string => {
+  const name = (written ?? "").toLowerCase().replaceAll(/[^a-z]|case$|forced$/g, "");
+  return name === "original" || name === "none" ? "" : name;
+};
+
+// A Figma measure in points: a percentage is that share of the font size.
+const measureOf = (
+  measure: z.infer<typeof MeasureSchema> | undefined,
+  size: number,
+): number | "auto" | undefined => {
+  if (measure === undefined) return undefined;
+  if (measure.unit === "AUTO" || measure.value === undefined) return "auto";
+  return toPoints(measure.unit === "PERCENT" ? (size * measure.value) / 100 : measure.value);
+};
+
+const drawnStyle = (segment: z.infer<typeof SegmentSchema>): TextStyle => {
+  const spacing = measureOf(segment.letterSpacing, segment.fontSize);
+  return {
+    size: segment.fontSize,
+    weight: segment.fontWeight,
+    family: segment.fontFamily,
+    lineHeight: measureOf(segment.lineHeight, segment.fontSize),
+    letterSpacing: spacing === "auto" ? 0 : spacing,
+    textCase: segment.textCase === undefined ? undefined : caseOf(segment.textCase),
+  };
+};
+
+const TypeStyleSchema = z.looseObject({
+  fontSize: z.number(),
+  fontWeight: z.number(),
+  fontFamily: z.string().optional(),
+  lineHeight: z.union([z.number(), z.string()]).optional(),
+  letterSpacing: z.number().optional(),
+  textCase: z.string().optional(),
+});
+
+// A typography entry, with what it leaves out read as Figma's default: an automatic line height,
+// no letter spacing, and text as typed.
+const writtenStyle = (value: unknown): TextStyle | undefined => {
+  const style = TypeStyleSchema.safeParse(value).data;
+  if (style === undefined) return undefined;
+  const { lineHeight = "auto" } = style;
+  return {
+    size: style.fontSize,
+    weight: style.fontWeight,
+    family: style.fontFamily,
+    lineHeight: typeof lineHeight === "number" ? lineHeight : "auto",
+    letterSpacing: style.letterSpacing ?? 0,
+    textCase: caseOf(style.textCase),
+  };
+};
+
+// Two measures a reader of the spec would call the same: a percentage rarely comes out whole.
+const near = (a: number | "auto" | undefined, b: number | "auto" | undefined): boolean =>
+  typeof a === "number" && typeof b === "number" ? Math.abs(a - b) <= 0.05 : a === b;
+
+// Whether the entry is the style the export draws, on every field the export states.
+const isStyle = (drawn: TextStyle, written: TextStyle): boolean =>
+  drawn.size === written.size &&
+  drawn.weight === written.weight &&
+  (drawn.family === undefined ||
+    drawn.family.trim().toLowerCase() === written.family?.trim().toLowerCase()) &&
+  (drawn.lineHeight === undefined || near(drawn.lineHeight, written.lineHeight)) &&
+  (drawn.letterSpacing === undefined || near(drawn.letterSpacing, written.letterSpacing)) &&
+  (drawn.textCase === undefined || drawn.textCase === written.textCase);
+
+// The style as the spec writes it, so the line says what the missing entry holds.
+const describeStyle = ({
+  family,
+  size,
+  weight,
+  lineHeight,
+  letterSpacing,
+  textCase,
+}: TextStyle): string =>
+  [
+    `${family === undefined ? "" : `${family} `}${size} pt, weight ${weight}`,
+    ...(lineHeight === undefined ? [] : [`line height ${lineHeight}`]),
+    ...(letterSpacing ? [`letter spacing ${letterSpacing}`] : []),
+    ...(textCase ? [`${textCase} case`] : []),
+  ].join(", ");
+
 type Drawn = Readonly<{
   gradients: ReadonlySet<string>;
   colours: ReadonlySet<string>;
-  fonts: ReadonlySet<string>;
+  // each style once, by its description
+  fonts: ReadonlyMap<string, TextStyle>;
   files: ReadonlySet<string>;
 }>;
 
@@ -361,10 +468,10 @@ const drawnIn = (layers: readonly Node[]): Drawn => {
       paints.flatMap(({ stops }) => (stops ? [gradientKey(stops.map(({ color }) => color))] : [])),
     ),
     colours: new Set(paints.flatMap(({ color }) => (color ? [color.toUpperCase()] : []))),
-    fonts: new Set(
-      layers.flatMap(({ segments = [] }) =>
-        segments.map(({ fontSize, fontWeight }) => `${fontSize} pt, weight ${fontWeight}`),
-      ),
+    fonts: new Map(
+      layers
+        .flatMap(({ segments = [] }) => segments.map(drawnStyle))
+        .map((style) => [describeStyle(style), style]),
     ),
     files: new Set([
       ...layers.flatMap(({ svg }) => (svg ? [basename(svg)] : [])),
@@ -435,14 +542,7 @@ const coverageProblems = async (spec: Spec, dir: string): Promise<readonly strin
     gradientKey(coloursIn(value)),
   );
   const colours = new Set(coloursIn(spec));
-  const fonts = new Set(
-    Object.values(typography).map((value) => {
-      const style = z
-        .looseObject({ fontSize: z.number(), fontWeight: z.number() })
-        .safeParse(value);
-      return style.success ? `${style.data.fontSize} pt, weight ${style.data.fontWeight}` : "";
-    }),
-  );
+  const fonts = Object.values(typography).flatMap((value) => writtenStyle(value) ?? []);
   const files = strings(spec.assets).map((file) => basename(file));
   const perScreen = manifest.screens.map(async ({ id, name, nodes }): Promise<readonly Gap[]> => {
     if (leftOut.has(id)) return [];
@@ -459,7 +559,9 @@ const coverageProblems = async (spec: Spec, dir: string): Promise<readonly strin
         .filter((key) => !isUsed(key))
         .map((key) => `no element of ${home.name} uses a gradient of ${key}`),
       ...[...drawn.colours].filter((c) => !colours.has(c)).map((c) => `no colour ${c}`),
-      ...[...drawn.fonts].filter((f) => !fonts.has(f)).map((f) => `no typography at ${f}`),
+      ...[...drawn.fonts]
+        .filter(([, style]) => !fonts.some((written) => isStyle(style, written)))
+        .map(([described]) => `no typography at ${described}`),
       ...[...drawn.files].filter((f) => !isListed(f)).map((f) => `no assets entry for ${f}`),
     ].map((what) => ({ what, screen }));
   });
