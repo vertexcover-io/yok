@@ -33,6 +33,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "ApiErrorWaitingEvent",
   "ArtifactRefSchema",
   "AskedQuestionSchema",
+  "AuditCronTriggerBlockSchema",
   "AuditSchema",
   "BlockerSchema",
   "CheckStatusSchema",

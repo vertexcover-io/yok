@@ -10,13 +10,23 @@ import m0003 from "./migrations/0003_comment_places.sql" with { type: "text" };
 import m0004 from "./migrations/0004_artifact_metadata.sql" with { type: "text" };
 import m0005 from "./migrations/0005_audit_metrics_v2.sql" with { type: "text" };
 import m0006 from "./migrations/0006_run_end_triggers.sql" with { type: "text" };
+import m0007 from "./migrations/0007_audit_cron_triggers.sql" with { type: "text" };
 import s0000 from "./sessions-migrations/0000_session_logs.sql" with { type: "text" };
 import s0001 from "./sessions-migrations/0001_session_revision.sql" with { type: "text" };
 
 export const MIN_SQLITE = "3.38.0";
 
 // Every file drizzle-kit wrote to migrations/, in its number order; a test checks none is missing.
-export const MIGRATIONS: readonly string[] = [m0000, m0001, m0002, m0003, m0004, m0005, m0006];
+export const MIGRATIONS: readonly string[] = [
+  m0000,
+  m0001,
+  m0002,
+  m0003,
+  m0004,
+  m0005,
+  m0006,
+  m0007,
+];
 
 // The same for sessions.db, from sessions-migrations/.
 export const SESSION_MIGRATIONS: readonly string[] = [s0000, s0001];

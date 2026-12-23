@@ -602,3 +602,26 @@ describe("locateWorkflow", () => {
     });
   });
 });
+
+describe("the review-misses stage", () => {
+  const skillsDir = join(import.meta.dir, "..", "..", "..", "skills");
+
+  test("SC9825: it loads as a subagent stage with a reviewers variable defaulting to xhawk and no outputs, and both references print", async () => {
+    const loaded = await loadAt(join(skillsDir, "review-misses"));
+    if (!loaded.ok) throw new Error(loaded.error);
+    expect(loaded.value.frontmatter).toMatchObject({
+      name: "review-misses",
+      mode: "subagent",
+      variables: { reviewers: { default: "xhawk" } },
+    });
+    expect(loaded.value.frontmatter.outputs).toBeUndefined();
+    for (const name of ["categories", "matching"]) {
+      const text = readFileSync(
+        join(skillsDir, "review-misses", "references", `${name}.md`),
+        "utf8",
+      );
+      expect(loaded.value.references[name]).toMatchObject({ kind: "file" });
+      expect(text.length).toBeGreaterThan(100);
+    }
+  });
+});

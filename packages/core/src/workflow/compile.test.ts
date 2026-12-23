@@ -887,6 +887,47 @@ describe("compile with stages", () => {
     expect(error.message).toContain("SKILL.md");
   });
 
+  describe("SC9813: a node's output schema on a stage", () => {
+    // Stages written with outputs; `plain` has its inputs and outputs lines taken out.
+    const withMetricSchema = async (): Promise<string> => {
+      const project = mkdtempSync(join(tmpdir(), "wf-metric-output-"));
+      writeStages(join(project, "stages"), DEMO_STAGES);
+      writeFileSync(
+        join(project, "metric-schemas.ts"),
+        `import { z } from ${JSON.stringify(import.meta.resolve("zod"))};\nexport const schemas = { "metric.output.v1": z.object({ value: z.number() }) };\n`,
+      );
+      const plain = join(project, "stages", "producer", "SKILL.md");
+      writeFileSync(plain, (await Bun.file(plain).text()).replace(/^(inputs|outputs): .*\n/gm, ""));
+      return project;
+    };
+    const override = ", output: { module: ./metric-schemas.ts, zodSchema: metric.output.v1 }";
+    const compileIn = (project: string, stage: string) => {
+      const path = join(project, "workflow.yml");
+      writeFileSync(path, workflow(stageNode("make", stage, override)));
+      return compileWorkflow(path, { cwd: project });
+    };
+
+    test("a stage with no outputs takes the node's output schema as its own", async () => {
+      const project = await withMetricSchema();
+      const plan = await compileIn(project, "stages/producer");
+      const make = plan.nodes.find((node) => node.id === "make");
+      if (make?.type !== "agent" || make.stage === undefined) throw new Error("expected a stage");
+      expect(make.stage.output?.name).toBe("metric.output.v1");
+      expect(make.stage.output?.schema.safeParse({ value: 1 }).success).toBe(true);
+      expect(make.stage.output?.schema.safeParse({ hours: 3 }).success).toBe(false);
+    });
+
+    test("a stage that declares outputs still refuses the node's override", async () => {
+      const project = await withMetricSchema();
+      const error = await compileIn(project, "stages/consumer").catch((e: unknown) => e);
+      if (!(error instanceof WorkflowError)) throw new Error("expected a WorkflowError");
+      expect(error.code).toBe("schema");
+      expect(error.message).toContain(
+        "stage output schema is declared in SKILL.md; remove the node output override",
+      );
+    });
+  });
+
   test.each<[string, string, string, Readonly<Record<string, DemoStage>>]>([
     [
       "an optional producer",

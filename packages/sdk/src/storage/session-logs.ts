@@ -315,8 +315,6 @@ const readLogIn = (db: SessionsDb, runId: string, sessionId: string) => {
   };
 };
 
-const LINE_LIMIT = 300;
-
 // LIKE reads % and _ as wildcards; a backslash before each makes it match only itself.
 const likePattern = (words: string): string =>
   `%${words.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
@@ -327,21 +325,15 @@ export const messageText = (content: JsonValue | null): string | null => {
   return parsed.success ? parsed.data.value : null;
 };
 
-// The line of a message that holds the words, cut short; null when the words span two lines or
-// the entry is not text. LIKE matches ASCII letters in either case, so this does too.
+// The whole line of a message that holds the words; null when the words span two lines or the
+// entry is not text. LIKE matches ASCII letters in either case, so this does too.
 const matchingLine = (text: string, words: string): string | null => {
   const wanted = words.toLowerCase();
   const line = text.split("\n").find((candidate) => candidate.toLowerCase().includes(wanted));
-  if (line === undefined) return null;
-  return line.length > LINE_LIMIT ? `${line.slice(0, LINE_LIMIT)}…` : line;
+  return line ?? null;
 };
 
-const searchIn = (
-  db: SessionsDb,
-  runId: string,
-  words: string,
-  limit: number,
-): readonly SessionMatch[] =>
+const searchIn = (db: SessionsDb, runId: string, words: string): readonly SessionMatch[] =>
   db
     .select({
       sessionId: tables.sessionEntries.sessionId,
@@ -360,7 +352,6 @@ const searchIn = (
       ),
     )
     .orderBy(asc(tables.sessionEntries.timestamp))
-    .limit(limit)
     .all()
     .flatMap((row) => {
       const line = matchingLine(messageText(row.content ?? null) ?? "", words);
@@ -396,7 +387,7 @@ export const sessionLogStore = (db: SessionsDb, close: () => void): ISessionStor
   },
   listForRun: async (runId) => listForRunIn(db, runId),
   readLog: async (runId, sessionId) => readLogIn(db, runId, sessionId),
-  search: async (runId, text, limit) => searchIn(db, runId, text, limit),
+  search: async (runId, text) => searchIn(db, runId, text),
   // every row under the sessions goes by cascade
   removeForRun: async (runId) => {
     db.delete(tables.sessions).where(eq(tables.sessions.runId, runId)).run();

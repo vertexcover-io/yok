@@ -35,6 +35,7 @@ const questionSystemPrompt = (runId: string): string =>
     `- yok orchestrate history show --run-id ${runId}: its inputs, its sessions and each artifact's full path`,
     `- yok orchestrate history search 'TEXT' --run-id ${runId}: matching lines from its old sessions`,
     `- yok orchestrate history read SESSION_ID --run-id ${runId}: one old session`,
+    `- yok orchestrate history agents SESSION_ID --run-id ${runId}: its sub-agents; then history read SESSION_ID --agent ID --tools for one of them and its tool calls`,
     "",
     "Your whole reply is one JSON object with an entry for every question, and nothing before or after it:",
     '{"answers":[{"id":"c1","status":"answered","text":"the answer, as markdown"}]}',

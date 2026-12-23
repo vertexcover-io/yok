@@ -200,7 +200,7 @@ export const triggers = sqliteTable(
     project: text("project")
       .notNull()
       .references(() => projects.name, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["cron", "run-end"] }).notNull(),
+    kind: text("kind", { enum: ["cron", "run-end", "audit-cron"] }).notNull(),
     name: text("name").notNull(),
     workflow: text("workflow"),
     config: text("config"),
@@ -216,7 +216,7 @@ export const triggers = sqliteTable(
     unique().on(t.project, t.name),
     check(
       "triggers_kind_fields",
-      sql`(${t.kind} = 'cron' AND ${t.workflow} IS NOT NULL AND ${t.cron} IS NOT NULL AND ${t.timezone} IS NOT NULL AND ${t.nextFireAt} IS NOT NULL) OR (${t.kind} = 'run-end' AND ${t.audit} IS NOT NULL AND json_valid(${t.workflows}))`,
+      sql`(${t.kind} = 'cron' AND ${t.workflow} IS NOT NULL AND ${t.cron} IS NOT NULL AND ${t.timezone} IS NOT NULL AND ${t.nextFireAt} IS NOT NULL) OR (${t.kind} = 'run-end' AND ${t.audit} IS NOT NULL AND json_valid(${t.workflows})) OR (${t.kind} = 'audit-cron' AND ${t.audit} IS NOT NULL AND json_valid(${t.workflows}) AND ${t.cron} IS NOT NULL AND ${t.timezone} IS NOT NULL AND ${t.nextFireAt} IS NOT NULL)`,
     ),
   ],
 );

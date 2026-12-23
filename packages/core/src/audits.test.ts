@@ -21,6 +21,7 @@ import {
   type LoadedAudit,
   listPasses,
   loadAudit,
+  METRIC_ROWS_PROMPT,
   readMeasuredRun,
   recordEvent,
 } from "./audits.ts";
@@ -95,6 +96,18 @@ const LEAD_TIME = `
 `;
 
 describe("loadAudit", () => {
+  test("SC9831: yok's review audit loads as a nightly per-run audit of task with the review-misses metric", async () => {
+    const loaded = await loadAudit("review", project(), YOK_REPO);
+    if (!loaded.ok) throw new Error(loaded.error);
+    expect(loaded.value.audit).toMatchObject({
+      type: "per-run",
+      workflows: ["task"],
+      trigger: { cron: "30 23 * * *" },
+    });
+    expect(loaded.value.metrics.map((metric) => metric.name)).toEqual(["review-misses"]);
+    expect(loaded.value.metrics[0]?.implementation).toBe(join(YOK_REPO, "skills", "review-misses"));
+  });
+
   test("SC5: an { id, limit } reference overrides the limit and keeps yok's absolute implementation", async () => {
     const yok = yokRoot();
     const root = project();
@@ -131,6 +144,62 @@ describe("loadAudit", () => {
     );
     const loaded = await loadAudit("standard", project(), yok);
     expect(loaded).toEqual({ ok: false, error: "audit standard names unknown metric nope" });
+  });
+
+  describe("SC9811: a metric's implementation is a stage, a project stage folder or a code file", () => {
+    const metricYaml = (name: string, implementation: string): string =>
+      `- name: ${name}\n  scope: { type: workflow }\n  description: ${name}\n  category: quality\n  limit: 1\n  prefer: lower\n  implementation: ${implementation}\n`;
+    const load = async (yok: string, root: string, names: readonly string[]) => {
+      write(
+        root,
+        "audits/mine.yaml",
+        `name: mine\ntype: per-run\nworkflows: [task]\nmetrics: [${names.join(", ")}]\n`,
+      );
+      return loadAudit("audits/mine.yaml", root, yok);
+    };
+
+    test("a bare name is yok's skills/NAME, a path is the project's stage folder or code file", async () => {
+      const yok = yokRoot();
+      write(yok, "skills/judge/SKILL.md", "# judge\n");
+      write(yok, "metrics/metrics.yaml", METRICS + metricYaml("judge", "judge"));
+      const root = project();
+      write(root, "stages/check/SKILL.md", "# check\n");
+      write(
+        root,
+        "metrics/metrics.yaml",
+        metricYaml("check", "stages/check") + metricYaml("dur", "metrics/duration.ts"),
+      );
+      write(root, "metrics/duration.ts", "export const measure = () => ({ value: 1 });");
+      const loaded = await load(yok, root, ["judge", "check", "dur"]);
+      if (!loaded.ok) throw new Error(loaded.error);
+      expect(loaded.value.metrics.map((m) => m.implementation)).toEqual([
+        join(yok, "skills", "judge"),
+        join(root, "stages", "check"),
+        join(root, "metrics", "duration.ts"),
+      ]);
+    });
+
+    test("a bare name with no such stage is refused naming where it looked", async () => {
+      const yok = yokRoot();
+      write(yok, "metrics/metrics.yaml", METRICS + metricYaml("ghost", "ghost-stage"));
+      const loaded = await load(yok, project(), ["ghost"]);
+      expect(loaded).toEqual({
+        ok: false,
+        error: `metric ghost has no implementation at ${join(yok, "skills", "ghost-stage")}`,
+      });
+    });
+
+    test("a folder with no SKILL.md is refused naming the folder and SKILL.md", async () => {
+      const yok = yokRoot();
+      const root = project();
+      mkdirSync(join(root, "stages", "empty"), { recursive: true });
+      write(root, "metrics/metrics.yaml", metricYaml("empty", "stages/empty"));
+      const loaded = await load(yok, root, ["empty"]);
+      expect(loaded.ok).toBe(false);
+      if (loaded.ok) return;
+      expect(loaded.error).toContain(join(root, "stages", "empty"));
+      expect(loaded.error).toContain("SKILL.md");
+    });
   });
 
   test("SC6: a metric with no implementation file is refused", async () => {
@@ -761,6 +830,45 @@ describe("buildAuditWorkflow metric nodes", () => {
     for (const node of nodes) expect(String(node.id)).not.toMatch(/wrap/);
   });
 
+  test("SC9812: a stage-folder metric runs its own stage with the row shape in its prompt and a metric.output.v1 check; a code metric still runs measure-metric", () => {
+    const folder = tmp();
+    write(folder, "SKILL.md", "# judge\n");
+    const judge: Metric = {
+      ...metric("judge", { type: "workflow", workflowLimit: [] }),
+      implementation: folder,
+    };
+    const duration = metric("duration", { type: "stage", stageName: "*", workflowLimit: [] });
+    const nodes = nodesOf([judge, duration]);
+    const judgeNode = nodes.find((node) => node.id === "judge");
+    expect(judgeNode).toMatchObject({
+      type: "agent",
+      stage: folder,
+      input: {
+        name: "judge",
+        limit: 5,
+        prefer: "lower",
+        runFile: "/p/.yok/audit-x/measured-run.json",
+        needs: {},
+      },
+      prompt: METRIC_ROWS_PROMPT,
+      output: {
+        module: "/yok/skills/measure-metric/scripts/schemas.ts",
+        zodSchema: "metric.output.v1",
+      },
+      allowFailure: true,
+    });
+    expect(judgeNode).not.toHaveProperty("mode");
+    expect(judgeNode?.input).not.toHaveProperty("implementation");
+    const durationNode = nodes.find((node) => node.id === "duration");
+    expect(durationNode).toMatchObject({
+      stage: "measure-metric",
+      mode: "subagent",
+      input: { implementation: "/yok/metrics/duration.ts" },
+    });
+    expect(durationNode).not.toHaveProperty("prompt");
+    expect(durationNode).not.toHaveProperty("output");
+  });
+
   test("the audit run's input judges each metric by name, limit and prefer, with no wrapper", () => {
     const built = buildAuditWorkflow(
       { ...LOADED, metrics: [shellMetric, coverage] },
@@ -1126,5 +1234,38 @@ describe("listPasses endings", () => {
     expect(passes).toEqual([
       { path: "qa", nodeType: "agent", stage: "qa", status, start: at(0), end: at(3) },
     ]);
+  });
+});
+
+describe("SC9826: yok's review-misses metric", () => {
+  test("is skipped on a run with no code-review stage and runs yok's stage on one that had it", async () => {
+    const root = project();
+    write(
+      root,
+      "audits/r.yaml",
+      "name: r\ntype: per-run\nworkflows: [task]\nmetrics: [review-misses, duration]\n",
+    );
+    const loaded = await loadAudit("audits/r.yaml", root, YOK_REPO);
+    if (!loaded.ok) throw new Error(loaded.error);
+    const options = { yokRoot: YOK_REPO, runDir: "/p/.yok/audit-x" };
+
+    const without = buildAuditWorkflow(loaded.value, measured(["design", "implement"]), options);
+    expect(without?.input.skipped).toContainEqual({
+      metric: "review-misses",
+      stage: "code-review",
+      reason: "stage code-review did not run",
+    });
+
+    const withReview = buildAuditWorkflow(
+      loaded.value,
+      measured(["design", "code-review"]),
+      options,
+    );
+    const nodes = z.array(JsonObjectSchema).parse(withReview?.workflow.nodes);
+    expect(nodes.find((node) => node.id === "review-misses")).toMatchObject({
+      stage: join(YOK_REPO, "skills", "review-misses"),
+      prompt: METRIC_ROWS_PROMPT,
+      output: { zodSchema: "metric.output.v1" },
+    });
   });
 });

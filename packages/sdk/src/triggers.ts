@@ -8,11 +8,15 @@ const idFields = {
   createdAt: z.iso.datetime(),
 };
 
-const scheduleFields = {
-  config: AbsolutePathSchema.nullable(),
+const timingFields = {
   cron: NonEmptyStringSchema,
   timezone: NonEmptyStringSchema,
   nextFireAt: z.iso.datetime(),
+};
+
+const scheduleFields = {
+  ...timingFields,
+  config: AbsolutePathSchema.nullable(),
 };
 
 // Only the schedule is stored; the workflow file is read again at every firing.
@@ -25,33 +29,54 @@ export const CronTriggerSchema = z.strictObject({
   workflow: NonEmptyStringSchema,
 });
 
-// Starts its audit for each run of WORKFLOWS that passes or fails after the trigger was added.
-const RunEndTriggerSchema = z.strictObject({
-  ...idFields,
-  kind: z.literal("run-end"),
+const auditFields = {
   project: SlugSchema,
   // yok's audit by name, or the absolute path of the project's audit file
   audit: NonEmptyStringSchema,
   // the audit's workflows when it was added
   workflows: z.array(SlugSchema).min(1),
+};
+
+// Starts its audit for each run of WORKFLOWS that passes or fails after the trigger was added.
+const RunEndTriggerSchema = z.strictObject({
+  ...idFields,
+  ...auditFields,
+  kind: z.literal("run-end"),
 });
 
-export const TriggerSchema = z.discriminatedUnion("kind", [CronTriggerSchema, RunEndTriggerSchema]);
+// At each slot, starts its audit for each run of WORKFLOWS that ended that day or the day before
+// and whose PR has an outside comment; once per run, as a run-end trigger.
+const AuditCronTriggerSchema = z.strictObject({
+  ...idFields,
+  ...auditFields,
+  ...timingFields,
+  kind: z.literal("audit-cron"),
+});
+
+export const TriggerSchema = z.discriminatedUnion("kind", [
+  CronTriggerSchema,
+  RunEndTriggerSchema,
+  AuditCronTriggerSchema,
+]);
 export type Trigger = z.infer<typeof TriggerSchema>;
 export type CronTrigger = z.infer<typeof CronTriggerSchema>;
 export type RunEndTrigger = z.infer<typeof RunEndTriggerSchema>;
+export type AuditCronTrigger = z.infer<typeof AuditCronTriggerSchema>;
+// A trigger that fires at cron slots: a workflow's, or an audit's.
+export type ScheduledTrigger = CronTrigger | AuditCronTrigger;
 export type TriggerDraft =
   | Omit<CronTrigger, "id" | "createdAt">
-  | Omit<RunEndTrigger, "id" | "createdAt">;
+  | Omit<RunEndTrigger, "id" | "createdAt">
+  | Omit<AuditCronTrigger, "id" | "createdAt">;
 
 export const FireSchema = z.strictObject({
   triggerId: SlugSchema,
   // the cron time this firing is for; for a run-end fire, when the audited run ended
   slot: z.iso.datetime(),
-  // starting: a run-end fire whose audit is being started, set started or failed once it is
+  // starting: a run-end or audit-cron fire whose audit is being started, set started or failed once it is
   status: z.enum(["starting", "started", "skipped", "failed"]),
   reason: z.string().optional(),
-  // the run a run-end fire audited
+  // the run a run-end or audit-cron fire audited
   forRun: z.string().optional(),
   runId: z.string().optional(),
   runName: z.string().optional(),

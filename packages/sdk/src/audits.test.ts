@@ -90,4 +90,12 @@ describe("AuditSchema", () => {
   test("xhawk: an audit naming each metric once parses", () => {
     expect(AuditSchema.safeParse(audit(["duration", "qa-cycles", METRIC])).success).toBe(true);
   });
+
+  test.each<[string, unknown, boolean]>([
+    ["a cron", { cron: "30 23 * * *" }, true],
+    ["a cron with a timezone", { cron: "30 23 * * *", timezone: "Asia/Kolkata" }, true],
+    ["a run-end with a cron", { on: "run-end", cron: "30 23 * * *" }, false],
+  ])("SC9831: an audit whose trigger is %s parses: %p", (_name, trigger, parses) => {
+    expect(AuditSchema.safeParse({ ...audit(["duration"]), trigger }).success).toBe(parses);
+  });
 });

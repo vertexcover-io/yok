@@ -78,6 +78,18 @@ export const auditRepository = (db: Db): IAuditRepository => ({
     const row = db.select().from(tables.auditRuns).where(eq(tables.auditRuns.runId, runId)).get();
     return row === undefined ? undefined : toAuditRun(row);
   },
+  hasAudit: async (project, audit, forRun) =>
+    db
+      .select({ id: tables.auditRuns.id })
+      .from(tables.auditRuns)
+      .where(
+        and(
+          eq(tables.auditRuns.project, project),
+          eq(tables.auditRuns.audit, audit),
+          eq(tables.auditRuns.forRun, forRun),
+        ),
+      )
+      .get() !== undefined,
   saveMetrics: async (auditRunId, metrics) => saveMetricsIn(db, auditRunId, metrics, now()),
   finish: async (auditRunId, status) => {
     db.update(tables.auditRuns).set({ status }).where(eq(tables.auditRuns.id, auditRunId)).run();

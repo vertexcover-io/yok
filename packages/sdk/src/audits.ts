@@ -40,6 +40,13 @@ export const MetricsFileSchema = z.array(MetricSchema);
 // An audit's trigger: start when a run of one of its workflows passes or fails.
 export const RunEndTriggerBlockSchema = z.strictObject({ on: z.literal("run-end") });
 
+// Or: at each cron slot, audit the runs of its workflows that ended that day or the day before.
+export const AuditCronTriggerBlockSchema = z.strictObject({
+  cron: NonEmptyStringSchema,
+  // the zone the cron and "that day" are read in; the server's own when absent
+  timezone: NonEmptyStringSchema.optional(),
+});
+
 type MetricRef = string | Readonly<{ id: string }> | Readonly<{ name: string }>;
 
 const refName = (ref: MetricRef): string =>
@@ -51,7 +58,7 @@ export const AuditSchema = z
     // what audit_runs.audit stores and audit run names start with
     name: SlugSchema,
     type: z.enum(["per-run", "weekly"]),
-    trigger: RunEndTriggerBlockSchema.optional(),
+    trigger: z.union([RunEndTriggerBlockSchema, AuditCronTriggerBlockSchema]).optional(),
     workflows: z.array(SlugSchema).min(1),
     // a metric by name, one by name with its own limit, or one written here in full
     metrics: z

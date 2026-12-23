@@ -276,10 +276,10 @@ The run an audit starts, with one agent node per metric that runs the metric's c
 The finished run an audit measures, with its nodes and its passes. The audit run writes it to `measured-run.json` in its folder, and every metric node names that file, so the run reaches the metric's code as it was saved; stages the audit needs read it as `inputs.run`.
 
 **Metric**:
-A named measurement, defined in `metrics/metrics.yaml`, with a limit, a preferred direction and an implementation: code in any form, such as a TypeScript file or a shell script, that the metric's node runs as it is at audit time and turns into its rows.
+A named measurement, defined in `metrics/metrics.yaml`, with a limit, a preferred direction and an implementation: code in any form, such as a TypeScript file or a shell script, or a stage folder (a bare name is yok's `skills/NAME`), that the metric's node runs as it is at audit time and turns into its rows.
 
 **Metric node**:
-The node of an audit run that measures one metric. It runs yok's `measure-metric` stage (`skills/measure-metric/SKILL.md`), whose agent runs the metric's implementation as it is, reads what it printed or returned, and finishes with rows in `metric.output.v1`, which the stage's output schema checks, so a wrong shape fails that metric alone. yok writes no code around the metric's own.
+The node of an audit run that measures one metric. It runs yok's `measure-metric` stage (`skills/measure-metric/SKILL.md`), whose agent runs the metric's implementation as it is, reads what it printed or returned, and finishes with rows in `metric.output.v1`, which the stage's output schema checks, so a wrong shape fails that metric alone. yok writes no code around the metric's own. A metric whose implementation is a stage folder runs that stage instead, told the row shape in its prompt and checked against `metric.output.v1`.
 
 **Metric row**:
 One value a metric returns for a stage or repo, stored with its status in `audit_metrics`.
@@ -292,6 +292,9 @@ The status of a metric row that could not be measured because something went wro
 
 **Run-end trigger**:
 A row in the triggers table, added by `yok trigger add AUDIT`, that starts its per-run audit once for each run of the audit's workflows that passes or fails after the row was added. The row keeps the workflows the audit listed then: after editing them, run `yok trigger add` again, and only runs that end after that are audited. An audit file's `trigger: { on: run-end }` only allows the row; without the row nothing starts.
+
+**Audit-cron trigger**:
+A trigger row, added by `yok trigger add AUDIT` for a per-run audit whose file says `trigger: { cron }`, that at each slot audits each run of the audit's workflows that ended that day or the day before and whose PR has a comment from someone other than yok and the PR's author; once per run.
 
 **skipped**:
 The status of a metric row with nothing to measure, such as no changed lines or a stage that did not run in the measured run, with the reason why; it leaves the audit `complete`.

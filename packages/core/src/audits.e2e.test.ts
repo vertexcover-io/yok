@@ -419,10 +419,23 @@ const LEAD_TIME_SH = {
   code: "#!/bin/sh\n# the run's hours, start to end\necho 3\n",
 };
 
+const JUDGE_STAGE = `---
+name: judge
+description: judges the run
+mode: inline
+allowed-tools: [Bash]
+protocols: []
+scopes: []
+---
+# judge
+`;
+
 // A finished task run r-1 named feat-x in a project whose own metric lead-time is a script that
 // prints the run's hours (a shell script unless LEAD says otherwise), and an audit run r-2 of
 // duration and lead-time initialized on it.
-const leadTimeAudit = async (lead = LEAD_TIME_SH) => {
+// With JUDGE, the audit also has the project metric judge, whose implementation is the project's
+// stage folder stages/judge (inline, no outputs).
+const leadTimeAudit = async (lead = LEAD_TIME_SH, judge = false) => {
   const skills = testSkills({ design: {}, qa: {} });
   const env = { YOK_SKILLS_DIR: skills };
   const { repo, home } = await startedRun(TASK, undefined, { workflow: "task" }, { env });
@@ -430,10 +443,18 @@ const leadTimeAudit = async (lead = LEAD_TIME_SH) => {
   drive(dir, "feat-x");
   write(repo, "metrics/metrics.yaml", shellMetric("lead-time", 24, lead.file));
   write(repo, `metrics/${lead.file}`, lead.code);
+  if (judge) {
+    write(repo, "stages/judge/SKILL.md", JUDGE_STAGE);
+    write(
+      repo,
+      "metrics/metrics.yaml",
+      `${shellMetric("lead-time", 24, lead.file)}${shellMetric("judge", 1, "x").replace("metrics/x", "stages/judge")}`,
+    );
+  }
   write(
     repo,
     "audits/lead.yaml",
-    "name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [duration, lead-time]\n",
+    `name: lead\ntype: per-run\nworkflows: [task]\nmetrics: [duration, lead-time${judge ? ", judge" : ""}]\n`,
   );
   const loaded = await loadAudit("audits/lead.yaml", repo, YOK_ROOT);
   if (!loaded.ok) throw new Error(loaded.error);
@@ -518,6 +539,113 @@ test("a wrong-shaped answer, { hours: 3 }, is refused by the output check until 
     reason: expect.stringContaining("rejected 3 times"),
   });
   expect(stored.find((row) => row.metric === "duration")?.status).toBe("passed");
+}, 120_000);
+
+test("SC9814: a stage-folder metric's right answer is stored as its row, and a wrong-shaped one fails only that metric while duration stays passed", async () => {
+  const right = await leadTimeAudit(LEAD_TIME_SH, true);
+  const handed = driveAudit(right.dir, right.name, (step) =>
+    step.nodeId === "judge"
+      ? { output: { value: 0.5, details: { n: 2 } } }
+      : runMetric(right.dir, step),
+  );
+  const judgeStep = handed.find((step) => step.nodeId === "judge");
+  expect(judgeStep?.input).not.toHaveProperty("implementation");
+  expect((await right.rows()).find((row) => row.metric === "judge")).toMatchObject({
+    value: 0.5,
+    details: { n: 2 },
+    status: "passed",
+  });
+
+  const wrong = await leadTimeAudit(LEAD_TIME_SH, true);
+  driveAudit(wrong.dir, wrong.name, (step) =>
+    step.nodeId === "judge" ? { output: { hours: 3 } } : runMetric(wrong.dir, step),
+  );
+  const stored = await wrong.rows();
+  expect(stored.find((row) => row.metric === "judge")).toMatchObject({
+    value: null,
+    status: "not_measured",
+    reason: expect.stringContaining("rejected 3 times"),
+  });
+  expect(stored.find((row) => row.metric === "duration")?.status).toBe("passed");
+}, 180_000);
+
+test("SC9827: an audit run measures review-misses end to end and stores the row with its counts and every comment", async () => {
+  const skills = testSkills({ design: {}, "code-review": {} });
+  symlinkSync(join(YOK_ROOT, "skills", "review-misses"), join(skills, "review-misses"));
+  const env = { YOK_SKILLS_DIR: skills };
+  const task = TASK.replace(/ {2}- id: qa-loop[\s\S]*$/, "").concat(
+    "  - { id: code-review, type: agent, stage: code-review, dependsOn: [design], input: {} }\n",
+  );
+  const { repo, home } = await startedRun(task, undefined, { workflow: "task" }, { env });
+  const dir = { repo, home, env };
+  drive(dir, "feat-x");
+  write(
+    repo,
+    "audits/rm.yaml",
+    "name: rm\ntype: per-run\nworkflows: [task]\nmetrics: [review-misses]\n",
+  );
+  const loaded = await loadAudit("audits/rm.yaml", repo, YOK_ROOT);
+  if (!loaded.ok) throw new Error(loaded.error);
+  const measured = await withStorage(home, (storage) => readMeasuredRun(storage, "r-1"));
+  if (!measured.ok) throw new Error(measured.error);
+  const name = "rm-feat-x";
+  const runDir = join(repo, ".yok", name);
+  const built = buildAuditWorkflow(loaded.value, measured.value, { yokRoot: YOK_ROOT, runDir });
+  if (built === null) throw new Error("no metric fits");
+  const workflowPath = await writeAuditWorkflow(runDir, built.workflow, measured.value);
+  await seedRuns(home, [
+    savedRun(repo, {
+      id: "r-2",
+      workflow: "audit-rm",
+      workflowPath,
+      inputs: JsonObjectSchema.parse(built.input),
+      source: "audit",
+    }),
+  ]);
+  expect(orchestrate(repo, home, ["init", name, "--run-id", "r-2"], env).stderr).toBe("");
+  const judged = (id: string, real: string) => ({
+    id,
+    source: "xhawk",
+    title: id,
+    severity: "High",
+    category: "Defects: general",
+    where: "a.ts:1",
+    real,
+    ourReview: "missed",
+    whyMissed: real === "yes" ? { reason: "not-opened", note: "no reviewer read it" } : null,
+  });
+  const answer = (step: Step): Answer => {
+    const { runFile } = z.looseObject({ runFile: z.string() }).parse(step.input);
+    const file = join(dirname(runFile), "judged.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        ourFindings: 2,
+        externalReviewedCommit: null,
+        reviewRun: "feat-x",
+        reviewSessions: [],
+        comments: [judged("c1", "yes"), judged("c2", "yes"), judged("c3", "no")],
+      }),
+    );
+    const ran = orchestrate(
+      repo,
+      home,
+      ["skill", "run", "review-misses.score", "score", file],
+      env,
+    );
+    if (ran.code !== 0) return { error: ran.stderr.trim() || `exited ${ran.code}` };
+    return { output: JSON.parse(ran.stdout) };
+  };
+
+  driveAudit(dir, name, answer);
+
+  const run = await withStorage(home, (storage) => storage.audits.findByRun("r-2"));
+  const rows =
+    run === undefined ? [] : await withStorage(home, (s) => s.audits.listMetrics(run.id));
+  const row = rows.find((r) => r.metric === "review-misses");
+  expect(row).toMatchObject({ value: 0.5, status: "failed", details: { missed: 2 } });
+  expect(JSON.stringify(row?.details)).toContain("c3");
+  expect(JSON.stringify(row)).toContain('"code-review"');
 }, 120_000);
 
 // Repo NAME inside META, on main from its own bare origin with the fixture lcov, and branch feat

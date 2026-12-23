@@ -276,6 +276,22 @@ describe("SC26: orchestrate skill", () => {
     expect(run.stdout).toBe("base text\n\nextension text\n");
   });
 
+  test("SC9825: skill ref prints review-misses.categories and review-misses.matching from yok's own skills", async () => {
+    const skills = join(import.meta.dir, "..", "..", "..", "skills");
+    for (const [ref, file] of [
+      ["review-misses.categories", "categories.md"],
+      ["review-misses.matching", "matching.md"],
+    ] as const) {
+      const run = orchestrate(configuredRepo({}), tempDir(), ["skill", "ref", ref], {
+        YOK_SKILLS_DIR: skills,
+      });
+      expect(run.code).toBe(0);
+      expect(run.stdout).toBe(
+        readFileSync(join(skills, "review-misses", "references", file), "utf8"),
+      );
+    }
+  });
+
   test("skill ref --path prints the path of the skill's own file", async () => {
     const skillsDir = demoSkills();
     const args = ["skill", "ref", "--path", "demo.notes"];
@@ -608,6 +624,53 @@ describe("orchestrate history", () => {
     return { repo, home };
   };
 
+  // s1 gains sub-agent a1: three messages, a Read on src/a.ts after the second, a Bash after the third.
+  const seedSubagent = async (home: string) => {
+    const sessions = openSessionStore(home);
+    const sub = (n: number) => ({
+      ...message(n, "agent", `finding ${n}`),
+      id: `a${n}`,
+      lineUuid: `ua${n}`,
+      agentId: "a1",
+      lineNumber: n,
+      timestamp: `2026-12-01T10:00:${10 + n}.000Z`,
+    });
+    const call = (entryId: string, toolName: string, toolInput: Record<string, string>) => ({
+      toolId: `t-${toolName}`,
+      entryId,
+      toolName,
+      toolInput,
+      metadata: null,
+    });
+    await sessions.save(
+      "s1",
+      {
+        log: {},
+        entries: [sub(1), sub(2), sub(3)],
+        raw: [],
+        toolCalls: [
+          call("a2", "Read", { file_path: "src/a.ts" }),
+          call("a3", "Bash", { command: "git diff" }),
+        ],
+        toolResults: [],
+        responses: [],
+        subagents: [
+          {
+            agentId: "a1",
+            agentType: "general-purpose",
+            description: "Defects reviewer",
+            spawnToolUseId: null,
+            parentAgentId: null,
+            spawnDepth: null,
+            sourcePath: null,
+          },
+        ],
+      },
+      "C",
+    );
+    await sessions.close();
+  };
+
   test("SC9506: show prints the inputs, sessions, folder, design.md's absolute path and the PR's url", async () => {
     const { repo, home } = await seedHistory();
 
@@ -632,6 +695,9 @@ describe("orchestrate history", () => {
     const searched = run(["search", "50%_off"]);
     expect(searched.code).toBe(0);
     expect(JSON.parse(searched.stdout)).toEqual({
+      total: 1,
+      from: 0,
+      more: false,
       matches: [
         { sessionId: "s1", at: "2026-12-01T10:00:01.000Z", role: "user", line: "make it 50%_off" },
       ],
@@ -645,6 +711,61 @@ describe("orchestrate history", () => {
       "Done: 50Xoff is not it",
       "All set.",
     ]);
+
+    const missing = run(["read", "s404"]);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("s404");
+  });
+
+  test("SC9805: agents, read --agent --tools and search page their output through the real CLI", async () => {
+    const { home } = await seedHistory();
+    await seedSubagent(home);
+    const run = (args: readonly string[]) =>
+      orchestrate(tempDir(), home, ["history", ...args, "--run-id", "r-1"]);
+
+    const agents = run(["agents", "s1"]);
+    expect(agents.code).toBe(0);
+    const listed = JSON.parse(agents.stdout);
+    expect(listed).toMatchObject({ total: 2, more: false });
+    expect(listed.agents.map((a: { id: string; messages: number }) => [a.id, a.messages])).toEqual([
+      ["main", 3],
+      ["a1", 3],
+    ]);
+
+    const first = JSON.parse(
+      run(["read", "s1", "--agent", "Defects reviewer", "--tools", "--limit", "3"]).stdout,
+    );
+    expect(first).toMatchObject({ total: 5, from: 0, more: true });
+    expect(first.messages.map((m: { agent: string }) => m.agent)).toEqual(["a1", "a1", "a1"]);
+    expect(first.messages[2]).toMatchObject({ role: "tool", tool: "Read", file: "src/a.ts" });
+    const second = JSON.parse(
+      run(["read", "s1", "--agent", "Defects reviewer", "--tools", "--limit", "3", "--from", "3"])
+        .stdout,
+    );
+    expect(second).toMatchObject({ total: 5, from: 3, more: false });
+    expect(
+      second.messages.map((m: { text?: string; command?: string }) => m.text ?? m.command),
+    ).toEqual(["finding 3", "git diff"]);
+
+    const ghost = run(["read", "s1", "--agent", "ghost"]);
+    expect(ghost.code).toBe(1);
+    expect(ghost.stderr).toContain("ghost");
+
+    const searched = JSON.parse(run(["search", "Done", "--limit", "1"]).stdout);
+    expect(searched).toMatchObject({ total: 1, from: 0, more: false });
+    const wide = JSON.parse(run(["search", "e", "--limit", "1"]).stdout);
+    expect(wide.more).toBe(true);
+    expect(wide.matches).toHaveLength(1);
+  });
+
+  test("SC9806: read without --agent still prints every message of the session, and an unknown session still exits 1", async () => {
+    const { home } = await seedHistory();
+    const run = (args: readonly string[]) =>
+      orchestrate(tempDir(), home, ["history", ...args, "--run-id", "r-1"]);
+
+    const read = run(["read", "s1", "--from", "1"]);
+    expect(read.code).toBe(0);
+    expect(JSON.parse(read.stdout)).toMatchObject({ total: 3, from: 1, more: false });
 
     const missing = run(["read", "s404"]);
     expect(missing.code).toBe(1);

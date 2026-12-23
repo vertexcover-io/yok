@@ -1,7 +1,8 @@
 # yok's own metrics. A project's metrics/metrics.yaml adds its own; one with the same name wins.
-# Each metric is one measure-metric step of the audit run, which runs its implementation as it is and
-# returns its rows; yok's own run through yok orchestrate script, which loads @yok/sdk for them,
-# with { run, needs } as JSON on stdin.
+# Each metric is one step of the audit run. A code implementation runs through measure-metric, which
+# runs it as it is and returns its rows; yok's own run through yok orchestrate script, which loads
+# @yok/sdk for them, with { run, needs } as JSON on stdin. An implementation that is a stage folder
+# (a bare name is yok's skills/NAME) runs that stage, told the row shape and checked against it.
 - name: duration
   scope: { type: stage, stageName: "*" }
   description: Minutes each stage or exec node took, all its passes together
@@ -30,3 +31,11 @@
       input:
         branch: "{{ inputs.run.nodes.create-workspace.output.branch }}"
         repos: "{{ inputs.run.nodes.create-workspace.output.repos }}"
+
+- name: review-misses
+  scope: { type: stage, stageName: code-review }
+  description: Share of the real bugs found on the run's PR that our code review missed, outside reviewers' and ours together
+  category: quality
+  limit: 0.2
+  prefer: lower
+  implementation: review-misses

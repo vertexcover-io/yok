@@ -137,11 +137,13 @@ export {
 } from "./storage.ts";
 export { callMode, runMode } from "./subscribers.ts";
 export {
+  type AuditCronTrigger,
   type CronTrigger,
   CronTriggerSchema,
   type Fire,
   FireSchema,
   type RunEndTrigger,
+  type ScheduledTrigger,
   type Trigger,
   type TriggerDraft,
   TriggerSchema,

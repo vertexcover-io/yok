@@ -16,16 +16,25 @@ import { auditRunName, loadStartEnv, summarize } from "@yok/core";
 import {
   createGit,
   type Event,
+  type IPullRequests,
   type IStorage,
   noopLogger,
+  type Result,
   runDirOf,
   type State,
   type WorkflowRun,
 } from "@yok/sdk";
-import { memorySessionStore, memoryStorage } from "@yok/sdk/internal";
+import { memorySessionStore, memoryStorage, openStorage } from "@yok/sdk/internal";
 import { createApi } from "./app.ts";
-import { fireRunEndTriggers } from "./audits.ts";
-import { fakeHost, fakePane, fakeProvider, seedRun, seedState } from "./fake-host.ts";
+import { endedTodayOrYesterday, fireAuditCron, fireRunEndTriggers } from "./audits.ts";
+import {
+  fakeHost,
+  fakePane,
+  fakeProvider,
+  fakePullRequests,
+  seedRun,
+  seedState,
+} from "./fake-host.ts";
 import type { CheckCheckout } from "./server.ts";
 
 const AT = "2026-11-19T10:00:00.000Z";
@@ -36,7 +45,14 @@ const readyCheckout: CheckCheckout = async ({ cwd, config, plan }) => ({
   report: summarize([]),
 });
 
-const buildDeps = (storage: IStorage) => ({
+const buildDeps = (
+  storage: IStorage,
+  gitHost: (cwd: string) => Promise<Result<IPullRequests>> = async () => ({
+    ok: true,
+    value: fakePullRequests([]),
+  }),
+) => ({
+  gitHost,
   providerFor: (agent: "claude" | "codex" | "pi") =>
     fakeProvider(agent, () =>
       Promise.resolve({ ok: true, value: { terminalName: "s1", terminal: fakePane("s1") } }),
@@ -295,6 +311,8 @@ type Ended = Readonly<{
   ended: "before" | "after";
   source?: WorkflowRun["source"];
   project?: string;
+  // the url of the run's pull-request artifact, or of each of its pull-request artifacts
+  pr?: string | readonly string[];
 }>;
 
 const RUN_END_AUDIT =
@@ -314,6 +332,23 @@ const seedEnded = async (storage: IStorage, demo: string, row: Ended, endedAt: s
     startedAt: AT,
     status: row.status,
     completedAt: row.status === "running" ? null : endedAt,
+    nodeRuns:
+      row.pr === undefined
+        ? {}
+        : {
+            pr: {
+              nodeRunId: "pr",
+              nodeType: "agent",
+              status: "completed",
+              startedAt: null,
+              completedAt: null,
+              artifacts: [row.pr].flat().map((url, index) => ({
+                type: "pull-request",
+                name: `app-${index}`,
+                url,
+              })),
+            },
+          },
   };
   await seedRun(
     storage,
@@ -477,7 +512,7 @@ describe("fireRunEndTriggers", () => {
       expect.objectContaining({
         forRun: "r-done",
         status: "failed",
-        reason: "audit standard has no trigger: { on: run-end } any more",
+        reason: "audit standard has no trigger block any more",
       }),
     ]);
   });
@@ -571,5 +606,302 @@ describe("fireRunEndTriggers", () => {
         .map((fire) => fire.status)
         .toSorted(),
     ).toEqual(["failed", "started"]);
+  });
+});
+
+const SLOT = new Date("2026-12-24T12:00:00.000Z");
+const NIGHTLY_AUDIT =
+  "name: review\ntype: per-run\ntrigger: { cron: '30 23 * * *', timezone: UTC }\nworkflows: [task]\nmetrics: [duration]\n";
+const prUrl = (id: string): string => `https://github.com/o/app/pull/${id.length}${id}`;
+
+describe("endedTodayOrYesterday", () => {
+  test.each([
+    ["10:00 on the slot's day", "2026-12-24T10:00:00.000Z", true],
+    ["00:00 the day before", "2026-12-23T00:00:00.000Z", true],
+    ["23:30 two days before, in Kolkata", "2026-12-22T18:00:00.000Z", false],
+    ["00:01 the day before, in Kolkata", "2026-12-22T18:31:00.000Z", true],
+  ])(
+    "SC9832: a run that ended %s, read in Asia/Kolkata at a 23:30 slot, is %p",
+    (_name, endedAt, expected) => {
+      const slot = new Date("2026-12-24T18:00:00.000Z");
+      expect(endedTodayOrYesterday(endedAt, slot, "Asia/Kolkata")).toBe(expected);
+    },
+  );
+});
+
+describe("endedTodayOrYesterday across a spring-forward day", () => {
+  test("SC9839: at a slot just after midnight on the day after the clocks went forward, yesterday is the 14th", () => {
+    const slot = new Date("2027-03-15T04:30:00.000Z"); // 00:30 on the 15th in New York
+    const onThe14th = "2027-03-14T16:00:00.000Z"; // noon on the 14th
+    const onThe13th = "2027-03-13T16:00:00.000Z";
+    expect(endedTodayOrYesterday(onThe14th, slot, "America/New_York")).toBe(true);
+    expect(endedTodayOrYesterday(onThe13th, slot, "America/New_York")).toBe(false);
+  });
+});
+
+type Said = Readonly<{
+  author: string;
+  byYok?: boolean;
+  // where it was said: the PR's own comments (the default), a line comment in a thread, a review
+  where?: "comment" | "thread" | "review";
+  body?: string;
+}>;
+type PrWorld = Record<string, readonly Said[] | "unreadable">;
+
+// A git host whose pull requests, by url, are authored by `author` and carry these comments.
+const hostOf = (world: PrWorld) => {
+  const comment = (said: Said, index: number) => ({
+    id: `c${index}`,
+    author: said.author,
+    trusted: true,
+    byYok: said.byYok ?? false,
+    body: said.body ?? "a comment",
+    url: "https://github.com/o/app/pull/1#c",
+    createdAt: "2026-12-24T09:00:00.000Z",
+  });
+  const base = fakePullRequests([]);
+  const host: IPullRequests = {
+    ...base,
+    view: async (url) =>
+      world[url] === "unreadable" || world[url] === undefined
+        ? { ok: false, error: `cannot read ${url}` }
+        : {
+            ok: true,
+            value: {
+              repo: "o/app",
+              number: 1,
+              url,
+              state: "open",
+              title: "t",
+              body: "",
+              branch: "feat",
+              base: "main",
+              head: "a".repeat(40),
+              draft: false,
+              fromFork: false,
+              author: "author",
+            },
+          },
+    discussion: async (url) => {
+      const said = world[url];
+      if (said === undefined || said === "unreadable") return { ok: false, error: "unreadable" };
+      const inPlace = (where: Said["where"]) =>
+        said.filter((each) => (each.where ?? "comment") === where).map(comment);
+      const thread = {
+        id: "T1",
+        path: "a.ts",
+        line: 1,
+        startLine: null,
+        originalLine: 1,
+        side: "new" as const,
+        onFile: false,
+        originalCommit: "a".repeat(40),
+        diffHunk: "",
+        outdated: false,
+        resolved: false,
+        comments: inPlace("thread"),
+      };
+      const reviews = inPlace("review").map((each) => ({ ...each, state: "COMMENTED" as const }));
+      return {
+        ok: true,
+        value: {
+          threads: thread.comments.length === 0 ? [] : [thread],
+          comments: inPlace("comment"),
+          reviews,
+        },
+      };
+    },
+  };
+  return async () => ({ ok: true as const, value: host });
+};
+
+const OUTSIDE: readonly Said[] = [{ author: "reviewer" }, { author: "yok", byYok: true }];
+const QUIET: readonly Said[] = [{ author: "author" }, { author: "yok", byYok: true }];
+
+const setupNightly = async (
+  rows: readonly Ended[],
+  world: PrWorld,
+  storage: IStorage = memoryStorage(),
+  audit = NIGHTLY_AUDIT,
+) => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-nightly-")));
+  execFileSync("git", ["init", "-q"], { cwd });
+  mkdirSync(join(cwd, "audits"));
+  writeFileSync(join(cwd, "audits", "review.yaml"), audit);
+  await seedRun(storage, { ...run(cwd, {}), id: "r-seed", name: null });
+  const saved = await storage.triggers.save({
+    kind: "audit-cron",
+    name: "review",
+    project: "demo",
+    audit: join(cwd, "audits", "review.yaml"),
+    workflows: ["task"],
+    cron: "30 23 * * *",
+    timezone: "UTC",
+    nextFireAt: SLOT.toISOString(),
+  });
+  if (!saved.ok || saved.value.kind !== "audit-cron") throw new Error("trigger not saved");
+  const hours = (h: number) => new Date(SLOT.getTime() - h * 3_600_000).toISOString();
+  for (const row of rows)
+    await seedEnded(storage, cwd, row, row.ended === "after" ? hours(2) : hours(72));
+  return {
+    storage,
+    cwd,
+    trigger: saved.value,
+    deps: { ...buildDeps(storage, hostOf(world)), log: noopLogger, now: () => SLOT },
+  };
+};
+
+describe("fireAuditCron", () => {
+  test("SC9835: audits exactly the runs that qualify, once each, and logs the slot", async () => {
+    const { storage, trigger, deps } = await setupNightly(
+      [
+        { id: "r-a", status: "completed", ended: "after", pr: prUrl("a") },
+        { id: "r-b", status: "failed", ended: "after", pr: prUrl("b") },
+        { id: "r-c", status: "completed", ended: "before", pr: prUrl("c") },
+        { id: "r-d", status: "cancelled", ended: "after", pr: prUrl("d") },
+        { id: "r-audit", status: "completed", ended: "after", source: "audit", pr: prUrl("e") },
+        { id: "r-f", workflow: "quick", status: "completed", ended: "after", pr: prUrl("f") },
+        { id: "r-g", status: "completed", ended: "after" },
+        { id: "r-h", status: "completed", ended: "after", pr: prUrl("h") },
+        { id: "r-i", status: "completed", ended: "after", pr: prUrl("i") },
+        { id: "r-j", status: "completed", ended: "after", pr: prUrl("j") },
+      ],
+      {
+        [prUrl("a")]: OUTSIDE,
+        [prUrl("b")]: OUTSIDE,
+        [prUrl("c")]: OUTSIDE,
+        [prUrl("d")]: OUTSIDE,
+        [prUrl("e")]: OUTSIDE,
+        [prUrl("f")]: OUTSIDE,
+        [prUrl("h")]: QUIET,
+        [prUrl("i")]: "unreadable",
+        [prUrl("j")]: OUTSIDE,
+      },
+    );
+    // J was measured by hand with yok audit
+    await storage.audits.start({
+      runId: "r-audit",
+      project: "demo",
+      audit: "review",
+      forRun: "r-j",
+      periodStart: AT,
+      periodEnd: AT,
+    });
+
+    const first = await fireAuditCron(trigger, SLOT, deps);
+
+    expect(await auditRunsOf(storage)).toEqual(["r-a", "r-b"]);
+    expect(first.status).toBe("started");
+    expect(first.reason).toContain("started 2 audit(s)");
+    expect(first.reason).toContain("1 PR(s) could not be read");
+    const claimed = (await storage.triggers.readFires(trigger.id, 20)).flatMap((fire) =>
+      fire.forRun === undefined ? [] : [fire.forRun],
+    );
+    expect(claimed.toSorted()).toEqual(["r-a", "r-b"]);
+
+    const nextSlot = new Date(SLOT.getTime() + 60_000);
+    const second = await fireAuditCron(trigger, nextSlot, deps);
+    const both = await Promise.all([
+      fireAuditCron(trigger, new Date(SLOT.getTime() + 180_000), deps),
+      fireAuditCron(trigger, new Date(SLOT.getTime() + 180_000), deps),
+    ]);
+
+    expect(await auditRunsOf(storage)).toEqual(["r-a", "r-b"]);
+    for (const fire of [second, ...both]) {
+      expect(fire.status).toBe("skipped");
+      expect(fire.reason).toContain("1 PR(s) could not be read");
+    }
+  });
+
+  test("SC9835: a run with an outside comment but no stage the audit's metrics need is skipped once, and the slot is not failed", async () => {
+    const { storage, trigger, deps } = await setupNightly(
+      [{ id: "r-a", status: "completed", ended: "after", pr: prUrl("a") }],
+      { [prUrl("a")]: OUTSIDE },
+      memoryStorage(),
+      NIGHTLY_AUDIT.replace("[duration]", "[review-misses]"),
+    );
+
+    const fire = await fireAuditCron(trigger, SLOT, deps);
+    await fireAuditCron(trigger, new Date(SLOT.getTime() + 60_000), deps);
+
+    expect(await auditRunsOf(storage)).toEqual([]);
+    expect(fire.status).toBe("skipped");
+    expect(fire.reason).toContain("0 failed to start");
+    expect(fire.reason).toContain("1 run(s) skipped");
+    const perRun = (await storage.triggers.readFires(trigger.id, 20)).filter(
+      (each) => each.forRun !== undefined,
+    );
+    expect(perRun.map(({ forRun, status, reason }) => ({ forRun, status, reason }))).toEqual([
+      { forRun: "r-a", status: "skipped", reason: "stage code-review did not run" },
+    ]);
+  });
+
+  test("SC9836: a run whose PR gets its outside comment later is audited the next night", async () => {
+    const url = prUrl("h");
+    const world: PrWorld = { [url]: QUIET };
+    const { storage, trigger, deps } = await setupNightly(
+      [{ id: "r-h", status: "completed", ended: "after", pr: url }],
+      world,
+    );
+
+    const first = await fireAuditCron(trigger, SLOT, deps);
+    expect(await auditRunsOf(storage)).toEqual([]);
+    expect(await storage.triggers.readFires(trigger.id, 20)).toEqual([first]);
+
+    world[url] = OUTSIDE;
+    await fireAuditCron(trigger, new Date(SLOT.getTime() + 24 * 3_600_000), deps);
+
+    expect(await auditRunsOf(storage)).toEqual(["r-h"]);
+  });
+
+  test("SC9837: the once-per-run claim survives a restart on a real database", async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-nightly-db-")));
+    const world: PrWorld = { [prUrl("a")]: OUTSIDE };
+    const rows: readonly Ended[] = [
+      { id: "r-a", status: "completed", ended: "after", pr: prUrl("a") },
+    ];
+    const first = await setupNightly(rows, world, openStorage(home));
+    await fireAuditCron(first.trigger, SLOT, first.deps);
+    expect(await auditRunsOf(first.storage)).toEqual(["r-a"]);
+    await first.storage.close();
+
+    const reopened = openStorage(home);
+    try {
+      const deps = { ...first.deps, ...buildDeps(reopened, hostOf(world)), log: noopLogger };
+      const again = await fireAuditCron(first.trigger, new Date(SLOT.getTime() + 60_000), deps);
+      expect(again.status).toBe("skipped");
+      expect(await auditRunsOf(reopened)).toEqual(["r-a"]);
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  const A = prUrl("a");
+  const B = prUrl("b");
+  test.each<[string, PrWorld, readonly string[], boolean]>([
+    ["a line comment in a thread", { [A]: [{ author: "reviewer", where: "thread" }] }, [A], true],
+    ["a line comment by the author", { [A]: [{ author: "author", where: "thread" }] }, [A], false],
+    ["an outside review body", { [A]: [{ author: "reviewer", where: "review" }] }, [A], true],
+    [
+      "an empty outside review body",
+      { [A]: [{ author: "reviewer", where: "review", body: "  " }] },
+      [A],
+      false,
+    ],
+    ["no comment on the first PR, one on the second", { [A]: QUIET, [B]: OUTSIDE }, [A, B], true],
+    [
+      "an unreadable first PR, a comment on the second",
+      { [A]: "unreadable", [B]: OUTSIDE },
+      [A, B],
+      true,
+    ],
+    ["an unreadable first PR, a quiet second", { [A]: "unreadable", [B]: QUIET }, [A, B], false],
+  ])("SC9838: %s", async (_name, world, prs, audited) => {
+    const { storage, trigger, deps } = await setupNightly(
+      [{ id: "r-a", status: "completed", ended: "after", pr: prs }],
+      world,
+    );
+    await fireAuditCron(trigger, SLOT, deps);
+    expect(await auditRunsOf(storage)).toEqual(audited ? ["r-a"] : []);
   });
 });

@@ -452,7 +452,7 @@ describe("read-only sessions.db", () => {
     expect(existsSync(join(home, "sessions.db"))).toBe(false);
   });
 
-  test("SC9505: search finds the run's literal words only, honours its limit after skipping reasoning and the JSON wrapper; the store refuses writes and changes nothing", async () => {
+  test("SC9505: search finds the run's literal words only, after skipping reasoning and the JSON wrapper; the store refuses writes and changes nothing", async () => {
     const home = freshHome();
     const writer = openSessionStore(home);
     await link(writer, "s1", "r-7");
@@ -482,18 +482,43 @@ describe("read-only sessions.db", () => {
 
     const store = openSessionStoreReadOnly(home);
     if (store === null) throw new Error("expected a store");
-    expect(await store.search("r-7", "50%_off", 10)).toEqual([
+    expect(await store.search("r-7", "50%_off")).toEqual([
       { sessionId: "s1", at: at(1), role: "user", line: "50%_off price" },
     ]);
-    expect(await store.search("r-7", "value", 10)).toEqual([
+    expect(await store.search("r-7", "value")).toEqual([
       { sessionId: "s1", at: at(3), role: "user", line: "a Value here" },
     ]);
-    expect(await store.search("r-7", "50", 1)).toHaveLength(1);
-    expect(await store.search("r-7", "text", 1)).toEqual([
+    expect(await store.search("r-7", "text")).toEqual([
       { sessionId: "s1", at: at(5), role: "user", line: "the text it wrote" },
     ]);
     expect(store.linkLog({ id: "s2", runId: "r-7", agent: "claude" })).rejects.toThrow("readonly");
     await store.close();
     expect(pragmas()).toEqual(before);
+  });
+
+  test("SC9804: search returns every match whole, oldest first, with no limit", async () => {
+    const home = freshHome();
+    const writer = openSessionStore(home);
+    await link(writer, "s1", "r-7");
+    const long = `needle ${"x".repeat(400)}`;
+    await writer.save(
+      "s1",
+      say([
+        message(1, long),
+        message(2, "a needle"),
+        message(3, "needle b"),
+        message(4, "needle c"),
+      ]),
+      "C",
+    );
+    await writer.close();
+
+    const store = openSessionStoreReadOnly(home);
+    if (store === null) throw new Error("expected a store");
+    const found = await store.search("r-7", "needle");
+    await store.close();
+
+    expect(found.map((match) => match.at)).toEqual([at(1), at(2), at(3), at(4)]);
+    expect(found[0]?.line).toBe(long);
   });
 });

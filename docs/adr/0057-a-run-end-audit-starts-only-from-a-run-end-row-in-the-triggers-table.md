@@ -24,3 +24,7 @@ A `run-end` row in the triggers table, because it makes starting an audit someth
 ## Consequences
 
 An audit file's `trigger:` block alone starts nothing. `triggers` rows now have a `kind`; cron columns are null on run-end rows, and the migration that added the kind rebuilt the table with its fires copied aside.
+
+## Amendment (2026-12-24): a per-run audit may run on a cron
+
+An audit file may say `trigger: { cron, timezone? }` instead. `yok trigger add` then stores an `audit-cron` row, a third kind with the audit, its workflows and a schedule (migration 0007 rebuilt the table, fires kept, as 0006 did). At each slot, and on `yok trigger fire`, the tick audits every non-audit run of those workflows that passed or failed on the slot's day or the day before in the trigger's timezone, has no audit of that name yet, and has a `pull-request` artifact whose PR carries a comment that is neither yok's nor by the PR's author. Each run is claimed once in `trigger_fires`, exactly as for a run-end row; a run whose PR cannot be read is left unclaimed and tried the next night. yok's `review` audit uses it, since an outside review lands after the run ends.

@@ -17,6 +17,7 @@ export {
 } from "./agent.ts";
 export {
   type Audit,
+  AuditCronTriggerBlockSchema,
   AuditSchema,
   type MeasuredRun,
   type Metric,

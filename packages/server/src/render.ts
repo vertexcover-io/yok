@@ -139,15 +139,24 @@ export const describeFire = (fire: Fire, now: Date): string => {
   ].join("  ");
 };
 
+const describeAuditedRuns = (workflows: readonly string[]): string =>
+  `each run of ${workflows.join(", ")} that ended that day or the day before`;
+
 // When the trigger fires: its cron and zone, or the runs it audits.
-const describeWhen = (trigger: Trigger): string =>
-  trigger.kind === "cron"
-    ? `${trigger.cron} (${trigger.timezone})`
-    : `when a run of ${trigger.workflows.join(", ")} passes or fails`;
+const describeWhen = (trigger: Trigger): string => {
+  switch (trigger.kind) {
+    case "cron":
+      return `${trigger.cron} (${trigger.timezone})`;
+    case "audit-cron":
+      return `${trigger.cron} (${trigger.timezone}): ${describeAuditedRuns(trigger.workflows)}`;
+    case "run-end":
+      return `when a run of ${trigger.workflows.join(", ")} passes or fails`;
+  }
+};
 
 export const describeSchedule = (trigger: Trigger): string => {
   const head = `${trigger.name} in ${trigger.project}: ${describeWhen(trigger)}`;
-  return trigger.kind === "cron" ? `${head}, next fire ${trigger.nextFireAt}` : head;
+  return trigger.kind === "run-end" ? head : `${head}, next fire ${trigger.nextFireAt}`;
 };
 
 type ListedTrigger = Trigger &
@@ -158,7 +167,7 @@ export const describeTrigger = (t: ListedTrigger, now: Date): string => {
     t.lastFire === null
       ? "never fired"
       : `last ${readFireStatus(t.lastFire, now).status} ${t.lastFire.at}`;
-  const next = t.kind === "cron" ? `  next ${t.nextFireAt}` : "";
+  const next = t.kind === "run-end" ? "" : `  next ${t.nextFireAt}`;
   return `${t.name}  ${t.project}  ${describeWhen(t)}${next}  ${last}`;
 };
 
@@ -166,7 +175,9 @@ export const scheduleLine = (trigger: Trigger): string => {
   const head = `*${trigger.name}* in *${trigger.project}*`;
   if (trigger.kind === "run-end") return `${head}: ${describeWhen(trigger)}`;
   const { cron, timezone, nextFireAt } = trigger;
-  return `${head}: \`${cron}\` (${timezone}), next fire ${shortTime(nextFireAt)} UTC`;
+  const audited =
+    trigger.kind === "audit-cron" ? `, ${describeAuditedRuns(trigger.workflows)}` : "";
+  return `${head}: \`${cron}\` (${timezone})${audited}, next fire ${shortTime(nextFireAt)} UTC`;
 };
 
 export const fireLine = (fire: Fire): string =>
@@ -183,7 +194,7 @@ export const triggerTable = (triggers: readonly ListedTrigger[], now: Date): Tab
     t.name,
     t.project,
     describeWhen(t),
-    t.kind === "cron" ? shortTime(t.nextFireAt) : "-",
+    t.kind === "run-end" ? "-" : shortTime(t.nextFireAt),
     t.lastFire === null
       ? "never"
       : `${readFireStatus(t.lastFire, now).status} ${shortTime(t.lastFire.at)}`,
