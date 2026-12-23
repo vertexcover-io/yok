@@ -19,20 +19,18 @@ import {
 } from "@yok/sdk";
 import {
   builtInHandlers,
+  type CronTrigger,
+  CronTriggerSchema,
   type Fire,
   FireSchema,
   type ImportedComment,
   ImportedCommentSchema,
   type ImportedUser,
   type IStorage,
-  type LegacyTrigger,
-  LegacyTriggerSchema,
   loadRunHandlers,
   openStorage,
   projectEvents,
   type RunDraft,
-  type Trigger,
-  TriggerSchema,
 } from "@yok/sdk/internal";
 import * as z from "zod";
 
@@ -78,7 +76,8 @@ const CommentsFileSchema = z.strictObject({
 });
 const TriggersFileSchema = z.strictObject({
   version: z.literal(1),
-  triggers: z.record(z.string(), z.union([TriggerSchema, LegacyTriggerSchema])),
+  // every trigger then fired on a cron, and kept no kind
+  triggers: z.record(z.string(), CronTriggerSchema.omit({ kind: true })),
 });
 
 const KINDS = ["users", "projects", "runs", "events", "comments", "triggers", "fires"] as const;
@@ -390,14 +389,6 @@ const importRuns = (storage: IStorage, home: string): Promise<FileImport> =>
     (runs) => importEach(runs, labelOf, (run) => importRun(storage, run, runs)),
   );
 
-// A trigger saved before triggers named a project moves to the project at its folder.
-const adopt = async (storage: IStorage, stored: Trigger | LegacyTrigger): Promise<Trigger> => {
-  if (!("cwd" in stored)) return stored;
-  const { cwd, workflowPath, ...schedule } = stored;
-  const project = await storage.projects.findOrAddFolder(cwd);
-  return { ...schedule, project, workflow: workflowPath };
-};
-
 // importTrigger refuses only a trigger already stored.
 const importTriggers = (storage: IStorage, home: string): Promise<FileImport> =>
   importFile(
@@ -408,7 +399,7 @@ const importTriggers = (storage: IStorage, home: string): Promise<FileImport> =>
         triggers,
         (stored) => `trigger ${stored.id}`,
         async (stored) => {
-          const trigger = await adopt(storage, stored);
+          const trigger: CronTrigger = { ...stored, kind: "cron" };
           if ((await storage.projects.find(trigger.project)) === undefined) {
             return fail(`trigger ${trigger.id}: its project ${trigger.project} is not stored`);
           }

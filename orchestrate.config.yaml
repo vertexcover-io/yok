@@ -23,6 +23,9 @@ packages:
       lint: bunx biome check packages/sdk
       testAll: bun test ./packages/sdk
       testFile: bun test {FILE}
+      coverage:
+        command: bun test --coverage --coverage-reporter=lcov --coverage-dir={COVERAGE_DIR} ./packages/sdk
+        timeoutSeconds: 1800
 
   core:
     path: packages/core
@@ -34,6 +37,9 @@ packages:
       lint: bunx biome check packages/core
       testAll: bun test ./packages/core
       testFile: bun test {FILE}
+      coverage:
+        command: bun test --coverage --coverage-reporter=lcov --coverage-dir={COVERAGE_DIR} ./packages/core
+        timeoutSeconds: 1800
 
 
   server:
@@ -46,6 +52,9 @@ packages:
       lint: bunx biome check packages/server
       testAll: bun test ./packages/server
       testFile: bun test {FILE}
+      coverage:
+        command: bun test --coverage --coverage-reporter=lcov --coverage-dir={COVERAGE_DIR} ./packages/server
+        timeoutSeconds: 1800
 
   cli:
     path: packages/cli
@@ -57,6 +66,9 @@ packages:
       lint: bunx biome check packages/cli
       testAll: bun test ./packages/cli
       testFile: bun test {FILE}
+      coverage:
+        command: bun test --coverage --coverage-reporter=lcov --coverage-dir={COVERAGE_DIR} ./packages/cli
+        timeoutSeconds: 1800
       build: bun run --filter @yok/cli build
 
   plugins:

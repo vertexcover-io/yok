@@ -147,6 +147,29 @@ describe("dispatchCommand", () => {
     expect(reply).toContain("--project NAME is required");
     expect(reply).toContain("usage: `doctor --project NAME [--workflow WF]`");
   });
+
+  test("testing-2: trigger log reads a fire stored starting 3 minutes before the chat's clock as failed: the server stopped", async () => {
+    const fire = {
+      triggerId: "t-aaaaaaaa",
+      slot: "2026-11-03T23:56:00.000Z",
+      forRun: "r-1",
+      status: "starting" as const,
+      at: new Date(NOW.getTime() - 3 * 60_000).toISOString(),
+    };
+    const base = chatDeps(join(tmpdir(), "yok-unused"));
+    const client = {
+      ...base.client,
+      triggerLog: async () => ({ ok: true as const, value: { fires: [fire] } }),
+    };
+    const reply = await dispatchCommand(
+      "trigger log standard --project web",
+      { channel: "C1", ts: "100.1" },
+      { ...base, client },
+      async () => undefined,
+    );
+    expect(reply.table?.rows[0]?.[1]).toBe("failed");
+    expect(reply.table?.rows[0]?.[4]).toBe("server stopped before the audit started");
+  });
 });
 
 // A temp home with ritesh-gh stored, linked to Slack member SLACK when given, and a dispatch from

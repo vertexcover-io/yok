@@ -443,6 +443,7 @@ const checkTrigger = (workflow: Workflow): void => {
       "trigger",
     );
   }
+  if (!("cron" in workflow.trigger)) return;
   try {
     resolveWorkflowInputs(workflow.inputs, workflow.trigger.inputs);
   } catch (error) {

@@ -228,7 +228,7 @@ const listTriggers = async (args: Args, _thread: ChatThread, deps: DispatchDeps)
   const project = stringFlag(args, "project");
   const shown = triggers.filter((t) => project === undefined || t.project === project);
   if (shown.length === 0) return { text: "No triggers." };
-  return { text: plural(shown.length, "trigger"), table: triggerTable(shown) };
+  return { text: plural(shown.length, "trigger"), table: triggerTable(shown, deps.now()) };
 };
 
 const addTrigger = async (args: Args, _thread: ChatThread, deps: DispatchDeps) => {
@@ -267,7 +267,7 @@ const triggerLog = async (args: Args, _thread: ChatThread, deps: DispatchDeps) =
     shown.length === fires.length
       ? plural(fires.length, "fire")
       : `The newest ${shown.length} of ${fires.length} fires`;
-  return { text: heading, table: fireTable(shown) };
+  return { text: heading, table: fireTable(shown, deps.now()) };
 };
 
 const removeTrigger = async (args: Args, _thread: ChatThread, deps: DispatchDeps) => {

@@ -24,15 +24,18 @@ const resolveTriggerProject = async (
 
 export const triggerCommand = () => {
   const trigger = new Command("trigger").description(
-    "Run a workflow on a cron schedule from its trigger: block",
+    "Run a workflow on a cron schedule, or an audit when a run passes or fails",
   );
 
   trigger
     .command("add")
-    .argument("<workflow>", "shipped workflow name, or workflow file with a trigger: block")
+    .argument(
+      "<workflow>",
+      "a workflow with a cron trigger, or a per-run audit with trigger: { on: run-end }; a name yok ships or a file",
+    )
     .option("--project <name>", "project the runs start in (default: this checkout, added if new)")
     .option("--config <file>", "orchestrate config file the runs read (default: the checkout's)")
-    .description("Register the workflow's trigger, or update it if already registered")
+    .description("Register the file's trigger, or update it if already registered")
     .action(async (workflowArg, opts, command) => {
       const remote = isRemote(command);
       if (remote && opts.project === undefined) return fail(PROJECT_REQUIRED);
@@ -59,12 +62,13 @@ export const triggerCommand = () => {
       const client = await resolveClient(isRemote(command));
       const result = await client.listTriggers();
       if (!result.ok) return fail(apiErrorText(result.error));
-      for (const t of result.value.triggers) console.log(describeTrigger(t));
+      const now = new Date();
+      for (const t of result.value.triggers) console.log(describeTrigger(t, now));
     });
 
   trigger
     .command("fire")
-    .argument("<name>", "trigger name: the workflow's name")
+    .argument("<name>", "trigger name: the workflow's or audit's name")
     .option("--project <name>", "the trigger's project (default: this checkout's)")
     .description("Fire the trigger now, as its schedule would")
     .action(async (name, opts, command) => {
@@ -75,13 +79,13 @@ export const triggerCommand = () => {
       const result = await client.fireTrigger({ project, name });
       if (!result.ok) return fail(apiErrorText(result.error));
       const { fire } = result.value;
-      if (fire.status === "failed") return fail(describeFire(fire));
-      console.log(describeFire(fire));
+      if (fire.status === "failed") return fail(describeFire(fire, new Date()));
+      console.log(describeFire(fire, new Date()));
     });
 
   trigger
     .command("log")
-    .argument("<name>", "trigger name: the workflow's name")
+    .argument("<name>", "trigger name: the workflow's or audit's name")
     .option("--project <name>", "the trigger's project (default: this checkout's)")
     .description("Show the trigger's last 20 firings")
     .action(async (name, opts, command) => {
@@ -91,12 +95,13 @@ export const triggerCommand = () => {
       const project = await resolveTriggerProject(client, opts.project);
       const result = await client.triggerLog({ project, name });
       if (!result.ok) return fail(apiErrorText(result.error));
-      for (const fire of result.value.fires) console.log(describeFire(fire));
+      const now = new Date();
+      for (const fire of result.value.fires) console.log(describeFire(fire, now));
     });
 
   trigger
     .command("rm")
-    .argument("<name>", "trigger name: the workflow's name")
+    .argument("<name>", "trigger name: the workflow's or audit's name")
     .option("--project <name>", "the trigger's project (default: this checkout's)")
     .description("Stop firing the trigger")
     .action(async (name, opts, command) => {

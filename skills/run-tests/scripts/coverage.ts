@@ -140,6 +140,20 @@ const GIT_OUTPUT_LIMIT = 256 * 1024 * 1024;
 const git = (cwd: string, args: readonly string[]) =>
   spawnSync("git", [...args], { cwd, encoding: "utf8", maxBuffer: GIT_OUTPUT_LIMIT });
 
+// The plain diff of BASE..HEAD that parseChangedLines reads. The flags keep the "+++ b/FILE" lines
+// plain whatever the repo's settings: paths unquoted, no color, no external diff tool.
+export const diffSince = (cwd: string, base: string) =>
+  git(cwd, [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "-U0",
+    base,
+    "HEAD",
+  ]);
+
 // What went wrong running git: its own message, or why it never ran or was cut off.
 const gitFailure = (step: string, ran: ReturnType<typeof git>): string =>
   `git ${step} failed: ${ran.stderr?.trim() || ran.error?.message || `exit ${ran.status}`}\n`;
@@ -172,16 +186,7 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     return;
   }
   const base = before.stdout.trim() || EMPTY_TREE;
-  // The user's color and path-quoting settings would hide the "+++ b/FILE" lines from the parser.
-  const diff = git(values.repo, [
-    "-c",
-    "core.quotePath=false",
-    "diff",
-    "--no-color",
-    "-U0",
-    base,
-    "HEAD",
-  ]);
+  const diff = diffSince(values.repo, base);
   if (diff.status !== 0) {
     process.stderr.write(gitFailure("diff", diff));
     process.exitCode = 1;

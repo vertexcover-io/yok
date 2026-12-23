@@ -113,19 +113,11 @@ const TRIGGER = {
   workflow: "task",
 };
 
-// fixLoginHome's project app with trigger t-aaaa1111, and t-bbbb2222 saved before triggers named
-// a project, at folder E, which no project holds.
+// fixLoginHome's project app with trigger t-aaaa1111.
 const triggersHome = async () => {
   const base = await fixLoginHome();
-  const folder = tempDir("yok-import-e-");
-  const workflowPath = join(folder, "nightly.yaml");
-  const { project: _project, workflow: _workflow, ...schedule } = TRIGGER;
-  const legacy = { ...schedule, id: "t-bbbb2222", name: "nightly", workflowPath, cwd: folder };
-  writeJson(join(base.home, "triggers.json"), {
-    version: 1,
-    triggers: { [TRIGGER.id]: TRIGGER, [legacy.id]: legacy },
-  });
-  return { ...base, folder, workflowPath };
+  writeJson(join(base.home, "triggers.json"), { version: 1, triggers: { [TRIGGER.id]: TRIGGER } });
+  return base;
 };
 
 const fire = (triggerId: string, slot: string, run: Readonly<{ runId?: string }> = {}): Fire => ({
@@ -406,22 +398,34 @@ describe("importFiles", () => {
     expect(existsSync(join(dir, "comments.json"))).toBe(true);
   });
 
-  test("SC713: trigger t-aaaa1111 and legacy t-bbbb2222 keep their ids, and the legacy one moves to a new project at its folder", async () => {
-    const { home, folder, workflowPath } = await triggersHome();
+  test("SC713, SC9732: trigger t-aaaa1111 keeps its id and imports as a cron trigger", async () => {
+    const { home } = await triggersHome();
     const storage = memoryStorage();
 
     await importFiles(storage, home);
 
-    const triggers = await storage.triggers.list();
-    expect(triggers.find((trigger) => trigger.id === "t-aaaa1111")).toEqual(TRIGGER);
-    const projects = Object.entries(await storage.projects.list());
-    const atFolder = projects.find(([, project]) => project.path === folder);
-    expect(atFolder).toBeDefined();
-    expect(triggers.find((trigger) => trigger.id === "t-bbbb2222")).toMatchObject({
-      name: "nightly",
-      workflow: workflowPath,
-      project: atFolder?.[0],
-    });
+    expect(await storage.triggers.list()).toEqual([{ ...TRIGGER, kind: "cron" }]);
+  });
+
+  test("a trigger saved before triggers named a project, with a cwd and no project, fails triggers.json, which keeps its name", async () => {
+    const { home } = await triggersHome();
+    const { project: _project, workflow: _workflow, ...schedule } = TRIGGER;
+    const folder = tempDir("yok-import-e-");
+    const legacy = {
+      ...schedule,
+      id: "t-bbbb2222",
+      workflowPath: join(folder, "n.yaml"),
+      cwd: folder,
+    };
+    writeJson(join(home, "triggers.json"), { version: 1, triggers: { [legacy.id]: legacy } });
+    const storage = memoryStorage();
+
+    const report = await importFiles(storage, home);
+
+    expect(report.failed).toHaveLength(1);
+    expect(report.failed[0]).toStartWith(`${home}/triggers.json:`);
+    expect(await storage.triggers.list()).toEqual([]);
+    expect(existsSync(join(home, "triggers.json"))).toBe(true);
   });
 
   test("SC714: t-aaaa1111's fires read back in order, keeping run r-1 and losing r-gone; removed t-cccc3333's fire and the line oops are dropped", async () => {

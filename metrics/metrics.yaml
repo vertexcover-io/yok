@@ -1,0 +1,32 @@
+# yok's own metrics. A project's metrics/metrics.yaml adds its own; one with the same name wins.
+# Each metric is one measure-metric step of the audit run, which runs its implementation as it is and
+# returns its rows; yok's own run through yok orchestrate script, which loads @yok/sdk for them,
+# with { run, needs } as JSON on stdin.
+- name: duration
+  scope: { type: stage, stageName: "*" }
+  description: Minutes each stage or exec node took, all its passes together
+  category: time
+  limit: 30
+  prefer: lower
+  implementation: metrics/duration.ts
+
+- name: qa-cycles
+  scope: { type: stage, stageName: qa }
+  description: How many times qa ran before the run moved on
+  category: quality
+  limit: 2
+  prefer: lower
+  implementation: metrics/qa-cycles.ts
+
+- name: coverage
+  scope: { type: workflow }
+  description: Percent of the lines the run changed that its tests run, per repo
+  category: quality
+  limit: 80
+  prefer: higher
+  implementation: metrics/coverage.ts
+  needs:
+    - stage: audit-workspace
+      input:
+        branch: "{{ inputs.run.nodes.create-workspace.output.branch }}"
+        repos: "{{ inputs.run.nodes.create-workspace.output.repos }}"

@@ -132,7 +132,7 @@ export const findPluginSkills = (
 };
 
 // From source the checkout is the plugin; a compiled binary reads the installed one.
-const pluginRoot = (env: NodeJS.ProcessEnv): string => {
+export const pluginRoot = (env: NodeJS.ProcessEnv = process.env): string => {
   const repo = devCheckout();
   if (repo !== undefined) return repo;
   const found = findPluginSkills(env, VERSION);

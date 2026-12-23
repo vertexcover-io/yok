@@ -127,6 +127,9 @@ export const orchestrate = (
     env: {
       ...process.env,
       FORCE_COLOR: undefined,
+      // init renames the tmux session it runs in: a test run inside one must leave it alone
+      TMUX: undefined,
+      TMUX_PANE: undefined,
       YOK_RUN_ID: undefined,
       YOK_HOME: home,
       ...env,
@@ -147,6 +150,9 @@ export const orchestrateAsync = async (
     env: {
       ...process.env,
       FORCE_COLOR: undefined,
+      // init renames the tmux session it runs in: a test run inside one must leave it alone
+      TMUX: undefined,
+      TMUX_PANE: undefined,
       YOK_RUN_ID: undefined,
       YOK_HOME: home,
       ...env,

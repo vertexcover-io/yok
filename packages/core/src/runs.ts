@@ -65,6 +65,7 @@ import {
 } from "@yok/sdk/internal";
 import * as z from "zod";
 import { unwrap } from "./agents/common.ts";
+import { buildAuditSubscribers } from "./audits.ts";
 import { buildNotifierSubscribers, pickNotifier } from "./notifier-subscriber.ts";
 import { PLAN_PAGE_PATH, writePlanPage } from "./plan-page.ts";
 import { buildSamskaraSubscribers, pickSamskara } from "./samskara.ts";
@@ -241,10 +242,11 @@ export const freezeSubscribers = async (
   );
   if (!project.ok) return project;
   // Built-in names are reserved from project subscribers, so these never clash.
-  const builtIns = concatSubscribers(
+  const builtIns = [
     buildNotifierSubscribers(pickNotifier(workflow.notifier, config.notifier)),
     buildSamskaraSubscribers(pickSamskara(workflow.samskara, config.samskara)),
-  );
+    buildAuditSubscribers(run.source),
+  ].reduce(concatSubscribers);
   return { ok: true, value: concatSubscribers(project.value, builtIns) };
 };
 

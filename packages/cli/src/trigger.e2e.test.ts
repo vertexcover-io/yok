@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStorage } from "@yok/sdk/internal";
+import * as z from "zod";
 
 const TIMEOUT_MS = 40_000;
 const NO_DOTENV = "--env-file=/dev/null";
@@ -70,6 +71,9 @@ const makeEnv = () => {
   const fakeOut = join(mkdtempSync(join(tmpdir(), "yok-trigger-e2e-out-")), "out.jsonl");
   const env = {
     ...process.env,
+    // orchestrate init renames the tmux session it runs in: never the one these tests run in
+    TMUX: undefined,
+    TMUX_PANE: undefined,
     YOK_HOME: home,
     YOK_TMUX_SOCKET: socket,
     YOK_CLAUDE_BIN: FAKE_AGENT,
@@ -98,6 +102,11 @@ const launches = (fakeOut: string): Array<Record<string, unknown>> =>
         .map((line) => JSON.parse(line) as Record<string, unknown>)
         .filter((record) => Array.isArray(record.argv) && record.argv.includes("--settings"))
     : [];
+
+const ReplySchema = z.looseObject({
+  kind: z.string(),
+  steps: z.array(z.looseObject({ nodeRunId: z.string() })).default([]),
+});
 
 const waitFor = (predicate: () => boolean, timeoutMs = 10_000): void => {
   const start = Date.now();
@@ -161,6 +170,7 @@ describe("yok trigger", () => {
       yok(repo, env, "server", "stop");
       const storage = openStorage(home);
       const saved = await storage.triggers.save({
+        kind: "cron",
         name: "digest",
         project: "nightly",
         workflow: join(repo, "digest.yaml"),
@@ -204,6 +214,84 @@ describe("yok trigger", () => {
   );
 
   test(
+    "SC9726: add of yok's standard audit in checkout p is listed, audits a task run that passes, logs that fire for the run, and is removed",
+    async () => {
+      const repo = makeRepo("p");
+      const { env, home, fakeOut } = makeEnv();
+      const workflowPath = join(repo, "task.yaml");
+      writeFileSync(
+        workflowPath,
+        'name: task\nnodes:\n  - { id: a, type: exec, input: null, runtime: sh, script: "true" }\n',
+      );
+      const when = "when a run of task passes or fails";
+
+      const added = yok(repo, env, "trigger", "add", "standard");
+      expect(added.code).toBe(0);
+      expect(added.stdout).toContain(`standard in p: ${when}`);
+
+      // A task run that passes once the trigger is there: a row as yok run leaves it, then driven.
+      yok(repo, env, "server", "stop");
+      const storage = openStorage(home);
+      await storage.runs.addRun({
+        id: "r-0000aaaa",
+        project: "p",
+        workflow: "task",
+        workflowPath,
+        inputs: {},
+        sessions: [],
+        name: null,
+        terminal: null,
+        config: null,
+        tiers: null,
+        createdAt: new Date().toISOString(),
+      });
+      await storage.close();
+      const orchestrate = (...args: string[]) => {
+        const run = yok(repo, { ...env, YOK_RUN_ID: undefined }, "orchestrate", ...args);
+        expect(run.stderr).toBe("");
+        return run.stdout;
+      };
+      orchestrate("init", "feat-x", "--run-id", "r-0000aaaa");
+      const next = () => ReplySchema.parse(JSON.parse(orchestrate("next", "--run", "feat-x")));
+      const [step] = next().steps;
+      orchestrate("exec", String(step?.nodeRunId), "--run", "feat-x");
+      expect(next().kind).toBe("finished");
+
+      // The server's first tick, on the next call that needs it, starts the audit.
+      const listed = yok(repo, env, "trigger", "list");
+      expect(listed.code).toBe(0);
+      expect(listed.stdout).toContain(`standard  p  ${when}`);
+      waitFor(() => launches(fakeOut).length === 1);
+
+      const log = yok(repo, env, "trigger", "log", "standard");
+      expect(log.code).toBe(0);
+      expect(log.stdout).toContain("started");
+      expect(log.stdout).toContain("for run r-0000aaaa");
+      const auditRun = /standard-feat-x-\d{8}-\d{6}/.exec(log.stdout)?.[0];
+      expect(auditRun).toBeDefined();
+      // each metric that fits the run is one agent step, and no step writes a wrapper
+      const built = z
+        .looseObject({ nodes: z.array(z.looseObject({ id: z.string(), type: z.string() })) })
+        .parse(
+          JSON.parse(readFileSync(join(repo, ".yok", String(auditRun), "workflow.yaml"), "utf8")),
+        );
+      expect(built.nodes.map((node) => `${node.id}:${node.type}`)).toEqual([
+        "audit-start:exec",
+        "audit-workspace:exec",
+        "coverage:agent",
+        "audit-cleanup:exec",
+      ]);
+      expect(yok(repo, env, "trigger", "list").stdout).toMatch(
+        /standard {2}p {2}.* {2}last started/,
+      );
+
+      expect(yok(repo, env, "trigger", "rm", "standard").code).toBe(0);
+      expect(yok(repo, env, "trigger", "list").stdout).not.toContain("standard");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     "add for a workflow with no trigger block fails and says why",
     () => {
       const repo = makeRepo();
@@ -214,6 +302,121 @@ describe("yok trigger", () => {
 
       expect(added.code).not.toBe(0);
       expect(added.stderr).toContain("has no trigger block");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+// Gives REPO, project NAME, a run of task.yaml named feat-x with id ID that has passed, and the
+// audits mine.yaml and other.yaml. The server is stopped, so the next yok call starts it again.
+const finishedRun = async (
+  repo: string,
+  env: NodeJS.ProcessEnv,
+  home: string,
+  name: string,
+  id: string,
+): Promise<void> => {
+  const workflowPath = join(repo, "task.yaml");
+  writeFileSync(
+    workflowPath,
+    'name: task\nnodes:\n  - { id: a, type: exec, input: null, runtime: sh, script: "true" }\n',
+  );
+  mkdirSync(join(repo, "audits"));
+  for (const audit of ["mine", "other"]) {
+    writeFileSync(
+      join(repo, "audits", `${audit}.yaml`),
+      `name: ${audit}\ntype: per-run\nworkflows: [task]\nmetrics: [coverage]\n`,
+    );
+  }
+  mkdirSync(join(repo, "sub"));
+  expect(yok(repo, env, "project", "add").code).toBe(0);
+  yok(repo, env, "server", "stop");
+  const storage = openStorage(home);
+  await storage.runs.addRun({
+    id,
+    project: name,
+    workflow: "task",
+    workflowPath,
+    inputs: {},
+    sessions: [],
+    name: null,
+    terminal: null,
+    config: null,
+    tiers: null,
+    createdAt: new Date().toISOString(),
+  });
+  await storage.close();
+  const orchestrate = (...args: string[]) =>
+    yok(repo, { ...env, YOK_RUN_ID: undefined }, "orchestrate", ...args).stdout;
+  orchestrate("init", "feat-x", "--run-id", id);
+  const next = () => ReplySchema.parse(JSON.parse(orchestrate("next", "--run", "feat-x")));
+  const [step] = next().steps;
+  orchestrate("exec", String(step?.nodeRunId), "--run", "feat-x");
+  expect(next().kind).toBe("finished");
+};
+
+// The run id `yok audit` printed, and the run it audits.
+const auditedRun = async (home: string, stdout: string): Promise<unknown> => {
+  const runId = /\((r-[0-9a-f]+)\)/.exec(stdout)?.[1] ?? "";
+  const storage = openStorage(home);
+  const run = await storage.runs.findRun(runId);
+  await storage.close();
+  return run?.inputs.forRun;
+};
+
+describe("yok audit", () => {
+  test(
+    "with run feat-x in projects p and q, it audits this checkout's p by default, q with --project q, and with --remote reads a relative audit path from the project's root",
+    async () => {
+      const { env, home } = makeEnv();
+      const p = makeRepo("p");
+      const q = makeRepo("q");
+      await finishedRun(p, env, home, "p", "r-0000aaaa");
+      await finishedRun(q, env, home, "q", "r-0000bbbb");
+      const sub = join(p, "sub");
+
+      const plain = yok(sub, env, "audit", "../audits/mine.yaml", "--run", "feat-x");
+      expect(plain.stderr).toBe("");
+      expect(await auditedRun(home, plain.stdout)).toBe("r-0000aaaa");
+
+      const other = ["audit", "../audits/other.yaml", "--run", "feat-x", "--project", "q"];
+      const inQ = yok(sub, env, ...other);
+      expect(inQ.stderr).toBe("");
+      expect(await auditedRun(home, inQ.stdout)).toBe("r-0000bbbb");
+
+      const login = {
+        ...env,
+        YOK_SERVER_URL: `http://127.0.0.1:${readFileSync(join(home, "server.port"), "utf8").trim()}`,
+        YOK_SERVER_TOKEN: "local",
+      };
+      const remote = ["--remote", "audit", "audits/other.yaml", "--run", "feat-x"];
+      const viaRemote = yok(sub, login, ...remote, "--project", "p");
+      expect(viaRemote.stderr).toBe("");
+      expect(await auditedRun(home, viaRemote.stdout)).toBe("r-0000aaaa");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9708: from subfolder sub, audit ../audits/mine.yaml is read from the cwd and starts on the passed run",
+    async () => {
+      const repo = makeRepo("p");
+      const { env, home } = makeEnv();
+      await finishedRun(repo, env, home, "p", "r-0000bbbb");
+
+      const started = yok(
+        join(repo, "sub"),
+        env,
+        "audit",
+        "../audits/mine.yaml",
+        "--run",
+        "feat-x",
+      );
+
+      expect(started.stderr).toBe("");
+      expect(started.stdout).toContain(
+        "started audit ../audits/mine.yaml of feat-x as run mine-feat-x-",
+      );
     },
     TIMEOUT_MS,
   );
