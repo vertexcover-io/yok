@@ -141,15 +141,17 @@ export const listItems = (log: SessionDetail, filter: ItemFilter): readonly Hist
     });
 };
 
-// A message over PART_CHARS becomes parts 1..n of it; nothing is left out.
+// A message over PART_CHARS characters becomes parts 1..n of it; nothing is left out, and a
+// part never ends in half of a character that takes two UTF-16 units.
 export const splitLong = (items: readonly HistoryItem[]): readonly HistoryItem[] =>
   items.flatMap((item) => {
     const { text } = item;
     if (text === undefined || text.length <= PART_CHARS) return [item];
-    const parts = Math.ceil(text.length / PART_CHARS);
+    const chars = [...text];
+    const parts = Math.ceil(chars.length / PART_CHARS);
     return Array.from({ length: parts }, (_, index) => ({
       ...item,
-      text: text.slice(index * PART_CHARS, (index + 1) * PART_CHARS),
+      text: chars.slice(index * PART_CHARS, (index + 1) * PART_CHARS).join(""),
       part: index + 1,
       parts,
     }));

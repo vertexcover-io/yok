@@ -165,4 +165,35 @@ describe("history", () => {
     expect(pageOf(split, 3, 2)).toMatchObject({ total: 5, more: false });
     expect(pageOf(split, 9, 2)).toEqual({ total: 5, from: 9, more: false, items: [] });
   });
+
+  test("SC9804: a part never ends in half a character, and the parts join back to the message", () => {
+    const edge = `${"x".repeat(3999)}😀${"y".repeat(10)}`;
+    const over = "z".repeat(4001);
+    const items: HistoryItem[] = [
+      { at: null, agent: "main", role: "agent", text: edge },
+      { at: null, agent: "main", role: "agent", text: over },
+    ];
+
+    const split = splitLong(items);
+
+    expect(split.map((i) => [i.part, i.parts])).toEqual([
+      [1, 2],
+      [2, 2],
+      [1, 2],
+      [2, 2],
+    ]);
+    expect(
+      split
+        .slice(0, 2)
+        .map((i) => i.text)
+        .join(""),
+    ).toBe(edge);
+    expect(
+      split
+        .slice(2)
+        .map((i) => i.text)
+        .join(""),
+    ).toBe(over);
+    for (const part of split) expect(part.text?.isWellFormed()).toBe(true);
+  });
 });
