@@ -88,7 +88,8 @@ nodes:
       workspace: "{{ nodes.create-workspace.output }}"
 
   # Pass 1 measures the built screens against constraints.yaml; a later pass fixes the broken rules, then measures
-  # again. Rules still broken on the last pass go on to qa. With no design or no layout tests, assert is SKIPPED.
+  # again only the screens that failed, each on every device. Rules still broken on the last pass go on to qa. With no
+  # design or no layout tests, assert is SKIPPED.
   - id: assert-loop
     type: loop
     dependsOn: [implement]

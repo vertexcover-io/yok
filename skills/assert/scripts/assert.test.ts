@@ -201,6 +201,71 @@ describe("assertLayout", () => {
     );
   });
 
+  describe("a later round", () => {
+    const passes = `${save("empty")}; ${save("tall")}`;
+    const ran = `echo "{DEVICE}/{SCREEN}" >> "$PWD/ran.txt"`;
+    const twoScreens = {
+      screens: ["Choose", "Add"].flatMap((name) =>
+        file.screens.map((one) => ({ ...one, screen: name })),
+      ),
+    };
+    const rounds = (first: string, build: string | null = "true") => {
+      const options = setup(`${ran}; ${first}`, build);
+      const text = JSON.stringify(twoScreens);
+      writeFileSync(join(options.runDir, "artifacts", "constraints.yaml"), text);
+      const sha256 = createHash("sha256").update(text).digest("hex");
+      const second = {
+        ...options,
+        sha256,
+        config: setup(`${ran}; ${passes}`, build).config,
+        name: "round-2",
+        failedIn: "round-1",
+      };
+      const readRan = () =>
+        readFileSync(join(options.runDir, "ran.txt"), "utf8").trim().split("\n").sort();
+      const clear = () => writeFileSync(join(options.runDir, "ran.txt"), "");
+      return { first: { ...options, sha256 }, second, readRan, clear };
+    };
+    const failsOnPro = `if [ "{DEVICE}/{SCREEN}" = Pro/Add ]; then ${save("empty")}; exit 65; fi; ${passes}`;
+    const all = ["Pro/Add", "Pro/Choose", "iPhone SE/Add", "iPhone SE/Choose"];
+
+    test.each([["true"], [null]])(
+      "runs only the screen that failed, on every device (build %p)",
+      async (build) => {
+        const { first, second, readRan, clear } = rounds(failsOnPro, build);
+        expect(await assertLayout(first)).toMatchObject({ status: "FAIL" });
+        expect(readRan()).toEqual(all);
+        clear();
+        expect(await assertLayout(second)).toMatchObject({ status: "PASS" });
+        expect(readRan()).toEqual(["Pro/Add", "iPhone SE/Add"]);
+      },
+    );
+
+    test("runs a screen again when a rule broke though its test passed", async () => {
+      const wide = JSON.stringify({ screen, elements: { ...good, logo: box(100, 80, 60, 50) } });
+      const { first, second, readRan, clear } = rounds(
+        `${passes}; [ "{DEVICE}/{SCREEN}" != "iPhone SE/Choose" ] || echo '${wide}' > "$YOK_LAYOUT_OUT/empty.json"`,
+      );
+      expect(await assertLayout(first)).toMatchObject({ status: "FAIL" });
+      clear();
+      await assertLayout(second);
+      expect(readRan()).toEqual(["Pro/Choose", "iPhone SE/Choose"]);
+    });
+
+    test("runs everything when the round before left no report, or measured another environment", async () => {
+      const { first, second, readRan, clear } = rounds(failsOnPro);
+      await assertLayout(second);
+      expect(readRan()).toEqual(all);
+      await assertLayout(first);
+      clear();
+      const report = join(first.runDir, "artifacts", "layout", "round-1", "report.json");
+      const text = readFileSync(report, "utf8");
+      writeFileSync(report, text.replace('"environment": "default"', '"environment": "other"'));
+      await assertLayout(second);
+      expect(readRan()).toEqual(all);
+    });
+  });
+
   test("a build that fails is the reason for every state, and no test runs", async () => {
     const options = setup(`touch "$PWD/ran"`, `echo "no such module"; exit 65`);
     const output = await assertLayout(options);

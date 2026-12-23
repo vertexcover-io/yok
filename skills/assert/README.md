@@ -11,7 +11,8 @@ In the `task` workflow's `assert-loop`, after `implement` and before `code-revie
 1. Runs the environment's `layoutTestsBuild` command once, when it has one, then its `layoutTests` command for each screen on each of its `devices`. With a build command the devices run at the same time, and a test that saves nothing runs once more, alone, before it counts; without one each test builds for itself, so they take turns.
 2. Reads the positions each test saved, one file per state.
 3. Compares them with the rules, and checks by itself that every element stays between the screen's left and right edges and that every `steady` element keeps its size from state to state.
-4. Fails a state no test reached and an element no test found, so a missing check never passes.
+4. From round 2 on, runs only the screens that failed the round before, each on every device, so a fix made for one device is never judged on that device alone. A fix that breaks a screen that had passed is `qa`'s to catch: its first round measures every screen again once the app's commit changed.
+5. Fails a state no test reached and an element no test found, so a missing check never passes.
 
 It does not see looks: colours, icons, outlines and a cropped picture are `qa`'s, which takes these screenshots for its design check and runs the tests again when a later commit changed the app.
 

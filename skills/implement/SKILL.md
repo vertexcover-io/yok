@@ -130,6 +130,9 @@ For each phase:
   `YOK_LAYOUT_OUT` set, as in a full e2e run, it saves nothing and still passes. Copy
   `constraints.yaml` beside the tests, unchanged, and commit both. qa compares these screenshots with
   the design, so show each state as its frame draws it: the same thing selected, typed or open.
+  Run each new layout test on the environment's first device only, to prove it reaches its states. When
+  one fails, run only that test again, never the screens or tests that passed. Leave the other devices
+  and the rules to assert.
 - **The environment is the first task, not a blocker.** Bring the stack up, and confirm the
   behavior under test is switched on. Only when setup still cannot run is the phase `BLOCKED`.
 - **Skipping.** Only when the phase changes no behavior seen from outside: an internal

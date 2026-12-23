@@ -429,11 +429,34 @@ export type AssertOptions = Readonly<{
   sha256: string;
   // the screens to measure, or every screen without it
   screens?: readonly string[];
+  // an earlier measurement: only the screens that failed in it run again
+  failedIn?: string;
 }>;
 
 const skip = (reason: string): AssertOutput => ({ status: "SKIPPED", reason, findings: [] });
 
-// Measures every screen on every device and writes the report; null when the environment has no
+const readReport = async (runDir: string, name: string): Promise<LayoutReport | null> => {
+  const text = await readIfExists(join(runDir, layoutFolder(name), "report.json"));
+  const json = text === null ? null : parseJson(text);
+  const parsed = LayoutReportSchema.safeParse(json?.ok ? json.value : null);
+  return parsed.success ? parsed.data : null;
+};
+
+// The screens that failed on any device in the earlier report. A screen is always measured on every
+// device, so a fix made for one device is never judged on that device alone. An earlier report that
+// is missing, measured other rules or another environment, or failed nothing narrows nothing.
+const failedScreens = (
+  { screens }: Constraints,
+  earlier: LayoutReport | null,
+): readonly ScreenConstraints[] => {
+  if (earlier === null) return screens;
+  const failed = screens.filter(
+    (screen) => compare({ screens: [screen] }, earlier.captures).length > 0,
+  );
+  return failed.length > 0 ? failed : screens;
+};
+
+// Measures the screens on every device and writes the report; null when the environment has no
 // layoutTests command.
 export const measureLayout = async (options: AssertOptions): Promise<LayoutReport | null> => {
   const { config, environment, workspace, runDir, name, sha256 } = options;
@@ -444,12 +467,16 @@ export const measureLayout = async (options: AssertOptions): Promise<LayoutRepor
   if (file.value.sha256 !== sha256) {
     throw new Error(`${CONSTRAINTS_PATH} changed after the constraints stage wrote it: restore it`);
   }
-  const { screens } = file.value.constraints;
-  const constraints = {
-    screens: screens.filter(({ screen }) => options.screens?.includes(screen) ?? true),
-  };
   const out = join(runDir, layoutFolder(name));
   const commit = await readCommit(layout.cwd);
+  const earlier =
+    options.failedIn === undefined ? null : await readReport(runDir, options.failedIn);
+  const comparable = earlier?.sha256 === sha256 && earlier.environment === environment;
+  const constraints = {
+    screens: failedScreens(file.value.constraints, comparable ? earlier : null).filter(
+      ({ screen }) => options.screens?.includes(screen) ?? true,
+    ),
+  };
   const captures = await captureAll(layout, constraints, out);
   const findings = compare(constraints, captures);
   const report = { commit, sha256, environment, findings: [...findings], captures: [...captures] };
@@ -482,7 +509,8 @@ export const assertLayout = async (options: AssertOptions): Promise<AssertOutput
 const USAGE = `usage: assert.ts --round N [--sha256 HASH] [--environment NAME] [--run NAME | --run-id ID] [--dir DIR]
 
 Runs the environment's ${STEP} command for each screen of ${CONSTRAINTS_PATH} on each device, compares
-the positions the tests save with the file's rules, and prints the stage's output. With a
+the positions the tests save with the file's rules, and prints the stage's output. From round 2 on
+only the screens that failed the round before run again, each on every device. With a
 ${BUILD_STEP} command it builds once and runs the devices at the same time. HASH is the
 constraints stage's sha256; without it there is nothing to check. DIR is the workspace, else the run's own.
 `;
@@ -521,6 +549,7 @@ export const main = async (argv: readonly string[]): Promise<void> => {
     runDir: runDirOf(run.value.cwd, run.value.name),
     name: `round-${round.data}`,
     sha256,
+    ...(round.data > 1 ? { failedIn: `round-${round.data - 1}` } : {}),
   });
   console.log(JSON.stringify(output));
 };
