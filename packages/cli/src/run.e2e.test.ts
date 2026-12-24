@@ -16,7 +16,13 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DoctorJsonSchema } from "@yok/core";
-import { loadConfigFile, type State, StateSchema, type WorkflowRun } from "@yok/sdk";
+import {
+  loadConfigFile,
+  REPLACE_STARTER,
+  type State,
+  StateSchema,
+  type WorkflowRun,
+} from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { readPort } from "@yok/server";
 import { savedRun, savedRuns, savedState, seedRuns } from "./test-runs.ts";
@@ -1080,6 +1086,195 @@ describe("yok resume", () => {
       expect(again.code).toBe(1);
       expect(again.stderr).toContain("use yok attach demo");
       stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("yok run with a systemPrompt", () => {
+  const config = (mode: string): string =>
+    `version: 2\nsystemPrompt: { mode: ${mode}, file: default.md }\n`;
+  const workflow = (setting: string): string => `systemPrompt: ${setting}\n${OK_WORKFLOW}`;
+
+  // A repo holding these files too, in a home of its own. A files entry named
+  // orchestrate.config.yaml takes the place of makeRepo's config.
+  const setUp = (files: Readonly<Record<string, string>>, agentEnv: NodeJS.ProcessEnv = {}) => {
+    const repo = makeRepo();
+    if (files["orchestrate.config.yaml"] !== undefined) {
+      rmSync(join(repo, "orchestrate.config.json"));
+    }
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(repo, name), text);
+    const testEnv = makeEnv();
+    const env = { ...testEnv.env, ...agentEnv };
+    cleanups.unshift(() => stopServer(repo, env));
+    const start = (file: string, ...args: string[]) =>
+      yok(repo, env, "run", file, "--prompt", "hi", ...args, "--no-attach", "--no-open");
+    return { ...testEnv, env, repo, start };
+  };
+
+  // The arguments of the agent launch-th yok started, whichever agent it was: only a launch
+  // carries a run id.
+  const argvOfLaunch = (fakeOut: string, launch = 0): readonly string[] => {
+    const launches = () => readLines(fakeOut).filter((record) => typeof record.runId === "string");
+    waitFor(() => launches().length > launch);
+    return launches()[launch]?.argv as string[];
+  };
+
+  const promptArgs = (argv: readonly string[]): readonly string[] =>
+    argv.flatMap((arg, i) =>
+      arg === "--append-system-prompt" || arg === "--system-prompt" ? [arg, argv[i + 1] ?? ""] : [],
+    );
+
+  test(
+    "append launches the agent with --append-system-prompt and the file's text, quotes, $ and line breaks intact",
+    () => {
+      const text = 'Answer in one line.\nSay "it\'s $HOME"; never `guess`.\n';
+      const { start, fakeOut } = setUp({
+        "flow.yaml": workflow("{ mode: append, file: rules.md }"),
+        "rules.md": text,
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual(["--append-system-prompt", text]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "replace launches the agent with --system-prompt, yok's starter text first and the file's text after it",
+    () => {
+      const { start, fakeOut } = setUp({
+        "flow.yaml": workflow("{ mode: replace, file: rules.md }"),
+        "rules.md": "You plan trips.\n",
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual([
+        "--system-prompt",
+        `${REPLACE_STARTER}\n\nYou plan trips.\n`,
+      ]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "replace on Codex passes model_instructions_file, a file holding the starter text and then the file's text",
+    () => {
+      // unique, so a file an earlier run wrote cannot stand in for this one's
+      const text = `You plan trips. ${randomUUID()}\n`;
+      const { start, fakeOut } = setUp(
+        {
+          "flow.yaml": `agent: codex\n${workflow("{ mode: replace, file: rules.md }")}`,
+          "rules.md": text,
+        },
+        { YOK_CODEX_BIN: FAKE_AGENT },
+      );
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      const key = "model_instructions_file=";
+      const setting = argvOfLaunch(fakeOut).find((arg) => arg.startsWith(key)) ?? "";
+      const path: string = JSON.parse(setting.slice(key.length));
+      cleanups.push(() => rmSync(path, { force: true }));
+      expect(readFileSync(path, "utf8")).toBe(`${REPLACE_STARTER}\n\n${text}`);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "the config's default reaches a workflow that sets nothing, and a workflow's own setting beats it whole",
+    () => {
+      const { start, fakeOut } = setUp({
+        "orchestrate.config.yaml": config("replace"),
+        "default.md": "The default.\n",
+        "own.yaml": workflow("{ mode: append, file: own.md }"),
+        "own.md": "The workflow's own.\n",
+      });
+
+      expect(start("ok.yaml").code).toBe(0);
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual([
+        "--system-prompt",
+        `${REPLACE_STARTER}\n\nThe default.\n`,
+      ]);
+
+      expect(start("own.yaml").code).toBe(0);
+      expect(promptArgs(argvOfLaunch(fakeOut, 1))).toEqual([
+        "--append-system-prompt",
+        "The workflow's own.\n",
+      ]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "systemPrompt: none in a workflow skips the config's default, so the agent gets neither flag",
+    () => {
+      const { start, fakeOut } = setUp({
+        "orchestrate.config.yaml": config("append"),
+        "default.md": "The default.\n",
+        "flow.yaml": workflow("none"),
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a missing file, an empty one and one over 8000 bytes each refuse the start, naming the file, and leave no run",
+    async () => {
+      const { start, repo, home } = setUp({
+        "missing.yaml": workflow("{ mode: append, file: gone.md }"),
+        "empty.yaml": workflow("{ mode: append, file: empty.md }"),
+        "empty.md": "\n",
+        "long.yaml": workflow("{ mode: append, file: long.md }"),
+        "long.md": "a".repeat(8_001),
+      });
+
+      const missing = start("missing.yaml");
+      const empty = start("empty.yaml");
+      const long = start("long.yaml");
+
+      expect(missing.code).toBe(1);
+      expect(missing.stderr).toContain(`${join(repo, "gone.md")} does not exist`);
+      expect(empty.code).toBe(1);
+      expect(empty.stderr).toContain(`${join(repo, "empty.md")} is empty`);
+      expect(long.code).toBe(1);
+      expect(long.stderr).toContain(`${join(repo, "long.md")} is too long: 8001 bytes`);
+      expect(await savedRuns(home)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "after the file is edited mid-run, yok resume relaunches the agent with the original text",
+    () => {
+      const { start, repo, env, socket, fakeOut } = setUp({
+        "flow.yaml": workflow("{ mode: append, file: rules.md }"),
+        "rules.md": "The original.\n",
+      });
+      expect(start("flow.yaml", "--name", "demo").code).toBe(0);
+      argvOfLaunch(fakeOut);
+      // what the agent would run inside its session: init names the run, the hook links s-1
+      const sessionEnv = readLines(fakeOut).find(isLaunch)?.env as NodeJS.ProcessEnv;
+      const orchestrate = (...args: string[]) =>
+        spawnSync("bun", [NO_DOTENV, ...ORCHESTRATE, ...args], { cwd: repo, env: sessionEnv });
+      expect(orchestrate("init", "demo").status).toBe(0);
+      expect(orchestrate("link-session", "--agent", "claude", "--session-id", "s-1").status).toBe(
+        0,
+      );
+      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      writeFileSync(join(repo, "rules.md"), "Edited.\n");
+
+      expect(yok(repo, env, "resume", "demo", "--no-attach", "--no-open").code).toBe(0);
+
+      const resumed = argvOfLaunch(fakeOut, 1);
+      expect(resumed.slice(0, 2)).toEqual(["--resume", "s-1"]);
+      expect(promptArgs(resumed)).toEqual(["--append-system-prompt", "The original.\n"]);
     },
     TIMEOUT_MS,
   );
