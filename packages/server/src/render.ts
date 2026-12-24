@@ -1,5 +1,5 @@
 import { type DoctorReport, DoctorReportSchema, type DoctorRow, verdict } from "@yok/core";
-import type { Fire, Trigger } from "@yok/sdk/internal";
+import type { FailedRow, Fire, StoredFix, Trigger } from "@yok/sdk/internal";
 import { apiErrorText } from "./client.ts";
 import type { ListedRun } from "./overview.ts";
 import type { ApiError, ProjectView } from "./protocol.ts";
@@ -109,6 +109,51 @@ export const projectTable = (projects: readonly ProjectView[]): Table => ({
 
 export const renderProjects = (projects: readonly ProjectView[]): string =>
   renderTable(projectTable(projects));
+
+export const renderFixes = (fixes: readonly StoredFix[]): string =>
+  fixes.length === 0
+    ? "no fixes"
+    : renderTable({
+        headers: ["ID", "STATE", "METRIC", "KIND", "ROWS", "PROBLEM"],
+        rows: fixes.map((fix) => [
+          fix.id,
+          fix.state,
+          fix.metric,
+          fix.kind,
+          String(fix.rows.length),
+          fix.details.problem,
+        ]),
+      });
+
+type FixRowView = Omit<FailedRow, "details">;
+
+const describeRow = (row: FixRowView): string =>
+  `  ${row.id}  ${row.metric}  ${row.workflow}${row.stage === "" ? "" : `/${row.stage}`}  run ${row.run}  value ${row.value ?? "none"}`;
+
+export const renderFix = ({
+  fix,
+  rows,
+}: Readonly<{ fix: StoredFix; rows: readonly FixRowView[] }>): string => {
+  const { problem, proof, solution } = fix.details;
+  const pointers = (label: string, ids: readonly string[]) =>
+    ids.length === 0 ? [] : [`  ${label}: ${ids.join(", ")}`];
+  return [
+    `${fix.id}  ${fix.metric}  ${fix.kind}  ${fix.state}  repo ${fix.repo}  ${fix.decision}`,
+    "",
+    `Problem: ${problem}`,
+    "",
+    "Proof:",
+    ...proof.rows.map((row) => `  ${row.id}: ${row.why}`),
+    ...pointers("runs", proof.runs),
+    ...pointers("sessions", proof.sessions),
+    ...pointers("comments", proof.comments),
+    "",
+    "Rows:",
+    ...rows.map(describeRow),
+    "",
+    ...(solution === null ? ["No change proposed."] : [`Diff of ${solution.file}:`, solution.diff]),
+  ].join("\n");
+};
 
 // A run-end fire is claimed starting and set started once its audit starts; one still starting
 // after this long had its server stop first. Read so here: the stored row is never rewritten.

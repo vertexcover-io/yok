@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { parseEnv } from "node:util";
 import {
   AbsolutePathSchema,
+  FIX_STATES,
   JsonObjectSchema,
   NonEmptyStringSchema,
   PolicyLayerSchema,
@@ -146,6 +147,14 @@ export const StartAuditBodySchema = z
     { message: "give run for a per-run audit, or from and to for a weekly one" },
   );
 export type StartAuditBody = z.infer<typeof StartAuditBodySchema>;
+
+// GET /audits/fixes
+export const ListFixesQuerySchema = z.strictObject({
+  project: SlugSchema.optional(),
+  state: z.enum(FIX_STATES).optional(),
+  metric: SlugSchema.optional(),
+});
+export type ListFixesQuery = z.infer<typeof ListFixesQuerySchema>;
 
 export const DoctorBodySchema = z.strictObject({
   project: SlugSchema,

@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import type { Fire, Trigger } from "@yok/sdk/internal";
+import type { FailedRow, Fire, StoredFix, Trigger } from "@yok/sdk/internal";
 import {
   describeFire,
   describeSchedule,
   describeTrigger,
   fireLine,
   fireTable,
+  renderFix,
+  renderFixes,
   scheduleLine,
   triggerTable,
 } from "./render.ts";
@@ -159,5 +161,69 @@ describe("a run-end fire left starting", () => {
     expect(row?.[4]).toBe(reason ?? "-");
     expect(describeTrigger(listed(fire), now)).toContain(`last ${status} ${AT}`);
     expect(triggerTable([listed(fire)], now).rows[0]?.[4]).toBe(`${status} 10-23 09:00`);
+  });
+});
+
+describe("SC9914: the fix renders", () => {
+  const FIX: StoredFix = {
+    id: "fx-1",
+    auditRunId: "a-1",
+    project: "web",
+    metric: "review-misses",
+    repo: "yok",
+    kind: "skill",
+    state: "need approval",
+    details: {
+      problem: "reviewer misses",
+      proof: {
+        rows: [{ id: "m-1", why: "missed twice" }],
+        runs: ["r-7"],
+        sessions: ["s-9"],
+        comments: [],
+      },
+      solution: { file: "skills/code-review/SKILL.md", diff: "+look at tests" },
+    },
+    rows: ["m-1"],
+    decision: "open",
+    createdAt: AT,
+  };
+  const ROW: FailedRow = {
+    id: "m-1",
+    metric: "review-misses",
+    workflow: "task",
+    stage: "code-review",
+    repo: "",
+    run: "r-7",
+    value: 4,
+    details: null,
+  };
+  const NO_DIFF: StoredFix = { ...FIX, details: { ...FIX.details, solution: null } };
+
+  test("the list has a line per fix with id, state, metric, kind, row count and problem, and an empty one says no fixes", () => {
+    const lines = renderFixes([FIX, NO_DIFF]).split("\n");
+    expect(lines).toHaveLength(3);
+    for (const word of [
+      "fx-1",
+      "need approval",
+      "review-misses",
+      "skill",
+      "1",
+      "reviewer misses",
+    ]) {
+      expect(lines[1]).toContain(word);
+    }
+    expect(renderFixes([])).toBe("no fixes");
+  });
+
+  test("one fix reads problem, proof with why, runs and sessions, metric rows, then the diff with its file; none says no change proposed", () => {
+    const text = renderFix({ fix: FIX, rows: [ROW] });
+    expect(text).toContain("Problem: reviewer misses");
+    expect(text).toContain("m-1: missed twice");
+    expect(text).toContain("runs: r-7");
+    expect(text).toContain("sessions: s-9");
+    expect(text).not.toContain("comments:");
+    expect(text).toContain("m-1  review-misses  task/code-review  run r-7  value 4");
+    expect(text).toEndWith("Diff of skills/code-review/SKILL.md:\n+look at tests");
+    expect(renderFix({ fix: NO_DIFF, rows: [ROW] })).toEndWith("No change proposed.");
   });
 });

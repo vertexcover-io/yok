@@ -947,3 +947,113 @@ describe("fireAuditCron", () => {
     expect(await auditRunsOf(storage)).toEqual(audited ? ["r-a"] : []);
   });
 });
+
+describe("SC9913: GET /audits/fixes and GET /audits/fixes/:id", () => {
+  const WINDOW = { from: "2026-11-19T00:00:00.000Z", to: "2026-11-20T00:00:00.000Z" };
+
+  // A project's failed row of METRIC, measured by a per-run audit, and a weekly audit's fix on it.
+  const saveFix = async (
+    storage: IStorage,
+    cwd: string,
+    project: string,
+    metric: string,
+    state: "need approval" | "not clear",
+  ) => {
+    const id = (kind: string) => `${kind}-${project}-${metric}`;
+    for (const kind of ["m", "pr", "wk"]) {
+      await seedRun(storage, run(cwd, { id: id(kind), project, name: null }));
+    }
+    const measured = await storage.audits.start({
+      runId: id("pr"),
+      project,
+      audit: "standard",
+      forRun: id("m"),
+      periodStart: "2026-11-19T09:00:00.000Z",
+      periodEnd: "2026-11-19T11:00:00.000Z",
+    });
+    await storage.audits.saveMetrics(measured.id, [
+      {
+        repo: "",
+        metric,
+        workflow: "task",
+        stage: "qa",
+        value: 9,
+        status: "failed",
+        reason: null,
+        details: null,
+      },
+    ]);
+    const weekly = await storage.audits.start({
+      runId: id("wk"),
+      project,
+      audit: "weekly",
+      forRun: "",
+      periodStart: WINDOW.from,
+      periodEnd: WINDOW.to,
+    });
+    const rows = await storage.audits.listFailedRows({
+      project,
+      workflows: ["task"],
+      metrics: [metric],
+      ...WINDOW,
+    });
+    await storage.audits.saveFixes(weekly.id, [
+      {
+        metric,
+        repo: "yok",
+        rows: rows.map((row) => row.id),
+        kind: "skill",
+        state,
+        details: {
+          problem: `${metric} in ${project}`,
+          proof: {
+            rows: rows.map((row) => ({ id: row.id, why: "slow" })),
+            runs: [],
+            sessions: [],
+            comments: [],
+          },
+          solution: null,
+        },
+      },
+    ]);
+    await Bun.sleep(5);
+  };
+
+  const get = async (app: ReturnType<typeof createApi>, path: string) => {
+    const res = await app.request(`/audits/fixes${path}`);
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  const problems = (body: Record<string, unknown>): string[] =>
+    (body.fixes as { details: { problem: string } }[]).map((fix) => fix.details.problem);
+
+  test("the list is by project, newest first, narrowed by state or metric; a bad state is 400 and an unknown id is 404 naming it", async () => {
+    const { app, storage, cwd } = await setup();
+    await storage.projects.add("other", { path: "/o", addedBy: { channel: "cli" }, addedAt: AT });
+    await saveFix(storage, cwd, "demo", "duration", "need approval");
+    await saveFix(storage, cwd, "demo", "review-misses", "not clear");
+    await saveFix(storage, cwd, "other", "duration", "need approval");
+
+    expect(problems((await get(app, "?project=demo")).body)).toEqual([
+      "review-misses in demo",
+      "duration in demo",
+    ]);
+    expect(problems((await get(app, "?project=demo&state=not%20clear")).body)).toEqual([
+      "review-misses in demo",
+    ]);
+    expect(problems((await get(app, "?project=demo&metric=duration")).body)).toEqual([
+      "duration in demo",
+    ]);
+    expect((await get(app, "?state=bogus")).status).toBe(400);
+
+    const [first] = (await get(app, "?project=other")).body.fixes as { id: string }[];
+    const one = await get(app, `/${first?.id}`);
+    expect(one.status).toBe(200);
+    expect(one.body).toMatchObject({
+      fix: { id: first?.id },
+      rows: [{ metric: "duration", run: "m-other-duration", value: 9 }],
+    });
+    const missing = await get(app, "/f-missing");
+    expect(missing.status).toBe(404);
+    expect(JSON.stringify(missing.body)).toContain("f-missing");
+  });
+});

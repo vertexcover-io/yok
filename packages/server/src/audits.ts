@@ -23,8 +23,8 @@ import {
 } from "@yok/sdk";
 import type { AuditCronTrigger, Fire, RunEndTrigger } from "@yok/sdk/internal";
 import { Hono } from "hono";
-import { errorResponse, jsonBody, type Vars } from "./api.ts";
-import { type StartAuditBody, StartAuditBodySchema } from "./protocol.ts";
+import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
+import { ListFixesQuerySchema, type StartAuditBody, StartAuditBodySchema } from "./protocol.ts";
 import { type GitDeps, type LaunchError, type RunDeps, refused, startProjectRun } from "./run.ts";
 import type { TriggerDeps } from "./trigger.ts";
 
@@ -230,43 +230,56 @@ const startWeekly = async (
 
 // Mounted at /audits by app.ts.
 export const auditRoutes = (deps: RunDeps & GitDeps) =>
-  new Hono<{ Variables: Vars }>().post("/runs", jsonBody(StartAuditBodySchema), async (c) => {
-    const body = c.req.valid("json");
-    const { run, project, audit } = body;
-    if (run === undefined) {
-      const started = await startWeekly(body, deps, c.get("log").child({ component: "audits" }));
+  new Hono<{ Variables: Vars }>()
+    .post("/runs", jsonBody(StartAuditBodySchema), async (c) => {
+      const body = c.req.valid("json");
+      const { run, project, audit } = body;
+      if (run === undefined) {
+        const started = await startWeekly(body, deps, c.get("log").child({ component: "audits" }));
+        if (!started.ok) {
+          const { status, code, message, details } = started.error;
+          return errorResponse(c, status, code, message, details);
+        }
+        return c.json(started.value, 201);
+      }
+      const found = await findMeasured(deps.storage, run, project);
+      if (!found.ok) {
+        const { status, message } = found.error;
+        return errorResponse(c, status, status === 404 ? "not-found" : "bad-request", message);
+      }
+      const measured = found.value;
+      if (measured.source === "audit") {
+        return errorResponse(
+          c,
+          400,
+          "bad-request",
+          `run ${run} is an audit run; audits measure other runs`,
+        );
+      }
+      const started = await startAudit(
+        audit,
+        measured,
+        deps,
+        c.get("log").child({ component: "audits" }),
+      );
       if (!started.ok) {
         const { status, code, message, details } = started.error;
         return errorResponse(c, status, code, message, details);
       }
       return c.json(started.value, 201);
-    }
-    const found = await findMeasured(deps.storage, run, project);
-    if (!found.ok) {
-      const { status, message } = found.error;
-      return errorResponse(c, status, status === 404 ? "not-found" : "bad-request", message);
-    }
-    const measured = found.value;
-    if (measured.source === "audit") {
-      return errorResponse(
-        c,
-        400,
-        "bad-request",
-        `run ${run} is an audit run; audits measure other runs`,
-      );
-    }
-    const started = await startAudit(
-      audit,
-      measured,
-      deps,
-      c.get("log").child({ component: "audits" }),
-    );
-    if (!started.ok) {
-      const { status, code, message, details } = started.error;
-      return errorResponse(c, status, code, message, details);
-    }
-    return c.json(started.value, 201);
-  });
+    })
+    .get("/fixes", queryParams(ListFixesQuerySchema), async (c) => {
+      const fixes = await deps.storage.audits.listFixes(c.req.valid("query"));
+      return c.json({ fixes }, 200);
+    })
+    .get("/fixes/:id", async (c) => {
+      const id = c.req.param("id");
+      const found = await deps.storage.audits.findFix(id);
+      if (found === undefined) return errorResponse(c, 404, "not-found", `no fix ${id}`);
+      // a row's free-form details are left out: their JSON type is too deep for the client's types
+      const rows = found.rows.map(({ details: _details, ...row }) => row);
+      return c.json({ fix: found.fix, rows }, 200);
+    });
 
 const ENDED = new Set(["completed", "failed", "cancelled"]);
 

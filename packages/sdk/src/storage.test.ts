@@ -1170,6 +1170,26 @@ describe("weekly audit fixes", () => {
     await storage.close();
   });
 
+  test("SC9912: one fix reads back as listFixes gives it with the full rows it explains, and an unknown id finds nothing", async () => {
+    const { storage, weekly } = await seed(freshHome());
+    const rows = await storage.audits.listFailedRows(QUERY);
+    const explained = rows.filter((each) => ["qa", "design"].includes(each.stage));
+    await storage.audits.saveFixes(weekly.id, [fixFor(explained.map((each) => each.id))]);
+    const [listed] = await storage.audits.listFixes({ project: "repo" });
+    const found = await storage.audits.findFix(listed?.id ?? "");
+    expect(found?.fix).toEqual(listed);
+    expect(found?.rows).toHaveLength(2);
+    expect(found?.rows.map((each) => each.id).toSorted()).toEqual(
+      explained.map((each) => each.id).toSorted(),
+    );
+    expect(found?.rows.find((each) => each.stage === "qa")).toEqual(
+      explained.find((each) => each.stage === "qa"),
+    );
+    expect(found?.rows.every((each) => each.run === "for-r-in" && each.value === 99)).toBe(true);
+    expect(await storage.audits.findFix("f-missing")).toBeUndefined();
+    await storage.close();
+  });
+
   test("SC9909: a second weekly start for the same period keeps the first run's fixes, and a per-run restart still replaces its audit", async () => {
     const { storage, weekly } = await seed(freshHome());
     await storage.runs.addRun(draft("r-week2"));

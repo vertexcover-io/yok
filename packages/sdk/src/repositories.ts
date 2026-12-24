@@ -220,6 +220,10 @@ export interface IAuditRepository {
   // Saves the audit run's fixes and their row links in one transaction; does nothing when the
   // run already saved fixes, so a retried run never saves twice.
   saveFixes(auditRunId: string, fixes: readonly FixRow[]): Promise<void>;
+  // one saved fix and the metric rows it explains; undefined when no fix has that id
+  findFix(
+    id: string,
+  ): Promise<Readonly<{ fix: StoredFix; rows: readonly FailedRow[] }> | undefined>;
 }
 
 export type FailedRowQuery = Readonly<{
@@ -231,9 +235,9 @@ export type FailedRowQuery = Readonly<{
 }>;
 
 export type FixQuery = Readonly<{
-  project?: string;
-  metric?: string;
-  state?: FixRow["state"];
+  project?: string | undefined;
+  metric?: string | undefined;
+  state?: FixRow["state"] | undefined;
 }>;
 
 export interface IStorage {

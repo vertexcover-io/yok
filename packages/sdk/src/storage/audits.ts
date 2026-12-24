@@ -126,6 +126,37 @@ const listFixesIn = (db: Db, query: FixQuery): readonly StoredFix[] => {
   });
 };
 
+const findFixIn = (db: Db, id: string) => {
+  const { auditFixes, auditMetrics: m, auditRuns: r } = tables;
+  const owner = db
+    .select({ project: r.project })
+    .from(auditFixes)
+    .innerJoin(r, eq(auditFixes.auditRunId, r.id))
+    .where(eq(auditFixes.id, id))
+    .get();
+  if (owner === undefined) return undefined;
+  const fix = listFixesIn(db, { project: owner.project }).find((each) => each.id === id);
+  if (fix === undefined) return undefined;
+  const rows = db
+    .select({
+      id: m.id,
+      metric: m.metric,
+      workflow: m.workflow,
+      stage: m.stage,
+      repo: m.repo,
+      run: r.forRun,
+      value: m.value,
+      details: m.details,
+    })
+    .from(m)
+    .innerJoin(r, eq(m.auditRunId, r.id))
+    .where(inArray(m.id, fix.rows))
+    .orderBy(asc(m.id))
+    .all()
+    .map((row) => FailedRowSchema.parse(row));
+  return { fix, rows };
+};
+
 const listFailedRowsIn = (db: Db, query: FailedRowQuery): readonly FailedRow[] => {
   const { auditMetrics: m, auditRuns: r } = tables;
   const covered = new Set(
@@ -216,4 +247,5 @@ export const auditRepository = (db: Db): IAuditRepository => ({
   listFailedRows: async (query) => listFailedRowsIn(db, query),
   listFixes: async (query) => listFixesIn(db, query),
   saveFixes: async (auditRunId, fixes) => saveFixesIn(db, auditRunId, fixes, now()),
+  findFix: async (id) => findFixIn(db, id),
 });
