@@ -69,7 +69,8 @@ and its words.
 - **A cause you cannot prove:** state `not clear`, with no solution, and say what is missing.
 
 Never state `auto`. A row you cannot explain still goes in a `not clear` fix, so every row
-is accounted for.
+is accounted for. Return your fix rows even when every one is `not clear`; never end with
+`done --error` for a cause you cannot prove, since an error stops an unattended run.
 
 `kind` is one of `skill` (a stage's skill files), `code`, `project_guidelines` (`CLAUDE.md`,
 `AGENTS.md`), `knowledge_base` (docs), `human` (a person must act).

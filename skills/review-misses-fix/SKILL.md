@@ -84,7 +84,9 @@ it saw:
   makes the reviewer flag code that is fine.
 
 Write each change as a unified diff of one file from `files`. A cause you cannot show from what
-the reviewer did is `not clear`, with no solution.
+the reviewer did is `not clear`, with no solution. Return your fix rows even when every one is
+`not clear`; never end with `done --error` for a cause you cannot prove, since an error stops an
+unattended run.
 
 ## Output
 
