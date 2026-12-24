@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, lt, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, ne, notInArray } from "drizzle-orm";
 import {
   type AuditMetric,
   AuditMetricSchema,
@@ -32,23 +32,43 @@ const newId = (prefix: string): string => `${prefix}-${randomBytes(4).toString("
 
 const startIn = (db: Db, draft: AuditRunDraft, at: string): AuditRun =>
   db.transaction((tx) => {
-    const { auditRuns } = tables;
+    const { auditRuns, auditMetrics, auditFixRows } = tables;
     // A weekly audit (for_run '') never replaces an earlier one: that would delete its fixes.
-    if (draft.forRun !== "")
-      tx.delete(auditRuns)
-        .where(
-          and(
-            eq(auditRuns.project, draft.project),
-            eq(auditRuns.audit, draft.audit),
-            eq(auditRuns.forRun, draft.forRun),
-            eq(auditRuns.periodStart, draft.periodStart),
-            eq(auditRuns.periodEnd, draft.periodEnd),
-          ),
-        )
-        .run();
-    const row = { ...draft, id: newId("a"), status: "running" as const, createdAt: at };
+    const replaced =
+      draft.forRun === ""
+        ? undefined
+        : tx
+            .select({ id: auditRuns.id })
+            .from(auditRuns)
+            .where(
+              and(
+                eq(auditRuns.project, draft.project),
+                eq(auditRuns.audit, draft.audit),
+                eq(auditRuns.forRun, draft.forRun),
+                eq(auditRuns.periodStart, draft.periodStart),
+                eq(auditRuns.periodEnd, draft.periodEnd),
+              ),
+            )
+            .get();
+    const row = {
+      ...draft,
+      id: replaced?.id ?? newId("a"),
+      status: "running" as const,
+      createdAt: at,
+    };
+    // A run audited again keeps its id and the rows a fix explains, so the fix keeps its proof;
+    // saveMetrics then writes the new values onto those rows.
+    tx.delete(auditMetrics)
+      .where(
+        and(
+          eq(auditMetrics.auditRunId, row.id),
+          notInArray(auditMetrics.id, tx.select({ id: auditFixRows.rowId }).from(auditFixRows)),
+        ),
+      )
+      .run();
     tx.insert(auditRuns)
       .values({ ...row, updatedAt: at })
+      .onConflictDoUpdate({ target: auditRuns.id, set: { ...row, updatedAt: at } })
       .run();
     return AuditRunSchema.parse(row);
   }, IMMEDIATE);

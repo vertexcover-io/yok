@@ -1220,6 +1220,36 @@ describe("weekly audit fixes", () => {
     await storage.close();
   });
 
+  test("a run audited again keeps the rows a fix explains, with their new values, and drops the rest", async () => {
+    const { storage, weekly, inside } = await seed(freshHome());
+    const rows = await storage.audits.listFailedRows(QUERY);
+    const qa = rows.find((each) => each.stage === "qa")?.id ?? "";
+    await storage.audits.saveFixes(weekly.id, [fixFor([qa])]);
+    const [fix] = await storage.audits.listFixes({ project: "repo" });
+
+    await storage.runs.addRun(draft("r-in2"));
+    const again = await storage.audits.start({
+      runId: "r-in2",
+      project: "repo",
+      audit: "standard",
+      forRun: inside.forRun,
+      periodStart: inside.periodStart,
+      periodEnd: inside.periodEnd,
+    });
+    expect(await storage.audits.listMetrics(again.id)).toEqual([row("duration", "qa", "failed")]);
+    await storage.audits.saveMetrics(again.id, [
+      { ...row("duration", "qa", "failed"), value: 50 },
+      row("duration", "design", "failed"),
+    ]);
+
+    const found = await storage.audits.findFix(fix?.id ?? "");
+    expect(found?.fix.rows).toEqual([qa]);
+    expect(found?.rows).toMatchObject([{ id: qa, value: 50, run: "for-r-in" }]);
+    const left = await storage.audits.listFailedRows(QUERY);
+    expect(left.map((each) => each.stage)).toEqual(["design"]);
+    await storage.close();
+  });
+
   test("SC9904: migration 0008 keeps triggers and fires, drops audit_results, allows audit-weekly, and deleting an audit run removes its fixes", async () => {
     const home = freshHome();
     mkdirSync(home, { recursive: true });
