@@ -225,6 +225,9 @@ export const ShaSchema = z
   .string()
   .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "Expected a full commit SHA");
 
+export const MergeMethodSchema = z.enum(["merge", "squash", "rebase"]);
+export type MergeMethod = z.infer<typeof MergeMethodSchema>;
+
 // What an artifact.updated event carries: an artifacts row of the run and the metadata that
 // replaces whatever the row held.
 export const ArtifactUpdateSchema = z.strictObject({

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as z from "zod";
 import type { Exec } from "./check.ts";
 import { type Config, loadConfigOrDefault } from "./config.ts";
-import { NonEmptyStringSchema, type Result } from "./contracts.ts";
+import { type MergeMethod, NonEmptyStringSchema, type Result } from "./contracts.ts";
 import { homeEnvPath, readHomeEnv, readProjectEnv } from "./env.ts";
 import { execWithTimeout } from "./process.ts";
 import { yokHome } from "./registry.ts";
@@ -108,9 +108,6 @@ export const PRCheckSchema = z.strictObject({
   url: z.string().nullable(),
 });
 export type PRCheck = z.infer<typeof PRCheckSchema>;
-
-export const MergeMethodSchema = z.enum(["merge", "squash", "rebase"]);
-export type MergeMethod = z.infer<typeof MergeMethodSchema>;
 
 // Every comment yok's agents post starts with this, on both hosts; words a person types on the
 // PR tab go out as typed. Every post goes out under a person's own login, so readers see who

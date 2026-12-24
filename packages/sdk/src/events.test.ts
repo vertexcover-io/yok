@@ -703,6 +703,36 @@ describe("workspace event schemas", () => {
   });
 });
 
+describe("forge.pull-request.merge-accepted", () => {
+  const merge = (payload: JsonValue) =>
+    buildEvent(
+      "r-1",
+      { id: "m-1", type: "forge.pull-request.merge-accepted", source: "viewer", payload },
+      1,
+    );
+  const valid = {
+    repo: "app",
+    url: "https://github.com/o/r/pull/7",
+    method: "squash",
+    head: "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+    userId: "u1",
+  };
+
+  test("SC3: a merge payload with repo, URL, method, head and poster builds; a fast-forward method, a short head or an extra field is refused naming the type", () => {
+    expect(merge(valid).ok).toBe(true);
+    const bad = [
+      { ...valid, method: "fast-forward" },
+      { ...valid, head: "abc" },
+      { ...valid, sha: valid.head },
+    ].map(merge);
+    expect(bad.map((built) => (built.ok ? "built" : built.error.split(":")[0]))).toEqual([
+      "forge.pull-request.merge-accepted",
+      "forge.pull-request.merge-accepted",
+      "forge.pull-request.merge-accepted",
+    ]);
+  });
+});
+
 const SHA_B = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d";
 const WS_DIR = "/meta/.workspaces/feat-x";
 

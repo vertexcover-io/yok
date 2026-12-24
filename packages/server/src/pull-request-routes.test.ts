@@ -1157,8 +1157,13 @@ describe("posting to GitHub", () => {
     });
   });
 
-  test("a gated server merges as the signed-in person, by the method picked, pinned to the head they saw", async () => {
-    const { post, calls, envs } = await postSetup({ gated: true });
+  const mergeEvents = async (storage: IStorage): Promise<readonly Event[]> =>
+    (await storage.runs.readEvents("r1")).filter(
+      (event) => event.type === "forge.pull-request.merge-accepted",
+    );
+
+  test("SC1: a gated server merges as the signed-in person, by the method picked, pinned to the head they saw, and logs the merge once", async () => {
+    const { post, calls, envs, storage } = await postSetup({ gated: true });
 
     const res = await post("/merge", { method: "rebase", head: H2 });
 
@@ -1167,9 +1172,12 @@ describe("posting to GitHub", () => {
     const merge = `pr merge --rebase --match-head-commit ${H2} -- ${PR_URL}`;
     expect(calls.slice(calls.indexOf(merge))).toEqual([merge]);
     expect(envs).toEqual([{ GH_TOKEN: "tok-u1", GITHUB_TOKEN: "tok-u1" }]);
+    expect((await mergeEvents(storage)).map((event) => [event.source, event.payload])).toEqual([
+      ["viewer", { repo: "app", url: PR_URL, method: "rebase", head: H2, userId: "u1" }],
+    ]);
   });
 
-  test("a merge with an unknown method or a short head is refused without gh; one GitHub refuses answers its words", async () => {
+  test("SC2: a merge with an unknown method or a short head is refused without gh; one GitHub refuses answers its words and logs no merge", async () => {
     const bad = await postSetup({ gated: true });
     const refused = await Promise.all([
       bad.post("/merge", { method: "fast-forward", head: H2 }),
@@ -1182,5 +1190,6 @@ describe("posting to GitHub", () => {
     const failed = await f.post("/merge", { method: "merge", head: H2 });
     expect(failed.status).toBe(502);
     expect(await failed.text()).toContain("Head branch was modified");
+    expect(await mergeEvents(f.storage)).toEqual([]);
   });
 });

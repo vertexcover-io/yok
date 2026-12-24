@@ -442,7 +442,7 @@ export const logEvent = async (
 ): Promise<void> => {
   const { id, cwd } = page.run;
   const logged = await emitRunEvent({ id, cwd, name: basename(page.runDir) }, event, deps.storage);
-  if (!logged.ok) deps.log.error({ runId: id, error: logged.error }, "comment event not logged");
+  if (!logged.ok) deps.log.error({ runId: id, error: logged.error }, "page event not logged");
 };
 
 const runQueues = new Map<string, Promise<unknown>>();

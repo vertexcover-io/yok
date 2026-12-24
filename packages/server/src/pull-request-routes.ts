@@ -594,6 +594,12 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       if (!parsed.success) return c.text("invalid merge", 400);
       const { method, head } = parsed.data;
       unwrap(await target.host.merge(target.place.url, method, head));
+      const { place, userId } = target;
+      await logEvent(deps, target.page, {
+        type: "forge.pull-request.merge-accepted",
+        source: "viewer",
+        payload: { ...place, method, head, ...(userId === undefined ? {} : { userId }) },
+      });
       return c.json({});
     })
     .get("/runs/:id/pull-requests/:repo/threads", async (c) => {
