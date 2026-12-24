@@ -142,7 +142,7 @@ export interface IPullRequests {
   // every check and commit status on the pull request's head
   checks(pr: string): Promise<Result<readonly PRCheck[]>>;
   // merges only while the pull request's head is still head, the commit the person was shown
-  merge(pr: string, method: MergeMethod, head: string): Promise<Result<PullRequest>>;
+  merge(pr: string, method: MergeMethod, head: string): Promise<Result<void>>;
 }
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -572,9 +572,8 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     const read = await gh(["pr", "view", "--json", "statusCheckRollup", "--", pr]);
     return newestRuns(GhRollupSchema.parse(JSON.parse(read)).statusCheckRollup).map(fromRollupItem);
   };
-  const merge = async (pr: string, method: MergeMethod, head: string): Promise<PullRequest> => {
+  const merge = async (pr: string, method: MergeMethod, head: string): Promise<void> => {
     await gh(["pr", "merge", `--${method}`, "--match-head-commit", head, "--", pr]);
-    return view(pr);
   };
   // Every review thread, page by page: resolved threads fill pages too, so one page misses open ones.
   const readThreads = async ({ repo, number }: PullRequest): Promise<PRDiscussion["threads"]> => {

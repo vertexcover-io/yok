@@ -1034,13 +1034,7 @@ describe("GitHub checks and merge", () => {
               stderr: "Head branch was modified. Review and try again",
             };
       }
-      const stdout = joined.includes("statusCheckRollup")
-        ? JSON.stringify({ statusCheckRollup: rollup })
-        : JSON.stringify({
-            ...GH_PR_7,
-            state: calls.some((c) => c.startsWith("pr merge")) ? "MERGED" : "OPEN",
-          });
-      return { code: 0, stdout, stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ statusCheckRollup: rollup }), stderr: "" };
     };
     const host = await openGitHost(makeRepo(""), { exec });
     if (!host.ok) throw new Error(host.error);
@@ -1117,15 +1111,14 @@ describe("GitHub checks and merge", () => {
     ["squash", "--squash"],
     ["rebase", "--rebase"],
   ] as const)(
-    "merge with %s runs gh pr merge %s pinned to the head the person saw, and gives the merged pull request",
+    "merge with %s runs only gh pr merge %s, pinned to the head the person saw",
     async (method, flag) => {
       const { host, calls } = await openGh([]);
 
       const merged = await host.merge("7", method, FULL_HEAD);
 
-      expect(calls[0]).toBe(`pr merge ${flag} --match-head-commit ${FULL_HEAD} -- 7`);
-      if (!merged.ok) throw new Error(merged.error);
-      expect(merged.value.state).toBe("merged");
+      expect(calls).toEqual([`pr merge ${flag} --match-head-commit ${FULL_HEAD} -- 7`]);
+      expect(merged).toEqual({ ok: true, value: undefined });
     },
   );
 

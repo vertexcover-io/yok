@@ -593,7 +593,8 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const parsed = MergeSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.text("invalid merge", 400);
       const { method, head } = parsed.data;
-      return c.json({ pr: unwrap(await target.host.merge(target.place.url, method, head)) });
+      unwrap(await target.host.merge(target.place.url, method, head));
+      return c.json({});
     })
     .get("/runs/:id/pull-requests/:repo/threads", async (c) => {
       const found = await findPullRequest(c, deps);

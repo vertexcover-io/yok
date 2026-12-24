@@ -869,8 +869,6 @@ describe("posting to GitHub", () => {
       }
       if (joined.includes("statusCheckRollup")) return answer({ statusCheckRollup: ROLLUP });
       if (args[0] === "pr") {
-        const merged = calls.some((call) => call.startsWith("pr merge"));
-        if (merged) return answer({ ...GH_PR, state: "MERGED" });
         return answer(joined.includes("comments,reviews") ? { comments: [], reviews: [] } : GH_PR);
       }
       if (joined.includes("query=query")) {
@@ -1165,8 +1163,9 @@ describe("posting to GitHub", () => {
     const res = await post("/merge", { method: "rebase", head: H2 });
 
     expect(res.status).toBe(200);
-    expect(((await res.json()) as { pr: PullRequest }).pr.state).toBe("merged");
-    expect(calls).toContain(`pr merge --rebase --match-head-commit ${H2} -- ${PR_URL}`);
+    expect(await res.json()).toEqual({});
+    const merge = `pr merge --rebase --match-head-commit ${H2} -- ${PR_URL}`;
+    expect(calls.slice(calls.indexOf(merge))).toEqual([merge]);
     expect(envs).toEqual([{ GH_TOKEN: "tok-u1", GITHUB_TOKEN: "tok-u1" }]);
   });
 
