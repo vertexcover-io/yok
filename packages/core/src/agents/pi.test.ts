@@ -35,6 +35,18 @@ describe("piArgs", () => {
       "m",
     ]);
   });
+
+  test.each([
+    ["append", "--append-system-prompt"],
+    ["replace", "--system-prompt"],
+  ] as const)("a system prompt in %s mode adds only %s", (mode, flag) => {
+    const base = { pluginDir: "/p", model: "m" };
+    expect(piArgs({ ...base, systemPrompt: { mode, text: "be terse" } })).toEqual([
+      ...piArgs(base),
+      flag,
+      "be terse",
+    ]);
+  });
 });
 
 describe("piPluginRoot", () => {

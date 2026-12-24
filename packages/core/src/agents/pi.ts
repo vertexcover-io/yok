@@ -17,6 +17,7 @@ import {
   type Result,
   type RunRequest,
   type Session,
+  type SystemPrompt,
   spawn,
 } from "@yok/sdk";
 import { devPluginDir, VERSION } from "@yok/sdk/internal";
@@ -28,6 +29,7 @@ import {
   respawnAgent,
   stopTerminal,
   summarize,
+  systemPromptFlags,
 } from "./common.ts";
 
 // pi's built-in tools that write a file and the input field that names it. Unlike Claude, pi
@@ -47,7 +49,7 @@ export const piPluginRoot = (devDir: string | undefined): string => devDir ?? pi
 export type PiArgOptions = Readonly<{
   model?: string;
   effort?: Effort;
-  systemPrompt?: string;
+  systemPrompt?: SystemPrompt;
   name?: string;
   prompt?: string;
   pluginDir?: string | undefined;
@@ -80,7 +82,7 @@ export const piArgs = (options: PiArgOptions): string[] => {
     ...piPluginArgs(pluginDir),
     ...(options.model !== undefined ? ["--model", options.model] : []),
     ...(options.effort !== undefined ? ["--thinking", options.effort] : []),
-    ...(options.systemPrompt !== undefined ? ["--append-system-prompt", options.systemPrompt] : []),
+    ...systemPromptFlags(options.systemPrompt),
     ...(options.name !== undefined ? ["--name", options.name] : []),
     ...(options.prompt !== undefined ? [options.prompt] : []),
   ];

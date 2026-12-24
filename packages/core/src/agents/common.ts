@@ -7,6 +7,7 @@ import {
   NonEmptyStringSchema,
   parseJson,
   type Result,
+  type SystemPrompt,
   type TerminalSpec,
   type ToolCall,
   type ToolResult,
@@ -158,4 +159,11 @@ export const toolResultAnswers = (
     return [{ question, answer, ...(notes ? { notes } : {}) }];
   });
   return answered.length === 0 ? { kind: "other" } : { kind: "answers", answers: answered };
+};
+
+// Claude and pi name these two flags alike.
+export const systemPromptFlags = (systemPrompt: SystemPrompt | undefined): string[] => {
+  if (systemPrompt === undefined) return [];
+  const flag = systemPrompt.mode === "replace" ? "--system-prompt" : "--append-system-prompt";
+  return [flag, systemPrompt.text];
 };

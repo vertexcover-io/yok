@@ -29,7 +29,7 @@ describe("claudeArgs", () => {
         model: "opus",
         effort: "high",
         permissionMode: "plan",
-        systemPrompt: "be terse",
+        systemPrompt: { mode: "append", text: "be terse" },
         name: "fix-login",
         prompt: "fix the bug",
         unattended: true,
@@ -48,6 +48,13 @@ describe("claudeArgs", () => {
       "--settings",
       JSON.stringify(SESSION_KEYS),
       "fix the bug",
+    ]);
+  });
+
+  test("a replaced system prompt goes out as --system-prompt, without --append-system-prompt", () => {
+    expect(claudeArgs({ systemPrompt: { mode: "replace", text: "be a clerk" } })).toEqual([
+      "--system-prompt",
+      "be a clerk",
     ]);
   });
 
@@ -402,7 +409,7 @@ describe("claudeProvider.launch logging", () => {
     await provider.launch({
       cwd: "/repo",
       prompt: "SECRET_PROMPT_TEXT",
-      systemPrompt: "SECRET_SYSTEM_PROMPT_TEXT",
+      systemPrompt: { mode: "replace", text: "SECRET_SYSTEM_PROMPT_TEXT" },
     });
 
     const serialized = JSON.stringify(lines);
@@ -441,6 +448,14 @@ describe("claudeRunArgs", () => {
       ...(withSchema ? { outputFormat: outputSchema } : {}),
     };
     expect(claudeRunArgs(request)).toEqual([...head, ...tail]);
+  });
+
+  test("a headless system prompt is a plain string that is always appended", () => {
+    expect(claudeRunArgs({ prompt: "hi", cwd: "/repo", systemPrompt: "be terse" })).toEqual([
+      ...head,
+      "--append-system-prompt",
+      "be terse",
+    ]);
   });
 
   test("a permission mode goes out as --permission-mode, and none passes no flag", () => {

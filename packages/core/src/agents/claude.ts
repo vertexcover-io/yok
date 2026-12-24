@@ -13,6 +13,7 @@ import {
   parseJson,
   type Result,
   type RunRequest,
+  type SystemPrompt,
   spawn,
 } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
@@ -26,6 +27,7 @@ import {
   respawnAgent,
   stopTerminal,
   summarize,
+  systemPromptFlags,
   typeLine,
 } from "./common.ts";
 import { claudeConfigCheck, trustLaunchFolder } from "./trust.ts";
@@ -148,7 +150,7 @@ export type ClaudeArgOptions = Readonly<{
   model?: string;
   effort?: Effort;
   permissionMode?: PermissionMode;
-  systemPrompt?: string;
+  systemPrompt?: SystemPrompt;
   name?: string;
   prompt?: string;
   orchestrateArgv?: readonly string[];
@@ -175,7 +177,7 @@ export const claudeArgs = (options: ClaudeArgOptions): string[] => {
     ...(options.model !== undefined ? ["--model", options.model] : []),
     ...(options.effort !== undefined ? ["--effort", options.effort] : []),
     ...(options.permissionMode !== undefined ? ["--permission-mode", options.permissionMode] : []),
-    ...(options.systemPrompt !== undefined ? ["--append-system-prompt", options.systemPrompt] : []),
+    ...systemPromptFlags(options.systemPrompt),
     ...(options.name !== undefined ? ["--name", options.name] : []),
     ...(Object.keys(settings).length > 0 ? ["--settings", JSON.stringify(settings)] : []),
     ...(options.pluginDir !== undefined ? ["--plugin-dir", options.pluginDir] : []),
