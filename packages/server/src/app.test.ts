@@ -43,7 +43,6 @@ import {
   execWithTimeout,
   type IStorage,
   noopLogger,
-  REPLACE_STARTER,
   runDirOf,
   sessionEnv,
   WorkflowRunSchema,
@@ -4767,7 +4766,7 @@ describe("a run's systemPrompt", () => {
   };
 
   const setting = { mode: "append", file: "prompt.md" } as const;
-  const replaced = { mode: "replace", text: `${REPLACE_STARTER}\n\n${FROM_WORKFLOW}` } as const;
+  const replaced = { mode: "replace", text: FROM_WORKFLOW } as const;
 
   test.each([
     [

@@ -149,11 +149,11 @@ extensions:
 | `subscribers` | see below |
 | `eventHandlers` | project functions that fold an event into `state.custom` |
 | `env`, `envFile` | variables every session starts with |
-| `systemPrompt` | `{ mode: append\|replace, file }`: your file's text, added to the agent's built-in system prompt or put in its place. The default for every workflow; a workflow's own `systemPrompt` wins whole, and `none` there skips it. Prefer `append`: `replace` here strips the built-in rules, safety rules included, from coding workflows too. See [Change the agent's system prompt](../../README.md#change-the-agents-system-prompt) |
+| `systemPrompt` | `{ mode: append\|replace, file }` or `{ mode, text }`: your text, added to the agent's built-in system prompt or put in its place. The default for every workflow; a workflow's own `systemPrompt` wins whole, and `none` there skips it. Prefer `append`: `replace` here strips the built-in rules, safety rules included, from coding workflows too. See [Change the agent's system prompt](../../README.md#change-the-agents-system-prompt) |
 | `notifier` | `{ enabled, type: slack }` |
 | `samskara` | `{ enabled }`: upload each completed node's artifact files, or the subfolder of `artifacts/` they sit in, to the run's Claude session in samskara |
 
-Init freezes which config file a run uses into the run's state, so a run keeps its settings even if you edit the file mid-run. The `systemPrompt` file is read once, when the run starts, and its text is saved with the run.
+Init freezes which config file a run uses into the run's state, so a run keeps its settings even if you edit the file mid-run. A `systemPrompt` file is read once, when the run starts, and its text is saved with the run.
 
 ## Tier
 

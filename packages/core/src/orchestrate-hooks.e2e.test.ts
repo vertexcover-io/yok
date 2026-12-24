@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import {
   type JsonValue,
-  REPLACE_STARTER,
   resolveSystemPrompt,
   runDirOf,
   type SavedPolicies,
@@ -978,8 +977,7 @@ nodes:
 
         const argv = flow.launches()[1]?.argv as string[];
         const flag = mode === "append" ? "--append-system-prompt" : "--system-prompt";
-        const text = mode === "append" ? PROMPT : `${REPLACE_STARTER}\n\n${PROMPT}`;
-        expect(argv[argv.indexOf(flag) + 1]).toBe(text);
+        expect(argv[argv.indexOf(flag) + 1]).toBe(PROMPT);
       } finally {
         spawnSync("tmux", ["-L", socket, "kill-server"]);
       }

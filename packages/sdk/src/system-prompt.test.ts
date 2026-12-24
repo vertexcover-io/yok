@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  REPLACE_STARTER,
   resolveSystemPrompt,
   SystemPromptSchema,
   SystemPromptSettingSchema,
@@ -37,7 +36,7 @@ describe("resolveSystemPrompt", () => {
     ).toEqual({ ok: true, value: { mode: "append", text: "config rules\n" } });
   });
 
-  test("a workflow append beats a config replace whole: the text is the workflow's file from cwd, with no starter and no config text", async () => {
+  test("a workflow append beats a config replace whole: the text is the workflow's file from cwd, with no config text", async () => {
     expect(
       await resolveSystemPrompt({ workflow: append, config: replace, cwd, configRoot }),
     ).toEqual({ ok: true, value: { mode: "append", text: "cwd rules\n" } });
@@ -64,12 +63,37 @@ describe("resolveSystemPrompt", () => {
     });
   });
 
-  test("replace puts the starter text, then a blank line, before the file's text", async () => {
+  test("replace passes the file's text alone, with nothing of yok's put before it", async () => {
     expect(
       await resolveSystemPrompt({ workflow: replace, config: undefined, cwd, configRoot }),
-    ).toEqual({
-      ok: true,
-      value: { mode: "replace", text: `${REPLACE_STARTER}\n\ncwd rules\n` },
+    ).toEqual({ ok: true, value: { mode: "replace", text: "cwd rules\n" } });
+  });
+
+  test("a setting's own text is used as written, in place of a file, from the workflow and from the config", async () => {
+    const text = '  Say "hi".\n$HOME stays.\n';
+    expect(
+      await resolveSystemPrompt({
+        workflow: { mode: "replace", text },
+        config: append,
+        cwd,
+        configRoot,
+      }),
+    ).toEqual({ ok: true, value: { mode: "replace", text } });
+    expect(
+      await resolveSystemPrompt({
+        workflow: undefined,
+        config: { mode: "append", text },
+        cwd,
+        configRoot,
+      }),
+    ).toEqual({ ok: true, value: { mode: "append", text } });
+  });
+
+  test("a setting's own text that is only whitespace fails as empty", async () => {
+    const workflow = { mode: "append", text: " \n\t" } as const;
+    expect(await resolveSystemPrompt({ workflow, config: undefined, cwd, configRoot })).toEqual({
+      ok: false,
+      error: "systemPrompt text is empty",
     });
   });
 
@@ -110,37 +134,23 @@ describe("resolveSystemPrompt", () => {
     expect(result.error).toContain("8000");
   });
 
-  test("for replace the starter text counts towards the 8000 bytes", async () => {
-    writeFileSync(join(cwd, "long.md"), "a".repeat(8_000));
-    const file = "long.md";
-    const sources = { config: undefined, cwd, configRoot };
-
-    const appended = await resolveSystemPrompt({ workflow: { mode: "append", file }, ...sources });
-    const replaced = await resolveSystemPrompt({ workflow: { mode: "replace", file }, ...sources });
-
-    expect(appended.ok).toBe(true);
-    if (replaced.ok) throw new Error("expected a failure");
-    expect(replaced.error).toContain(join(cwd, file));
-  });
-});
-
-describe("the starter text", () => {
-  test("covers tools, risky actions and the yok orchestrate steps, and says nothing about coding", () => {
-    for (const topic of ["tool", "risky", "cannot be undone", "yok orchestrate"]) {
-      expect(REPLACE_STARTER).toContain(topic);
-    }
-    expect(REPLACE_STARTER).not.toMatch(
-      /code|coding|software|repositor|programming|\btests?\b|commit/i,
-    );
+  test("a setting's own text over 8000 bytes fails, naming its size and the limit", async () => {
+    const workflow = { mode: "replace", text: "a".repeat(8_001) } as const;
+    expect(await resolveSystemPrompt({ workflow, config: undefined, cwd, configRoot })).toEqual({
+      ok: false,
+      error: "systemPrompt text is too long: 8001 bytes, and the limit is 8000",
+    });
   });
 });
 
 describe("the schemas", () => {
   test.each([
     ["an unknown mode", { mode: "prepend", file: "a.md" }],
-    ["an extra key", { mode: "append", file: "a.md", text: "x" }],
+    ["both a file and a text", { mode: "append", file: "a.md", text: "x" }],
+    ["an extra key", { mode: "append", file: "a.md", path: "b.md" }],
     ["an empty file name", { mode: "append", file: "" }],
-    ["no file", { mode: "append" }],
+    ["an empty text", { mode: "append", text: "" }],
+    ["neither a file nor a text", { mode: "append" }],
   ])("a setting with %s is rejected", (_, setting) => {
     expect(SystemPromptSettingSchema.safeParse(setting).success).toBe(false);
   });

@@ -16,13 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DoctorJsonSchema } from "@yok/core";
-import {
-  loadConfigFile,
-  REPLACE_STARTER,
-  type State,
-  StateSchema,
-  type WorkflowRun,
-} from "@yok/sdk";
+import { loadConfigFile, type State, StateSchema, type WorkflowRun } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { readPort } from "@yok/server";
 import { savedRun, savedRuns, savedState, seedRuns } from "./test-runs.ts";
@@ -1142,7 +1136,21 @@ describe("yok run with a systemPrompt", () => {
   );
 
   test(
-    "replace launches the agent with --system-prompt, yok's starter text first and the file's text after it",
+    "a setting's own text, written in the workflow in place of a file, reaches the agent as written",
+    () => {
+      const { start, fakeOut } = setUp({
+        "flow.yaml": workflow('{ mode: replace, text: "You plan trips." }'),
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual(["--system-prompt", "You plan trips."]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "replace launches the agent with --system-prompt and the file's text alone",
     () => {
       const { start, fakeOut } = setUp({
         "flow.yaml": workflow("{ mode: replace, file: rules.md }"),
@@ -1151,16 +1159,13 @@ describe("yok run with a systemPrompt", () => {
 
       expect(start("flow.yaml").code).toBe(0);
 
-      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual([
-        "--system-prompt",
-        `${REPLACE_STARTER}\n\nYou plan trips.\n`,
-      ]);
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual(["--system-prompt", "You plan trips.\n"]);
     },
     TIMEOUT_MS,
   );
 
   test(
-    "replace on Codex passes model_instructions_file, a file holding the starter text and then the file's text",
+    "replace on Codex passes model_instructions_file, a file holding the file's text",
     () => {
       // unique, so a file an earlier run wrote cannot stand in for this one's
       const text = `You plan trips. ${randomUUID()}\n`;
@@ -1178,7 +1183,7 @@ describe("yok run with a systemPrompt", () => {
       const setting = argvOfLaunch(fakeOut).find((arg) => arg.startsWith(key)) ?? "";
       const path: string = JSON.parse(setting.slice(key.length));
       cleanups.push(() => rmSync(path, { force: true }));
-      expect(readFileSync(path, "utf8")).toBe(`${REPLACE_STARTER}\n\n${text}`);
+      expect(readFileSync(path, "utf8")).toBe(text);
     },
     TIMEOUT_MS,
   );
@@ -1194,10 +1199,7 @@ describe("yok run with a systemPrompt", () => {
       });
 
       expect(start("ok.yaml").code).toBe(0);
-      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual([
-        "--system-prompt",
-        `${REPLACE_STARTER}\n\nThe default.\n`,
-      ]);
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual(["--system-prompt", "The default.\n"]);
 
       expect(start("own.yaml").code).toBe(0);
       expect(promptArgs(argvOfLaunch(fakeOut, 1))).toEqual([
