@@ -187,3 +187,18 @@ unless the version matches.
 - `deploy: ~/.yok is missing; run provision.py first` means the workflow reached a box that was
   never provisioned, or as the wrong user.
 - A deploy that failed before the service step left the previous version running.
+- Mentions in Slack are answered but no run posts reach the thread, and the run's events show
+  `subscriber.called` for `notifier` failing with `slack chat.postMessage failed:
+  channel_not_found`: the server and the runs hold different Slack apps' tokens. The server
+  answers a mention with `~/.yok/.env`'s `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET` first,
+  while a run's notifier takes its token from the run's env (the project's `.env`, the config's
+  `envFile` and `env`, the workflow's `env`), else from the server's environment, which comes
+  from `secrets.env`, so from GitHub. Check those run layers for a stray `SLACK_BOT_TOKEN`.
+  A key in `~/.yok/.env` outlives every deploy and wins only for the server's mention replies;
+  one edited by hand in `secrets.env` lasts until the next deploy rewrites it. Put the bot token
+  and signing secret of the app whose Event Subscriptions URL points at this server (the one in
+  `~/.yok/.env` today) in GitHub, make sure its bot is in the channel, and run Deploy. A run's
+  session takes the server's environment from the yok tmux server, which Deploy restarts only
+  when it has no sessions: end the open sessions, or run `tmux -L yok kill-server` once nothing
+  in it matters, then start a new run. Last, drop every `SLACK_` key from `~/.yok/.env` so only
+  one copy is left.
