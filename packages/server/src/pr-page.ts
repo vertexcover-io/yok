@@ -58,6 +58,8 @@ let mounted: Readonly<{ root: HTMLElement; runId: string }> | null = null;
 let current: Tab | null = null;
 // counts loads, so a load that a newer one overtook stops before it draws
 let loads = 0;
+// the repo the latest load is for: set before it reads, while `current` is still null
+let picked: string | null = null;
 
 const ICONS = {
   split: '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M8 2.5v11"/>',
@@ -186,11 +188,10 @@ const mergeButton = (
       return;
     }
     // The person may have picked another pull request while the merge was out.
-    const stillShown = (): boolean => current?.shown.pr.url === pr.url;
-    if (!stillShown()) return;
+    if (picked !== tab.entry.repo) return;
     await redraw();
     // Under a merge queue gh only queues the pull request, so it is still open once redrawn.
-    if (!stillShown() || current?.shown.pr.state !== "open") return;
+    if (current?.shown.pr.url !== pr.url || current.shown.pr.state !== "open") return;
     current.root
       .querySelector(".pr-status")
       ?.append(
@@ -629,8 +630,8 @@ const repoPicker = (tab: Tab, entries: readonly PullRequestEntry[]): HTMLSelectE
   select.setAttribute("aria-label", "Repository and pull request");
   select.value = tab.entry.repo;
   select.addEventListener("change", () => {
-    const picked = entries.find((pr) => pr.repo === select.value);
-    if (picked !== undefined) void showPullRequest(tab.root, tab.runId, entries, picked);
+    const entry = entries.find((pr) => pr.repo === select.value);
+    if (entry !== undefined) void showPullRequest(tab.root, tab.runId, entries, entry);
   });
   return select;
 };
@@ -737,6 +738,7 @@ const showPullRequest = async (
   entry: PullRequestEntry,
 ): Promise<void> => {
   const load = ++loads;
+  picked = entry.repo;
   localStorage.setItem(pickedKey(runId), entry.repo);
   showMessage(root, `Reading pull request #${entry.number}…`);
   const res = await fetchSignedIn(`/runs/${runId}/pull-requests/${encodeURIComponent(entry.repo)}`);

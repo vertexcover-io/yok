@@ -5654,6 +5654,54 @@ describe("PR tab in a browser", () => {
       await page.unroute("**/runs/two/pull-requests/alpha");
     }
   }, 30000);
+
+  test("SC6: a merge of alpha that GitHub accepts while a Refresh of alpha is still reading redraws alpha and says it is queued", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    await merge.waitFor();
+
+    const mergeHeld = Promise.withResolvers<void>();
+    const mergeSent = Promise.withResolvers<void>();
+    await page.route("**/runs/two/pull-requests/alpha/merge", async (route) => {
+      mergeSent.resolve();
+      await mergeHeld.promise;
+      await route.fulfill({ status: 200, json: {} });
+    });
+    // only the Refresh's read is held; the redraw after the merge reads at once
+    const readHeld = Promise.withResolvers<void>();
+    const readSent = Promise.withResolvers<void>();
+    let reads = 0;
+    await page.route("**/runs/two/pull-requests/alpha", async (route) => {
+      reads += 1;
+      if (reads > 1) return route.continue();
+      const response = await route.fetch();
+      readSent.resolve();
+      await readHeld.promise;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    try {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await merge.click();
+      await mergeSent.promise;
+      await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+      await readSent.promise;
+
+      mergeHeld.resolve();
+      await page.locator(".pr-outcome", { hasText: "Queued to merge" }).waitFor({ timeout: 5000 });
+      readHeld.resolve();
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(1);
+      expect(await page.locator(".repo-pick").inputValue()).toBe("alpha");
+      expect(reads).toBe(2);
+    } finally {
+      mergeHeld.resolve();
+      readHeld.resolve();
+      await page.unroute("**/runs/two/pull-requests/alpha/merge");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+    }
+  }, 30000);
 });
 
 // gh as the PR tab's posts reach it: a bun script that logs each call (and the body file it names)
