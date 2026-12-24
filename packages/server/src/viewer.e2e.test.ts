@@ -5702,6 +5702,53 @@ describe("PR tab in a browser", () => {
       await page.unroute("**/runs/two/pull-requests/alpha");
     }
   }, 30000);
+
+  test("SC7: picking beta while alpha's redraw after a queued merge still reads its threads leaves beta's card without the queued line", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    await merge.waitFor();
+
+    await page.route("**/runs/two/pull-requests/alpha/merge", (route) =>
+      route.fulfill({ status: 200, json: {} }),
+    );
+    // alpha is redrawn with its checkout gone: a late threads read for drawn diffs throws once
+    // beta's pick cleans them up, and that throw would end the merge before its last check
+    await page.route("**/runs/two/pull-requests/alpha", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), checkout: false } });
+    });
+    // the redraw draws alpha's card, then waits on its threads
+    const threadsHeld = Promise.withResolvers<void>();
+    const threadsSent = Promise.withResolvers<void>();
+    let answered: Promise<void> = Promise.resolve();
+    await page.route("**/runs/two/pull-requests/alpha/threads", async (route) => {
+      const response = await route.fetch();
+      threadsSent.resolve();
+      answered = threadsHeld.promise.then(() => route.fulfill({ response }).catch(() => {}));
+      await answered;
+    });
+    try {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await merge.click();
+      await threadsSent.promise;
+      await page.locator(".pr-diffs .empty", { hasText: "checkout of alpha is gone" }).waitFor();
+      await page.locator(".repo-pick").selectOption("beta");
+      await diffBox("web/page.css").waitFor();
+
+      threadsHeld.resolve();
+      await answered;
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await page.locator(".repo-pick").inputValue()).toBe("beta");
+      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(0);
+    } finally {
+      threadsHeld.resolve();
+      await page.unroute("**/runs/two/pull-requests/alpha/merge");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+      await page.unroute("**/runs/two/pull-requests/alpha/threads");
+    }
+  }, 30000);
 });
 
 // gh as the PR tab's posts reach it: a bun script that logs each call (and the body file it names)
