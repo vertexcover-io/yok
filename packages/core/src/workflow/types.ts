@@ -3,6 +3,7 @@ import {
   EnvLayerSchema,
   JsonObjectSchema,
   type JsonValue,
+  McpServersSchema,
   NameSchema,
   NodeTypeSchema,
   NonEmptyStringSchema,
@@ -280,6 +281,8 @@ export const WorkflowSchema = z.strictObject({
   // over the config's, and none skips the config's; file is relative to the folder the run starts
   // in. Only the top workflow's applies; an included one's is ignored.
   systemPrompt: z.union([z.literal("none"), SystemPromptSettingSchema]).optional(),
+  // joined by name over the config's, this entry winning a clash. Only the top workflow's apply.
+  mcpServers: McpServersSchema.optional(),
   doctor: z.array(DoctorDeclarationSchema).default([]),
   inputs: z.record(NodeIdSchema, InputDeclarationSchema).default({}),
   subscribers: SubscribersSchema,
@@ -447,6 +450,7 @@ export type WorkflowPlan = Readonly<{
   env: Readonly<Record<string, string>>;
   envFile?: string | undefined;
   systemPrompt?: Workflow["systemPrompt"];
+  mcpServers?: Workflow["mcpServers"];
   inputs: InputDeclarations;
   doctor: readonly DoctorDeclaration[];
   // the workflow's own block; pickNotifier weighs it against the config's

@@ -19,7 +19,7 @@ export type SystemPrompt = z.infer<typeof SystemPromptSchema>;
 
 // The text travels in the tmux command that starts the agent, and tmux refuses a command over about
 // 16 KB. The session's env, hooks and inputs share that room, so a shorter text can still not fit.
-const MAX_SYSTEM_PROMPT_BYTES = 8_000;
+export const MAX_SYSTEM_PROMPT_BYTES = 8_000;
 
 const readPromptFile = async (path: string): Promise<Result<string>> => {
   try {

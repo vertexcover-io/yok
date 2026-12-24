@@ -1,0 +1,64 @@
+import * as z from "zod";
+import { NonEmptyStringSchema, type Result } from "./contracts.ts";
+import { MAX_SYSTEM_PROMPT_BYTES, type SystemPrompt } from "./system-prompt.ts";
+
+// The name of an environment variable, never its value: the agent reads the value itself.
+const EnvNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
+
+const HttpServerSchema = z.strictObject({ url: z.url(), tokenEnv: EnvNameSchema.optional() });
+
+const StdioServerSchema = z.strictObject({
+  command: NonEmptyStringSchema,
+  args: z.array(z.string()).readonly().optional(),
+  env: z.array(EnvNameSchema).readonly().optional(),
+});
+
+export const McpServerSchema = z.union([HttpServerSchema, StdioServerSchema]);
+export type McpServer = z.infer<typeof McpServerSchema>;
+
+// Pi allows only these characters in a server's name, so every agent gets the same names.
+export const McpServersSchema = z.record(z.string().regex(/^[A-Za-z0-9_-]+$/), McpServerSchema);
+export type McpServers = z.infer<typeof McpServersSchema>;
+
+type McpServerSources = Readonly<{
+  config: McpServers | undefined;
+  workflow: McpServers | undefined;
+  // resolved first, since the list travels in the same tmux command as the prompt
+  systemPrompt: SystemPrompt | undefined;
+}>;
+
+// The workflow's entry replaces a config entry of the same name whole. The list shares the
+// system prompt's room in the tmux command; each agent's own form of it is a few dozen bytes per
+// server longer than yok's JSON.
+export const resolveMcpServers = ({
+  config,
+  workflow,
+  systemPrompt,
+}: McpServerSources): Result<McpServers | undefined> => {
+  const servers = { ...config, ...workflow };
+  if (Object.keys(servers).length === 0) return { ok: true, value: undefined };
+  const bytes = Buffer.byteLength(JSON.stringify(servers));
+  const promptBytes = systemPrompt === undefined ? 0 : Buffer.byteLength(systemPrompt.text);
+  if (bytes + promptBytes <= MAX_SYSTEM_PROMPT_BYTES) return { ok: true, value: servers };
+  const limit =
+    promptBytes === 0
+      ? `the limit is ${MAX_SYSTEM_PROMPT_BYTES}`
+      : `beside the systemPrompt's ${promptBytes} bytes the two may take ${MAX_SYSTEM_PROMPT_BYTES}`;
+  return { ok: false, error: `mcpServers are too long: ${bytes} bytes as JSON, and ${limit}` };
+};
+
+const namesOf = (server: McpServer): readonly string[] =>
+  "url" in server ? [server.tokenEnv ?? []].flat() : (server.env ?? []);
+
+// One line per variable a server names that env leaves unset or empty.
+export const missingMcpEnv = (
+  servers: McpServers,
+  env: Readonly<Record<string, string | undefined>>,
+): readonly string[] =>
+  Object.entries(servers).flatMap(([name, server]) =>
+    namesOf(server).flatMap((key) => {
+      const value = env[key];
+      if (value === undefined) return [`${name} needs ${key}, which is not set`];
+      return value === "" ? [`${name} needs ${key}, which is empty`] : [];
+    }),
+  );

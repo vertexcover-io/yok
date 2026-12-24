@@ -146,6 +146,35 @@ describe("compile", () => {
     ).toEqual({ mode: "append", file: "top.md" });
   });
 
+  test("top-level mcpServers reach the plan, a missing one is undefined, and a bad one is a schema error", async () => {
+    const servers =
+      "mcpServers:\n  mytool: { command: npx, args: [-y, my-mcp-server], env: [MYTOOL_KEY] }\n";
+    expect((await compile(`${servers}${workflow(script("a"))}`)).mcpServers).toEqual({
+      mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
+    });
+    expect((await compile(workflow(script("a")))).mcpServers).toBeUndefined();
+    const bad = await rejection(
+      `mcpServers:\n  "my.tool": { command: npx }\n${workflow(script("a"))}`,
+    );
+    expect(bad.code).toBe("schema");
+    expect(bad.path).toContain("mcpServers");
+  });
+
+  test("an included workflow's mcpServers do not reach the top plan, set or unset", async () => {
+    const childPath = join(workflowDir, "child-with-mcp-servers.yml");
+    writeFileSync(
+      childPath,
+      `name: child\nmcpServers:\n  child: { command: child-server }\nnodes:${script("c")}\n`,
+    );
+    const top = workflow(
+      `\n  - id: child\n    type: include\n    workflow: ${childPath}\n    input: null`,
+    );
+    expect((await compile(top)).mcpServers).toBeUndefined();
+    expect(
+      (await compile(`mcpServers:\n  top: { command: top-server }\n${top}`)).mcpServers,
+    ).toEqual({ top: { command: "top-server" } });
+  });
+
   test("rejects broken workflow.yaml schema references in nested and included nodes", async () => {
     const missing = join(workflowDir, "missing-output-schema.ts");
     const nested = workflow(

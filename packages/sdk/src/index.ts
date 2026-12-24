@@ -231,6 +231,14 @@ export {
   noopLogger,
 } from "./logger.ts";
 export {
+  type McpServer,
+  McpServerSchema,
+  type McpServers,
+  McpServersSchema,
+  missingMcpEnv,
+  resolveMcpServers,
+} from "./mcp-servers.ts";
+export {
   POLICY_NAMES,
   type Policies,
   PoliciesSchema,

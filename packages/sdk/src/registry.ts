@@ -11,6 +11,7 @@ import {
   SessionRefSchema,
   SlugSchema,
 } from "./contracts.ts";
+import { McpServersSchema } from "./mcp-servers.ts";
 import { SavedPoliciesSchema } from "./policies.ts";
 import {
   devCheckout,
@@ -95,6 +96,8 @@ export const WorkflowRunSchema = z.strictObject({
   permissionMode: PermissionModeSchema.optional(),
   // resolved once by the server at launch; every session the run starts gets this copy
   systemPrompt: SystemPromptSchema.optional(),
+  // resolved once at launch like systemPrompt; holds variable names, never their values
+  mcpServers: McpServersSchema.optional(),
   // where it was started; absent on runs saved before this field, which all came through the API.
   // Only a Slack run is held to its starter's GitHub access; any other keeps the server's login.
   source: z.enum(["api", "slack", "trigger"]).optional(),

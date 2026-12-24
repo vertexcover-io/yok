@@ -1,0 +1,107 @@
+import { describe, expect, test } from "bun:test";
+import { McpServersSchema, missingMcpEnv, resolveMcpServers } from "./mcp-servers.ts";
+
+const LINEAR = { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" } as const;
+const TOOL = { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] } as const;
+
+describe("McpServersSchema", () => {
+  test.each([
+    ["an HTTP server with a token variable", { linear: LINEAR }],
+    ["an HTTP server with no token", { docs: { url: "http://127.0.0.1:8080/mcp" } }],
+    ["a stdio server with args and env", { mytool: TOOL }],
+    ["a stdio server with only a command", { "my_tool-2": { command: "my-server" } }],
+  ])("accepts %s", (_, servers) => {
+    expect(McpServersSchema.parse(servers)).toEqual(servers);
+  });
+
+  test.each([
+    ["both a url and a command", { both: { url: "https://x.dev/mcp", command: "npx" } }],
+    ["neither a url nor a command", { none: { args: ["a"] } }],
+    ["an unknown key", { linear: { ...LINEAR, headers: { A: "b" } } }],
+    ["args on an HTTP server", { linear: { ...LINEAR, args: ["a"] } }],
+    ["tokenEnv on a stdio server", { mytool: { ...TOOL, tokenEnv: "T" } }],
+    ["a url that is not one", { linear: { url: "not a url" } }],
+    ["a name with a dot", { "my.tool": TOOL }],
+    ["a name with a space", { "my tool": TOOL }],
+    ["an empty name", { "": TOOL }],
+    ["a variable name with a $", { mytool: { command: "npx", env: ["$KEY"] } }],
+    ["a token that looks like a value", { linear: { url: LINEAR.url, tokenEnv: "lin_api 123" } }],
+    ["an empty command", { mytool: { command: "" } }],
+  ])("refuses %s", (_, servers) => {
+    expect(McpServersSchema.safeParse(servers).success).toBe(false);
+  });
+});
+
+describe("resolveMcpServers", () => {
+  test("with no servers in the config or the workflow, the run has none", () => {
+    expect(
+      resolveMcpServers({ config: undefined, workflow: undefined, systemPrompt: undefined }),
+    ).toEqual({ ok: true, value: undefined });
+    expect(resolveMcpServers({ config: {}, workflow: {}, systemPrompt: undefined })).toEqual({
+      ok: true,
+      value: undefined,
+    });
+  });
+
+  test("the config's and the workflow's servers are joined by name, and on a clash the workflow's entry replaces the config's whole", () => {
+    const config = { linear: LINEAR, mytool: TOOL };
+    const workflow = { mytool: { command: "other-server" }, docs: { url: "https://d.dev/mcp" } };
+
+    expect(resolveMcpServers({ config, workflow, systemPrompt: undefined })).toEqual({
+      ok: true,
+      value: { linear: LINEAR, mytool: { command: "other-server" }, docs: workflow.docs },
+    });
+  });
+
+  test("a list of 8000 bytes as JSON resolves, and one byte more is refused naming its size and the limit", () => {
+    const sized = (bytes: number) => {
+      const shell = JSON.stringify({ big: { command: "" } }).length;
+      return { big: { command: "a".repeat(bytes - shell) } };
+    };
+
+    expect(
+      resolveMcpServers({ config: undefined, workflow: sized(8_000), systemPrompt: undefined }).ok,
+    ).toBe(true);
+    expect(
+      resolveMcpServers({ config: undefined, workflow: sized(8_001), systemPrompt: undefined }),
+    ).toEqual({
+      ok: false,
+      error: "mcpServers are too long: 8001 bytes as JSON, and the limit is 8000",
+    });
+  });
+
+  test("the systemPrompt's bytes count towards the same 8000, so a list that fits alone is refused beside a long prompt", () => {
+    const workflow = { mytool: TOOL };
+    const listBytes = JSON.stringify(workflow).length;
+    const prompt = (bytes: number) => ({ mode: "append", text: "é".repeat(bytes / 2) }) as const;
+
+    expect(
+      resolveMcpServers({
+        config: undefined,
+        workflow,
+        systemPrompt: prompt(8_000 - listBytes - (listBytes % 2)),
+      }).ok,
+    ).toBe(true);
+    expect(resolveMcpServers({ config: undefined, workflow, systemPrompt: prompt(7_998) })).toEqual(
+      {
+        ok: false,
+        error: `mcpServers are too long: ${listBytes} bytes as JSON, and beside the systemPrompt's 7998 bytes the two may take 8000`,
+      },
+    );
+  });
+});
+
+describe("missingMcpEnv", () => {
+  const servers = { linear: LINEAR, mytool: TOOL, docs: { url: "https://d.dev/mcp" } };
+
+  test("every named variable set to a value is nothing missing", () => {
+    expect(missingMcpEnv(servers, { LINEAR_TOKEN: "lin_1", MYTOOL_KEY: "k" })).toEqual([]);
+  });
+
+  test("an unset and an empty variable are each named with their server, the token one and the env one alike", () => {
+    expect(missingMcpEnv(servers, { MYTOOL_KEY: "" })).toEqual([
+      "linear needs LINEAR_TOKEN, which is not set",
+      "mytool needs MYTOOL_KEY, which is empty",
+    ]);
+  });
+});
