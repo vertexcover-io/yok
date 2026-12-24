@@ -69,7 +69,7 @@ const workflowOf = (ids: readonly string[]): Workflow =>
   });
 
 describe("summarizeRun", () => {
-  test("SC101: a completed run with 3 ended nodes reads 3 of 3 steps, no current step, its state's times, prompt and folder", () => {
+  test("SC101: a completed run with 3 ended nodes reads 3 of 3 steps, no current step, its state's times, prompt, folder and project shop", () => {
     const state = stateOf({
       status: "completed",
       completedAt: "2026-01-01T00:41:00.000Z",
@@ -82,7 +82,7 @@ describe("summarizeRun", () => {
       },
     });
     const summary = summarizeRun(
-      runRecord({ inputs: { prompt: "Add CSV export" } }),
+      runRecord({ project: "shop", inputs: { prompt: "Add CSV export" } }),
       {
         state,
         workflow: workflowOf(["a", "b", "c"]),
@@ -100,6 +100,7 @@ describe("summarizeRun", () => {
       prompt: "Add CSV export",
       folder: "acme",
       cwd: "/x/acme",
+      project: "shop",
     });
   });
 });
@@ -162,6 +163,84 @@ describe("summarizeRun on a running run", () => {
     });
     const summary = summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {});
     expect(summary).toMatchObject({ current: "qa-loop.qa", steps: { done: 1 } });
+  });
+});
+
+describe("summarizeRun on a stopped run", () => {
+  test.each([
+    {
+      given: "a failed run whose review-loop failed at code-review",
+      status: "failed",
+      nodeRuns: {
+        "ticket-fetcher": nodeRun("completed"),
+        "review-loop": nodeRun("failed", {
+          nodes: { fix: nodeRun("completed"), "code-review": nodeRun("failed") },
+        }),
+      },
+      current: "review-loop.code-review",
+    },
+    {
+      given: "a cancelled run with design interrupted",
+      status: "cancelled",
+      nodeRuns: { design: nodeRun("interrupted") },
+      current: "design",
+    },
+    {
+      given: "a cancelled run stopped inside review-loop, which stays running",
+      status: "cancelled",
+      nodeRuns: {
+        "review-loop": nodeRun("running", {
+          nodes: { fix: nodeRun("completed"), "code-review": nodeRun("interrupted") },
+        }),
+      },
+      current: "review-loop.code-review",
+    },
+    {
+      given: "a failed run where learn failed early and implement failed later",
+      status: "failed",
+      nodeRuns: { learn: nodeRun("failed"), implement: nodeRun("failed") },
+      current: "implement",
+    },
+    {
+      given: "a completed run where learn failed",
+      status: "completed",
+      nodeRuns: { learn: nodeRun("failed"), implement: nodeRun("completed") },
+      current: null,
+    },
+    {
+      given: "a running run where learn failed and nothing runs",
+      status: "running",
+      nodeRuns: { learn: nodeRun("failed") },
+      current: null,
+    },
+  ] as const)("SC3: $given reads current step $current", ({ status, nodeRuns, current }) => {
+    const state = stateOf({ status, nodeRuns });
+    const summary = summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {});
+    expect(summary.current).toBe(current);
+  });
+
+  test("SC3: a failed run whose implement failed and whose trailing allowFailure retro failed after it reads current step implement", () => {
+    const workflow = WorkflowSchema.parse({
+      name: "task",
+      nodes: [
+        { id: "implement", type: "exec", input: {}, runtime: "sh", script: "true" },
+        {
+          id: "retro",
+          type: "exec",
+          input: {},
+          runtime: "sh",
+          script: "true",
+          always: true,
+          allowFailure: true,
+        },
+      ],
+    });
+    const state = stateOf({
+      status: "failed",
+      nodeRuns: { implement: nodeRun("failed"), retro: nodeRun("failed") },
+    });
+    const summary = summarizeRun(runRecord(), { state, workflow, hasRunDir: true }, true, {});
+    expect(summary.current).toBe("implement");
   });
 });
 
