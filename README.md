@@ -301,6 +301,42 @@ Every node has an `id`, an `input`, and optionally `dependsOn`, `when` (an expre
 
 [demo-workflows/](./demo-workflows/) has a small workflow for each: `kitchen-sink.yaml` uses every node type, `step-demo.yaml` is all `exec` and `wait`, `context-demo.yaml` shows `context`, and `ticket-demo.yaml` adds a ticket provider of your own.
 
+### Change the agent's system prompt
+
+The system prompt is the standing instructions an agent starts with, before it reads your task. The `systemPrompt` setting adds a file of your own to it, or replaces it. Use `mode: append`:
+
+```yaml
+# in my-flow.yaml, or in orchestrate.config.yaml as the default for every workflow
+systemPrompt:
+  mode: append
+  file: prompts/house-rules.md
+```
+
+- `append` keeps the agent's built-in instructions and adds your file's text after them.
+- `replace` drops the built-in instructions. The agent gets a short starter text from yok (how to use tools, ask before risky actions, follow the run's steps) and then your file's text.
+
+Use `replace` only in a workflow that does no coding, such as one that plans a trip or sorts a mailbox. The built-in instructions it removes include the agent's safety rules and its guidance on using its tools.
+
+> **Warning:** `replace` in `orchestrate.config.yaml` applies to every workflow that has no `systemPrompt` of its own, including coding ones such as `task` and `quick`. Put `replace` in the one workflow that needs it.
+
+**Which setting wins.** A workflow's own `systemPrompt` beats the config's, and the two are never merged. `systemPrompt: none` in a workflow skips the config's default, so the agent starts with its built-in instructions alone; the config itself does not take `none`. When a workflow includes another, only the outer workflow's setting counts.
+
+**Where the file is.** A relative path in a workflow starts from the folder the run starts in, not from the workflow file's folder. A relative path in the config starts from the config's folder.
+
+**When the file is read.** Once, when the run starts. Yok saves the text with the run and uses that copy each time it starts the agent again, for example on `yok resume`, so editing or deleting the file mid-run changes nothing in that run.
+
+**What stops a run from starting.** `yok run` names the file and records no run when the file is missing, unreadable, empty, or too long. The limit is 8000 bytes, and with `replace` that includes yok's starter text, a little under 1000 bytes. It is set so a start launches on a typical machine: for Claude, Pi, and Codex with `append`, the text shares one tmux command of about 16 KB with the run's inputs, environment variables and hooks. When those are large, a file below the limit can still fail to start with `command too long`.
+
+What yok passes to each agent:
+
+| Agent | `append` | `replace` |
+|---|---|---|
+| Claude Code | `--append-system-prompt` | `--system-prompt` |
+| Codex | `developer_instructions` | `model_instructions_file`, naming a file yok writes |
+| Pi | `--append-system-prompt` | `--system-prompt` |
+
+With `replace` on Codex, only Codex's built-in instructions go: `AGENTS.md`, skills and hooks still load. We checked this on Codex 0.172.0.
+
 ### Run without the notifier
 
 To run with a project's Slack notifier turned off, pass a local config:

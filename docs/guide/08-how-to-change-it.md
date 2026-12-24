@@ -31,6 +31,16 @@ extensions:
 
 The agent reads your file after the skill's, and your reference text after the skill's. For a script, `{ command: "…" }` or `{ replace: path }`. The resolution is [loadSkill](../../packages/core/src/stage.ts#L323).
 
+## Give the agent standing instructions of your own
+
+Write them in a file and name it in the workflow, or in `orchestrate.config.yaml` to cover every workflow:
+
+```yaml
+systemPrompt: { mode: append, file: prompts/house-rules.md }
+```
+
+To prove it works, start a run and ask the agent to follow one of the rules. `mode: replace` also removes the agent's built-in rules, so keep it to workflows that do no coding. The paths, the size limit and which setting wins are in [Change the agent's system prompt](../../README.md#change-the-agents-system-prompt).
+
 ## Add an action a skill can take on a run
 
 Every action a skill takes is a subcommand of `yok orchestrate`. Not a server route, not a `yok` command for people. This is in `CLAUDE.md` and in [principle 9](03-core-principles.md).
