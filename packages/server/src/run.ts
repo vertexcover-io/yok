@@ -65,7 +65,7 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
 import { isAgentAlive, readStateOrNull, scheduleDelivery } from "./delivery.ts";
-import { forgetFinishedRun, type ListedRun, listRunSummaries, ownerMatches } from "./overview.ts";
+import { forgetFinishedRun, listRunSummaries, ownerMatches } from "./overview.ts";
 import { deleteRun, holdsCheckout, pickProject, refuseBody } from "./projects.ts";
 import {
   type DoctorBody,
@@ -669,11 +669,7 @@ const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: R
   if (query.project !== undefined && !projects.some(([name]) => name === query.project)) {
     return errorResponse(c, 404, "not-found", `no project named ${query.project}`);
   }
-  const projectAt = (cwd: string): string | null =>
-    projects.find(([, project]) => project.path === cwd)?.[0] ?? null;
-  const listed: readonly ListedRun[] = (await listRunSummaries(deps.storage, deps.host)).map(
-    (run) => ({ ...run, project: projectAt(run.cwd) }),
-  );
+  const listed = await listRunSummaries(deps.storage, deps.host);
   const matched = listed.filter(
     (run) =>
       (query.project === undefined || run.project === query.project) &&

@@ -2816,7 +2816,7 @@ describe("stop and delete in a browser", () => {
   // The copy of the workflow orchestrate init keeps in the run folder: one exec node, two.
   const RUN_WORKFLOW =
     'name: ok\nnodes:\n  - { id: two, type: exec, runtime: sh, script: "exit 1", input: {} }\n';
-  const TWO_STARTED = {
+  const TWO_STARTED: State["nodeRuns"] = {
     two: {
       nodeRunId: "nr-two",
       nodeType: "exec",
@@ -2825,7 +2825,7 @@ describe("stop and delete in a browser", () => {
       completedAt: null,
       artifacts: [],
     },
-  } as const;
+  };
 
   type Env = Readonly<{
     storage: IStorage;
@@ -2834,16 +2834,23 @@ describe("stop and delete in a browser", () => {
     requests: string[];
     killed: string[];
   }>;
-  type Seeded = Readonly<{ id: string; name: string | null; status?: State["status"] }>;
+  // PROJECT puts the run in a folder of that name registered as that project, in place of demo's.
+  type Seeded = Readonly<{
+    id: string;
+    name: string | null;
+    status?: State["status"];
+    nodeRuns?: State["nodeRuns"];
+    project?: string;
+  }>;
 
   const open: (() => Promise<void>)[] = [];
   afterEach(async () => {
     for (const stop of open.splice(0)) await stop();
   });
 
-  const runOf = (cwd: string, { id, name }: Seeded): WorkflowRun => ({
+  const runOf = (cwd: string, { id, name, project }: Seeded): WorkflowRun => ({
     id,
-    project: "demo",
+    project: project ?? "demo",
     workflow: "w",
     workflowPath: "/w.yaml",
     inputs: {},
@@ -2862,16 +2869,19 @@ describe("stop and delete in a browser", () => {
     const cwd = tempDir();
     execFileSync("git", ["init", "-q"], { cwd });
     for (const seeded of runs) {
-      const run = runOf(cwd, seeded);
+      const run = runOf(
+        seeded.project === undefined ? cwd : join(tempDir(), seeded.project),
+        seeded,
+      );
       if (seeded.name === null) {
         await seedRun(storage, run);
         continue;
       }
-      const runDir = join(cwd, ".yok", seeded.name);
+      const runDir = join(run.cwd, ".yok", seeded.name);
       mkdirSync(runDir, { recursive: true });
       writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
       const status = seeded.status ?? "running";
-      const nodeRuns = status === "running" ? TWO_STARTED : {};
+      const nodeRuns = seeded.nodeRuns ?? (status === "running" ? TWO_STARTED : {});
       const state = { ...seedState(runDir, nodeRuns), runId: run.id, runName: seeded.name };
       await seedRun(storage, run, { ...state, status });
     }
@@ -3100,6 +3110,235 @@ describe("stop and delete in a browser", () => {
     expect(env.requests).toContain("DELETE /api/runs/r4");
     expect(await evaluate(`!!${item("r4")}`)).toBe(true);
   }, 30000);
+
+  // done (r2) is completed and other (r4) is gone, both Recent rows; demo (r1) is an Active card.
+  const startMixed = (): Promise<Env> =>
+    start(
+      [
+        { id: "r1", name: "demo" },
+        { id: "r2", name: "done", status: "completed" },
+        { id: "r4", name: "other" },
+      ],
+      ["r1"],
+    );
+  const listItem = (id: string) => `#list .item:has(a[href="/runs/${id}"])`;
+
+  test("SC1: the Recent header and rows start every column within 1px at 1040px and 600px, the last column reads ACTIONS, and every action is a labelled icon button with no text", async () => {
+    const env = await startMixed();
+    await page.goto(`${env.origin}/`);
+    await until(`!!document.querySelector('${listItem("r4")}')`);
+
+    // the columns whose cells' left edges spread more than 1px across the header and the rows
+    const misaligned = `(() => {
+      const lines = [...document.querySelectorAll('.rows > .row')].map((row) =>
+        [...row.children].filter((cell) => getComputedStyle(cell).display !== 'none').map((cell) => cell.getBoundingClientRect().left));
+      return lines[0].map((_, i) => i).filter((i) => {
+        const lefts = lines.map((line) => line[i]);
+        return Math.max(...lefts) - Math.min(...lefts) > 1;
+      });
+    })()`;
+    const shownColumns =
+      "[...document.querySelector('.rows > .row').children].filter((cell) => getComputedStyle(cell).display !== 'none').length";
+    for (const [width, columns] of [
+      [1040, 9],
+      [600, 4],
+    ] as const) {
+      // O1, O2
+      await page.setViewportSize({ width, height: 800 });
+      expect({
+        width,
+        columns: await evaluate(shownColumns),
+        misaligned: await evaluate(misaligned),
+      }).toEqual({
+        width,
+        columns,
+        misaligned: [],
+      });
+    }
+
+    // O3
+    await page.setViewportSize({ width: 1040, height: 800 });
+    expect(
+      await evaluate("document.querySelector('.rows > .head').lastElementChild.innerText"),
+    ).toBe("ACTIONS");
+
+    // O4
+    const buttons = (id: string) =>
+      evaluate(
+        `[...document.querySelector('${listItem(id)}').querySelectorAll('button')].map((b) => ({ svg: !!b.querySelector('svg'), label: b.getAttribute('aria-label'), title: b.title, text: b.textContent.trim() }))`,
+      );
+    const icon = (label: string, title = label) => ({ svg: true, label, title, text: "" });
+    const stop = icon("Stop this run");
+    const del = icon("Delete this run");
+    expect({
+      done: await buttons("r2"),
+      other: await buttons("r4"),
+      demo: await buttons("r1"),
+    }).toEqual({
+      done: [icon("Copy yok resume --run-id r2", "yok resume --run-id r2"), del],
+      other: [icon("Copy yok attach --run-id r4", "yok attach --run-id r4"), stop, del],
+      demo: [icon("Copy yok attach --run-id r1", "yok attach --run-id r1"), stop, del],
+    });
+  }, 30000);
+
+  test("SC2: copy on done's row marks itself copied with the command on the clipboard, or failed when writeText rejects, and shows its copy icon again after 1.5 seconds", async () => {
+    const env = await startMixed();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const copy = `${listItem("r2")} button[aria-label^="Copy"]`;
+    const copyState = `document.querySelector('${copy}').dataset.state`;
+    const copyIcon = `document.querySelector('${copy}').innerHTML`;
+    for (const { name, rejects, state } of [
+      { name: "granted", rejects: false, state: "copied" },
+      { name: "rejected", rejects: true, state: "failed" },
+    ]) {
+      if (rejects) {
+        await page.addInitScript(() => {
+          navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+        });
+      }
+      await page.goto(`${env.origin}/`);
+      await until(`!!document.querySelector('${copy}')`);
+      const idle = await evaluate(copyIcon);
+      await page.click(copy);
+      // O5, O6
+      await until(`${copyState} !== undefined`);
+      expect({ name, state: await evaluate(copyState) }).toEqual({ name, state });
+      if (!rejects) {
+        expect(await evaluate("navigator.clipboard.readText()")).toBe("yok resume --run-id r2");
+      }
+      // O7
+      await Bun.sleep(1500);
+      expect({ name, state: await evaluate(copyState), icon: await evaluate(copyIcon) }).toEqual({
+        name,
+        state: undefined,
+        icon: idle,
+      });
+    }
+  }, 30000);
+
+  test("SC5: rows read project demo or beta with the folder's path as title, broke reads PR #7 then failed · two, other its status with two, done no step, and searching demo hides elsewhere", async () => {
+    const pr = "https://github.com/o/r/pull/7";
+    const prThenTwoFailed: State["nodeRuns"] = {
+      pr: {
+        nodeRunId: "nr-pr",
+        nodeType: "exec",
+        status: "completed",
+        startedAt: "2026-01-01T00:00:01.000Z",
+        completedAt: "2026-01-01T00:00:02.000Z",
+        artifacts: [{ type: "pull-request", name: "r", url: pr }],
+      },
+      two: {
+        nodeRunId: "nr-two",
+        nodeType: "exec",
+        status: "failed",
+        startedAt: "2026-01-01T00:00:03.000Z",
+        completedAt: "2026-01-01T00:00:09.000Z",
+        artifacts: [],
+        output: { kind: "exit", message: "exit 1" },
+      },
+    };
+    const env = await start(
+      [
+        { id: "r2", name: "done", status: "completed" },
+        { id: "r3", name: "broke", status: "failed", nodeRuns: prThenTwoFailed },
+        { id: "r4", name: "other" },
+        { id: "r5", name: "elsewhere", status: "completed", project: "beta" },
+      ],
+      [],
+    );
+    const folders = Object.fromEntries(
+      (await env.storage.runs.listRuns()).map((run) => [run.id, run.cwd]),
+    );
+    await page.setViewportSize({ width: 1040, height: 800 });
+    await page.goto(`${env.origin}/`);
+    await until(`!!document.querySelector('${listItem("r5")}')`);
+    const cell = (id: string, column: number) =>
+      `document.querySelector('${listItem(id)}').children[${column}]`;
+    const projectCell = (id: string) =>
+      evaluate(`({ text: ${cell(id, 2)}.textContent, title: ${cell(id, 2)}.title })`);
+    const resultCell = (id: string) =>
+      evaluate(
+        `({ parts: [...${cell(id, 7)}.childNodes].map((n) => n.textContent).filter((t) => t.trim() !== ''), title: ${cell(id, 7)}.title })`,
+      );
+
+    // O15
+    expect(await evaluate("document.querySelector('.rows > .head').children[2].innerText")).toBe(
+      "PROJECT",
+    );
+    expect({
+      done: await projectCell("r2"),
+      broke: await projectCell("r3"),
+      other: await projectCell("r4"),
+      elsewhere: await projectCell("r5"),
+    }).toEqual({
+      done: { text: "demo", title: folders.r2 },
+      broke: { text: "demo", title: folders.r3 },
+      other: { text: "demo", title: folders.r4 },
+      elsewhere: { text: "beta", title: folders.r5 },
+    });
+
+    // O16, O17, O18
+    expect({
+      broke: await resultCell("r3"),
+      other: await resultCell("r4"),
+      done: await resultCell("r2"),
+    }).toEqual({
+      broke: { parts: ["PR #7 ↗", "failed · two"], title: "failed · two" },
+      other: { parts: ["agent gone · two"], title: "agent gone · two" },
+      done: { parts: [], title: "" },
+    });
+
+    // O19
+    await page.fill("#search", "demo");
+    await until(`!document.querySelector('${listItem("r5")}')`);
+    expect(
+      await evaluate(
+        "[...document.querySelectorAll('#list .item a.open')].map((a) => a.textContent)",
+      ),
+    ).toEqual(["done", "broke", "other"]);
+  }, 30000);
+
+  test("qa-2 06: at 1040px a run that failed inside its review loop reads failed · review-loop.code-review whole in its result", async () => {
+    const step = (status: "completed" | "failed", extra: object = {}) => ({
+      nodeRunId: `nr-${status}`,
+      nodeType: "exec" as const,
+      status,
+      startedAt: "2026-01-01T00:00:03.000Z",
+      completedAt: "2026-01-01T00:00:09.000Z",
+      artifacts: [],
+      ...extra,
+    });
+    const env = await start(
+      [
+        {
+          id: "r3",
+          name: "broke",
+          status: "failed",
+          nodeRuns: {
+            "review-loop": step("failed", {
+              nodeType: "loop",
+              iteration: 1,
+              output: { kind: "exit", message: "code-review failed" },
+              nodes: {
+                fix: step("completed"),
+                "code-review": step("failed", { output: { kind: "exit", message: "exit 1" } }),
+              },
+            }),
+          },
+        },
+      ],
+      [],
+    );
+    await page.setViewportSize({ width: 1040, height: 800 });
+    await page.goto(`${env.origin}/`);
+    await until(`!!document.querySelector('${listItem("r3")}')`);
+    // the result cell's text, and whether all of it shows with nothing cut off
+    expect(
+      await evaluate(
+        `(() => { const cell = document.querySelector('${listItem("r3")}').children[7]; return { text: cell.innerText.trim(), whole: cell.scrollWidth <= cell.clientWidth }; })()`,
+      ),
+    ).toEqual({ text: "failed · review-loop.code-review", whole: true });
+  }, 30000);
 });
 
 describe("a shared server's dashboard in a browser", () => {
@@ -3307,6 +3546,7 @@ describe("sessions tab in a browser", () => {
   type Env = Readonly<{
     sessions: ISessionStore;
     origin: string;
+    cwd: string;
     requests: string[];
     failList: { on: boolean };
   }>;
@@ -3393,7 +3633,7 @@ describe("sessions tab in a browser", () => {
       await server.stop(true);
       await storage.close();
     });
-    return { sessions, origin: `http://localhost:${server.port}`, requests, failList };
+    return { sessions, origin: `http://localhost:${server.port}`, cwd, requests, failList };
   };
 
   const standard = async (sessions: ISessionStore): Promise<void> => {
@@ -4205,13 +4445,14 @@ describe("sessions tab in a browser", () => {
     ).toEqual({ atBottom: true, inView: true });
   }, 30000);
 
+  const view = `(() => ({
+    current: document.querySelector('.tab[aria-current="page"]').id,
+    panes: ["workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
+  }))()`;
+
   test("SC23: each tab shows only its own pane, and Sessions stays when the terminal is gone", async () => {
     const env = await start(standard);
     await page.goto(`${env.origin}/runs/r1`);
-    const view = `(() => ({
-      current: document.querySelector('.tab[aria-current="page"]').id,
-      panes: ["workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
-    }))()`;
     expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
     expect(await evaluate("document.querySelector('#tabSessions').hidden")).toBe(false);
     for (const [click, current, panes] of [
@@ -4223,6 +4464,57 @@ describe("sessions tab in a browser", () => {
       await page.click(click);
       expect(await evaluate(view)).toEqual({ current, panes });
     }
+  }, 30000);
+
+  test("SC6: /runs/r1 opens on Workflow, the first tab, with no # in the address and stays there on reload; an artifact address opens design.md on Artifacts, and an unknown run says so", async () => {
+    const env = await start(standard);
+    mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
+    writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
+    const designOpen = "document.querySelector('#docPath').textContent === 'artifacts/design.md'";
+
+    await page.goto(`${env.origin}/runs/r1`);
+    await until(designOpen);
+    expect(await evaluate("document.querySelector('.tabs .tab').id")).toBe("tabWorkflow");
+    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+    expect(await evaluate("location.hash")).toBe("");
+
+    await page.reload();
+    await until(designOpen);
+    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+
+    await evaluate("location.hash = '#artifacts/design.md'");
+    await until("document.querySelector('.tab[aria-current=\"page\"]').id === 'tabArtifacts'");
+    expect(await evaluate("document.querySelector('#docPath').textContent")).toBe(
+      "artifacts/design.md",
+    );
+
+    await page.reload();
+    await until(designOpen);
+    expect(await evaluate(view)).toEqual({ current: "tabArtifacts", panes: [] });
+
+    await page.click("#tabWorkflow");
+    await page.reload();
+    await until(designOpen);
+    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+
+    await page.goto(`${env.origin}/runs/none`);
+    await until("document.body.innerText.includes('No run with this id.')");
+  }, 30000);
+
+  test("qa-1 01: a run's page opened on Workflow, then switched to Artifacts, marks design.md's first heading in the outline, the one at the top of the page", async () => {
+    const env = await start(standard);
+    mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
+    writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
+
+    await page.goto(`${env.origin}/runs/r1`);
+    await until("document.querySelector('#docPath').textContent === 'artifacts/design.md'");
+    await page.click("#tabArtifacts");
+    await until("document.querySelectorAll('#outline button').length === 2");
+    expect(
+      await evaluate(
+        "document.querySelector('#outline button[aria-current=\"true\"]').textContent",
+      ),
+    ).toBe("Design");
   }, 30000);
 
   test("SC19: a model call's tokens show once, on its first block; the head adds every call; a session whose tokens could not be read says so", async () => {

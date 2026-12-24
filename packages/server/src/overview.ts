@@ -15,6 +15,7 @@ import {
   findNewestArtifacts,
   findRunningLeaf,
   isRunLive,
+  nodePath,
   resolvePolicies,
   type User,
 } from "@yok/sdk/internal";
@@ -34,6 +35,7 @@ export type RunSummary = Readonly<{
   id: string;
   name: string | null;
   workflow: string;
+  project: string;
   folder: string;
   cwd: string;
   prompt: string | null;
@@ -62,9 +64,6 @@ export type StartedBy = Readonly<{
   email: string | null;
 }>;
 
-// A summary as GET /runs lists it: the registered project whose path is the run's folder.
-export type ListedRun = RunSummary & Readonly<{ project: string | null }>;
-
 export type RunFiles = Readonly<{
   state: State | null;
   workflow: Workflow | null;
@@ -72,6 +71,27 @@ export type RunFiles = Readonly<{
 }>;
 
 type NodeRuns = Readonly<Record<string, NodeRun>>;
+
+const STOPPED = new Set<NodeRun["status"]>(["failed", "interrupted", "cancelled"]);
+
+// Each deepest node that failed, was interrupted or was cancelled, in run order. Stop interrupts
+// only the step inside a loop and leaves the loop running, so running containers are searched too.
+const listStoppedLeaves = (nodes: NodeRuns, parents: readonly string[]): readonly string[] =>
+  Object.entries(nodes).flatMap(([id, run]) => {
+    if (!STOPPED.has(run.status) && run.status !== "running") return [];
+    const inside = listStoppedLeaves(run.nodes ?? {}, [...parents, id]);
+    if (inside.length > 0) return inside;
+    return STOPPED.has(run.status) ? [nodePath(parents, id)] : [];
+  });
+
+// The step a run stopped at, under its dotted path such as "review-loop.code-review". An
+// allowFailure node, such as the retro that runs after every failure, is named only when nothing
+// else stopped.
+const findStoppedLeaf = (nodes: NodeRuns, workflow: Workflow | null): string | null => {
+  const optional = new Set(workflow?.nodes.filter((node) => node.allowFailure).map(({ id }) => id));
+  const required = Object.fromEntries(Object.entries(nodes).filter(([id]) => !optional.has(id)));
+  return listStoppedLeaves(required, []).at(-1) ?? listStoppedLeaves(nodes, []).at(-1) ?? null;
+};
 
 const promptOf = (inputs: WorkflowRun["inputs"]): string | null => {
   const text = inputs.prompt ?? inputs.task;
@@ -139,6 +159,7 @@ export const summarizeRun = (
     id: run.id,
     name: run.name,
     workflow: run.workflow,
+    project: run.project,
     folder: basename(run.cwd),
     cwd: run.cwd,
     prompt: promptOf(run.inputs),
@@ -160,11 +181,15 @@ export const summarizeRun = (
   const finished = Object.values(state.nodeRuns).filter((node) => node.status !== "running");
   const leaf = findRunningLeaf(state.nodeRuns);
   const status = isRunLive(state.status) && agentAlive === false ? "gone" : state.status;
+  const stoppedAt =
+    state.status === "failed" || state.status === "cancelled"
+      ? findStoppedLeaf(state.nodeRuns, files.workflow)
+      : null;
   return {
     ...base,
     status,
     steps: { ...base.steps, done: finished.length },
-    current: leaf?.path ?? null,
+    current: stoppedAt ?? leaf?.path ?? null,
     agent: leaf?.run.agentState?.agent ?? null,
     tier: leaf?.run.agentState?.tier ?? null,
     model: leaf?.run.agentState?.model ?? null,

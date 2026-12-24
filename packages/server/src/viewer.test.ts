@@ -1570,6 +1570,32 @@ describe("runs list stream", () => {
       await sse.close();
     }
   }, 10000);
+
+  test("SC4: GET /runs and the first runs event of /stream carry r-a's project demo and r-b's project other, each matched by its folder", async () => {
+    const storage = memoryStorage();
+    await seedRun(storage, { ...runRecord("r-a", tempDir("list-a"), null), project: "demo" });
+    await seedRun(storage, {
+      ...runRecord("r-b", tempDir("list-b"), null),
+      project: "other",
+      createdAt: "2026-01-02T00:00:00.000Z",
+    });
+    const app = listRoutes(storage);
+    const projects = [
+      { id: "r-b", project: "other" },
+      { id: "r-a", project: "demo" },
+    ];
+
+    const res = await app.request("/runs", { headers: { host: "localhost:4000" } });
+    expect(((await res.json()) as { runs: ListedRun[] }).runs).toMatchObject(projects);
+
+    const sse = sseReader(await app.request("/stream", { headers: { host: "localhost:4000" } }));
+    try {
+      const first = await sse.waitFor((e) => e.event === "runs", 500);
+      expect((first.data as { runs: ListedRun[] }).runs).toMatchObject(projects);
+    } finally {
+      await sse.close();
+    }
+  }, 10000);
 });
 
 const THREE_STEPS_YAML = [

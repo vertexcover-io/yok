@@ -71,10 +71,13 @@ main { flex: 1; width: 100%; max-width: 1040px; margin: 0 auto; padding: 16px 16
 .open { text-decoration: none; font-weight: 600; }
 .open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .item:hover { background: var(--panel-2); }
-.copy, .pr { position: relative; z-index: 1; }
-.copy { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 1px 8px; font-size: 12px; color: var(--muted); }
-.copy:hover { color: var(--fg); border-color: var(--muted); }
-.copy[data-act="delete"]:hover { color: var(--del); border-color: var(--del); }
+.icon-btn, .pr { position: relative; z-index: 1; }
+.icon-btn { display: inline-grid; place-items: center; width: 24px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--muted); vertical-align: middle; }
+.icon-btn svg { width: 14px; height: 14px; }
+.icon-btn:hover { color: var(--fg); border-color: var(--muted); }
+.icon-btn[data-act="delete"]:hover { color: var(--del); border-color: var(--del); }
+.icon-btn[data-state="failed"] { color: var(--del); }
+.actions { display: inline-flex; gap: 4px; }
 .pr { color: var(--accent); text-decoration: none; }
 .pr:hover { text-decoration: underline; }
 
@@ -101,16 +104,17 @@ main { flex: 1; width: 100%; max-width: 1040px; margin: 0 auto; padding: 16px 16
 [data-tone="del"] { color: var(--del); }
 [data-tone="muted"] { color: var(--muted); }
 
-.rows { border-top: 1px solid var(--line); }
-.row { display: grid; grid-template-columns: 22px minmax(0, 1.8fr) minmax(0, .8fr) 56px 64px minmax(0, .9fr) minmax(0, .8fr) minmax(0, 1fr) auto; gap: 8px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12px; align-items: center; }
+.rows { display: grid; grid-template-columns: 22px minmax(0, 1.8fr) minmax(0, .8fr) 56px 64px minmax(0, .9fr) minmax(0, .8fr) minmax(0, 1fr) auto; column-gap: 8px; border-top: 1px solid var(--line); }
+.row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 7px 4px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12px; align-items: center; }
 .row.head { color: var(--muted); font-family: var(--ui); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
 .row.head:hover { background: transparent; }
 .row .name { font-family: var(--ui); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row > .result { white-space: normal; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
   .search { flex-basis: 100%; margin-left: 0; }
-  .row { grid-template-columns: 18px minmax(0, 1fr) 56px auto; }
+  .rows { grid-template-columns: 18px minmax(0, 1fr) 56px auto; }
   .row > .wide { display: none; }
   .line1 .right { margin-left: 0; width: 100%; }
 }
@@ -123,7 +127,7 @@ main { flex: 1; width: 100%; max-width: 1040px; margin: 0 auto; padding: 16px 16
 <header class="bar">
   <div class="brand"><span class="brand-mark" aria-hidden="true"></span>yok runs</div>
   <span class="note" id="conn" role="status" hidden>reconnecting…</span>
-  <input class="search" id="search" type="search" placeholder="/ search name, prompt, folder, person" aria-label="Search runs" autocomplete="off">
+  <input class="search" id="search" type="search" placeholder="/ search name, prompt, project, person" aria-label="Search runs" autocomplete="off">
   <select class="search" id="who" aria-label="Started by"><option value="">Anyone</option></select>
   <a class="nav" href="/settings">Settings</a>
 </header>
@@ -193,7 +197,7 @@ const ownerLabel = ({ startedBy: by }) =>
   by === null ? "—" : by.login === null ? by.name : `${by.name} (${by.login})`;
 
 const matches = (run, query) =>
-  [run.name, run.id, run.workflow, run.folder, run.prompt,
+  [run.name, run.id, run.workflow, run.project, run.folder, run.prompt,
     run.startedBy?.name, run.startedBy?.login, run.startedBy?.email, run.startedBy?.githubId?.toString()]
     .some((field) => typeof field === "string" && field.toLowerCase().includes(query));
 
@@ -206,16 +210,38 @@ const relaunchCommand = (run) => {
   return `yok attach --run-id ${run.id}`;
 };
 
+// 16×16 line icons, drawn in the button's text colour.
+const ICONS = {
+  copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>',
+  copied: '<path d="M3 8.5l3 3 7-7"/>',
+  failed: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  stop: '<rect x="4" y="4" width="8" height="8" rx="1"/>',
+  delete: '<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v5M9.5 6.5v5"/>',
+};
+const iconSvg = (name) =>
+  `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+
+const iconButton = (icon, label, title) => {
+  const button = el("button", { type: "button", className: "icon-btn", title, innerHTML: iconSvg(icon) });
+  button.setAttribute("aria-label", label);
+  return button;
+};
+
 const copyButton = (run) => {
   const command = relaunchCommand(run);
-  const button = el("button", { type: "button", className: "copy", textContent: "copy", title: command });
+  const button = iconButton("copy", `Copy ${command}`, command);
   button.addEventListener("click", async (event) => {
     event.preventDefault();
     event.stopPropagation();
     const copied = await (navigator.clipboard?.writeText(command) ?? Promise.reject()).then(() => true, () => false);
     // On failure the title, which already holds the command, is the way to copy it by hand.
-    button.textContent = copied ? "copied" : "copy failed";
-    setTimeout(() => { button.textContent = "copy"; }, 1200);
+    const state = copied ? "copied" : "failed";
+    button.dataset.state = state;
+    button.innerHTML = iconSvg(state);
+    setTimeout(() => {
+      delete button.dataset.state;
+      button.innerHTML = iconSvg("copy");
+    }, 1200);
   });
   return button;
 };
@@ -223,7 +249,7 @@ const copyButton = (run) => {
 // ACT runs on a click that neither opens the run nor bubbles; it answers null when done or called
 // off, else the message to show.
 const actButton = (act, title, onClick) => {
-  const button = el("button", { type: "button", className: "copy", textContent: act, title });
+  const button = iconButton(act, title, title);
   button.dataset.act = act;
   button.addEventListener("click", async (event) => {
     event.preventDefault();
@@ -291,8 +317,8 @@ const prLink = (url) =>
   el("a", { className: "pr", href: url, target: "_blank", rel: "noopener", textContent: `PR #${url.split("/").pop()} ↗` });
 
 const card = (run, now) => {
-  const folder = span("dim", run.folder);
-  folder.title = run.cwd;
+  const project = span("dim", run.project);
+  project.title = run.cwd;
   const right = el("span", { className: "right" }, [
     span("mono dim", `${stepsText(run)} steps · ${duration(run, now)}`),
     copyButton(run),
@@ -301,7 +327,7 @@ const card = (run, now) => {
   right.title = `started ${startedText(run)}`;
   const node = el("article", { className: "card item" }, [
     el("div", { className: "line1" }, [
-      statusMark(run), openLink(run), span("dim", run.workflow), span("mono dim", run.id), folder,
+      statusMark(run), openLink(run), span("dim", run.workflow), span("mono dim", run.id), project,
       span("dim owner", run.startedBy === null ? "" : ownerLabel(run)), right,
     ]),
   ]);
@@ -316,10 +342,13 @@ const card = (run, now) => {
 };
 
 const resultCell = (run) => {
-  if (run.pr?.startsWith("https://")) return el("span", { className: "wide" }, [prLink(run.pr)]);
-  const cell = span("wide", run.status === "completed" ? "" : statusOf(run).label);
-  cell.dataset.tone = statusOf(run).tone;
-  return cell;
+  const pr = run.pr?.startsWith("https://") ? [prLink(run.pr)] : [];
+  if (run.status === "completed") return el("span", { className: "wide result" }, pr);
+  const status = statusOf(run);
+  const text = run.current === null ? status.label : `${status.label} · ${run.current}`;
+  const label = span("", text);
+  label.dataset.tone = status.tone;
+  return el("span", { className: "wide result", title: text }, [...pr.flatMap((link) => [link, " "]), label]);
 };
 
 const row = (run, now) => {
@@ -328,15 +357,15 @@ const row = (run, now) => {
   glyph.dataset.tone = status.tone;
   const name = el("span", { className: "name" }, [openLink(run), " ", span("dim", run.workflow)]);
   if (run.prompt !== null) name.title = run.prompt;
-  const folder = span("wide", run.folder);
-  folder.title = run.cwd;
+  const project = span("wide", run.project);
+  project.title = run.cwd;
   return el("div", { className: "row item" }, [
-    glyph, name, folder, span("", stepsText(run)), span("wide", duration(run, now)),
-    span("wide", startedText(run)), span("wide owner", ownerLabel(run)), resultCell(run), el("span", {}, [copyButton(run), ...runActions(run)]),
+    glyph, name, project, span("", stepsText(run)), span("wide", duration(run, now)),
+    span("wide", startedText(run)), span("wide owner", ownerLabel(run)), resultCell(run), el("span", { className: "actions" }, [copyButton(run), ...runActions(run)]),
   ]);
 };
 
-const HEAD = ["", "run", "folder", "steps", "took", "started", "by", "result", ""];
+const HEAD = ["", "run", "project", "steps", "took", "started", "by", "result", "actions"];
 const headRow = () => {
   const head = el("div", { className: "row head" }, HEAD.map((text, i) => span([0, 1, 3, 8].includes(i) ? "" : "wide", text)));
   head.setAttribute("aria-hidden", "true");

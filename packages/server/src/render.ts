@@ -1,7 +1,7 @@
 import { type DoctorReport, DoctorReportSchema, type DoctorRow, verdict } from "@yok/core";
 import type { Fire, Trigger } from "@yok/sdk/internal";
 import { apiErrorText } from "./client.ts";
-import type { ListedRun } from "./overview.ts";
+import type { RunSummary } from "./overview.ts";
 import type { ApiError, ProjectView } from "./protocol.ts";
 
 // The text the CLI prints and the rows a chat command replies with, so both read the same.
@@ -46,9 +46,9 @@ export const replyText = ({ text, table }: Reply): string =>
 export const shortTime = (iso: string): string => iso.slice(5, 16).replace("T", " ");
 
 // Only the columns the table shows: a run read back from the API is JSON, whose type is looser
-// than ListedRun's.
+// than RunSummary's.
 export type RunRow = Pick<
-  ListedRun,
+  RunSummary,
   "id" | "name" | "project" | "workflow" | "status" | "steps" | "startedAt"
 >;
 export type RunList = Readonly<{ runs: readonly RunRow[]; total: number }>;
@@ -64,7 +64,7 @@ export const runTable = (runs: readonly RunRow[]): Table => ({
   rows: runs.map((run) => [
     run.id,
     run.name ?? "-",
-    run.project ?? "-",
+    run.project,
     run.workflow,
     run.status,
     `${run.steps.done}/${run.steps.total ?? "?"}`,
