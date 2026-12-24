@@ -203,8 +203,10 @@ const mergeButton = (
 
 const drawStatus = (tab: Tab, redraw: () => Promise<void>): HTMLElement => {
   const { pr } = tab.shown;
-  const badge = el("span", "badge pr-state", pr.draft ? "Draft" : STATE_LABELS[pr.state]);
-  badge.dataset.state = pr.draft ? "draft" : pr.state;
+  // GitHub keeps a closed draft a draft, so Draft is shown only while the pull request is open
+  const draft = pr.state === "open" && pr.draft;
+  const badge = el("span", "badge pr-state", draft ? "Draft" : STATE_LABELS[pr.state]);
+  badge.dataset.state = draft ? "draft" : pr.state;
   const sum = el("span", "hint pr-checks-sum", "Reading CI checks…");
   const list = el("ul", "pr-checks");
   const box = el("section", "card pr-status", el("div", "row", badge, sum), list);
@@ -217,7 +219,7 @@ const drawStatus = (tab: Tab, redraw: () => Promise<void>): HTMLElement => {
     box.append(el("p", "pr-outcome", "Closed without merging"));
     return box;
   }
-  if (pr.draft) {
+  if (draft) {
     box.append(
       el("p", "hint", "A draft pull request cannot be merged until it is ready for review."),
     );

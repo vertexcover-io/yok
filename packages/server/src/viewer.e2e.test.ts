@@ -6545,4 +6545,16 @@ describe("posting on the PR tab in a browser", () => {
       await page.unroute("**/pull-requests/alpha/checks");
     }
   }, 30000);
+
+  test("a closed draft pull request is badged Closed, not Draft, and has no merge buttons", async () => {
+    seedGitHub([], [], [], { pr: { state: "CLOSED", isDraft: true } });
+    await openTab();
+    const status = page.locator(".pr-status");
+    await status.waitFor();
+
+    expect(await status.locator(".pr-state").getAttribute("data-state")).toBe("closed");
+    expect(await status.locator(".pr-state").textContent()).toBe("Closed");
+    expect(await status.locator(".pr-outcome").textContent()).toBe("Closed without merging");
+    expect(await status.locator(".pr-merge").count()).toBe(0);
+  }, 30000);
 });
