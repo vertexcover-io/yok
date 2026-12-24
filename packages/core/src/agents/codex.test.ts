@@ -1,16 +1,29 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { ITerminal, ITerminalHost, TerminalSpec } from "@yok/sdk";
+import { basename, dirname, join } from "node:path";
+import {
+  type ILogger,
+  type ITerminal,
+  type ITerminalHost,
+  jsonLogger,
+  noopLogger,
+  type SystemPrompt,
+  type TerminalSpec,
+} from "@yok/sdk";
 import * as z from "zod";
 import { codexArgs, codexProvider, codexRunArgs, redactCodexRunArgs } from "./codex.ts";
 
@@ -66,7 +79,12 @@ describe("codexArgs", () => {
       "go",
     ]);
     expect(
-      codexArgs({ model: "gpt-5", effort: "high", systemPrompt: 'be "terse"', prompt: "go" }),
+      codexArgs({
+        model: "gpt-5",
+        effort: "high",
+        systemPrompt: { mode: "append", text: 'be "terse"' },
+        prompt: "go",
+      }),
     ).toEqual([
       "--dangerously-bypass-hook-trust",
       "--dangerously-bypass-approvals-and-sandbox",
@@ -76,6 +94,48 @@ describe("codexArgs", () => {
       'model_reasoning_effort="high"',
       "-c",
       'developer_instructions="be \\"terse\\""',
+      "go",
+    ]);
+  });
+
+  test("a replaced system prompt goes out as the instructions file's path, never as its text", () => {
+    expect(
+      codexArgs({
+        systemPrompt: { mode: "replace", text: "be a clerk" },
+        instructionsFile: "/tmp/a b.md",
+        prompt: "go",
+      }),
+    ).toEqual([
+      "--dangerously-bypass-hook-trust",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-c",
+      'model_instructions_file="/tmp/a b.md"',
+      "go",
+    ]);
+  });
+
+  test("each MCP server goes out as one mcp_servers.NAME table, the token as bearer_token_env_var and the env as env_vars, with args and env_vars always set", () => {
+    expect(
+      codexArgs({
+        mcpServers: {
+          linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" },
+          docs: { url: "http://127.0.0.1:8080/mcp" },
+          mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
+          bare: { command: "bare-server" },
+        },
+        prompt: "go",
+      }),
+    ).toEqual([
+      "--dangerously-bypass-hook-trust",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-c",
+      'mcp_servers.linear={url="https://mcp.linear.app/mcp",bearer_token_env_var="LINEAR_TOKEN"}',
+      "-c",
+      'mcp_servers.docs={url="http://127.0.0.1:8080/mcp"}',
+      "-c",
+      'mcp_servers.mytool={command="npx",args=["-y","my-mcp-server"],env_vars=["MYTOOL_KEY"]}',
+      "-c",
+      'mcp_servers.bare={command="bare-server",args=[],env_vars=[]}',
       "go",
     ]);
   });
@@ -106,6 +166,18 @@ describe("codexRunArgs", () => {
       "m",
       "--output-schema",
       "/s.json",
+      "next",
+    ]);
+  });
+
+  test("a headless system prompt is a plain string that goes out as developer instructions", () => {
+    expect(codexRunArgs({ prompt: "next", cwd: "/r", systemPrompt: "be terse" })).toEqual([
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-c",
+      'developer_instructions="be terse"',
       "next",
     ]);
   });
@@ -429,6 +501,151 @@ describe("codexProvider pane control", () => {
     const result = await runWith(fake.path, { abortSignal: controller.signal });
 
     expect(result.ok === false && result.error.message).toBe("run aborted");
+  });
+});
+
+describe("codexProvider system prompt", () => {
+  const start = async (
+    kind: "launch" | "relaunch",
+    systemPrompt: SystemPrompt,
+    log: ILogger = noopLogger,
+  ) => {
+    const created: Created = {};
+    const { pane, calls } = screenPane("");
+    const provider = codexProvider({ host: fakeHost(created), log });
+    const options = { cwd: "/repo", prompt: "go", systemPrompt };
+    const result =
+      kind === "launch"
+        ? await provider.launch(options)
+        : await provider.relaunch(pane, "s1", options);
+    const respawned = calls.find(([name]) => name === "respawn")?.[1] as TerminalSpec | undefined;
+    return { result, argv: (created.spec ?? respawned)?.argv };
+  };
+
+  const promptPath = (text: string): string =>
+    join(tmpdir(), "yok-system-prompts", `${createHash("sha256").update(text).digest("hex")}.md`);
+
+  const uniqueText = (): string => `Be a clerk — "${randomUUID()}"\n`;
+
+  describe.each(["launch", "relaunch"] as const)("%s", (kind) => {
+    test("replace points Codex at a file holding the exact text, written again after it is deleted", async () => {
+      const text = uniqueText();
+      const path = promptPath(text);
+      try {
+        const first = await start(kind, { mode: "replace", text });
+        expect(first.result.ok).toBe(true);
+        expect(first.argv).toContain(`model_instructions_file=${JSON.stringify(path)}`);
+        expect(readFileSync(path, "utf8")).toBe(text);
+
+        rmSync(path);
+        await start(kind, { mode: "replace", text });
+        expect(readFileSync(path, "utf8")).toBe(text);
+      } finally {
+        rmSync(path, { force: true });
+      }
+    });
+
+    test("the file is private to its owner, and a folder left looser by an older build is tightened", async () => {
+      const text = uniqueText();
+      const path = promptPath(text);
+      mkdirSync(dirname(path), { recursive: true });
+      chmodSync(dirname(path), 0o755);
+      try {
+        const { result } = await start(kind, { mode: "replace", text });
+
+        expect(result.ok).toBe(true);
+        expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+        expect(statSync(path).mode & 0o777).toBe(0o600);
+      } finally {
+        rmSync(path, { force: true });
+      }
+    });
+
+    test("a failed write leaves no temp file behind", async () => {
+      const text = uniqueText();
+      const path = promptPath(text);
+      mkdirSync(path, { recursive: true });
+      try {
+        await start(kind, { mode: "replace", text });
+
+        expect(
+          readdirSync(dirname(path)).filter((name) => name.startsWith(basename(path))),
+        ).toEqual([basename(path)]);
+      } finally {
+        rmSync(path, { recursive: true, force: true });
+      }
+    });
+
+    test("append passes the text in the argv and writes no file", async () => {
+      const text = uniqueText();
+      const { argv } = await start(kind, { mode: "append", text });
+
+      expect(argv).toContain(`developer_instructions=${JSON.stringify(text)}`);
+      expect(argv?.join(" ")).not.toContain("model_instructions_file");
+      expect(existsSync(promptPath(text))).toBe(false);
+    });
+
+    test("a file that cannot be written is an error naming its path, and no Codex starts", async () => {
+      const text = uniqueText();
+      const path = promptPath(text);
+      mkdirSync(path, { recursive: true });
+      try {
+        const { result, argv } = await start(kind, { mode: "replace", text });
+
+        expect(result.ok === false && result.error).toContain(path);
+        expect(argv).toBeUndefined();
+      } finally {
+        rmSync(path, { recursive: true, force: true });
+      }
+    });
+
+    test.each([
+      { folder: "cannot be searched", uid: undefined, cause: "EACCES" },
+      { folder: "belongs to another user", uid: 0, cause: "is not a folder owned by this user" },
+    ])(
+      "a prompt folder that $folder is an error naming the file and its cause",
+      async ({ uid, cause }) => {
+        const savedTmp = process.env.TMPDIR;
+        const tmp = mkdtempSync(join(tmpdir(), "yok-codex-tmp-"));
+        const folder = join(tmp, "yok-system-prompts");
+        mkdirSync(folder);
+        chmodSync(folder, 0o000);
+        process.env.TMPDIR = tmp;
+        const getuid =
+          uid === undefined ? undefined : spyOn(process, "getuid").mockReturnValue(uid);
+        try {
+          const text = uniqueText();
+          const { result, argv } = await start(kind, { mode: "replace", text });
+
+          expect(result.ok).toBe(false);
+          expect(result.ok === false && result.error).toContain(
+            `system prompt file ${promptPath(text)} cannot be written`,
+          );
+          expect(result.ok === false && result.error).toContain(cause);
+          expect(argv).toBeUndefined();
+        } finally {
+          getuid?.mockRestore();
+          process.env.TMPDIR = savedTmp;
+          chmodSync(folder, 0o700);
+          rmSync(tmp, { recursive: true, force: true });
+        }
+      },
+    );
+
+    test.each(["append", "replace"] as const)(
+      "no log line holds the text in %s mode",
+      async (mode) => {
+        const lines: string[] = [];
+        const log = jsonLogger({ level: "debug", write: (line) => lines.push(line) });
+        const text = `SECRET_SYS ${randomUUID()}`;
+        try {
+          await start(kind, { mode, text }, log);
+          expect(lines.join("\n")).not.toContain("SECRET_SYS");
+        } finally {
+          rmSync(promptPath(text), { force: true });
+        }
+      },
+    );
   });
 });
 

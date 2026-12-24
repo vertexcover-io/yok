@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { chmod, lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,10 +10,12 @@ import {
   type ITerminal,
   type ITerminalHost,
   type LaunchOptions,
+  type McpServers,
   noopLogger,
   parseJson,
   type Result,
   type RunRequest,
+  type SystemPrompt,
   spawn,
 } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
@@ -32,26 +34,26 @@ import { realpathOr } from "./trust.ts";
 
 type CodexArgOptions = Pick<
   LaunchOptions,
-  "model" | "effort" | "systemPrompt" | "prompt" | "orchestrateArgv"
+  "model" | "effort" | "systemPrompt" | "mcpServers" | "prompt" | "orchestrateArgv"
 > &
-  Readonly<{ trustedFolder?: string }>;
+  Readonly<{
+    trustedFolder?: string;
+    // the absolute path of the file holding a replaced system prompt
+    instructionsFile?: string | undefined;
+  }>;
 
 const configFlags = (overrides: readonly string[]): string[] =>
   overrides.flatMap((override) => ["-c", override]);
 
-const settingFlags = ({
-  model,
-  effort,
-  systemPrompt,
-}: Pick<CodexArgOptions, "model" | "effort" | "systemPrompt">): string[] => [
+const settingFlags = ({ model, effort }: Pick<CodexArgOptions, "model" | "effort">): string[] => [
   ...(model !== undefined ? ["-m", model] : []),
-  ...configFlags([
-    ...(effort !== undefined ? [`model_reasoning_effort=${JSON.stringify(effort)}`] : []),
-    ...(systemPrompt !== undefined
-      ? [`developer_instructions=${JSON.stringify(systemPrompt)}`]
-      : []),
-  ]),
+  ...(effort !== undefined
+    ? configFlags([`model_reasoning_effort=${JSON.stringify(effort)}`])
+    : []),
 ];
+
+const appendFlags = (text: string | undefined): string[] =>
+  text === undefined ? [] : configFlags([`developer_instructions=${JSON.stringify(text)}`]);
 
 // Codex asks whether to trust a folder it has never opened, and nobody answers that in a
 // server-started run. Trust given as a -c override lasts for this session and leaves
@@ -61,6 +63,31 @@ const trustFlags = (folder: string | undefined): string[] =>
   folder === undefined
     ? []
     : configFlags([`projects={${JSON.stringify(folder)}={trust_level="trusted"}}`]);
+
+const tomlList = (items: readonly string[]): string =>
+  `[${items.map((item) => JSON.stringify(item)).join(",")}]`;
+
+// Codex merges a -c table into a config.toml entry of the same name key by key, so args and
+// env_vars are always set; a key yok never sets, such as cwd, stays from the file.
+const mcpFlags = (servers: McpServers | undefined): string[] =>
+  configFlags(
+    Object.entries(servers ?? {}).map(([name, server]) => {
+      const fields =
+        "url" in server
+          ? [
+              `url=${JSON.stringify(server.url)}`,
+              ...(server.tokenEnv === undefined
+                ? []
+                : [`bearer_token_env_var=${JSON.stringify(server.tokenEnv)}`]),
+            ]
+          : [
+              `command=${JSON.stringify(server.command)}`,
+              `args=${tomlList(server.args ?? [])}`,
+              `env_vars=${tomlList(server.env ?? [])}`,
+            ];
+      return `mcp_servers.${name}={${fields.join(",")}}`;
+    }),
+  );
 
 // Codex skips untrusted hooks, and the yok hooks arrive as -c overrides. The flag also covers
 // hooks in the repo's own .codex/ config. Codex's default sandbox blocks the network, writes to
@@ -72,6 +99,11 @@ export const codexArgs = (options: CodexArgOptions): string[] => [
     ? configFlags(codexHookOverrides(options.orchestrateArgv))
     : []),
   ...settingFlags(options),
+  ...appendFlags(options.systemPrompt?.mode === "append" ? options.systemPrompt.text : undefined),
+  ...(options.instructionsFile !== undefined
+    ? configFlags([`model_instructions_file=${JSON.stringify(options.instructionsFile)}`])
+    : []),
+  ...mcpFlags(options.mcpServers),
   ...trustFlags(options.trustedFolder),
   ...(options.prompt !== undefined ? [options.prompt] : []),
 ];
@@ -86,6 +118,7 @@ export const codexRunArgs = <T>(request: RunRequest<T>, schemaFile?: string): st
   "--skip-git-repo-check",
   "--dangerously-bypass-approvals-and-sandbox",
   ...settingFlags(request),
+  ...appendFlags(request.systemPrompt),
   ...(schemaFile !== undefined ? ["--output-schema", schemaFile] : []),
   ...(request.session !== undefined && request.session.mode !== "new" ? [request.session.id] : []),
   request.prompt,
@@ -193,6 +226,41 @@ const writeSchema = async <T>(
   return { dir, file };
 };
 
+// The folder sits in a temp folder other users may share, so it must be a real folder this user
+// owns, and closed to everyone else (an older build made it 0755).
+const ensurePrivateDir = async (dir: string): Promise<void> => {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const info = await lstat(dir);
+  const uid = process.getuid?.();
+  if (!info.isDirectory() || (uid !== undefined && info.uid !== uid)) {
+    throw new Error(`${dir} is not a folder owned by this user`);
+  }
+  if ((info.mode & 0o077) !== 0) await chmod(dir, 0o700);
+};
+
+// Codex takes a replaced system prompt only as a file. It is written on every launch, since the
+// system may clear its temp folder during a run, and renamed in, since a Codex that another launch
+// just started may be reading the same path.
+const writeInstructions = async (
+  systemPrompt: SystemPrompt | undefined,
+): Promise<Result<string | undefined>> => {
+  if (systemPrompt?.mode !== "replace") return { ok: true, value: undefined };
+  const { text } = systemPrompt;
+  const dir = join(tmpdir(), "yok-system-prompts");
+  const file = join(dir, `${createHash("sha256").update(text).digest("hex")}.md`);
+  const tempFile = `${file}.tmp-${randomUUID()}`;
+  try {
+    await ensurePrivateDir(dir);
+    await writeFile(tempFile, text, { mode: 0o600 });
+    await rename(tempFile, file);
+    return { ok: true, value: file };
+  } catch (error) {
+    // A folder this user cannot search fails the rm too, and its error would hide the first one.
+    await rm(tempFile, { force: true }).catch(() => undefined);
+    return { ok: false, error: `system prompt file ${file} cannot be written: ${String(error)}` };
+  }
+};
+
 export type CodexProviderOptions = Readonly<{
   host: ITerminalHost;
   log?: ILogger;
@@ -216,11 +284,20 @@ export const codexProvider = ({
     const session = continueSession === undefined ? [] : ["resume", continueSession.id];
     const sessionLog = log.child({ terminalName });
     const statusLine = statusLineOf(options);
+    const instructions = await writeInstructions(options.systemPrompt);
+    if (!instructions.ok) {
+      sessionLog.error({ err: instructions.error }, "codex not started: no system prompt file");
+      return instructions;
+    }
     const trustedFolder = await realpathOr(options.cwd);
     const created = await host.create({
       name: terminalName,
       cwd: options.cwd,
-      argv: [binary, ...session, ...codexArgs({ ...options, trustedFolder })],
+      argv: [
+        binary,
+        ...session,
+        ...codexArgs({ ...options, trustedFolder, instructionsFile: instructions.value }),
+      ],
       env: options.env ?? {},
       ...(statusLine === undefined ? {} : { statusLine }),
     });
@@ -240,13 +317,22 @@ export const codexProvider = ({
     if (options.resume === true) {
       return { ok: false, error: "codex cannot resume a session in its pane" };
     }
+    const sessionLog = log.child({ sessionId });
+    const instructions = await writeInstructions(options.systemPrompt);
+    if (!instructions.ok) {
+      sessionLog.error({ err: instructions.error }, "codex not relaunched: no system prompt file");
+      return instructions;
+    }
     const trustedFolder = await realpathOr(options.cwd);
     const spec = {
       cwd: options.cwd,
-      argv: [binary, ...codexArgs({ ...options, trustedFolder })],
+      argv: [
+        binary,
+        ...codexArgs({ ...options, trustedFolder, instructionsFile: instructions.value }),
+      ],
       env: options.env ?? {},
     };
-    return respawnAgent("codex", terminal, spec, log.child({ sessionId }));
+    return respawnAgent("codex", terminal, spec, sessionLog);
   };
 
   const prompt = (terminal: ITerminal, text: string): Promise<Result<void>> =>

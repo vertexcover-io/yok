@@ -43,6 +43,20 @@
       "when": 1797275658349,
       "tag": "0005_comment_resolved",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798099234804,
+      "tag": "0006_system_prompt",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798111354964,
+      "tag": "0007_mcp_servers",
+      "breakpoints": true
     }
   ]
 }

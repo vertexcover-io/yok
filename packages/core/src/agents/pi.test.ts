@@ -2,7 +2,14 @@ import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CheckContext, ITerminal, ITerminalHost, Result, RunRequest } from "@yok/sdk";
+import type {
+  CheckContext,
+  ITerminal,
+  ITerminalHost,
+  Result,
+  RunRequest,
+  TerminalSpec,
+} from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
@@ -34,6 +41,70 @@ describe("piArgs", () => {
       "--model",
       "m",
     ]);
+  });
+
+  test.each([
+    ["append", "--append-system-prompt"],
+    ["replace", "--system-prompt"],
+  ] as const)("a system prompt in %s mode adds only %s", (mode, flag) => {
+    const base = { pluginDir: "/p", model: "m" };
+    expect(piArgs({ ...base, systemPrompt: { mode, text: "be terse" } })).toEqual([
+      ...piArgs(base),
+      flag,
+      "be terse",
+    ]);
+  });
+});
+
+describe("a run's mcpServers on pi", () => {
+  const SERVERS = {
+    linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" },
+    mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
+  } as const;
+  const base = { pluginDir: "/p", model: "m" };
+
+  test("turn on pi's built-in MCP and codemode extensions, which --no-extensions turns off, and add nothing without them", () => {
+    const plain = piArgs(base);
+    const skills = plain.indexOf("/p/skills") + 1;
+    expect(piArgs({ ...base, mcpServers: SERVERS })).toEqual([
+      ...plain.slice(0, skills),
+      "--extension",
+      "builtin:mcp",
+      "--extension",
+      "builtin:codemode",
+      ...plain.slice(skills),
+    ]);
+  });
+
+  test("reach yok's extension as YOK_MCP_SERVERS, the list as saved, on a launch and a relaunch alike, and set nothing without them", async () => {
+    const specs: TerminalSpec[] = [];
+    const respawned: Omit<TerminalSpec, "name">[] = [];
+    const { terminal } = fakeTerminal({ ok: true, value: "" });
+    const host: ITerminalHost = {
+      ...UNUSED_HOST,
+      create: async (spec) => {
+        specs.push(spec);
+        return { ok: true, value: terminal };
+      },
+    };
+    const respawning: ITerminal = {
+      ...terminal,
+      respawn: async (spec) => {
+        respawned.push(spec);
+        return { ok: true, value: undefined };
+      },
+    };
+    const provider = piProvider({ host, binary: "pi", newId: () => "s-1" });
+    const options = { cwd: "/repo", env: { A: "1" }, pluginDir: "/p" };
+
+    await provider.launch({ ...options, mcpServers: SERVERS });
+    await provider.relaunch(respawning, "s-2", { ...options, mcpServers: SERVERS });
+    await provider.launch(options);
+
+    const saved = JSON.stringify(SERVERS);
+    expect(specs[0]?.env).toEqual({ A: "1", YOK_MCP_SERVERS: saved });
+    expect(respawned[0]?.env).toEqual({ A: "1", YOK_MCP_SERVERS: saved });
+    expect(specs[1]?.env).toEqual({ A: "1" });
   });
 });
 

@@ -469,6 +469,8 @@ async function compileFile(path: string, at: Compiling): Promise<WorkflowPlan> {
     policies: workflow.policies,
     env: workflow.env,
     envFile: workflow.envFile,
+    systemPrompt: workflow.systemPrompt,
+    mcpServers: workflow.mcpServers,
     inputs: workflow.inputs,
     doctor,
     notifier: workflow.notifier,

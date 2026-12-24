@@ -11,10 +11,16 @@ import {
 import { isRunLive, type Result, type State } from "./contracts.ts";
 import { type RunRef, runDirOf } from "./events.ts";
 import { createGit } from "./git.ts";
+import { type McpServers, resolveMcpServers } from "./mcp-servers.ts";
 import { processEnv } from "./process.ts";
 import type { WorkflowRun } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
 import { useStorage } from "./storage.ts";
+import {
+  resolveSystemPrompt,
+  type SystemPrompt,
+  type SystemPromptSetting,
+} from "./system-prompt.ts";
 
 const git = createGit();
 
@@ -71,6 +77,36 @@ export const loadStartConfig = (
   cwd: string,
 ): Promise<Result<CheckoutConfig>> =>
   config === null ? loadCheckoutConfig(cwd) : loadNamedConfig(config);
+
+type AgentSettings = Readonly<{
+  systemPrompt: Result<SystemPrompt | undefined>;
+  mcpServers: Result<McpServers | undefined>;
+}>;
+
+// The systemPrompt and mcpServers a run starting in cwd gives its agent. yok run and the doctor
+// both read them here, so they agree. A prompt that cannot be read counts as no bytes beside the
+// servers and carries its own error.
+export const resolveAgentSettings = async (
+  { config, root }: CheckoutConfig,
+  workflow: Readonly<{
+    systemPrompt?: SystemPromptSetting | "none" | undefined;
+    mcpServers?: McpServers | undefined;
+  }>,
+  cwd: string,
+): Promise<AgentSettings> => {
+  const systemPrompt = await resolveSystemPrompt({
+    workflow: workflow.systemPrompt,
+    config: config.systemPrompt,
+    cwd,
+    configRoot: root,
+  });
+  const mcpServers = resolveMcpServers({
+    config: config.mcpServers,
+    workflow: workflow.mcpServers,
+    systemPrompt: systemPrompt.ok ? systemPrompt.value : undefined,
+  });
+  return { systemPrompt, mcpServers };
+};
 
 // The config init recorded in the run's state. A recorded file that is gone is an error, never
 // a fallback, since reading another config would hide the mistake.

@@ -16,7 +16,9 @@ import {
   TierModelSchema,
 } from "./contracts.ts";
 import { parseYaml, readIfExists } from "./files.ts";
+import { McpServersSchema } from "./mcp-servers.ts";
 import { PolicyLayerSchema } from "./policies.ts";
+import { SystemPromptSettingSchema } from "./system-prompt.ts";
 
 const CONFIG_FILES = [
   "orchestrate.config.yaml",
@@ -304,6 +306,12 @@ export const ConfigSchema = z.strictObject({
   samskara: SamskaraSchema.optional(),
   // the run policies every run in this checkout starts with; a workflow or `yok run` overrides each
   policies: PolicyLayerSchema.optional(),
+  // the system prompt of every run in this checkout whose workflow sets none of its own; file is
+  // relative to this file's folder
+  systemPrompt: SystemPromptSettingSchema.optional(),
+  // the MCP servers every run in this checkout gives its agent; a workflow's entry of the same name
+  // replaces one here whole
+  mcpServers: McpServersSchema.optional(),
   // where the project's pull requests live; every pull request action yok takes goes there
   gitHost: z.enum(["github", "bitbucket"]).default("github"),
 });

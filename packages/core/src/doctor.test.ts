@@ -18,6 +18,7 @@ import {
 import { checkSqliteVersion, sqliteVersion } from "@yok/sdk/internal";
 import {
   buildGitHostCheck,
+  buildMcpServersCheck,
   buildNotifierCheck,
   buildSamskaraCheck,
   builtInChecks,
@@ -336,6 +337,140 @@ describe("runDoctor (integration)", () => {
       const row = report.results.find((result) => result.name === "notifier");
       expect(row?.status).toBe(status);
       for (const key of named) expect(row?.detail).toContain(key);
+    });
+  });
+
+  describe("the mcp-servers row", () => {
+    const CONFIG_SERVERS = {
+      linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "YOK_TEST_MCP_TOKEN" },
+    };
+    const mcpRow = async (
+      config: object,
+      source: Parameters<typeof buildMcpServersCheck>[0],
+      env: Result<Readonly<Record<string, string>>>,
+    ) => {
+      const dir = await makeDir("doctor-mcp-");
+      await exec("git", ["init"], dir);
+      await writeFile(
+        join(dir, "orchestrate.config.json"),
+        JSON.stringify({ version: 2, ...config }),
+      );
+      const report = await runDoctor({
+        cwd: dir,
+        exec,
+        extraChecks: [buildMcpServersCheck(source, env)],
+      });
+      return report.results.find((result) => result.name === "mcp-servers");
+    };
+
+    test("no servers in the config or the workflow is ok and says none", async () => {
+      expect(await mcpRow({}, { workflow: undefined }, { ok: true, value: {} })).toMatchObject({
+        status: "ok",
+        detail: "none",
+      });
+    });
+
+    test("a config server whose token variable the run's env sets is ok, counting the servers", async () => {
+      const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
+      expect(
+        await mcpRow({ mcpServers: CONFIG_SERVERS }, { workflow: undefined }, env),
+      ).toMatchObject({
+        status: "ok",
+        detail: "1 server",
+      });
+    });
+
+    test("an unset and an empty variable fail, naming each server and variable, the workflow's servers joined over the config's", async () => {
+      const workflow = { mytool: { command: "npx", env: ["YOK_TEST_MCP_KEY"] } };
+      const env = { ok: true, value: { YOK_TEST_MCP_KEY: "" } } as const;
+      expect(await mcpRow({ mcpServers: CONFIG_SERVERS }, { workflow }, env)).toMatchObject({
+        status: "fail",
+        detail:
+          "linear needs YOK_TEST_MCP_TOKEN, which is not set; mytool needs YOK_TEST_MCP_KEY, which is empty",
+      });
+    });
+
+    test("for a run being relaunched only its saved list is checked, so a server added to the config since does not block it", async () => {
+      const saved = { mytool: { command: "npx", env: ["YOK_TEST_MCP_KEY"] } };
+      const env = { ok: true, value: { YOK_TEST_MCP_KEY: "k" } } as const;
+      expect(
+        await mcpRow(
+          { mcpServers: CONFIG_SERVERS },
+          { workflow: undefined, run: { mcpServers: saved } },
+          env,
+        ),
+      ).toMatchObject({ status: "ok", detail: "1 server" });
+      expect(
+        await mcpRow({ mcpServers: CONFIG_SERVERS }, { workflow: undefined, run: {} }, env),
+      ).toMatchObject({ status: "ok", detail: "none" });
+    });
+
+    test("a list that fits alone but not beside the config's or the workflow's systemPrompt fails as yok run refuses it, naming both sizes", async () => {
+      const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
+      const text = "a".repeat(7_950);
+      const tooLong = expect.stringContaining("beside the systemPrompt's 7950 bytes");
+      expect(
+        await mcpRow(
+          { mcpServers: CONFIG_SERVERS, systemPrompt: { mode: "append", text } },
+          { workflow: undefined },
+          env,
+        ),
+      ).toMatchObject({ status: "fail", detail: tooLong });
+      expect(
+        await mcpRow(
+          { mcpServers: CONFIG_SERVERS },
+          { workflow: undefined, systemPrompt: { mode: "append", text } },
+          env,
+        ),
+      ).toMatchObject({ status: "fail", detail: tooLong });
+    });
+
+    test("with no config in the checkout, the workflow's systemPrompt still counts beside its servers, as yok run counts it", async () => {
+      const dir = await makeDir("doctor-mcp-no-config-");
+      await exec("git", ["init"], dir);
+      const source = {
+        workflow: CONFIG_SERVERS,
+        systemPrompt: { mode: "append", text: "a".repeat(7_950) },
+      } as const;
+      const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
+      const row = await evaluate(buildMcpServersCheck(source, env), { root: dir, exec });
+      expect(row).toMatchObject({
+        status: "fail",
+        detail: expect.stringContaining("beside the systemPrompt's 7950 bytes"),
+      });
+    });
+
+    test("a config that does not load is left to its own row", async () => {
+      const dir = await makeDir("doctor-mcp-broken-config-");
+      await exec("git", ["init"], dir);
+      await writeFile(join(dir, "orchestrate.config.json"), "{}");
+      const check = buildMcpServersCheck({ workflow: CONFIG_SERVERS }, { ok: true, value: {} });
+      expect(await evaluate(check, { root: dir, exec })).toMatchObject({
+        status: "ok",
+        detail: "skipped: the project config doesn't load; see orchestrate-config",
+      });
+    });
+
+    test("the row yok run and yok doctor add counts the workflow's own systemPrompt file beside its servers", async () => {
+      const dir = await makeDir("doctor-mcp-plan-");
+      await exec("git", ["init"], dir);
+      await writeFile(join(dir, "orchestrate.config.json"), V2);
+      await writeFile(join(dir, "rules.md"), "a".repeat(7_950));
+      const checks = builtInChecks(
+        {
+          notifier: undefined,
+          samskara: undefined,
+          nodes: [],
+          mcpServers: CONFIG_SERVERS,
+          systemPrompt: { mode: "append", file: "rules.md" },
+        },
+        { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } },
+      );
+      const report = await runDoctor({ cwd: dir, exec, extraChecks: checks });
+      expect(report.results.find((result) => result.name === "mcp-servers")).toMatchObject({
+        status: "fail",
+        detail: expect.stringContaining("beside the systemPrompt's 7950 bytes"),
+      });
     });
   });
 

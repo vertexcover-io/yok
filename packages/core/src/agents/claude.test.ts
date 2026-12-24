@@ -29,7 +29,7 @@ describe("claudeArgs", () => {
         model: "opus",
         effort: "high",
         permissionMode: "plan",
-        systemPrompt: "be terse",
+        systemPrompt: { mode: "append", text: "be terse" },
         name: "fix-login",
         prompt: "fix the bug",
         unattended: true,
@@ -49,6 +49,47 @@ describe("claudeArgs", () => {
       JSON.stringify(SESSION_KEYS),
       "fix the bug",
     ]);
+  });
+
+  test("a replaced system prompt goes out as --system-prompt, without --append-system-prompt", () => {
+    expect(claudeArgs({ systemPrompt: { mode: "replace", text: "be a clerk" } })).toEqual([
+      "--system-prompt",
+      "be a clerk",
+    ]);
+  });
+
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+  test("mcpServers go out as one --mcp-config=JSON, its variables as ${NAME}, before the prompt and with no --strict-mcp-config", () => {
+    const args = claudeArgs({
+      mcpServers: {
+        linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" },
+        docs: { url: "http://127.0.0.1:8080/mcp" },
+        mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
+        bare: { command: "bare-server" },
+      },
+      prompt: "go",
+    });
+
+    expect(args).toEqual([expect.stringMatching(/^--mcp-config=/), "go"]);
+    expect(JSON.parse(args[0]?.slice("--mcp-config=".length) ?? "")).toEqual({
+      mcpServers: {
+        linear: {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+          headers: { Authorization: "Bearer ${LINEAR_TOKEN}" },
+        },
+        docs: { type: "http", url: "http://127.0.0.1:8080/mcp" },
+        mytool: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "my-mcp-server"],
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+          env: { MYTOOL_KEY: "${MYTOOL_KEY}" },
+        },
+        bare: { type: "stdio", command: "bare-server" },
+      },
+    });
   });
 
   test("SC2: omitted options add nothing, and no --session-id is ever passed", () => {
@@ -402,7 +443,7 @@ describe("claudeProvider.launch logging", () => {
     await provider.launch({
       cwd: "/repo",
       prompt: "SECRET_PROMPT_TEXT",
-      systemPrompt: "SECRET_SYSTEM_PROMPT_TEXT",
+      systemPrompt: { mode: "replace", text: "SECRET_SYSTEM_PROMPT_TEXT" },
     });
 
     const serialized = JSON.stringify(lines);
@@ -441,6 +482,14 @@ describe("claudeRunArgs", () => {
       ...(withSchema ? { outputFormat: outputSchema } : {}),
     };
     expect(claudeRunArgs(request)).toEqual([...head, ...tail]);
+  });
+
+  test("a headless system prompt is a plain string that is always appended", () => {
+    expect(claudeRunArgs({ prompt: "hi", cwd: "/repo", systemPrompt: "be terse" })).toEqual([
+      ...head,
+      "--append-system-prompt",
+      "be terse",
+    ]);
   });
 
   test("a permission mode goes out as --permission-mode, and none passes no flag", () => {
