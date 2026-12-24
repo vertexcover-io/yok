@@ -11,7 +11,6 @@ import {
   type Exec,
   execWithTimeout,
   fail,
-  type McpServers,
   type Notifier,
   type Result,
   type Samskara,
@@ -347,9 +346,8 @@ describe("runDoctor (integration)", () => {
     };
     const mcpRow = async (
       config: object,
-      workflow: McpServers | undefined,
+      source: Parameters<typeof buildMcpServersCheck>[0],
       env: Result<Readonly<Record<string, string>>>,
-      run?: Readonly<{ mcpServers?: McpServers }>,
     ) => {
       const dir = await makeDir("doctor-mcp-");
       await exec("git", ["init"], dir);
@@ -360,13 +358,13 @@ describe("runDoctor (integration)", () => {
       const report = await runDoctor({
         cwd: dir,
         exec,
-        extraChecks: [buildMcpServersCheck({ workflow, run }, env)],
+        extraChecks: [buildMcpServersCheck(source, env)],
       });
       return report.results.find((result) => result.name === "mcp-servers");
     };
 
     test("no servers in the config or the workflow is ok and says none", async () => {
-      expect(await mcpRow({}, undefined, { ok: true, value: {} })).toMatchObject({
+      expect(await mcpRow({}, { workflow: undefined }, { ok: true, value: {} })).toMatchObject({
         status: "ok",
         detail: "none",
       });
@@ -374,7 +372,9 @@ describe("runDoctor (integration)", () => {
 
     test("a config server whose token variable the run's env sets is ok, counting the servers", async () => {
       const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
-      expect(await mcpRow({ mcpServers: CONFIG_SERVERS }, undefined, env)).toMatchObject({
+      expect(
+        await mcpRow({ mcpServers: CONFIG_SERVERS }, { workflow: undefined }, env),
+      ).toMatchObject({
         status: "ok",
         detail: "1 server",
       });
@@ -383,7 +383,7 @@ describe("runDoctor (integration)", () => {
     test("an unset and an empty variable fail, naming each server and variable, the workflow's servers joined over the config's", async () => {
       const workflow = { mytool: { command: "npx", env: ["YOK_TEST_MCP_KEY"] } };
       const env = { ok: true, value: { YOK_TEST_MCP_KEY: "" } } as const;
-      expect(await mcpRow({ mcpServers: CONFIG_SERVERS }, workflow, env)).toMatchObject({
+      expect(await mcpRow({ mcpServers: CONFIG_SERVERS }, { workflow }, env)).toMatchObject({
         status: "fail",
         detail:
           "linear needs YOK_TEST_MCP_TOKEN, which is not set; mytool needs YOK_TEST_MCP_KEY, which is empty",
@@ -394,12 +394,35 @@ describe("runDoctor (integration)", () => {
       const saved = { mytool: { command: "npx", env: ["YOK_TEST_MCP_KEY"] } };
       const env = { ok: true, value: { YOK_TEST_MCP_KEY: "k" } } as const;
       expect(
-        await mcpRow({ mcpServers: CONFIG_SERVERS }, undefined, env, { mcpServers: saved }),
+        await mcpRow(
+          { mcpServers: CONFIG_SERVERS },
+          { workflow: undefined, run: { mcpServers: saved } },
+          env,
+        ),
       ).toMatchObject({ status: "ok", detail: "1 server" });
-      expect(await mcpRow({ mcpServers: CONFIG_SERVERS }, undefined, env, {})).toMatchObject({
-        status: "ok",
-        detail: "none",
-      });
+      expect(
+        await mcpRow({ mcpServers: CONFIG_SERVERS }, { workflow: undefined, run: {} }, env),
+      ).toMatchObject({ status: "ok", detail: "none" });
+    });
+
+    test("a list that fits alone but not beside the config's or the workflow's systemPrompt fails as yok run refuses it, naming both sizes", async () => {
+      const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
+      const text = "a".repeat(7_950);
+      const tooLong = expect.stringContaining("beside the systemPrompt's 7950 bytes");
+      expect(
+        await mcpRow(
+          { mcpServers: CONFIG_SERVERS, systemPrompt: { mode: "append", text } },
+          { workflow: undefined },
+          env,
+        ),
+      ).toMatchObject({ status: "fail", detail: tooLong });
+      expect(
+        await mcpRow(
+          { mcpServers: CONFIG_SERVERS },
+          { workflow: undefined, systemPrompt: { mode: "append", text } },
+          env,
+        ),
+      ).toMatchObject({ status: "fail", detail: tooLong });
     });
   });
 

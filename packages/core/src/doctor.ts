@@ -1,5 +1,5 @@
 import { access, constants } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   bitbucketAccount,
   type Check,
@@ -26,6 +26,7 @@ import {
   ok,
   type Result,
   resolveMcpServers,
+  resolveSystemPrompt,
   type Samskara,
   warn,
 } from "@yok/sdk";
@@ -176,19 +177,30 @@ const checkNotifier = async (
 // relaunched, the list it saved at its start, since every launch of it uses that one.
 type McpServerSource = Readonly<{
   workflow: McpServers | undefined;
+  systemPrompt?: WorkflowPlan["systemPrompt"];
   run?: Readonly<{ mcpServers?: McpServers }> | undefined;
 }>;
 
+// The list's size counts beside the system prompt's, as yok run counts it. A prompt that cannot
+// be read counts as none here: the start refuses it with its own error.
 const serversToCheck = async (
   context: CheckContext,
-  { workflow, run }: McpServerSource,
+  { workflow, systemPrompt, run }: McpServerSource,
 ): Promise<Result<McpServers | undefined>> => {
   if (run !== undefined) return { ok: true, value: run.mcpServers };
   const config = await readConfig(context);
+  if (!config.ok)
+    return resolveMcpServers({ config: undefined, workflow, systemPrompt: undefined });
+  const prompt = await resolveSystemPrompt({
+    workflow: systemPrompt,
+    config: config.value.config.systemPrompt,
+    cwd: context.root,
+    configRoot: dirname(config.value.path),
+  });
   return resolveMcpServers({
-    config: config.ok ? config.value.config.mcpServers : undefined,
+    config: config.value.config.mcpServers,
     workflow,
-    systemPrompt: undefined,
+    systemPrompt: prompt.ok ? prompt.value : undefined,
   });
 };
 
@@ -285,13 +297,15 @@ const hasPrStep = (nodes: readonly PlanNode[]): boolean =>
 // yok doctor both add them, so the two agree on what blocks a run. git-host checks the pull
 // request host for a workflow that opens or reads a pull request.
 export const builtInChecks = (
-  plan: Pick<WorkflowPlan, "notifier" | "samskara" | "nodes" | "mcpServers"> | undefined,
+  plan:
+    | Pick<WorkflowPlan, "notifier" | "samskara" | "nodes" | "mcpServers" | "systemPrompt">
+    | undefined,
   env: RunEnv,
   // a run being relaunched, whose saved settings are checked in place of the files'
   run?: Readonly<{ mcpServers?: McpServers }>,
 ): readonly Check[] => [
   buildNotifierCheck(plan?.notifier, env),
-  buildMcpServersCheck({ workflow: plan?.mcpServers, run }, env),
+  buildMcpServersCheck({ workflow: plan?.mcpServers, systemPrompt: plan?.systemPrompt, run }, env),
   buildSamskaraCheck(plan?.samskara),
   buildGitHostCheck(plan === undefined ? undefined : hasPrStep(plan.nodes)),
 ];
