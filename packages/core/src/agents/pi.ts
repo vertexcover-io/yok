@@ -82,8 +82,11 @@ export const piArgs = (options: PiArgOptions): string[] => {
     "--no-extensions",
     ...PI_RUN_PACKAGES.flatMap((pkg) => ["--extension", pkg]),
     ...piPluginArgs(pluginDir),
-    // --no-extensions turns off pi's built-in MCP too, which connects the servers yok registers
-    ...(options.mcpServers !== undefined ? ["--extension", "builtin:mcp"] : []),
+    // --no-extensions turns off pi's built-in MCP too, which connects the servers yok registers.
+    // A same-name server in pi's mcp.json wins, and its tools default to codemode exposure.
+    ...(options.mcpServers !== undefined
+      ? ["--extension", "builtin:mcp", "--extension", "builtin:codemode"]
+      : []),
     ...(options.model !== undefined ? ["--model", options.model] : []),
     ...(options.effort !== undefined ? ["--thinking", options.effort] : []),
     ...systemPromptFlags(options.systemPrompt),
@@ -176,8 +179,8 @@ const piRunArgs = <T>(request: RunRequest<T>, newId: string): readonly string[] 
 ];
 
 // The oldest pi yok was run on: readPiScreen reads pi 1.4.0's input box, and pi-subagents needs
-// pi 1.2.0 or newer. pi.registerMcpServer and `--extension builtin:mcp`, which a run's mcpServers
-// need, came in pi 0.99.0, so every pi this allows has them.
+// pi 1.2.0 or newer. pi.registerMcpServer and the built-in mcp and codemode extensions, which a
+// run's mcpServers need, came in pi 0.99.0, so every pi this allows has them.
 const PI_MIN_VERSION = "1.4.0";
 const PI_UPDATE = "npm i -g @earendil-works/pi-coding-agent@latest";
 

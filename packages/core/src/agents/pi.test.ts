@@ -63,13 +63,15 @@ describe("a run's mcpServers on pi", () => {
   } as const;
   const base = { pluginDir: "/p", model: "m" };
 
-  test("turn on pi's built-in MCP extension, which --no-extensions turns off, and add nothing without them", () => {
+  test("turn on pi's built-in MCP and codemode extensions, which --no-extensions turns off, and add nothing without them", () => {
     const plain = piArgs(base);
     const skills = plain.indexOf("/p/skills") + 1;
     expect(piArgs({ ...base, mcpServers: SERVERS })).toEqual([
       ...plain.slice(0, skills),
       "--extension",
       "builtin:mcp",
+      "--extension",
+      "builtin:codemode",
       ...plain.slice(skills),
     ]);
   });
