@@ -185,9 +185,12 @@ const mergeButton = (
       error.textContent = failed;
       return;
     }
+    // The person may have picked another pull request while the merge was out.
+    const stillShown = (): boolean => current?.shown.pr.url === pr.url;
+    if (!stillShown()) return;
     await redraw();
     // Under a merge queue gh only queues the pull request, so it is still open once redrawn.
-    if (current?.shown.pr.state !== "open") return;
+    if (!stillShown() || current?.shown.pr.state !== "open") return;
     current.root
       .querySelector(".pr-status")
       ?.append(

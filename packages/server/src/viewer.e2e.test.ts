@@ -5612,6 +5612,48 @@ describe("PR tab in a browser", () => {
       await page.unroute("**/runs/two/pull-requests/alpha");
     }
   }, 30000);
+
+  test("SC5: a merge of alpha that GitHub accepts after the person picked beta leaves beta on screen, unmarked, and alpha unread", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    await merge.waitFor();
+
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let answered: Promise<void> = Promise.resolve();
+    await page.route("**/runs/two/pull-requests/alpha/merge", async (route) => {
+      answered = held.then(() => route.fulfill({ status: 200, json: {} }));
+      await answered;
+    });
+    let views = 0;
+    await page.route("**/runs/two/pull-requests/alpha", (route) => {
+      views += 1;
+      return route.continue();
+    });
+    try {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await merge.click();
+      await page.locator(".repo-pick").selectOption("beta");
+      await diffBox("web/page.css").waitFor();
+      const viewsBefore = views;
+
+      release();
+      await answered;
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await titles()).toEqual(["web/page.css"]);
+      expect(await page.locator(".repo-pick").inputValue()).toBe("beta");
+      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(0);
+      expect(views).toBe(viewsBefore);
+    } finally {
+      release();
+      await page.unroute("**/runs/two/pull-requests/alpha/merge");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+    }
+  }, 30000);
 });
 
 // gh as the PR tab's posts reach it: a bun script that logs each call (and the body file it names)
