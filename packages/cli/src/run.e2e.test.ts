@@ -1391,7 +1391,7 @@ describe("yok run with mcpServers", () => {
     "a secret value in .env is in none of the agent's arguments, yok.db, the run's events or yok's logs",
     async () => {
       const secret = `s3cret-${randomUUID()}`;
-      const { start, fakeOut, home, repo } = setUp({
+      const { start, fakeOut, home, repo, env } = setUp({
         "orchestrate.config.yaml": config(LINEAR + TOOL),
         ".env": `LINEAR_TOKEN=${secret}\nMYTOOL_KEY=${secret}\n`,
       });
@@ -1399,7 +1399,7 @@ describe("yok run with mcpServers", () => {
       expect(start("ok.yaml").code).toBe(0);
       const argv = argvOfLaunch(fakeOut);
       const [run] = await savedRuns(home);
-      stopServer(repo, {});
+      stopServer(repo, env);
 
       expect(argv.join("\n")).not.toContain(secret);
       expect(JSON.stringify(run)).not.toContain(secret);
