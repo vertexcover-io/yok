@@ -4926,6 +4926,29 @@ describe("a run's mcpServers", () => {
       { linear: LINEAR },
     ]);
   });
+  test("with the real doctor, a resume checks the saved list's variables, not a server the config added since", async () => {
+    const { deps: base, launches } = await resumeDeps();
+    const deps = {
+      ...base,
+      checkCheckout: ((input) => checkCheckoutWith([], input)) satisfies CheckCheckout,
+    };
+    const run = await seedRun(deps.storage, { run: { mcpServers: { mytool: TOOL } } });
+    passBuiltInChecks(run.cwd);
+    const config = { version: 2, mcpServers: { linear: LINEAR } };
+    writeFileSync(join(run.cwd, "orchestrate.config.json"), JSON.stringify(config));
+
+    writeFileSync(join(run.cwd, ".env"), "MYTOOL_KEY=k\n");
+    expect((await resume(deps, run.id)).status).toBe(200);
+
+    writeFileSync(join(run.cwd, ".env"), "LINEAR_TOKEN=t\n");
+    const blocked = await resume(deps, run.id);
+    expect(blocked.status).toBe(400);
+    const { error }: { error: { details: DoctorReport } } = await blocked.json();
+    expect(error.details.results.find((row) => row.name === "mcp-servers")?.detail).toBe(
+      "mytool needs MYTOOL_KEY, which is not set",
+    );
+    expect(launches).toHaveLength(1);
+  });
 });
 
 describe("POST /runs/retry", () => {
