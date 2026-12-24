@@ -31,9 +31,19 @@ type McpServerSources = Readonly<{
   systemPrompt: SystemPrompt | undefined;
 }>;
 
-// The workflow's entry replaces a config entry of the same name whole. The list shares the
-// system prompt's room in the tmux command; each agent's own form of it is a few dozen bytes per
-// server longer than yok's JSON.
+const namesOf = (server: McpServer): readonly string[] =>
+  "url" in server ? [server.tokenEnv ?? []].flat() : (server.env ?? []);
+
+// An upper bound of the longest agent's form of the list: Claude writes each variable name again
+// as "${NAME}", Codex adds a -c flag and empty lists per server.
+const agentFormBytes = (servers: McpServers): number =>
+  Object.values(servers).reduce(
+    (sum, server) => sum + 48 + namesOf(server).reduce((names, key) => names + key.length + 6, 0),
+    Buffer.byteLength(JSON.stringify(servers)),
+  );
+
+// The workflow's entry replaces a config entry of the same name whole. The list shares the system
+// prompt's room in the one tmux command that starts the agent, counted in the agent's form.
 export const resolveMcpServers = ({
   config,
   workflow,
@@ -41,18 +51,18 @@ export const resolveMcpServers = ({
 }: McpServerSources): Result<McpServers | undefined> => {
   const servers = { ...config, ...workflow };
   if (Object.keys(servers).length === 0) return { ok: true, value: undefined };
-  const bytes = Buffer.byteLength(JSON.stringify(servers));
+  const bytes = agentFormBytes(servers);
   const promptBytes = systemPrompt === undefined ? 0 : Buffer.byteLength(systemPrompt.text);
   if (bytes + promptBytes <= MAX_SYSTEM_PROMPT_BYTES) return { ok: true, value: servers };
   const limit =
     promptBytes === 0
       ? `the limit is ${MAX_SYSTEM_PROMPT_BYTES}`
       : `beside the systemPrompt's ${promptBytes} bytes the two may take ${MAX_SYSTEM_PROMPT_BYTES}`;
-  return { ok: false, error: `mcpServers are too long: ${bytes} bytes as JSON, and ${limit}` };
+  return {
+    ok: false,
+    error: `mcpServers are too long: ${bytes} bytes on the agent's command line, and ${limit}`,
+  };
 };
-
-const namesOf = (server: McpServer): readonly string[] =>
-  "url" in server ? [server.tokenEnv ?? []].flat() : (server.env ?? []);
 
 // One line per variable a server names that env leaves unset or empty.
 export const missingMcpEnv = (

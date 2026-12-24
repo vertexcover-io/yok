@@ -380,7 +380,7 @@ BLOCKED mcp-servers
 mcp-servers: linear needs LINEAR_TOKEN, which is not set
 ```
 
-`yok doctor` shows the same `mcp-servers` row. The list also shares the system prompt's 8000 bytes, since both travel in the one tmux command that starts the agent: the list counts as its JSON, and a list longer than what the system prompt leaves is refused, naming both sizes.
+`yok doctor` shows the same `mcp-servers` row. The list also shares the system prompt's 8000 bytes, since both travel in the one tmux command that starts the agent. It counts as the longest form an agent writes it in: its JSON, plus 48 bytes per server, plus each variable name again and 6 more, since Claude writes every name a second time as `${NAME}`. A list longer than what the system prompt leaves is refused, naming both sizes.
 
 **Servers that sign in through a browser (OAuth).** Yok does not sign in for you. Sign in once by hand in the agent: `/mcp` in Claude Code, `codex mcp login NAME`, or `pi mcp login NAME`.
 

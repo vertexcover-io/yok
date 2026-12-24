@@ -4886,12 +4886,12 @@ describe("a run's mcpServers", () => {
     const text = "a".repeat(7_990);
     const { deps, launches, res } = await startServed({
       systemPrompt: { mode: "append", text },
-      mcpServers: { mytool: TOOL },
+      mcpServers: { wide: { command: "a".repeat(3_000) } },
     });
 
     expect(res.status).toBe(400);
     expect((await errorOf(res)).message).toBe(
-      `mcpServers are too long: ${JSON.stringify({ mytool: TOOL }).length} bytes as JSON, and beside the systemPrompt's 7990 bytes the two may take 8000`,
+      `mcpServers are too long: ${JSON.stringify({ wide: { command: "a".repeat(3_000) } }).length + 48} bytes on the agent's command line, and beside the systemPrompt's 7990 bytes the two may take 8000`,
     );
     expect(await deps.storage.runs.listRuns()).toEqual([]);
     expect(launches).toEqual([]);

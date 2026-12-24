@@ -58,41 +58,58 @@ describe("resolveMcpServers", () => {
     });
   });
 
-  test("a list of 8000 bytes as JSON resolves, and one byte more is refused naming its size and the limit", () => {
+  // An agent's form is longer than yok's JSON: the check counts 48 bytes more per server, and
+  // each variable name again plus 6, against 8000 bytes shared with the systemPrompt.
+  const resolveAlone = (workflow: Record<string, unknown>) =>
+    resolveMcpServers({
+      config: undefined,
+      workflow: McpServersSchema.parse(workflow),
+      systemPrompt: undefined,
+    });
+
+  test("a list counted at 8000 bytes resolves, and one byte more is refused naming its size and the limit", () => {
     const sized = (bytes: number) => {
-      const shell = JSON.stringify({ big: { command: "" } }).length;
+      const shell = JSON.stringify({ big: { command: "" } }).length + 48;
       return { big: { command: "a".repeat(bytes - shell) } };
     };
 
-    expect(
-      resolveMcpServers({ config: undefined, workflow: sized(8_000), systemPrompt: undefined }).ok,
-    ).toBe(true);
-    expect(
-      resolveMcpServers({ config: undefined, workflow: sized(8_001), systemPrompt: undefined }),
-    ).toEqual({
+    expect(resolveAlone(sized(8_000)).ok).toBe(true);
+    expect(resolveAlone(sized(8_001))).toEqual({
       ok: false,
-      error: "mcpServers are too long: 8001 bytes as JSON, and the limit is 8000",
+      error:
+        "mcpServers are too long: 8001 bytes on the agent's command line, and the limit is 8000",
+    });
+  });
+
+  test("13 servers with 20 variables each, 5.8 KB as JSON but 12 KB in Claude's form, are refused", () => {
+    const servers = Object.fromEntries(
+      Array.from({ length: 13 }, (_, i) => [
+        `s${i}`,
+        { command: "x", env: Array.from({ length: 20 }, (_, j) => `SOME_VARIABLE_${i}_${j}`) },
+      ]),
+    );
+
+    expect(resolveAlone(servers)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("the limit is 8000"),
     });
   });
 
   test("the systemPrompt's bytes count towards the same 8000, so a list that fits alone is refused beside a long prompt", () => {
     const workflow = { mytool: TOOL };
-    const listBytes = JSON.stringify(workflow).length;
+    const counted = JSON.stringify(workflow).length + 48 + "MYTOOL_KEY".length + 6;
     const prompt = (bytes: number) => ({ mode: "append", text: "é".repeat(bytes / 2) }) as const;
+    const fits = 8_000 - counted - (counted % 2);
 
-    expect(
-      resolveMcpServers({
-        config: undefined,
-        workflow,
-        systemPrompt: prompt(8_000 - listBytes - (listBytes % 2)),
-      }).ok,
-    ).toBe(true);
-    expect(resolveMcpServers({ config: undefined, workflow, systemPrompt: prompt(7_998) })).toEqual(
-      {
-        ok: false,
-        error: `mcpServers are too long: ${listBytes} bytes as JSON, and beside the systemPrompt's 7998 bytes the two may take 8000`,
-      },
+    expect(resolveMcpServers({ config: undefined, workflow, systemPrompt: prompt(fits) }).ok).toBe(
+      true,
     );
+    expect(
+      resolveMcpServers({ config: undefined, workflow, systemPrompt: prompt(fits + 2) }),
+    ).toEqual({
+      ok: false,
+      error: `mcpServers are too long: ${counted} bytes on the agent's command line, and beside the systemPrompt's ${fits + 2} bytes the two may take 8000`,
+    });
   });
 });
 
