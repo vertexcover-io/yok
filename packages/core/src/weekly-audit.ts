@@ -89,13 +89,21 @@ export const CollectInputSchema = z.strictObject({
 });
 export type CollectInput = z.infer<typeof CollectInputSchema>;
 
-export type CollectOutput = Readonly<{
+const CollectOutputSchema = z.strictObject({
   // every fix step's id: true when collect wrote its input file
-  groups: Readonly<Record<string, boolean>>;
-  rows: number;
+  groups: z.record(z.string(), z.boolean()),
+  rows: z.number(),
   // failed rows no fix step takes, such as a stage the workflow file no longer has
-  unmatched: readonly Readonly<{ id: string; metric: string; workflow: string; stage: string }>[];
-}>;
+  unmatched: z.array(
+    z.strictObject({
+      id: z.string(),
+      metric: z.string(),
+      workflow: z.string(),
+      stage: z.string(),
+    }),
+  ),
+});
+export type CollectOutput = z.infer<typeof CollectOutputSchema>;
 
 // The fixFor metrics that measure STAGE of WORKFLOW; '' is the workflow itself.
 const metricsAt = (metrics: readonly Metric[], workflow: string, stage: string) =>
@@ -493,7 +501,8 @@ const writeFixFile = async (state: State, input: WeeklyAuditInput, nodeId: strin
   );
 };
 
-// failed when the run failed; partial when a fix step failed, so some rows got no fix
+// failed when the run failed; partial when some rows got no fix: a fix step failed, or collect
+// found no step that takes them
 const finishWeeklyRow = async (
   storage: IStorage,
   auditRunId: string,
@@ -512,8 +521,11 @@ const finishWeeklyRow = async (
     await storage.audits.finish(auditRunId, "failed");
     throw saved;
   }
+  if (failed) return storage.audits.finish(auditRunId, "failed");
   const stepFailed = input.fixSteps.some((id) => state.nodeRuns[id]?.status === "failed");
-  await storage.audits.finish(auditRunId, failed ? "failed" : stepFailed ? "partial" : "complete");
+  const { unmatched } = CollectOutputSchema.parse(state.nodeRuns[COLLECT]?.output);
+  const partial = stepFailed || unmatched.length > 0;
+  await storage.audits.finish(auditRunId, partial ? "partial" : "complete");
 };
 
 // The weekly audit run's recorder, called by audits.ts's for every event it records.

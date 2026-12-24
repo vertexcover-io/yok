@@ -444,3 +444,21 @@ test("SC9911: when the merge agent fails, the grouped rows are saved unmerged as
   expect(byProblem["slow review"]?.details.solution?.file).toBe("skills/code-review/SKILL.md");
   expect(byProblem["slow review"]?.details.solution?.diff).toContain("+slow review");
 }, 180_000);
+
+test("a weekly audit run whose failed rows include a stage the workflow no longer has ends partial, with the other rows' fixes saved", async () => {
+  const seeded = await seedWeekly();
+  await withStorage(seeded.home, async (storage) => {
+    const audited = await storage.audits.findByRun("r-a1");
+    await storage.audits.saveMetrics(audited?.id ?? "", [failed("duration", "task", "gone")]);
+  });
+  const answer: Answer = (nodeId, input) =>
+    nodeId === MERGE_FIXES ? mergeGroup(input) : answerFixSteps(nodeId, input);
+  await driveWeekly(seeded, { runId: "r-week1", hour: 2 }, answer);
+
+  const { fixes, audit } = await withStorage(seeded.home, async (storage) => ({
+    fixes: await storage.audits.listFixes({ project: "repo" }),
+    audit: await storage.audits.findByRun("r-week1"),
+  }));
+  expect(audit?.status).toBe("partial");
+  expect(fixes).toHaveLength(3);
+}, 180_000);
