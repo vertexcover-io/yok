@@ -40,10 +40,12 @@ import {
   type Result,
   type RunRef,
   resolveRun,
+  resolveSystemPrompt,
   runDirOf,
   type SavedPolicies,
   type SessionRef,
   SessionStartCalledEvent,
+  type SystemPrompt,
   sessionEnv,
   tierLaunch,
   type WorkflowRun,
@@ -113,6 +115,7 @@ const viewUrl = (deps: RunDeps, runId: string): string => `${deps.publicOrigin}/
 
 // The run's tier set and policies, merged once here; init copies both into the run's state.
 // The caller's layer wins over the workflow's, which comes from the compiled plan.
+// The systemPrompt file is read only here: later launches use the copy saved on the run.
 const resolveRunSettings = async (
   config: string | null,
   cwd: string,
@@ -124,6 +127,7 @@ const resolveRunSettings = async (
       tiers: ResolvedTiers | null;
       policies: SavedPolicies;
       notifier: Notifier | undefined;
+      systemPrompt: SystemPrompt | undefined;
     }>
   >
 > => {
@@ -131,13 +135,23 @@ const resolveRunSettings = async (
   if (!loaded.ok) return loaded;
   const tiers = resolveTiers(loaded.value.config, plan.agent, plan.tiers);
   if (!tiers.ok) return tiers;
+  const systemPrompt = await resolveSystemPrompt({
+    workflow: plan.systemPrompt,
+    config: loaded.value.config.systemPrompt,
+    cwd,
+    configRoot: loaded.value.root,
+  });
+  if (!systemPrompt.ok) return systemPrompt;
   const policies = resolvePolicies({
     config: loaded.value.config.policies ?? {},
     workflow: plan.policies,
     cli,
   });
   const notifier = pickNotifier(plan.notifier, loaded.value.config.notifier);
-  return { ok: true, value: { tiers: tiers.value, policies, notifier } };
+  return {
+    ok: true,
+    value: { tiers: tiers.value, policies, notifier, systemPrompt: systemPrompt.value },
+  };
 };
 
 // The channel a Slack command was typed in, the ts of its thread's first message, and the
@@ -230,11 +244,11 @@ export const launchRun = async (
   if (!resolved.ok) {
     log.error(
       { err: resolved.error, workflow, agent },
-      "run not started: its tiers do not resolve",
+      "run not started: its settings do not resolve",
     );
     return refused(400, "bad-request", resolved.error);
   }
-  const { tiers, policies, notifier } = resolved.value;
+  const { tiers, policies, notifier, systemPrompt } = resolved.value;
   const threaded = threadEnv(request.thread, notifier);
 
   const provider = deps.providerFor(agent);
@@ -254,6 +268,7 @@ export const launchRun = async (
     tiers,
     policies,
     ...(permissionMode === undefined ? {} : { permissionMode }),
+    ...(systemPrompt === undefined ? {} : { systemPrompt }),
     source,
     ...(user === undefined ? {} : { user }),
     createdAt: new Date().toISOString(),
@@ -284,6 +299,7 @@ export const launchRun = async (
       orchestrateArgv: orchestrateArgv(),
       ...tierLaunch(tiers === null ? null : (tiers.models[tiers.default] ?? null)),
       ...(permissionMode === undefined ? {} : { permissionMode }),
+      ...(systemPrompt === undefined ? {} : { systemPrompt }),
     })
     .catch(async (error: unknown) => {
       await deps.storage.runs.removeRun(id);
@@ -627,6 +643,7 @@ const relaunchFoundRun = async (
     continueSession: { id: session.sessionId, terminalName: run.terminal },
     ...tierLaunch(current),
     ...(run.permissionMode === undefined ? {} : { permissionMode: run.permissionMode }),
+    ...(run.systemPrompt === undefined ? {} : { systemPrompt: run.systemPrompt }),
   });
   // The run is left as it was: removing it, as a failed start does, would lose it.
   if (!launched.ok) {

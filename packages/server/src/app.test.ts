@@ -43,6 +43,7 @@ import {
   execWithTimeout,
   type IStorage,
   noopLogger,
+  REPLACE_STARTER,
   runDirOf,
   sessionEnv,
   WorkflowRunSchema,
@@ -4692,13 +4693,12 @@ describe("POST /runs/resume", () => {
   });
 });
 
-// demo, failed on its workflow's exec node two: two started, two failed, then the run failed.
-const seedFailedRun = async (
+// The events of a run that failed on its exec node two: two started, two failed, the run failed.
+const failStepTwo = async (
   storage: IStorage,
-  seed: Seed = {},
+  runId: string,
   error: Readonly<{ kind: string; message: string }> = { kind: "exit", message: "exit 1" },
-): Promise<WorkflowRun> => {
-  const run = await seedRun(storage, { status: "failed", ...seed });
+): Promise<void> => {
   const two = { nodeId: "two", nodeRunId: "nr-two" };
   const events = [
     { type: "workflow.node.started", ...two, payload: { nodeType: "exec" } },
@@ -4714,10 +4714,20 @@ const seedFailedRun = async (
       id: `e-fail-${index}`,
       ts: "2026-01-01T00:00:03.000Z",
       source: "workflow",
-      runId: run.id,
+      runId,
       ...event,
     });
   }
+};
+
+// demo, failed on its workflow's exec node two.
+const seedFailedRun = async (
+  storage: IStorage,
+  seed: Seed = {},
+  error?: Readonly<{ kind: string; message: string }>,
+): Promise<WorkflowRun> => {
+  const run = await seedRun(storage, { status: "failed", ...seed });
+  await failStepTwo(storage, run.id, error);
   return run;
 };
 
@@ -4733,6 +4743,97 @@ const stateOf = async (storage: IStorage, run: WorkflowRun): Promise<State> => {
   if (state === null) throw new Error(`run ${run.id} has no state`);
   return state;
 };
+
+describe("a run's systemPrompt", () => {
+  const FROM_WORKFLOW = '  Answer in "French".\n\n$HOME stays as typed.\n';
+  const FROM_CONFIG = "Answer in German.\n";
+
+  // Starts a run on a checkout whose config, in its conf folder, and workflow hold these settings;
+  // both folders have their own prompt.md.
+  const startPrompted = async (workflow?: unknown, config?: object) => {
+    const { deps, launches } = await resumeDeps();
+    const holding = (systemPrompt: unknown) => (systemPrompt === undefined ? {} : { systemPrompt });
+    const { cwd } = await tempWorkspace(deps.storage, okWorkflow(holding(workflow)));
+    mkdirSync(join(cwd, "conf"));
+    writeFileSync(
+      join(cwd, "conf", "yok.json"),
+      JSON.stringify({ version: 2, ...holding(config) }),
+    );
+    writeFileSync(join(cwd, "conf", "prompt.md"), FROM_CONFIG);
+    writeFileSync(join(cwd, "prompt.md"), FROM_WORKFLOW);
+    writeFileSync(join(cwd, "empty.md"), " \n");
+    const res = await postRun(createApi(deps), { config: "conf/yok.json" });
+    return { deps, launches, cwd, res };
+  };
+
+  const setting = { mode: "append", file: "prompt.md" } as const;
+  const replaced = { mode: "replace", text: `${REPLACE_STARTER}\n\n${FROM_WORKFLOW}` } as const;
+
+  test.each([
+    [
+      "the workflow's file wins over the config's",
+      { ...setting, mode: "replace" },
+      setting,
+      replaced,
+    ],
+    [
+      "the config's file, read from the config's folder, is used when the workflow sets nothing",
+      undefined,
+      setting,
+      { mode: "append", text: FROM_CONFIG },
+    ],
+    ["none in the workflow skips the config's", "none", setting, undefined],
+    ["with nothing set the agent launches with no systemPrompt", undefined, undefined, undefined],
+  ] as const)(
+    "%s, and the run saves what the launch got",
+    async (_label, workflow, config, expected) => {
+      const { deps, launches, res } = await startPrompted(workflow, config);
+
+      expect(res.status).toBe(201);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.systemPrompt).toEqual(expected);
+      const [run] = await deps.storage.runs.listRuns();
+      expect(run?.systemPrompt).toEqual(expected);
+    },
+  );
+
+  test.each([
+    ["missing", "gone.md", "does not exist"],
+    ["empty", "empty.md", "is empty"],
+  ])(
+    "a setting whose file is %s is 400 naming the path, records no run and launches nothing",
+    async (_label, file, problem) => {
+      const { deps, launches, cwd, res } = await startPrompted({ mode: "append", file });
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toEqual({
+        code: "bad-request",
+        message: `systemPrompt file ${join(cwd, file)} ${problem}`,
+      });
+      expect(await deps.storage.runs.listRuns()).toEqual([]);
+      expect(launches).toEqual([]);
+    },
+  );
+
+  test("a retry after the file was edited and a resume after it was deleted launch with the text the run started with", async () => {
+    const { deps, launches, cwd } = await startPrompted({ mode: "replace", file: "prompt.md" });
+    const id = (await deps.storage.runs.listRuns())[0]?.id ?? "";
+    const runDir = runDirOf(cwd, "demo");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+    await deps.storage.runs.linkSession(id, { agent: "claude", sessionId: "s-1" });
+    const failed = { ...seedState(runDir, {}), runId: id, status: "failed" as const };
+    unwrap(await deps.storage.runs.initRun(id, "demo", failed));
+    await failStepTwo(deps.storage, id);
+
+    writeFileSync(join(cwd, "prompt.md"), "Edited since.");
+    expect((await retry(deps, id)).status).toBe(200);
+    rmSync(join(cwd, "prompt.md"));
+    expect((await resume(deps, id)).status).toBe(200);
+
+    expect(launches.map((options) => options.systemPrompt)).toEqual([replaced, replaced, replaced]);
+  });
+});
 
 describe("POST /runs/retry", () => {
   test("SC12: a failed run gets its failed step two reopened and continues s-1 with the resume prompt", async () => {
