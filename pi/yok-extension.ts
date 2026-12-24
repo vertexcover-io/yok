@@ -175,9 +175,14 @@ const piMcpConfig = (server: YokMcpServer) =>
 // --- the extension ------------------------------------------------------------------------------
 
 export default function (pi: ExtensionAPI) {
-  // A server of the same name in pi's mcp.json wins over one registered here.
+  // A server of the same name in pi's mcp.json wins over one registered here. pi throws on an
+  // entry it refuses, and a throw here would unload every hook below, so that entry is skipped.
   for (const [name, server] of Object.entries(yokMcpServers())) {
-    pi.registerMcpServer(name, piMcpConfig(server));
+    try {
+      pi.registerMcpServer(name, piMcpConfig(server));
+    } catch {
+      // skipped: the hooks matter more than one server
+    }
   }
 
   const sessionIdOf = (ctx: { sessionManager: { getSessionId(): string } }) => ctx.sessionManager.getSessionId();

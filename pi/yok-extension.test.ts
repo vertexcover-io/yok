@@ -73,6 +73,25 @@ describe("the run's MCP servers", () => {
     ]);
   });
 
+  test("a server pi refuses is skipped: the next is still registered and the hooks still load", () => {
+    process.env.YOK_MCP_SERVERS = JSON.stringify({
+      bad: { url: "ws://x.dev/mcp" },
+      good: { command: "good-server" },
+    });
+    const registered: string[] = [];
+    const hooks: string[] = [];
+    const pi = {
+      on: (event: string) => hooks.push(event),
+      registerMcpServer: (name: string) => {
+        if (name === "bad") throw new Error("url must be an http or https URL");
+        registered.push(name);
+      },
+    };
+    yokExtension(pi as never);
+    expect(registered).toEqual(["good"]);
+    expect(hooks).toContain("session_start");
+  });
+
   test("without YOK_MCP_SERVERS, or with one that is not JSON, nothing is registered", () => {
     expect(load()).toEqual([]);
     process.env.YOK_MCP_SERVERS = "{not json";

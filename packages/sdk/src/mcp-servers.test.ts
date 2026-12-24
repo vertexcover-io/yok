@@ -10,6 +10,8 @@ describe("McpServersSchema", () => {
     ["an HTTP server with no token", { docs: { url: "http://127.0.0.1:8080/mcp" } }],
     ["a stdio server with args and env", { mytool: TOOL }],
     ["a stdio server with only a command", { "my_tool-2": { command: "my-server" } }],
+    ["a plain http url on localhost", { docs: { url: "http://localhost:3000/mcp" } }],
+    ["an upper-case HTTPS url", { docs: { url: "HTTPS://X.DEV/mcp" } }],
   ])("accepts %s", (_, servers) => {
     expect(McpServersSchema.parse(servers)).toEqual(servers);
   });
@@ -21,6 +23,9 @@ describe("McpServersSchema", () => {
     ["args on an HTTP server", { linear: { ...LINEAR, args: ["a"] } }],
     ["tokenEnv on a stdio server", { mytool: { ...TOOL, tokenEnv: "T" } }],
     ["a url that is not one", { linear: { url: "not a url" } }],
+    ["a url with no scheme", { docs: { url: "localhost:3000/mcp" } }],
+    ["a url with a mistyped scheme", { docs: { url: "htps://x.dev/mcp" } }],
+    ["a websocket url", { docs: { url: "ws://x.dev/mcp" } }],
     ["a name with a dot", { "my.tool": TOOL }],
     ["a name with a space", { "my tool": TOOL }],
     ["an empty name", { "": TOOL }],

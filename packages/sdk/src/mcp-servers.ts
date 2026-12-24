@@ -5,7 +5,11 @@ import { MAX_SYSTEM_PROMPT_BYTES, type SystemPrompt } from "./system-prompt.ts";
 // The name of an environment variable, never its value: the agent reads the value itself.
 const EnvNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
 
-const HttpServerSchema = z.strictObject({ url: z.url(), tokenEnv: EnvNameSchema.optional() });
+// Pi refuses any other scheme by throwing, which unloads yok's whole extension.
+const HttpServerSchema = z.strictObject({
+  url: z.url({ protocol: /^https?$/i }),
+  tokenEnv: EnvNameSchema.optional(),
+});
 
 const StdioServerSchema = z.strictObject({
   command: NonEmptyStringSchema,
