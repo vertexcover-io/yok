@@ -263,16 +263,31 @@ const readHandedRows = async (runDir: string): Promise<ReadonlyMap<string, strin
   return new Map(handed.flat().map((row) => [row.id, row.metric]));
 };
 
+// FIX linking only ROWS, with a proof line for none other.
+const limitRows = (fix: FixRow, rows: readonly string[]): FixRow => {
+  const { proof } = fix.details;
+  return {
+    ...fix,
+    rows: [...rows],
+    details: {
+      ...fix.details,
+      proof: { ...proof, rows: proof.rows.filter((row) => rows.includes(row.id)) },
+    },
+  };
+};
+
 // Only rows collect handed out, of the fix's own metric, each once; a fix left with none goes.
 const keepHandedRows = (
   fixes: readonly FixRow[],
   handed: ReadonlyMap<string, string>,
 ): readonly FixRow[] =>
   fixes
-    .map((fix) => ({
-      ...fix,
-      rows: [...new Set(fix.rows)].filter((id) => handed.get(id) === fix.metric),
-    }))
+    .map((fix) =>
+      limitRows(
+        fix,
+        [...new Set(fix.rows)].filter((id) => handed.get(id) === fix.metric),
+      ),
+    )
     .filter((fix) => fix.rows.length > 0);
 
 // Each metric's row ids across FIXES, sorted, to compare a merge answer with what it was given.

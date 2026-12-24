@@ -254,4 +254,9 @@ describe("SC9909: settleFixes", () => {
     const saved = await settle({ merge: broke() }, [twice, wrong]);
     expect(saved.map((each) => each.rows)).toEqual([["m3"]]);
   });
+
+  test("a row a fix may not link loses its proof line too", async () => {
+    const saved = await settle({ merge: broke() }, [fix("duration", ["m3", "m9"])]);
+    expect(saved.map((each) => each.details.proof.rows)).toEqual([[{ id: "m3", why: "slow" }]]);
+  });
 });
