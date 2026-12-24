@@ -1085,39 +1085,39 @@ describe("yok resume", () => {
   );
 });
 
+// A repo holding these files too, in a home of its own. A files entry named
+// orchestrate.config.yaml takes the place of makeRepo's config.
+const setUp = (files: Readonly<Record<string, string>>, agentEnv: NodeJS.ProcessEnv = {}) => {
+  const repo = makeRepo();
+  if (files["orchestrate.config.yaml"] !== undefined) {
+    rmSync(join(repo, "orchestrate.config.json"));
+  }
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(repo, name), text);
+  const testEnv = makeEnv();
+  const env = { ...testEnv.env, ...agentEnv };
+  cleanups.unshift(() => stopServer(repo, env));
+  const start = (file: string, ...args: string[]) =>
+    yok(repo, env, "run", file, "--prompt", "hi", ...args, "--no-attach", "--no-open");
+  return { ...testEnv, env, repo, start };
+};
+
+// The arguments of the agent launch-th yok started, whichever agent it was: only a launch
+// carries a run id.
+const argvOfLaunch = (fakeOut: string, launch = 0): readonly string[] => {
+  const launches = () => readLines(fakeOut).filter((record) => typeof record.runId === "string");
+  waitFor(() => launches().length > launch);
+  return launches()[launch]?.argv as string[];
+};
+
+const promptArgs = (argv: readonly string[]): readonly string[] =>
+  argv.flatMap((arg, i) =>
+    arg === "--append-system-prompt" || arg === "--system-prompt" ? [arg, argv[i + 1] ?? ""] : [],
+  );
+
 describe("yok run with a systemPrompt", () => {
   const config = (mode: string): string =>
     `version: 2\nsystemPrompt: { mode: ${mode}, file: default.md }\n`;
   const workflow = (setting: string): string => `systemPrompt: ${setting}\n${OK_WORKFLOW}`;
-
-  // A repo holding these files too, in a home of its own. A files entry named
-  // orchestrate.config.yaml takes the place of makeRepo's config.
-  const setUp = (files: Readonly<Record<string, string>>, agentEnv: NodeJS.ProcessEnv = {}) => {
-    const repo = makeRepo();
-    if (files["orchestrate.config.yaml"] !== undefined) {
-      rmSync(join(repo, "orchestrate.config.json"));
-    }
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(repo, name), text);
-    const testEnv = makeEnv();
-    const env = { ...testEnv.env, ...agentEnv };
-    cleanups.unshift(() => stopServer(repo, env));
-    const start = (file: string, ...args: string[]) =>
-      yok(repo, env, "run", file, "--prompt", "hi", ...args, "--no-attach", "--no-open");
-    return { ...testEnv, env, repo, start };
-  };
-
-  // The arguments of the agent launch-th yok started, whichever agent it was: only a launch
-  // carries a run id.
-  const argvOfLaunch = (fakeOut: string, launch = 0): readonly string[] => {
-    const launches = () => readLines(fakeOut).filter((record) => typeof record.runId === "string");
-    waitFor(() => launches().length > launch);
-    return launches()[launch]?.argv as string[];
-  };
-
-  const promptArgs = (argv: readonly string[]): readonly string[] =>
-    argv.flatMap((arg, i) =>
-      arg === "--append-system-prompt" || arg === "--system-prompt" ? [arg, argv[i + 1] ?? ""] : [],
-    );
 
   test(
     "append launches the agent with --append-system-prompt and the file's text, quotes, $ and line breaks intact",
@@ -1277,6 +1277,140 @@ describe("yok run with a systemPrompt", () => {
       const resumed = argvOfLaunch(fakeOut, 1);
       expect(resumed.slice(0, 2)).toEqual(["--resume", "s-1"]);
       expect(promptArgs(resumed)).toEqual(["--append-system-prompt", "The original.\n"]);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("yok run with mcpServers", () => {
+  const LINEAR = "  linear: { url: https://mcp.linear.app/mcp, tokenEnv: LINEAR_TOKEN }\n";
+  const TOOL = "  mytool: { command: npx, args: [-y, my-mcp-server], env: [MYTOOL_KEY] }\n";
+  const OTHER = "  mytool: { command: other-server }\n";
+  const config = (servers: string): string => `version: 2\nmcpServers:\n${servers}`;
+  const workflow = (servers: string): string => `mcpServers:\n${servers}${OK_WORKFLOW}`;
+  const ENV_FILE = "LINEAR_TOKEN=lin_e2e\nMYTOOL_KEY=key_e2e\n";
+
+  // The servers Claude was given, by name, with what each one names.
+  const mcpConfigOf = (argv: readonly string[]): Record<string, unknown> => {
+    const flag = argv.find((arg) => arg.startsWith("--mcp-config=")) ?? "--mcp-config={}";
+    return JSON.parse(flag.slice("--mcp-config=".length)).mcpServers ?? {};
+  };
+
+  test(
+    "the config's servers alone reach the agent, a variable by its name and never its value",
+    () => {
+      const { start, fakeOut } = setUp({
+        "orchestrate.config.yaml": config(LINEAR),
+        ".env": ENV_FILE,
+      });
+
+      expect(start("ok.yaml").code).toBe(0);
+
+      expect(mcpConfigOf(argvOfLaunch(fakeOut))).toEqual({
+        linear: {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+          headers: { Authorization: "Bearer ${LINEAR_TOKEN}" },
+        },
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "the workflow's servers alone reach the agent, and its session env holds the value the agent expands",
+    () => {
+      const { start, fakeOut } = setUp({ "flow.yaml": workflow(TOOL), ".env": ENV_FILE });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(Object.keys(mcpConfigOf(argvOfLaunch(fakeOut)))).toEqual(["mytool"]);
+      const launch = readLines(fakeOut).find((record) => typeof record.runId === "string");
+      expect((launch?.env as NodeJS.ProcessEnv | undefined)?.MYTOOL_KEY).toBe("key_e2e");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "with both, the two are joined by name and the workflow's entry replaces the config's whole",
+    () => {
+      const { start, fakeOut } = setUp({
+        "orchestrate.config.yaml": config(LINEAR + TOOL),
+        "flow.yaml": workflow(OTHER),
+        ".env": ENV_FILE,
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      const servers = mcpConfigOf(argvOfLaunch(fakeOut));
+      expect(Object.keys(servers).sort()).toEqual(["linear", "mytool"]);
+      expect(servers.mytool).toEqual({ type: "stdio", command: "other-server" });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a variable the run's env leaves unset refuses the start naming the server and the variable, and leaves no run",
+    async () => {
+      // Node leaves an undefined variable out of the child's env, even one this process has.
+      const { start, home, fakeOut } = setUp(
+        { "flow.yaml": workflow(LINEAR) },
+        { LINEAR_TOKEN: undefined },
+      );
+
+      const refused = start("flow.yaml");
+
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain("BLOCKED mcp-servers");
+      expect(refused.stderr).toContain("linear needs LINEAR_TOKEN, which is not set");
+      expect(readLines(fakeOut).filter((record) => typeof record.runId === "string")).toEqual([]);
+      expect(await savedRuns(home)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "mcpServers and a systemPrompt set together both reach the agent",
+    () => {
+      const { start, fakeOut } = setUp({
+        "flow.yaml": `systemPrompt: { mode: append, text: "Answer in French." }\n${workflow(TOOL)}`,
+        ".env": ENV_FILE,
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      const argv = argvOfLaunch(fakeOut);
+      expect(promptArgs(argv)).toEqual(["--append-system-prompt", "Answer in French."]);
+      expect(Object.keys(mcpConfigOf(argv))).toEqual(["mytool"]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a secret value in .env is in none of the agent's arguments, yok.db, the run's events or yok's logs",
+    async () => {
+      const secret = `s3cret-${randomUUID()}`;
+      const { start, fakeOut, home, repo } = setUp({
+        "orchestrate.config.yaml": config(LINEAR + TOOL),
+        ".env": `LINEAR_TOKEN=${secret}\nMYTOOL_KEY=${secret}\n`,
+      });
+
+      expect(start("ok.yaml").code).toBe(0);
+      const argv = argvOfLaunch(fakeOut);
+      const [run] = await savedRuns(home);
+      stopServer(repo, {});
+
+      expect(argv.join("\n")).not.toContain(secret);
+      expect(JSON.stringify(run)).not.toContain(secret);
+      const files = (dir: string): string[] =>
+        readdirSync(dir, { recursive: true, withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => join(entry.parentPath, entry.name));
+      const holding = [...files(home), ...files(join(repo, ".yok"))].filter((file) =>
+        readFileSync(file).includes(secret),
+      );
+      expect(holding).toEqual([]);
     },
     TIMEOUT_MS,
   );
