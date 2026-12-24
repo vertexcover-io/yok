@@ -986,6 +986,57 @@ nodes:
   );
 });
 
+describe("a run's saved mcpServers through a real tmux pane", () => {
+  const SAVED = { mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] } };
+  // what the workflow file says now, which a relaunch must not pick up
+  const HEADER = "mcpServers:\n  other: { command: other-server }\n";
+  const TIERED = `name: tiered
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: think, type: agent, stage: thinker, input: {} }
+`;
+
+  test.each([
+    ["a context step's new session", "action: new"],
+    ["a compact's relaunch", "action: compact"],
+    ["a model switch", undefined],
+  ] as const)(
+    "%s launches with the list the run saved, not the one its files hold now",
+    async (_step, contextNode) => {
+      const socket = `yok-e2e-${crypto.randomUUID()}`;
+      const tiers = {
+        default: "fast",
+        models: { fast: { model: "sonnet-x" }, deep: { model: "opus-x" } },
+      };
+      try {
+        const flow =
+          contextNode === undefined
+            ? await runInPane(
+                HEADER + TIERED,
+                socket,
+                { mcpServers: SAVED, tiers },
+                { YOK_SKILLS_DIR: stageSkills() },
+              )
+            : await runToContextNode(contextNode, socket, { mcpServers: SAVED }, HEADER);
+        if (contextNode === undefined) expect(flow.next()).toMatchObject({ kind: "model" });
+
+        expect(flow.stop()).toMatchObject({ code: 0, stdout: "" });
+        await waitFor(() => flow.launches().length === 2);
+
+        const argv = flow.launches()[1]?.argv as string[];
+        const flag = argv.find((arg) => arg.startsWith("--mcp-config=")) ?? "";
+        expect(Object.keys(JSON.parse(flag.slice("--mcp-config=".length)).mcpServers)).toEqual([
+          "mytool",
+        ]);
+      } finally {
+        spawnSync("tmux", ["-L", socket, "kill-server"]);
+      }
+    },
+    30_000,
+  );
+});
+
 describe("SC26: the stop that ends a run's finishing turn closes its tmux pane", () => {
   const sessionGone = (socket: string) =>
     spawnSync("tmux", ["-L", socket, "has-session", "-t", "agent"]).status !== 0;

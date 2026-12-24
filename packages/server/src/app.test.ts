@@ -4834,6 +4834,100 @@ describe("a run's systemPrompt", () => {
   });
 });
 
+describe("a run's mcpServers", () => {
+  const LINEAR = { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" } as const;
+  const TOOL = { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] } as const;
+  const OTHER = { command: "other-server" } as const;
+
+  // Starts a run on a checkout whose config, in its conf folder, and workflow hold these
+  // settings; the checkout given records every doctor call.
+  const startServed = async (workflow: object = {}, config: object = {}) => {
+    const { deps, launches } = await resumeDeps();
+    const checked: Parameters<CheckCheckout>[0][] = [];
+    const recording: typeof deps = {
+      ...deps,
+      checkCheckout: (input) => {
+        checked.push(input);
+        return deps.checkCheckout(input);
+      },
+    };
+    const { cwd } = await tempWorkspace(deps.storage, okWorkflow(workflow));
+    mkdirSync(join(cwd, "conf"));
+    writeFileSync(join(cwd, "conf", "yok.json"), JSON.stringify({ version: 2, ...config }));
+    const res = await postRun(createApi(recording), { config: "conf/yok.json" });
+    return { deps: recording, launches, cwd, res, checked };
+  };
+
+  test.each([
+    ["the config's alone", {}, { mcpServers: { linear: LINEAR } }, { linear: LINEAR }],
+    ["the workflow's alone", { mcpServers: { mytool: TOOL } }, {}, { mytool: TOOL }],
+    [
+      "both joined by name, the workflow's entry replacing the config's whole on a clash",
+      { mcpServers: { mytool: OTHER } },
+      { mcpServers: { linear: LINEAR, mytool: TOOL } },
+      { linear: LINEAR, mytool: OTHER },
+    ],
+    ["none, when neither sets any", {}, {}, undefined],
+  ] as const)(
+    "the agent launches with %s, and the run saves what the launch got",
+    async (_label, workflow, config, expected) => {
+      const { deps, launches, res } = await startServed(workflow, config);
+
+      expect(res.status).toBe(201);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.mcpServers).toEqual(expected);
+      expect(launches[0] !== undefined && "mcpServers" in launches[0]).toBe(expected !== undefined);
+      const [run] = await deps.storage.runs.listRuns();
+      expect(run?.mcpServers).toEqual(expected);
+    },
+  );
+
+  test("a list that fits alone but not beside the systemPrompt is 400 naming both sizes, records no run and launches nothing", async () => {
+    const text = "a".repeat(7_990);
+    const { deps, launches, res } = await startServed({
+      systemPrompt: { mode: "append", text },
+      mcpServers: { mytool: TOOL },
+    });
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).message).toBe(
+      `mcpServers are too long: ${JSON.stringify({ mytool: TOOL }).length} bytes as JSON, and beside the systemPrompt's 7990 bytes the two may take 8000`,
+    );
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
+    expect(launches).toEqual([]);
+  });
+
+  test("a retry and a resume after the config was edited launch with the list the run started with, and the doctor checks that saved list", async () => {
+    const { deps, launches, cwd, checked } = await startServed(
+      {},
+      { mcpServers: { linear: LINEAR } },
+    );
+    const id = (await deps.storage.runs.listRuns())[0]?.id ?? "";
+    const runDir = runDirOf(cwd, "demo");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+    await deps.storage.runs.linkSession(id, { agent: "claude", sessionId: "s-1" });
+    const failed = { ...seedState(runDir, {}), runId: id, status: "failed" as const };
+    unwrap(await deps.storage.runs.initRun(id, "demo", failed));
+    await failStepTwo(deps.storage, id);
+
+    const edited = { version: 2, mcpServers: { mytool: TOOL } };
+    writeFileSync(join(cwd, "conf", "yok.json"), JSON.stringify(edited));
+    expect((await retry(deps, id)).status).toBe(200);
+    expect((await resume(deps, id)).status).toBe(200);
+
+    expect(launches.map((options) => options.mcpServers)).toEqual([
+      { linear: LINEAR },
+      { linear: LINEAR },
+      { linear: LINEAR },
+    ]);
+    expect(checked.slice(1).map((input) => input.run?.mcpServers)).toEqual([
+      { linear: LINEAR },
+      { linear: LINEAR },
+    ]);
+  });
+});
+
 describe("POST /runs/retry", () => {
   test("SC12: a failed run gets its failed step two reopened and continues s-1 with the resume prompt", async () => {
     const { deps, launches } = await resumeDeps();

@@ -16,6 +16,8 @@ import {
   type LoadedConfig,
   loadConfigAt,
   loadConfigFile,
+  type McpServers,
+  missingMcpEnv,
   NOT_FOUND,
   NonEmptyStringSchema,
   type Notifier,
@@ -23,6 +25,7 @@ import {
   type Outcome,
   ok,
   type Result,
+  resolveMcpServers,
   type Samskara,
   warn,
 } from "@yok/sdk";
@@ -169,6 +172,51 @@ const checkNotifier = async (
   return fail(`${notifier.type} on, but ${missing.join(" and ")} not set`);
 };
 
+// Which servers the row checks: the workflow's joined over the config's, or, for a run being
+// relaunched, the list it saved at its start, since every launch of it uses that one.
+type McpServerSource = Readonly<{
+  workflow: McpServers | undefined;
+  run?: Readonly<{ mcpServers?: McpServers }> | undefined;
+}>;
+
+const serversToCheck = async (
+  context: CheckContext,
+  { workflow, run }: McpServerSource,
+): Promise<Result<McpServers | undefined>> => {
+  if (run !== undefined) return { ok: true, value: run.mcpServers };
+  const config = await readConfig(context);
+  return resolveMcpServers({
+    config: config.ok ? config.value.config.mcpServers : undefined,
+    workflow,
+    systemPrompt: undefined,
+  });
+};
+
+const checkMcpServers = async (
+  context: CheckContext,
+  source: McpServerSource,
+  env: RunEnv,
+): Promise<Outcome> => {
+  const servers = await serversToCheck(context, source);
+  if (!servers.ok) return fail(servers.error);
+  if (servers.value === undefined) return ok("none");
+  if (!env.ok) return fail(env.error);
+  const missing = missingMcpEnv(servers.value, { ...processEnv(), ...env.value });
+  if (missing.length > 0) return fail(missing.join("; "));
+  const count = Object.keys(servers.value).length;
+  return ok(`${count} server${count === 1 ? "" : "s"}`);
+};
+
+// The MCP servers a run would give its agent, whose variables the run's env must set.
+export const buildMcpServersCheck = (source: McpServerSource, env: RunEnv): Check => ({
+  name: "mcp-servers",
+  fix: [
+    "set each variable mcpServers names in .env or in the workflow's or config's env",
+    "or remove the server from mcpServers",
+  ],
+  run: (context) => checkMcpServers(context, source, env),
+});
+
 // The notifier a run would use: the workflow's block, else the config's.
 export const buildNotifierCheck = (workflowNotifier: Notifier | undefined, env: RunEnv): Check => ({
   name: "notifier",
@@ -237,10 +285,13 @@ const hasPrStep = (nodes: readonly PlanNode[]): boolean =>
 // yok doctor both add them, so the two agree on what blocks a run. git-host checks the pull
 // request host for a workflow that opens or reads a pull request.
 export const builtInChecks = (
-  plan: Pick<WorkflowPlan, "notifier" | "samskara" | "nodes"> | undefined,
+  plan: Pick<WorkflowPlan, "notifier" | "samskara" | "nodes" | "mcpServers"> | undefined,
   env: RunEnv,
+  // a run being relaunched, whose saved settings are checked in place of the files'
+  run?: Readonly<{ mcpServers?: McpServers }>,
 ): readonly Check[] => [
   buildNotifierCheck(plan?.notifier, env),
+  buildMcpServersCheck({ workflow: plan?.mcpServers, run }, env),
   buildSamskaraCheck(plan?.samskara),
   buildGitHostCheck(plan === undefined ? undefined : hasPrStep(plan.nodes)),
 ];

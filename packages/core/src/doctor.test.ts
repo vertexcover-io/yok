@@ -11,6 +11,7 @@ import {
   type Exec,
   execWithTimeout,
   fail,
+  type McpServers,
   type Notifier,
   type Result,
   type Samskara,
@@ -18,6 +19,7 @@ import {
 import { checkSqliteVersion, sqliteVersion } from "@yok/sdk/internal";
 import {
   buildGitHostCheck,
+  buildMcpServersCheck,
   buildNotifierCheck,
   buildSamskaraCheck,
   builtInChecks,
@@ -336,6 +338,68 @@ describe("runDoctor (integration)", () => {
       const row = report.results.find((result) => result.name === "notifier");
       expect(row?.status).toBe(status);
       for (const key of named) expect(row?.detail).toContain(key);
+    });
+  });
+
+  describe("the mcp-servers row", () => {
+    const CONFIG_SERVERS = {
+      linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "YOK_TEST_MCP_TOKEN" },
+    };
+    const mcpRow = async (
+      config: object,
+      workflow: McpServers | undefined,
+      env: Result<Readonly<Record<string, string>>>,
+      run?: Readonly<{ mcpServers?: McpServers }>,
+    ) => {
+      const dir = await makeDir("doctor-mcp-");
+      await exec("git", ["init"], dir);
+      await writeFile(
+        join(dir, "orchestrate.config.json"),
+        JSON.stringify({ version: 2, ...config }),
+      );
+      const report = await runDoctor({
+        cwd: dir,
+        exec,
+        extraChecks: [buildMcpServersCheck({ workflow, run }, env)],
+      });
+      return report.results.find((result) => result.name === "mcp-servers");
+    };
+
+    test("no servers in the config or the workflow is ok and says none", async () => {
+      expect(await mcpRow({}, undefined, { ok: true, value: {} })).toMatchObject({
+        status: "ok",
+        detail: "none",
+      });
+    });
+
+    test("a config server whose token variable the run's env sets is ok, counting the servers", async () => {
+      const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
+      expect(await mcpRow({ mcpServers: CONFIG_SERVERS }, undefined, env)).toMatchObject({
+        status: "ok",
+        detail: "1 server",
+      });
+    });
+
+    test("an unset and an empty variable fail, naming each server and variable, the workflow's servers joined over the config's", async () => {
+      const workflow = { mytool: { command: "npx", env: ["YOK_TEST_MCP_KEY"] } };
+      const env = { ok: true, value: { YOK_TEST_MCP_KEY: "" } } as const;
+      expect(await mcpRow({ mcpServers: CONFIG_SERVERS }, workflow, env)).toMatchObject({
+        status: "fail",
+        detail:
+          "linear needs YOK_TEST_MCP_TOKEN, which is not set; mytool needs YOK_TEST_MCP_KEY, which is empty",
+      });
+    });
+
+    test("for a run being relaunched only its saved list is checked, so a server added to the config since does not block it", async () => {
+      const saved = { mytool: { command: "npx", env: ["YOK_TEST_MCP_KEY"] } };
+      const env = { ok: true, value: { YOK_TEST_MCP_KEY: "k" } } as const;
+      expect(
+        await mcpRow({ mcpServers: CONFIG_SERVERS }, undefined, env, { mcpServers: saved }),
+      ).toMatchObject({ status: "ok", detail: "1 server" });
+      expect(await mcpRow({ mcpServers: CONFIG_SERVERS }, undefined, env, {})).toMatchObject({
+        status: "ok",
+        detail: "none",
+      });
     });
   });
 

@@ -33,12 +33,14 @@ import {
   loadEnv,
   loadRunConfig,
   loadStartConfig,
+  type McpServers,
   type Notifier,
   type PermissionMode,
   type PolicyLayer,
   type ResolvedTiers,
   type Result,
   type RunRef,
+  resolveMcpServers,
   resolveRun,
   resolveSystemPrompt,
   runDirOf,
@@ -115,7 +117,8 @@ const viewUrl = (deps: RunDeps, runId: string): string => `${deps.publicOrigin}/
 
 // The run's tier set and policies, merged once here; init copies both into the run's state.
 // The caller's layer wins over the workflow's, which comes from the compiled plan.
-// The systemPrompt file is read only here: later launches use the copy saved on the run.
+// The systemPrompt file is read and the mcpServers joined only here: later launches use the copies
+// saved on the run.
 const resolveRunSettings = async (
   config: string | null,
   cwd: string,
@@ -128,6 +131,7 @@ const resolveRunSettings = async (
       policies: SavedPolicies;
       notifier: Notifier | undefined;
       systemPrompt: SystemPrompt | undefined;
+      mcpServers: McpServers | undefined;
     }>
   >
 > => {
@@ -142,6 +146,12 @@ const resolveRunSettings = async (
     configRoot: loaded.value.root,
   });
   if (!systemPrompt.ok) return systemPrompt;
+  const mcpServers = resolveMcpServers({
+    config: loaded.value.config.mcpServers,
+    workflow: plan.mcpServers,
+    systemPrompt: systemPrompt.value,
+  });
+  if (!mcpServers.ok) return mcpServers;
   const policies = resolvePolicies({
     config: loaded.value.config.policies ?? {},
     workflow: plan.policies,
@@ -150,7 +160,13 @@ const resolveRunSettings = async (
   const notifier = pickNotifier(plan.notifier, loaded.value.config.notifier);
   return {
     ok: true,
-    value: { tiers: tiers.value, policies, notifier, systemPrompt: systemPrompt.value },
+    value: {
+      tiers: tiers.value,
+      policies,
+      notifier,
+      systemPrompt: systemPrompt.value,
+      mcpServers: mcpServers.value,
+    },
   };
 };
 
@@ -248,7 +264,7 @@ export const launchRun = async (
     );
     return refused(400, "bad-request", resolved.error);
   }
-  const { tiers, policies, notifier, systemPrompt } = resolved.value;
+  const { tiers, policies, notifier, systemPrompt, mcpServers } = resolved.value;
   const threaded = threadEnv(request.thread, notifier);
 
   const provider = deps.providerFor(agent);
@@ -269,6 +285,7 @@ export const launchRun = async (
     policies,
     ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(systemPrompt === undefined ? {} : { systemPrompt }),
+    ...(mcpServers === undefined ? {} : { mcpServers }),
     source,
     ...(user === undefined ? {} : { user }),
     createdAt: new Date().toISOString(),
@@ -300,6 +317,7 @@ export const launchRun = async (
       ...tierLaunch(tiers === null ? null : (tiers.models[tiers.default] ?? null)),
       ...(permissionMode === undefined ? {} : { permissionMode }),
       ...(systemPrompt === undefined ? {} : { systemPrompt }),
+      ...(mcpServers === undefined ? {} : { mcpServers }),
     })
     .catch(async (error: unknown) => {
       await deps.storage.runs.removeRun(id);
@@ -520,7 +538,7 @@ const findRunId = async (deps: RunDeps, pick: RunPick): Promise<Result<string>> 
 // the doctor over the env the session gets, built as every later session of the run builds it.
 const checkRelaunch = async (
   deps: RunDeps,
-  run: RunRef,
+  run: RunRef & Pick<WorkflowRun, "mcpServers">,
   agent: WorkflowAgent,
 ): Promise<Result<Record<string, string>, LaunchError>> => {
   const loaded = await (async () => {
@@ -537,6 +555,7 @@ const checkRelaunch = async (
     cwd: run.cwd,
     plan,
     env,
+    run: run.mcpServers === undefined ? {} : { mcpServers: run.mcpServers },
     ...(config.path === null ? {} : { config: config.path }),
   });
   if (checked.report.failed.length > 0) {
@@ -602,7 +621,16 @@ const relaunchFoundRun = async (
     );
   }
 
-  const checked = await checkRelaunch(deps, { id, cwd: run.cwd, name: run.name }, agent.data);
+  const checked = await checkRelaunch(
+    deps,
+    {
+      id,
+      cwd: run.cwd,
+      name: run.name,
+      ...(run.mcpServers === undefined ? {} : { mcpServers: run.mcpServers }),
+    },
+    agent.data,
+  );
   if (!checked.ok) {
     const { status, code, message, details } = checked.error;
     log.info({ err: message }, "run not relaunched: its checks failed");
@@ -644,6 +672,7 @@ const relaunchFoundRun = async (
     ...tierLaunch(current),
     ...(run.permissionMode === undefined ? {} : { permissionMode: run.permissionMode }),
     ...(run.systemPrompt === undefined ? {} : { systemPrompt: run.systemPrompt }),
+    ...(run.mcpServers === undefined ? {} : { mcpServers: run.mcpServers }),
   });
   // The run is left as it was: removing it, as a failed start does, would lose it.
   if (!launched.ok) {

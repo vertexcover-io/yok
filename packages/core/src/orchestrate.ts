@@ -746,13 +746,14 @@ const loadHelper = async (flags: HelperFlags, service: string, file: string) => 
   const log = helperLogger(run, service, file);
   const linked = await storage().runs.findRun(run.id);
   const provider = sessionProvider(linked, flags.sessionId, log);
-  const { permissionMode, systemPrompt } = linked ?? {};
+  const { permissionMode, systemPrompt, mcpServers } = linked ?? {};
   const launch = {
     cwd: run.cwd,
     orchestrateArgv: orchestrateArgv(),
     pluginDir: devPluginDir(),
     ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(systemPrompt === undefined ? {} : { systemPrompt }),
+    ...(mcpServers === undefined ? {} : { mcpServers }),
   };
   return { run, log, provider, launch };
 };
