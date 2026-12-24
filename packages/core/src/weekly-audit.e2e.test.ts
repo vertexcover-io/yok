@@ -295,14 +295,14 @@ const readFixInput = (input: unknown) =>
 // and merge are executed, every agent step is answered by ANSWER. Returns the nodes handed to an agent.
 const driveWeekly = async (
   { repo, home, env }: Seeded,
-  run: { runId: string; hour: number; period?: typeof PERIOD },
+  run: { runId: string; hour: number },
   answer: Answer,
 ) => {
   const loaded = await loadWeeklyAudit("audits/weekly-one.yaml", repo, YOK_ROOT);
   if (!loaded.ok) throw new Error(loaded.error);
   const name = auditRunName("weekly-one", "week", new Date(Date.UTC(2026, 11, 26, run.hour)));
   const runDir = join(repo, ".yok", name);
-  const built = buildWeeklyWorkflow(loaded.value, run.period ?? PERIOD, {
+  const built = buildWeeklyWorkflow(loaded.value, PERIOD, {
     yokRoot: YOK_ROOT,
     runDir,
     project: "repo",
@@ -413,22 +413,18 @@ test("SC9910: a weekly audit run ends with its fixes and their row links saved, 
   expect(linked("duration", "merged")).toEqual([rowId("duration/code-review")]);
   expect(linked("duration", "slow qa")).toEqual([rowId("duration/qa")]);
 
-  // a day longer: audit_runs holds one weekly audit per exact period and replaces an earlier one
-  const later = { start: PERIOD.start, end: "2026-12-27T00:00:00.000Z" };
-  const second = await driveWeekly(
-    seeded,
-    { runId: "r-week2", hour: 3, period: later },
-    (nodeId) => {
-      throw new Error(`a covered row was handed to ${nodeId}`);
-    },
-  );
+  const second = await driveWeekly(seeded, { runId: "r-week2", hour: 3 }, (nodeId) => {
+    throw new Error(`a covered row was handed to ${nodeId}`);
+  });
   expect(second).toEqual([]);
   const after = await withStorage(seeded.home, async (storage) => ({
     fixes: await storage.audits.listFixes({ project: "repo" }),
     audit: await storage.audits.findByRun("r-week2"),
   }));
   expect(after.audit?.status).toBe("complete");
-  expect(after.fixes).toHaveLength(3);
+  expect(after.fixes.map((fix) => fix.id).toSorted()).toEqual(
+    fixes.map((fix) => fix.id).toSorted(),
+  );
 }, 180_000);
 
 test("SC9911: when the merge agent fails, the grouped rows are saved unmerged as not clear", async () => {

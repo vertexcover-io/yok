@@ -266,7 +266,11 @@ export const auditRuns = sqliteTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [unique().on(t.project, t.audit, t.periodStart, t.periodEnd, t.forRun)],
+  (t) => [
+    uniqueIndex("audit_runs_per_run_period_unique")
+      .on(t.project, t.audit, t.periodStart, t.periodEnd, t.forRun)
+      .where(sql`${t.forRun} <> ''`),
+  ],
 );
 
 // No limit column: the status already says how the value stood against the metric's limit.

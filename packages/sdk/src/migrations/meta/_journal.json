@@ -64,6 +64,13 @@
       "when": 1798072067324,
       "tag": "0008_audit_fixes",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798073909708,
+      "tag": "0009_audit_weekly_reruns",
+      "breakpoints": true
     }
   ]
 }

@@ -33,17 +33,19 @@ const newId = (prefix: string): string => `${prefix}-${randomBytes(4).toString("
 const startIn = (db: Db, draft: AuditRunDraft, at: string): AuditRun =>
   db.transaction((tx) => {
     const { auditRuns } = tables;
-    tx.delete(auditRuns)
-      .where(
-        and(
-          eq(auditRuns.project, draft.project),
-          eq(auditRuns.audit, draft.audit),
-          eq(auditRuns.forRun, draft.forRun),
-          eq(auditRuns.periodStart, draft.periodStart),
-          eq(auditRuns.periodEnd, draft.periodEnd),
-        ),
-      )
-      .run();
+    // A weekly audit (for_run '') never replaces an earlier one: that would delete its fixes.
+    if (draft.forRun !== "")
+      tx.delete(auditRuns)
+        .where(
+          and(
+            eq(auditRuns.project, draft.project),
+            eq(auditRuns.audit, draft.audit),
+            eq(auditRuns.forRun, draft.forRun),
+            eq(auditRuns.periodStart, draft.periodStart),
+            eq(auditRuns.periodEnd, draft.periodEnd),
+          ),
+        )
+        .run();
     const row = { ...draft, id: newId("a"), status: "running" as const, createdAt: at };
     tx.insert(auditRuns)
       .values({ ...row, updatedAt: at })

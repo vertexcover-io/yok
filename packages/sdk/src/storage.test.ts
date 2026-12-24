@@ -81,7 +81,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(9);
+    expect(readPragma(db, "user_version")).toBe(10);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -109,22 +109,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(9);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(10);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 10 is refused as written by a newer yok and left at 10", async () => {
+  test("SC110: a yok.db at user_version 11 is refused as written by a newer yok and left at 11", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 10");
+    raw.run("PRAGMA user_version = 11");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 10); update yok",
+      "yok.db was written by a newer yok (schema 11); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(10);
+    expect(readPragma(path, "user_version")).toBe(11);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -135,7 +135,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(9);
+    expect(readPragma(path, "user_version")).toBe(10);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -1170,6 +1170,36 @@ describe("weekly audit fixes", () => {
     await storage.close();
   });
 
+  test("SC9909: a second weekly start for the same period keeps the first run's fixes, and a per-run restart still replaces its audit", async () => {
+    const { storage, weekly } = await seed(freshHome());
+    await storage.runs.addRun(draft("r-week2"));
+    const [failed] = await storage.audits.listFailedRows(QUERY);
+    await storage.audits.saveFixes(weekly.id, [fixFor([failed?.id ?? ""])]);
+    const again = await storage.audits.start({
+      runId: "r-week2",
+      project: "repo",
+      audit: "weekly",
+      forRun: "",
+      periodStart: WINDOW.from,
+      periodEnd: WINDOW.to,
+    });
+    expect(again.id).not.toBe(weekly.id);
+    expect(await storage.audits.findByRun("r-in")).toBeDefined();
+    expect(await storage.audits.listFixes({ project: "repo" })).toHaveLength(1);
+
+    await storage.runs.addRun(draft("r-in2"));
+    await storage.audits.start({
+      runId: "r-in2",
+      project: "repo",
+      audit: "standard",
+      forRun: "for-r-in",
+      periodStart: "2026-11-19T09:00:00.000Z",
+      periodEnd: "2026-11-19T11:00:00.000Z",
+    });
+    expect(await storage.audits.findByRun("r-in")).toBeUndefined();
+    await storage.close();
+  });
+
   test("SC9904: migration 0008 keeps triggers and fires, drops audit_results, allows audit-weekly, and deleting an audit run removes its fixes", async () => {
     const home = freshHome();
     mkdirSync(home, { recursive: true });
@@ -1614,7 +1644,7 @@ describe("run-end triggers migration", () => {
 
     const storage = openStorage(home);
 
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(9);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(10);
     expect(await storage.triggers.find("web", "daily")).toEqual({
       id: "t-aaaaaaaa",
       kind: "cron",
@@ -1667,7 +1697,7 @@ describe("run-end triggers migration", () => {
     openDatabase(join(migrated, "yok.db"), MIGRATIONS.slice(0, 6)).close();
     await openStorage(migrated).close();
 
-    expect(readPragma(join(migrated, "yok.db"), "user_version")).toBe(9);
+    expect(readPragma(join(migrated, "yok.db"), "user_version")).toBe(10);
     expect(describeTriggerTables(join(migrated, "yok.db"))).toEqual(
       describeTriggerTables(join(fresh, "yok.db")),
     );
@@ -1702,7 +1732,7 @@ describe("run-end triggers migration", () => {
 
     const storage = openStorage(home);
 
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(9);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(10);
     expect(await storage.triggers.find("web", "daily")).toMatchObject({
       kind: "cron",
       cron: "0 9 * * *",
