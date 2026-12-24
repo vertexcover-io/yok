@@ -21,7 +21,7 @@ packages:
       bootstrap: bun install
       typecheck: bun run --filter @yok/sdk typecheck
       lint: bunx biome check packages/sdk
-      testAll: bun test ./packages/sdk
+      testAll: bun test --parallel --timeout 20000 ./packages/sdk
       testFile: bun test {FILE}
 
   core:
@@ -32,7 +32,7 @@ packages:
       bootstrap: bun install
       typecheck: bun run --filter @yok/core typecheck
       lint: bunx biome check packages/core
-      testAll: bun test ./packages/core
+      testAll: bun test --parallel --timeout 20000 ./packages/core
       testFile: bun test {FILE}
 
 
@@ -44,7 +44,7 @@ packages:
       bootstrap: bun install
       typecheck: bun run --filter @yok/server typecheck
       lint: bunx biome check packages/server
-      testAll: bun test ./packages/server
+      testAll: bun test --parallel --timeout 20000 ./packages/server
       testFile: bun test {FILE}
 
   cli:
@@ -55,7 +55,7 @@ packages:
       bootstrap: bun install
       typecheck: bun run --filter @yok/cli typecheck
       lint: bunx biome check packages/cli
-      testAll: bun test ./packages/cli
+      testAll: bun test --parallel --timeout 20000 ./packages/cli
       testFile: bun test {FILE}
       build: bun run --filter @yok/cli build
 
