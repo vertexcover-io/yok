@@ -1087,6 +1087,22 @@ describe("GitHub checks and merge", () => {
     });
   });
 
+  const status = (state: string) => ({ __typename: "StatusContext", context: "ci", state });
+  test.each([
+    ["a SUCCESS status", "passed", status("SUCCESS")],
+    ["an EXPECTED status", "pending", status("EXPECTED")],
+    ["a FAILURE status", "failed", status("FAILURE")],
+    ["a CANCELLED run", "failed", run({ conclusion: "CANCELLED" })],
+    ["a TIMED_OUT run", "failed", run({ conclusion: "TIMED_OUT" })],
+    ["an ACTION_REQUIRED run", "failed", run({ conclusion: "ACTION_REQUIRED" })],
+    ["a QUEUED run", "pending", run({ status: "QUEUED", conclusion: null })],
+  ] as const)("checks reads %s as %s", async (_label, state, item) => {
+    const { host } = await openGh([item]);
+    const checks = await host.checks("7");
+    if (!checks.ok) throw new Error(checks.error);
+    expect(checks.value.map((check) => check.state)).toEqual([state]);
+  });
+
   test("checks links only to https pages, so a hostile javascript: target never reaches the page", async () => {
     const { host } = await openGh([
       run({ detailsUrl: "javascript:alert(document.cookie)" }),
