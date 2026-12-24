@@ -367,7 +367,7 @@ LINEAR_TOKEN=lin_api_...
 MYTOOL_KEY=...
 ```
 
-Yok saves only the names with the run, so no value is written to `yok.db`, the run's events or yok's logs. Each time it starts the agent, the agent reads the values from its own environment, which gets them, like every variable a run has, through the `tmux -e` that starts the agent's pane.
+Yok saves only the names with the run, so no value is written to `yok.db`, the run's events or yok's logs. A `url` is different: it is saved and passed to the agent as written, so never put a key in it. Only a bearer token has a variable form, `tokenEnv`; a server that wants its key in the url cannot be given one safely. Each time it starts the agent, the agent reads the values from its own environment, which gets them, like every variable a run has, through the `tmux -e` that starts the agent's pane.
 
 **Which entry wins.** The config's servers and the workflow's are joined by name. When both have a server of the same name, the workflow's entry replaces the config's whole: no field of the config's entry is kept. When a workflow includes another, only the outer workflow's servers count.
 
