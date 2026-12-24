@@ -160,8 +160,9 @@ two deploys queue rather than race:
    GitHub is removed here. One agent credential must be present.
 2. **yok**: `npm install -g @vertexcover/yok@VERSION` into the user's own npm prefix,
    `~/.local`, then `yok plugin install`. The tag's version by name, so a rollback and a
-   release published mid-deploy both install exactly the tag. Then it logs Codex in when it has
-   a key.
+   release published mid-deploy both install exactly the tag. npm can take a few minutes to
+   serve a new version, so a failed install is tried 30 times, 10 seconds apart. Then it logs
+   Codex in when it has a key.
 3. **service**: restarts the unit, which reads `secrets.env` on start, and drops an idle tmux
    server so the next run's session sees today's tokens. A busy one is left alone.
 4. **check**: waits for `/api/health` on loopback to answer with the tag's version.
