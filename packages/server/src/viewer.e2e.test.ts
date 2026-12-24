@@ -6574,4 +6574,23 @@ describe("posting on the PR tab in a browser", () => {
     );
     expect(await status.locator(".pr-merge").count()).toBe(0);
   }, 30000);
+
+  test("a merge GitHub refuses shows GitHub's words under the buttons and gives the button back", async () => {
+    seedGitHub([], [], [], { merge: "refuse" });
+    await openTab();
+    const status = page.locator(".pr-status");
+    const rebase = status.locator(".pr-merge button").nth(2);
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await rebase.click();
+
+    const alert = status.locator('[role="alert"]');
+    await alert.filter({ hasText: "base branch policy" }).waitFor();
+    expect(await alert.textContent()).toContain(
+      "Pull request is not mergeable: the base branch policy prohibits the merge.",
+    );
+    expect(await rebase.isEnabled()).toBe(true);
+    expect(await rebase.textContent()).toBe("Rebase and merge");
+    expect(await status.locator(".pr-state").textContent()).toBe("Open");
+  }, 30000);
 });
