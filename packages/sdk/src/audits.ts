@@ -52,33 +52,151 @@ type MetricRef = string | Readonly<{ id: string }> | Readonly<{ name: string }>;
 const refName = (ref: MetricRef): string =>
   typeof ref === "string" ? ref : "id" in ref ? ref.id : ref.name;
 
+const auditFields = {
+  // what audit_runs.audit stores and audit run names start with
+  name: SlugSchema,
+  workflows: z.array(SlugSchema).min(1),
+};
+
+// Measures each run of its workflows: one node per metric.
+const PerRunAuditSchema = z.strictObject({
+  ...auditFields,
+  type: z.literal("per-run"),
+  trigger: z.union([RunEndTriggerBlockSchema, AuditCronTriggerBlockSchema]).optional(),
+  // a metric by name, one by name with its own limit, or one written here in full
+  metrics: z
+    .array(
+      z.union([SlugSchema, z.strictObject({ id: SlugSchema, limit: z.number() }), MetricSchema]),
+    )
+    .min(1),
+});
+
+// Turns a period's failed rows of its fixFor metrics into proposed fixes.
+const WeeklyAuditSchema = z.strictObject({
+  ...auditFields,
+  type: z.literal("weekly"),
+  trigger: AuditCronTriggerBlockSchema.optional(),
+  fixFor: z.array(SlugSchema).min(1),
+  // a stage of the audited workflows: the fix stage that takes the rows of the metrics it handles;
+  // a bare name is yok's skills/NAME, a path the project's own stage folder. Unlisted: audit-fixes.
+  fixStages: z.record(SlugSchema, NonEmptyStringSchema).default({}),
+});
+
+const listNames = (audit: z.infer<typeof PerRunAuditSchema | typeof WeeklyAuditSchema>) =>
+  audit.type === "per-run" ? audit.metrics.map(refName) : audit.fixFor;
+
 // audits/*.yaml. yok's own audits are started by name, a project's by its file's path.
 export const AuditSchema = z
-  .strictObject({
-    // what audit_runs.audit stores and audit run names start with
-    name: SlugSchema,
-    type: z.enum(["per-run", "weekly"]),
-    trigger: z.union([RunEndTriggerBlockSchema, AuditCronTriggerBlockSchema]).optional(),
-    workflows: z.array(SlugSchema).min(1),
-    // a metric by name, one by name with its own limit, or one written here in full
-    metrics: z
-      .array(
-        z.union([SlugSchema, z.strictObject({ id: SlugSchema, limit: z.number() }), MetricSchema]),
-      )
-      .min(1),
-  })
-  // each metric is one node of the audit run, by its name
+  .discriminatedUnion("type", [PerRunAuditSchema, WeeklyAuditSchema])
+  // each metric is one node of a per-run audit, and one fixFor entry of a weekly one
   .superRefine((audit, ctx) => {
-    const names = audit.metrics.map(refName);
+    const names = listNames(audit);
     const twice = names.find((name, index) => names.indexOf(name) !== index);
     if (twice === undefined) return;
     ctx.addIssue({
       code: "custom",
-      path: ["metrics"],
+      path: [audit.type === "per-run" ? "metrics" : "fixFor"],
       message: `audit ${audit.name} names metric ${twice} twice`,
     });
   });
 export type Audit = z.infer<typeof AuditSchema>;
+export type WeeklyAudit = Extract<Audit, { type: "weekly" }>;
+
+// The same values as samskara's FIX_TYPES.
+export const FIX_KINDS = [
+  "skill",
+  "code",
+  "project_guidelines",
+  "knowledge_base",
+  "human",
+] as const;
+// need approval: a proposed change a person must accept; not clear: the cause is not proven
+export const FIX_STATES = ["auto", "need approval", "not clear"] as const;
+
+const FixDetailsSchema = z.strictObject({
+  problem: NonEmptyStringSchema,
+  // pointers, never copies: one line per row on why this cause explains it
+  proof: z.strictObject({
+    rows: z.array(z.strictObject({ id: NonEmptyStringSchema, why: NonEmptyStringSchema })).min(1),
+    runs: z.array(NonEmptyStringSchema).default([]),
+    sessions: z.array(NonEmptyStringSchema).default([]),
+    comments: z.array(NonEmptyStringSchema).default([]),
+  }),
+  // null when no change is proposed: a cause not proven, or one only a person can fix
+  solution: z
+    .strictObject({
+      // the file the change is to, from its repo's root
+      file: NonEmptyStringSchema,
+      // a unified diff of that file
+      diff: NonEmptyStringSchema,
+    })
+    .nullable(),
+});
+
+const fixFields = {
+  // the one metric this fix is for; a fix for two metrics is two rows
+  metric: SlugSchema,
+  repo: NonEmptyStringSchema,
+  kind: z.enum(FIX_KINDS),
+  state: z.enum(FIX_STATES),
+  details: FixDetailsSchema,
+};
+
+// One fix a fix step proposes: the metric rows it explains, by their audit_metrics ids.
+export const FixRowSchema = z
+  .strictObject({ ...fixFields, rows: z.array(NonEmptyStringSchema).min(1) })
+  .refine((fix) => fix.state !== "need approval" || fix.details.solution !== null, {
+    path: ["details", "solution"],
+    message: "a fix that needs approval proposes a change",
+  })
+  // nothing applies a fix yet, so no fix step may claim one is safe to apply on its own
+  .refine((fix) => fix.state !== "auto", {
+    path: ["state"],
+    message: "a fix step states need approval or not clear, never auto",
+  });
+export type FixRow = z.infer<typeof FixRowSchema>;
+
+// What every fix step, and the merge agent, finishes with: audit.fixes.v1.
+export const AuditFixesSchema = z.strictObject({ fixes: z.array(FixRowSchema) });
+
+// A saved fix with its rows and where its decisions stand: open until a person accepts
+// (approved) or rejects it.
+export const StoredFixSchema = z.strictObject({
+  ...fixFields,
+  id: NonEmptyStringSchema,
+  auditRunId: NonEmptyStringSchema,
+  project: SlugSchema,
+  rows: z.array(NonEmptyStringSchema),
+  decision: z.enum(["open", "approved", "rejected"]),
+  createdAt: z.iso.datetime(),
+});
+export type StoredFix = z.infer<typeof StoredFixSchema>;
+
+// A failed metric row a weekly audit looks at: the run is the run its audit measured.
+export const FailedRowSchema = z.strictObject({
+  id: NonEmptyStringSchema,
+  metric: SlugSchema,
+  workflow: NonEmptyStringSchema,
+  stage: z.string(),
+  repo: z.string(),
+  run: NonEmptyStringSchema,
+  value: z.number().nullable(),
+  details: z.json().nullable(),
+});
+export type FailedRow = z.infer<typeof FailedRowSchema>;
+
+// A weekly audit run's inputs.
+export const WeeklyAuditInputSchema = z.strictObject({
+  audit: SlugSchema,
+  type: z.literal("weekly"),
+  periodStart: z.iso.datetime(),
+  periodEnd: z.iso.datetime(),
+  workflows: z.array(SlugSchema).min(1),
+  fixFor: z.array(SlugSchema).min(1),
+  // the fix steps' node ids, so the recorder knows whose output is a fix list
+  fixSteps: z.array(NonEmptyStringSchema),
+});
+export type WeeklyAuditInput = z.infer<typeof WeeklyAuditInputSchema>;
 
 const MetricRowSchema = z
   .strictObject({

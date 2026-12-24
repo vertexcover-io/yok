@@ -51,6 +51,7 @@ import {
   type StepOutcome,
   workflowSessions,
 } from "@yok/sdk/internal";
+import * as z from "zod";
 import { unwrap } from "./agents/common.ts";
 import { agentAdapters, agentProvider, findSessionAgent, HOOK_AGENTS } from "./agents/index.ts";
 import { currentTerminal, yokTerminalHost } from "./agents/tmux.ts";
@@ -92,6 +93,7 @@ import {
   yokWorkflowsDir,
 } from "./stage.ts";
 import { renderStatusline, toTmuxStyles } from "./statusline.ts";
+import { CollectInputSchema, collectFixInputs } from "./weekly-audit.ts";
 import { readWorkflowFile, runStageDirs } from "./workflow/compile.ts";
 import { WorkflowCompileErrorSchema, WorkflowError } from "./workflow/types.ts";
 
@@ -1067,6 +1069,24 @@ const viewDiscussion = async (host: IPullRequests, pr: string): Promise<Result<u
   }
 };
 
+// The steps a weekly audit run's exec nodes take; each reads its input as JSON on stdin.
+const auditCommand = () => {
+  const audit = new Command("audit").description("The exec steps of a weekly audit run");
+  audit
+    .command("collect")
+    .description(
+      "Write one input file per fix step from the period's failed metric rows, and print which steps have rows, as JSON",
+    )
+    .action(async () => {
+      const json = parseJsonFlag(await Bun.stdin.text(), "collect input");
+      if (!json.ok) return fail(json.error);
+      const input = CollectInputSchema.safeParse(json.value);
+      if (!input.success) return fail(`collect input: ${z.prettifyError(input.error)}`);
+      printJson(await collectFixInputs(storage(), input.data));
+    });
+  return audit;
+};
+
 const prCommand = () => {
   const pr = new Command("pr").description(
     "Work with a pull request on the project's git host (the config's gitHost: github or bitbucket)",
@@ -1287,6 +1307,7 @@ export const orchestrateCommand = () =>
     .addCommand(autoResumeCommand())
     .addCommand(commentsCommand())
     .addCommand(historyCommand())
+    .addCommand(auditCommand())
     .addCommand(prCommand())
     .addCommand(getCommand())
     .addCommand(sessionsCommand())

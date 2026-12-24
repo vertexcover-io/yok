@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import * as z from "zod";
-import { AuditSchema, judgeValue, MetricOutputSchema, MetricSchema } from "./audits.ts";
+import {
+  AuditFixesSchema,
+  AuditSchema,
+  judgeValue,
+  MetricOutputSchema,
+  MetricSchema,
+} from "./audits.ts";
 
 describe("judgeValue", () => {
   test.each<
@@ -97,5 +103,37 @@ describe("AuditSchema", () => {
     ["a run-end with a cron", { on: "run-end", cron: "30 23 * * *" }, false],
   ])("SC9831: an audit whose trigger is %s parses: %p", (_name, trigger, parses) => {
     expect(AuditSchema.safeParse({ ...audit(["duration"]), trigger }).success).toBe(parses);
+  });
+});
+
+describe("AuditFixesSchema", () => {
+  const fix = (over: Record<string, unknown>, details: Record<string, unknown> = {}) => ({
+    metric: "duration",
+    repo: "yok",
+    rows: ["m-1"],
+    kind: "skill",
+    state: "need approval",
+    details: {
+      problem: "slow",
+      proof: { rows: [{ id: "m-1", why: "retried" }] },
+      solution: { file: "skills/qa/SKILL.md", diff: "--- a\n+++ b" },
+      ...details,
+    },
+    ...over,
+  });
+
+  test.each<[string, unknown, string | null]>([
+    ["a need approval fix with a diff", fix({}), null],
+    ["a not clear fix with no solution", fix({ state: "not clear" }, { solution: null }), null],
+    ["a need approval fix with no solution", fix({}, { solution: null }), "details.solution"],
+    ["a fix stating auto", fix({ state: "auto" }), "state"],
+    ["a fix with no rows", fix({ rows: [] }), "rows"],
+  ])("SC9921: %s", (_name, row, refusedAt) => {
+    const result = AuditFixesSchema.safeParse({ fixes: [row] });
+    if (refusedAt === null) return expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.path.join(".")).join(" ")).toContain(
+      refusedAt,
+    );
   });
 });

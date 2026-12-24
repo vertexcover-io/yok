@@ -126,14 +126,25 @@ export const StartRunBodySchema = z.strictObject({
 });
 export type StartRunBody = z.infer<typeof StartRunBodySchema>;
 
-export const StartAuditBodySchema = z.strictObject({
-  // the run to measure: its id, or its name
-  run: NonEmptyStringSchema,
-  // the project a run name is looked up in; run names are only unique within a project
-  project: SlugSchema.optional(),
-  // yok's audit by its name, e.g. standard, or the project's own by its path, e.g. audits/mine.yaml
-  audit: NonEmptyStringSchema,
-});
+export const StartAuditBodySchema = z
+  .strictObject({
+    // a per-run audit's run to measure: its id, or its name
+    run: NonEmptyStringSchema.optional(),
+    // a weekly audit's first and last day, YYYY-MM-DD, read in the server's zone
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    // the project a run name is looked up in, and a weekly audit's project
+    project: SlugSchema.optional(),
+    // yok's audit by its name, e.g. standard, or the project's own by its path, e.g. audits/mine.yaml
+    audit: NonEmptyStringSchema,
+  })
+  .refine(
+    (body) =>
+      body.run === undefined
+        ? body.from !== undefined && body.to !== undefined
+        : body.from === undefined && body.to === undefined,
+    { message: "give run for a per-run audit, or from and to for a weekly one" },
+  );
 export type StartAuditBody = z.infer<typeof StartAuditBodySchema>;
 
 export const DoctorBodySchema = z.strictObject({

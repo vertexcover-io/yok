@@ -303,6 +303,48 @@ describe("POST /audits/runs", () => {
   });
 });
 
+describe("SC9906: POST /audits/runs for a weekly audit", () => {
+  const WEEK = { from: "2026-12-19", to: "2026-12-25" };
+
+  test("a weekly start covers whole days in the server's zone, to included, and replies with the run", async () => {
+    const { app, storage } = await setup();
+    const res = await post(app, { audit: "weekly", project: "demo", ...WEEK });
+
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { audit: string; runId: string; name: string };
+    expect(body.audit).toBe("weekly");
+    expect(body.name).toStartWith("weekly-week-");
+    expect((await storage.runs.findRun(body.runId))?.inputs).toMatchObject({
+      type: "weekly",
+      periodStart: new Date("2026-12-19T00:00:00").toISOString(),
+      periodEnd: new Date("2026-12-26T00:00:00").toISOString(),
+    });
+  });
+
+  test.each([
+    [
+      "a per-run audit given dates",
+      { audit: "standard", project: "demo", ...WEEK },
+      "per-run; start it with --run RUN",
+    ],
+    [
+      "a weekly audit given a run",
+      { audit: "weekly", project: "demo", run: "r-101" },
+      "weekly; start it with --from DATE --to DATE",
+    ],
+    [
+      "dates in reverse",
+      { audit: "weekly", project: "demo", from: "2026-12-25", to: "2026-12-19" },
+      "--to 2026-12-19 is before --from 2026-12-25",
+    ],
+  ])("%s is 400 and says how to start it", async (_label, body, message) => {
+    const { app } = await setup();
+    const res = await post(app, body);
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toContain(message);
+  });
+});
+
 type Ended = Readonly<{
   id: string;
   workflow?: string;

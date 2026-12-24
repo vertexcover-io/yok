@@ -1,13 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, ne } from "drizzle-orm";
 import {
   type AuditMetric,
   AuditMetricSchema,
   type AuditRun,
   type AuditRunDraft,
   AuditRunSchema,
+  type FailedRow,
+  FailedRowSchema,
+  type FixRow,
+  type StoredFix,
+  StoredFixSchema,
 } from "../audits.ts";
-import type { IAuditRepository } from "../repositories.ts";
+import type { FailedRowQuery, FixQuery, IAuditRepository } from "../repositories.ts";
 import * as tables from "../schema.ts";
 import { type Db, IMMEDIATE, now } from "./common.ts";
 
@@ -72,6 +77,111 @@ const saveMetricsIn = (
     }
   }, IMMEDIATE);
 
+// The newest decision event wins; with none, or after an undo, the fix is open.
+const DECISIONS: Readonly<Record<string, StoredFix["decision"]>> = {
+  accepted: "approved",
+  rejected: "rejected",
+};
+
+const listFixesIn = (db: Db, query: FixQuery): readonly StoredFix[] => {
+  const { auditFixes, auditRuns, auditFixRows, auditResultEvents } = tables;
+  const fixes = db
+    .select({ fix: auditFixes, project: auditRuns.project })
+    .from(auditFixes)
+    .innerJoin(auditRuns, eq(auditFixes.auditRunId, auditRuns.id))
+    .where(
+      and(
+        query.project === undefined ? undefined : eq(auditRuns.project, query.project),
+        query.metric === undefined ? undefined : eq(auditFixes.metricId, query.metric),
+        query.state === undefined ? undefined : eq(auditFixes.state, query.state),
+      ),
+    )
+    .orderBy(desc(auditFixes.createdAt), asc(auditFixes.id))
+    .all();
+  const ids = fixes.map(({ fix }) => fix.id);
+  const links = db.select().from(auditFixRows).where(inArray(auditFixRows.fixId, ids)).all();
+  const events = db
+    .select()
+    .from(auditResultEvents)
+    .where(inArray(auditResultEvents.fixId, ids))
+    .orderBy(asc(auditResultEvents.ts))
+    .all();
+  return fixes.map(({ fix, project }) => {
+    const newest = events.filter((event) => event.fixId === fix.id).at(-1);
+    return StoredFixSchema.parse({
+      id: fix.id,
+      auditRunId: fix.auditRunId,
+      project,
+      metric: fix.metricId,
+      repo: fix.repo,
+      kind: fix.kind,
+      state: fix.state,
+      details: fix.details,
+      rows: links.filter((link) => link.fixId === fix.id).map((link) => link.rowId),
+      decision: (newest === undefined ? undefined : DECISIONS[newest.type]) ?? "open",
+      createdAt: fix.createdAt,
+    });
+  });
+};
+
+const listFailedRowsIn = (db: Db, query: FailedRowQuery): readonly FailedRow[] => {
+  const { auditMetrics: m, auditRuns: r } = tables;
+  const covered = new Set(
+    listFixesIn(db, { project: query.project })
+      .filter((fix) => fix.decision !== "rejected")
+      .flatMap((fix) => fix.rows),
+  );
+  return db
+    .select({
+      id: m.id,
+      metric: m.metric,
+      workflow: m.workflow,
+      stage: m.stage,
+      repo: m.repo,
+      run: r.forRun,
+      value: m.value,
+      details: m.details,
+    })
+    .from(m)
+    .innerJoin(r, eq(m.auditRunId, r.id))
+    .where(
+      and(
+        eq(r.project, query.project),
+        // a weekly audit's own rows measure no run
+        ne(r.forRun, ""),
+        gte(r.periodEnd, query.from),
+        lt(r.periodEnd, query.to),
+        eq(m.status, "failed"),
+        inArray(m.metric, [...query.metrics]),
+        inArray(m.workflow, [...query.workflows]),
+      ),
+    )
+    .orderBy(asc(r.periodEnd), asc(m.id))
+    .all()
+    .filter((row) => !covered.has(row.id))
+    .map((row) => FailedRowSchema.parse(row));
+};
+
+const saveFixesIn = (db: Db, auditRunId: string, fixes: readonly FixRow[], at: string): void =>
+  db.transaction((tx) => {
+    const { auditFixes, auditFixRows } = tables;
+    const saved = tx
+      .select({ id: auditFixes.id })
+      .from(auditFixes)
+      .where(eq(auditFixes.auditRunId, auditRunId))
+      .get();
+    if (saved !== undefined) return;
+    for (const { metric, rows, ...fix } of fixes) {
+      const id = newId("f");
+      tx.insert(auditFixes)
+        .values({ ...fix, id, auditRunId, metricId: metric, createdAt: at })
+        .run();
+      tx.insert(auditFixRows)
+        .values(rows.map((rowId) => ({ fixId: id, rowId })))
+        .run();
+    }
+  }, IMMEDIATE);
+
 export const auditRepository = (db: Db): IAuditRepository => ({
   start: async (draft) => startIn(db, draft, now()),
   findByRun: async (runId) => {
@@ -101,4 +211,7 @@ export const auditRepository = (db: Db): IAuditRepository => ({
       .where(eq(tables.auditMetrics.auditRunId, auditRunId))
       .all()
       .map(toAuditMetric),
+  listFailedRows: async (query) => listFailedRowsIn(db, query),
+  listFixes: async (query) => listFixesIn(db, query),
+  saveFixes: async (auditRunId, fixes) => saveFixesIn(db, auditRunId, fixes, now()),
 });

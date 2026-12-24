@@ -18,7 +18,12 @@ export {
 export {
   type Audit,
   AuditCronTriggerBlockSchema,
+  AuditFixesSchema,
   AuditSchema,
+  FIX_KINDS,
+  FIX_STATES,
+  type FixRow,
+  FixRowSchema,
   type MeasuredRun,
   type Metric,
   type MetricInput,
@@ -28,6 +33,7 @@ export {
   MetricSchema,
   type Pass,
   RunEndTriggerBlockSchema,
+  type WeeklyAudit,
 } from "./audits.ts";
 export {
   type Check,

@@ -34,6 +34,7 @@ what to do in both cases.
 | `verifiers` | no | checks `done` runs before it accepts the work. See "Schema and verifier modules". |
 | `variables` | no | `NAME: { description, default }`: values the workflow's node can set with `variables:`. |
 | `requires` | no | `[{ check, key, fix }]`: the tools the stage runs, each a `binary`, `package`, `env` or `file` check. A run of any workflow holding the stage checks them before it starts. |
+| `handles` | no | unique slugs: a weekly audit's fix stage names the metrics whose failed rows it fixes. Other stages leave it out. |
 
 Slugs (artifact names, reference names, tags) are lowercase letters, digits and hyphens. A
 schema key is dotted lowercase ending in a version: `my-stage.output.v1`.

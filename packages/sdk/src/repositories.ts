@@ -1,5 +1,12 @@
 import type * as z from "zod";
-import type { AuditMetric, AuditRun, AuditRunDraft } from "./audits.ts";
+import type {
+  AuditMetric,
+  AuditRun,
+  AuditRunDraft,
+  FailedRow,
+  FixRow,
+  StoredFix,
+} from "./audits.ts";
 import type { AgentReply, Comment, ImportedComment, RunState } from "./comments.ts";
 import type { Event, EventSchema, Result, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
@@ -205,7 +212,29 @@ export interface IAuditRepository {
   saveMetrics(auditRunId: string, metrics: readonly AuditMetric[]): Promise<void>;
   finish(auditRunId: string, status: AuditRun["status"]): Promise<void>;
   listMetrics(auditRunId: string): Promise<readonly AuditMetric[]>;
+  // The failed rows of METRICS in PROJECT's runs of WORKFLOWS whose audit period ended in
+  // [FROM, TO), oldest first, without any row an open or approved fix already covers.
+  listFailedRows(query: FailedRowQuery): Promise<readonly FailedRow[]>;
+  // saved fixes, newest first, each with its rows and decision
+  listFixes(query: FixQuery): Promise<readonly StoredFix[]>;
+  // Saves the audit run's fixes and their row links in one transaction; does nothing when the
+  // run already saved fixes, so a retried run never saves twice.
+  saveFixes(auditRunId: string, fixes: readonly FixRow[]): Promise<void>;
 }
+
+export type FailedRowQuery = Readonly<{
+  project: string;
+  workflows: readonly string[];
+  metrics: readonly string[];
+  from: string;
+  to: string;
+}>;
+
+export type FixQuery = Readonly<{
+  project?: string;
+  metric?: string;
+  state?: FixRow["state"];
+}>;
 
 export interface IStorage {
   users: IUserRepository;

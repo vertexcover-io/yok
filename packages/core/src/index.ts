@@ -17,7 +17,9 @@ export {
   findNoFit,
   isAuditRef,
   type LoadedAudit,
+  type LoadedWeeklyAudit,
   loadAudit,
+  loadWeeklyAudit,
   readMeasuredRun,
   writeAuditWorkflow,
 } from "./audits.ts";
@@ -79,5 +81,6 @@ export {
   type Stage,
   StageSchema,
 } from "./stage.ts";
+export { buildWeeklyWorkflow, type Period } from "./weekly-audit.ts";
 export { isInsideDir } from "./workflow/done.ts";
 export * from "./workflow/index.ts";

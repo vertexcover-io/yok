@@ -21,6 +21,7 @@ import {
   type LoadedAudit,
   listPasses,
   loadAudit,
+  loadWeeklyAudit,
   METRIC_ROWS_PROMPT,
   readMeasuredRun,
   recordEvent,
@@ -411,6 +412,83 @@ const ended = (
 ): Event => ({
   ...started(seq, nodeId, nodeRunId, minutes, {}),
   type: type as Event["type"],
+});
+
+describe("SC9901: weekly audit files", () => {
+  const stage = (name: string, handles: string): string =>
+    `---\nname: ${name}\ndescription: x\nmode: subagent\nallowed-tools: [Read]\nprotocols: []\nscopes: []\n${handles}---\n# x\n`;
+  const weekly = (extra: string, fixFor = "[duration, review-misses]"): string =>
+    `name: mine\ntype: weekly\nworkflows: [task]\nfixFor: ${fixFor}\n${extra}`;
+  const load = async (yaml: string, files: Readonly<Record<string, string>> = {}) => {
+    const root = project();
+    write(root, "audits/mine.yaml", yaml);
+    for (const [file, text] of Object.entries(files)) write(root, file, text);
+    return loadWeeklyAudit("audits/mine.yaml", root, YOK_REPO);
+  };
+  const refusal = async (
+    yaml: string,
+    files: Readonly<Record<string, string>> = {},
+  ): Promise<string> => {
+    const loaded = await load(yaml, files);
+    if (loaded.ok) throw new Error("expected a refusal");
+    return loaded.error;
+  };
+
+  test("yok's weekly audit loads with review-misses-fix on code-review and the task workflow's row names", async () => {
+    const loaded = await loadWeeklyAudit("weekly", project(), YOK_REPO);
+    if (!loaded.ok) throw new Error(loaded.error);
+    expect(loaded.value.fixers).toEqual([
+      {
+        stage: "code-review",
+        name: "review-misses-fix",
+        dir: join(YOK_REPO, "skills", "review-misses-fix"),
+        handles: ["review-misses"],
+      },
+    ]);
+    expect(loaded.value.workflowRows.task).toEqual(
+      expect.arrayContaining(["code-review", "qa", "git-commit"]),
+    );
+  });
+
+  test("a weekly file with metrics: or a run-end trigger is refused, and a per-run file with fixFor: too", async () => {
+    expect(await refusal(`${weekly("")}metrics: [duration]\n`)).toContain("metrics");
+    expect(await refusal(`${weekly("trigger: { on: run-end }\n")}`)).toContain("trigger");
+    const perRun =
+      "name: mine\ntype: per-run\nworkflows: [task]\nmetrics: [duration]\nfixFor: [duration]\n";
+    expect(await refusal(perRun)).toContain("fixFor");
+  });
+
+  test.each<[string, string, Record<string, string>, readonly string[]]>([
+    [
+      "an unknown stage",
+      "fixStages: { no-such-stage: review-misses-fix }\n",
+      {},
+      ["no-such-stage"],
+    ],
+    [
+      "a fix stage with no handles",
+      "fixStages: { code-review: stages/plain }\n",
+      { "stages/plain/SKILL.md": stage("plain", "") },
+      ["declares no handles"],
+    ],
+    [
+      "a fix stage handling a metric fixFor lacks",
+      "fixStages: { code-review: stages/wide }\n",
+      { "stages/wide/SKILL.md": stage("wide", "handles: [coverage]\n") },
+      ["coverage", "fixFor"],
+    ],
+  ])("%s is refused with why", async (_name, extra, files, parts) => {
+    const error = await refusal(weekly(extra), files);
+    for (const part of parts) expect(error).toContain(part);
+  });
+
+  test("a per-run audit is refused, saying to start it with --run", async () => {
+    const loaded = await loadWeeklyAudit("standard", project(), YOK_REPO);
+    expect(loaded).toEqual({
+      ok: false,
+      error: "audit standard is per-run; start it with --run RUN",
+    });
+  });
 });
 
 describe("listPasses", () => {
