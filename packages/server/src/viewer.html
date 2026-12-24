@@ -281,6 +281,8 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-state[data-state="merged"] { background: var(--panel-2); color: var(--accent); }
 .pr-state[data-state="closed"] { background: var(--del-soft); color: var(--del); }
 .pr-state[data-state="draft"] { background: var(--panel-2); color: var(--muted); }
+.pr-outcome { margin: 0; font-size: 13px; font-weight: 500; }
+.pr-status:has(.pr-state[data-state="merged"]) .pr-outcome { color: var(--accent); }
 .pr-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 .pr-checks:empty { display: none; }
 .pr-checks li { display: flex; align-items: center; gap: 8px; }

@@ -6499,6 +6499,8 @@ describe("posting on the PR tab in a browser", () => {
     page.once("dialog", (dialog) => void dialog.accept());
     await merges.nth(1).click();
     await status.locator('.pr-state[data-state="merged"]').waitFor();
+    expect(await status.locator(".pr-state").textContent()).toBe("Merged");
+    expect(await status.locator(".pr-outcome").textContent()).toBe("Merged into main");
     expect(await status.locator(".pr-merge").count()).toBe(0);
     expect(mergeCalls().map((call) => [call.args, call.tokens])).toEqual([
       [

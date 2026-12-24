@@ -189,7 +189,14 @@ const drawStatus = (tab: Tab, redraw: () => Promise<void>): HTMLElement => {
   const list = el("ul", "pr-checks");
   const box = el("section", "card pr-status", el("div", "row", badge, sum), list);
   void loadChecks(tab, sum, list);
-  if (pr.state !== "open") return box;
+  if (pr.state === "merged") {
+    box.append(el("p", "pr-outcome", `Merged into ${pr.base}`));
+    return box;
+  }
+  if (pr.state === "closed") {
+    box.append(el("p", "pr-outcome", "Closed without merging"));
+    return box;
+  }
   if (pr.draft) {
     box.append(
       el("p", "hint", "A draft pull request cannot be merged until it is ready for review."),

@@ -275,7 +275,6 @@ export {
   openGitHost,
   openGitHostForUrl,
   type PRCheck,
-  PRCheckSchema,
   type PRComment,
   PRCommentSchema,
   type PRDiscussion,

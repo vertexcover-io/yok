@@ -60,6 +60,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "LimitWaitingEvent",
   "LinkArtifactSchema",
   "LogLevelSchema",
+  "MergeMethodSchema",
   "ModelAppliedEvent",
   "ModelRequestedEvent",
   "NOTIFIER_SUBSCRIBER",
