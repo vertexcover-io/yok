@@ -92,7 +92,8 @@ unattended run.
 ## Output
 
 Only this JSON, `audit.fixes.v1`. `metric` is always `review-misses`; `kind` is `skill`;
-`state` is `need approval` with a diff, or `not clear` with `solution: null`; never `auto`.
+`state` is `need approval` with a diff, or `not clear` with `solution: null`; never `auto`. `proof.rows`
+has one line for each id in `rows` and none for another.
 
 ```json
 {

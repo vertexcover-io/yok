@@ -153,6 +153,18 @@ export const FixRowSchema = z
   .refine((fix) => fix.state !== "auto", {
     path: ["state"],
     message: "a fix step states need approval or not clear, never auto",
+  })
+  // a proof line for every row, and for no other, so dropping a row never empties the proof
+  .superRefine((fix, context) => {
+    const proved = new Set(fix.details.proof.rows.map((row) => row.id));
+    const missing = fix.rows.filter((id) => !proved.has(id));
+    const extra = [...proved].filter((id) => !fix.rows.includes(id));
+    if (missing.length === 0 && extra.length === 0) return;
+    context.addIssue({
+      code: "custom",
+      path: ["details", "proof", "rows"],
+      message: `proof.rows names every row of rows and no other; missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"}`,
+    });
   });
 export type FixRow = z.infer<typeof FixRowSchema>;
 

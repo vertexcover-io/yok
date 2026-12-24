@@ -107,6 +107,7 @@ describe("AuditSchema", () => {
 });
 
 describe("AuditFixesSchema", () => {
+  const m1 = { id: "m-1", why: "retried" };
   const fix = (over: Record<string, unknown>, details: Record<string, unknown> = {}) => ({
     metric: "duration",
     repo: "yok",
@@ -115,7 +116,7 @@ describe("AuditFixesSchema", () => {
     state: "need approval",
     details: {
       problem: "slow",
-      proof: { rows: [{ id: "m-1", why: "retried" }] },
+      proof: { rows: [m1] },
       solution: { file: "skills/qa/SKILL.md", diff: "--- a\n+++ b" },
       ...details,
     },
@@ -128,12 +129,26 @@ describe("AuditFixesSchema", () => {
     ["a need approval fix with no solution", fix({}, { solution: null }), "details.solution"],
     ["a fix stating auto", fix({ state: "auto" }), "state"],
     ["a fix with no rows", fix({ rows: [] }), "rows"],
+    ["a fix whose proof skips its row", fix({ rows: ["m-2"] }), "details.proof.rows"],
+    [
+      "a fix with an extra proof row",
+      fix({}, { proof: { rows: [m1, { id: "m-2", why: "retried" }] } }),
+      "details.proof.rows",
+    ],
   ])("SC9921: %s", (_name, row, refusedAt) => {
     const result = AuditFixesSchema.safeParse({ fixes: [row] });
     if (refusedAt === null) return expect(result.success).toBe(true);
     expect(result.success).toBe(false);
     expect(result.error?.issues.map((issue) => issue.path.join(".")).join(" ")).toContain(
       refusedAt,
+    );
+  });
+
+  test("SC9921: the refusal names the rows the proof misses and the ones it adds", () => {
+    const row = fix({ rows: ["m-2"] });
+    const result = AuditFixesSchema.safeParse({ fixes: [row] });
+    expect(result.error?.issues.map((issue) => issue.message).join(" ")).toMatch(
+      /m-2.*m-1|m-1.*m-2/,
     );
   });
 });

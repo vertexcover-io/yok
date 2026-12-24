@@ -107,4 +107,4 @@ fix rows, one per metric, with the same problem and solution.
 ```
 
 `solution` is `null` on a `not clear` fix with no change. `proof.rows` names every row of
-`rows`.
+`rows` and no other.
