@@ -142,14 +142,23 @@ const checkItem = (check: PRCheck): HTMLLIElement => {
   return item;
 };
 
-// Checks are read after the diff draws, so a slow CI host never holds the tab.
+// Checks load on their own, after the tab draws, so a slow CI host never holds it.
+const readChecks = async (tab: Tab): Promise<readonly PRCheck[] | string> => {
+  try {
+    const res = await fetchSignedIn(`${pullRequestPath(tab.runId, tab.entry.repo)}/checks`);
+    if (!res.ok) return await res.text();
+    return ((await res.json()) as { checks: readonly PRCheck[] }).checks;
+  } catch (error) {
+    return String(error);
+  }
+};
+
 const loadChecks = async (tab: Tab, sum: HTMLElement, list: HTMLElement): Promise<void> => {
-  const res = await fetchSignedIn(`${pullRequestPath(tab.runId, tab.entry.repo)}/checks`);
-  if (!res.ok) {
-    sum.textContent = `CI checks could not be read: ${await res.text()}`;
+  const checks = await readChecks(tab);
+  if (typeof checks === "string") {
+    sum.textContent = `CI checks could not be read: ${checks}`;
     return;
   }
-  const { checks } = (await res.json()) as { checks: readonly PRCheck[] };
   sum.textContent = checks.length === 0 ? "No CI checks" : summarizeChecks(checks);
   list.replaceChildren(...checks.map(checkItem));
 };

@@ -6532,4 +6532,17 @@ describe("posting on the PR tab in a browser", () => {
     );
     expect(await status.locator(".pr-state").textContent()).toBe("Open");
   }, 30000);
+
+  test("CI checks that cannot be fetched say so instead of reading for good", async () => {
+    seedGitHub();
+    await page.route("**/pull-requests/alpha/checks", (route) => route.abort());
+    try {
+      await openTab();
+      const sum = page.locator(".pr-checks-sum");
+      await sum.filter({ hasText: "could not be read" }).waitFor();
+      expect(await sum.textContent()).toStartWith("CI checks could not be read: ");
+    } finally {
+      await page.unroute("**/pull-requests/alpha/checks");
+    }
+  }, 30000);
 });
