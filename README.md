@@ -327,7 +327,7 @@ Use `replace` only in a workflow that does no coding, such as one that plans a t
 
 **When the file is read.** Once, when the run starts. Yok saves the text with the run and uses that copy each time it starts the agent again, for example on `yok resume`, so editing or deleting the file mid-run changes nothing in that run.
 
-**What stops a run from starting.** `yok run` names the file and records no run when the file is missing, unreadable, empty, or too long, and refuses a `text` that is empty or too long the same way. The limit is 8000 bytes. It is set so a start launches on a typical machine: for Claude, Pi, and Codex with `append`, the text shares one tmux command of about 16 KB with the run's inputs, environment variables and hooks. When those are large, a file below the limit can still fail to start with `command too long`.
+**What stops a run from starting.** `yok run` names the file and records no run when the file is missing, unreadable, empty, or too long, and refuses a `text` that is empty or too long the same way. The limit is 8000 bytes, shared with the run's `mcpServers` when it has some. It is set so a start launches on a typical machine: for Claude, Pi, and Codex with `append`, the text shares one tmux command of about 16 KB with the run's inputs, environment variables and hooks. When those are large, a file below the limit can still fail to start with `command too long`.
 
 What yok passes to each agent:
 
@@ -338,6 +338,63 @@ What yok passes to each agent:
 | Pi | `--append-system-prompt` | `--system-prompt` |
 
 With `replace` on Codex, only Codex's built-in instructions go: `AGENTS.md`, skills and hooks still load. We checked this on Codex 0.172.0.
+
+### Give the agent MCP servers
+
+The `mcpServers` setting lists the MCP servers once, and yok gives them to whichever agent the run launches: Claude Code, Codex or Pi. The servers each agent finds in its own project or user files still load beside them.
+
+```yaml
+# in my-flow.yaml, or in orchestrate.config.yaml for every workflow
+mcpServers:
+  linear:
+    url: https://mcp.linear.app/mcp
+    tokenEnv: LINEAR_TOKEN
+  mytool:
+    command: npx
+    args: ["-y", "my-mcp-server"]
+    env: [MYTOOL_KEY]
+```
+
+- A server is either HTTP, with a `url` and an optional `tokenEnv`, or stdio, with a `command` and optional `args` and `env`. It is never both, and any other key is refused.
+- A name holds only letters, digits, `_` and `-`.
+- `tokenEnv` and `env` hold the **names** of environment variables, never their values. The agent sends `tokenEnv`'s value as a bearer token, and starts a stdio server with each `env` variable set.
+
+**Where the values go.** Put the values in `.env`, or in the workflow's or config's `env` or `envFile`, as for any variable a run needs:
+
+```sh
+# .env, which stays out of git
+LINEAR_TOKEN=lin_api_...
+MYTOOL_KEY=...
+```
+
+Yok saves only the names with the run, so no value is written to `yok.db`, the run's events or yok's logs. Each time it starts the agent, the agent reads the values from its own environment, which gets them, like every variable a run has, through the `tmux -e` that starts the agent's pane.
+
+**Which entry wins.** The config's servers and the workflow's are joined by name. When both have a server of the same name, the workflow's entry replaces the config's whole: no field of the config's entry is kept. When a workflow includes another, only the outer workflow's servers count.
+
+**When the list is read.** Once, when the run starts. Yok saves the list with the run and uses it for every later launch: `yok resume`, `yok retry`, a context step and a model switch. Editing the config or workflow mid-run changes nothing in that run.
+
+**What stops a run from starting.** A variable that a server names and the run's environment leaves unset or empty. `yok run` then records no run and names the server and the variable:
+
+```
+BLOCKED mcp-servers
+mcp-servers: linear needs LINEAR_TOKEN, which is not set
+```
+
+`yok doctor` shows the same `mcp-servers` row. The list also shares the system prompt's 8000 bytes, since both travel in the one tmux command that starts the agent: the list counts as its JSON, and a list longer than what the system prompt leaves is refused, naming both sizes.
+
+**Servers that sign in through a browser (OAuth).** Yok does not sign in for you. Sign in once by hand in the agent: `/mcp` in Claude Code, `codex mcp login NAME`, or `pi mcp login NAME`.
+
+What yok passes to each agent, and what happens when the agent's own files have a server of the same name:
+
+| Agent | What yok passes | A server of the same name in the agent's own files |
+|---|---|---|
+| Claude Code | `--mcp-config=JSON`, its variables written `${NAME}` for Claude to fill in. No `--strict-mcp-config`, so `.mcp.json` and your own servers still load. | Yok's entry wins over the project's `.mcp.json`. We checked this on Claude Code 2.1.358; we did not try a server in your user settings. |
+| Codex | One `-c mcp_servers.NAME={…}` per server: `url` and `bearer_token_env_var`, or `command`, `args` and `env_vars`. | Codex merges the two key by key. Yok's keys win; a key yok never sets, such as `cwd`, stays from the file. When one is HTTP and the other stdio, Codex refuses to start. We checked this on Codex 0.172.0. |
+| Pi | The list in `YOK_MCP_SERVERS`, which yok's Pi extension registers with `pi.registerMcpServer`, tools `direct`. Yok also turns on Pi's built-in MCP extension, which its `--no-extensions` would turn off, so a run with servers also loads your `mcp.json`. | The server in `mcp.json` wins. We checked this on Pi 1.11.0. |
+
+Pi has had `registerMcpServer` since 0.99.0, older than the Pi 1.4.0 yok needs, so any Pi `yok doctor` accepts can run these servers.
+
+Not supported: SSE servers, and lists of the tools a server may offer.
 
 ### Run without the notifier
 

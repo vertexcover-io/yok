@@ -22,7 +22,7 @@ nodes:
       task: "{{ nodes.ticket-fetcher.output.task }}"
 ```
 
-Top-level keys: `name`, `inputs` (each with a type, `required`, and `default`), `doctor` (extra checks `yok run` makes before starting), `nodes`, and optionally `tiers`, `subscribers`, `notifier`, `samskara`, `env`, `envFile`, `systemPrompt` (see [Config](#config); here it can also be `none`), and `trigger` (see [Trigger](#trigger)). A workflow's copy is frozen into `.yok/RUN_NAME/workflow.yaml` at init.
+Top-level keys: `name`, `inputs` (each with a type, `required`, and `default`), `doctor` (extra checks `yok run` makes before starting), `nodes`, and optionally `tiers`, `subscribers`, `notifier`, `samskara`, `env`, `envFile`, `systemPrompt` (see [Config](#config); here it can also be `none`), `mcpServers` (see [Config](#config)), and `trigger` (see [Trigger](#trigger)). A workflow's copy is frozen into `.yok/RUN_NAME/workflow.yaml` at init.
 
 `yok verify workflows/task.yaml` compiles a workflow and prints the first error, so you can check a change without starting a run.
 
@@ -150,10 +150,11 @@ extensions:
 | `eventHandlers` | project functions that fold an event into `state.custom` |
 | `env`, `envFile` | variables every session starts with |
 | `systemPrompt` | `{ mode: append\|replace, file }` or `{ mode, text }`: your text, added to the agent's built-in system prompt or put in its place. The default for every workflow; a workflow's own `systemPrompt` wins whole, and `none` there skips it. Prefer `append`: `replace` here strips the built-in rules, safety rules included, from coding workflows too. See [Change the agent's system prompt](../../README.md#change-the-agents-system-prompt) |
+| `mcpServers` | `NAME: { url, tokenEnv }` or `NAME: { command, args, env }`: the MCP servers every run gives its agent, Claude, Codex or Pi. `tokenEnv` and `env` name variables; their values go in `.env`. A workflow's servers are joined by name over these, its entry winning a clash whole. See [Give the agent MCP servers](../../README.md#give-the-agent-mcp-servers) |
 | `notifier` | `{ enabled, type: slack }` |
 | `samskara` | `{ enabled }`: upload each completed node's artifact files, or the subfolder of `artifacts/` they sit in, to the run's Claude session in samskara |
 
-Init freezes which config file a run uses into the run's state, so a run keeps its settings even if you edit the file mid-run. A `systemPrompt` file is read once, when the run starts, and its text is saved with the run.
+Init freezes which config file a run uses into the run's state, so a run keeps its settings even if you edit the file mid-run. A `systemPrompt` file is read once, when the run starts, and its text is saved with the run; so is the joined `mcpServers` list.
 
 ## Tier
 
