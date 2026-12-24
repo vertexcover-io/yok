@@ -6549,17 +6549,21 @@ describe("posting on the PR tab in a browser", () => {
   test.each([
     ["a closed", { state: "CLOSED" }],
     ["a closed draft", { state: "CLOSED", isDraft: true }],
-  ])("%s pull request is badged Closed, says it closed without merging, and has no merge buttons", async (_label, pr) => {
-    seedGitHub([], [], [], { pr });
-    await openTab();
-    const status = page.locator(".pr-status");
-    await status.waitFor();
+  ])(
+    "%s pull request is badged Closed, says it closed without merging, and has no merge buttons",
+    async (_label, pr) => {
+      seedGitHub([], [], [], { pr });
+      await openTab();
+      const status = page.locator(".pr-status");
+      await status.waitFor();
 
-    expect(await status.locator(".pr-state").getAttribute("data-state")).toBe("closed");
-    expect(await status.locator(".pr-state").textContent()).toBe("Closed");
-    expect(await status.locator(".pr-outcome").textContent()).toBe("Closed without merging");
-    expect(await status.locator(".pr-merge").count()).toBe(0);
-  }, 30000);
+      expect(await status.locator(".pr-state").getAttribute("data-state")).toBe("closed");
+      expect(await status.locator(".pr-state").textContent()).toBe("Closed");
+      expect(await status.locator(".pr-outcome").textContent()).toBe("Closed without merging");
+      expect(await status.locator(".pr-merge").count()).toBe(0);
+    },
+    30000,
+  );
 
   test("an open draft pull request is badged Draft and says it cannot be merged until it is ready", async () => {
     seedGitHub([], [], [], { pr: { isDraft: true } });

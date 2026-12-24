@@ -1106,7 +1106,12 @@ describe("GitHub checks and merge", () => {
   test("checks links only to https pages, so a hostile javascript: target never reaches the page", async () => {
     const { host } = await openGh([
       run({ detailsUrl: "javascript:alert(document.cookie)" }),
-      { __typename: "StatusContext", context: "ci/x", state: "SUCCESS", targetUrl: "http://ci.x/1" },
+      {
+        __typename: "StatusContext",
+        context: "ci/x",
+        state: "SUCCESS",
+        targetUrl: "http://ci.x/1",
+      },
     ]);
 
     const checks = await host.checks("7");
@@ -1134,7 +1139,11 @@ describe("GitHub checks and merge", () => {
       ok: true,
       value: [
         { name: "CI / test", state: "passed", url: "https://github.com/o/r/runs/9" },
-        { name: "Nightly / test", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        {
+          name: "Nightly / test",
+          state: "failed",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+        },
       ],
     });
   });
