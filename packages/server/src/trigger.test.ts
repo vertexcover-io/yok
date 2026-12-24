@@ -610,6 +610,81 @@ describe("tick with a run-end block", () => {
   );
 });
 
+describe("tick with an audit-weekly trigger", () => {
+  const weeklyAt = async (
+    env: Awaited<ReturnType<typeof setup>>,
+    audit: string,
+    nextFireAt = "2026-10-23T02:00:00.000Z",
+  ): Promise<Trigger> => {
+    const saved = await env.store.save({
+      kind: "audit-weekly",
+      name: "weekly",
+      project: "web",
+      audit,
+      workflows: ["task"],
+      cron: "0 2 * * 6",
+      timezone: "UTC",
+      nextFireAt,
+    });
+    if (!saved.ok) throw new Error(`clashes with ${saved.error.name}`);
+    return saved.value;
+  };
+  const auditRuns = async (env: Awaited<ReturnType<typeof setup>>) =>
+    (await env.storage.runs.listRuns()).filter((run) => run.source === "audit");
+
+  test(
+    "SC9917: a due slot starts one weekly audit of the 7 days before it and logs it started; a second tick starts nothing",
+    async () => {
+      const env = await setup();
+      const trigger = await weeklyAt(env, "weekly");
+
+      await tick(env.deps("2026-10-23T02:00:10.000Z"));
+      await tick(env.deps("2026-10-23T02:00:20.000Z"));
+
+      const [audit, ...others] = await auditRuns(env);
+      expect(others).toEqual([]);
+      expect(audit?.inputs).toMatchObject({
+        periodStart: "2026-10-16T02:00:00.000Z",
+        periodEnd: "2026-10-23T02:00:00.000Z",
+      });
+      expect(await env.store.readFires(trigger.id, 20)).toEqual([
+        expect.objectContaining({
+          slot: "2026-10-23T02:00:00.000Z",
+          status: "started",
+          runId: audit?.id,
+          runName: expect.stringMatching(/^weekly-week-/),
+        }),
+      ]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9917: an audit file that lost its trigger block logs failed with why, and the next trigger of the tick still fires",
+    async () => {
+      const env = await setup();
+      mkdirSync(join(env.cwd, "audits"));
+      const file = join(env.cwd, "audits", "mine.yaml");
+      writeFileSync(file, "name: mine\ntype: weekly\nworkflows: [task]\nfixFor: [duration]\n");
+      const trigger = await weeklyAt(env, file, "2026-10-23T09:00:00.000Z");
+
+      await tick(env.deps("2026-10-23T09:00:10.000Z"));
+
+      expect(await auditRuns(env)).toEqual([]);
+      expect(await env.store.readFires(trigger.id, 20)).toEqual([
+        expect.objectContaining({
+          status: "failed",
+          reason: expect.stringContaining("has no trigger block any more"),
+        }),
+      ]);
+      expect(await env.store.readFires(env.trigger.id, 20)).toEqual([
+        expect.objectContaining({ status: "started" }),
+      ]);
+    },
+    TIMEOUT_MS,
+  );
+});
+
 describe("scheduler", () => {
   test(
     "a manual fire sent while the scheduler's first tick fires the same trigger waits its turn and logs skipped",
@@ -933,6 +1008,43 @@ describe("/triggers routes", () => {
         name: "nightly",
         audit: join(cwd, "audits", "mine.yaml"),
       });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9916: add of yok's weekly audit stores an audit-weekly trigger with its cron, zone and next Saturday 02:00; a weekly file with no trigger is 400",
+    async () => {
+      const { cwd, call } = await appFor();
+
+      const res = await call("POST", "/triggers", { project: "web", workflow: "weekly" });
+
+      expect(res.status).toBe(201);
+      const { trigger } = (await res.json()) as { trigger: Trigger };
+      expect(trigger).toMatchObject({
+        kind: "audit-weekly",
+        name: "weekly",
+        audit: "weekly",
+        cron: "0 2 * * 6",
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
+      const next = new Date(trigger.kind === "audit-weekly" ? trigger.nextFireAt : "");
+      expect(next.getTime()).toBeGreaterThan(Date.now());
+      expect([next.getDay(), next.getHours(), next.getMinutes()]).toEqual([6, 2, 0]);
+      const listed = await call("GET", "/triggers");
+      expect(await listed.text()).toContain("audit-weekly");
+
+      mkdirSync(join(cwd, "audits"));
+      writeFileSync(
+        join(cwd, "audits", "mine.yaml"),
+        "name: mine\ntype: weekly\nworkflows: [task]\nfixFor: [duration]\n",
+      );
+      const bare = await call("POST", "/triggers", {
+        project: "web",
+        workflow: "audits/mine.yaml",
+      });
+      expect(bare.status).toBe(400);
+      expect(await bare.text()).toContain("nothing would start it");
     },
     TIMEOUT_MS,
   );

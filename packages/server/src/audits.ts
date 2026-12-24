@@ -21,7 +21,7 @@ import {
   runDirOf,
   type WorkflowRun,
 } from "@yok/sdk";
-import type { AuditCronTrigger, Fire, RunEndTrigger } from "@yok/sdk/internal";
+import type { AuditCronTrigger, AuditWeeklyTrigger, Fire, RunEndTrigger } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
 import { ListFixesQuerySchema, type StartAuditBody, StartAuditBodySchema } from "./protocol.ts";
@@ -521,5 +521,44 @@ export const fireAuditCron = async (
     { trigger: trigger.name, project: trigger.project, ...fire },
     `audit-cron ${fire.status}`,
   );
+  return fire;
+};
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+// One slot of an audit-weekly trigger: one weekly audit of the 7 days before the slot, and one
+// fire saying how its start went.
+export const fireAuditWeekly = async (
+  trigger: AuditWeeklyTrigger,
+  slot: Date,
+  deps: TriggerDeps,
+): Promise<Fire> => {
+  const log = deps.log.child({ component: "audits", trigger: trigger.name });
+  const project = await deps.storage.projects.find(trigger.project);
+  const period = {
+    start: new Date(slot.getTime() - WEEK_MS).toISOString(),
+    end: slot.toISOString(),
+  };
+  const started =
+    project === undefined
+      ? refused(400, "bad-request", `no project ${trigger.project}`)
+      : await startWeeklyAudit(
+          trigger.audit,
+          { name: trigger.project, path: project.path },
+          period,
+          deps,
+          log,
+          "trigger",
+        ).catch((error: unknown) => refused(502, "agent-failed", String(error)));
+  const fire: Fire = {
+    triggerId: trigger.id,
+    slot: slot.toISOString(),
+    ...(started.ok
+      ? { status: "started" as const, runId: started.value.runId, runName: started.value.name }
+      : { status: "failed" as const, reason: started.error.message }),
+    at: deps.now().toISOString(),
+  };
+  await deps.storage.triggers.appendFire(fire);
+  log.info({ ...fire }, `audit-weekly ${fire.status}`);
   return fire;
 };

@@ -52,6 +52,16 @@ const AUDIT_CRON: Trigger = {
   createdAt: AT,
 };
 
+const AUDIT_WEEKLY: Trigger = {
+  ...AUDIT_CRON,
+  kind: "audit-weekly",
+  name: "weekly",
+  audit: "weekly",
+  cron: "0 2 * * 6",
+  timezone: "UTC",
+  nextFireAt: "2026-10-24T02:00:00.000Z",
+};
+
 const CRON_FIRE: Fire = {
   triggerId: CRON.id,
   slot: "2026-10-23T09:00:00.000Z",
@@ -100,6 +110,19 @@ describe("trigger lines", () => {
     expect(triggerTable([listed], NOW).rows).toEqual([
       ["review", "web", when, "10-24 18:00", "never"],
     ]);
+  });
+
+  test("SC9918: an audit-weekly trigger reads its cron and zone, the failed rows it fixes and its next fire", () => {
+    const when = "0 2 * * 6 (UTC): the failed rows of task runs in the 7 days before each slot";
+    expect(describeSchedule(AUDIT_WEEKLY)).toBe(
+      `weekly in web: ${when}, next fire 2026-10-24T02:00:00.000Z`,
+    );
+    expect(scheduleLine(AUDIT_WEEKLY)).toBe(
+      "*weekly* in *web*: `0 2 * * 6` (UTC), the failed rows of task runs in the 7 days before each slot, next fire 10-24 02:00 UTC",
+    );
+    expect(describeTrigger({ ...AUDIT_WEEKLY, lastFire: null }, NOW)).toBe(
+      `weekly  web  ${when}  next 2026-10-24T02:00:00.000Z  never fired`,
+    );
   });
 
   test("SC9733: a run-end fire names the run it audited in place of a slot", () => {

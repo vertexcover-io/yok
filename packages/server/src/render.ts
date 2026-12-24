@@ -187,6 +187,9 @@ export const describeFire = (fire: Fire, now: Date): string => {
 const describeAuditedRuns = (workflows: readonly string[]): string =>
   `each run of ${workflows.join(", ")} that ended that day or the day before`;
 
+const describeAuditedWeek = (workflows: readonly string[]): string =>
+  `the failed rows of ${workflows.join(", ")} runs in the 7 days before each slot`;
+
 // When the trigger fires: its cron and zone, or the runs it audits.
 const describeWhen = (trigger: Trigger): string => {
   switch (trigger.kind) {
@@ -194,6 +197,8 @@ const describeWhen = (trigger: Trigger): string => {
       return `${trigger.cron} (${trigger.timezone})`;
     case "audit-cron":
       return `${trigger.cron} (${trigger.timezone}): ${describeAuditedRuns(trigger.workflows)}`;
+    case "audit-weekly":
+      return `${trigger.cron} (${trigger.timezone}): ${describeAuditedWeek(trigger.workflows)}`;
     case "run-end":
       return `when a run of ${trigger.workflows.join(", ")} passes or fails`;
   }
@@ -216,12 +221,23 @@ export const describeTrigger = (t: ListedTrigger, now: Date): string => {
   return `${t.name}  ${t.project}  ${describeWhen(t)}${next}  ${last}`;
 };
 
+// What a scheduled audit trigger audits, after its cron and zone; nothing for a workflow's.
+const describeAudited = (trigger: Exclude<Trigger, { kind: "run-end" }>): string => {
+  switch (trigger.kind) {
+    case "cron":
+      return "";
+    case "audit-cron":
+      return `, ${describeAuditedRuns(trigger.workflows)}`;
+    case "audit-weekly":
+      return `, ${describeAuditedWeek(trigger.workflows)}`;
+  }
+};
+
 export const scheduleLine = (trigger: Trigger): string => {
   const head = `*${trigger.name}* in *${trigger.project}*`;
   if (trigger.kind === "run-end") return `${head}: ${describeWhen(trigger)}`;
   const { cron, timezone, nextFireAt } = trigger;
-  const audited =
-    trigger.kind === "audit-cron" ? `, ${describeAuditedRuns(trigger.workflows)}` : "";
+  const audited = describeAudited(trigger);
   return `${head}: \`${cron}\` (${timezone})${audited}, next fire ${shortTime(nextFireAt)} UTC`;
 };
 

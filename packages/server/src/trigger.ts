@@ -9,12 +9,20 @@ import {
 } from "@yok/core";
 import type { ILogger, IPullRequests, Result } from "@yok/sdk";
 import { SlugSchema } from "@yok/sdk";
-import type { CronTrigger, Fire, ScheduledTrigger, Trigger, TriggerDraft } from "@yok/sdk/internal";
+import type {
+  AuditCronTrigger,
+  AuditWeeklyTrigger,
+  CronTrigger,
+  Fire,
+  ScheduledTrigger,
+  Trigger,
+  TriggerDraft,
+} from "@yok/sdk/internal";
 import { Cron } from "croner";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
-import { fireAuditCron, fireRunEndTriggers } from "./audits.ts";
+import { fireAuditCron, fireAuditWeekly, fireRunEndTriggers } from "./audits.ts";
 import { isRunGoing } from "./delivery.ts";
 import { pickProject } from "./projects.ts";
 import {
@@ -193,6 +201,15 @@ export const fireTrigger = async (
   return recordFire(trigger, slot, outcome, deps);
 };
 
+const fireAudit = (
+  trigger: AuditCronTrigger | AuditWeeklyTrigger,
+  slot: Date,
+  deps: TriggerDeps,
+): Promise<Fire> =>
+  trigger.kind === "audit-weekly"
+    ? fireAuditWeekly(trigger, slot, deps)
+    : fireAuditCron(trigger, slot, deps);
+
 // The run-end trigger and run pairs the tick has decided since this server started.
 const decidedRuns = new Set<string>();
 
@@ -219,8 +236,8 @@ export const tick = async (deps: TriggerDeps): Promise<void> => {
     }
     if (trigger.kind === "cron") await fireTrigger(trigger, due.slot, deps);
     else {
-      await fireAuditCron(trigger, due.slot, deps).catch((error: unknown) =>
-        deps.log.error({ err: error, trigger: trigger.name }, "audit-cron trigger failed"),
+      await fireAudit(trigger, due.slot, deps).catch((error: unknown) =>
+        deps.log.error({ err: error, trigger: trigger.name }, `${trigger.kind} trigger failed`),
       );
     }
   }
@@ -308,7 +325,7 @@ const addAuditTrigger = async (
   const loaded = await loadAudit(ref, root, pluginRoot());
   if (!loaded.ok) return errorResponse(c, 400, "bad-request", loaded.error);
   const { name, audit } = loaded.value;
-  if (audit.type !== "per-run" || audit.trigger === undefined) {
+  if (audit.trigger === undefined) {
     const message = `audit ${name} has no trigger: { on: run-end } or { cron }, so nothing would start it`;
     return errorResponse(c, 400, "bad-request", message);
   }
@@ -339,7 +356,9 @@ const addAuditTrigger = async (
       `audit ${name}: cron "${schedule.cron}": ${next.message}`,
     );
   }
-  return saveDraft(c, deps, root, { kind: "audit-cron", ...target, ...schedule, nextFireAt: next });
+  // a weekly audit runs once per slot; a per-run one audits each run that ended near it
+  const kind = audit.type === "weekly" ? "audit-weekly" : "audit-cron";
+  return saveDraft(c, deps, root, { kind, ...target, ...schedule, nextFireAt: next });
 };
 
 const addTrigger = async (
@@ -427,7 +446,7 @@ export const triggerRoutes = (deps: TriggerRouteDeps) =>
       const fire = await inTurn(() =>
         trigger.kind === "cron"
           ? fireTrigger(trigger, new Date(), fireDeps)
-          : fireAuditCron(trigger, new Date(), fireDeps),
+          : fireAudit(trigger, new Date(), fireDeps),
       );
       return c.json({ fire }, 200);
     })

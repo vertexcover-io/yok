@@ -144,6 +144,7 @@ export {
 export { callMode, runMode } from "./subscribers.ts";
 export {
   type AuditCronTrigger,
+  type AuditWeeklyTrigger,
   type CronTrigger,
   CronTriggerSchema,
   type Fire,

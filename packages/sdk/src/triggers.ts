@@ -53,21 +53,32 @@ const AuditCronTriggerSchema = z.strictObject({
   kind: z.literal("audit-cron"),
 });
 
+// At each slot, starts its weekly audit once, for the 7 days before the slot.
+const AuditWeeklyTriggerSchema = z.strictObject({
+  ...idFields,
+  ...auditFields,
+  ...timingFields,
+  kind: z.literal("audit-weekly"),
+});
+
 export const TriggerSchema = z.discriminatedUnion("kind", [
   CronTriggerSchema,
   RunEndTriggerSchema,
   AuditCronTriggerSchema,
+  AuditWeeklyTriggerSchema,
 ]);
 export type Trigger = z.infer<typeof TriggerSchema>;
 export type CronTrigger = z.infer<typeof CronTriggerSchema>;
 export type RunEndTrigger = z.infer<typeof RunEndTriggerSchema>;
 export type AuditCronTrigger = z.infer<typeof AuditCronTriggerSchema>;
 // A trigger that fires at cron slots: a workflow's, or an audit's.
-export type ScheduledTrigger = CronTrigger | AuditCronTrigger;
+export type AuditWeeklyTrigger = z.infer<typeof AuditWeeklyTriggerSchema>;
+export type ScheduledTrigger = CronTrigger | AuditCronTrigger | AuditWeeklyTrigger;
 export type TriggerDraft =
   | Omit<CronTrigger, "id" | "createdAt">
   | Omit<RunEndTrigger, "id" | "createdAt">
-  | Omit<AuditCronTrigger, "id" | "createdAt">;
+  | Omit<AuditCronTrigger, "id" | "createdAt">
+  | Omit<AuditWeeklyTrigger, "id" | "createdAt">;
 
 export const FireSchema = z.strictObject({
   triggerId: SlugSchema,
