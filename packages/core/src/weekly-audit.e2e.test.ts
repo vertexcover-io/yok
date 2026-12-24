@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { FixRowSchema, JsonObjectSchema } from "@yok/sdk";
-import { withStorage } from "@yok/sdk/internal";
+import { FixRowSchema, JsonObjectSchema, type SavedPolicies } from "@yok/sdk";
+import { type AuditRun, withStorage } from "@yok/sdk/internal";
 import * as z from "zod";
 import { auditRunName, loadWeeklyAudit, writeAuditWorkflow } from "./audits.ts";
 import {
@@ -235,6 +235,14 @@ const proposal = (metric: string, rows: readonly string[], file: string, problem
   },
 });
 
+const AUDITED = {
+  project: "repo",
+  audit: "standard",
+  forRun: "r-t1",
+  periodStart: "2026-12-10T00:00:00.000Z",
+  periodEnd: "2026-12-20T10:00:00.000Z",
+};
+
 // A temp home and repo with one audited task run whose failed rows are a code-review miss, a slow
 // code-review step and a slow qa step.
 const seedWeekly = async () => {
@@ -247,14 +255,7 @@ const seedWeekly = async () => {
   write(repo, "audits/weekly-one.yaml", WEEKLY_ONE);
   await seedRuns(home, [savedRun(repo, { id: "r-a1", workflow: "task" })]);
   const rowIds = await withStorage(home, async (storage) => {
-    const row = await storage.audits.start({
-      runId: "r-a1",
-      project: "repo",
-      audit: "standard",
-      forRun: "r-t1",
-      periodStart: "2026-12-10T00:00:00.000Z",
-      periodEnd: "2026-12-20T10:00:00.000Z",
-    });
+    const row = await storage.audits.start({ runId: "r-a1", ...AUDITED });
     await storage.audits.saveMetrics(row.id, [
       failed("review-misses", "task", "code-review"),
       failed("duration", "task", "code-review"),
@@ -275,7 +276,7 @@ const seedWeekly = async () => {
 type Seeded = Awaited<ReturnType<typeof seedWeekly>>;
 
 // What the agent running a step answers with: done's flags for the step's node and input.
-type Answer = (nodeId: string, input: unknown) => readonly string[];
+type Answer = (nodeId: string, input: unknown) => readonly string[] | Promise<readonly string[]>;
 
 // The fix step's answer to its input file: one proposal for its rows, to FILE.
 const propose = (
@@ -295,7 +296,7 @@ const readFixInput = (input: unknown) =>
 // and merge are executed, every agent step is answered by ANSWER. Returns the nodes handed to an agent.
 const driveWeekly = async (
   { repo, home, env }: Seeded,
-  run: { runId: string; hour: number },
+  run: { runId: string; hour: number; policies?: SavedPolicies },
   answer: Answer,
 ) => {
   const loaded = await loadWeeklyAudit("audits/weekly-one.yaml", repo, YOK_ROOT);
@@ -316,6 +317,7 @@ const driveWeekly = async (
       workflowPath,
       inputs: JsonObjectSchema.parse(built.input),
       source: "audit",
+      ...(run.policies === undefined ? {} : { policies: run.policies }),
     }),
   ]);
   expect(orchestrate(repo, home, ["init", name, "--run-id", run.runId], env).stderr).toBe("");
@@ -340,7 +342,7 @@ const driveWeekly = async (
         ...flags,
         "--summary",
         "Answered.",
-        ...answer(nodeId, step.input),
+        ...(await answer(nodeId, step.input)),
       ];
       orchestrate(repo, home, done, env);
     }
@@ -445,20 +447,72 @@ test("SC9911: when the merge agent fails, the grouped rows are saved unmerged as
   expect(byProblem["slow review"]?.details.solution?.diff).toContain("+slow review");
 }, 180_000);
 
-test("a weekly audit run whose failed rows include a stage the workflow no longer has ends partial, with the other rows' fixes saved", async () => {
-  const seeded = await seedWeekly();
-  await withStorage(seeded.home, async (storage) => {
-    const audited = await storage.audits.findByRun("r-a1");
-    await storage.audits.saveMetrics(audited?.id ?? "", [failed("duration", "task", "gone")]);
-  });
-  const answer: Answer = (nodeId, input) =>
-    nodeId === MERGE_FIXES ? mergeGroup(input) : answerFixSteps(nodeId, input);
-  await driveWeekly(seeded, { runId: "r-week1", hour: 2 }, answer);
+const answerAll: Answer = (nodeId, input) =>
+  nodeId === MERGE_FIXES ? mergeGroup(input) : answerFixSteps(nodeId, input);
+const failQa: Answer = (nodeId, input) =>
+  nodeId === "fix_task_qa_audit-fixes" ? ["--error", "qa broke"] : answerAll(nodeId, input);
 
-  const { fixes, audit } = await withStorage(seeded.home, async (storage) => ({
-    fixes: await storage.audits.listFixes({ project: "repo" }),
-    audit: await storage.audits.findByRun("r-week1"),
-  }));
-  expect(audit?.status).toBe("partial");
-  expect(fixes).toHaveLength(3);
-}, 180_000);
+test.each<{
+  name: string;
+  arrange?: (seeded: Seeded) => Promise<void>;
+  answer: (seeded: Seeded) => Answer;
+  policies?: SavedPolicies;
+  status: AuditRun["status"];
+  problems: readonly string[];
+}>([
+  {
+    name: "a row whose stage the workflow no longer has ends it partial, with the other rows' fixes saved",
+    arrange: ({ home }) =>
+      withStorage(home, async (storage) => {
+        const audited = await storage.audits.findByRun("r-a1");
+        await storage.audits.saveMetrics(audited?.id ?? "", [failed("duration", "task", "gone")]);
+      }),
+    answer: () => answerAll,
+    status: "partial",
+    problems: ["merged", "merged", "slow qa"],
+  },
+  {
+    name: "a failed fix step ends it partial, with the other steps' fixes saved",
+    answer: () => failQa,
+    status: "partial",
+    problems: ["merged", "merged"],
+  },
+  {
+    name: "a fix step's error with interaction off fails the run and the audit, with the other steps' fixes saved",
+    answer: () => failQa,
+    policies: { values: { interaction: false, learning: true }, sources: { interaction: "cli" } },
+    status: "failed",
+    problems: ["reviewer misses", "slow review"],
+  },
+  {
+    name: "a save that throws, its rows gone since collect, ends it failed with no fix saved",
+    // the audited run is audited again while the weekly audit runs, which deletes its rows
+    answer: (seeded) => async (nodeId, input) => {
+      if (nodeId === MERGE_FIXES) {
+        await seedRuns(seeded.home, [savedRun(seeded.repo, { id: "r-a2", workflow: "task" })]);
+        await withStorage(seeded.home, (storage) =>
+          storage.audits.start({ runId: "r-a2", ...AUDITED }),
+        );
+      }
+      return answerAll(nodeId, input);
+    },
+    status: "failed",
+    problems: [],
+  },
+])(
+  "a weekly audit run's end: $name",
+  async ({ arrange, answer, policies, status, problems }) => {
+    const seeded = await seedWeekly();
+    await arrange?.(seeded);
+    const run = { runId: "r-week1", hour: 2, ...(policies === undefined ? {} : { policies }) };
+    await driveWeekly(seeded, run, answer(seeded));
+
+    const { fixes, audit } = await withStorage(seeded.home, async (storage) => ({
+      fixes: await storage.audits.listFixes({ project: "repo" }),
+      audit: await storage.audits.findByRun("r-week1"),
+    }));
+    expect(audit?.status).toBe(status);
+    expect(fixes.map((fix) => fix.details.problem).toSorted()).toEqual([...problems]);
+  },
+  180_000,
+);
