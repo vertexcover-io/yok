@@ -22,6 +22,7 @@ import {
   SUBSCRIBER_TIMEOUT_S,
   type Subscriber,
   type SubscriberRefs,
+  type WeeklyAudit,
   type WorkflowRun,
 } from "@yok/sdk";
 import {
@@ -32,15 +33,37 @@ import {
   judgeValue,
   MetricsFileSchema,
   useStorage,
+  WeeklyAuditInputSchema,
 } from "@yok/sdk/internal";
 import { parse } from "yaml";
 import * as z from "zod";
-import { isWorkflowFile, projectWorkflowsDir } from "./stage.ts";
+import { isWorkflowFile, projectWorkflowsDir, readStage } from "./stage.ts";
+import { recordWeeklyEvent } from "./weekly-audit.ts";
 
 export type LoadedAudit = Readonly<{
   name: string;
   audit: Audit;
   metrics: readonly Metric[];
+}>;
+
+// Who fixes one stage's rows: the fix stage fixStages names, and the metrics it handles there.
+export type Fixer = Readonly<{
+  stage: string;
+  name: string;
+  dir: string;
+  handles: readonly string[];
+}>;
+
+export type LoadedWeeklyAudit = Readonly<{
+  name: string;
+  audit: WeeklyAudit;
+  // the fixFor metrics, resolved
+  metrics: readonly Metric[];
+  fixers: readonly Fixer[];
+  // each audited workflow's stage names and exec node ids: the stage column of its rows
+  workflowRows: Readonly<Record<string, readonly string[]>>;
+  // the folder of every stage yok and the project have, by its name
+  stageDirs: Readonly<Record<string, string>>;
 }>;
 
 // The name every metric node's output is checked under.
@@ -148,7 +171,30 @@ const listStageRefs = (nodes: unknown): readonly string[] =>
         .flatMap((each) => listStageRefs(each.nodes)),
     ]);
 
-type KnownNames = Readonly<{ workflows: ReadonlySet<string>; stages: ReadonlySet<string> }>;
+// A workflow's stage names and exec node ids through loops and switches: what its rows name.
+const listRowNames = (nodes: unknown): readonly string[] =>
+  z
+    .array(z.looseObject({}))
+    .catch([])
+    .parse(nodes)
+    .flatMap((node) => [
+      ...(typeof node.stage === "string" ? [basename(node.stage)] : []),
+      ...(node.type === "exec" && typeof node.id === "string" ? [node.id] : []),
+      ...listRowNames(node.nodes),
+      ...listRowNames(node.default),
+      ...z
+        .array(z.looseObject({ nodes: z.unknown() }))
+        .catch([])
+        .parse(node.cases)
+        .flatMap((each) => listRowNames(each.nodes)),
+    ]);
+
+type KnownNames = Readonly<{
+  workflows: ReadonlySet<string>;
+  stages: ReadonlySet<string>;
+  rows: Readonly<Record<string, readonly string[]>>;
+  stageDirs: Readonly<Record<string, string>>;
+}>;
 
 // The workflow names a run can carry and the stage names a pass can carry, in yok and the project.
 const listKnownNames = async (projectRoot: string, yokRoot: string): Promise<KnownNames> => {
@@ -159,19 +205,30 @@ const listKnownNames = async (projectRoot: string, yokRoot: string): Promise<Kno
     ...(projectDir === null ? [] : await listYaml(projectDir)),
   ];
   const workflows = await Promise.all(files.map(readYaml));
-  const names = workflows.flatMap((workflow) => {
-    const named = NamedSchema.safeParse(workflow);
-    return named.success ? [named.data.name] : [];
+  const named = workflows.flatMap((workflow) => {
+    const parsed = NamedSchema.safeParse(workflow);
+    return parsed.success ? [parsed.data] : [];
   });
   const skillsDir = join(yokRoot, "skills");
   const skills = existsSync(skillsDir) ? await readdir(skillsDir) : [];
   const yokStages = skills.filter((dir) => existsSync(join(skillsDir, dir, "SKILL.md")));
   // a project stage's pass carries its folder's name
-  const projectStages = workflows
+  const projectRefs = workflows
     .flatMap((workflow) => listStageRefs(z.looseObject({}).catch({}).parse(workflow).nodes))
-    .filter((ref) => ref.includes("/"))
-    .map((ref) => basename(ref));
-  return { workflows: new Set(names), stages: new Set([...yokStages, ...projectStages]) };
+    .filter((ref) => ref.includes("/"));
+  const stageDirs = Object.fromEntries([
+    ...projectRefs.map((ref) => [basename(ref), resolve(projectRoot, ref)]),
+    ...yokStages.map((dir) => [dir, join(skillsDir, dir)]),
+  ]);
+  const rows = Object.fromEntries(
+    named.map((workflow) => [workflow.name, [...new Set(listRowNames(workflow.nodes))]]),
+  );
+  return {
+    workflows: new Set(named.map((workflow) => workflow.name)),
+    stages: new Set(Object.keys(stageDirs)),
+    rows,
+    stageDirs,
+  };
 };
 
 // Why the audit or one of its metrics names something yok and the project lack; null when not.
@@ -220,7 +277,7 @@ const findAuditFile = async (
 };
 
 // True when REF names an audit rather than a workflow: yok's audit by name, or a project file
-// with metrics:. No workflow yok ships shares an audit's name.
+// with metrics: or fixFor:. No workflow yok ships shares an audit's name.
 export const isAuditRef = async (
   ref: string,
   projectRoot: string,
@@ -229,10 +286,13 @@ export const isAuditRef = async (
   if (!isWorkflowFile(ref)) return (await findAuditFile(ref, projectRoot, yokRoot)).ok;
   const path = resolve(projectRoot, ref);
   if (!existsSync(path)) return false;
-  return z.looseObject({ metrics: z.unknown() }).safeParse(await readYaml(path)).success;
+  const yaml = await readYaml(path);
+  return [z.looseObject({ metrics: z.unknown() }), z.looseObject({ fixFor: z.unknown() })].some(
+    (schema) => schema.safeParse(yaml).success,
+  );
 };
 
-type MetricRef = Audit["metrics"][number];
+type MetricRef = Extract<Audit, { type: "per-run" }>["metrics"][number];
 
 const resolveMetric = (
   ref: MetricRef,
@@ -276,9 +336,8 @@ export const loadAudit = async (
   if (!metrics.ok) return metrics;
   // an inline metric's implementation is a path from the root its audit belongs to
   const root = isWorkflowFile(ref) ? projectRoot : yokRoot;
-  const resolved = audit.value.metrics.map((ref) =>
-    resolveMetric(ref, metrics.value, root, yokRoot, name),
-  );
+  const refs = audit.value.type === "per-run" ? audit.value.metrics : audit.value.fixFor;
+  const resolved = refs.map((ref) => resolveMetric(ref, metrics.value, root, yokRoot, name));
   const refused = resolved.find((result) => !result.ok);
   if (refused !== undefined && !refused.ok) return refused;
   const list = resolved.flatMap((result) => (result.ok ? [result.value] : []));
@@ -287,6 +346,78 @@ export const loadAudit = async (
   const missing = list.map(findMissingImplementation).find((reason) => reason !== null);
   if (missing !== undefined && missing !== null) return { ok: false, error: missing };
   return { ok: true, value: { name, audit: audit.value, metrics: list } };
+};
+
+// Why one fixStages entry cannot fix its stage, or the fixer it names.
+const readFixer = async (
+  audit: WeeklyAudit,
+  [stage, ref]: readonly [string, string],
+  known: KnownNames,
+  root: string,
+  yokRoot: string,
+): Promise<Result<Fixer>> => {
+  const where = `audit ${audit.name}: fixStages.${stage}`;
+  if (!known.stages.has(stage)) {
+    return { ok: false, error: `${where} names stage ${stage}, which yok and the project lack` };
+  }
+  const dir = resolveImplementation(ref, root, yokRoot);
+  if (!isStageFolder(dir)) return { ok: false, error: `${where}: ${dir} is not a stage folder` };
+  const read = await readStage(dir);
+  if (!read.ok) return read;
+  const handles = read.value.handles ?? [];
+  if (handles.length === 0) {
+    return {
+      ok: false,
+      error: `${where}: ${read.value.name} declares no handles: [metrics] in its frontmatter`,
+    };
+  }
+  const outside = handles.find((metric) => !audit.fixFor.includes(metric));
+  if (outside !== undefined) {
+    return {
+      ok: false,
+      error: `${where}: ${read.value.name} handles ${outside}, which fixFor does not name`,
+    };
+  }
+  return { ok: true, value: { stage, name: read.value.name, dir, handles } };
+};
+
+const findFixers = async (
+  audit: WeeklyAudit,
+  known: KnownNames,
+  root: string,
+  yokRoot: string,
+): Promise<Result<readonly Fixer[]>> => {
+  const read = await Promise.all(
+    Object.entries(audit.fixStages).map((entry) => readFixer(audit, entry, known, root, yokRoot)),
+  );
+  const refused = read.find((result) => !result.ok);
+  if (refused !== undefined && !refused.ok) return refused;
+  return { ok: true, value: read.flatMap((result) => (result.ok ? [result.value] : [])) };
+};
+
+// A weekly audit with what its builder needs; a per-run audit is refused, saying how to start it.
+export const loadWeeklyAudit = async (
+  ref: string,
+  projectRoot: string,
+  yokRoot: string,
+): Promise<Result<LoadedWeeklyAudit>> => {
+  const loaded = await loadAudit(ref, projectRoot, yokRoot);
+  if (!loaded.ok) return loaded;
+  const { name, audit, metrics } = loaded.value;
+  if (audit.type !== "weekly") {
+    return { ok: false, error: `audit ${name} is per-run; start it with --run RUN` };
+  }
+  const known = await listKnownNames(projectRoot, yokRoot);
+  const root = isWorkflowFile(ref) ? projectRoot : yokRoot;
+  const fixers = await findFixers(audit, known, root, yokRoot);
+  if (!fixers.ok) return fixers;
+  const workflowRows = Object.fromEntries(
+    audit.workflows.map((workflow) => [workflow, known.rows[workflow] ?? []]),
+  );
+  return {
+    ok: true,
+    value: { name, audit, metrics, fixers: fixers.value, workflowRows, stageDirs: known.stageDirs },
+  };
 };
 
 const ENDINGS: Readonly<Record<string, string>> = {
@@ -602,12 +733,14 @@ export const auditRunName = (audit: string, run: string, at: Date): string =>
 export const writeAuditWorkflow = async (
   runDir: string,
   workflow: JsonObject,
-  run: MeasuredRun,
+  run?: MeasuredRun,
 ): Promise<string> => {
   await mkdir(runDir, { recursive: true });
   const path = join(runDir, "workflow.yaml");
   await writeFile(path, `${JSON.stringify(workflow, null, 2)}\n`);
-  await writeFile(measuredRunFile(runDir), `${JSON.stringify(run, null, 2)}\n`);
+  if (run !== undefined) {
+    await writeFile(measuredRunFile(runDir), `${JSON.stringify(run, null, 2)}\n`);
+  }
   return path;
 };
 
@@ -743,6 +876,8 @@ export const recordEvent = async (
   type: string,
   nodeId?: string,
 ) => {
+  const weekly = WeeklyAuditInputSchema.safeParse(state.input);
+  if (weekly.success) return recordWeeklyEvent(storage, state, weekly.data, type, nodeId);
   const input = AuditRunInputSchema.parse(state.input);
   if (type === "workflow.started") return startAuditRow(storage, state, input);
   const audit = await storage.audits.findByRun(state.runId);

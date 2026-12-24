@@ -2,8 +2,11 @@ import { mkdir, rm } from "node:fs/promises";
 import {
   auditRunName,
   buildAuditWorkflow,
+  buildWeeklyWorkflow,
   findNoFit,
   loadAudit,
+  loadWeeklyAudit,
+  type Period,
   pluginRoot,
   readMeasuredRun,
   writeAuditWorkflow,
@@ -11,66 +14,51 @@ import {
 import {
   type ILogger,
   type IPullRequests,
+  type JsonObject,
   JsonObjectSchema,
+  type MeasuredRun,
   type Result,
   runDirOf,
   type WorkflowRun,
 } from "@yok/sdk";
-import type { AuditCronTrigger, Fire, RunEndTrigger } from "@yok/sdk/internal";
+import type { AuditCronTrigger, AuditWeeklyTrigger, Fire, RunEndTrigger } from "@yok/sdk/internal";
 import { Hono } from "hono";
-import { errorResponse, jsonBody, type Vars } from "./api.ts";
-import { StartAuditBodySchema } from "./protocol.ts";
+import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
+import { ListFixesQuerySchema, type StartAuditBody, StartAuditBodySchema } from "./protocol.ts";
 import { type GitDeps, type LaunchError, type RunDeps, refused, startProjectRun } from "./run.ts";
 import type { TriggerDeps } from "./trigger.ts";
 
 export type StartedAudit = Readonly<{ audit: string; runId: string; name: string; view: string }>;
 
-// Builds the audit's workflow for a run that passed or failed, writes it to the audit run's
-// folder and starts it there as an audit run. From a trigger, the audit file must still ask for
-// it, as a cron trigger's workflow is re-read each firing.
-export const startAudit = async (
-  ref: string,
-  measured: WorkflowRun,
+type Launch = Readonly<{
+  project: Readonly<{ name: string; path: string }>;
+  audit: string;
+  name: string;
+  workflow: JsonObject;
+  input: unknown;
+  run?: MeasuredRun;
+}>;
+
+// Writes the audit run's workflow into its own folder and starts it as an audit run; the folder
+// goes again when the start is refused or throws, since the run never stored it.
+const launchAudit = async (
+  launch: Launch,
   deps: RunDeps & GitDeps,
   log: ILogger,
-  from: "api" | "trigger" = "api",
 ): Promise<Result<StartedAudit, LaunchError>> => {
-  const project = await deps.storage.projects.find(measured.project);
-  if (project === undefined) return refused(400, "bad-request", `no project ${measured.project}`);
-  const run = await readMeasuredRun(deps.storage, measured.id);
-  if (!run.ok) return refused(400, "bad-request", run.error);
-  const yokRoot = pluginRoot();
-  const loaded = await loadAudit(ref, project.path, yokRoot);
-  if (!loaded.ok) return refused(400, "bad-request", loaded.error);
-  const audit = loaded.value.name;
-  const { type, workflows, trigger } = loaded.value.audit;
-  if (from === "trigger" && trigger === undefined) {
-    return refused(400, "bad-request", `audit ${audit} has no trigger block any more`);
-  }
-  if (type !== "per-run")
-    return refused(400, "bad-request", `audit ${audit} is ${type}, not per-run`);
-  if (!workflows.includes(run.value.workflow)) {
-    const message = `audit ${audit} measures ${workflows.join(", ")} runs; ${run.value.name} is ${run.value.workflow}`;
-    return refused(400, "bad-request", message);
-  }
-  const name = auditRunName(audit, run.value.name, new Date());
+  const { project, audit, name } = launch;
   const runDir = runDirOf(project.path, name);
-  const built = buildAuditWorkflow(loaded.value, run.value, { yokRoot, runDir });
-  if (built === null) {
-    return refused(400, "bad-request", `no metric of audit ${audit} fits run ${run.value.name}`);
-  }
   // names have one-second resolution: a folder that is already there is another start's to keep
   if ((await mkdir(runDir, { recursive: true })) === undefined) {
     return refused(409, "conflict", `audit run name ${name} is taken; try again in a second`);
   }
-  const workflow = await writeAuditWorkflow(runDir, built.workflow, run.value);
-  // the run is never stored when its start is refused or throws, so nothing else owns its folder
+  const workflow = await writeAuditWorkflow(runDir, launch.workflow, launch.run);
   const removeRunDir = () => rm(runDir, { recursive: true, force: true });
   const launched = await startProjectRun(
     {
-      project: measured.project,
+      project: project.name,
       workflow,
-      inputs: JsonObjectSchema.parse(built.input),
+      inputs: JsonObjectSchema.parse(launch.input),
       name,
       policies: { interaction: false },
     },
@@ -89,6 +77,97 @@ export const startAudit = async (
     ok: true,
     value: { audit, runId: launched.value.run.id, name, view: launched.value.view },
   };
+};
+
+// Builds the audit's workflow for a run that passed or failed, writes it to the audit run's
+// folder and starts it there as an audit run. From a trigger, the audit file must still ask for
+// it, as a cron trigger's workflow is re-read each firing.
+export const startAudit = async (
+  ref: string,
+  measured: WorkflowRun,
+  deps: RunDeps & GitDeps,
+  log: ILogger,
+  from: "api" | "trigger" = "api",
+): Promise<Result<StartedAudit, LaunchError>> => {
+  const stored = await deps.storage.projects.find(measured.project);
+  if (stored === undefined) return refused(400, "bad-request", `no project ${measured.project}`);
+  const project = { name: measured.project, path: stored.path };
+  const run = await readMeasuredRun(deps.storage, measured.id);
+  if (!run.ok) return refused(400, "bad-request", run.error);
+  const yokRoot = pluginRoot();
+  const loaded = await loadAudit(ref, project.path, yokRoot);
+  if (!loaded.ok) return refused(400, "bad-request", loaded.error);
+  const audit = loaded.value.name;
+  const { type, workflows, trigger } = loaded.value.audit;
+  if (from === "trigger" && trigger === undefined) {
+    return refused(400, "bad-request", `audit ${audit} has no trigger block any more`);
+  }
+  if (type !== "per-run") {
+    return refused(
+      400,
+      "bad-request",
+      `audit ${audit} is weekly; start it with --from DATE --to DATE`,
+    );
+  }
+  if (!workflows.includes(run.value.workflow)) {
+    const message = `audit ${audit} measures ${workflows.join(", ")} runs; ${run.value.name} is ${run.value.workflow}`;
+    return refused(400, "bad-request", message);
+  }
+  const name = auditRunName(audit, run.value.name, new Date());
+  const runDir = runDirOf(project.path, name);
+  const built = buildAuditWorkflow(loaded.value, run.value, { yokRoot, runDir });
+  if (built === null) {
+    return refused(400, "bad-request", `no metric of audit ${audit} fits run ${run.value.name}`);
+  }
+  return launchAudit(
+    { project, audit, name, workflow: built.workflow, input: built.input, run: run.value },
+    deps,
+    log,
+  );
+};
+
+const dayAfter = (day: string): Date => {
+  const start = new Date(`${day}T00:00:00`);
+  return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+};
+
+// FROM's first moment to the moment TO ends, both whole days in the server's zone.
+export const readPeriod = (from: string, to: string): Result<Period> => {
+  const start = new Date(`${from}T00:00:00`);
+  const end = dayAfter(to);
+  if (end <= start) return { ok: false, error: `--to ${to} is before --from ${from}` };
+  return { ok: true, value: { start: start.toISOString(), end: end.toISOString() } };
+};
+
+// Builds the weekly audit's workflow for PERIOD and starts it as an audit run of PROJECT. From a
+// trigger, the audit file must still ask for it.
+export const startWeeklyAudit = async (
+  ref: string,
+  project: Readonly<{ name: string; path: string }>,
+  period: Period,
+  deps: RunDeps & GitDeps,
+  log: ILogger,
+  from: "api" | "trigger" = "api",
+): Promise<Result<StartedAudit, LaunchError>> => {
+  const yokRoot = pluginRoot();
+  const loaded = await loadWeeklyAudit(ref, project.path, yokRoot);
+  if (!loaded.ok) return refused(400, "bad-request", loaded.error);
+  const audit = loaded.value.name;
+  if (from === "trigger" && loaded.value.audit.trigger === undefined) {
+    return refused(400, "bad-request", `audit ${audit} has no trigger block any more`);
+  }
+  const name = auditRunName(audit, "week", new Date());
+  const built = buildWeeklyWorkflow(loaded.value, period, {
+    yokRoot,
+    runDir: runDirOf(project.path, name),
+    project: project.name,
+    projectRoot: project.path,
+  });
+  return launchAudit(
+    { project, audit, name, workflow: built.workflow, input: built.input },
+    deps,
+    log,
+  );
 };
 
 type NotFound = Readonly<{ status: 400 | 404; message: string }>;
@@ -125,36 +204,82 @@ const findMeasured = async (
   return only === undefined ? notFound(404, `no run ${run}`) : { ok: true, value: only };
 };
 
+// The weekly start: the project named, read from the store, over the period's whole days.
+const startWeekly = async (
+  body: StartAuditBody,
+  deps: RunDeps & GitDeps,
+  log: ILogger,
+): Promise<Result<StartedAudit, LaunchError>> => {
+  const { audit, project: name, from, to } = body;
+  if (from === undefined || to === undefined) {
+    return refused(400, "bad-request", "give from and to");
+  }
+  if (name === undefined) {
+    return refused(
+      400,
+      "bad-request",
+      "a weekly audit needs its project: run it in the project's checkout or pass --project NAME",
+    );
+  }
+  const stored = await deps.storage.projects.find(name);
+  if (stored === undefined) return refused(400, "bad-request", `no project ${name}`);
+  const period = readPeriod(from, to);
+  if (!period.ok) return refused(400, "bad-request", period.error);
+  return startWeeklyAudit(audit, { name, path: stored.path }, period.value, deps, log);
+};
+
 // Mounted at /audits by app.ts.
 export const auditRoutes = (deps: RunDeps & GitDeps) =>
-  new Hono<{ Variables: Vars }>().post("/runs", jsonBody(StartAuditBodySchema), async (c) => {
-    const { run, project, audit } = c.req.valid("json");
-    const found = await findMeasured(deps.storage, run, project);
-    if (!found.ok) {
-      const { status, message } = found.error;
-      return errorResponse(c, status, status === 404 ? "not-found" : "bad-request", message);
-    }
-    const measured = found.value;
-    if (measured.source === "audit") {
-      return errorResponse(
-        c,
-        400,
-        "bad-request",
-        `run ${run} is an audit run; audits measure other runs`,
+  new Hono<{ Variables: Vars }>()
+    .post("/runs", jsonBody(StartAuditBodySchema), async (c) => {
+      const body = c.req.valid("json");
+      const { run, project, audit } = body;
+      if (run === undefined) {
+        const started = await startWeekly(body, deps, c.get("log").child({ component: "audits" }));
+        if (!started.ok) {
+          const { status, code, message, details } = started.error;
+          return errorResponse(c, status, code, message, details);
+        }
+        return c.json(started.value, 201);
+      }
+      const found = await findMeasured(deps.storage, run, project);
+      if (!found.ok) {
+        const { status, message } = found.error;
+        return errorResponse(c, status, status === 404 ? "not-found" : "bad-request", message);
+      }
+      const measured = found.value;
+      if (measured.source === "audit") {
+        return errorResponse(
+          c,
+          400,
+          "bad-request",
+          `run ${run} is an audit run; audits measure other runs`,
+        );
+      }
+      const started = await startAudit(
+        audit,
+        measured,
+        deps,
+        c.get("log").child({ component: "audits" }),
       );
-    }
-    const started = await startAudit(
-      audit,
-      measured,
-      deps,
-      c.get("log").child({ component: "audits" }),
-    );
-    if (!started.ok) {
-      const { status, code, message, details } = started.error;
-      return errorResponse(c, status, code, message, details);
-    }
-    return c.json(started.value, 201);
-  });
+      if (!started.ok) {
+        const { status, code, message, details } = started.error;
+        return errorResponse(c, status, code, message, details);
+      }
+      return c.json(started.value, 201);
+    })
+    .get("/fixes", queryParams(ListFixesQuerySchema), async (c) => {
+      const fixes = await deps.storage.audits.listFixes(c.req.valid("query"));
+      return c.json({ fixes }, 200);
+    })
+    .get("/fixes/:id", async (c) => {
+      const id = c.req.param("id");
+      const found = await deps.storage.audits.findFix(id);
+      if (found === undefined) return errorResponse(c, 404, "not-found", `no fix ${id}`);
+      // a row's free-form details are left out: their JSON type is too deep for the client's types
+      const rows = found.rows.map(({ details: _details, ...row }) => row);
+      return c.json({ fix: found.fix, rows }, 200);
+    });
 
 const ENDED = new Set(["completed", "failed", "cancelled"]);
 
@@ -396,5 +521,44 @@ export const fireAuditCron = async (
     { trigger: trigger.name, project: trigger.project, ...fire },
     `audit-cron ${fire.status}`,
   );
+  return fire;
+};
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+// One slot of an audit-weekly trigger: one weekly audit of the 7 days before the slot, and one
+// fire saying how its start went.
+export const fireAuditWeekly = async (
+  trigger: AuditWeeklyTrigger,
+  slot: Date,
+  deps: TriggerDeps,
+): Promise<Fire> => {
+  const log = deps.log.child({ component: "audits", trigger: trigger.name });
+  const project = await deps.storage.projects.find(trigger.project);
+  const period = {
+    start: new Date(slot.getTime() - WEEK_MS).toISOString(),
+    end: slot.toISOString(),
+  };
+  const started =
+    project === undefined
+      ? refused(400, "bad-request", `no project ${trigger.project}`)
+      : await startWeeklyAudit(
+          trigger.audit,
+          { name: trigger.project, path: project.path },
+          period,
+          deps,
+          log,
+          "trigger",
+        ).catch((error: unknown) => refused(502, "agent-failed", String(error)));
+  const fire: Fire = {
+    triggerId: trigger.id,
+    slot: slot.toISOString(),
+    ...(started.ok
+      ? { status: "started" as const, runId: started.value.runId, runName: started.value.name }
+      : { status: "failed" as const, reason: started.error.message }),
+    at: deps.now().toISOString(),
+  };
+  await deps.storage.triggers.appendFire(fire);
+  log.info({ ...fire }, `audit-weekly ${fire.status}`);
   return fire;
 };

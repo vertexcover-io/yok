@@ -17,7 +17,7 @@ type TriggerRow = typeof tables.triggers.$inferSelect;
 // The row as its kind's trigger, without the other kind's empty columns.
 const toTrigger = (row: TriggerRow): Trigger => {
   const { id, project, name, kind, createdAt } = row;
-  if (kind === "audit-cron") {
+  if (kind === "audit-cron" || kind === "audit-weekly") {
     return TriggerSchema.parse({
       id,
       project,

@@ -1,0 +1,8 @@
+# Each Saturday at 02:00, turns the past 7 days' failed rows of task runs into proposed fixes:
+# code-review's review-misses rows go to review-misses-fix, every other row to audit-fixes.
+name: weekly
+type: weekly
+trigger: { cron: "0 2 * * 6" }
+workflows: [task]
+fixFor: [duration, qa-cycles, coverage, review-misses]
+fixStages: { code-review: review-misses-fix }

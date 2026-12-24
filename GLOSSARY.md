@@ -267,7 +267,7 @@ _Avoid_: Post-mortem
 ## Audits
 
 **Audit**:
-A file in `audits/` that gives the audit its `name:` and names the metrics to take of a finished run and the workflows it applies to. yok's own audits are started by that name, a project's by the file's path.
+A file in `audits/` that gives the audit its `name:`, its `type:` and the workflows it applies to. A per-run audit names the metrics to take of a finished run; a weekly audit names, in `fixFor:`, the metrics whose failed rows it fixes. yok's own audits are started by that name, a project's by the file's path.
 
 **Audit run**:
 The run an audit starts, with one agent node per metric that runs the metric's code and returns its rows; it stores its rows in `audit_metrics` while it goes and is never audited itself.
@@ -298,6 +298,18 @@ A trigger row, added by `yok trigger add AUDIT` for a per-run audit whose file s
 
 **skipped**:
 The status of a metric row with nothing to measure, such as no changed lines or a stage that did not run in the measured run, with the reason why; it leaves the audit `complete`.
+
+**Weekly audit**:
+An audit with `type: weekly` that, for a period (the 7 days before its cron slot, or `yok audit NAME --from DATE --to DATE`), turns the failed rows of its `fixFor` metrics from its workflows' runs into proposed fixes. Its audit run is `collect`, then one fix step per group of rows, then `merge`.
+
+**Fix stage**:
+A stage that turns one group of failed rows into fix rows in `audit.fixes.v1`. A weekly audit's `fixStages:` maps a stage of its workflows to the fix stage that takes the rows of the metrics it declares in `handles:`; every other row goes to `audit-fixes`.
+
+**Fix step**:
+The node of a weekly audit run that runs one fix stage on one group: one stage (or the whole run) × one workflow × one fixer. It reads the input file `collect` wrote for it, and is skipped when `collect` found no rows for it.
+
+**Audit fix**:
+One proposed fix for one metric, a row of `audit_fixes` written once by its weekly audit run, with its `kind`, its `state` (`auto`, `need approval` or `not clear`), its `details` `{ problem, proof, solution }` and, in `audit_fix_rows`, the metric rows it explains. A fix is open until a person accepts or rejects it; a row an open or accepted fix covers is left out of the next weekly audit.
 
 ## Relationships
 

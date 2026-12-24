@@ -587,3 +587,33 @@ describe("yok trigger for a nightly audit", () => {
     TIMEOUT_MS * 2,
   );
 });
+
+describe("yok trigger for a weekly audit", () => {
+  test(
+    "SC9919: trigger add weekly is listed with its cron and next fire, and fire starts a weekly audit run that log shows started",
+    async () => {
+      const repo = makeRepo("repo");
+      const { env, home } = makeEnv();
+
+      const added = yok(repo, env, "trigger", "add", "weekly");
+      expect([added.code, added.stderr]).toEqual([0, ""]);
+      const listed = yok(repo, env, "trigger", "list");
+      expect(listed.stdout).toContain("weekly");
+      expect(listed.stdout).toContain("0 2 * * 6");
+      expect(listed.stdout).toMatch(/next \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z/);
+
+      const fired = yok(repo, env, "trigger", "fire", "weekly");
+      expect([fired.code, fired.stderr]).toEqual([0, ""]);
+
+      const storage = openStorage(home);
+      const audits = (await storage.runs.listRuns()).filter((run) => run.source === "audit");
+      await storage.close();
+      expect(audits).toHaveLength(1);
+      expect(audits[0]?.inputs).toMatchObject({ type: "weekly" });
+      const log = yok(repo, env, "trigger", "log", "weekly");
+      expect(log.stdout).toContain("started");
+      expect(log.stdout).toContain(`run ${audits[0]?.id}`);
+    },
+    TIMEOUT_MS * 2,
+  );
+});

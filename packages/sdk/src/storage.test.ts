@@ -12,9 +12,10 @@ import { memoryStorage, openStorage } from "./storage.ts";
 const TABLES = [
   "api_tokens",
   "artifacts",
+  "audit_fix_rows",
+  "audit_fixes",
   "audit_metrics",
   "audit_result_events",
-  "audit_results",
   "audit_runs",
   "comments",
   "events",
@@ -80,7 +81,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(8);
+    expect(readPragma(db, "user_version")).toBe(10);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -108,22 +109,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(8);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(10);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 9 is refused as written by a newer yok and left at 9", async () => {
+  test("SC110: a yok.db at user_version 11 is refused as written by a newer yok and left at 11", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 9");
+    raw.run("PRAGMA user_version = 11");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 9); update yok",
+      "yok.db was written by a newer yok (schema 11); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(9);
+    expect(readPragma(path, "user_version")).toBe(11);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -134,7 +135,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(8);
+    expect(readPragma(path, "user_version")).toBe(10);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -1037,6 +1038,283 @@ describe("audits", () => {
   });
 });
 
+describe("weekly audit fixes", () => {
+  const WINDOW = { from: "2026-11-19T00:00:00.000Z", to: "2026-11-20T00:00:00.000Z" };
+  const QUERY = {
+    project: "repo",
+    workflows: ["task"],
+    metrics: ["duration", "review-misses"],
+    ...WINDOW,
+  };
+  const row = (metric: string, stage: string, status: "failed" | "passed" | "skipped") => ({
+    repo: "",
+    metric,
+    workflow: "task",
+    stage,
+    value: status === "failed" ? 99 : 1,
+    status,
+    reason: null,
+    details: null,
+  });
+  const fixFor = (rows: string[], metric = "duration") => ({
+    metric,
+    repo: "yok",
+    rows,
+    kind: "skill" as const,
+    state: "not clear" as const,
+    details: {
+      problem: "slow",
+      proof: {
+        rows: rows.map((id) => ({ id, why: "slow" })),
+        runs: [],
+        sessions: [],
+        comments: [],
+      },
+      solution: null,
+    },
+  });
+
+  // Seeds in-window rows, out-of-window rows and a weekly audit run; returns the storage's home.
+  const seed = async (home: string) => {
+    const storage = openStorage(home);
+    await storage.projects.add("repo", PROJECT);
+    for (const id of ["r-in", "r-out", "r-week"]) await storage.runs.addRun(draft(id));
+    const perRun = (runId: string, periodEnd: string) => ({
+      runId,
+      project: "repo",
+      audit: "standard",
+      forRun: `for-${runId}`,
+      periodStart: "2026-11-19T09:00:00.000Z",
+      periodEnd,
+    });
+    const inside = await storage.audits.start(perRun("r-in", "2026-11-19T11:00:00.000Z"));
+    const outside = await storage.audits.start(perRun("r-out", "2026-11-25T11:00:00.000Z"));
+    await storage.audits.saveMetrics(inside.id, [
+      row("duration", "qa", "failed"),
+      row("duration", "design", "failed"),
+      row("duration", "plan", "failed"),
+      row("duration", "fix", "failed"),
+      row("review-misses", "code-review", "failed"),
+      row("duration", "implement", "passed"),
+      row("duration", "git-commit", "skipped"),
+      row("qa-cycles", "qa", "failed"),
+      { ...row("duration", "qa", "failed"), workflow: "quick" },
+    ]);
+    await storage.audits.saveMetrics(outside.id, [row("duration", "qa", "failed")]);
+    const weekly = await storage.audits.start({
+      runId: "r-week",
+      project: "repo",
+      audit: "weekly",
+      forRun: "",
+      periodStart: WINDOW.from,
+      periodEnd: WINDOW.to,
+    });
+    return { storage, inside, weekly };
+  };
+
+  test("SC9903: only in-window failed rows of the asked metrics and workflows are listed, and a rejected fix's row comes back while open and approved ones stay out", async () => {
+    const home = freshHome();
+    const { storage, weekly } = await seed(home);
+    const rows = await storage.audits.listFailedRows(QUERY);
+    expect(rows.map((each) => [each.metric, each.stage]).sort()).toEqual([
+      ["duration", "design"],
+      ["duration", "fix"],
+      ["duration", "plan"],
+      ["duration", "qa"],
+      ["review-misses", "code-review"],
+    ]);
+    expect(rows.every((each) => each.run === "for-r-in")).toBe(true);
+    const id = (stage: string) => rows.find((each) => each.stage === stage)?.id ?? "";
+
+    await storage.audits.saveFixes(weekly.id, [
+      fixFor([id("design")]),
+      fixFor([id("plan")]),
+      fixFor([id("fix")]),
+    ]);
+    const saved = await storage.audits.listFixes({ project: "repo" });
+    expect(saved.map((fix) => [fix.rows, fix.decision])).toEqual(
+      expect.arrayContaining([
+        [[id("design")], "open"],
+        [[id("plan")], "open"],
+        [[id("fix")], "open"],
+      ]),
+    );
+    const fixOf = (stage: string) => saved.find((fix) => fix.rows[0] === id(stage))?.id ?? "";
+    const events = new Database(join(home, "yok.db"));
+    const addEvent = (fixId: string, type: string, ts: string) =>
+      events.run(
+        "INSERT INTO audit_result_events (id, fix_id, type, who, ts, payload) VALUES (?, ?, ?, 'x', ?, '{}')",
+        [`e-${fixId}-${ts}`, fixId, type, ts],
+      );
+    addEvent(fixOf("plan"), "rejected", "2026-11-19T12:00:00.000Z");
+    addEvent(fixOf("fix"), "rejected", "2026-11-19T12:00:00.000Z");
+    addEvent(fixOf("fix"), "accepted", "2026-11-19T13:00:00.000Z");
+    events.close();
+
+    const decisions = Object.fromEntries(
+      (await storage.audits.listFixes({ project: "repo" })).map((fix) => [
+        fix.rows[0],
+        fix.decision,
+      ]),
+    );
+    expect(decisions).toEqual({
+      [id("design")]: "open",
+      [id("plan")]: "rejected",
+      [id("fix")]: "approved",
+    });
+    const left = await storage.audits.listFailedRows(QUERY);
+    expect(left.map((each) => each.stage).sort()).toEqual(["code-review", "plan", "qa"]);
+
+    await storage.audits.saveFixes(weekly.id, [fixFor([id("qa")])]);
+    expect(await storage.audits.listFixes({ project: "repo" })).toHaveLength(3);
+    await storage.close();
+  });
+
+  test("SC9912: one fix reads back as listFixes gives it with the full rows it explains, and an unknown id finds nothing", async () => {
+    const { storage, weekly } = await seed(freshHome());
+    const rows = await storage.audits.listFailedRows(QUERY);
+    const explained = rows.filter((each) => ["qa", "design"].includes(each.stage));
+    await storage.audits.saveFixes(weekly.id, [fixFor(explained.map((each) => each.id))]);
+    const [listed] = await storage.audits.listFixes({ project: "repo" });
+    const found = await storage.audits.findFix(listed?.id ?? "");
+    expect(found?.fix).toEqual(listed);
+    expect(found?.rows).toHaveLength(2);
+    expect(found?.rows.map((each) => each.id).toSorted()).toEqual(
+      explained.map((each) => each.id).toSorted(),
+    );
+    expect(found?.rows.find((each) => each.stage === "qa")).toEqual(
+      explained.find((each) => each.stage === "qa"),
+    );
+    expect(found?.rows.every((each) => each.run === "for-r-in" && each.value === 99)).toBe(true);
+    expect(await storage.audits.findFix("f-missing")).toBeUndefined();
+    await storage.close();
+  });
+
+  test("SC9909: a second weekly start for the same period keeps the first run's fixes, and a per-run restart still replaces its audit", async () => {
+    const { storage, weekly } = await seed(freshHome());
+    await storage.runs.addRun(draft("r-week2"));
+    const [failed] = await storage.audits.listFailedRows(QUERY);
+    await storage.audits.saveFixes(weekly.id, [fixFor([failed?.id ?? ""])]);
+    const again = await storage.audits.start({
+      runId: "r-week2",
+      project: "repo",
+      audit: "weekly",
+      forRun: "",
+      periodStart: WINDOW.from,
+      periodEnd: WINDOW.to,
+    });
+    expect(again.id).not.toBe(weekly.id);
+    expect(await storage.audits.findByRun("r-in")).toBeDefined();
+    expect(await storage.audits.listFixes({ project: "repo" })).toHaveLength(1);
+
+    await storage.runs.addRun(draft("r-in2"));
+    await storage.audits.start({
+      runId: "r-in2",
+      project: "repo",
+      audit: "standard",
+      forRun: "for-r-in",
+      periodStart: "2026-11-19T09:00:00.000Z",
+      periodEnd: "2026-11-19T11:00:00.000Z",
+    });
+    expect(await storage.audits.findByRun("r-in")).toBeUndefined();
+    await storage.close();
+  });
+
+  test("a run audited again keeps the rows a fix explains, with their new values, and drops the rest", async () => {
+    const { storage, weekly, inside } = await seed(freshHome());
+    const rows = await storage.audits.listFailedRows(QUERY);
+    const qa = rows.find((each) => each.stage === "qa")?.id ?? "";
+    await storage.audits.saveFixes(weekly.id, [fixFor([qa])]);
+    const [fix] = await storage.audits.listFixes({ project: "repo" });
+
+    await storage.runs.addRun(draft("r-in2"));
+    const again = await storage.audits.start({
+      runId: "r-in2",
+      project: "repo",
+      audit: "standard",
+      forRun: inside.forRun,
+      periodStart: inside.periodStart,
+      periodEnd: inside.periodEnd,
+    });
+    expect(await storage.audits.listMetrics(again.id)).toEqual([row("duration", "qa", "failed")]);
+    await storage.audits.saveMetrics(again.id, [
+      { ...row("duration", "qa", "failed"), value: 50 },
+      row("duration", "design", "failed"),
+    ]);
+
+    const found = await storage.audits.findFix(fix?.id ?? "");
+    expect(found?.fix.rows).toEqual([qa]);
+    expect(found?.rows).toMatchObject([{ id: qa, value: 50, run: "for-r-in" }]);
+    const left = await storage.audits.listFailedRows(QUERY);
+    expect(left.map((each) => each.stage)).toEqual(["design"]);
+    await storage.close();
+  });
+
+  test("SC9904: migration 0008 keeps triggers and fires, drops audit_results, allows audit-weekly, and deleting an audit run removes its fixes", async () => {
+    const home = freshHome();
+    mkdirSync(home, { recursive: true });
+    const before = openDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, 8));
+    before.run(
+      "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('repo', '/abs/repo', 'cli', ?, ?)",
+      [AT, AT],
+    );
+    before.run(
+      "INSERT INTO triggers (id, project, kind, name, audit, workflows, created_at, updated_at) VALUES ('t-bbbbbbbb', 'repo', 'run-end', 'standard', 'standard', '[\"task\"]', ?, ?)",
+      [AT, AT],
+    );
+    for (const { slot, forRun } of [
+      { slot: "2026-11-19T10:00:00.000Z", forRun: "r-1" },
+      { slot: "2026-11-18T10:00:00.000Z", forRun: "r-2" },
+    ]) {
+      before.run(
+        "INSERT INTO trigger_fires (trigger_id, slot, status, run_name, for_run, at) VALUES ('t-bbbbbbbb', ?, 'started', 'a-run', ?, ?)",
+        [slot, forRun, AT],
+      );
+    }
+    before.close();
+
+    const storage = openStorage(home);
+    expect(await storage.triggers.find("repo", "standard")).toMatchObject({ kind: "run-end" });
+    expect((await storage.triggers.readFires("t-bbbbbbbb", 20)).map((fire) => fire.slot)).toEqual([
+      "2026-11-19T10:00:00.000Z",
+      "2026-11-18T10:00:00.000Z",
+    ]);
+    expect(tablesIn(join(home, "yok.db"))).not.toContain("audit_results");
+    await storage.close();
+
+    const db = new Database(join(home, "yok.db"));
+    db.run(
+      "INSERT INTO triggers (id, project, kind, name, audit, workflows, cron, timezone, next_fire_at, created_at, updated_at) VALUES ('t-cccccccc', 'repo', 'audit-weekly', 'weekly', 'weekly', '[\"task\"]', '0 2 * * 6', 'UTC', ?, ?, ?)",
+      [AT, AT, AT],
+    );
+    db.close();
+
+    const second = freshHome();
+    const { storage: seeded, weekly } = await seed(second);
+    const [failed] = await seeded.audits.listFailedRows(QUERY);
+    await seeded.audits.saveFixes(weekly.id, [fixFor([failed?.id ?? ""])]);
+    const [fix] = await seeded.audits.listFixes({ project: "repo" });
+    await seeded.close();
+    const raw = new Database(join(second, "yok.db"));
+    raw.run("PRAGMA foreign_keys = ON");
+    raw.run(
+      "INSERT INTO audit_result_events (id, fix_id, type, who, ts, payload) VALUES ('e-1', ?, 'accepted', 'x', ?, '{}')",
+      [fix?.id ?? "", AT],
+    );
+    const count = (table: string) =>
+      raw.query<{ n: number }, []>(`SELECT count(*) AS n FROM ${table}`).get()?.n;
+    expect([count("audit_fixes"), count("audit_fix_rows"), count("audit_result_events")]).toEqual([
+      1, 1, 1,
+    ]);
+    raw.run("DELETE FROM audit_runs WHERE id = ?", [weekly.id]);
+    expect([count("audit_fixes"), count("audit_fix_rows"), count("audit_result_events")]).toEqual([
+      0, 0, 0,
+    ]);
+    expect(count("audit_metrics")).toBeGreaterThan(0);
+    raw.close();
+  });
+});
+
 describe("artifact metadata", () => {
   let storage: IStorage;
   afterEach(async () => {
@@ -1416,7 +1694,7 @@ describe("run-end triggers migration", () => {
 
     const storage = openStorage(home);
 
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(8);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(10);
     expect(await storage.triggers.find("web", "daily")).toEqual({
       id: "t-aaaaaaaa",
       kind: "cron",
@@ -1469,7 +1747,7 @@ describe("run-end triggers migration", () => {
     openDatabase(join(migrated, "yok.db"), MIGRATIONS.slice(0, 6)).close();
     await openStorage(migrated).close();
 
-    expect(readPragma(join(migrated, "yok.db"), "user_version")).toBe(8);
+    expect(readPragma(join(migrated, "yok.db"), "user_version")).toBe(10);
     expect(describeTriggerTables(join(migrated, "yok.db"))).toEqual(
       describeTriggerTables(join(fresh, "yok.db")),
     );
@@ -1504,7 +1782,7 @@ describe("run-end triggers migration", () => {
 
     const storage = openStorage(home);
 
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(8);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(10);
     expect(await storage.triggers.find("web", "daily")).toMatchObject({
       kind: "cron",
       cron: "0 9 * * *",

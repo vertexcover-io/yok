@@ -101,6 +101,8 @@ export const StageSchema = z.strictObject({
   variables: z.record(SlugSchema, VariableSchema).default({}),
   // the tools the stage runs; a run of a workflow holding it checks them before it starts
   requires: z.array(DoctorDeclarationSchema).default([]),
+  // a weekly audit's fix stage: the metrics whose failed rows it fixes
+  handles: UniqueSlugsSchema.optional(),
 });
 export type Stage = z.infer<typeof StageSchema>;
 export type ArtifactDeclaration = z.infer<typeof ArtifactDeclarationSchema>;
@@ -269,7 +271,7 @@ export type Skill = Readonly<{
 type Extension = NonNullable<Config["extensions"][string]>;
 type ReferenceExtension = Extension["references"][string];
 
-const readStage = async (dir: string): Promise<Result<Stage>> => {
+export const readStage = async (dir: string): Promise<Result<Stage>> => {
   const path = join(dir, "SKILL.md");
   const text = await readText(path);
   if (!text.ok) return text;

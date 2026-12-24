@@ -11,6 +11,7 @@ import {
   unique,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { FIX_KINDS, FIX_STATES } from "./audits.ts";
 
 const createdAt = () => text("created_at").notNull();
 const updatedAt = () =>
@@ -200,7 +201,7 @@ export const triggers = sqliteTable(
     project: text("project")
       .notNull()
       .references(() => projects.name, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["cron", "run-end", "audit-cron"] }).notNull(),
+    kind: text("kind", { enum: ["cron", "run-end", "audit-cron", "audit-weekly"] }).notNull(),
     name: text("name").notNull(),
     workflow: text("workflow"),
     config: text("config"),
@@ -216,7 +217,7 @@ export const triggers = sqliteTable(
     unique().on(t.project, t.name),
     check(
       "triggers_kind_fields",
-      sql`(${t.kind} = 'cron' AND ${t.workflow} IS NOT NULL AND ${t.cron} IS NOT NULL AND ${t.timezone} IS NOT NULL AND ${t.nextFireAt} IS NOT NULL) OR (${t.kind} = 'run-end' AND ${t.audit} IS NOT NULL AND json_valid(${t.workflows})) OR (${t.kind} = 'audit-cron' AND ${t.audit} IS NOT NULL AND json_valid(${t.workflows}) AND ${t.cron} IS NOT NULL AND ${t.timezone} IS NOT NULL AND ${t.nextFireAt} IS NOT NULL)`,
+      sql`(${t.kind} = 'cron' AND ${t.workflow} IS NOT NULL AND ${t.cron} IS NOT NULL AND ${t.timezone} IS NOT NULL AND ${t.nextFireAt} IS NOT NULL) OR (${t.kind} = 'run-end' AND ${t.audit} IS NOT NULL AND json_valid(${t.workflows})) OR (${t.kind} IN ('audit-cron', 'audit-weekly') AND ${t.audit} IS NOT NULL AND json_valid(${t.workflows}) AND ${t.cron} IS NOT NULL AND ${t.timezone} IS NOT NULL AND ${t.nextFireAt} IS NOT NULL)`,
     ),
   ],
 );
@@ -265,7 +266,11 @@ export const auditRuns = sqliteTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [unique().on(t.project, t.audit, t.periodStart, t.periodEnd, t.forRun)],
+  (t) => [
+    uniqueIndex("audit_runs_per_run_period_unique")
+      .on(t.project, t.audit, t.periodStart, t.periodEnd, t.forRun)
+      .where(sql`${t.forRun} <> ''`),
+  ],
 );
 
 // No limit column: the status already says how the value stood against the metric's limit.
@@ -295,27 +300,41 @@ export const auditMetrics = sqliteTable(
   ],
 );
 
-export const auditResults = sqliteTable(
-  "audit_results",
+// One proposed fix for one metric, written once by its weekly audit run and never updated: a
+// decision on it is a row in audit_result_events.
+export const auditFixes = sqliteTable(
+  "audit_fixes",
   {
     id: text("id").primaryKey(),
     auditRunId: text("audit_run_id")
       .notNull()
       .references(() => auditRuns.id, { onDelete: "cascade" }),
+    metricId: text("metric_id").notNull(),
     repo: text("repo").notNull(),
-    problemType: text("problem_type").notNull(),
-    // auto_fixed, needs_approval or needs_work
-    state: text("state").notNull(),
-    title: text("title").notNull(),
-    proof: json("proof").notNull(),
-    fix: json("fix"),
-    updatedAt: updatedAt(),
+    kind: text("kind", { enum: FIX_KINDS }).notNull(),
+    state: text("state", { enum: FIX_STATES }).notNull(),
+    // { problem, proof, solution }
+    details: json("details").notNull(),
+    createdAt: createdAt(),
   },
   (t) => [
-    index("audit_results_by_audit_run").on(t.auditRunId),
-    check("audit_results_proof_json", jsonValid(t.proof)),
-    check("audit_results_fix_json", jsonValid(t.fix)),
+    index("audit_fixes_by_audit_run").on(t.auditRunId),
+    check("audit_fixes_details_json", jsonValid(t.details)),
   ],
+);
+
+// The metric rows a fix explains: one fix, one metric, many rows.
+export const auditFixRows = sqliteTable(
+  "audit_fix_rows",
+  {
+    fixId: text("fix_id")
+      .notNull()
+      .references(() => auditFixes.id, { onDelete: "cascade" }),
+    rowId: text("row_id")
+      .notNull()
+      .references(() => auditMetrics.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.fixId, t.rowId] }), index("audit_fix_rows_by_row").on(t.rowId)],
 );
 
 // Append-only: a later click is a new row, and the newest row is the result's decision.
@@ -323,9 +342,9 @@ export const auditResultEvents = sqliteTable(
   "audit_result_events",
   {
     id: text("id").primaryKey(),
-    resultId: text("result_id")
+    fixId: text("fix_id")
       .notNull()
-      .references(() => auditResults.id, { onDelete: "cascade" }),
+      .references(() => auditFixes.id, { onDelete: "cascade" }),
     // accepted, rejected or undone
     type: text("type").notNull(),
     who: text("who").notNull(),
@@ -335,7 +354,7 @@ export const auditResultEvents = sqliteTable(
     payload: json("payload").notNull(),
   },
   (t) => [
-    index("audit_result_events_by_result").on(t.resultId),
+    index("audit_result_events_by_fix").on(t.fixId),
     check("audit_result_events_payload_json", jsonValid(t.payload)),
   ],
 );

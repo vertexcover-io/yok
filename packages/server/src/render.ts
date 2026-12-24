@@ -1,5 +1,5 @@
 import { type DoctorReport, DoctorReportSchema, type DoctorRow, verdict } from "@yok/core";
-import type { Fire, Trigger } from "@yok/sdk/internal";
+import type { FailedRow, Fire, StoredFix, Trigger } from "@yok/sdk/internal";
 import { apiErrorText } from "./client.ts";
 import type { ListedRun } from "./overview.ts";
 import type { ApiError, ProjectView } from "./protocol.ts";
@@ -110,6 +110,58 @@ export const projectTable = (projects: readonly ProjectView[]): Table => ({
 export const renderProjects = (projects: readonly ProjectView[]): string =>
   renderTable(projectTable(projects));
 
+// An agent wrote a fix's text, and a terminal acts on the control characters in it: only newlines
+// and tabs are printed.
+const stripControls = (text: string): string => text.replace(/[^\P{Cc}\n\t]/gu, "");
+
+export const renderFixes = (fixes: readonly StoredFix[]): string =>
+  fixes.length === 0
+    ? "no fixes"
+    : stripControls(
+        renderTable({
+          headers: ["ID", "STATE", "METRIC", "KIND", "ROWS", "PROBLEM"],
+          rows: fixes.map((fix) => [
+            fix.id,
+            fix.state,
+            fix.metric,
+            fix.kind,
+            String(fix.rows.length),
+            fix.details.problem,
+          ]),
+        }),
+      );
+
+type FixRowView = Omit<FailedRow, "details">;
+
+const describeRow = (row: FixRowView): string =>
+  `  ${row.id}  ${row.metric}  ${row.workflow}${row.stage === "" ? "" : `/${row.stage}`}  run ${row.run}  value ${row.value ?? "none"}`;
+
+export const renderFix = ({
+  fix,
+  rows,
+}: Readonly<{ fix: StoredFix; rows: readonly FixRowView[] }>): string => {
+  const { problem, proof, solution } = fix.details;
+  const pointers = (label: string, ids: readonly string[]) =>
+    ids.length === 0 ? [] : [`  ${label}: ${ids.join(", ")}`];
+  const lines = [
+    `${fix.id}  ${fix.metric}  ${fix.kind}  ${fix.state}  repo ${fix.repo}  ${fix.decision}`,
+    "",
+    `Problem: ${problem}`,
+    "",
+    "Proof:",
+    ...proof.rows.map((row) => `  ${row.id}: ${row.why}`),
+    ...pointers("runs", proof.runs),
+    ...pointers("sessions", proof.sessions),
+    ...pointers("comments", proof.comments),
+    "",
+    "Rows:",
+    ...rows.map(describeRow),
+    "",
+    ...(solution === null ? ["No change proposed."] : [`Diff of ${solution.file}:`, solution.diff]),
+  ];
+  return stripControls(lines.join("\n"));
+};
+
 // A run-end fire is claimed starting and set started once its audit starts; one still starting
 // after this long had its server stop first. Read so here: the stored row is never rewritten.
 const STALE_START_MS = 2 * 60_000;
@@ -142,6 +194,9 @@ export const describeFire = (fire: Fire, now: Date): string => {
 const describeAuditedRuns = (workflows: readonly string[]): string =>
   `each run of ${workflows.join(", ")} that ended that day or the day before`;
 
+const describeAuditedWeek = (workflows: readonly string[]): string =>
+  `the failed rows of ${workflows.join(", ")} runs in the 7 days before each slot`;
+
 // When the trigger fires: its cron and zone, or the runs it audits.
 const describeWhen = (trigger: Trigger): string => {
   switch (trigger.kind) {
@@ -149,6 +204,8 @@ const describeWhen = (trigger: Trigger): string => {
       return `${trigger.cron} (${trigger.timezone})`;
     case "audit-cron":
       return `${trigger.cron} (${trigger.timezone}): ${describeAuditedRuns(trigger.workflows)}`;
+    case "audit-weekly":
+      return `${trigger.cron} (${trigger.timezone}): ${describeAuditedWeek(trigger.workflows)}`;
     case "run-end":
       return `when a run of ${trigger.workflows.join(", ")} passes or fails`;
   }
@@ -171,12 +228,23 @@ export const describeTrigger = (t: ListedTrigger, now: Date): string => {
   return `${t.name}  ${t.project}  ${describeWhen(t)}${next}  ${last}`;
 };
 
+// What a scheduled audit trigger audits, after its cron and zone; nothing for a workflow's.
+const describeAudited = (trigger: Exclude<Trigger, { kind: "run-end" }>): string => {
+  switch (trigger.kind) {
+    case "cron":
+      return "";
+    case "audit-cron":
+      return `, ${describeAuditedRuns(trigger.workflows)}`;
+    case "audit-weekly":
+      return `, ${describeAuditedWeek(trigger.workflows)}`;
+  }
+};
+
 export const scheduleLine = (trigger: Trigger): string => {
   const head = `*${trigger.name}* in *${trigger.project}*`;
   if (trigger.kind === "run-end") return `${head}: ${describeWhen(trigger)}`;
   const { cron, timezone, nextFireAt } = trigger;
-  const audited =
-    trigger.kind === "audit-cron" ? `, ${describeAuditedRuns(trigger.workflows)}` : "";
+  const audited = describeAudited(trigger);
   return `${head}: \`${cron}\` (${timezone})${audited}, next fire ${shortTime(nextFireAt)} UTC`;
 };
 

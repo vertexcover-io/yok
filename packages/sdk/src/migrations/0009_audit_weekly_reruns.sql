@@ -1,0 +1,2 @@
+DROP INDEX `audit_runs_project_audit_period_start_period_end_for_run_unique`;--> statement-breakpoint
+CREATE UNIQUE INDEX `audit_runs_per_run_period_unique` ON `audit_runs` (`project`,`audit`,`period_start`,`period_end`,`for_run`) WHERE "audit_runs"."for_run" <> '';

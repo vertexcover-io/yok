@@ -9,6 +9,7 @@ import {
   type ApiError,
   type DoctorBody,
   ErrorBodySchema,
+  type ListFixesQuery,
   type ListRunsQuery,
   type ResumeRunBody,
   type RetryRunBody,
@@ -135,6 +136,8 @@ export const createYokClient = ({
     triggerLog: (ref: TriggerRef) => call(api.triggers.log.$get({ query: ref })),
     removeTrigger: (ref: TriggerRef) => call(api.triggers.$delete({ query: ref })),
     startAudit: (body: StartAuditBody) => call(api.audits.runs.$post({ json: body })),
+    listFixes: (query: ListFixesQuery) => call(api.audits.fixes.$get({ query })),
+    fix: (id: string) => call(api.audits.fixes[":id"].$get({ param: { id } })),
   };
 };
 

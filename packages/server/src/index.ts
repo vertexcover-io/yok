@@ -37,6 +37,8 @@ export {
   describeTrigger,
   renderDoctorReport,
   renderDoctorTable,
+  renderFix,
+  renderFixes,
   renderProjects,
   renderRuns,
   renderTable,

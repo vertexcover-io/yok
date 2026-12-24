@@ -8,10 +8,16 @@ export {
   type AuditRunInput,
   AuditRunInputSchema,
   AuditRunSchema,
+  type FailedRow,
+  FailedRowSchema,
   type JudgedMetric,
   judgeValue,
   MeasuredRunSchema,
   MetricsFileSchema,
+  type StoredFix,
+  StoredFixSchema,
+  type WeeklyAuditInput,
+  WeeklyAuditInputSchema,
 } from "./audits.ts";
 export {
   type AgentReply,
@@ -138,6 +144,7 @@ export {
 export { callMode, runMode } from "./subscribers.ts";
 export {
   type AuditCronTrigger,
+  type AuditWeeklyTrigger,
   type CronTrigger,
   CronTriggerSchema,
   type Fire,
