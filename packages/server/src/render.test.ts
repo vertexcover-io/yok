@@ -249,4 +249,18 @@ describe("SC9914: the fix renders", () => {
     expect(text).toEndWith("Diff of skills/code-review/SKILL.md:\n+look at tests");
     expect(renderFix({ fix: NO_DIFF, rows: [ROW] })).toEndWith("No change proposed.");
   });
+
+  test("control characters in an agent's text are left out of the list and of one fix, and its newlines and tabs stay", () => {
+    const details: StoredFix["details"] = {
+      problem: "\x1b[2Jslow\r\x9b1A\x07 review",
+      proof: { ...FIX.details.proof, rows: [{ id: "m-1", why: "\x1b]0;x\x07missed" }] },
+      solution: { file: "a\x08.md", diff: "-old\n+\tnew\x1b[1A\x7f" },
+    };
+    const fix: StoredFix = { ...FIX, details };
+    const text = renderFix({ fix, rows: [ROW] });
+    expect(text).toContain("Problem: [2Jslow1A review");
+    expect(text).toContain("m-1: ]0;xmissed");
+    expect(text).toEndWith("Diff of a.md:\n-old\n+\tnew[1A");
+    expect(renderFixes([fix]).split("\n")[1]).toEndWith("  [2Jslow1A review");
+  });
 });

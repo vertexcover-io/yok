@@ -110,20 +110,26 @@ export const projectTable = (projects: readonly ProjectView[]): Table => ({
 export const renderProjects = (projects: readonly ProjectView[]): string =>
   renderTable(projectTable(projects));
 
+// An agent wrote a fix's text, and a terminal acts on the control characters in it: only newlines
+// and tabs are printed.
+const stripControls = (text: string): string => text.replace(/[^\P{Cc}\n\t]/gu, "");
+
 export const renderFixes = (fixes: readonly StoredFix[]): string =>
   fixes.length === 0
     ? "no fixes"
-    : renderTable({
-        headers: ["ID", "STATE", "METRIC", "KIND", "ROWS", "PROBLEM"],
-        rows: fixes.map((fix) => [
-          fix.id,
-          fix.state,
-          fix.metric,
-          fix.kind,
-          String(fix.rows.length),
-          fix.details.problem,
-        ]),
-      });
+    : stripControls(
+        renderTable({
+          headers: ["ID", "STATE", "METRIC", "KIND", "ROWS", "PROBLEM"],
+          rows: fixes.map((fix) => [
+            fix.id,
+            fix.state,
+            fix.metric,
+            fix.kind,
+            String(fix.rows.length),
+            fix.details.problem,
+          ]),
+        }),
+      );
 
 type FixRowView = Omit<FailedRow, "details">;
 
@@ -137,7 +143,7 @@ export const renderFix = ({
   const { problem, proof, solution } = fix.details;
   const pointers = (label: string, ids: readonly string[]) =>
     ids.length === 0 ? [] : [`  ${label}: ${ids.join(", ")}`];
-  return [
+  const lines = [
     `${fix.id}  ${fix.metric}  ${fix.kind}  ${fix.state}  repo ${fix.repo}  ${fix.decision}`,
     "",
     `Problem: ${problem}`,
@@ -152,7 +158,8 @@ export const renderFix = ({
     ...rows.map(describeRow),
     "",
     ...(solution === null ? ["No change proposed."] : [`Diff of ${solution.file}:`, solution.diff]),
-  ].join("\n");
+  ];
+  return stripControls(lines.join("\n"));
 };
 
 // A run-end fire is claimed starting and set started once its audit starts; one still starting
