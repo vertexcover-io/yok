@@ -388,7 +388,7 @@ What yok passes to each agent, and what happens when the agent's own files have 
 
 | Agent | What yok passes | A server of the same name in the agent's own files |
 |---|---|---|
-| Claude Code | `--mcp-config=JSON`, its variables written `${NAME}` for Claude to fill in. No `--strict-mcp-config`, so `.mcp.json` and your own servers still load. | Yok's entry wins over the project's `.mcp.json`. We checked this on Claude Code 2.1.358; we did not try a server in your user settings. |
+| Claude Code | `--mcp-config=JSON`, its variables written `${NAME}` for Claude to fill in. No `--strict-mcp-config`, so `.mcp.json` and your own servers still load. | Yok's entry wins over the project's `.mcp.json` and over a server in your user settings (`~/.claude.json`). We checked both on Claude Code 2.1.358, the user one with a temporary `CLAUDE_CONFIG_DIR`. |
 | Codex | One `-c mcp_servers.NAME={…}` per server: `url` and `bearer_token_env_var`, or `command`, `args` and `env_vars`. | Codex merges the two key by key. Yok's keys win; a key yok never sets, such as `cwd`, stays from the file. When one is HTTP and the other stdio, Codex refuses to start. We checked this on Codex 0.172.0. |
 | Pi | The list in `YOK_MCP_SERVERS`, which yok's Pi extension registers with `pi.registerMcpServer`, tools `direct`. Yok also turns on Pi's built-in MCP and codemode extensions, which its `--no-extensions` would turn off, so a run with servers also loads your `mcp.json`, and its servers' tools, `codemode` by default, can be called. | The server in `mcp.json` wins, with the exposure the file gives it. We checked this on Pi 1.11.0, with the file's entry set to `direct` and with no exposure. |
 
