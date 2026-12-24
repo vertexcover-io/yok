@@ -45,7 +45,9 @@ other row is its own group.
 
 ## 2. Find each cause
 
-Read what happened in the rows' runs with yok's session tool, RUN being a row's `run`:
+Read what happened in the rows' runs with yok's session tool, RUN being a row's `run`. Use Bash
+only for these `yok orchestrate history` commands; read and search files with Read, Grep and
+Glob:
 
 - `yok orchestrate history show --run-id RUN`: the run's sessions, its code folder and its
   artifacts.

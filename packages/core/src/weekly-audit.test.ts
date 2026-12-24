@@ -90,6 +90,14 @@ describe("SC9902: the weekly workflow's fix steps", () => {
     expect(input.fixSteps).toEqual(fixes.map((node) => node.id));
     expect(input).toMatchObject({ audit: "weekly", type: "weekly", periodStart: PERIOD.start });
   });
+
+  test("the merge agent runs as a subagent, apart from the session that drives the run", () => {
+    const { workflow } = buildWeeklyWorkflow(loaded, PERIOD, OPTIONS);
+    expect(readNodes(workflow).find((node) => node.id === "merge-fixes")).toMatchObject({
+      type: "agent",
+      mode: "subagent",
+    });
+  });
 });
 
 const NodesSchema = z.array(z.looseObject({ id: z.string() }));
