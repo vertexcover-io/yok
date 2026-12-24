@@ -1066,14 +1066,14 @@ describe("GitHub checks and merge", () => {
       }),
       run({ name: "e2e", status: "IN_PROGRESS", conclusion: "" }),
       run({ name: "docs", conclusion: "SKIPPED" }),
-      run({ name: "neutral", workflowName: "", conclusion: "NEUTRAL", detailsUrl: null }),
+      run({ name: "neutral", workflowName: "", conclusion: "NEUTRAL", detailsUrl: "" }),
       {
         __typename: "StatusContext",
         context: "ci/circle",
         state: "PENDING",
         targetUrl: "https://circleci.com/x",
       },
-      { __typename: "StatusContext", context: "deploy", state: "ERROR", targetUrl: null },
+      { __typename: "StatusContext", context: "deploy", state: "ERROR", targetUrl: "" },
     ]);
 
     const checks = await host.checks("7");

@@ -100,7 +100,7 @@ export const NewThreadSchema = z.strictObject({
 export type NewThread = z.infer<typeof NewThreadSchema>;
 
 // One CI check on a pull request's head: a GitHub Actions job or another app's check run, or a
-// commit status. url links to its run, and is null when the check gives none.
+// commit status. url links to its run, and is null when the check gives none (gh sends "").
 export const PRCheckSchema = z.strictObject({
   name: z.string(),
   state: z.enum(["pending", "passed", "failed", "skipped"]),
@@ -382,11 +382,11 @@ const checkState = (item: GhRollupItem): PRCheck["state"] => {
 
 const fromRollupItem = (item: GhRollupItem): PRCheck =>
   item.__typename === "StatusContext"
-    ? { name: item.context, state: checkState(item), url: item.targetUrl ?? null }
+    ? { name: item.context, state: checkState(item), url: item.targetUrl || null }
     : {
         name: item.workflowName ? `${item.workflowName} / ${item.name}` : item.name,
         state: checkState(item),
-        url: item.detailsUrl ?? null,
+        url: item.detailsUrl || null,
       };
 
 // What GitHub's REST API answers for a comment it has just stored.
