@@ -331,6 +331,14 @@ export {
 } from "./state.ts";
 export type { Subscriber, SubscriberInput } from "./subscribers.ts";
 export {
+  REPLACE_STARTER,
+  resolveSystemPrompt,
+  type SystemPrompt,
+  SystemPromptSchema,
+  type SystemPromptSetting,
+  SystemPromptSettingSchema,
+} from "./system-prompt.ts";
+export {
   type Answer,
   answers,
   bodyOf,

@@ -96,6 +96,7 @@ export const runs = sqliteTable(
     sessions: json("sessions").notNull(),
     tiers: json("tiers"),
     policies: json("policies"),
+    systemPrompt: json("system_prompt"),
     // null until init
     state: json("state"),
     lastEventSeq: integer("last_event_seq").notNull().default(0),
@@ -108,6 +109,7 @@ export const runs = sqliteTable(
     check("runs_sessions_json", jsonValid(t.sessions)),
     check("runs_tiers_json", jsonValid(t.tiers)),
     check("runs_policies_json", jsonValid(t.policies)),
+    check("runs_system_prompt_json", jsonValid(t.systemPrompt)),
     check("runs_state_json", jsonValid(t.state)),
   ],
 );
