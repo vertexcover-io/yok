@@ -354,12 +354,14 @@ const GhRollupSchema = z.looseObject({
         status: z.string(),
         conclusion: z.string().nullish(),
         detailsUrl: z.string().nullish(),
+        startedAt: z.string().nullish(),
       }),
       z.looseObject({
         __typename: z.literal("StatusContext"),
         context: z.string(),
         state: z.string(),
         targetUrl: z.string().nullish(),
+        startedAt: z.string().nullish(),
       }),
     ]),
   ),
@@ -378,6 +380,23 @@ const checkState = (item: GhRollupItem): PRCheck["state"] => {
   if (item.status !== "COMPLETED") return "pending";
   if (PASSED.has(item.conclusion ?? "")) return "passed";
   return SKIPPED.has(item.conclusion ?? "") ? "skipped" : "failed";
+};
+
+// A re-run job is a new check run beside the old one; like gh pr checks, keep the newest of each
+// workflow's job, and of each status context, in the place the check first showed.
+const checkKey = (item: GhRollupItem): string =>
+  item.__typename === "StatusContext"
+    ? `status ${item.context}`
+    : `run ${item.workflowName ?? ""} / ${item.name}`;
+
+const newestRuns = (items: readonly GhRollupItem[]): GhRollupItem[] => {
+  const kept = new Map<string, GhRollupItem>();
+  for (const item of items) {
+    const key = checkKey(item);
+    const old = kept.get(key);
+    if (old === undefined || (item.startedAt ?? "") > (old.startedAt ?? "")) kept.set(key, item);
+  }
+  return [...kept.values()];
 };
 
 const fromRollupItem = (item: GhRollupItem): PRCheck =>
@@ -551,7 +570,7 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
   };
   const checks = async (pr: string): Promise<readonly PRCheck[]> => {
     const read = await gh(["pr", "view", "--json", "statusCheckRollup", "--", pr]);
-    return GhRollupSchema.parse(JSON.parse(read)).statusCheckRollup.map(fromRollupItem);
+    return newestRuns(GhRollupSchema.parse(JSON.parse(read)).statusCheckRollup).map(fromRollupItem);
   };
   const merge = async (pr: string, method: MergeMethod, head: string): Promise<PullRequest> => {
     await gh(["pr", "merge", `--${method}`, "--match-head-commit", head, "--", pr]);

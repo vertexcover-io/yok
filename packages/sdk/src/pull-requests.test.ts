@@ -1093,6 +1093,25 @@ describe("GitHub checks and merge", () => {
     });
   });
 
+  test("checks keeps only the newest run of each check, so a re-run job counts as its last result", async () => {
+    const { host } = await openGh([
+      run({ conclusion: "FAILURE", startedAt: "2026-12-01T10:00:00Z" }),
+      run({ workflowName: "Nightly", conclusion: "FAILURE", startedAt: "2026-12-01T09:00:00Z" }),
+      run({ startedAt: "2026-12-01T11:00:00Z", detailsUrl: "https://github.com/o/r/runs/9" }),
+      run({ conclusion: "CANCELLED", startedAt: "2026-12-01T08:00:00Z" }),
+    ]);
+
+    const checks = await host.checks("7");
+
+    expect(checks).toEqual({
+      ok: true,
+      value: [
+        { name: "CI / test", state: "passed", url: "https://github.com/o/r/runs/9" },
+        { name: "Nightly / test", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/2" },
+      ],
+    });
+  });
+
   test.each([
     ["merge", "--merge"],
     ["squash", "--squash"],
