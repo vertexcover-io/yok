@@ -113,6 +113,32 @@ describe("codexArgs", () => {
       "go",
     ]);
   });
+
+  test("each MCP server goes out as one mcp_servers.NAME table, the token as bearer_token_env_var and the env as env_vars, with args and env_vars always set", () => {
+    expect(
+      codexArgs({
+        mcpServers: {
+          linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" },
+          docs: { url: "http://127.0.0.1:8080/mcp" },
+          mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
+          bare: { command: "bare-server" },
+        },
+        prompt: "go",
+      }),
+    ).toEqual([
+      "--dangerously-bypass-hook-trust",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-c",
+      'mcp_servers.linear={url="https://mcp.linear.app/mcp",bearer_token_env_var="LINEAR_TOKEN"}',
+      "-c",
+      'mcp_servers.docs={url="http://127.0.0.1:8080/mcp"}',
+      "-c",
+      'mcp_servers.mytool={command="npx",args=["-y","my-mcp-server"],env_vars=["MYTOOL_KEY"]}',
+      "-c",
+      'mcp_servers.bare={command="bare-server",args=[],env_vars=[]}',
+      "go",
+    ]);
+  });
 });
 
 describe("codexRunArgs", () => {

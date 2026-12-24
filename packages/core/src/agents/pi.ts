@@ -11,6 +11,7 @@ import {
   type ITerminal,
   type ITerminalHost,
   type LaunchOptions,
+  type McpServers,
   noopLogger,
   type Outcome,
   ok,
@@ -50,6 +51,7 @@ export type PiArgOptions = Readonly<{
   model?: string;
   effort?: Effort;
   systemPrompt?: SystemPrompt;
+  mcpServers?: McpServers;
   name?: string;
   prompt?: string;
   pluginDir?: string | undefined;
@@ -80,6 +82,8 @@ export const piArgs = (options: PiArgOptions): string[] => {
     "--no-extensions",
     ...PI_RUN_PACKAGES.flatMap((pkg) => ["--extension", pkg]),
     ...piPluginArgs(pluginDir),
+    // --no-extensions turns off pi's built-in MCP too, which connects the servers yok registers
+    ...(options.mcpServers !== undefined ? ["--extension", "builtin:mcp"] : []),
     ...(options.model !== undefined ? ["--model", options.model] : []),
     ...(options.effort !== undefined ? ["--thinking", options.effort] : []),
     ...systemPromptFlags(options.systemPrompt),
@@ -131,9 +135,14 @@ const statusLineOf = ({
   return [...orchestrateArgv, "statusline", "--run-id", runId];
 };
 
-// The extension finds the hook subcommand through this env var, set at launch and relaunch.
-const orchestrateEnv = (orchestrateArgv: readonly string[] | undefined) =>
-  orchestrateArgv === undefined ? {} : { YOK_ORCHESTRATE_ARGV: JSON.stringify(orchestrateArgv) };
+// The extension finds the hook subcommand and the run's MCP servers through these, set at launch
+// and relaunch.
+const extensionEnv = ({ orchestrateArgv, mcpServers }: LaunchOptions) => ({
+  ...(orchestrateArgv === undefined
+    ? {}
+    : { YOK_ORCHESTRATE_ARGV: JSON.stringify(orchestrateArgv) }),
+  ...(mcpServers === undefined ? {} : { YOK_MCP_SERVERS: JSON.stringify(mcpServers) }),
+});
 
 // pi has no schema flag, so a model can wrap the JSON it was asked for in a code fence anyway.
 const PI_FENCED = /^```(?:json)?\n([\s\S]*)\n```$/;
@@ -167,7 +176,8 @@ const piRunArgs = <T>(request: RunRequest<T>, newId: string): readonly string[] 
 ];
 
 // The oldest pi yok was run on: readPiScreen reads pi 1.4.0's input box, and pi-subagents needs
-// pi 1.2.0 or newer.
+// pi 1.2.0 or newer. pi.registerMcpServer and `--extension builtin:mcp`, which a run's mcpServers
+// need, came in pi 0.99.0, so every pi this allows has them.
 const PI_MIN_VERSION = "1.4.0";
 const PI_UPDATE = "npm i -g @earendil-works/pi-coding-agent@latest";
 
@@ -209,7 +219,7 @@ export const piProvider = ({
       name: terminalName,
       cwd: options.cwd,
       argv: [binary, ...session, ...piArgs(options)],
-      env: { ...(options.env ?? {}), ...orchestrateEnv(options.orchestrateArgv) },
+      env: { ...(options.env ?? {}), ...extensionEnv(options) },
       ...(statusLine === undefined ? {} : { statusLine }),
     });
     if (!created.ok) {
@@ -230,7 +240,7 @@ export const piProvider = ({
     const spec = {
       cwd: options.cwd,
       argv: [binary, "--session-id", sessionId, ...piArgs(options)],
-      env: { ...(options.env ?? {}), ...orchestrateEnv(options.orchestrateArgv) },
+      env: { ...(options.env ?? {}), ...extensionEnv(options) },
     };
     return respawnAgent("pi", terminal, spec, log.child({ sessionId }));
   };

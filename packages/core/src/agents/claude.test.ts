@@ -58,6 +58,40 @@ describe("claudeArgs", () => {
     ]);
   });
 
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+  test("mcpServers go out as one --mcp-config=JSON, its variables as ${NAME}, before the prompt and with no --strict-mcp-config", () => {
+    const args = claudeArgs({
+      mcpServers: {
+        linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" },
+        docs: { url: "http://127.0.0.1:8080/mcp" },
+        mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
+        bare: { command: "bare-server" },
+      },
+      prompt: "go",
+    });
+
+    expect(args).toEqual([expect.stringMatching(/^--mcp-config=/), "go"]);
+    expect(JSON.parse(args[0]?.slice("--mcp-config=".length) ?? "")).toEqual({
+      mcpServers: {
+        linear: {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+          headers: { Authorization: "Bearer ${LINEAR_TOKEN}" },
+        },
+        docs: { type: "http", url: "http://127.0.0.1:8080/mcp" },
+        mytool: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "my-mcp-server"],
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+          env: { MYTOOL_KEY: "${MYTOOL_KEY}" },
+        },
+        bare: { type: "stdio", command: "bare-server" },
+      },
+    });
+  });
+
   test("SC2: omitted options add nothing, and no --session-id is ever passed", () => {
     expect(claudeArgs({})).toEqual([]);
     expect(claudeArgs({ unattended: true })).toEqual(["--settings", JSON.stringify(SESSION_KEYS)]);

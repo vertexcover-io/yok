@@ -1,6 +1,7 @@
 import * as z from "zod";
 import type { Check } from "./check.ts";
 import type { Result } from "./contracts.ts";
+import type { McpServers } from "./mcp-servers.ts";
 import type { SystemPrompt } from "./system-prompt.ts";
 
 export const EffortSchema = z.enum(["low", "medium", "high", "max"]);
@@ -67,6 +68,8 @@ export type LaunchOptions = Readonly<{
   env?: Readonly<Record<string, string>>;
   // added to the agent's own system prompt, or put in its place
   systemPrompt?: SystemPrompt;
+  // given to the agent beside the servers its own config files name
+  mcpServers?: McpServers;
   permissionMode?: PermissionMode;
   model?: string;
   effort?: Effort;

@@ -135,9 +135,51 @@ const entriesToTranscript = (entries: readonly unknown[]): unknown[] => {
   return out;
 };
 
+// --- the run's MCP servers ----------------------------------------------------------------------
+
+// One entry of the list yok saved with the run (McpServersSchema in @yok/sdk), which this file
+// cannot import: it runs inside pi.
+type YokMcpServer = Readonly<
+  { url: string; tokenEnv?: string } | { command: string; args?: string[]; env?: string[] }
+>;
+
+// Read when pi loads the extension, as YOK_ORCHESTRATE_ARGV is; yok checked the list at launch.
+const yokMcpServers = (): Readonly<Record<string, YokMcpServer>> => {
+  try {
+    return JSON.parse(process.env.YOK_MCP_SERVERS ?? "{}");
+  } catch {
+    return {};
+  }
+};
+
+// pi expands ${NAME} from its own env, so only names travel. `direct` declares the tools to the
+// model, as Claude and Codex do; pi's default needs codemode, which --no-extensions turns off.
+const piMcpConfig = (server: YokMcpServer) =>
+  "url" in server
+    ? {
+        url: server.url,
+        ...(server.tokenEnv === undefined
+          ? {}
+          : { headers: { Authorization: `Bearer \${${server.tokenEnv}}` } }),
+        exposure: "direct" as const,
+      }
+    : {
+        command: server.command,
+        ...(server.args === undefined ? {} : { args: server.args }),
+        ...(server.env === undefined
+          ? {}
+          : { env: Object.fromEntries(server.env.map((key) => [key, `\${${key}}`])) }),
+        exposure: "direct" as const,
+      };
+
 // --- the extension ------------------------------------------------------------------------------
 
 export default function (pi: ExtensionAPI) {
+  // A server of the same name in pi's mcp.json wins over one registered here.
+  for (const [name, server] of Object.entries(yokMcpServers())) {
+    pi.registerMcpServer(name, piMcpConfig(server));
+  }
+
   const sessionIdOf = (ctx: { sessionManager: { getSessionId(): string } }) => ctx.sessionManager.getSessionId();
 
   // SessionStart: link the session to its run. pi reports reason "startup" for a fresh process and

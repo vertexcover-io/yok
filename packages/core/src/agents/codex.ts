@@ -10,6 +10,7 @@ import {
   type ITerminal,
   type ITerminalHost,
   type LaunchOptions,
+  type McpServers,
   noopLogger,
   parseJson,
   type Result,
@@ -33,7 +34,7 @@ import { realpathOr } from "./trust.ts";
 
 type CodexArgOptions = Pick<
   LaunchOptions,
-  "model" | "effort" | "systemPrompt" | "prompt" | "orchestrateArgv"
+  "model" | "effort" | "systemPrompt" | "mcpServers" | "prompt" | "orchestrateArgv"
 > &
   Readonly<{
     trustedFolder?: string;
@@ -63,6 +64,31 @@ const trustFlags = (folder: string | undefined): string[] =>
     ? []
     : configFlags([`projects={${JSON.stringify(folder)}={trust_level="trusted"}}`]);
 
+const tomlList = (items: readonly string[]): string =>
+  `[${items.map((item) => JSON.stringify(item)).join(",")}]`;
+
+// Codex merges a -c table into a config.toml entry of the same name key by key, so args and
+// env_vars are always set; a key yok never sets, such as cwd, stays from the file.
+const mcpFlags = (servers: McpServers | undefined): string[] =>
+  configFlags(
+    Object.entries(servers ?? {}).map(([name, server]) => {
+      const fields =
+        "url" in server
+          ? [
+              `url=${JSON.stringify(server.url)}`,
+              ...(server.tokenEnv === undefined
+                ? []
+                : [`bearer_token_env_var=${JSON.stringify(server.tokenEnv)}`]),
+            ]
+          : [
+              `command=${JSON.stringify(server.command)}`,
+              `args=${tomlList(server.args ?? [])}`,
+              `env_vars=${tomlList(server.env ?? [])}`,
+            ];
+      return `mcp_servers.${name}={${fields.join(",")}}`;
+    }),
+  );
+
 // Codex skips untrusted hooks, and the yok hooks arrive as -c overrides. The flag also covers
 // hooks in the repo's own .codex/ config. Codex's default sandbox blocks the network, writes to
 // .git and writes to the yok home, all of which a run needs, so it is bypassed as well.
@@ -77,6 +103,7 @@ export const codexArgs = (options: CodexArgOptions): string[] => [
   ...(options.instructionsFile !== undefined
     ? configFlags([`model_instructions_file=${JSON.stringify(options.instructionsFile)}`])
     : []),
+  ...mcpFlags(options.mcpServers),
   ...trustFlags(options.trustedFolder),
   ...(options.prompt !== undefined ? [options.prompt] : []),
 ];
