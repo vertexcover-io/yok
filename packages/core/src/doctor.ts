@@ -1,9 +1,10 @@
 import { access, constants } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   bitbucketAccount,
   type Check,
   type CheckContext,
+  type CheckoutConfig,
   type CheckStatus,
   CheckStatusSchema,
   checkBinary,
@@ -16,6 +17,7 @@ import {
   type LoadedConfig,
   loadConfigAt,
   loadConfigFile,
+  loadStartConfig,
   type McpServers,
   missingMcpEnv,
   NOT_FOUND,
@@ -25,8 +27,7 @@ import {
   type Outcome,
   ok,
   type Result,
-  resolveMcpServers,
-  resolveSystemPrompt,
+  resolveAgentSettings,
   type Samskara,
   warn,
 } from "@yok/sdk";
@@ -181,27 +182,22 @@ type McpServerSource = Readonly<{
   run?: Readonly<{ mcpServers?: McpServers }> | undefined;
 }>;
 
-// The list's size counts beside the system prompt's, as yok run counts it. A prompt that cannot
-// be read counts as none here: the start refuses it with its own error.
-const serversToCheck = async (
-  context: CheckContext,
-  { workflow, systemPrompt, run }: McpServerSource,
-): Promise<Result<McpServers | undefined>> => {
-  if (run !== undefined) return { ok: true, value: run.mcpServers };
-  const config = await readConfig(context);
-  if (!config.ok)
-    return resolveMcpServers({ config: undefined, workflow, systemPrompt: undefined });
-  const prompt = await resolveSystemPrompt({
-    workflow: systemPrompt,
-    config: config.value.config.systemPrompt,
-    cwd: context.root,
-    configRoot: dirname(config.value.path),
-  });
-  return resolveMcpServers({
-    config: config.value.config.mcpServers,
-    workflow,
-    systemPrompt: prompt.ok ? prompt.value : undefined,
-  });
+// The config yok run would start with: unlike the config row, a checkout with none gets the default.
+const readStartConfig = async ({ root, config }: CheckContext): Promise<Result<CheckoutConfig>> => {
+  try {
+    return await loadStartConfig(config ?? null, root);
+  } catch (error) {
+    return { ok: false, error: `orchestrate config cannot be read: ${errorMessage(error)}` };
+  }
+};
+
+const checkServerEnv = (servers: McpServers | undefined, env: RunEnv): Outcome => {
+  if (servers === undefined) return ok("none");
+  if (!env.ok) return fail(env.error);
+  const missing = missingMcpEnv(servers, { ...processEnv(), ...env.value });
+  if (missing.length > 0) return fail(missing.join("; "));
+  const count = Object.keys(servers).length;
+  return ok(`${count} server${count === 1 ? "" : "s"}`);
 };
 
 const checkMcpServers = async (
@@ -209,14 +205,13 @@ const checkMcpServers = async (
   source: McpServerSource,
   env: RunEnv,
 ): Promise<Outcome> => {
-  const servers = await serversToCheck(context, source);
-  if (!servers.ok) return fail(servers.error);
-  if (servers.value === undefined) return ok("none");
-  if (!env.ok) return fail(env.error);
-  const missing = missingMcpEnv(servers.value, { ...processEnv(), ...env.value });
-  if (missing.length > 0) return fail(missing.join("; "));
-  const count = Object.keys(servers.value).length;
-  return ok(`${count} server${count === 1 ? "" : "s"}`);
+  const { workflow, systemPrompt, run } = source;
+  if (run !== undefined) return checkServerEnv(run.mcpServers, env);
+  const config = await readStartConfig(context);
+  if (!config.ok) return ok("skipped: the project config doesn't load; see orchestrate-config");
+  const plan = { systemPrompt, mcpServers: workflow };
+  const { mcpServers } = await resolveAgentSettings(config.value, plan, context.root);
+  return mcpServers.ok ? checkServerEnv(mcpServers.value, env) : fail(mcpServers.error);
 };
 
 // The MCP servers a run would give its agent, whose variables the run's env must set.

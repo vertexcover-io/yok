@@ -42,6 +42,18 @@ const agentFormBytes = (servers: McpServers): number =>
     Buffer.byteLength(JSON.stringify(servers)),
   );
 
+// Two names Pi takes for one server. It would drop the second, so the run would lose its tools.
+const findNameClash = (names: readonly string[]): readonly [string, string] | undefined => {
+  const seen = new Map<string, string>();
+  for (const name of names) {
+    const piName = name.replaceAll("-", "_");
+    const earlier = seen.get(piName);
+    if (earlier !== undefined) return [earlier, name];
+    seen.set(piName, name);
+  }
+  return undefined;
+};
+
 // The workflow's entry replaces a config entry of the same name whole. The list shares the system
 // prompt's room in the one tmux command that starts the agent, counted in the agent's form.
 export const resolveMcpServers = ({
@@ -51,6 +63,13 @@ export const resolveMcpServers = ({
 }: McpServerSources): Result<McpServers | undefined> => {
   const servers = { ...config, ...workflow };
   if (Object.keys(servers).length === 0) return { ok: true, value: undefined };
+  const clash = findNameClash(Object.keys(servers));
+  if (clash !== undefined) {
+    return {
+      ok: false,
+      error: `mcpServers "${clash[0]}" and "${clash[1]}" clash: Pi reads - and _ in a name as the same. Rename one`,
+    };
+  }
   const bytes = agentFormBytes(servers);
   const promptBytes = systemPrompt === undefined ? 0 : Buffer.byteLength(systemPrompt.text);
   if (bytes + promptBytes <= MAX_SYSTEM_PROMPT_BYTES) return { ok: true, value: servers };

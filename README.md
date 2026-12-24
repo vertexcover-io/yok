@@ -356,7 +356,7 @@ mcpServers:
 ```
 
 - A server is either HTTP, with a `url` and an optional `tokenEnv`, or stdio, with a `command` and optional `args` and `env`. It is never both, and any other key is refused.
-- A name holds only letters, digits, `_` and `-`.
+- A name holds only letters, digits, `_` and `-`. Two names that differ only in `-` and `_`, such as `my-tool` and `my_tool`, are refused, since Pi reads them as one.
 - `tokenEnv` and `env` hold the **names** of environment variables, never their values. The agent sends `tokenEnv`'s value as a bearer token, and starts a stdio server with each `env` variable set.
 
 **Where the values go.** Put the values in `.env`, or in the workflow's or config's `env` or `envFile`, as for any variable a run needs:

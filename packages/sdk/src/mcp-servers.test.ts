@@ -58,6 +58,26 @@ describe("resolveMcpServers", () => {
     });
   });
 
+  test("two names that differ only in - and _ are refused, since Pi reads them as one and drops the second", () => {
+    const refused = {
+      ok: false,
+      error:
+        'mcpServers "my-tool" and "my_tool" clash: Pi reads - and _ in a name as the same. Rename one',
+    } as const;
+    const [dash, underscore] = [{ "my-tool": TOOL }, { my_tool: TOOL }];
+
+    expect(
+      resolveMcpServers({ config: dash, workflow: underscore, systemPrompt: undefined }),
+    ).toEqual(refused);
+    expect(
+      resolveMcpServers({
+        config: undefined,
+        workflow: { ...dash, ...underscore },
+        systemPrompt: undefined,
+      }),
+    ).toEqual(refused);
+  });
+
   // An agent's form is longer than yok's JSON: the check counts 48 bytes more per server, and
   // each variable name again plus 6, against 8000 bytes shared with the systemPrompt.
   const resolveAlone = (workflow: Record<string, unknown>) =>

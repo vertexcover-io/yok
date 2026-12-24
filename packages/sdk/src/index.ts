@@ -325,6 +325,7 @@ export {
   pickRun,
   type RunLookup,
   requireRun,
+  resolveAgentSettings,
   resolveRun,
 } from "./runs.ts";
 // Reading a run's state and storing an event are open to every caller; the engine's writes stay

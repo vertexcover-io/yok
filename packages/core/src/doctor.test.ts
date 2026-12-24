@@ -424,6 +424,54 @@ describe("runDoctor (integration)", () => {
         ),
       ).toMatchObject({ status: "fail", detail: tooLong });
     });
+
+    test("with no config in the checkout, the workflow's systemPrompt still counts beside its servers, as yok run counts it", async () => {
+      const dir = await makeDir("doctor-mcp-no-config-");
+      await exec("git", ["init"], dir);
+      const source = {
+        workflow: CONFIG_SERVERS,
+        systemPrompt: { mode: "append", text: "a".repeat(7_950) },
+      } as const;
+      const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
+      const row = await evaluate(buildMcpServersCheck(source, env), { root: dir, exec });
+      expect(row).toMatchObject({
+        status: "fail",
+        detail: expect.stringContaining("beside the systemPrompt's 7950 bytes"),
+      });
+    });
+
+    test("a config that does not load is left to its own row", async () => {
+      const dir = await makeDir("doctor-mcp-broken-config-");
+      await exec("git", ["init"], dir);
+      await writeFile(join(dir, "orchestrate.config.json"), "{}");
+      const check = buildMcpServersCheck({ workflow: CONFIG_SERVERS }, { ok: true, value: {} });
+      expect(await evaluate(check, { root: dir, exec })).toMatchObject({
+        status: "ok",
+        detail: "skipped: the project config doesn't load; see orchestrate-config",
+      });
+    });
+
+    test("the row yok run and yok doctor add counts the workflow's own systemPrompt file beside its servers", async () => {
+      const dir = await makeDir("doctor-mcp-plan-");
+      await exec("git", ["init"], dir);
+      await writeFile(join(dir, "orchestrate.config.json"), V2);
+      await writeFile(join(dir, "rules.md"), "a".repeat(7_950));
+      const checks = builtInChecks(
+        {
+          notifier: undefined,
+          samskara: undefined,
+          nodes: [],
+          mcpServers: CONFIG_SERVERS,
+          systemPrompt: { mode: "append", file: "rules.md" },
+        },
+        { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } },
+      );
+      const report = await runDoctor({ cwd: dir, exec, extraChecks: checks });
+      expect(report.results.find((result) => result.name === "mcp-servers")).toMatchObject({
+        status: "fail",
+        detail: expect.stringContaining("beside the systemPrompt's 7950 bytes"),
+      });
+    });
   });
 
   type ConfigCase = Readonly<{ cwd: string; config?: string; detail: string }>;

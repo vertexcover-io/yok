@@ -195,6 +195,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "readState",
   "readText",
   "requireRun",
+  "resolveAgentSettings",
   "resolveMcpServers",
   "resolveRun",
   "resolveSystemPrompt",

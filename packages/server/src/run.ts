@@ -40,9 +40,8 @@ import {
   type ResolvedTiers,
   type Result,
   type RunRef,
-  resolveMcpServers,
+  resolveAgentSettings,
   resolveRun,
-  resolveSystemPrompt,
   runDirOf,
   type SavedPolicies,
   type SessionRef,
@@ -139,18 +138,8 @@ const resolveRunSettings = async (
   if (!loaded.ok) return loaded;
   const tiers = resolveTiers(loaded.value.config, plan.agent, plan.tiers);
   if (!tiers.ok) return tiers;
-  const systemPrompt = await resolveSystemPrompt({
-    workflow: plan.systemPrompt,
-    config: loaded.value.config.systemPrompt,
-    cwd,
-    configRoot: loaded.value.root,
-  });
+  const { systemPrompt, mcpServers } = await resolveAgentSettings(loaded.value, plan, cwd);
   if (!systemPrompt.ok) return systemPrompt;
-  const mcpServers = resolveMcpServers({
-    config: loaded.value.config.mcpServers,
-    workflow: plan.mcpServers,
-    systemPrompt: systemPrompt.value,
-  });
   if (!mcpServers.ok) return mcpServers;
   const policies = resolvePolicies({
     config: loaded.value.config.policies ?? {},
