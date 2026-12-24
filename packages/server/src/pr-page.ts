@@ -177,6 +177,17 @@ const mergeButton = (
       return;
     }
     await redraw();
+    // Under a merge queue gh only queues the pull request, so it is still open once redrawn.
+    if (current?.shown.pr.state !== "open") return;
+    current.root
+      .querySelector(".pr-status")
+      ?.append(
+        el(
+          "p",
+          "pr-outcome",
+          `Queued to merge into ${pr.base}: GitHub merges it once the merge queue's checks pass.`,
+        ),
+      );
   };
   return button;
 };

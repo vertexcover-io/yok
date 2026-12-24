@@ -5637,7 +5637,11 @@ const save = () => fs.writeFileSync(dir + "/state.json", JSON.stringify(state));
 const who = { author: { login: "pat" }, authorAssociation: "MEMBER" };
 const url = state.pr.url;
 if (args[0] === "pr" && args[1] === "merge") {
-  state.pr.state = "MERGED";
+  if (state.merge === "refuse") {
+    process.stderr.write("Pull request is not mergeable: the base branch policy prohibits the merge.");
+    process.exit(1);
+  }
+  if (state.merge !== "queue") state.pr.state = "MERGED";
   save();
   process.exit(0);
 }
@@ -5725,6 +5729,8 @@ describe("posting on the PR tab in a browser", () => {
     threads: readonly ShimThread[] = [],
     comments: readonly { id: string; body: string }[] = [],
     checks: readonly object[] = [],
+    // pr's fields over PR 7's; merge "queue" leaves it open as a merge queue does, "refuse" fails
+    { pr = {}, merge = "merge" }: { pr?: object; merge?: "merge" | "queue" | "refuse" } = {},
   ): void => {
     const at = new Date(Date.now() - 3_600_000).toISOString();
     const state = {
@@ -5740,6 +5746,7 @@ describe("posting on the PR tab in a browser", () => {
         isDraft: false,
         isCrossRepository: false,
         author: { login: "ann" },
+        ...pr,
       },
       threads: threads.map((t) => ({
         id: t.id,
@@ -5762,6 +5769,7 @@ describe("posting on the PR tab in a browser", () => {
       })),
       comments: comments.map((c) => ({ ...c, createdAt: at })),
       checks,
+      merge,
       next: 1000,
     };
     writeFileSync(join(shim, "state.json"), JSON.stringify(state));
@@ -6508,5 +6516,20 @@ describe("posting on the PR tab in a browser", () => {
         [PERSON_TOKEN, PERSON_TOKEN],
       ],
     ]);
+  }, 30000);
+
+  test("a merge GitHub queues says so on the PR tab, since the pull request stays open", async () => {
+    seedGitHub([], [], [], { merge: "queue" });
+    await openTab();
+    const status = page.locator(".pr-status");
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await status.locator(".pr-merge button").first().click();
+
+    await status.locator(".pr-outcome").waitFor();
+    expect(await status.locator(".pr-outcome").textContent()).toBe(
+      "Queued to merge into main: GitHub merges it once the merge queue's checks pass.",
+    );
+    expect(await status.locator(".pr-state").textContent()).toBe("Open");
   }, 30000);
 });
