@@ -3546,6 +3546,7 @@ describe("sessions tab in a browser", () => {
   type Env = Readonly<{
     sessions: ISessionStore;
     origin: string;
+    cwd: string;
     requests: string[];
     failList: { on: boolean };
   }>;
@@ -3632,7 +3633,7 @@ describe("sessions tab in a browser", () => {
       await server.stop(true);
       await storage.close();
     });
-    return { sessions, origin: `http://localhost:${server.port}`, requests, failList };
+    return { sessions, origin: `http://localhost:${server.port}`, cwd, requests, failList };
   };
 
   const standard = async (sessions: ISessionStore): Promise<void> => {
@@ -4444,13 +4445,14 @@ describe("sessions tab in a browser", () => {
     ).toEqual({ atBottom: true, inView: true });
   }, 30000);
 
+  const view = `(() => ({
+    current: document.querySelector('.tab[aria-current="page"]').id,
+    panes: ["workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
+  }))()`;
+
   test("SC23: each tab shows only its own pane, and Sessions stays when the terminal is gone", async () => {
     const env = await start(standard);
     await page.goto(`${env.origin}/runs/r1`);
-    const view = `(() => ({
-      current: document.querySelector('.tab[aria-current="page"]').id,
-      panes: ["workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
-    }))()`;
     expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
     expect(await evaluate("document.querySelector('#tabSessions').hidden")).toBe(false);
     for (const [click, current, panes] of [
@@ -4462,6 +4464,57 @@ describe("sessions tab in a browser", () => {
       await page.click(click);
       expect(await evaluate(view)).toEqual({ current, panes });
     }
+  }, 30000);
+
+  test("SC6: /runs/r1 opens on Workflow, the first tab, with no # in the address and stays there on reload; an artifact address opens design.md on Artifacts, and an unknown run says so", async () => {
+    const env = await start(standard);
+    mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
+    writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
+    const designOpen = "document.querySelector('#docPath').textContent === 'artifacts/design.md'";
+
+    await page.goto(`${env.origin}/runs/r1`);
+    await until(designOpen);
+    expect(await evaluate("document.querySelector('.tabs .tab').id")).toBe("tabWorkflow");
+    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+    expect(await evaluate("location.hash")).toBe("");
+
+    await page.reload();
+    await until(designOpen);
+    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+
+    await evaluate("location.hash = '#artifacts/design.md'");
+    await until("document.querySelector('.tab[aria-current=\"page\"]').id === 'tabArtifacts'");
+    expect(await evaluate("document.querySelector('#docPath').textContent")).toBe(
+      "artifacts/design.md",
+    );
+
+    await page.reload();
+    await until(designOpen);
+    expect(await evaluate(view)).toEqual({ current: "tabArtifacts", panes: [] });
+
+    await page.click("#tabWorkflow");
+    await page.reload();
+    await until(designOpen);
+    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+
+    await page.goto(`${env.origin}/runs/none`);
+    await until("document.body.innerText.includes('No run with this id.')");
+  }, 30000);
+
+  test("qa-1 01: a run's page opened on Workflow, then switched to Artifacts, marks design.md's first heading in the outline, the one at the top of the page", async () => {
+    const env = await start(standard);
+    mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
+    writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
+
+    await page.goto(`${env.origin}/runs/r1`);
+    await until("document.querySelector('#docPath').textContent === 'artifacts/design.md'");
+    await page.click("#tabArtifacts");
+    await until("document.querySelectorAll('#outline button').length === 2");
+    expect(
+      await evaluate(
+        "document.querySelector('#outline button[aria-current=\"true\"]').textContent",
+      ),
+    ).toBe("Design");
   }, 30000);
 
   test("SC19: a model call's tokens show once, on its first block; the head adds every call; a session whose tokens could not be read says so", async () => {

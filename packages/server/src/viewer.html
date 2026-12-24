@@ -533,13 +533,13 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 .selbar-why { display: block; max-width: 260px; padding: 4px 8px; }
 </style>
 
-<div class="app">
+<div class="app" data-view="workflow">
   <header class="bar">
     <a class="brand" href="/" title="All runs"><span class="brand-mark" aria-hidden="true"></span>yok view</a>
     <div class="run">run <b id="runName"></b> · <span id="runId"></span></div>
     <nav class="tabs" aria-label="Run views">
-      <button class="tab" type="button" id="tabArtifacts" aria-current="page">Artifacts</button>
-      <button class="tab" type="button" id="tabWorkflow">Workflow <small id="stepCount"></small></button>
+      <button class="tab" type="button" id="tabWorkflow" aria-current="page">Workflow <small id="stepCount"></small></button>
+      <button class="tab" type="button" id="tabArtifacts">Artifacts</button>
       <button class="tab" type="button" id="tabSessions" title="Read the agent sessions of this run">Sessions</button>
       <button class="tab" type="button" id="tabPr" title="Read the run's pull request" hidden>PR</button>
       <button class="tab" type="button" id="tabTerminal" title="Open the agent's terminal" hidden>Terminal</button>
@@ -584,7 +584,7 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
     <div id="docHost"></div>
   </main>
 
-  <main class="workflow-pane" id="workflowPane" hidden>
+  <main class="workflow-pane" id="workflowPane">
     <div class="run-summary" id="runSummary"></div>
     <ol class="steps" id="stepList"></ol>
   </main>
@@ -1191,7 +1191,7 @@ async function select(path) {
   focusId = null;
   currentReply = null;
   blockKeys = new Set();
-  history.replaceState(null, "", `#${encodePath(path)}`);
+  if ($(".app").dataset.view === "artifacts") history.replaceState(null, "", `#${encodePath(path)}`);
   hideSelbar();
   renderFiles();
   renderHead();
@@ -2291,6 +2291,8 @@ const openSteps = new Set();
 
 function showView(name) {
   $(".app").dataset.view = name;
+  if (name !== "artifacts") history.replaceState(null, "", location.pathname + location.search);
+  else if (current) history.replaceState(null, "", `#${encodePath(current)}`);
   for (const [tab, view] of [["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
     if (view === name) $(tab).setAttribute("aria-current", "page");
     else $(tab).removeAttribute("aria-current");
@@ -2299,6 +2301,8 @@ function showView(name) {
   $("#terminalPane").hidden = name !== "terminal";
   $("#sessionsPane").hidden = name !== "sessions";
   $("#prPane").hidden = name !== "pr";
+  // A file opened while the pane was hidden measured every heading at the top.
+  if (name === "artifacts") markOutline();
 }
 
 const GLYPHS = { completed: "✓", failed: "✗", running: "●", skipped: "–", pending: "○", cancelled: "■", interrupted: "■" };
@@ -3165,8 +3169,11 @@ function connect() {
 
 async function load() {
   $("#runId").textContent = runId;
+  // An address naming an artifact, as an approval link does, opens on it; any other on the workflow.
+  if (parseHash().path !== "") showView("artifacts");
   const res = await fetchSignedIn(`/runs/${runId}/files`);
   if (!res.ok) {
+    showView("artifacts");
     $("#docHost").replaceChildren(el("p", "empty", "No run with this id."));
     return;
   }
@@ -3185,7 +3192,10 @@ async function load() {
 
 addEventListener("hashchange", async () => {
   const { path, section } = parseHash();
-  if (path !== current && files.some((f) => f.path === path)) await select(path);
+  if (files.some((f) => f.path === path)) {
+    showView("artifacts");
+    if (path !== current) await select(path);
+  }
   if (section) goToSection(section);
 });
 
