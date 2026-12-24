@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { JsonObjectSchema } from "@yok/sdk";
+import { FixRowSchema, JsonObjectSchema } from "@yok/sdk";
 import { withStorage } from "@yok/sdk/internal";
 import * as z from "zod";
 import { auditRunName, loadWeeklyAudit, writeAuditWorkflow } from "./audits.ts";
@@ -11,6 +11,7 @@ import {
   orchestrate,
   savedRun,
   seedRuns,
+  stateIn,
   tempDir,
   tempRepo,
 } from "./test-orchestrate.ts";
@@ -201,3 +202,249 @@ test("SC9907: collect marks exactly the groups with rows, writes each fix step's
     periodEnd: PERIOD.end,
   });
 }, 120_000);
+
+const WEEKLY_ONE = `name: weekly-one
+type: weekly
+workflows: [task]
+fixFor: [duration, review-misses]
+fixStages: { code-review: review-misses-fix }
+`;
+
+const FixInputFileSchema = z.looseObject({ rows: z.array(z.looseObject({ id: z.string() })) });
+const GroupsInputSchema = z.looseObject({ groups: z.array(z.array(z.looseObject({}))) });
+const MergeOutputSchema = z.looseObject({
+  groups: z.array(z.array(z.looseObject({ metric: z.string() }))),
+  singles: z.array(z.looseObject({ metric: z.string() })),
+});
+
+const proposal = (metric: string, rows: readonly string[], file: string, problem: string) => ({
+  metric,
+  repo: "yok",
+  rows,
+  kind: "skill",
+  state: "need approval",
+  details: {
+    problem,
+    proof: {
+      rows: rows.map((id) => ({ id, why: "failed" })),
+      runs: [],
+      sessions: [],
+      comments: [],
+    },
+    solution: { file, diff: `--- a/${file}\n+++ b/${file}\n+${problem}\n` },
+  },
+});
+
+// A temp home and repo with one audited task run whose failed rows are a code-review miss, a slow
+// code-review step and a slow qa step.
+const seedWeekly = async () => {
+  const repo = tempRepo();
+  const home = tempDir();
+  const bin = tempDir();
+  write(bin, "yok", `#!/bin/sh\nexec bun --no-env-file ${CLI} "$@"\n`);
+  chmodSync(join(bin, "yok"), 0o755);
+  const env = { PATH: `${bin}:${process.env.PATH ?? ""}` };
+  write(repo, "audits/weekly-one.yaml", WEEKLY_ONE);
+  await seedRuns(home, [savedRun(repo, { id: "r-a1", workflow: "task" })]);
+  const rowIds = await withStorage(home, async (storage) => {
+    const row = await storage.audits.start({
+      runId: "r-a1",
+      project: "repo",
+      audit: "standard",
+      forRun: "r-t1",
+      periodStart: "2026-12-10T00:00:00.000Z",
+      periodEnd: "2026-12-20T10:00:00.000Z",
+    });
+    await storage.audits.saveMetrics(row.id, [
+      failed("review-misses", "task", "code-review"),
+      failed("duration", "task", "code-review"),
+      failed("duration", "task", "qa"),
+    ]);
+    const rows = await storage.audits.listFailedRows({
+      project: "repo",
+      workflows: ["task"],
+      metrics: ["duration", "review-misses"],
+      from: PERIOD.start,
+      to: PERIOD.end,
+    });
+    return Object.fromEntries(rows.map((each) => [`${each.metric}/${each.stage}`, each.id]));
+  });
+  return { repo, home, env, rowIds };
+};
+
+type Seeded = Awaited<ReturnType<typeof seedWeekly>>;
+
+// What the agent running a step answers with: done's flags for the step's node and input.
+type Answer = (nodeId: string, input: unknown) => readonly string[];
+
+// The fix step's answer to its input file: one proposal for its rows, to FILE.
+const propose = (
+  metric: string,
+  file: string,
+  problem: string,
+  input: unknown,
+): readonly string[] => {
+  const rows = readFixInput(input).rows.map((row) => row.id);
+  return ["--output", JSON.stringify({ fixes: [proposal(metric, rows, file, problem)] })];
+};
+
+const readFixInput = (input: unknown) =>
+  FixInputFileSchema.parse(JSON.parse(readFileSync(FileInputSchema.parse(input).file, "utf8")));
+
+// Starts a weekly audit run over the seeded period as RUN_ID, and drives it to its end: collect
+// and merge are executed, every agent step is answered by ANSWER. Returns the nodes handed to an agent.
+const driveWeekly = async (
+  { repo, home, env }: Seeded,
+  run: { runId: string; hour: number; period?: typeof PERIOD },
+  answer: Answer,
+) => {
+  const loaded = await loadWeeklyAudit("audits/weekly-one.yaml", repo, YOK_ROOT);
+  if (!loaded.ok) throw new Error(loaded.error);
+  const name = auditRunName("weekly-one", "week", new Date(Date.UTC(2026, 11, 26, run.hour)));
+  const runDir = join(repo, ".yok", name);
+  const built = buildWeeklyWorkflow(loaded.value, run.period ?? PERIOD, {
+    yokRoot: YOK_ROOT,
+    runDir,
+    project: "repo",
+    projectRoot: repo,
+  });
+  const workflowPath = await writeAuditWorkflow(runDir, built.workflow);
+  await seedRuns(home, [
+    savedRun(repo, {
+      id: run.runId,
+      workflow: "audit-weekly-one",
+      workflowPath,
+      inputs: JsonObjectSchema.parse(built.input),
+      source: "audit",
+    }),
+  ]);
+  expect(orchestrate(repo, home, ["init", name, "--run-id", run.runId], env).stderr).toBe("");
+
+  const handed: string[] = [];
+  for (let turn = 0; turn < 10; turn++) {
+    const reply = ReplySchema.parse(
+      JSON.parse(orchestrate(repo, home, ["next", "--run", name], env).stdout),
+    );
+    if (reply.kind !== "steps") break;
+    for (const step of reply.steps) {
+      const nodeId = step.nodeId ?? "";
+      const flags = ["--run", name];
+      if (nodeId === "collect" || nodeId === "merge") {
+        expect(orchestrate(repo, home, ["exec", step.nodeRunId, ...flags], env).stderr).toBe("");
+        continue;
+      }
+      handed.push(nodeId);
+      const done = [
+        "done",
+        step.nodeRunId,
+        ...flags,
+        "--summary",
+        "Answered.",
+        ...answer(nodeId, step.input),
+      ];
+      orchestrate(repo, home, done, env);
+    }
+  }
+  return handed;
+};
+
+const MERGE_FIXES = "merge-fixes";
+
+// The merge agent's answer: each fix of the first group, all to the first one's change.
+const mergeGroup = (input: unknown): readonly string[] => {
+  const [group = []] = GroupsInputSchema.parse(input).groups;
+  const [first] = FixRowSchema.array().parse(group);
+  const merged = FixRowSchema.array()
+    .parse(group)
+    .map((each) => ({
+      ...each,
+      details: { ...each.details, problem: "merged", solution: first?.details.solution ?? null },
+    }));
+  return ["--output", JSON.stringify({ fixes: merged })];
+};
+
+const answerFixSteps: Answer = (nodeId, input) => {
+  const code = "skills/code-review/SKILL.md";
+  if (nodeId === "fix_task_code-review_review-misses-fix") {
+    return propose("review-misses", code, "reviewer misses", input);
+  }
+  if (nodeId === "fix_task_code-review_audit-fixes")
+    return propose("duration", code, "slow review", input);
+  if (nodeId === "fix_task_qa_audit-fixes")
+    return propose("duration", "skills/qa/SKILL.md", "slow qa", input);
+  throw new Error(`unexpected step ${nodeId}`);
+};
+
+test("SC9910: a weekly audit run ends with its fixes and their row links saved, two fixes to one file merged per metric, and a second audit leaves the covered rows out", async () => {
+  const seeded = await seedWeekly();
+  const answer: Answer = (nodeId, input) =>
+    nodeId === MERGE_FIXES ? mergeGroup(input) : answerFixSteps(nodeId, input);
+  const handed = await driveWeekly(seeded, { runId: "r-week1", hour: 2 }, answer);
+  expect(handed.toSorted()).toEqual(
+    [
+      MERGE_FIXES,
+      "fix_task_code-review_audit-fixes",
+      "fix_task_code-review_review-misses-fix",
+      "fix_task_qa_audit-fixes",
+    ].toSorted(),
+  );
+
+  const state = await stateIn(seeded.home, "r-week1");
+  const split = MergeOutputSchema.parse(state.nodeRuns.merge?.output);
+  expect(split.groups.map((group) => group.map((fix) => fix.metric).toSorted())).toEqual([
+    ["duration", "review-misses"],
+  ]);
+  expect(split.singles).toHaveLength(1);
+
+  const { fixes, audit } = await withStorage(seeded.home, async (storage) => ({
+    fixes: await storage.audits.listFixes({ project: "repo" }),
+    audit: await storage.audits.findByRun("r-week1"),
+  }));
+  expect(audit?.status).toBe("complete");
+  expect(fixes).toHaveLength(3);
+  const merged = fixes.filter((fix) => fix.details.problem === "merged");
+  expect(merged.map((fix) => fix.metric).toSorted()).toEqual(["duration", "review-misses"]);
+  expect(new Set(merged.map((fix) => fix.details.solution?.diff)).size).toBe(1);
+  expect(fixes.every((fix) => fix.state === "need approval" && fix.repo === "yok")).toBe(true);
+  const linked = (metric: string, problem: string) =>
+    fixes.find((fix) => fix.metric === metric && fix.details.problem === problem)?.rows;
+  const rowId = (key: string) => seeded.rowIds[key] ?? "";
+  expect(linked("review-misses", "merged")).toEqual([rowId("review-misses/code-review")]);
+  expect(linked("duration", "merged")).toEqual([rowId("duration/code-review")]);
+  expect(linked("duration", "slow qa")).toEqual([rowId("duration/qa")]);
+
+  // a day longer: audit_runs holds one weekly audit per exact period and replaces an earlier one
+  const later = { start: PERIOD.start, end: "2026-12-27T00:00:00.000Z" };
+  const second = await driveWeekly(
+    seeded,
+    { runId: "r-week2", hour: 3, period: later },
+    (nodeId) => {
+      throw new Error(`a covered row was handed to ${nodeId}`);
+    },
+  );
+  expect(second).toEqual([]);
+  const after = await withStorage(seeded.home, async (storage) => ({
+    fixes: await storage.audits.listFixes({ project: "repo" }),
+    audit: await storage.audits.findByRun("r-week2"),
+  }));
+  expect(after.audit?.status).toBe("complete");
+  expect(after.fixes).toHaveLength(3);
+}, 180_000);
+
+test("SC9911: when the merge agent fails, the grouped rows are saved unmerged as not clear", async () => {
+  const seeded = await seedWeekly();
+  const answer: Answer = (nodeId, input) =>
+    nodeId === MERGE_FIXES ? ["--error", "merge agent broke"] : answerFixSteps(nodeId, input);
+  await driveWeekly(seeded, { runId: "r-week1", hour: 2 }, answer);
+
+  const fixes = await withStorage(seeded.home, (storage) =>
+    storage.audits.listFixes({ project: "repo" }),
+  );
+  const byProblem = Object.fromEntries(fixes.map((fix) => [fix.details.problem, fix]));
+  expect(fixes).toHaveLength(3);
+  expect(byProblem["reviewer misses"]).toMatchObject({ state: "not clear" });
+  expect(byProblem["slow review"]).toMatchObject({ state: "not clear" });
+  expect(byProblem["slow qa"]).toMatchObject({ state: "need approval" });
+  expect(byProblem["slow review"]?.details.solution?.file).toBe("skills/code-review/SKILL.md");
+  expect(byProblem["slow review"]?.details.solution?.diff).toContain("+slow review");
+}, 180_000);

@@ -93,7 +93,13 @@ import {
   yokWorkflowsDir,
 } from "./stage.ts";
 import { renderStatusline, toTmuxStyles } from "./statusline.ts";
-import { CollectInputSchema, collectFixInputs } from "./weekly-audit.ts";
+import {
+  CollectInputSchema,
+  collectFixInputs,
+  groupFixes,
+  MergeInputSchema,
+  readFixFiles,
+} from "./weekly-audit.ts";
 import { readWorkflowFile, runStageDirs } from "./workflow/compile.ts";
 import { WorkflowCompileErrorSchema, WorkflowError } from "./workflow/types.ts";
 
@@ -1083,6 +1089,18 @@ const auditCommand = () => {
       const input = CollectInputSchema.safeParse(json.value);
       if (!input.success) return fail(`collect input: ${z.prettifyError(input.error)}`);
       printJson(await collectFixInputs(storage(), input.data));
+    });
+  audit
+    .command("merge")
+    .description(
+      "Group the fix steps' rows by repo, kind and target file, and print the single rows and the groups, as JSON",
+    )
+    .action(async () => {
+      const json = parseJsonFlag(await Bun.stdin.text(), "merge input");
+      if (!json.ok) return fail(json.error);
+      const input = MergeInputSchema.safeParse(json.value);
+      if (!input.success) return fail(`merge input: ${z.prettifyError(input.error)}`);
+      printJson(groupFixes(await readFixFiles(input.data.dir)));
     });
   return audit;
 };
