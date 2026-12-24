@@ -5636,6 +5636,12 @@ const say = (value) => { process.stdout.write(JSON.stringify(value)); process.ex
 const save = () => fs.writeFileSync(dir + "/state.json", JSON.stringify(state));
 const who = { author: { login: "pat" }, authorAssociation: "MEMBER" };
 const url = state.pr.url;
+if (args[0] === "pr" && args[1] === "merge") {
+  state.pr.state = "MERGED";
+  save();
+  process.exit(0);
+}
+if (args.includes("statusCheckRollup")) say({ statusCheckRollup: state.checks });
 if (args[0] === "pr") {
   if (!args.includes("comments,reviews")) say(state.pr);
   say({ comments: state.comments.map((c) => ({ ...who, ...c, url: url + "#" + c.id })), reviews: [] });
@@ -5718,6 +5724,7 @@ describe("posting on the PR tab in a browser", () => {
   const seedGitHub = (
     threads: readonly ShimThread[] = [],
     comments: readonly { id: string; body: string }[] = [],
+    checks: readonly object[] = [],
   ): void => {
     const at = new Date(Date.now() - 3_600_000).toISOString();
     const state = {
@@ -5754,6 +5761,7 @@ describe("posting on the PR tab in a browser", () => {
         ],
       })),
       comments: comments.map((c) => ({ ...c, createdAt: at })),
+      checks,
       next: 1000,
     };
     writeFileSync(join(shim, "state.json"), JSON.stringify(state));
@@ -6452,4 +6460,51 @@ describe("posting on the PR tab in a browser", () => {
       await outdated.locator(".card.thread.agent", { hasText: "Who owns this?" }).count(),
     ).toBe(0);
   }, 60000);
+
+  test("the PR tab lists each CI check with a link to its run, and Squash and merge merges as the person once they confirm, pinned to the head shown", async () => {
+    const run = (name: string, conclusion: string, job: number) => ({
+      __typename: "CheckRun",
+      name,
+      workflowName: "CI",
+      status: "COMPLETED",
+      conclusion,
+      detailsUrl: `https://github.com/o/alpha/actions/runs/1/job/${job}`,
+    });
+    seedGitHub([], [], [run("test", "FAILURE", 2), run("lint", "SUCCESS", 3)]);
+    await openTab();
+    const status = page.locator(".pr-status");
+    const checks = status.locator(".pr-checks li");
+    await checks.first().waitFor();
+
+    expect(await status.locator(".pr-checks-sum").textContent()).toBe("1 failed · 1 passed");
+    expect(await checks.allTextContents()).toEqual(["✕CI / testDetails", "✓CI / lintDetails"]);
+    const details = checks.first().locator("a");
+    expect(await details.getAttribute("href")).toBe(
+      "https://github.com/o/alpha/actions/runs/1/job/2",
+    );
+    expect(await details.getAttribute("target")).toBe("_blank");
+    const merges = status.locator(".pr-merge button");
+    expect(await merges.allTextContents()).toEqual([
+      "Create a merge commit",
+      "Squash and merge",
+      "Rebase and merge",
+    ]);
+    const mergeCalls = () => shimCalls().filter((call) => call.args[1] === "merge");
+
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await merges.nth(1).click();
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(mergeCalls()).toEqual([]);
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await merges.nth(1).click();
+    await status.locator('.pr-state[data-state="merged"]').waitFor();
+    expect(await status.locator(".pr-merge").count()).toBe(0);
+    expect(mergeCalls().map((call) => [call.args, call.tokens])).toEqual([
+      [
+        ["pr", "merge", "--squash", "--match-head-commit", featSha, "--", PR_URL],
+        [PERSON_TOKEN, PERSON_TOKEN],
+      ],
+    ]);
+  }, 30000);
 });

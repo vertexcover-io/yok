@@ -99,6 +99,18 @@ export const NewThreadSchema = z.strictObject({
 });
 export type NewThread = z.infer<typeof NewThreadSchema>;
 
+// One CI check on a pull request's head: a GitHub Actions job or another app's check run, or a
+// commit status. url links to its run, and is null when the check gives none.
+export const PRCheckSchema = z.strictObject({
+  name: z.string(),
+  state: z.enum(["pending", "passed", "failed", "skipped"]),
+  url: z.string().nullable(),
+});
+export type PRCheck = z.infer<typeof PRCheckSchema>;
+
+export const MergeMethodSchema = z.enum(["merge", "squash", "rebase"]);
+export type MergeMethod = z.infer<typeof MergeMethodSchema>;
+
 // Every comment yok's agents post starts with this, on both hosts; words a person types on the
 // PR tab go out as typed. Every post goes out under a person's own login, so readers see who
 // wrote it and triage leaves yok's own replies out by it.
@@ -127,6 +139,10 @@ export interface IPullRequests {
   post(pr: string, body: string): Promise<Result<PRComment>>;
   // threadId is the review thread's GraphQL node id
   setResolved(threadId: string, resolved: boolean): Promise<Result<void>>;
+  // every check and commit status on the pull request's head
+  checks(pr: string): Promise<Result<readonly PRCheck[]>>;
+  // merges only while the pull request's head is still head, the commit the person was shown
+  merge(pr: string, method: MergeMethod, head: string): Promise<Result<PullRequest>>;
 }
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -326,6 +342,53 @@ const ghComment = (item: GhComment, id: string): PRComment => ({
 
 const GH_SIDES = { old: "LEFT", new: "RIGHT" } as const;
 
+// statusCheckRollup holds check runs, which carry a status and, once completed, a conclusion,
+// and commit statuses, which carry one state.
+const GhRollupSchema = z.looseObject({
+  statusCheckRollup: z.array(
+    z.discriminatedUnion("__typename", [
+      z.looseObject({
+        __typename: z.literal("CheckRun"),
+        name: z.string(),
+        workflowName: z.string().nullish(),
+        status: z.string(),
+        conclusion: z.string().nullish(),
+        detailsUrl: z.string().nullish(),
+      }),
+      z.looseObject({
+        __typename: z.literal("StatusContext"),
+        context: z.string(),
+        state: z.string(),
+        targetUrl: z.string().nullish(),
+      }),
+    ]),
+  ),
+});
+type GhRollupItem = z.infer<typeof GhRollupSchema>["statusCheckRollup"][number];
+
+const PASSED = new Set(["SUCCESS"]);
+const SKIPPED = new Set(["SKIPPED", "NEUTRAL"]);
+const PENDING_STATUSES = new Set(["PENDING", "EXPECTED"]);
+
+const checkState = (item: GhRollupItem): PRCheck["state"] => {
+  if (item.__typename === "StatusContext") {
+    if (PASSED.has(item.state)) return "passed";
+    return PENDING_STATUSES.has(item.state) ? "pending" : "failed";
+  }
+  if (item.status !== "COMPLETED") return "pending";
+  if (PASSED.has(item.conclusion ?? "")) return "passed";
+  return SKIPPED.has(item.conclusion ?? "") ? "skipped" : "failed";
+};
+
+const fromRollupItem = (item: GhRollupItem): PRCheck =>
+  item.__typename === "StatusContext"
+    ? { name: item.context, state: checkState(item), url: item.targetUrl ?? null }
+    : {
+        name: item.workflowName ? `${item.workflowName} / ${item.name}` : item.name,
+        state: checkState(item),
+        url: item.detailsUrl ?? null,
+      };
+
 // What GitHub's REST API answers for a comment it has just stored.
 const GhPostedSchema = z.looseObject({
   id: z.number().int(),
@@ -486,6 +549,14 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     const query = `mutation($id: ID!) { ${mutation}(input: { threadId: $id }) { thread { isResolved } } }`;
     await gh(["api", "graphql", "-f", `query=${query}`, "-f", `id=${threadId}`]);
   };
+  const checks = async (pr: string): Promise<readonly PRCheck[]> => {
+    const read = await gh(["pr", "view", "--json", "statusCheckRollup", "--", pr]);
+    return GhRollupSchema.parse(JSON.parse(read)).statusCheckRollup.map(fromRollupItem);
+  };
+  const merge = async (pr: string, method: MergeMethod, head: string): Promise<PullRequest> => {
+    await gh(["pr", "merge", `--${method}`, "--match-head-commit", head, "--", pr]);
+    return view(pr);
+  };
   // Every review thread, page by page: resolved threads fill pages too, so one page misses open ones.
   const readThreads = async ({ repo, number }: PullRequest): Promise<PRDiscussion["threads"]> => {
     const [owner, name] = repo.split("/");
@@ -554,6 +625,8 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     reply: (pr, commentId, body) => attempt(() => reply(pr, commentId, body)),
     post: (pr, body) => attempt(() => post(pr, body)),
     setResolved: (threadId, resolved) => attempt(() => setResolved(threadId, resolved)),
+    checks: (pr) => attempt(() => checks(pr)),
+    merge: (pr, method, head) => attempt(() => merge(pr, method, head)),
   };
 };
 
@@ -918,6 +991,8 @@ const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPull
     reply: notOnBitbucket,
     post: notOnBitbucket,
     setResolved: notOnBitbucket,
+    checks: notOnBitbucket,
+    merge: notOnBitbucket,
   };
 };
 

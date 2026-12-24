@@ -9,6 +9,7 @@ import {
   type SelectedLineRange,
   setLanguageOverride,
 } from "@pierre/diffs";
+import type { MergeMethod, PRCheck } from "@yok/sdk";
 import { el, errorLine, markBusy, parseRenderedHtml, sendPost } from "./comment-card.ts";
 import { fetchSignedIn } from "./page-shared.ts";
 import { bundledLanguages } from "./pr-page-languages.ts";
@@ -103,6 +104,101 @@ const drawDescription = ({ pr, descriptionHtml }: PullRequestView): HTMLElement 
   const summary = el("summary", "", `${pr.title} · opened by ${pr.author ?? "ghost"}`);
   const box = el("details", "card pr-desc", summary, body);
   box.open = true;
+  return box;
+};
+
+// ---- CI checks and merging
+
+const STATE_LABELS = { open: "Open", merged: "Merged", closed: "Closed" } as const;
+const CHECK_GLYPHS = { failed: "✕", pending: "●", passed: "✓", skipped: "–" } as const;
+const CHECK_ORDER = Object.keys(CHECK_GLYPHS) as readonly PRCheck["state"][];
+const MERGES: readonly (readonly [MergeMethod, string])[] = [
+  ["merge", "Create a merge commit"],
+  ["squash", "Squash and merge"],
+  ["rebase", "Rebase and merge"],
+];
+
+const summarizeChecks = (checks: readonly PRCheck[]): string =>
+  CHECK_ORDER.flatMap((state) => {
+    const count = checks.filter((check) => check.state === state).length;
+    return count === 0 ? [] : [`${count} ${state}`];
+  }).join(" · ");
+
+const checkItem = (check: PRCheck): HTMLLIElement => {
+  const item = el(
+    "li",
+    "",
+    el("span", "glyph", CHECK_GLYPHS[check.state]),
+    el("span", "name", check.name),
+  );
+  item.dataset.state = check.state;
+  if (check.url === null) return item;
+  const link = Object.assign(el("a", "pr-link", "Details"), {
+    href: check.url,
+    target: "_blank",
+    rel: "noreferrer",
+  });
+  item.append(link);
+  return item;
+};
+
+// Checks are read after the diff draws, so a slow CI host never holds the tab.
+const loadChecks = async (tab: Tab, sum: HTMLElement, list: HTMLElement): Promise<void> => {
+  const res = await fetchSignedIn(`${pullRequestPath(tab.runId, tab.entry.repo)}/checks`);
+  if (!res.ok) {
+    sum.textContent = `CI checks could not be read: ${await res.text()}`;
+    return;
+  }
+  const { checks } = (await res.json()) as { checks: readonly PRCheck[] };
+  sum.textContent = checks.length === 0 ? "No CI checks" : summarizeChecks(checks);
+  list.replaceChildren(...checks.map(checkItem));
+};
+
+// Merging goes out as the signed-in person, only while GitHub's head is still the one shown.
+const mergeButton = (
+  tab: Tab,
+  [method, label]: readonly [MergeMethod, string],
+  error: HTMLElement,
+  redraw: () => Promise<void>,
+): HTMLButtonElement => {
+  const button = el("button", method === "squash" ? "btn primary" : "btn", label);
+  button.type = "button";
+  button.onclick = async () => {
+    const { pr, head } = tab.shown;
+    if (!confirm(`${label}: #${pr.number} into ${pr.base}?`)) return;
+    markBusy(button, "Merging…");
+    const failed = await sendPost(`${pullRequestPath(tab.runId, tab.entry.repo)}/merge`, {
+      method,
+      head,
+    });
+    markBusy(button, null);
+    if (failed !== null) {
+      error.textContent = failed;
+      return;
+    }
+    await redraw();
+  };
+  return button;
+};
+
+const drawStatus = (tab: Tab, redraw: () => Promise<void>): HTMLElement => {
+  const { pr } = tab.shown;
+  const badge = el("span", "badge pr-state", pr.draft ? "Draft" : STATE_LABELS[pr.state]);
+  badge.dataset.state = pr.draft ? "draft" : pr.state;
+  const sum = el("span", "hint pr-checks-sum", "Reading CI checks…");
+  const list = el("ul", "pr-checks");
+  const box = el("section", "card pr-status", el("div", "row", badge, sum), list);
+  void loadChecks(tab, sum, list);
+  if (pr.state !== "open") return box;
+  if (pr.draft) {
+    box.append(
+      el("p", "hint", "A draft pull request cannot be merged until it is ready for review."),
+    );
+    return box;
+  }
+  const error = errorLine();
+  const buttons = MERGES.map((merge) => mergeButton(tab, merge, error, redraw));
+  box.append(el("div", "row pr-merge", ...buttons), error);
   return box;
 };
 
@@ -641,7 +737,8 @@ const showPullRequest = async (
   root.classList.remove("no-code-comments");
   current = tab;
   const diffs = el("div", "pr-diffs");
-  const content = el("div", "pr-body", drawDescription(shown), threads.prSlot, diffs);
+  const status = drawStatus(tab, () => showPullRequest(root, runId, entries, entry));
+  const content = el("div", "pr-body", drawDescription(shown), status, threads.prSlot, diffs);
   const tree = el("ul", "file-list", ...treeItems(tab, buildTree(shown.files)));
   const files = el("nav", "pr-files", el("div", "side-label", "Files changed"), tree);
   const layout = el("div", "pr-layout", files, content, threads.panel);

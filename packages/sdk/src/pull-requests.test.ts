@@ -1018,6 +1018,120 @@ describe("GitHub posting", () => {
   });
 });
 
+describe("GitHub checks and merge", () => {
+  // gh answering pr view with ROLLUP as PR 7's status checks, and pr merge with exit MERGE_CODE.
+  const openGh = async (rollup: readonly object[], mergeCode = 0) => {
+    const calls: string[] = [];
+    const exec: Exec = async (_command, args) => {
+      const joined = args.join(" ");
+      calls.push(joined);
+      if (args[1] === "merge") {
+        return mergeCode === 0
+          ? { code: 0, stdout: "", stderr: "" }
+          : {
+              code: mergeCode,
+              stdout: "",
+              stderr: "Head branch was modified. Review and try again",
+            };
+      }
+      const stdout = joined.includes("statusCheckRollup")
+        ? JSON.stringify({ statusCheckRollup: rollup })
+        : JSON.stringify({
+            ...GH_PR_7,
+            state: calls.some((c) => c.startsWith("pr merge")) ? "MERGED" : "OPEN",
+          });
+      return { code: 0, stdout, stderr: "" };
+    };
+    const host = await openGitHost(makeRepo(""), { exec });
+    if (!host.ok) throw new Error(host.error);
+    return { host: host.value, calls };
+  };
+  const run = (fields: object) => ({
+    __typename: "CheckRun",
+    name: "test",
+    workflowName: "CI",
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+    detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
+    ...fields,
+  });
+
+  test("checks reads every check run and commit status with its state, its workflow and its link", async () => {
+    const { host, calls } = await openGh([
+      run({}),
+      run({
+        name: "lint",
+        conclusion: "FAILURE",
+        detailsUrl: "https://github.com/o/r/actions/runs/1/job/3",
+      }),
+      run({ name: "e2e", status: "IN_PROGRESS", conclusion: "" }),
+      run({ name: "docs", conclusion: "SKIPPED" }),
+      run({ name: "neutral", workflowName: "", conclusion: "NEUTRAL", detailsUrl: null }),
+      {
+        __typename: "StatusContext",
+        context: "ci/circle",
+        state: "PENDING",
+        targetUrl: "https://circleci.com/x",
+      },
+      { __typename: "StatusContext", context: "deploy", state: "ERROR", targetUrl: null },
+    ]);
+
+    const checks = await host.checks("7");
+
+    expect(calls).toEqual(["pr view --json statusCheckRollup -- 7"]);
+    expect(checks).toEqual({
+      ok: true,
+      value: [
+        { name: "CI / test", state: "passed", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        { name: "CI / lint", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/3" },
+        { name: "CI / e2e", state: "pending", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        { name: "CI / docs", state: "skipped", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        { name: "neutral", state: "skipped", url: null },
+        { name: "ci/circle", state: "pending", url: "https://circleci.com/x" },
+        { name: "deploy", state: "failed", url: null },
+      ],
+    });
+  });
+
+  test.each([
+    ["merge", "--merge"],
+    ["squash", "--squash"],
+    ["rebase", "--rebase"],
+  ] as const)(
+    "merge with %s runs gh pr merge %s pinned to the head the person saw, and gives the merged pull request",
+    async (method, flag) => {
+      const { host, calls } = await openGh([]);
+
+      const merged = await host.merge("7", method, FULL_HEAD);
+
+      expect(calls[0]).toBe(`pr merge ${flag} --match-head-commit ${FULL_HEAD} -- 7`);
+      if (!merged.ok) throw new Error(merged.error);
+      expect(merged.value.state).toBe("merged");
+    },
+  );
+
+  test("a merge GitHub refuses fails with GitHub's words", async () => {
+    const { host } = await openGh([], 1);
+    const merged = await host.merge("7", "squash", FULL_HEAD);
+    expect(merged).toEqual({
+      ok: false,
+      error: expect.stringContaining("Head branch was modified"),
+    });
+  });
+
+  test("Bitbucket refuses checks and merge without a request", async () => {
+    const { host, sent } = await openBitbucket(() => ({}));
+    const results = await Promise.all([host.checks("5"), host.merge("5", "merge", FULL_HEAD)]);
+    for (const result of results) {
+      expect(result).toEqual({
+        ok: false,
+        error: expect.stringContaining("not supported on Bitbucket"),
+      });
+    }
+    expect(sent).toHaveLength(0);
+  });
+});
+
 describe("Bitbucket discussion", () => {
   const MEMBER = { uuid: "{m}", display_name: "Mia", nickname: "mia" };
   const STRANGER = { uuid: "{s}", display_name: "Stan", nickname: "stan" };
@@ -1202,6 +1316,8 @@ describe("conflicts and checkout through git", () => {
       reply: fail,
       post: fail,
       setResolved: fail,
+      checks: fail,
+      merge: fail,
       view: async (branch) => ({
         ok: true,
         value: {
