@@ -100,7 +100,8 @@ export const NewThreadSchema = z.strictObject({
 export type NewThread = z.infer<typeof NewThreadSchema>;
 
 // One CI check on a pull request's head: a GitHub Actions job or another app's check run, or a
-// commit status. url links to its run, and is null when the check gives none (gh sends "").
+// commit status. url links to its run, and is null when the check gives none (gh sends "") or
+// gives one that is not https.
 export const PRCheckSchema = z.strictObject({
   name: z.string(),
   state: z.enum(["pending", "passed", "failed", "skipped"]),
@@ -399,13 +400,17 @@ const newestRuns = (items: readonly GhRollupItem[]): GhRollupItem[] => {
   return [...kept.values()];
 };
 
+// A check's link is set by whoever can post statuses on the branch; the page links only to https.
+const httpsOnly = (url: string | null | undefined): string | null =>
+  url && /^https:\/\//i.test(url) ? url : null;
+
 const fromRollupItem = (item: GhRollupItem): PRCheck =>
   item.__typename === "StatusContext"
-    ? { name: item.context, state: checkState(item), url: item.targetUrl || null }
+    ? { name: item.context, state: checkState(item), url: httpsOnly(item.targetUrl) }
     : {
         name: item.workflowName ? `${item.workflowName} / ${item.name}` : item.name,
         state: checkState(item),
-        url: item.detailsUrl || null,
+        url: httpsOnly(item.detailsUrl),
       };
 
 // What GitHub's REST API answers for a comment it has just stored.

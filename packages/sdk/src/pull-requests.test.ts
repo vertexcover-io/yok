@@ -1087,6 +1087,23 @@ describe("GitHub checks and merge", () => {
     });
   });
 
+  test("checks links only to https pages, so a hostile javascript: target never reaches the page", async () => {
+    const { host } = await openGh([
+      run({ detailsUrl: "javascript:alert(document.cookie)" }),
+      { __typename: "StatusContext", context: "ci/x", state: "SUCCESS", targetUrl: "http://ci.x/1" },
+    ]);
+
+    const checks = await host.checks("7");
+
+    expect(checks).toEqual({
+      ok: true,
+      value: [
+        { name: "CI / test", state: "passed", url: null },
+        { name: "ci/x", state: "passed", url: null },
+      ],
+    });
+  });
+
   test("checks keeps only the newest run of each check, so a re-run job counts as its last result", async () => {
     const { host } = await openGh([
       run({ conclusion: "FAILURE", startedAt: "2026-12-01T10:00:00Z" }),
