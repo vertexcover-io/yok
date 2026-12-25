@@ -44,7 +44,7 @@ With Claude Code, the bottom line is yok's: the step it is on, how many are done
 - **To talk to it,** type, as in any session.
 - **To leave,** press ``Ctrl-\`` (Control and backslash). The run keeps going. Do not type `/exit`: that closes the agent.
 
-The run's page has the same screen in its **Terminal** tab. The session closes when the run finishes; [`yok resume`](./life-of-a-run.md#resume-retry-stop-or-delete) opens it again.
+The run's page has the same screen in its **Terminal** tab. The session closes when the run finishes; [`yok resume`](./get-a-run-going-again.md#its-terminal-is-gone) opens it again.
 
 ## From the command line
 

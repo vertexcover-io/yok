@@ -97,7 +97,7 @@ nodes:
 | **Build workflows** | [Create a workflow](./docs/site/create-a-workflow.md) · [Any repeatable work](./docs/site/any-repeatable-work.md) · [Workflow recipes](./docs/site/workflow-recipes.md) · [Add your own stage](./docs/site/add-a-stage.md) · [Extend a stage](./docs/site/extend.md) |
 | **Customize** | [Ways to customize](./docs/site/customize.md) · [Project rules and learnings](./docs/site/project-rules.md) · [System prompt and MCP](./docs/site/agent-settings.md) · [Connect your own tools](./docs/site/subscribers.md) |
 | **Integrations** | [Coding agents](./docs/site/coding-agents.md) · [Git providers](./docs/site/git-providers.md) · [Issue trackers](./docs/site/issue-trackers.md) · [Team chat](./docs/site/team-chat.md) · [Design tools](./docs/site/design-tools.md) |
-| **Under the hood** | [Life of a run](./docs/site/life-of-a-run.md) · [Artifacts and verifiers](./docs/site/artifacts-and-verifiers.md) · [Tiers and context](./docs/site/tiers-and-context.md) · [Architecture](./docs/site/architecture.md) |
+| **Inside a run** | [Life of a run](./docs/site/life-of-a-run.md) · [What counts as done](./docs/site/what-counts-as-done.md) · [The run's record](./docs/site/run-record.md) · [Models and memory](./docs/site/models-and-memory.md) · [What a run can touch](./docs/site/what-a-run-can-touch.md) |
 | **Reference** | [Config file](./docs/site/config-file.md) · [Workflow file](./docs/site/workflow-file.md) · [Commands](./docs/site/commands.md) · [Skills](./docs/site/skills.md) · [Troubleshooting](./docs/site/troubleshooting.md) |
 
 ## Contributing

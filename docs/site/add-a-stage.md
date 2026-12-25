@@ -65,8 +65,8 @@ The input is `{ "workspace": WORKSPACE, "task": TASK }`.
 | `allowed-tools` | the tools it needs. Required. |
 | `protocols`, `scopes` | required, but not used yet. Write `[]`. |
 | `tier` | the kind of model it needs, `fast` or `deep` |
-| `produces`, `consumes` | the [documents](./artifacts-and-verifiers.md) it makes and needs |
-| `verifiers` | [checks](./artifacts-and-verifiers.md#verifiers) on its result |
+| `produces`, `consumes` | the [documents](./what-counts-as-done.md#what-a-step-hands-in) it makes and needs |
+| `verifiers` | [checks](./what-counts-as-done.md#verifiers) on its result |
 | `variables` | settings a workflow can pass in |
 | `references` | extra files the agent opens only when needed |
 | `requires` | tools the machine must have. `yok doctor` checks them. |

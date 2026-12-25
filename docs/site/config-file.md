@@ -150,7 +150,7 @@ Rules for a whole run. There are two, both on by default.
 
 | Policy | When you turn it off |
 |---|---|
-| `interaction` | the agent decides for itself. Designs and plans are approved automatically. A step that truly needs a person fails the run, except in review, QA and fix steps on Claude, which may ask and wait. |
+| `interaction` | the agent decides for itself. Designs and plans are approved automatically. A step that truly needs a person fails the run, except in review, QA and fix steps, which may ask one question and wait. On Codex and in scheduled runs they fail too. |
 | `learning` | yok suggests no learnings |
 
 ```yaml

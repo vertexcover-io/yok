@@ -29,7 +29,7 @@ In the config, code that waits for an event is called a **subscriber**. It goes 
 | Field | What it holds |
 |---|---|
 | `event` | what just happened: its `type`, its time `ts`, and details in `payload` |
-| `state` | [the run's state](./contribute/internals.md#event-and-state) at that moment |
+| `state` | [the run's state](./run-record.md) at that moment |
 | `run` | the run's `id`, its `name`, and the folder it was started in, `cwd` |
 
 **It worked when** the next failed run opens an issue. A change to `subscribers` applies to new runs only.
@@ -46,7 +46,7 @@ subscribers:
 
 ## Events you can use
 
-These are lines of the run's [event log](./contribute/internals.md#event-and-state).
+These are lines of the run's [event log](./run-record.md).
 
 | Event | When |
 |---|---|

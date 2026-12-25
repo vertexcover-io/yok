@@ -116,7 +116,7 @@ Inside a path, `inputs` means the switch's own `input`.
     workspace: "{{ nodes.create-workspace.output }}"
 ```
 
-[What the tiers are](./tiers-and-context.md).
+[What the tiers are](./models-and-memory.md).
 
 ## Wait for my approval
 
@@ -179,7 +179,7 @@ Put the shared steps in a file of their own, and include it:
 
 ## Check a step's result
 
-- **In your own stage:** add [a verifier](./artifacts-and-verifiers.md#verifiers). The agent fixes its work until the check passes.
+- **In your own stage:** add [a verifier](./what-counts-as-done.md#verifiers). The agent fixes its work until the check passes.
 - **After a stage yok ships:** you cannot add a verifier to it. Add an `exec` step after it that fails when something is wrong, or use [a loop](./create-a-workflow.md#repeat-until-the-tests-pass) to have the agent fix it.
 
 ## Find out what went wrong

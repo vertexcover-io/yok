@@ -139,4 +139,4 @@ The file must be in the run's `artifacts/` folder. A run that [asks no questions
 
 - **Other tools:** give the agent your mail, calendar or wiki through [MCP servers](./agent-settings.md#give-the-agent-mcp-servers) you add.
 - **Every Friday:** [put it on a schedule](./schedules.md). Nobody approves a scheduled run, so have it write a draft, not send anything.
-- **Checks:** add [a verifier](./artifacts-and-verifiers.md#verifiers), such as a word limit.
+- **Checks:** add [a verifier](./what-counts-as-done.md#verifiers), such as a word limit.

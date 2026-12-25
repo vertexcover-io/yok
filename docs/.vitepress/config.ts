@@ -82,12 +82,13 @@ export default withMermaid(
           ],
         },
         {
-          text: "Under the hood",
+          text: "Inside a run",
           items: [
             { text: "Life of a run", link: "/life-of-a-run" },
-            { text: "Artifacts and verifiers", link: "/artifacts-and-verifiers" },
-            { text: "Tiers and context", link: "/tiers-and-context" },
-            { text: "Architecture", link: "/architecture" },
+            { text: "What counts as done", link: "/what-counts-as-done" },
+            { text: "The run's record", link: "/run-record" },
+            { text: "Models and memory", link: "/models-and-memory" },
+            { text: "What a run can touch", link: "/what-a-run-can-touch" },
           ],
         },
         {

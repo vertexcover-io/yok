@@ -16,7 +16,7 @@ Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#s
 
 | Where it stops | What you see | What to do |
 |---|---|---|
-| review, QA or fix, on Claude | `blocked`, with one question | answer it in the **Terminal** tab |
+| review, QA or fix, except on Codex or a [schedule](./schedules.md) | `blocked`, with one question | answer it in the **Terminal** tab |
 | any other step | `failed`, with the questions listed | settle them, then `yok retry RUN_NAME --answered` |
 
 ## Make it go well
