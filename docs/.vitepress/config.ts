@@ -42,7 +42,6 @@ export default withMermaid(
             { text: "Get a run going again", link: "/get-a-run-going-again" },
             { text: "Unattended runs", link: "/unattended-runs" },
             { text: "Schedules", link: "/schedules" },
-            { text: "Merge and clean up", link: "/merge-and-clean-up" },
           ],
         },
         {

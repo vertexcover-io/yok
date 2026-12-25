@@ -30,6 +30,8 @@ yok prints the run's id, a command to attach to it, and the address of its page.
 
 **It worked when** a pull request is open. Review it as you would a colleague's. To change something, see [Ask for changes](./ask-for-changes.md).
 
+Merging is up to you: no workflow yok ships does it. Merge on GitHub or Bitbucket, or from the **PR** tab of the run's page (GitHub only).
+
 ## Now the full pipeline
 
 ```sh

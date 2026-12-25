@@ -13,7 +13,7 @@
 | `yok resume [NAME]` | bring back a run whose session is gone |
 | `yok retry [NAME]` | run a failed step again. `--answered` when it needed a person. |
 | `yok stop RUN` | end a run that is still going |
-| `yok rm RUN` | delete a finished run and its `.yok` folder |
+| `yok rm RUN` | delete a finished run, with its design, plan and proof. It cannot be undone. Your code and the pull request stay. |
 | `yok pack [NAME]` | zip a run's `.yok` folder, to share it |
 
 ### Options of `yok run`

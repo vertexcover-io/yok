@@ -25,6 +25,23 @@ See [Get a run going again](./get-a-run-going-again.md).
 - **On Bitbucket:** check [the token](./git-providers.md#bitbucket).
 - **QA ended `BLOCKED`:** yok could not test the change, so it published nothing. The run's page says why. Often the app would not start; check [`environments`](./config-file.md#environments).
 
+## `.worktrees/` is getting big
+
+Each run leaves its copy of your code there, and yok never deletes it. List them:
+
+```sh
+git worktree list
+```
+
+Once the work is merged, remove the copy and its branch:
+
+```sh
+git worktree remove .worktrees/BRANCH
+git branch -d BRANCH
+```
+
+Git refuses if the copy has changes you have not committed. After a squash merge, git does not see the branch as merged; check that it is, then use `git branch -D BRANCH`.
+
 ## Get help
 
 Save the run's documents and its event log, and attach both to [an issue](https://github.com/vertexcover-io/yok/issues):
