@@ -17,10 +17,7 @@ export default defineConfig({
   ],
   themeConfig: {
     logo: "/logo.svg",
-    nav: [{ text: "Docs", link: "/getting-started" }],
-    sidebar: [
-      { text: "Start here", items: [{ text: "Getting started", link: "/getting-started" }] },
-    ],
+    sidebar: [],
     outline: [2, 3],
     search: { provider: "local" },
     socialLinks: [{ icon: "github", link: REPO }],
