@@ -32,18 +32,19 @@ Ticket → Workspace → Baseline → Design → Plan → Implement → Review �
 
 You type one command. The engine decides what comes next, checks each stage's result with code, and keeps the agent moving when nobody is watching. A workflow is a YAML file: yok ships four, and you can write your own ([Workflows](#workflows)). Each stage is a skill you can also call on its own inside a normal agent session ([Skills](#skills)).
 
-Yok is open source. The install script downloads it through the GitHub CLI, which needs you logged in to GitHub; any account works.
+Yok is open source, and you install it from npm.
 
 For the reasons behind the design, read the [Yok guide](./docs/guide/README.md). [What it is, in 60 seconds](./docs/guide/02-what-it-is.md) is the one-minute version.
 
 ## Requirements
 
-Yok runs on macOS and Linux, arm64 and x64. The `yok` binary has no runtime of its own, but a run uses these tools. Install the ones you are missing, then let `yok doctor` confirm.
+Yok runs on macOS and Linux, arm64 and x64. Installing and starting `yok` needs Node.js, and a run uses the other tools here. Install the ones you are missing, then let `yok doctor` confirm.
 
 | Tool | Needed for | macOS | Debian / Ubuntu |
 |---|---|---|---|
 | Claude Code or Codex | the agent | `npm install -g @anthropic-ai/claude-code` or `npm i -g @openai/codex` | same |
-| GitHub CLI, logged in | installing yok, and the PR stage | `brew install gh` | see [GitHub's Linux install page](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) |
+| Node.js with npm | installing and starting yok | `brew install node` | `sudo apt install nodejs npm` |
+| GitHub CLI, logged in | the PR stage | `brew install gh` | see [GitHub's Linux install page](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) |
 | git | the run works in a git worktree | `brew install git` | `sudo apt install git` |
 | tmux 3.3 or newer | every agent session lives in a tmux window | `brew install tmux` | `sudo apt install tmux` on Ubuntu 24.04 or newer; 22.04 ships 3.2a, so build from source there |
 | Bun | the scripts the `task` workflow's skills run | `brew install oven-sh/bun/bun` | `curl -fsSL https://bun.sh/install \| bash` |
@@ -55,28 +56,18 @@ Yok runs on macOS and Linux, arm64 and x64. The `yok` binary has no runtime of i
 
 ### 1. Install the binary and the plugin
 
-Log in to GitHub with any account, then run the installer. `gh auth setup-git` lets git use the same login, which a run needs to push its branch when your remote is an HTTPS URL:
+```bash
+npm i -g @vertexcover/yok
+yok plugin install          # every agent found on PATH; --agent claude limits it
+```
+
+npm installs the `yok` binary for your OS and CPU. `yok plugin install` adds the yok plugin, which holds the skills, to each agent it finds (`claude`, `codex`, `pi`). For a release candidate, install `@vertexcover/yok@next`.
+
+Neither command needs a GitHub login. The PR stage of a run does, so log in before your first run. `gh auth setup-git` lets git use the same login, which a run needs to push its branch when your remote is an HTTPS URL:
 
 ```bash
 gh auth login
 gh auth setup-git
-gh api repos/vertexcover-io/yok/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
-```
-
-The installer downloads the `yok` binary for your OS and CPU, checks it against the release's `checksums.txt`, puts it in `~/.yok/bin`, adds that folder to `PATH` in `~/.zshrc`, `~/.bashrc` or `~/.profile` (whichever matches your shell), and installs the yok plugin into every agent it finds (`claude`, `codex`).
-
-Options, set as environment variables before the command:
-
-- `YOK_VERSION=v0.0.2-rc.1` installs one exact release instead of the newest.
-- `YOK_AGENTS=claude` limits the plugin install to one agent.
-
-#### Or with Homebrew or npm
-
-Both install only the binary, so install the plugin yourself. Neither step needs a GitHub login; the PR stage of a run still does.
-
-```bash
-brew install vertexcover-io/tap/yok      # or: npm i -g @vertexcover/yok
-yok plugin install                       # every agent found on PATH; --agent claude limits it
 ```
 
 ### 2. Check it
@@ -106,17 +97,15 @@ yok launches Codex with approvals and the sandbox bypassed (`--dangerously-bypas
 
 ### Upgrading
 
-Run the install command again, or:
-
 ```bash
 yok update                    # newest stable release; the plugin moves with it for every agent on PATH
 yok update --agent claude     # move the plugin for claude only (repeat --agent for several)
 yok update --pre-release      # release candidates too
 ```
 
-On a curl install, `yok update` swaps the binary in place, and the new binary's plugin install writes the `yok-remote` shortcut beside it, so an update from any version leaves the same files a fresh install does. On a Homebrew or npm install, `yok update` runs `brew upgrade yok` or `npm install -g @vertexcover/yok@latest` (`@next` with `--pre-release`; Homebrew has stable releases only) and then does the same plugin move. After a plain `brew upgrade` or `npm i -g`, run `yok plugin install` yourself.
+`yok update` runs `npm install -g @vertexcover/yok@latest` (`@next` with `--pre-release`) and then moves the plugin. After a plain `npm i -g`, run `yok plugin install` yourself.
 
-`yok update` reads `GH_TOKEN`, else `GITHUB_TOKEN`, else the token `gh auth token` prints. A running server keeps running the old version, and `yok update` never restarts it: it prints a warning asking you to. If yok started the server for you, run `yok server restart`; if something else runs it, such as systemd, restart it there. Until then every command that needs the server prints `warning: this CLI is B, the yok server is A` and carries on, except `yok run`, `yok resume` and `yok retry`: they stop and ask for the restart, because a server of another version refuses the run at its plugin check. A restart leaves the tmux sessions running.
+A running server keeps running the old version, and `yok update` never restarts it: it prints a warning asking you to. If yok started the server for you, run `yok server restart`; if something else runs it, such as systemd, restart it there. Until then every command that needs the server prints `warning: this CLI is B, the yok server is A` and carries on, except `yok run`, `yok resume` and `yok retry`: they stop and ask for the restart, because a server of another version refuses the run at its plugin check. A restart leaves the tmux sessions running.
 
 The binary and the plugin always ship at the same version, and `yok doctor` and `yok run` stop when they differ. `yok plugin install` puts the plugin back at the binary's version. Agent sessions that are already open keep the old skills until `/reload-plugins` or a restart.
 
@@ -474,7 +463,7 @@ yok uninstall --plugin      # remove the plugin without asking
 yok uninstall --no-plugin   # keep the plugin without asking
 ```
 
-This stops the yok server, deletes `~/.yok` (the binary, the run registry and the server log), and removes the `PATH` line the installer added to `~/.zshrc`, `~/.bashrc` or `~/.profile`. Run folders inside your projects stay, and so do running tmux sessions. Without a terminal to answer the question, the plugin stays. A Homebrew or npm install keeps its binary; finish with `brew uninstall yok` or `npm rm -g @vertexcover/yok`.
+This stops the yok server, deletes `~/.yok` (the run registry and the server log). Run folders inside your projects stay, and so do running tmux sessions. Without a terminal to answer the question, the plugin stays. The npm package stays; finish with `npm rm -g @vertexcover/yok`.
 
 ## Extending yok
 

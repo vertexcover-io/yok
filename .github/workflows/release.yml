@@ -285,6 +285,54 @@ jobs:
       - if: ${{ !contains(env.TAG, '-') }}
         run: sh install.sh && test "$("$HOME/.yok/bin/yok" --version)" = "${TAG#v}"
 
+  # Installs the published packages with the README's commands, on each kind of machine.
+  npm-smoke:
+    needs: [cut, npm]
+    if: ${{ !cancelled() && needs.npm.result == 'success' }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TAG: ${{ needs.cut.outputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # npm can take a few minutes to serve a version it has just accepted. The binary is an optional
+      # dependency, which npm skips without an error while it is missing, so yok must also run.
+      - name: Install from npm
+        run: |
+          package="@vertexcover/yok"
+          case "$TAG" in *-*) package="$package@next" ;; esac
+          for _ in $(seq 30); do
+            if npm install -g --prefer-online "$package" && [ "$(yok --version)" = "${TAG#v}" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "npm install -g $package did not give a working yok ${TAG#v}" >&2
+          exit 1
+
+      # npm checks a package against the registry's own hash; this checks the binary against the release.
+      - name: Check the binary is the one the release carries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          platform=$(node -p 'process.platform + "-" + process.arch')
+          binary=$(find "$(npm root -g)/@vertexcover" -path "*/yok-$platform/bin/yok")
+          gh release download "$TAG" -p checksums.txt
+          want=$(awk -v a="yok-$platform" '$2 == a { print $1 }' checksums.txt)
+          test -n "$want"
+          test "$(shasum -a 256 "$binary" | cut -d' ' -f1)" = "$want"
+
+      - run: yok plugin install
+
+      # doctor exits 1 on a runner without tmux or an agent, so this checks only that it reports.
+      - run: '{ yok doctor --json || true; } | jq -e .'
+
   # A stable release puts itself on the server; an rc is deployed by hand from Actions, Deploy.
   # It waits for the npm job, since the server installs the release from npm.
   # The run's own token may fire workflow_dispatch, the one event it is allowed to start, and

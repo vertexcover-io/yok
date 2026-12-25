@@ -175,13 +175,15 @@ On the server, as the user who will own the runs:
    After=network-online.target
 
    [Service]
-   ExecStart=%h/.yok/bin/yok server start --port 7777
+   ExecStart=%h/.local/bin/yok server start --port 7777
    Restart=on-failure
-   Environment=PATH=%h/.yok/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+   Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 
    [Install]
    WantedBy=default.target
    ```
+
+   `ExecStart` needs the full path of `yok`. This one is right when npm's global prefix is `~/.local`; otherwise use what `command -v yok` prints, and put its folder in `PATH`.
 
    The `PATH` line matters because a service does not load your shell profile. Without it, yok cannot find claude, tmux or git. `--port 7777` pins the port the Caddyfile points at.
 
