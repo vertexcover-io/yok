@@ -1,8 +1,8 @@
 ---
 layout: home
 hero:
-  text: Give yok a task. Get a pull request.
-  tagline: yok walks Claude Code or Codex through design, tests and review, and checks the work at every step.
+  text: Software factories for high-performance teams
+  tagline: yok is an AI workflow builder. Turn every kind of work your team does into a line of stages, and run it with Claude Code or Codex on your own machines.
   actions:
     - theme: brand
       text: Get started
@@ -12,23 +12,74 @@ hero:
       link: https://github.com/vertexcover-io/yok
 ---
 
-```sh
-yok run task --prompt "Add rate limiting to the API"
+<script setup>
+import FactoryFloor from "../.vitepress/theme/FactoryFloor.vue";
+</script>
+
+## One factory, many lines
+
+Start with the lines yok ships. Change them, or build your own.
+
+<FactoryFloor />
+
+<div class="split">
+<div>
+
+## Build the line
+
+A workflow is a YAML file. Each node is a stage, and one stage's output feeds the next.
+
+- **Use the stages yok ships,** or turn any skill into your own.
+- **Loop** until the work passes, **switch** on a result, or run your own **script**.
+- **Pick the model** for each stage: a strong one to design, a cheaper one for simple jobs.
+
+</div>
+<div>
+
+```yaml
+# my-flow.yaml
+name: my-flow
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - id: create-workspace
+    type: agent
+    stage: create-workspace
+    input:
+      request: "{{ inputs.prompt }}"
+  - id: implement
+    type: agent
+    stage: implement
+    dependsOn: [create-workspace]
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ inputs.prompt }}"
 ```
 
-## What happens next
+</div>
+</div>
 
-1. **Design.** The agent reads your code, asks about the choices that matter, and writes a one-page design you approve.
-2. **Plan.** The design becomes phases, each with its test scenarios. You approve that too.
-3. **Build.** Each phase is built test-first and committed.
-4. **Review.** Five reviewers read the change, and what they find gets fixed.
-5. **Proof.** yok runs the feature and films it working.
-6. **Pull request.** You get tidy commits, a clear outline and the proof.
+<div class="split">
+<div>
 
-## Pick a workflow
+## The harness runs it
 
-| Run | When |
-|---|---|
-| `yok run task` | the change needs decisions, or must be proven in the running app |
-| `yok run quick` | a rename, a copy change or a small bug with an obvious fix |
-| `yok run regression` | the code already works and you want tests that keep it that way |
+The model does the work. Code decides what comes next, so a long run doesn't lose its way.
+
+- **Every stage has a contract.** It can't finish until its checks pass.
+- **Every step is on record.** Read what happened in the event log, not in a transcript.
+- **You step in where it counts.** Approve the design and the plan, then walk away.
+
+</div>
+<div>
+
+## Run it as a team
+
+Put yok on a server, and everyone works from the same factory floor.
+
+- **Start work from anywhere:** the terminal, Slack, a pull request comment, or a schedule.
+- **See every run in one place,** live, with who started it and what needs a person.
+- **Keep it yours.** Your server, your agent accounts, your workflows in your repo.
+
+</div>
+</div>
