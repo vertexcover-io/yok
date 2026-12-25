@@ -37,7 +37,7 @@ packages:
 | [`agents`](#models-and-tiers) | which models to use |
 | [`policies`](#policies) | rules for every run |
 | [`gitHost`](#git-host) | `github` (the default) or `bitbucket` |
-| [`notifier`](#slack) | Slack updates |
+| [`notifier`](#notifications) | notifications in [your team chat](./team-chat.md) |
 | [`env`, `envFile`](#environment-variables) | variables for the agent |
 | [`systemPrompt`](./agent-settings.md#change-the-system-prompt) | standing instructions for the agent |
 | [`mcpServers`](./agent-settings.md#give-the-agent-mcp-servers) | extra tools for the agent |
@@ -170,13 +170,13 @@ gitHost: bitbucket
 
 How to connect each one is in [GitHub and Bitbucket](./git-providers.md).
 
-## Slack
+## Notifications
 
 ```yaml
 notifier: { type: slack }
 ```
 
-Turns on Slack updates. It also needs keys in `.env`; see [Team chat](./team-chat.md). Turn it off with `notifier: { enabled: false }`.
+Sends updates about each run to Slack. It also needs keys in `.env`; see [Team chat](./team-chat.md). Turn it off with `notifier: { enabled: false }`.
 
 ## Environment variables
 

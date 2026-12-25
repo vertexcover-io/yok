@@ -2,6 +2,9 @@
 
 A workflow is a YAML file that lists steps. This page builds a small one: make a change, run the tests, open a pull request.
 
+> [!TIP]
+> To change one of yok's own workflows a little, [start from a copy](./workflow-recipes.md#start-from-one-of-yok-s).
+
 ## 1. Pick a folder
 
 Tell yok where your workflows live, in `orchestrate.config.yaml`:
@@ -135,5 +138,6 @@ To reuse a prompt, or have yok check its result, [make it a stage](./add-a-stage
 
 ## Next
 
+- Conditions, side-by-side steps, clean-up and more: [Workflow recipes](./workflow-recipes.md)
 - Every node type and key: [Workflow file](./workflow-file.md)
 - Real ones to copy: [the workflows yok ships](https://github.com/vertexcover-io/yok/tree/main/workflows) and [small demos of each node type](https://github.com/vertexcover-io/yok/tree/main/demo-workflows)

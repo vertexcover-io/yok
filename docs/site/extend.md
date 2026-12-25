@@ -66,3 +66,10 @@ To see what the agent will read:
 ```sh
 yok orchestrate skill ref code-review.security
 ```
+
+## What an extension cannot change
+
+It can change what the stage is told, and its reference files and scripts. It cannot change which model it runs on, what it hands on, or [the checks](./artifacts-and-verifiers.md#verifiers) on its result.
+
+- **For another model,** set `tier` on the step in [your workflow](./workflow-recipes.md#use-a-cheaper-model-for-one-step).
+- **For another check,** [add a step after it](./workflow-recipes.md#check-a-step-s-result).

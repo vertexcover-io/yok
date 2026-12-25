@@ -1,8 +1,8 @@
 # Team chat
 
-With Slack connected, yok tells you what your runs are doing. On a shared server, you can start runs from Slack too.
+yok can send notifications about your runs to your team's chat, and take commands from it. Slack is the one it supports today.
 
-## Get updates in Slack
+## Get notifications
 
 **1. Create a Slack app** at [api.slack.com/apps](https://api.slack.com/apps). Give its bot the scopes `chat:write` and `files:write`, install it, and invite it to your channel.
 

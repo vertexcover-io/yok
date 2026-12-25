@@ -1,4 +1,4 @@
-# Proof that it works
+# Check the proof
 
 Passing tests do not prove a feature works. In the `task` and `pr-fix` workflows, the `qa` step uses your app the way a person would, films it, and writes a proof report.
 
@@ -17,6 +17,25 @@ If something fails, yok fixes it and checks again, up to 4 rounds. If it still f
 | a website | [agent-browser](https://www.npmjs.com/package/agent-browser), a real browser the agent controls |
 | an iOS or Android app | [agent-device](https://www.npmjs.com/package/agent-device), on a simulator or device |
 | no screen, such as an API | real requests, and a check of what was saved |
+
+## Read the report
+
+![A proof report: the list of checks, and for one of them its steps, video and screenshots](./public/screenshots/proof.png)
+
+Open the run's page, go to **Artifacts** and pick `proof-report.html`. It is written for people who have never seen the code. Each entry is one thing the feature should do, with the steps, the checks, and the video or screenshots.
+
+Play the video, or open the screenshots, to see it happen.
+
+**Read the ones marked `NOT VERIFIED` first.** yok could not check them, so you should.
+
+The pull request sums it up, and with [notifications](./team-chat.md) on, the report is posted in the run's thread.
+
+| Result | What it means |
+|---|---|
+| `PASS` | everything promised was seen working |
+| `PARTIAL` | what was checked works, but something could not be checked. The report says what. |
+| `FAIL` | something is broken |
+| `BLOCKED` | yok could not test it at all, often because the app did not start. There is no report; the run's page says why. In `task`, no pull request is opened. |
 
 ## Set it up
 
@@ -53,23 +72,6 @@ environments:
 Phones, several devices and every step are in [Config file](./config-file.md#environments).
 
 **3. Check it:** `yok doctor --workflow task`.
-
-## Read the report
-
-![A proof report, with a list of scenarios and their results](./public/screenshots/proof.png)
-
-Open the run's page, go to **Artifacts** and pick `proof-report.html`. It is written for people who have never seen the code. Each entry is one thing the feature should do, with the steps, the checks, and the video or screenshots.
-
-**Read the ones marked `NOT VERIFIED` first.** yok could not check them, so you should.
-
-The pull request sums it up, and with [Slack](./team-chat.md) on, the report is posted in the run's thread.
-
-| Result | What it means |
-|---|---|
-| `PASS` | everything promised was seen working |
-| `PARTIAL` | what was checked works, but something could not be checked. The report says what. |
-| `FAIL` | something is broken |
-| `BLOCKED` | yok could not test it at all, often because the app did not start. There is no report; the run's page says why. In `task`, no pull request is opened. |
 
 ## Prove something on its own
 

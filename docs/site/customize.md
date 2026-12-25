@@ -18,6 +18,7 @@ You can change almost everything yok does, without changing yok. Find what you w
 | choose the steps and their order | [a workflow](./create-a-workflow.md) | skip the design, add a lint step |
 | add a step yok does not have | [your own stage](./add-a-stage.md) | write a release note |
 | change a step yok has | [a stage extension](./extend.md) | extra security rules for code review |
+| check a step's result by itself | [a verifier](./artifacts-and-verifiers.md#verifiers), in your own stage | the summary is under 200 words |
 | run your code when something happens | [a subscriber](./subscribers.md) | post finished runs to your dashboard |
 
 ## Settings

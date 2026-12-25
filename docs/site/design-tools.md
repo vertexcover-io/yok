@@ -32,4 +32,4 @@ If it cannot open a design, it asks whether to go on without it.
 
 ## Check the match
 
-In the `task` workflow, yok compares each finished screen with its design, on every device you list, and fixes what differs. See [Proof that it works](./proof.md).
+In the `task` workflow, yok compares each finished screen with its design, on every device you list, and fixes what differs. See [Check the proof](./proof.md).

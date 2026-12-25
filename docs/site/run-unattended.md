@@ -23,7 +23,7 @@ Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#s
 
 - Say more in the prompt. Nobody will be asked.
 - Use a workflow that fits. `quick` rarely asks anything.
-- Turn on [Slack](./team-chat.md), so you hear when it stops.
+- Turn on [notifications](./team-chat.md), so you hear when it stops.
 - Keep Claude in [auto mode](./coding-agents.md#permissions), or it may stop to ask permission.
 
 ## Policies
