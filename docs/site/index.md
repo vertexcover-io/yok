@@ -10,7 +10,7 @@ hero:
   actions:
     - theme: brand
       text: Get started
-      link: /getting-started
+      link: /install
     - theme: alt
       text: View on GitHub
       link: https://github.com/vertexcover-io/yok

@@ -19,9 +19,51 @@ export default defineConfig({
   ],
   themeConfig: {
     logo: "/logo.svg",
-    nav: [{ text: "Docs", link: "/getting-started" }],
+    nav: [{ text: "Docs", link: "/install" }],
     sidebar: [
-      { text: "Start here", items: [{ text: "Getting started", link: "/getting-started" }] },
+      {
+        text: "Get started",
+        items: [
+          { text: "Install", link: "/install" },
+          { text: "Set up a project", link: "/set-up-a-project" },
+          { text: "Is yok safe?", link: "/safety" },
+          { text: "Run your first task", link: "/first-task" },
+        ],
+      },
+      {
+        text: "Work with runs",
+        items: [
+          { text: "Review a run", link: "/review-a-run" },
+          { text: "Fix or change a task", link: "/fix-a-task" },
+          { text: "Troubleshooting", link: "/troubleshooting" },
+        ],
+      },
+      {
+        text: "Customize",
+        items: [
+          { text: "Add learnings", link: "/add-learnings" },
+          { text: "Add an extension", link: "/extend" },
+          { text: "Create a workflow", link: "/create-a-workflow" },
+          { text: "System prompt and MCP", link: "/agent-settings" },
+        ],
+      },
+      {
+        text: "How it works",
+        items: [
+          { text: "The big picture", link: "/how-yok-works" },
+          { text: "Life of a run", link: "/life-of-a-run" },
+          { text: "Architecture", link: "/architecture" },
+        ],
+      },
+      {
+        text: "Reference",
+        items: [
+          { text: "Config file", link: "/config-file" },
+          { text: "Workflow file", link: "/workflow-file" },
+          { text: "Commands", link: "/commands" },
+          { text: "Skills", link: "/skills" },
+        ],
+      },
     ],
     outline: [2, 3],
     search: { provider: "local" },

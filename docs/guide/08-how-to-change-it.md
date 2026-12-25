@@ -39,7 +39,7 @@ Write them in a file and name it in the workflow, or in `orchestrate.config.yaml
 systemPrompt: { mode: append, file: prompts/house-rules.md }
 ```
 
-To prove it works, start a run and ask the agent to follow one of the rules. `mode: replace` also removes the agent's built-in rules, so keep it to workflows that do no coding. The paths, the size limit and which setting wins are in [Change the agent's system prompt](../../README.md#change-the-agents-system-prompt).
+To prove it works, start a run and ask the agent to follow one of the rules. `mode: replace` also removes the agent's built-in rules, so keep it to workflows that do no coding. The paths, the size limit and which setting wins are in [Change the agent's system prompt](../site/agent-settings.md#change-the-system-prompt).
 
 ## Give the agent MCP servers
 
@@ -50,7 +50,7 @@ mcpServers:
   linear: { url: https://mcp.linear.app/mcp, tokenEnv: LINEAR_TOKEN }
 ```
 
-To prove it works, run `yok doctor`, whose `mcp-servers` row names any variable that is not set, then start a run and ask the agent to call one of the server's tools. Which entry wins, what each agent gets and how to sign in to an OAuth server are in [Give the agent MCP servers](../../README.md#give-the-agent-mcp-servers).
+To prove it works, run `yok doctor`, whose `mcp-servers` row names any variable that is not set, then start a run and ask the agent to call one of the server's tools. Which entry wins, what each agent gets and how to sign in to an OAuth server are in [Give the agent MCP servers](../site/agent-settings.md#give-the-agent-mcp-servers).
 
 ## Add an action a skill can take on a run
 

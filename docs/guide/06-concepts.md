@@ -149,8 +149,8 @@ extensions:
 | `subscribers` | see below |
 | `eventHandlers` | project functions that fold an event into `state.custom` |
 | `env`, `envFile` | variables every session starts with |
-| `systemPrompt` | `{ mode: append\|replace, file }` or `{ mode, text }`: your text, added to the agent's built-in system prompt or put in its place. The default for every workflow; a workflow's own `systemPrompt` wins whole, and `none` there skips it. Prefer `append`: `replace` here strips the built-in rules, safety rules included, from coding workflows too. See [Change the agent's system prompt](../../README.md#change-the-agents-system-prompt) |
-| `mcpServers` | `NAME: { url, tokenEnv }` or `NAME: { command, args, env }`: the MCP servers every run gives its agent, Claude, Codex or Pi. `tokenEnv` and `env` name variables; their values go in `.env`. A workflow's servers are joined by name over these, its entry winning a clash whole. See [Give the agent MCP servers](../../README.md#give-the-agent-mcp-servers) |
+| `systemPrompt` | `{ mode: append\|replace, file }` or `{ mode, text }`: your text, added to the agent's built-in system prompt or put in its place. The default for every workflow; a workflow's own `systemPrompt` wins whole, and `none` there skips it. Prefer `append`: `replace` here strips the built-in rules, safety rules included, from coding workflows too. See [Change the agent's system prompt](../site/agent-settings.md#change-the-system-prompt) |
+| `mcpServers` | `NAME: { url, tokenEnv }` or `NAME: { command, args, env }`: the MCP servers every run gives its agent, Claude, Codex or Pi. `tokenEnv` and `env` name variables; their values go in `.env`. A workflow's servers are joined by name over these, its entry winning a clash whole. See [Give the agent MCP servers](../site/agent-settings.md#give-the-agent-mcp-servers) |
 | `notifier` | `{ enabled, type: slack }` |
 | `samskara` | `{ enabled }`: upload each completed node's artifact files, or the subfolder of `artifacts/` they sit in, to the run's Claude session in samskara |
 
