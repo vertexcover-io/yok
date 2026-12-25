@@ -1,6 +1,6 @@
 # Life of a run
 
-## The five statuses
+## Statuses
 
 | Status | What it means | What you do |
 |---|---|---|
@@ -8,6 +8,7 @@
 | `blocked` | it is waiting: for your answer, for a usage limit to end, or because the agent got stuck | open its page to see which |
 | `completed` | the workflow finished | review the pull request |
 | `failed` | a step failed | fix the cause, then `yok retry RUN_NAME` |
+| `gone` | the agent's terminal closed, after a reboot or a crash | `yok resume RUN_NAME` |
 | `cancelled` | you stopped it | `yok resume RUN_NAME`, if you change your mind |
 
 `yok ls` shows them. `yok ls --status blocked` shows only the runs that are waiting.

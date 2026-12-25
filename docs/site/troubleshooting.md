@@ -15,19 +15,9 @@ Start with `yok doctor`. It names most problems and how to fix them. For a run, 
 | the CLI and the server are different versions | `yok server restart` |
 | the server did not start | Read `~/.yok/server.log`. |
 
-## The run stopped moving
+## The run stopped or failed
 
-| What is happening | Do this |
-|---|---|
-| It is asking you something | `yok attach RUN_NAME`, and answer |
-| It is waiting for approval | `yok view RUN_NAME`, and [approve](./comment-and-approve.md#approve) |
-| Claude's usage limit | Nothing. yok carries on when the limit resets. |
-| The terminal is gone | `yok resume RUN_NAME` |
-| The agent looks lost | `yok attach RUN_NAME`, and tell it what to do. If that fails, `yok stop RUN_NAME` and start again. |
-
-## The run failed
-
-Read which step failed on the run's page. Fix the cause, then `yok retry RUN_NAME`. If it refuses because a person must answer, add `--answered` once you have dealt with it.
+See [Get a run going again](./get-a-run-going-again.md).
 
 ## No pull request
 

@@ -1,0 +1,67 @@
+# Ask for changes
+
+The work is not what you wanted. The earlier you say so, the cheaper it is to change, so this page follows a task from its design to its pull request.
+
+| The task is at | The best way to change it |
+|---|---|
+| [the design or the plan](#at-the-design-or-the-plan) | comment on the document |
+| [the build](#while-it-is-building) | tell the agent |
+| [an open pull request, one small change](#one-small-change-to-a-pull-request) | `yok resume`, and ask |
+| [an open pull request, many comments](#many-comments-or-a-conflict) | `yok run pr-fix` |
+
+Has the run itself stopped or failed? See [Get a run going again](./get-a-run-going-again.md).
+
+## At the design or the plan
+
+Nothing is built yet, so this is the best place to change your mind. [Comment on the document](./comment-and-approve.md#comment). The agent updates it, and waits for you to approve.
+
+## While it is building
+
+Open the agent, and type what you want changed:
+
+```sh
+yok attach RUN_NAME
+```
+
+If it is going the wrong way fast, press `Esc` first to interrupt it. Leave with `Ctrl-b`, then `d`. The **Terminal** tab on the run's page does the same.
+
+## One small change to a pull request
+
+The run is over, but its agent still has the whole conversation. Bring it back and ask, with nothing to explain again:
+
+```sh
+yok resume RUN_NAME
+```
+
+> The reviewer wants the limit in the config, not hard-coded. Change it, run the tests and push.
+
+The agent does only what you ask here. It does not review or test the change unless you say so.
+
+## Many comments, or a conflict
+
+Start a new run on the pull request. It can be any pull request, even one a person wrote:
+
+```sh
+yok run pr-fix --input pr=42 --prompt "fix the review comments and the conflict"
+```
+
+It reads the open comments, and shows you a design and a plan to [approve](./comment-and-approve.md#approve). Then it makes the changes, reviews and tests them, pushes to the same pull request and replies there.
+
+- **To fix one thing only,** name it: `--prompt "only fix the comment about the missing index"`.
+- **To skip the approvals,** add `--interaction false`.
+- **To start it from GitHub,** comment `/yok fix the review comments` on the pull request. This needs [a shared server](./git-providers.md#start-a-run-from-a-pull-request-comment).
+
+## When the idea was wrong
+
+Starting again with a better prompt is often quicker than correcting the old run:
+
+```sh
+yok stop RUN_NAME            # if it is still going
+yok run task --prompt "…"
+```
+
+If the old run opened a pull request, close it yourself.
+
+## So it does not happen again
+
+If the agent would make the same mistake next time, [save a learning](./project-rules.md#learnings).

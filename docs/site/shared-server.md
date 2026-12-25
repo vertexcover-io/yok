@@ -1,26 +1,8 @@
-# Shared server
+# Set up a server
 
-One machine that runs yok for everyone. [Why you might want one](./teams.md).
+This page is for the one person who sets up yok's shared server and looks after it. Everyone else: [join your team's server](./teams.md#join-your-team-s-server).
 
-## Use a server someone set up
-
-```sh
-yok login --server https://yok.example.com
-```
-
-Your browser opens. Sign in with GitHub, check the code and press **Approve**. Then add `--remote` to run there instead of on your laptop:
-
-```sh
-yok --remote project list
-yok --remote run quick --project web --prompt "Fix the typo in the footer"
-yok --remote ls
-```
-
-Open the server's address in your browser to see everyone's runs. These runs [ask no questions](./unattended-runs.md), unless you add `--interaction true`.
-
-`yok attach` works only on the machine the run is on. Use the **Terminal** tab on the run's page.
-
-## Set one up
+## Set it up
 
 You need a Linux machine, a domain that points at it with ports 80 and 443 open, and about an hour.
 

@@ -26,13 +26,13 @@ Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#s
 - Turn on [notifications](./team-chat.md), so you hear when it stops.
 - Keep Claude in [auto mode](./coding-agents.md#permissions), or it may stop to ask permission.
 
-## Policies
+## Turn questions off for good
 
-Turning questions off is a *policy*: a rule for a whole run. There are two.
+`--interaction false` covers one run. For every run, put it in the config. For one workflow, put the same lines in the workflow file:
 
-| Policy | Default | What it controls |
-|---|---|---|
-| `interaction` | on | may the agent ask you things? |
-| `learning` | on | may yok suggest [learnings](./project-rules.md#learnings)? |
+```yaml
+policies:
+  interaction: false
+```
 
-Set one for every run in the [config file](./config-file.md#policies), for one workflow in its own `policies`, or for one run with `--interaction false`. The command wins over the workflow, and the workflow over the config.
+This is a *policy*: a rule for a whole run. [All policies, and which one wins](./config-file.md#policies).

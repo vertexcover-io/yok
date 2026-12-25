@@ -28,7 +28,7 @@ yok prints the run's id, a command to attach to it, and the address of its page.
 
 ## 3. Review the pull request
 
-**It worked when** a pull request is open. Review it as you would a colleague's. To change something, see [Fix or change a task](./fix-a-task.md).
+**It worked when** a pull request is open. Review it as you would a colleague's. To change something, see [Ask for changes](./ask-for-changes.md).
 
 ## Now the full pipeline
 

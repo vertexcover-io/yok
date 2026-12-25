@@ -42,6 +42,8 @@ It can offer again when you correct the agent after the pull request is open and
 
 Most runs produce no learning. That is normal.
 
+To stop yok suggesting them, add `--learning false` to a run, or `policies: { learning: false }` to the config. Runs still read the learnings you have.
+
 ### Add one yourself
 
 Inside a run's session (`yok attach RUN_NAME`, or `yok resume RUN_NAME` once it has finished), type:

@@ -12,11 +12,31 @@ On your laptop, yok helps you. On a shared server, it becomes how your team work
 - **Schedules work,** because the server is always on.
 - **It stays yours.** Your machine, your agent account, and your workflows in your repositories.
 
+## Join your team's server
+
+Someone has [set up a server](./shared-server.md)? Sign in to it once:
+
+```sh
+yok login --server https://yok.example.com
+```
+
+Your browser opens. Sign in with GitHub, check the code and press **Approve**. Then add `--remote` to run there instead of on your laptop:
+
+```sh
+yok --remote project list
+yok --remote run quick --project web --prompt "Fix the typo in the footer"
+yok --remote ls
+```
+
+Open the server's address in your browser to see everyone's runs. These runs [ask no questions](./unattended-runs.md), unless you add `--interaction true`.
+
+`yok attach` works only on the machine the run is on. Use the **Terminal** tab on the run's page.
+
 ## Ways to start a run
 
 | From | Do this | Set up once |
 |---|---|---|
-| your terminal | `yok --remote run quick --project web --prompt "…"` | [`yok login`](./shared-server.md#use-a-server-someone-set-up) |
+| your terminal | `yok --remote run quick --project web --prompt "…"` | [`yok login`](#join-your-team-s-server) |
 | Slack | `@yok run quick --project web --prompt "…"` | [Runs from Slack](./runs-from-slack.md) |
 | a GitHub pull request | comment `/yok fix the review comments` | [the GitHub Action](./git-providers.md#start-a-run-from-a-pull-request-comment) |
 | a schedule | nothing: it starts by itself | [a trigger](./schedules.md) |
@@ -29,4 +49,4 @@ These live in your repository, so the whole team gets them with `git pull`:
 - [learnings](./project-rules.md#learnings), so a mistake one person corrects is corrected for all;
 - [extensions](./extend.md), such as your own review rules.
 
-**Next:** [set up a shared server](./shared-server.md).
+**No server yet?** [Set one up](./shared-server.md).

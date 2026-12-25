@@ -25,7 +25,7 @@ SLACK_COMMAND_CHANNEL=C0123456789  # the channel from step 3
 SLACK_CHANNEL_ID=C0123456789       # where runs started elsewhere post
 ```
 
-The service in [Shared server](./shared-server.md#set-one-up) loads this file. Restart it with `systemctl --user restart yok`.
+The service in [Set up a server](./shared-server.md#set-it-up) loads this file. Restart it with `systemctl --user restart yok`.
 
 > [!WARNING]
 > Keep these out of `~/.yok/.env`. yok could answer you, but the runs it starts would not get the keys. Do not make the service load `~/.yok/.env` either: it holds the server's own secrets, and every agent would see them.

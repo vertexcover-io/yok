@@ -33,7 +33,7 @@
 
 | Option | What it does |
 |---|---|
-| `--status blocked,failed` | only these [statuses](./life-of-a-run.md#the-five-statuses) |
+| `--status blocked,failed` | only these [statuses](./life-of-a-run.md#statuses) |
 | `--project NAME` | only this project |
 | `--by WHO` | only this person's runs: a GitHub login or email |
 | `--limit N`, `--all` | how many to show. Default: the newest 20. |

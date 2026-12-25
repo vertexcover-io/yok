@@ -47,7 +47,7 @@ yok run task --prompt "https://linear.app/acme/issue/ENG-123"
 ## Other ways to start one
 
 - **Inside a Claude Code session:** type `/yok:run` and say what you want.
-- **On a shared server:** [`yok --remote run`](./shared-server.md#use-a-server-someone-set-up), from your own terminal.
+- **On a shared server:** [`yok --remote run`](./teams.md#join-your-team-s-server), from your own terminal.
 - **From Slack:** [write to `@yok`](./runs-from-slack.md).
 - **From a pull request:** [comment `/yok`](./git-providers.md#start-a-run-from-a-pull-request-comment).
 - **On a schedule:** [set a time](./schedules.md).

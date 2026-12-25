@@ -31,7 +31,7 @@ You can also type `approve` in the agent's terminal.
 
 Press **Ask or comment** at the top, then **Ask agent**, to ask about the whole run, such as "why did you add a new table?".
 
-You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Fix or change a task](./fix-a-task.md).
+You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
 
 ## Talk to your team
 

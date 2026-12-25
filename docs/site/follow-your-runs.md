@@ -64,7 +64,7 @@ yok ls --all                      # not only the newest 20
 yok ls --json                     # for a script
 ```
 
-[What each status means](./life-of-a-run.md#the-five-statuses).
+[What each status means](./life-of-a-run.md#statuses).
 
 ## In your team chat
 
@@ -78,14 +78,4 @@ It mentions you when it needs you, and when a run finishes or fails. You answer 
 
 ## When a run needs you
 
-A `blocked` run is waiting. The dashboard says why:
-
-| It says | Do this |
-|---|---|
-| a question | attach, and answer it |
-| a usage limit | nothing; [yok carries on](./life-of-a-run.md#when-claude-hits-a-limit-or-an-error) when it resets |
-| an API error | nothing at first; yok tries again by itself |
-| it stopped making progress | attach, read the screen, and tell the agent what to do |
-
-> [!NOTE]
-> A run waiting for you to **approve** a design or plan shows as `running`, not `blocked`. [Your team chat](#in-your-team-chat) tells you about those too.
+If a run is `blocked` or `failed`, or says `running` but nothing happens, see [Get a run going again](./get-a-run-going-again.md).

@@ -38,7 +38,8 @@ export default withMermaid(
             { text: "Follow your runs", link: "/follow-your-runs" },
             { text: "Comment and approve", link: "/comment-and-approve" },
             { text: "Verification", link: "/verification" },
-            { text: "Fix or change a task", link: "/fix-a-task" },
+            { text: "Ask for changes", link: "/ask-for-changes" },
+            { text: "Get a run going again", link: "/get-a-run-going-again" },
             { text: "Unattended runs", link: "/unattended-runs" },
             { text: "Schedules", link: "/schedules" },
             { text: "Merge and clean up", link: "/merge-and-clean-up" },
@@ -48,7 +49,7 @@ export default withMermaid(
           text: "Run yok as a team",
           items: [
             { text: "yok for teams", link: "/teams" },
-            { text: "Shared server", link: "/shared-server" },
+            { text: "Set up a server", link: "/shared-server" },
             { text: "Runs from Slack", link: "/runs-from-slack" },
           ],
         },
