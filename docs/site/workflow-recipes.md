@@ -120,7 +120,7 @@ Inside a path, `inputs` means the switch's own `input`.
 
 ## Wait for my approval
 
-A step asks for approval in its own instructions, so make it [a stage](./add-a-stage.md). The stage writes a document, then waits. [The weekly update](./non-coding-work.md) is a full example to copy.
+A step asks for approval in its own instructions, so make it [a stage](./add-a-stage.md). The stage writes a document, then waits. [Ask for approval in any stage](./any-repeatable-work.md#ask-for-approval-in-any-stage) has the three steps to copy, inside a full example.
 
 ## Go on when a step fails
 

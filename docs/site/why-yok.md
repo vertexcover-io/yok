@@ -28,6 +28,8 @@ yok splits the two jobs. **The agent does the work. Code decides what comes next
 | long jobs you want to leave alone | a one-line edit you can make faster yourself |
 | a team that wants one way of working | |
 
+The work does not have to be code: see [Run any repeatable work](./any-repeatable-work.md).
+
 ## What yok is not
 
 - **Not a coding agent.** It runs Claude Code, Codex or Pi, with your own account.

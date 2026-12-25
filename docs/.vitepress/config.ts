@@ -54,17 +54,22 @@ export default withMermaid(
           ],
         },
         {
+          text: "Build workflows",
+          items: [
+            { text: "Create a workflow", link: "/create-a-workflow" },
+            { text: "Any repeatable work", link: "/any-repeatable-work" },
+            { text: "Workflow recipes", link: "/workflow-recipes" },
+            { text: "Add your own stage", link: "/add-a-stage" },
+            { text: "Extend a stage", link: "/extend" },
+          ],
+        },
+        {
           text: "Customize",
           items: [
             { text: "Ways to customize", link: "/customize" },
             { text: "Project rules and learnings", link: "/project-rules" },
-            { text: "Create a workflow", link: "/create-a-workflow" },
-            { text: "Workflow recipes", link: "/workflow-recipes" },
-            { text: "Add your own stage", link: "/add-a-stage" },
-            { text: "Extend a stage", link: "/extend" },
-            { text: "Connect your own tools", link: "/subscribers" },
             { text: "System prompt and MCP", link: "/agent-settings" },
-            { text: "Non-coding work", link: "/non-coding-work" },
+            { text: "Connect your own tools", link: "/subscribers" },
           ],
         },
         {

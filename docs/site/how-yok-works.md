@@ -23,7 +23,7 @@ In every run, **the agent does each step, and yok decides what comes next**. yok
 2. **Start a run** with your task in plain words: `yok run quick --prompt "…"`.
 3. **Step in when asked.** Bigger workflows ask questions, and show you a design and a plan to approve.
 4. **Leave it alone.** The agent keeps working after you close the window.
-5. **Review the result.** For coding work, that is a pull request.
+5. **Review the result.** For coding work, that is a pull request. For [other work](./any-repeatable-work.md), it is whatever your workflow makes.
 
 ## What a run gives you
 

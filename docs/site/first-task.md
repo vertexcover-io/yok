@@ -53,3 +53,4 @@ Then it builds, reviews, tests the running app and opens the pull request on its
 
 - [Start a run](./start-a-run.md): pick a workflow and write a good prompt
 - [Comment and approve](./comment-and-approve.md): comment, approve, ask questions
+- [Run any repeatable work](./any-repeatable-work.md): build a workflow that has nothing to do with code

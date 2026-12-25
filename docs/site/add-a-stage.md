@@ -77,4 +77,4 @@ The input is `{ "workspace": WORKSPACE, "task": TASK }`.
 - **Say what the input is,** and exactly what to reply at the end.
 - **Say what not to do,** where a careful person might still go wrong.
 
-To make a step wait for a person's approval, copy parts 3 to 5 of [this example](./non-coding-work.md).
+To make a stage wait for a person's approval, copy [the three approval steps](./any-repeatable-work.md#ask-for-approval-in-any-stage) from the weekly update's stage.
