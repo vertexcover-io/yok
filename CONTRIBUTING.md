@@ -141,10 +141,10 @@ If your change picks one way over another and later code must follow it, record 
 
 ## Docs site
 
-The public docs at https://blog.vertexcover.io/yok/ are the Markdown files in `docs/site/`, built with VitePress. Nothing else under `docs/` is published.
+The public docs at https://yok.vertexcover.io are the Markdown files in `docs/site/`, built with VitePress. Nothing else under `docs/` is published.
 
 ```bash
-bun run docs:dev      # live preview at http://localhost:5173/yok/
+bun run docs:dev      # live preview at http://localhost:5173
 bun run docs:build    # what CI runs; it fails on a dead link
 ```
 

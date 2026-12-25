@@ -1,10 +1,7 @@
-/* The Vertexcover deck's look: near-black, hairline frames pinned by stars, one amber accent. */
+/* The Vertexcover deck's colors and fonts. */
 :root {
   --vp-font-family-base: "Jost Variable", ui-sans-serif, system-ui, sans-serif;
   --yok-font-display: "Marcellus", ui-serif, Georgia, serif;
-  --yok-line: #cbcbcb;
-  --yok-star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23fff' d='M12 0c.6 8 4 11.4 12 12-8 .6-11.4 4-12 12-.6-8-4-11.4-12-12 8-.6 11.4-4 12-12z'/%3E%3C/svg%3E");
-  --yok-burst: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-12 -12 24 24' fill='%23f5a623'%3E%3Cg id='a'%3E%3Cpath d='M0-12 1.6 0 0 12-1.6 0z'/%3E%3Cpath d='M-12 0 0-1.6 12 0 0 1.6z'/%3E%3C/g%3E%3Cg transform='rotate(45) scale(.8)'%3E%3Cpath d='M0-12 1.6 0 0 12-1.6 0z'/%3E%3Cpath d='M-12 0 0-1.6 12 0 0 1.6z'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 .dark {
@@ -73,19 +70,7 @@
 
 .vp-doc h1 {
   font-size: 40px;
-  letter-spacing: 0.02em;
   line-height: 1.15;
-  text-transform: uppercase;
-}
-
-.vp-doc h1::after {
-  background: var(--yok-burst) center / contain no-repeat;
-  content: "";
-  display: inline-block;
-  height: 24px;
-  margin-left: 16px;
-  vertical-align: 0.15em;
-  width: 24px;
 }
 
 .vp-doc h2 {
@@ -111,146 +96,40 @@
   background: transparent;
 }
 
-.nowrap {
-  white-space: nowrap;
-}
-
-/* The home page is one framed slide: the hero cell above, the feature cells below. */
-.VPHome {
-  margin: 48px auto 96px !important;
-  max-width: 1152px;
-  padding: 0 24px;
-}
-
-.VPHome .VPHero,
-.VPHome .VPFeatures {
-  border: 1px solid var(--yok-line);
-  margin: 0 !important;
-  position: relative;
-}
-
-.VPHome .VPFeatures {
-  border-top: 0;
-  padding: 0;
-}
-
-.VPHome .VPHero::before,
-.VPHome .VPFeatures::after {
-  background: var(--yok-star) center / contain no-repeat;
-  content: "";
-  height: 32px;
-  position: absolute;
-  width: 32px;
-}
-
-.VPHome .VPHero::before {
-  left: -16.5px;
-  top: 30%;
-}
-
-.VPHome .VPFeatures::after {
-  bottom: -16.5px;
-  right: -16.5px;
-}
-
-.VPHome .VPHero {
-  padding: 64px 32px;
-}
-
 .VPHome .VPHero .heading {
   font-family: var(--yok-font-display);
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-
-.VPHome .VPHero .name {
-  color: var(--vp-c-brand-1);
-  -webkit-text-fill-color: currentcolor;
-  font-family: var(--vp-font-family-base);
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  line-height: 1.5;
-  padding-bottom: 12px;
 }
 
 .VPHome .VPHero .text {
-  font-size: clamp(32px, 5vw, 52px);
+  font-size: clamp(38px, 6vw, 64px);
   font-weight: 400;
-  line-height: 1.15;
+  line-height: 1.1;
+  max-width: 14em;
+  text-wrap: balance;
 }
 
 .VPHome .VPHero .tagline {
   font-size: 20px;
-  font-weight: 300;
   line-height: 1.5;
 }
 
-.VPHome .VPHero .image-bg {
-  display: none;
+.VPHome .vp-doc h2 {
+  border-top: 0;
+  margin-top: 40px;
+  padding-top: 0;
 }
 
-.VPHome .VPHero .image-src {
-  max-width: min(100%, 380px);
-  width: 380px;
+.VPHome .vp-doc :is(p, ol, table, div[class*="language-"]) {
+  max-width: 720px;
 }
 
-.VPHome .VPFeatures .container {
-  max-width: none;
+.VPHome .vp-doc table {
+  display: table;
+  width: 100%;
 }
 
-.VPHome .VPFeatures .items {
-  display: grid;
-  gap: 1px;
-  background: var(--yok-line);
-  grid-template-columns: 1fr;
-  margin: 0;
-}
-
-.VPHome .VPFeatures .item {
-  background: var(--vp-c-bg);
-  padding: 0;
-  width: auto;
-}
-
-.VPHome .VPFeature {
+.VPHome .vp-doc :is(tr, th, td) {
   background: transparent;
-  border: 0;
-  border-radius: 0;
-}
-
-.VPHome .VPFeature .box {
-  padding: 32px;
-}
-
-.VPHome .VPFeature .icon {
-  background: none;
-  color: var(--vp-c-brand-1);
-  font-family: var(--yok-font-display);
-  font-size: 20px;
-  height: auto;
-  justify-content: flex-start;
-  margin-bottom: 12px;
-  width: auto;
-}
-
-.VPHome .VPFeature .title {
-  font-family: var(--yok-font-display);
-  font-size: 22px;
-  font-weight: 400;
-}
-
-.VPHome .VPFeature .details {
-  font-size: 16px;
-  font-weight: 300;
-}
-
-@media (min-width: 768px) {
-  .VPHome .VPHero {
-    padding: 80px 64px;
-  }
-
-  .VPHome .VPFeatures .items {
-    grid-template-columns: repeat(2, 1fr);
-  }
+  border-left: 0;
+  border-right: 0;
 }
