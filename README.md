@@ -41,6 +41,7 @@ With yok, your way of working is written down in your repository, and code enfor
 - **It shows its work.** The full pipeline films your app working and puts the videos in a proof report.
 - **It keeps going.** When Claude hits a usage limit, yok waits and carries on.
 - **It learns.** Correct the agent once, and yok can save that as a rule for every later run.
+- **It works for a team.** Put it on a server, and start runs from your terminal, Slack, a pull request or a schedule.
 - **Your files stay yours.** Each run has its own copy of the code, so many can run side by side.
 
 ## Quickstart
@@ -91,10 +92,10 @@ nodes:
 | | |
 |---|---|
 | **Get started** | [Why yok](./docs/site/why-yok.md) · [How yok works](./docs/site/how-yok-works.md) · [Install](./docs/site/install.md) · [Set up a project](./docs/site/set-up-a-project.md) · [Run your first task](./docs/site/first-task.md) |
-| **Work with runs** | [Start a run](./docs/site/start-a-run.md) · [Follow your runs](./docs/site/follow-your-runs.md) · [Comment and approve](./docs/site/comment-and-approve.md) · [Check the proof](./docs/site/proof.md) · [Fix or change a task](./docs/site/fix-a-task.md) |
+| **Work with runs** | [Start a run](./docs/site/start-a-run.md) · [Follow your runs](./docs/site/follow-your-runs.md) · [Comment and approve](./docs/site/comment-and-approve.md) · [Verification](./docs/site/verification.md) · [Fix or change a task](./docs/site/fix-a-task.md) |
+| **Run yok as a team** | [yok for teams](./docs/site/teams.md) · [Shared server](./docs/site/shared-server.md) · [Runs from Slack](./docs/site/runs-from-slack.md) · [Schedules](./docs/site/schedules.md) |
 | **Customize** | [Ways to customize](./docs/site/customize.md) · [Project rules and learnings](./docs/site/project-rules.md) · [Create a workflow](./docs/site/create-a-workflow.md) · [Add your own stage](./docs/site/add-a-stage.md) · [Extend a stage](./docs/site/extend.md) · [React to events](./docs/site/subscribers.md) · [Non-coding work](./docs/site/non-coding-work.md) |
 | **Integrations** | [Coding agents](./docs/site/coding-agents.md) · [Git providers](./docs/site/git-providers.md) · [Issue trackers](./docs/site/issue-trackers.md) · [Team chat](./docs/site/team-chat.md) · [Design tools](./docs/site/design-tools.md) |
-| **Run yok as a team** | [Shared server](./docs/site/shared-server.md) · [Schedules](./docs/site/schedules.md) |
 | **Under the hood** | [Life of a run](./docs/site/life-of-a-run.md) · [Artifacts and verifiers](./docs/site/artifacts-and-verifiers.md) · [Tiers and context](./docs/site/tiers-and-context.md) · [Architecture](./docs/site/architecture.md) |
 | **Reference** | [Config file](./docs/site/config-file.md) · [Workflow file](./docs/site/workflow-file.md) · [Commands](./docs/site/commands.md) · [Skills](./docs/site/skills.md) · [Troubleshooting](./docs/site/troubleshooting.md) |
 

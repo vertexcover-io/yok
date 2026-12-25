@@ -25,7 +25,7 @@ Some steps wait for your OK, such as [design](./skills.md#design) and [planning]
 You can also type `approve` in the agent's terminal.
 
 > [!NOTE]
-> When a run [asks no questions](./run-unattended.md), these are approved automatically, and the agent takes no comments until the run has ended. To step in sooner, use the **Terminal** tab.
+> When a run [asks no questions](./unattended-runs.md), these are approved automatically, and the agent takes no comments until the run has ended. To step in sooner, use the **Terminal** tab.
 
 ## Ask a question
 

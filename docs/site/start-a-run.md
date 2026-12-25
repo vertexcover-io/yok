@@ -42,11 +42,12 @@ yok run task --prompt "https://linear.app/acme/issue/ENG-123"
 | `--name login-fix` | names the run yourself |
 | `--no-attach` | starts it without taking over your terminal |
 | `--input KEY=VALUE` | sets another input the workflow takes |
-| `--interaction false` | [nobody will be there to answer](./run-unattended.md) |
+| `--interaction false` | [nobody will be there to answer](./unattended-runs.md) |
 
 ## Other ways to start one
 
 - **Inside a Claude Code session:** type `/yok:run` and say what you want.
-- **From Slack:** [message yok](./team-chat.md#start-runs-from-slack).
+- **On a shared server:** [`yok --remote run`](./shared-server.md#use-a-server-someone-set-up), from your own terminal.
+- **From Slack:** [write to `@yok`](./runs-from-slack.md).
 - **From a pull request:** [comment `/yok`](./git-providers.md#start-a-run-from-a-pull-request-comment).
 - **On a schedule:** [set a time](./schedules.md).

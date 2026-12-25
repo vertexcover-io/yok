@@ -45,28 +45,4 @@ To keep a step out of the thread, set `notify: false` on it in the [workflow](./
 
 ## Start runs from Slack
 
-This needs a [shared server](./shared-server.md), because Slack must be able to reach it.
-
-**1.** In your Slack app, turn on **Event Subscriptions**. Set the request URL to `https://yok.example.com/api/hooks/slack`, with your own domain, and subscribe to the bot event `app_mention`.
-
-**2.** Create a private channel for the people allowed to use yok, and invite the app.
-
-**3.** On the server, add to `~/.yok/.env`:
-
-```sh
-SLACK_SIGNING_SECRET=…             # on the app's Basic Information page
-SLACK_BOT_TOKEN=xoxb-…
-SLACK_COMMAND_CHANNEL=C0123456789  # the only channel yok answers in
-```
-
-**4.** In the channel, type `@yok help`. Each person types `@yok login` once.
-
-Then:
-
-```
-@yok run quick --project web --prompt "Fix the typo in the footer"
-@yok ls
-@yok run status fix-footer-typo
-```
-
-These runs [ask no questions](./run-unattended.md), and post their updates under your message.
+With a [shared server](./shared-server.md), your team can also start runs by writing to `@yok`. See [Runs from Slack](./runs-from-slack.md).

@@ -14,6 +14,7 @@ yok splits the two jobs. **The agent does the work. Code decides what comes next
 
 - **The same steps every time.** They are in a file, in your repository.
 - **One bar for the whole team.** Everyone's work passes the same review and the same proof.
+- **A shared place to run it.** Put yok on a server, and [the whole team](./teams.md) starts and follows runs together.
 - **You choose when to step in.** Approve a design, then walk away.
 - **The right model for each step.** A strong one to design, a cheaper one for simple jobs.
 - **A record of everything.** When a run does something odd, you can see why.

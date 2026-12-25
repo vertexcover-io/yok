@@ -1,6 +1,6 @@
 # Shared server
 
-Run yok on one machine, and your whole team uses it: from their laptops, Slack or pull requests.
+One machine that runs yok for everyone. [Why you might want one](./teams.md).
 
 ## Use a server someone set up
 
@@ -16,7 +16,7 @@ yok --remote run quick --project web --prompt "Fix the typo in the footer"
 yok --remote ls
 ```
 
-Open the server's address in your browser to see everyone's runs. These runs [ask no questions](./run-unattended.md), unless you add `--interaction true`.
+Open the server's address in your browser to see everyone's runs. These runs [ask no questions](./unattended-runs.md), unless you add `--interaction true`.
 
 `yok attach` works only on the machine the run is on. Use the **Terminal** tab on the run's page.
 
@@ -25,9 +25,10 @@ Open the server's address in your browser to see everyone's runs. These runs [as
 You need a Linux machine, a domain that points at it with ports 80 and 443 open, and about an hour.
 
 > [!WARNING]
-> Always set `SERVER_DOMAIN`, as below. A server without it has no login.
+> - Always set `SERVER_DOMAIN`, as below. A server without it has no login.
+> - Only let in people you trust. Anyone who signs in can type to a running agent, and that agent can do whatever the server's user can.
 
-**1. Install yok** on the machine, as the user who will own the runs. Follow [Install](./install.md), sign in to your agent, and connect your [git provider](./git-providers.md). Every run uses those logins.
+**1. Install yok** on the machine, as the user who will own the runs. Follow [Install](./install.md), sign in to your agent, and connect your [git provider](./git-providers.md). Runs use those logins, except runs from Slack, which use the GitHub login of the person who started them.
 
 **2. Create a GitHub OAuth app,** under **Settings → Developer settings → OAuth Apps**. Set its callback URL to `https://yok.example.com/auth/github/callback`.
 
@@ -50,12 +51,15 @@ After=network-online.target
 
 [Service]
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.yok/secrets.env
 ExecStart=/usr/bin/env yok server start --port 7777
 Restart=on-failure
 
 [Install]
 WantedBy=default.target
 ```
+
+Keys that runs need, such as `SLACK_BOT_TOKEN`, go in `~/.yok/secrets.env`. The `-` in front of its path means the file may be missing.
 
 ```sh
 systemctl --user daemon-reload
@@ -96,6 +100,6 @@ There is also [a script that sets up a machine and updates it on each release](h
 
 ## Next
 
-- [Start runs from Slack](./team-chat.md#start-runs-from-slack)
+- [Runs from Slack](./runs-from-slack.md)
 - [Start a run from a pull request comment](./git-providers.md#start-a-run-from-a-pull-request-comment)
 - [Schedules](./schedules.md)

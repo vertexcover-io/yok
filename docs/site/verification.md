@@ -1,4 +1,4 @@
-# Check the proof
+# Verification
 
 Passing tests do not prove a feature works. In the `task` and `pr-fix` workflows, the `qa` step uses your app the way a person would, films it, and writes a proof report.
 

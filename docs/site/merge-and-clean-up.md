@@ -1,4 +1,4 @@
-# Finish and clean up
+# Merge and clean up
 
 ## 1. Merge
 

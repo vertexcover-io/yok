@@ -20,7 +20,7 @@ yok does not write code itself. It runs a coding agent you already have, and use
 | Bun | scripts in the `task` and `pr-fix` workflows |
 | Node.js | `npm`, which installs yok |
 
-Some workflows need more: `task` also needs [tools that test your app](./proof.md#set-it-up). If something is missing, yok tells you when you set up a project.
+Some workflows need more: `task` also needs [tools that test your app](./verification.md#set-it-up). If something is missing, yok tells you when you set up a project.
 
 ## 1. Install the tools
 

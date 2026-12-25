@@ -25,7 +25,7 @@ Splits the design into phases, with the changes and tests in each. **It waits fo
 
 ### qa
 
-Uses your app like a person would, films it, and writes a proof report. There is nothing to approve. Look first at anything marked `NOT VERIFIED`: yok could not check it, so you should. More in [Check the proof](./proof.md).
+Uses your app like a person would, films it, and writes a proof report. There is nothing to approve. Look first at anything marked `NOT VERIFIED`: yok could not check it, so you should. More in [Verification](./verification.md).
 
 ![A proof report, with a list of scenarios and their results](./public/screenshots/proof.png)
 

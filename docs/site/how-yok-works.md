@@ -46,4 +46,6 @@ In every run, **the agent does each step, and yok decides what comes next**. yok
 
 **Next:** [Install yok](./install.md).
 
+yok can run on your laptop, or on [a server your whole team shares](./teams.md).
+
 Want more detail later? See [Life of a run](./life-of-a-run.md) and [Architecture](./architecture.md).

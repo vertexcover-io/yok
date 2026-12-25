@@ -42,7 +42,7 @@ Run `yok trigger add` again after you change `cron` or `timezone`. Other changes
 
 ## Good to know
 
-- **Nobody is asked anything.** Designs and plans are [approved automatically](./run-unattended.md), and a run that needs a person fails.
+- **Nobody is asked anything.** Designs and plans are [approved automatically](./unattended-runs.md), and a run that needs a person fails.
 - **It skips a turn** when the last run is still going.
 - **After a sleep,** only the latest missed turn runs, and none that is over 6 hours late.
 - `yok trigger log test-health` shows the last 20 turns, and why any was skipped or failed.
