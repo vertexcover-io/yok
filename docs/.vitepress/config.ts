@@ -12,7 +12,7 @@ export default defineConfig({
   cleanUrls: true,
   lastUpdated: true,
   appearance: "force-dark",
-  sitemap: { hostname: "https://vertexcover-io.github.io/yok/" },
+  sitemap: { hostname: "https://blog.vertexcover.io/yok/" },
   head: [
     ["link", { rel: "icon", type: "image/svg+xml", href: "/yok/logo.svg" }],
     ["meta", { name: "theme-color", content: "#131313" }],
