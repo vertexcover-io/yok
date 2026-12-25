@@ -23,7 +23,7 @@ Open the agent, and type what you want changed:
 yok attach RUN_NAME
 ```
 
-If it is going the wrong way fast, press `Esc` first to interrupt it. Leave with `Ctrl-b`, then `d`. The **Terminal** tab on the run's page does the same.
+If it is going the wrong way fast, press `Esc` first to interrupt it. Leave with ``Ctrl-\``. The **Terminal** tab on the run's page does the same.
 
 ## One small change to a pull request
 

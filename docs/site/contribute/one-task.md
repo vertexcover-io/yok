@@ -19,7 +19,7 @@ yok run task --prompt "Add a --json flag to the doctor command"
 | **The yok server** | One small HTTP server per yok home, on loopback behind a Host/Origin guard. Compiles the workflow, runs the doctor, starts agent sessions, keeps the list of projects and runs, serves the viewer page. | `packages/server` |
 | **The agent session** | A Claude Code (or Codex) conversation running inside a tmux window. It does the actual work. | started by `packages/core/src/agents` |
 | **The orchestrate commands** | `yok orchestrate init`, `next`, `done`. The agent calls these to ask "what now?" and to report "finished". They are the workflow engine. | `packages/core/src/orchestrate.ts`, `runs.ts`, `workflow/` |
-| **The run folder** | `.yok/RUN_NAME/` inside your repo. The event log, the current state, and every file a stage produced. | written by `packages/sdk` |
+| **The run folder** | `.yok/RUN_NAME/` inside your repo. Every file a stage produced. The event log and the current state are in `yok.db`, in the yok home. | written by `packages/sdk` |
 
 One point to hold on to: the CLI, the server, and the orchestrate commands are the **same binary**. `yok run` is a person calling it. `yok orchestrate next` is the agent calling it. The server is it running in the background. There is no second program to install.
 

@@ -21,7 +21,7 @@ yok prints the run's id, a command to attach to it, and the address of its page.
 
 | To… | Do this |
 |---|---|
-| leave the terminal, with the run still going | press `Ctrl-b`, then `d` |
+| leave the terminal, with the run still going | press ``Ctrl-\`` |
 | come back to it | `yok attach RUN_NAME` |
 | open the run's page | `yok view RUN_NAME` |
 | see every run | `yok ls` |

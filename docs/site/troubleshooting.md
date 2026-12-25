@@ -27,11 +27,12 @@ See [Get a run going again](./get-a-run-going-again.md).
 
 ## Get help
 
-Zip the run and attach it to [an issue](https://github.com/vertexcover-io/yok/issues):
+Save the run's documents and its event log, and attach both to [an issue](https://github.com/vertexcover-io/yok/issues):
 
 ```sh
-yok pack RUN_NAME
+yok pack RUN_NAME                                       # its documents
+yok orchestrate events --run RUN_NAME > events.json     # what happened, step by step
 ```
 
 > [!WARNING]
-> The zip holds your prompt, designs and code excerpts, and issues are public. Look through it first.
+> Both hold your prompt, designs and code excerpts, and issues are public. Look through them first.

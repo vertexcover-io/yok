@@ -1,24 +1,52 @@
-# React to events
+# Connect your own tools
 
-A subscriber runs your own code when something happens in a run. Use it to update a dashboard, write a log, or tell another tool that a run finished.
+yok can run your code when something happens in a run, such as when it finishes, fails or needs a person.
 
-For Slack messages you do not need one: [connect your team chat](./team-chat.md).
+| When | You could |
+|---|---|
+| a run finishes | add it to a sheet or a dashboard |
+| a run fails | open a ticket |
+| the agent asks something, or gets stuck | page whoever is on call |
 
-## Run a command
+For Slack messages you do not need this: [connect your team chat](./team-chat.md).
+
+## Open an issue when a run fails
 
 In `orchestrate.config.yaml`, for every run, or in one workflow:
 
 ```yaml
 subscribers:
-  workflow.completed:
-    - name: log-finish
-      command: "jq -r .run.name >> finished-runs.txt"
+  workflow.failed:
+    - name: open-issue
       blocking: false
+      command: |
+        run=$(jq -r .run.name)
+        gh issue create --title "yok run failed: $run" --body "See why: yok view $run"
 ```
 
-This adds each finished run's name to a file. The command gets JSON on its standard input: `event`, `state` and `run`.
+In the config, code that waits for an event is called a **subscriber**. It goes under the event's name, and gets JSON on its standard input:
+
+| Field | What it holds |
+|---|---|
+| `event` | what just happened: its `type`, its time `ts`, and details in `payload` |
+| `state` | [the run's state](./contribute/internals.md#event-and-state) at that moment |
+| `run` | the run's `id`, its `name`, and the folder it was started in, `cwd` |
+
+**It worked when** the next failed run opens an issue. A change to `subscribers` applies to new runs only.
+
+## Keep a list of finished runs
+
+```yaml
+subscribers:
+  workflow.completed:
+    - name: log-run
+      blocking: false
+      command: "jq -r '[.run.name, .state.workflow.name, .state.startedAt, .state.completedAt] | @csv' >> runs.csv"
+```
 
 ## Events you can use
+
+These are lines of the run's [event log](./contribute/internals.md#event-and-state).
 
 | Event | When |
 |---|---|
@@ -26,11 +54,17 @@ This adds each finished run's name to a file. The command gets JSON on its stand
 | `workflow.node.completed` | a step finishes |
 | `workflow.completed` | a run finishes |
 | `workflow.failed` | a run fails |
-| `workflow.blocked` | a run starts waiting for a person |
+| `agent.question.asked` | the agent asks a person something |
+| `artifact.approval.requested` | a design or a plan waits for approval |
+| `agent.stuck` | the agent stopped making progress |
 
 ## Should the run wait for it?
 
-With `blocking: false` it runs in the background, for up to 60 seconds. Without it, the run waits for your code, for up to 20 seconds. `timeoutSeconds` changes either limit; a run never waits more than 25. A subscriber cannot stop or change a run, and is not retried if it fails.
+Usually not, so set `blocking: false`. Your code then runs in the background, for up to 60 seconds.
+
+Without that line, the run waits for your code, for up to 20 seconds. `timeoutSeconds` changes either limit, but a run never waits more than 25.
+
+A subscriber cannot stop or change a run, and yok does not try it again if it fails. The failure is in the event log, as `subscriber.called`.
 
 ## Write it in TypeScript
 
@@ -39,7 +73,7 @@ Use `module` and `handler` in place of `command`:
 ```yaml
 subscribers:
   workflow.completed:
-    - { name: announce, module: yok/subscribers.ts, handler: announce }
+    - { name: announce, module: yok/subscribers.ts, handler: announce, blocking: false }
 ```
 
 ```ts

@@ -98,7 +98,7 @@ What you will see, in order:
 3. Your terminal becomes the agent's tmux window. `yok run` attaches by default; `--no-attach` skips it. You watch Claude read the orchestrate skill, run `yok orchestrate init`, then `next`, `exec`, `next`, `exec`, and so on.
 4. Claude says the run finished with `completed`.
 
-Detach with `Ctrl-b d`. The session keeps running without you. Reattach any time:
+Detach with ``Ctrl-\``. The session keeps running without you. Reattach any time:
 
 ```bash
 yok-dev attach --run-id r-1a2b3c4d
@@ -113,7 +113,7 @@ yok-dev resume step-demo
 
 A run that failed, on a test that would not pass or a stage that gave up, can pick up at the step
 that failed instead of starting over. Every step that finished stays finished; the failed one runs
-again in a new agent session, which reads the run's artifacts in `.yok/step-demo/artifacts`:
+again in the same conversation, which can read the run's artifacts in `.yok/step-demo/artifacts`:
 
 ```bash
 yok-dev retry step-demo

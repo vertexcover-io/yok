@@ -62,7 +62,7 @@ export default withMermaid(
             { text: "Workflow recipes", link: "/workflow-recipes" },
             { text: "Add your own stage", link: "/add-a-stage" },
             { text: "Extend a stage", link: "/extend" },
-            { text: "React to events", link: "/subscribers" },
+            { text: "Connect your own tools", link: "/subscribers" },
             { text: "System prompt and MCP", link: "/agent-settings" },
             { text: "Non-coding work", link: "/non-coding-work" },
           ],

@@ -9,7 +9,7 @@
 | `yok run WORKFLOW` | start a run |
 | `yok ls` | list runs, newest first, from every project |
 | `yok view [NAME]` | open a run's page, or the list of runs |
-| `yok attach [NAME]` | enter the agent's terminal. Leave with `Ctrl-b`, then `d`. |
+| `yok attach [NAME]` | enter the agent's terminal. Leave with ``Ctrl-\``. |
 | `yok resume [NAME]` | bring back a run whose session is gone |
 | `yok retry [NAME]` | run a failed step again. `--answered` when it needed a person. |
 | `yok stop RUN` | end a run that is still going |
