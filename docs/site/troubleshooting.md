@@ -33,7 +33,7 @@ Read which step failed on the run's page. Fix the cause, then `yok retry RUN_NAM
 
 - **On GitHub:** `gh auth status` must show you signed in.
 - **On Bitbucket:** check [the token](./git-providers.md#bitbucket).
-- **QA ended `BLOCKED`:** yok could not test the change, so it published nothing. The proof report says why. Often the app would not start; check [`environments`](./config-file.md#environments).
+- **QA ended `BLOCKED`:** yok could not test the change, so it published nothing. The run's page says why. Often the app would not start; check [`environments`](./config-file.md#environments).
 
 ## Get help
 

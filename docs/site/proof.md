@@ -10,7 +10,7 @@ Passing tests do not prove a feature works. In the `task` and `pr-fix` workflows
 4. Looks for ways to break it.
 5. Writes the proof report.
 
-If something fails, yok fixes it and checks again, up to 4 rounds.
+If something fails, yok fixes it and checks again, up to 4 rounds. If it still fails, the run fails, and no pull request is opened.
 
 | Your app | What yok drives it with |
 |---|---|
@@ -22,13 +22,15 @@ If something fails, yok fixes it and checks again, up to 4 rounds.
 
 **1. Install the tools:**
 
-```sh
-brew install ffmpeg                                # on Ubuntu: sudo apt install ffmpeg
-npm i -g agent-browser && agent-browser install    # websites
-npm i -g agent-device@latest && agent-device doctor   # phone apps
-```
+| For | Run |
+|---|---|
+| video, always needed | `brew install ffmpeg`, or `sudo apt install ffmpeg` on Ubuntu |
+| websites | `npm i -g agent-browser && agent-browser install` |
+| phone apps | `npm i -g agent-device && agent-device doctor` |
 
-**2. Tell yok how to start your app**, in `orchestrate.config.yaml`:
+`yok init` offers to install what is missing.
+
+**2. Tell yok how to start your app.** `yok init` asks you this too. In `orchestrate.config.yaml`:
 
 ```yaml
 environments:
@@ -41,6 +43,13 @@ environments:
       stackDown: docker compose down
 ```
 
+| Step | What it does |
+|---|---|
+| `stackUp` | starts the app |
+| `stackUrls` | prints its address |
+| `seed` | adds test data, such as a user to sign in with |
+| `stackDown` | stops it again |
+
 Phones, several devices and every step are in [Config file](./config-file.md#environments).
 
 **3. Check it:** `yok doctor --workflow task`.
@@ -49,16 +58,18 @@ Phones, several devices and every step are in [Config file](./config-file.md#env
 
 ![A proof report, with a list of scenarios and their results](./public/screenshots/proof.png)
 
-Open the run's page, go to **Artifacts** and pick `proof-report.html`. It is written for people who have never seen the code. Each part is a question, such as "Can a customer sign in with a capital letter in their email?", with the steps, the checks and the video.
+Open the run's page, go to **Artifacts** and pick `proof-report.html`. It is written for people who have never seen the code. Each entry is one thing the feature should do, with the steps, the checks, and the video or screenshots.
+
+**Read the ones marked `NOT VERIFIED` first.** yok could not check them, so you should.
 
 The pull request sums it up, and with [Slack](./team-chat.md) on, the report is posted in the run's thread.
 
 | Result | What it means |
 |---|---|
 | `PASS` | everything promised was seen working |
-| `PARTIAL` | it works, but something could not be checked. The report says what. |
+| `PARTIAL` | what was checked works, but something could not be checked. The report says what. |
 | `FAIL` | something is broken |
-| `BLOCKED` | yok could not test it, often because the app did not start. No pull request is opened. |
+| `BLOCKED` | yok could not test it at all, often because the app did not start. There is no report; the run's page says why. In `task`, no pull request is opened. |
 
 ## Prove something on its own
 

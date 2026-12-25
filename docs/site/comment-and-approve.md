@@ -1,6 +1,8 @@
 # Comment and approve
 
-Talk to the agent about its work, right on the document. Open the run with `yok view RUN_NAME` and go to **Artifacts**.
+Talk to the agent about its work, right on the document. It works like comments in a shared doc, except that the agent answers.
+
+Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document.
 
 ![A run's page: its documents on the left, the open document in the middle, comments on the right](./public/screenshots/run-artifacts.png)
 
@@ -14,6 +16,8 @@ The agent replies under your comment and updates the document. Reply to go on, o
 
 To comment on all of it, press **Comment on whole file**.
 
+You can comment at any time, not only when the run waits for you. If the agent is busy, it reads your comment when it is free.
+
 ## Approve
 
 Some steps wait for your OK, such as [design](./skills.md#design) and [planning](./skills.md#planning). Press **Approve**, and the run carries on. If you have comments you have not sent, the button sends them too.
@@ -21,11 +25,11 @@ Some steps wait for your OK, such as [design](./skills.md#design) and [planning]
 You can also type `approve` in the agent's terminal.
 
 > [!NOTE]
-> When a run [asks no questions](./run-unattended.md), these are approved automatically.
+> When a run [asks no questions](./run-unattended.md), these are approved automatically, and the agent takes no comments until the run has ended. To step in sooner, use the **Terminal** tab.
 
 ## Ask a question
 
-Press **Ask or comment** at the top to ask about the whole run, such as "why did you add a new table?".
+Press **Ask or comment** at the top, then **Ask agent**, to ask about the whole run, such as "why did you add a new table?".
 
 You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Fix or change a task](./fix-a-task.md).
 

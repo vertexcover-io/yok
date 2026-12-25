@@ -7,8 +7,8 @@ What to do depends on where the task is now. `yok ls` shows each run and its sta
 | waiting for you to approve a design or plan | [comment on it](./comment-and-approve.md#comment) |
 | working, but going the wrong way | [tell the agent](#while-it-is-running) |
 | finished, pull request open | [ask for fixes](#after-the-pull-request-is-open) |
-| failed | [`yok retry`](#it-failed) |
-| stopped by a reboot or crash | [`yok resume`](#its-session-is-gone) |
+| `failed` | [`yok retry`](#it-failed) |
+| cut off by a reboot or crash | [`yok resume`](#a-reboot-or-crash-cut-it-off) |
 | not worth saving | [start over](#start-over) |
 
 ## While it is running
@@ -17,11 +17,21 @@ What to do depends on where the task is now. `yok ls` shows each run and its sta
 yok attach RUN_NAME
 ```
 
-Type what you want changed, as in any agent session. Leave with `Ctrl-b`, then `d`.
+Type what you want changed, as in any agent session. If it is going the wrong way fast, press `Esc` first to interrupt it. Leave with `Ctrl-b`, then `d`.
+
+You can do the same from the run's page, in the **Terminal** tab.
 
 ## After the pull request is open
 
-### A small change to yok's own pull request
+Which way depends on how much there is to do:
+
+| | `yok resume` | `yok run pr-fix` |
+|---|---|---|
+| **Best for** | one small change | many comments, or a merge conflict |
+| **Works on** | a pull request this run made | any pull request, even one a person wrote |
+| **Reviews and tests the fix** | only if you ask | yes |
+
+### One small change
 
 yok closes the agent's session when a run finishes. Bring it back, and ask:
 
@@ -33,7 +43,7 @@ yok resume RUN_NAME
 
 The agent still has the conversation, so you do not explain the task again.
 
-### Several comments, a conflict, or someone else's pull request
+### Many comments, or a conflict
 
 Start a `pr-fix` run with the pull request's number:
 
@@ -41,7 +51,9 @@ Start a `pr-fix` run with the pull request's number:
 yok run pr-fix --input pr=42 --prompt "fix the review comments and the conflict"
 ```
 
-It reads the open comments, works on the pull request's own branch, checks the result, pushes and replies. It never force-pushes, and never opens a second pull request.
+It reads the open comments, shows you a design and a plan to [approve](./comment-and-approve.md#approve), makes the changes, tests them, pushes to the same pull request and replies there. It never force-pushes.
+
+To skip the approvals, add `--interaction false`.
 
 To fix one thing only, name it:
 
@@ -67,7 +79,7 @@ The run's page names the step that failed and why. Fix the cause if it is yours,
 yok retry RUN_NAME
 ```
 
-Finished steps stay finished. Only the failed step runs again.
+Finished steps stay finished. The failed step runs again, and the run goes on from there.
 
 If it failed because it needed an answer from a person, deal with what it asked, then:
 
@@ -75,7 +87,7 @@ If it failed because it needed an answer from a person, deal with what it asked,
 yok retry RUN_NAME --answered
 ```
 
-## Its session is gone
+## A reboot or crash cut it off
 
 ```sh
 yok resume RUN_NAME
@@ -91,6 +103,8 @@ When the idea itself was wrong, a new run with a better prompt is often quicker 
 yok stop RUN_NAME
 yok run task --prompt "…"
 ```
+
+If the old run already opened a pull request, close it yourself.
 
 ## Stop it happening again
 
