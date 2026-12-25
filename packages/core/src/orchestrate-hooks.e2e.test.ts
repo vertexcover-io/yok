@@ -2,8 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type JsonValue, runDirOf, type SavedPolicies, type WorkflowRun } from "@yok/sdk";
+import {
+  type JsonValue,
+  resolveSystemPrompt,
+  runDirOf,
+  type SavedPolicies,
+  type WorkflowRun,
+} from "@yok/sdk";
 import { appendRunEvent, withStorage } from "@yok/sdk/internal";
+import { unwrap } from "./agents/common.ts";
 import {
   type Env,
   eventsOf,
@@ -919,6 +926,117 @@ nodes:
   }, 30_000);
 });
 
+describe("a run's saved systemPrompt through a real tmux pane", () => {
+  const PROMPT = "  Answer in \"French\".\n\n$HOME and 'quotes' stay as typed.\n";
+  const TIERED = `name: tiered
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: think, type: agent, stage: thinker, input: {} }
+`;
+
+  test.each([
+    ["a context step's new session", "edited", "append", "action: new"],
+    ["a context step's new session", "deleted", "replace", "action: new"],
+    ["a compact's relaunch", "edited", "replace", "action: compact"],
+    ["a compact's relaunch", "deleted", "append", "action: compact"],
+    ["a model switch", "edited", "append", undefined],
+    ["a model switch", "deleted", "replace", undefined],
+  ] as const)(
+    "%s, after the file was %s, launches with the original text in %s mode",
+    async (_step, change, mode, contextNode) => {
+      const socket = `yok-e2e-${crypto.randomUUID()}`;
+      const dir = tempDir();
+      const file = join(dir, "prompt.md");
+      writeFileSync(file, PROMPT);
+      const workflow = { mode, file };
+      const systemPrompt = unwrap(
+        await resolveSystemPrompt({ workflow, config: undefined, cwd: dir, configRoot: dir }),
+      );
+      if (change === "edited") writeFileSync(file, "Edited since.");
+      else rmSync(file);
+      const header = `systemPrompt: ${JSON.stringify(workflow)}\n`;
+      const tiers = {
+        default: "fast",
+        models: { fast: { model: "sonnet-x" }, deep: { model: "opus-x" } },
+      };
+      try {
+        const flow =
+          contextNode === undefined
+            ? await runInPane(
+                header + TIERED,
+                socket,
+                { systemPrompt, tiers },
+                { YOK_SKILLS_DIR: stageSkills() },
+              )
+            : await runToContextNode(contextNode, socket, { systemPrompt }, header);
+        if (contextNode === undefined) expect(flow.next()).toMatchObject({ kind: "model" });
+
+        expect(flow.stop()).toMatchObject({ code: 0, stdout: "" });
+        await waitFor(() => flow.launches().length === 2);
+
+        const argv = flow.launches()[1]?.argv as string[];
+        const flag = mode === "append" ? "--append-system-prompt" : "--system-prompt";
+        expect(argv[argv.indexOf(flag) + 1]).toBe(PROMPT);
+      } finally {
+        spawnSync("tmux", ["-L", socket, "kill-server"]);
+      }
+    },
+    30_000,
+  );
+});
+
+describe("a run's saved mcpServers through a real tmux pane", () => {
+  const SAVED = { mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] } };
+  // what the workflow file says now, which a relaunch must not pick up
+  const HEADER = "mcpServers:\n  other: { command: other-server }\n";
+  const TIERED = `name: tiered
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: think, type: agent, stage: thinker, input: {} }
+`;
+
+  test.each([
+    ["a context step's new session", "action: new"],
+    ["a compact's relaunch", "action: compact"],
+    ["a model switch", undefined],
+  ] as const)(
+    "%s launches with the list the run saved, not the one its files hold now",
+    async (_step, contextNode) => {
+      const socket = `yok-e2e-${crypto.randomUUID()}`;
+      const tiers = {
+        default: "fast",
+        models: { fast: { model: "sonnet-x" }, deep: { model: "opus-x" } },
+      };
+      try {
+        const flow =
+          contextNode === undefined
+            ? await runInPane(
+                HEADER + TIERED,
+                socket,
+                { mcpServers: SAVED, tiers },
+                { YOK_SKILLS_DIR: stageSkills() },
+              )
+            : await runToContextNode(contextNode, socket, { mcpServers: SAVED }, HEADER);
+        if (contextNode === undefined) expect(flow.next()).toMatchObject({ kind: "model" });
+
+        expect(flow.stop()).toMatchObject({ code: 0, stdout: "" });
+        await waitFor(() => flow.launches().length === 2);
+
+        const argv = flow.launches()[1]?.argv as string[];
+        const flag = argv.find((arg) => arg.startsWith("--mcp-config=")) ?? "";
+        expect(Object.keys(JSON.parse(flag.slice("--mcp-config=".length)).mcpServers)).toEqual([
+          "mytool",
+        ]);
+      } finally {
+        spawnSync("tmux", ["-L", socket, "kill-server"]);
+      }
+    },
+    30_000,
+  );
+});
+
 describe("SC26: the stop that ends a run's finishing turn closes its tmux pane", () => {
   const sessionGone = (socket: string) =>
     spawnSync("tmux", ["-L", socket, "has-session", "-t", "agent"]).status !== 0;
@@ -1022,7 +1140,8 @@ describe("SC26: a usage limit through a real tmux pane", () => {
   test("the stop-failure hook's helper restarts Claude on session A with --resume and the note once the limit resets, and its resume SessionStart records agent.limit.resumed", async () => {
     const socket = `yok-e2e-${crypto.randomUUID()}`;
     try {
-      const flow = await runInPane(ONE_AGENT, socket);
+      const text = "Answer in French.\n";
+      const flow = await runInPane(ONE_AGENT, socket, { systemPrompt: { mode: "append", text } });
 
       expect(flow.limitHit("You've hit your limit · try again in 0 minutes")).toMatchObject({
         code: 0,
@@ -1033,6 +1152,7 @@ describe("SC26: a usage limit through a real tmux pane", () => {
       const argv = flow.launches()[1]?.argv as string[];
       expect(argv.slice(0, 2)).toEqual(["--resume", "A"]);
       expect(argv.at(-1)).toBe(NOTE);
+      expect(argv[argv.indexOf("--append-system-prompt") + 1]).toBe(text);
       expect(flow.launches()[1]?.runId).toBe("r-1");
       expect(flow.sessionStart("A", "resume")).toMatchObject({ code: 0, stdout: "" });
       const types = async () => (await eventsOf(flow.run.home)).map((event) => event.type);

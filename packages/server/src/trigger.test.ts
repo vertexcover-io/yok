@@ -598,6 +598,24 @@ describe("tick", () => {
   );
 });
 
+test(
+  "a due trigger's run launches with its workflow's systemPrompt and saves it",
+  async () => {
+    const text = "Write for a manager.\n";
+    const { cwd, storage, launches, deps } = await setup(
+      `systemPrompt: { mode: append, file: prompt.md }\n${DIGEST}`,
+    );
+    writeFileSync(join(cwd, "prompt.md"), text);
+
+    await tick(deps("2026-10-23T09:00:10.000Z"));
+
+    expect(launches.map((options) => options.systemPrompt)).toEqual([{ mode: "append", text }]);
+    const [run] = await storage.runs.listRuns();
+    expect(run?.systemPrompt).toEqual({ mode: "append", text });
+  },
+  TIMEOUT_MS,
+);
+
 describe("scheduler", () => {
   test(
     "a manual fire sent while the scheduler's first tick fires the same trigger waits its turn and logs skipped",

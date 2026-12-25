@@ -4692,13 +4692,12 @@ describe("POST /runs/resume", () => {
   });
 });
 
-// demo, failed on its workflow's exec node two: two started, two failed, then the run failed.
-const seedFailedRun = async (
+// The events of a run that failed on its exec node two: two started, two failed, the run failed.
+const failStepTwo = async (
   storage: IStorage,
-  seed: Seed = {},
+  runId: string,
   error: Readonly<{ kind: string; message: string }> = { kind: "exit", message: "exit 1" },
-): Promise<WorkflowRun> => {
-  const run = await seedRun(storage, { status: "failed", ...seed });
+): Promise<void> => {
   const two = { nodeId: "two", nodeRunId: "nr-two" };
   const events = [
     { type: "workflow.node.started", ...two, payload: { nodeType: "exec" } },
@@ -4714,10 +4713,20 @@ const seedFailedRun = async (
       id: `e-fail-${index}`,
       ts: "2026-01-01T00:00:03.000Z",
       source: "workflow",
-      runId: run.id,
+      runId,
       ...event,
     });
   }
+};
+
+// demo, failed on its workflow's exec node two.
+const seedFailedRun = async (
+  storage: IStorage,
+  seed: Seed = {},
+  error?: Readonly<{ kind: string; message: string }>,
+): Promise<WorkflowRun> => {
+  const run = await seedRun(storage, { status: "failed", ...seed });
+  await failStepTwo(storage, run.id, error);
   return run;
 };
 
@@ -4733,6 +4742,214 @@ const stateOf = async (storage: IStorage, run: WorkflowRun): Promise<State> => {
   if (state === null) throw new Error(`run ${run.id} has no state`);
   return state;
 };
+
+describe("a run's systemPrompt", () => {
+  const FROM_WORKFLOW = '  Answer in "French".\n\n$HOME stays as typed.\n';
+  const FROM_CONFIG = "Answer in German.\n";
+
+  // Starts a run on a checkout whose config, in its conf folder, and workflow hold these settings;
+  // both folders have their own prompt.md.
+  const startPrompted = async (workflow?: unknown, config?: object) => {
+    const { deps, launches } = await resumeDeps();
+    const holding = (systemPrompt: unknown) => (systemPrompt === undefined ? {} : { systemPrompt });
+    const { cwd } = await tempWorkspace(deps.storage, okWorkflow(holding(workflow)));
+    mkdirSync(join(cwd, "conf"));
+    writeFileSync(
+      join(cwd, "conf", "yok.json"),
+      JSON.stringify({ version: 2, ...holding(config) }),
+    );
+    writeFileSync(join(cwd, "conf", "prompt.md"), FROM_CONFIG);
+    writeFileSync(join(cwd, "prompt.md"), FROM_WORKFLOW);
+    writeFileSync(join(cwd, "empty.md"), " \n");
+    const res = await postRun(createApi(deps), { config: "conf/yok.json" });
+    return { deps, launches, cwd, res };
+  };
+
+  const setting = { mode: "append", file: "prompt.md" } as const;
+  const replaced = { mode: "replace", text: FROM_WORKFLOW } as const;
+
+  test.each([
+    [
+      "the workflow's file wins over the config's",
+      { ...setting, mode: "replace" },
+      setting,
+      replaced,
+    ],
+    [
+      "the config's file, read from the config's folder, is used when the workflow sets nothing",
+      undefined,
+      setting,
+      { mode: "append", text: FROM_CONFIG },
+    ],
+    ["none in the workflow skips the config's", "none", setting, undefined],
+    ["with nothing set the agent launches with no systemPrompt", undefined, undefined, undefined],
+  ] as const)(
+    "%s, and the run saves what the launch got",
+    async (_label, workflow, config, expected) => {
+      const { deps, launches, res } = await startPrompted(workflow, config);
+
+      expect(res.status).toBe(201);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.systemPrompt).toEqual(expected);
+      const [run] = await deps.storage.runs.listRuns();
+      expect(run?.systemPrompt).toEqual(expected);
+    },
+  );
+
+  test.each([
+    ["missing", "gone.md", "does not exist"],
+    ["empty", "empty.md", "is empty"],
+  ])(
+    "a setting whose file is %s is 400 naming the path, records no run and launches nothing",
+    async (_label, file, problem) => {
+      const { deps, launches, cwd, res } = await startPrompted({ mode: "append", file });
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toEqual({
+        code: "bad-request",
+        message: `systemPrompt file ${join(cwd, file)} ${problem}`,
+      });
+      expect(await deps.storage.runs.listRuns()).toEqual([]);
+      expect(launches).toEqual([]);
+    },
+  );
+
+  test("a retry after the file was edited and a resume after it was deleted launch with the text the run started with", async () => {
+    const { deps, launches, cwd } = await startPrompted({ mode: "replace", file: "prompt.md" });
+    const id = (await deps.storage.runs.listRuns())[0]?.id ?? "";
+    const runDir = runDirOf(cwd, "demo");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+    await deps.storage.runs.linkSession(id, { agent: "claude", sessionId: "s-1" });
+    const failed = { ...seedState(runDir, {}), runId: id, status: "failed" as const };
+    unwrap(await deps.storage.runs.initRun(id, "demo", failed));
+    await failStepTwo(deps.storage, id);
+
+    writeFileSync(join(cwd, "prompt.md"), "Edited since.");
+    expect((await retry(deps, id)).status).toBe(200);
+    rmSync(join(cwd, "prompt.md"));
+    expect((await resume(deps, id)).status).toBe(200);
+
+    expect(launches.map((options) => options.systemPrompt)).toEqual([replaced, replaced, replaced]);
+  });
+});
+
+describe("a run's mcpServers", () => {
+  const LINEAR = { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" } as const;
+  const TOOL = { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] } as const;
+  const OTHER = { command: "other-server" } as const;
+
+  // Starts a run on a checkout whose config, in its conf folder, and workflow hold these
+  // settings; the checkout given records every doctor call.
+  const startServed = async (workflow: object = {}, config: object = {}) => {
+    const { deps, launches } = await resumeDeps();
+    const checked: Parameters<CheckCheckout>[0][] = [];
+    const recording: typeof deps = {
+      ...deps,
+      checkCheckout: (input) => {
+        checked.push(input);
+        return deps.checkCheckout(input);
+      },
+    };
+    const { cwd } = await tempWorkspace(deps.storage, okWorkflow(workflow));
+    mkdirSync(join(cwd, "conf"));
+    writeFileSync(join(cwd, "conf", "yok.json"), JSON.stringify({ version: 2, ...config }));
+    const res = await postRun(createApi(recording), { config: "conf/yok.json" });
+    return { deps: recording, launches, cwd, res, checked };
+  };
+
+  test.each([
+    ["the config's alone", {}, { mcpServers: { linear: LINEAR } }, { linear: LINEAR }],
+    ["the workflow's alone", { mcpServers: { mytool: TOOL } }, {}, { mytool: TOOL }],
+    [
+      "both joined by name, the workflow's entry replacing the config's whole on a clash",
+      { mcpServers: { mytool: OTHER } },
+      { mcpServers: { linear: LINEAR, mytool: TOOL } },
+      { linear: LINEAR, mytool: OTHER },
+    ],
+    ["none, when neither sets any", {}, {}, undefined],
+  ] as const)(
+    "the agent launches with %s, and the run saves what the launch got",
+    async (_label, workflow, config, expected) => {
+      const { deps, launches, res } = await startServed(workflow, config);
+
+      expect(res.status).toBe(201);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.mcpServers).toEqual(expected);
+      expect(launches[0] !== undefined && "mcpServers" in launches[0]).toBe(expected !== undefined);
+      const [run] = await deps.storage.runs.listRuns();
+      expect(run?.mcpServers).toEqual(expected);
+    },
+  );
+
+  test("a list that fits alone but not beside the systemPrompt is 400 naming both sizes, records no run and launches nothing", async () => {
+    const text = "a".repeat(7_990);
+    const { deps, launches, res } = await startServed({
+      systemPrompt: { mode: "append", text },
+      mcpServers: { wide: { command: "a".repeat(3_000) } },
+    });
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).message).toBe(
+      `mcpServers are too long: ${JSON.stringify({ wide: { command: "a".repeat(3_000) } }).length + 48} bytes on the agent's command line, and beside the systemPrompt's 7990 bytes the two may take 8000`,
+    );
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
+    expect(launches).toEqual([]);
+  });
+
+  test("a retry and a resume after the config was edited launch with the list the run started with, and the doctor checks that saved list", async () => {
+    const { deps, launches, cwd, checked } = await startServed(
+      {},
+      { mcpServers: { linear: LINEAR } },
+    );
+    const id = (await deps.storage.runs.listRuns())[0]?.id ?? "";
+    const runDir = runDirOf(cwd, "demo");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+    await deps.storage.runs.linkSession(id, { agent: "claude", sessionId: "s-1" });
+    const failed = { ...seedState(runDir, {}), runId: id, status: "failed" as const };
+    unwrap(await deps.storage.runs.initRun(id, "demo", failed));
+    await failStepTwo(deps.storage, id);
+
+    const edited = { version: 2, mcpServers: { mytool: TOOL } };
+    writeFileSync(join(cwd, "conf", "yok.json"), JSON.stringify(edited));
+    expect((await retry(deps, id)).status).toBe(200);
+    expect((await resume(deps, id)).status).toBe(200);
+
+    expect(launches.map((options) => options.mcpServers)).toEqual([
+      { linear: LINEAR },
+      { linear: LINEAR },
+      { linear: LINEAR },
+    ]);
+    expect(checked.slice(1).map((input) => input.run?.mcpServers)).toEqual([
+      { linear: LINEAR },
+      { linear: LINEAR },
+    ]);
+  });
+  test("with the real doctor, a resume checks the saved list's variables, not a server the config added since", async () => {
+    const { deps: base, launches } = await resumeDeps();
+    const deps = {
+      ...base,
+      checkCheckout: ((input) => checkCheckoutWith([], input)) satisfies CheckCheckout,
+    };
+    const run = await seedRun(deps.storage, { run: { mcpServers: { mytool: TOOL } } });
+    passBuiltInChecks(run.cwd);
+    const config = { version: 2, mcpServers: { linear: LINEAR } };
+    writeFileSync(join(run.cwd, "orchestrate.config.json"), JSON.stringify(config));
+
+    writeFileSync(join(run.cwd, ".env"), "MYTOOL_KEY=k\n");
+    expect((await resume(deps, run.id)).status).toBe(200);
+
+    writeFileSync(join(run.cwd, ".env"), "LINEAR_TOKEN=t\n");
+    const blocked = await resume(deps, run.id);
+    expect(blocked.status).toBe(400);
+    const { error }: { error: { details: DoctorReport } } = await blocked.json();
+    expect(error.details.results.find((row) => row.name === "mcp-servers")?.detail).toBe(
+      "mytool needs MYTOOL_KEY, which is not set",
+    );
+    expect(launches).toHaveLength(1);
+  });
+});
 
 describe("POST /runs/retry", () => {
   test("SC12: a failed run gets its failed step two reopened and continues s-1 with the resume prompt", async () => {

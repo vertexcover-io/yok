@@ -44,6 +44,8 @@ const toRun = (row: RunRow): WorkflowRun =>
     tiers: row.tiers,
     ...(row.policies === null ? {} : { policies: row.policies }),
     ...(row.permissionMode === null ? {} : { permissionMode: row.permissionMode }),
+    ...(row.systemPrompt === null ? {} : { systemPrompt: row.systemPrompt }),
+    ...(row.mcpServers === null ? {} : { mcpServers: row.mcpServers }),
     ...(row.source === null ? {} : { source: row.source }),
     ...(row.userId === null ? {} : { user: row.userId }),
     createdAt: row.createdAt,
@@ -64,6 +66,8 @@ const toRunRow = (run: RunDraft) => ({
   sessions: run.sessions,
   tiers: run.tiers,
   policies: run.policies ?? null,
+  systemPrompt: run.systemPrompt ?? null,
+  mcpServers: run.mcpServers ?? null,
   createdAt: run.createdAt,
   updatedAt: now(),
 });

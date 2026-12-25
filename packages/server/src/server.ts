@@ -14,7 +14,15 @@ import {
   workflowChecks,
   yokTerminalHost,
 } from "@yok/core";
-import type { Check, IAgentProvider, ILogger, IStorage, ITerminalHost, Result } from "@yok/sdk";
+import type {
+  Check,
+  IAgentProvider,
+  ILogger,
+  IStorage,
+  ITerminalHost,
+  McpServers,
+  Result,
+} from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
 import { openSessionStore, openStorage, processEnv, VERSION } from "@yok/sdk/internal";
 import { Hono } from "hono";
@@ -45,6 +53,8 @@ export type CheckCheckout = (
     config?: string;
     plan?: WorkflowPlan;
     env?: Result<Record<string, string>>;
+    // a run being relaunched: the doctor checks its saved settings in place of the files'
+    run?: Readonly<{ mcpServers?: McpServers }>;
   }>,
 ) => Promise<Readonly<{ env: Result<Record<string, string>>; report: DoctorReport }>>;
 
@@ -90,7 +100,7 @@ export const runtimeChecks = (agent: WorkflowAgent): readonly Check[] => {
 // env checks fall back to process.env, which is the server's.
 export const checkCheckoutWith = async (
   runtime: readonly Check[],
-  { cwd, config, plan, ...given }: Parameters<CheckCheckout>[0],
+  { cwd, config, plan, run, ...given }: Parameters<CheckCheckout>[0],
 ): ReturnType<CheckCheckout> => {
   const agent = plan?.agent ?? "claude";
   const env = given.env ?? (await loadStartEnv(config ?? null, cwd, plan ?? { env: {}, agent }));
@@ -98,7 +108,7 @@ export const checkCheckoutWith = async (
   const report = await runDoctor({
     cwd,
     config,
-    extraChecks: [...runtime, ...declared, ...builtInChecks(plan, env)],
+    extraChecks: [...runtime, ...declared, ...builtInChecks(plan, env, run)],
   });
   return { env, report };
 };

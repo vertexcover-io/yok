@@ -109,7 +109,7 @@ describe("tmuxTerminal.sendText logging", () => {
     await provider.launch({
       cwd: "/repo",
       prompt: "SECRET_PROMPT",
-      systemPrompt: "SECRET_SYS",
+      systemPrompt: { mode: "replace", text: "SECRET_SYS" },
       env: { API_TOKEN: "SECRET_ENV" },
     });
 
