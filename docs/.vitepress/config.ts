@@ -5,16 +5,14 @@ const REPO = "https://github.com/vertexcover-io/yok";
 export default defineConfig({
   title: "yok",
   description: "Engineering discipline for AI-assisted development",
-  // GitHub Pages serves a project site under the repository's name.
-  base: "/yok/",
   // Only docs/site is published; the ADRs, learnings and contributor guide beside it are not.
   srcDir: "site",
   cleanUrls: true,
   lastUpdated: true,
   appearance: "force-dark",
-  sitemap: { hostname: "https://blog.vertexcover.io/yok/" },
+  sitemap: { hostname: "https://yok.vertexcover.io" },
   head: [
-    ["link", { rel: "icon", type: "image/svg+xml", href: "/yok/logo.svg" }],
+    ["link", { rel: "icon", type: "image/svg+xml", href: "/logo.svg" }],
     ["meta", { name: "theme-color", content: "#131313" }],
   ],
   themeConfig: {
