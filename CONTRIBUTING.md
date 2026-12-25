@@ -154,7 +154,7 @@ To add a page, put a Markdown file in `docs/site/` and list it under `sidebar` i
 
 Releases are cut from `main`. In GitHub, go to Actions, pick Release, and run the workflow. Choose the bump: `patch`, `minor`, `major`, or `none` to count up the current release candidate. Tick pre-release for an `-rc.N` version.
 
-The workflow bumps every manifest and pins both marketplaces to the new tag. It builds the four binaries, checks the Linux one on a machine without bun, publishes the release, and test-installs it on Linux and macOS.
+The workflow bumps every manifest and pins both marketplaces to the new tag. It builds the four binaries, checks the Linux one on a machine without bun, publishes the GitHub release and the npm packages made from the same binaries, and test-installs yok on Linux and macOS.
 
 You can also cut one locally and push it:
 

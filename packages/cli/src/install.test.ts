@@ -115,7 +115,7 @@ type Published = Readonly<{ tag: string; script: string; checksum?: string }>;
 
 const TOKEN = "t0k";
 
-// A private repo's API: the release list and each asset answer 404 without the token, and an
+// An API that checks the token: the release list and each asset answer 404 without it, and an
 // asset redirects to storage that must not receive it, as GitHub's does.
 const serveReleases = (published: Published) => {
   const stored: Record<string, string> = {
@@ -265,7 +265,7 @@ describe("runUpdate", () => {
     expect(printed).toContain("yok 0.0.2-rc.1 is up to date: the newest release is v0.0.1");
   });
 
-  test("without a token, a private repo's 404 says how to get access and leaves the binary", async () => {
+  test("when GitHub answers 404 to the release list, says how to log in and leaves the binary", async () => {
     const log = join(temp("yok-log-"), "log");
     const execPath = installed(log);
     const before = readFileSync(execPath, "utf8");

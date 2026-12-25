@@ -101,4 +101,4 @@ yok's skills learned a lot from [obra/superpowers](https://github.com/obra/super
 
 ## License
 
-MIT
+[MIT](./LICENSE), copyright Codeshelf Technology.

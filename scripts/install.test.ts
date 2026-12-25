@@ -176,7 +176,7 @@ describe("install.sh", () => {
     assert.equal(pathLines(home), 1)
   })
 
-  test("with no release URL, downloads through gh, so only an account that can see the private repo installs", async () => {
+  test("with no release URL, downloads the pinned or the latest release through gh", async () => {
     const log = join(temp("yok-install-log-"), "log")
     const agents = fakeGh(fakeAgents(["claude"]), releaseFiles("0.0.9", log))
     const ghLog = join(agents, "gh.log")
@@ -192,7 +192,7 @@ describe("install.sh", () => {
     assert.ok(calls[1]?.startsWith(`release download ${download}`), calls[1])
   })
 
-  test("when gh cannot see the repo, stops, says how to get access, and installs nothing", async () => {
+  test("when gh cannot download the release, stops, says how to log in, and installs nothing", async () => {
     const home = temp("yok-install-home-")
     const agents = fakeGh(fakeAgents(["claude"]), null)
 
