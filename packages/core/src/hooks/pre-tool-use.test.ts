@@ -443,6 +443,57 @@ describe("on a blocked run", () => {
     expect(await resumedEvents(events)).toHaveLength(1);
   });
 
+  const waitForApproval = async () => {
+    const setup = await runBlockedBy();
+    const design = { nodeId: "design", nodeRunId: "design-1" };
+    for (const [type, payload] of [
+      ["workflow.node.started", { nodeType: "agent" }],
+      ["artifact.approval.requested", { path: "artifacts/design.md" }],
+    ] as const) {
+      const appended = await appendRunEvent(setup.deps.storage, setup.run, {
+        type,
+        source: "orchestrate",
+        ...design,
+        payload,
+      });
+      expect(appended.ok).toBe(true);
+    }
+    return setup;
+  };
+
+  test("while the run waits for approval, the agent's Bash call and file edit append no agent.resumed and the run stays blocked on the approval", async () => {
+    const { cwd, run, deps, events } = await waitForApproval();
+
+    for (const call of [
+      use(cwd, shell("bun test"), { toolName: "Bash" }),
+      use(cwd, write("artifacts/design.md")),
+    ]) {
+      expect(await runPreToolUse(call, recordResumed, deps)).toEqual({ kind: "allow" });
+    }
+
+    expect(await resumedEvents(events)).toEqual([]);
+    const state = await readState(run, deps.storage);
+    expect(state?.status).toBe("blocked");
+    expect(state?.blocker).toMatchObject({ reason: "approval", node: "design" });
+  });
+
+  test("a question asked during the approval wait is closed by the next Bash call, and the run is blocked on the approval again", async () => {
+    const { cwd, run, deps, events } = await waitForApproval();
+    const asked = await appendRunEvent(deps.storage, run, {
+      type: "agent.question.asked",
+      source: "hooks",
+      payload: question,
+    });
+    expect(asked.ok).toBe(true);
+
+    await runPreToolUse(use(cwd, shell("bun test"), { toolName: "Bash" }), recordResumed, deps);
+
+    expect((await resumedEvents(events)).map((event) => event.payload)).toEqual([
+      { agent: "claude", sessionId: "s1", reason: "question", tool: "Bash" },
+    ]);
+    expect((await readState(run, deps.storage))?.blocker).toMatchObject({ reason: "approval" });
+  });
+
   test("SC143: recordResumed allows a Write on a running run and appends nothing", async () => {
     const { cwd, deps, events } = await runBlockedBy();
 

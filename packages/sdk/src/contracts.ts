@@ -118,6 +118,11 @@ export const BlockerSchema = z.discriminatedUnion("reason", [
     reason: z.literal("api-error"),
     details: z.strictObject({ error: NonEmptyStringSchema, resumeAt: z.iso.datetime() }),
   }),
+  z.strictObject({
+    ...blockerFields,
+    reason: z.literal("approval"),
+    details: z.strictObject({ file: ArtifactPathSchema }),
+  }),
 ]);
 export type Blocker = z.infer<typeof BlockerSchema>;
 

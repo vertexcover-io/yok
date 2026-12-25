@@ -128,6 +128,8 @@ const blockedText = (blocker: Blocker): string => {
   if (blocker.reason === "usage-limit") return `paused until ${clockOf(blocker.details.resumeAt)}`;
   if (blocker.reason === "api-error")
     return `API error, retrying at ${clockOf(blocker.details.resumeAt)}`;
+  if (blocker.reason === "approval")
+    return `approve ${blocker.details.file.slice("artifacts/".length)}`;
   return blocker.reason === "stuck" ? "stuck" : "agent error";
 };
 

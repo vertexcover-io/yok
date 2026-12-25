@@ -241,6 +241,7 @@ describe("renderStatusline", () => {
     ],
     ["stuck", { message: null }, "stuck"],
     ["agent-error", { error: "authentication_failed", message: null }, "agent error"],
+    ["approval", { file: "artifacts/design.md" }, "approve design.md"],
   ])(
     "SC135: a run blocked on %s shows ⏸ and its phrase and keeps its elapsed time",
     async (reason, details, phrase) => {

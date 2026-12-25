@@ -269,6 +269,47 @@ nodes:
       expect((await stateIn(run.home)).nodeRuns.plan?.status).toBe("completed");
     });
 
+    test("approve, run when the person types approve, records the approval, puts the run back to running, and the next stop is no longer let through", async () => {
+      const run = await awaitingRun();
+      awaitApproval(run, run.nodeRunId, "artifacts/design.md");
+      const approve = (file: string) =>
+        orchestrate(run.repo, run.home, [
+          "approve",
+          run.nodeRunId,
+          "--run",
+          "feat-x",
+          "--file",
+          file,
+        ]);
+
+      const wrongFile = approve("artifacts/plan.md");
+      const reply = approve("artifacts/design.md");
+
+      expect(wrongFile.code).toBe(1);
+      expect(wrongFile.stderr).toContain("artifacts/plan.md");
+      expect(reply.code).toBe(0);
+      expect(JSON.parse(reply.stdout)).toEqual({
+        nodeRunId: run.nodeRunId,
+        path: "artifacts/design.md",
+      });
+      const state = await stateIn(run.home);
+      expect(state.status).toBe("running");
+      expect(state).not.toHaveProperty("blocker");
+      expect(
+        (await eventsOf(run.home)).filter((event) => event.type === "artifact.approval.granted"),
+      ).toEqual([
+        expect.objectContaining({
+          nodeRunId: run.nodeRunId,
+          payload: { path: "artifacts/design.md" },
+        }),
+      ]);
+      stop(run);
+      expect((await eventsOf(run.home)).at(-1)).toMatchObject({
+        type: "hooks.stop.called",
+        payload: { decision: "continue", reason: "node-not-done" },
+      });
+    });
+
     const writePlan = (repo: string, title: string) => {
       const artifacts = join(runDirOf(repo, "feat-x"), "artifacts");
       mkdirSync(join(artifacts, "phases"), { recursive: true });

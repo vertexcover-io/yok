@@ -335,7 +335,13 @@ export const AgentResumedEvent = z.object({
   payload: z.strictObject({
     agent: AgentTypeSchema,
     sessionId: NonEmptyStringSchema,
-    reason: z.enum(BlockerSchema.options.map((option) => option.shape.reason.value)),
+    // An approval waits on the person while the agent works on their comments, so the agent's
+    // work never closes it.
+    reason: z.enum(
+      BlockerSchema.options
+        .map((option) => option.shape.reason.value)
+        .filter((reason) => reason !== "approval"),
+    ),
     tool: NonEmptyStringSchema,
   }),
 });
@@ -630,7 +636,9 @@ const PullRequestMergeAcceptedEvent = z.object({
   }),
 });
 
-const ApprovalRequestedEvent = nodeEvent(
+// A step asks for a file's approval, or records that the person typed approve; the viewer's
+// approval is an approve comment.
+const ApprovalEvent = nodeEvent(
   z.strictObject({ path: FileArtifactSchema.shape.path, ...placement }),
 );
 
@@ -714,7 +722,8 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "artifact.comment.delivered": CommentDeliveredEvent,
   "artifact.comment.replied": CommentRepliedEvent,
   "artifact.comment.resolved": CommentResolvedEvent,
-  "artifact.approval.requested": ApprovalRequestedEvent,
+  "artifact.approval.requested": ApprovalEvent,
+  "artifact.approval.granted": ApprovalEvent,
   "policy.applied": PolicyAppliedEvent,
   "artifact.updated": ArtifactUpdatedEvent,
   "forge.pull-request.merge-accepted": PullRequestMergeAcceptedEvent,
@@ -1107,7 +1116,7 @@ const onPolicyApplied: EventHandler = (state, event) => {
 };
 
 const onApprovalRequested: EventHandler = (state, event) => {
-  const parsed = ApprovalRequestedEvent.safeParse(event);
+  const parsed = ApprovalEvent.safeParse(event);
   if (!parsed.success) return state;
   const { nodeId, nodeRunId, payload } = parsed.data;
   const wait = (current: NodeRun | undefined): NodeRun => {
@@ -1117,6 +1126,20 @@ const onApprovalRequested: EventHandler = (state, event) => {
     return { ...current, awaitingApproval: payload.path };
   };
   return { ...state, nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, wait) };
+};
+
+const onApprovalGranted: EventHandler = (state, event) => {
+  const parsed = ApprovalEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { nodeId, nodeRunId, payload } = parsed.data;
+  const grant = (current: NodeRun | undefined): NodeRun => {
+    if (current?.nodeRunId !== nodeRunId || current.awaitingApproval !== payload.path) {
+      throw new Error(`${nodeId}: ${nodeRunId} is not waiting for approval of ${payload.path}`);
+    }
+    const { awaitingApproval: _, ...rest } = current;
+    return rest;
+  };
+  return { ...state, nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, grant) };
 };
 
 const withoutWaitOn = (nodes: Nodes, approved: ReadonlySet<string>): Nodes =>
@@ -1189,6 +1212,35 @@ const unblock = (state: State, reason: Blocker["reason"]): State => {
   return { ...rest, status: "running" };
 };
 
+type AwaitedFile = Readonly<{ path: string; file: string }>;
+
+const listAwaitedFiles = (nodes: Nodes, parents: readonly string[]): readonly AwaitedFile[] =>
+  Object.entries(nodes).flatMap(([id, run]) => {
+    if (run.status !== "running") return [];
+    const own =
+      run.awaitingApproval === undefined
+        ? []
+        : [{ path: nodePath(parents, id), file: run.awaitingApproval }];
+    return [...own, ...listAwaitedFiles(run.nodes ?? {}, [...parents, id])];
+  });
+
+// While a step waits for a file's approval the run waits on the person, under any newer blocker:
+// once that one clears, the run is blocked on the approval again.
+const settleApproval = (state: State, ts: string): State => {
+  if (!isRunLive(state.status)) return state;
+  const { blocker } = state;
+  if (blocker !== undefined && blocker.reason !== "approval") return state;
+  const awaited = listAwaitedFiles(state.nodeRuns, [])[0];
+  if (awaited === undefined) return unblock(state, "approval");
+  if (blocker?.node === awaited.path && blocker.details.file === awaited.file) return state;
+  return block(state, {
+    reason: "approval",
+    node: awaited.path,
+    since: ts,
+    details: { file: awaited.file },
+  });
+};
+
 const onQuestionAsked: EventHandler = (state, event) => {
   const parsed = QuestionAskedEvent.safeParse(event);
   if (!parsed.success) return state;
@@ -1243,7 +1295,7 @@ const onAgentResumed: EventHandler = (state, event) => {
   return parsed.success ? unblock(state, parsed.data.payload.reason) : state;
 };
 
-export const builtInHandlers: EventHandlers = {
+const handlers: EventHandlers = {
   "workflow.started": onWorkflowStarted,
   "workflow.completed": (state, event) => onWorkflowEnded("completed", state, event),
   "workflow.failed": (state, event) => onWorkflowEnded("failed", state, event),
@@ -1276,5 +1328,13 @@ export const builtInHandlers: EventHandlers = {
   "custom.state.updated": onCustomStateUpdated,
   "artifact.comment.added": onCommentAdded,
   "artifact.approval.requested": onApprovalRequested,
+  "artifact.approval.granted": onApprovalGranted,
   "policy.applied": onPolicyApplied,
 };
+
+export const builtInHandlers: EventHandlers = Object.fromEntries(
+  Object.entries(handlers).map(([type, handler]) => [
+    type,
+    (state: State, event: Event) => settleApproval(handler(state, event), event.ts),
+  ]),
+);

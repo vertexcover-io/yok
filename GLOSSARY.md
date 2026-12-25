@@ -175,7 +175,7 @@ _Avoid_: Reducer, subscriber
 A run's status while it waits on the person; its **Blocker** says why. A blocked run is still live: `next` and the Stop hook treat it like a running one.
 
 **Blocker**:
-Why a run's status is `blocked`: the agent is waiting on the person for a question, a usage limit, a stuck turn or an agent error. It clears when that cause clears (the answer, the limit resuming), when the main agent makes its next Bash call or file edit (`agent.resumed`), or when the workflow ends.
+Why a run's status is `blocked`: the agent is waiting on the person for a question, a usage limit, an API error, a stuck turn or an agent error, or a step waits for the person to approve a file. It clears when that cause clears (the answer, the limit resuming), when the main agent makes its next Bash call or file edit (`agent.resumed`), or when the workflow ends. An approval clears only when the file is approved (the viewer's Approve button, or `yok orchestrate approve` after the person types approve) or its step ends; the agent's work on the person's comments leaves it open.
 
 **Custom state**:
 Values a subscriber or skill keeps in a run's state between calls, under its own key.

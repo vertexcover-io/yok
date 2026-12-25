@@ -1957,6 +1957,7 @@ describe("asking after the run in a browser", () => {
 describe("runs page in a browser", () => {
   let viewer: Readonly<{ origin: string; stop: () => Promise<void> }>;
   const storage: IStorage = memoryStorage();
+  let blockedRun: Readonly<{ run: WorkflowRun; state: State }>;
 
   beforeAll(async () => {
     const cwd = tempDir();
@@ -2014,9 +2015,8 @@ describe("runs page in a browser", () => {
       status: "blocked" as const,
       blocker,
     };
-    await seedRun(
-      storage,
-      {
+    blockedRun = {
+      run: {
         ...base,
         id: "r-5",
         name: "stuck",
@@ -2024,8 +2024,9 @@ describe("runs page in a browser", () => {
         user: asha,
         createdAt: "2026-10-29T10:05:00.000Z",
       },
-      stuck,
-    );
+      state: stuck,
+    };
+    await seedRun(storage, blockedRun.run, blockedRun.state);
     const { host } = fakeHost(EMPTY_BOX);
     const server = Bun.serve({
       hostname: "127.0.0.1",
@@ -2076,6 +2077,28 @@ describe("runs page in a browser", () => {
     expect(await evaluate(shownIds)).toEqual(["r-3", "r-1"]);
     expect(await evaluate(byCells)).toEqual(["ritesh-gh (ritesh-gh)", "ritesh-gh (ritesh-gh)"]);
     expect(await evaluate(bannerShown)).toEqual([true]);
+  }, 60000);
+
+  test("a run waiting for approval of artifacts/design.md shows its banner and card as approve design.md", async () => {
+    const blocker = {
+      reason: "approval" as const,
+      node: "design",
+      since: "2026-10-29T10:06:00.000Z",
+      details: { file: "artifacts/design.md" },
+    };
+    await storeRun(storage, blockedRun.run, { ...blockedRun.state, blocker });
+    try {
+      await page.goto(viewer.origin);
+      await until("document.querySelectorAll('#list .banner').length === 1");
+      expect(await evaluate("document.querySelector('#list .banner').textContent")).toContain(
+        "needs you — approve design.md · in design",
+      );
+      expect(await evaluate("document.querySelector('#list .blocker').textContent")).toBe(
+        "approve design.md · in design",
+      );
+    } finally {
+      await storeRun(storage, blockedRun.run, blockedRun.state);
+    }
   }, 60000);
 
   test("the header stays at the top and the version footer at the bottom of the window on a long page at its top and at its end, and on a page too short to scroll", async () => {

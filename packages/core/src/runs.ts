@@ -1085,6 +1085,29 @@ export const requestApproval = async (
   return stored.ok ? { ok: true, value: { nodeRunId, path } } : stored;
 };
 
+// The person typed approve in the session, so the skill records what the viewer's Approve button
+// would. The reducer refuses a file the step is not waiting on.
+export const grantApproval = async (
+  storage: IStorage,
+  run: RunRef,
+  nodeRunId: string,
+  path: string,
+): Promise<Result<Readonly<{ nodeRunId: string; path: string }>>> => {
+  const step = await loadRunningLeaf(storage, run, nodeRunId);
+  if (!step.ok) return step;
+  if (step.value.nodeRun.awaitingApproval !== path) {
+    return { ok: false, error: `${nodeRunId} is not waiting for approval of ${path}` };
+  }
+  const stored = await appendRunEvent(storage, run, {
+    type: "artifact.approval.granted",
+    source: "orchestrate",
+    nodeId: step.value.node.id,
+    nodeRunId,
+    payload: { path, ...buildParentsField(step.value.node.parents) },
+  });
+  return stored.ok ? { ok: true, value: { nodeRunId, path } } : stored;
+};
+
 // With interaction off, opens the gate for the running agent step to ask the person one question
 // call; the hooks let that call through and the answer or the step's end closes it. A trigger's
 // run has no one attached, and while it waited its trigger would skip every later firing.

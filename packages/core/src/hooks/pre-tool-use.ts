@@ -108,7 +108,8 @@ export const recordGuard: PreToolUseHandler = {
 
 // The main agent's Bash call or file edit on a blocked run shows it working again, so it closes
 // the blocker. A sub-agent shares the session id but may run while the main agent waits on the
-// person. Always allows: a failed record must not refuse the call.
+// person. An approval stays open while the agent works on the person's comments. Always allows: a
+// failed record must not refuse the call.
 export const recordResumed: PreToolUseHandler = {
   name: "record-resumed",
   run: async (use, deps) => {
@@ -117,7 +118,7 @@ export const recordResumed: PreToolUseHandler = {
       const found = await findSessionState(use, deps);
       if (found === undefined) return ALLOW;
       const { run, state } = found;
-      if (state.status !== "blocked" || state.blocker === undefined) return ALLOW;
+      if (state.blocker === undefined || state.blocker.reason === "approval") return ALLOW;
       const { reason } = state.blocker;
       const payload = { agent: use.agent, sessionId: use.sessionId, reason, tool: use.toolName };
       // Another call may have closed the blocker since the read above.

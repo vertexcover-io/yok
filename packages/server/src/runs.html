@@ -299,6 +299,7 @@ const describeBlocker = ({ reason, details }) => {
     case "api-error": return `API error ${details.error}; retrying at ${formatClock(details.resumeAt)}`;
     case "stuck": return details.message ?? "stopped making progress";
     case "agent-error": return details.message ?? details.error;
+    case "approval": return `approve ${details.file.replace(/^artifacts\//, "")}`;
     default: return reason;
   }
 };
