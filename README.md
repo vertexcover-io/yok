@@ -92,12 +92,15 @@ The doctor prints one row per check marked `OK`, `WARN` or `FAIL`, with the firs
 
 ### 3. Codex only: merge the config
 
-Codex needs subagent concurrency in its config:
+Yok's stages start several subagents at once and can nest them, so Codex needs limits that allow both. Add this to `~/.codex/config.toml`, creating the file if it does not exist:
 
-```bash
-mkdir -p ~/.codex
-cat references/codex-config.toml >> ~/.codex/config.toml
+```toml
+[agents]
+max_concurrent_threads_per_session = 6
+max_depth = 2
 ```
+
+If the file already has an `[agents]` table, put the two keys inside it: TOML rejects a second table of the same name, and Codex then fails to start. If that table sets `max_threads`, replace it, because that is the old name of `max_concurrent_threads_per_session`.
 
 yok launches Codex with approvals and the sandbox bypassed (`--dangerously-bypass-approvals-and-sandbox`), so a run can reach the network, `.git` and the yok home. A Codex session can write anywhere the user running it can, and any `sandbox_mode` or approval policy in `~/.codex/config.toml` is ignored.
 
