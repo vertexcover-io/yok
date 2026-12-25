@@ -56,6 +56,15 @@ describe("writeNpmPackages", () => {
     }
   })
 
+  test("declares the MIT license in every package", () => {
+    const out = temp("yok-npm-")
+    writeNpmPackages(fakeDist(), "1.2.3", out)
+
+    for (const name of [...PLATFORMS.map((p) => `yok-${p}`), "yok"]) {
+      assert.equal(readJson(join(out, name, "package.json")).license, "MIT")
+    }
+  })
+
   test("fails when a platform binary is missing, before writing anything", () => {
     const dist = temp("yok-dist-")
     const out = join(temp("yok-npm-"), "packages")

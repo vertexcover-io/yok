@@ -498,3 +498,7 @@ The skills and CLAUDE.md in this repo were heavily inspired by these projects:
 - [coelhoxyz/claude-code-global-config](https://github.com/coelhoxyz/claude-code-global-config): inspired the global CLAUDE.md structure and approach to shaping Claude Code's behavior across projects.
 - [abhishekray07/claude-md-templates](https://github.com/abhishekray07/claude-md-templates/blob/main/global/CLAUDE.md): another reference for CLAUDE.md patterns, particularly around workflow preferences and coding style directives.
 - [citypaul/.dotfiles/claude](https://github.com/citypaul/.dotfiles/tree/main/claude/.claude): a well-organized Claude Code configuration that served as a reference for the overall repo layout and settings.
+
+## License
+
+Yok is released under the [MIT License](./LICENSE). Files copied or adapted from other projects keep their own license, named in the file or beside it.

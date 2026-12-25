@@ -15,7 +15,7 @@ const LAUNCHER = fileURLToPath(new URL("npm-launcher.cjs", import.meta.url))
 const REMOTE_LAUNCHER = fileURLToPath(new URL("npm-launcher-remote.cjs", import.meta.url))
 
 const common = {
-  license: "UNLICENSED",
+  license: "MIT",
   homepage: "https://github.com/vertexcover-io/yok",
   repository: { type: "git", url: "git+https://github.com/vertexcover-io/yok.git" },
 }
