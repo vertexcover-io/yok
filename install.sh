@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs or upgrades yok: the binary for this machine, then the agent plugin at its version.
 #   gh api repos/vertexcover-io/yok/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
-# The repo is private: it needs gh, logged in with an account that can see it.
+# It downloads through gh, which must be logged in; any GitHub account works.
 # YOK_VERSION=vX.Y.Z picks a release; YOK_AGENTS="claude" limits the plugin install.
 set -eu
 
@@ -25,20 +25,20 @@ asset_name() {
   printf 'yok-%s-%s' "$os" "$arch"
 }
 
-NO_ACCESS="yok is private: install the GitHub CLI and run gh auth login with an account that can see $REPO"
+NEEDS_GH="The installer downloads yok through the GitHub CLI: install gh and run gh auth login (any GitHub account works)"
 
-# Puts the asset and checksums.txt in $2. The repo is private, so gh downloads with the user's
-# GitHub access; YOK_RELEASE_URL is a plain server, for tests.
+# Puts the asset and checksums.txt in $2. gh downloads them and refuses to run without a login;
+# YOK_RELEASE_URL is a plain server, for tests.
 download_release() {
   if [ -n "${YOK_RELEASE_URL:-}" ]; then
     curl -fsSL "$YOK_RELEASE_URL/$1" -o "$2/$1" || die "could not download $1 from $YOK_RELEASE_URL"
     curl -fsSL "$YOK_RELEASE_URL/checksums.txt" -o "$2/checksums.txt" || die "could not download checksums.txt from $YOK_RELEASE_URL"
     return 0
   fi
-  command -v gh >/dev/null 2>&1 || die "$NO_ACCESS"
+  command -v gh >/dev/null 2>&1 || die "$NEEDS_GH"
   # shellcheck disable=SC2086 # an empty YOK_VERSION must vanish, so gh takes the latest release
   gh release download ${YOK_VERSION:-} -R "$REPO" -p "$1" -p checksums.txt -D "$2" ||
-    die "could not download $1 from $REPO. $NO_ACCESS"
+    die "could not download $1 from $REPO. $NEEDS_GH"
 }
 
 sha256_of() {

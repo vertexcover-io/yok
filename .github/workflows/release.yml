@@ -267,7 +267,7 @@ jobs:
     timeout-minutes: 10
     env:
       TAG: ${{ needs.cut.outputs.tag || github.ref_name }}
-      # The repo is private, so install.sh downloads through gh with this run's token.
+      # install.sh downloads through gh, which needs a login; this run's token is that login.
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7

@@ -32,7 +32,7 @@ Ticket → Workspace → Baseline → Design → Plan → Implement → Review �
 
 You type one command. The engine decides what comes next, checks each stage's result with code, and keeps the agent moving when nobody is watching. A workflow is a YAML file: yok ships four, and you can write your own ([Workflows](#workflows)). Each stage is a skill you can also call on its own inside a normal agent session ([Skills](#skills)).
 
-Yok is a private repository. Installing it needs a GitHub account that can see `vertexcover-io/yok`.
+Yok is open source. The install script downloads it through the GitHub CLI, which needs you logged in to GitHub; any account works.
 
 For the reasons behind the design, read the [Yok guide](./docs/guide/README.md). [What it is, in 60 seconds](./docs/guide/02-what-it-is.md) is the one-minute version.
 
@@ -55,7 +55,7 @@ Yok runs on macOS and Linux, arm64 and x64. The `yok` binary has no runtime of i
 
 ### 1. Install the binary and the plugin
 
-Log in to GitHub with an account that can see `vertexcover-io/yok`, let git use that login too (the plugin install clones the repo), then run the installer:
+Log in to GitHub with any account, then run the installer. `gh auth setup-git` lets git use the same login, which a run needs to push its branch when your remote is an HTTPS URL:
 
 ```bash
 gh auth login
@@ -72,7 +72,7 @@ Options, set as environment variables before the command:
 
 #### Or with Homebrew or npm
 
-Both install only the binary. The plugin install still clones `vertexcover-io/yok`, so the `gh auth` steps above still apply.
+Both install only the binary, so install the plugin yourself. Neither step needs a GitHub login; the PR stage of a run still does.
 
 ```bash
 brew install vertexcover-io/tap/yok      # or: npm i -g @vertexcover/yok

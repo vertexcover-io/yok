@@ -99,7 +99,7 @@ const ghAuthToken = (): string | null => {
   return result.success ? result.stdout.toString() : null;
 };
 
-// The repo is private, so every API call needs a token from someone who can see it.
+// Reading a public repo's releases needs no token, but GitHub allows far more calls with one.
 export const githubToken = (gh: () => string | null = ghAuthToken): string | null => {
   const token = processEnv().GH_TOKEN || processEnv().GITHUB_TOKEN || gh()?.trim();
   return token ? token : null;
@@ -134,7 +134,7 @@ type ReleaseSource = Omit<UpdateTarget, "token">;
 
 const RELEASES_URL = `https://api.github.com/repos/${YOK_REPO}/releases?per_page=30`;
 
-const NO_ACCESS = `yok is private: run gh auth login with an account that can see ${YOK_REPO}, or set GH_TOKEN`;
+const BAD_LOGIN = `GitHub refused to list the releases of ${YOK_REPO}: run gh auth login, or set GH_TOKEN to a valid token`;
 
 const assetUrl = (releases: Releases, tag: string, name: string): string => {
   const url = releases.find((r) => r.tag_name === tag)?.assets.find((a) => a.name === name)?.url;
@@ -198,7 +198,7 @@ export const runUpdate = async (
     headers: { ...authorization(target.token), Accept: "application/vnd.github+json" },
   });
   if (!listed.ok) {
-    const hint = listed.status === 404 || listed.status === 401 ? `\n${NO_ACCESS}` : "";
+    const hint = listed.status === 404 || listed.status === 401 ? `\n${BAD_LOGIN}` : "";
     return failed(`could not list releases: HTTP ${listed.status}${hint}`);
   }
   const releases = ReleasesSchema.parse(await listed.json());
@@ -227,7 +227,7 @@ const runManagedUpdate = async (
   return { code: await installPluginWith(update.binary, named), binaryReady: true };
 };
 
-// Only the release download needs the token, so a Homebrew or npm update works without gh.
+// Only the release download uses the token, so a Homebrew or npm update works without gh.
 const update = async (
   named: readonly WorkflowAgent[] | undefined,
   preRelease: boolean,
