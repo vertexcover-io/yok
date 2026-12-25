@@ -1,8 +1,9 @@
 <h1 align="center">yok</h1>
 
 <p align="center">
-  <strong>Hand a coding agent a task. Get back a pull request you can trust.</strong><br>
-  yok walks Claude Code or Codex through design, tests, review and proof, one checked step at a time.
+  <strong>Build software factories for your team.</strong><br>
+  yok is an AI workflow builder. Turn each kind of work your team does into a line of steps,<br>
+  and run it with Claude Code or Codex on your own machines.
 </p>
 
 <p align="center">
@@ -20,16 +21,20 @@
 </p>
 
 ```
-ticket → design → plan → build → review → test the running app → pull request
-           ▲        ▲
-           └────────┴── you approve these two; the rest runs on its own
+ build a feature     design → plan → build → review → prove it works → pull request
+ make a small fix    build → review → pull request
+ fix a pull request  read comments → plan → build → review → reply
+ cover old code      find cases → write scenarios → write tests → review
+ your own            any steps you like
 ```
+
+![The yok dashboard, with runs from several workflows](./docs/site/public/screenshots/dashboard.png)
 
 ## Why yok
 
-Coding agents are fast, and careless when left alone. They skip the design, forget the tests, and say "done" with no proof. You end up watching every step.
+Coding agents are fast, and careless when left alone. They skip the design, forget the tests, and say "done" with no proof. So everyone on the team watches every step, each in their own way.
 
-With yok, the steps are written down and code enforces them. The agent does the work; it does not choose what comes next.
+With yok, your way of working is written down in your repository, and code enforces it. The agent does the work; it does not choose what comes next.
 
 - **It cannot skip the review.** Every step is checked before the next one starts.
 - **You decide early, when it is cheap.** Comment on the design and plan in your browser, before any code exists.

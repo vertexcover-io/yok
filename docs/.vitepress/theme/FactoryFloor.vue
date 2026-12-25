@@ -36,6 +36,7 @@ const lines: Line[] = [
     run: "pr-fix",
     stations: [
       { name: "Triage", look: "ticket" },
+      { name: "Design", look: "design" },
       { name: "Plan", look: "plan" },
       { name: "Fix", look: "build" },
       review,
@@ -83,7 +84,7 @@ const lines: Line[] = [
       <div class="job">
         <strong>{{ line.job }}</strong>
         <code v-if="line.run">yok run {{ line.run }}</code>
-        <span v-else>Bug hunts, library upgrades, refactors, deploys</span>
+        <span v-else>Bug hunts, library upgrades, refactors</span>
       </div>
       <ol class="belt">
         <li v-for="(station, index) in line.stations" :key="index">
@@ -117,7 +118,7 @@ const lines: Line[] = [
       </ol>
     </li>
   </ul>
-  <p class="legend"><i>↺</i> Failed work goes back to be fixed, then gets checked again.</p>
+  <p class="legend"><i>↺</i> Failed work goes back to be fixed and checked again, up to a set number of times.</p>
 </template>
 
 <style scoped>
