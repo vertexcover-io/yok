@@ -46,4 +46,4 @@ yok handles the common interruptions on Claude, so a long run can finish overnig
 If that does not work, the run is `blocked`, and Slack tells you when it is on.
 
 > [!NOTE]
-> This works on Claude only. On Codex and Pi, wait until the agent works again, then use `yok attach` or `yok resume`.
+> yok does this for Claude only. With [Codex or Pi](./coding-agents.md), wait until the agent works again, then use `yok attach` or `yok resume`.

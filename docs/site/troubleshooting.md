@@ -20,7 +20,7 @@ Start with `yok doctor`. It names most problems and how to fix them. For a run, 
 | What is happening | Do this |
 |---|---|
 | It is asking you something | `yok attach RUN_NAME`, and answer |
-| It is waiting for approval | `yok view RUN_NAME`, and [approve](./review-a-run.md#approve) |
+| It is waiting for approval | `yok view RUN_NAME`, and [approve](./comment-and-approve.md#approve) |
 | Claude's usage limit | Nothing. yok carries on when the limit resets. |
 | The terminal is gone | `yok resume RUN_NAME` |
 | The agent looks lost | `yok attach RUN_NAME`, and tell it what to do. If that fails, `yok stop RUN_NAME` and start again. |
@@ -32,7 +32,7 @@ Read which step failed on the run's page. Fix the cause, then `yok retry RUN_NAM
 ## No pull request
 
 - **On GitHub:** `gh auth status` must show you signed in.
-- **On Bitbucket:** check [the token](./config-file.md#git-host).
+- **On Bitbucket:** check [the token](./git-providers.md#bitbucket).
 - **QA ended `BLOCKED`:** yok could not test the change, so it published nothing. The proof report says why. Often the app would not start; check [`environments`](./config-file.md#environments).
 
 ## Get help

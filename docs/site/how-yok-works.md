@@ -1,53 +1,49 @@
-# The big picture
+# How yok works
 
-Coding agents are fast. Left alone, they skip the design, the tests and the proof. yok fixes the order of work: the agent does each step, and yok decides which step comes next and checks the result.
+Two words explain most of yok.
+
+- A **workflow** is a list of steps for one kind of work, such as "build a feature" or "fix a pull request".
+- A **run** is one go through that list, for one task.
 
 ```
-yok run task --prompt "…"
-        │
-        ▼
-    workflow ──► design ──► plan ──► build ──► review ──► pull request
-    a YAML file     each step: the agent does it, yok checks it
+ workflow: quick
+ ┌───────────┐   ┌────────┐   ┌────────┐   ┌──────────────┐
+ │ get ready │ ► │ build  │ ► │ review │ ► │ pull request │
+ └───────────┘   └────────┘   └────────┘   └──────────────┘
+
+ run 1: "Rename the Save button"
+ run 2: "Fix the typo in the footer"
 ```
 
-## The words you need
+In every run, **the agent does each step, and yok decides what comes next**. yok also checks each result. Work that fails a check goes back to the agent, so it cannot skip the review.
+
+## How you get something done
+
+1. **Pick a workflow.** yok ships several, and you can write your own.
+2. **Start a run** with your task in plain words: `yok run quick --prompt "…"`.
+3. **Step in when asked.** Bigger workflows ask questions, and show you a design and a plan to approve.
+4. **Leave it alone.** The agent keeps working after you close the window.
+5. **Review the result.** For coding work, that is a pull request.
+
+## What a run gives you
+
+| | |
+|---|---|
+| **Its own copy of your code** | on a new branch, so your open files stay as they are |
+| **A page in your browser** | to follow it, comment and approve |
+| **A terminal** | where you can talk to the agent |
+| **Documents** | the design, the plan and the proof, in `.yok/RUN_NAME/` |
+
+## Other words you will meet
 
 | Word | What it means |
 |---|---|
-| **Workflow** | A YAML file that lists the steps and their order. yok ships several, and you can write your own. |
-| **Node** | One step in a workflow. Most give work to the agent. Others run a script, repeat steps or choose between them. |
-| **Skill** | A folder with a `SKILL.md`: written instructions for the agent. |
-| **Stage** | A skill used as a step in a workflow. `design`, `implement` and `qa` are stages. |
-| **Run** | One go of a workflow, on one task. |
-| **Artifact** | A document a step writes for you or for later steps, such as `design.md` or `plan.md`. |
-| **Verifier** | A check yok runs on a step's work before accepting it. |
-| **Tier** | A nickname for a model. `fast` is cheaper; `deep` thinks harder. |
-| **Policy** | A rule for a whole run, such as "do not ask me questions". |
+| **Skill** | written instructions that teach the agent one job |
+| **Stage** | a skill used as a step in a workflow, such as `design` or `qa` |
+| **Artifact** | a document a step writes, such as `plan.md` |
+| **Tier** | a nickname for a model: `fast` is cheaper, `deep` thinks harder |
+| **Policy** | a rule for a whole run, such as "do not ask me questions" |
 
-## What happens when you start a run
+**Next:** [Install yok](./install.md).
 
-1. **`yok run` starts the yok server**, a small program on your machine, if it is not running.
-2. **The server checks everything is ready.** If a tool or key is missing, the run does not start, and yok names the fix.
-3. **It opens your agent in a terminal** that stays alive in the background.
-4. **The agent asks yok for the next step**, does it, and hands back the result.
-5. **yok checks the result.** Work that fails a check goes back to the agent. After three refusals, the step fails.
-6. This repeats until the workflow ends.
-
-The agent never decides what comes next. That is why it cannot skip the review.
-
-## Where things live
-
-| Path | What | In git? |
-|---|---|---|
-| `orchestrate.config.yaml` | your project's settings | yes |
-| `docs/learnings/` | rules from past corrections | yes |
-| `.env` | keys | **no** |
-| `.yok/RUN_NAME/` | what a run wrote | no |
-| `.worktrees/` | each run's copy of the code | no |
-| `~/.yok/` | yok's database, settings and server log | outside your repository |
-
-## Go deeper
-
-- [Life of a run](./life-of-a-run.md): what can happen between start and finish
-- [Architecture](./architecture.md): the parts and how they talk
-- [The contributor guide](https://github.com/vertexcover-io/yok/blob/main/docs/guide/README.md): how yok is built
+Want more detail later? See [Life of a run](./life-of-a-run.md) and [Architecture](./architecture.md).

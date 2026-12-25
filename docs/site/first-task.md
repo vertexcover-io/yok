@@ -1,5 +1,8 @@
 # Run your first task
 
+> [!NOTE]
+> The agent runs on your machine, as you. It works in its own copy of your code, but it can run commands. See [what each agent is allowed to do](./coding-agents.md).
+
 You need [yok installed](./install.md) and [a project set up](./set-up-a-project.md).
 
 ## 1. Start small
@@ -35,50 +38,18 @@ yok run task --prompt "Limit the public API to 100 requests a minute per key"
 
 `task` takes longer, and needs you near the start:
 
-1. **Design.** The agent asks about the choices that shape the build, then shows a one-page design for you to [approve](./review-a-run.md).
+1. **Design.** The agent asks about the choices that shape the build, then shows a one-page design for you to [approve](./comment-and-approve.md).
 2. **Plan.** The same, for the step-by-step plan.
 
 Then it builds, reviews, tests the running app and opens the pull request on its own.
-
-## Pick a workflow
-
-| Workflow | Use it when | Asks you things? |
-|---|---|---|
-| `quick` | you could describe the change in two sentences | rarely |
-| `task` | the change needs decisions, touches several parts, or must be proven in the running app | design and plan |
-| `pr-fix` | an open pull request needs changes | design and plan |
-| `regression` | the code works and you want tests that keep it so | which cases to cover |
-| `skill` | you want to write or edit an agent skill | the plan |
-| `setup` | your project's commands changed | yes |
-
-`yok orchestrate workflows` lists these and your own.
-
-## Write a good prompt
-
-Say what should change, where, and how you will know it is right.
-
-> **Weak:** Fix the login
->
-> **Good:** Login fails when the email has a capital letter. Compare emails without case in the sign-in API. Signing in as Ana@x.com must reach the account ana@x.com.
-
-With Linear or Asana set up, give the ticket and yok reads it:
-
-```sh
-yok run task --prompt "https://linear.app/acme/issue/ENG-123"
-```
-
-## Useful options
-
-| Option | What it does |
-|---|---|
-| `--name login-fix` | names the run yourself |
-| `--no-attach` | starts it without taking over your terminal |
-| `--interaction false` | nobody will be there to answer, so the agent decides for itself. Designs and plans are approved automatically. |
-
-You can also start a run from inside a Claude Code session: type `/yok:run` and say what you want.
 
 ## What you get
 
 - a branch with tidy commits, in its own folder under `.worktrees/`
 - a pull request that explains the change
 - `.yok/RUN_NAME/artifacts/`, with every document the run wrote. `task` adds a proof report with videos.
+
+## Next
+
+- [Start a run](./start-a-run.md): pick a workflow and write a good prompt
+- [Comment and approve](./comment-and-approve.md): comment, approve, ask questions

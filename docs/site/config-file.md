@@ -4,6 +4,24 @@
 
 An unknown key is an error, so a typo never passes silently. Check the file with `yok doctor`. A run keeps the settings it started with, even if you edit the file while it runs.
 
+## A small example
+
+```yaml
+version: 2
+baseline: npm run check          # one command that checks the whole repo
+workspace:
+  baseBranch: main               # new branches start here
+  setup: npm ci                  # runs in every fresh copy of the code
+packages:
+  app:
+    path: .
+    commands:
+      typecheck: npm run typecheck
+      lint: npm run lint
+      testAll: npm test
+      testFile: npx vitest run {FILE}   # yok puts one test file here
+```
+
 ## All keys
 
 | Key | What it sets |
@@ -144,20 +162,13 @@ For one run: `yok run task --interaction false --prompt "…"`. The command wins
 
 ## Git host
 
-Pull requests go to GitHub unless you say otherwise. For Bitbucket Cloud:
+`github` (the default) or `bitbucket`: where your pull requests live.
 
 ```yaml
 gitHost: bitbucket
 ```
 
-Then create a Bitbucket API token that can read and write repositories and pull requests, and put it in `~/.yok/.env`:
-
-```sh
-BITBUCKET_EMAIL=you@example.com
-BITBUCKET_API_TOKEN=…
-```
-
-yok opens, reads and replies to pull requests on both hosts. The PR tab on a run's page, and starting runs with a `/yok` comment, work on GitHub only.
+How to connect each one is in [GitHub and Bitbucket](./git-providers.md).
 
 ## Slack
 
@@ -165,9 +176,7 @@ yok opens, reads and replies to pull requests on both hosts. The PR tab on a run
 notifier: { type: slack }
 ```
 
-Put `SLACK_BOT_TOKEN` and `SLACK_CHANNEL_ID` in `.env`. Each run posts to one thread: its steps, the documents they wrote, and a mention when it needs you.
-
-With this on and a key missing, every run refuses to start. Turn it off with `notifier: { enabled: false }`.
+Turns on Slack updates. It also needs keys in `.env`; see [Team chat](./team-chat.md). Turn it off with `notifier: { enabled: false }`.
 
 ## Environment variables
 
@@ -177,4 +186,4 @@ env:
 envFile: .env.agent
 ```
 
-The agent also gets your project's `.env`. When a name is set twice, `envFile` wins over `.env`, `env` wins over `envFile`, and a workflow's own values win over them all. Keep secrets in a file git ignores, never in `env`.
+The agent also gets your project's `.env`. When a name is set twice, `envFile` wins over `.env`, `env` wins over `envFile`, and a workflow's own values win over them all. Keep secrets in a file git ignores, never in `env`. The agent can read them, so use keys with the least access that works.

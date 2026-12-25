@@ -4,7 +4,7 @@ What to do depends on where the task is now. `yok ls` shows each run and its sta
 
 | Where the task is | Do this |
 |---|---|
-| waiting for you to approve a design or plan | [comment on it](./review-a-run.md#comment-on-a-design-or-plan) |
+| waiting for you to approve a design or plan | [comment on it](./comment-and-approve.md#comment) |
 | working, but going the wrong way | [tell the agent](#while-it-is-running) |
 | finished, pull request open | [ask for fixes](#after-the-pull-request-is-open) |
 | failed | [`yok retry`](#it-failed) |
@@ -57,7 +57,7 @@ With a shared yok server and the GitHub Action, comment on the pull request:
 /yok fix the review comments
 ```
 
-[How to set that up](https://github.com/vertexcover-io/yok/blob/main/docs/guide/07-setup-and-first-run.md#start-runs-from-pull-request-comments).
+[How to set that up](./git-providers.md#start-a-run-from-a-pull-request-comment).
 
 ## It failed
 

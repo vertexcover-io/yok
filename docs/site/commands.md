@@ -31,14 +31,28 @@
 
 ### Options of `yok ls`
 
-`--status blocked,failed`, `--project NAME`, `--limit N`, `--all`, `--json`.
+| Option | What it does |
+|---|---|
+| `--status blocked,failed` | only these [statuses](./life-of-a-run.md#the-five-statuses) |
+| `--project NAME` | only this project |
+| `--by WHO` | only this person's runs: a GitHub login or email |
+| `--limit N`, `--all` | how many to show. Default: the newest 20. |
+| `--json` | print it as JSON |
+
+### Options of the others
+
+| Command | Options |
+|---|---|
+| `yok view`, `yok attach` | `--print` shows the address or command, and opens nothing |
+| `yok resume`, `yok retry` | `--no-attach`, `--no-open`, `--project NAME` |
+| `yok retry` | `--answered` when the step failed waiting for a person |
 
 ## Setting up
 
 | Command | What it does |
 |---|---|
-| `yok init` | set up this project. `--agent codex` uses Codex. |
-| `yok doctor` | check your machine and project. `--workflow NAME` adds that workflow's checks. |
+| `yok init` | set up this project. `--agent codex` uses Codex. `--project NAME` when your folder's name cannot be a project name. `--no-attach`, `--no-open`. |
+| `yok doctor` | check your machine and project. `--workflow NAME` adds that workflow's checks. `--json` prints it as JSON. |
 | `yok verify WORKFLOW` | check a workflow file |
 | `yok types` | give your editor the types for your own TypeScript steps |
 | `yok orchestrate workflows` | list every workflow you can run |
@@ -47,18 +61,20 @@
 
 | Command | What it does |
 |---|---|
-| `yok update` | get the newest version |
-| `yok plugin install` | put yok's skills back into your agents |
-| `yok server status`, `restart`, `stop`, `start` | manage the local server. Stopping it does not end your runs. |
-| `yok uninstall` | remove yok's data and skills from this machine |
+| `yok update` | get the newest version. `--pre-release` takes test versions. `--agent NAME` updates the skills of one agent only. |
+| `yok plugin install` | put yok's skills into your agents. `--agent NAME` for one only. |
+| `yok server status`, `restart`, `stop`, `start` | manage the local server. Stopping it does not end your runs. `start --port N` picks the port. |
+| `yok uninstall` | remove yok's data from this machine. `--plugin` removes the skills too, `--no-plugin` keeps them; with neither, it asks. |
 
 ## Schedules, projects and shared servers
 
 | Command | What it does |
 |---|---|
 | `yok trigger add WORKFLOW` | run a workflow on its `trigger` schedule |
-| `yok trigger list`, `fire NAME`, `log NAME`, `rm NAME` | manage schedules |
-| `yok project add`, `list`, `rm NAME` | the repositories the server knows |
+| `yok trigger list`, `fire NAME`, `log NAME`, `rm NAME` | manage schedules. `--project NAME` for another project's. |
+| `yok project add [NAME]` | add this repository. `--git URL` clones one, `--path DIR` uses another folder. |
+| `yok project list` | the repositories the server knows. `--json`. |
+| `yok project rm NAME` | forget one. `--force` also deletes its runs, and its folder if yok cloned it. |
 | `yok login --server URL` | sign in to a shared server |
 | `yok logout` | sign out |
 | `yok --remote COMMAND` | run a command on that server |

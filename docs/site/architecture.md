@@ -33,8 +33,8 @@ The command, the server and the engine are one program, so there is one thing to
 
 ## On a shared server
 
-The same program can run on one machine for a whole team. People sign in with GitHub, and start runs from their laptop, Slack or a pull request comment. [How to set one up](https://github.com/vertexcover-io/yok/blob/main/docs/guide/07-setup-and-first-run.md#9-run-yok-on-a-server).
+The same program can run on one machine for a whole team. People sign in with GitHub, and start runs from their laptop, Slack or a pull request comment. [How to set one up](./shared-server.md).
 
 ## Going deeper
 
-The [contributor guide](https://github.com/vertexcover-io/yok/blob/main/docs/guide/04-architecture.md) covers the packages and the code. The [decision records](https://github.com/vertexcover-io/yok/blob/main/docs/adr/INDEX.md) say why each choice was made.
+The [code map](./contribute/code-map.md) covers the packages and the code. The [decision records](https://github.com/vertexcover-io/yok/blob/main/docs/adr/INDEX.md) say why each choice was made.

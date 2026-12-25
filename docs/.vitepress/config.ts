@@ -1,72 +1,112 @@
 import { defineConfig } from "vitepress";
+import { withMermaid } from "vitepress-plugin-mermaid";
 
 const REPO = "https://github.com/vertexcover-io/yok";
 
-export default defineConfig({
-  title: "yok",
-  description: "Engineering discipline for AI-assisted development",
-  // Only docs/site is published; the ADRs, learnings and contributor guide beside it are not.
-  srcDir: "site",
-  cleanUrls: true,
-  lastUpdated: true,
-  appearance: "force-dark",
-  sitemap: { hostname: "https://yok.vertexcover.io" },
-  head: [
-    ["link", { rel: "icon", type: "image/svg+xml", href: "/logo.svg" }],
-    ["meta", { name: "theme-color", content: "#131313" }],
-  ],
-  themeConfig: {
-    logo: "/logo.svg",
-    nav: [{ text: "Docs", link: "/install" }],
-    sidebar: [
-      {
-        text: "Get started",
-        items: [
-          { text: "Install", link: "/install" },
-          { text: "Set up a project", link: "/set-up-a-project" },
-          { text: "Is yok safe?", link: "/safety" },
-          { text: "Run your first task", link: "/first-task" },
-        ],
-      },
-      {
-        text: "Work with runs",
-        items: [
-          { text: "Review a run", link: "/review-a-run" },
-          { text: "Fix or change a task", link: "/fix-a-task" },
-          { text: "Troubleshooting", link: "/troubleshooting" },
-        ],
-      },
-      {
-        text: "Customize",
-        items: [
-          { text: "Add learnings", link: "/add-learnings" },
-          { text: "Add an extension", link: "/extend" },
-          { text: "Create a workflow", link: "/create-a-workflow" },
-          { text: "System prompt and MCP", link: "/agent-settings" },
-        ],
-      },
-      {
-        text: "How it works",
-        items: [
-          { text: "The big picture", link: "/how-yok-works" },
-          { text: "Life of a run", link: "/life-of-a-run" },
-          { text: "Architecture", link: "/architecture" },
-        ],
-      },
-      {
-        text: "Reference",
-        items: [
-          { text: "Config file", link: "/config-file" },
-          { text: "Workflow file", link: "/workflow-file" },
-          { text: "Commands", link: "/commands" },
-          { text: "Skills", link: "/skills" },
-        ],
-      },
+export default withMermaid(
+  defineConfig({
+    title: "yok",
+    description: "Engineering discipline for AI-assisted development",
+    // Only docs/site is published; the ADRs, learnings and contributor guide beside it are not.
+    srcDir: "site",
+    cleanUrls: true,
+    lastUpdated: true,
+    appearance: "force-dark",
+    sitemap: { hostname: "https://yok.vertexcover.io" },
+    head: [
+      ["link", { rel: "icon", type: "image/svg+xml", href: "/logo.svg" }],
+      ["meta", { name: "theme-color", content: "#131313" }],
     ],
-    outline: [2, 3],
-    search: { provider: "local" },
-    socialLinks: [{ icon: "github", link: REPO }],
-    editLink: { pattern: `${REPO}/edit/main/docs/site/:path`, text: "Edit this page on GitHub" },
-    footer: { message: "Made by Vertexcover Labs" },
-  },
-});
+    themeConfig: {
+      logo: "/logo.svg",
+      nav: [{ text: "Docs", link: "/why-yok" }],
+      sidebar: [
+        {
+          text: "Get started",
+          items: [
+            { text: "Why yok", link: "/why-yok" },
+            { text: "How yok works", link: "/how-yok-works" },
+            { text: "Install", link: "/install" },
+            { text: "Set up a project", link: "/set-up-a-project" },
+            { text: "Run your first task", link: "/first-task" },
+          ],
+        },
+        {
+          text: "Work with runs",
+          items: [
+            { text: "Start a run", link: "/start-a-run" },
+            { text: "Follow your runs", link: "/follow-your-runs" },
+            { text: "Comment and approve", link: "/comment-and-approve" },
+            { text: "Proof that it works", link: "/proof" },
+            { text: "Fix or change a task", link: "/fix-a-task" },
+            { text: "Run without watching", link: "/run-unattended" },
+            { text: "Finish and clean up", link: "/finish-and-clean-up" },
+          ],
+        },
+        {
+          text: "Customize",
+          items: [
+            { text: "Which one do I need?", link: "/choose-how-to-customize" },
+            { text: "Add learnings", link: "/add-learnings" },
+            { text: "Add an extension", link: "/extend" },
+            { text: "Create a workflow", link: "/create-a-workflow" },
+            { text: "System prompt and MCP", link: "/agent-settings" },
+            { text: "Non-coding work", link: "/non-coding-work" },
+          ],
+        },
+        {
+          text: "Integrations",
+          items: [
+            { text: "Coding agents", link: "/coding-agents" },
+            { text: "Git providers", link: "/git-providers" },
+            { text: "Issue trackers", link: "/issue-trackers" },
+            { text: "Team chat", link: "/team-chat" },
+            { text: "Design tools", link: "/design-tools" },
+          ],
+        },
+        {
+          text: "Run yok as a team",
+          items: [
+            { text: "Shared server", link: "/shared-server" },
+            { text: "Schedules", link: "/schedules" },
+          ],
+        },
+        {
+          text: "Under the hood",
+          items: [
+            { text: "Life of a run", link: "/life-of-a-run" },
+            { text: "Artifacts and verifiers", link: "/artifacts-and-verifiers" },
+            { text: "Tiers and context", link: "/tiers-and-context" },
+            { text: "Architecture", link: "/architecture" },
+          ],
+        },
+        {
+          text: "Reference",
+          items: [
+            { text: "Config file", link: "/config-file" },
+            { text: "Workflow file", link: "/workflow-file" },
+            { text: "Commands", link: "/commands" },
+            { text: "Skills", link: "/skills" },
+            { text: "Troubleshooting", link: "/troubleshooting" },
+          ],
+        },
+        {
+          text: "Contribute",
+          items: [
+            { text: "Set up a dev build", link: "/contribute/dev-setup" },
+            { text: "Principles", link: "/contribute/principles" },
+            { text: "Code map", link: "/contribute/code-map" },
+            { text: "One task, through the code", link: "/contribute/one-task" },
+            { text: "Internals", link: "/contribute/internals" },
+            { text: "Change yok", link: "/contribute/change-yok" },
+          ],
+        },
+      ],
+      outline: [2, 3],
+      search: { provider: "local" },
+      socialLinks: [{ icon: "github", link: REPO }],
+      editLink: { pattern: `${REPO}/edit/main/docs/site/:path`, text: "Edit this page on GitHub" },
+      footer: { message: "Made by Vertexcover Labs" },
+    },
+  }),
+);

@@ -40,7 +40,7 @@ With yok, the steps are written down and code enforces them. The agent does the 
 
 ## Quickstart
 
-You need macOS or Linux, Claude Code, Node.js, git, tmux 3.3+, Bun, jq, curl, and the GitHub CLI logged in. [Install](./docs/site/install.md) has the commands.
+You need macOS or Linux, Claude Code, Node.js, git, tmux 3.3+, Bun, jq and curl. [Install](./docs/site/install.md) has the commands. To open pull requests, [connect GitHub or Bitbucket](./docs/site/git-providers.md).
 
 ```bash
 npm i -g @vertexcover/yok
@@ -51,7 +51,7 @@ yok init                  # once per project; an agent sets it up with you
 yok run quick --prompt "Rename the Save button on the settings page to Save changes"
 ```
 
-The agent runs on your machine, as you. Read [Is yok safe?](./docs/site/safety.md) before your first run.
+The agent runs on your machine, as you. See [what each agent is allowed to do](./docs/site/coding-agents.md).
 
 ## Pick a workflow
 
@@ -85,15 +85,17 @@ nodes:
 
 | | |
 |---|---|
-| **Get started** | [Install](./docs/site/install.md) · [Set up a project](./docs/site/set-up-a-project.md) · [Is yok safe?](./docs/site/safety.md) · [Run your first task](./docs/site/first-task.md) |
-| **Work with runs** | [Review a run](./docs/site/review-a-run.md) · [Fix or change a task](./docs/site/fix-a-task.md) · [Troubleshooting](./docs/site/troubleshooting.md) |
-| **Customize** | [Add learnings](./docs/site/add-learnings.md) · [Add an extension](./docs/site/extend.md) · [Create a workflow](./docs/site/create-a-workflow.md) · [System prompt and MCP](./docs/site/agent-settings.md) |
-| **How it works** | [The big picture](./docs/site/how-yok-works.md) · [Life of a run](./docs/site/life-of-a-run.md) · [Architecture](./docs/site/architecture.md) |
-| **Reference** | [Config file](./docs/site/config-file.md) · [Workflow file](./docs/site/workflow-file.md) · [Commands](./docs/site/commands.md) · [Skills](./docs/site/skills.md) |
+| **Get started** | [Why yok](./docs/site/why-yok.md) · [How yok works](./docs/site/how-yok-works.md) · [Install](./docs/site/install.md) · [Set up a project](./docs/site/set-up-a-project.md) · [Run your first task](./docs/site/first-task.md) |
+| **Work with runs** | [Start a run](./docs/site/start-a-run.md) · [Follow your runs](./docs/site/follow-your-runs.md) · [Comment and approve](./docs/site/comment-and-approve.md) · [Proof that it works](./docs/site/proof.md) · [Fix or change a task](./docs/site/fix-a-task.md) |
+| **Customize** | [Which one do I need?](./docs/site/choose-how-to-customize.md) · [Add learnings](./docs/site/add-learnings.md) · [Add an extension](./docs/site/extend.md) · [Create a workflow](./docs/site/create-a-workflow.md) · [Non-coding work](./docs/site/non-coding-work.md) |
+| **Integrations** | [Coding agents](./docs/site/coding-agents.md) · [Git providers](./docs/site/git-providers.md) · [Issue trackers](./docs/site/issue-trackers.md) · [Team chat](./docs/site/team-chat.md) · [Design tools](./docs/site/design-tools.md) |
+| **Run yok as a team** | [Shared server](./docs/site/shared-server.md) · [Schedules](./docs/site/schedules.md) |
+| **Under the hood** | [Life of a run](./docs/site/life-of-a-run.md) · [Artifacts and verifiers](./docs/site/artifacts-and-verifiers.md) · [Tiers and context](./docs/site/tiers-and-context.md) · [Architecture](./docs/site/architecture.md) |
+| **Reference** | [Config file](./docs/site/config-file.md) · [Workflow file](./docs/site/workflow-file.md) · [Commands](./docs/site/commands.md) · [Skills](./docs/site/skills.md) · [Troubleshooting](./docs/site/troubleshooting.md) |
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](./CONTRIBUTING.md) covers the setup and the checks, and the [contributor guide](./docs/guide/README.md) explains how yok is built.
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](./CONTRIBUTING.md) covers the setup and the checks, and the [Contribute pages](./docs/site/contribute/code-map.md) explains how yok is built.
 
 ## Thanks
 

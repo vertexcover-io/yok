@@ -7,6 +7,30 @@ A skill is a set of written instructions for the agent. Workflows use them as st
 
 Each name links to its full page.
 
+## The ones you will work with
+
+Most skills run without you. In the `task` workflow, these three make something for you to look at.
+
+### design
+
+Asks you about the choices that shape the build, then writes one page on what will be built and how. **It waits for your approval.** Check that it solves the right problem: no code exists yet, so changing your mind costs nothing.
+
+![A design, with its problem and approach](./public/screenshots/design.png)
+
+### planning
+
+Splits the design into phases, with the changes and tests in each. **It waits for your approval.** Check that nothing is missing, and nothing extra crept in.
+
+![A plan, split into phases](./public/screenshots/plan.png)
+
+### qa
+
+Uses your app like a person would, films it, and writes a proof report. There is nothing to approve. Look first at anything marked `NOT VERIFIED`: yok could not check it, so you should. More in [Proof that it works](./proof.md).
+
+![A proof report, with a list of scenarios and their results](./public/screenshots/proof.png)
+
+How to comment on them: [Comment and approve](./comment-and-approve.md).
+
 ## Decide and plan
 
 | Skill | What it does |

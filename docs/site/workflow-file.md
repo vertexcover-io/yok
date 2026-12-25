@@ -14,7 +14,7 @@ Paths to stages, modules and included workflows start from the repository root. 
 | `agent` | `claude` (the default), `codex` or `pi` |
 | [`inputs`](#inputs) | what `yok run` must or may be given |
 | `doctor` | extra checks before a run starts |
-| `trigger` | a schedule. See [Triggers](https://github.com/vertexcover-io/yok/blob/main/docs/guide/06-concepts.md#trigger). |
+| `trigger` | a [schedule](./schedules.md) |
 | `tiers`, `policies`, `env`, `envFile`, `systemPrompt`, `mcpServers`, `subscribers`, `notifier`, `samskara` | as in the [config file](./config-file.md), for this workflow only |
 
 A `doctor` check looks for a `binary`, `env`, `package` or `file`:
@@ -153,7 +153,7 @@ Runs another workflow file in place. `input` fills that workflow's inputs.
 
 ### context
 
-Frees the agent's memory in a long run. `compact` shortens the conversation; `new` starts a fresh one. Claude only: other agents skip it and carry on.
+Frees the agent's memory in a long run. `compact` shortens the conversation; `new` starts a fresh one. Codex cannot do this: it skips the step and carries on.
 
 ```yaml
 - id: tidy

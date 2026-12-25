@@ -1,36 +1,35 @@
 # Set up a project
 
-Do this once per repository. One person does it and commits the result.
+You do this once per repository. It takes one command and a few answers.
 
-## 1. Run init
+> [!TIP]
+> [Connect GitHub or Bitbucket](./git-providers.md) first, so yok can open pull requests.
+
+## 1. Start the setup
 
 ```sh
 cd my-project
 yok init
 ```
 
-This writes a starter config, adds `.yok/` and `.worktrees/` to `.gitignore`, and opens an agent that does the rest with you. The agent:
+**Missing a tool?** yok stops, changes nothing and prints the fix. Run `yok init` again after.
 
-1. finds your typecheck, lint and test commands, and runs each one to prove it works;
-2. asks which ticket tracker, chat and git host you use, and how your app starts;
-3. offers to set up a test framework where there are no tests;
-4. runs the doctor until the project is ready;
-5. agrees your coding conventions with you and writes them to `AGENTS.md`;
-6. commits the files on your current branch.
+## 2. Answer the agent
 
-`yok init --agent codex` does the setup with Codex.
+An agent opens in your terminal and sets the project up with you. It asks about:
 
-## 2. Add your keys
-
-The agent tells you which keys it needs. You write them in a file named `.env` at the root of the repository. Never commit that file.
-
-| Key | Needed when |
+| Question | You can say |
 |---|---|
-| `LINEAR_API_KEY` | your prompts name Linear tickets |
-| `ASANA_API_KEY` | your prompts name Asana tickets |
-| `SLACK_BOT_TOKEN`, `SLACK_CHANNEL_ID` | you want run updates in Slack |
+| Where are your tickets? | Linear, Asana or none |
+| Do you want updates in Slack? | yes or no |
+| Where are your pull requests? | GitHub or Bitbucket |
+| How does your app run? | web, iOS, Android, or nothing to run |
+| Do you want a test framework? | only asked if you have no tests |
+| Which coding conventions do you follow? | it suggests some from your code |
 
-None of these is required. Without them, you describe the task in words.
+It finds your test, lint and build commands by itself, and tries each one.
+
+**If it asks for a key,** put the key in a file named `.env` in your project, not in the chat. Never commit that file.
 
 ## 3. Check it
 
@@ -38,30 +37,26 @@ None of these is required. Without them, you describe the task in words.
 yok doctor --workflow task
 ```
 
-**It worked when** the last line says `READY`, or `DEGRADED` with warnings you understand. `BLOCKED` means a run would refuse to start.
+| The last line says | What it means |
+|---|---|
+| `READY` | you are done |
+| `DEGRADED` | you can start; read the warnings |
+| `BLOCKED` | fix the rows marked `FAIL`; the fix is beside each one |
 
-Next: [Is yok safe?](./safety.md), then [Run your first task](./first-task.md).
+## What you have now
 
-## What the config looks like
+The agent committed these on your current branch. Push them, and your team is set up too.
 
-```yaml
-version: 2
-baseline: npm run check          # one command that checks the whole repo
-workspace:
-  baseBranch: main               # new branches start here
-  setup: npm ci                  # runs in every fresh checkout
-packages:
-  app:
-    path: .
-    commands:
-      typecheck: npm run typecheck
-      lint: npm run lint
-      testAll: npm test
-      testFile: npx vitest run {FILE}   # yok puts one test file here
-```
+| File | What it is |
+|---|---|
+| `orchestrate.config.yaml` | how to build and test your project |
+| `AGENTS.md` | your coding conventions, for any agent. `CLAUDE.md` links to it. |
+| `.gitignore` | now skips yok's working folders |
 
-You can write `orchestrate.config.yaml` by hand instead of running `yok init`. Then also add `.yok/`, `.worktrees/` and `.env` to `.gitignore`. Every key is in [Config file](./config-file.md).
+**Next:** [run your first task](./first-task.md).
 
-## When the project changes
+---
 
-A new package, or a new test command? Edit the config, or run `yok run setup` and let the agent find what changed.
+**Changed your build later?** Run `yok run setup`, or edit the [config file](./config-file.md) yourself.
+
+**Rather write the config by hand?** Copy [this example](./config-file.md#a-small-example), and add `.yok/`, `.worktrees/` and `.env` to `.gitignore`.

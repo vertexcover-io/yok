@@ -2,14 +2,34 @@
 
 About ten minutes. yok runs on macOS and Linux, arm64 and x64.
 
-## 1. Install the tools yok uses
+## What you are installing
 
-You need Node.js, for `npm`. Then:
+| Part | What it is |
+|---|---|
+| **The `yok` program** | One file that holds the command you type, the server that runs your work, and the engine that picks each step. There is nothing else to host. |
+| **yok's skills** | Written instructions, added to your coding agent as a plugin. |
+
+yok does not write code itself. It runs a coding agent you already have, and uses a few common tools:
+
+| Tool | What yok uses it for |
+|---|---|
+| Claude Code, Codex or Pi | the agent that does the work |
+| git | a separate copy of your code for each run |
+| tmux 3.3+ | keeps the agent running after you close the window |
+| jq, curl | small jobs inside yok's steps |
+| Bun | scripts in the `task` and `pr-fix` workflows |
+| Node.js | `npm`, which installs yok |
+
+Some workflows need more: `task` also needs [tools that test your app](./proof.md#set-it-up). If something is missing, yok tells you when you set up a project.
+
+## 1. Install the tools
+
+You need Node.js first. Then:
 
 ::: code-group
 
 ```sh [macOS]
-brew install gh git tmux jq curl oven-sh/bun/bun
+brew install git tmux jq curl oven-sh/bun/bun
 npm i -g @anthropic-ai/claude-code
 ```
 
@@ -21,16 +41,11 @@ npm i -g @anthropic-ai/claude-code
 
 :::
 
-On Linux, install the GitHub CLI from [its install page](https://github.com/cli/cli/blob/trunk/docs/install_linux.md). yok needs tmux 3.3 or newer; Ubuntu 22.04 ships 3.2a, so build tmux from source there.
+Ubuntu 22.04 ships tmux 3.2a, which is too old. Build tmux from source there.
 
-Sign in to both:
+Run `claude` once and sign in.
 
-```sh
-gh auth login
-claude          # sign in, then leave with /exit
-```
-
-yok uses the `gh` login to open pull requests. If your code is on Bitbucket, see [`gitHost`](./config-file.md#git-host) instead.
+Want Codex or Pi as well? See [Coding agents](./coding-agents.md).
 
 ## 2. Install yok
 
@@ -39,39 +54,17 @@ npm i -g @vertexcover/yok
 yok plugin install
 ```
 
-The first command installs the `yok` program. The second adds yok's skills to every agent it finds: Claude Code, Codex or Pi.
+The first command installs the program. The second adds the skills to every agent it finds.
 
 ## 3. Check it
 
-In any git repository:
-
 ```sh
 yok --version
-yok doctor
 ```
 
-The doctor prints one row per check, with the fix beside each. `FAIL` stops a run; `WARN` does not.
+**It worked when** this prints a version number. If the command is not found, open a new terminal and try again.
 
-**It worked when** only `orchestrate-config` and `yok-gitignored` still fail. The next page fixes those two.
-
-Next: [Set up a project](./set-up-a-project.md).
-
-## Using Codex
-
-```sh
-npm i -g @openai/codex
-yok plugin install
-```
-
-Let Codex run helpers side by side by adding this to `~/.codex/config.toml`. If the file already has an `[agents]` section, put the lines in that one.
-
-```toml
-[agents]
-max_concurrent_threads_per_session = 6
-max_depth = 2
-```
-
-The shipped `task` and `quick` workflows run on Claude. A [workflow of your own](./create-a-workflow.md) picks Codex with `agent: codex`. Read [Is yok safe?](./safety.md#codex-has-no-sandbox) first.
+Next: [Set up a project](./set-up-a-project.md). It checks that the other tools are there too.
 
 ## Update
 
