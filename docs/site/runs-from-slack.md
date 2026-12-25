@@ -1,65 +1,95 @@
 # Runs from Slack
 
-Start a run by writing to `@yok` in a channel:
+Write to `@yok` in a channel, and it starts a run. Its progress and its pull request come back in the thread.
+
+![A Slack thread: Ana asks yok to fix a typo, yok starts a run, reports each step, and ends with a pull request](./public/screenshots/slack-run.png)
+
+Is yok in your Slack already? Start with [your first time](#your-first-time). If not, one person has to [set it up](#set-it-up).
+
+## Your first time
+
+yok works as you, so it needs to know who you are:
+
+1. In yok's channel, type `@yok login` and open the link it gives you.
+2. On your server's `/settings` page, press **Connect GitHub**. Without this, your runs stop when they try to push.
+
+**It worked when** `@yok whoami` shows your GitHub login.
+
+## Start a run
 
 ```
 @yok run quick --project web --prompt "Fix the typo in the footer"
 ```
 
-This needs a [shared server](./shared-server.md), because Slack must be able to reach it.
+You always name the [workflow](./start-a-run.md#pick-a-workflow), the project and the prompt. The pull request is opened under your name.
+
+The run [asks no questions](./unattended-runs.md), so say everything it needs in the prompt. yok mentions you when it finishes, or when it needs you. You answer on the run's page, not in Slack.
+
+## Other things to type
+
+| Write | To |
+|---|---|
+| `@yok ls` | list runs |
+| `@yok run status RUN` | see how one run is doing |
+| `@yok project list` | see the projects you can use |
+| `@yok trigger list` | see the [schedules](./schedules.md) |
+| `@yok help` | see every command |
 
 ## Set it up
 
-**1. Create the Slack app,** or use the one you made for [notifications](./team-chat.md#get-notifications). Its bot needs the scopes `app_mentions:read`, `chat:write` and `files:write`.
+One person does this, once. You need a [server](./shared-server.md), because Slack has to be able to reach yok. Keep to this order: Slack checks your server in step 4, and it can answer only after step 3.
 
-**2. Point Slack at your server.** In the app, turn on **Event Subscriptions**. Set the request URL to `https://yok.example.com/api/hooks/slack`, with your own domain, and subscribe to the bot event `app_mention`.
+**1. Create the Slack app.** At [api.slack.com/apps](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**, and paste this:
 
-**3. Create a private channel** for the people allowed to use yok, and invite the app. yok answers in this channel only.
+```yaml
+display_information:
+  name: yok
+features:
+  bot_user:
+    display_name: yok
+oauth_config:
+  scopes:
+    bot: [app_mentions:read, chat:write, files:write]
+```
 
-**4. Give the server the keys.** On the server, write `~/.yok/secrets.env`:
+Install it to your workspace. If you already made an app for [notifications](./team-chat.md), use that one, and add the scope `app_mentions:read`.
+
+**2. Create a private channel,** and invite the app and the people who may use yok. yok answers in this channel only.
+
+**3. Give the server the keys.** On the server, write `~/.yok/secrets.env`, then run `systemctl --user restart yok`:
 
 ```sh
-SLACK_SIGNING_SECRET=…             # on the app's Basic Information page
-SLACK_BOT_TOKEN=xoxb-…
-SLACK_COMMAND_CHANNEL=C0123456789  # the channel from step 3
+SLACK_SIGNING_SECRET=…             # the app's Basic Information page
+SLACK_BOT_TOKEN=xoxb-…             # the app's OAuth & Permissions page
+SLACK_COMMAND_CHANNEL=C0123456789  # the channel from step 2
 SLACK_CHANNEL_ID=C0123456789       # where runs started elsewhere post
 ```
 
-The service in [Set up a server](./shared-server.md#set-it-up) loads this file. Restart it with `systemctl --user restart yok`.
+Use this file, not `~/.yok/.env`. Runs need these keys too, and they never see `.env`, which holds the server's own secrets.
 
-> [!WARNING]
-> Keep these out of `~/.yok/.env`. yok could answer you, but the runs it starts would not get the keys. Do not make the service load `~/.yok/.env` either: it holds the server's own secrets, and every agent would see them.
+**4. Connect Slack to the server.** In the app, turn on **Event Subscriptions**. Set the request URL to `https://yok.example.com/api/hooks/slack`, with your own domain. When Slack says **Verified**, add the bot event `app_mention` and save. If Slack asks you to reinstall the app, do.
 
-**5. Turn notifications on** in each project's `orchestrate.config.yaml`, so runs post their progress under your message:
+**5. Turn on updates.** In each project's `orchestrate.config.yaml`, so its runs report in the thread:
 
 ```yaml
 notifier: { type: slack }
 ```
 
-**6. Add your projects,** if they are not on the server yet:
+**6. Add your projects.** Link yourself first, as in [your first time](#your-first-time). Then, in the channel:
 
 ```
 @yok project add web --git https://github.com/acme/web.git
 ```
 
-## Each person, once
+**It worked when** `@yok project list` shows it.
 
-1. In the channel, type `@yok login` and follow the link.
-2. On the page `/settings` of your server, press **Connect GitHub**.
+## When it does not work
 
-Do not skip the second one. A run from Slack pushes and opens pull requests **as the person who started it**, and stops at that step if their GitHub is not connected.
-
-**It worked when** `@yok whoami` shows your GitHub login.
-
-## What you can type
-
-| Write | To |
+| What you see | Do this |
 |---|---|
-| `@yok run WORKFLOW --project NAME --prompt "…"` | start a run |
-| `@yok ls` | list runs |
-| `@yok run status RUN` | see one run |
-| `@yok project list` | list projects |
-| `@yok trigger list` | list [schedules](./schedules.md) |
-| `@yok help` | see everything |
-
-Runs from Slack [ask no questions](./unattended-runs.md).
+| Slack cannot verify the URL | check `SLACK_SIGNING_SECRET`, and that you restarted yok after adding it |
+| yok does not answer | write in the channel from step 2, and check that the app is in it |
+| it only runs commands for people signed in | `@yok login` |
+| GitHub is not connected | press **Connect GitHub** on `/settings` |
+| the project's notifier is off | do step 5, and push it: the server uses the config in your repository |
+| `BLOCKED`, with a row about the notifier | a key from step 3 is missing |
