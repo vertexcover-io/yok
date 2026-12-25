@@ -1,8 +1,8 @@
 ---
 layout: home
 hero:
-  text: Build your own software factory
-  tagline: yok is an AI workflow builder. Chain stages into a line, and its harness runs Claude Code or Codex through every one, from ticket to pull request.
+  text: Software factories for high-performance teams
+  tagline: yok is an AI workflow builder. Turn every kind of work your team does into a line of stages, and run it with Claude Code or Codex on your own machines.
   actions:
     - theme: brand
       text: Get started
@@ -13,10 +13,14 @@ hero:
 ---
 
 <script setup>
-import FactoryLine from "../.vitepress/theme/FactoryLine.vue";
+import FactoryFloor from "../.vitepress/theme/FactoryFloor.vue";
 </script>
 
-<FactoryLine />
+## One factory, many lines
+
+Start with the lines yok ships. Change them, or build your own.
+
+<FactoryFloor />
 
 <div class="split">
 <div>
@@ -69,15 +73,13 @@ The model does the work. Code decides what comes next, so a long run doesn't los
 </div>
 <div>
 
-## Or start with a ready-made line
+## Run it as a team
 
-| Workflow | Makes |
-|---|---|
-| `task` | a feature, designed, reviewed and proven |
-| `quick` | a small change, built and reviewed |
-| `regression` | tests for a flow that already works |
-| `pr-fix` | fixes for a pull request's review comments |
-| `skill` | a new agent skill, checked against a rubric |
+Put yok on a server, and everyone works from the same factory floor.
+
+- **Start work from anywhere:** the terminal, Slack, a pull request comment, or a schedule.
+- **See every run in one place,** live, with who started it and what needs a person.
+- **Keep it yours.** Your server, your agent accounts, your workflows in your repo.
 
 </div>
 </div>
