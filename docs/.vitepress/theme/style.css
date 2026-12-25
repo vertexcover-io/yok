@@ -115,12 +115,18 @@
 
 .VPHome .vp-doc h2 {
   border-top: 0;
-  margin-top: 40px;
+  margin-top: 0;
   padding-top: 0;
 }
 
-.VPHome .vp-doc :is(p, ol, table, div[class*="language-"]) {
-  max-width: 720px;
+.VPHome .split {
+  display: grid;
+  gap: 32px 64px;
+  margin-bottom: 72px;
+}
+
+.VPHome .split > div {
+  min-width: 0;
 }
 
 .VPHome .vp-doc table {
@@ -132,4 +138,10 @@
   background: transparent;
   border-left: 0;
   border-right: 0;
+}
+
+@media (min-width: 960px) {
+  .VPHome .split {
+    grid-template-columns: 1fr 1fr;
+  }
 }

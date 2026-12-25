@@ -1,8 +1,8 @@
 ---
 layout: home
 hero:
-  text: Give yok a task. Get a pull request.
-  tagline: yok walks Claude Code or Codex through design, tests and review, and checks the work at every step.
+  text: Build your own software factory
+  tagline: yok is an AI workflow builder. Chain stages into a line, and its harness runs Claude Code or Codex through every one, from ticket to pull request.
   actions:
     - theme: brand
       text: Get started
@@ -12,23 +12,72 @@ hero:
       link: https://github.com/vertexcover-io/yok
 ---
 
-```sh
-yok run task --prompt "Add rate limiting to the API"
+<script setup>
+import FactoryLine from "../.vitepress/theme/FactoryLine.vue";
+</script>
+
+<FactoryLine />
+
+<div class="split">
+<div>
+
+## Build the line
+
+A workflow is a YAML file. Each node is a stage, and one stage's output feeds the next.
+
+- **Use the stages yok ships,** or turn any skill into your own.
+- **Loop** until the work passes, **switch** on a result, or run your own **script**.
+- **Pick the model** for each stage: a strong one to design, a cheaper one for simple jobs.
+
+</div>
+<div>
+
+```yaml
+# my-flow.yaml
+name: my-flow
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - id: create-workspace
+    type: agent
+    stage: create-workspace
+    input:
+      request: "{{ inputs.prompt }}"
+  - id: implement
+    type: agent
+    stage: implement
+    dependsOn: [create-workspace]
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ inputs.prompt }}"
 ```
 
-## What happens next
+</div>
+</div>
 
-1. **Design.** The agent reads your code, asks about the choices that matter, and writes a one-page design you approve.
-2. **Plan.** The design becomes phases, each with its test scenarios. You approve that too.
-3. **Build.** Each phase is built test-first and committed.
-4. **Review.** Five reviewers read the change, and what they find gets fixed.
-5. **Proof.** yok runs the feature and films it working.
-6. **Pull request.** You get tidy commits, a clear outline and the proof.
+<div class="split">
+<div>
 
-## Pick a workflow
+## The harness runs it
 
-| Run | When |
+The model does the work. Code decides what comes next, so a long run doesn't lose its way.
+
+- **Every stage has a contract.** It can't finish until its checks pass.
+- **Every step is on record.** Read what happened in the event log, not in a transcript.
+- **You step in where it counts.** Approve the design and the plan, then walk away.
+
+</div>
+<div>
+
+## Or start with a ready-made line
+
+| Workflow | Makes |
 |---|---|
-| `yok run task` | the change needs decisions, or must be proven in the running app |
-| `yok run quick` | a rename, a copy change or a small bug with an obvious fix |
-| `yok run regression` | the code already works and you want tests that keep it that way |
+| `task` | a feature, designed, reviewed and proven |
+| `quick` | a small change, built and reviewed |
+| `regression` | tests for a flow that already works |
+| `pr-fix` | fixes for a pull request's review comments |
+| `skill` | a new agent skill, checked against a rubric |
+
+</div>
+</div>
