@@ -110,6 +110,7 @@ references/           Codex config snippet and tool-name mapping
 .codex-plugin/        Codex plugin manifest
 .agents/plugins/      Codex marketplace catalog
 docs/guide/           onboarding guide
+docs/site/            the public docs site, one Markdown file per page
 docs/adr/             architecture decisions
 ```
 
@@ -137,6 +138,17 @@ Inside a `.worktrees/` checkout, `bun run lint` finds no files because `biome.js
 Then follow the normal flow. Make a branch, write conventional commits, and open a PR with a change outline. The `/yok:git-commit` and `/yok:visual-pr` skills do both.
 
 If your change picks one way over another and later code must follow it, record an ADR with `/yok:adr`. The planning stage reads the ADR index, so a recorded decision is one the agent will respect. When you add a word people will say out loud, add it to [GLOSSARY.md](./GLOSSARY.md).
+
+## Docs site
+
+The public docs at https://yok.vertexcover.io are the Markdown files in `docs/site/`, built with VitePress. Nothing else under `docs/` is published.
+
+```bash
+bun run docs:dev      # live preview at http://localhost:5173
+bun run docs:build    # what CI runs; it fails on a dead link
+```
+
+To add a page, put a Markdown file in `docs/site/` and list it under `sidebar` in `docs/.vitepress/config.ts`. A push to `main` publishes the site through [docs.yml](./.github/workflows/docs.yml). The look is in `docs/.vitepress/theme/style.css`.
 
 ## Releases
 
