@@ -27,7 +27,7 @@ Start with the lines yok ships. Change them, or build your own.
 
 ## Build the line
 
-A workflow is a YAML file. Each node is a stage, and one stage's output feeds the next.
+A workflow is a YAML file. Most nodes are stages, and one stage's output feeds the next.
 
 - **Use the stages yok ships,** or turn any skill into your own.
 - **Loop** until the work passes, **switch** on a result, or run your own **script**.
@@ -66,9 +66,9 @@ nodes:
 
 The model does the work. Code decides what comes next, so a long run doesn't lose its way.
 
-- **Every stage has a contract.** It can't finish until its checks pass.
-- **Every step is on record.** Read what happened in the event log, not in a transcript.
-- **You step in where it counts.** Approve the design and the plan, then walk away.
+- **Every stage has a contract:** what it takes, what it must return, and the checks it has to pass.
+- **Every step is on record.** Every start, finish and rejection is in the run's event log.
+- **You step in where it counts.** On a feature, you approve the design and the plan, then walk away.
 
 </div>
 <div>
@@ -77,7 +77,7 @@ The model does the work. Code decides what comes next, so a long run doesn't los
 
 Put yok on a server, and everyone works from the same factory floor.
 
-- **Start work from anywhere:** the terminal, Slack, a pull request comment, or a schedule.
+- **Start work from anywhere:** the terminal, Slack, a GitHub pull request comment, or a schedule.
 - **See every run in one place,** live, with who started it and what needs a person.
 - **Keep it yours.** Your server, your agent accounts, your workflows in your repo.
 
