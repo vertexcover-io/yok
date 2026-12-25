@@ -7,7 +7,7 @@ The coding standard the other skills write and review against: strict types, imm
 No workflow runs it as a stage. It applies whenever an agent writes, reviews or refactors code: the `implement` stage loads it, and `code-review`'s Defects and Simplify reviewers check against it. You can also load it yourself:
 
 - Claude Code: `/yok:code-quality`
-- Codex: `$code-quality`
+- Codex: `$yok:code-quality`
 
 Pass a path to a standards file as the argument to put it at the top of the priority list.
 

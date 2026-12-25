@@ -7,7 +7,7 @@ Settles what gets built before anyone plans how. It reads the code, asks the use
 The `task` workflow runs it as the fourth stage, after `baseline` and before `planning`. The `quick` workflow skips it. You can also invoke it yourself for "design this", "grill me on this" or "help me think this through":
 
 - Claude Code: `/yok:design`
-- Codex: `$design`
+- Codex: `$yok:design`
 
 Standalone, it uses a short kebab-case topic name where a run would use the run name.
 

@@ -121,7 +121,7 @@ export const fakeProvider = (
   ) => Promise<Result<{ terminalName: string; terminal: ITerminal }>>,
 ): IAgentProvider => ({
   type,
-  skillPrefix: type === "codex" ? "$" : "/",
+  skillPrefix: type === "codex" ? "$yok:" : "/",
   checks: [],
   launch,
   relaunch: () => Promise.resolve({ ok: true, value: undefined }),

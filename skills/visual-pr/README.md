@@ -6,7 +6,7 @@ Creates or updates a pull request with a clear title, a visual outline of the ch
 
 The `pr` stage of both shipped workflows, `task` and `quick`, right after `git-commit`. In `task` it is skipped when QA could not verify the change.
 
-Invoke it yourself with `/yok:visual-pr` in Claude Code or `$visual-pr` in Codex to raise a PR or improve an existing description. Outside a run it expects the branch to be pushed already.
+Invoke it yourself with `/yok:visual-pr` in Claude Code or `$yok:visual-pr` in Codex to raise a PR or improve an existing description. Outside a run it expects the branch to be pushed already.
 
 ## What it does
 

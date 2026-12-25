@@ -6,7 +6,7 @@ Turns an approved design into a plan a coder can build from without opening the 
 
 The `task` workflow runs it as the `planning` stage, after design and before implement. `quick` has no planning stage.
 
-Standalone, invoke it with `/yok:planning` in Claude Code or `$planning` in Codex, or ask "plan this" or "how should we implement" once a design is approved. Without an approved `design.md` it runs the `design` skill first.
+Standalone, invoke it with `/yok:planning` in Claude Code or `$yok:planning` in Codex, or ask "plan this" or "how should we implement" once a design is approved. Without an approved `design.md` it runs the `design` skill first.
 
 ## What it does
 

@@ -570,7 +570,7 @@ describe("POST /runs", () => {
     expect(order).toEqual(["launch"]);
   });
 
-  test("SC305: a codex workflow invokes the skill the way the agent does, with $orchestrate", async () => {
+  test("SC305: a codex workflow invokes the skill the way the agent does, with $yok:orchestrate", async () => {
     let prompt: string | undefined;
     const deps = await buildDeps((options) => {
       prompt = options.prompt;
@@ -581,7 +581,7 @@ describe("POST /runs", () => {
     const res = await postRun(createApi(deps));
 
     expect(res.status).toBe(201);
-    expect(prompt).toBe(`$orchestrate --workflow ${workflowPath} --inputs {}`);
+    expect(prompt).toBe(`$yok:orchestrate --workflow ${workflowPath} --inputs {}`);
   });
 
   test("SC305: the run is stored before its agent starts, so the agent's orchestrate init finds it", async () => {
@@ -4581,7 +4581,7 @@ describe("POST /runs/resume", () => {
     expect(launches.map((options) => options.continueSession?.id)).toEqual(["s-1"]);
   });
 
-  test("SC609: a run whose last session is codex asks for the codex provider and prompts $orchestrate --resume demo", async () => {
+  test("SC609: a run whose last session is codex asks for the codex provider and prompts $yok:orchestrate --resume demo", async () => {
     const { deps, launches } = await resumeDeps();
     const run = await seedRun(deps.storage, {
       run: { sessions: [{ agent: "codex", sessionId: "s-1" }] },
@@ -4590,7 +4590,7 @@ describe("POST /runs/resume", () => {
     await resume(deps, run.id);
 
     expect(deps.asked).toEqual(["codex"]);
-    expect(launches.map((options) => options.prompt)).toEqual(["$orchestrate --resume demo"]);
+    expect(launches.map((options) => options.prompt)).toEqual(["$yok:orchestrate --resume demo"]);
   });
 
   test("SC607: a run whose tmux session is still alive is 409 conflict pointing at yok attach demo, and nothing launches", async () => {
@@ -5056,7 +5056,7 @@ describe("POST /runs/retry", () => {
     expect(launches).toEqual([]);
   });
 
-  test("SC13:a failed codex run asks for the codex provider and prompts $orchestrate --resume demo", async () => {
+  test("SC13:a failed codex run asks for the codex provider and prompts $yok:orchestrate --resume demo", async () => {
     const { deps, launches } = await resumeDeps();
     const run = await seedFailedRun(deps.storage, {
       run: { sessions: [{ agent: "codex", sessionId: "s-1" }] },
@@ -5066,7 +5066,7 @@ describe("POST /runs/retry", () => {
 
     expect(res.status).toBe(200);
     expect(deps.asked).toEqual(["codex"]);
-    expect(launches.map((options) => options.prompt)).toEqual(["$orchestrate --resume demo"]);
+    expect(launches.map((options) => options.prompt)).toEqual(["$yok:orchestrate --resume demo"]);
   });
 
   test("SC14: a completed run is 409 conflict saying retry brings back only a failed run, and nothing launches", async () => {

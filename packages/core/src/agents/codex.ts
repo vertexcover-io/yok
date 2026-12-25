@@ -385,7 +385,9 @@ export const codexProvider = ({
 
   return {
     type: "codex",
-    skillPrefix: "$",
+    // Codex names a plugin's skill PLUGIN:NAME, and a bare $orchestrate would match a person's own
+    // skill of that name instead.
+    skillPrefix: "$yok:",
     checks: [
       { name: "codex", fix: ["npm i -g @openai/codex"], run: checkBinary(binary) },
       pluginCheck("codex", binary, VERSION),

@@ -4,7 +4,7 @@ The test-first method, RED-GREEN-REFACTOR, that yok follows when it changes code
 
 ## When it runs
 
-Not a stage of its own. The `implement` stage loads it before changing code, in both the `task` and `quick` workflows. Invoke it directly with `/yok:tdd` in Claude Code or `$tdd` in Codex when you want test-first work in a normal session.
+Not a stage of its own. The `implement` stage loads it before changing code, in both the `task` and `quick` workflows. Invoke it directly with `/yok:tdd` in Claude Code or `$yok:tdd` in Codex when you want test-first work in a normal session.
 
 ## What it does
 
