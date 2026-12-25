@@ -40,6 +40,7 @@ export default withMermaid(
             { text: "Verification", link: "/verification" },
             { text: "Fix or change a task", link: "/fix-a-task" },
             { text: "Unattended runs", link: "/unattended-runs" },
+            { text: "Schedules", link: "/schedules" },
             { text: "Merge and clean up", link: "/merge-and-clean-up" },
           ],
         },
@@ -49,7 +50,6 @@ export default withMermaid(
             { text: "yok for teams", link: "/teams" },
             { text: "Shared server", link: "/shared-server" },
             { text: "Runs from Slack", link: "/runs-from-slack" },
-            { text: "Schedules", link: "/schedules" },
           ],
         },
         {
