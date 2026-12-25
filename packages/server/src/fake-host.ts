@@ -48,6 +48,8 @@ export const fakePullRequests = (
     reply: refuse,
     post: refuse,
     setResolved: refuse,
+    checks: async () => ({ ok: true, value: [] }),
+    merge: refuse,
     discussion: async () =>
       readDiscussion === undefined ? refuse() : { ok: true, value: readDiscussion() },
   };

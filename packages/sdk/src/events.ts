@@ -21,6 +21,7 @@ import {
   JsonObjectSchema,
   type JsonValue,
   LayoutSchema,
+  MergeMethodSchema,
   type NodeRun,
   NodeTypeSchema,
   NonEmptyStringSchema,
@@ -618,6 +619,17 @@ const CommentResolvedEvent = z.object({
   }),
 });
 
+// GitHub took a merge a person sent from the PR tab: merged it, or put it in a merge queue.
+const PullRequestMergeAcceptedEvent = z.object({
+  payload: z.strictObject({
+    repo: NonEmptyStringSchema,
+    url: z.url(),
+    method: MergeMethodSchema,
+    head: ShaSchema,
+    userId: NonEmptyStringSchema.optional(),
+  }),
+});
+
 const ApprovalRequestedEvent = nodeEvent(
   z.strictObject({ path: FileArtifactSchema.shape.path, ...placement }),
 );
@@ -705,6 +717,7 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "artifact.approval.requested": ApprovalRequestedEvent,
   "policy.applied": PolicyAppliedEvent,
   "artifact.updated": ArtifactUpdatedEvent,
+  "forge.pull-request.merge-accepted": PullRequestMergeAcceptedEvent,
 };
 
 // An event before the emitter fills runId, ts and (when not given) id. Built from the shape,

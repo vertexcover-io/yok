@@ -275,6 +275,21 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-body { overflow: auto; padding: 16px 24px 80px; }
 .pr-desc { display: block; margin-bottom: 14px; }
 .pr-link { font-size: 12.5px; color: var(--accent); white-space: nowrap; }
+.pr-status { margin-bottom: 14px; }
+.pr-status .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pr-state[data-state="open"] { background: var(--ok-soft); color: var(--ok); }
+.pr-state[data-state="merged"] { background: var(--panel-2); color: var(--accent); }
+.pr-state[data-state="closed"] { background: var(--del-soft); color: var(--del); }
+.pr-state[data-state="draft"] { background: var(--panel-2); color: var(--muted); }
+.pr-outcome { margin: 0; font-size: 13px; font-weight: 500; }
+.pr-status:has(.pr-state[data-state="merged"]) .pr-outcome { color: var(--accent); }
+.pr-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.pr-checks:empty { display: none; }
+.pr-checks li { display: flex; align-items: center; gap: 8px; }
+.pr-checks .glyph { width: 1em; text-align: center; color: var(--muted); }
+.pr-checks [data-state="passed"] .glyph { color: var(--ok); }
+.pr-checks [data-state="failed"] .glyph { color: var(--del); }
+.pr-checks [data-state="pending"] .glyph { color: var(--warn); }
 .pr-desc summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .doc.pr-desc-body { max-width: none; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); font-size: 14px; }
 /* A PR holds tens of thousands of diff nodes: skipping the off-screen ones keeps typing and scrolling fast. */

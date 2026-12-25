@@ -5612,6 +5612,143 @@ describe("PR tab in a browser", () => {
       await page.unroute("**/runs/two/pull-requests/alpha");
     }
   }, 30000);
+
+  test("SC5: a merge of alpha that GitHub accepts after the person picked beta leaves beta on screen, unmarked, and alpha unread", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    await merge.waitFor();
+
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let answered: Promise<void> = Promise.resolve();
+    await page.route("**/runs/two/pull-requests/alpha/merge", async (route) => {
+      answered = held.then(() => route.fulfill({ status: 200, json: {} }));
+      await answered;
+    });
+    let views = 0;
+    await page.route("**/runs/two/pull-requests/alpha", (route) => {
+      views += 1;
+      return route.continue();
+    });
+    try {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await merge.click();
+      await page.locator(".repo-pick").selectOption("beta");
+      await diffBox("web/page.css").waitFor();
+      const viewsBefore = views;
+
+      release();
+      await answered;
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await titles()).toEqual(["web/page.css"]);
+      expect(await page.locator(".repo-pick").inputValue()).toBe("beta");
+      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(0);
+      expect(views).toBe(viewsBefore);
+    } finally {
+      release();
+      await page.unroute("**/runs/two/pull-requests/alpha/merge");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+    }
+  }, 30000);
+
+  test("SC6: a merge of alpha that GitHub accepts while a Refresh of alpha is still reading redraws alpha and says it is queued", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    await merge.waitFor();
+
+    const mergeHeld = Promise.withResolvers<void>();
+    const mergeSent = Promise.withResolvers<void>();
+    await page.route("**/runs/two/pull-requests/alpha/merge", async (route) => {
+      mergeSent.resolve();
+      await mergeHeld.promise;
+      await route.fulfill({ status: 200, json: {} });
+    });
+    // only the Refresh's read is held; the redraw after the merge reads at once
+    const readHeld = Promise.withResolvers<void>();
+    const readSent = Promise.withResolvers<void>();
+    let reads = 0;
+    await page.route("**/runs/two/pull-requests/alpha", async (route) => {
+      reads += 1;
+      if (reads > 1) return route.continue();
+      const response = await route.fetch();
+      readSent.resolve();
+      await readHeld.promise;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    try {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await merge.click();
+      await mergeSent.promise;
+      await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+      await readSent.promise;
+
+      mergeHeld.resolve();
+      await page.locator(".pr-outcome", { hasText: "Queued to merge" }).waitFor({ timeout: 5000 });
+      readHeld.resolve();
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(1);
+      expect(await page.locator(".repo-pick").inputValue()).toBe("alpha");
+      expect(reads).toBe(2);
+    } finally {
+      mergeHeld.resolve();
+      readHeld.resolve();
+      await page.unroute("**/runs/two/pull-requests/alpha/merge");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+    }
+  }, 30000);
+
+  test("SC7: picking beta while alpha's redraw after a queued merge still reads its threads leaves beta's card without the queued line", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    await merge.waitFor();
+
+    await page.route("**/runs/two/pull-requests/alpha/merge", (route) =>
+      route.fulfill({ status: 200, json: {} }),
+    );
+    // alpha is redrawn with its checkout gone: a late threads read for drawn diffs throws once
+    // beta's pick cleans them up, and that throw would end the merge before its last check
+    await page.route("**/runs/two/pull-requests/alpha", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), checkout: false } });
+    });
+    // the redraw draws alpha's card, then waits on its threads
+    const threadsHeld = Promise.withResolvers<void>();
+    const threadsSent = Promise.withResolvers<void>();
+    let answered: Promise<void> = Promise.resolve();
+    await page.route("**/runs/two/pull-requests/alpha/threads", async (route) => {
+      const response = await route.fetch();
+      threadsSent.resolve();
+      answered = threadsHeld.promise.then(() => route.fulfill({ response }).catch(() => {}));
+      await answered;
+    });
+    try {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await merge.click();
+      await threadsSent.promise;
+      await page.locator(".pr-diffs .empty", { hasText: "checkout of alpha is gone" }).waitFor();
+      await page.locator(".repo-pick").selectOption("beta");
+      await diffBox("web/page.css").waitFor();
+
+      threadsHeld.resolve();
+      await answered;
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await page.locator(".repo-pick").inputValue()).toBe("beta");
+      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(0);
+    } finally {
+      threadsHeld.resolve();
+      await page.unroute("**/runs/two/pull-requests/alpha/merge");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+      await page.unroute("**/runs/two/pull-requests/alpha/threads");
+    }
+  }, 30000);
 });
 
 // gh as the PR tab's posts reach it: a bun script that logs each call (and the body file it names)
@@ -5636,6 +5773,16 @@ const say = (value) => { process.stdout.write(JSON.stringify(value)); process.ex
 const save = () => fs.writeFileSync(dir + "/state.json", JSON.stringify(state));
 const who = { author: { login: "pat" }, authorAssociation: "MEMBER" };
 const url = state.pr.url;
+if (args[0] === "pr" && args[1] === "merge") {
+  if (state.merge === "refuse") {
+    process.stderr.write("Pull request is not mergeable: the base branch policy prohibits the merge.");
+    process.exit(1);
+  }
+  if (state.merge !== "queue") state.pr.state = "MERGED";
+  save();
+  process.exit(0);
+}
+if (args.includes("statusCheckRollup")) say({ statusCheckRollup: state.checks });
 if (args[0] === "pr") {
   if (!args.includes("comments,reviews")) say(state.pr);
   say({ comments: state.comments.map((c) => ({ ...who, ...c, url: url + "#" + c.id })), reviews: [] });
@@ -5718,6 +5865,9 @@ describe("posting on the PR tab in a browser", () => {
   const seedGitHub = (
     threads: readonly ShimThread[] = [],
     comments: readonly { id: string; body: string }[] = [],
+    checks: readonly object[] = [],
+    // pr's fields over PR 7's; merge "queue" leaves it open as a merge queue does, "refuse" fails
+    { pr = {}, merge = "merge" }: { pr?: object; merge?: "merge" | "queue" | "refuse" } = {},
   ): void => {
     const at = new Date(Date.now() - 3_600_000).toISOString();
     const state = {
@@ -5733,6 +5883,7 @@ describe("posting on the PR tab in a browser", () => {
         isDraft: false,
         isCrossRepository: false,
         author: { login: "ann" },
+        ...pr,
       },
       threads: threads.map((t) => ({
         id: t.id,
@@ -5754,6 +5905,8 @@ describe("posting on the PR tab in a browser", () => {
         ],
       })),
       comments: comments.map((c) => ({ ...c, createdAt: at })),
+      checks,
+      merge,
       next: 1000,
     };
     writeFileSync(join(shim, "state.json"), JSON.stringify(state));
@@ -6452,4 +6605,133 @@ describe("posting on the PR tab in a browser", () => {
       await outdated.locator(".card.thread.agent", { hasText: "Who owns this?" }).count(),
     ).toBe(0);
   }, 60000);
+
+  test("the PR tab lists each CI check with a link to its run, and Squash and merge merges as the person once they confirm, pinned to the head shown", async () => {
+    const run = (name: string, conclusion: string, job: number) => ({
+      __typename: "CheckRun",
+      name,
+      workflowName: "CI",
+      status: "COMPLETED",
+      conclusion,
+      detailsUrl: `https://github.com/o/alpha/actions/runs/1/job/${job}`,
+    });
+    seedGitHub([], [], [run("test", "FAILURE", 2), run("lint", "SUCCESS", 3)]);
+    await openTab();
+    const status = page.locator(".pr-status");
+    const checks = status.locator(".pr-checks li");
+    await checks.first().waitFor();
+
+    expect(await status.locator(".pr-checks-sum").textContent()).toBe("1 failed · 1 passed");
+    expect(await checks.allTextContents()).toEqual(["✕CI / testDetails", "✓CI / lintDetails"]);
+    const details = checks.first().locator("a");
+    expect(await details.getAttribute("href")).toBe(
+      "https://github.com/o/alpha/actions/runs/1/job/2",
+    );
+    expect(await details.getAttribute("target")).toBe("_blank");
+    const merges = status.locator(".pr-merge button");
+    expect(await merges.allTextContents()).toEqual([
+      "Create a merge commit",
+      "Squash and merge",
+      "Rebase and merge",
+    ]);
+    const mergeCalls = () => shimCalls().filter((call) => call.args[1] === "merge");
+
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await merges.nth(1).click();
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(mergeCalls()).toEqual([]);
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await merges.nth(1).click();
+    await status.locator('.pr-state[data-state="merged"]').waitFor();
+    expect(await status.locator(".pr-state").textContent()).toBe("Merged");
+    expect(await status.locator(".pr-outcome").textContent()).toBe("Merged into main");
+    expect(await status.locator(".pr-merge").count()).toBe(0);
+    expect(mergeCalls().map((call) => [call.args, call.tokens])).toEqual([
+      [
+        ["pr", "merge", "--squash", "--match-head-commit", featSha, "--", PR_URL],
+        [PERSON_TOKEN, PERSON_TOKEN],
+      ],
+    ]);
+  }, 30000);
+
+  test("a merge GitHub queues says so on the PR tab, since the pull request stays open", async () => {
+    seedGitHub([], [], [], { merge: "queue" });
+    await openTab();
+    const status = page.locator(".pr-status");
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await status.locator(".pr-merge button").first().click();
+
+    await status.locator(".pr-outcome").waitFor();
+    expect(await status.locator(".pr-outcome").textContent()).toBe(
+      "Queued to merge into main: GitHub merges it once the merge queue's checks pass.",
+    );
+    expect(await status.locator(".pr-state").textContent()).toBe("Open");
+  }, 30000);
+
+  test("CI checks that cannot be fetched say so instead of reading for good", async () => {
+    seedGitHub();
+    await page.route("**/pull-requests/alpha/checks", (route) => route.abort());
+    try {
+      await openTab();
+      const sum = page.locator(".pr-checks-sum");
+      await sum.filter({ hasText: "could not be read" }).waitFor();
+      expect(await sum.textContent()).toStartWith("CI checks could not be read: ");
+    } finally {
+      await page.unroute("**/pull-requests/alpha/checks");
+    }
+  }, 30000);
+
+  test.each([
+    ["a closed", { state: "CLOSED" }],
+    ["a closed draft", { state: "CLOSED", isDraft: true }],
+  ])(
+    "%s pull request is badged Closed, says it closed without merging, and has no merge buttons",
+    async (_label, pr) => {
+      seedGitHub([], [], [], { pr });
+      await openTab();
+      const status = page.locator(".pr-status");
+      await status.waitFor();
+
+      expect(await status.locator(".pr-state").getAttribute("data-state")).toBe("closed");
+      expect(await status.locator(".pr-state").textContent()).toBe("Closed");
+      expect(await status.locator(".pr-outcome").textContent()).toBe("Closed without merging");
+      expect(await status.locator(".pr-merge").count()).toBe(0);
+    },
+    30000,
+  );
+
+  test("an open draft pull request is badged Draft and says it cannot be merged until it is ready", async () => {
+    seedGitHub([], [], [], { pr: { isDraft: true } });
+    await openTab();
+    const status = page.locator(".pr-status");
+    await status.waitFor();
+
+    expect(await status.locator(".pr-state").getAttribute("data-state")).toBe("draft");
+    expect(await status.locator(".pr-state").textContent()).toBe("Draft");
+    expect(await status.locator("p.hint").textContent()).toBe(
+      "A draft pull request cannot be merged until it is ready for review.",
+    );
+    expect(await status.locator(".pr-merge").count()).toBe(0);
+  }, 30000);
+
+  test("a merge GitHub refuses shows GitHub's words under the buttons and gives the button back", async () => {
+    seedGitHub([], [], [], { merge: "refuse" });
+    await openTab();
+    const status = page.locator(".pr-status");
+    const rebase = status.locator(".pr-merge button").nth(2);
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await rebase.click();
+
+    const alert = status.locator('[role="alert"]');
+    await alert.filter({ hasText: "base branch policy" }).waitFor();
+    expect(await alert.textContent()).toContain(
+      "Pull request is not mergeable: the base branch policy prohibits the merge.",
+    );
+    expect(await rebase.isEnabled()).toBe(true);
+    expect(await rebase.textContent()).toBe("Rebase and merge");
+    expect(await status.locator(".pr-state").textContent()).toBe("Open");
+  }, 30000);
 });

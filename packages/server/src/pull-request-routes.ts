@@ -12,7 +12,7 @@ import type {
   PullRequest,
   Result,
 } from "@yok/sdk";
-import { emitRunEvent, NewThreadSchema } from "@yok/sdk";
+import { emitRunEvent, MergeMethodSchema, NewThreadSchema } from "@yok/sdk";
 import {
   appendRunEvent,
   type Comment,
@@ -451,6 +451,11 @@ export const logGitHubComments = async (
 const PostSchema = z.strictObject({ body: z.string().trim().min(1) });
 const ThreadPostSchema = NewThreadSchema.extend({ snippet: z.string() });
 const ResolveSchema = z.strictObject({ resolved: z.boolean() });
+// head is the commit the page showed, so a push after it stops the merge
+const MergeSchema = z.strictObject({
+  method: MergeMethodSchema,
+  head: z.string().regex(/^[0-9a-f]{40}$/),
+});
 const GITHUB_COMMENT_ID = /^\d+$/;
 
 // Who a post goes out as: env is laid over the server's own, and is absent for its gh login.
@@ -576,6 +581,26 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       if (!files.some((f) => atCommit(f) === path)) return c.text("not found", 404);
       const shown = await deps.gitExec("git", ["show", `${commit}:${path}`], found.entry.folder);
       return shown.code === 0 ? c.text(shown.stdout) : c.text("not found", 404);
+    })
+    .get("/runs/:id/pull-requests/:repo/checks", async (c) => {
+      const found = await findPullRequest(c, deps);
+      if (found instanceof Response) return found;
+      return c.json({ checks: unwrap(await found.host.checks(found.entry.url)) });
+    })
+    .post("/runs/:id/pull-requests/:repo/merge", async (c) => {
+      const target = await openPostTarget(c, deps);
+      if (target instanceof Response) return target;
+      const parsed = MergeSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.text("invalid merge", 400);
+      const { method, head } = parsed.data;
+      unwrap(await target.host.merge(target.place.url, method, head));
+      const { place, userId } = target;
+      await logEvent(deps, target.page, {
+        type: "forge.pull-request.merge-accepted",
+        source: "viewer",
+        payload: { ...place, method, head, ...(userId === undefined ? {} : { userId }) },
+      });
+      return c.json({});
     })
     .get("/runs/:id/pull-requests/:repo/threads", async (c) => {
       const found = await findPullRequest(c, deps);

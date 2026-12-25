@@ -62,6 +62,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "LogLevelSchema",
   "McpServerSchema",
   "McpServersSchema",
+  "MergeMethodSchema",
   "ModelAppliedEvent",
   "ModelRequestedEvent",
   "NOTIFIER_SUBSCRIBER",
