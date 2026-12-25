@@ -37,7 +37,7 @@ If anything is wrong, the agent is told what, and tries again. After three refus
 
 A verifier is a small script that checks something the agent might get wrong or make up. For example, yok's own `qa` step has one that refuses a report which skips a screen from the design.
 
-Add one to [your own step](./create-a-workflow.md#add-your-own-step), in its `SKILL.md`:
+Add one to [your own step](./add-a-stage.md), in its `SKILL.md`:
 
 ```yaml
 verifiers:

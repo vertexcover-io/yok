@@ -131,46 +131,7 @@ Change `commit` to `dependsOn: [until-green]`. Inside a loop, `inputs` means the
 
 ## Add your own step
 
-When you want to reuse a prompt, or check its result, make it a stage: a folder with a `SKILL.md`. For example, `yok/stages/release-note/SKILL.md`:
-
-```markdown
----
-name: release-note
-description: Writes a one-paragraph release note for the change in this run.
-mode: inline
-allowed-tools: [Bash, Read, Write]
-tier: fast
-produces:
-  - artifact: release-note
-protocols: []
-scopes: []
----
-
-# Release note
-
-The input is `{ "workspace": WORKSPACE, "task": TASK }`.
-
-1. Read the diff in `workspace.repos[0].worktreeDir`.
-2. Write one paragraph, for customers, to `.yok/RUN_NAME/artifacts/release-note.md`, where
-   `RUN_NAME` is the run's name.
-3. Finish the node with
-   `--artifact '{"type":"release-note","name":"release-note","path":"artifacts/release-note.md"}'`
-   and reply with one line saying what the note covers.
-```
-
-`name` must match the folder's name. Use it by its path from the repository root:
-
-```yaml
-  - id: release-note
-    type: agent
-    stage: yok/stages/release-note
-    dependsOn: [commit]
-    input:
-      workspace: "{{ nodes.create-workspace.output }}"
-      task: "{{ inputs.prompt }}"
-```
-
-yok can write one for you: `yok run skill --prompt "Write release notes for a change" --input yok=true`.
+To reuse a prompt, or have yok check its result, [make it a stage](./add-a-stage.md).
 
 ## Next
 

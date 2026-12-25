@@ -33,7 +33,7 @@ packages:
 | [`environments`](#environments) | how to start your app, so yok can test it |
 | `workflowPath` | the folder of [your own workflows](./create-a-workflow.md) |
 | [`extensions`](./extend.md) | your changes to yok's steps |
-| [`subscribers`](./extend.md#run-your-own-code-when-something-happens) | your code, run when something happens |
+| [`subscribers`](./subscribers.md) | your code, run when something happens |
 | [`agents`](#models-and-tiers) | which models to use |
 | [`policies`](#policies) | rules for every run |
 | [`gitHost`](#git-host) | `github` (the default) or `bitbucket` |

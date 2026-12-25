@@ -33,6 +33,6 @@ Turning questions off is a *policy*: a rule for a whole run. There are two.
 | Policy | Default | What it controls |
 |---|---|---|
 | `interaction` | on | may the agent ask you things? |
-| `learning` | on | may yok suggest [learnings](./add-learnings.md)? |
+| `learning` | on | may yok suggest [learnings](./project-rules.md#learnings)? |
 
 Set one for every run in the [config file](./config-file.md#policies), for one workflow in its own `policies`, or for one run with `--interaction false`. The command wins over the workflow, and the workflow over the config.

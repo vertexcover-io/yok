@@ -94,4 +94,4 @@ yok run task --prompt "…"
 
 ## Stop it happening again
 
-If the agent would make the same mistake next time, [save a learning](./add-learnings.md).
+If the agent would make the same mistake next time, [save a learning](./project-rules.md#learnings).

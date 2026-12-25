@@ -1,0 +1,80 @@
+# Add your own stage
+
+A stage is a step of a workflow, written once and used anywhere. It is a folder with a `SKILL.md`: instructions for the agent, plus a few lines that tell yok what the step takes and makes.
+
+**A prompt or a stage?** For a one-off step, write a `prompt` in the [workflow](./create-a-workflow.md). Make it a stage when you want to use it twice, or want yok to check its work.
+
+## Let yok write it
+
+```sh
+yok run skill --prompt "Write release notes for a change" --input yok=true
+```
+
+yok plans the stage with you, writes it and checks it.
+
+## Or write it yourself
+
+**1.** Create `yok/stages/release-note/SKILL.md`:
+
+```markdown
+---
+name: release-note
+description: Writes a one-paragraph release note for the change in this run.
+mode: inline
+allowed-tools: [Bash, Read, Write]
+tier: fast
+produces:
+  - artifact: release-note
+protocols: []
+scopes: []
+---
+
+# Release note
+
+The input is `{ "workspace": WORKSPACE, "task": TASK }`.
+
+1. Read the diff in `workspace.repos[0].worktreeDir`.
+2. Write one paragraph, for customers, to `.yok/RUN_NAME/artifacts/release-note.md`, where
+   `RUN_NAME` is the run's name.
+3. Finish the node with
+   `--artifact '{"type":"release-note","name":"release-note","path":"artifacts/release-note.md"}'`
+   and reply with one line saying what the note covers.
+```
+
+**2.** Use it in a workflow, by its path from the repository root:
+
+```yaml
+  - id: release-note
+    type: agent
+    stage: yok/stages/release-note
+    dependsOn: [commit]
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+      task: "{{ inputs.prompt }}"
+```
+
+**3.** Check it with `yok verify YOUR_WORKFLOW`.
+
+## What goes at the top
+
+| Key | What it does |
+|---|---|
+| `name` | must match the folder's name. Required. |
+| `description` | one line on what it does. Required. |
+| `mode` | `inline`: in the main conversation. `subagent`: in a helper with its own memory. Required. |
+| `allowed-tools` | the tools it needs. Required. |
+| `protocols`, `scopes` | required, but not used yet. Write `[]`. |
+| `tier` | the kind of model it needs, `fast` or `deep` |
+| `produces`, `consumes` | the [documents](./artifacts-and-verifiers.md) it makes and needs |
+| `verifiers` | [checks](./artifacts-and-verifiers.md#verifiers) on its result |
+| `variables` | settings a workflow can pass in |
+| `references` | extra files the agent opens only when needed |
+| `requires` | tools the machine must have. `yok doctor` checks them. |
+
+## Good instructions
+
+- **Number the steps,** and say what each one makes.
+- **Say what the input is,** and exactly what to reply at the end.
+- **Say what not to do,** where a careful person might still go wrong.
+
+To make a step wait for a person's approval, copy parts 3 to 5 of [this example](./non-coding-work.md).
