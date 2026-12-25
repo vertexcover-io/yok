@@ -1,37 +1,20 @@
 import { afterAll, afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, join } from "node:path";
+import * as sdk from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
-import {
-  assetName,
-  checksumFor,
-  githubToken,
-  managedUpdate,
-  pickRelease,
-  removeInstall,
-  runUpdate,
-  updateYok,
-} from "./install.ts";
-import {
-  installAll,
-  installedBy,
-  installPlugins,
-  updateAgents,
-  writeRemoteShortcut,
-} from "./plugin.ts";
+import { updateYok } from "./install.ts";
+import { installAll, installPlugins, updateAgents } from "./plugin.ts";
 
 const dirs: string[] = [];
 const temp = (prefix: string): string => {
@@ -43,273 +26,20 @@ afterAll(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const release = (tag: string, assets: readonly string[], extra: Record<string, boolean> = {}) => ({
-  tag_name: tag,
-  draft: false,
-  prerelease: false,
-  assets: assets.map((name) => ({ name, url: `https://api.example/assets/${name}` })),
-  ...extra,
-});
-
-const ALL = ["yok-darwin-arm64", "yok-darwin-x64", "yok-linux-x64", "yok-linux-arm64"];
-
-describe("release lookup", () => {
-  test("SC134: picks the newest non-draft release carrying the asset, pre-releases only when asked", () => {
-    const releases = [
-      release("v0.0.4", ALL, { draft: true }),
-      release("v0.0.3-rc.1", ALL, { prerelease: true }),
-      release(
-        "v0.0.2",
-        ALL.filter((name) => name !== "yok-linux-arm64"),
-      ),
-      release("v0.0.1", ALL),
-    ];
-    expect(pickRelease(releases, "yok-darwin-arm64", false)).toBe("v0.0.2");
-    expect(pickRelease(releases, "yok-linux-arm64", false)).toBe("v0.0.1");
-    expect(pickRelease(releases, "yok-darwin-arm64", true)).toBe("v0.0.3-rc.1");
-    expect(pickRelease(releases, "yok-sunos-sparc", true)).toBeNull();
-  });
-
-  test("SC135: finds yok-linux-x64's hash by whole name, not yok-linux-x64-baseline's", () => {
-    const text = "aaa  yok-linux-x64-baseline\nbbb  yok-linux-x64\n";
-    expect(checksumFor(text, "yok-linux-x64")).toBe("bbb");
-    expect(checksumFor(text, "yok-darwin-arm64")).toBeNull();
-  });
-
-  test("SC136: names the four builds and throws for win32-x64", () => {
-    const pairs = [
-      ["darwin", "arm64"],
-      ["darwin", "x64"],
-      ["linux", "arm64"],
-      ["linux", "x64"],
-    ] as const;
-    expect(pairs.map(([os, cpu]) => assetName(os, cpu))).toEqual([
-      "yok-darwin-arm64",
-      "yok-darwin-x64",
-      "yok-linux-arm64",
-      "yok-linux-x64",
-    ]);
-    expect(() => assetName("win32", "x64")).toThrow("no yok build for win32-x64");
-  });
-});
-
-const ASSET = assetName(process.platform, process.arch);
-
 // A stand-in yok: logs "VERSION ARGS" and exits with `code`.
 const fakeYok = (version: string, log: string, code = 0): string =>
   `#!/bin/sh\necho "${version} $*" >> "${log}"\nexit ${code}\n`;
 
-const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
-
-const servers: { stop: () => void }[] = [];
 afterEach(() => {
   mock.restore();
-  for (const server of servers.splice(0)) server.stop();
 });
 
 const useEnv = (env: Readonly<Record<string, string>>): void => {
   spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
 };
 
-type Published = Readonly<{ tag: string; script: string; checksum?: string }>;
-
-const TOKEN = "t0k";
-
-// An API that checks the token: the release list and each asset answer 404 without it, and an
-// asset redirects to storage that must not receive it, as GitHub's does.
-const serveReleases = (published: Published) => {
-  const stored: Record<string, string> = {
-    [`/storage/${ASSET}`]: published.script,
-    "/storage/checksums.txt": `${published.checksum ?? sha256(published.script)}  ${ASSET}\n`,
-  };
-  const tokensAtStorage: (string | null)[] = [];
-  const server = Bun.serve({
-    port: 0,
-    fetch: (request) => {
-      const { origin, pathname: path } = new URL(request.url);
-      if (path.startsWith("/storage/")) {
-        tokensAtStorage.push(request.headers.get("authorization"));
-        const body = stored[path];
-        return body === undefined ? new Response("", { status: 404 }) : new Response(body);
-      }
-      if (request.headers.get("authorization") !== `Bearer ${TOKEN}`) {
-        return new Response("", { status: 404 });
-      }
-      if (path === "/releases") {
-        const assets = [ASSET, "checksums.txt"].map((name) => ({
-          name,
-          url: `${origin}/assets/${name}`,
-        }));
-        return Response.json([{ ...release(published.tag, []), assets }]);
-      }
-      const name = path.replace("/assets/", "");
-      if (request.headers.get("accept") !== "application/octet-stream") {
-        return Response.json({ name });
-      }
-      return Response.redirect(`${origin}/storage/${name}`, 302);
-    },
-  });
-  servers.push(server);
-  return { target: { releasesUrl: `${server.url}releases`, token: TOKEN }, tokensAtStorage };
-};
-
-const installed = (log: string) => {
-  const execPath = join(temp("yok-update-"), "yok");
-  writeFileSync(execPath, fakeYok("0.0.1", log));
-  chmodSync(execPath, 0o755);
-  return execPath;
-};
-
 const logLines = (log: string): readonly string[] =>
   existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-
-describe("runUpdate", () => {
-  test("SC146: swaps in v0.0.2 and returns the exit code of its plugin install, with the binary ready even when that install fails", async () => {
-    const log = join(temp("yok-log-"), "log");
-    const execPath = installed(log);
-    const script = fakeYok("0.0.2", log, 3);
-    const { target, tokensAtStorage } = serveReleases({ tag: "v0.0.2", script });
-
-    const { code, binaryReady } = await runUpdate(
-      { ...target, execPath, version: "0.0.1" },
-      ["claude"],
-      false,
-    );
-
-    expect(readFileSync(execPath, "utf8")).toBe(script);
-    expect(tokensAtStorage).toEqual([null, null]);
-    expect(existsSync(`${execPath}.new`)).toBe(false);
-    expect(logLines(log)).toEqual(["0.0.2 plugin install --agent claude"]);
-    expect(code).toBe(3);
-    expect(binaryReady).toBe(true);
-  });
-
-  test("SC148: the swap writes no shortcut itself; the new binary's plugin install does that", async () => {
-    const log = join(temp("yok-log-"), "log");
-    const execPath = installed(log);
-    const { target } = serveReleases({ tag: "v0.0.2", script: fakeYok("0.0.2", log) });
-
-    await runUpdate({ ...target, execPath, version: "0.0.1" }, ["claude"], false);
-
-    expect(existsSync(join(dirname(execPath), "yok-remote"))).toBe(false);
-    expect(logLines(log)).toEqual(["0.0.2 plugin install --agent claude"]);
-  });
-
-  test("SC147: keeps the 0.0.1 binary and runs no plugin install when the checksum is wrong", async () => {
-    const log = join(temp("yok-log-"), "log");
-    const execPath = installed(log);
-    const before = readFileSync(execPath, "utf8");
-    const { target } = serveReleases({
-      tag: "v0.0.2",
-      script: fakeYok("0.0.2", log),
-      checksum: "0".repeat(64),
-    });
-    const errors = spyOn(console, "error").mockImplementation(() => undefined);
-
-    const { code, binaryReady } = await runUpdate(
-      { ...target, execPath, version: "0.0.1" },
-      ["claude"],
-      false,
-    );
-
-    const printed = errors.mock.calls.flat();
-    errors.mockRestore();
-    expect(readFileSync(execPath, "utf8")).toBe(before);
-    expect(existsSync(`${execPath}.new`)).toBe(false);
-    expect(printed).toContain(`checksum mismatch for ${ASSET}; the installed yok is unchanged`);
-    expect(code).toBe(1);
-    expect(binaryReady).toBe(false);
-    expect(logLines(log)).toEqual([]);
-  });
-
-  test("SC148: on the newest release keeps the binary and still runs its plugin install", async () => {
-    const log = join(temp("yok-log-"), "log");
-    const execPath = installed(log);
-    const before = readFileSync(execPath, "utf8");
-    const { target } = serveReleases({ tag: "v0.0.1", script: before });
-    const lines = spyOn(console, "log").mockImplementation(() => undefined);
-
-    const { code, binaryReady } = await runUpdate(
-      { ...target, execPath, version: "0.0.1" },
-      ["claude"],
-      false,
-    );
-
-    const printed = lines.mock.calls.flat();
-    lines.mockRestore();
-    expect(code).toBe(0);
-    expect(binaryReady).toBe(true);
-    expect(readFileSync(execPath, "utf8")).toBe(before);
-    expect(printed).toContain("yok 0.0.1 is up to date: the newest release is v0.0.1");
-    expect(logLines(log)).toEqual(["0.0.1 plugin install --agent claude"]);
-  });
-
-  test("on a pre-release newer than the newest stable release keeps the binary", async () => {
-    const log = join(temp("yok-log-"), "log");
-    const execPath = installed(log);
-    const before = readFileSync(execPath, "utf8");
-    const { target } = serveReleases({ tag: "v0.0.1", script: fakeYok("0.0.1-old", log) });
-    const lines = spyOn(console, "log").mockImplementation(() => undefined);
-
-    const { code, binaryReady } = await runUpdate(
-      { ...target, execPath, version: "0.0.2-rc.1" },
-      ["claude"],
-      false,
-    );
-
-    const printed = lines.mock.calls.flat();
-    lines.mockRestore();
-    expect(code).toBe(0);
-    expect(binaryReady).toBe(true);
-    expect(readFileSync(execPath, "utf8")).toBe(before);
-    expect(printed).toContain("yok 0.0.2-rc.1 is up to date: the newest release is v0.0.1");
-  });
-
-  test("when GitHub answers 404 to the release list, says how to log in and leaves the binary", async () => {
-    const log = join(temp("yok-log-"), "log");
-    const execPath = installed(log);
-    const before = readFileSync(execPath, "utf8");
-    const { target } = serveReleases({ tag: "v0.0.2", script: fakeYok("0.0.2", log) });
-    const errors = spyOn(console, "error").mockImplementation(() => undefined);
-
-    const { code, binaryReady } = await runUpdate(
-      { ...target, token: null, execPath, version: "0.0.1" },
-      ["claude"],
-      false,
-    );
-
-    const printed = errors.mock.calls.flat().join("\n");
-    errors.mockRestore();
-    expect(code).toBe(1);
-    expect(binaryReady).toBe(false);
-    expect(printed).toContain("could not list releases: HTTP 404");
-    expect(printed).toContain("gh auth login");
-    expect(readFileSync(execPath, "utf8")).toBe(before);
-    expect(logLines(log)).toEqual([]);
-  });
-
-  test("SC643: hands the named agents to the new binary's plugin install, and no --agent when none was named", async () => {
-    const log = join(temp("yok-log-"), "log");
-    const execPath = installed(log);
-    const { target } = serveReleases({ tag: "v0.0.2", script: fakeYok("0.0.2", log) });
-    const lines = spyOn(console, "log").mockImplementation(() => undefined);
-
-    const named = await runUpdate(
-      { ...target, execPath, version: "0.0.1" },
-      ["claude", "codex"],
-      false,
-    );
-    const bare = await runUpdate({ ...target, execPath, version: "0.0.1" }, undefined, false);
-
-    lines.mockRestore();
-    expect(named.code).toBe(0);
-    expect(bare.code).toBe(0);
-    expect(logLines(log)).toEqual([
-      "0.0.2 plugin install --agent claude --agent codex",
-      "0.0.2 plugin install",
-    ]);
-  });
-});
 
 // A directory holding an executable stub for each of `names`.
 const binDir = (names: readonly string[]): string => {
@@ -356,86 +86,73 @@ describe("updateAgents", () => {
 });
 
 describe("updateYok", () => {
-  test("without --agent and with only claude on PATH, the new binary's plugin install gets no --agent and picks the agents itself", async () => {
+  // npm on PATH that logs its call and leaves a newer yok at execPath, as `npm install -g` does.
+  const npmInstall = (npmCode = 0) => {
     const log = join(temp("yok-log-"), "log");
-    const execPath = installed(log);
-    const { target } = serveReleases({ tag: "v0.0.2", script: fakeYok("0.0.2", log) });
-    const lines = spyOn(console, "log").mockImplementation(() => undefined);
-    useEnv({ PATH: binDir(["claude"]), GH_TOKEN: TOKEN });
+    const execPath = join(temp("yok-npm-"), "yok");
+    writeFileSync(execPath, fakeYok("0.0.1", log));
+    chmodSync(execPath, 0o755);
+    const next = join(temp("yok-next-"), "yok");
+    writeFileSync(next, fakeYok("0.0.2", log));
+    const bin = binDir(["claude"]);
+    const replace = npmCode === 0 ? `cat "${next}" > "${execPath}"\n` : "";
+    const npm = `#!/bin/sh\necho "npm $*" >> "${log}"\n${replace}exit ${npmCode}\n`;
+    writeFileSync(join(bin, "npm"), npm);
+    chmodSync(join(bin, "npm"), 0o755);
+    useEnv({ PATH: bin });
+    spyOn(sdk, "spawnInteractive").mockImplementation(async (command, args) => {
+      const path = [bin, process.env.PATH].join(delimiter);
+      return spawnSync(command, [...args], { env: { ...process.env, PATH: path } }).status ?? 1;
+    });
+    return { log, execPath };
+  };
 
-    const { code, binaryReady } = await updateYok(
-      {
-        agent: undefined,
-        preRelease: false,
-        target: { releasesUrl: target.releasesUrl, execPath, version: "0.0.1" },
-      },
-      true,
-    );
+  test.each([
+    ["the latest release", false, "latest"],
+    ["the next release with --pre-release", true, "next"],
+  ] as const)(
+    "installs %s from npm, then has the new binary install the plugin",
+    async (_label, preRelease, tag) => {
+      const { log, execPath } = npmInstall();
 
-    lines.mockRestore();
-    expect(code).toBe(0);
-    expect(binaryReady).toBe(true);
-    expect(logLines(log)).toEqual(["0.0.2 plugin install"]);
+      const outcome = await updateYok({ agent: undefined, preRelease, execPath }, true);
+
+      expect(outcome).toEqual({ code: 0, binaryReady: true });
+      expect(logLines(log)).toEqual([
+        `npm install -g @vertexcover/yok@${tag}`,
+        "0.0.2 plugin install",
+      ]);
+    },
+  );
+
+  test("hands the agents named with --agent to the new binary's plugin install", async () => {
+    const { log, execPath } = npmInstall();
+
+    await updateYok({ agent: ["claude", "codex"], preRelease: false, execPath }, true);
+
+    expect(logLines(log).at(-1)).toBe("0.0.2 plugin install --agent claude --agent codex");
   });
 
-  test("a Homebrew install with neither gh on PATH nor a token runs brew upgrade, then the upgraded binary's plugin install", async () => {
-    const log = join(temp("yok-log-"), "log");
-    const prefix = temp("yok-brew-");
-    const execPath = join(prefix, "Cellar/yok/0.0.1/bin/yok");
-    const upgraded = join(prefix, "opt/yok/bin/yok");
-    for (const [path, script] of [
-      [execPath, fakeYok("0.0.1", log)],
-      [upgraded, fakeYok("0.0.2", log)],
-      [join(prefix, "bin/brew"), `#!/bin/sh\necho "brew $*" >> "${log}"\n`],
-    ] as const) {
-      mkdirSync(join(path, ".."), { recursive: true });
-      writeFileSync(path, script);
-      chmodSync(path, 0o755);
-    }
-    useEnv({ PATH: [join(prefix, "bin"), binDir(["claude"])].join(delimiter) });
-
-    // Nothing listens on port 1, so a release download would fail instead of reaching brew.
-    const { code, binaryReady } = await updateYok(
-      {
-        agent: undefined,
-        preRelease: false,
-        target: { releasesUrl: "http://127.0.0.1:1/releases", execPath, version: "0.0.1" },
-      },
-      true,
-    );
-
-    expect(code).toBe(0);
-    expect(binaryReady).toBe(true);
-    expect(logLines(log)).toEqual(["brew upgrade yok", "0.0.2 plugin install"]);
-  });
-
-  test("without --agent and with an empty PATH, exits 1 naming --agent and downloads nothing", async () => {
-    const log = join(temp("yok-log-"), "log");
-    const execPath = installed(log);
-    const before = readFileSync(execPath, "utf8");
+  test("with npm failing, returns 1, says so, and runs no plugin install", async () => {
+    const { log, execPath } = npmInstall(7);
     const errors = spyOn(console, "error").mockImplementation(() => undefined);
+
+    const outcome = await updateYok({ agent: undefined, preRelease: false, execPath }, true);
+
+    expect(outcome).toEqual({ code: 1, binaryReady: false });
+    expect(errors.mock.calls.flat().join("\n")).toContain("exited with 7");
+    expect(logLines(log)).toEqual(["npm install -g @vertexcover/yok@latest"]);
+  });
+
+  test("without --agent and with no agent on PATH, exits 1 naming --agent and never runs npm", async () => {
+    const { log, execPath } = npmInstall();
     useEnv({ PATH: binDir([]) });
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
 
-    // Nothing listens on port 1, so any fetch would throw instead of returning.
-    const { code, binaryReady } = await updateYok(
-      {
-        agent: undefined,
-        preRelease: false,
-        target: {
-          releasesUrl: "http://127.0.0.1:1/releases",
-          execPath,
-          version: "0.0.1",
-        },
-      },
-      true,
-    );
+    const outcome = await updateYok({ agent: undefined, preRelease: false, execPath }, true);
 
-    const printed = errors.mock.calls.flat().join("\n");
-    errors.mockRestore();
-    expect(code).toBe(1);
-    expect(binaryReady).toBe(false);
-    expect(printed).toContain("--agent");
-    expect(readFileSync(execPath, "utf8")).toBe(before);
+    expect(outcome).toEqual({ code: 1, binaryReady: false });
+    expect(errors.mock.calls.flat().join("\n")).toContain("--agent");
     expect(logLines(log)).toEqual([]);
   });
 });
@@ -669,155 +386,6 @@ describe("installPlugins and Claude's first-run dialogs", () => {
       expect(logLines(log)).toContain("claude plugin list --json");
     } finally {
       errors.mockRestore();
-    }
-  });
-});
-
-const INSTALL_SH = join(import.meta.dir, "..", "..", "..", "install.sh");
-
-describe("removeInstall", () => {
-  test("deletes the yok home with its binary and the PATH line install.sh added, keeping the rest of the rc file", async () => {
-    const root = temp("yok-uninstall-");
-    const home = join(root, ".yok");
-    mkdirSync(join(home, "bin"), { recursive: true });
-    const execPath = join(home, "bin", "yok");
-    writeFileSync(execPath, "binary");
-    writeFileSync(join(home, "yok.db"), "");
-    const pathLine = /^\s*line='(.*)'$/m.exec(readFileSync(INSTALL_SH, "utf8"))?.[1];
-    const rc = join(root, ".zshrc");
-    writeFileSync(rc, `alias ll='ls -l'\n\n${pathLine}\nexport EDITOR=vim\n`);
-    const missing = join(root, ".bashrc");
-
-    const done = await removeInstall({ execPath, installDir: home, rcFiles: [rc, missing] });
-
-    expect(pathLine).toContain(".yok/bin");
-    expect(existsSync(home)).toBe(false);
-    expect(readFileSync(rc, "utf8")).toBe("alias ll='ls -l'\nexport EDITOR=vim\n");
-    expect(existsSync(missing)).toBe(false);
-    expect(done).toEqual([`removed ${home}`, `removed the yok PATH line from ${rc}`]);
-  });
-
-  test.each([
-    ["inside the yok home", (root: string) => join(root, ".yok", "bin"), false],
-    ["in a folder outside the yok home", (root: string) => join(root, "bin"), true],
-  ] as const)(
-    "SC4017: with yok and yok-remote %s, both are gone along with the yok home",
-    async (_layout, binDir, listed) => {
-      const root = temp("yok-uninstall-");
-      const home = join(root, ".yok");
-      mkdirSync(home);
-      mkdirSync(binDir(root), { recursive: true });
-      const execPath = join(binDir(root), "yok");
-      const shortcut = join(binDir(root), "yok-remote");
-      writeFileSync(execPath, "binary");
-      writeFileSync(shortcut, "shortcut");
-
-      const done = await removeInstall({ execPath, installDir: home, rcFiles: [] });
-
-      expect(existsSync(execPath)).toBe(false);
-      expect(existsSync(shortcut)).toBe(false);
-      expect(existsSync(home)).toBe(false);
-      expect(done).toEqual([
-        ...(listed ? [`removed ${execPath}`, `removed ${shortcut}`] : []),
-        `removed ${home}`,
-      ]);
-    },
-  );
-});
-
-describe("writeRemoteShortcut", () => {
-  test("SC149: writes the installer's two-line yok-remote beside a curl-installed binary, mode 755, and nothing beside an npm or Homebrew one", async () => {
-    const dir = temp("yok-shortcut-");
-    const curl = join(dir, "yok");
-    writeFileSync(curl, "");
-
-    await writeRemoteShortcut(curl);
-
-    expect(readFileSync(join(dir, "yok-remote"), "utf8")).toBe(
-      '#!/bin/sh\nexec "$(dirname "$0")/yok" --remote "$@"\n',
-    );
-    expect(statSync(join(dir, "yok-remote")).mode & 0o777).toBe(0o755);
-
-    const npm = join(temp("yok-npm-"), "node_modules", "@vertexcover", "yok-linux-x64", "bin");
-    mkdirSync(npm, { recursive: true });
-    await writeRemoteShortcut(join(npm, "yok"));
-    expect(existsSync(join(npm, "yok-remote"))).toBe(false);
-  });
-});
-
-describe("installedBy", () => {
-  test("names Homebrew or npm when one of them put the binary in place, else nothing", () => {
-    expect(installedBy("/opt/homebrew/Cellar/yok/1.2.3/bin/yok")).toBe("homebrew");
-    expect(installedBy("/home/linuxbrew/.linuxbrew/Cellar/yok/1.2.3/bin/yok")).toBe("homebrew");
-    expect(installedBy("/usr/local/lib/node_modules/@vertexcover/yok-darwin-arm64/bin/yok")).toBe(
-      "npm",
-    );
-    expect(installedBy("/Users/me/.yok/bin/yok")).toBeNull();
-  });
-});
-
-describe("managedUpdate", () => {
-  const brewed = "/opt/homebrew/Cellar/yok/1.2.3/bin/yok";
-  const npmBinary = "/usr/local/lib/node_modules/@vertexcover/yok-darwin-arm64/bin/yok";
-
-  test.each([
-    [
-      "Homebrew upgrades its formula and runs the binary its opt link points at",
-      "homebrew",
-      brewed,
-      false,
-      {
-        ok: true,
-        value: { upgrade: ["brew", "upgrade", "yok"], binary: "/opt/homebrew/opt/yok/bin/yok" },
-      },
-    ],
-    [
-      "npm installs latest into the same path",
-      "npm",
-      npmBinary,
-      false,
-      {
-        ok: true,
-        value: {
-          upgrade: ["npm", "install", "-g", "@vertexcover/yok@latest"],
-          binary: npmBinary,
-        },
-      },
-    ],
-    [
-      "npm installs next for a pre-release into the same path",
-      "npm",
-      npmBinary,
-      true,
-      {
-        ok: true,
-        value: { upgrade: ["npm", "install", "-g", "@vertexcover/yok@next"], binary: npmBinary },
-      },
-    ],
-    [
-      "Homebrew refuses a pre-release, since it ships stable releases only",
-      "homebrew",
-      brewed,
-      true,
-      { ok: false, error: expect.stringContaining("stable releases only") },
-    ],
-  ] as const)("%s", (_label, manager, binary, prerelease, expected) => {
-    expect(managedUpdate(manager, binary, prerelease)).toEqual(expected);
-  });
-});
-
-describe("githubToken", () => {
-  test("takes GH_TOKEN, then GITHUB_TOKEN, then what gh prints, else none", () => {
-    const gh = (printed: string | null) => () => printed;
-    const cases = [
-      [{ GH_TOKEN: "a", GITHUB_TOKEN: "b" }, gh("c"), "a"],
-      [{ GH_TOKEN: "", GITHUB_TOKEN: "b" }, gh("c"), "b"],
-      [{ GH_TOKEN: "", GITHUB_TOKEN: "" }, gh("c\n"), "c"],
-      [{ GH_TOKEN: "", GITHUB_TOKEN: "" }, gh(null), null],
-    ] as const;
-    for (const [env, printed, expected] of cases) {
-      useEnv(env);
-      expect(githubToken(printed)).toBe(expected);
     }
   });
 });

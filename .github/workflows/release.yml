@@ -175,7 +175,7 @@ jobs:
           name: binaries
           path: dist
 
-      # An rc publishes as a pre-release; a stable tag takes GitHub's latest link, which install.sh reads.
+      # An rc publishes as a pre-release; a stable tag takes GitHub's latest link.
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -194,8 +194,7 @@ jobs:
           names=$(gh release view "$TAG" --json assets --jq '[.assets[].name] | sort | join(" ")')
           test "$names" = "checksums.txt yok-darwin-arm64 yok-darwin-x64 yok-linux-arm64 yok-linux-x64"
 
-      # install.sh with no variables downloads from releases/latest, so a stable tag must be the latest
-      # release and an rc must never be.
+      # A stable tag must be the latest release, and an rc must never be.
       - name: Check the release's latest and pre-release marks
         env:
           GH_TOKEN: ${{ github.token }}
@@ -256,34 +255,6 @@ jobs:
             fi
             npm publish "./npm/$name" $flags
           done
-
-  install-smoke:
-    needs: [cut, release]
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    env:
-      TAG: ${{ needs.cut.outputs.tag || github.ref_name }}
-      # install.sh downloads through gh, which needs a login; this run's token is that login.
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.cut.outputs.tag || github.ref_name }}
-
-      - run: YOK_VERSION="$TAG" sh install.sh
-
-      - run: test "$("$HOME/.yok/bin/yok" --version)" = "${TAG#v}"
-
-      # doctor exits 1 on a runner without tmux or an agent, so this checks only that it reports.
-      - run: '{ "$HOME/.yok/bin/yok" doctor --json || true; } | jq -e .'
-
-      # The README's plain curl | sh: with no variables set it must install this stable release.
-      - if: ${{ !contains(env.TAG, '-') }}
-        run: sh install.sh && test "$("$HOME/.yok/bin/yok" --version)" = "${TAG#v}"
 
   # Installs the published packages with the README's commands, on each kind of machine.
   npm-smoke:
