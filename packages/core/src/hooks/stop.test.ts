@@ -996,6 +996,21 @@ describe("offerLearn", () => {
     expect(await eventTypes(deps.storage)).toEqual(["learning.offered"]);
   });
 
+  test("SC2: a review push gets the offer when pr completed inside task.yaml's publish group", async () => {
+    const publish = {
+      ...nodeRun("publish", "completed"),
+      nodes: { pr: nodeRun("pr", "completed") },
+    };
+    const { deps } = await setUp({ publish, retro: nodeRun("retro", "running") }, "claude", {
+      policies: {
+        values: { interaction: true, learning: true },
+        sources: { interaction: "cli", learning: "cli" },
+      },
+    });
+    expect(await offer(reviewPush, deps)).toMatchObject({ kind: "continue" });
+    expect(await eventTypes(deps.storage)).toEqual(["learning.offered"]);
+  });
+
   const messageOf = (reply: Awaited<ReturnType<typeof offer>>) =>
     reply.kind === "continue" ? reply.message : "";
 
