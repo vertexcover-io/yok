@@ -3486,7 +3486,7 @@ describe("sessions tab in a browser", () => {
       timestamp: `2026-11-24T10:${String(lines % 60).padStart(2, "0")}:00.000Z`,
       msgType: "message",
       role: "agent",
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       sourceSchemaVersion: 1,
       ...over,
     };
@@ -4539,7 +4539,7 @@ describe("sessions tab in a browser", () => {
         ],
         {
           responses: [
-            { id: "call-1", agentId: "main", model: "claude-opus-5-5", tokens: tokens(42) },
+            { id: "call-1", agentId: "main", model: "claude-opus-5-6", tokens: tokens(42) },
             // a call no block points at, as a Codex record can be; it still counts
             { id: "call-2", agentId: "main", tokens: tokens(8) },
           ],

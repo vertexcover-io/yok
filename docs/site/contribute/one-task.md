@@ -284,10 +284,10 @@ Four nodes do something the others do not.
 The session is running on one model. So when `next` is about to hand out `design` and the session is on the fast model, it does not hand out the stage. It replies:
 
 ```json
-{ "kind": "model", "nodeId": "design", "model": "claude-opus-5-5", "effort": "high" }
+{ "kind": "model", "nodeId": "design", "model": "claude-opus-5-6", "effort": "high" }
 ```
 
-The skill tells the agent to log `⇄ design: claude-opus-5-5` and end its turn with no other command. Ending the turn fires the Stop hook. The hook sees a pending switch and starts a helper that restarts Claude on the new model with `claude --resume`, keeping the whole conversation. The resumed session receives `/yok:orchestrate --resume add-json-flag-to-doctor` and goes back to `next`, which now hands out `design`.
+The skill tells the agent to log `⇄ design: claude-opus-5-6` and end its turn with no other command. Ending the turn fires the Stop hook. The hook sees a pending switch and starts a helper that restarts Claude on the new model with `claude --resume`, keeping the whole conversation. The resumed session receives `/yok:orchestrate --resume add-json-flag-to-doctor` and goes back to `next`, which now hands out `design`.
 
 Codex does not switch. It runs the whole workflow on its launch model.
 

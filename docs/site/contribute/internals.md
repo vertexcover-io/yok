@@ -52,7 +52,7 @@ A failed check sends the agent back to fix the work and call `done` again on the
 
 ## Tier
 
-A named model class. Built in for Claude: `fast` is `claude-sonnet-5-5`, `deep` is `claude-opus-5-5` at high effort, default `deep`. Layers merge in order: built-in, then the config's `agents.AGENT.tiers`, then the workflow's `tiers`. A later layer replaces a tier of the same name. An agent node runs on its own `tier`, else its stage's, else the run's default.
+A named model class. Built in for Claude: `fast` is `claude-sonnet-5-6`, `deep` is `claude-opus-5-6` at high effort, default `deep`. Layers merge in order: built-in, then the config's `agents.AGENT.tiers`, then the workflow's `tiers`. A later layer replaces a tier of the same name. An agent node runs on its own `tier`, else its stage's, else the run's default.
 
 The server resolves the merged set once at launch and init copies it into state. When the next agent node's tier maps to a different model than the session is on, `next` replies `kind: model` and the Stop hook relaunches Claude on it with `--resume`. Codex does not switch.
 

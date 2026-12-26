@@ -860,7 +860,7 @@ nodes:${stage("make", "quick", "\n    input: {}")}${stage("tidy", "plain", "\n  
 
   const CLAUDE_TIERS: ResolvedTiers = {
     default: "fast",
-    models: { fast: { model: "claude-sonnet-5-5" }, deep: { model: "claude-opus-5-5" } },
+    models: { fast: { model: "claude-sonnet-5-6" }, deep: { model: "claude-opus-5-6" } },
   };
   const DESIGN_THEN_LINT = `name: t
 nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    dependsOn: [design]\n    input: {}")}
@@ -870,7 +870,7 @@ nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    depe
     log: [],
   });
 
-  test("SC131: a deep stage started after the switch to claude-opus-5-5 records agent claude, tier deep, that model and session s1; the exec after it records neither field", async () => {
+  test("SC131: a deep stage started after the switch to claude-opus-5-6 records agent claude, tier deep, that model and session s1; the exec after it records neither field", async () => {
     const plan = await compilePlan(DESIGN_THEN_LINT);
     const requested = await advanceTiered(plan, withSession(start()), CLAUDE_TIERS);
     const switched = record(requested.run, {
@@ -879,7 +879,7 @@ nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    depe
       payload: {
         requestSeq: lastSeq(requested.run),
         node: "design",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         applied: true,
       },
     });
@@ -890,7 +890,7 @@ nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    depe
       agentState: {
         agent: "claude",
         tier: "deep",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         sessionId: "s1",
         tokens: null,
       },
@@ -905,7 +905,7 @@ nodes:${stage("design", "thinker", "\n    input: {}")}${exec("lint", "\n    depe
   });
 
   test.each([
-    ["the run's default tier fast and its model", CLAUDE_TIERS, "fast", "claude-sonnet-5-5"],
+    ["the run's default tier fast and its model", CLAUDE_TIERS, "fast", "claude-sonnet-5-6"],
     ["a null tier and model with no tiers", null, null, null],
   ])("SC132: a run that cannot switch models records %s", async (_label, tiers, tier, model) => {
     const plan = await compilePlan(DESIGN_THEN_LINT);
