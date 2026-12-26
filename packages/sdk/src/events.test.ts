@@ -1374,6 +1374,27 @@ describe("blocker", () => {
     },
   );
 
+  test("SC306: with fix and fix-review both waiting, fix completing leaves fix-review's wait and the run blocked", () => {
+    const fix = { nodeId: "fix", nodeRunId: "fix-1" };
+    const fixReview = { nodeId: "fix-review", nodeRunId: "fix-review-1" };
+    const state = project([
+      runEvent(1, "workflow.node.started", { nodeType: "agent" }, fix),
+      runEvent(2, "workflow.node.started", { nodeType: "agent" }, fixReview),
+      runEvent(3, "artifact.approval.requested", { path: file }, fix),
+      runEvent(4, "artifact.approval.requested", { path: "artifacts/plan.md" }, fixReview),
+      runEvent(5, "workflow.node.completed", attempts, fix),
+    ]);
+    expect(state.status).toBe("blocked");
+    expect(state.blockers).toEqual([
+      {
+        reason: "approval",
+        node: "fix-review",
+        since: at(4),
+        details: { nodeRunId: "fix-review-1", file: "artifacts/plan.md" },
+      },
+    ]);
+  });
+
   test.each(["completed", "failed"])(
     "SC306: workflow.%s empties the blockers and ends the run with that status",
     (status) => {
