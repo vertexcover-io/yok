@@ -80,10 +80,15 @@ A skip touches only that step: the step below it still runs. To skip several ste
 - id: publish
   type: group
   when: "{{ nodes.tests.output.passed }}"
+  input:
+    workspace: "{{ nodes.create-workspace.output }}"
+    task: "{{ inputs.prompt }}"
   nodes:
-    - { id: commit, type: agent, stage: git-commit, input: { workspace: "{{ nodes.create-workspace.output }}" } }
-    - { id: pr, type: agent, stage: visual-pr, input: { workspace: "{{ nodes.create-workspace.output }}", task: "{{ inputs.prompt }}" } }
+    - { id: commit, type: agent, stage: git-commit, input: { workspace: "{{ inputs.workspace }}" } }
+    - { id: pr, type: agent, stage: visual-pr, input: { workspace: "{{ inputs.workspace }}", task: "{{ inputs.task }}" } }
 ```
+
+A step inside the group reads only the steps above it in the group, so the group passes in what they need as its `input`, and they read it as `inputs`.
 
 To leave a step out of one run without changing the file, start it with `yok run my-flow --skip deep-review`.
 
