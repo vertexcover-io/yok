@@ -1,7 +1,7 @@
 ---
 name: orchestrate
 description: >
-  Runs a yok v2 workflow from inside the Claude Code or Codex session `yok run` launches.
+  Runs a yok v2 workflow from inside the Claude Code, Codex or pi session `yok run` launches.
   Not triggered by a user request — the yok server starts this skill directly as the
   session's first message, passing --workflow and --inputs.
 ---

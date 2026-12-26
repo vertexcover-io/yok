@@ -23,8 +23,9 @@ were not run against a live yok session.
   - Start one with `agent: "delegate"`, the step's brief as `task`, and `async: false`, so the call
     returns the subagent's output. A background subagent (`async: true`) can start without its
     tools and return nothing. If the tool is not offered yet, call `subagents_enable` first.
-  - If the reply names a `tier`, look it up under `tiers.models` in the run's `state.json` and set
-    `model` to its model id.
+  - If the reply names a `tier`, print the run's tier models with
+    `yok orchestrate get tiers.models --run NAME`, look the tier up there, and set `model` to its
+    model id.
   - Brief it to send its questions and approval requests to you with `contact_supervisor`. Answer
     each as it comes.
   - It is finished only when its output carries a `YOK-RESULT` or `YOK-ERROR` line; output without
