@@ -6,7 +6,7 @@ Fixes a list of things another stage found, test-first, one commit per item, and
 
 It is the `fix` node in `task`'s qa loop and in both workflows' review loop: each later pass of a loop runs it on the previous pass's list, then the reviewing stage runs again.
 
-Standalone, invoke it with `/yok:fix` in Claude Code or `$fix` in Codex, on a fix list or the path of a JSON file holding one.
+Standalone, invoke it with `/yok:fix` in Claude Code or `$yok:fix` in Codex, on a fix list or the path of a JSON file holding one.
 
 ## What it does
 

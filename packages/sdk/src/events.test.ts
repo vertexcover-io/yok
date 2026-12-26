@@ -139,6 +139,7 @@ const seed: State = {
   startedAt: "2026-09-26T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/work",
@@ -583,25 +584,6 @@ describe("artifact.approval.requested", () => {
   const design = { nodeId: "design", nodeRunId: "nr-1" };
   const plan = { nodeId: "planning", nodeRunId: "nr-2" };
 
-  test("SC1: an approval request marks the running node with the file it waits on, at the top level and inside a loop", () => {
-    const state = project([
-      nodeEvent(1, "started", design, { nodeType: "agent" }),
-      approvalRequested(2, design, { path: "artifacts/design.md" }),
-      nodeEvent(3, "started", { nodeId: "fix", nodeRunId: "nr-3" }, { nodeType: "loop" }),
-      nodeEvent(4, "started", plan, { nodeType: "agent", parents: ["fix"] }),
-      approvalRequested(5, plan, { path: "artifacts/design.md", parents: ["fix"] }),
-    ]);
-    expect(state.nodeRuns.design).toMatchObject({
-      nodeRunId: "nr-1",
-      awaitingApproval: "artifacts/design.md",
-    });
-    expect(state.nodeRuns.fix?.nodes?.planning).toMatchObject({
-      nodeRunId: "nr-2",
-      awaitingApproval: "artifacts/design.md",
-    });
-    expect(StateSchema.safeParse(state).success).toBe(true);
-  });
-
   test("SC1: an approval request naming a node run that is not the node's current run is refused", () => {
     expect(() =>
       project([
@@ -615,32 +597,29 @@ describe("artifact.approval.requested", () => {
     ).toThrow(/nr-old/);
   });
 
-  test("SC2: a node started again after an approval request no longer waits for approval", () => {
-    const state = project([
-      nodeEvent(1, "started", design, { nodeType: "agent" }),
-      approvalRequested(2, design, { path: "artifacts/design.md" }),
-      nodeEvent(3, "started", { nodeId: "design", nodeRunId: "nr-9" }, { nodeType: "agent" }),
-    ]);
-    expect(state.nodeRuns.design?.nodeRunId).toBe("nr-9");
-    expect(state.nodeRuns.design).not.toHaveProperty("awaitingApproval");
+  const granted = (
+    seq: number,
+    ids: { nodeId: string; nodeRunId: string },
+    path: string,
+  ): Event => ({
+    ...approvalRequested(seq, ids, { path }),
+    type: "artifact.approval.granted",
   });
 
-  test("a node that ends while waiting for approval no longer carries the wait", () => {
-    const error = { kind: "exhausted", message: "done was rejected 3 times" };
-    const ends = [
-      nodeEvent(3, "completed", design, { nodeType: "agent", attempts: 1 }),
-      nodeEvent(3, "failed", design, { nodeType: "agent", attempts: 3, error }),
+  test("SC303: artifact.approval.granted for a file the node is not waiting on, or for an old node run, is refused", () => {
+    const waiting = [
+      nodeEvent(1, "started", design, { nodeType: "agent" }),
+      approvalRequested(2, design, { path: "artifacts/design.md" }),
     ];
-    const ended = ends.map((end) =>
-      project([
-        nodeEvent(1, "started", design, { nodeType: "agent" }),
-        approvalRequested(2, design, { path: "artifacts/design.md" }),
-        end,
-      ]),
+    expect(() => project([...waiting, granted(3, design, "artifacts/plan.md")])).toThrow(
+      /artifacts\/plan\.md/,
     );
-    for (const state of ended) {
-      expect(state.nodeRuns.design).not.toHaveProperty("awaitingApproval");
-    }
+    expect(() =>
+      project([
+        ...waiting,
+        granted(3, { nodeId: "design", nodeRunId: "nr-old" }, "artifacts/design.md"),
+      ]),
+    ).toThrow(/nr-old/);
   });
 
   const commentAdded = (seq: number, kind: string, file: string): Event => ({
@@ -661,17 +640,45 @@ describe("artifact.approval.requested", () => {
     nodeEvent(4, "started", plan, { nodeType: "agent", parents: ["fix"] }),
     approvalRequested(5, plan, { path: "artifacts/plan.md", parents: ["fix"] }),
   ];
+  const designWait: Blocker = {
+    reason: "approval",
+    node: "design",
+    since: "2026-09-26T10:00:02Z",
+    details: { nodeRunId: "nr-1", file: "artifacts/design.md" },
+  };
+  const planWait: Blocker = {
+    reason: "approval",
+    node: "fix.planning",
+    since: "2026-09-26T10:00:05Z",
+    details: { nodeRunId: "nr-2", file: "artifacts/plan.md" },
+  };
 
-  test("an approve comment on artifacts/plan.md clears the wait on the nested node waiting on it, and leaves design waiting", () => {
-    const state = project([...waitingOnTwoFiles, commentAdded(6, "approve", "artifacts/plan.md")]);
-    expect(state.nodeRuns.fix?.nodes?.planning).not.toHaveProperty("awaitingApproval");
-    expect(state.nodeRuns.design?.awaitingApproval).toBe("artifacts/design.md");
+  test("SC301: two steps waiting at once give two approval entries, each naming its step, run and file", () => {
+    const state = project(waitingOnTwoFiles);
+    expect(state.status).toBe("blocked");
+    expect(state.blockers).toEqual([designWait, planWait]);
+    expect(StateSchema.safeParse(state).success).toBe(true);
   });
 
-  test("a plain comment on the waiting file leaves the node waiting", () => {
-    const state = project([...waitingOnTwoFiles, commentAdded(6, "comment", "artifacts/plan.md")]);
-    expect(state.nodeRuns.fix?.nodes?.planning?.awaitingApproval).toBe("artifacts/plan.md");
-  });
+  test.each([
+    [
+      "an approve comment on artifacts/plan.md",
+      commentAdded(6, "approve", "artifacts/plan.md"),
+      [designWait],
+    ],
+    [
+      "artifact.approval.granted for nr-1 and artifacts/design.md",
+      granted(6, design, "artifacts/design.md"),
+      [planWait],
+    ],
+  ])(
+    "SC301: with two steps waiting, %s leaves the run blocked on the other step's file",
+    (_name, approval, left) => {
+      const state = project([...waitingOnTwoFiles, approval]);
+      expect(state.status).toBe("blocked");
+      expect(state.blockers).toEqual(left);
+    },
+  );
 });
 
 const SHA = "3f2c9ab41d0e8c7b6a5f4e3d2c1b0a9f8e7d6c5b";
@@ -927,7 +934,7 @@ describe("blocker", () => {
     });
   const unblockedState = (state: State) => {
     expect(state.status).toBe("running");
-    expect(state).not.toHaveProperty("blocker");
+    expect(state.blockers).toEqual([]);
   };
 
   test("SC126: a question blocks the running design step with the questions asked, and its answer unblocks it", () => {
@@ -952,12 +959,14 @@ describe("blocker", () => {
 
     const blocked = project(opened);
     expect(blocked.status).toBe("blocked");
-    expect(blocked.blocker).toEqual({
-      reason: "question",
-      node: "design",
-      since: at(2),
-      details: { questions: [question] },
-    });
+    expect(blocked.blockers).toEqual([
+      {
+        reason: "question",
+        node: "design",
+        since: at(2),
+        details: { questions: [question] },
+      },
+    ]);
     unblockedState(project([...opened, answered(5)]));
   });
 
@@ -1049,7 +1058,7 @@ describe("blocker", () => {
     (_name, opening, expected) => {
       const state = project([designRunning, opening]);
       expect(state.status).toBe("blocked");
-      expect(state.blocker).toEqual(expected);
+      expect(state.blockers).toEqual([expected]);
     },
   );
 
@@ -1064,7 +1073,7 @@ describe("blocker", () => {
       const before = project([designRunning, opening]);
       const after = project([designRunning, opening, event]);
       expect(after.status).toBe("blocked");
-      expect(after.blocker).toEqual(before.blocker);
+      expect(after.blockers).toEqual(before.blockers);
     },
   );
 
@@ -1084,7 +1093,7 @@ describe("blocker", () => {
       const other = expected.reason === "question" ? "usage-limit" : "question";
       const state = project([designRunning, opening, resumed(3, other)]);
       expect(state.status).toBe("blocked");
-      expect(state.blocker).toEqual(expected);
+      expect(state.blockers).toEqual([expected]);
     },
   );
 
@@ -1118,7 +1127,7 @@ describe("blocker", () => {
       { nodeType: "agent", parents: ["qa-loop"] },
       { nodeId: "qa", nodeRunId: "qa-1" },
     );
-    expect(project([loopStarted, qaStarted, asked(3)]).blocker?.node).toBe("qa-loop.qa");
+    expect(project([loopStarted, qaStarted, asked(3)]).blockers[0]?.node).toBe("qa-loop.qa");
   });
 
   test("SC128: agent.limit.resumed clears a usage-limit blocker", () => {
@@ -1127,30 +1136,47 @@ describe("blocker", () => {
 
   test("SC12: agent.error.resumed clears an api-error blocker, and agent.limit.resumed leaves it", () => {
     unblockedState(project([designRunning, errorWaiting(2), errorResumed(3)]));
-    expect(project([designRunning, errorWaiting(2), limitResumed(3)]).blocker).toMatchObject({
-      reason: "api-error",
-    });
+    expect(project([designRunning, errorWaiting(2), limitResumed(3)]).blockers).toMatchObject([
+      { reason: "api-error" },
+    ]);
   });
 
-  test("SC128: a question blocker survives agent.limit.resumed, and a newer question replaces a usage-limit blocker", () => {
-    expect(project([designRunning, asked(2), limitResumed(3)]).blocker).toMatchObject({
-      reason: "question",
-      since: at(2),
-    });
-    expect(project([designRunning, limitWaiting(2), asked(3)]).blocker).toMatchObject({
-      reason: "question",
-      since: at(3),
-    });
+  test("SC128: a question blocker survives agent.limit.resumed, and a question after a usage limit goes beside it, last", () => {
+    expect(project([designRunning, asked(2), limitResumed(3)]).blockers).toMatchObject([
+      { reason: "question", since: at(2) },
+    ]);
+    expect(project([designRunning, limitWaiting(2), asked(3)]).blockers).toMatchObject([
+      { reason: "usage-limit", since: at(2) },
+      { reason: "question", since: at(3) },
+    ]);
+  });
+
+  test("SC308: a second question replaces the first and goes last, after a usage limit that came between", () => {
+    const state = project([designRunning, asked(2), limitWaiting(3), asked(4)]);
+    expect(state.status).toBe("blocked");
+    expect(state.blockers).toMatchObject([
+      { reason: "usage-limit", since: at(3) },
+      { reason: "question", since: at(4) },
+    ]);
+  });
+
+  test.each([
+    ["agent.question.asked", asked(3)],
+    ["agent.question.answered", answered(3)],
+  ])("SC308: %s on a completed run leaves it completed with no blockers", (_name, event) => {
+    const state = project([designRunning, runEvent(2, "workflow.completed", {}), event]);
+    expect(state.status).toBe("completed");
+    expect(state.blockers).toEqual([]);
   });
 
   test("SC129: agent.stuck after the run completed changes nothing, and workflow.failed on a blocked run drops its blocker", () => {
     const completed = project([designRunning, runEvent(2, "workflow.completed", {}), stuck(3)]);
     expect(completed.status).toBe("completed");
-    expect(completed).not.toHaveProperty("blocker");
+    expect(completed.blockers).toEqual([]);
 
     const failed = project([designRunning, asked(2), runEvent(3, "workflow.failed", {})]);
     expect(failed.status).toBe("failed");
-    expect(failed).not.toHaveProperty("blocker");
+    expect(failed.blockers).toEqual([]);
   });
 
   test("SC9701: workflow.cancelled ends a running or blocked run as cancelled, a later completed or failed keeps it cancelled, and workflow.resumed sets it running", () => {
@@ -1159,7 +1185,7 @@ describe("blocker", () => {
 
     const blocked = project([designRunning, stuck(2), runEvent(3, "workflow.cancelled", {})]);
     expect(blocked.status).toBe("cancelled");
-    expect(blocked).not.toHaveProperty("blocker");
+    expect(blocked.blockers).toEqual([]);
 
     const lateEnds = project([
       ...cancelled,
@@ -1220,6 +1246,179 @@ describe("blocker", () => {
     (status) => {
       const ended = runEvent(3, `workflow.${status}`, {});
       expect(project([designRunning, allowed(2), ended])).not.toHaveProperty("questionAllowed");
+    },
+  );
+
+  const file = "artifacts/design.md";
+  const approvalRequested = (seq: number) =>
+    runEvent(seq, "artifact.approval.requested", { path: file }, design);
+  const commented = (seq: number, kind: string) =>
+    runEvent(seq, "artifact.comment.added", {
+      comments: [{ id: `c-${seq}`, file, kind, text: "ok" }],
+    });
+  const waiting = [designRunning, approvalRequested(2)];
+  const approvalSince = (seq: number): Blocker => ({
+    reason: "approval",
+    node: "design",
+    since: at(seq),
+    details: { nodeRunId: "design-1", file },
+  });
+  const fixLoop = { nodeId: "fix", nodeRunId: "fix-1" };
+  const nestedDesign = { nodeId: "design", nodeRunId: "design-2" };
+  const nestedWaiting = [
+    runEvent(1, "workflow.node.started", { nodeType: "loop" }, fixLoop),
+    runEvent(2, "workflow.node.started", { nodeType: "agent", parents: ["fix"] }, nestedDesign),
+    runEvent(3, "artifact.approval.requested", { path: file, parents: ["fix"] }, nestedDesign),
+  ];
+  const nestedSince3: Blocker = {
+    reason: "approval",
+    node: "fix.design",
+    since: at(3),
+    details: { nodeRunId: "design-2", file },
+  };
+
+  test.each([
+    ["an approve comment on the file", waiting, approvalSince(2), commented(3, "approve")],
+    [
+      "artifact.approval.granted, recorded when the person types approve",
+      waiting,
+      approvalSince(2),
+      runEvent(3, "artifact.approval.granted", { path: file }, design),
+    ],
+    [
+      "an approve comment, for a step inside the fix loop",
+      nestedWaiting,
+      nestedSince3,
+      commented(4, "approve"),
+    ],
+  ])(
+    "SC302: an approval request blocks the run with one entry naming the step, its run and the file, and %s puts it back to running",
+    (_name, requested, expected, approval) => {
+      const blocked = project(requested);
+      expect(blocked.status).toBe("blocked");
+      expect(blocked.blockers).toEqual([expected]);
+      unblockedState(project([...requested, approval]));
+    },
+  );
+
+  test("SC304: an automatic approval, with interaction off, leaves the run running with no blocker", () => {
+    const autoApproved = runEvent(
+      2,
+      "policy.applied",
+      { policy: "interaction", effect: "auto-approved", nodeId: "design", path: file },
+      design,
+    );
+    unblockedState(project([designRunning, autoApproved]));
+  });
+
+  test.each([
+    ["a Bash call", toolCalled(3, "Bash")],
+    ["a plain comment on the file", commented(3, "comment")],
+    ["a rejected done", nonClosing[1]?.[1] ?? designRunning],
+  ])("SC305: work during the wait, %s, leaves the run blocked on the approval", (_name, event) => {
+    const state = project([...waiting, event]);
+    expect(state.status).toBe("blocked");
+    expect(state.blockers).toEqual([approvalSince(2)]);
+  });
+
+  test("SC302: the same step run asking again after a comment keeps one approval entry, carrying the second request's time", () => {
+    const state = project([...waiting, commented(3, "comment"), approvalRequested(4)]);
+    expect(state.status).toBe("blocked");
+    expect(state.blockers).toEqual([approvalSince(4)]);
+  });
+
+  const stepEnds: readonly (readonly [string, readonly Event[], Event])[] = [
+    ...ends.map(
+      ([status, payload]) =>
+        [
+          `workflow.node.${status} for the waiting step`,
+          waiting,
+          runEvent(3, `workflow.node.${status}`, payload, design),
+        ] as const,
+    ),
+    [
+      "the fix loop completing around the waiting fix.design",
+      nestedWaiting,
+      runEvent(4, "workflow.node.completed", { nodeType: "loop", attempts: 1 }, fixLoop),
+    ],
+    [
+      "design started again as design-9",
+      waiting,
+      runEvent(
+        3,
+        "workflow.node.started",
+        { nodeType: "agent" },
+        { nodeId: "design", nodeRunId: "design-9" },
+      ),
+    ],
+    [
+      "workflow.node.retried for the waiting step",
+      waiting,
+      runEvent(3, "workflow.node.retried", { nodeType: "agent", attempts: 1 }, design),
+    ],
+    [
+      "the fix loop moving to pass 2 around the waiting fix.design",
+      nestedWaiting,
+      runEvent(
+        4,
+        "workflow.node.iterated",
+        { nodeType: "loop", iteration: 2, output: null },
+        fixLoop,
+      ),
+    ],
+  ];
+  test.each(stepEnds)(
+    "SC306: %s ends the wait and puts the run back to running",
+    (_name, requested, end) => {
+      unblockedState(project([...requested, end]));
+    },
+  );
+
+  test("SC306: with fix and fix-review both waiting, fix completing leaves fix-review's wait and the run blocked", () => {
+    const fix = { nodeId: "fix", nodeRunId: "fix-1" };
+    const fixReview = { nodeId: "fix-review", nodeRunId: "fix-review-1" };
+    const state = project([
+      runEvent(1, "workflow.node.started", { nodeType: "agent" }, fix),
+      runEvent(2, "workflow.node.started", { nodeType: "agent" }, fixReview),
+      runEvent(3, "artifact.approval.requested", { path: file }, fix),
+      runEvent(4, "artifact.approval.requested", { path: "artifacts/plan.md" }, fixReview),
+      runEvent(5, "workflow.node.completed", attempts, fix),
+    ]);
+    expect(state.status).toBe("blocked");
+    expect(state.blockers).toEqual([
+      {
+        reason: "approval",
+        node: "fix-review",
+        since: at(4),
+        details: { nodeRunId: "fix-review-1", file: "artifacts/plan.md" },
+      },
+    ]);
+  });
+
+  test.each(["completed", "failed"])(
+    "SC306: workflow.%s empties the blockers and ends the run with that status",
+    (status) => {
+      const state = project([...waiting, runEvent(3, `workflow.${status}`, {})]);
+      expect(state.status).toBe(status);
+      expect(state.blockers).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["a question", asked(3), answered(4)],
+    ["a usage limit", limitWaiting(3), limitResumed(4)],
+    ["an API error", errorWaiting(3), errorResumed(4)],
+    ["a stuck agent", stuck(3), resumed(4, "stuck")],
+  ])(
+    "SC307: %s during the wait goes beside the approval, last, and once it clears the run is still blocked on the approval since seq 2",
+    (_name, opening, closing) => {
+      const both = project([...waiting, opening]);
+      expect(both.blockers).toHaveLength(2);
+      expect(both.blockers[0]).toEqual(approvalSince(2));
+      expect(both.blockers[1]?.since).toBe(at(3));
+      const back = project([...waiting, opening, closing]);
+      expect(back.status).toBe("blocked");
+      expect(back.blockers).toEqual([approvalSince(2)]);
     },
   );
 });
@@ -1409,6 +1608,13 @@ describe("event refusals", () => {
       "agent.resumed",
       {},
       { ...session, reason: "progress", tool: "Bash" },
+      "agent.resumed",
+    ],
+    [
+      "agent.resumed for an approval, which only approving the file or the step ending clears",
+      "agent.resumed",
+      {},
+      { ...session, reason: "approval", tool: "Bash" },
       "agent.resumed",
     ],
     [
@@ -1700,6 +1906,15 @@ describe("comment events", () => {
   });
   const waiting: State = {
     ...seed,
+    status: "blocked",
+    blockers: [
+      {
+        reason: "approval",
+        node: "design",
+        since: "2026-09-26T10:00:00Z",
+        details: { nodeRunId: "nr-1", file: "artifacts/design.md" },
+      },
+    ],
     nodeRuns: {
       design: {
         nodeRunId: "nr-1",
@@ -1708,7 +1923,6 @@ describe("comment events", () => {
         startedAt: "2026-09-26T10:00:00Z",
         completedAt: null,
         artifacts: [],
-        awaitingApproval: "artifacts/design.md",
       },
     },
   };
@@ -1748,9 +1962,7 @@ describe("comment events", () => {
     const approve = added({ id: "c1", file: "artifacts/design.md", kind: "approve", text: "" });
     const approved = await emitRunEvent(run, approve, storage);
     expect(approved.ok ? "" : approved.error).toBe("");
-    expect((await storage.runs.readState(run.id))?.nodeRuns.design).not.toHaveProperty(
-      "awaitingApproval",
-    );
+    expect((await storage.runs.readState(run.id))?.blockers).toEqual([]);
     const reply = replied({
       id: "c1",
       file: "artifacts/design.md",

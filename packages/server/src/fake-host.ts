@@ -121,7 +121,7 @@ export const fakeProvider = (
   ) => Promise<Result<{ terminalName: string; terminal: ITerminal }>>,
 ): IAgentProvider => ({
   type,
-  skillPrefix: type === "codex" ? "$" : "/",
+  skillPrefix: type === "codex" ? "$yok:" : "/",
   checks: [],
   launch,
   relaunch: () => Promise.resolve({ ok: true, value: undefined }),
@@ -163,6 +163,7 @@ export const seedState = (runDir: string, nodeRuns: Readonly<Record<string, Node
   startedAt: "2026-01-01T00:00:00.000Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: runDir,

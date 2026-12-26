@@ -107,7 +107,8 @@ export const recordGuard: PreToolUseHandler = {
 };
 
 // The main agent's Bash call or file edit on a blocked run shows it working again, so it closes
-// the blocker. A sub-agent shares the session id but may run while the main agent waits on the
+// every blocker but an approval, which stays open while the agent works on the person's
+// comments. A sub-agent shares the session id but may run while the main agent waits on the
 // person. Always allows: a failed record must not refuse the call.
 export const recordResumed: PreToolUseHandler = {
   name: "record-resumed",
@@ -117,16 +118,17 @@ export const recordResumed: PreToolUseHandler = {
       const found = await findSessionState(use, deps);
       if (found === undefined) return ALLOW;
       const { run, state } = found;
-      if (state.status !== "blocked" || state.blocker === undefined) return ALLOW;
-      const { reason } = state.blocker;
-      const payload = { agent: use.agent, sessionId: use.sessionId, reason, tool: use.toolName };
-      // Another call may have closed the blocker since the read above.
-      await recordRunEvent(
-        run,
-        { type: "agent.resumed", payload },
-        deps,
-        (latest) => latest?.status === "blocked" && latest.blocker?.reason === reason,
-      );
+      const reasons = state.blockers.flatMap((b) => (b.reason === "approval" ? [] : [b.reason]));
+      for (const reason of reasons) {
+        const payload = { agent: use.agent, sessionId: use.sessionId, reason, tool: use.toolName };
+        // Another call may have closed the blocker since the read above.
+        await recordRunEvent(
+          run,
+          { type: "agent.resumed", payload },
+          deps,
+          (latest) => latest?.blockers.some((b) => b.reason === reason) === true,
+        );
+      }
     } catch (error) {
       deps.log.warn({ err: error }, "agent.resumed not recorded");
     }

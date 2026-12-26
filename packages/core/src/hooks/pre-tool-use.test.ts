@@ -115,6 +115,7 @@ const running = (runDir: string, cwd: string): State => ({
   startedAt: "2026-09-26T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: cwd,
@@ -387,11 +388,30 @@ describe("on a blocked run", () => {
       ]);
       const state = await readState(run, deps.storage);
       expect(state?.status).toBe("running");
-      expect(state).not.toHaveProperty("blocker");
+      expect(state?.blockers).toEqual([]);
     },
   );
 
-  test("a sub-agent's Bash call on a question-blocked run is allowed but appends nothing, and the run stays blocked", async () => {
+  test("SC311: a Bash call on a run blocked on a usage limit and a question appends one agent.resumed per reason, and the run reads running", async () => {
+    const { cwd, run, deps, events } = await runBlockedBy("agent.limit.waiting", limitWaiting);
+    const asked = await appendRunEvent(deps.storage, run, {
+      type: "agent.question.asked",
+      source: "hooks",
+      payload: question,
+    });
+    expect(asked.ok).toBe(true);
+
+    await runPreToolUse(use(cwd, shell("bun test"), { toolName: "Bash" }), recordResumed, deps);
+
+    expect((await resumedEvents(events)).map((event) => event.payload)).toEqual([
+      { agent: "claude", sessionId: "s1", reason: "usage-limit", tool: "Bash" },
+      { agent: "claude", sessionId: "s1", reason: "question", tool: "Bash" },
+    ]);
+    const state = await readState(run, deps.storage);
+    expect([state?.status, state?.blockers]).toEqual(["running", []]);
+  });
+
+  test("SC312: a sub-agent's Bash call on a question-blocked run is allowed but appends nothing, and the run stays blocked", async () => {
     const { cwd, run, deps, events } = await runBlockedBy("agent.question.asked", question);
 
     const verdict = await runPreToolUse(
@@ -402,7 +422,9 @@ describe("on a blocked run", () => {
 
     expect(verdict).toEqual({ kind: "allow" });
     expect(await resumedEvents(events)).toEqual([]);
-    expect((await readState(run, deps.storage))?.blocker?.reason).toBe("question");
+    expect((await readState(run, deps.storage))?.blockers.map((b) => b.reason)).toEqual([
+      "question",
+    ]);
   });
 
   const failing = async () => {
@@ -441,6 +463,61 @@ describe("on a blocked run", () => {
 
     expect(verdicts).toEqual([{ kind: "allow" }, { kind: "allow" }]);
     expect(await resumedEvents(events)).toHaveLength(1);
+  });
+
+  const waitForApproval = async () => {
+    const setup = await runBlockedBy();
+    const design = { nodeId: "design", nodeRunId: "design-1" };
+    for (const [type, payload] of [
+      ["workflow.node.started", { nodeType: "agent" }],
+      ["artifact.approval.requested", { path: "artifacts/design.md" }],
+    ] as const) {
+      const appended = await appendRunEvent(setup.deps.storage, setup.run, {
+        type,
+        source: "orchestrate",
+        ...design,
+        payload,
+      });
+      expect(appended.ok).toBe(true);
+    }
+    return setup;
+  };
+
+  test("SC312: while the run waits for approval, the agent's Bash call and file edit append no agent.resumed and the run stays blocked on the approval", async () => {
+    const { cwd, run, deps, events } = await waitForApproval();
+
+    for (const call of [
+      use(cwd, shell("bun test"), { toolName: "Bash" }),
+      use(cwd, write("artifacts/design.md")),
+    ]) {
+      expect(await runPreToolUse(call, recordResumed, deps)).toEqual({ kind: "allow" });
+    }
+
+    expect(await resumedEvents(events)).toEqual([]);
+    const state = await readState(run, deps.storage);
+    expect(state?.status).toBe("blocked");
+    expect(state?.blockers).toMatchObject([{ reason: "approval", node: "design" }]);
+  });
+
+  test("SC311: a question asked during the approval wait is closed by the next Bash call, and the run stays blocked on the approval alone", async () => {
+    const { cwd, run, deps, events } = await waitForApproval();
+    const asked = await appendRunEvent(deps.storage, run, {
+      type: "agent.question.asked",
+      source: "hooks",
+      payload: question,
+    });
+    expect(asked.ok).toBe(true);
+
+    await runPreToolUse(use(cwd, shell("bun test"), { toolName: "Bash" }), recordResumed, deps);
+
+    expect((await resumedEvents(events)).map((event) => event.payload)).toEqual([
+      { agent: "claude", sessionId: "s1", reason: "question", tool: "Bash" },
+    ]);
+    const state = await readState(run, deps.storage);
+    expect(state?.status).toBe("blocked");
+    expect(state?.blockers).toMatchObject([
+      { reason: "approval", details: { nodeRunId: "design-1", file: "artifacts/design.md" } },
+    ]);
   });
 
   test("SC143: recordResumed allows a Write on a running run and appends nothing", async () => {
@@ -719,11 +796,15 @@ describe("a question in a run", () => {
       expect(await runPreToolUse(asked(cwd), questionNotice, deps)).toEqual({ kind: "allow" });
       const state = await readState(run, deps.storage);
       expect(state?.status).toBe("blocked");
-      expect(state?.blocker).toMatchObject({
-        reason: "question",
-        node: "design",
-        details: { questions: [{ question: "Which database?", options: ["Postgres", "SQLite"] }] },
-      });
+      expect(state?.blockers).toMatchObject([
+        {
+          reason: "question",
+          node: "design",
+          details: {
+            questions: [{ question: "Which database?", options: ["Postgres", "SQLite"] }],
+          },
+        },
+      ]);
     });
   });
 

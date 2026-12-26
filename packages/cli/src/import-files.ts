@@ -7,13 +7,13 @@ import {
   type Event,
   EventSchema,
   NonEmptyStringSchema,
+  parseStoredState,
   parseYaml,
   type Result,
   readIfExists,
   runDirOf,
   SlugSchema,
   type State,
-  StateSchema,
   WorkflowRunSchema,
   yokHome,
 } from "@yok/sdk";
@@ -307,7 +307,7 @@ const readComments = async (dir: string): Promise<Result<Pick<RunFolder, "commen
 const readRunFolder = async (dir: string): Promise<Result<RunFolder>> => {
   const statePath = join(dir, "state.json");
   const eventsPath = join(dir, "event.jsonl");
-  const seed = await readOld(statePath, (text) => StateSchema.parse(JSON.parse(text)));
+  const seed = await readOld(statePath, (text) => parseStoredState(JSON.parse(text)));
   if (!seed.ok) return seed;
   if (seed.value === null) return { ok: false, error: `${statePath} is missing` };
   const log = await readOld(eventsPath, parseEvents);

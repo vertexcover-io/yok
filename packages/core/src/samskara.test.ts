@@ -60,6 +60,7 @@ const stateOf = (runDir: string, activeSessions: State["activeSessions"]): State
   startedAt: "2026-10-02T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: { type: "mono", path: "/work", repositories: {} },
   tiers: null,
   nodeRuns: {},

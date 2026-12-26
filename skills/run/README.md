@@ -4,7 +4,7 @@ Starts a yok run from inside a Claude Code or Codex session, so the user never l
 
 ## When it runs
 
-Invoke it with `/yok:run` in Claude Code or `$run` in Codex, or say "start a yok run", "run this through yok" or "yok this". It is not a pipeline stage.
+Invoke it with `/yok:run` in Claude Code or `$yok:run` in Codex, or say "start a yok run", "run this through yok" or "yok this". It is not a pipeline stage.
 
 ## What it does
 

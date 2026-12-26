@@ -4,9 +4,9 @@ import {
   type Event,
   EventSchema,
   type NodeRun,
+  parseStoredState,
   type Result,
   type State,
-  StateSchema,
 } from "../contracts.ts";
 import {
   type RunDraft,
@@ -303,5 +303,5 @@ const readStateIn = (db: Db, runId: string): State | null => {
     .where(eq(tables.runs.id, runId))
     .get();
   const state = row?.state ?? null;
-  return state === null ? null : StateSchema.parse(state);
+  return state === null ? null : parseStoredState(state);
 };

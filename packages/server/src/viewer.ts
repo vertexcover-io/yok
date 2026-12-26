@@ -32,6 +32,7 @@ import {
   commentResolvedEvent,
   commentsAddedEvent,
   type ISessionStore,
+  listApprovals,
   type SessionDetail,
   type StoredDraft,
   VERSION,
@@ -209,9 +210,7 @@ const flattenNodeRuns = (nodeRuns: Readonly<Record<string, NodeRun>>): readonly 
   Object.values(nodeRuns).flatMap((run) => [run, ...flattenNodeRuns(run.nodes ?? {})]);
 
 const findAwaitedFiles = (state: State | null): readonly string[] =>
-  flattenNodeRuns(state?.nodeRuns ?? {}).flatMap((run) =>
-    run.status === "running" && run.awaitingApproval !== undefined ? [run.awaitingApproval] : [],
-  );
+  state === null ? [] : listApprovals(state).map((approval) => approval.details.file);
 
 const walk = async (dir: string): Promise<readonly string[]> => {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);

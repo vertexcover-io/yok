@@ -103,7 +103,9 @@ the Approve button in the viewer, or type approve here. While you wait, comments
 the user types here works the same as a comment. Apply every other comment in a message before
 its approval. An `approve` entry in a `[review]` message, or the user typing approve, is the
 approval; reply to that
-comment as `answered`. Outside a run, ask with `AskUserQuestion`: header `Approve?`, options
+comment as `answered`. When the user typed approve, first run
+`yok orchestrate approve NODE_RUN_ID --run RUN --file artifacts/plan.md`, so the run stops showing as
+waiting for it. Outside a run, ask with `AskUserQuestion`: header `Approve?`, options
 `Approve the changed scenarios (Recommended)` and `Revise`.
 
 When a comment changed a scenario, update its test before committing.

@@ -64,7 +64,7 @@ const seedFinishedRun = async (
           runId: id,
           status,
           tiers: TIERS,
-          ...(status === "blocked" ? { blocker } : {}),
+          ...(status === "blocked" ? { blockers: [blocker] } : {}),
         };
   await seedRun(storage, run, state);
   const { id: artifactId } = await storage.artifacts.ensureForPath(id, "artifacts/design.md");

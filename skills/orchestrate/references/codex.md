@@ -3,9 +3,12 @@
 Read this when you are Codex. It names the tools that SKILL.md describes by what they do. Items
 marked unverified come from Codex's documentation and were not run against a live yok session.
 
-- **Invoking:** Codex finds this skill under `.agents/skills/` and the yok starts it with
-  `$orchestrate --workflow PATH --inputs JSON`. A resumed session receives
-  `$orchestrate --resume NAME`.
+- **Invoking:** Codex loads this skill from the yok plugin, which names it `yok:orchestrate`, and
+  the yok starts it with `$yok:orchestrate --workflow PATH --inputs JSON`. A resumed or retried
+  session receives `$yok:orchestrate --resume NAME`. The plugin's name keeps a skill of the
+  person's own named `orchestrate` from taking the run. Codex starts a skill named this way only
+  when exactly one skill has the name: in a yok checkout, whose `.agents/skills` also gives
+  `yok:orchestrate`, with the release plugin installed too, it starts neither.
 - **Asking the user:** Codex has no `AskUserQuestion` tool. End the turn with one direct question.
   The Stop hook sends the turn back once if a node is still open; ask the same question again and
   the second stop goes through. A stage asking for approval runs `yok orchestrate await-approval`

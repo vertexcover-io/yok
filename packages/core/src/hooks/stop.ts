@@ -19,6 +19,7 @@ import {
 } from "@yok/sdk";
 import {
   appendRunEvent,
+  findApproval,
   findRunningLeaf,
   foldModelSwitch,
   isRunLive,
@@ -81,7 +82,6 @@ type ActiveLeaf = Readonly<{
   nodeId: string;
   nodeRunId: string;
   nodeType: NodeRun["nodeType"];
-  awaitingApproval: string | undefined;
   mode: NodeRun["mode"];
 }>;
 
@@ -138,7 +138,6 @@ const findActiveLeaf = (nodeRuns: Readonly<Record<string, NodeRun>>): ActiveLeaf
     nodeId: path.slice(path.lastIndexOf(".") + 1),
     nodeRunId: run.nodeRunId,
     nodeType: run.nodeType,
-    awaitingApproval: run.awaitingApproval,
     mode: run.mode,
   };
 };
@@ -233,7 +232,7 @@ export const decideStop = ({
     return { reason: "context-node", blockStreak: prior, nodeRunId: position.leaf.nodeRunId };
   }
   // The user reviews now; an empty input box is what lets their viewer comments in.
-  if (position.kind === "open-node" && position.leaf.awaitingApproval !== undefined) {
+  if (position.kind === "open-node" && findApproval(state, position.leaf.nodeRunId) !== undefined) {
     return { reason: "awaiting-approval", blockStreak: prior, nodeRunId: position.leaf.nodeRunId };
   }
   // A model step's switch also starts once the turn is over.
