@@ -264,6 +264,9 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-pane[hidden] { display: none; }
 .pr-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .pr-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--pr-files-w, 260px) minmax(0, 1fr) var(--pr-threads-w, 320px); }
+.pr-layout > .pr-files { grid-column: 1; }
+.pr-layout > .pr-body { grid-column: 2; }
+.pr-layout > .pr-panel { grid-column: 3; }
 .pr-layout.no-files { --pr-files-w: 0px; }
 .pr-layout.no-threads { --pr-threads-w: 0px; }
 .pr-files { overflow: auto; padding: 14px 10px; border-right: 1px solid var(--line); background: var(--panel); }
