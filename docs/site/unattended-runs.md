@@ -1,0 +1,38 @@
+# Unattended runs
+
+To start a run and walk away for good, turn questions off:
+
+```sh
+yok run task --interaction false --no-attach --prompt "…"
+```
+
+Runs from [Slack](./team-chat.md), a [pull request comment](./git-providers.md#start-a-run-from-a-pull-request-comment), a [schedule](./schedules.md) or a [shared server](./shared-server.md) are like this already.
+
+## What changes
+
+- **Designs and plans are approved automatically.** You first see the work in the pull request.
+- **The agent decides small things itself,** and writes down what it assumed.
+- **It does not guess at big things.** If only a person can decide, such as a security trade-off, the run stops.
+
+| Where it stops | What you see | What to do |
+|---|---|---|
+| review, QA or fix, except on Codex or a [schedule](./schedules.md) | `blocked`, with one question | answer it in the **Terminal** tab |
+| any other step | `failed`, with the questions listed | settle them, then `yok retry RUN_NAME --answered` |
+
+## Make it go well
+
+- Say more in the prompt. Nobody will be asked.
+- Use a workflow that fits. `quick` rarely asks anything.
+- Turn on [notifications](./team-chat.md), so you hear when it stops.
+- Keep Claude in [auto mode](./coding-agents.md#permissions), or it may stop to ask permission.
+
+## Turn questions off for good
+
+`--interaction false` covers one run. For every run, put it in the config. For one workflow, put the same lines in the workflow file:
+
+```yaml
+policies:
+  interaction: false
+```
+
+This is a *policy*: a rule for a whole run. [All policies, and which one wins](./config-file.md#policies).

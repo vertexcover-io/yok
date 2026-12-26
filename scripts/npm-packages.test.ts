@@ -56,6 +56,31 @@ describe("writeNpmPackages", () => {
     }
   })
 
+  test("declares the MIT license in every package", () => {
+    const out = temp("yok-npm-")
+    writeNpmPackages(fakeDist(), "1.2.3", out)
+
+    for (const name of [...PLATFORMS.map((p) => `yok-${p}`), "yok"]) {
+      assert.equal(readJson(join(out, name, "package.json")).license, "MIT")
+    }
+  })
+
+  test("ships the repo's README with yok, its relative links and pictures pointing at the release on GitHub", () => {
+    const out = temp("yok-npm-")
+    writeNpmPackages(fakeDist(), "1.2.3", out)
+
+    const readme = readFileSync(join(out, "yok", "README.md"), "utf8")
+    assert.match(readme, /^<h1 align="center">yok<\/h1>/)
+    assert.doesNotMatch(readme, /\]\(\.\/|(?:href|src)="\.\//)
+    assert.ok(
+      readme.includes(
+        "](https://raw.githubusercontent.com/vertexcover-io/yok/v1.2.3/docs/site/public/screenshots/dashboard.png)",
+      ),
+    )
+    assert.ok(readme.includes("](https://github.com/vertexcover-io/yok/blob/v1.2.3/CONTRIBUTING.md)"))
+    assert.ok(readme.includes('href="https://github.com/vertexcover-io/yok/blob/v1.2.3/LICENSE"'))
+  })
+
   test("fails when a platform binary is missing, before writing anything", () => {
     const dist = temp("yok-dist-")
     const out = join(temp("yok-npm-"), "packages")

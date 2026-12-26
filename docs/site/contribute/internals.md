@@ -1,0 +1,139 @@
+# Internals
+
+One idea a section: what it is, the shape it has in code, and why. The keys people set are in [Config file](../config-file.md) and [Workflow file](../workflow-file.md). The glossary at [GLOSSARY.md](https://github.com/vertexcover-io/yok/blob/main/GLOSSARY.md) has one-line definitions.
+
+## Stage
+
+A skill that can run as a node. Its `SKILL.md` frontmatter is the contract, parsed by [StageSchema](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/stage.ts).
+
+```yaml
+name: planning              # must equal the folder name
+description: …
+mode: inline
+allowed-tools: [Agent, Bash, Read, Write, …]
+tier: deep
+inputs:  { description: …, schema: planning.input.v1 }
+outputs: { description: …, schema: planning.output.v1, module: scripts/plan.ts }
+consumes: [{ artifact: design }]
+produces: [{ artifact: plan }]
+references:
+  plan-format: { path: references/plan-sections.md, description: … }
+verifiers:
+  - { id: has-phases, module: scripts/verify.ts, functionName: hasPhases }
+variables:
+  provider: { description: …, default: auto }
+```
+
+- `outputs.schema` names a key in the `schemas` object the `module` file exports. `done` parses the output with it.
+- `produces` and `consumes` are artifact names. A required produced artifact must be passed to `done`. A consumed one must exist before `next` will start the stage.
+- `references` are files the agent loads on demand with `yok orchestrate skill ref STAGE.REF`, never by path, so a project's extension applies. A reference that is a script runs with `yok orchestrate skill run STAGE.REF ARGS`.
+- `verifiers` run inside `done`. Each is a function (`module` + `functionName`) or a script (`runtime` + `script`) and must return `{ pass, findings }`.
+- `variables` are named values the workflow's node can set, handed to the skill with the card.
+- `tier` names the model class the stage wants.
+- `mode` is the default for a node that sets none: `subagent` hands the whole stage to a subagent on its tier. A stage that starts its own subagents (implement, code-review, design, planning) stays `inline`, since a subagent cannot start subagents. `scopes` and `protocols` are parsed and checked but nothing reads them yet. See "Not built yet" at the end of this page.
+
+## Artifact
+
+A file a stage writes under `.yok/RUN_NAME/artifacts/` and names when it calls `done`:
+
+```bash
+yok orchestrate done NODE_RUN_ID --run RUN_NAME --output - --artifact design=artifacts/design.md <<'OUT'
+…
+OUT
+```
+
+`done` checks the file is a real file inside `artifacts/`. Later, a stage that `consumes: [design]` gets the newest such artifact from any completed node. The lookup is [findConsumedArtifacts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/workflow/done.ts). Outputs carry small values between nodes; artifacts carry documents.
+
+## Verifier
+
+A check a stage declares, which `done` runs before it accepts the stage's work. The check sees what the stage was asked to do, what it produced (its output and the files it handed over), and any settings the stage gives the check. It either passes, or fails with findings, each saying what is wrong and where, so the agent knows what to fix. A failure always names at least one problem.
+
+A failed check sends the agent back to fix the work and call `done` again on the same step. A check that cannot run to an answer counts as a failure too, so a broken check never lets work through. Every run of a check is recorded in the run's history. The exact shape is in [verifier.ts](https://github.com/vertexcover-io/yok/blob/main/packages/sdk/src/verifier.ts).
+
+## Tier
+
+A named model class. Built in for Claude: `fast` is `claude-sonnet-5-5`, `deep` is `claude-opus-5-5` at high effort, default `deep`. Layers merge in order: built-in, then the config's `agents.AGENT.tiers`, then the workflow's `tiers`. A later layer replaces a tier of the same name. An agent node runs on its own `tier`, else its stage's, else the run's default.
+
+The server resolves the merged set once at launch and init copies it into state. When the next agent node's tier maps to a different model than the session is on, `next` replies `kind: model` and the Stop hook relaunches Claude on it with `--resume`. Codex does not switch.
+
+## Event and state
+
+An event is one row of the run's log in `yok.db`: `seq`, `ts`, `type`, `source`, `runId`, optional `nodeId`, `nodeRunId`, `stage`, and a `payload`. The types are listed in [events.ts](https://github.com/vertexcover-io/yok/blob/main/packages/sdk/src/events.ts). Families: `workflow.*` for the engine's decisions, `orchestrate.*` for each command call, `hooks.*` for agent hook calls, `agent.*` for limits, API errors, questions, and getting stuck, `artifact.comment.*`, `subscriber.called`, `workspace.*`, `custom.state.updated`.
+
+A run's state is the fold of every event through `applyEvent` in [state.ts](https://github.com/vertexcover-io/yok/blob/main/packages/sdk/src/state.ts). Its fields: `status`, `blocker`, `nodeRuns` (one entry per node, nested for containers), `workspace`, `activeSessions`, `tiers`, `stopHook`, `custom`, `config`. It is stored beside the events in `yok.db`, in the same transaction as each event. Nobody edits it. `yok orchestrate get KEY` prints one value from it.
+
+A run's `status` is `running`, `blocked`, `completed`, `failed` or `cancelled`. A run is `blocked` while it waits on the person: the agent asked a question, hit its usage limit, is waiting out an API error, got stuck, stopped on an agent error, or a step waits for the person to approve a file. `blocker` says which (`question`, `usage-limit`, `api-error`, `stuck`, `agent-error`, `approval`), the step that was running (`node`), since when, and the details: the questions, the time the limit resets, the error and the time of its retry, the error, or the file to approve. A question's answer clears a `question` blocker, the limit resuming clears a `usage-limit` one, and the retry typing `continue` clears an `api-error` one. When the main agent makes its next Bash call or file edit on a blocked run, the PreToolUse hook records `agent.resumed` with the blocker's reason (a sub-agent's call never does), which clears it and puts the run back to `running`; this also closes a question the person dismissed without answering. An `approval` blocker is the exception: `yok orchestrate await-approval` sets it (never when the interaction policy approves the file itself), the agent's work on the person's comments leaves it open, and only approving the file or the step ending clears it. The person approves with the viewer's Approve button, which sends an `approve` comment, or by typing approve in the session, after which the skill runs `yok orchestrate approve` to record `artifact.approval.granted`. A newer blocker replaces it while it is open; once that one clears, the run is blocked on the approval again. The workflow completing or failing drops any blocker. Nothing else clears one; the agent moves the workflow only through `yok orchestrate` Bash calls, which the hook hears first. Each agent step's node run also records its `agentState`: the agent, tier, model and session it started on.
+
+`failed` is not final. `yok retry` records `workflow.node.retried` for each step whose failure stopped the run and for every loop, switch or include around it, then `workflow.resumed`, which sets the run back to `running`. A retried step folds to `interrupted`, so `next` starts it again as a new node run; a retried container runs again in place, so a loop stays on the pass that failed and keeps its `iteration.previous`. Steps that finished stay finished. A failure recorded as `needs-input` is retried only with `--answered`.
+
+## Agent hook
+
+A point in the agent's own session where it calls out and waits for an answer. Yok registers five for Claude through `--settings` at launch, each answered by `yok orchestrate hook NAME --handler HANDLER`:
+
+| Hook | Handler | What it does |
+|---|---|---|
+| SessionStart | `link-session` | records the session id on the run |
+| Stop | `continue-workflow` | sends the agent back when it ends a turn with work owed, unless the open node waits for approval |
+| StopFailure | `resume-after-limit`, `record-agent-error` | on a usage limit, or an API error that may pass (`server_error`, `unknown`), pauses and resumes the run; otherwise records the error |
+| PreToolUse | `record-guard`, `record-resumed`, `bash-antipatterns`, `question-notice` | refuses writes to the run's records, records `agent.resumed` for the main agent's Bash call or file edit on a run blocked on anything but an approval, flags risky shell, records a question being asked |
+| PostToolUse | `answer-notice` | records the person's answers to questions |
+
+Agent hooks are about the session. Subscribers are about the run. They are different things with the same English word. The handlers live in [packages/core/src/hooks](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks).
+
+## Context step and model switch
+
+A `context` node with `action: new` replaces the session with a fresh one in the same tmux pane. `compact` compacts the one it has. Both start only when the agent ends its turn, because the Stop hook is what launches the helper. The new or compacted session receives `/yok:orchestrate --resume RUN_NAME` and continues. Before typing a line, yok reads Claude's pane as one of five states. Ready is the input box: the lines from a `❯` line down to the next rule, between two rules, however many status lines sit under it; yok clears the box line by line and types, even while Claude finishes its turn, since Claude queues the line. If a draft still holds a line break after clearing, yok types nothing. Busy is a spinner, or the queued-messages hint in the box. Menu is a `❯` cursor under the lowest plain `─` line, or between it and the plain `─` line above (a titled rule when there is no plain one), as in the question dialog: a permission prompt, the trust dialog, a question or `/config`. With no box on screen, yok waits through busy and menu, up to 30 seconds, and never sends a key to a menu, since its keys belong to a person. Popup is anything else with no cursor, such as a `/config` status panel; yok sends Escape, up to three, to close it. A blank pane is unknown, and yok sends no key. Footer text and option numbers are not read. If the box never shows, yok types nothing on that try and logs the last 15 lines of the screen. For `compact`, yok waits up to 30 seconds for Claude to show neither busy nor a menu, logs any draft in its input box, and relaunches the same session with `claude --resume SESSION "/compact PROMPT"`; the session's SessionStart with source `resume` is ignored, and the compaction's SessionStart with source `compact` confirms it. A relaunch that fails leaves the node `applied: false`, and the resume line is typed as usual. Yok waits at least 180 seconds for that SessionStart, and longer while Claude shows the compaction busy: it gives up 30 seconds after Claude last looked busy, and at 10 minutes in all. The resume line counts once the run records `orchestrate.resume`, which the `--resume` skill runs first; yok waits for 30 seconds of continuous idle, starting the count again whenever Claude shows busy or a menu and stopping at 180 seconds in all, and types the line once more if it does not come. A context step whose action did not happen still completes, so the steps after it run. Only the resume line pings a person, since nobody else would drive the run without it: when no try could reach Claude's input box, so nothing was typed, yok records `agent.input.unreachable` and the Slack notifier posts it, asking the person to close whatever covers the box and type the resume line. A line typed at a visible box that Claude did not take on either try is only logged. The notice does not change the run's status. A model switch works the same way but keeps the conversation, using `claude --resume` on the new model. Pi has context steps too; Codex has none. The code is [context-step.ts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/context-step.ts).
+
+## Auto-resume
+
+When Claude reports a usage limit, the StopFailure hook reads the reset time from the screen and starts a helper that waits, then restarts Claude in its pane on the same session (`claude --resume`). The restarted session's first message is a note, not the `--resume` skill, which would restart the open step from scratch: it says background helpers and shells are gone and asks Claude to check their output, restart any that did not finish and carry on. The restart counts once the session's SessionStart hook reports source `resume`; a restart that fails, or no SessionStart within 60 seconds, records `agent.stopped`. With no reset time it waits 15 minutes and tries again, up to 20 times. Events `agent.limit.reached`, `agent.limit.waiting`, `agent.limit.resumed` record it.
+
+When Claude's turn ends on an API error that may pass, `server_error` (such as a dropped connection) or `unknown`, the same helper waits 30 seconds, then 1, 2 and 4 minutes on each error in a row, and types `continue`. Events `agent.error.reached`, `agent.error.waiting`, `agent.error.resumed` record it, and Slack hears nothing about these retries. The count starts again when the session's turn ends, when a new session starts, when a hook denies a tool call, or at an error that comes after the agent called a tool since its last message, such as yok's `continue`: the StopFailure hook reads that from the session's transcript and records it as `progressed` on `agent.error.reached`. A usage limit in between neither resets nor adds to it.
+
+The helper (`yok orchestrate auto-resume`) skips the retry when the session moves on during the wait, such as when a person types `continue` and the agent goes back to work. When it gives up, on the 5th API error or the 21st usage limit in a row, or because it cannot reach the agent's terminal, type `continue` there or restart the agent, it records `agent.stopped`, and the Slack notifier pings the person. The code is [auto-resume.ts](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/auto-resume.ts).
+
+## Comment
+
+A note you leave on an artifact in the viewer at `http://127.0.0.1:PORT/runs/RUN_ID`. The server stores it in `yok.db`, then types it into the run's tmux session the next time Claude's input box is empty. The agent answers with `yok orchestrate comments reply`. Nothing in a skill watches for comments. A design or plan page that waits for approval leaves the input box empty, so comments reach the agent while it waits.
+
+To ask about the run as a whole, or to comment on the whole pull request, press "Ask or comment" in the run page's top bar. The comments panel has two tabs: Agent, for comments to the run's agent, and Team, for comments for people. On the PR tab the Team tab holds the pull request's comments on GitHub; on the Artifacts tab it holds team comments, which stay in yok. In a Markdown artifact each thread also shows as a card under the text it is on. A whole-run question has no file, and its thread shows under "Whole run" in the Agent tab. While a run with interaction off is going, the server refuses every agent comment, and the page shows the same reason on its disabled "Ask agent".
+
+Once a run has ended, its questions are asked in a headless call of the run's own agent type instead (`claude -p` or `codex exec`), with the model, permission mode (`auto` when the run stored none) and env the run's agent has. The call's system prompt tells the agent to answer only and change nothing; nothing else limits it. It can look the run up with `yok orchestrate history show|search|read`. The server posts each answer under its question as `answered` or `declined`, and declines a question that gets no answer within 10 minutes. The server links the call's session to the run as a chat (`mode: "chat"` in the run's sessions; a session with no mode is a workflow session). A follow-up resumes the run's last session when it is a chat, and starts a new chat when it is not or when the resume fails. A run whose folder is gone refuses questions after it ends. [ADR 0021](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0021-a-finished-runs-questions-go-to-a-headless-call-of-the-runs-own-agent.md).
+
+## Workspace
+
+Where a run writes code. `layout: mono` means one repo: a worktree at `.worktrees/RUN_NAME` on a new branch off `baseBranch`. `layout: multi` means a folder with one worktree per repo the task touches. The create-workspace stage makes it and reports it as output. Every later stage reads `workspace` from its input and works in the `worktreeDir`.
+
+## Registry and homes
+
+The `runs` table in `yok.db`, in the yok home, lists every run on the machine: id, project, workflow, inputs, name, tmux session, agent session ids, tiers. A run's folder is `.yok/NAME` under its project's checkout. The server adds a run; init names it; the SessionStart hook links workflow sessions, and the server links the chat sessions that answer questions after the run. The server and the orchestrate commands each open the database, and SQLite transactions keep their writes apart. A run's name stays taken in its project until `yok rm RUN` deletes the run.
+
+The release binary's home is `~/.yok`. The dev build's is `~/.yok-dev`. Each has its own server, port, and `yok.db`, so a dev run never reaches the release server or the other way round. `YOK_HOME` points either at another folder.
+
+## Doctor
+
+`yok doctor` checks what a run needs: git and a repo, jq, curl, tmux 3.3 or newer, the agent binary, the plugin at the binary's version, `.yok/` in `.gitignore`, and exactly one `orchestrate.config.yaml`. A stage adds the tools it runs through `requires` in its frontmatter, as the qa stage does for `agent-browser` and `ffmpeg`, so a workflow without qa never needs them. `gh`, `samskara` and `agent-device` (which the qa stage uses to drive iOS and Android apps) are optional, but while `samskara` is on, the `samskara-upload` row requires a paired CLI that has `artifacts upload`. A workflow adds its own `doctor` block. `yok doctor --workflow NAME` adds NAME's checks and its stages' tools. The server runs the same checks when a run starts, and refuses the run on any failure. Adding a project runs no checks. The list is [CHECKS](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/doctor.ts).
+
+## Sign-in gate
+
+A server with `SERVER_DOMAIN` in its `.env` is **gated**, worked out once at start; one without it is local and open. On a gated server `requireCaller`, one middleware in `createRoot` right after the Host/Origin guard, works out the **caller** of every request: a yok user with the signed `yok_session` cookie, or a **CLI token** sent as `Authorization: Bearer`. It refuses a request with no caller, and a user whose `access_revoked_at` is set. A browser navigation goes to `/login?next=…`, an `/api/*` call gets 401 JSON with the code `unauthenticated`, dashboard data routes get 401 text, and the terminal websocket gets a 401 before the upgrade. `/api/health`, `/login`, the GitHub OAuth routes, the device-login routes and `/api/hooks/slack` stay open. A cookie caller that is not reading must send an `Origin` header, and routes that create or revoke credentials accept a cookie only, except `DELETE /api/tokens/current`, which a token calls to revoke itself. A test walks every route of the app with the gate on and checks that each one outside the open list refuses a bare request, so a new route is gated by default. [ADR 0014](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0014-yok-checks-the-caller-on-every-route-of-a-gated-server.md). The code is [identity.ts](https://github.com/vertexcover-io/yok/blob/main/packages/server/src/identity.ts).
+
+Who may sign in is decided at GitHub sign-in only. A **super-admin** is a login in `SUPER_ADMIN_LOGINS`; anyone else must belong to an org in `GITHUB_ORGS`, which yok reads from GitHub's `/user/orgs`. Both keys are read on each sign-in. A refused sign-in revokes the GitHub token it was just given and creates no user. [ADR 0015](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0015-sign-in-is-decided-by-github-org-or-a-super-admin-login.md).
+
+**Device login** gives the CLI a token the way `gh auth login` does. `yok login --server URL` posts the machine's name to `POST /api/auth/device` and gets a device code and a short user code like `ABCD-EFGH`. The person opens `/device`, signed in, checks the code and approves. Meanwhile the CLI polls `POST /api/auth/device/token` until it receives the token once. The server keeps pending requests in memory for 10 minutes and stores only the token's SHA-256, with its last use (written at most every 5 minutes), in `api_tokens`. `/settings` lists tokens, revokes them and creates one for CI. The CLI saves `YOK_SERVER_URL` and `YOK_SERVER_TOKEN` to `~/.yok/.env` with mode 0600; `yok logout` revokes the token. [ADR 0016](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0016-the-cli-logs-in-by-device-code-and-holds-a-hashed-non-expiring-token.md).
+
+A token must never reach an agent session: `ensureServer` strips `YOK_SERVER_TOKEN` from the server's environment and `sessionEnv` sets it to an empty string.
+
+## Not built yet
+
+These show up in schemas or in conversation but have no behaviour behind them today. Knowing the list saves you a search.
+
+| Thing | Where you see it | What it will mean |
+|---|---|---|
+| detached stages | conversation | a stage running as its own headless session |
+| `scopes` | a stage's frontmatter | a named level of rigour for a run, such as experiment or enterprise, that stages would read to decide how much to do |
+| `protocols` | a stage's frontmatter | shared rules, such as a writing style, loaded into a stage without the skill naming them |
+| `opencode` | the agent type enum | one more agent; Claude, Codex and Pi have providers |
+| auto mode | the roadmap | an unattended run that reports over chat when a ticket is beyond it, instead of asking questions |
+
+Next: [Setup and first run](./dev-setup.md).

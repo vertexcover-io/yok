@@ -6,18 +6,17 @@ Yok is built with yok. The normal way to make a change here is to start a run on
 
 ## Read the guide first
 
-The [Yok guide](./docs/guide/README.md) is the onboarding path for this repo. This file is the short version, and links into the guide for everything else. Read the pages in this order the first time:
+The **Contribute** pages of the docs are the onboarding path for this repo. This file is the short version, and links into them for everything else. Read the pages in this order the first time:
 
 | Page | Read it to learn |
 |---|---|
-| [Why it exists](./docs/guide/01-why-it-exists.md) | what went wrong with version one, and what yok is trying to get right |
-| [What it is, in 60 seconds](./docs/guide/02-what-it-is.md) | the one picture and the five things to know |
-| [Core principles](./docs/guide/03-core-principles.md) | the rules every change is checked against |
-| [Architecture](./docs/guide/04-architecture.md) | the packages, processes and files, and where each kind of change goes |
-| [One task, end to end](./docs/guide/05-one-task-end-to-end.md) | one real run followed hop by hop, with the code behind each hop |
-| [Concepts](./docs/guide/06-concepts.md) | workflow, node, stage, artifact, event, subscriber, tier and the rest |
-| [Setup and first run](./docs/guide/07-setup-and-first-run.md) | the full dev setup, with checks after each step |
-| [How to change it](./docs/guide/08-how-to-change-it.md) | one recipe per kind of change |
+| [How yok works](./docs/site/how-yok-works.md) | the few words everything else uses |
+| [Core principles](./docs/site/contribute/principles.md) | the rules every change is checked against |
+| [Architecture](./docs/site/contribute/code-map.md) | the packages, processes and files, and where each kind of change goes |
+| [One task, end to end](./docs/site/contribute/one-task.md) | one real run followed hop by hop, with the code behind each hop |
+| [Internals](./docs/site/contribute/internals.md) | stage, artifact, event, hook, tier and the rest, in detail |
+| [Setup and first run](./docs/site/contribute/dev-setup.md) | the full dev setup, with checks after each step |
+| [How to change it](./docs/site/contribute/change-yok.md) | one recipe per kind of change |
 
 Two more references sit beside the guide. [GLOSSARY.md](./GLOSSARY.md) has the project's words and the words to avoid. [docs/adr/INDEX.md](./docs/adr/INDEX.md) lists every architecture decision, and those decisions bind future changes.
 
@@ -46,7 +45,7 @@ yok-dev doctor
 
 `yok-dev` runs the TypeScript in this checkout directly, so an edit shows on the next run with no build. Every `yok-dev run` or `yok-dev view` restarts a server that started before it, so the server runs your latest code too. It sits beside the release `yok` and never replaces it. The agent sessions it starts call `yok-dev` back whenever a skill says `yok`, and Claude loads this checkout's skills as its plugin, through links in `~/.yok-dev/plugin/`.
 
-`yok-dev` keeps its runs, server and logs in `~/.yok-dev`, apart from the release's `~/.yok`. A run started by one does not show in the other. [Setup and first run](./docs/guide/07-setup-and-first-run.md) walks through the setup, the first demo runs, and what to do when something breaks.
+`yok-dev` keeps its runs, server and logs in `~/.yok-dev`, apart from the release's `~/.yok`. A run started by one does not show in the other. [Setup and first run](./docs/site/contribute/dev-setup.md) walks through the setup, the first demo runs, and what to do when something breaks.
 
 ## Make a change with yok
 
@@ -67,7 +66,7 @@ yok-dev run quick --prompt "Fix the typo in the doctor's tmux message"
 What to know before your first run on this repo:
 
 - **The config is already here.** [orchestrate.config.yaml](./orchestrate.config.yaml) sets the baseline, the worktree path under `.worktrees/`, and each package's commands.
-- **The Slack notifier is on.** Put `SLACK_BOT_TOKEN` and `SLACK_CHANNEL_ID` in `.env` at the repo root, or pass a local config with the notifier off. [Setup and first run](./docs/guide/07-setup-and-first-run.md) shows how.
+- **The Slack notifier is on.** Put `SLACK_BOT_TOKEN` and `SLACK_CHANNEL_ID` in `.env` at the repo root, or pass a local config with the notifier off. [Setup and first run](./docs/site/contribute/dev-setup.md) shows how.
 - **Tickets need a key.** A Linear URL needs `LINEAR_API_KEY` in `.env`. A plain prompt needs nothing.
 - **Commit and PR happen without asking.** In a `yok run`, the `git-commit` and `visual-pr` stages commit, push and open the PR on their own. Everywhere else in this repo, ask before committing.
 - **Read the retro.** The last stage of `task` audits the run for yok defects. A finding there is often your next change.
@@ -76,21 +75,21 @@ You can also make a change by hand. Use the skills directly in a Claude Code ses
 
 ## Find the recipe for your change
 
-[How to change it](./docs/guide/08-how-to-change-it.md) has a recipe for each common change. Each one says where the code goes, what else must move with it, and how to prove it works.
+[How to change it](./docs/site/contribute/change-yok.md) has a recipe for each common change. Each one says where the code goes, what else must move with it, and how to prove it works.
 
 | You want to | Recipe |
 |---|---|
-| Add a stage | [Add a stage](./docs/guide/08-how-to-change-it.md#add-a-stage) |
-| Change a stage for one project only | [Change a shipped stage for one project only](./docs/guide/08-how-to-change-it.md#change-a-shipped-stage-for-one-project-only) |
-| Add something a skill does to a run | [Add an action a skill can take on a run](./docs/guide/08-how-to-change-it.md#add-an-action-a-skill-can-take-on-a-run) |
-| Add a `yok` command | [Add a command a person types](./docs/guide/08-how-to-change-it.md#add-a-command-a-person-types) |
-| Add an event type | [Add a fact to the record](./docs/guide/08-how-to-change-it.md#add-a-fact-to-the-record) |
-| Change which node runs next | [Change how the next node is chosen](./docs/guide/08-how-to-change-it.md#change-how-the-next-node-is-chosen) |
-| Add a node type | [Add a node type](./docs/guide/08-how-to-change-it.md#add-a-node-type) |
-| Add or change an agent hook | [Add or change an agent hook handler](./docs/guide/08-how-to-change-it.md#add-or-change-an-agent-hook-handler) |
-| Record a decision | [Record a decision](./docs/guide/08-how-to-change-it.md#record-a-decision) |
+| Add a stage | [Add a stage](./docs/site/contribute/change-yok.md#add-a-stage) |
+| Change a stage for one project only | [Change a shipped stage for one project only](./docs/site/contribute/change-yok.md#change-a-shipped-stage-for-one-project-only) |
+| Add something a skill does to a run | [Add an action a skill can take on a run](./docs/site/contribute/change-yok.md#add-an-action-a-skill-can-take-on-a-run) |
+| Add a `yok` command | [Add a command a person types](./docs/site/contribute/change-yok.md#add-a-command-a-person-types) |
+| Add an event type | [Add a fact to the record](./docs/site/contribute/change-yok.md#add-a-fact-to-the-record) |
+| Change which node runs next | [Change how the next node is chosen](./docs/site/contribute/change-yok.md#change-how-the-next-node-is-chosen) |
+| Add a node type | [Add a node type](./docs/site/contribute/change-yok.md#add-a-node-type) |
+| Add or change an agent hook | [Add or change an agent hook handler](./docs/site/contribute/change-yok.md#add-or-change-an-agent-hook-handler) |
+| Record a decision | [Record a decision](./docs/site/contribute/change-yok.md#record-a-decision) |
 
-The first question for any change comes from [Core principles](./docs/guide/03-core-principles.md). Is it a decision, a performance, or a record? Decisions go in the engine, performances go in skills, and records go through events.
+The first question for any change comes from [Core principles](./docs/site/contribute/principles.md). Is it a decision, a performance, or a record? Decisions go in the engine, performances go in skills, and records go through events.
 
 Each skill folder has a README.md that says what the skill does and which files it holds. Start there before you open its SKILL.md.
 
@@ -105,16 +104,14 @@ skills/               one folder per stage or slash command, each with a README.
 workflows/            shipped workflows: task.yaml, quick.yaml, regression.yaml, skill.yaml, and pr-fix.yaml
 demo-workflows/       small workflows that exercise each node type
 scripts/              repo scripts: the check summary, SDK types, release versioning and smoke tests
-references/           Codex config snippet and tool-name mapping
 .claude-plugin/       Claude Code plugin manifest
 .codex-plugin/        Codex plugin manifest
 .agents/plugins/      Codex marketplace catalog
-docs/guide/           onboarding guide
 docs/site/            the public docs site, one Markdown file per page
 docs/adr/             architecture decisions
 ```
 
-[Architecture](./docs/guide/04-architecture.md) explains each package and which one a change belongs in.
+[Architecture](./docs/site/contribute/code-map.md) explains each package and which one a change belongs in.
 
 ## Before you open a PR
 
@@ -154,7 +151,7 @@ To add a page, put a Markdown file in `docs/site/` and list it under `sidebar` i
 
 Releases are cut from `main`. In GitHub, go to Actions, pick Release, and run the workflow. Choose the bump: `patch`, `minor`, `major`, or `none` to count up the current release candidate. Tick pre-release for an `-rc.N` version.
 
-The workflow bumps every manifest and pins both marketplaces to the new tag. It builds the four binaries, checks the Linux one on a machine without bun, publishes the release, and test-installs it on Linux and macOS.
+The workflow bumps every manifest and pins both marketplaces to the new tag. It builds the four binaries, checks the Linux one on a machine without bun, publishes the GitHub release and the npm packages made from the same binaries, and test-installs yok on Linux and macOS.
 
 You can also cut one locally and push it:
 
