@@ -5,6 +5,9 @@ hero:
   tagline: yok is an AI workflow builder. Turn every kind of work your team does into a line of stages, and run it with Claude Code or Codex on your own machines.
   actions:
     - theme: brand
+      text: Get started
+      link: /how-yok-works
+    - theme: alt
       text: View on GitHub
       link: https://github.com/vertexcover-io/yok
 ---

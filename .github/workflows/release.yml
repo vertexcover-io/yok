@@ -175,7 +175,7 @@ jobs:
           name: binaries
           path: dist
 
-      # An rc publishes as a pre-release; a stable tag takes GitHub's latest link, which install.sh reads.
+      # An rc publishes as a pre-release; a stable tag takes GitHub's latest link.
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -194,8 +194,7 @@ jobs:
           names=$(gh release view "$TAG" --json assets --jq '[.assets[].name] | sort | join(" ")')
           test "$names" = "checksums.txt yok-darwin-arm64 yok-darwin-x64 yok-linux-arm64 yok-linux-x64"
 
-      # install.sh with no variables downloads from releases/latest, so a stable tag must be the latest
-      # release and an rc must never be.
+      # A stable tag must be the latest release, and an rc must never be.
       - name: Check the release's latest and pre-release marks
         env:
           GH_TOKEN: ${{ github.token }}
@@ -257,33 +256,53 @@ jobs:
             npm publish "./npm/$name" $flags
           done
 
-  install-smoke:
-    needs: [cut, release]
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
+  # Installs the published packages with the README's commands, on each kind of machine.
+  npm-smoke:
+    needs: [cut, npm]
+    if: ${{ !cancelled() && needs.npm.result == 'success' }}
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       TAG: ${{ needs.cut.outputs.tag || github.ref_name }}
-      # The repo is private, so install.sh downloads through gh with this run's token.
-      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          ref: ${{ needs.cut.outputs.tag || github.ref_name }}
+          node-version: 24
+          package-manager-cache: false
 
-      - run: YOK_VERSION="$TAG" sh install.sh
+      # npm can take a few minutes to serve a version it has just accepted. The binary is an optional
+      # dependency, which npm skips without an error while it is missing, so yok must also run.
+      - name: Install from npm
+        run: |
+          package="@vertexcover/yok"
+          case "$TAG" in *-*) package="$package@next" ;; esac
+          for _ in $(seq 30); do
+            if npm install -g --prefer-online "$package" && [ "$(yok --version)" = "${TAG#v}" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "npm install -g $package did not give a working yok ${TAG#v}" >&2
+          exit 1
 
-      - run: test "$("$HOME/.yok/bin/yok" --version)" = "${TAG#v}"
+      # npm checks a package against the registry's own hash; this checks the binary against the release.
+      - name: Check the binary is the one the release carries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          platform=$(node -p 'process.platform + "-" + process.arch')
+          binary=$(find "$(npm root -g)/@vertexcover" -path "*/yok-$platform/bin/yok")
+          gh release download "$TAG" -p checksums.txt
+          want=$(awk -v a="yok-$platform" '$2 == a { print $1 }' checksums.txt)
+          test -n "$want"
+          test "$(shasum -a 256 "$binary" | cut -d' ' -f1)" = "$want"
+
+      - run: yok plugin install
 
       # doctor exits 1 on a runner without tmux or an agent, so this checks only that it reports.
-      - run: '{ "$HOME/.yok/bin/yok" doctor --json || true; } | jq -e .'
-
-      # The README's plain curl | sh: with no variables set it must install this stable release.
-      - if: ${{ !contains(env.TAG, '-') }}
-        run: sh install.sh && test "$("$HOME/.yok/bin/yok" --version)" = "${TAG#v}"
+      - run: '{ yok doctor --json || true; } | jq -e .'
 
   # A stable release puts itself on the server; an rc is deployed by hand from Actions, Deploy.
   # It waits for the npm job, since the server installs the release from npm.

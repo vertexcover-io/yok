@@ -4,7 +4,6 @@ dot-not-commit
 docs/*
 !docs/learnings/
 !docs/adr/
-!docs/guide/
 !docs/site/
 !docs/.vitepress/
 docs/.vitepress/cache/
