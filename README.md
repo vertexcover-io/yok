@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="./docs/site/install.md"><b>Install</b></a> &nbsp;·&nbsp;
+  <a href="https://yok.vertexcover.io"><b>Read the docs</b></a> &nbsp;·&nbsp;
+  <a href="./docs/site/install.md">Install</a> &nbsp;·&nbsp;
   <a href="./docs/site/first-task.md">First task</a> &nbsp;·&nbsp;
   <a href="./docs/site/create-a-workflow.md">Create a workflow</a> &nbsp;·&nbsp;
-  <a href="./docs/site/commands.md">Commands</a> &nbsp;·&nbsp;
-  <a href="#documentation">All docs</a>
+  <a href="./docs/site/commands.md">Commands</a>
 </p>
 
 ```
@@ -88,6 +88,8 @@ nodes:
 ```
 
 ## Documentation
+
+The full guide is at **[yok.vertexcover.io](https://yok.vertexcover.io)**, with search. The same pages, here on GitHub:
 
 | | |
 |---|---|
