@@ -1321,6 +1321,12 @@ describe("blocker", () => {
     expect(state.blockers).toEqual([approvalSince(2)]);
   });
 
+  test("SC302: the same step run asking again after a comment keeps one approval entry, carrying the second request's time", () => {
+    const state = project([...waiting, commented(3, "comment"), approvalRequested(4)]);
+    expect(state.status).toBe("blocked");
+    expect(state.blockers).toEqual([approvalSince(4)]);
+  });
+
   const stepEnds: readonly (readonly [string, readonly Event[], Event])[] = [
     ...ends.map(
       ([status, payload]) =>
