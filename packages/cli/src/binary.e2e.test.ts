@@ -490,6 +490,7 @@ describe("the compiled yok binary", () => {
       });
       await page.goto(url);
       await page.locator("#tabPr").click();
+      await page.locator('.pr-tab[data-tab="code"]').click();
       const box = (path: string) =>
         page
           .locator(".diffbox")

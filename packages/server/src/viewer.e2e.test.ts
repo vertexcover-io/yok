@@ -5359,13 +5359,12 @@ describe("PR tab in a browser", () => {
     await range.waitFor();
     expect(await toggle.getAttribute("aria-label")).toBe("Hide comments in code");
     expect(await page.locator("#prPane").getAttribute("data-tab")).toBe("code");
-    await entries.filter({ hasText: "Whole PR" }).first().locator(".btn.go").click();
-    await top.first().waitFor();
-    expect(await page.locator("#prPane").getAttribute("data-tab")).toBe("description");
-    await page.locator('.pr-tab[data-tab="code"]').click();
     await until(
       "(() => { const card = document.querySelector('.diffbox [slot=\"annotation-additions-20\"] .card'); const pane = document.querySelector('.pr-body').getBoundingClientRect(); const box = card.getBoundingClientRect(); return box.top >= pane.top && box.bottom <= pane.bottom; })()",
     );
+    await entries.filter({ hasText: "Whole PR" }).first().locator(".btn.go").click();
+    await top.first().waitFor();
+    expect(await page.locator("#prPane").getAttribute("data-tab")).toBe("description");
     expect(dialogs).toBe(0);
   }, 30000);
 
