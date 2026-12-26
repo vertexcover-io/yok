@@ -136,7 +136,8 @@ const blockedText = (blocker: Blocker): string => {
 const runPart = (state: State, running: Running, workflow: Workflow | null): string[] => {
   const finished = FINISHED[state.status];
   if (finished !== undefined) return [`▸ ${finished}`];
-  if (state.blocker !== undefined) return [`▸ ${paint(YELLOW, `⏸ ${blockedText(state.blocker)}`)}`];
+  const newest = state.blockers.at(-1);
+  if (newest !== undefined) return [`▸ ${paint(YELLOW, `⏸ ${blockedText(newest)}`)}`];
   if (running.length === 0) return [];
   return [`▸ ${paint(GREEN, nodeLabel(running, workflow))}`];
 };

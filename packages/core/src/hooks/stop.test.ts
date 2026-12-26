@@ -57,6 +57,7 @@ const seed: State = {
   startedAt: "2026-09-26T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/repo",
@@ -72,6 +73,15 @@ const seed: State = {
 };
 
 const RUN: RunRef = { id: "r-1", cwd: "/repo", name: "feat-x" };
+
+// The approval entry of a step run waiting on artifacts/design.md.
+const approvalFor = (nodeRunId: string) =>
+  ({
+    reason: "approval",
+    node: "design",
+    since: "2026-09-26T10:05:00Z",
+    details: { nodeRunId, file: "artifacts/design.md" },
+  }) as const;
 
 const nodeRun = (
   nodeRunId: string,
@@ -122,7 +132,7 @@ describe("decideStop", () => {
       since: "2026-09-26T10:05:00Z",
       details: { message: null },
     } as const;
-    const decision = decide({ status: "blocked", blocker, nodeRuns: design });
+    const decision = decide({ status: "blocked", blockers: [blocker], nodeRuns: design });
     expect(decision).toMatchObject({ reason: "node-not-done", nodeRunId: "design-1" });
     expect(decision).toEqual(decide({ nodeRuns: design }));
   });
@@ -253,13 +263,42 @@ describe("decideStop", () => {
   });
 
   test("SC3: a stop while the open agent node waits for approval of artifacts/design.md lets the turn end as awaiting-approval, even at block streak 1", () => {
-    const design = { ...nodeRun("design", "running"), awaitingApproval: "artifacts/design.md" };
     const decision = decide({
-      nodeRuns: { design },
+      status: "blocked",
+      blockers: [approvalFor("design")],
+      nodeRuns: { design: nodeRun("design", "running") },
       stopHook: { blockStreak: 1, seq: 12 },
       lastEventSeq: 12,
     });
     expect(decision).toEqual({ reason: "awaiting-approval", blockStreak: 1, nodeRunId: "design" });
+  });
+
+  test("SC313: a stop while design-1 waits for approval, with a newer question listed after it, still lets the turn end as awaiting-approval", () => {
+    const question: sdk.Blocker = {
+      reason: "question",
+      node: "design",
+      since: "2026-09-26T10:06:00Z",
+      details: { questions: [{ question: "Ship it?", options: ["Yes", "No"] }] },
+    };
+    const decision = decide({
+      status: "blocked",
+      blockers: [approvalFor("design-1"), question],
+      nodeRuns: { design: nodeRun("design-1", "running") },
+    });
+    expect(decision).toEqual({
+      reason: "awaiting-approval",
+      blockStreak: 0,
+      nodeRunId: "design-1",
+    });
+  });
+
+  test("SC313: an approval for another step run, nr-7, does not let design-1's turn end: design is sent back", () => {
+    const decision = decide({
+      status: "blocked",
+      blockers: [approvalFor("nr-7")],
+      nodeRuns: { design: nodeRun("design-1", "running") },
+    });
+    expect(decision).toMatchObject({ reason: "node-not-done", nodeRunId: "design-1" });
   });
 
   test("SC9: a stop between nodes with switch seq 42 pending lets the turn end as model-switch, even on a chat turn", () => {
@@ -309,12 +348,11 @@ describe("decideStop", () => {
   });
 
   test("SC23 (regression): an inline node awaiting approval lets the turn end as awaiting-approval while a background task runs", () => {
-    const design = {
-      ...nodeRun("design", "running"),
-      mode: "inline" as const,
-      awaitingApproval: "artifacts/design.md",
-    };
-    const decision = decide({ nodeRuns: { design } }, { waitingOnBackground: true });
+    const design = { ...nodeRun("design", "running"), mode: "inline" as const };
+    const decision = decide(
+      { status: "blocked", blockers: [approvalFor("design")], nodeRuns: { design } },
+      { waitingOnBackground: true },
+    );
     expect(decision).toEqual({ reason: "awaiting-approval", blockStreak: 0, nodeRunId: "design" });
   });
 });

@@ -52,6 +52,7 @@ import {
   appendRunEventIf,
   createState,
   type DoneStatus,
+  findApproval,
   findRunningLeaf as findRunningNode,
   foldModelSwitch,
   isRunLive,
@@ -931,7 +932,7 @@ const loadRunningLeaf = async (
   storage: IStorage,
   run: RunRef,
   nodeRunId: string,
-): Promise<Result<RunningLeaf & Readonly<{ policies: Policies }>>> => {
+): Promise<Result<RunningLeaf & Readonly<{ policies: Policies; state: State }>>> => {
   const state = await readRunState(storage, run);
   const plan = await loadRunPlan(run, state);
   if (!plan.ok) return plan;
@@ -939,7 +940,7 @@ const loadRunningLeaf = async (
   if (step === undefined) {
     return { ok: false, error: `${nodeRunId} is not the step this run is running` };
   }
-  return { ok: true, value: { ...step, policies: readPolicies(state.policies) } };
+  return { ok: true, value: { ...step, policies: readPolicies(state.policies), state } };
 };
 
 // A completed node names the session it ran in. A loop's next pass or a retry replaces the node's
@@ -1095,7 +1096,7 @@ export const grantApproval = async (
 ): Promise<Result<Readonly<{ nodeRunId: string; path: string }>>> => {
   const step = await loadRunningLeaf(storage, run, nodeRunId);
   if (!step.ok) return step;
-  if (step.value.nodeRun.awaitingApproval !== path) {
+  if (findApproval(step.value.state, nodeRunId)?.details.file !== path) {
     return { ok: false, error: `${nodeRunId} is not waiting for approval of ${path}` };
   }
   const stored = await appendRunEvent(storage, run, {

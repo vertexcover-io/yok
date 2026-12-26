@@ -121,7 +121,7 @@ export const BlockerSchema = z.discriminatedUnion("reason", [
   z.strictObject({
     ...blockerFields,
     reason: z.literal("approval"),
-    details: z.strictObject({ file: ArtifactPathSchema }),
+    details: z.strictObject({ nodeRunId: NonEmptyStringSchema, file: ArtifactPathSchema }),
   }),
 ]);
 export type Blocker = z.infer<typeof BlockerSchema>;
@@ -199,7 +199,6 @@ const NodeRunFieldsSchema = z.strictObject({
   agentState: AgentStateSchema.optional(),
   // an agent node: whether the session runs it itself or in a background subagent
   mode: AgentModeSchema.optional(),
-  awaitingApproval: ArtifactPathSchema.optional(),
 });
 
 // `nodes` is spelled out because the type contains itself. zod's getter pattern infers it under
@@ -370,8 +369,8 @@ export const StateSchema = z
     startedAt: z.iso.datetime(),
     completedAt: z.iso.datetime().nullable(),
     status: z.enum(["running", "blocked", "completed", "failed", "cancelled"]),
-    // present exactly while status is "blocked"
-    blocker: BlockerSchema.optional(),
+    // what the run waits on, oldest first; non-empty exactly while status is "blocked"
+    blockers: z.array(BlockerSchema).default([]),
     workspace: WorkspaceSchema,
     ticket: TicketSchema.optional(),
     notification: NotificationSchema.optional(),
@@ -401,11 +400,11 @@ export const StateSchema = z
       .optional(),
   })
   .superRefine((state, context) => {
-    if ((state.status === "blocked") !== (state.blocker !== undefined)) {
+    if ((state.status === "blocked") !== state.blockers.length > 0) {
       context.addIssue({
         code: "custom",
-        path: ["blocker"],
-        message: "A blocked run needs a blocker, and only a blocked run has one",
+        path: ["blockers"],
+        message: "A blocked run has at least one blocker, and only a blocked run has any",
       });
     }
   });
@@ -474,6 +473,16 @@ export type EventHandlerRefs = z.infer<typeof EventHandlerRefsSchema>;
 export type SubscriberRef = z.infer<typeof SubscriberRefSchema>;
 export type SubscriberRefs = z.infer<typeof SubscriberRefsSchema>;
 export type State = z.infer<typeof StateSchema>;
+
+// A state stored before blockers became a list holds its one blocker under `blocker`.
+const withBlockerList = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null || !("blocker" in raw)) return raw;
+  const { blocker, ...rest } = raw;
+  return { ...rest, blockers: blocker === undefined ? [] : [blocker] };
+};
+
+// Every read of a state saved as JSON: the runs table, or an old run folder's state.json.
+export const parseStoredState = (raw: unknown): State => StateSchema.parse(withBlockerList(raw));
 export type Event = z.infer<typeof EventSchema>;
 
 export type Result<T, E = string> =

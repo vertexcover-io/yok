@@ -66,6 +66,7 @@ const seed = (runDir: string): State => ({
   startedAt: "2026-09-26T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/repo",
@@ -1146,7 +1147,7 @@ describe("runContextStep: compact", () => {
     const agentEvents = (await typesIn(context)).filter((type) => type.startsWith("agent."));
     expect(agentEvents).toEqual([]);
     expect((await stateOf(context))?.status).toBe("running");
-    expect((await stateOf(context))?.blocker).toBeUndefined();
+    expect((await stateOf(context))?.blockers).toEqual([]);
     expect(await stepOutput(context)).toMatchObject({
       output: { action: "compact", applied: true, sessionId: "A" },
     });

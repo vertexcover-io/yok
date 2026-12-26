@@ -78,6 +78,20 @@ const ORCHESTRATE = [
 ] as const;
 
 const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "yok-viewer-e2e-")));
+
+// STATE blocked on step run n1 waiting for FILE's approval.
+const awaitingApprovalOf = (state: State, file: string): State => ({
+  ...state,
+  status: "blocked",
+  blockers: [
+    {
+      reason: "approval",
+      node: "design",
+      since: "2026-01-01T00:00:00.000Z",
+      details: { nodeRunId: "n1", file },
+    },
+  ],
+});
 // The yok home a test's question call writes its shim into.
 const QUESTION_HOME = tempDir();
 
@@ -1416,10 +1430,9 @@ describe("viewer in a browser", () => {
         startedAt: null,
         completedAt: null,
         artifacts: [],
-        awaitingApproval: "artifacts/design.md",
       },
     });
-    await putState(state);
+    await putState(awaitingApprovalOf(state, "artifacts/design.md"));
     const typedBefore = typed.length;
     try {
       const approveHidden = "document.querySelector('#approveBtn').hidden";
@@ -1441,7 +1454,7 @@ describe("viewer in a browser", () => {
       );
       expect(await evaluate(approveHidden)).toBe(true);
       const after = await storage.runs.readState("r1");
-      expect(after?.nodeRuns.design).not.toHaveProperty("awaitingApproval");
+      expect(after?.blockers).toEqual([]);
       const typedNow = () => typed.slice(typedBefore);
       for (let i = 0; i < 50 && !typedNow().some((t) => t.includes("approved:")); i++)
         await Bun.sleep(100);
@@ -1462,7 +1475,7 @@ describe("viewer in a browser", () => {
       since: "2026-01-01T00:01:00.000Z",
       details: { questions: [{ question: "Which store?", options: ["a", "b"] }] },
     };
-    await putState({ ...seedState(runDir, {}), status: "blocked", blocker });
+    await putState({ ...seedState(runDir, {}), status: "blocked", blockers: [blocker] });
     await until("document.title === '● demo · yok'");
     expect(await evaluate(icon)).not.toBe(plain);
     await putState(seedState(runDir, {}));
@@ -1575,10 +1588,9 @@ describe("viewer in a browser", () => {
         startedAt: null,
         completedAt: null,
         artifacts: [],
-        awaitingApproval: "artifacts/design.md",
       },
     });
-    await putState(state);
+    await putState(awaitingApprovalOf(state, "artifacts/design.md"));
     const approveHidden = "document.querySelector('#approveBtn').hidden";
     try {
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -1639,10 +1651,9 @@ describe("viewer in a browser", () => {
         startedAt: null,
         completedAt: null,
         artifacts: [],
-        awaitingApproval: `artifacts/${file}`,
       },
     });
-    await putState(state);
+    await putState(awaitingApprovalOf(state, `artifacts/${file}`));
   };
   const openFile = async (file: string): Promise<void> => {
     await page.goto(`${url}#artifacts/${file}`);
@@ -2013,7 +2024,7 @@ describe("runs page in a browser", () => {
       ...seedState(runDir, {}),
       runName: "stuck",
       status: "blocked" as const,
-      blocker,
+      blockers: [blocker],
     };
     blockedRun = {
       run: {
@@ -2079,14 +2090,14 @@ describe("runs page in a browser", () => {
     expect(await evaluate(bannerShown)).toEqual([true]);
   }, 60000);
 
-  test("a run waiting for approval of artifacts/design.md shows its banner and card as approve design.md", async () => {
+  test("SC317: a run waiting for approval of artifacts/design.md shows its banner and card as approve design.md", async () => {
     const blocker = {
       reason: "approval" as const,
       node: "design",
       since: "2026-10-29T10:06:00.000Z",
-      details: { file: "artifacts/design.md" },
+      details: { nodeRunId: "nr-design", file: "artifacts/design.md" },
     };
-    await storeRun(storage, blockedRun.run, { ...blockedRun.state, blocker });
+    await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [blocker] });
     try {
       await page.goto(viewer.origin);
       await until("document.querySelectorAll('#list .banner').length === 1");
@@ -2684,7 +2695,11 @@ describe("resume and retry buttons in a browser", () => {
       since: "2026-01-01T00:01:00.000Z",
       details: { questions: [{ question: "Which store?", options: ["a", "b"] }] },
     };
-    await storeRun(storage, run, { ...seedState(runDir, {}), status: "blocked", blocker });
+    await storeRun(storage, run, {
+      ...seedState(runDir, {}),
+      status: "blocked",
+      blockers: [blocker],
+    });
     forgetFinishedRun(runDir);
 
     await open();

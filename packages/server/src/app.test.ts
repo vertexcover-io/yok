@@ -4102,11 +4102,13 @@ const seedRun = async (storage: IStorage, seed: Seed = {}): Promise<WorkflowRun>
   const blocker =
     status === "blocked"
       ? {
-          blocker: {
-            reason: "stuck" as const,
-            since: "2026-01-01T00:00:02.000Z",
-            details: { message: null },
-          },
+          blockers: [
+            {
+              reason: "stuck" as const,
+              since: "2026-01-01T00:00:02.000Z",
+              details: { message: null },
+            },
+          ],
         }
       : {};
   await storeRun(storage, run, { ...seedState(runDir, {}), status, tiers: TIERS, ...blocker });

@@ -193,7 +193,7 @@ export const summarizeRun = (
     agent: leaf?.run.agentState?.agent ?? null,
     tier: leaf?.run.agentState?.tier ?? null,
     model: leaf?.run.agentState?.model ?? null,
-    blocker: status === "blocked" ? (state.blocker ?? null) : null,
+    blocker: status === "blocked" ? (state.blockers.at(-1) ?? null) : null,
     startedAt: state.startedAt,
     completedAt: state.completedAt,
     pr: findPr(state),

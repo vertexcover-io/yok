@@ -163,6 +163,7 @@ export const seedState = (runDir: string, nodeRuns: Readonly<Record<string, Node
   startedAt: "2026-01-01T00:00:00.000Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: runDir,

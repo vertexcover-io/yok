@@ -307,6 +307,32 @@ describe("importFiles", () => {
     expect(await storage.runs.readEvents("r-1")).toHaveLength(4);
   });
 
+  test("SC310: an old run folder whose state.json holds a blocked state with one blocker imports with that blocker as the only entry of blockers", async () => {
+    const home = tempDir("yok-import-home-");
+    const checkout = checkoutAt("yok-import-app-");
+    const run = oldRun("r-1", "fix-login", checkout);
+    writeRegistry(home, [run]);
+    const written = await writeRunFolder({ run, events: [oldEvent("r-1", 1)] });
+    const blocker = {
+      reason: "stuck" as const,
+      node: "design",
+      since: "2026-02-01T00:05:00.000Z",
+      details: { message: null },
+    };
+    const { blockers: _, ...old } = written;
+    writeJson(join(runDirOf(checkout, "fix-login"), "state.json"), {
+      ...old,
+      status: "blocked",
+      blocker,
+    });
+    const storage = memoryStorage();
+
+    await importFiles(storage, home);
+
+    const state = await storage.runs.readState("r-1");
+    expect([state?.status, state?.blockers]).toEqual(["blocked", [blocker]]);
+  });
+
   test("SC707: run r-2 whose .yok/old-task folder is gone is left out and named, and registry.json is still marked imported", async () => {
     const home = tempDir("yok-import-home-");
     const checkout = checkoutAt("yok-import-app-");
