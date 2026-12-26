@@ -262,7 +262,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .app[data-view="pr"] :is(.files, .doc-pane, .threads, .threads-grip) { display: none; }
 .pr-pane { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; }
 .pr-pane[hidden] { display: none; }
-.pr-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.pr-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .pr-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--pr-files-w, 260px) minmax(0, 1fr) var(--pr-threads-w, 320px); }
 .pr-layout > .pr-files { grid-column: 1; }
 .pr-layout > .pr-body { grid-column: 2; }
@@ -288,7 +288,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-state[data-state="closed"] { background: var(--del-soft); color: var(--del); }
 .pr-state[data-state="draft"] { background: var(--panel-2); color: var(--muted); }
 .pr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.pr-actions .send-error:empty, .pr-head > .send-error:empty { display: none; }
+.pr-head > .send-error:empty { display: none; }
 .pr-head > .send-error { margin: 10px 0 0; padding: 9px 12px; border-radius: 7px; background: var(--del-soft); color: var(--del); font-size: 13px; }
 .pr-outcome, .pr-checks-sum { font-size: 13px; font-weight: 500; }
 :is(.pr-outcome, .pr-checks-sum)[data-tone="passed"] { color: var(--ok); }
@@ -298,6 +298,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-outcome[data-tone="merged"] { color: var(--accent); }
 .pr-checks-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; }
 .pr-pop-wrap { position: relative; display: flex; }
+.pr-checks-slot { display: flex; }
 .pr-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 20; box-sizing: border-box; width: min(340px, 88vw); border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow, 0 8px 28px rgba(0, 0, 0, .35)); padding: 12px 14px; font-size: 13px; }
 .pr-pop.pr-checks { display: flex; flex-direction: column; gap: 8px; }
 .pr-check { display: flex; align-items: center; gap: 10px; }
@@ -322,7 +323,6 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-confirm .title { font-size: 14px; font-weight: 600; }
 .pr-confirm .hint { margin: 4px 0 0; }
 .pr-confirm .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.pr-bar { padding: 0 12px; gap: 4px; }
 .pr-tabs { display: flex; }
 .pr-tab { min-height: 44px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; font-size: 13.5px; font-weight: 500; color: var(--muted); }
 .pr-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
@@ -334,7 +334,6 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-pane[data-tab="description"] .pr-layout { --pr-files-w: 0px; }
 .pr-pane[data-tab="code"] .pr-desc-pane { display: none; }
 .pr-desc-pane { max-width: 740px; margin: 0 auto; }
-@media (max-width: 760px) { .pr-pop { right: auto; left: 0; } }
 .doc.pr-desc-body { max-width: none; margin: 10px 0 0; font-size: 15px; }
 /* A PR holds tens of thousands of diff nodes: skipping the off-screen ones keeps typing and scrolling fast. */
 .diffbox { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin-bottom: 14px; overflow: clip;

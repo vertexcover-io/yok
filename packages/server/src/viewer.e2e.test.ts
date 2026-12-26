@@ -4791,10 +4791,13 @@ describe("PR tab in a browser", () => {
 
   afterAll(() => stop());
 
-  const openTab = async (run: string, tab: "description" | "code" = "code"): Promise<void> => {
+  const openTab = async (
+    run: string,
+    tab: "description" | "code" | "as-opened" = "code",
+  ): Promise<void> => {
     await page.goto(`${origin}/runs/${run}`);
     await page.locator("#tabPr").click();
-    await page.locator(`.pr-tab[data-tab="${tab}"]`).click();
+    if (tab !== "as-opened") await page.locator(`.pr-tab[data-tab="${tab}"]`).click();
   };
 
   const diffBox = (path: string) =>
@@ -4997,7 +5000,9 @@ describe("PR tab in a browser", () => {
   test("the tab opens on Description with the code controls hidden, Code shows the tree, diffs, counts and controls, and Refresh keeps the tab", async () => {
     await page.goto(`${origin}/runs/two`);
     await page.evaluate(() => localStorage.removeItem("yok-viewer:pr-tab"));
-    await openTab("two", "description");
+    await openTab("two", "as-opened");
+    await page.locator(".pr-tabs").waitFor();
+    expect(await page.locator("#prPane").getAttribute("data-tab")).toBe("description");
     const tabs = page.locator(".pr-tabs .pr-tab");
     expect(await tabs.allTextContents()).toEqual(["Description", "Code 3 files +4 −1"]);
     expect(await page.locator(".pr-desc-body").isVisible()).toBe(true);
@@ -5216,7 +5221,7 @@ describe("PR tab in a browser", () => {
     }
   }, 30000);
 
-  test("SC9707 (SC9208): GitHub threads sit under their lines, above their file and above the changes, with an Agent/Team panel and a folded Outdated section", async () => {
+  test("SC9707 (SC9208): GitHub threads sit under their lines and above their file, with whole-PR comments on Description, with an Agent/Team panel and a folded Outdated section", async () => {
     const imageRequests: string[] = [];
     page.on("request", (request) => {
       if (request.url().startsWith("https://images.example/")) imageRequests.push(request.url());
@@ -5353,8 +5358,8 @@ describe("PR tab in a browser", () => {
     // whole-PR comments sit on the Description tab, which hiding comments in code leaves alone
     await page.locator('.pr-tab[data-tab="description"]').click();
     expect(await top.first().isVisible()).toBe(true);
-    await page.locator('.pr-tab[data-tab="code"]').click();
 
+    // pressed from Description, Go to line brings the Code tab up
     await entries.filter({ hasText: "src/a.ts:18-20" }).locator(".btn.go").click();
     await range.waitFor();
     expect(await toggle.getAttribute("aria-label")).toBe("Hide comments in code");
@@ -5368,7 +5373,7 @@ describe("PR tab in a browser", () => {
     expect(dialogs).toBe(0);
   }, 30000);
 
-  test("with no checkout to diff, each current GitHub thread shows as a whole card above the changes, with its place, GitHub's snippet, every reply and its Resolve button", async () => {
+  test("with no checkout to diff, each current GitHub thread shows as a whole card on Description, with its place, GitHub's snippet, every reply and its Resolve button", async () => {
     discussion = {
       threads: [
         rangeThread(),
@@ -5401,6 +5406,16 @@ describe("PR tab in a browser", () => {
     expect(await range.locator(".md strong").textContent()).toBe("2000");
     expect(await range.locator(".replies .md p").textContent()).toBe("It is the new limit.");
     expect(await range.locator(".card-foot button").textContent()).toBe("Resolve");
+
+    // with no diff there is no line to show on Code, so Go to line stays on Description
+    await page.locator('.pr-tab[data-tab="code"]').click();
+    await page
+      .locator(".pr-panel .threads-body > .card.thread.compact")
+      .filter({ hasText: "src/a.ts:18-20" })
+      .locator(".btn.go")
+      .click();
+    await cards.first().waitFor();
+    expect(await page.locator("#prPane").getAttribute("data-tab")).toBe("description");
   }, 30000);
 
   test("a review written in GitHub's HTML reads as on GitHub: its pictures are links named by their alt text, its details fold, and no raw tag shows", async () => {
@@ -6740,6 +6755,44 @@ describe("posting on the PR tab in a browser", () => {
     ]);
   }, 30000);
 
+  test("at phone and tablet widths the header wraps and the checks list, method menu and confirm box stay inside the window", async () => {
+    for (const width of [768, 375]) {
+      await page.setViewportSize({ width, height: 800 });
+      seedGitHub(
+        [],
+        [],
+        [
+          {
+            __typename: "CheckRun",
+            name: "test",
+            workflowName: "CI",
+            status: "COMPLETED",
+            conclusion: "FAILURE",
+            detailsUrl: "https://github.com/o/alpha/actions/runs/1/job/2",
+          },
+        ],
+      );
+      await openTab("posting", "description");
+      const inside = async (selector: string): Promise<boolean> => {
+        const box = await page.locator(selector).boundingBox();
+        return box !== null && box.x >= 0 && box.x + box.width <= width;
+      };
+      const arrow = page.locator(".pr-merge-arrow");
+      await page.locator(".pr-checks-btn").waitFor();
+      await arrow.click();
+      expect(await inside(".pr-pop")).toBe(true);
+      await page.keyboard.press("Escape");
+      await page.locator(".pr-merge-main").click();
+      await page.locator(".pr-confirm").waitFor();
+      expect(await inside(".pr-confirm")).toBe(true);
+      expect(await inside(".pr-confirm .primary")).toBe(true);
+      await page.keyboard.press("Escape");
+      await page.locator(".pr-checks-btn").click();
+      expect(await inside(".pr-checks")).toBe(true);
+      await page.keyboard.press("Escape");
+    }
+  }, 30000);
+
   test("the arrow lists the three methods with their hints, the pick labels the button and is remembered, and Rebase merges with --rebase", async () => {
     seedGitHub();
     await openTab();
@@ -6794,6 +6847,30 @@ describe("posting on the PR tab in a browser", () => {
       await sum.filter({ hasText: "could not be read" }).waitFor();
       expect(await sum.textContent()).toStartWith("CI checks could not be read: ");
     } finally {
+      await page.unroute("**/pull-requests/alpha/checks");
+    }
+  }, 30000);
+
+  test("until CI checks load, the summary reads 'Reading CI checks…' and the merge button is drawn quiet", async () => {
+    seedGitHub();
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/pull-requests/alpha/checks", async (route) => {
+      await held;
+      await route.continue();
+    });
+    try {
+      await openTab();
+      expect(await page.locator(".pr-checks-sum").textContent()).toBe("Reading CI checks…");
+      expect(await mergeMain().getAttribute("class")).toContain("quiet");
+      expect(await mergeMain().textContent()).toBe("Squash and merge");
+      release();
+      await page.locator(".pr-checks-sum").filter({ hasText: "No CI checks" }).waitFor();
+      expect(await mergeMain().getAttribute("class")).toContain("primary");
+    } finally {
+      release();
       await page.unroute("**/pull-requests/alpha/checks");
     }
   }, 30000);

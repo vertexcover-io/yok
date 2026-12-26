@@ -45,7 +45,7 @@ export type ThreadsView = {
   readonly root: HTMLElement;
   readonly toggle: HTMLButtonElement;
   readonly openFile: (path: string) => void;
-  // brings the tab holding a card to the front: Code for a line or file thread, Description otherwise
+  // brings the tab holding a card to the front: Code for a line or file thread drawn in the diff, Description otherwise
   readonly showTab: (tab: "description" | "code") => void;
   readonly prSlot: HTMLElement;
   readonly panel: HTMLElement;
@@ -191,8 +191,10 @@ export const showCodeComments = (view: ThreadsView, shown: boolean): void => {
 const goToCard = (view: ThreadsView, id: string): void => {
   if (!view.codeComments) showCodeComments(view, true);
   const path = view.paths.get(id) ?? null;
-  view.showTab(path === null ? "description" : "code");
-  if (path !== null) view.openFile(path);
+  // with no checkout a line thread is drawn as a whole card on Description
+  const inCode = path !== null && view.hasDiff;
+  view.showTab(inCode ? "code" : "description");
+  if (inCode) view.openFile(path);
   requestAnimationFrame(() => {
     const card = view.cards.get(id);
     if (card !== undefined) showCard(card);

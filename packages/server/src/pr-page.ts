@@ -49,6 +49,8 @@ type Tab = {
   readonly closed: Set<string>;
   readonly threads: ThreadsView;
   diffStyle: DiffStyle;
+  // what the checks read said; null until it answers
+  reading: Reading;
 };
 
 const DIFF_STYLE_KEY = "yok-viewer:diff-style";
@@ -592,20 +594,37 @@ type Reading = readonly PRCheck[] | string | null;
 const POP = "pr-pop";
 const POP_WRAP = "pr-pop-wrap";
 
+// Each open pop remembers the button that opened it, so closing resets that button alone.
+const openedBy = new WeakMap<Element, Element>();
+
 const closePops = (except: Element | null = null): void => {
   for (const pop of document.querySelectorAll(`.${POP}`)) {
     if (pop.parentElement === except) continue;
-    pop.parentElement?.querySelector("[aria-expanded]")?.setAttribute("aria-expanded", "false");
+    openedBy.get(pop)?.setAttribute("aria-expanded", "false");
     pop.remove();
   }
 };
 
-// A menu or box under its button; a second press on the button, Escape or a press elsewhere closes it.
+// A pop is placed under its button, then slid back inside the window: the header wraps at some
+// widths, which leaves a button where a fixed side would push the pop off screen.
+const keepOnScreen = (pop: HTMLElement): void => {
+  const { left, right } = pop.getBoundingClientRect();
+  const edge = 8;
+  if (left < edge) pop.style.translate = `${edge - left}px`;
+  else if (right > innerWidth - edge) pop.style.translate = `${innerWidth - edge - right}px`;
+};
+
+// A menu or box under its button; a second press on the same button, Escape or a press elsewhere
+// closes it, and a press on another button of the wrap swaps it.
 const togglePop = (wrap: HTMLElement, trigger: HTMLElement, make: () => HTMLElement): void => {
-  const wasOpen = wrap.querySelector(`:scope > .${POP}`) !== null;
+  const open = wrap.querySelector(`:scope > .${POP}`);
+  const again = open !== null && openedBy.get(open) === trigger;
   closePops();
-  if (wasOpen) return;
-  wrap.append(make());
+  if (again) return;
+  const pop = make();
+  openedBy.set(pop, trigger);
+  wrap.append(pop);
+  keepOnScreen(pop);
   trigger.setAttribute("aria-expanded", "true");
 };
 
@@ -630,7 +649,7 @@ const checkItem = (check: PRCheck): HTMLElement => {
   return item;
 };
 
-// Checks load on their own, after the tab draws, so a slow CI host never holds it.
+// Checks load on their own, after the tab draws, so a slow CI host never holds the tab or its merge button.
 const readChecks = async (tab: Tab): Promise<readonly PRCheck[] | string> => {
   try {
     const res = await fetchSignedIn(`${pullRequestPath(tab.runId, tab.entry.repo)}/checks`);
@@ -680,7 +699,7 @@ const savedMethod = (): MergeMethod => {
 };
 
 // GitHub's refusal when the head moved after the page was read; the merge is pinned to that head.
-const MOVED_HEAD = /head branch was modified|head commit|match-head/i;
+const MOVED_HEAD = /head branch was modified/i;
 
 // The server prefixes gh's own words with the command that failed.
 const GH_PREFIX = /^gh pr failed: /;
@@ -690,62 +709,79 @@ const refusalText = (failed: string): string =>
     ? "Not merged. New commits were pushed after you opened this page. Refresh, look again, then merge."
     : `Not merged. ${failed.replace(GH_PREFIX, "")}`;
 
+// The split button reads the method and the checks each time it is drawn or tuned, so it can
+// stand from the first paint and change in place when the checks arrive.
+const tuneMerge = (wrap: HTMLElement, reading: Reading): void => {
+  const failing = Array.isArray(reading) && countOf(reading, "failed") > 0;
+  const ready = Array.isArray(reading) && !failing && countOf(reading, "pending") === 0;
+  const tone = ready ? "primary" : failing ? "danger" : "quiet";
+  const main = wrap.querySelector<HTMLElement>(".pr-merge-main");
+  const arrow = wrap.querySelector<HTMLElement>(".pr-merge-arrow");
+  if (main === null || arrow === null) return;
+  main.className = `btn pr-merge-main ${tone}`;
+  arrow.className = `btn pr-merge-arrow ${tone}`;
+  if (main.hasAttribute("aria-busy")) return;
+  main.textContent = failing ? "Merge anyway" : chosenMerge().label;
+};
+
+const chosenMerge = (): MergeChoice =>
+  MERGES.find((merge) => merge.method === savedMethod()) ?? SQUASH;
+
 // Merging goes out as the signed-in person, only while GitHub's head is still the one shown.
 const mergeControl = (
   tab: Tab,
-  reading: Reading,
   error: HTMLElement,
   redraw: (queued: boolean) => Promise<void>,
 ): HTMLElement => {
   const { pr, head } = tab.shown;
   const base = pr.base;
-  let method = savedMethod();
-  const chosen = () => MERGES.find((merge) => merge.method === method) ?? SQUASH;
-  const failing = Array.isArray(reading) && countOf(reading, "failed") > 0;
-  const ready = Array.isArray(reading) && !failing && countOf(reading, "pending") === 0;
-  const tone = ready ? "primary" : failing ? "danger" : "quiet";
-  const main = el("button", `btn pr-merge-main ${tone}`, failing ? "Merge anyway" : chosen().label);
+  const main = el("button", "btn pr-merge-main", "");
   main.type = "button";
   main.setAttribute("aria-expanded", "false");
-  const arrow = el("button", `btn pr-merge-arrow ${tone}`, "▾");
+  const arrow = el("button", "btn pr-merge-arrow", "▾");
   arrow.type = "button";
   arrow.setAttribute("aria-label", "Choose how to merge");
   arrow.setAttribute("aria-expanded", "false");
   const wrap = popWrap(el("div", "pr-split", main, arrow));
-  const relabel = () => {
-    if (!failing) main.textContent = chosen().label;
-  };
+  tuneMerge(wrap, tab.reading);
 
   const send = async (confirmButton: HTMLButtonElement): Promise<void> => {
+    const method = chosenMerge().method;
+    // the confirm box closes on Escape, so the split button itself shows the merge is out
     markBusy(confirmButton, "Merging…");
+    markBusy(main, "Merging…");
+    arrow.disabled = true;
     const failed = await sendPost(`${pullRequestPath(tab.runId, tab.entry.repo)}/merge`, {
       method,
       head,
     });
-    if (failed === null) {
-      closePops();
-      // The person may have picked another pull request while the merge was out.
-      if (picked !== tab.entry.repo) return;
-      await redraw(true);
+    markBusy(main, null);
+    arrow.disabled = false;
+    tuneMerge(wrap, tab.reading);
+    closePops();
+    if (failed !== null) {
+      error.textContent = refusalText(failed);
       return;
     }
-    closePops();
-    error.textContent = refusalText(failed);
+    // The person may have picked another pull request while the merge was out.
+    if (picked !== tab.entry.repo) return;
+    await redraw(true);
   };
 
   main.onclick = () =>
     togglePop(wrap, main, () => {
+      const choice = chosenMerge();
       const cancel = el("button", "btn", "Cancel");
       cancel.type = "button";
       cancel.onclick = () => closePops();
-      const go = el("button", "btn primary", chosen().label);
+      const go = el("button", "btn primary", choice.label);
       go.type = "button";
       go.onclick = () => void send(go);
       const box = el(
         "div",
         `${POP} pr-confirm`,
         el("div", "title", `Merge #${pr.number} into ${base}?`),
-        el("p", "hint", `${chosen().hint(base)} It goes out under your GitHub name.`),
+        el("p", "hint", `${choice.hint(base)} It goes out under your GitHub name.`),
         el("div", "row", cancel, go),
       );
       box.setAttribute("role", "group");
@@ -762,11 +798,10 @@ const mergeControl = (
           el("span", "hint", merge.hint(base)),
         );
         item.type = "button";
-        item.setAttribute("aria-pressed", String(merge.method === method));
+        item.setAttribute("aria-pressed", String(merge.method === chosenMerge().method));
         item.onclick = () => {
-          method = merge.method;
-          localStorage.setItem(METHOD_KEY, method);
-          relabel();
+          localStorage.setItem(METHOD_KEY, merge.method);
+          tuneMerge(wrap, tab.reading);
           closePops();
         };
         return item;
@@ -840,18 +875,20 @@ const drawHeader = (
     about,
   );
   const error = errorLine();
-  const actions = el("div", "pr-actions");
-  const paint = (reading: Reading): void => {
-    const outcome = mergeOutcome(tab, queued);
-    const merge =
-      outcome ??
-      (reading === null ? null : mergeControl(tab, reading, error, redraw)) ??
-      el("span", "pr-merge-wait");
-    actions.replaceChildren(...(pr.state === "open" ? [checksButton(reading)] : []), merge);
-  };
-  paint(null);
+  const outcome = mergeOutcome(tab, queued);
+  // Checks of a merged or closed pull request are never shown, so they are not read.
+  if (pr.state !== "open") {
+    const actions = el("div", "pr-actions", ...(outcome === null ? [] : [outcome]));
+    return el("header", "pr-head", el("div", "pr-headline", title, actions), error);
+  }
+  const checks = el("span", "pr-checks-slot", checksButton(null));
+  const merge = outcome ?? mergeControl(tab, error, redraw);
+  const actions = el("div", "pr-actions", checks, merge);
   void readChecks(tab).then((reading) => {
-    if (actions.isConnected) paint(reading);
+    if (!actions.isConnected) return;
+    tab.reading = reading;
+    checks.replaceChildren(checksButton(reading));
+    tuneMerge(merge, reading);
   });
   return el("header", "pr-head", el("div", "pr-headline", title, actions), error);
 };
@@ -970,6 +1007,7 @@ const showPullRequest = async (
     closed: new Set(),
     threads,
     diffStyle,
+    reading: null,
   };
   root.classList.remove("no-code-comments");
   current = tab;
