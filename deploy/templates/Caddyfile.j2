@@ -1,0 +1,14 @@
+# Caddy in front of the yok server, rendered by provision.py. With a port, an edge in front
+# (exe.dev) does https and Caddy serves plain http; otherwise Caddy serves the domain with its own
+# certificate. yok signs people in itself (GitHub, CLI tokens, linked Slack accounts), so there is
+# no login here. The domain must equal SERVER_DOMAIN in ~/.yok/.env, or yok's Host guard answers 403.
+{% if http_port -%}
+{
+	auto_https off
+}
+http://:{{ http_port }} {
+{%- else -%}
+{{ domain }} {
+{%- endif %}
+	reverse_proxy 127.0.0.1:7777
+}

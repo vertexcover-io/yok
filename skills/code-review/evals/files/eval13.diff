@@ -1,0 +1,24 @@
+diff --git a/Controllers/Reminder/ReminderSheetVC.swift b/Controllers/Reminder/ReminderSheetVC.swift
+new file mode 100644
+index 0000000..71b05f8
+--- /dev/null
++++ b/Controllers/Reminder/ReminderSheetVC.swift
+@@ -0,0 +1,18 @@
++import UIKit
++
++class ReminderSheetVC: UIViewController {
++    @IBOutlet weak var titleLabel: UILabel!
++    @IBOutlet weak var bodyLabel: UILabel!
++    @IBOutlet weak var doneBtn: UIButton!
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        setupFont()
++    }
++
++    private func setupFont() {
++        titleLabel.font = UIFont(name: "Inter-SemiBold", size: 0.048 * viewWidth)
++        bodyLabel.font = UIFont(name: "Inter-Regular", size: 0.0373 * viewWidth)
++        doneBtn.setCustomFont(name: "Inter-Bold", size: 0.04266666667 * viewWidth, color: .white, title: "Done")
++    }
++}

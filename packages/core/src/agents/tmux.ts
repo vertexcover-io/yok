@@ -19,7 +19,7 @@ import {
   warn,
   yokHome,
 } from "@yok/sdk";
-import { isCompiled } from "@yok/sdk/internal";
+import { isCompiled, processEnv } from "@yok/sdk/internal";
 
 import { shellQuote } from "./common.ts";
 // Bundled as text, so a compiled yok binary carries it too.
@@ -287,31 +287,25 @@ export const tmuxHost = (options: TmuxHostOptions): ITerminalHost => {
   };
 };
 
-const configPathFor = (env: NodeJS.ProcessEnv): string => join(yokHome(env), "tmux.conf");
+const configPathFor = (): string => join(yokHome(), "tmux.conf");
 
 // The tmux server `yok run` starts sessions on: YOK_TMUX_SOCKET, else `yok` for the
 // binary and `yok-dev` from source, so the two never attach to each other's panes.
 export const defaultTmuxSocket = (compiled: boolean = isCompiled): string =>
   compiled ? "yok" : "yok-dev";
 
-export const yokTerminalHost = (
-  env: NodeJS.ProcessEnv = process.env,
-  log?: ILogger,
-): ITerminalHost =>
+export const yokTerminalHost = (log?: ILogger): ITerminalHost =>
   tmuxHost({
-    socketName: env.YOK_TMUX_SOCKET ?? defaultTmuxSocket(),
-    configPath: configPathFor(env),
+    socketName: processEnv().YOK_TMUX_SOCKET ?? defaultTmuxSocket(),
+    configPath: configPathFor(),
     ...(log === undefined ? {} : { log }),
   });
 
 // Inside a tmux pane, $TMUX starts with the server's socket path and $TMUX_PANE names the pane.
-export const currentTerminal = (
-  env: NodeJS.ProcessEnv = process.env,
-  log?: ILogger,
-): ITerminal | undefined => {
-  const socketPath = env.TMUX?.split(",")[0];
-  const pane = env.TMUX_PANE;
+export const currentTerminal = (log?: ILogger): ITerminal | undefined => {
+  const socketPath = processEnv().TMUX?.split(",")[0];
+  const pane = processEnv().TMUX_PANE;
   if (!socketPath || !pane) return undefined;
-  const options = { socketPath, configPath: configPathFor(env) };
+  const options = { socketPath, configPath: configPathFor() };
   return tmuxPane(tmuxSocket(log === undefined ? options : { ...options, log }), pane);
 };

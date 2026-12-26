@@ -789,7 +789,7 @@ describe("storing events through storage", () => {
     const previous = process.env.YOK_HOME;
     process.env.YOK_HOME = home;
     try {
-      const found = await requireRun({ name: "feat-x", env: process.env, cwd: repo });
+      const found = await requireRun({ name: "feat-x", cwd: repo });
       expect(found).toEqual({ ok: true, value: run });
       if (!found.ok) return;
       const note = { type: "custom.skill.note", source: "skill", payload: "hi" };

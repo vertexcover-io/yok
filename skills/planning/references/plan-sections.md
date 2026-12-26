@@ -39,7 +39,11 @@ stage's `done` fails.
 | scenario ids | tdd | the format in `test-scenarios.md`, unique across the whole plan |
 | the `## Design Frames` heading | implement, qa | exact text |
 | the `## Design Frames` table's `Screen`, `File`, `Width` and `Route` columns | qa, `done` | exact text |
+| the `## Design Frames` table's `Layout` column | implement, code-review | exact text |
 | the `## Screen Reuse` heading | code-review | exact text |
+| the `## Design Clashes` heading and each entry's *(user)* tag | qa | exact text |
+| the `## Icon Reuse` heading, and its table's `Icon`, `Call`, `Image set` and `How` columns | `done` | exact text; the first word of `Icon` is the icon's file name, of `Call` one of `reuse`, `reuse-with-change` or `new`, and of `Image set` the picked image set's name |
+| the ids of `design/spec.yaml` in the UI mappings' `Element` cells | `done`, implement, code-review | written as `spec elements` prints them, such as `Choose.header.title` |
 | the `## Test Matrix` heading and its `Outcome`, `Type` and `Home` columns | `done` | exact text |
 | the `ID` and `Expected` columns of a `## Test Scenarios` table | `done` | exact text |
 
@@ -84,6 +88,8 @@ looks up.
 | `## Approach` | always — what gets built, where it sits in the code, and which existing code it reuses, in a few sentences |
 | `## Diagrams and data changes` | the work has a flow, a structure or a state change worth drawing, or it changes stored data — mermaid diagrams, then each table, column, index and migration it adds or changes |
 | `## Screen Reuse` | the task builds or changes a screen — one entry per screen: reuse, extend or new, the frame beside a screenshot of the existing screen, and the adjustments, in the shape `screen-reuse.md` gives |
+| `## Design Clashes` | a frame draws something an existing shared component or style draws differently — one entry per clash, the frame beside the existing component, defaulting to the frame, in the shape `design-clashes.md` gives |
+| `## Icon Reuse` | the design export has an icons folder — the icon agent's `icon-reuse.md`, copied whole: one row per icon: the call (reuse, reuse-with-change or new) the background icon agent made from the icon's contact sheet, the picked image set's preview, the How line for a change, and the other candidates' previews, in the shape `icon-reuse.md` gives |
 | `## Phase Breakdown` | always — one entry per phase, linked to its file, then the digraph |
 | `## Signature index` | a name is defined in one phase and used in another |
 | `## Global constraints` | something binds every phase and is invisible to one built in isolation — fixed values, verbatim copy, platform limits. A value used in one phase belongs in that step. |
@@ -178,20 +184,28 @@ and reads a section with no such line as `exact`. Where the project's `AGENTS.md
 names a design fidelity, that value wins over design.md's: copy the project's value and cite it.
 
 **Then one row per frame of the design export**, each once, in a table with the columns `Screen`,
-`File`, `Width` and `Route`. The frames come from `design/INDEX.md`, or from the export's own frame
-list (`spec.yaml`, `manifest.json`) when there is no index; a frame of a state or a sheet is a row
+`File`, `Width`, `Layout` and `Route`. The frames come from `design/INDEX.md`, or from the export's
+own frame list (`spec.yaml`, `manifest.json`) when there is no index; a frame of a state or a sheet is a row
 like any other. This table is the one frame list: qa and its checker capture every built row and nothing
 else, so a frame with no row is one nobody checks. The plan page shows every frame as a card under
 this section.
 
-| Screen | File | Width | Route |
-|---|---|---|---|
-| Offer, yearly plan | design/screens/012.png | 375 | Launch with the offer screen opened directly, by the launch option AGENTS.md documents, as a free user; tap the Yearly plan. |
-| Offer, purchase sheet | design/screens/013.png | 375 | The row above, then tap Continue: the sheet opens over the offer. |
-| Offer, permission prompt | design/screens/014.png — not built: the device draws it | 375 | The row above, then tap Enable. |
+| Screen | File | Width | Layout | Route |
+|---|---|---|---|---|
+| Offer, yearly plan | design/screens/012.png | 375 | Close pinned to the top-left safe area; the title and the plan list stacked under it, centred; the plan list takes the spare height; Continue pinned to the bottom safe area, full width less the margins. | Launch with the offer screen opened directly, by the launch option AGENTS.md documents, as a free user; tap the Yearly plan. |
+| Offer, purchase sheet | design/screens/013.png | 375 | Guess: sheet pinned to the bottom edge, its height from its content; price and terms stacked; Buy pinned to the sheet's bottom. | The row above, then tap Continue: the sheet opens over the offer. |
+| Offer, permission prompt | design/screens/014.png — not built: the device draws it | 375 | | The row above, then tap Enable. |
 
 **A built row fills every cell.** `done` rejects one with no `Screen`, `Width` or `Route`; a row marked
 not built needs only its `File` and `Route`. When the export gives no width, read it from the picture.
+
+**`Layout` says how the screen holds at every size, as relations.** What is pinned and to what,
+what is centred, what stacks under what, and which one region takes the spare height on a taller
+screen. Where the design has a `spec.yaml`, sum up its `layout` values: they are the contract, and this cell is for
+the reader. Otherwise read it from the export's `constraints`, `layoutMode` and `layoutSizing*` where they are set;
+where they are not, read it off the picture and open the cell with `Guess:`. Never a coordinate or a
+frame offset: the frame is one example of the layout at one width, and the step builds the
+relations. `done` does not check this cell; a row not built leaves it empty.
 
 **`Route` says how to reach the state the frame draws, in words.** It gives the launch options the
 project documents for opening a screen or state directly, read from the project's `AGENTS.md` and

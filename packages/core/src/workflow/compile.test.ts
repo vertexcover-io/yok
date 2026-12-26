@@ -116,6 +116,67 @@ describe("compile", () => {
     expect(plan.envFile).toBeUndefined();
   });
 
+  test("a top-level systemPrompt reaches the plan as a setting or as none, a missing one is undefined, and a bad one is a schema error", async () => {
+    const setting = "systemPrompt: { mode: replace, file: prompts/rules.md }\n";
+    expect((await compile(`${setting}${workflow(script("a"))}`)).systemPrompt).toEqual({
+      mode: "replace",
+      file: "prompts/rules.md",
+    });
+    expect((await compile(`systemPrompt: none\n${workflow(script("a"))}`)).systemPrompt).toBe(
+      "none",
+    );
+    expect((await compile(workflow(script("a")))).systemPrompt).toBeUndefined();
+    const bad = await rejection(
+      `systemPrompt: { mode: prepend, file: a.md }\n${workflow(script("a"))}`,
+    );
+    expect(bad.code).toBe("schema");
+    expect(bad.path).toContain("systemPrompt");
+  });
+
+  test("an included workflow's systemPrompt does not change the top plan's, set or unset", async () => {
+    const childPath = join(workflowDir, "child-with-system-prompt.yml");
+    writeFileSync(
+      childPath,
+      `name: child\nsystemPrompt: { mode: replace, file: child.md }\nnodes:${script("c")}\n`,
+    );
+    const top = workflow(
+      `\n  - id: child\n    type: include\n    workflow: ${childPath}\n    input: null`,
+    );
+    expect((await compile(top)).systemPrompt).toBeUndefined();
+    expect(
+      (await compile(`systemPrompt: { mode: append, file: top.md }\n${top}`)).systemPrompt,
+    ).toEqual({ mode: "append", file: "top.md" });
+  });
+
+  test("top-level mcpServers reach the plan, a missing one is undefined, and a bad one is a schema error", async () => {
+    const servers =
+      "mcpServers:\n  mytool: { command: npx, args: [-y, my-mcp-server], env: [MYTOOL_KEY] }\n";
+    expect((await compile(`${servers}${workflow(script("a"))}`)).mcpServers).toEqual({
+      mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
+    });
+    expect((await compile(workflow(script("a")))).mcpServers).toBeUndefined();
+    const bad = await rejection(
+      `mcpServers:\n  "my.tool": { command: npx }\n${workflow(script("a"))}`,
+    );
+    expect(bad.code).toBe("schema");
+    expect(bad.path).toContain("mcpServers");
+  });
+
+  test("an included workflow's mcpServers do not reach the top plan, set or unset", async () => {
+    const childPath = join(workflowDir, "child-with-mcp-servers.yml");
+    writeFileSync(
+      childPath,
+      `name: child\nmcpServers:\n  child: { command: child-server }\nnodes:${script("c")}\n`,
+    );
+    const top = workflow(
+      `\n  - id: child\n    type: include\n    workflow: ${childPath}\n    input: null`,
+    );
+    expect((await compile(top)).mcpServers).toBeUndefined();
+    expect(
+      (await compile(`mcpServers:\n  top: { command: top-server }\n${top}`)).mcpServers,
+    ).toEqual({ top: { command: "top-server" } });
+  });
+
   test("rejects broken workflow.yaml schema references in nested and included nodes", async () => {
     const missing = join(workflowDir, "missing-output-schema.ts");
     const nested = workflow(
@@ -1295,21 +1356,27 @@ describe("the shipped quick workflow", () => {
 describe("the shipped setup workflow", () => {
   const SETUP_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "setup.yaml");
 
-  test("SC4: compiles to one node, setup on the setup stage, with the Slack notifier off", async () => {
+  test("SC4: runs setup, then agents-md with setup's summary, with the Slack notifier off", async () => {
     const plan = await compileWorkflow(SETUP_WORKFLOW);
 
-    expect(plan.nodes).toHaveLength(1);
+    expect(plan.nodes).toHaveLength(2);
     expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
+    expect(plan.nodes[1]).toMatchObject({
+      id: "agents-md",
+      stage: { name: "agents-md" },
+      input: { setup: "{{ nodes.setup.output }}" },
+    });
     expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
     expect(plan.doctor).toEqual([]);
   });
 
-  test("its Codex twin runs the same setup stage on Codex, with the Slack notifier off", async () => {
+  test("its Codex twin runs the same stages on Codex, with the Slack notifier off", async () => {
     const plan = await compileWorkflow(join(dirname(SETUP_WORKFLOW), "setup-codex.yaml"));
 
     expect(plan.agent).toBe("codex");
-    expect(plan.nodes).toHaveLength(1);
+    expect(plan.nodes).toHaveLength(2);
     expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
+    expect(plan.nodes[1]).toMatchObject({ id: "agents-md", stage: { name: "agents-md" } });
     expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
   });
 });
@@ -1467,6 +1534,8 @@ describe("the shipped task workflow", () => {
           { id: "design-coverage", kind: "function" },
           { id: "outcome-homes", kind: "function" },
           { id: "frame-routes", kind: "function" },
+          { id: "icon-coverage", kind: "function" },
+          { id: "spec-coverage", kind: "function" },
         ],
         consumes: expect.arrayContaining([{ artifact: "design-refs", optional: true }]),
       },

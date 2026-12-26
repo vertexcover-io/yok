@@ -1,0 +1,67 @@
+diff --git a/Controllers/Reminder/ReminderAnalytics.swift b/Controllers/Reminder/ReminderAnalytics.swift
+new file mode 100644
+index 0000000..9c87eee
+--- /dev/null
++++ b/Controllers/Reminder/ReminderAnalytics.swift
+@@ -0,0 +1,5 @@
++import Foundation
++
++func trackReminderSaved(_ time: Date) {
++    Mixpanel.mainInstance().track(event: "reminder_saved", properties: ["hour": Calendar.current.component(.hour, from: time)])
++}
+diff --git a/Controllers/Reminder/ReminderParsing.swift b/Controllers/Reminder/ReminderParsing.swift
+new file mode 100644
+index 0000000..c1e12ac
+--- /dev/null
++++ b/Controllers/Reminder/ReminderParsing.swift
+@@ -0,0 +1,8 @@
++import Foundation
++
++func reminderTime(from text: String?) -> Date? {
++    guard let text else { return nil }
++    let formatter = DateFormatter()
++    formatter.timeStyle = .short
++    return formatter.date(from: text)
++}
+diff --git a/Controllers/Reminder/ReminderSummary.swift b/Controllers/Reminder/ReminderSummary.swift
+new file mode 100644
+index 0000000..09fe850
+--- /dev/null
++++ b/Controllers/Reminder/ReminderSummary.swift
+@@ -0,0 +1,5 @@
++import Foundation
++
++func reminderSummary(for time: Date) -> String {
++    "We'll remind you at " + DateFormatter.localizedString(from: time, dateStyle: .none, timeStyle: .short)
++}
+diff --git a/Controllers/Reminder/ReminderVC.swift b/Controllers/Reminder/ReminderVC.swift
+new file mode 100644
+index 0000000..8bccd99
+--- /dev/null
++++ b/Controllers/Reminder/ReminderVC.swift
+@@ -0,0 +1,14 @@
++import UIKit
++
++class ReminderVC: UIViewController {
++    @IBOutlet weak var timeField: UITextField!
++    @IBOutlet weak var summaryLabel: UILabel!
++    @IBOutlet weak var saveBtn: UIButton!
++
++    @IBAction func saveTapped(_ sender: UIButton) {
++        guard let time = reminderTime(from: timeField.text), isValidReminderTime(time) else { return }
++        summaryLabel.text = reminderSummary(for: time)
++        trackReminderSaved(time)
++        navigationController?.popViewController(animated: true)
++    }
++}
+diff --git a/Controllers/Reminder/ReminderValidation.swift b/Controllers/Reminder/ReminderValidation.swift
+new file mode 100644
+index 0000000..ea31683
+--- /dev/null
++++ b/Controllers/Reminder/ReminderValidation.swift
+@@ -0,0 +1,5 @@
++import Foundation
++
++func isValidReminderTime(_ time: Date) -> Bool {
++    time > Date()
++}

@@ -591,6 +591,43 @@ describe("loadConfig", () => {
     expect(result.error.message).toContain("must be true or false");
   });
 
+  test("a systemPrompt loads as written, is absent when unset, and none, which only a workflow may say, fails naming systemPrompt", async () => {
+    await writeConfig(
+      "orchestrate.config.yaml",
+      "version: 2\nsystemPrompt: { mode: append, file: prompts/rules.md }\n",
+    );
+    const loaded = await loadConfig(root);
+    if (!loaded.ok) throw new Error(loaded.error.message);
+    expect(loaded.value.systemPrompt).toEqual({ mode: "append", file: "prompts/rules.md" });
+    expect(ConfigSchema.parse({ version: 2 }).systemPrompt).toBeUndefined();
+
+    await writeConfig("orchestrate.config.yaml", "version: 2\nsystemPrompt: none\n");
+    const refused = await loadConfig(root);
+    if (refused.ok) throw new Error("expected a failure");
+    expect(refused.error.message).toContain("systemPrompt");
+  });
+
+  test("mcpServers load as written, are absent when unset, and a server with both a url and a command fails naming mcpServers", async () => {
+    await writeConfig(
+      "orchestrate.config.yaml",
+      "version: 2\nmcpServers:\n  linear: { url: https://mcp.linear.app/mcp, tokenEnv: LINEAR_TOKEN }\n",
+    );
+    const loaded = await loadConfig(root);
+    if (!loaded.ok) throw new Error(loaded.error.message);
+    expect(loaded.value.mcpServers).toEqual({
+      linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" },
+    });
+    expect(ConfigSchema.parse({ version: 2 }).mcpServers).toBeUndefined();
+
+    await writeConfig(
+      "orchestrate.config.yaml",
+      "version: 2\nmcpServers:\n  both: { url: https://x.dev/mcp, command: npx }\n",
+    );
+    const refused = await loadConfig(root);
+    if (refused.ok) throw new Error("expected a failure");
+    expect(refused.error.message).toContain("mcpServers");
+  });
+
   test("SC15 — two config files fail with CONFIG_AMBIGUOUS naming both", async () => {
     await writeConfig("orchestrate.config.yaml", "version: 2\n");
     await writeConfig("orchestrate.config.json", '{"version": 2}');

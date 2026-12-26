@@ -21,7 +21,7 @@ import {
   type SubscriberInput,
   WorkflowBlockedEvent,
 } from "@yok/sdk";
-import { readViewerOrigin } from "@yok/sdk/internal";
+import { processEnv, readViewerOrigin } from "@yok/sdk/internal";
 import * as z from "zod";
 import { realPathsInArtifacts } from "./workflow/done.ts";
 
@@ -453,7 +453,7 @@ export const findMissingNotifierKeys = (env: Env): readonly string[] =>
 // Secrets come from the run's env, which its agent session starts with and every subscriber process
 // inherits. That env is built from .env and the config's and workflow's env and envFile, so keep a
 // token in .env or an envFile, not inline in a committed file.
-export const openNotifier = (type: Notifier["type"], env: Env = process.env): Result<INotifier> => {
+export const openNotifier = (type: Notifier["type"], env: Env): Result<INotifier> => {
   const { SLACK_BOT_TOKEN: token, SLACK_CHANNEL_ID: channel, SLACK_MEMBER_ID: memberId } = env;
   if (!token || !channel) {
     const missing = findMissingNotifierKeys(env).join(" and ");
@@ -523,7 +523,7 @@ export const notify = async (
 ): Promise<{ threadId: string } | undefined> => {
   const described = describeEvent(event, state);
   if (described === undefined) return undefined;
-  const opened = open(type, { ...process.env, ...threadEnv(state) });
+  const opened = open(type, { ...processEnv(), ...threadEnv(state) });
   if (!opened.ok) throw new Error(opened.error);
   const checked = await realPathsInArtifacts(state.runDir, described.files);
   const linked = viewerOrigin !== undefined;

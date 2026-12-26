@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { processEnv } from "@yok/sdk/internal";
 import pino from "pino";
 
 export type LogBase = Record<string, unknown> & { service: string };
@@ -20,10 +21,9 @@ const FALLBACK_BY_ENV: Record<string, pino.LevelWithSilent> = {
 
 // LOG_LEVEL wins over everything; a bad value warns once and falls back.
 export const resolveLevel = (
-  env: NodeJS.ProcessEnv,
-  fallback: pino.LevelWithSilent = FALLBACK_BY_ENV[env.NODE_ENV ?? ""] ?? "debug",
+  fallback: pino.LevelWithSilent = FALLBACK_BY_ENV[processEnv().NODE_ENV ?? ""] ?? "debug",
 ): pino.LevelWithSilent => {
-  const raw = env.LOG_LEVEL;
+  const raw = processEnv().LOG_LEVEL;
   if (raw === undefined || raw.trim() === "") return fallback;
   if (isValidLevel(raw)) return raw;
   console.warn(`Invalid LOG_LEVEL "${raw}", falling back to "${fallback}"`);
@@ -32,7 +32,7 @@ export const resolveLevel = (
 
 export const createLogger = (base: LogBase, opts?: CreateLoggerOptions): pino.Logger => {
   const options: pino.LoggerOptions = {
-    level: opts?.level ?? resolveLevel(process.env),
+    level: opts?.level ?? resolveLevel(),
     // pino's `base` replaces its own {pid, hostname} default rather than merging with it, so
     // both are restated here: without them two processes writing one stream are indistinguishable.
     base: { pid: process.pid, hostname: hostname(), ...base },

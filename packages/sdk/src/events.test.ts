@@ -703,6 +703,36 @@ describe("workspace event schemas", () => {
   });
 });
 
+describe("forge.pull-request.merge-accepted", () => {
+  const merge = (payload: JsonValue) =>
+    buildEvent(
+      "r-1",
+      { id: "m-1", type: "forge.pull-request.merge-accepted", source: "viewer", payload },
+      1,
+    );
+  const valid = {
+    repo: "app",
+    url: "https://github.com/o/r/pull/7",
+    method: "squash",
+    head: "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d",
+    userId: "u1",
+  };
+
+  test("SC3: a merge payload with repo, URL, method, head and poster builds; a fast-forward method, a short head or an extra field is refused naming the type", () => {
+    expect(merge(valid).ok).toBe(true);
+    const bad = [
+      { ...valid, method: "fast-forward" },
+      { ...valid, head: "abc" },
+      { ...valid, sha: valid.head },
+    ].map(merge);
+    expect(bad.map((built) => (built.ok ? "built" : built.error.split(":")[0]))).toEqual([
+      "forge.pull-request.merge-accepted",
+      "forge.pull-request.merge-accepted",
+      "forge.pull-request.merge-accepted",
+    ]);
+  });
+});
+
 const SHA_B = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d";
 const WS_DIR = "/meta/.workspaces/feat-x";
 
@@ -1141,6 +1171,57 @@ describe("blocker", () => {
     const resumed = project([...cancelled, runEvent(3, "workflow.resumed", {})]);
     expect(resumed).toMatchObject({ status: "running", completedAt: null });
   });
+
+  const gate = { nodeRunId: "design-1", reason: "askUser: 03" };
+  const allowed = (seq: number) => runEvent(seq, "orchestrate.question.allowed", gate);
+
+  test("SC1: orchestrate.question.allowed for design-1 sets questionAllowed to its nodeRunId and reason", () => {
+    const state = project([designRunning, allowed(2)]);
+    expect(state.questionAllowed).toEqual(gate);
+    expect(StateSchema.safeParse(state).success).toBe(true);
+  });
+
+  test("SC2: agent.question.answered on a run blocked with the gate open unblocks it and removes questionAllowed", () => {
+    const state = project([designRunning, allowed(2), asked(3), answered(4)]);
+    unblockedState(state);
+    expect(state).not.toHaveProperty("questionAllowed");
+  });
+
+  const attempts = { nodeType: "agent", attempts: 1 };
+  const error = { kind: "Error", message: "boom" };
+  const ends: readonly (readonly [string, JsonValue])[] = [
+    ["completed", attempts],
+    ["failed", { ...attempts, error }],
+    [
+      "skipped",
+      { ...attempts, skip: { reason: "when-false", proof: { expression: "x", value: false } } },
+    ],
+    ["cancelled", attempts],
+    ["interrupted", attempts],
+  ];
+  test.each(ends)(
+    "SC3: workflow.node.%s for design-1 removes the gate design-1 opened",
+    (status, payload) => {
+      const ended = runEvent(3, `workflow.node.${status}`, payload, design);
+      expect(project([designRunning, allowed(2), ended])).not.toHaveProperty("questionAllowed");
+    },
+  );
+
+  test("SC3: workflow.node.completed for another node, build-1, leaves design-1's gate open", () => {
+    const ended = runEvent(3, "workflow.node.completed", attempts, {
+      nodeId: "build",
+      nodeRunId: "build-1",
+    });
+    expect(project([designRunning, allowed(2), ended]).questionAllowed).toEqual(gate);
+  });
+
+  test.each(["completed", "failed", "cancelled"])(
+    "SC4: workflow.%s removes an open gate",
+    (status) => {
+      const ended = runEvent(3, `workflow.${status}`, {});
+      expect(project([designRunning, allowed(2), ended])).not.toHaveProperty("questionAllowed");
+    },
+  );
 });
 
 describe("event refusals", () => {

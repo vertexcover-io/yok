@@ -45,6 +45,8 @@ const toRun = (row: RunRow): WorkflowRun =>
     ...(row.policies === null ? {} : { policies: row.policies }),
     ...(row.skips === null ? {} : { skips: row.skips }),
     ...(row.permissionMode === null ? {} : { permissionMode: row.permissionMode }),
+    ...(row.systemPrompt === null ? {} : { systemPrompt: row.systemPrompt }),
+    ...(row.mcpServers === null ? {} : { mcpServers: row.mcpServers }),
     ...(row.source === null ? {} : { source: row.source }),
     ...(row.userId === null ? {} : { user: row.userId }),
     createdAt: row.createdAt,
@@ -65,6 +67,8 @@ const toRunRow = (run: RunDraft) => ({
   sessions: run.sessions,
   tiers: run.tiers,
   policies: run.policies ?? null,
+  systemPrompt: run.systemPrompt ?? null,
+  mcpServers: run.mcpServers ?? null,
   skips: run.skips ?? null,
   createdAt: run.createdAt,
   updatedAt: now(),
@@ -170,9 +174,13 @@ export const runRepository = (db: Db): IRunRepository => ({
   },
   initRun: async (runId, name, state) => initRunIn(db, runId, name, state),
   releaseRun: async (runId) => releaseRunIn(db, runId),
-  setTerminal: async (runId, terminal) => {
-    db.update(tables.runs).set({ terminal }).where(eq(tables.runs.id, runId)).run();
-  },
+  setTerminal: async (runId, terminal) =>
+    db
+      .update(tables.runs)
+      .set({ terminal })
+      .where(eq(tables.runs.id, runId))
+      .returning({ id: tables.runs.id })
+      .all().length > 0,
   linkSession: async (runId, session) => linkSessionIn(db, runId, session),
   readEvents: async (runId, afterSeq = 0) => toEvents(db, runId, undefined, afterSeq),
   readEvent: async (runId, eventId) => toEvents(db, runId, eventId)[0],

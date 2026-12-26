@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -25,6 +34,7 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import {
   type ISessionStore,
   memorySessionStore,
@@ -2194,7 +2204,13 @@ describe("terminal tab in a browser", () => {
     const cwd = tempDir();
     mkdirSync(join(cwd, ".yok", "demo", "artifacts"), { recursive: true });
     writeFileSync(join(cwd, ".yok", "demo", "artifacts", "design.md"), DESIGN);
-    const host = yokTerminalHost({ YOK_HOME: home, YOK_TMUX_SOCKET: socket });
+    const env = spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      YOK_HOME: home,
+      YOK_TMUX_SOCKET: socket,
+    });
+    const host = yokTerminalHost();
+    env.mockRestore();
     const created = await host.create({
       name: pane,
       cwd,
@@ -2800,7 +2816,7 @@ describe("stop and delete in a browser", () => {
   // The copy of the workflow orchestrate init keeps in the run folder: one exec node, two.
   const RUN_WORKFLOW =
     'name: ok\nnodes:\n  - { id: two, type: exec, runtime: sh, script: "exit 1", input: {} }\n';
-  const TWO_STARTED = {
+  const TWO_STARTED: State["nodeRuns"] = {
     two: {
       nodeRunId: "nr-two",
       nodeType: "exec",
@@ -2809,7 +2825,7 @@ describe("stop and delete in a browser", () => {
       completedAt: null,
       artifacts: [],
     },
-  } as const;
+  };
 
   type Env = Readonly<{
     storage: IStorage;
@@ -2818,16 +2834,23 @@ describe("stop and delete in a browser", () => {
     requests: string[];
     killed: string[];
   }>;
-  type Seeded = Readonly<{ id: string; name: string | null; status?: State["status"] }>;
+  // PROJECT puts the run in a folder of that name registered as that project, in place of demo's.
+  type Seeded = Readonly<{
+    id: string;
+    name: string | null;
+    status?: State["status"];
+    nodeRuns?: State["nodeRuns"];
+    project?: string;
+  }>;
 
   const open: (() => Promise<void>)[] = [];
   afterEach(async () => {
     for (const stop of open.splice(0)) await stop();
   });
 
-  const runOf = (cwd: string, { id, name }: Seeded): WorkflowRun => ({
+  const runOf = (cwd: string, { id, name, project }: Seeded): WorkflowRun => ({
     id,
-    project: "demo",
+    project: project ?? "demo",
     workflow: "w",
     workflowPath: "/w.yaml",
     inputs: {},
@@ -2846,16 +2869,19 @@ describe("stop and delete in a browser", () => {
     const cwd = tempDir();
     execFileSync("git", ["init", "-q"], { cwd });
     for (const seeded of runs) {
-      const run = runOf(cwd, seeded);
+      const run = runOf(
+        seeded.project === undefined ? cwd : join(tempDir(), seeded.project),
+        seeded,
+      );
       if (seeded.name === null) {
         await seedRun(storage, run);
         continue;
       }
-      const runDir = join(cwd, ".yok", seeded.name);
+      const runDir = join(run.cwd, ".yok", seeded.name);
       mkdirSync(runDir, { recursive: true });
       writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
       const status = seeded.status ?? "running";
-      const nodeRuns = status === "running" ? TWO_STARTED : {};
+      const nodeRuns = seeded.nodeRuns ?? (status === "running" ? TWO_STARTED : {});
       const state = { ...seedState(runDir, nodeRuns), runId: run.id, runName: seeded.name };
       await seedRun(storage, run, { ...state, status });
     }
@@ -2987,6 +3013,23 @@ describe("stop and delete in a browser", () => {
     expect(await env.storage.runs.findRun("r2")).toBeUndefined();
   }, 30000);
 
+  test("starting run r3, whose agent session has not opened, shows Stop and Delete, and Delete removes it and lands on the runs list", async () => {
+    const env = await start([{ id: "r3", name: null }], []);
+    await page.goto(`${env.origin}/runs/r3`);
+    await until("!document.querySelector('#deleteBtn').hidden", 10_000);
+    expect(await shown("stopBtn")).toBe(true);
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.click("#deleteBtn");
+
+    await page.waitForURL(`${env.origin}/`);
+    expect(env.requests.filter((r) => r.includes("/runs/r3/") || r.endsWith("/runs/r3"))).toEqual([
+      "POST /api/runs/r3/stop",
+      "DELETE /api/runs/r3",
+    ]);
+    expect(await env.storage.runs.findRun("r3")).toBeUndefined();
+  }, 30000);
+
   test("SC9708 (b): a refused Stop shows the server's message in the page's error bar", async () => {
     const env = await start([{ id: "r1", name: "demo" }], ["r1"]);
     await page.route("**/api/runs/r1/stop", (route) => route.fulfill(refusal("demo")));
@@ -3033,7 +3076,7 @@ describe("stop and delete in a browser", () => {
       r1: await acts("r1"),
       r2: await acts("r2"),
       r3: await acts("r3"),
-    }).toEqual({ r1: ["stop", "delete"], r2: ["delete"], r3: [] });
+    }).toEqual({ r1: ["stop", "delete"], r2: ["delete"], r3: ["stop", "delete"] });
 
     // O23
     await clickAct("r1", "delete");
@@ -3050,6 +3093,15 @@ describe("stop and delete in a browser", () => {
     await until(`!${item("r2")}`, 10_000);
     expect(await env.storage.runs.findRun("r2")).toBeUndefined();
 
+    // r3 is still starting with no agent session: stop has nothing to stop, so the delete goes on
+    await clickAct("r3", "delete");
+    await until(`!${item("r3")}`, 10_000);
+    expect(env.requests.filter((r) => r.includes("/runs/r3"))).toEqual([
+      "POST /api/runs/r3/stop",
+      "DELETE /api/runs/r3",
+    ]);
+    expect(await env.storage.runs.findRun("r3")).toBeUndefined();
+
     // O28
     await clickAct("r4", "delete");
     for (let i = 0; i < 50 && alerts.length === 0; i++) await Bun.sleep(100);
@@ -3057,6 +3109,235 @@ describe("stop and delete in a browser", () => {
     expect(alerts).toEqual(["run other is still going; stop it first with yok stop other"]);
     expect(env.requests).toContain("DELETE /api/runs/r4");
     expect(await evaluate(`!!${item("r4")}`)).toBe(true);
+  }, 30000);
+
+  // done (r2) is completed and other (r4) is gone, both Recent rows; demo (r1) is an Active card.
+  const startMixed = (): Promise<Env> =>
+    start(
+      [
+        { id: "r1", name: "demo" },
+        { id: "r2", name: "done", status: "completed" },
+        { id: "r4", name: "other" },
+      ],
+      ["r1"],
+    );
+  const listItem = (id: string) => `#list .item:has(a[href="/runs/${id}"])`;
+
+  test("SC1: the Recent header and rows start every column within 1px at 1040px and 600px, the last column reads ACTIONS, and every action is a labelled icon button with no text", async () => {
+    const env = await startMixed();
+    await page.goto(`${env.origin}/`);
+    await until(`!!document.querySelector('${listItem("r4")}')`);
+
+    // the columns whose cells' left edges spread more than 1px across the header and the rows
+    const misaligned = `(() => {
+      const lines = [...document.querySelectorAll('.rows > .row')].map((row) =>
+        [...row.children].filter((cell) => getComputedStyle(cell).display !== 'none').map((cell) => cell.getBoundingClientRect().left));
+      return lines[0].map((_, i) => i).filter((i) => {
+        const lefts = lines.map((line) => line[i]);
+        return Math.max(...lefts) - Math.min(...lefts) > 1;
+      });
+    })()`;
+    const shownColumns =
+      "[...document.querySelector('.rows > .row').children].filter((cell) => getComputedStyle(cell).display !== 'none').length";
+    for (const [width, columns] of [
+      [1040, 9],
+      [600, 4],
+    ] as const) {
+      // O1, O2
+      await page.setViewportSize({ width, height: 800 });
+      expect({
+        width,
+        columns: await evaluate(shownColumns),
+        misaligned: await evaluate(misaligned),
+      }).toEqual({
+        width,
+        columns,
+        misaligned: [],
+      });
+    }
+
+    // O3
+    await page.setViewportSize({ width: 1040, height: 800 });
+    expect(
+      await evaluate("document.querySelector('.rows > .head').lastElementChild.innerText"),
+    ).toBe("ACTIONS");
+
+    // O4
+    const buttons = (id: string) =>
+      evaluate(
+        `[...document.querySelector('${listItem(id)}').querySelectorAll('button')].map((b) => ({ svg: !!b.querySelector('svg'), label: b.getAttribute('aria-label'), title: b.title, text: b.textContent.trim() }))`,
+      );
+    const icon = (label: string, title = label) => ({ svg: true, label, title, text: "" });
+    const stop = icon("Stop this run");
+    const del = icon("Delete this run");
+    expect({
+      done: await buttons("r2"),
+      other: await buttons("r4"),
+      demo: await buttons("r1"),
+    }).toEqual({
+      done: [icon("Copy yok resume --run-id r2", "yok resume --run-id r2"), del],
+      other: [icon("Copy yok attach --run-id r4", "yok attach --run-id r4"), stop, del],
+      demo: [icon("Copy yok attach --run-id r1", "yok attach --run-id r1"), stop, del],
+    });
+  }, 30000);
+
+  test("SC2: copy on done's row marks itself copied with the command on the clipboard, or failed when writeText rejects, and shows its copy icon again after 1.5 seconds", async () => {
+    const env = await startMixed();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const copy = `${listItem("r2")} button[aria-label^="Copy"]`;
+    const copyState = `document.querySelector('${copy}').dataset.state`;
+    const copyIcon = `document.querySelector('${copy}').innerHTML`;
+    for (const { name, rejects, state } of [
+      { name: "granted", rejects: false, state: "copied" },
+      { name: "rejected", rejects: true, state: "failed" },
+    ]) {
+      if (rejects) {
+        await page.addInitScript(() => {
+          navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+        });
+      }
+      await page.goto(`${env.origin}/`);
+      await until(`!!document.querySelector('${copy}')`);
+      const idle = await evaluate(copyIcon);
+      await page.click(copy);
+      // O5, O6
+      await until(`${copyState} !== undefined`);
+      expect({ name, state: await evaluate(copyState) }).toEqual({ name, state });
+      if (!rejects) {
+        expect(await evaluate("navigator.clipboard.readText()")).toBe("yok resume --run-id r2");
+      }
+      // O7
+      await Bun.sleep(1500);
+      expect({ name, state: await evaluate(copyState), icon: await evaluate(copyIcon) }).toEqual({
+        name,
+        state: undefined,
+        icon: idle,
+      });
+    }
+  }, 30000);
+
+  test("SC5: rows read project demo or beta with the folder's path as title, broke reads PR #7 then failed · two, other its status with two, done no step, and searching demo hides elsewhere", async () => {
+    const pr = "https://github.com/o/r/pull/7";
+    const prThenTwoFailed: State["nodeRuns"] = {
+      pr: {
+        nodeRunId: "nr-pr",
+        nodeType: "exec",
+        status: "completed",
+        startedAt: "2026-01-01T00:00:01.000Z",
+        completedAt: "2026-01-01T00:00:02.000Z",
+        artifacts: [{ type: "pull-request", name: "r", url: pr }],
+      },
+      two: {
+        nodeRunId: "nr-two",
+        nodeType: "exec",
+        status: "failed",
+        startedAt: "2026-01-01T00:00:03.000Z",
+        completedAt: "2026-01-01T00:00:09.000Z",
+        artifacts: [],
+        output: { kind: "exit", message: "exit 1" },
+      },
+    };
+    const env = await start(
+      [
+        { id: "r2", name: "done", status: "completed" },
+        { id: "r3", name: "broke", status: "failed", nodeRuns: prThenTwoFailed },
+        { id: "r4", name: "other" },
+        { id: "r5", name: "elsewhere", status: "completed", project: "beta" },
+      ],
+      [],
+    );
+    const folders = Object.fromEntries(
+      (await env.storage.runs.listRuns()).map((run) => [run.id, run.cwd]),
+    );
+    await page.setViewportSize({ width: 1040, height: 800 });
+    await page.goto(`${env.origin}/`);
+    await until(`!!document.querySelector('${listItem("r5")}')`);
+    const cell = (id: string, column: number) =>
+      `document.querySelector('${listItem(id)}').children[${column}]`;
+    const projectCell = (id: string) =>
+      evaluate(`({ text: ${cell(id, 2)}.textContent, title: ${cell(id, 2)}.title })`);
+    const resultCell = (id: string) =>
+      evaluate(
+        `({ parts: [...${cell(id, 7)}.childNodes].map((n) => n.textContent).filter((t) => t.trim() !== ''), title: ${cell(id, 7)}.title })`,
+      );
+
+    // O15
+    expect(await evaluate("document.querySelector('.rows > .head').children[2].innerText")).toBe(
+      "PROJECT",
+    );
+    expect({
+      done: await projectCell("r2"),
+      broke: await projectCell("r3"),
+      other: await projectCell("r4"),
+      elsewhere: await projectCell("r5"),
+    }).toEqual({
+      done: { text: "demo", title: folders.r2 },
+      broke: { text: "demo", title: folders.r3 },
+      other: { text: "demo", title: folders.r4 },
+      elsewhere: { text: "beta", title: folders.r5 },
+    });
+
+    // O16, O17, O18
+    expect({
+      broke: await resultCell("r3"),
+      other: await resultCell("r4"),
+      done: await resultCell("r2"),
+    }).toEqual({
+      broke: { parts: ["PR #7 ↗", "failed · two"], title: "failed · two" },
+      other: { parts: ["agent gone · two"], title: "agent gone · two" },
+      done: { parts: [], title: "" },
+    });
+
+    // O19
+    await page.fill("#search", "demo");
+    await until(`!document.querySelector('${listItem("r5")}')`);
+    expect(
+      await evaluate(
+        "[...document.querySelectorAll('#list .item a.open')].map((a) => a.textContent)",
+      ),
+    ).toEqual(["done", "broke", "other"]);
+  }, 30000);
+
+  test("qa-2 06: at 1040px a run that failed inside its review loop reads failed · review-loop.code-review whole in its result", async () => {
+    const step = (status: "completed" | "failed", extra: object = {}) => ({
+      nodeRunId: `nr-${status}`,
+      nodeType: "exec" as const,
+      status,
+      startedAt: "2026-01-01T00:00:03.000Z",
+      completedAt: "2026-01-01T00:00:09.000Z",
+      artifacts: [],
+      ...extra,
+    });
+    const env = await start(
+      [
+        {
+          id: "r3",
+          name: "broke",
+          status: "failed",
+          nodeRuns: {
+            "review-loop": step("failed", {
+              nodeType: "loop",
+              iteration: 1,
+              output: { kind: "exit", message: "code-review failed" },
+              nodes: {
+                fix: step("completed"),
+                "code-review": step("failed", { output: { kind: "exit", message: "exit 1" } }),
+              },
+            }),
+          },
+        },
+      ],
+      [],
+    );
+    await page.setViewportSize({ width: 1040, height: 800 });
+    await page.goto(`${env.origin}/`);
+    await until(`!!document.querySelector('${listItem("r3")}')`);
+    // the result cell's text, and whether all of it shows with nothing cut off
+    expect(
+      await evaluate(
+        `(() => { const cell = document.querySelector('${listItem("r3")}').children[7]; return { text: cell.innerText.trim(), whole: cell.scrollWidth <= cell.clientWidth }; })()`,
+      ),
+    ).toEqual({ text: "failed · review-loop.code-review", whole: true });
   }, 30000);
 });
 
@@ -3265,6 +3546,7 @@ describe("sessions tab in a browser", () => {
   type Env = Readonly<{
     sessions: ISessionStore;
     origin: string;
+    cwd: string;
     requests: string[];
     failList: { on: boolean };
   }>;
@@ -3351,7 +3633,7 @@ describe("sessions tab in a browser", () => {
       await server.stop(true);
       await storage.close();
     });
-    return { sessions, origin: `http://localhost:${server.port}`, requests, failList };
+    return { sessions, origin: `http://localhost:${server.port}`, cwd, requests, failList };
   };
 
   const standard = async (sessions: ISessionStore): Promise<void> => {
@@ -4163,13 +4445,14 @@ describe("sessions tab in a browser", () => {
     ).toEqual({ atBottom: true, inView: true });
   }, 30000);
 
+  const view = `(() => ({
+    current: document.querySelector('.tab[aria-current="page"]').id,
+    panes: ["workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
+  }))()`;
+
   test("SC23: each tab shows only its own pane, and Sessions stays when the terminal is gone", async () => {
     const env = await start(standard);
     await page.goto(`${env.origin}/runs/r1`);
-    const view = `(() => ({
-      current: document.querySelector('.tab[aria-current="page"]').id,
-      panes: ["workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
-    }))()`;
     expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
     expect(await evaluate("document.querySelector('#tabSessions').hidden")).toBe(false);
     for (const [click, current, panes] of [
@@ -4181,6 +4464,57 @@ describe("sessions tab in a browser", () => {
       await page.click(click);
       expect(await evaluate(view)).toEqual({ current, panes });
     }
+  }, 30000);
+
+  test("SC6: /runs/r1 opens on Workflow, the first tab, with no # in the address and stays there on reload; an artifact address opens design.md on Artifacts, and an unknown run says so", async () => {
+    const env = await start(standard);
+    mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
+    writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
+    const designOpen = "document.querySelector('#docPath').textContent === 'artifacts/design.md'";
+
+    await page.goto(`${env.origin}/runs/r1`);
+    await until(designOpen);
+    expect(await evaluate("document.querySelector('.tabs .tab').id")).toBe("tabWorkflow");
+    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+    expect(await evaluate("location.hash")).toBe("");
+
+    await page.reload();
+    await until(designOpen);
+    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+
+    await evaluate("location.hash = '#artifacts/design.md'");
+    await until("document.querySelector('.tab[aria-current=\"page\"]').id === 'tabArtifacts'");
+    expect(await evaluate("document.querySelector('#docPath').textContent")).toBe(
+      "artifacts/design.md",
+    );
+
+    await page.reload();
+    await until(designOpen);
+    expect(await evaluate(view)).toEqual({ current: "tabArtifacts", panes: [] });
+
+    await page.click("#tabWorkflow");
+    await page.reload();
+    await until(designOpen);
+    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+
+    await page.goto(`${env.origin}/runs/none`);
+    await until("document.body.innerText.includes('No run with this id.')");
+  }, 30000);
+
+  test("qa-1 01: a run's page opened on Workflow, then switched to Artifacts, marks design.md's first heading in the outline, the one at the top of the page", async () => {
+    const env = await start(standard);
+    mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
+    writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
+
+    await page.goto(`${env.origin}/runs/r1`);
+    await until("document.querySelector('#docPath').textContent === 'artifacts/design.md'");
+    await page.click("#tabArtifacts");
+    await until("document.querySelectorAll('#outline button').length === 2");
+    expect(
+      await evaluate(
+        "document.querySelector('#outline button[aria-current=\"true\"]').textContent",
+      ),
+    ).toBe("Design");
   }, 30000);
 
   test("SC19: a model call's tokens show once, on its first block; the head adds every call; a session whose tokens could not be read says so", async () => {
@@ -5278,6 +5612,143 @@ describe("PR tab in a browser", () => {
       await page.unroute("**/runs/two/pull-requests/alpha");
     }
   }, 30000);
+
+  test("SC5: a merge of alpha that GitHub accepts after the person picked beta leaves beta on screen, unmarked, and alpha unread", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    await merge.waitFor();
+
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let answered: Promise<void> = Promise.resolve();
+    await page.route("**/runs/two/pull-requests/alpha/merge", async (route) => {
+      answered = held.then(() => route.fulfill({ status: 200, json: {} }));
+      await answered;
+    });
+    let views = 0;
+    await page.route("**/runs/two/pull-requests/alpha", (route) => {
+      views += 1;
+      return route.continue();
+    });
+    try {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await merge.click();
+      await page.locator(".repo-pick").selectOption("beta");
+      await diffBox("web/page.css").waitFor();
+      const viewsBefore = views;
+
+      release();
+      await answered;
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await titles()).toEqual(["web/page.css"]);
+      expect(await page.locator(".repo-pick").inputValue()).toBe("beta");
+      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(0);
+      expect(views).toBe(viewsBefore);
+    } finally {
+      release();
+      await page.unroute("**/runs/two/pull-requests/alpha/merge");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+    }
+  }, 30000);
+
+  test("SC6: a merge of alpha that GitHub accepts while a Refresh of alpha is still reading redraws alpha and says it is queued", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    await merge.waitFor();
+
+    const mergeHeld = Promise.withResolvers<void>();
+    const mergeSent = Promise.withResolvers<void>();
+    await page.route("**/runs/two/pull-requests/alpha/merge", async (route) => {
+      mergeSent.resolve();
+      await mergeHeld.promise;
+      await route.fulfill({ status: 200, json: {} });
+    });
+    // only the Refresh's read is held; the redraw after the merge reads at once
+    const readHeld = Promise.withResolvers<void>();
+    const readSent = Promise.withResolvers<void>();
+    let reads = 0;
+    await page.route("**/runs/two/pull-requests/alpha", async (route) => {
+      reads += 1;
+      if (reads > 1) return route.continue();
+      const response = await route.fetch();
+      readSent.resolve();
+      await readHeld.promise;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    try {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await merge.click();
+      await mergeSent.promise;
+      await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+      await readSent.promise;
+
+      mergeHeld.resolve();
+      await page.locator(".pr-outcome", { hasText: "Queued to merge" }).waitFor({ timeout: 5000 });
+      readHeld.resolve();
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(1);
+      expect(await page.locator(".repo-pick").inputValue()).toBe("alpha");
+      expect(reads).toBe(2);
+    } finally {
+      mergeHeld.resolve();
+      readHeld.resolve();
+      await page.unroute("**/runs/two/pull-requests/alpha/merge");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+    }
+  }, 30000);
+
+  test("SC7: picking beta while alpha's redraw after a queued merge still reads its threads leaves beta's card without the queued line", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
+    await openTab("two");
+    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    await merge.waitFor();
+
+    await page.route("**/runs/two/pull-requests/alpha/merge", (route) =>
+      route.fulfill({ status: 200, json: {} }),
+    );
+    // alpha is redrawn with its checkout gone: a late threads read for drawn diffs throws once
+    // beta's pick cleans them up, and that throw would end the merge before its last check
+    await page.route("**/runs/two/pull-requests/alpha", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), checkout: false } });
+    });
+    // the redraw draws alpha's card, then waits on its threads
+    const threadsHeld = Promise.withResolvers<void>();
+    const threadsSent = Promise.withResolvers<void>();
+    let answered: Promise<void> = Promise.resolve();
+    await page.route("**/runs/two/pull-requests/alpha/threads", async (route) => {
+      const response = await route.fetch();
+      threadsSent.resolve();
+      answered = threadsHeld.promise.then(() => route.fulfill({ response }).catch(() => {}));
+      await answered;
+    });
+    try {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await merge.click();
+      await threadsSent.promise;
+      await page.locator(".pr-diffs .empty", { hasText: "checkout of alpha is gone" }).waitFor();
+      await page.locator(".repo-pick").selectOption("beta");
+      await diffBox("web/page.css").waitFor();
+
+      threadsHeld.resolve();
+      await answered;
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(await page.locator(".repo-pick").inputValue()).toBe("beta");
+      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(0);
+    } finally {
+      threadsHeld.resolve();
+      await page.unroute("**/runs/two/pull-requests/alpha/merge");
+      await page.unroute("**/runs/two/pull-requests/alpha");
+      await page.unroute("**/runs/two/pull-requests/alpha/threads");
+    }
+  }, 30000);
 });
 
 // gh as the PR tab's posts reach it: a bun script that logs each call (and the body file it names)
@@ -5302,6 +5773,16 @@ const say = (value) => { process.stdout.write(JSON.stringify(value)); process.ex
 const save = () => fs.writeFileSync(dir + "/state.json", JSON.stringify(state));
 const who = { author: { login: "pat" }, authorAssociation: "MEMBER" };
 const url = state.pr.url;
+if (args[0] === "pr" && args[1] === "merge") {
+  if (state.merge === "refuse") {
+    process.stderr.write("Pull request is not mergeable: the base branch policy prohibits the merge.");
+    process.exit(1);
+  }
+  if (state.merge !== "queue") state.pr.state = "MERGED";
+  save();
+  process.exit(0);
+}
+if (args.includes("statusCheckRollup")) say({ statusCheckRollup: state.checks });
 if (args[0] === "pr") {
   if (!args.includes("comments,reviews")) say(state.pr);
   say({ comments: state.comments.map((c) => ({ ...who, ...c, url: url + "#" + c.id })), reviews: [] });
@@ -5384,6 +5865,9 @@ describe("posting on the PR tab in a browser", () => {
   const seedGitHub = (
     threads: readonly ShimThread[] = [],
     comments: readonly { id: string; body: string }[] = [],
+    checks: readonly object[] = [],
+    // pr's fields over PR 7's; merge "queue" leaves it open as a merge queue does, "refuse" fails
+    { pr = {}, merge = "merge" }: { pr?: object; merge?: "merge" | "queue" | "refuse" } = {},
   ): void => {
     const at = new Date(Date.now() - 3_600_000).toISOString();
     const state = {
@@ -5399,6 +5883,7 @@ describe("posting on the PR tab in a browser", () => {
         isDraft: false,
         isCrossRepository: false,
         author: { login: "ann" },
+        ...pr,
       },
       threads: threads.map((t) => ({
         id: t.id,
@@ -5420,6 +5905,8 @@ describe("posting on the PR tab in a browser", () => {
         ],
       })),
       comments: comments.map((c) => ({ ...c, createdAt: at })),
+      checks,
+      merge,
       next: 1000,
     };
     writeFileSync(join(shim, "state.json"), JSON.stringify(state));
@@ -6118,4 +6605,133 @@ describe("posting on the PR tab in a browser", () => {
       await outdated.locator(".card.thread.agent", { hasText: "Who owns this?" }).count(),
     ).toBe(0);
   }, 60000);
+
+  test("the PR tab lists each CI check with a link to its run, and Squash and merge merges as the person once they confirm, pinned to the head shown", async () => {
+    const run = (name: string, conclusion: string, job: number) => ({
+      __typename: "CheckRun",
+      name,
+      workflowName: "CI",
+      status: "COMPLETED",
+      conclusion,
+      detailsUrl: `https://github.com/o/alpha/actions/runs/1/job/${job}`,
+    });
+    seedGitHub([], [], [run("test", "FAILURE", 2), run("lint", "SUCCESS", 3)]);
+    await openTab();
+    const status = page.locator(".pr-status");
+    const checks = status.locator(".pr-checks li");
+    await checks.first().waitFor();
+
+    expect(await status.locator(".pr-checks-sum").textContent()).toBe("1 failed · 1 passed");
+    expect(await checks.allTextContents()).toEqual(["✕CI / testDetails", "✓CI / lintDetails"]);
+    const details = checks.first().locator("a");
+    expect(await details.getAttribute("href")).toBe(
+      "https://github.com/o/alpha/actions/runs/1/job/2",
+    );
+    expect(await details.getAttribute("target")).toBe("_blank");
+    const merges = status.locator(".pr-merge button");
+    expect(await merges.allTextContents()).toEqual([
+      "Create a merge commit",
+      "Squash and merge",
+      "Rebase and merge",
+    ]);
+    const mergeCalls = () => shimCalls().filter((call) => call.args[1] === "merge");
+
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await merges.nth(1).click();
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(mergeCalls()).toEqual([]);
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await merges.nth(1).click();
+    await status.locator('.pr-state[data-state="merged"]').waitFor();
+    expect(await status.locator(".pr-state").textContent()).toBe("Merged");
+    expect(await status.locator(".pr-outcome").textContent()).toBe("Merged into main");
+    expect(await status.locator(".pr-merge").count()).toBe(0);
+    expect(mergeCalls().map((call) => [call.args, call.tokens])).toEqual([
+      [
+        ["pr", "merge", "--squash", "--match-head-commit", featSha, "--", PR_URL],
+        [PERSON_TOKEN, PERSON_TOKEN],
+      ],
+    ]);
+  }, 30000);
+
+  test("a merge GitHub queues says so on the PR tab, since the pull request stays open", async () => {
+    seedGitHub([], [], [], { merge: "queue" });
+    await openTab();
+    const status = page.locator(".pr-status");
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await status.locator(".pr-merge button").first().click();
+
+    await status.locator(".pr-outcome").waitFor();
+    expect(await status.locator(".pr-outcome").textContent()).toBe(
+      "Queued to merge into main: GitHub merges it once the merge queue's checks pass.",
+    );
+    expect(await status.locator(".pr-state").textContent()).toBe("Open");
+  }, 30000);
+
+  test("CI checks that cannot be fetched say so instead of reading for good", async () => {
+    seedGitHub();
+    await page.route("**/pull-requests/alpha/checks", (route) => route.abort());
+    try {
+      await openTab();
+      const sum = page.locator(".pr-checks-sum");
+      await sum.filter({ hasText: "could not be read" }).waitFor();
+      expect(await sum.textContent()).toStartWith("CI checks could not be read: ");
+    } finally {
+      await page.unroute("**/pull-requests/alpha/checks");
+    }
+  }, 30000);
+
+  test.each([
+    ["a closed", { state: "CLOSED" }],
+    ["a closed draft", { state: "CLOSED", isDraft: true }],
+  ])(
+    "%s pull request is badged Closed, says it closed without merging, and has no merge buttons",
+    async (_label, pr) => {
+      seedGitHub([], [], [], { pr });
+      await openTab();
+      const status = page.locator(".pr-status");
+      await status.waitFor();
+
+      expect(await status.locator(".pr-state").getAttribute("data-state")).toBe("closed");
+      expect(await status.locator(".pr-state").textContent()).toBe("Closed");
+      expect(await status.locator(".pr-outcome").textContent()).toBe("Closed without merging");
+      expect(await status.locator(".pr-merge").count()).toBe(0);
+    },
+    30000,
+  );
+
+  test("an open draft pull request is badged Draft and says it cannot be merged until it is ready", async () => {
+    seedGitHub([], [], [], { pr: { isDraft: true } });
+    await openTab();
+    const status = page.locator(".pr-status");
+    await status.waitFor();
+
+    expect(await status.locator(".pr-state").getAttribute("data-state")).toBe("draft");
+    expect(await status.locator(".pr-state").textContent()).toBe("Draft");
+    expect(await status.locator("p.hint").textContent()).toBe(
+      "A draft pull request cannot be merged until it is ready for review.",
+    );
+    expect(await status.locator(".pr-merge").count()).toBe(0);
+  }, 30000);
+
+  test("a merge GitHub refuses shows GitHub's words under the buttons and gives the button back", async () => {
+    seedGitHub([], [], [], { merge: "refuse" });
+    await openTab();
+    const status = page.locator(".pr-status");
+    const rebase = status.locator(".pr-merge button").nth(2);
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await rebase.click();
+
+    const alert = status.locator('[role="alert"]');
+    await alert.filter({ hasText: "base branch policy" }).waitFor();
+    expect(await alert.textContent()).toContain(
+      "Pull request is not mergeable: the base branch policy prohibits the merge.",
+    );
+    expect(await rebase.isEnabled()).toBe(true);
+    expect(await rebase.textContent()).toBe("Rebase and merge");
+    expect(await status.locator(".pr-state").textContent()).toBe("Open");
+  }, 30000);
 });

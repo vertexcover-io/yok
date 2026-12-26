@@ -239,6 +239,25 @@ describe("asking a finished run's questions", () => {
     ]);
   });
 
+  test("a run's saved systemPrompt leaves the chat's own instructions as they are for a run that has none", async () => {
+    const promptAsked = async (overrides: Partial<WorkflowRun>) => {
+      const { run, home, storage, artifactId } = await seedFinishedRun("r-chat-prompt", overrides);
+      const c1 = await ask(storage, run.id, artifactId, "Why?");
+      const { deps, asked } = askingDeps(storage, fakeHost(EMPTY_BOX, false).host, home, [
+        answer("s-q", { [c1.id]: ["answered", "Because."] }),
+      ]);
+      await attemptOnce(run.id, deps);
+      expect(asked).toHaveLength(1);
+      return asked[0]?.systemPrompt;
+    };
+
+    const plain = await promptAsked({});
+    const saved = await promptAsked({ systemPrompt: { mode: "replace", text: "Speak French." } });
+
+    expect(plain).toStartWith("You answer questions about this run's code and artifacts.");
+    expect(saved).toBe(plain);
+  });
+
   test("SC9508: a chat that will not resume is replaced by a new one linked after it, given the whole thread", async () => {
     const { run, home, storage, artifactId } = await seedFinishedRun("r-9508", {
       sessions: [S1, chat("s-old")],

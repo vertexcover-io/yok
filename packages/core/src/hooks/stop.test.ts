@@ -5,6 +5,7 @@ import {
   beforeEach,
   describe,
   expect,
+  type Mock,
   spyOn,
   test,
 } from "bun:test";
@@ -25,10 +26,23 @@ import {
   type StopInput,
   type TranscriptEntry,
 } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { appendRunEvent, memoryStorage } from "@yok/sdk/internal";
+import { allowQuestion } from "../runs.ts";
 import { orchestrateArgv } from "../stage.ts";
 import { questionGuard, recordGuard, runPreToolUse } from "./pre-tool-use.ts";
 import { decideStop, finishedBySession, offerLearn, runStopHook, type StopCheck } from "./stop.ts";
+
+// Every test runs in run r-1's session unless it lays other values over that.
+let processEnv: Mock<typeof sdkInternal.processEnv>;
+const useRunEnv = (env: Readonly<Record<string, string | undefined>> = {}): void => {
+  processEnv.mockReturnValue({ ...process.env, YOK_RUN_ID: "r-1", ...env });
+};
+beforeEach(() => {
+  processEnv = spyOn(sdkInternal, "processEnv");
+  useRunEnv();
+});
+afterEach(() => processEnv.mockRestore());
 
 const seed: State = {
   schemaVersion: 1,
@@ -89,6 +103,8 @@ const decide = (overrides: Partial<State>, check: Partial<Omit<StopCheck, "run" 
     maxBlocks: 1,
     waitingOnBackground: false,
     pendingSwitch: null,
+    agent: "claude",
+    fromTrigger: false,
     ...check,
   });
 
@@ -195,6 +211,24 @@ describe("decideStop", () => {
     });
     expect(atMax).toMatchObject({ reason: "unanswered-stop", blockStreak: 2, nodeRunId: "plan" });
   });
+
+  test.each([
+    ["claude", true],
+    ["pi", true],
+    ["codex", false],
+  ] as const)(
+    "with interaction off, the stop message on %s names allow-question: %p",
+    (agent, named) => {
+      const decision = decide({ nodeRuns: planOpen, policies: UNATTENDED }, { agent });
+      const message = "message" in decision ? decision.message : "";
+      expect(message).toContain("`yok orchestrate done plan --run feat-x --error -`");
+      expect(
+        message.includes(
+          "In a code-review, qa or fix step, if you truly cannot decide, run `yok orchestrate allow-question --run feat-x --reason TEXT`",
+        ),
+      ).toBe(named);
+    },
+  );
 
   test("SC6 — a chat turn with a node open still blocks", () => {
     const decision = decide({ nodeRuns: planOpen }, { touchedRun: false });
@@ -343,6 +377,7 @@ const setUp = async (
   nodeRuns: State["nodeRuns"],
   agent: "claude" | "codex" | "pi" = "claude",
   overrides: Partial<State> = {},
+  source?: "trigger",
 ) => {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "hooks-repo-")));
   const storage = memoryStorage();
@@ -355,6 +390,7 @@ const setUp = async (
     workflowPath: join(cwd, "workflow.yaml"),
     inputs: {},
     sessions: [{ agent, sessionId: "s1" }],
+    ...(source === undefined ? {} : { source }),
     name: null,
     terminal: null,
     config: null,
@@ -371,7 +407,7 @@ const setUp = async (
     config,
   });
   if (!claimed.ok) throw new Error(claimed.error);
-  return { runDir, cwd, deps: { storage, env: { YOK_RUN_ID: "r-1" }, log: noopLogger } };
+  return { runDir, cwd, deps: { storage, log: noopLogger } };
 };
 
 const input = (
@@ -397,10 +433,10 @@ describe("runStopHook", () => {
   test("SC10 — YOK_STOP_MAX_BLOCKS sets how many blocks in a row, and a bad value keeps the default of 1", async () => {
     const replies = async (maxBlocks: string | undefined) => {
       const { deps } = await setUp(planOpen);
-      const env = { ...deps.env, YOK_STOP_MAX_BLOCKS: maxBlocks };
+      useRunEnv({ YOK_STOP_MAX_BLOCKS: maxBlocks });
       const kinds: string[] = [];
       for (const _ of [1, 2, 3, 4]) {
-        kinds.push((await runStopHook(input(undefined), { ...deps, env })).kind);
+        kinds.push((await runStopHook(input(undefined), deps)).kind);
       }
       return kinds;
     };
@@ -616,6 +652,40 @@ describe("runStopHook", () => {
     expect(reasons).toEqual(["node-not-done", "node-not-done", "unanswered-stop"]);
   });
 
+  test("with interaction off, opening the question gate is not work, so an agent that opens it and asks in plain text still fails the node on the second stop", async () => {
+    const { deps, cwd } = await setUp(planOpen, "claude", { policies: UNATTENDED });
+    const opened: TranscriptEntry[] = [
+      { kind: "prompt", text: "go" },
+      { kind: "command", command: "yok orchestrate allow-question --run feat-x --reason db" },
+    ];
+
+    await runStopHook(input(opened), deps);
+    const gate = await allowQuestion(deps.storage, { id: "r-1", cwd, name: "feat-x" }, "db");
+    expect(gate.ok).toBe(true);
+    await runStopHook(input([...opened, ...opened.slice(1)]), deps);
+
+    const events = await deps.storage.runs.readEvents("r-1");
+    const reasons = events.flatMap((event) => {
+      const stop = sdk.StopCalledEvent.safeParse(event);
+      return stop.success ? [stop.data.payload.reason] : [];
+    });
+    expect(reasons).toEqual(["node-not-done", "unanswered-stop"]);
+  });
+
+  test("with interaction off, in a run a trigger started, where allow-question refuses, the stop message leaves out allow-question", async () => {
+    const { deps } = await setUp(planOpen, "claude", { policies: UNATTENDED }, "trigger");
+    const ran: TranscriptEntry[] = [
+      { kind: "prompt", text: "go" },
+      { kind: "command", command: "ls" },
+    ];
+
+    const reply = await runStopHook(input(ran), deps);
+
+    const message = reply.kind === "continue" ? reply.message : "";
+    expect(message).toContain("`yok orchestrate done plan --run feat-x --error -`");
+    expect(message).not.toContain("allow-question");
+  });
+
   test("with interaction off, a question tried between stops is not work, so the stop after it still fails the node", async () => {
     const { deps } = await setUp(planOpen, "claude", { policies: UNATTENDED });
     const ran: TranscriptEntry[] = [
@@ -711,7 +781,8 @@ describe("runStopHook", () => {
     const { deps } = await setUp(planOpen);
     const other = { ...input(undefined), sessionId: "other" };
     expect(await runStopHook(other, deps)).toEqual({ kind: "allow" });
-    expect(await runStopHook(input(undefined), { ...deps, env: {} })).toEqual({ kind: "allow" });
+    useRunEnv({ YOK_RUN_ID: undefined });
+    expect(await runStopHook(input(undefined), deps)).toEqual({ kind: "allow" });
     expect(await deps.storage.runs.readEvents("r-1")).toEqual([]);
   });
 });
@@ -833,7 +904,8 @@ describe("the stop that ends the run's finishing turn", () => {
     tmux("new-session", "-d", "-s", "agent", "sleep", "60");
     const set = await setUp({}, agent, { status });
     await set.deps.storage.runs.setTerminal("r-1", "agent");
-    const deps = { ...set.deps, env: { ...set.deps.env, YOK_TMUX_SOCKET: socket } };
+    useRunEnv({ YOK_TMUX_SOCKET: socket });
+    const { deps } = set;
     const alive = () => tmux("has-session", "-t", "=agent").status === 0;
     return { ...set, deps, run: { id: "r-1", cwd: set.cwd, name: "feat-x" }, alive };
   };
@@ -1030,7 +1102,8 @@ describe("offerLearn", () => {
   test("a session that is not a yok run's lets the turn end", async () => {
     const { deps } = await setUpPrDone();
     const stranger = { ...input(reviewPush), sessionId: "someone-else" };
-    expect(await offerLearn.run(stranger, { ...deps, env: {} })).toEqual({ kind: "allow" });
+    useRunEnv({ YOK_RUN_ID: undefined });
+    expect(await offerLearn.run(stranger, deps)).toEqual({ kind: "allow" });
   });
 
   describe("with interaction off, the offer's question window", () => {

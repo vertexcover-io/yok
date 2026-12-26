@@ -1,5 +1,14 @@
-import { describe, expect, test } from "bun:test";
-import { type Exec, type ITerminalHost, noopLogger } from "@yok/sdk";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+  type Exec,
+  type ITerminalHost,
+  McpServersSchema,
+  noopLogger,
+  resolveMcpServers,
+} from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
+import { claudeArgs } from "./claude.ts";
+import { codexArgs } from "./codex.ts";
 import { agentProvider, findSessionAgent } from "./index.ts";
 import { yokTerminalHost } from "./tmux.ts";
 
@@ -26,9 +35,9 @@ describe("findSessionAgent", () => {
 
 describe("agentProvider", () => {
   test("each workflow agent gets a provider of its own type", () => {
-    const host = yokTerminalHost({}, noopLogger);
+    const host = yokTerminalHost(noopLogger);
     for (const agent of ["claude", "codex", "pi"] as const) {
-      expect(agentProvider({ agent, host, env: {}, log: noopLogger }).type).toBe(agent);
+      expect(agentProvider({ agent, host, log: noopLogger }).type).toBe(agent);
     }
   });
 });
@@ -47,12 +56,15 @@ const recordingHost = (argvs: (readonly string[])[]): ITerminalHost => ({
 });
 
 describe("agentProvider binaries", () => {
+  afterEach(() => mock.restore());
+
   test("SC5: YOK_CLAUDE_BIN, YOK_CODEX_BIN and YOK_PI_BIN choose the program each provider checks and launches", async () => {
     const env = {
       YOK_CLAUDE_BIN: "/bin/fake-claude",
       YOK_CODEX_BIN: "/bin/fake-codex",
       YOK_PI_BIN: "/bin/fake-pi",
     };
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
     const cases = [
       { agent: "claude", binary: "/bin/fake-claude" },
       { agent: "codex", binary: "/bin/fake-codex" },
@@ -68,7 +80,6 @@ describe("agentProvider binaries", () => {
       const provider = agentProvider({
         agent,
         host: recordingHost(launched),
-        env,
         log: noopLogger,
       });
 
@@ -79,4 +90,40 @@ describe("agentProvider binaries", () => {
       expect(launched.map((argv) => argv[0])).toEqual([binary]);
     }
   });
+});
+
+describe("the mcpServers size check", () => {
+  const shapes = {
+    "stdio servers with 20 variables each": (i: number) => ({
+      command: "x",
+      env: Array.from({ length: 20 }, (_, j) => `V_${i}_${j}`),
+    }),
+    "bare stdio servers": () => ({ command: "x" }),
+    "HTTP servers with a token": () => ({ url: "https://a.b/m", tokenEnv: "T" }),
+  };
+  const list = (shape: (i: number) => object, count: number) =>
+    McpServersSchema.parse(
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`s${i}`, shape(i)])),
+    );
+
+  test.each(Object.entries(shapes))(
+    "the longest list of %s the check accepts is at most 8000 bytes in Claude's and Codex's form",
+    (_label, shape) => {
+      const fits = (count: number) =>
+        resolveMcpServers({
+          config: undefined,
+          workflow: list(shape, count),
+          systemPrompt: undefined,
+        }).ok;
+      const count = Array.from({ length: 1_000 }, (_, i) => i + 1).findLast(fits) ?? 0;
+      const servers = list(shape, count);
+      const claude = claudeArgs({ mcpServers: servers }).join(" ");
+      const codex =
+        codexArgs({ mcpServers: servers }).join(" ").length - codexArgs({}).join(" ").length;
+
+      expect(count).toBeGreaterThan(0);
+      expect(claude.length).toBeLessThanOrEqual(8_000);
+      expect(codex).toBeLessThanOrEqual(8_000);
+    },
+  );
 });

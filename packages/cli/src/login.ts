@@ -7,6 +7,7 @@ import {
   DeviceStartReplySchema,
   DeviceTokenReplySchema,
   ErrorBodySchema,
+  readHomeEnv,
   updateHomeEnv,
 } from "@yok/server";
 import { createYokClient } from "@yok/server/client";
@@ -16,7 +17,7 @@ import {
   ENV_KEYS,
   OLD_PASSWORD_KEYS,
   openForPerson,
-  remoteSettings,
+  parseRemoteSettings,
 } from "./client.ts";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -104,7 +105,7 @@ export const login = async ({
 // The URL stays, so the next login only needs yok login --server. A token the server no longer
 // knows is already revoked, so it is dropped too; a server that does not answer keeps it.
 export const logout = async (home: string): Promise<string> => {
-  const { url, token } = remoteSettings({}, home);
+  const { url, token } = parseRemoteSettings(readHomeEnv(home));
   const revoked = await createYokClient({ url, token }).revokeCurrentToken();
   if (!revoked.ok && revoked.error.code !== "unauthenticated") {
     throw new Error(`${new URL(url).host}: ${revoked.error.message}`);

@@ -819,6 +819,17 @@ describe("posting to GitHub", () => {
     },
   };
 
+  const ROLLUP = [
+    {
+      __typename: "CheckRun",
+      name: "test",
+      workflowName: "CI",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
+    },
+  ];
+
   type Options = Readonly<{
     gated: boolean;
     github?: { id: number; login: string; token?: string } | null;
@@ -850,6 +861,13 @@ describe("posting to GitHub", () => {
       const joined = args.join(" ");
       calls.push(joined);
       const answer = (reply: unknown) => ({ code: 0, stdout: JSON.stringify(reply), stderr: "" });
+      if (args[0] === "pr" && args[1] === "merge") {
+        if (options.refuse === true) {
+          return { code: 1, stdout: "", stderr: "Head branch was modified. Review and try again" };
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (joined.includes("statusCheckRollup")) return answer({ statusCheckRollup: ROLLUP });
       if (args[0] === "pr") {
         return answer(joined.includes("comments,reviews") ? { comments: [], reviews: [] } : GH_PR);
       }
@@ -881,7 +899,7 @@ describe("posting to GitHub", () => {
         envs.push(env);
         if (options.hostName === "bitbucket")
           return { ok: true, value: fakePullRequests([], "bitbucket") };
-        return openGitHost(dir, { exec, env: {} });
+        return openGitHost(dir, { exec });
       },
       gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
       gated: options.gated,
@@ -986,6 +1004,7 @@ describe("posting to GitHub", () => {
         post("/comments/55/replies", { body: "Thanks" }),
         post("/comments", { body: "Looks good" }),
         post("/threads/PRRT_1/resolve", { resolved: true }),
+        post("/merge", { method: "squash", head: H2 }),
       ]);
       for (const res of replies) {
         expect(res.status).toBe(403);
@@ -1123,5 +1142,54 @@ describe("posting to GitHub", () => {
     expect(own.status).toBe(200);
     expect(await own.json()).toEqual({ resolved: true });
     expect(resolves()).toEqual([expect.stringMatching(/resolveReviewThread.* -f id=PRRT_1$/s)]);
+  });
+
+  test("the checks route gives each CI check on the pull request's head with a link to its run", async () => {
+    const { app } = await postSetup({ gated: true });
+
+    const res = await app.request("/runs/r1/pull-requests/app/checks");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      checks: [
+        { name: "CI / test", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/2" },
+      ],
+    });
+  });
+
+  const mergeEvents = async (storage: IStorage): Promise<readonly Event[]> =>
+    (await storage.runs.readEvents("r1")).filter(
+      (event) => event.type === "forge.pull-request.merge-accepted",
+    );
+
+  test("SC1: a gated server merges as the signed-in person, by the method picked, pinned to the head they saw, and logs the merge once", async () => {
+    const { post, calls, envs, storage } = await postSetup({ gated: true });
+
+    const res = await post("/merge", { method: "rebase", head: H2 });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({});
+    const merge = `pr merge --rebase --match-head-commit ${H2} -- ${PR_URL}`;
+    expect(calls.slice(calls.indexOf(merge))).toEqual([merge]);
+    expect(envs).toEqual([{ GH_TOKEN: "tok-u1", GITHUB_TOKEN: "tok-u1" }]);
+    expect((await mergeEvents(storage)).map((event) => [event.source, event.payload])).toEqual([
+      ["viewer", { repo: "app", url: PR_URL, method: "rebase", head: H2, userId: "u1" }],
+    ]);
+  });
+
+  test("SC2: a merge with an unknown method or a short head is refused without gh; one GitHub refuses answers its words and logs no merge", async () => {
+    const bad = await postSetup({ gated: true });
+    const refused = await Promise.all([
+      bad.post("/merge", { method: "fast-forward", head: H2 }),
+      bad.post("/merge", { method: "merge", head: "abc" }),
+    ]);
+    expect(refused.map((res) => res.status)).toEqual([400, 400]);
+    expect(bad.calls.filter((call) => call.startsWith("pr merge"))).toEqual([]);
+
+    const f = await postSetup({ gated: true, refuse: true });
+    const failed = await f.post("/merge", { method: "merge", head: H2 });
+    expect(failed.status).toBe(502);
+    expect(await failed.text()).toContain("Head branch was modified");
+    expect(await mergeEvents(f.storage)).toEqual([]);
   });
 });

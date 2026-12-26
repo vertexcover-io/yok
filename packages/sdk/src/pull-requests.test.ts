@@ -1,8 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as sdkInternal from "@yok/sdk/internal";
 import type { Exec } from "./check.ts";
 import { execWithTimeout } from "./process.ts";
 import {
@@ -1010,6 +1018,174 @@ describe("GitHub posting", () => {
   });
 });
 
+describe("GitHub checks and merge", () => {
+  // gh answering pr view with ROLLUP as PR 7's status checks, and pr merge with exit MERGE_CODE.
+  const openGh = async (rollup: readonly object[], mergeCode = 0) => {
+    const calls: string[] = [];
+    const exec: Exec = async (_command, args) => {
+      const joined = args.join(" ");
+      calls.push(joined);
+      if (args[1] === "merge") {
+        return mergeCode === 0
+          ? { code: 0, stdout: "", stderr: "" }
+          : {
+              code: mergeCode,
+              stdout: "",
+              stderr: "Head branch was modified. Review and try again",
+            };
+      }
+      return { code: 0, stdout: JSON.stringify({ statusCheckRollup: rollup }), stderr: "" };
+    };
+    const host = await openGitHost(makeRepo(""), { exec });
+    if (!host.ok) throw new Error(host.error);
+    return { host: host.value, calls };
+  };
+  const run = (fields: object) => ({
+    __typename: "CheckRun",
+    name: "test",
+    workflowName: "CI",
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+    detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
+    ...fields,
+  });
+
+  test("checks reads every check run and commit status with its state, its workflow and its link", async () => {
+    const { host, calls } = await openGh([
+      run({}),
+      run({
+        name: "lint",
+        conclusion: "FAILURE",
+        detailsUrl: "https://github.com/o/r/actions/runs/1/job/3",
+      }),
+      run({ name: "e2e", status: "IN_PROGRESS", conclusion: "" }),
+      run({ name: "docs", conclusion: "SKIPPED" }),
+      run({ name: "neutral", workflowName: "", conclusion: "NEUTRAL", detailsUrl: "" }),
+      {
+        __typename: "StatusContext",
+        context: "ci/circle",
+        state: "PENDING",
+        targetUrl: "https://circleci.com/x",
+      },
+      { __typename: "StatusContext", context: "deploy", state: "ERROR", targetUrl: "" },
+    ]);
+
+    const checks = await host.checks("7");
+
+    expect(calls).toEqual(["pr view --json statusCheckRollup -- 7"]);
+    expect(checks).toEqual({
+      ok: true,
+      value: [
+        { name: "CI / test", state: "passed", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        { name: "CI / lint", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/3" },
+        { name: "CI / e2e", state: "pending", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        { name: "CI / docs", state: "skipped", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        { name: "neutral", state: "skipped", url: null },
+        { name: "ci/circle", state: "pending", url: "https://circleci.com/x" },
+        { name: "deploy", state: "failed", url: null },
+      ],
+    });
+  });
+
+  const status = (state: string) => ({ __typename: "StatusContext", context: "ci", state });
+  test.each([
+    ["a SUCCESS status", "passed", status("SUCCESS")],
+    ["an EXPECTED status", "pending", status("EXPECTED")],
+    ["a FAILURE status", "failed", status("FAILURE")],
+    ["a CANCELLED run", "failed", run({ conclusion: "CANCELLED" })],
+    ["a TIMED_OUT run", "failed", run({ conclusion: "TIMED_OUT" })],
+    ["an ACTION_REQUIRED run", "failed", run({ conclusion: "ACTION_REQUIRED" })],
+    ["a QUEUED run", "pending", run({ status: "QUEUED", conclusion: null })],
+  ] as const)("checks reads %s as %s", async (_label, state, item) => {
+    const { host } = await openGh([item]);
+    const checks = await host.checks("7");
+    if (!checks.ok) throw new Error(checks.error);
+    expect(checks.value.map((check) => check.state)).toEqual([state]);
+  });
+
+  test("checks links only to https pages, so a hostile javascript: target never reaches the page", async () => {
+    const { host } = await openGh([
+      run({ detailsUrl: "javascript:alert(document.cookie)" }),
+      {
+        __typename: "StatusContext",
+        context: "ci/x",
+        state: "SUCCESS",
+        targetUrl: "http://ci.x/1",
+      },
+    ]);
+
+    const checks = await host.checks("7");
+
+    expect(checks).toEqual({
+      ok: true,
+      value: [
+        { name: "CI / test", state: "passed", url: null },
+        { name: "ci/x", state: "passed", url: null },
+      ],
+    });
+  });
+
+  test("checks keeps only the newest run of each check, so a re-run job counts as its last result", async () => {
+    const { host } = await openGh([
+      run({ conclusion: "FAILURE", startedAt: "2026-12-01T10:00:00Z" }),
+      run({ workflowName: "Nightly", conclusion: "FAILURE", startedAt: "2026-12-01T09:00:00Z" }),
+      run({ startedAt: "2026-12-01T11:00:00Z", detailsUrl: "https://github.com/o/r/runs/9" }),
+      run({ conclusion: "CANCELLED", startedAt: "2026-12-01T08:00:00Z" }),
+    ]);
+
+    const checks = await host.checks("7");
+
+    expect(checks).toEqual({
+      ok: true,
+      value: [
+        { name: "CI / test", state: "passed", url: "https://github.com/o/r/runs/9" },
+        {
+          name: "Nightly / test",
+          state: "failed",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+        },
+      ],
+    });
+  });
+
+  test.each([
+    ["merge", "--merge"],
+    ["squash", "--squash"],
+    ["rebase", "--rebase"],
+  ] as const)(
+    "merge with %s runs only gh pr merge %s, pinned to the head the person saw",
+    async (method, flag) => {
+      const { host, calls } = await openGh([]);
+
+      const merged = await host.merge("7", method, FULL_HEAD);
+
+      expect(calls).toEqual([`pr merge ${flag} --match-head-commit ${FULL_HEAD} -- 7`]);
+      expect(merged).toEqual({ ok: true, value: undefined });
+    },
+  );
+
+  test("a merge GitHub refuses fails with GitHub's words", async () => {
+    const { host } = await openGh([], 1);
+    const merged = await host.merge("7", "squash", FULL_HEAD);
+    expect(merged).toEqual({
+      ok: false,
+      error: expect.stringContaining("Head branch was modified"),
+    });
+  });
+
+  test("Bitbucket refuses checks and merge without a request", async () => {
+    const { host, sent } = await openBitbucket(() => ({}));
+    const results = await Promise.all([host.checks("5"), host.merge("5", "merge", FULL_HEAD)]);
+    for (const result of results) {
+      expect(result).toEqual({
+        ok: false,
+        error: expect.stringContaining("not supported on Bitbucket"),
+      });
+    }
+    expect(sent).toHaveLength(0);
+  });
+});
+
 describe("Bitbucket discussion", () => {
   const MEMBER = { uuid: "{m}", display_name: "Mia", nickname: "mia" };
   const STRANGER = { uuid: "{s}", display_name: "Stan", nickname: "stan" };
@@ -1194,6 +1370,8 @@ describe("conflicts and checkout through git", () => {
       reply: fail,
       post: fail,
       setResolved: fail,
+      checks: fail,
+      merge: fail,
       view: async (branch) => ({
         ok: true,
         value: {
@@ -1368,6 +1546,20 @@ describe("opening an existing pull request", () => {
 });
 
 describe("which config picks the host", () => {
+  afterEach(() => mock.restore());
+
+  test("SC4: outside a run, openGitHost picks the checkout's GitHub config and creates no yok.db in the yok home", async () => {
+    const repo = makeRepo("gitHost: github\n");
+    const home = tempDir();
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, YOK_HOME: home });
+    const exec = async () => ({ code: 0, stdout: "", stderr: "" });
+
+    const host = await openGitHost(repo, { exec });
+
+    expect(host.ok && host.value.name).toBe("github");
+    expect(existsSync(join(home, "yok.db"))).toBe(false);
+  });
+
   test("inside a run, the config the run started with picks the host, not the checkout's", async () => {
     const { repo, home } = bitbucketRepo();
     writeFileSync(join(repo, "orchestrate.config.yaml"), "version: 2\n");
@@ -1402,8 +1594,9 @@ describe("which config picks the host", () => {
     const claimed = await storage.runs.initRun("r-1", "feat-x", state);
     if (!claimed.ok) throw new Error(claimed.error);
 
-    const outside = await openGitHost(repo, { home, storage, env: {} });
-    const inside = await openGitHost(repo, { home, storage, env: { YOK_RUN_ID: "r-1" } });
+    const outside = await openGitHost(repo, { home, storage });
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, YOK_RUN_ID: "r-1" });
+    const inside = await openGitHost(repo, { home, storage });
     expect(outside.ok && outside.value.name).toBe("github");
     expect(inside.ok && inside.value.name).toBe("bitbucket");
   });

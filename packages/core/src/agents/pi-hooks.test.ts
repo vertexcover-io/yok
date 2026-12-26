@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGit, noopLogger, readState, type SavedPolicies } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { memoryStorage } from "@yok/sdk/internal";
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import { questionGuard, questionNotice, recordGuard } from "../hooks/pre-tool-use.ts";
@@ -12,11 +13,16 @@ import { initializeRun, nextStep } from "../runs.ts";
 import { agentAdapters } from "./index.ts";
 import { piAdapter } from "./pi-hooks.ts";
 
-const deps = {
-  storage: memoryStorage(),
-  env: { YOK_RUN_ID: "r-1", YOK_HOME: "/home/u/.yok" },
-  log: noopLogger,
-};
+beforeEach(() => {
+  spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    YOK_RUN_ID: "r-1",
+    YOK_HOME: "/home/u/.yok",
+  });
+});
+afterEach(() => mock.restore());
+
+const deps = { storage: memoryStorage(), log: noopLogger };
 
 const INTERACTION_OFF: SavedPolicies = {
   values: { interaction: false, learning: true },
@@ -65,7 +71,7 @@ const openPiRun = async (policies?: SavedPolicies) => {
   const run = { id: "r-1", cwd, name: "feat-x" };
   const opened = await nextStep(storage, run, agentAdapters);
   if (!opened.ok) throw new Error(opened.error);
-  const deps = { storage, env: { YOK_RUN_ID: "r-1" }, log: noopLogger };
+  const deps = { storage, log: noopLogger };
   const events = () => storage.runs.readEvents("r-1");
   return { run, deps, events };
 };

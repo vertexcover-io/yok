@@ -6,7 +6,6 @@ import type { IStorage } from "./repositories.ts";
 
 export type HookDeps = Readonly<{
   storage: IStorage;
-  env: Readonly<Record<string, string | undefined>>;
   log: ILogger;
 }>;
 

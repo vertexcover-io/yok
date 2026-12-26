@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -27,6 +27,7 @@ import {
   SubscriberRefSchema,
   type WorkflowRun,
 } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { appendRunEvent, memoryStorage, openStorage, syncState } from "@yok/sdk/internal";
 import corePackage from "../package.json";
 import { agentAdapters, agentProvider } from "./agents/index.ts";
@@ -34,6 +35,7 @@ import { currentTerminal } from "./agents/tmux.ts";
 import { NOTIFIER_EVENTS, NOTIFIER_MODULE } from "./notifier.ts";
 import {
   addSkip,
+  allowQuestion,
   type InitOptions,
   initializeRun,
   linkRunSession,
@@ -44,6 +46,7 @@ import {
 } from "./runs.ts";
 import { DEMO_STAGES, writeStages } from "./workflow/test-stages.ts";
 
+afterEach(() => mock.restore());
 const makeRun = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
   id: "r-1",
   project: "repo",
@@ -194,7 +197,8 @@ describe("initializeRun", () => {
       undefined,
     ],
   ])("SC916: the thread init stores from a session env holds %s", (_case, env, expected) => {
-    expect(notifyThreadFromEnv(env)).toEqual(expected);
+    spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
+    expect(notifyThreadFromEnv()).toEqual(expected);
   });
 
   test("SC19 (regression): init without notifyThread stores no thread event and leaves state.notification unset", async () => {
@@ -861,7 +865,14 @@ const privateTmux = () => {
   tmux(socket, "new-session", "-d", "-s", "old-name", "sleep", "60");
   const path = tmux(socket, "display-message", "-p", "#{socket_path}");
   const pane = tmux(socket, "list-panes", "-a", "-F", "#{pane_id}");
-  return { socket, terminal: currentTerminal({ TMUX: `${path},1,0`, TMUX_PANE: pane }) };
+  const spy = spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    TMUX: `${path},1,0`,
+    TMUX_PANE: pane,
+  });
+  const terminal = currentTerminal();
+  spy.mockRestore();
+  return { socket, terminal };
 };
 
 describe("terminal naming", () => {
@@ -968,7 +979,6 @@ describe("terminal naming", () => {
     const provider = agentProvider({
       agent,
       host: {} as ITerminalHost,
-      env: {},
       log: noopLogger,
     });
     const { run, init } = await savedRun({ sessions: [{ agent, sessionId: "s1" }] });
@@ -1014,13 +1024,21 @@ const CLAUDE_TIERS: ResolvedTiers = {
 // a run and the storage it is kept in
 type StagedRef = RunRef & Readonly<{ storage: IStorage }>;
 
-type StagedRunOptions = Partial<{ tiers: ResolvedTiers | null; config: object; header: string }>;
+type StagedRunOptions = Partial<{
+  tiers: ResolvedTiers | null;
+  config: object;
+  header: string;
+  source: WorkflowRun["source"];
+}>;
 
 // An initialized run of NODES registered with TIERS, with the demo stages under stages/, the
 // config CONFIG and HEADER at the top of its workflow.
 const stagedRun = async (nodes: string, options: StagedRunOptions = {}) => {
-  const { tiers = CLAUDE_TIERS, config = {}, header = "" } = options;
-  const { cwd, workflowPath, init, run, storage } = await savedRun({ tiers });
+  const { tiers = CLAUDE_TIERS, config = {}, header = "", source } = options;
+  const { cwd, workflowPath, init, run, storage } = await savedRun({
+    tiers,
+    ...(source === undefined ? {} : { source }),
+  });
   writeStages(join(cwd, "stages"), {
     ...DEMO_STAGES,
     odd: { tier: "balanced" },
@@ -1370,4 +1388,24 @@ ${execNode("fixer", ', when: "{{ iteration.index > 1 }}"').replaceAll(/^ {2}/gm,
 
     expect(skipped).toEqual({ ok: true, value: { skips: ["l.fixer"] } });
   });
+});
+
+describe("allowQuestion", () => {
+  test.each([
+    ["started through the API", "api", true],
+    ["started by a trigger, which no one is attached to answer", "trigger", false],
+  ] as const)(
+    "a run %s opens the gate for its running agent step: %p",
+    async (_name, source, opens) => {
+      const { ref } = await stagedRun(stageNode("fix", "producer"), { source });
+      await nextSingleStep(ref);
+
+      const opened = await allowQuestion(ref.storage, ref, "askUser: 03");
+
+      expect(opened.ok).toBe(opens);
+      if (!opened.ok) expect(opened.error).toContain("started by a trigger");
+      const state = await ref.storage.runs.readState(ref.id);
+      expect(state?.questionAllowed !== undefined).toBe(opens);
+    },
+  );
 });

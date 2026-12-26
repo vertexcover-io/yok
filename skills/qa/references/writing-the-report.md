@@ -1,11 +1,13 @@
 # Writing the Proof Report
 
-**Read this when:** setting a scenario's bar and writing it up (Steps 2 to 5), completing the videos (Step 6), or
-writing the report (Step 7). The driving and capture craft is in `driving-the-browser.md` and
-`driving-the-device.md`.
+**Read this when:** reading or appending the ledger (Steps 0 to 6), setting a scenario's bar and writing it up
+(Steps 2 to 5), completing the videos (Step 6), or writing the report (Step 7). The driving and capture craft is
+in `driving-the-browser.md` and `driving-the-device.md`.
 
 **Contents:**
 
+- The verification folder
+- The ledger line — `run-log.jsonl`
 - The reader — Product and QA
 - A scenario — one behaviour, written once
 - Given, steps and checks
@@ -15,6 +17,61 @@ writing the report (Step 7). The driving and capture craft is in `driving-the-br
 - Grading — two tracks
 - The report format
 - Completion checklist — the report is done when all of these hold
+
+## The verification folder
+
+```
+.yok/RUN/artifacts/verification/
+├── proof-report.html                        the deliverable
+├── run-log.jsonl                            the ledger (Step 0)
+├── NN_SLUG.mp4                              one video per recording
+├── NN_SLUG.EXT                              files the product produced: webhook bodies, downloads
+├── screenshots/
+│   └── NN_SLUG__SS_STEP.png                 every promoted frame, flat
+└── design/                                  the design check: a screenshot, pair and capture result per
+    └── design-check.json                    frame per device, a review per frame, and triage's result (Step 2b)
+
+.yok/RUN/qa/routes/DEVICE/FRAME.json     the replayable route to each frame's state, kept across rounds
+.yok/RUN/verify-staging/                 scratch; frames land here first, and Step 8 deletes it
+```
+
+- **Name every scenario `NN_SLUG` before capturing anything.** `NN` is its stable two-digit number in the
+  order you will list them, and the scenario's `n` in the report; the slug is a phrase a QA would recognise.
+  That prefix goes on every file the scenario produces.
+- **Each later recording of a scenario adds a hyphen and one word naming it**, `NN_SLUG-NAME`, on its video and
+  on every one of its frames.
+- **A frame is `NN_SLUG__SS_STEP.png`** — prefix, double underscore, zero-padded step number from `01`, and
+  what the frame shows. Step 6 groups a recording's frames on that `__`, so the slug carries single
+  underscores only.
+- **Report links are report-relative**: the report sits in `verification/`.
+
+## The ledger line — `run-log.jsonl`
+
+**A ledger line** — the shape Steps 2 to 6 append in:
+
+```json
+{"ts":"ISO8601","round":1,"commits":{"REPO_PATH":"SHA"},"requirements":["REQ_ID"],
+ "scenario":{ the report's scenarios[] element verbatim },
+ "gap":{ the report's gaps[] element, present only when verdict is NOT VERIFIED }}
+```
+
+- `scenario` is the finished write-up as it stands when the line is appended, the same object Step 7 drops
+  into the report, written by the round that drove it.
+- `verdict` is one of `SUCCESS`, `FAILURE`, `NOT VERIFIED` or `INVALID`.
+- Each entry of `recordings` names the files that exist as the line is appended: its promoted frames, and its
+  `video` from the moment there is one.
+- A scenario gains a line each time it gains a recording, carrying the whole scenario again with that
+  recording added and each check's result updated for it.
+
+### Reading the ledger on a later round
+
+1. **`round` is the input's `round`**, else one above the highest the file carries.
+2. **Every scenario in the file keeps its `NN_SLUG`, requirement mapping and last verdict** from its last line.
+3. **The docs still define the full requirement set**; *Scope* finds the ids no line claims.
+
+**Once the re-drive set is derived, clear the old evidence of every scenario in it**: delete
+`verification/screenshots/NN_*` and `verification/NN_*` for its number, so every frame, video and produced file
+under that prefix is this round's.
 
 ## The reader — Product and QA
 
@@ -58,7 +115,10 @@ replays, labelled by the device, and its checks sit under that part's steps. A r
 is filmed as one recording per part.
 
 **`group` is the heading the report lists the scenario under** — `journey` for a primary journey, else the
-broad heading for the kind of check it is — set when it is planned, as Step 2 says.
+broad heading for the kind of check it is — set when it is planned: sort the scenarios by the
+kind of check each one is into a few broad sets, and name each set in a few plain words that could head a section
+of any feature's report. A scenario the ledger carries keeps its `group`, and a new one joins a heading already
+in use where its kind matches.
 
 **`phone` is the phone replay a browser scenario owes**, set when it is planned: `replay` is `required` or
 `not needed`, and `why` is the one line that settled it.
@@ -171,6 +231,10 @@ under it. Each entry:
 - **`video`** — the file. The report reads its size, shape and length from the file itself.
 - **`frames[]`** — `{src, label}` for each promoted frame of that recording, in order.
 - **`note`** — one line about how this recording was made, where a reader needs it.
+- **`motion`** — on a device walk's recording, a pass or fail for each screen change in its video, as the
+  `motion-check` reference writes it: `{transitions[]}`, each `{at, from, to, result, saw}`, or `{skipped}`
+  with the reason a recording made through screenshots or built from frames holds no motion. A failed
+  transition is also a failed check under the step that led to it, so the reader meets it with the scenario.
 
 Every video comes from one of three places:
 
@@ -179,8 +243,8 @@ Every video comes from one of three places:
   for over three seconds down to two. A take that followed the user across tabs or sessions was recorded in
   numbered files, which Step 6 joins into the one video, with a card saying the recording paused before each
   file recorded after a wait.
-- **Recorded by the e2e runner.** A browser test's video is the one Step 4 saved beside the report. Step 6
-  checks and compresses it like a take.
+- **Recorded by the e2e runner.** A browser or device test's video is the one Step 5 saved beside the report.
+  Step 6 checks and compresses it like a take.
 - **Assembled.** A CLI test's terminal recording, and a browser or device recording whose recorder
   failed, gets its video built by ffmpeg from its promoted frames in `screenshots/`, grouped by the prefix before
   the `__`.
@@ -190,17 +254,52 @@ step**: a recording that does not play, a build ffmpeg could not finish, or a **
 script catches itself by comparing each source frame's aspect ratio with the crop window cropdetect found in the
 video it built. The settings and the reasons for them live in the script.
 
+### Completing the videos
+
+The `report-media` script waits for any video still shrinking in the background, checks and compresses each
+recorded video that was not shrunk yet, joins a take recorded in numbered files, with a card where the
+recording paused through a wait, and builds a video from the frames of every recording that has none. Then:
+
+1. **Read every line it prints.** Each recording gets `ok NN_SLUG.mp4 recorded`, `ok NN_SLUG.mp4 crop=…` for
+   one it built, or `FAILED NN_SLUG — REASON`. A recording that does not play is filmed again, or its file is
+   deleted so the script builds it from its frames. A recording with no `ok` line keeps `video` unset.
+2. **Check the `crop` of every portrait recording the script built**: it reads as a portrait picture inside
+   the bars. The canvas width on a portrait frame is a stretched frame and a failure.
+3. **Append a ledger line per scenario the script built a video for**: the `.mp4` in that recording's `video`,
+   every other field as the line it supersedes had it, `round` and `commits` copied across.
+
 **Keep the frames** — they are the only machine-readable evidence, and a re-grade or second look needs the PNGs.
 A recording whose video cannot be had keeps its frames and leaves `video` unset.
 
+### A replay's recording
+
+Update the scenario and append its ledger line: the replay joins the `recordings[]` of the part whose screens
+it replays, a check that broke on it becomes a `fail` whose `saw` names that device, and a check only that
+device can show sits under the step of that part that reached its screen. A flow whose steps differ on the
+other device is a scenario of its own, with that one recording.
+
 ### An automated test's recording
+
+**Step 5 runs the tests once with every recording on**: its JSON report written under
+`.yok/RUN/verify-staging/`, the browser runner's video on, and `E2E_TERMINAL_DIR` set to
+`.yok/RUN/verify-staging/terminal/`. The `tdd` skill's `hermetic-e2e` reference says how each one records.
+
+**On a device, record its screen for the length of the run**, one recorder per device: on an iOS simulator
+`xcrun simctl io DEVICE_UDID recordVideo --codec=h264 FILE`, started just before the run and ended with an
+interrupt signal; on Android, `adb -s SERIAL shell screenrecord`, which stops after three minutes and is started again
+until the run ends. Note the time each recorder starts. Then cut one video per test with ffmpeg, from the start
+and end times the runner's report gives.
 
 An e2e test joins the scenario whose behaviour it covers, by what it drives:
 
-- **A browser test adds its video** as one more recording, with no `frames[]`.
-- **A CLI test adds its terminal recording**: its promoted frames, one per command, `device` naming the
-  terminal, `browser` unset, and a `note` saying the frames are drawn from the transcript the test's run wrote.
-- **A test that drives neither adds its results alone.**
+- **A browser test adds its video** as one more recording, saved beside the report as an `.mp4`.
+- **A device test adds its cut** from each device's recording, one recording per device, saved the same way.
+- **For either, take a frame out of the video** with ffmpeg at each moment a check rests on, read it, and promote it
+  under the usual name into the recording's `frames[]`.
+- **A CLI test adds its terminal recording**: its promoted frames, one per command in its transcript, `device`
+  naming the terminal, `browser` unset, and a `note` saying the frames are drawn from the transcript the test's
+  run wrote. Step 6 builds its video from them.
+- **A test that drives neither, or a CLI test that wrote no transcript, adds its results alone.**
 
 Its results grade the checks it asserts:
 
@@ -217,16 +316,19 @@ the order it runs them, the checks from their `Expected`, and each `result` from
 
 **The design check is the report's own page, from the top-level `design` block**, and it is `design-check.json`
 as the triage runner wrote it (`visual-verification.md`, *The triage runner*), copied whole: `round`, `fidelity`,
-`frames[]`, `bugs[]`, `polish[]` and `approved[]`. The page shows one block per screen: each frame beside the
-screen as built, at one scale, marked by its status, then the screen's polish, folded. A frame's `frame` is the
-plan's `design/` path, which the page shows from `../`; its `build` and `pair` are report-relative. No scenario
+`frames[]`, `bugs[]`, `polish[]` and `approved[]`, with one `frames[]` entry per frame per device. The page
+shows one block per screen: each frame beside the screen as built on each device, at one scale, labelled by its
+device and marked by its status, then the screen's polish, folded. A frame's `frame` is the plan's `design/`
+path, which the page shows from `../`; its `build` and `pair` are report-relative, under the device's folder, and
+its `review` is the frame's one review, `design/FRAME.review.json`, shared by every device's entry. No scenario
 carries a design check of its own: a screen no frame draws is read by the questions in `visual-verification.md`'s
 *A screen nobody drew*, and a `design/spec.md` rule by its *Spec rules*, each as a check of the step that showed
 the screen, in the shape *Given, steps and checks* gives.
 
-**A frame passes on a review, never on a look.** A frame with no entry, a reviewed frame whose review is not
-beside the report or shows another state, a defect whose id no bug and no approval covers, or a frame not reached
-without the step tried and what stopped it: the `design-coverage` verifier rejects the round, on every verdict.
+**A frame passes on a review, never on a look.** A frame with no entry on a device the check covers, a reviewed
+frame whose review is not beside the report, leaves out the device or shows another state on it, a defect whose id
+no bug and no approval covers on a device it shows on, or a frame not reached without the step tried and what stopped it: the `design-coverage` verifier rejects
+the round, on every verdict.
 
 ## Grading — two tracks
 
@@ -240,7 +342,7 @@ where every check passed, `FAILURE` where any failed.
 The **open visual review** asks what's wrong regardless of what was asked for: alignment, contrast, clipping,
 overlap, a broken empty state, copy issues. Run it on every scenario, including the ones that passed cleanly.
 Treat `truncate` and `line-clamp` on a primary headline as a bug to justify. Anything real you find here is a
-bug, and Step 5 owns it. Against the design, the design check (Step 2b) is the one pass; against the screen's
+bug, and Step 4 owns it. Against the design, the design check (Step 2b) is the one pass; against the screen's
 own coherence, `visual-verification.md`'s *A screen nobody drew*.
 
 ## The report format
@@ -351,7 +453,7 @@ with every frame matching is `PASS`. Compute it once every id has its row and wr
 `bugs[]` at the top level is **bugs in the application** — defects that will bite a user or a developer. Each
 entry is `{severity, origin, reachedBy, scenario, title, body}`:
 
-- **`scenario`** is the `n` of the scenario that reproduces it — the Step 5 walk you filmed for this bug. It
+- **`scenario`** is the `n` of the scenario that reproduces it — the Step 4 walk you filmed for this bug. It
   carries the reader to the failed check, what was seen and the recording, so the entry leaves those to it.
 - **`reachedBy`** is one sentence: the actor who reached it and the surface they used. An entry with no actor to
   name goes to `extra[]` as a note on what the feature trusts.
@@ -367,7 +469,7 @@ the bug's `summary` from `design`, its `body` names the frames and the route tha
 is the user on that screen. With no bugs, `bugs` is empty.
 
 What this run could not reach goes in `gaps[]` — one entry per `NOT VERIFIED` scenario, every field filled:
-`{scenario, req, mechanism, attempted, wouldClose}`. `mechanism` is the cause Step 5 made you read the blocking
+`{scenario, req, mechanism, attempted, wouldClose}`. `mechanism` is the cause Step 4 made you read the blocking
 path for: the line, condition, credential or absent datum. `attempted` lists the distinct approaches you ran.
 `wouldClose` is the concrete thing a human or a later run can supply. **A frame not reached** is a gap whose
 `scenario` is `design`, whose `req` is the frame's `design/` path and whose `mechanism` is the step tried and
@@ -379,6 +481,9 @@ Your infrastructure adventures, the data you could not find, and the workaround 
 the return.
 
 ## Completion checklist — the report is done when all of these hold
+
+**Inlining the media**: the `report-media` script with `--inline` writes every video, frame, design pair and file
+the report names into the report itself, screens as smaller copies while the files on disk keep their size.
 
 - The JSON island parses, and the file opens in a browser showing every scenario — open it and look.
 - `coverage[]` has a row for every requirement id the docs list, each graded by the checks that carry its id,
@@ -418,8 +523,10 @@ the return.
 - Every reading's `raw` holds only the values its check rests on, in fifteen lines or fewer.
 - Every side-effect scenario carries the receipt Step 3 names for its sink, or is `NOT VERIFIED` with that sink
   named.
-- `design` is `design-check.json` copied whole: every frame the plan builds has its entry, reviewed with its
-  pair and review beside the report or not reached with the step tried and what stopped it; every design bug
+- Every device walk recording with a recorded video carries its `motion`, each transition `pass` or `fail`, or
+  `skipped` with its reason, and every failed transition is a `fail` check citing its contact sheet.
+- `design` is `design-check.json` copied whole: every frame the plan builds has its entry on every device,
+  reviewed with its pair and review beside the report or not reached with the step tried and what stopped it; every design bug
   is in `bugs[]` and in the stage's output; polish is listed once per screen and nowhere else; and every
   spec rule a step cites, and every screen no frame draws, is covered by a check of the step that showed it.
 - Every scenario that drove a page or a request carries its `url` as *The report format* shapes it.

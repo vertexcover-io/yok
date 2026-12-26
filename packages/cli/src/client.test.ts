@@ -1,7 +1,8 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as sdkInternal from "@yok/sdk/internal";
 import { VERSION } from "@yok/sdk/internal";
 import {
   checkRemoteFlag,
@@ -15,27 +16,37 @@ import {
   yokClient,
 } from "./client.ts";
 
-const base = { noOpen: false, isTTY: true, env: {}, platform: "darwin" as NodeJS.Platform };
+afterEach(() => mock.restore());
+
+const base = { noOpen: false, isTTY: true, platform: "darwin" as NodeJS.Platform };
+const NO_DISPLAY = { CI: undefined, DISPLAY: undefined, WAYLAND_DISPLAY: undefined };
 
 describe("shouldOpenBrowser", () => {
   test("SC5: opens only for a person at a terminal, outside CI, with a display on Linux", () => {
-    const cases: readonly (readonly [string, Parameters<typeof shouldOpenBrowser>[0], boolean])[] =
+    const cases: readonly (readonly [
+      string,
+      Parameters<typeof shouldOpenBrowser>[0],
+      Readonly<Record<string, string>>,
+      boolean,
+    ])[] = [
+      ["plain terminal", base, {}, true],
+      ["--no-open", { ...base, noOpen: true }, {}, false],
+      ["no TTY", { ...base, isTTY: false }, {}, false],
+      ["CI empty", base, { CI: "" }, true],
+      ["CI false", base, { CI: "false" }, true],
+      ["CI true", base, { CI: "true" }, false],
+      ["linux without display", { ...base, platform: "linux" }, {}, false],
+      ["linux with DISPLAY", { ...base, platform: "linux" }, { DISPLAY: ":0" }, true],
       [
-        ["plain terminal", base, true],
-        ["--no-open", { ...base, noOpen: true }, false],
-        ["no TTY", { ...base, isTTY: false }, false],
-        ["CI empty", { ...base, env: { CI: "" } }, true],
-        ["CI false", { ...base, env: { CI: "false" } }, true],
-        ["CI true", { ...base, env: { CI: "true" } }, false],
-        ["linux without display", { ...base, platform: "linux" }, false],
-        ["linux with DISPLAY", { ...base, platform: "linux", env: { DISPLAY: ":0" } }, true],
-        [
-          "linux with WAYLAND_DISPLAY",
-          { ...base, platform: "linux", env: { WAYLAND_DISPLAY: "wayland-0" } },
-          true,
-        ],
-      ];
-    for (const [label, input, expected] of cases) {
+        "linux with WAYLAND_DISPLAY",
+        { ...base, platform: "linux" },
+        { WAYLAND_DISPLAY: "wayland-0" },
+        true,
+      ],
+    ];
+    const env = spyOn(sdkInternal, "processEnv");
+    for (const [label, input, vars, expected] of cases) {
+      env.mockReturnValue({ ...process.env, ...NO_DISPLAY, ...vars });
       expect([label, shouldOpenBrowser(input)]).toEqual([label, expected]);
     }
   });
@@ -210,9 +221,13 @@ describe("a 401 from a gated server", () => {
     const home = mkdtempSync(join(tmpdir(), "yok-401-home-"));
     homes.push(home);
     const url = `http://127.0.0.1:${server.port}`;
-    const env = { YOK_SERVER_URL: url, YOK_SERVER_TOKEN: "yok_revoked" };
+    spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      YOK_SERVER_URL: url,
+      YOK_SERVER_TOKEN: "yok_revoked",
+    });
 
-    const { client } = await connect(env, home);
+    const { client } = await connect(home);
     const listed = await client.projects();
     server.stop(true);
 

@@ -1,7 +1,8 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as sdkInternal from "@yok/sdk/internal";
 import { remoteSettings } from "./client.ts";
 import { login, logout } from "./login.ts";
 
@@ -17,6 +18,19 @@ afterAll(() => {
 
 const TOKEN = "yok_Zm9vYmFyLWJhei1xdXV4LXRva2VuLWJ5dGVzLTEyMzQ1Ng";
 
+afterEach(() => mock.restore());
+
+// remoteSettings with the shell holding only VARS of the two login variables.
+const shellSettings = (vars: Readonly<Record<string, string>>, home: string) => {
+  spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    YOK_SERVER_URL: undefined,
+    YOK_SERVER_TOKEN: undefined,
+    ...vars,
+  });
+  return remoteSettings(home);
+};
+
 describe("remoteSettings", () => {
   test("SC4001: both login variables come from the shell when it sets the URL, else both from HOME/.env", () => {
     const home = tempHome();
@@ -25,12 +39,9 @@ describe("remoteSettings", () => {
       `YOK_SERVER_URL=https://yok.example.com/\nYOK_SERVER_TOKEN=${TOKEN}\n`,
     );
 
-    expect(remoteSettings({}, home)).toEqual({ url: "https://yok.example.com", token: TOKEN });
+    expect(shellSettings({}, home)).toEqual({ url: "https://yok.example.com", token: TOKEN });
     expect(
-      remoteSettings(
-        { YOK_SERVER_URL: "https://ci.example.com", YOK_SERVER_TOKEN: "yok_ci" },
-        home,
-      ),
+      shellSettings({ YOK_SERVER_URL: "https://ci.example.com", YOK_SERVER_TOKEN: "yok_ci" }, home),
     ).toEqual({ url: "https://ci.example.com", token: "yok_ci" });
   });
 
@@ -41,8 +52,8 @@ describe("remoteSettings", () => {
       `YOK_SERVER_URL=https://yok.example.com\nYOK_SERVER_TOKEN=${TOKEN}\n`,
     );
 
-    expect(remoteSettings({ YOK_SERVER_TOKEN: "yok_other" }, home).token).toBe(TOKEN);
-    expect(() => remoteSettings({ YOK_SERVER_URL: "https://ci.example.com" }, home)).toThrow(
+    expect(shellSettings({ YOK_SERVER_TOKEN: "yok_other" }, home).token).toBe(TOKEN);
+    expect(() => shellSettings({ YOK_SERVER_URL: "https://ci.example.com" }, home)).toThrow(
       "YOK_SERVER_TOKEN not set; run yok login --server https://ci.example.com",
     );
   });
@@ -50,11 +61,11 @@ describe("remoteSettings", () => {
   test("SC4002: a missing URL or token stops with its name and the login command", () => {
     const home = tempHome();
 
-    expect(() => remoteSettings({}, home)).toThrow(
+    expect(() => shellSettings({}, home)).toThrow(
       "YOK_SERVER_URL not set; run yok login --server URL",
     );
     writeFileSync(join(home, ".env"), "YOK_SERVER_URL=https://yok.example.com\n");
-    expect(() => remoteSettings({}, home)).toThrow(
+    expect(() => shellSettings({}, home)).toThrow(
       "YOK_SERVER_TOKEN not set; run yok login --server https://yok.example.com",
     );
   });
@@ -66,7 +77,7 @@ describe("remoteSettings", () => {
       "YOK_SERVER_URL=https://yok.example.com\nYOK_SERVER_USER=ritesh\nYOK_SERVER_PASSWORD=old\n",
     );
 
-    expect(() => remoteSettings({}, home)).toThrow(
+    expect(() => shellSettings({}, home)).toThrow(
       /password.*run yok login --server https:\/\/yok\.example\.com/,
     );
   });
@@ -76,7 +87,7 @@ describe("remoteSettings", () => {
     const refused = "must use https:// unless the server is on this machine";
     const home = tempHome();
 
-    expect(() => remoteSettings({ YOK_SERVER_URL: url, YOK_SERVER_TOKEN: "yok_x" }, home)).toThrow(
+    expect(() => shellSettings({ YOK_SERVER_URL: url, YOK_SERVER_TOKEN: "yok_x" }, home)).toThrow(
       refused,
     );
     await expect(

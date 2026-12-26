@@ -17,7 +17,7 @@ import {
   SlugSchema,
   spawnDetached,
 } from "@yok/sdk";
-import { AgentModeSchema, devCheckout, selfArgv, VERSION } from "@yok/sdk/internal";
+import { AgentModeSchema, devCheckout, processEnv, selfArgv, VERSION } from "@yok/sdk/internal";
 import * as z from "zod";
 import { DoctorDeclarationSchema } from "./workflow/types.ts";
 
@@ -111,11 +111,8 @@ export const own = <T>(record: Readonly<Record<string, T>>, key: string): T | un
 
 // A compiled binary reads its skills from the plugin `yok plugin install` put in the agent's
 // cache for this exact version.
-export const findPluginSkills = (
-  env: NodeJS.ProcessEnv,
-  version: string,
-  home: string = homedir(),
-): Result<string> => {
+export const findPluginSkills = (version: string, home: string = homedir()): Result<string> => {
+  const env = processEnv();
   const roots = [
     env.CLAUDE_CONFIG_DIR || join(home, ".claude"),
     env.CODEX_HOME || join(home, ".codex"),
@@ -132,20 +129,19 @@ export const findPluginSkills = (
 };
 
 // From source the checkout is the plugin; a compiled binary reads the installed one.
-const pluginRoot = (env: NodeJS.ProcessEnv): string => {
+const pluginRoot = (): string => {
   const repo = devCheckout();
   if (repo !== undefined) return repo;
-  const found = findPluginSkills(env, VERSION);
+  const found = findPluginSkills(VERSION);
   if (!found.ok) throw new Error(found.error);
   return dirname(found.value);
 };
 
 // YOK_SKILLS_DIR points tests at a demo set.
-export const yokSkillsDir = (env: NodeJS.ProcessEnv = process.env): string =>
-  env.YOK_SKILLS_DIR || join(pluginRoot(env), "skills");
+export const yokSkillsDir = (): string =>
+  processEnv().YOK_SKILLS_DIR || join(pluginRoot(), "skills");
 
-export const yokWorkflowsDir = (env: NodeJS.ProcessEnv = process.env): string =>
-  join(pluginRoot(env), "workflows");
+export const yokWorkflowsDir = (): string => join(pluginRoot(), "workflows");
 
 // Hooks and helpers start this same program again: a release run calls the binary, a dev run the
 // source.

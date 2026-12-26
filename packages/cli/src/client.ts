@@ -11,7 +11,7 @@ import {
   type WorkflowPlan,
 } from "@yok/core";
 import { type ILogger, type Result, spawnDetached, withLock, yokHome } from "@yok/sdk";
-import { isCompiled, selfArgv, VERSION } from "@yok/sdk/internal";
+import { isCompiled, processEnv, selfArgv, VERSION } from "@yok/sdk/internal";
 import { logPath, pidPath, publicOrigin, readHomeEnv, readPort, serverDomain } from "@yok/server";
 import { createYokClient, type YokClient } from "@yok/server/client";
 import * as z from "zod";
@@ -23,7 +23,7 @@ const POLL_INTERVAL_MS = 100;
 let level: ReturnType<typeof resolveLevel> | null = null;
 // Read once, so a bad LOG_LEVEL warns once.
 const cliLevel = (): ReturnType<typeof resolveLevel> => {
-  level ??= resolveLevel(process.env, "warn");
+  level ??= resolveLevel("warn");
   return level;
 };
 
@@ -115,13 +115,9 @@ export type RemoteSettings = Readonly<Record<keyof typeof ENV_KEYS, string>>;
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
-// Both come from the shell when it sets YOK_SERVER_URL, else both from HOME/.env, so a shell
-// token is never sent to the saved server and a CI job needs no login.
-export const remoteSettings = (
-  env: Readonly<Record<string, string | undefined>>,
-  home: string,
+export const parseRemoteSettings = (
+  source: Readonly<Record<string, string | undefined>>,
 ): RemoteSettings => {
-  const source = env[ENV_KEYS.url] ? env : readHomeEnv(home);
   const url = source[ENV_KEYS.url];
   if (!url) throw new Error(`${ENV_KEYS.url} not set; run yok login --server URL`);
   const token = source[ENV_KEYS.token];
@@ -135,6 +131,13 @@ export const remoteSettings = (
   }
   unwrap(checkServerUrl(url));
   return { url: url.replace(/\/+$/, ""), token };
+};
+
+// Both come from the shell when it sets YOK_SERVER_URL, else both from HOME/.env, so a shell
+// token is never sent to the saved server and a CI job needs no login.
+export const remoteSettings = (home: string): RemoteSettings => {
+  const env = processEnv();
+  return parseRemoteSettings(env[ENV_KEYS.url] ? env : readHomeEnv(home));
 };
 
 const refusedLogin = (url: string): string =>
@@ -168,11 +171,8 @@ export type Remote = Readonly<{
 
 // Every --remote command but login and logout starts here. It never starts a server, which needs the
 // server's own machine. A version mismatch only warns, since most releases change no routes.
-export const connect = async (
-  env: Readonly<Record<string, string | undefined>>,
-  home: string,
-): Promise<Remote> => {
-  const settings = remoteSettings(env, home);
+export const connect = async (home: string): Promise<Remote> => {
+  const settings = remoteSettings(home);
   const reply = await getFromServer(settings, "/api/health");
   const health = HealthSchema.safeParse(await reply.json().catch(() => null));
   if (!health.success) {
@@ -200,7 +200,7 @@ export const resolveClient = async (
   remote: boolean,
   onOtherVersion: OnOtherVersion = "warn",
 ): Promise<YokClient> => {
-  if (remote) return (await connect(process.env, yokHome())).client;
+  if (remote) return (await connect(yokHome())).client;
   await ensureServer(yokHome(), defaultReplaceBefore(), onOtherVersion);
   return yokClient();
 };
@@ -392,13 +392,13 @@ export const restartServer = async (home: string = yokHome()): Promise<Running> 
 type OpenDecision = Readonly<{
   noOpen: boolean;
   isTTY: boolean;
-  env: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
 }>;
 
 // Over SSH with no display, xdg-open can start a text browser that takes over the terminal.
-export const shouldOpenBrowser = ({ noOpen, isTTY, env, platform }: OpenDecision): boolean => {
+export const shouldOpenBrowser = ({ noOpen, isTTY, platform }: OpenDecision): boolean => {
   if (noOpen || !isTTY) return false;
+  const env = processEnv();
   if (env.CI !== undefined && env.CI !== "" && env.CI !== "false") return false;
   if (platform !== "linux") return true;
   return Boolean(env.DISPLAY) || Boolean(env.WAYLAND_DISPLAY);
@@ -425,7 +425,7 @@ export const openInBrowser = (url: string): void => {
 
 export const openForPerson = (url: string, noOpen: boolean): void => {
   const isTTY = process.stdout.isTTY === true;
-  if (shouldOpenBrowser({ noOpen, isTTY, env: process.env, platform: process.platform })) {
+  if (shouldOpenBrowser({ noOpen, isTTY, platform: process.platform })) {
     openInBrowser(url);
   }
 };

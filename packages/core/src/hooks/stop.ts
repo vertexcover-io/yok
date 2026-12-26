@@ -23,13 +23,20 @@ import {
   foldModelSwitch,
   isRunLive,
   type ModelSwitch,
+  processEnv,
 } from "@yok/sdk/internal";
 import * as z from "zod";
 import { stopTerminal } from "../agents/common.ts";
 import { yokTerminalHost } from "../agents/tmux.ts";
 import { startContextStep, startModelStep } from "../context-step.ts";
 import { completeContextStep, findContextPlanNode, finishStep, orchestrateLine } from "../runs.ts";
-import { findSessionRun, noAnswerMessage, recordRunEvent } from "./common.ts";
+import {
+  allowQuestionOffer,
+  findSessionRun,
+  isTriggerRun,
+  noAnswerMessage,
+  recordRunEvent,
+} from "./common.ts";
 import { isLearnOfferOpen } from "./pre-tool-use.ts";
 
 const RUN_ENDED: ReadonlySet<string> = new Set(["workflow.completed", "workflow.failed"]);
@@ -56,13 +63,15 @@ export const finishedBySession = (events: readonly Event[], sessionId: string): 
 const closeRunTerminal = async (run: RunRef, agent: AgentType, deps: HookDeps): Promise<void> => {
   const terminalName = (await deps.storage.runs.findRun(run.id))?.terminal ?? null;
   if (terminalName === null) return;
-  await stopTerminal(agent, yokTerminalHost(deps.env, deps.log).find(terminalName), deps.log);
+  await stopTerminal(agent, yokTerminalHost(deps.log).find(terminalName), deps.log);
 };
 
 export const DEFAULT_STOP_MAX_BLOCKS = 1;
 // `yok orchestrate next` or `bun …/index.ts orchestrate done`, but not a path like orchestrate/SKILL.md
 const ORCHESTRATE =
   /\borchestrate(?:\.ts)?\s+(?:init|link-session|emit|next|resume|retry|exec|done|await-approval)\b/;
+// Opening the question gate, like the event it writes, is not work.
+const ALLOW_QUESTION = /\borchestrate(?:\.ts)?\s+allow-question\b/;
 const ASK_RULE =
   "If you need the user's input, ask the way the orchestrate skill's reference for your agent says.";
 
@@ -86,6 +95,8 @@ export type StopCheck = Readonly<{
   waitingOnBackground: boolean;
   // the model switch next asked for that no helper has answered yet
   pendingSwitch: ModelSwitch["pending"];
+  agent: AgentType;
+  fromTrigger: boolean;
 }>;
 
 // `blockStreak` is the blocks in a row at this spot, counting this call when it blocks. A decision
@@ -149,8 +160,8 @@ const touchedRunSinceLastPrompt = (
     .some((entry) => entry.kind === "command" && ORCHESTRATE.test(entry.command));
 };
 
-const maxBlocksOf = (env: HookDeps["env"]): number => {
-  const maxBlocks = Number(env.YOK_STOP_MAX_BLOCKS);
+const maxBlocksOf = (): number => {
+  const maxBlocks = Number(processEnv().YOK_STOP_MAX_BLOCKS);
   return Number.isInteger(maxBlocks) && maxBlocks > 0 ? maxBlocks : DEFAULT_STOP_MAX_BLOCKS;
 };
 
@@ -158,11 +169,13 @@ const priorBlocks = (state: State, progressSinceCheck: boolean): number =>
   state.stopHook === undefined || progressSinceCheck ? 0 : state.stopHook.blockStreak;
 
 // Progress is any event after the last check except the hooks' own logs, which only observe the
-// run, and agent.stuck, which this hook records as it gives up.
+// run, agent.stuck, which this hook records as it gives up, and an opened question gate, which is
+// no answer: an agent that opens it and then asks in plain text must still fail.
+const NOT_PROGRESS: ReadonlySet<string> = new Set(["agent.stuck", "orchestrate.question.allowed"]);
 const progressSince = (events: readonly Event[], seq: number | undefined): boolean =>
   seq !== undefined &&
   events.some(
-    (event) => event.seq > seq && !event.type.startsWith("hooks.") && event.type !== "agent.stuck",
+    (event) => event.seq > seq && !event.type.startsWith("hooks.") && !NOT_PROGRESS.has(event.type),
   );
 
 const nextMessage = (run: RunRef): string =>
@@ -188,10 +201,15 @@ const openNodeMessage = (run: RunRef, leaf: ActiveLeaf): string => {
   );
 };
 
-const unansweredStopMessage = (run: RunRef, leaf: ActiveLeaf): string => {
+const unansweredStopMessage = (
+  run: RunRef,
+  leaf: ActiveLeaf,
+  offer: string | undefined,
+): string => {
   const done = orchestrateLine({ verb: "done", run, nodeRunId: leaf.nodeRunId });
   return (
-    `Yok run ${run.name}: node ${leaf.nodeId} is still open. ${noAnswerMessage(done)} ` +
+    `Yok run ${run.name}: node ${leaf.nodeId} is still open. ` +
+    `${noAnswerMessage(done, offer)} ` +
     `Otherwise finish it with \`${done} --output -\`.`
   );
 };
@@ -210,6 +228,8 @@ export const decideStop = ({
   maxBlocks,
   waitingOnBackground,
   pendingSwitch,
+  agent,
+  fromTrigger,
 }: StopCheck): StopDecision => {
   const prior = priorBlocks(state, progressSinceCheck);
   const position = positionOf(state);
@@ -244,7 +264,7 @@ export const decideStop = ({
         nodeRunId,
       };
     }
-    const message = unansweredStopMessage(run, leaf);
+    const message = unansweredStopMessage(run, leaf, allowQuestionOffer(run, agent, fromTrigger));
     return { reason: "node-not-done", blockStreak: prior + 1, message, nodeRunId };
   }
   if (prior >= maxBlocks) return { reason: "max-blocks-reached", blockStreak: prior };
@@ -302,7 +322,10 @@ const readTranscriptFacts = async (
   const entries = await input.readTranscript();
   return {
     touchedRun: position.kind === "between-nodes" ? touchedRunSinceLastPrompt(entries) : undefined,
-    toolCalls: entries?.filter((entry) => entry.kind === "command" || entry.kind === "tool").length,
+    toolCalls: entries?.filter(
+      (entry) =>
+        entry.kind === "tool" || (entry.kind === "command" && !ALLOW_QUESTION.test(entry.command)),
+    ).length,
   };
 };
 
@@ -383,9 +406,10 @@ export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<Hoo
     }
     const state = await deps.storage.runs.readState(run.id);
     if (state === null) return ALLOW;
-    const [{ touchedRun, toolCalls }, events] = await Promise.all([
+    const [{ touchedRun, toolCalls }, events, fromTrigger] = await Promise.all([
       readTranscriptFacts(input, state),
       deps.storage.runs.readEvents(run.id),
+      isTriggerRun(run, deps),
     ]);
     const seq = state.stopHook?.seq;
     const check = {
@@ -393,9 +417,11 @@ export const runStopHook = async (input: StopInput, deps: HookDeps): Promise<Hoo
       state,
       touchedRun,
       progressSinceCheck: progressSince(events, seq) || workedSince(events, seq, toolCalls),
-      maxBlocks: maxBlocksOf(deps.env),
+      maxBlocks: maxBlocksOf(),
       waitingOnBackground: input.waitingOnBackground,
       pendingSwitch: foldModelSwitch(events, state.tiers).pending,
+      agent: input.agent,
+      fromTrigger,
     };
     const decision = await decideForAgent(deps.storage, input, check);
     const stored = await appendRunEvent(

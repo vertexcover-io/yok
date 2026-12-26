@@ -5,7 +5,7 @@ import type { AgentType } from "./agent.ts";
 import type { EnvLayer } from "./config.ts";
 import type { Result } from "./contracts.ts";
 import { readIfExists, readText } from "./files.ts";
-import { prependPath } from "./process.ts";
+import { prependPath, processEnv } from "./process.ts";
 import { yokHome } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
 import { type CheckoutConfig, findConfigRoot, findRoot } from "./runs.ts";
@@ -24,7 +24,7 @@ const readEnvFile = async (cwd: string): Promise<string | null> => {
 // Read on every call so a long-running process never sees stale values. A key the file sets
 // wins; otherwise the process environment supplies it.
 export const readProjectEnv = async (cwd: string, key: string): Promise<string | undefined> =>
-  parseEnv((await readEnvFile(cwd)) ?? "")[key] ?? process.env[key];
+  parseEnv((await readEnvFile(cwd)) ?? "")[key] ?? processEnv()[key];
 
 const parseEnvFile = (content: string): Record<string, string> =>
   Object.fromEntries(
@@ -115,7 +115,7 @@ export const sessionEnv = async (
   shimDir: string,
 ): Promise<Record<string, string>> => ({
   ...(await runEnv(storage, env, runId, home)),
-  PATH: prependPath(shimDir, env.PATH ?? process.env.PATH),
+  PATH: prependPath(shimDir, env.PATH ?? processEnv().PATH),
   YOK_RUN_ID: runId,
   YOK_HOME: home,
   YOK_SERVER_TOKEN: "",

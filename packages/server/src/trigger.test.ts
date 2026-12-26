@@ -536,6 +536,31 @@ describe("tick", () => {
   );
 
   test(
+    "a firing whose run is deleted while its agent opens logs failed with run deleted, not skipped removed",
+    async () => {
+      const { store, storage, deps, trigger } = await setup();
+      const base = deps("2026-10-23T09:00:10.000Z");
+      const providerFor: TriggerDeps["providerFor"] = (agent) =>
+        fakeProvider(agent, async (options) => {
+          await storage.runs.removeRun(options.env?.YOK_RUN_ID ?? "");
+          return { ok: true, value: { terminalName: "s1", terminal: fakePane("s1") } };
+        });
+
+      const fired = await fireTrigger(trigger, at("2026-10-23T09:00:00.000Z"), {
+        ...base,
+        providerFor,
+      });
+
+      expect(fired).toMatchObject({ status: "failed" });
+      expect(fired.status === "failed" ? fired.reason : "").toContain(
+        "was deleted while its agent was starting",
+      );
+      expect(await store.find("web", "digest")).toBeDefined();
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     "SC518, SC3014: after sleeping three days it logs one skipped fire for the missed slots, then fires today's slot once",
     async () => {
       const { store, launches, deps, trigger } = await setup();
@@ -572,6 +597,24 @@ describe("tick", () => {
     TIMEOUT_MS,
   );
 });
+
+test(
+  "a due trigger's run launches with its workflow's systemPrompt and saves it",
+  async () => {
+    const text = "Write for a manager.\n";
+    const { cwd, storage, launches, deps } = await setup(
+      `systemPrompt: { mode: append, file: prompt.md }\n${DIGEST}`,
+    );
+    writeFileSync(join(cwd, "prompt.md"), text);
+
+    await tick(deps("2026-10-23T09:00:10.000Z"));
+
+    expect(launches.map((options) => options.systemPrompt)).toEqual([{ mode: "append", text }]);
+    const [run] = await storage.runs.listRuns();
+    expect(run?.systemPrompt).toEqual({ mode: "append", text });
+  },
+  TIMEOUT_MS,
+);
 
 describe("scheduler", () => {
   test(

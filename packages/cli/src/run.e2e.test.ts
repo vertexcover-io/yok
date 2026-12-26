@@ -1143,6 +1143,342 @@ describe("yok resume", () => {
   );
 });
 
+// A repo holding these files too, in a home of its own. A files entry named
+// orchestrate.config.yaml takes the place of makeRepo's config.
+const setUp = (files: Readonly<Record<string, string>>, agentEnv: NodeJS.ProcessEnv = {}) => {
+  const repo = makeRepo();
+  if (files["orchestrate.config.yaml"] !== undefined) {
+    rmSync(join(repo, "orchestrate.config.json"));
+  }
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(repo, name), text);
+  const testEnv = makeEnv();
+  const env = { ...testEnv.env, ...agentEnv };
+  cleanups.unshift(() => stopServer(repo, env));
+  const start = (file: string, ...args: string[]) =>
+    yok(repo, env, "run", file, "--prompt", "hi", ...args, "--no-attach", "--no-open");
+  return { ...testEnv, env, repo, start };
+};
+
+// The arguments of the agent launch-th yok started, whichever agent it was: only a launch
+// carries a run id.
+const argvOfLaunch = (fakeOut: string, launch = 0): readonly string[] => {
+  const launches = () => readLines(fakeOut).filter((record) => typeof record.runId === "string");
+  waitFor(() => launches().length > launch);
+  return launches()[launch]?.argv as string[];
+};
+
+const promptArgs = (argv: readonly string[]): readonly string[] =>
+  argv.flatMap((arg, i) =>
+    arg === "--append-system-prompt" || arg === "--system-prompt" ? [arg, argv[i + 1] ?? ""] : [],
+  );
+
+describe("yok run with a systemPrompt", () => {
+  const config = (mode: string): string =>
+    `version: 2\nsystemPrompt: { mode: ${mode}, file: default.md }\n`;
+  const workflow = (setting: string): string => `systemPrompt: ${setting}\n${OK_WORKFLOW}`;
+
+  test(
+    "append launches the agent with --append-system-prompt and the file's text, quotes, $ and line breaks intact",
+    () => {
+      const text = 'Answer in one line.\nSay "it\'s $HOME"; never `guess`.\n';
+      const { start, fakeOut } = setUp({
+        "flow.yaml": workflow("{ mode: append, file: rules.md }"),
+        "rules.md": text,
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual(["--append-system-prompt", text]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a setting's own text, written in the workflow in place of a file, reaches the agent as written",
+    () => {
+      const { start, fakeOut } = setUp({
+        "flow.yaml": workflow('{ mode: replace, text: "You plan trips." }'),
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual(["--system-prompt", "You plan trips."]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "replace launches the agent with --system-prompt and the file's text alone",
+    () => {
+      const { start, fakeOut } = setUp({
+        "flow.yaml": workflow("{ mode: replace, file: rules.md }"),
+        "rules.md": "You plan trips.\n",
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual(["--system-prompt", "You plan trips.\n"]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "replace on Codex passes model_instructions_file, a file holding the file's text",
+    () => {
+      // unique, so a file an earlier run wrote cannot stand in for this one's
+      const text = `You plan trips. ${randomUUID()}\n`;
+      const { start, fakeOut } = setUp(
+        {
+          "flow.yaml": `agent: codex\n${workflow("{ mode: replace, file: rules.md }")}`,
+          "rules.md": text,
+        },
+        { YOK_CODEX_BIN: FAKE_AGENT },
+      );
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      const key = "model_instructions_file=";
+      const setting = argvOfLaunch(fakeOut).find((arg) => arg.startsWith(key)) ?? "";
+      const path: string = JSON.parse(setting.slice(key.length));
+      cleanups.push(() => rmSync(path, { force: true }));
+      expect(readFileSync(path, "utf8")).toBe(text);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "the config's default reaches a workflow that sets nothing, and a workflow's own setting beats it whole",
+    () => {
+      const { start, fakeOut } = setUp({
+        "orchestrate.config.yaml": config("replace"),
+        "default.md": "The default.\n",
+        "own.yaml": workflow("{ mode: append, file: own.md }"),
+        "own.md": "The workflow's own.\n",
+      });
+
+      expect(start("ok.yaml").code).toBe(0);
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual(["--system-prompt", "The default.\n"]);
+
+      expect(start("own.yaml").code).toBe(0);
+      expect(promptArgs(argvOfLaunch(fakeOut, 1))).toEqual([
+        "--append-system-prompt",
+        "The workflow's own.\n",
+      ]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "systemPrompt: none in a workflow skips the config's default, so the agent gets neither flag",
+    () => {
+      const { start, fakeOut } = setUp({
+        "orchestrate.config.yaml": config("append"),
+        "default.md": "The default.\n",
+        "flow.yaml": workflow("none"),
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(promptArgs(argvOfLaunch(fakeOut))).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a missing file, an empty one and one over 8000 bytes each refuse the start, naming the file, and leave no run",
+    async () => {
+      const { start, repo, home } = setUp({
+        "missing.yaml": workflow("{ mode: append, file: gone.md }"),
+        "empty.yaml": workflow("{ mode: append, file: empty.md }"),
+        "empty.md": "\n",
+        "long.yaml": workflow("{ mode: append, file: long.md }"),
+        "long.md": "a".repeat(8_001),
+      });
+
+      const missing = start("missing.yaml");
+      const empty = start("empty.yaml");
+      const long = start("long.yaml");
+
+      expect(missing.code).toBe(1);
+      expect(missing.stderr).toContain(`${join(repo, "gone.md")} does not exist`);
+      expect(empty.code).toBe(1);
+      expect(empty.stderr).toContain(`${join(repo, "empty.md")} is empty`);
+      expect(long.code).toBe(1);
+      expect(long.stderr).toContain(`${join(repo, "long.md")} is too long: 8001 bytes`);
+      expect(await savedRuns(home)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "after the file is edited mid-run, yok resume relaunches the agent with the original text",
+    () => {
+      const { start, repo, env, socket, fakeOut } = setUp({
+        "flow.yaml": workflow("{ mode: append, file: rules.md }"),
+        "rules.md": "The original.\n",
+      });
+      expect(start("flow.yaml", "--name", "demo").code).toBe(0);
+      argvOfLaunch(fakeOut);
+      // what the agent would run inside its session: init names the run, the hook links s-1
+      const sessionEnv = readLines(fakeOut).find(isLaunch)?.env as NodeJS.ProcessEnv;
+      const orchestrate = (...args: string[]) =>
+        spawnSync("bun", [NO_DOTENV, ...ORCHESTRATE, ...args], { cwd: repo, env: sessionEnv });
+      expect(orchestrate("init", "demo").status).toBe(0);
+      expect(orchestrate("link-session", "--agent", "claude", "--session-id", "s-1").status).toBe(
+        0,
+      );
+      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      writeFileSync(join(repo, "rules.md"), "Edited.\n");
+
+      expect(yok(repo, env, "resume", "demo", "--no-attach", "--no-open").code).toBe(0);
+
+      const resumed = argvOfLaunch(fakeOut, 1);
+      expect(resumed.slice(0, 2)).toEqual(["--resume", "s-1"]);
+      expect(promptArgs(resumed)).toEqual(["--append-system-prompt", "The original.\n"]);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("yok run with mcpServers", () => {
+  const LINEAR = "  linear: { url: https://mcp.linear.app/mcp, tokenEnv: LINEAR_TOKEN }\n";
+  const TOOL = "  mytool: { command: npx, args: [-y, my-mcp-server], env: [MYTOOL_KEY] }\n";
+  const OTHER = "  mytool: { command: other-server }\n";
+  const config = (servers: string): string => `version: 2\nmcpServers:\n${servers}`;
+  const workflow = (servers: string): string => `mcpServers:\n${servers}${OK_WORKFLOW}`;
+  const ENV_FILE = "LINEAR_TOKEN=lin_e2e\nMYTOOL_KEY=key_e2e\n";
+
+  // The servers Claude was given, by name, with what each one names.
+  const mcpConfigOf = (argv: readonly string[]): Record<string, unknown> => {
+    const flag = argv.find((arg) => arg.startsWith("--mcp-config=")) ?? "--mcp-config={}";
+    return JSON.parse(flag.slice("--mcp-config=".length)).mcpServers ?? {};
+  };
+
+  test(
+    "the config's servers alone reach the agent, a variable by its name and never its value",
+    () => {
+      const { start, fakeOut } = setUp({
+        "orchestrate.config.yaml": config(LINEAR),
+        ".env": ENV_FILE,
+      });
+
+      expect(start("ok.yaml").code).toBe(0);
+
+      expect(mcpConfigOf(argvOfLaunch(fakeOut))).toEqual({
+        linear: {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+          headers: { Authorization: "Bearer ${LINEAR_TOKEN}" },
+        },
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "the workflow's servers alone reach the agent, and its session env holds the value the agent expands",
+    () => {
+      const { start, fakeOut } = setUp({ "flow.yaml": workflow(TOOL), ".env": ENV_FILE });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      expect(Object.keys(mcpConfigOf(argvOfLaunch(fakeOut)))).toEqual(["mytool"]);
+      const launch = readLines(fakeOut).find((record) => typeof record.runId === "string");
+      expect((launch?.env as NodeJS.ProcessEnv | undefined)?.MYTOOL_KEY).toBe("key_e2e");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "with both, the two are joined by name and the workflow's entry replaces the config's whole",
+    () => {
+      const { start, fakeOut } = setUp({
+        "orchestrate.config.yaml": config(LINEAR + TOOL),
+        "flow.yaml": workflow(OTHER),
+        ".env": ENV_FILE,
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      const servers = mcpConfigOf(argvOfLaunch(fakeOut));
+      expect(Object.keys(servers).sort()).toEqual(["linear", "mytool"]);
+      expect(servers.mytool).toEqual({ type: "stdio", command: "other-server" });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a variable the run's env leaves unset refuses the start naming the server and the variable, and leaves no run",
+    async () => {
+      // Node leaves an undefined variable out of the child's env, even one this process has.
+      const { start, home, fakeOut } = setUp(
+        { "flow.yaml": workflow(LINEAR) },
+        { LINEAR_TOKEN: undefined },
+      );
+
+      const refused = start("flow.yaml");
+
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain("BLOCKED mcp-servers");
+      expect(refused.stderr).toContain("linear needs LINEAR_TOKEN, which is not set");
+      expect(readLines(fakeOut).filter((record) => typeof record.runId === "string")).toEqual([]);
+      expect(await savedRuns(home)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "mcpServers and a systemPrompt set together both reach the agent",
+    () => {
+      const { start, fakeOut } = setUp({
+        "flow.yaml": `systemPrompt: { mode: append, text: "Answer in French." }\n${workflow(TOOL)}`,
+        ".env": ENV_FILE,
+      });
+
+      expect(start("flow.yaml").code).toBe(0);
+
+      const argv = argvOfLaunch(fakeOut);
+      expect(promptArgs(argv)).toEqual(["--append-system-prompt", "Answer in French."]);
+      expect(Object.keys(mcpConfigOf(argv))).toEqual(["mytool"]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a secret value in .env is in none of the agent's arguments, yok.db, the run's events or yok's logs",
+    async () => {
+      const secret = `s3cret-${randomUUID()}`;
+      // bun test sets NODE_ENV=test, which silences the log unless a level is set
+      const { start, fakeOut, home, repo, env } = setUp(
+        {
+          "orchestrate.config.yaml": config(LINEAR + TOOL),
+          ".env": `LINEAR_TOKEN=${secret}\nMYTOOL_KEY=${secret}\n`,
+        },
+        { LOG_LEVEL: "debug" },
+      );
+
+      expect(start("ok.yaml").code).toBe(0);
+      const argv = argvOfLaunch(fakeOut);
+      const [run] = await savedRuns(home);
+      stopServer(repo, env);
+
+      expect(readFileSync(join(home, "server.log"), "utf8")).not.toBe("");
+      expect(argv.join("\n")).not.toContain(secret);
+      expect(JSON.stringify(run)).not.toContain(secret);
+      const files = (dir: string): string[] =>
+        readdirSync(dir, { recursive: true, withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => join(entry.parentPath, entry.name));
+      const holding = [...files(home), ...files(join(repo, ".yok"))].filter((file) =>
+        readFileSync(file).includes(secret),
+      );
+      expect(holding).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+});
+
 describe("yok retry", () => {
   // A demo run of fail.yaml whose agent ran init and linked session s-1, with its tmux server
   // killed so the session is gone; orchestrate runs what the agent would inside that session.

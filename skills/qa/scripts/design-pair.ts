@@ -13,9 +13,9 @@
 // ffmpeg failed on one, 2 when the arguments, a picture or a missing ffmpeg makes the run
 // impossible.
 
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { type SpawnResult, spawn } from "@yok/sdk";
 
 export type Size = { readonly width: number; readonly height: number };
 export type Span = { readonly top: number; readonly height: number };
@@ -65,46 +65,29 @@ export const pairFilter = (design: Size, build: Size, span: Span, zoom: number):
   ].join(";");
 };
 
-const pixelSize = (path: string): Size | undefined => {
-  const probe = spawnSync(
-    "ffprobe",
-    [
-      "-v",
-      "error",
-      "-select_streams",
-      "v:0",
-      "-show_entries",
-      "stream=width,height",
-      "-of",
-      "csv=p=0",
-      path,
-    ],
-    { encoding: "utf8" },
-  );
+const run = (command: string, args: readonly string[]): Promise<SpawnResult> =>
+  spawn(command, args, { cwd: process.cwd() });
+
+const PROBE = "-v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0".split(
+  " ",
+);
+
+const pixelSize = async (path: string): Promise<Size | undefined> => {
+  const probe = await run("ffprobe", [...PROBE, path]);
   const [width, height] = probe.stdout.trim().split(",").map(Number);
   return width && height ? { width, height } : undefined;
 };
 
-const render = (design: string, build: string, filter: string, out: string): boolean =>
-  spawnSync(
-    "ffmpeg",
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-y",
-      "-i",
-      design,
-      "-i",
-      build,
-      "-filter_complex",
-      filter,
-      "-frames:v",
-      "1",
-      out,
-    ],
-    { encoding: "utf8" },
-  ).status === 0;
+const render = async (
+  design: string,
+  build: string,
+  filter: string,
+  out: string,
+): Promise<boolean> => {
+  const inputs = ["-hide_banner", "-loglevel", "error", "-y", "-i", design, "-i", build];
+  const drawn = await run("ffmpeg", [...inputs, "-filter_complex", filter, "-frames:v", "1", out]);
+  return drawn.code === 0;
+};
 
 const flag = (args: readonly string[], name: string): number | undefined => {
   const at = args.indexOf(name);
@@ -112,32 +95,35 @@ const flag = (args: readonly string[], name: string): number | undefined => {
   return Number.isFinite(value) && value > 0 ? value : undefined;
 };
 
-export const main = (argv: readonly string[]): number => {
-  const paths = argv.filter((arg, i) => !arg.startsWith("--") && !argv[i - 1]?.startsWith("--"));
-  const [designPath, buildPath, outDir] = paths.map((path) => resolve(path));
-  if (designPath === undefined || buildPath === undefined || outDir === undefined) {
-    console.error(
-      "usage: design-pair.ts DESIGN BUILD OUT_DIR [--design-width POINTS] [--build-width POINTS]",
-    );
-    return 2;
+export type Pairing = Readonly<{
+  design: string;
+  build: string;
+  outDir: string;
+  designWidth: number | undefined;
+  buildWidth: number | undefined;
+}>;
+// lines names each picture written or failed; error says why no picture could be.
+export type Paired =
+  | Readonly<{ ok: true; lines: readonly string[] }>
+  | Readonly<{ ok: false; impossible: boolean; error: string }>;
+
+export const pairPictures = async (pairing: Pairing): Promise<Paired> => {
+  const { outDir } = pairing;
+  const impossible = (error: string): Paired => ({ ok: false, impossible: true, error });
+  if ((await run("ffmpeg", ["-version"])).code !== 0) {
+    return impossible("no-ffmpeg: ffmpeg and ffprobe are needed to pair the pictures");
   }
-  if (spawnSync("ffmpeg", ["-version"]).status !== 0) {
-    console.error("no-ffmpeg: ffmpeg and ffprobe are needed to pair the pictures");
-    return 2;
-  }
-  const designPixels = existsSync(designPath) ? pixelSize(designPath) : undefined;
-  const buildPixels = existsSync(buildPath) ? pixelSize(buildPath) : undefined;
+  const designPixels = existsSync(pairing.design) ? await pixelSize(pairing.design) : undefined;
+  const buildPixels = existsSync(pairing.build) ? await pixelSize(pairing.build) : undefined;
   if (designPixels === undefined || buildPixels === undefined) {
-    console.error(`not a readable picture: ${designPixels === undefined ? designPath : buildPath}`);
-    return 2;
+    const unreadable = designPixels === undefined ? pairing.design : pairing.build;
+    return impossible(`not a readable picture: ${unreadable}`);
   }
-  const design = inPoints(designPixels, flag(argv, "--design-width"));
-  const build = inPoints(buildPixels, flag(argv, "--build-width"));
+  const design = inPoints(designPixels, pairing.designWidth);
+  const build = inPoints(buildPixels, pairing.buildWidth);
   mkdirSync(outDir, { recursive: true });
   const size = (points: Size): string => `${Math.round(points.width)}x${Math.round(points.height)}`;
-  console.log(
-    `scale design ${size(design)} points on the left, build ${size(build)} points on the right; one point is ${BAND_ZOOM}px in a band`,
-  );
+  const scale = `scale design ${size(design)} points on the left, build ${size(build)} points on the right; one point is ${BAND_ZOOM}px in a band`;
   const whole = { top: 0, height: 1 };
   const outputs = [
     { out: join(outDir, "pair.png"), span: whole, zoom: PAIR_ZOOM, label: "pair" },
@@ -148,12 +134,47 @@ export const main = (argv: readonly string[]): number => {
       label: `band ${Math.round(span.top * 100)}% to ${Math.round((span.top + span.height) * 100)}% of the height`,
     })),
   ];
-  const failed = outputs.filter(({ out, span, zoom, label }) => {
-    const ok = render(designPath, buildPath, pairFilter(design, build, span, zoom), out);
-    console.log(ok ? `ok ${out} ${label}` : `FAILED ${out} — ffmpeg could not write it`);
-    return !ok;
-  });
-  return failed.length === 0 ? 0 : 1;
+  const results: Readonly<{ ok: boolean; line: string }>[] = [];
+  for (const { out, span, zoom, label } of outputs) {
+    const filter = pairFilter(design, build, span, zoom);
+    const ok = await render(pairing.design, pairing.build, filter, out);
+    results.push({
+      ok,
+      line: ok ? `ok ${out} ${label}` : `FAILED ${out} — ffmpeg could not write it`,
+    });
+  }
+  const lines = [scale, ...results.map(({ line }) => line)];
+  return results.every(({ ok }) => ok)
+    ? { ok: true, lines }
+    : { ok: false, impossible: false, error: lines.join("\n") };
 };
 
-if (import.meta.main) process.exit(main(process.argv.slice(2)));
+export const main = async (argv: readonly string[]): Promise<number> => {
+  const paths = argv.filter((arg, i) => !arg.startsWith("--") && !argv[i - 1]?.startsWith("--"));
+  const [design, build, outDir] = paths.map((path) => resolve(path));
+  if (design === undefined || build === undefined || outDir === undefined) {
+    console.error(
+      "usage: design-pair.ts DESIGN BUILD OUT_DIR [--design-width POINTS] [--build-width POINTS]",
+    );
+    return 2;
+  }
+  const paired = await pairPictures({
+    design,
+    build,
+    outDir,
+    designWidth: flag(argv, "--design-width"),
+    buildWidth: flag(argv, "--build-width"),
+  });
+  if (paired.ok) {
+    console.log(paired.lines.join("\n"));
+    return 0;
+  }
+  if (paired.impossible) {
+    console.error(paired.error);
+    return 2;
+  }
+  console.log(paired.error);
+  return 1;
+};
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

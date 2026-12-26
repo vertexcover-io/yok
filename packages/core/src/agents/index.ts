@@ -1,4 +1,5 @@
 import type { AgentAdapter, IAgentProvider, ILogger, ITerminalHost, RunSession } from "@yok/sdk";
+import { processEnv } from "@yok/sdk/internal";
 import { type WorkflowAgent, WorkflowAgentSchema } from "../workflow/types.ts";
 import { claudeProvider } from "./claude.ts";
 import { claudeAdapter } from "./claude-hooks.ts";
@@ -18,17 +19,14 @@ export const agentAdapters: Readonly<Record<WorkflowAgent, AgentAdapter>> = {
 export type AgentProviderOptions = Readonly<{
   agent: WorkflowAgent;
   host: ITerminalHost;
-  env: Readonly<Record<string, string | undefined>>;
   log: ILogger;
 }>;
 
 type ProviderBuild = (options: Omit<AgentProviderOptions, "agent">) => IAgentProvider;
 
 // One env override per agent, so `pi` never falls through to another binary's flag.
-export const agentBinary = (
-  agent: WorkflowAgent,
-  env: Readonly<Record<string, string | undefined>>,
-): string => {
+export const agentBinary = (agent: WorkflowAgent): string => {
+  const env = processEnv();
   const overrides: Readonly<Record<WorkflowAgent, string | undefined>> = {
     claude: env.YOK_CLAUDE_BIN,
     codex: env.YOK_CODEX_BIN,
@@ -38,9 +36,9 @@ export const agentBinary = (
 };
 
 const providers: Readonly<Record<WorkflowAgent, ProviderBuild>> = {
-  claude: ({ host, env, log }) => claudeProvider({ host, binary: agentBinary("claude", env), log }),
-  codex: ({ host, env, log }) => codexProvider({ host, binary: agentBinary("codex", env), log }),
-  pi: ({ host, env, log }) => piProvider({ host, binary: agentBinary("pi", env), log }),
+  claude: ({ host, log }) => claudeProvider({ host, binary: agentBinary("claude"), log }),
+  codex: ({ host, log }) => codexProvider({ host, binary: agentBinary("codex"), log }),
+  pi: ({ host, log }) => piProvider({ host, binary: agentBinary("pi"), log }),
 };
 
 export const agentProvider = ({ agent, ...options }: AgentProviderOptions): IAgentProvider =>

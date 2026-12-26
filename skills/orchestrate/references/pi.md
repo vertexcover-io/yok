@@ -14,7 +14,7 @@ were not run against a live yok session.
   `question`, a `header` and two to four `options`, each with a `label` and a `description`. A stage
   asking for approval runs `yok orchestrate await-approval` first; then end the turn with one line
   saying how to approve, so the viewer's comments can reach you. When the run's `interaction`
-  policy is false, never ask: see `policies.md`.
+  policy is false, ask only as `policies.md` says.
 - **Long commands:** run an inline `exec` through the `bash` tool with `timeout: 600`; pi's bash
   timeout is in seconds. A `mode: background` command, or an inline one that timed out, starts as
   `(command) > /tmp/yok-bg-NODE_ID.log 2>&1 &` and is polled until it ends, since pi's bash tool

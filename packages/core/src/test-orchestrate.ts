@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runDirOf, type State, type WorkflowRun } from "@yok/sdk";
-import { withStorage } from "@yok/sdk/internal";
+import { processEnv, withStorage } from "@yok/sdk/internal";
 import { DEMO_STAGES, type DemoStage, writeStages } from "./workflow/test-stages.ts";
 
 export const CLI = join(import.meta.dir, "..", "..", "cli", "src", "index.ts");
@@ -125,7 +125,7 @@ export const orchestrate = (
     input,
     // A FORCE_COLOR in the caller's shell would color the error text the tests parse as JSON.
     env: {
-      ...process.env,
+      ...processEnv(),
       FORCE_COLOR: undefined,
       YOK_RUN_ID: undefined,
       YOK_HOME: home,
@@ -145,7 +145,7 @@ export const orchestrateAsync = async (
     cwd,
     // A FORCE_COLOR in the caller's shell would color the error text the tests parse as JSON.
     env: {
-      ...process.env,
+      ...processEnv(),
       FORCE_COLOR: undefined,
       YOK_RUN_ID: undefined,
       YOK_HOME: home,

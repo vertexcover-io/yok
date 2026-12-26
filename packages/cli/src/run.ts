@@ -13,7 +13,14 @@ import {
   spawnInteractive,
   yokHome,
 } from "@yok/sdk";
-import { belongsTo, isCompiled, parsePolicyFlags, VERSION, withStorage } from "@yok/sdk/internal";
+import {
+  belongsTo,
+  isCompiled,
+  parsePolicyFlags,
+  processEnv,
+  VERSION,
+  withStorage,
+} from "@yok/sdk/internal";
 import { folderSlug, type RunPick, renderTable, startError } from "@yok/server";
 import type { YokClient } from "@yok/server/client";
 import {
@@ -96,14 +103,14 @@ type RunFlags = Readonly<{ runId?: string; project?: string }>;
 export const runPick = (
   name: string | undefined,
   flags: RunFlags,
-  env: Readonly<Record<string, string | undefined>>,
   remote: boolean,
 ): Result<RunPick | string | null> => {
   if (name !== undefined && flags.project === undefined && !remote) {
     return { ok: true, value: name };
   }
   // the session's own run lives on this machine's server, never on a remote one
-  const sessionRun = name === undefined && !remote ? env.YOK_RUN_ID || undefined : undefined;
+  const sessionRun =
+    name === undefined && !remote ? processEnv().YOK_RUN_ID || undefined : undefined;
   const id = flags.runId ?? sessionRun;
   if (id !== undefined) return { ok: true, value: { id } };
   if (name === undefined) return { ok: true, value: null };
@@ -115,7 +122,7 @@ export const runPick = (
 // pair naming different runs is refused.
 const localPick = async (name: string, id: string | undefined): Promise<Result<RunPick>> => {
   const run = await withStorage(yokHome(), (storage) =>
-    requireRun({ storage, name, id, env: process.env, cwd: process.cwd() }),
+    requireRun({ storage, name, id, cwd: process.cwd() }),
   );
   return run.ok ? { ok: true, value: { id: run.value.id } } : run;
 };
@@ -425,7 +432,7 @@ const relaunch = async (
 ): Promise<void> => {
   const log = commandLog(action);
   const remote = isRemote(command);
-  const typed = runPick(name, opts, process.env, remote);
+  const typed = runPick(name, opts, remote);
   if (!typed.ok) return fail(typed.error);
   if (typed.value === null) return listRunChoices(action, { remote, project: opts.project });
   // An id goes to the server as it is: one that never ran orchestrate init has no folder here,

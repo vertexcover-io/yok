@@ -14,3 +14,4 @@
 - [Drive the browser in tests with Playwright, not agent-browser](browser-tests-use-playwright.md) — Use when writing or changing a test that drives a real browser
 - [Open every phase file with a short bullet list of its steps](phase-files-open-with-steps-list.md) — Use when writing a phase-N.md file for a plan
 - [After writing or shortening a design doc, check it against every goal and decision](design-doc-check-goals-and-decisions.md) — Use when writing or shortening a design doc
+- [A mocked env spreads the real one](mock-env-spreads-process-env.md) — Use when a test needs custom environment values

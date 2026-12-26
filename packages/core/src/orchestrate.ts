@@ -32,7 +32,6 @@ import {
   runDirOf,
   spawnInteractive,
   stopRunningOnSignal,
-  tierLaunch,
   type WorkflowRun,
   yokHome,
 } from "@yok/sdk";
@@ -41,12 +40,12 @@ import {
   callMode,
   commentRepliedEvent,
   devPluginDir,
-  foldModelSwitch,
   type ISessionStore,
   isOpen,
   messageText,
   openSessionStoreReadOnly,
   openStorage,
+  processEnv,
   runMode,
   runScriptFile,
   type StepOutcome,
@@ -66,6 +65,7 @@ import { stopFailureHandlers } from "./hooks/stop-failure.ts";
 import { createLogger, resolveLevel } from "./logging.ts";
 import {
   addSkip,
+  allowQuestion,
   type DoneError,
   DoneErrorSchema,
   execStep,
@@ -105,7 +105,7 @@ const log = createLogger(
   { service: "yok-orchestrate" },
   {
     destination: { write: (chunk: string) => void process.stderr.write(chunk) },
-    level: resolveLevel(process.env, "warn"),
+    level: resolveLevel("warn"),
   },
 );
 
@@ -172,7 +172,7 @@ const initCommand = () =>
     .argument("<name>", "spec name of the run, used for its folder")
     .option("--run-id <id>", "run id (default: $YOK_RUN_ID)")
     .action(async (name, opts) => {
-      const runId = opts.runId ?? process.env.YOK_RUN_ID;
+      const runId = opts.runId ?? processEnv().YOK_RUN_ID;
       if (!runId) return fail("no run: pass --run-id or run inside a yok session");
       await runWorkflowCommand(async () => {
         const linked = await storage().runs.findRun(runId);
@@ -185,7 +185,7 @@ const initCommand = () =>
           terminal: currentTerminal(),
           provider: sessionProvider(linked, linked?.sessions[0]?.sessionId ?? "", log),
           modelSwitchAgents: MODEL_SWITCH_AGENTS,
-          notifyThread: notifyThreadFromEnv(process.env),
+          notifyThread: notifyThreadFromEnv(),
         });
         printResult(result.ok ? { ok: true, value: { runId, dir: result.value.dir } } : result);
       });
@@ -194,10 +194,12 @@ const initCommand = () =>
 type RunFlags = Readonly<{ run?: string | undefined; runId?: string | undefined }>;
 
 const runInputFromFlags = (flags: RunFlags): PickRunInput => ({
-  storage: storage(),
+  // a getter, so pickRun opens yok.db only once it knows a run is named
+  get storage() {
+    return storage();
+  },
   name: flags.run,
   id: flags.runId,
-  env: process.env,
   cwd: process.cwd(),
 });
 
@@ -299,10 +301,7 @@ const retryCommand = () =>
         if (!run.ok) return fail(run.error);
         // The run's own agent must not reopen the step it failed: that would reset its done cap.
         const terminal = (await storage().runs.findRun(run.value.id))?.terminal ?? null;
-        if (
-          terminal !== null &&
-          (await yokTerminalHost(process.env, log).find(terminal).isAlive())
-        ) {
+        if (terminal !== null && (await yokTerminalHost(log).find(terminal).isAlive())) {
           const { name } = run.value;
           return fail(`run ${name} still has its agent session; use yok attach ${name}`);
         }
@@ -343,6 +342,22 @@ const awaitApprovalCommand = () =>
         const run = await requireRun(runInputFromFlags(opts));
         if (!run.ok) return fail(run.error);
         printResult(await requestApproval(storage(), run.value, nodeRunId, opts.file));
+      }),
+    );
+
+const allowQuestionCommand = () =>
+  new Command("allow-question")
+    .description(
+      "With interaction off, let the running agent step ask the person one question call",
+    )
+    .requiredOption("--reason <text>", "why the step cannot decide alone, such as askUser: 03")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (opts) =>
+      runWorkflowCommand(async () => {
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await allowQuestion(storage(), run.value, opts.reason));
       }),
     );
 
@@ -434,7 +449,7 @@ const doneCommand = () =>
           kind: "configuration",
           retryable: false,
           code: "run",
-          path: opts.runId ?? opts.run ?? (process.env.YOK_RUN_ID || ""),
+          path: opts.runId ?? opts.run ?? (processEnv().YOK_RUN_ID || ""),
           message: run.error,
         });
       const report = await finishStep(
@@ -646,7 +661,16 @@ const addHookCommand = <H>(hook: Command, spec: HookSpec<H>): void => {
       const stdin = await Bun.stdin.text();
       // A yok.db that cannot open, like any other failure here, must not trap the session.
       const reply = await Promise.resolve()
-        .then(() => answer(stdin, { storage: storage(), env: process.env, log }, handler))
+        .then(() => {
+          // a getter, so a hook outside a yok run never opens yok.db
+          const deps: HookDeps = {
+            get storage() {
+              return storage();
+            },
+            log,
+          };
+          return answer(stdin, deps, handler);
+        })
         .catch((error: unknown) => {
           log.error({ err: error }, `hook ${spec.name} failed`);
           return "";
@@ -693,8 +717,8 @@ const hookCommand = () => {
 };
 
 const renderRunStatusline = async (runId: string, stdin: string): Promise<string> => {
-  const deps = { storage: storage(), env: { ...process.env, YOK_RUN_ID: runId }, log };
-  const found = await findEnvRun(deps);
+  const deps = { storage: storage(), log };
+  const found = await findEnvRun(deps, runId);
   return renderStatusline(deps.storage, stdin, found?.ref);
 };
 
@@ -704,7 +728,7 @@ const statuslineCommand = () =>
     .description("Print the status line Claude Code shows for this run's session")
     .option("--run-id <id>", "look the run up by id and read no stdin (the tmux status bar)")
     .action(async (options: { runId?: string }) => {
-      const runId = options.runId ?? process.env.YOK_RUN_ID;
+      const runId = options.runId ?? processEnv().YOK_RUN_ID;
       if (!runId) return;
       const stdin = options.runId === undefined ? await Bun.stdin.text().catch(() => "") : "";
       const line = await renderRunStatusline(runId, stdin).catch((error: unknown) => {
@@ -721,17 +745,15 @@ const sessionProvider = (
 ) => {
   const agent = findSessionAgent(linked?.sessions ?? [], sessionId);
   if (agent === undefined) return undefined;
-  const host = yokTerminalHost(process.env, helperLog);
-  return agentProvider({ agent, host, env: process.env, log: helperLog });
+  const host = yokTerminalHost(helperLog);
+  return agentProvider({ agent, host, log: helperLog });
 };
 
-// What a helper the Stop hook starts works with: its run, a log file in the run's folder and the
-// provider of the session whose turn ended. Undefined when there is none.
-const loadHelperRun = async (
-  flags: RunFlags & Readonly<{ sessionId: string }>,
-  service: string,
-  file: string,
-) => {
+type HelperFlags = RunFlags & Readonly<{ sessionId: string }>;
+
+// What a helper a hook starts works with: its run, a log file in the run's folder, the provider of
+// the session the hook ran for, when the run linked it, and how to launch it. Undefined with no run.
+const loadHelper = async (flags: HelperFlags, service: string, file: string) => {
   const picked = await requireRun(runInputFromFlags(flags));
   if (!picked.ok) {
     fail(picked.error);
@@ -741,12 +763,28 @@ const loadHelperRun = async (
   const log = helperLogger(run, service, file);
   const linked = await storage().runs.findRun(run.id);
   const provider = sessionProvider(linked, flags.sessionId, log);
+  const { permissionMode, systemPrompt, mcpServers } = linked ?? {};
+  const launch = {
+    cwd: run.cwd,
+    orchestrateArgv: orchestrateArgv(),
+    pluginDir: devPluginDir(),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
+    ...(systemPrompt === undefined ? {} : { systemPrompt }),
+    ...(mcpServers === undefined ? {} : { mcpServers }),
+  };
+  return { run, log, provider, launch };
+};
+
+// loadHelper for a helper that cannot act without the session's provider.
+const loadHelperRun = async (flags: HelperFlags, service: string, file: string) => {
+  const helper = await loadHelper(flags, service, file);
+  if (helper === undefined) return undefined;
+  const { provider } = helper;
   if (provider === undefined) {
-    log.error({ sessionId: flags.sessionId }, "no provider for the session's agent");
+    helper.log.error({ sessionId: flags.sessionId }, "no provider for the session's agent");
     return undefined;
   }
-  const permissionMode = linked?.permissionMode;
-  return { run, log, provider, modeLaunch: permissionMode === undefined ? {} : { permissionMode } };
+  return { ...helper, provider };
 };
 
 const contextCommand = () =>
@@ -761,27 +799,15 @@ const contextCommand = () =>
     .action(async (nodeRunId, opts) => {
       const helper = await loadHelperRun(opts, "yok-context", "context.log");
       if (helper === undefined) return;
-      const { run, log, provider, modeLaunch } = helper;
-      const [state, events] = await Promise.all([
-        storage().runs.readState(run.id),
-        storage().runs.readEvents(run.id),
-      ]);
-      const { current } = foldModelSwitch(events, state?.tiers ?? null);
+      const { run, log, provider, launch } = helper;
       await runContextStep({
         run,
         nodeRunId,
         oldSessionId: opts.sessionId,
-        terminal: currentTerminal(process.env, log),
+        terminal: currentTerminal(log),
         storage: storage(),
         provider,
-        launch: {
-          cwd: run.cwd,
-          orchestrateArgv: orchestrateArgv(),
-          pluginDir: devPluginDir(),
-          // a switched model outlives the session it was switched in
-          ...tierLaunch(current),
-          ...modeLaunch,
-        },
+        launch,
         home: yokHome(),
         log,
       });
@@ -799,19 +825,14 @@ const modelCommand = () =>
     .action(async (seq, opts) => {
       const helper = await loadHelperRun(opts, "yok-model", "model.log");
       if (helper === undefined) return;
-      const { run, log, provider, modeLaunch } = helper;
+      const { run, log, provider, launch } = helper;
       await runModelStep({
         run,
         seq: Number(seq),
         sessionId: opts.sessionId,
-        terminal: currentTerminal(process.env, log),
+        terminal: currentTerminal(log),
         provider,
-        launch: {
-          cwd: run.cwd,
-          orchestrateArgv: orchestrateArgv(),
-          pluginDir: devPluginDir(),
-          ...modeLaunch,
-        },
+        launch,
         storage: storage(),
         home: yokHome(),
         log,
@@ -830,19 +851,17 @@ const helperLogger = (run: RunRef, service: string, file: string) => {
 const autoResumeCommand = () =>
   new Command("auto-resume")
     .description(
-      "Wait out a usage limit or an API error that may pass, then have the agent continue in its terminal (started by the StopFailure hook)",
+      "Wait out a usage limit or an API error that may pass, then restart the agent on its session after a limit, or have it continue after an error (started by the StopFailure hook)",
     )
     .argument("<eventId>", "id of the agent.limit.reached or agent.error.reached event")
     .option("--run <name>", RUN_HELP)
     .option("--run-id <id>", RUN_ID_HELP)
     .requiredOption("--session-id <id>", "the agent session the limit or API error stopped")
     .action(async (eventId, opts) => {
-      const picked = await requireRun(runInputFromFlags(opts));
-      if (!picked.ok) return fail(picked.error);
-      const run = picked.value;
-      const log = helperLogger(run, "yok-auto-resume", "auto-resume.log");
-      const linked = await storage().runs.findRun(run.id);
-      const provider = sessionProvider(linked, opts.sessionId, log);
+      // With no provider it still runs, to record agent.stopped so a person is told.
+      const helper = await loadHelper(opts, "yok-auto-resume", "auto-resume.log");
+      if (helper === undefined) return;
+      const { run, log, provider, launch } = helper;
       await runAutoResume({
         storage: storage(),
         run,
@@ -850,7 +869,9 @@ const autoResumeCommand = () =>
         eventId,
         agents: provider === undefined ? {} : { [provider.type]: provider },
         // the hook that started this helper ran in the agent's terminal and left it in env
-        terminal: currentTerminal(process.env, log),
+        terminal: currentTerminal(log),
+        launch,
+        home: yokHome(),
         log,
       }).catch((error: unknown) => log.error({ err: error }, "auto-resume threw"));
     });
@@ -1252,6 +1273,7 @@ export const orchestrateCommand = () =>
     .addCommand(execCommand())
     .addCommand(doneCommand())
     .addCommand(awaitApprovalCommand())
+    .addCommand(allowQuestionCommand())
     .addCommand(nodeCommand())
     .addCommand(skillCommand())
     .addCommand(scriptCommand())

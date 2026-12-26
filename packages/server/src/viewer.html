@@ -275,6 +275,21 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-body { overflow: auto; padding: 16px 24px 80px; }
 .pr-desc { display: block; margin-bottom: 14px; }
 .pr-link { font-size: 12.5px; color: var(--accent); white-space: nowrap; }
+.pr-status { margin-bottom: 14px; }
+.pr-status .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pr-state[data-state="open"] { background: var(--ok-soft); color: var(--ok); }
+.pr-state[data-state="merged"] { background: var(--panel-2); color: var(--accent); }
+.pr-state[data-state="closed"] { background: var(--del-soft); color: var(--del); }
+.pr-state[data-state="draft"] { background: var(--panel-2); color: var(--muted); }
+.pr-outcome { margin: 0; font-size: 13px; font-weight: 500; }
+.pr-status:has(.pr-state[data-state="merged"]) .pr-outcome { color: var(--accent); }
+.pr-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.pr-checks:empty { display: none; }
+.pr-checks li { display: flex; align-items: center; gap: 8px; }
+.pr-checks .glyph { width: 1em; text-align: center; color: var(--muted); }
+.pr-checks [data-state="passed"] .glyph { color: var(--ok); }
+.pr-checks [data-state="failed"] .glyph { color: var(--del); }
+.pr-checks [data-state="pending"] .glyph { color: var(--warn); }
 .pr-desc summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .doc.pr-desc-body { max-width: none; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); font-size: 14px; }
 /* A PR holds tens of thousands of diff nodes: skipping the off-screen ones keeps typing and scrolling fast. */
@@ -533,13 +548,13 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 .selbar-why { display: block; max-width: 260px; padding: 4px 8px; }
 </style>
 
-<div class="app">
+<div class="app" data-view="workflow">
   <header class="bar">
     <a class="brand" href="/" title="All runs"><span class="brand-mark" aria-hidden="true"></span>yok view</a>
     <div class="run">run <b id="runName"></b> · <span id="runId"></span></div>
     <nav class="tabs" aria-label="Run views">
-      <button class="tab" type="button" id="tabArtifacts" aria-current="page">Artifacts</button>
-      <button class="tab" type="button" id="tabWorkflow">Workflow <small id="stepCount"></small></button>
+      <button class="tab" type="button" id="tabWorkflow" aria-current="page">Workflow <small id="stepCount"></small></button>
+      <button class="tab" type="button" id="tabArtifacts">Artifacts</button>
       <button class="tab" type="button" id="tabSessions" title="Read the agent sessions of this run">Sessions</button>
       <button class="tab" type="button" id="tabPr" title="Read the run's pull request" hidden>PR</button>
       <button class="tab" type="button" id="tabTerminal" title="Open the agent's terminal" hidden>Terminal</button>
@@ -584,7 +599,7 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
     <div id="docHost"></div>
   </main>
 
-  <main class="workflow-pane" id="workflowPane" hidden>
+  <main class="workflow-pane" id="workflowPane">
     <div class="run-summary" id="runSummary"></div>
     <ol class="steps" id="stepList"></ol>
   </main>
@@ -1191,7 +1206,7 @@ async function select(path) {
   focusId = null;
   currentReply = null;
   blockKeys = new Set();
-  history.replaceState(null, "", `#${encodePath(path)}`);
+  if ($(".app").dataset.view === "artifacts") history.replaceState(null, "", `#${encodePath(path)}`);
   hideSelbar();
   renderFiles();
   renderHead();
@@ -2025,13 +2040,13 @@ function applyAgent({ state, reason }) {
 /* ---------- resume, retry, stop and delete ---------- */
 
 // The server refuses to relaunch a run whose session is still up, so Resume and Retry wait for the
-// agent to stop. It refuses to stop or delete a run still starting, so neither shows for one.
+// agent to stop.
 function renderRunActions() {
   const stopped = agentState === "stopped" && runStatus !== null;
   $("#resumeBtn").hidden = !(stopped && runStatus !== "completed");
   $("#retryBtn").hidden = !(stopped && runStatus === "failed");
   $("#stopBtn").hidden = !STOPPABLE_STATUSES.has(runStatus);
-  $("#deleteBtn").hidden = runStatus === null || runStatus === "starting";
+  $("#deleteBtn").hidden = runStatus === null;
 }
 
 // The message, then each failed doctor check and its fixes, as yok run prints a blocked start.
@@ -2074,7 +2089,7 @@ $("#answeredBtn").addEventListener("click", () => relaunch("retry", true));
 $("#relaunchDismiss").addEventListener("click", () => showRelaunchError(null, false));
 
 async function stopThisRun() {
-  if (!confirm(stopQuestion(runName ?? runId))) return;
+  if (!confirm(stopQuestion(runName ?? runId, runStatus))) return;
   showRelaunchError(null, false);
   $("#stopBtn").disabled = true;
   const res = await stopRunRequest(runId).catch(() => null);
@@ -2291,6 +2306,8 @@ const openSteps = new Set();
 
 function showView(name) {
   $(".app").dataset.view = name;
+  if (name !== "artifacts") history.replaceState(null, "", location.pathname + location.search);
+  else if (current) history.replaceState(null, "", `#${encodePath(current)}`);
   for (const [tab, view] of [["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
     if (view === name) $(tab).setAttribute("aria-current", "page");
     else $(tab).removeAttribute("aria-current");
@@ -2299,6 +2316,8 @@ function showView(name) {
   $("#terminalPane").hidden = name !== "terminal";
   $("#sessionsPane").hidden = name !== "sessions";
   $("#prPane").hidden = name !== "pr";
+  // A file opened while the pane was hidden measured every heading at the top.
+  if (name === "artifacts") markOutline();
 }
 
 const GLYPHS = { completed: "✓", failed: "✗", running: "●", skipped: "–", pending: "○", cancelled: "■", interrupted: "■" };
@@ -3165,8 +3184,11 @@ function connect() {
 
 async function load() {
   $("#runId").textContent = runId;
+  // An address naming an artifact, as an approval link does, opens on it; any other on the workflow.
+  if (parseHash().path !== "") showView("artifacts");
   const res = await fetchSignedIn(`/runs/${runId}/files`);
   if (!res.ok) {
+    showView("artifacts");
     $("#docHost").replaceChildren(el("p", "empty", "No run with this id."));
     return;
   }
@@ -3185,7 +3207,10 @@ async function load() {
 
 addEventListener("hashchange", async () => {
   const { path, section } = parseHash();
-  if (path !== current && files.some((f) => f.path === path)) await select(path);
+  if (files.some((f) => f.path === path)) {
+    showView("artifacts");
+    if (path !== current) await select(path);
+  }
   if (section) goToSection(section);
 });
 

@@ -1,7 +1,7 @@
 # Driving the Browser
 
-**Read this when:** driving UI scenarios (Step 2), drawing a CLI test's terminal frames (Step 4), or
-re-driving a bug's repro (Step 5). Everything here is done with a browser open; grading, videos, and the report
+**Read this when:** planning and driving UI scenarios (Step 2), drawing a CLI test's terminal frames (Step 5), or
+re-driving a bug's repro (Step 4). Everything here is done with a browser open; grading, videos, and the report
 are in `writing-the-report.md`.
 
 **Contents:**
@@ -38,6 +38,9 @@ desktop session for every desktop scenario and for Steps 3 and 5, a session per 
 the next section says, and a phone session of its own, opened where *Replaying the scenario on a phone* says.
 Each is an isolated browser with its own sign-in.
 
+**Step 8 closes each session by name**: `agent-browser --session NAME close`, once for the desktop session, once
+for the phone session and once for each third party's session.
+
 Without `AGENT_BROWSER_SESSION` every command drives the session named `default`, and a cleanup naming anything else
 reports success while releasing nothing. Raise the timeout where the stack is across a network, since a budget tuned
 for loopback turns latency into phantom failures.
@@ -51,6 +54,17 @@ agent-browser skills get core --full   # ~2400 lines (~19k tokens). A lookup sur
 ```
 
 ## Signing a person in to a third party's screen
+
+**Plan these before the first walk, on either walk:**
+
+- **Give every check a person reads on a third party's screen to a scenario that names that service** in
+  plain words as its `thirdParty`. Prove from the request, as checks of that same scenario, only what the
+  service's screen cannot show.
+- **Get a person signed in to each third party's screen this stack delivers to**, by the numbered sign-in
+  steps below. A sign-in an earlier run saved serves. A service this stack does not deliver to has no session.
+- **Grade `NOT VERIFIED` every scenario whose service has no signed-in session**, and carry on with the rest.
+  Whatever such a scenario reaches on the product's own screens is driven as a scenario of its own, opened at
+  the address the product sent.
 
 **Each third party's screen gets a session of its own, on a profile that outlives the run.** Export the
 session's launch settings once, in one file sourced before every command that drives it, so each command
@@ -76,6 +90,10 @@ export AGENT_BROWSER_ARGS="--no-sandbox"
    the file, `open` the address again and run item 1's `wait`. Where the hidden browser comes back signed out,
    put the export back, `open` once more and drive that one window to Step 8.
 5. **When item 3's wait runs out, `close` the session.** Step 2 grades the scenarios that waited on it.
+
+**A scenario graded `NOT VERIFIED` for want of a signed-in session** has a `reason` and a `gaps[]` entry that
+say which of these stopped it: the stack delivers elsewhere, nobody could be asked, the user declined, or
+the wait ran out.
 
 **Each stretch of a take runs in the session of the screen it shows.** A third party's screen is driven in that
 service's session, and a step the user takes on the product's own screens runs in the session signed in there;
@@ -344,6 +362,11 @@ identifiable in that same frame.**
 
 ## Replaying the scenario on a phone
 
+**Decide every scenario's phone replay from the diff when you plan it**, and write it as the scenario's `phone`.
+`replay` is `required` where the scenario shows a screen, or a part of one, that this change adds or lays out
+anew, and `not needed` everywhere else, as on every scenario of an app the project says serves no phones. `why`
+is the one line that settled it.
+
 **The replays run last, in the phone's own session, for every scenario whose `phone.replay` is `required`.** Once
 every desktop scenario is filmed, open a second named session and make it the phone before the app loads:
 
@@ -383,7 +406,7 @@ a scenario of its own**, with the phone take as its one recording.
 
 ## Terminal frames — a CLI test's recording
 
-**A CLI test's recording is drawn from its transcript**, the file Step 4's run wrote for it under
+**A CLI test's recording is drawn from its transcript**, the file Step 5's run wrote for it under
 `E2E_TERMINAL_DIR`, one line per command it ran. Draw it in the desktop session, opened as *Setup* says where
 no walk opened it:
 

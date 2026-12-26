@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import {
   type ToolCall,
   type ToolUse,
 } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { memoryStorage } from "@yok/sdk/internal";
 import { answerNotice } from "../hooks/post-tool-use.ts";
 import { preToolUseHandlers, questionNotice, recordGuard } from "../hooks/pre-tool-use.ts";
@@ -29,6 +30,15 @@ const claudeStop = claudeAdapter.stop;
 const claudePreToolUse = claudeAdapter.preToolUse;
 
 const NO_RUNS: IStorage = memoryStorage();
+
+beforeEach(() => {
+  spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    YOK_RUN_ID: "r-1",
+    YOK_HOME: "/home/u/.yok",
+  });
+});
+afterEach(() => mock.restore());
 
 const line = (value: unknown): string => JSON.stringify(value);
 const user = (content: unknown, extra: Record<string, unknown> = {}) =>
@@ -94,7 +104,7 @@ describe("claudeAdapter.stop", () => {
         },
       },
     };
-    const deps = { storage, env: { YOK_RUN_ID: "r-1" }, log: noopLogger };
+    const deps = { storage, log: noopLogger };
 
     expect(await claudeStop?.("not json", deps, continueWorkflow)).toBe("");
     expect(await claudeStop?.("{}", deps, continueWorkflow)).toBe("");
@@ -103,7 +113,7 @@ describe("claudeAdapter.stop", () => {
 });
 
 describe("claudeAdapter.stop background_tasks", () => {
-  const deps = { storage: NO_RUNS, env: {}, log: noopLogger };
+  const deps = { storage: NO_RUNS, log: noopLogger };
   const waitingOnBackground = async (backgroundTasks: unknown): Promise<boolean | undefined> => {
     const seen: StopInput[] = [];
     const spy: StopHandler = {
@@ -192,11 +202,7 @@ describe("claudeSettings", () => {
 });
 
 describe("claudeAdapter.preToolUse", () => {
-  const deps = {
-    storage: NO_RUNS,
-    env: { YOK_RUN_ID: "r-1", YOK_HOME: "/home/u/.yok" },
-    log: noopLogger,
-  };
+  const deps = { storage: NO_RUNS, log: noopLogger };
   const stdin = (tool_name: string, tool_input: Record<string, unknown>) =>
     JSON.stringify({ session_id: "s1", tool_name, tool_input, cwd: "/repo" });
   const TARGET = "$YOK_HOME/yok.db";
@@ -301,7 +307,7 @@ describe("claudeAdapter.preToolUse", () => {
 });
 
 describe("claudeAdapter.postToolUse", () => {
-  const deps = { storage: NO_RUNS, env: {}, log: noopLogger };
+  const deps = { storage: NO_RUNS, log: noopLogger };
   const ask = (toolInput: Record<string, unknown>, toolResponse: Record<string, unknown> = {}) => ({
     session_id: "s1",
     hook_event_name: "PostToolUse",
@@ -428,7 +434,7 @@ describe("claudeAdapter.postToolUse", () => {
 });
 
 describe("claudeAdapter.stopFailure", () => {
-  const deps = { storage: NO_RUNS, env: {}, log: noopLogger };
+  const deps = { storage: NO_RUNS, log: noopLogger };
   test.each([
     ["server_error", false, true],
     ["unknown", false, true],
@@ -531,7 +537,7 @@ const linkedRun = async () => {
   });
   const runDir = runDirOf(cwd, "feat-x");
   await mkdir(runDir, { recursive: true });
-  const deps = { storage, env: { YOK_RUN_ID: "r-1" }, log: noopLogger };
+  const deps = { storage, log: noopLogger };
   return { deps, events: () => storage.runs.readEvents("r-1") };
 };
 

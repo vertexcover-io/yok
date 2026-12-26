@@ -1282,6 +1282,51 @@ describe("shared page script", () => {
       expect(missing).toEqual(["POST /api/runs/r-1/stop"]);
     });
 
+    test("deleting starting run r-1 stops it first, and goes on to DELETE when stop answers 200 or 409 nothing to stop; running r-1 stops at that 409", async () => {
+      const shared = await import("./page-shared.ts");
+      const answering = (stop: Response) => {
+        const asked: string[] = [];
+        globalThis.fetch = (async (input: string, init?: RequestInit) => {
+          asked.push(`${init?.method ?? "GET"} ${input}`);
+          return input.endsWith("/stop") ? stop : new Response("{}", { status: 200 });
+        }) as unknown as typeof fetch;
+        return asked;
+      };
+      const nothingToStop = {
+        error: {
+          code: "conflict",
+          message:
+            "run r-1 has not started its agent session yet; nothing to stop, delete it with yok rm r-1",
+        },
+      };
+
+      for (const stop of [
+        Response.json({ stopped: "r-1", interrupted: [] }),
+        Response.json(nothingToStop, { status: 409 }),
+      ]) {
+        const asked = answering(stop);
+        expect((await shared.deleteRunRequest("r-1", "starting")).status).toBe(200);
+        expect(asked).toEqual(["POST /api/runs/r-1/stop", "DELETE /api/runs/r-1"]);
+      }
+
+      const asked = answering(Response.json(nothingToStop, { status: 409 }));
+      expect((await shared.deleteRunRequest("r-1", "running")).status).toBe(409);
+      expect(asked).toEqual(["POST /api/runs/r-1/stop"]);
+    });
+
+    test("stopping starting run demo asks about closing only its agent window and points to Delete; running and blocked demo keep the cancel and Resume wording", async () => {
+      const shared = await import("./page-shared.ts");
+
+      expect(shared.stopQuestion("demo", "starting")).toBe(
+        "Stop run demo? Only its agent window closes: the run is not cancelled and cannot be resumed. Delete removes it.",
+      );
+      for (const status of ["running", "blocked"]) {
+        expect(shared.stopQuestion("demo", status)).toBe(
+          "Stop run demo? Its agent session ends and the run is marked cancelled. Resume brings it back.",
+        );
+      }
+    });
+
     test("a stream that fails asks /api/me and goes to /login only when it answers 401", async () => {
       const shared = await import("./page-shared.ts");
 
@@ -1521,6 +1566,32 @@ describe("runs list stream", () => {
       expect(named.ok).toBe(true);
       put(cwd, ".yok/demo/workflow.yaml", WORKFLOW_YAML);
       await sse.waitFor(statusIs("running"));
+    } finally {
+      await sse.close();
+    }
+  }, 10000);
+
+  test("SC4: GET /runs and the first runs event of /stream carry r-a's project demo and r-b's project other, each matched by its folder", async () => {
+    const storage = memoryStorage();
+    await seedRun(storage, { ...runRecord("r-a", tempDir("list-a"), null), project: "demo" });
+    await seedRun(storage, {
+      ...runRecord("r-b", tempDir("list-b"), null),
+      project: "other",
+      createdAt: "2026-01-02T00:00:00.000Z",
+    });
+    const app = listRoutes(storage);
+    const projects = [
+      { id: "r-b", project: "other" },
+      { id: "r-a", project: "demo" },
+    ];
+
+    const res = await app.request("/runs", { headers: { host: "localhost:4000" } });
+    expect(((await res.json()) as { runs: ListedRun[] }).runs).toMatchObject(projects);
+
+    const sse = sseReader(await app.request("/stream", { headers: { host: "localhost:4000" } }));
+    try {
+      const first = await sse.waitFor((e) => e.event === "runs", 500);
+      expect((first.data as { runs: ListedRun[] }).runs).toMatchObject(projects);
     } finally {
       await sse.close();
     }

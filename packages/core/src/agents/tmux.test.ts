@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as sdk from "@yok/sdk";
 import { type CheckContext, type Exec, execWithTimeout, type ITerminalHost } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { captureLogger } from "../logging.ts";
 import { claudeProvider } from "./claude.ts";
 import TMUX_CONFIG from "./tmux.conf" with { type: "text" };
@@ -16,6 +17,7 @@ const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.ts");
 
 const sockets: string[] = [];
 afterEach(async () => {
+  mock.restore();
   const toKill = sockets.splice(0);
   await Promise.all(
     toKill.map((socketName) => exec("tmux", ["-L", socketName, "kill-server"], process.cwd())),
@@ -58,11 +60,13 @@ const waitFor = async (
   }
 };
 
+// The fake agent creates its file before it writes a record, so a read can find it empty or
+// mid-line: only the text up to the last newline counts.
 const readLines = (path: string): Array<Record<string, unknown>> =>
   existsSync(path)
     ? readFileSync(path, "utf8")
-        .trim()
         .split("\n")
+        .slice(0, -1)
         .filter((line) => line !== "")
         .map((line) => JSON.parse(line) as Record<string, unknown>)
     : [];
@@ -105,7 +109,7 @@ describe("tmuxTerminal.sendText logging", () => {
     await provider.launch({
       cwd: "/repo",
       prompt: "SECRET_PROMPT",
-      systemPrompt: "SECRET_SYS",
+      systemPrompt: { mode: "replace", text: "SECRET_SYS" },
       env: { API_TOKEN: "SECRET_ENV" },
     });
 
@@ -176,7 +180,7 @@ describe("tmuxHost against a real tmux", () => {
       env: { FAKE_AGENT_OUT: outFile, K: "V", PATH: `/shim-dir:${process.env.PATH}` },
     });
 
-    await waitFor(() => existsSync(outFile));
+    await waitFor(() => readLines(outFile).length > 0);
     const [record] = readLines(outFile);
     expect(record?.argv).toEqual([weird]);
     expect((record?.env as Record<string, string> | undefined)?.K).toBe("V");
@@ -458,11 +462,13 @@ describe("currentTerminal and rename", () => {
     ).stdout.trim();
     const yokHome = dirname(configPath);
 
-    const current = currentTerminal({
+    spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
       TMUX: `${socket},1,0`,
       TMUX_PANE: paneId,
       YOK_HOME: yokHome,
     });
+    const current = currentTerminal();
     if (current === undefined) throw new Error("no current pane");
     expect(current.attachCommand()).toContain("-S");
 
@@ -473,7 +479,12 @@ describe("currentTerminal and rename", () => {
   });
 
   test("outside tmux there is no current pane", () => {
-    expect(currentTerminal({})).toBeUndefined();
+    spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      TMUX: undefined,
+      TMUX_PANE: undefined,
+    });
+    expect(currentTerminal()).toBeUndefined();
   });
 });
 
@@ -518,8 +529,11 @@ describe("yokTerminalHost", () => {
     };
     const spy = spyOn(sdk, "execWithTimeout").mockImplementation(() => recording);
     try {
-      await yokTerminalHost({ YOK_HOME: "/tmp/y" }).list();
-      await yokTerminalHost({ YOK_HOME: "/tmp/y", YOK_TMUX_SOCKET: "t1" }).list();
+      const env = spyOn(sdkInternal, "processEnv");
+      env.mockReturnValue({ ...process.env, YOK_HOME: "/tmp/y", YOK_TMUX_SOCKET: undefined });
+      await yokTerminalHost().list();
+      env.mockReturnValue({ ...process.env, YOK_HOME: "/tmp/y", YOK_TMUX_SOCKET: "t1" });
+      await yokTerminalHost().list();
     } finally {
       spy.mockRestore();
     }

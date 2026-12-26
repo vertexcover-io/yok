@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4975402a-a481-434d-9fe5-d1b7147161de",
+  "id": "7606ba10-eaf7-4466-983a-2a0b646df5fa",
   "prevId": "7b499a50-855e-4261-83af-1f4df4733093",
   "tables": {
     "api_tokens": {
@@ -1070,8 +1070,8 @@
           "notNull": false,
           "autoincrement": false
         },
-        "skips": {
-          "name": "skips",
+        "system_prompt": {
+          "name": "system_prompt",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -1164,9 +1164,9 @@
           "name": "runs_policies_json",
           "value": "json_valid(\"runs\".\"policies\")"
         },
-        "runs_skips_json": {
-          "name": "runs_skips_json",
-          "value": "json_valid(\"runs\".\"skips\")"
+        "runs_system_prompt_json": {
+          "name": "runs_system_prompt_json",
+          "value": "json_valid(\"runs\".\"system_prompt\")"
         },
         "runs_state_json": {
           "name": "runs_state_json",

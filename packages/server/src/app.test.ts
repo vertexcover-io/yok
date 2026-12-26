@@ -803,6 +803,51 @@ describe("POST /runs", () => {
     expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
 
+  test("a run deleted while its agent window opens is 409 run was deleted, its new window is killed and no run is left", async () => {
+    const killed: string[] = [];
+    const deps = await buildDeps(async (options) => {
+      await createApi(deps).request(`/runs/${options.env?.YOK_RUN_ID}`, { method: "DELETE" });
+      const pane = {
+        ...fakePane("%7"),
+        kill: async () => {
+          killed.push("%7");
+          return { ok: true as const, value: undefined };
+        },
+      };
+      return { ok: true, value: { terminalName: "session-xyz", terminal: pane } };
+    });
+    await tempWorkspace(deps.storage);
+
+    const res = await postRun(createApi(deps));
+
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).message).toMatch(
+      /^run r-[0-9a-f]{8} was deleted while its agent was starting$/,
+    );
+    expect(killed).toEqual(["%7"]);
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
+  });
+
+  test("a run deleted while its agent window opens, whose window then fails to close, is still 409 and logs an error naming session-xyz", async () => {
+    const { log, at } = captureLogger();
+    const deps = await buildDeps(async (options) => {
+      await createApi(deps).request(`/runs/${options.env?.YOK_RUN_ID}`, { method: "DELETE" });
+      const pane = {
+        ...fakePane("%7"),
+        kill: async () => ({ ok: false as const, error: "no server running" }),
+      };
+      return { ok: true, value: { terminalName: "session-xyz", terminal: pane } };
+    }, log);
+    await tempWorkspace(deps.storage);
+
+    const res = await postRun(createApi(deps));
+
+    expect(res.status).toBe(409);
+    expect(at("error").find((line) => line.terminalName === "session-xyz")).toMatchObject({
+      err: "no server running",
+    });
+  });
+
   test("a handler that throws answers 500 with an internal error body and logs it", async () => {
     const { log, at } = captureLogger();
     const deps = await buildDeps(() => Promise.reject(new Error("tmux timed out")), log);
@@ -1786,6 +1831,30 @@ describe("Slack hook", () => {
     expect(res.status).toBe(503);
     await Bun.sleep(100);
     expect(posts).toEqual([]);
+  });
+
+  test("the hook's keys come from the process environment when ~/.yok/.env lacks them, so secrets.env carries them", async () => {
+    const keys = ["SLACK_SIGNING_SECRET", "SLACK_COMMAND_CHANNEL", "SLACK_BOT_TOKEN"] as const;
+    const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+    Object.assign(process.env, {
+      SLACK_SIGNING_SECRET: "s3cret",
+      SLACK_COMMAND_CHANNEL: "C1",
+      SLACK_BOT_TOKEN: "xoxb-env",
+    });
+    try {
+      const { app, posts } = await slackRoot("");
+
+      const res = await signedHook(app, mention("<@UBOT> help"));
+
+      expect(res.status).toBe(200);
+      await until(() => posts.length > 0);
+      expect(posts[0]?.form.thread_ts).toBe("100.1");
+    } finally {
+      for (const key of keys) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    }
   });
 
   test("a command that throws replies with internal: and the error's message", async () => {
@@ -3091,36 +3160,28 @@ describe("DELETE /runs/:id", () => {
     expect(calls).not.toContain("kill");
   });
 
-  test("SC607: run r-starting launched a moment ago with no terminal yet is refused with 409 and kept", async () => {
-    const { deps } = await projectDeps();
-    await addProjectEntry(deps.storage, "demo", gitRepo());
-    await storeUnnamedRun(deps.storage, "r-starting", new Date().toISOString());
+  test.each([
+    ["launched a moment ago", new Date().toISOString()],
+    ["left starting since 2026-01-01 by a dead server", "2026-01-01T00:00:00.000Z"],
+  ])(
+    "SC607, SC608: run r-starting with no terminal yet, %s, is removed, leaving the project's .yok folder alone",
+    async (_case, createdAt) => {
+      const { deps } = await projectDeps();
+      const root = gitRepo();
+      await addProjectEntry(deps.storage, "demo", root);
+      const other = join(runDirOf(root, "other"), "notes.md");
+      mkdirSync(dirname(other), { recursive: true });
+      writeFileSync(other, "another run's\n");
+      await storeUnnamedRun(deps.storage, "r-starting", createdAt);
 
-    const res = await deleteRun(deps, "r-starting");
+      const res = await deleteRun(deps, "r-starting");
 
-    expect(res.status).toBe(409);
-    expect((await errorOf(res)).message).toBe(
-      "run r-starting is still going and has not started its agent session yet; try again in a minute, then stop it",
-    );
-    expect(await deps.storage.runs.findRun("r-starting")).toBeDefined();
-  });
-
-  test("SC608: run r-stale left starting since 2026-01-01 by a dead server is removed, leaving the project's .yok folder alone", async () => {
-    const { deps } = await projectDeps();
-    const root = gitRepo();
-    await addProjectEntry(deps.storage, "demo", root);
-    const other = join(runDirOf(root, "other"), "notes.md");
-    mkdirSync(dirname(other), { recursive: true });
-    writeFileSync(other, "another run's\n");
-    await storeUnnamedRun(deps.storage, "r-stale", "2026-01-01T00:00:00.000Z");
-
-    const res = await deleteRun(deps, "r-stale");
-
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ removed: "r-stale" });
-    expect(await deps.storage.runs.findRun("r-stale")).toBeUndefined();
-    expect(readFileSync(other, "utf8")).toBe("another run's\n");
-  });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ removed: "r-starting" });
+      expect(await deps.storage.runs.findRun("r-starting")).toBeUndefined();
+      expect(readFileSync(other, "utf8")).toBe("another run's\n");
+    },
+  );
 
   test("SC609: removing r-nope, which does not exist, is 404 not-found no run with id r-nope", async () => {
     const { deps } = await projectDeps();
@@ -3266,7 +3327,7 @@ describe("POST /runs/:id/stop", () => {
 
     expect(res.status).toBe(409);
     expect((await errorOf(res)).message).toBe(
-      "run r-starting has not started its agent session yet; nothing to stop",
+      "run r-starting has not started its agent session yet; nothing to stop, delete it with yok rm r-starting",
     );
     expect(calls).not.toContain("kill");
   });
@@ -3563,40 +3624,37 @@ describe("/projects", () => {
   });
 
   test.each([
-    [
-      "started a moment ago holds it",
-      new Date().toISOString(),
-      "demo has runs still going: r-starting; --force does not remove a run still going",
-    ],
-    [
-      "left starting for over ten minutes holds only its row",
-      "2026-01-01T00:00:00.000Z",
-      "demo has runs: r-starting; remove them with yok rm RUN, or pass --force",
-    ],
-  ])("SC207: a run still starting with no terminal yet, %s", async (_case, createdAt, message) => {
-    const root = gitRepo();
-    const { deps } = await projectDeps();
-    const app = createApi(deps);
-    expect((await post(app, { name: "demo", path: root })).status).toBe(201);
-    await deps.storage.runs.addRun({
-      id: "r-starting",
-      project: "demo",
-      workflow: "ok",
-      workflowPath: join(root, "ok.yaml"),
-      inputs: {},
-      sessions: [],
-      name: null,
-      terminal: null,
-      config: null,
-      tiers: null,
-      createdAt,
-    });
+    ["started a moment ago", new Date().toISOString()],
+    ["left starting for over ten minutes", "2026-01-01T00:00:00.000Z"],
+  ])(
+    "SC207: a run still starting with no terminal yet, %s, holds only its row",
+    async (_case, createdAt) => {
+      const root = gitRepo();
+      const { deps } = await projectDeps();
+      const app = createApi(deps);
+      expect((await post(app, { name: "demo", path: root })).status).toBe(201);
+      await deps.storage.runs.addRun({
+        id: "r-starting",
+        project: "demo",
+        workflow: "ok",
+        workflowPath: join(root, "ok.yaml"),
+        inputs: {},
+        sessions: [],
+        name: null,
+        terminal: null,
+        config: null,
+        tiers: null,
+        createdAt,
+      });
 
-    const res = await app.request("/projects/demo", { method: "DELETE" });
+      const res = await app.request("/projects/demo", { method: "DELETE" });
 
-    expect(res.status).toBe(409);
-    expect((await errorOf(res)).message).toBe(message);
-  });
+      expect(res.status).toBe(409);
+      expect((await errorOf(res)).message).toBe(
+        "demo has runs: r-starting; remove them with yok rm RUN, or pass --force",
+      );
+    },
+  );
 
   test("SC223 (SC207, SC2015): a project removed while its run is being checked stops the start with project demo was removed, recording and launching nothing", async () => {
     let launched = false;
@@ -3838,6 +3896,53 @@ describe("/projects", () => {
     expect(gone.calls).not.toContain("kill");
     expect(readFileSync(join(root, "README.md"), "utf8")).toBe("# demo\n");
     expect(await listProjects(createApi(deps))).toEqual([]);
+  });
+
+  test("--force on demo with starting run r-starting, no window yet, is 200 and removes the run and the project", async () => {
+    const { deps } = await projectDeps();
+    await storeFinished(deps.storage, "demo", gitRepo(), "r-done");
+    await storeUnnamedRun(deps.storage, "r-starting", new Date().toISOString());
+
+    const res = await removeWith(deps, "/projects/demo?force=true");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ removed: "demo", runs: ["r-done", "r-starting"] });
+    expect(await deps.storage.runs.findRun("r-starting")).toBeUndefined();
+    expect(await listProjects(createApi(deps))).toEqual([]);
+  });
+
+  test("--force on demo kills window t-s that starting run r-starting got while r-check's pane was being checked, and removes both runs", async () => {
+    const { deps } = await projectDeps();
+    const root = gitRepo();
+    await storeNamedRun(deps.storage, {
+      project: "demo",
+      root,
+      id: "r-check",
+      name: "check-run",
+      status: "running",
+      terminal: "t-check",
+    });
+    await storeUnnamedRun(deps.storage, "r-starting", new Date().toISOString());
+    const faked = fakeHost(EMPTY_BOX, true);
+    const host = {
+      ...faked.host,
+      find: (name: string) =>
+        name === "t-check"
+          ? {
+              ...faked.host.find(name),
+              isAlive: async () => {
+                await deps.storage.runs.setTerminal("r-starting", "t-s");
+                return false;
+              },
+            }
+          : faked.host.find(name),
+    };
+
+    const res = await removeWith({ ...deps, host }, "/projects/demo?force=true");
+
+    expect(res.status).toBe(200);
+    expect(faked.killed).toEqual(["t-s"]);
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
 
   // Project cloned at HOME/projects/cloned, as yok project add --git leaves it, with finished run r-a.
@@ -4607,13 +4712,12 @@ describe("POST /runs/resume", () => {
   });
 });
 
-// demo, failed on its workflow's exec node two: two started, two failed, then the run failed.
-const seedFailedRun = async (
+// The events of a run that failed on its exec node two: two started, two failed, the run failed.
+const failStepTwo = async (
   storage: IStorage,
-  seed: Seed = {},
+  runId: string,
   error: Readonly<{ kind: string; message: string }> = { kind: "exit", message: "exit 1" },
-): Promise<WorkflowRun> => {
-  const run = await seedRun(storage, { status: "failed", ...seed });
+): Promise<void> => {
   const two = { nodeId: "two", nodeRunId: "nr-two" };
   const events = [
     { type: "workflow.node.started", ...two, payload: { nodeType: "exec" } },
@@ -4629,10 +4733,20 @@ const seedFailedRun = async (
       id: `e-fail-${index}`,
       ts: "2026-01-01T00:00:03.000Z",
       source: "workflow",
-      runId: run.id,
+      runId,
       ...event,
     });
   }
+};
+
+// demo, failed on its workflow's exec node two.
+const seedFailedRun = async (
+  storage: IStorage,
+  seed: Seed = {},
+  error?: Readonly<{ kind: string; message: string }>,
+): Promise<WorkflowRun> => {
+  const run = await seedRun(storage, { status: "failed", ...seed });
+  await failStepTwo(storage, run.id, error);
   return run;
 };
 
@@ -4648,6 +4762,214 @@ const stateOf = async (storage: IStorage, run: WorkflowRun): Promise<State> => {
   if (state === null) throw new Error(`run ${run.id} has no state`);
   return state;
 };
+
+describe("a run's systemPrompt", () => {
+  const FROM_WORKFLOW = '  Answer in "French".\n\n$HOME stays as typed.\n';
+  const FROM_CONFIG = "Answer in German.\n";
+
+  // Starts a run on a checkout whose config, in its conf folder, and workflow hold these settings;
+  // both folders have their own prompt.md.
+  const startPrompted = async (workflow?: unknown, config?: object) => {
+    const { deps, launches } = await resumeDeps();
+    const holding = (systemPrompt: unknown) => (systemPrompt === undefined ? {} : { systemPrompt });
+    const { cwd } = await tempWorkspace(deps.storage, okWorkflow(holding(workflow)));
+    mkdirSync(join(cwd, "conf"));
+    writeFileSync(
+      join(cwd, "conf", "yok.json"),
+      JSON.stringify({ version: 2, ...holding(config) }),
+    );
+    writeFileSync(join(cwd, "conf", "prompt.md"), FROM_CONFIG);
+    writeFileSync(join(cwd, "prompt.md"), FROM_WORKFLOW);
+    writeFileSync(join(cwd, "empty.md"), " \n");
+    const res = await postRun(createApi(deps), { config: "conf/yok.json" });
+    return { deps, launches, cwd, res };
+  };
+
+  const setting = { mode: "append", file: "prompt.md" } as const;
+  const replaced = { mode: "replace", text: FROM_WORKFLOW } as const;
+
+  test.each([
+    [
+      "the workflow's file wins over the config's",
+      { ...setting, mode: "replace" },
+      setting,
+      replaced,
+    ],
+    [
+      "the config's file, read from the config's folder, is used when the workflow sets nothing",
+      undefined,
+      setting,
+      { mode: "append", text: FROM_CONFIG },
+    ],
+    ["none in the workflow skips the config's", "none", setting, undefined],
+    ["with nothing set the agent launches with no systemPrompt", undefined, undefined, undefined],
+  ] as const)(
+    "%s, and the run saves what the launch got",
+    async (_label, workflow, config, expected) => {
+      const { deps, launches, res } = await startPrompted(workflow, config);
+
+      expect(res.status).toBe(201);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.systemPrompt).toEqual(expected);
+      const [run] = await deps.storage.runs.listRuns();
+      expect(run?.systemPrompt).toEqual(expected);
+    },
+  );
+
+  test.each([
+    ["missing", "gone.md", "does not exist"],
+    ["empty", "empty.md", "is empty"],
+  ])(
+    "a setting whose file is %s is 400 naming the path, records no run and launches nothing",
+    async (_label, file, problem) => {
+      const { deps, launches, cwd, res } = await startPrompted({ mode: "append", file });
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toEqual({
+        code: "bad-request",
+        message: `systemPrompt file ${join(cwd, file)} ${problem}`,
+      });
+      expect(await deps.storage.runs.listRuns()).toEqual([]);
+      expect(launches).toEqual([]);
+    },
+  );
+
+  test("a retry after the file was edited and a resume after it was deleted launch with the text the run started with", async () => {
+    const { deps, launches, cwd } = await startPrompted({ mode: "replace", file: "prompt.md" });
+    const id = (await deps.storage.runs.listRuns())[0]?.id ?? "";
+    const runDir = runDirOf(cwd, "demo");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+    await deps.storage.runs.linkSession(id, { agent: "claude", sessionId: "s-1" });
+    const failed = { ...seedState(runDir, {}), runId: id, status: "failed" as const };
+    unwrap(await deps.storage.runs.initRun(id, "demo", failed));
+    await failStepTwo(deps.storage, id);
+
+    writeFileSync(join(cwd, "prompt.md"), "Edited since.");
+    expect((await retry(deps, id)).status).toBe(200);
+    rmSync(join(cwd, "prompt.md"));
+    expect((await resume(deps, id)).status).toBe(200);
+
+    expect(launches.map((options) => options.systemPrompt)).toEqual([replaced, replaced, replaced]);
+  });
+});
+
+describe("a run's mcpServers", () => {
+  const LINEAR = { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" } as const;
+  const TOOL = { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] } as const;
+  const OTHER = { command: "other-server" } as const;
+
+  // Starts a run on a checkout whose config, in its conf folder, and workflow hold these
+  // settings; the checkout given records every doctor call.
+  const startServed = async (workflow: object = {}, config: object = {}) => {
+    const { deps, launches } = await resumeDeps();
+    const checked: Parameters<CheckCheckout>[0][] = [];
+    const recording: typeof deps = {
+      ...deps,
+      checkCheckout: (input) => {
+        checked.push(input);
+        return deps.checkCheckout(input);
+      },
+    };
+    const { cwd } = await tempWorkspace(deps.storage, okWorkflow(workflow));
+    mkdirSync(join(cwd, "conf"));
+    writeFileSync(join(cwd, "conf", "yok.json"), JSON.stringify({ version: 2, ...config }));
+    const res = await postRun(createApi(recording), { config: "conf/yok.json" });
+    return { deps: recording, launches, cwd, res, checked };
+  };
+
+  test.each([
+    ["the config's alone", {}, { mcpServers: { linear: LINEAR } }, { linear: LINEAR }],
+    ["the workflow's alone", { mcpServers: { mytool: TOOL } }, {}, { mytool: TOOL }],
+    [
+      "both joined by name, the workflow's entry replacing the config's whole on a clash",
+      { mcpServers: { mytool: OTHER } },
+      { mcpServers: { linear: LINEAR, mytool: TOOL } },
+      { linear: LINEAR, mytool: OTHER },
+    ],
+    ["none, when neither sets any", {}, {}, undefined],
+  ] as const)(
+    "the agent launches with %s, and the run saves what the launch got",
+    async (_label, workflow, config, expected) => {
+      const { deps, launches, res } = await startServed(workflow, config);
+
+      expect(res.status).toBe(201);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.mcpServers).toEqual(expected);
+      expect(launches[0] !== undefined && "mcpServers" in launches[0]).toBe(expected !== undefined);
+      const [run] = await deps.storage.runs.listRuns();
+      expect(run?.mcpServers).toEqual(expected);
+    },
+  );
+
+  test("a list that fits alone but not beside the systemPrompt is 400 naming both sizes, records no run and launches nothing", async () => {
+    const text = "a".repeat(7_990);
+    const { deps, launches, res } = await startServed({
+      systemPrompt: { mode: "append", text },
+      mcpServers: { wide: { command: "a".repeat(3_000) } },
+    });
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).message).toBe(
+      `mcpServers are too long: ${JSON.stringify({ wide: { command: "a".repeat(3_000) } }).length + 48} bytes on the agent's command line, and beside the systemPrompt's 7990 bytes the two may take 8000`,
+    );
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
+    expect(launches).toEqual([]);
+  });
+
+  test("a retry and a resume after the config was edited launch with the list the run started with, and the doctor checks that saved list", async () => {
+    const { deps, launches, cwd, checked } = await startServed(
+      {},
+      { mcpServers: { linear: LINEAR } },
+    );
+    const id = (await deps.storage.runs.listRuns())[0]?.id ?? "";
+    const runDir = runDirOf(cwd, "demo");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+    await deps.storage.runs.linkSession(id, { agent: "claude", sessionId: "s-1" });
+    const failed = { ...seedState(runDir, {}), runId: id, status: "failed" as const };
+    unwrap(await deps.storage.runs.initRun(id, "demo", failed));
+    await failStepTwo(deps.storage, id);
+
+    const edited = { version: 2, mcpServers: { mytool: TOOL } };
+    writeFileSync(join(cwd, "conf", "yok.json"), JSON.stringify(edited));
+    expect((await retry(deps, id)).status).toBe(200);
+    expect((await resume(deps, id)).status).toBe(200);
+
+    expect(launches.map((options) => options.mcpServers)).toEqual([
+      { linear: LINEAR },
+      { linear: LINEAR },
+      { linear: LINEAR },
+    ]);
+    expect(checked.slice(1).map((input) => input.run?.mcpServers)).toEqual([
+      { linear: LINEAR },
+      { linear: LINEAR },
+    ]);
+  });
+  test("with the real doctor, a resume checks the saved list's variables, not a server the config added since", async () => {
+    const { deps: base, launches } = await resumeDeps();
+    const deps = {
+      ...base,
+      checkCheckout: ((input) => checkCheckoutWith([], input)) satisfies CheckCheckout,
+    };
+    const run = await seedRun(deps.storage, { run: { mcpServers: { mytool: TOOL } } });
+    passBuiltInChecks(run.cwd);
+    const config = { version: 2, mcpServers: { linear: LINEAR } };
+    writeFileSync(join(run.cwd, "orchestrate.config.json"), JSON.stringify(config));
+
+    writeFileSync(join(run.cwd, ".env"), "MYTOOL_KEY=k\n");
+    expect((await resume(deps, run.id)).status).toBe(200);
+
+    writeFileSync(join(run.cwd, ".env"), "LINEAR_TOKEN=t\n");
+    const blocked = await resume(deps, run.id);
+    expect(blocked.status).toBe(400);
+    const { error }: { error: { details: DoctorReport } } = await blocked.json();
+    expect(error.details.results.find((row) => row.name === "mcp-servers")?.detail).toBe(
+      "mytool needs MYTOOL_KEY, which is not set",
+    );
+    expect(launches).toHaveLength(1);
+  });
+});
 
 describe("POST /runs/retry", () => {
   test("SC12: a failed run gets its failed step two reopened and continues s-1 with the resume prompt", async () => {

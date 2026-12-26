@@ -5,6 +5,7 @@ import {
   type ITerminalHost,
   type Result,
 } from "@yok/sdk";
+import { processEnv } from "@yok/sdk/internal";
 import type { Subprocess } from "bun";
 import { Hono } from "hono";
 import { upgradeWebSocket } from "hono/bun";
@@ -61,14 +62,16 @@ const attachArgv = async (deps: TerminalDeps, id: string): Promise<Result<readon
 };
 
 // A tmux client started inside a pane would nest; TERM is what xterm.js speaks.
-const attachEnv = (env: NodeJS.ProcessEnv): Record<string, string | undefined> => {
+const attachEnv = (
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> => {
   const { TMUX: _tmux, TMUX_PANE: _pane, ...rest } = env;
   return { ...rest, TERM: "xterm-256color" };
 };
 
 const spawnAttach = (argv: readonly string[], size: Size, ws: WSContext): Subprocess =>
   Bun.spawn([...argv], {
-    env: attachEnv(process.env),
+    env: attachEnv(processEnv()),
     terminal: { cols: size.cols, rows: size.rows, data: (_terminal, bytes) => ws.send(bytes) },
   });
 

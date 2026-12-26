@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as sdkInternal from "@yok/sdk/internal";
 import type { ITerminal, ITerminalHost } from "./agent.ts";
 import { ConfigSchema } from "./config.ts";
 import type { State } from "./contracts.ts";
@@ -21,7 +22,7 @@ import {
   requireRun,
 } from "./runs.ts";
 import { createState } from "./state.ts";
-import { memoryStorage } from "./storage.ts";
+import { memoryStorage, withStorage } from "./storage.ts";
 
 const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "sdk-runs-")));
 
@@ -50,6 +51,12 @@ const writeConfig = (dir: string, config: object, file = "orchestrate.config.jso
 };
 
 const DEFAULT_CONFIG = ConfigSchema.parse({ version: 2 });
+
+const useEnv = (env: Readonly<Record<string, string>>): void => {
+  spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
+};
+
+afterEach(() => mock.restore());
 
 const unwrap = <T>(result: { ok: true; value: T } | { ok: false; error: string }): T => {
   if (!result.ok) throw new Error(result.error);
@@ -242,8 +249,10 @@ describe("pickRun", () => {
     ]);
     mkdirSync(join(repo, ".yok", "feat-x"), { recursive: true });
     mkdirSync(join(repo, ".yok", "feat-y"), { recursive: true });
-    const pick = (flags: { name?: string; id?: string }, env: Record<string, string> = {}) =>
-      pickRun({ storage, ...flags, env, cwd: repo });
+    const pick = (flags: { name?: string; id?: string }, env: Record<string, string> = {}) => {
+      useEnv(env);
+      return pickRun({ storage, ...flags, cwd: repo });
+    };
     const x = { id: "r-1", cwd: repo, name: "feat-x" };
     const y = { id: "r-2", cwd: repo, name: "feat-y" };
 
@@ -261,6 +270,31 @@ describe("pickRun", () => {
       "run r-new is not initialized; run orchestrate init",
     );
   });
+
+  test("SC2: with no storage, nothing named answers no run and creates no yok.db, and $YOK_RUN_ID finds the run seeded in the home's db", async () => {
+    const repo = makeRepo();
+    mkdirSync(join(repo, ".yok", "feat-x"), { recursive: true });
+    const home = tempDir();
+    useEnv({ YOK_HOME: home });
+
+    expect(await pickRun({ cwd: repo })).toEqual({ ok: true, value: undefined });
+    expect(existsSync(join(home, "yok.db"))).toBe(false);
+
+    await withStorage(home, async (storage) => {
+      await storage.projects.add("repo", {
+        path: repo,
+        addedBy: { channel: "cli" },
+        addedAt: new Date().toISOString(),
+      });
+      await storage.runs.addRun(savedRun("r-1", "feat-x"));
+    });
+    useEnv({ YOK_HOME: home, YOK_RUN_ID: "r-1" });
+
+    expect(await pickRun({ cwd: repo })).toEqual({
+      ok: true,
+      value: { id: "r-1", cwd: repo, name: "feat-x" },
+    });
+  });
 });
 
 describe("requireRun", () => {
@@ -268,7 +302,10 @@ describe("requireRun", () => {
     const repo = makeRepo();
     const storage = await storageWith(repo, [[savedRun("r-1", "feat-x")]]);
     mkdirSync(join(repo, ".yok", "feat-x"), { recursive: true });
-    const require = (env: Record<string, string>) => requireRun({ storage, env, cwd: repo });
+    const require = (env: Record<string, string>) => {
+      useEnv(env);
+      return requireRun({ storage, cwd: repo });
+    };
 
     expect(await require({ YOK_RUN_ID: "r-1" })).toEqual({
       ok: true,

@@ -7,13 +7,13 @@ import {
   type WorkflowAgent,
 } from "@yok/core";
 import { spawnInteractive, yokHome } from "@yok/sdk";
-import { devPluginDir, prependPath, selfArgv, writeShim } from "@yok/sdk/internal";
+import { devPluginDir, prependPath, processEnv, selfArgv, writeShim } from "@yok/sdk/internal";
 
 // pi finds no installed plugin on its own, so it gets yok's extension and skills whenever they are
 // there, and opens without yok otherwise. A person answers pi's project-trust prompt here, so
 // there is no --approve.
 const piLaunchArgs = (): readonly string[] => {
-  const root = piPluginRoot(process.env, devPluginDir());
+  const root = piPluginRoot(devPluginDir());
   const args = installedPiPluginArgs(root);
   if (args !== undefined) return args;
   process.stderr.write(
@@ -40,9 +40,9 @@ export const agentCommand = (agent: WorkflowAgent) =>
     .helpOption(false)
     .action(async (args) => {
       const shimDir = writeShim(selfArgv(), yokHome());
-      const binary = agentBinary(agent, process.env);
+      const binary = agentBinary(agent);
       process.exitCode = await spawnInteractive(binary, [...pluginArgs(agent), ...args], {
         cwd: process.cwd(),
-        env: { PATH: prependPath(shimDir, process.env.PATH) },
+        env: { PATH: prependPath(shimDir, processEnv().PATH) },
       });
     });

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import {
   type ToolUse,
   type ToolVerdict,
 } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { appendRunEvent, memoryStorage } from "@yok/sdk/internal";
 import {
   bashAntipatterns,
@@ -50,9 +51,14 @@ describe("databaseFileOf", () => {
 
 const NOW = "2026-09-26T10:00:00Z";
 
+afterEach(() => mock.restore());
+
 // Run r-1 in a temp repo, owned by claude session s1: named feat-x with no state, or, given a
 // state, named and started with it as init leaves it.
-const setUp = async (state?: (runDir: string, cwd: string) => State) => {
+const setUp = async (
+  state?: (runDir: string, cwd: string) => State,
+  { agent = "claude", source }: Readonly<{ agent?: "claude" | "codex"; source?: "trigger" }> = {},
+) => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "pre-tool-home-")));
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "pre-tool-repo-")));
   const storage = memoryStorage();
@@ -63,7 +69,8 @@ const setUp = async (state?: (runDir: string, cwd: string) => State) => {
     workflow: "feature",
     workflowPath: join(cwd, "workflow.yaml"),
     inputs: {},
-    sessions: [{ agent: "claude", sessionId: "s1" }],
+    sessions: [{ agent, sessionId: "s1" }],
+    ...(source === undefined ? {} : { source }),
     name: state === undefined ? "feat-x" : null,
     terminal: null,
     config: null,
@@ -76,7 +83,12 @@ const setUp = async (state?: (runDir: string, cwd: string) => State) => {
     const claimed = await storage.runs.initRun("r-1", "feat-x", state(runDir, cwd));
     if (!claimed.ok) throw new Error(claimed.error);
   }
-  const deps = { storage, env: { YOK_RUN_ID: "r-1", YOK_HOME: home }, log: noopLogger };
+  spyOn(sdkInternal, "processEnv").mockReturnValue({
+    ...process.env,
+    YOK_RUN_ID: "r-1",
+    YOK_HOME: home,
+  });
+  const deps = { storage, log: noopLogger };
   const events = () => storage.runs.readEvents("r-1");
   return { cwd, home, runDir, deps, events };
 };
@@ -473,8 +485,14 @@ describe("a question in a run", () => {
     completedAt: null,
     artifacts: [],
   };
-  // setUp's run with these nodes open, saved with the given interaction policy, or with none.
-  const runWithOpen = async (nodeRuns: Record<string, NodeRun>, interaction?: boolean) => {
+  // setUp's run with these nodes open, saved with the given interaction policy, or with none, and
+  // the question gate when one is given.
+  const runWithOpen = async (
+    nodeRuns: Record<string, NodeRun>,
+    interaction?: boolean,
+    questionAllowed?: State["questionAllowed"],
+    session: Parameters<typeof setUp>[1] = {},
+  ) => {
     const policies =
       interaction === undefined
         ? {}
@@ -484,11 +502,15 @@ describe("a question in a run", () => {
               sources: { interaction: "cli" as const },
             },
           };
-    const setup = await setUp((runDir, cwd) => ({
-      ...running(runDir, cwd),
-      nodeRuns,
-      ...policies,
-    }));
+    const setup = await setUp(
+      (runDir, cwd) => ({
+        ...running(runDir, cwd),
+        nodeRuns,
+        ...policies,
+        ...(questionAllowed === undefined ? {} : { questionAllowed }),
+      }),
+      session,
+    );
     return { ...setup, run: { id: "r-1", cwd: setup.cwd, name: "feat-x" } };
   };
   const runWithDesignOpen = (interaction?: boolean) => runWithOpen({ design }, interaction);
@@ -503,6 +525,9 @@ describe("a question in a run", () => {
     const message = guarded.kind === "deny" ? guarded.message : "";
     expect(message).toStartWith("No one will answer in this run.");
     expect(message).toContain("`yok orchestrate done design-1 --run feat-x --error -`");
+    expect(message).toContain(
+      "In a code-review, qa or fix step, if you truly cannot decide, run `yok orchestrate allow-question --run feat-x --reason TEXT`, then ask once",
+    );
     expect(noticed).toEqual({ kind: "allow" });
     const stored = await events();
     expect(stored.filter((event) => event.type === "policy.applied").map((e) => e.payload)).toEqual(
@@ -545,6 +570,7 @@ describe("a question in a run", () => {
 
     const message = verdict.kind === "deny" ? verdict.message : "";
     expect(message).toStartWith("No one will answer in this run.");
+    expect(message).toContain("If you truly cannot decide, send the question to the main session");
     expect(message).not.toContain("orchestrate");
     const stored = await events();
     expect(stored.filter((event) => event.type === "policy.applied").map((e) => e.payload)).toEqual(
@@ -645,6 +671,62 @@ describe("a question in a run", () => {
     });
   });
 
+  describe("with interaction off and a question gate", () => {
+    const gate = (nodeRunId: string) => ({ nodeRunId, reason: "askUser: 03" });
+    const asked = (cwd: string, subagent = false) =>
+      use(cwd, ask, { toolName: "AskUserQuestion", subagent });
+
+    test("SC5: a gate open for the running step design-1 lets its question through and records no refusal", async () => {
+      const { cwd, deps, events } = await runWithOpen({ design }, false, gate("design-1"));
+      expect(await runPreToolUse(asked(cwd), questionGuard, deps)).toEqual({ kind: "allow" });
+      expect((await events()).map((event) => event.type)).not.toContain("policy.applied");
+    });
+
+    test.each([
+      ["no gate", undefined, false],
+      ["a gate for another step, build-1", gate("build-1"), false],
+      ["a gate for design-1, asked from a subagent", gate("design-1"), true],
+    ] as const)("SC5: with %s, the question is refused", async (_name, open, subagent) => {
+      const { cwd, deps } = await runWithOpen({ design }, false, open);
+      const verdict = await runPreToolUse(asked(cwd, subagent), questionGuard, deps);
+      expect(verdict.kind === "deny" ? verdict.message : "").toStartWith(
+        "No one will answer in this run.",
+      );
+    });
+
+    test("on Codex, which records no question and no answer, a gate open for design-1 still refuses the question, and the refusal leaves out allow-question", async () => {
+      const { cwd, deps } = await runWithOpen({ design }, false, gate("design-1"), {
+        agent: "codex",
+      });
+      const call = use(cwd, ask, { toolName: "request_user_input", agent: "codex" });
+      const verdict = await runPreToolUse(call, questionGuard, deps);
+      const message = verdict.kind === "deny" ? verdict.message : "";
+      expect(message).toStartWith("No one will answer in this run.");
+      expect(message).toContain("`yok orchestrate done design-1 --run feat-x --error -`");
+      expect(message).not.toContain("allow-question");
+    });
+
+    test("in a run a trigger started, where allow-question refuses, the refusal leaves out allow-question", async () => {
+      const { cwd, deps } = await runWithOpen({ design }, false, undefined, { source: "trigger" });
+      const verdict = await runPreToolUse(asked(cwd), questionGuard, deps);
+      const message = verdict.kind === "deny" ? verdict.message : "";
+      expect(message).toContain("`yok orchestrate done design-1 --run feat-x --error -`");
+      expect(message).not.toContain("allow-question");
+    });
+
+    test("SC6: with the gate open for design-1, questionNotice records the question and the run is blocked on it", async () => {
+      const { cwd, run, deps } = await runWithOpen({ design }, false, gate("design-1"));
+      expect(await runPreToolUse(asked(cwd), questionNotice, deps)).toEqual({ kind: "allow" });
+      const state = await readState(run, deps.storage);
+      expect(state?.status).toBe("blocked");
+      expect(state?.blocker).toMatchObject({
+        reason: "question",
+        node: "design",
+        details: { questions: [{ question: "Which database?", options: ["Postgres", "SQLite"] }] },
+      });
+    });
+  });
+
   test("SC521 (regression): with no saved policies, or from a session no run knows, questionGuard allows and records nothing, and questionNotice still records the question", async () => {
     const { cwd, deps, events } = await runWithDesignOpen();
     const call = use(cwd, ask, { toolName: "AskUserQuestion" });
@@ -660,11 +742,7 @@ describe("a question in a run", () => {
 });
 
 describe("bashAntipatterns", () => {
-  const deps = {
-    env: {},
-    log: noopLogger,
-    storage: memoryStorage(),
-  };
+  const deps = { log: noopLogger, storage: memoryStorage() };
   const run = (command: string) => bashAntipatterns.run(use(tmpdir(), shell(command)), deps);
 
   test("SC19 — the vendored script keeps its license and upstream pointer", async () => {

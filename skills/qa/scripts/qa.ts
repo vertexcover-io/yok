@@ -6,9 +6,12 @@ import {
   type FileArtifact,
   FixRequestSchema,
   isNotBuilt,
+  loadConfigFile,
+  loadRunConfig,
   NonEmptyStringSchema,
   planFrameTable,
   readDesignFrames,
+  resolveRun,
   type VerifierInput,
   type VerifierResult,
 } from "@yok/sdk";
@@ -65,28 +68,45 @@ export const QaOutputSchema = z
 
 export const schemas = { "qa.output.v1": QaOutputSchema };
 
-// What the reviewer wrote for one pair: whether both sides show one state, and each difference
-// with the severity the reviewer gave it, knowing nothing of the plan.
-export const ReviewSchema = z.looseObject({
-  sameState: z.boolean(),
-  differences: z
-    .array(
-      z.looseObject({
-        id: NonEmptyStringSchema,
-        severity: z.enum(["defect", "polish", "not-app"]),
+// What the reviewer wrote for one frame on every device at once: whether each device's build shows
+// the frame's state, and each difference with the severity the reviewer gave it and the devices it
+// shows on, knowing nothing of the plan.
+export const ReviewSchema = z
+  .looseObject({
+    devices: z
+      .array(z.looseObject({ device: NonEmptyStringSchema, sameState: z.boolean() }))
+      .min(1)
+      .refine((devices) => unique(devices.map(({ device }) => device)), {
+        message: "each device appears once",
       }),
-    )
-    .refine((differences) => unique(differences.map(({ id }) => id)), {
-      message: "each difference id appears once",
-    }),
-});
+    differences: z
+      .array(
+        z.looseObject({
+          id: NonEmptyStringSchema,
+          severity: z.enum(["defect", "polish", "not-app"]),
+          devices: z.array(NonEmptyStringSchema).min(1),
+        }),
+      )
+      .refine((differences) => unique(differences.map(({ id }) => id)), {
+        message: "each difference id appears once",
+      }),
+  })
+  .refine(
+    (review) =>
+      review.differences.every((difference) =>
+        difference.devices.every((name) => review.devices.some(({ device }) => device === name)),
+      ),
+    { path: ["differences"], message: "a difference names only devices the review covers" },
+  );
 
-// One frame of the plan's Design Frames table, as the triage runner settled it: reviewed, with the
-// screen as built, its pair and the reviewer's answer beside the report; or not reached, naming the
-// step tried and what stopped it. A frame carries no grade of its own: its bugs are the whole verdict.
+// One frame of the plan's Design Frames table on one device, as the triage runner settled it:
+// reviewed, with the screen as built, its pair and the reviewer's answer beside the report; or not
+// reached, naming the step tried and what stopped it. A frame carries no grade of its own: its bugs
+// are the whole verdict. `device` is the device's name, or "browser" on a browser walk.
 const FrameEntrySchema = z.discriminatedUnion("status", [
   z.strictObject({
     frame: NonEmptyStringSchema,
+    device: NonEmptyStringSchema,
     screen: NonEmptyStringSchema,
     status: z.literal("reviewed"),
     build: NonEmptyStringSchema,
@@ -98,20 +118,38 @@ const FrameEntrySchema = z.discriminatedUnion("status", [
   }),
   z.strictObject({
     frame: NonEmptyStringSchema,
+    device: NonEmptyStringSchema,
     screen: NonEmptyStringSchema,
     status: z.literal("not reached"),
     tried: NonEmptyStringSchema,
     stopped: NonEmptyStringSchema,
+    bugs: z.array(NonEmptyStringSchema).optional(),
   }),
 ]);
+
+// The review differences a bug or an approval answers for, per frame and device, since each review
+// numbers its own.
+const CoversSchema = z
+  .array(
+    z.strictObject({
+      frame: NonEmptyStringSchema,
+      device: NonEmptyStringSchema,
+      differences: z.array(NonEmptyStringSchema).min(1),
+    }),
+  )
+  .min(1);
+
+// One review is one frame on one device.
+const pairKey = ({ frame, device }: Readonly<{ frame: string; device: string }>): string =>
+  JSON.stringify([frame, device]);
 
 // The round's design check, verification/design/design-check.json, as the triage runner writes it
 // and the report's design block carries it.
 export const DesignCheckSchema = z.strictObject({
   round: z.int().positive(),
   fidelity: z.enum(["exact", "approximate", "sketch"]),
-  frames: z.array(FrameEntrySchema).refine((frames) => unique(frames.map(({ frame }) => frame)), {
-    message: "each frame appears once",
+  frames: z.array(FrameEntrySchema).refine((frames) => unique(frames.map(pairKey)), {
+    message: "each frame appears once per device",
   }),
   // the same fault seen on several frames is one bug naming all of them
   bugs: z
@@ -123,14 +161,12 @@ export const DesignCheckSchema = z.strictObject({
           trigger: NonEmptyStringSchema,
           hint: NonEmptyStringSchema,
           frames: z.array(NonEmptyStringSchema).min(1),
-          // the review differences it answers for, per frame since each review numbers its own;
-          // empty for a bug that came from a text measurement
-          covers: z.array(
-            z.strictObject({
-              frame: NonEmptyStringSchema,
-              differences: z.array(NonEmptyStringSchema).min(1),
-            }),
-          ),
+          covers: CoversSchema,
+          // where the defect shows, and every device its hint's relation must hold on
+          devices: z.strictObject({
+            seenOn: z.array(NonEmptyStringSchema).min(1),
+            mustHoldOn: z.array(NonEmptyStringSchema).min(1),
+          }),
           file: NonEmptyStringSchema.optional(),
         })
         .refine((bug) => bug.covers.every(({ frame }) => bug.frames.includes(frame)), {
@@ -143,14 +179,12 @@ export const DesignCheckSchema = z.strictObject({
   polish: z.array(
     z.strictObject({ screen: NonEmptyStringSchema, items: z.array(NonEmptyStringSchema) }),
   ),
-  // a difference somebody outside the build decided, with the decision quoted
+  // a difference somebody outside the build decided, with the decision quoted, once per decision
   approved: z.array(
     z.strictObject({
-      frame: NonEmptyStringSchema,
       text: NonEmptyStringSchema,
       approvedBy: NonEmptyStringSchema,
-      // the ids of the frame's review differences the decision allows
-      differences: z.array(NonEmptyStringSchema),
+      covers: CoversSchema,
     }),
   ),
 });
@@ -195,65 +229,115 @@ type Verdict = {
   bugs: readonly { id: string }[];
 };
 
-// The ways one reviewed frame departs from what a passing design check owes: its review is beside
-// the report, is the reviewer's answer, shows the frame's state, and every defect it lists is a bug
-// or an approval.
+// The ways one reviewed frame on one device departs from what a passing design check owes: the
+// frame's review is beside the report, is the reviewer's answer, covers this device in the frame's
+// state, and every defect it lists on this device is a bug or an approval.
 const reviewProblems = async (
   entry: Extract<DesignCheck["frames"][number], { status: "reviewed" }>,
   check: DesignCheck,
   verificationDir: string,
 ): Promise<readonly string[]> => {
   const raw = await readOptional(resolve(verificationDir, entry.review));
+  const on = `${entry.frame} on ${entry.device}`;
   if (raw === undefined)
-    return [`${entry.frame} names the review ${entry.review}, which is not beside the report`];
+    return [`${on} names the review ${entry.review}, which is not beside the report`];
   const review = ReviewSchema.safeParse(parseJson(raw));
   if (!review.success)
     return [
-      `${entry.frame} has a review, ${entry.review}, that is not the reviewer's answer: have it reviewed again`,
+      `${on} has a review, ${entry.review}, that is not the reviewer's answer: have it reviewed again`,
     ];
-  if (!review.data.sameState)
+  const state = review.data.devices.find(({ device }) => device === entry.device);
+  if (state === undefined)
     return [
-      `${entry.frame} was reviewed in another state than the design draws: capture it in that state and have it reviewed again, or mark it not reached`,
+      `${on}: the review ${entry.review} does not cover ${entry.device}: have the frame reviewed again with every device's pair`,
+    ];
+  if (!state.sameState)
+    return [
+      `${on} was reviewed in another state than the design draws: capture it in that state on ${entry.device} and have the frame reviewed again, or mark it not reached there`,
     ];
   const covered = new Set(
-    [...check.bugs.flatMap(({ covers }) => covers), ...check.approved]
-      .filter(({ frame }) => frame === entry.frame)
+    [...check.bugs, ...check.approved]
+      .flatMap(({ covers }) => covers)
+      .filter((cover) => pairKey(cover) === pairKey(entry))
       .flatMap(({ differences }) => differences),
   );
   const open = review.data.differences
-    .filter(({ id, severity }) => severity === "defect" && !covered.has(id))
+    .filter(
+      ({ id, severity, devices }) =>
+        severity === "defect" && devices.includes(entry.device) && !covered.has(id),
+    )
     .map(({ id }) => id);
   return open.length === 0
     ? []
     : [
-        `${entry.frame}'s review lists the defect(s) ${open.join(", ")}, which no bug or approval covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
+        `${on}: the review lists the defect(s) ${open.join(", ")}, which no bug or approval covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
       ];
 };
 
-// Every frame the plan builds has its entry, reviewed or not reached, and the round's verdict
-// carries what the entries say: a bug makes it FAIL and is in its bugs, and a frame not reached
-// keeps it from PASS and has a gap naming the frame.
+// The device list of each environment entry of the run's config that names devices: the config
+// recorded when the run started, else the one in CWD. None when neither can be read.
+const configuredDevices = async (run: string, cwd: string): Promise<readonly string[][]> => {
+  const ref = await resolveRun({ root: cwd, name: run }).catch(() => undefined);
+  const loaded = ref?.ok
+    ? await loadRunConfig(ref.value).catch(() => undefined)
+    : await loadConfigFile(cwd).catch(() => undefined);
+  if (!loaded?.ok) return [];
+  return Object.values(loaded.value.config.environments?.entries ?? {}).flatMap(({ devices }) =>
+    devices === undefined ? [] : [[...new Set(devices)]],
+  );
+};
+
+// The devices every frame owes an entry on. A verifier is not told which environment entry the
+// round ran on, so it is the entry whose devices the check names: when the check names every
+// device of one entry, those; when it names only some, the shortest list that holds them all,
+// so a device left out of every frame is still owed. With no such list, the devices the check names.
+const owedDevices = (
+  checked: readonly string[],
+  configured: readonly (readonly string[])[],
+): readonly string[] => {
+  if (checked.length === 0) return checked;
+  const lists = configured
+    .filter((list) => checked.every((device) => list.includes(device)))
+    .toSorted((a, b) => a.length - b.length);
+  return lists[0] ?? checked;
+};
+
+// Every frame the plan builds has its entry on every device the environment lists, reviewed or not
+// reached, and the round's verdict carries what the entries say: a bug makes it FAIL and is in its
+// bugs, and a frame not reached keeps it from PASS and has a gap naming the frame.
 const checkFrames = async (
   frames: readonly DesignFrame[],
   check: DesignCheck,
   verdict: Verdict,
   verificationDir: string,
+  configured: readonly (readonly string[])[],
 ): Promise<readonly string[]> => {
-  const entries = new Map(check.frames.map((entry) => [entry.frame, entry]));
-  const missing = frames
-    .filter(({ frame }) => !entries.has(frame))
-    .map(
-      ({ frame }) =>
-        `${frame} is a frame the plan builds, but design-check.json has no entry for it: capture and review it, or mark it not reached with the step tried and what stopped it`,
-    );
+  const entries = new Set(check.frames.map(pairKey));
+  const checked = [...new Set(check.frames.map(({ device }) => device))];
+  const devices = owedDevices(checked, configured);
+  const named = new Set(check.frames.map(({ frame }) => frame));
+  const missing = frames.flatMap(({ frame }) =>
+    !named.has(frame)
+      ? [
+          `${frame} is a frame the plan builds, but design-check.json has no entry for it: capture and review it on every device, or mark it not reached with the step tried and what stopped it`,
+        ]
+      : devices
+          .filter((device) => !entries.has(pairKey({ frame, device })))
+          .map(
+            (device) =>
+              `${frame} has no entry on ${device}, which ${checked.includes(device) ? "other frames were checked on" : "the environment lists in its devices"}: capture and review every frame on every device, or mark it not reached there`,
+          ),
+  );
   const reviews = await Promise.all(
     check.frames.map((entry) =>
       entry.status === "reviewed" ? reviewProblems(entry, check, verificationDir) : [],
     ),
   );
-  const unreached = check.frames.flatMap((entry) =>
-    entry.status === "not reached" ? [entry.frame] : [],
-  );
+  const unreached = [
+    ...new Set(
+      check.frames.flatMap((entry) => (entry.status === "not reached" ? [entry.frame] : [])),
+    ),
+  ];
   const excused = new Set(verdict.gaps.map(({ req }) => req));
   const gapProblems =
     verdict.status === "PASS" && unreached.length > 0
@@ -264,18 +348,45 @@ const checkFrames = async (
           .filter((frame) => !excused.has(frame))
           .map((frame) => `${frame} was not reached but no gaps[] entry has it as its req`);
   const reported = new Set(verdict.bugs.map(({ id }) => id));
+  const owed = check.bugs;
   const bugProblems =
-    check.bugs.length > 0 && verdict.status !== "FAIL"
+    owed.length > 0 && verdict.status !== "FAIL"
       ? [
-          `design-check.json names ${check.bugs.length} bug(s), which makes the round FAIL: report FAIL with them in bugs[]`,
+          `design-check.json names ${owed.length} bug(s), which makes the round FAIL: report FAIL with them in bugs[]`,
         ]
-      : check.bugs
+      : owed
           .filter(({ id }) => !reported.has(id))
           .map(
             ({ id }) =>
               `design-check.json names the bug ${id}, but bugs[] has no ${id}: add it, so the fix stage receives it`,
           );
-  return [...missing, ...reviews.flat(), ...gapProblems, ...bugProblems];
+  // A frame's bug is one the fix stage receives: a design bug of this check, or a bug of the verdict.
+  const known = new Set([...reported, ...check.bugs.map(({ id }) => id)]);
+  const strayBugs = check.frames.flatMap(({ frame, device, bugs = [] }) =>
+    bugs
+      .filter((id) => !known.has(id))
+      .map(
+        (id) =>
+          `${frame} on ${device} names the bug ${id}, but neither design-check.json's bugs nor bugs[] has ${id}: report the bug, or take the id off the frame`,
+      ),
+  );
+  // A hint tuned to the devices that show the defect breaks the others, so it must hold on all.
+  const narrowBugs = check.bugs.flatMap(({ id, devices: note }) => {
+    const left = devices.filter((device) => !note.mustHoldOn.includes(device));
+    return left.length === 0
+      ? []
+      : [
+          `${id}'s devices.mustHoldOn leaves out ${left.join(", ")}: its hint must name a relation that holds on every device of the environment`,
+        ];
+  });
+  return [
+    ...missing,
+    ...reviews.flat(),
+    ...gapProblems,
+    ...bugProblems,
+    ...strayBugs,
+    ...narrowBugs,
+  ];
 };
 
 // spec.md has no fixed format, so its rules cannot be counted; a ledger with no spec row at all
@@ -371,8 +482,15 @@ export const checkDesignCoverage = async (
         },
       ],
     };
+  const configured = context === undefined ? [] : await configuredDevices(input.run, context.cwd);
   const frameFindings = (
-    await checkFrames(frames, parsed.data, verdict.data, dirname(dirname(designCheck.path)))
+    await checkFrames(
+      frames,
+      parsed.data,
+      verdict.data,
+      dirname(dirname(designCheck.path)),
+      configured,
+    )
   ).map((message) => ({ message, path: designCheck.path }));
   const reportFindings =
     shipped && report !== undefined ? checkReportDesign(data, parsed.data, report.path) : [];
@@ -421,7 +539,7 @@ const shapeProblems = (scenario: Record<string, unknown>): readonly string[] => 
     const takes = list(part["recordings"]);
     return takes.length > 0 && takes.every((recording) => recording["size"] === "phone");
   };
-  const drivenByHand = recordings.some((recording) => list(recording["frames"]).length > 0);
+  const hasFrames = recordings.some((recording) => list(recording["frames"]).length > 0);
   const phone = record.safeParse(scenario["phone"]).data ?? {};
   const phoneDecided =
     ["required", "not needed"].includes(text(phone["replay"])) && text(phone["why"]) !== "";
@@ -492,8 +610,8 @@ const shapeProblems = (scenario: Record<string, unknown>): readonly string[] => 
       `has a group heading longer than ${GROUP_WORDS} words: name what its scenarios share in a few words`,
     ],
     [
-      group === "journey" && recordings.length > 0 && !drivenByHand,
-      "is a primary journey with no driven recording: drive it, or list it under the heading of the group it belongs to",
+      group === "journey" && recordings.length > 0 && !hasFrames,
+      "is a primary journey whose recording has no frames[]: take one out of the video at each moment a check rests on, or list it under the heading of the group it belongs to",
     ],
     [
       recordings.some((recording) => text(recording["browser"]) !== "") && !phoneDecided,
@@ -597,7 +715,8 @@ const derivedVerdict = (
 ): string => {
   const verdicts = coverage.map((row) => text(row["verdict"]));
   const frames = list(design?.["frames"]).map((frame) => text(frame["status"]));
-  if (verdicts.includes("FAILURE") || list(design?.["bugs"]).length > 0) return "FAIL";
+  const designBugs = list(design?.["bugs"]);
+  if (verdicts.includes("FAILURE") || designBugs.length > 0) return "FAIL";
   return verdicts.includes("NOT VERIFIED") || frames.includes("not reached") ? "PARTIAL" : "PASS";
 };
 

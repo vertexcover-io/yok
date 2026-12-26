@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as sdkInternal from "@yok/sdk/internal";
 import {
   answerClaudeDialogs,
   claudeConfigCheck,
@@ -19,6 +20,12 @@ import {
   trustClaudeFolder,
   trustRoot,
 } from "./trust.ts";
+
+afterEach(() => mock.restore());
+
+const useClaudeConfigDir = (dir: string): void => {
+  spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, CLAUDE_CONFIG_DIR: dir });
+};
 
 const tempDir = (): string => realpathSync(mkdtempSync(join(tmpdir(), "yok-trust-")));
 
@@ -259,7 +266,8 @@ describe("answerClaudeDialogs", () => {
   test("SC709: answering the dialogs on a machine with no Claude config writes only the three machine-wide flags, with no projects key", async () => {
     const home = tempDir();
 
-    expect(await answerClaudeDialogs({ CLAUDE_CONFIG_DIR: home })).toEqual({
+    useClaudeConfigDir(home);
+    expect(await answerClaudeDialogs()).toEqual({
       ok: true,
       value: true,
     });
@@ -268,11 +276,13 @@ describe("answerClaudeDialogs", () => {
   });
 });
 
-const runCheck = (env: Readonly<Record<string, string>>) =>
-  claudeConfigCheck(env).run({
+const runCheck = (configDir: string) => {
+  useClaudeConfigDir(configDir);
+  return claudeConfigCheck().run({
     root: "/",
     exec: async () => ({ code: 0, stdout: "", stderr: "" }),
   });
+};
 
 describe("claudeConfigCheck", () => {
   test("SC710: a config lacking only hasSeenAutoModeOutsideReadPrompt warns naming that flag alone, with yok plugin install as the fix", async () => {
@@ -282,13 +292,13 @@ describe("claudeConfigCheck", () => {
       JSON.stringify({ hasCompletedOnboarding: true, hasSeenAutoDefaultNotice: true }),
     );
 
-    const outcome = await runCheck({ CLAUDE_CONFIG_DIR: home });
+    const outcome = await runCheck(home);
 
     expect(outcome.status).toBe("warn");
     expect(outcome.detail).toContain("hasSeenAutoModeOutsideReadPrompt");
     expect(outcome.detail).not.toContain("hasCompletedOnboarding");
     expect(outcome.detail).not.toContain("hasSeenAutoDefaultNotice");
-    expect(claudeConfigCheck({ CLAUDE_CONFIG_DIR: home }).fix).toEqual(["yok plugin install"]);
+    expect(claudeConfigCheck().fix).toEqual(["yok plugin install"]);
   });
 
   test("SC711: a config holding all three machine-wide flags, one of them false, passes", async () => {
@@ -298,11 +308,11 @@ describe("claudeConfigCheck", () => {
       JSON.stringify({ ...MACHINE_FLAGS, hasSeenAutoDefaultNotice: false }),
     );
 
-    expect((await runCheck({ CLAUDE_CONFIG_DIR: home })).status).toBe("ok");
+    expect((await runCheck(home)).status).toBe("ok");
   });
 
   test("SC712: a machine with no Claude config warns, not fails, naming all three machine-wide flags", async () => {
-    const outcome = await runCheck({ CLAUDE_CONFIG_DIR: tempDir() });
+    const outcome = await runCheck(tempDir());
 
     expect(outcome.status).toBe("warn");
     for (const flag of Object.keys(MACHINE_FLAGS)) expect(outcome.detail).toContain(flag);
@@ -313,7 +323,7 @@ describe("claudeConfigCheck", () => {
     const file = join(home, ".claude.json");
     writeFileSync(file, "[1]");
 
-    const outcome = await runCheck({ CLAUDE_CONFIG_DIR: home });
+    const outcome = await runCheck(home);
 
     expect(outcome.status).toBe("warn");
     expect(outcome.detail).toContain(file);

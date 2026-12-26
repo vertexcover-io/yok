@@ -1,0 +1,20 @@
+diff --git a/Controllers/Offer/TrialOfferVC.swift b/Controllers/Offer/TrialOfferVC.swift
+index 583bc28..c5d4a79 100644
+--- a/Controllers/Offer/TrialOfferVC.swift
++++ b/Controllers/Offer/TrialOfferVC.swift
+@@ -3,11 +3,14 @@ import UIKit
+ 
+ class TrialOfferVC: UIViewController {
+     @IBOutlet weak var priceLabel: UILabel!
++    @IBOutlet weak var chargeLabel: UILabel!
+     var product: SKProduct?
+ 
+     override func viewDidLoad() {
+         super.viewDidLoad()
+         guard let product else { return }
+-        priceLabel.text = AmountFormatter.price(product.price, locale: product.priceLocale)
++        let price = AmountFormatter.price(product.price, locale: product.priceLocale)
++        priceLabel.text = price
++        chargeLabel.text = "You are charged $0 right now. Later you pay \(price)."
+     }
+ }

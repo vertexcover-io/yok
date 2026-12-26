@@ -8,11 +8,13 @@ import {
   type ITerminal,
   type ITerminalHost,
   type LaunchOptions,
+  type McpServers,
   noopLogger,
   type PermissionMode,
   parseJson,
   type Result,
   type RunRequest,
+  type SystemPrompt,
   spawn,
 } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
@@ -26,6 +28,7 @@ import {
   respawnAgent,
   stopTerminal,
   summarize,
+  systemPromptFlags,
   typeLine,
 } from "./common.ts";
 import { claudeConfigCheck, trustLaunchFolder } from "./trust.ts";
@@ -148,7 +151,8 @@ export type ClaudeArgOptions = Readonly<{
   model?: string;
   effort?: Effort;
   permissionMode?: PermissionMode;
-  systemPrompt?: string;
+  systemPrompt?: SystemPrompt;
+  mcpServers?: McpServers;
   name?: string;
   prompt?: string;
   orchestrateArgv?: readonly string[];
@@ -169,13 +173,44 @@ const sessionSettings = (options: ClaudeArgOptions): Record<string, unknown> => 
   ...(options.pluginDir !== undefined ? { enabledPlugins: { "yok@yok": false } } : {}),
 });
 
+// Claude expands ${NAME} from its own env, so only names travel. No --strict-mcp-config: the
+// project's .mcp.json and the user's servers load too, and this list wins a name they share.
+const claudeMcpConfig = (servers: McpServers): string =>
+  JSON.stringify({
+    mcpServers: Object.fromEntries(
+      Object.entries(servers).map(([name, server]) => [
+        name,
+        "url" in server
+          ? {
+              type: "http",
+              url: server.url,
+              ...(server.tokenEnv === undefined
+                ? {}
+                : { headers: { Authorization: `Bearer \${${server.tokenEnv}}` } }),
+            }
+          : {
+              type: "stdio",
+              command: server.command,
+              ...(server.args === undefined ? {} : { args: server.args }),
+              ...(server.env === undefined
+                ? {}
+                : { env: Object.fromEntries(server.env.map((key) => [key, `\${${key}}`])) }),
+            },
+      ]),
+    ),
+  });
+
 export const claudeArgs = (options: ClaudeArgOptions): string[] => {
   const settings = sessionSettings(options);
   return [
     ...(options.model !== undefined ? ["--model", options.model] : []),
     ...(options.effort !== undefined ? ["--effort", options.effort] : []),
     ...(options.permissionMode !== undefined ? ["--permission-mode", options.permissionMode] : []),
-    ...(options.systemPrompt !== undefined ? ["--append-system-prompt", options.systemPrompt] : []),
+    ...systemPromptFlags(options.systemPrompt),
+    // --mcp-config takes many values, so in its = form the arguments after it stay their own
+    ...(options.mcpServers !== undefined
+      ? [`--mcp-config=${claudeMcpConfig(options.mcpServers)}`]
+      : []),
     ...(options.name !== undefined ? ["--name", options.name] : []),
     ...(Object.keys(settings).length > 0 ? ["--settings", JSON.stringify(settings)] : []),
     ...(options.pluginDir !== undefined ? ["--plugin-dir", options.pluginDir] : []),
@@ -349,7 +384,7 @@ export const claudeProvider = ({
         run: checkBinary(binary),
       },
       pluginCheck("claude", binary, VERSION),
-      claudeConfigCheck(process.env),
+      claudeConfigCheck(),
     ],
     launch,
     relaunch,

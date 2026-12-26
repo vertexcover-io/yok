@@ -73,6 +73,5 @@ export const withStorage = async <T>(
 // the yok home's database opened for this one call.
 export const useStorage = <T>(
   storage: IStorage | undefined,
-  env: Readonly<Record<string, string | undefined>>,
   use: (storage: IStorage) => Promise<T>,
-): Promise<T> => (storage === undefined ? withStorage(yokHome(env), use) : use(storage));
+): Promise<T> => (storage === undefined ? withStorage(yokHome(), use) : use(storage));

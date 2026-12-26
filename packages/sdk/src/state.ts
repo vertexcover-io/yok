@@ -51,19 +51,15 @@ export const projectEvents = (projection: Projection): State =>
 
 // The run's stored state; null before init.
 export const readState = (run: RunRef, storage?: IStorage): Promise<State | null> =>
-  useStorage(storage, process.env, (opened) => opened.runs.readState(run.id));
+  useStorage(storage, (opened) => opened.runs.readState(run.id));
 
 // Oldest first.
 export const readRunEvents = (run: RunRef, storage?: IStorage): Promise<readonly Event[]> =>
-  useStorage(storage, process.env, (opened) => opened.runs.readEvents(run.id));
+  useStorage(storage, (opened) => opened.runs.readEvents(run.id));
 
 // First linked first. A chat that answered questions after the run has mode "chat".
 export const readRunSessions = (run: RunRef, storage?: IStorage): Promise<readonly RunSession[]> =>
-  useStorage(
-    storage,
-    process.env,
-    async (opened) => (await opened.runs.findRun(run.id))?.sessions ?? [],
-  );
+  useStorage(storage, async (opened) => (await opened.runs.findRun(run.id))?.sessions ?? []);
 
 const git = createGit();
 
@@ -329,8 +325,6 @@ export const emitRunEvent = async (
 ): Promise<Result<Event>> => {
   const owned = ENGINE_OWNED.find(([prefix]) => input.type.startsWith(prefix));
   if (owned !== undefined) return { ok: false, error: `${input.type} ${owned[1]}` };
-  const appended = await useStorage(storage, process.env, (opened) =>
-    appendRunEvent(opened, run, input),
-  );
+  const appended = await useStorage(storage, (opened) => appendRunEvent(opened, run, input));
   return appended.ok ? { ok: true, value: appended.value.event } : appended;
 };

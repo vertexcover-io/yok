@@ -13,6 +13,30 @@ Work in three directions:
   or only its **easy half**? The easy half is the requirement that _looks_ handled and does not
   produce the described behaviour: the code is flawless and still wrong. A rule enforced in
   one layer and assumed in the next is the easy half; follow it through every layer it crosses.
+
+  **The design's `spec.yaml` is a requirement, element by element.** When you are given one, print
+  `yok orchestrate skill run ticket-fetcher.spec expected DESIGN --part SCREEN` for each screen and component
+  the diff builds, and compare the code with every line: the element exists; its attachments and
+  points, alignment, size, font, weight, colour, gradient, radius and border are those values. For a value that
+  differs between devices, put each device's width into the code's own expression and compare the
+  results with the printed ones; one device's number written into the code is a finding even where it matches.
+  A finding quotes the element's id, the value the spec has and the one the code gives. Where the code shows an
+  element with an image or video file, open the file, a video's frame with ffmpeg: a blank, a placeholder or another
+  look is a finding. Only a `*(user)*` entry of the plan's `## Design Clashes` or a decision of the user's excuses a
+  difference. An `## Assumptions` line or a guess does not.
+
+  A screen's layout is a requirement without a spec too. Where plan.md's `## Design Frames` row gives a
+  `Layout` cell (what is pinned, what is centred, what stacks, which region takes the spare
+  height), a position the code writes as the frame's coordinate (`top = 214`) or as a
+  width-scaled constant (`214 / 375 * viewWidth`) is the easy half: it matches the frame at the
+  frame's width and breaks the relation at every other size. It is a finding that quotes the
+  row. A font size is not a position, and neither is a constant the code sets for a state (the
+  keyboard, a collapsed view). A screen the plan's `## Screen Reuse` section marks **extend**
+  keeps the way it already positions its views: a scaled constant there is not flagged.
+  **A new element does what its neighbour does.** For each picture, button, cell or row the diff adds beside one that
+  responds to a tap, follow the tap in the code: the handler, and the button or gesture area that covers the new
+  element. One that does nothing, or opens its neighbour's content, is a finding unless the plan says it does not
+  respond. Tests and screenshots rarely show it.
 - **Code → spec.** Behaviour nobody asked for. Not wrong by itself, but it must be visible and
   justified.
 - **Approach.** Where the code took a different route than the spec described, say whether the
@@ -33,8 +57,8 @@ Then two checks the author's words will not lead you to:
 **Quote the words for every finding.** A spec finding without the requirement it came from is
 an opinion; a claim finding quotes the claim.
 
-**Done when** every requirement, every claim and all six unwritten properties have a verdict:
-delivered, broken with the quote, or n/a with the reason.
+**Done when** every requirement, every element of `spec.yaml` the diff builds, every row's `Layout` cell, every claim and all six unwritten
+properties have a verdict: delivered, broken with the quote, or n/a with the reason.
 
 ## Handoff
 

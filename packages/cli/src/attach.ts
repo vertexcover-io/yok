@@ -29,7 +29,6 @@ const findRunToAttach = async (
     storage,
     name,
     id: runId,
-    env: process.env,
     cwd: process.cwd(),
   });
   return picked.ok ? findById(storage, picked.value.id) : picked;

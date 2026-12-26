@@ -231,6 +231,9 @@ export const ShaSchema = z
   .string()
   .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "Expected a full commit SHA");
 
+export const MergeMethodSchema = z.enum(["merge", "squash", "rebase"]);
+export type MergeMethod = z.infer<typeof MergeMethodSchema>;
+
 // What an artifact.updated event carries: an artifacts row of the run and the metadata that
 // replaces whatever the row held.
 export const ArtifactUpdateSchema = z.strictObject({
@@ -348,6 +351,12 @@ export const SubscriberRefSchema = z.union([
 ]);
 export const SubscriberRefsSchema = z.record(EventTypeSchema, z.array(SubscriberRefSchema));
 
+// With interaction off, the step that may ask the person one AskUserQuestion call now, and why.
+export const QuestionGateSchema = z.strictObject({
+  nodeRunId: NonEmptyStringSchema,
+  reason: NonEmptyStringSchema,
+});
+
 export const StateSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
@@ -384,6 +393,7 @@ export const StateSchema = z
     skips: z.array(NonEmptyStringSchema).optional(),
     // the files a run with interaction off approved with no one to review them
     autoApproved: z.array(ArtifactPathSchema).optional(),
+    questionAllowed: QuestionGateSchema.optional(),
     custom: JsonObjectSchema.optional(),
     eventHandlers: EventHandlerRefsSchema.default({}),
     subscribers: SubscriberRefsSchema.default({}),

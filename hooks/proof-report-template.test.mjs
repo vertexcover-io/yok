@@ -82,6 +82,7 @@ test("the design scaffold demonstrates every documented field of a frame, a bug,
   assert.deepEqual(Object.keys(d), ["round", "fidelity", "frames", "bugs", "polish", "approved"]);
   assert.deepEqual(Object.keys(d.frames[0]), [
     "frame",
+    "device",
     "screen",
     "status",
     "build",
@@ -90,12 +91,71 @@ test("the design scaffold demonstrates every documented field of a frame, a bug,
     "carried",
     "bugs",
   ]);
-  assert.deepEqual(Object.keys(d.frames[1]), ["frame", "screen", "status", "tried", "stopped"]);
-  assert.deepEqual(Object.keys(d.bugs[0]), ["id", "summary", "trigger", "hint", "frames", "covers"]);
+  assert.deepEqual(Object.keys(d.frames[1]), [
+    "frame",
+    "device",
+    "screen",
+    "status",
+    "tried",
+    "stopped",
+  ]);
+  assert.deepEqual(Object.keys(d.bugs[0]), ["id", "summary", "trigger", "hint", "frames", "covers", "devices"]);
+  assert.deepEqual(Object.keys(d.bugs[0].devices), ["seenOn", "mustHoldOn"]);
   assert.deepEqual(Object.keys(d.polish[0]), ["screen", "items"]);
-  assert.deepEqual(Object.keys(d.approved[0]), ["frame", "text", "approvedBy", "differences"]);
-  for (const key of ["f.pair", "f.frame", "f.screen", "f.bugs", "DESIGN.bugs", "f.stopped", "DESIGN.polish", "DESIGN.approved"])
+  assert.deepEqual(Object.keys(d.bugs[0].covers[0]), ["frame", "device", "differences"]);
+  assert.deepEqual(Object.keys(d.approved[0]), ["text", "approvedBy", "covers"]);
+  for (const key of ["f.pair", "f.frame", "f.device", "f.screen", "f.bugs", "DESIGN.bugs", "f.stopped", "DESIGN.polish", "DESIGN.approved"])
     assert.ok(TEMPLATE.includes(key), key);
+});
+
+// A bug fails the frame only on the devices whose reviews it covers: a title clipped on the small
+// phone does not fail the same frame on the tablet.
+test("a design bug marks only the frame-and-device entries its covers name", () => {
+  const source = TEMPLATE.match(/const frameBugs = ([\s\S]*?\]\)\]);\n/)?.[1];
+  assert.ok(source, "the template carries frameBugs");
+  const DESIGN = {
+    bugs: [{ id: "D1", frames: ["design/a.png"], covers: [{ frame: "design/a.png", device: "iPhone SE (3rd generation)", differences: ["d1"] }] }],
+  };
+  const frameBugs = new Function("DESIGN", `return (${source});`)(DESIGN);
+  assert.deepEqual(frameBugs({ frame: "design/a.png", device: "iPhone SE (3rd generation)" }), ["D1"]);
+  assert.deepEqual(frameBugs({ frame: "design/a.png", device: "iPad Air 13-inch (M3)" }), []);
+});
+
+// The motion list shows each transition with its mark, opens when one failed, and a skipped
+// recording says why.
+test("a recording's motion block marks each transition and says why one was skipped", () => {
+  const source = TEMPLATE.match(/function motionBlock\(r\) \{[\s\S]*?\n  \}\n/)?.[0];
+  assert.ok(source, "the template carries motionBlock");
+  const node = (tag) => ({
+    tag,
+    children: [],
+    text: "",
+    appendChild(child) {
+      this.children.push(child);
+    },
+  });
+  const el = (tag, _c, text) => Object.assign(node(tag), { text: text ?? "" });
+  const lengthOf = (secs) => `${Math.round(secs)} s`;
+  const motionBlock = new Function("el", "lengthOf", `${source} return motionBlock;`)(el, lengthOf);
+
+  const checked = motionBlock({
+    motion: {
+      transitions: [
+        { at: 4.2, from: "Home", to: "Mockup", result: "pass" },
+        { at: 9.8, from: "Mockup", to: "Result", result: "fail", saw: "the result appears at once" },
+      ],
+    },
+  });
+  const items = checked.children[1].children.map((li) => li.text);
+  assert.equal(checked.open, true);
+  assert.equal(checked.children[0].text, "Motion: 1 of 2 transitions not smooth");
+  assert.deepEqual(items, [
+    "✔ Home → Mockup (at 4 s)",
+    "✘ Mockup → Result (at 10 s): the result appears at once",
+  ]);
+  assert.equal(motionBlock({ motion: { skipped: "recorded through screenshots" } }).text,
+    "Motion not checked: recorded through screenshots");
+  assert.equal(motionBlock({}), null);
 });
 
 // Only a proof that says it holds is shown as one that does.
@@ -128,7 +188,12 @@ test("the scaffold demonstrates every documented field of a step, a check, a rec
     "browser",
     "video",
     "frames",
+    "motion",
   ]);
+  assert.deepEqual(
+    [...new Set(s.recordings[0].motion.transitions.flatMap((t) => Object.keys(t)))],
+    ["at", "from", "to", "result", "saw"],
+  );
   // a proof is a picture or a reading, never both, so the fields are spread over its proofs
   assert.deepEqual([...new Set(s.proofs.flatMap((p) => Object.keys(p)))].sort(), [
     "claim",

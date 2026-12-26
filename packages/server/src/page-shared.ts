@@ -37,15 +37,23 @@ export const fetchSignedIn = async (input: string, init?: RequestInit): Promise<
 export const checkSignedIn = (): Promise<unknown> =>
   fetchSignedIn("/api/me").catch(() => undefined);
 
-// The dashboard statuses a stop applies to: the agent is working, waiting on a person, or gone
-// while the run was still going.
-export const STOPPABLE_STATUSES: ReadonlySet<string> = new Set(["running", "blocked", "gone"]);
+// The dashboard statuses a stop applies to: the agent is starting, working, waiting on a person,
+// or gone while the run was still going.
+export const STOPPABLE_STATUSES: ReadonlySet<string> = new Set([
+  "starting",
+  "running",
+  "blocked",
+  "gone",
+]);
 
-// The agent is up in these, so the server refuses to delete the run until it is stopped.
-const isAgentUp = (status: string): boolean => status === "running" || status === "blocked";
+// The agent may be up in these, so the server refuses to delete the run until it is stopped.
+const isAgentUp = (status: string): boolean =>
+  status === "starting" || status === "running" || status === "blocked";
 
-export const stopQuestion = (name: string): string =>
-  `Stop run ${name}? Its agent session ends and the run is marked cancelled. Resume brings it back.`;
+export const stopQuestion = (name: string, status: string): string =>
+  status === "starting"
+    ? `Stop run ${name}? Only its agent window closes: the run is not cancelled and cannot be resumed. Delete removes it.`
+    : `Stop run ${name}? Its agent session ends and the run is marked cancelled. Resume brings it back.`;
 
 export const deleteQuestion = (name: string, status: string): string =>
   isAgentUp(status)
@@ -55,14 +63,24 @@ export const deleteQuestion = (name: string, status: string): string =>
 export const stopRunRequest = (id: string): Promise<Response> =>
   fetchSignedIn(`/api/runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
 
-// Stop refuses a run that finished since the page loaded; there is nothing left to stop then.
-const isNotLiveRefusal = async (res: Response): Promise<boolean> =>
-  res.status === 409 && (await readErrorMessage(res.clone())).includes("only a run still going");
+// Stop refuses a run that finished since the page loaded, and a starting run whose agent session
+// has not opened yet; there is nothing to stop in either, so the delete goes ahead. A running run
+// with no session recorded may still have an agent working, so that refusal stands for it.
+const nothingToStopFor = (status: string): readonly string[] =>
+  status === "starting"
+    ? ["only a run still going", "has not started its agent session yet; nothing to stop"]
+    : ["only a run still going"];
+
+const isNothingToStop = async (res: Response, status: string): Promise<boolean> => {
+  if (res.status !== 409) return false;
+  const message = await readErrorMessage(res.clone());
+  return nothingToStopFor(status).some((refusal) => message.includes(refusal));
+};
 
 export const deleteRunRequest = async (id: string, status: string): Promise<Response> => {
   if (isAgentUp(status)) {
     const stopped = await stopRunRequest(id);
-    if (!stopped.ok && !(await isNotLiveRefusal(stopped))) return stopped;
+    if (!stopped.ok && !(await isNothingToStop(stopped, status))) return stopped;
   }
   return fetchSignedIn(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" });
 };

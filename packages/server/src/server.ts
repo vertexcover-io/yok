@@ -14,9 +14,17 @@ import {
   workflowChecks,
   yokTerminalHost,
 } from "@yok/core";
-import type { Check, IAgentProvider, ILogger, IStorage, ITerminalHost, Result } from "@yok/sdk";
+import type {
+  Check,
+  IAgentProvider,
+  ILogger,
+  IStorage,
+  ITerminalHost,
+  McpServers,
+  Result,
+} from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
-import { openSessionStore, openStorage, VERSION } from "@yok/sdk/internal";
+import { openSessionStore, openStorage, processEnv, VERSION } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
 import prettyFactory from "pino-pretty";
@@ -45,6 +53,8 @@ export type CheckCheckout = (
     config?: string;
     plan?: WorkflowPlan;
     env?: Result<Record<string, string>>;
+    // a run being relaunched: the doctor checks its saved settings in place of the files'
+    run?: Readonly<{ mcpServers?: McpServers }>;
   }>,
 ) => Promise<Readonly<{ env: Result<Record<string, string>>; report: DoctorReport }>>;
 
@@ -73,10 +83,10 @@ export const openPullRequestHost = (
 };
 
 export const defaultRuntime = (log: ILogger = noopLogger): Runtime => {
-  const host = yokTerminalHost(process.env, log);
+  const host = yokTerminalHost(log);
   return {
     host,
-    providerFor: (agent) => agentProvider({ agent, host, env: process.env, log }),
+    providerFor: (agent) => agentProvider({ agent, host, log }),
     checkCheckout,
   };
 };
@@ -90,7 +100,7 @@ export const runtimeChecks = (agent: WorkflowAgent): readonly Check[] => {
 // env checks fall back to process.env, which is the server's.
 export const checkCheckoutWith = async (
   runtime: readonly Check[],
-  { cwd, config, plan, ...given }: Parameters<CheckCheckout>[0],
+  { cwd, config, plan, run, ...given }: Parameters<CheckCheckout>[0],
 ): ReturnType<CheckCheckout> => {
   const agent = plan?.agent ?? "claude";
   const env = given.env ?? (await loadStartEnv(config ?? null, cwd, plan ?? { env: {}, agent }));
@@ -98,7 +108,7 @@ export const checkCheckoutWith = async (
   const report = await runDoctor({
     cwd,
     config,
-    extraChecks: [...runtime, ...declared, ...builtInChecks(plan, env)],
+    extraChecks: [...runtime, ...declared, ...builtInChecks(plan, env, run)],
   });
   return { env, report };
 };
@@ -187,7 +197,7 @@ export const startServer = async ({
   port?: number;
 }): Promise<Readonly<{ stop: () => Promise<void> }>> => {
   const isTTY = process.stdout.isTTY === true;
-  const level = resolveLevel(process.env);
+  const level = resolveLevel();
   const log = createLogger(
     { service: "yok-server" },
     isTTY
@@ -272,7 +282,7 @@ export const startServer = async ({
     domain,
     gated,
     now: () => new Date(),
-    openInEditor: (target) => openInEditor({ ...target, env: process.env }),
+    openInEditor: (target) => openInEditor({ ...target, env: processEnv() }),
   });
   server.reload({ fetch: root.fetch, websocket });
   await writeFile(portPath(home), String(boundPort));

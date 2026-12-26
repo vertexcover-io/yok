@@ -2,6 +2,7 @@
 import { homedir } from "node:os";
 import { dirname, join, matchesGlob, resolve } from "node:path";
 import {
+  type AgentType,
   type Event,
   type HookDeps,
   type PreToolUseHandler,
@@ -18,8 +19,11 @@ import * as z from "zod";
 import BASH_ANTIPATTERNS from "../../vendor/bash-antipatterns.sh" with { type: "text" };
 import { orchestrateLine } from "../runs.ts";
 import {
+  allowQuestionOffer,
+  canOpenQuestionGate,
   findSessionRun,
   findSessionState,
+  isTriggerRun,
   noAnswerBetweenNodesMessage,
   noAnswerMessage,
   noAnswerSubagentMessage,
@@ -95,8 +99,8 @@ const folderRefusal = (call: ToolCall, base: PathBase): Refusal | undefined => {
 // Refuses a call that writes, moves or deletes yok's database.
 export const recordGuard: PreToolUseHandler = {
   name: "record-guard",
-  run: async (use, deps) => {
-    const base = { cwd: use.cwd, home: homedir(), yokHome: yokHome(deps.env) };
+  run: async (use) => {
+    const base = { cwd: use.cwd, home: homedir(), yokHome: yokHome() };
     const refusal = fileRefusal(use.call, base) ?? folderRefusal(use.call, base);
     return refusal === undefined ? ALLOW : { kind: "deny", ...refusal };
   },
@@ -156,15 +160,29 @@ export const bashAntipatterns: PreToolUseHandler = {
   },
 };
 
+// A question reaches the person when interaction is on, or when allow-question opened the gate for
+// the running agent step. A subagent has no step of its own, so its question never uses the gate.
+// Neither hook closes the gate: they run at the same time, so the answer or the step's end does.
+export const isQuestionAllowed = (
+  state: State,
+  use: Readonly<{ agent: AgentType; subagent: boolean }>,
+): boolean => {
+  if (readPolicies(state.policies).interaction) return true;
+  if (use.subagent || !canOpenQuestionGate(use.agent)) return false;
+  if (state.questionAllowed === undefined) return false;
+  const leaf = findRunningLeaf(state.nodeRuns);
+  return leaf?.run.nodeType === "agent" && leaf.run.nodeRunId === state.questionAllowed.nodeRunId;
+};
+
 // Records the questions an agent puts to the person, so the notifier can post them.
 export const questionNotice: PreToolUseHandler = {
   name: "question-notice",
-  run: async ({ agent, sessionId, toolUseId, call }, deps) => {
+  run: async ({ agent, sessionId, toolUseId, call, subagent }, deps) => {
     // a question whose input could not be read has nothing to post
     if (call.kind !== "question" || call.questions.length === 0) return ALLOW;
     // question-guard refuses it, so it is never asked and must not mark the run as waiting
     const found = await findSessionState({ agent, sessionId }, deps);
-    if (found !== undefined && !readPolicies(found.state.policies).interaction) return ALLOW;
+    if (found !== undefined && !isQuestionAllowed(found.state, { agent, subagent })) return ALLOW;
     const payload = {
       agent,
       sessionId,
@@ -204,7 +222,7 @@ export const questionGuard: PreToolUseHandler = {
   run: async (use, deps) => {
     if (use.call.kind !== "question") return ALLOW;
     const found = await findSessionState(use, deps);
-    if (found === undefined || readPolicies(found.state.policies).interaction) return ALLOW;
+    if (found === undefined || isQuestionAllowed(found.state, use)) return ALLOW;
     const events = await deps.storage.runs.readEvents(found.run.id);
     if (!use.subagent && isLearnOfferQuestion(found.state, events)) {
       const payload = { policy: "interaction", effect: LEARN_OFFER_ASKED };
@@ -227,7 +245,8 @@ export const questionGuard: PreToolUseHandler = {
       return { kind: "deny", message: noAnswerBetweenNodesMessage(next) };
     }
     const done = orchestrateLine({ verb: "done", run: found.run, nodeRunId: node.run.nodeRunId });
-    return { kind: "deny", message: noAnswerMessage(done) };
+    const offer = allowQuestionOffer(found.run, use.agent, await isTriggerRun(found.run, deps));
+    return { kind: "deny", message: noAnswerMessage(done, offer) };
   },
 };
 
