@@ -333,6 +333,46 @@ describe("importFiles", () => {
     expect([state?.status, state?.blockers]).toEqual(["blocked", [blocker]]);
   });
 
+  test("SC310: an old run folder whose state.json has a step waiting for approval imports with an approval blocker for it", async () => {
+    const home = tempDir("yok-import-home-");
+    const checkout = checkoutAt("yok-import-app-");
+    const run = oldRun("r-1", "fix-login", checkout);
+    writeRegistry(home, [run]);
+    const written = await writeRunFolder({ run, events: [oldEvent("r-1", 1)] });
+    const since = "2026-02-01T00:05:00.000Z";
+    const { blockers: _, ...old } = written;
+    writeJson(join(runDirOf(checkout, "fix-login"), "state.json"), {
+      ...old,
+      nodeRuns: {
+        design: {
+          nodeRunId: "nr-design",
+          nodeType: "agent",
+          status: "running",
+          startedAt: since,
+          completedAt: null,
+          artifacts: [],
+          awaitingApproval: "artifacts/design.md",
+        },
+      },
+    });
+    const storage = memoryStorage();
+
+    await importFiles(storage, home);
+
+    const state = await storage.runs.readState("r-1");
+    expect([state?.status, state?.blockers]).toEqual([
+      "blocked",
+      [
+        {
+          reason: "approval",
+          node: "design",
+          since,
+          details: { nodeRunId: "nr-design", file: "artifacts/design.md" },
+        },
+      ],
+    ]);
+  });
+
   test("SC707: run r-2 whose .yok/old-task folder is gone is left out and named, and registry.json is still marked imported", async () => {
     const home = tempDir("yok-import-home-");
     const checkout = checkoutAt("yok-import-app-");

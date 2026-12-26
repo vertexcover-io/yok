@@ -474,15 +474,65 @@ export type SubscriberRef = z.infer<typeof SubscriberRefSchema>;
 export type SubscriberRefs = z.infer<typeof SubscriberRefsSchema>;
 export type State = z.infer<typeof StateSchema>;
 
-// A state stored before blockers became a list holds its one blocker under `blocker`.
-const withBlockerList = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null || !("blocker" in raw)) return raw;
-  const { blocker, ...rest } = raw;
-  return { ...rest, blockers: blocker === undefined ? [] : [blocker] };
+type RawObject = Record<string, unknown>;
+const isRawObject = (value: unknown): value is RawObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const withoutAwaitedFiles = (nodeRuns: unknown): unknown => {
+  if (!isRawObject(nodeRuns)) return nodeRuns;
+  return Object.fromEntries(
+    Object.entries(nodeRuns).map(([id, run]) => {
+      if (!isRawObject(run)) return [id, run];
+      const { awaitingApproval: _, nodes, ...rest } = run;
+      return [id, nodes === undefined ? rest : { ...rest, nodes: withoutAwaitedFiles(nodes) }];
+    }),
+  );
+};
+
+// One approval blocker per step run still running with an awaited file, nested steps included.
+const awaitedApprovals = (
+  nodeRuns: unknown,
+  parents: readonly string[],
+  runStartedAt: unknown,
+): readonly RawObject[] => {
+  if (!isRawObject(nodeRuns)) return [];
+  return Object.entries(nodeRuns).flatMap(([id, run]) => {
+    if (!isRawObject(run)) return [];
+    const path = [...parents, id];
+    const waits = run.status === "running" && typeof run.awaitingApproval === "string";
+    const own = waits
+      ? [
+          {
+            reason: "approval",
+            node: path.join("."),
+            since: typeof run.startedAt === "string" ? run.startedAt : runStartedAt,
+            details: { nodeRunId: run.nodeRunId, file: run.awaitingApproval },
+          },
+        ]
+      : [];
+    return [...own, ...awaitedApprovals(run.nodes, path, runStartedAt)];
+  });
+};
+
+// Older yoks stored a state in other shapes: until blockers became a list, its one blocker under
+// `blocker`; from v0.0.10 to v0.0.22, a step waiting for approval as `awaitingApproval` on its
+// node run, with the run still running. Both become entries of blockers, approvals first.
+const fromOlderYok = (raw: unknown): unknown => {
+  if (!isRawObject(raw)) return raw;
+  const { blocker, ...state } = raw;
+  const live = state.status === "running" || state.status === "blocked";
+  const approvals = live ? awaitedApprovals(state.nodeRuns, [], state.startedAt) : [];
+  const blockers = [
+    ...approvals,
+    ...(blocker === undefined ? [] : [blocker]),
+    ...(Array.isArray(state.blockers) ? state.blockers : []),
+  ];
+  const status = approvals.length > 0 ? "blocked" : state.status;
+  return { ...state, status, blockers, nodeRuns: withoutAwaitedFiles(state.nodeRuns) };
 };
 
 // Every read of a state saved as JSON: the runs table, or an old run folder's state.json.
-export const parseStoredState = (raw: unknown): State => StateSchema.parse(withBlockerList(raw));
+export const parseStoredState = (raw: unknown): State => StateSchema.parse(fromOlderYok(raw));
 export type Event = z.infer<typeof EventSchema>;
 
 export type Result<T, E = string> =

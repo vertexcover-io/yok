@@ -834,6 +834,89 @@ describe("runs, events and projects", () => {
     expect(blocked).not.toHaveProperty("blocker");
     expect((await storage.runs.readState("r-2"))?.blockers).toEqual([]);
   });
+
+  test("SC310: a state stored by yok v0.0.10 to v0.0.22 with a step waiting for approval reads back with an approval blocker per waiting step, nested ones too, and an ended run keeps none", async () => {
+    storage = memoryStorage();
+    await storage.projects.add("repo", PROJECT);
+    const ASKED = "2026-11-19T10:05:00.000Z";
+    const waiting = (nodeRunId: string, file: string) => ({
+      nodeRunId,
+      nodeType: "agent",
+      status: "running",
+      startedAt: ASKED,
+      completedAt: null,
+      artifacts: [],
+      awaitingApproval: file,
+    });
+    const question: Blocker = {
+      reason: "question",
+      node: "design",
+      since: AT,
+      details: { questions: [{ question: "Ship it?", options: ["Yes", "No"] }] },
+    };
+    const loop = {
+      ...waiting("nr-fix", "unused"),
+      nodeType: "loop",
+      nodes: { plan: waiting("nr-plan", "artifacts/plan.md") },
+    };
+    const { awaitingApproval: _, ...loopFields } = loop;
+    const { blockers: __, ...old } = state("r-0", "old");
+    const stored = [
+      ["r-1", { ...old, nodeRuns: { design: waiting("nr-design", "artifacts/design.md") } }],
+      ["r-2", { ...old, nodeRuns: { fix: loopFields } }],
+      [
+        "r-3",
+        {
+          ...old,
+          status: "blocked",
+          blocker: question,
+          nodeRuns: { design: waiting("nr-design", "artifacts/design.md") },
+        },
+      ],
+      [
+        "r-4",
+        {
+          ...old,
+          status: "completed",
+          completedAt: ASKED,
+          nodeRuns: {
+            design: { ...waiting("nr-design", "artifacts/design.md"), status: "completed" },
+          },
+        },
+      ],
+    ] as const;
+    for (const [id, raw] of stored) {
+      await storage.runs.addRun(draft(id));
+      // The old shape is not a State; the column takes the JSON as it is.
+      await storage.runs.initRun(id, id, { ...raw, runId: id, runName: id } as unknown as State);
+    }
+    const approval = (node: string, nodeRunId: string, file: string): Blocker => ({
+      reason: "approval",
+      node,
+      since: ASKED,
+      details: { nodeRunId, file },
+    });
+
+    const design = await storage.runs.readState("r-1");
+    expect([design?.status, design?.blockers]).toEqual([
+      "blocked",
+      [approval("design", "nr-design", "artifacts/design.md")],
+    ]);
+    expect(design?.nodeRuns.design).not.toHaveProperty("awaitingApproval");
+    const nested = await storage.runs.readState("r-2");
+    expect([nested?.status, nested?.blockers]).toEqual([
+      "blocked",
+      [approval("fix.plan", "nr-plan", "artifacts/plan.md")],
+    ]);
+    expect(nested?.nodeRuns.fix?.nodes?.plan).not.toHaveProperty("awaitingApproval");
+    expect((await storage.runs.readState("r-3"))?.blockers).toEqual([
+      approval("design", "nr-design", "artifacts/design.md"),
+      question,
+    ]);
+    const ended = await storage.runs.readState("r-4");
+    expect([ended?.status, ended?.blockers]).toEqual(["completed", []]);
+    expect(ended?.nodeRuns.design).not.toHaveProperty("awaitingApproval");
+  });
 });
 
 const ANCHOR = { quote: "After saving a batch", before: "b", after: "a" };
