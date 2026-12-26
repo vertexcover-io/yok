@@ -130,8 +130,8 @@ A tier is a nickname for a model. Steps ask for a nickname, so you change a mode
 
 | Tier | Claude | Codex |
 |---|---|---|
-| `fast` | `claude-sonnet-5-5` | `gpt-6-luna` |
-| `deep` (the default) | `claude-opus-5-5`, high effort | `gpt-6-sol`, high effort |
+| `fast` | `claude-sonnet-5-6` | `gpt-6-luna` |
+| `deep` (the default) | `claude-opus-5-6`, high effort | `gpt-6.2-sol`, high effort |
 
 ```yaml
 agents:

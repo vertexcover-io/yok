@@ -23,7 +23,7 @@ Read this when you are Claude Code. It names the tools that SKILL.md describes b
   - If the reply names a `tier`, print the run's tier models with
     `yok orchestrate get tiers.models --run NAME` and look the tier up there.
     Set `model` to the family in its model id (one of `opus`, `sonnet`, `haiku`, `fable`;
-    `claude-opus-5-5` means `opus`). Set `effort` to the tier's `effort` when it has one.
+    `claude-opus-5-6` means `opus`). Set `effort` to the tier's `effort` when it has one.
   - Brief it to send its questions and approval requests with `SendMessage` to `main`. Those
     reach you between your own tool calls, even while you work on an inline node; a message sent
     to a name waits until your turn ends. Answer each as it comes.

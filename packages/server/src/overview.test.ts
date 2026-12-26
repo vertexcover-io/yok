@@ -416,7 +416,7 @@ const planningRunning = {
     agentState: {
       agent: "claude",
       tier: "high",
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       sessionId: null,
       tokens: null,
     },
@@ -424,7 +424,7 @@ const planningRunning = {
 };
 
 describe("summarizeRun on a blocked run", () => {
-  const onPlanning = { agent: "claude", tier: "high", model: "claude-opus-5-5" };
+  const onPlanning = { agent: "claude", tier: "high", model: "claude-opus-5-6" };
   test("SC111: a blocked state with a question on planning reads blocked with that blocker and planning's agent, tier and model, and the same state running reads running with no blocker", () => {
     const blocked = stateOf({ status: "blocked", blocker: question, nodeRuns: planningRunning });
     const running = stateOf({ nodeRuns: planningRunning });
@@ -700,7 +700,7 @@ describe("listSteps agents", () => {
     const runs = {
       design: nodeRun("completed", {
         nodeType: "agent",
-        agentState: agentState("deep", "claude-opus-5-5"),
+        agentState: agentState("deep", "claude-opus-5-6"),
       }),
       "qa-loop": nodeRun("running", {
         nodeType: "loop",
@@ -714,7 +714,7 @@ describe("listSteps agents", () => {
 
     const [design, loop, baseline] = listSteps(workflow.nodes, runs);
 
-    expect(design).toMatchObject({ agent: "claude", tier: "deep", model: "claude-opus-5-5" });
+    expect(design).toMatchObject({ agent: "claude", tier: "deep", model: "claude-opus-5-6" });
     expect(loop?.children[0]).toMatchObject({ agent: "claude", tier: "fast", model: null });
     expect(baseline).toMatchObject({ agent: null, tier: null, model: null });
   });
