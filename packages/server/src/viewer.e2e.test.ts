@@ -6097,8 +6097,12 @@ describe("posting on the PR tab in a browser", () => {
     tab: "description" | "code" = "code",
   ): Promise<void> => {
     await page.goto(`${origin}/runs/${runId}`);
+    // the threads read redraws every diff, which would drop a line selection made before it lands
+    const threads = page.waitForResponse((res) => res.url().endsWith("/threads"));
     await page.locator("#tabPr").click();
     await page.locator(`.pr-tab[data-tab="${tab}"]`).click();
+    await threads;
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   };
 
   const aTs = () =>
