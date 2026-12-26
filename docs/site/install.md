@@ -24,7 +24,7 @@ Some workflows need more: `task` also needs [tools that test your app](./verific
 
 ## 1. Install the tools
 
-You need Node.js first. Then:
+You need [Node.js](https://nodejs.org/en/download) first, and on macOS [Homebrew](https://brew.sh). Then:
 
 ::: code-group
 
@@ -34,7 +34,7 @@ npm i -g @anthropic-ai/claude-code
 ```
 
 ```sh [Ubuntu 24.04+]
-sudo apt install git tmux jq curl
+sudo apt install git tmux jq curl unzip
 curl -fsSL https://bun.sh/install | bash
 npm i -g @anthropic-ai/claude-code
 ```

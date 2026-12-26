@@ -1,113 +1,160 @@
 <h1 align="center">yok</h1>
 
 <p align="center">
-  <strong>Build software factories for your team.</strong><br>
-  yok is an AI workflow builder. Turn each kind of work your team does into a line of steps,<br>
-  and run it with Claude Code or Codex on your own machines.
+  <strong>Software factories for high-performance teams</strong>
+</p>
+
+<p align="center">
+  yok is an AI workflow builder. Turn every kind of work your team does into a line of stages,<br>
+  and run it with the coding agent you already have, on your own machines.
 </p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@vertexcover/yok"><img src="https://img.shields.io/npm/v/@vertexcover/yok" alt="npm version"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="Platform: macOS and Linux">
-  <img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
 <p align="center">
-  <a href="https://yok.vertexcover.io"><b>Read the docs</b></a> &nbsp;·&nbsp;
-  <a href="./docs/site/install.md">Install</a> &nbsp;·&nbsp;
-  <a href="./docs/site/first-task.md">First task</a> &nbsp;·&nbsp;
-  <a href="./docs/site/create-a-workflow.md">Create a workflow</a> &nbsp;·&nbsp;
-  <a href="./docs/site/commands.md">Commands</a>
+  <a href="https://yok.vertexcover.io"><b>Docs</b></a> &nbsp;·&nbsp;
+  <a href="#quickstart">Quickstart</a> &nbsp;·&nbsp;
+  <a href="#build-the-line">Build the line</a> &nbsp;·&nbsp;
+  <a href="#run-it-as-a-team">Run it as a team</a>
 </p>
 
-```
- build a feature     design → plan → build → review → prove it works → pull request
- make a small fix    build → review → pull request
- fix a pull request  read comments → plan → build → review → reply
- cover old code      find cases → write scenarios → write tests → review
- your own            any steps you like
-```
+![The yok dashboard: one run is waiting for an answer, two are working, three have finished and one has failed](./docs/site/public/screenshots/dashboard.png)
 
-![The yok dashboard, with runs from several workflows](./docs/site/public/screenshots/dashboard.png)
+yok is a command-line tool, and its workflows are YAML files you can change or write yourself. It does not write code itself: it runs Claude Code, and gives it one step at a time. Your own workflows can also use Codex or Pi.
 
-## Why yok
+## One factory, many lines
 
-Coding agents are fast, and careless when left alone. They skip the design, forget the tests, and say "done" with no proof. So everyone on the team watches every step, each in their own way.
+A line is a workflow: the stages one kind of work goes through. Start with the lines yok ships. Change them, or build your own.
 
-With yok, your way of working is written down in your repository, and code enforces it. The agent does the work; it does not choose what comes next.
+![Six workflows, each drawn as a line of stages. Build a feature: ticket, design, plan, build, review, QA, pull request. Ship a small change: ticket, build, review, pull request. Clear review comments: triage, design, plan, fix, review, QA, reply. Protect what works: flow, scenarios, tests, review, pull request. Write an agent skill: idea, write, audit, skill. Your own line: any stages you like](./docs/site/public/screenshots/workflow-lines.png)
 
-- **It cannot skip the review.** Every step is checked before the next one starts.
-- **You decide early, when it is cheap.** Comment on the design and plan in your browser, before any code exists.
-- **It shows its work.** The full pipeline films your app working and puts the videos in a proof report.
-- **It keeps going.** When Claude hits a usage limit, yok waits and carries on.
-- **It learns.** Correct the agent once, and yok can save that as a rule for every later run.
-- **It works for a team.** Put it on a server, and start runs from your terminal, Slack, a pull request or a schedule.
-- **Your files stay yours.** Each run has its own copy of the code, so many can run side by side.
+- `yok run task` builds a feature
+- `yok run quick` ships a small change
+- `yok run pr-fix` clears the comments on a pull request
+- `yok run regression` adds tests that protect what works
+- `yok run skill` writes an agent skill
+
+↺ fixes what it finds and checks again, a few times at most. Your own line [does not have to be about code](https://yok.vertexcover.io/any-repeatable-work).
 
 ## Quickstart
 
-You need macOS or Linux, Claude Code, Node.js, git, tmux 3.3+, Bun, jq and curl. [Install](./docs/site/install.md) has the commands. To open pull requests, [connect GitHub or Bitbucket](./docs/site/git-providers.md).
+**1. Get ready.** You need macOS or Linux, and a git repository on GitHub or Bitbucket.
+
+- Install Claude Code, Node.js, git, tmux 3.3+, Bun, jq and curl: [the commands](https://yok.vertexcover.io/install).
+- Sign in to Claude Code: run `claude` once.
+- Let yok open pull requests: install the [GitHub CLI](https://cli.github.com) and run `gh auth login`, or [connect Bitbucket](https://yok.vertexcover.io/git-providers#bitbucket).
+
+**2. Install yok.**
 
 ```bash
 npm i -g @vertexcover/yok
 yok plugin install
-
-cd my-project
-yok init                  # once per project; an agent sets it up with you
-yok run quick --prompt "Rename the Save button on the settings page to Save changes"
 ```
 
-The agent runs on your machine, as you. See [what each agent is allowed to do](./docs/site/coding-agents.md).
+**3. Set up your project,** once. An agent asks you a few questions, tries your test commands, and commits a config file.
 
-## Pick a workflow
+```bash
+cd my-project
+yok init
+```
 
-| Workflow | Use it when |
-|---|---|
-| `quick` | you could describe the change in two sentences |
-| `task` | the change needs decisions, or must be proven in the running app |
-| `pr-fix` | an open pull request has comments or conflicts to fix |
-| `regression` | the code works, and you want tests that keep it so |
-| `skill` | you want to write or edit an agent skill |
+**4. Run it,** with a small, real change from your own project:
 
-Or [write your own](./docs/site/create-a-workflow.md). A workflow is a YAML file:
+```bash
+yok run quick --prompt "Rename the Save button to Save changes"
+```
+
+yok opens the agent in your terminal and the run's page in your browser. When it is done, you have a pull request.
+
+> [!NOTE]
+> The agent runs on your machine, as you. [What a run can touch](https://yok.vertexcover.io/what-a-run-can-touch).
+
+## Build the line
+
+A workflow is a YAML file of steps, called nodes. Most nodes are stages: written instructions the agent follows. One stage's output feeds the next.
 
 ```yaml
+# my-flow.yaml
+name: my-flow
+inputs:
+  prompt: { type: string, required: true }
 nodes:
+  - id: create-workspace
+    type: agent
+    stage: create-workspace
+    input:
+      request: "{{ inputs.prompt }}"
   - id: implement
-    type: agent            # the agent does this one
+    type: agent
     stage: implement
     input:
+      workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ inputs.prompt }}"
-
-  - id: check
-    type: exec             # a plain script does this one, once implement has ended
-    runtime: sh
-    script: ./scripts/check.sh
-    input: {}
 ```
+
+Save it in the folder that `workflowPath` names in `orchestrate.config.yaml`. Then:
+
+```bash
+yok verify my-flow
+yok run my-flow --prompt "…"
+```
+
+This one stops once the change is made. Add the stages `git-commit` and `visual-pr` to end with a pull request.
+
+- **Use the stages yok ships,** or turn any skill into your own.
+- **Loop** until the work passes or a limit is reached, **switch** on a result, or run your own **script**.
+- **Pick the model** for each stage: a strong one to design, a cheaper one for simple jobs.
+
+[Create a workflow](https://yok.vertexcover.io/create-a-workflow) · [Recipes to copy](https://yok.vertexcover.io/workflow-recipes)
+
+## The harness runs it
+
+The harness is the code around the model. The model does the work. The harness decides what comes next, so a long run doesn't lose its way.
+
+![A finished run that fixed two bugs in yok: each step with its time and model, and the documents the run wrote](./docs/site/public/screenshots/run-workflow.png)
+
+- **A stage has a contract:** what it must hand in, and the checks it has to pass.
+- **Every step is on record.** Every start, finish and rejection is in the run's event log.
+- **It waits out Claude's usage limits,** then carries on.
+- **You step in where it counts.** On a feature, you approve the design and the plan near the start. Then you can walk away.
+
+**Comment on what the agent writes, and approve it.** It answers and changes the document.
+
+![A document on the run's page, with a comment from a person and the agent's reply](./docs/site/public/screenshots/run-artifacts.png)
+
+**Get proof that it works.** In `task` and `pr-fix`, the QA stage uses your app like a person would, films it, and says what it could not check.
+
+![A proof report: ten checks passed and one could not be verified. One check is open, with its steps, a video and screenshots](./docs/site/public/screenshots/proof.png)
+
+## Run it as a team
+
+Put yok on a server, and everyone works from the same factory floor.
+
+- **Start work from anywhere:** the terminal, Slack, a GitHub pull request comment, or a schedule.
+- **See every run in one place,** live, with who started it and what needs a person.
+- **Keep it yours.** Your server, your agent accounts, your workflows in your repo.
+
+[yok for teams](https://yok.vertexcover.io/teams)
 
 ## Documentation
 
-The full guide is at **[yok.vertexcover.io](https://yok.vertexcover.io)**, with search. The same pages, here on GitHub:
-
-| | |
-|---|---|
-| **Get started** | [Why yok](./docs/site/why-yok.md) · [How yok works](./docs/site/how-yok-works.md) · [Install](./docs/site/install.md) · [Set up a project](./docs/site/set-up-a-project.md) · [Run your first task](./docs/site/first-task.md) |
-| **Work with runs** | [Start a run](./docs/site/start-a-run.md) · [Follow your runs](./docs/site/follow-your-runs.md) · [Comment and approve](./docs/site/comment-and-approve.md) · [Verification](./docs/site/verification.md) · [Ask for changes](./docs/site/ask-for-changes.md) · [Get a run going again](./docs/site/get-a-run-going-again.md) · [Schedules](./docs/site/schedules.md) |
-| **Run yok as a team** | [yok for teams](./docs/site/teams.md) · [Set up a server](./docs/site/shared-server.md) · [Runs from Slack](./docs/site/runs-from-slack.md) |
-| **Build workflows** | [Create a workflow](./docs/site/create-a-workflow.md) · [Any repeatable work](./docs/site/any-repeatable-work.md) · [Workflow recipes](./docs/site/workflow-recipes.md) · [Add your own stage](./docs/site/add-a-stage.md) · [Extend a stage](./docs/site/extend.md) |
-| **Customize** | [Ways to customize](./docs/site/customize.md) · [Project rules and learnings](./docs/site/project-rules.md) · [System prompt and MCP](./docs/site/agent-settings.md) · [Connect your own tools](./docs/site/subscribers.md) |
-| **Integrations** | [Coding agents](./docs/site/coding-agents.md) · [Git providers](./docs/site/git-providers.md) · [Issue trackers](./docs/site/issue-trackers.md) · [Team chat](./docs/site/team-chat.md) · [Design tools](./docs/site/design-tools.md) |
-| **Inside a run** | [Life of a run](./docs/site/life-of-a-run.md) · [What counts as done](./docs/site/what-counts-as-done.md) · [The run's record](./docs/site/run-record.md) · [Models and memory](./docs/site/models-and-memory.md) · [What a run can touch](./docs/site/what-a-run-can-touch.md) |
-| **Reference** | [Config file](./docs/site/config-file.md) · [Workflow file](./docs/site/workflow-file.md) · [Commands](./docs/site/commands.md) · [Skills](./docs/site/skills.md) · [Troubleshooting](./docs/site/troubleshooting.md) |
+Everything is at **[yok.vertexcover.io](https://yok.vertexcover.io)**. Start with [How yok works](https://yok.vertexcover.io/how-yok-works), then [Run your first task](https://yok.vertexcover.io/first-task).
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](./CONTRIBUTING.md) covers the setup and the checks, and the [Contribute pages](./docs/site/contribute/code-map.md) explains how yok is built.
+Bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](./CONTRIBUTING.md).
 
-## Thanks
+## Inspired by
 
-yok's skills learned a lot from [obra/superpowers](https://github.com/obra/superpowers), [coelhoxyz/claude-code-global-config](https://github.com/coelhoxyz/claude-code-global-config), [abhishekray07/claude-md-templates](https://github.com/abhishekray07/claude-md-templates) and [citypaul/.dotfiles](https://github.com/citypaul/.dotfiles).
+- **[Superpowers](https://github.com/obra/superpowers):** working methods, such as test-driven development, written as skills an agent follows
+- **[Archon](https://github.com/coleam00/Archon):** a harness builder, not one harness: you describe the work in a workflow file
+- **[AWS AI-DLC](https://github.com/awslabs/aidlc-workflows):** the agent does one step, then asks code what comes next
+- **[HumanLayer](https://github.com/humanlayer/skills):** pull requests that are easy to review; yok's `visual-pr` skill is adapted from theirs
+- **[Harness Engineering](https://github.com/vertexcover-io/harness-engineering):** our own first version, and what we learned from it
 
 ## License
 
