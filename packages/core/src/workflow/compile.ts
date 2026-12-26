@@ -683,7 +683,11 @@ const listUnguardedReads = ({
       text: `${read.iteration ? "iteration.nodes" : "nodes"}.${read.ids.join(".nodes.")}.${read.field}`,
     }));
 
-const explainSkip = (plan: WorkflowPlan, path: string): string | undefined => {
+const explainSkip = (
+  plan: WorkflowPlan,
+  path: string,
+  skipped: readonly string[],
+): string | undefined => {
   const located = listLocated(plan.nodes);
   const target = located.find((entry) => entry.path === path);
   if (target === undefined) {
@@ -695,7 +699,10 @@ const explainSkip = (plan: WorkflowPlan, path: string): string | undefined => {
   if (locked !== undefined) {
     return `${locked.path} is skippable: false, so ${path} cannot be skipped`;
   }
-  const outside = located.filter((entry) => !isInside(entry.path));
+  // Nodes inside any path of the request never run, so their reads and needs do not count.
+  const willRun = (entry: Located) =>
+    !skipped.some((p) => entry.path === p || entry.path.startsWith(`${p}.`));
+  const outside = located.filter(willRun);
   const reader = outside
     .flatMap((entry) => listUnguardedReads(entry).map((read) => ({ ...read, by: entry.path })))
     .find((read) => isInside(read.target));
@@ -720,7 +727,7 @@ const explainSkip = (plan: WorkflowPlan, path: string): string | undefined => {
 
 // The first reason one of `paths` cannot be skipped in this plan; undefined when all can.
 export const checkSkips = (plan: WorkflowPlan, paths: readonly string[]): string | undefined =>
-  paths.map((path) => explainSkip(plan, path)).find((why) => why !== undefined);
+  paths.map((path) => explainSkip(plan, path, paths)).find((why) => why !== undefined);
 
 // A broken checkout config is the doctor's to report, so compile goes on without it; a config
 // file the caller named must load.

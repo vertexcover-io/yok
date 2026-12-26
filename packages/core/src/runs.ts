@@ -819,7 +819,7 @@ export const addSkip = async (
   if (early !== undefined) return { ok: false, error: early };
   const plan = await loadRunPlan(run, state);
   if (!plan.ok) return plan;
-  const refused = checkSkips(plan.value, [path]);
+  const refused = checkSkips(plan.value, [...(state.skips ?? []), path]);
   if (refused !== undefined) return { ok: false, error: refused };
   const event = { type: "workflow.skip.added", source: "orchestrate", payload: { path } };
   const appended = await appendRunEventIf(

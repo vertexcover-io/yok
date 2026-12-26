@@ -1388,6 +1388,23 @@ ${execNode("fixer", ', when: "{{ iteration.index > 1 }}"').replaceAll(/^ {2}/gm,
 
     expect(skipped).toEqual({ ok: true, value: { skips: ["l.fixer"] } });
   });
+
+  test("SC4: a skip of a is accepted once its only reader b is already skipped, and refused while b still runs", async () => {
+    const reader = `  - { id: b, type: exec, runtime: sh, script: "true", input: { seen: "{{ nodes.a.output }}" } }\n`;
+    const nodes = execNode("a") + reader + execNode("c");
+    const { ref } = await stagedRun(nodes);
+    const fresh = (await stagedRun(nodes)).ref;
+
+    await addSkip(ref.storage, ref, "b");
+    const afterReader = await addSkip(ref.storage, ref, "a");
+    const alone = await addSkip(fresh.storage, fresh, "a");
+
+    expect(afterReader).toEqual({ ok: true, value: { skips: ["b", "a"] } });
+    expect(alone).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("b reads nodes.a.output"),
+    });
+  });
 });
 
 describe("allowQuestion", () => {

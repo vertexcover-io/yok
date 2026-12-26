@@ -1806,4 +1806,23 @@ describe("checkSkips", () => {
       'write-scenarios needs artifact "factors"',
     );
   });
+
+  test("SC3: a skip request is checked as one set, so a reader or consumer inside it does not count", async () => {
+    const reader = `
+  - id: b
+    type: exec
+    runtime: sh
+    script: "true"
+    input: { seen: "{{ nodes.a.output }}" }`;
+    const plan = await compile(workflow(`${script("a")}${reader}${script("c")}`));
+    const regression = await compileWorkflow(shipped("regression"));
+
+    expect(checkSkips(plan, ["a"])).toContain("b reads nodes.a.output");
+    expect(checkSkips(plan, ["a", "b"])).toBeUndefined();
+    expect(checkSkips(plan, ["b", "a"])).toBeUndefined();
+
+    const both = checkSkips(regression, ["find-factors", "write-scenarios"]);
+    expect(both).toContain('write-regression-tests needs artifact "plan"');
+    expect(both).not.toContain('needs artifact "factors"');
+  });
 });
