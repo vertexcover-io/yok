@@ -112,4 +112,4 @@ yok's skills learned a lot from [obra/superpowers](https://github.com/obra/super
 
 ## License
 
-[MIT](./LICENSE), copyright Codeshelf Technology. Files copied or adapted from other projects keep their own license, named in the file or beside it.
+[MIT](./LICENSE), copyright Codeshelf Technology. Files copied or adapted from other projects keep their own license.
