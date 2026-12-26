@@ -517,9 +517,10 @@ trigger, reads the written state back, shows its guard, and proves each effect a
   checks cite;
 - every out-of-band effect a walk fired is quoted at its sink, or `NOT VERIFIED` naming that sink.
 
-## Step 4 — Adversarial Pass (MANDATORY — Role Swap)
+## Step 4 — Adversarial Pass
 
-> **STOP. You are the critic now.** You are graded on defects found.
+Every round runs this pass. Switch from proving the feature works to looking for where it breaks, since the
+walks so far only followed paths you expected to pass.
 
 **Write the attack list before you drive anything, with your draft write-ups closed.**
 

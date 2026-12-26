@@ -86,19 +86,7 @@ slows comprehension and introduces inconsistency.
 - Are abbreviations ambiguous? (`ctx`, `mgr`, `tmp`)
 - Do boolean names read as questions? (`isValid`, `hasPermission`, not `valid`, `flag`)
 
-**Python conventions:**
-- Functions/variables: `snake_case` (`get_user_data`, `total_amount`)
-- Classes: `PascalCase` (`UserService`, `OrderProcessor`)
-- Constants: `UPPER_SNAKE_CASE` (`MAX_RETRIES`, `DEFAULT_TIMEOUT`)
-- Modules/files: `snake_case` (`user_service.py`)
-- Private: leading underscore (`_internal_helper`)
-
-**TypeScript/JavaScript conventions:**
-- Functions/variables: `camelCase` (`getUserData`, `totalAmount`)
-- Types/interfaces/classes/components: `PascalCase` (`UserService`, `OrderProps`)
-- Constants: `UPPER_SNAKE_CASE` (`MAX_RETRIES`) or `camelCase` for non-config values
-- Files: `kebab-case` (`user-service.ts`) or `PascalCase` for components (`UserProfile.tsx`)
-- Enums: `PascalCase` members (`Status.Active`)
+Follow each language's standard casing. TypeScript files are `kebab-case`, or `PascalCase` for components.
 
 When code mixes conventions (e.g., `camelCase` variables in Python, `snake_case` in TypeScript),
 flag it — this typically means code was ported from another language or written by someone
@@ -225,94 +213,6 @@ points you toward the right technique.
 | **Nested Conditionals** | if → if → if → else → else | Flatten with composition or pattern matching |
 | **Convention Violation** | `camelCase` in Python, `snake_case` in TypeScript | Rename to match language conventions |
 | **Inconsistent Peers** | Tools/connectors/adapters with different shapes | Define shared Protocol/interface, converge |
-
----
-
-## Refactoring Techniques
-
-These are the concrete moves. Each one is a single, testable step — apply one, run tests,
-verify green, then consider the next.
-
-### Extract Function
-Pull a block of code into a named function. The name replaces the need for a comment
-explaining what the block does.
-
-**When:** A section of a function does one identifiable thing. You'd want to comment what
-it does — instead, make it a function whose name *is* the comment.
-
-### Extract Variable
-Give a name to a complex expression so the code reads like prose.
-
-**When:** A boolean condition, arithmetic expression, or chain is hard to parse at a
-glance. The variable name communicates intent.
-
-### Extract Named Constant
-Replace magic values with named constants that explain the business meaning.
-
-**When:** A literal value appears in code and its meaning isn't immediately obvious from
-context. `FREE_SHIPPING_THRESHOLD = 50` is self-documenting; `50` is not.
-
-### Guard Clauses / Early Returns
-Replace nested if/else with early exits for edge cases, leaving the main logic at the
-top level of indentation.
-
-**When:** A function has a deeply nested "happy path" wrapped in validation checks.
-Invert the conditions, return early, and the happy path reads linearly.
-
-### Replace Loop with Functional Pipeline
-Convert imperative `for` loops with mutable accumulators into `map`/`filter`/`reduce`
-chains (or list comprehensions in Python).
-
-**When:** A loop transforms, filters, or accumulates data. The functional version declares
-*what* happens to the data rather than *how* to iterate.
-
-### Separate Pure from Impure
-Extract pure computation into its own function, keeping I/O and side effects at the
-boundary.
-
-**When:** A function mixes calculation with database calls, API requests, or file I/O.
-Splitting makes the calculation testable without mocking.
-
-### Replace Conditional with Dispatch
-Replace chains of `if/else if` or `switch` on a type/status with a lookup table or
-strategy map.
-
-**When:** You're branching on a value to select behavior, and each branch has similar
-structure. A dispatch table is easier to extend and read.
-
-### Introduce Parameter Object
-Group related parameters into a single object/dataclass.
-
-**When:** >3 parameters travel together, or the same group of params appears in multiple
-function signatures.
-
-### Move Function
-Relocate a function to the module where its data lives.
-
-**When:** A function reaches into another module's internals more than its own. Moving it
-reduces coupling.
-
-### Split by Responsibility
-Break a large class/module into focused pieces, each owning one concept.
-
-**When:** A class has groups of methods that don't interact with each other, or a module
-has sections separated by comment headers.
-
-### Inline
-Remove an abstraction that isn't pulling its weight — inline the function, variable, or
-constant back into its call site.
-
-**When:** A helper exists for a single call site and the name doesn't add clarity beyond
-what the inlined code says. Not everything needs to be extracted — three similar lines
-are better than a premature abstraction.
-
-### Define Shared Interface
-Create a Protocol (Python) or type/interface (TypeScript) that peer modules must satisfy,
-then align existing modules to match.
-
-**When:** Multiple modules serve the same role (tools, connectors, adapters) but have
-diverged in their public shape. The shared interface makes the contract explicit and
-catches drift at the type-checker level.
 
 ---
 

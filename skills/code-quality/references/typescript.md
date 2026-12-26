@@ -15,11 +15,9 @@ Language-specific patterns for TypeScript. Read alongside the main SKILL.md.
 7. [Dependency Injection](#dependency-injection)
 8. [Result Type for Error Handling](#result-type-for-error-handling)
 9. [Branded Types](#branded-types)
-10. [Immutable Operations Catalog](#immutable-operations-catalog)
-11. [Functional Array Methods](#functional-array-methods)
-12. [Options Objects](#options-objects)
-13. [File Organization](#file-organization)
-14. [Checklist](#checklist)
+10. [Options Objects](#options-objects)
+11. [File Organization](#file-organization)
+12. [Checklist](#checklist)
 
 ---
 
@@ -333,80 +331,6 @@ processPayment(userId, amount);
 Passing an `OrderId` where a `UserId` is expected is now a compile error, not a runtime surprise.
 
 Branded types are most valuable when you have multiple IDs or quantities that could be confused at call sites.
-
----
-
-## Immutable Operations Catalog
-
-Complete reference for replacing mutations with immutable alternatives:
-
-**Arrays**
-
-| Operation | Expression |
-|---|---|
-| Add to end | `[...items, newItem]` |
-| Add to start | `[newItem, ...items]` |
-| Remove last | `items.slice(0, -1)` |
-| Remove first | `items.slice(1)` |
-| Remove at index | `[...items.slice(0, index), ...items.slice(index + 1)]` |
-| Insert at index | `[...items.slice(0, index), newItem, ...items.slice(index)]` |
-| Update at index | `items.map((item, i) => i === index ? newValue : item)` |
-| Reverse | `[...items].reverse()` |
-| Sort | `[...items].sort(compareFn)` |
-| Remove by ID | `items.filter(item => item.id !== targetId)` |
-| Replace by ID | `items.map(item => item.id === targetId ? newItem : item)` |
-
-**Objects**
-
-| Operation | Expression |
-|---|---|
-| Update property | `{ ...user, name: "New" }` |
-| Remove property | `const { removed, ...rest } = obj` |
-| Merge | `{ ...defaults, ...overrides }` |
-
-**Nested** — update a nested property:
-
-```typescript
-const updatedOrder = {
-  ...order,
-  shipping: { ...order.shipping, address: newAddress },
-};
-```
-
-Update an item inside a nested array:
-
-```typescript
-const updatedCart = {
-  ...cart,
-  items: cart.items.map((item, i) =>
-    i === targetIndex ? { ...item, quantity: newQuantity } : item
-  ),
-};
-```
-
----
-
-## Functional Array Methods
-
-Use `map`, `filter`, `reduce` over imperative loops:
-
-| Intent | Expression |
-|---|---|
-| Transform | `users.map(u => u.email)` |
-| Filter | `users.filter(u => u.isActive)` |
-| Aggregate | `items.reduce((sum, item) => sum + item.price * item.quantity, 0)` |
-| Find (early termination) | `users.find(u => u.role === 'admin')` |
-| Check every / any | `users.every(u => u.verified)` · `users.some(u => u.role === 'admin')` |
-
-Chain them rather than building an intermediate:
-
-```typescript
-const activeEmails = users
-  .filter(u => u.isActive)
-  .map(u => u.email);
-```
-
-Loops are acceptable when early termination with side effects is needed and no declarative alternative exists.
 
 ---
 

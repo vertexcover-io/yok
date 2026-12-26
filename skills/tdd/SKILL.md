@@ -43,7 +43,7 @@ instead of every incidental edge.
 ## RED — write the failing test first
 
 Write one minimal test describing the behavior you want. Run only that test's file — the package's
-`test_file`. Watch it **fail** — not error — with a
+`testFile`. Watch it **fail** — not error — with a
 message that matches, because the feature is missing.
 
 **Where that command carries no `{FILE}`, it runs the whole suite** — read your new test's own line.
@@ -85,7 +85,7 @@ no refactoring other code, no anticipating future needs.
 **Using unfamiliar APIs?** Look up current documentation (context7 or web search) before
 writing the implementation — don't guess signatures from memory.
 
-Re-run the affected test file and confirm it passes. Run the full suite — the package's `test_all` —
+Re-run the affected test file and confirm it passes. Run the full suite — the package's `testAll` —
 **once**, only when the task's behaviors are all green, not after every iteration.
 
 **Once a run has shown which tests fail, run only those** until none of them fails. A test that passed is
@@ -93,7 +93,7 @@ not run again to see whether another one is fixed. Then run the full suite once,
 implement or fix stage, that stage's skill says when: once for the whole change, never once per
 phase or per item.
 
-**A package declaring no `test_all` has no runner.** Its artifact is proven by the scenario in the
+**A package declaring no `testAll` has no runner.** Its artifact is proven by the scenario in the
 package that consumes it.
 
 **Test still fails?** Fix the implementation, not the test. **Other tests broke?** Fix them now.
