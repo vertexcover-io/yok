@@ -92,6 +92,8 @@ export const WorkflowRunSchema = z.strictObject({
   tiers: ResolvedTiersSchema.nullable(),
   // the run's merged policies, resolved once by the server at launch; init copies them into state
   policies: SavedPoliciesSchema.optional(),
+  // the node paths `yok run --skip` named, checked by the server at launch; init copies them
+  skips: z.array(NonEmptyStringSchema).optional(),
   // set only for a trigger's run; every session the run starts later launches in it too
   permissionMode: PermissionModeSchema.optional(),
   // resolved once by the server at launch; every session the run starts gets this copy

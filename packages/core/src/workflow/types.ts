@@ -44,13 +44,17 @@ const RetrySchema = z.strictObject({
 const baseFields = {
   id: NodeIdSchema,
   input: z.json(),
-  dependsOn: z.array(NodeIdSchema).default([]),
   allowFailure: z.boolean().default(false),
-  // starts even after an earlier node in its scope failed, and when a dependency was skipped
+  // starts even after an earlier node in its scope failed
   always: z.boolean().default(false),
+  // false refuses `yok run --skip` and `yok orchestrate skip` for this node and its containers
+  skippable: z.boolean().default(true),
 };
 
 const guardedFields = { ...baseFields, when: ExpressionSchema.optional() };
+
+// A container with no input hands its children the inputs it sees; one with input replaces them.
+const containerFields = { ...guardedFields, input: z.json().optional() };
 
 const leafFields = {
   ...guardedFields,
@@ -126,6 +130,7 @@ const SwitchCaseFieldsSchema = z.strictObject({ id: NodeIdSchema, value: ScalarS
 
 const SwitchNodeFieldsSchema = z.strictObject({
   ...baseFields,
+  input: z.json().optional(),
   type: NodeTypeSchema.extract(["switch"]),
   expression: ExpressionSchema,
 });
@@ -137,19 +142,31 @@ export type SwitchNode = z.infer<typeof SwitchNodeFieldsSchema> & {
 };
 
 export const IncludeNodeSchema = z.strictObject({
-  ...guardedFields,
+  ...containerFields,
   type: NodeTypeSchema.extract(["include"]),
   workflow: NonEmptyStringSchema,
 });
 
 const LoopNodeFieldsSchema = z.strictObject({
-  ...guardedFields,
+  ...containerFields,
   type: NodeTypeSchema.extract(["loop"]),
   until: ExpressionSchema,
   maxIterations: z.number().int().min(1).max(1000),
 });
 
 export type LoopNode = z.infer<typeof LoopNodeFieldsSchema> & { nodes: WorkflowNode[] };
+
+const ParallelNodeFieldsSchema = z.strictObject({
+  ...containerFields,
+  type: NodeTypeSchema.extract(["parallel"]),
+});
+export type ParallelNode = z.infer<typeof ParallelNodeFieldsSchema> & { nodes: WorkflowNode[] };
+
+const GroupNodeFieldsSchema = z.strictObject({
+  ...containerFields,
+  type: NodeTypeSchema.extract(["group"]),
+});
+export type GroupNode = z.infer<typeof GroupNodeFieldsSchema> & { nodes: WorkflowNode[] };
 
 export const AgentNodeSchema = z
   .strictObject({
@@ -188,7 +205,9 @@ export type WorkflowNode =
   | SwitchNode
   | IncludeNode
   | LoopNode
-  | WaitNode;
+  | WaitNode
+  | ParallelNode
+  | GroupNode;
 
 export const NodeSchema: z.ZodType<WorkflowNode> = z.lazy(() =>
   z.discriminatedUnion("type", [
@@ -199,10 +218,16 @@ export const NodeSchema: z.ZodType<WorkflowNode> = z.lazy(() =>
     IncludeNodeSchema,
     LoopNodeSchema,
     WaitNodeSchema,
+    ParallelNodeSchema,
+    GroupNodeSchema,
   ]),
 );
 
 const LoopNodeSchema = LoopNodeFieldsSchema.extend({ nodes: z.array(NodeSchema).min(1) });
+
+const ParallelNodeSchema = ParallelNodeFieldsSchema.extend({ nodes: z.array(NodeSchema).min(1) });
+
+const GroupNodeSchema = GroupNodeFieldsSchema.extend({ nodes: z.array(NodeSchema).min(1) });
 
 const SwitchCaseSchema = SwitchCaseFieldsSchema.extend({ nodes: z.array(NodeSchema).min(1) });
 
@@ -310,8 +335,6 @@ export const WorkflowErrorCodeSchema = z.enum([
   "yaml",
   "schema",
   "duplicate-id",
-  "missing-dependency",
-  "cycle",
   "invalid-expression",
   "invalid-reference",
   "input",
@@ -394,44 +417,43 @@ export type PlanStage = Readonly<{
 
 // Compiled nodes carry what they need: the ids of the containers around them (the path to their
 // entry in the run's state), a stage node its loaded SKILL.md, an include node the workflow it
-// includes, and loops and switches their compiled children. `after` names the node before it in
-// run order when it has no dependsOn: it waits for that node to end, but neither inherits its skip
-// nor may read its output.
+// includes, and the other containers their compiled children.
 export type PlanExecNode = ExecNode & {
   readonly parents: readonly string[];
-  readonly after: readonly string[];
   outputSchema?: z.ZodType | undefined;
 };
 export type PlanWaitNode = WaitNode & {
   readonly parents: readonly string[];
-  readonly after: readonly string[];
 };
 export type PlanContextNode = ContextNode & {
   readonly parents: readonly string[];
-  readonly after: readonly string[];
 };
 export type PlanAgentNode = Omit<AgentNode, "stage"> & {
   readonly parents: readonly string[];
-  readonly after: readonly string[];
   stage?: PlanStage;
   outputSchema?: z.ZodType | undefined;
 };
 export type PlanIncludeNode = IncludeNode & {
   readonly parents: readonly string[];
-  readonly after: readonly string[];
   plan: WorkflowPlan;
 };
 export type PlanLoopNode = Omit<LoopNode, "nodes"> & {
   readonly parents: readonly string[];
-  readonly after: readonly string[];
   nodes: PlanNode[];
 };
 export type PlanSwitchCase = Omit<SwitchCase, "nodes"> & { nodes: PlanNode[] };
 export type PlanSwitchNode = Omit<SwitchNode, "cases" | "default"> & {
   readonly parents: readonly string[];
-  readonly after: readonly string[];
   cases: PlanSwitchCase[];
   default?: PlanNode[] | undefined;
+};
+export type PlanParallelNode = Omit<ParallelNode, "nodes"> & {
+  readonly parents: readonly string[];
+  nodes: PlanNode[];
+};
+export type PlanGroupNode = Omit<GroupNode, "nodes"> & {
+  readonly parents: readonly string[];
+  nodes: PlanNode[];
 };
 export type PlanNode =
   | PlanExecNode
@@ -440,7 +462,9 @@ export type PlanNode =
   | PlanContextNode
   | PlanIncludeNode
   | PlanLoopNode
-  | PlanSwitchNode;
+  | PlanSwitchNode
+  | PlanParallelNode
+  | PlanGroupNode;
 
 export type WorkflowPlan = Readonly<{
   name: string;

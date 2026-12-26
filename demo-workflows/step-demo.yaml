@@ -10,42 +10,49 @@ nodes:
     output: { zodSchema: Json }
     input: {}
 
-  - id: slow-build
-    type: exec
-    mode: background
-    runtime: sh
-    script: sleep 20 && echo built
-    dependsOn: [hello]
-    input: {}
+  # Three lanes side by side: a background build, a quick check then a pause, and a lint that
+  # runs only in full mode.
+  - id: checks
+    type: parallel
+    input:
+      greeting: "{{ nodes.hello.output.greeting }}"
+      count: "{{ nodes.hello.output.count }}"
+      mode: "{{ inputs.mode }}"
+    nodes:
+      - id: slow-build
+        type: exec
+        mode: background
+        runtime: sh
+        script: sleep 20 && echo built
+        input: {}
 
-  - id: quick-check
-    type: exec
-    runtime: sh
-    script: cat
-    dependsOn: [hello]
-    input: "{{ nodes.hello.output.greeting }} from quick-check"
+      - id: lane
+        type: group
+        nodes:
+          - id: quick-check
+            type: exec
+            runtime: sh
+            script: cat
+            input: "{{ inputs.greeting }} from quick-check"
 
-  - id: full-lint
-    type: exec
-    runtime: sh
-    script: echo linting
-    when: "{{ inputs.mode == 'full' }}"
-    dependsOn: [hello]
-    input: {}
+          - id: pause
+            type: wait
+            durationMs: 2000
+            input: "{{ inputs.count }}"
 
-  - id: pause
-    type: wait
-    durationMs: 2000
-    dependsOn: [quick-check]
-    input: "{{ nodes.hello.output.count }}"
+      - id: full-lint
+        type: exec
+        runtime: sh
+        script: echo linting
+        when: "{{ inputs.mode == 'full' }}"
+        input: {}
 
   - id: summary
     type: exec
     runtime: sh
     script: cat
     output: { zodSchema: Json }
-    dependsOn: [slow-build, pause]
     input:
-      build: "{{ nodes.slow-build.output }}"
-      waited: "{{ nodes.pause.output }}"
+      build: "{{ nodes.checks.nodes.slow-build.output }}"
+      waited: "{{ nodes.checks.nodes.lane.nodes.pause.output }}"
       prompt: "{{ inputs.prompt }}"

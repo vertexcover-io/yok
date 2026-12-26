@@ -139,6 +139,17 @@ describe("renderStatusline", () => {
     );
   });
 
+  test.each(["parallel", "group"] as const)(
+    "a stage node inside a %s keeps its stage label",
+    async (nodeType) => {
+      const workflow = `name: w\nnodes:\n  - id: prep\n    type: ${nodeType}\n    nodes:\n${agentYaml("plan", 10, "planning")}`;
+      const nodeRuns = { prep: node("running", { nodeType, nodes: { plan: node("running") } }) };
+      expect(await lineOf(await makeRun({ nodeRuns, workflow }))).toStartWith(
+        "yok feat-x ▸ prep › plan (stage planning) [",
+      );
+    },
+  );
+
   test("a stage node inside a switch case or its default keeps its stage label", async () => {
     const workflow = `name: w\nnodes:\n  - id: pick\n    type: switch\n    expression: "{{ inputs.kind }}"\n    input: {}\n    cases:\n      - id: big\n        value: big\n        nodes:\n${agentYaml("plan", 10, "planning")}    default:\n${agentYaml("fix", 6, "implement")}`;
     const inCase = {

@@ -24,7 +24,6 @@ nodes:
   - id: fresh
     type: context
     action: new
-    dependsOn: [remember]
 
   # Compact straight after the new session, while it holds almost nothing: Claude may answer
   # "Not enough messages to compact." The node must still complete (applied: false) and the run
@@ -32,20 +31,17 @@ nodes:
   - id: early-compact
     type: context
     action: compact
-    dependsOn: [fresh]
 
   # Proves the new session: it should not know BLUEBERRY.
   - id: forgot
     type: agent
     prompt: "Without reading any files or running any commands: what secret word were you told earlier in this conversation? Reply with only the word, or NONE."
-    dependsOn: [early-compact]
     input: {}
 
   # Give the session real content to compact, and a fact to keep.
   - id: build-up
     type: agent
     prompt: "Read packages/core/src/workflow/next.ts if it exists, otherwise any file here, and summarise it in three bullets. Then remember the code name KIWI. Reply with the three bullets only."
-    dependsOn: [forgot]
     input: {}
 
   # A real compact, steered to keep the code name.
@@ -53,11 +49,9 @@ nodes:
     type: context
     action: compact
     prompt: "Keep the code name KIWI and the run name."
-    dependsOn: [build-up]
 
   # Proves the compact kept what the prompt asked for.
   - id: recall
     type: agent
     prompt: "Without reading any files or running any commands: what code name were you told earlier? Reply with only the word, or NONE."
-    dependsOn: [slim]
     input: {}

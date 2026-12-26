@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { zValidator } from "@hono/zod-validator";
 import {
   cancelRun,
+  checkSkips,
   clearDeadSwitchLocks,
   compilePlan,
   compileRunWorkflow,
@@ -204,6 +205,8 @@ export type LaunchRequest = Readonly<{
   inputs: JsonObject;
   name?: string;
   policies: PolicyLayer;
+  // node paths to skip, already checked by checkSkips
+  skips?: readonly string[];
   permissionMode?: PermissionMode;
   thread?: ChatThread;
   source: RunSource;
@@ -272,6 +275,7 @@ export const launchRun = async (
     config,
     tiers,
     policies,
+    ...(request.skips === undefined ? {} : { skips: [...request.skips] }),
     ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(systemPrompt === undefined ? {} : { systemPrompt }),
     ...(mcpServers === undefined ? {} : { mcpServers }),
@@ -400,6 +404,8 @@ export const startProjectRun = async (
   const config = body.config === undefined ? null : resolve(cwd, body.config);
   const compiled = await compileWorkflow(body.workflow, cwd, config);
   if (!compiled.ok) return refused(400, "bad-request", compiled.error);
+  const badSkip = checkSkips(compiled.value.plan, body.skip ?? []);
+  if (badSkip !== undefined) return refused(400, "bad-request", badSkip);
   const { permissionMode, stillWanted, thread, source, user } = extra;
   return launchRun(
     {
@@ -410,6 +416,7 @@ export const startProjectRun = async (
       inputs: body.inputs,
       ...(body.name === undefined ? {} : { name: body.name }),
       policies: body.policies ?? {},
+      ...(body.skip === undefined || body.skip.length === 0 ? {} : { skips: body.skip }),
       ...(permissionMode === undefined ? {} : { permissionMode }),
       ...(thread === undefined ? {} : { thread }),
       source,

@@ -2,6 +2,23 @@
 
 One idea a section: what it is, the shape it has in code, and why. The keys people set are in [Config file](../config-file.md) and [Workflow file](../workflow-file.md). The glossary at [GLOSSARY.md](https://github.com/vertexcover-io/yok/blob/main/GLOSSARY.md) has one-line definitions.
 
+## Order and containers
+
+A workflow's nodes run in the order they are written: [isReady](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/workflow/next.ts) starts a node once the one above it in its list has settled. A `parallel` starts all its children at once; a `group` runs its children in order as one unit, so one `when` or one skip covers them all. Every container is closed: its children read the container's `input` as `inputs` and the nodes above them in their own list, and code outside walks in by id (<code v-pre>{{ nodes.prep.nodes.plan.nodes.planning.output }}</code>). A skip touches only the node it names and never spreads to the node below. Compile refuses `dependsOn`, a read of a node below or beside in a `parallel`, and a walk to an id the container does not hold. [ADR 0022](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0022-workflow-nodes-run-in-written-order-with-parallel-and-group.md).
+
+## Skipping a stage
+
+A person can leave a stage out of one run: `yok run WORKFLOW --skip PATH` (repeatable) at start, or `yok orchestrate skip PATH` from the run's session for a stage that has not started. A run started with `interaction: false` refuses the mid-run skip, since no person is there to ask for it. PATH is the node's id, or the container ids down to it (`prep.baseline`). A skipped stage ends `skipped` with the reason `user-skipped`, and the run page shows "skipped by you". Inside a loop it is skipped on every pass, and only that node is skipped.
+
+Yok checks a skip before it stores it ([checkSkips](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/workflow/compile.ts)) and refuses it when:
+
+- the path names no node;
+- the node, or a node inside it, is `skippable: false`;
+- a later expression reads its input or output without first checking `nodes.X.status` in the same expression, or without a `??` fallback;
+- a later stage needs, and has not marked optional, an artifact the node writes.
+
+task.yaml's `publish` shows the guarded form: <code v-pre>when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"</code> and <code v-pre>qa: "{{ nodes.qa-loop.output ?? null }}"</code>. [ADR 0024](https://github.com/vertexcover-io/yok/blob/main/docs/adr/0024-a-per-run-skip-is-checked-before-it-is-stored.md).
+
 ## Stage
 
 A skill that can run as a node. Its `SKILL.md` frontmatter is the contract, parsed by [StageSchema](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/stage.ts).

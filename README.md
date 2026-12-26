@@ -91,7 +91,6 @@ nodes:
   - id: implement
     type: agent
     stage: implement
-    dependsOn: [create-workspace]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ inputs.prompt }}"

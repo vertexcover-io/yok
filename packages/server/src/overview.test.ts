@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Workflow, WorkflowSchema } from "@yok/core";
+import { readWorkflowFile, type Workflow, WorkflowSchema } from "@yok/core";
 import type { Blocker, NodeRun, SavedPolicies, State, WorkflowRun } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
@@ -507,21 +507,20 @@ describe("summarizeRun policies", () => {
   });
 });
 
-const exec = (id: string, dependsOn: readonly string[] = []) => ({
+const exec = (id: string) => ({
   id,
   type: "exec",
   input: {},
   runtime: "sh",
   script: "true",
-  dependsOn,
 });
 
 const workflowWith = (nodes: readonly unknown[]): Workflow =>
   WorkflowSchema.parse({ name: "task", nodes });
 
 describe("listSteps", () => {
-  test("SC119: review (after build) listed before build, then plan, with only build completed, comes out build, review, plan with review and plan pending and empty", () => {
-    const workflow = workflowWith([exec("review", ["build"]), exec("build"), exec("plan")]);
+  test("SC119: review, build, plan with only build completed come out in written order, with review and plan pending and empty", () => {
+    const workflow = workflowWith([exec("review"), exec("build"), exec("plan")]);
     const runs = {
       build: nodeRun("completed", {
         startedAt: "2026-01-01T00:01:00.000Z",
@@ -531,8 +530,8 @@ describe("listSteps", () => {
 
     const steps = listSteps(workflow.nodes, runs);
 
-    expect(steps.map((step) => step.id)).toEqual(["build", "review", "plan"]);
-    expect(steps[0]).toMatchObject({ status: "completed", startedAt: "2026-01-01T00:01:00.000Z" });
+    expect(steps.map((step) => step.id)).toEqual(["review", "build", "plan"]);
+    expect(steps[1]).toMatchObject({ status: "completed", startedAt: "2026-01-01T00:01:00.000Z" });
     const empty = {
       status: "pending",
       startedAt: null,
@@ -541,7 +540,35 @@ describe("listSteps", () => {
       reason: null,
       output: null,
     };
-    expect(steps.slice(1)).toMatchObject([empty, empty]);
+    expect([steps[0], steps[2]]).toMatchObject([empty, empty]);
+  });
+
+  test("SC9: task.yaml's prep step holds baseline then the plan group, which holds design, planning, learn and compact-after-planning in order", async () => {
+    const task = await readWorkflowFile(
+      join(import.meta.dir, "..", "..", "..", "workflows", "task.yaml"),
+    );
+    const runs = {
+      prep: nodeRun("running", {
+        nodeType: "parallel",
+        nodes: {
+          baseline: nodeRun("completed"),
+          plan: nodeRun("running", { nodeType: "group", nodes: { design: nodeRun("running") } }),
+        },
+      }),
+    };
+
+    const prep = listSteps(task.nodes, runs).find((step) => step.id === "prep");
+
+    expect(prep?.children.map((step) => [step.path, step.status])).toEqual([
+      ["prep.baseline", "completed"],
+      ["prep.plan", "running"],
+    ]);
+    expect(prep?.children[1]?.children.map((step) => [step.id, step.status])).toEqual([
+      ["design", "running"],
+      ["planning", "pending"],
+      ["learn", "pending"],
+      ["compact-after-planning", "pending"],
+    ]);
   });
 });
 
@@ -554,7 +581,7 @@ describe("listSteps containers", () => {
         input: {},
         until: "{{ true }}",
         maxIterations: 3,
-        nodes: [exec("fix"), exec("qa", ["fix"])],
+        nodes: [exec("fix"), exec("qa")],
       },
       {
         id: "route",
@@ -579,7 +606,7 @@ describe("listSteps containers", () => {
         input: {},
         expression: "{{ 'z' }}",
         cases: [{ id: "x", value: "x", nodes: [exec("never")] }],
-        default: [exec("guess"), exec("check", ["guess"])],
+        default: [exec("guess"), exec("check")],
       },
       { id: "sub", type: "include", input: {}, workflow: "sub.yaml" },
     ]);
@@ -673,6 +700,19 @@ describe("listSteps details", () => {
       expect(step).toMatchObject(expected);
     },
   );
+
+  test("SC18: a step the person skipped reads 'skipped by you', and an old run's dependency-skipped step keeps its reason", () => {
+    const steps = listSteps(workflowWith([exec("a"), exec("b")]).nodes, {
+      a: nodeRun("skipped", {
+        output: { reason: "dependency-skipped", proof: { dependencies: ["a"] } },
+      }),
+      b: nodeRun("skipped", { output: { reason: "user-skipped", proof: { path: "b" } } }),
+    });
+    expect(steps.map((step) => step.reason)).toEqual([
+      "skipped because a were skipped",
+      "skipped by you",
+    ]);
+  });
 });
 
 describe("listSteps agents", () => {

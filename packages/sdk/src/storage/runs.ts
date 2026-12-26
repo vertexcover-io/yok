@@ -43,6 +43,7 @@ const toRun = (row: RunRow): WorkflowRun =>
     config: row.config,
     tiers: row.tiers,
     ...(row.policies === null ? {} : { policies: row.policies }),
+    ...(row.skips === null ? {} : { skips: row.skips }),
     ...(row.permissionMode === null ? {} : { permissionMode: row.permissionMode }),
     ...(row.systemPrompt === null ? {} : { systemPrompt: row.systemPrompt }),
     ...(row.mcpServers === null ? {} : { mcpServers: row.mcpServers }),
@@ -68,6 +69,7 @@ const toRunRow = (run: RunDraft) => ({
   policies: run.policies ?? null,
   systemPrompt: run.systemPrompt ?? null,
   mcpServers: run.mcpServers ?? null,
+  skips: run.skips ?? null,
   createdAt: run.createdAt,
   updatedAt: now(),
 });

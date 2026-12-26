@@ -271,13 +271,15 @@ export const checkSqlite = (found: string): Outcome => {
 
 const PR_STAGES: ReadonlySet<string> = new Set(["visual-pr", "pr-triage", "pr-reply"]);
 
-// Whether any node, inside loops, switch cases and included workflows too, runs a PR stage.
+// Whether any node, inside every container and included workflow too, runs a PR stage.
 const hasPrStep = (nodes: readonly PlanNode[]): boolean =>
   nodes.some((node) => {
     switch (node.type) {
       case "agent":
         return node.stage !== undefined && PR_STAGES.has(node.stage.name);
       case "loop":
+      case "parallel":
+      case "group":
         return hasPrStep(node.nodes);
       case "include":
         return hasPrStep(node.plan.nodes);

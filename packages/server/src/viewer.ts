@@ -507,8 +507,8 @@ const filesBody = async (
 };
 
 const stepsBody = ({ state, workflow }: RunFiles): Readonly<{ steps: readonly Step[] }> => {
-  if (state === null || workflow === null) return { steps: [] };
-  return { steps: listSteps(workflow.nodes, state.nodeRuns) };
+  if (state === null) return { steps: [] };
+  return { steps: listSteps(workflow?.nodes ?? null, state.nodeRuns) };
 };
 
 // A user removed since is left out, and the page shows their words as a teammate's.

@@ -1,18 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Notifier, runDirOf, type Samskara } from "@yok/sdk";
 import { noProjectConfig } from "../stage.ts";
-import { compileWorkflow, readWorkflowFile, runStageDirs } from "./compile.ts";
-import { evaluateBoolean, resolveValue, type Scope } from "./evaluate.ts";
+import { checkSkips, compileWorkflow, readWorkflowFile, runStageDirs } from "./compile.ts";
+import { evaluateBoolean, type NodeResult, resolveValue, type Scope } from "./evaluate.ts";
 import { DEMO_STAGES, type DemoStage, writeStages } from "./test-stages.ts";
 import {
   type InputDeclarations,
   NodeFailure,
+  type PlanNode,
   resolveWorkflowInputs,
   WorkflowError,
   type WorkflowErrorCode,
+  type WorkflowPlan,
 } from "./types.ts";
 
 let workflowCount = 0;
@@ -267,7 +269,7 @@ describe("compile", () => {
   test("an always: true node that reads another node is rejected, since that node may never have run", async () => {
     const error = await rejection(
       workflow(
-        `${script("a")}${script("c", "\n    always: true\n    dependsOn: [a]\n    when: \"{{ nodes.a.status == 'failed' }}\"")}`,
+        `${script("a")}${script("c", "\n    always: true\n    when: \"{{ nodes.a.status == 'failed' }}\"")}`,
       ),
     );
     expect(error.code).toBe("invalid-reference");
@@ -275,73 +277,39 @@ describe("compile", () => {
     expect(error.message).toContain("nodes.a.status");
   });
 
-  test("SC7 — a dependency on a node that does not exist is rejected", async () => {
-    const error = await rejection(workflow(script("b", "\n    dependsOn: [a]")));
-    expect(error.code).toBe("missing-dependency");
-    expect(error.message).toContain("b");
-    expect(error.message).toContain('"a"');
+  test("SC1: a workflow whose second node names dependsOn is refused at nodes.1.dependsOn, showing the parallel and group form", async () => {
+    const error = await rejection(workflow(script("a") + script("b", "\n    dependsOn: [a]")));
+    expect(error.code).toBe("schema");
+    expect(error.path).toBe("nodes.1.dependsOn");
+    expect(error.message).toContain("type: parallel");
+    expect(error.message).toContain("type: group");
   });
 
-  test("SC8 — a cycle is rejected and no module is imported", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "wf-sc8-"));
-    const marker = join(dir, "imported");
-    const modulePath = join(dir, "side-effect.ts");
-    writeFileSync(
-      modulePath,
-      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "x");\nexport const f = () => 1;\n`,
-    );
-    const source = workflow(`
-  - id: a
-    type: exec
-    module: ${modulePath}
-    functionName: f
-    input: null
-    dependsOn: [b]
-${script("b", "\n    dependsOn: [a]").slice(1)}`);
-    const error = await rejection(source);
-    expect(error.code).toBe("cycle");
-    expect(error.message).toContain("a");
-    expect(error.message).toContain("b");
-    expect(existsSync(marker)).toBe(false);
-  });
+  test("SC3: compile refuses a read the written order does not allow, and allows a walk into a container above", async () => {
+    const reader = (path: string): string =>
+      script("r").replace("input: null", `input: "{{ ${path} }}"`);
+    const block = (id: string, type: string, nodes: string): string =>
+      `\n  - id: ${id}\n    type: ${type}\n    nodes:${nodes.replaceAll("\n  ", "\n      ")}`;
+    const below = await rejection(workflow(reader("nodes.b.output") + script("b")));
+    expect(below.code).toBe("invalid-reference");
+    expect(below.message).toContain('"b" is not above it in its list');
 
-  test("SC9 — reading a node that is not a dependency is rejected", async () => {
-    const source = workflow(
-      script("a") +
-        script("b", "\n    dependsOn: [a]") +
-        '\n  - id: d\n    type: exec\n    runtime: sh\n    script: "true"\n    input: "{{ nodes.b.output }}"',
+    const sibling = await rejection(
+      workflow(block("p", "parallel", script("a") + reader("nodes.a.output"))),
     );
-    const error = await rejection(source);
-    expect(error.code).toBe("invalid-reference");
-    expect(error.message).toContain("d");
-    expect(error.message).toContain('"b"');
-  });
+    expect(sibling.code).toBe("invalid-reference");
+    expect(sibling.message).toContain('"a" runs beside it in a parallel');
 
-  test("SC10 — a node may read any transitive dependency", async () => {
-    const source = workflow(
-      script("a") +
-        script("b", "\n    dependsOn: [a]") +
-        '\n  - id: c\n    type: exec\n    runtime: sh\n    script: "true"\n    dependsOn: [b]\n    input: "{{ nodes.a.output }}"',
+    const missing = await rejection(
+      workflow(block("p", "parallel", script("a")) + reader("nodes.p.nodes.missing.output")),
     );
-    await expect(compile(source)).resolves.toBeDefined();
-  });
+    expect(missing.code).toBe("invalid-reference");
+    expect(missing.message).toContain('"p" has no node "missing"');
 
-  test("SC11 — compiled nodes come out in dependency order, stable by declaration", async () => {
-    const plan = await compile(
-      workflow(script("b", "\n    dependsOn: [a]") + script("a") + script("c")),
-    );
-    expect(plan.nodes.map((node) => node.id)).toEqual(["a", "b", "c"]);
-  });
-
-  test("SC13: the order edge comes from run order, not written order: b written above a waits on nothing extra, and c waits for b", async () => {
-    const plan = await compile(
-      workflow(script("b", "\n    dependsOn: [a]") + script("a") + script("c")),
-    );
-    expect(plan.nodes.map(({ id, after }) => ({ id, after }))).toEqual([
-      { id: "a", after: [] },
-      { id: "b", after: [] },
-      { id: "c", after: ["b"] },
-    ]);
+    const nested = block("p", "parallel", block("g", "group", script("x")));
+    await expect(
+      compile(workflow(nested + reader("nodes.p.nodes.g.nodes.x.output"))),
+    ).resolves.toBeDefined();
   });
 });
 
@@ -443,7 +411,10 @@ describe("evaluate", () => {
   test("SC14 — a missing field or a non-completed node's output fails resolution", () => {
     const scope: Scope = {
       inputs: {},
-      nodes: { a: { status: "completed", output: { x: 1, y: null } }, b: { status: "skipped" } },
+      nodes: {
+        a: { nodeType: "exec", status: "completed", output: { x: 1, y: null } },
+        b: { nodeType: "exec", status: "skipped" },
+      },
     };
     expect(resolveValue("{{ nodes.a.output.x }}", scope)).toBe(1);
     expect(resolveValue("{{ nodes.a.output.y }}", scope)).toBeNull();
@@ -454,6 +425,57 @@ describe("evaluate", () => {
     expect(skipped.kind).toBe("resolution");
     expect(skipped.message).toContain("skipped");
     expect(resolveValue("{{ nodes.b.status }}", scope)).toBe("skipped");
+  });
+
+  test("SC5: an expression walks into a group, a parallel, a switch and a loop by id, and old one-level paths read as before", () => {
+    const run = (nodeType: NodeResult["nodeType"], status: NodeResult["status"], extra = {}) => ({
+      nodeType,
+      status,
+      ...extra,
+    });
+    const planning = run("agent", "completed", { output: { ok: 1 } });
+    const scope: Scope = {
+      inputs: {},
+      nodes: {
+        prep: run("parallel", "completed", {
+          nodes: { plan: run("group", "completed", { nodes: { planning } }) },
+        }),
+        route: run("switch", "completed", {
+          nodes: { "docs-draft": run("exec", "completed", { output: "docs" }) },
+        }),
+        publish: run("group", "skipped"),
+        loop: run("loop", "completed", {
+          nodes: { check: run("exec", "completed", { output: { pass: 2 } }) },
+        }),
+        x: run("exec", "completed", { output: "plain" }),
+      },
+      iteration: {
+        index: 1,
+        max: 2,
+        previous: null,
+        nodes: { x: run("exec", "completed", { output: "in-loop" }) },
+      },
+    };
+    expect(resolveValue("{{ nodes.prep.nodes.plan.nodes.planning.output.ok }}", scope)).toBe(1);
+    expect(resolveValue("{{ nodes.route.nodes.code-draft.status }}", scope)).toBe("skipped");
+    expect(resolveValue("{{ nodes.publish.nodes.commit.status }}", scope)).toBe("skipped");
+    expect(resolveValue("{{ nodes.loop.nodes.check.output }}", scope)).toEqual({ pass: 2 });
+    expect(resolveValue("{{ nodes.x.output }}", scope)).toBe("plain");
+    expect(resolveValue("{{ iteration.nodes.x.output }}", scope)).toBe("in-loop");
+  });
+
+  test("SC11: ?? falls back when the left read fails or is null, and binds tighter than ==", () => {
+    const scope: Scope = {
+      inputs: {},
+      nodes: {
+        q: { nodeType: "agent", status: "skipped" },
+        c: { nodeType: "exec", status: "completed", output: { v: null, w: 1 } },
+      },
+    };
+    expect(resolveValue("{{ nodes.q.output ?? null }}", scope)).toBeNull();
+    expect(resolveValue("{{ nodes.c.output.v ?? 'x' }}", scope)).toBe("x");
+    expect(resolveValue("{{ nodes.c.output.w ?? 'x' }}", scope)).toBe(1);
+    expect(resolveValue("{{ nodes.q.output.status ?? 'none' == 'none' }}", scope)).toBe(true);
   });
 });
 
@@ -466,7 +488,6 @@ nodes:
     input: null
   - id: decide
     type: switch
-    dependsOn: [inspect]
     input: "{{ nodes.inspect.output }}"
     expression: "{{ nodes.inspect.output.exitCode }}"
     cases:
@@ -794,7 +815,7 @@ describe("includes, loops and agents", () => {
 
   test("SC51 — until reads the iteration, never outer nodes, and iteration is loop-only", async () => {
     const loop = workflow(
-      `${script("inspect")}\n  - id: fix\n    type: loop\n    dependsOn: [inspect]\n    maxIterations: 3\n    until: "{{ nodes.inspect.output.done }}"\n    input: null\n    nodes:${script("step").replaceAll("\n  ", "\n      ")}`,
+      `${script("inspect")}\n  - id: fix\n    type: loop\n    maxIterations: 3\n    until: "{{ nodes.inspect.output.done }}"\n    input: null\n    nodes:${script("step").replaceAll("\n  ", "\n      ")}`,
     );
     expect((await rejection(loop)).code).toBe("invalid-reference");
     const outside = workflow(script("a").replace("input: null", 'input: "{{ iteration.index }}"'));
@@ -951,7 +972,7 @@ describe("compile with stages", () => {
   test.each<[string, string, string, Readonly<Record<string, DemoStage>>]>([
     [
       "an optional producer",
-      `${stageNode("make", "stages/producer")}${stageNode("use", "stages/consumer", ", dependsOn: [make]")}`,
+      `${stageNode("make", "stages/producer")}${stageNode("use", "stages/consumer")}`,
       "optional",
       {
         producer: { produces: "[{ artifact: plan, optional: true }]" },
@@ -960,7 +981,7 @@ describe("compile with stages", () => {
     ],
     [
       "a producer that may fail",
-      `${stageNode("make", "stages/producer", ", allowFailure: true")}${stageNode("use", "stages/consumer", ", dependsOn: [make]")}`,
+      `${stageNode("make", "stages/producer", ", allowFailure: true")}${stageNode("use", "stages/consumer")}`,
       "allowFailure",
       DEMO_STAGES,
     ],
@@ -974,7 +995,7 @@ describe("compile with stages", () => {
     maxIterations: 2
     input: {}
     nodes:
-      - { id: make, type: agent, stage: stages/producer, input: {} }${stageNode("use", "stages/consumer", ", dependsOn: [retry]")}`,
+      - { id: make, type: agent, stage: stages/producer, input: {} }${stageNode("use", "stages/consumer")}`,
       "allowFailure",
       DEMO_STAGES,
     ],
@@ -994,12 +1015,12 @@ describe("compile with stages", () => {
         value: skip
         nodes:
           - { id: noop, type: wait, durationMs: 1, input: null }
-  - { id: use, type: agent, stage: stages/consumer, input: {}, dependsOn: [choice] }`,
+  - { id: use, type: agent, stage: stages/consumer, input: {} }`,
       "plan",
       DEMO_STAGES,
     ],
   ])(
-    "a required consumed artifact cannot depend only on %s",
+    "a required consumed artifact cannot come only from %s above it",
     async (_label, nodes, message, stages) => {
       const error = await stagesRejection(workflow(nodes), stages);
       expect(error.code).toBe("missing-artifact");
@@ -1010,14 +1031,14 @@ describe("compile with stages", () => {
   test("SC6: an always: true stage that needs a required artifact is refused, naming the node, the artifact and always", async () => {
     const error = await stagesRejection(
       workflow(
-        `${stageNode("make", "stages/producer")}${stageNode("use", "stages/consumer", ", always: true, dependsOn: [make]")}`,
+        `${stageNode("make", "stages/producer")}${stageNode("use", "stages/consumer", ", always: true")}`,
       ),
     );
     expect(error.code).toBe("missing-artifact");
     expect(error.path).toBe("use");
     expect(error.message).toContain('"plan"');
     expect(error.message).toContain("may never be written before it starts: it is always: true");
-    expect(error.message).not.toContain("no node it depends on produces it");
+    expect(error.message).not.toContain("no node above it produces it");
   });
 
   test("an always: true loop around a stage that needs a required artifact is refused at that stage", async () => {
@@ -1026,7 +1047,6 @@ describe("compile with stages", () => {
   - id: retry
     type: loop
     always: true
-    dependsOn: [make]
     until: "{{ iteration.index >= 1 }}"
     maxIterations: 2
     input: {}
@@ -1038,14 +1058,12 @@ describe("compile with stages", () => {
     expect(error.message).toContain(
       "may never be written before it starts: it is inside an always: true node",
     );
-    expect(error.message).not.toContain("no node it depends on produces it");
+    expect(error.message).not.toContain("no node above it produces it");
   });
 
-  test("IW31 — a stage that needs an artifact compiles when it depends on the node producing it, and the plan lists each stage's artifacts", async () => {
+  test("IW31 — a stage that needs an artifact compiles when the node producing it is above it, and the plan lists each stage's artifacts", async () => {
     const { project, plan } = await compileWithStages(
-      workflow(
-        `${stageNode("make", "stages/producer")}${stageNode("use", "stages/consumer", ", dependsOn: [make]")}`,
-      ),
+      workflow(`${stageNode("make", "stages/producer")}${stageNode("use", "stages/consumer")}`),
     );
     const [make, use] = plan.nodes;
     expect(make).toMatchObject({ stage: { produces: [{ artifact: "plan" }] } });
@@ -1066,23 +1084,22 @@ describe("compile with stages", () => {
     expect(error.code).toBe("missing-artifact");
     expect(error.message).toContain("use");
     expect(error.message).toContain("plan");
-    expect(error.message).toContain("dependsOn");
+    expect(error.message).toContain("move make above it");
   });
 
   test.each([
     [
-      "a consumer inside a loop that depends on the producer",
+      "a consumer inside a loop below the producer",
       `${stageNode("make", "stages/producer")}
   - id: fix
     type: loop
-    dependsOn: [make]
     until: "{{ true }}"
     maxIterations: 1
     input: {}
     nodes:${stageNode("use", "stages/consumer").replaceAll("\n  ", "\n      ")}`,
     ],
     [
-      "a consumer depending on a switch whose case holds the producer",
+      "a consumer below a switch whose case holds the producer",
       `
   - id: pick
     type: switch
@@ -1091,7 +1108,7 @@ describe("compile with stages", () => {
     cases:
       - id: a
         value: a
-        nodes:${stageNode("make", "stages/producer").replaceAll("\n  ", "\n          ")}${stageNode("use", "stages/consumer", ", dependsOn: [pick]")}`,
+        nodes:${stageNode("make", "stages/producer").replaceAll("\n  ", "\n          ")}${stageNode("use", "stages/consumer")}`,
     ],
     ["a stage whose artifact is optional", stageNode("read", "stages/reader")],
   ])(
@@ -1100,6 +1117,17 @@ describe("compile with stages", () => {
       await expect(compileWithStages(workflow(nodes))).resolves.toBeDefined();
     },
   );
+
+  test("SC4: a stage reads an artifact from a stage above it in a group, never from a sibling in a parallel", async () => {
+    const inside = (nodes: string): string => nodes.replaceAll("\n  ", "\n      ");
+    const lane = `\n  - id: g\n    type: group\n    nodes:${inside(stageNode("make", "stages/producer") + stageNode("use", "stages/consumer"))}`;
+    await expect(compileWithStages(workflow(lane))).resolves.toBeDefined();
+
+    const side = `\n  - id: p\n    type: parallel\n    nodes:${inside(stageNode("make", "stages/producer") + stageNode("use", "stages/consumer"))}`;
+    const error = await stagesRejection(workflow(side));
+    expect(error.code).toBe("missing-artifact");
+    expect(error.message).toContain("no node above it produces it");
+  });
 
   test("IW34 — a stage name reads yok's own skills folder, a stage path reads the project root, and a stage in neither is rejected", async () => {
     const { plan } = await compileWithStages(workflow(stageNode("ws", "create-workspace")));
@@ -1278,21 +1306,22 @@ const REVIEW_LOOP = {
   input: { workspace: "{{ nodes.create-workspace.output }}" },
   nodes: [
     {
-      id: "compact-before-fix",
-      type: "context",
-      action: "compact",
+      id: "fix-round",
+      type: "group",
       when: "{{ iteration.index > 1 }}",
-    },
-    {
-      id: "fix",
-      stage: { ref: "fix" },
-      dependsOn: ["compact-before-fix"],
-      input: {
-        workspace: "{{ inputs.workspace }}",
-        fixes: "{{ iteration.previous.findings }}",
-        source: "review",
-        round: "{{ iteration.index }}",
-      },
+      nodes: [
+        { id: "compact-before-fix", type: "context", action: "compact" },
+        {
+          id: "fix",
+          stage: { ref: "fix" },
+          input: {
+            workspace: "{{ inputs.workspace }}",
+            fixes: "{{ iteration.previous.findings }}",
+            source: "review",
+            round: "{{ iteration.index }}",
+          },
+        },
+      ],
     },
     {
       id: "code-review",
@@ -1313,11 +1342,14 @@ describe("the shipped quick workflow", () => {
   test("SC12: runs the same review loop after implement, and commit waits for it", async () => {
     const plan = await compileWorkflow(QUICK_WORKFLOW);
 
-    expect(plan.nodes.find((node) => node.id === "review-loop")).toMatchObject({
-      dependsOn: ["implement"],
-      ...REVIEW_LOOP,
-    });
-    expect(plan.nodes.find((node) => node.id === "commit")?.dependsOn).toEqual(["review-loop"]);
+    const ids = plan.nodes.map((node) => node.id);
+    expect(ids.slice(ids.indexOf("implement"))).toEqual([
+      "implement",
+      "review-loop",
+      "commit",
+      "pr",
+    ]);
+    expect(plan.nodes.find((node) => node.id === "review-loop")).toMatchObject(REVIEW_LOOP);
   });
 });
 
@@ -1332,7 +1364,6 @@ describe("the shipped setup workflow", () => {
     expect(plan.nodes[1]).toMatchObject({
       id: "agents-md",
       stage: { name: "agents-md" },
-      dependsOn: ["setup"],
       input: { setup: "{{ nodes.setup.output }}" },
     });
     expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
@@ -1392,7 +1423,6 @@ describe("the shipped skill workflow", () => {
 
     expect(plan.nodes.find((node) => node.id === "audit-loop")).toMatchObject({
       type: "loop",
-      dependsOn: ["skill-author"],
       maxIterations: 2,
       until: "{{ iteration.nodes.skill-audit.output.clean or iteration.index == iteration.max }}",
       input: { path: "{{ nodes.skill-author.output.path }}" },
@@ -1405,7 +1435,6 @@ describe("the shipped skill workflow", () => {
         {
           id: "skill-fix",
           stage: { ref: "skill-fix" },
-          dependsOn: ["skill-audit"],
           when: "{{ not nodes.skill-audit.output.clean }}",
           input: {
             path: "{{ inputs.path }}",
@@ -1419,6 +1448,53 @@ describe("the shipped skill workflow", () => {
 });
 
 describe("the shipped task workflow", () => {
+  const TASK = join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml");
+  // The plan lane inside prep: design, planning, learn, compact-after-planning.
+  const planLane = (plan: WorkflowPlan): readonly PlanNode[] => {
+    const prep = plan.nodes.find((node) => node.id === "prep");
+    const lane = prep?.type === "parallel" ? prep.nodes.find((n) => n.id === "plan") : undefined;
+    if (lane?.type !== "group") throw new Error("task.yaml has no prep.plan group");
+    return lane.nodes;
+  };
+
+  test("SC2: task.yaml compiles to prep (baseline beside the plan group), review-loop.fix-round and publish holding commit and pr", async () => {
+    const plan = await compileWorkflow(TASK);
+
+    expect(plan.nodes.map((node) => node.id)).toEqual([
+      "ticket-fetcher",
+      "create-workspace",
+      "prep",
+      "implement",
+      "compact-after-implement",
+      "review-loop",
+      "compact-after-review",
+      "qa-loop",
+      "publish",
+      "retro",
+    ]);
+    expect(plan.nodes.find((node) => node.id === "prep")).toMatchObject({
+      type: "parallel",
+      nodes: [{ id: "baseline" }, { id: "plan", type: "group" }],
+    });
+    expect(planLane(plan).map((node) => node.id)).toEqual([
+      "design",
+      "planning",
+      "learn",
+      "compact-after-planning",
+    ]);
+    expect(plan.nodes.find((node) => node.id === "review-loop")).toMatchObject({
+      nodes: [
+        { id: "fix-round", type: "group", when: "{{ iteration.index > 1 }}" },
+        { id: "code-review" },
+      ],
+    });
+    expect(plan.nodes.find((node) => node.id === "publish")).toMatchObject({
+      type: "group",
+      when: "{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}",
+      nodes: [{ id: "commit" }, { id: "pr" }],
+    });
+  });
+
   test("checks bun, and the browser and video tools its qa stage requires, and no ticket key", async () => {
     const plan = await compileWorkflow(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
@@ -1436,14 +1512,14 @@ describe("the shipped task workflow", () => {
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
     );
 
-    expect(plan.nodes.find((node) => node.id === "learn")).toMatchObject({
+    const lane = planLane(plan);
+    const ids = lane.map((node) => node.id);
+    expect(ids.indexOf("learn")).toBe(ids.indexOf("planning") + 1);
+    expect(ids.indexOf("compact-after-planning")).toBe(ids.indexOf("learn") + 1);
+    expect(lane.find((node) => node.id === "learn")).toMatchObject({
       stage: { ref: "learn" },
-      dependsOn: ["planning"],
       allowFailure: true,
     });
-    expect(plan.nodes.find((node) => node.id === "compact-after-planning")?.dependsOn).toEqual([
-      "learn",
-    ]);
   });
 
   test("SC12 (design): the planning stage loads the design-coverage and frame-routes function verifiers and consumes design-refs as optional", async () => {
@@ -1451,7 +1527,7 @@ describe("the shipped task workflow", () => {
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
     );
 
-    const planning = plan.nodes.find((node) => node.id === "planning");
+    const planning = planLane(plan).find((node) => node.id === "planning");
     expect(planning).toMatchObject({
       stage: {
         verifiers: [
@@ -1489,7 +1565,7 @@ describe("the shipped task workflow", () => {
 });
 
 describe("the shipped pr-fix workflow", () => {
-  test("SC31: requires the prompt, takes pr optionally (else from the prompt's Pull request line), checks bun, and design depends on an unconditional resolve-conflicts, with no git-commit or visual-pr stage", async () => {
+  test("SC31: requires the prompt, takes pr optionally (else from the prompt's Pull request line), checks bun, and design follows an unconditional resolve-conflicts, with no git-commit or visual-pr stage", async () => {
     const plan = await compileWorkflow(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "pr-fix.yaml"),
     );
@@ -1501,9 +1577,8 @@ describe("the shipped pr-fix workflow", () => {
       "binary:agent-browser",
       "binary:ffmpeg",
     ]);
-    expect(plan.nodes.find((node) => node.id === "design")?.dependsOn).toEqual([
-      "resolve-conflicts",
-    ]);
+    const ids = plan.nodes.map((node) => node.id);
+    expect(ids.indexOf("design")).toBe(ids.indexOf("resolve-conflicts") + 1);
     expect(plan.nodes.find((node) => node.id === "resolve-conflicts")).not.toHaveProperty("when");
     const stages = JSON.stringify(plan.nodes);
     expect(stages).not.toContain('"ref":"git-commit"');
@@ -1515,9 +1590,10 @@ describe("the shipped pr-fix workflow", () => {
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "pr-fix.yaml"),
     );
 
+    const ids = plan.nodes.map((node) => node.id);
+    expect(ids.indexOf("pr-reply")).toBe(ids.indexOf("qa-loop") + 1);
     expect(plan.nodes.find((node) => node.id === "pr-reply")).toMatchObject({
       stage: { ref: "pr-reply" },
-      dependsOn: ["qa-loop"],
       always: true,
       allowFailure: true,
       input: { pr: "{{ inputs.pr }}", prompt: "{{ inputs.prompt }}" },
@@ -1526,6 +1602,19 @@ describe("the shipped pr-fix workflow", () => {
 });
 
 describe("the shipped workflows", () => {
+  const ROOT = join(import.meta.dir, "..", "..", "..", "..");
+  // kitchen-sink-include.yaml needs the brief its includer writes, so it compiles through kitchen-sink.yaml.
+  const INCLUDED_ONLY = new Set(["demo-workflows/kitchen-sink-include.yaml"]);
+  const WORKFLOW_FILES = ["workflows", "demo-workflows"].flatMap((dir) =>
+    [...new Bun.Glob("*.yaml").scanSync(join(ROOT, dir))]
+      .map((file) => `${dir}/${file}`)
+      .filter((file) => !INCLUDED_ONLY.has(file)),
+  );
+
+  test.each(WORKFLOW_FILES)("SC2: %s compiles with no error", async (file) => {
+    await expect(compileWorkflow(file, { cwd: ROOT })).resolves.toBeDefined();
+  });
+
   test.each(["task", "pr-fix", "quick", "regression"])(
     "SC14: %s declares no gh check; the built-in git-host row checks the PR host",
     async (name) => {
@@ -1558,19 +1647,9 @@ describe("the shipped regression workflow", () => {
     expect(plan.nodes.slice(0, 5)).toMatchObject([
       { id: "ticket-fetcher" },
       { id: "create-workspace" },
-      {
-        id: "find-factors",
-        stage: { ref: "find-factors" },
-        dependsOn: ["create-workspace"],
-        input,
-      },
-      {
-        id: "write-scenarios",
-        stage: { ref: "write-scenarios" },
-        dependsOn: ["find-factors"],
-        input,
-      },
-      { id: "baseline", dependsOn: ["write-scenarios"] },
+      { id: "find-factors", stage: { ref: "find-factors" }, input },
+      { id: "write-scenarios", stage: { ref: "write-scenarios" }, input },
+      { id: "baseline" },
     ]);
   });
 
@@ -1600,7 +1679,7 @@ describe("the shipped regression workflow", () => {
         input: { workspace },
       },
       { id: "compact-after-tests", type: "context", action: "compact" },
-      { id: "review-loop", dependsOn: ["compact-after-tests"] },
+      { id: "review-loop" },
       { id: "compact-after-review", type: "context", action: "compact" },
       { id: "commit", stage: { ref: "git-commit" }, input: { workspace } },
       {
@@ -1635,21 +1714,25 @@ describe("the shipped regression workflow", () => {
           },
         },
         {
-          id: "compact-before-fix",
-          type: "context",
-          action: "compact",
-          dependsOn: ["review-regression-tests"],
+          id: "fix-round",
+          type: "group",
           when: "{{ nodes.review-regression-tests.output.verdict != 'APPROVED' and iteration.index < iteration.max }}",
-        },
-        {
-          id: "fix-tests",
-          stage: { ref: "write-regression-tests" },
-          dependsOn: ["compact-before-fix"],
           input: {
             workspace: "{{ inputs.workspace }}",
-            fixes: "{{ nodes.review-regression-tests.output.findings }}",
-            round: "{{ iteration.index }}",
+            findings: "{{ nodes.review-regression-tests.output.findings }}",
           },
+          nodes: [
+            { id: "compact-before-fix", type: "context", action: "compact" },
+            {
+              id: "fix-tests",
+              stage: { ref: "write-regression-tests" },
+              input: {
+                workspace: "{{ inputs.workspace }}",
+                fixes: "{{ inputs.findings }}",
+                round: "{{ iteration.index }}",
+              },
+            },
+          ],
         },
       ],
     });
@@ -1683,7 +1766,63 @@ describe("the shipped task workflow", () => {
     const task = await readWorkflowFile(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
     );
-    const learn = task.nodes.find((node) => node.id === "learn");
+    const prep = task.nodes.find((node) => node.id === "prep");
+    const lane = prep?.type === "parallel" ? prep.nodes.find((n) => n.id === "plan") : undefined;
+    const learn =
+      lane?.type === "group" ? lane.nodes.find((node) => node.id === "learn") : undefined;
     expect(learn).toMatchObject({ stage: "learn", mode: "subagent" });
+  });
+});
+
+describe("checkSkips", () => {
+  const shipped = (name: string): string =>
+    join(import.meta.dir, "..", "..", "..", "..", "workflows", `${name}.yaml`);
+
+  test("SC12: the skip check refuses what would break and allows the rest", async () => {
+    const task = await compileWorkflow(shipped("task"));
+    const regression = await compileWorkflow(shipped("regression"));
+
+    expect(checkSkips(task, ["qa-loop"])).toBeUndefined();
+    expect(checkSkips(task, ["prep.baseline"])).toBeUndefined();
+    expect(checkSkips(task, ["qa-loop", "prep.baseline"])).toBeUndefined();
+
+    const unknown = checkSkips(task, ["nope"]);
+    expect(unknown).toContain('task has no stage "nope"');
+    expect(unknown).toContain("ticket-fetcher, create-workspace, prep, implement");
+
+    expect(checkSkips(task, ["prep.plan.design"])).toContain(
+      "prep.plan.design is skippable: false",
+    );
+    expect(checkSkips(task, ["prep"])).toContain("prep.plan.design is skippable: false");
+    expect(checkSkips(task, ["qa-loop", "nope"])).toContain('no stage "nope"');
+
+    expect(checkSkips(task, ["create-workspace"])).toContain(
+      "prep reads nodes.create-workspace.output",
+    );
+    expect(checkSkips(task, ["review-loop.code-review"])).toContain(
+      "review-loop reads iteration.nodes.code-review.output",
+    );
+    expect(checkSkips(regression, ["find-factors"])).toContain(
+      'write-scenarios needs artifact "factors"',
+    );
+  });
+
+  test("SC3: a skip request is checked as one set, so a reader or consumer inside it does not count", async () => {
+    const reader = `
+  - id: b
+    type: exec
+    runtime: sh
+    script: "true"
+    input: { seen: "{{ nodes.a.output }}" }`;
+    const plan = await compile(workflow(`${script("a")}${reader}${script("c")}`));
+    const regression = await compileWorkflow(shipped("regression"));
+
+    expect(checkSkips(plan, ["a"])).toContain("b reads nodes.a.output");
+    expect(checkSkips(plan, ["a", "b"])).toBeUndefined();
+    expect(checkSkips(plan, ["b", "a"])).toBeUndefined();
+
+    const both = checkSkips(regression, ["find-factors", "write-scenarios"]);
+    expect(both).toContain('write-regression-tests needs artifact "plan"');
+    expect(both).not.toContain('needs artifact "factors"');
   });
 });

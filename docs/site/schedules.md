@@ -78,7 +78,6 @@ nodes:
 
   - id: digest
     type: agent
-    dependsOn: [changes]
     prompt: >-
       Sum up these changes for the team in under 150 words, grouped by what they
       mean for users. Write it to .yok/RUN_NAME/artifacts/digest.md, where
@@ -111,7 +110,6 @@ nodes:
   - id: explain
     type: agent
     tier: deep
-    dependsOn: [tests]
     when: "{{ nodes.tests.output.passed == false }}"
     prompt: >-
       Read .yok/nightly.log. Say which tests failed and the likely cause, in

@@ -232,7 +232,6 @@ nodes:
   - id: use
     type: agent
     stage: consumer
-    dependsOn: [make]
     input: {}
 `;
 
@@ -241,6 +240,6 @@ inputs:
   prompt: { type: string, required: true }
 nodes:
   - { id: first, type: agent, prompt: one, input: {} }
-  - { id: fresh, type: context, ${node}, dependsOn: [first] }
-  - { id: second, type: agent, prompt: two, dependsOn: [fresh], input: {} }
+  - { id: fresh, type: context, ${node} }
+  - { id: second, type: agent, prompt: two, input: {} }
 `;

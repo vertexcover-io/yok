@@ -28,36 +28,35 @@ Read an earlier step's `output`. To read a field, have the script print JSON and
 - id: report
   type: agent
   prompt: Say in one line whether this is a big repository.
-  dependsOn: [count]
   input:
     files: "{{ nodes.count.output.files }}"
 ```
 
-A step can read only steps it depends on.
+Steps run in the order you write them, and a step can read only the steps above it.
 
 ## Run two steps at the same time
 
-Have both depend on the same earlier step. The one after them waits for both:
+Put them in a `parallel` block. The step after the block waits for both:
 
 ```yaml
-- id: lint
-  type: exec
-  dependsOn: [implement]
-  runtime: sh
-  script: npm run lint
-  input: {}
+- id: checks
+  type: parallel
+  nodes:
+    - id: lint
+      type: exec
+      runtime: sh
+      script: npm run lint
+      input: {}
 
-- id: types
-  type: exec
-  dependsOn: [implement]
-  runtime: sh
-  script: npm run typecheck
-  input: {}
+    - id: types
+      type: exec
+      runtime: sh
+      script: npm run typecheck
+      input: {}
 
 - id: commit
   type: agent
   stage: git-commit
-  dependsOn: [lint, types]
   input:
     workspace: "{{ nodes.create-workspace.output }}"
 ```
@@ -70,20 +69,34 @@ This works on Claude. Codex and Pi run them one after the other.
 - id: deep-review
   type: agent
   stage: code-review
-  dependsOn: [count]
   when: "{{ nodes.count.output.files > 10 }}"
   input:
     workspace: "{{ nodes.create-workspace.output }}"
 ```
 
-Steps that depend on a skipped step are skipped too.
+A skip touches only that step: the step below it still runs. To skip several steps together, put them in a `group` and give the group the `when`:
+
+```yaml
+- id: publish
+  type: group
+  when: "{{ nodes.tests.output.passed }}"
+  input:
+    workspace: "{{ nodes.create-workspace.output }}"
+    task: "{{ inputs.prompt }}"
+  nodes:
+    - { id: commit, type: agent, stage: git-commit, input: { workspace: "{{ inputs.workspace }}" } }
+    - { id: pr, type: agent, stage: visual-pr, input: { workspace: "{{ inputs.workspace }}", task: "{{ inputs.task }}" } }
+```
+
+A step inside the group reads only the steps above it in the group, so the group passes in what they need as its `input`, and they read it as `inputs`.
+
+To leave a step out of one run without changing the file, start it with `yok run my-flow --skip deep-review`.
 
 ## Choose between two paths
 
 ```yaml
 - id: by-size
   type: switch
-  dependsOn: [create-workspace]
   expression: "{{ inputs.size }}"
   input:
     task: "{{ inputs.prompt }}"
@@ -111,7 +124,6 @@ Inside a path, `inputs` means the switch's own `input`.
   type: agent
   tier: fast
   prompt: Summarize the change in two sentences.
-  dependsOn: [implement]
   input:
     workspace: "{{ nodes.create-workspace.output }}"
 ```
@@ -169,7 +181,6 @@ Put the shared steps in a file of their own, and include it:
 ```yaml
 - id: checks
   type: include
-  dependsOn: [implement]
   workflow: yok/workflows/checks.yaml
   input:
     workspace: "{{ nodes.create-workspace.output }}"

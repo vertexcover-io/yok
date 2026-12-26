@@ -34,14 +34,12 @@ nodes:
   - id: implement
     type: agent
     stage: implement
-    dependsOn: [create-workspace]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ inputs.prompt }}"
 
   - id: tests
     type: exec
-    dependsOn: [implement]
     runtime: sh
     script: |
       cd "$(jq -r '.workspace.repos[0].worktreeDir')" && npm test
@@ -51,14 +49,12 @@ nodes:
   - id: commit
     type: agent
     stage: git-commit
-    dependsOn: [tests]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
 
   - id: pr
     type: agent
     stage: visual-pr
-    dependsOn: [commit]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ inputs.prompt }}"
@@ -69,7 +65,7 @@ How to read it:
 - **`nodes`** are the steps.
 - **`type: agent`** gives the step to the agent. `stage` names the skill it follows.
 - **`type: exec`** runs a script, with no agent. If the script fails, the run fails.
-- **`dependsOn`** says what must finish first.
+- **Order** is the order you write them: each step starts once the one above it has finished.
 - **Double braces** pass a value along. Here every step gets the folder that `create-workspace` made.
 
 > [!IMPORTANT]
@@ -97,7 +93,6 @@ A `loop` runs its steps again until a condition is true. This one replaces both 
 ```yaml
   - id: until-green
     type: loop
-    dependsOn: [create-workspace]
     until: "{{ iteration.nodes.tests.output.passed }}"
     maxIterations: 3
     input:
@@ -116,7 +111,6 @@ A `loop` runs its steps again until a condition is true. This one replaces both 
 
       - id: tests
         type: exec
-        dependsOn: [work]
         runtime: sh
         script: |
           cd "$(jq -r '.workspace.repos[0].worktreeDir')"
@@ -128,7 +122,7 @@ A `loop` runs its steps again until a condition is true. This one replaces both 
           workspace: "{{ inputs.workspace }}"
 ```
 
-Change `commit` to `dependsOn: [until-green]`. Inside a loop, `inputs` means the loop's own `input`. If the tests still fail after the third pass, the run fails.
+Put it below `create-workspace`, in place of `implement` and `tests`. Inside a loop, `inputs` means the loop's own `input`. If the tests still fail after the third pass, the run fails.
 
 `work` has a `prompt` in place of a `stage`: write what you want, and no skill is needed.
 

@@ -52,6 +52,7 @@ import {
   appendRunEventIf,
   createState,
   type DoneStatus,
+  findNodeRuns,
   findRunningLeaf as findRunningNode,
   foldModelSwitch,
   isRunLive,
@@ -69,8 +70,13 @@ import { unwrap } from "./agents/common.ts";
 import { buildNotifierSubscribers, pickNotifier } from "./notifier-subscriber.ts";
 import { PLAN_PAGE_PATH, writePlanPage } from "./plan-page.ts";
 import { buildSamskaraSubscribers, pickSamskara } from "./samskara.ts";
-import { type AgentMode, extensionPath } from "./stage.ts";
-import { compileRunWorkflow, compileWorkflow, readWorkflowFile } from "./workflow/compile.ts";
+import { type AgentMode, extensionPath, own } from "./stage.ts";
+import {
+  checkSkips,
+  compileRunWorkflow,
+  compileWorkflow,
+  readWorkflowFile,
+} from "./workflow/compile.ts";
 import {
   type CompletionIssue,
   CompletionIssueSchema,
@@ -273,6 +279,7 @@ const fillRunDir = async (checked: CheckedInit, options: InitOptions): Promise<S
     config,
     tiers: run.tiers,
     ...(run.policies === undefined ? {} : { policies: run.policies }),
+    ...(run.skips === undefined ? {} : { skips: run.skips }),
   });
 };
 
@@ -306,13 +313,15 @@ const recordRunStart = async (run: WorkflowRun, options: InitOptions): Promise<S
   return state;
 };
 
-// Every agent node the plan can run, inside loops, switch cases and included workflows too.
+// Every agent node the plan can run, inside every container and included workflow too.
 const collectAgentNodes = (nodes: readonly PlanNode[]): readonly PlanAgentNode[] =>
   nodes.flatMap((node) => {
     switch (node.type) {
       case "agent":
         return [node];
       case "loop":
+      case "parallel":
+      case "group":
         return collectAgentNodes(node.nodes);
       case "include":
         return collectAgentNodes(node.plan.nodes);
@@ -780,6 +789,50 @@ const interruptOpenLeaves = async (
 export const interruptOpenSteps = (storage: IStorage, run: RunRef): Promise<Result<ResumeReport>> =>
   logCall(storage, run, { command: "resume", input: {} }, interruptOpenLeaves(storage, run));
 
+// Why the run, as it reads now, cannot take a skip of PATH; undefined when it can.
+const refuseSkipNow = (state: State, runName: string, path: string): string | undefined => {
+  if (!isRunLive(state.status)) {
+    return `run ${runName} is ${state.status}; only a run still going takes a skip`;
+  }
+  // In an unattended run only text the agent read could ask for a skip; yok run --skip still works.
+  if (!readPolicies(state.policies).interaction) {
+    return `run ${runName} runs with interaction: false; a mid-run skip needs a person watching the run`;
+  }
+  const ids = path.split(".");
+  const found = own(findNodeRuns(state.nodeRuns, ids.slice(0, -1)), ids.at(-1) ?? "");
+  // A loop records a stage its `when` skipped on this pass; a later pass can still take the skip.
+  if (found !== undefined && found.status !== "interrupted" && found.status !== "skipped") {
+    return `${path} has already started; a skip only stops a stage before it starts`;
+  }
+  return undefined;
+};
+
+// A person asked mid-run to skip a stage that has not started: the check `yok run --skip` runs,
+// then one event adds it to the run's list, stored only if the stage is still unstarted then.
+export const addSkip = async (
+  storage: IStorage,
+  run: RunRef,
+  path: string,
+): Promise<Result<Readonly<{ skips: readonly string[] }>>> => {
+  const state = await readRunState(storage, run);
+  const early = refuseSkipNow(state, run.name, path);
+  if (early !== undefined) return { ok: false, error: early };
+  const plan = await loadRunPlan(run, state);
+  if (!plan.ok) return plan;
+  const refused = checkSkips(plan.value, [...(state.skips ?? []), path]);
+  if (refused !== undefined) return { ok: false, error: refused };
+  const event = { type: "workflow.skip.added", source: "orchestrate", payload: { path } };
+  const appended = await appendRunEventIf(
+    storage,
+    run,
+    event,
+    (current) => current !== null && refuseSkipNow(current, run.name, path) === undefined,
+  );
+  if (appended.ok) return { ok: true, value: { skips: appended.value.state?.skips ?? [] } };
+  const late = refuseSkipNow(await readRunState(storage, run), run.name, path);
+  return { ok: false, error: late ?? appended.error };
+};
+
 // A person stopped the run: the steps its killed session left open end as interrupted, so a
 // resume hands them out again, then the run ends cancelled.
 export const cancelRun = async (storage: IStorage, run: RunRef): Promise<Result<ResumeReport>> => {
@@ -995,7 +1048,8 @@ const fillSummary = (
 ): NodeRecord => {
   if (template === undefined || record.status !== "completed") return record;
   try {
-    const nodes = { [nodeId]: { status: "completed" as const, output: record.output ?? null } };
+    const output = record.output ?? null;
+    const nodes = { [nodeId]: { nodeType: "exec" as const, status: "completed" as const, output } };
     const summary = resolveValue(template, { inputs: null, nodes });
     return typeof summary === "string" && summary !== "" ? { ...record, summary } : record;
   } catch {

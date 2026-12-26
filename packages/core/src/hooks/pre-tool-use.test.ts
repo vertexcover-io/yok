@@ -641,6 +641,25 @@ describe("a question in a run", () => {
       ]);
     });
 
+    test("SC1: the learn offer's question goes through when pr completed inside task.yaml's publish group", async () => {
+      const publish: NodeRun = {
+        ...pr,
+        nodeRunId: "publish-1",
+        nodeType: "group",
+        nodes: { pr },
+      };
+      const { cwd, events, deps } = await runWithOpen({ publish }, false);
+      await appendRunEvent(
+        deps.storage,
+        { id: "r-1", cwd, name: "feat-x" },
+        { type: "learning.offered", source: "hooks", payload: { prompts: 2 } },
+      );
+      expect(await runPreToolUse(asked(cwd), questionGuard, deps)).toEqual({ kind: "allow" });
+      expect(await effects(events)).toEqual([
+        { policy: "interaction", effect: "learn-offer-asked" },
+      ]);
+    });
+
     test("SC7: only one question passes per offer", async () => {
       const { cwd, events, deps } = await runAfterPr("completed", ["learning.offered"]);
       await runPreToolUse(asked(cwd), questionGuard, deps);

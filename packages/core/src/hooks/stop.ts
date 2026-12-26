@@ -37,7 +37,7 @@ import {
   noAnswerMessage,
   recordRunEvent,
 } from "./common.ts";
-import { isLearnOfferOpen } from "./pre-tool-use.ts";
+import { isLearnOfferOpen, isPrCompleted } from "./pre-tool-use.ts";
 
 const RUN_ENDED: ReadonlySet<string> = new Set(["workflow.completed", "workflow.failed"]);
 
@@ -126,9 +126,15 @@ type Position =
   | Readonly<{ kind: "open-node"; leaf: ActiveLeaf }>
   | Readonly<{ kind: "between-nodes" }>;
 
-// A loop, switch or include stays running while it waits between children, so the node being
-// worked on is the running entry of any other type; with several open, the session's inline one.
-const CONTAINERS: ReadonlySet<NodeRun["nodeType"]> = new Set(["loop", "switch", "include"]);
+// A container stays running while it waits between children, so the node being worked on is the
+// running entry of any other type; with several open, the session's inline one.
+const CONTAINERS: ReadonlySet<NodeRun["nodeType"]> = new Set([
+  "loop",
+  "switch",
+  "include",
+  "parallel",
+  "group",
+]);
 
 const findActiveLeaf = (nodeRuns: Readonly<Record<string, NodeRun>>): ActiveLeaf | undefined => {
   const leaf = findRunningLeaf(nodeRuns);
@@ -506,7 +512,7 @@ const runLearnOffer = async (input: StopInput, deps: HookDeps): Promise<HookRepl
     const run = await findSessionRun(input, deps);
     if (run === undefined) return ALLOW;
     const state = await deps.storage.runs.readState(run.id);
-    if (state?.nodeRuns.pr?.status !== "completed") return ALLOW;
+    if (state === null || !isPrCompleted(state.nodeRuns)) return ALLOW;
     const policies = readPolicies(state.policies);
     if (!policies.learning) return ALLOW;
     const [events, entries] = await Promise.all([

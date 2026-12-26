@@ -39,21 +39,30 @@ inputs:
 | Key | What it does |
 |---|---|
 | `id` | the step's name: letters, digits, `_` and `-`. Required. |
-| `type` | one of the seven types below. Required. |
-| `input` | the values the step gets. Required, except on `context`; write `{}` for none. |
-| `dependsOn` | steps that must finish first |
+| `type` | one of the nine types below. Required. |
+| `input` | the values the step gets. Required, except on `context` and on a block (`parallel`, `group`, `loop`, `switch`, `include`), which passes on the inputs it sees; write `{}` for none. |
 | `when` | run only if this is true. Not on `switch`. |
 | `allowFailure` | `true`: if it fails, the run goes on |
 | `always` | `true`: run it even after an earlier step failed. It cannot read other steps' results. |
+| `skippable` | `false`: refuse `yok run --skip` for this step, or for a block around it |
 
 `agent` and `exec` nodes also take `notify: false`, which keeps the step out of Slack.
 
 ### Order
 
-- A step with no `dependsOn` waits for the one above it.
-- Two steps run side by side when both name the same earlier step in `dependsOn`.
-- If a step is skipped, the steps that depend on it are skipped too.
-- A step can read another's result only if it depends on it, directly or through others.
+- Steps run in the order they are written: each waits for the one above it.
+- Steps in a [`parallel`](#parallel) block run side by side.
+- A skipped step skips only itself. To skip several together, put them in a [`group`](#group).
+- A step reads only the steps above it in its own list. A step inside a block also reads the block's `input` as `inputs`.
+- A workflow that names `dependsOn` is refused: yok shows the `parallel` and `group` form instead.
+
+### Skipping a step for one run
+
+`yok run my-flow --skip review` leaves `review` out of this run; name a step inside a block by the ids down to it, `--skip checks.review`. The run's agent can do the same mid-run, for a step that has not started, with `yok orchestrate skip PATH`. yok refuses the skip, before it changes anything, when:
+
+- the step, or one inside it, has `skippable: false`;
+- a later step reads its result without first checking <code v-pre>{{ nodes.review.status }}</code> in the same expression, or without a `??` fallback, as in <code v-pre>{{ nodes.review.output ?? null }}</code>;
+- a later stage needs a file only that step writes.
 
 ## Node types
 
@@ -106,6 +115,32 @@ Runs a script, or a TypeScript function. No agent.
 | `retry` | `{ maxAttempts: 3, delayMs: 1000 }` |
 
 A script that exits with an error fails the step.
+
+### parallel
+
+Runs its `nodes` side by side. It ends once they all have, with no result of its own. Its steps cannot read each other.
+
+```yaml
+- id: checks
+  type: parallel
+  input: { workspace: "{{ nodes.create-workspace.output }}" }
+  nodes:
+    - { id: lint, type: exec, runtime: sh, script: npm run lint, input: {} }
+    - { id: review, type: agent, stage: code-review, input: { workspace: "{{ inputs.workspace }}" } }
+```
+
+Claude runs them at once. Codex and Pi run them one after the other.
+
+### group
+
+Runs its `nodes` in order, as one unit: one `when` or one skip covers them all. Its result is its last step's.
+
+```yaml
+- id: publish
+  type: group
+  when: "{{ nodes.tests.output.passed }}"
+  nodes: [ … ]
+```
 
 ### loop
 
@@ -183,6 +218,8 @@ Anything in double braces is filled in when the step starts. Always put quotes a
 | <code v-pre>{{ nodes.design.output }}</code> | an earlier step's result |
 | <code v-pre>{{ nodes.tests.output.passed }}</code> | one field of it |
 | <code v-pre>{{ nodes.tests.status }}</code> | how it ended |
+| <code v-pre>{{ nodes.checks.nodes.review.output }}</code> | a step inside a block, reached by the ids down to it. Inside a loop, its last pass. |
+| <code v-pre>{{ nodes.review.output ?? null }}</code> | the right side when the left cannot be read or is null |
 | <code v-pre>{{ iteration.index }}</code>, <code v-pre>{{ iteration.max }}</code> | in a loop: this pass, and the last allowed |
 | <code v-pre>{{ iteration.previous }}</code> | in a loop: the last step's result from the pass before; `null` on the first |
 | <code v-pre>{{ iteration.nodes.check.output.ok }}</code> | in `until`: a step's result from this pass |
@@ -193,4 +230,4 @@ Compare with `==`, `!=`, `<`, `<=`, `>` and `>=`. Join with `and`, `or`, `not` a
 when: "{{ inputs.strict and nodes.tests.output.passed != true }}"
 ```
 
-You cannot read a step inside a loop, switch or include from outside it. The block's own result is that of the last step it ran.
+From outside a block, reach a step inside it by the ids down to it. A step in a switch case that did not run, or in a skipped block, reads as `skipped`. A block's own result is that of the last step it ran; a `parallel` has none.

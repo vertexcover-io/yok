@@ -52,15 +52,27 @@ Policies are flags too: `--interaction false` when the user wants the run unatte
 asks them anything), and `--learning false` when they want no learnings kept (no learn stage and
 no learning session offered after the PR). Add `--name NAME` when the user named the run.
 
-The step is done when every value the user gave has its flag and the prompt, when there is
-one, holds every constraint they named.
+A stage the user asks to skip ("skip qa") is `--skip PATH`, one flag per stage. Find the node
+whose `id` or `stage` matches the user's word in the chosen workflow file, and name it by the
+first of these that fits:
+
+1. A top-level node: its `id`.
+2. A node inside a loop: the loop, by its path, since the loop reads its own stages (`qa` is
+   `qa-loop`).
+3. A node inside any other container: the container ids down to it, joined with dots
+   (`prep.baseline`, `checks.full-lint`).
+
+Ask the user which one they mean only when two nodes match.
+
+The step is done when every value the user gave has its flag, every stage they asked to skip
+has its `--skip`, and the prompt, when there is one, holds every constraint they named.
 
 ## 3. Launch
 
 From the repository root:
 
 ```bash
-yok run WORKFLOW --no-attach --prompt "PROMPT" --input KEY=VALUE
+yok run WORKFLOW --no-attach --prompt "PROMPT" --input KEY=VALUE --skip PATH
 ```
 
 WORKFLOW is the entry's `workflow` argument.
@@ -77,7 +89,8 @@ PROMPT
 
 `yok run` runs the doctor first. When it stops as BLOCKED, show the user the check that failed
 and stop. Any other non-zero exit, from `yok` not found to a bad input or a git error, ends the
-same way: show what it printed and stop. The user fixes it and asks again, so one request
+same way: show what it printed and stop. That includes a refused `--skip`: its message says
+why the stage cannot be skipped. The user fixes it and asks again, so one request
 starts at most one run.
 
 The step is done when the command has printed three lines: the run id, the attach command and

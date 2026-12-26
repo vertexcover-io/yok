@@ -33,7 +33,6 @@ nodes:
     type: agent
     stage: create-workspace
     notify: false
-    dependsOn: [pr-triage]
     input:
       request: "{{ nodes.pr-triage.output.task }}"
       baseBranch: "{{ nodes.pr-triage.output.pr.base }}"
@@ -44,7 +43,6 @@ nodes:
     type: agent
     stage: resolve-merge-conflict
     notify: false
-    dependsOn: [create-workspace]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       base: "{{ nodes.pr-triage.output.pr.base }}"
@@ -53,14 +51,12 @@ nodes:
   - id: design
     type: agent
     stage: design
-    dependsOn: [resolve-conflicts]
     input:
       task: "{{ nodes.pr-triage.output.task }}"
 
   - id: planning
     type: agent
     stage: planning
-    dependsOn: [design]
     input:
       task: "{{ nodes.pr-triage.output.task }}"
       workspace: "{{ nodes.create-workspace.output }}"
@@ -69,12 +65,10 @@ nodes:
     type: context
     action: compact
     prompt: "Keep the approved plan, the work list, the workspace path, and the run name."
-    dependsOn: [planning]
 
   - id: implement
     type: agent
     stage: implement
-    dependsOn: [compact-after-planning]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
 
@@ -82,32 +76,34 @@ nodes:
     type: context
     action: compact
     prompt: "Keep what was implemented, the files touched, and the workspace path."
-    dependsOn: [implement]
 
   # As in task.yaml: pass 1 reviews the run's commits; a later pass fixes, then reviews the fix.
   - id: review-loop
     type: loop
-    dependsOn: [compact-after-implement]
     until: "{{ iteration.nodes.code-review.output.verdict == 'APPROVED' or iteration.index == iteration.max }}"
     maxIterations: 2
     input:
       workspace: "{{ nodes.create-workspace.output }}"
     nodes:
-      - id: compact-before-fix
-        type: context
-        action: compact
+      # A later pass compacts, then fixes the previous pass's findings; pass 1 skips both.
+      - id: fix-round
+        type: group
         when: "{{ iteration.index > 1 }}"
-        prompt: "Keep the workspace path and the run name."
+        nodes:
+          # The fix stage starts without pass 1's review in the session.
+          - id: compact-before-fix
+            type: context
+            action: compact
+            prompt: "Keep the workspace path and the run name."
 
-      - id: fix
-        type: agent
-        stage: fix
-        dependsOn: [compact-before-fix]
-        input:
-          workspace: "{{ inputs.workspace }}"
-          fixes: "{{ iteration.previous.findings }}"
-          source: review
-          round: "{{ iteration.index }}"
+          - id: fix
+            type: agent
+            stage: fix
+            input:
+              workspace: "{{ inputs.workspace }}"
+              fixes: "{{ iteration.previous.findings }}"
+              source: review
+              round: "{{ iteration.index }}"
 
       - id: code-review
         type: agent
@@ -122,11 +118,9 @@ nodes:
     type: context
     action: compact
     prompt: "Keep the review findings and the workspace path."
-    dependsOn: [review-loop]
 
   - id: qa-loop
     type: loop
-    dependsOn: [compact-after-review]
     until: "{{ iteration.nodes.qa.output.status != 'FAIL' }}"
     maxIterations: 4
     input:
@@ -160,7 +154,6 @@ nodes:
   - id: pr-reply
     type: agent
     stage: pr-reply
-    dependsOn: [qa-loop]
     always: true
     allowFailure: true
     input:

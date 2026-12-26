@@ -81,7 +81,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(8);
+    expect(readPragma(db, "user_version")).toBe(9);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -109,22 +109,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(8);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(9);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 9 is refused as written by a newer yok and left at 9", async () => {
+  test("SC110: a yok.db at user_version 10 is refused as written by a newer yok and left at 10", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 9");
+    raw.run("PRAGMA user_version = 10");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 9); update yok",
+      "yok.db was written by a newer yok (schema 10); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(9);
+    expect(readPragma(path, "user_version")).toBe(10);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -135,7 +135,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(8);
+    expect(readPragma(path, "user_version")).toBe(9);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -1214,7 +1214,7 @@ describe("artifact metadata", () => {
     ]);
   });
 
-  test("SC9718: a yok.db from before 0005 migrates to version 8 and reads back both comments unchanged, neither resolved", async () => {
+  test("SC9718: a yok.db from before 0005 migrates to version 9 and reads back both comments unchanged, neither resolved", async () => {
     const home = freshHome();
     mkdirSync(home, { recursive: true });
     const path = join(home, "yok.db");
@@ -1246,7 +1246,7 @@ describe("artifact metadata", () => {
 
     storage = openStorage(home);
 
-    expect(readPragma(path, "user_version")).toBe(8);
+    expect(readPragma(path, "user_version")).toBe(9);
     expect(await storage.comments.list("r1")).toEqual(
       ["c1", "c2"].map((id) => ({
         id,

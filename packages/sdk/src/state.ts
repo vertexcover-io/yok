@@ -108,6 +108,7 @@ export const createState = async ({
   config,
   tiers = null,
   policies,
+  skips,
 }: Readonly<{
   runId: string;
   runDir: string;
@@ -117,6 +118,7 @@ export const createState = async ({
   config?: State["config"];
   tiers?: State["tiers"];
   policies?: State["policies"];
+  skips?: State["skips"];
 }>): Promise<State> => {
   const cwd = dirname(dirname(runDir));
   const state: State = {
@@ -141,6 +143,7 @@ export const createState = async ({
     activeSessions: [],
     tiers,
     ...(policies === undefined ? {} : { policies }),
+    ...(skips === undefined ? {} : { skips }),
     eventHandlers,
     subscribers: subscribers ?? {},
     ...(config === undefined ? {} : { config }),

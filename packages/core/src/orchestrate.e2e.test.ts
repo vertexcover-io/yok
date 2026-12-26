@@ -375,13 +375,11 @@ nodes:
   - id: w
     type: wait
     durationMs: 10
-    dependsOn: [a]
     input: "{{ nodes.a.output }}"
   - id: b
     type: exec
     runtime: sh
     script: cat
-    dependsOn: [w]
     input: "{{ nodes.w.output }}"
 `;
 
@@ -757,6 +755,64 @@ describe("SC26: orchestrate next and exec", () => {
     });
   });
 
+  test("SC17: orchestrate skip adds a stage that has not started and next skips it; a started stage, an unknown one and an ended run are refused", async () => {
+    const node = (id: string) =>
+      `  - { id: ${id}, type: exec, runtime: sh, script: "true", input: {} }`;
+    const { repo, home } = await startedRun(
+      ["name: three", "nodes:", node("first"), node("second"), node("third"), ""].join("\n"),
+      undefined,
+      { inputs: {} },
+    );
+    const run = (args: readonly string[]) => orchestrate(repo, home, args);
+    const handOutAndExec = (nodeId: string) => {
+      const next = run(["next", "--run", "feat-x"]);
+      expect(next.stderr).toBe("");
+      const reply = parseStep(next.stdout);
+      expect(reply.nodeId).toBe(nodeId);
+      return reply.nodeRunId;
+    };
+    const firstRunId = handOutAndExec("first");
+
+    const skip = run(["skip", "third", "--run", "feat-x"]);
+    expect(skip.code).toBe(0);
+    expect(JSON.parse(skip.stdout)).toEqual({ skips: ["third"] });
+
+    const started = run(["skip", "first", "--run", "feat-x"]);
+    expect(started.code).toBe(1);
+    expect(started.stderr).toContain("first has already started");
+
+    const unknown = run(["skip", "nope", "--run", "feat-x"]);
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain('three has no stage "nope"');
+
+    expect(run(["exec", firstRunId, "--run", "feat-x"]).code).toBe(0);
+    expect(run(["exec", handOutAndExec("second"), "--run", "feat-x"]).code).toBe(0);
+    const finished = run(["next", "--run", "feat-x"]);
+    expect(parseStep(finished.stdout)).toEqual({ kind: "finished", status: "completed" });
+    expect((await stateIn(home)).nodeRuns.third).toMatchObject({
+      status: "skipped",
+      output: { reason: "user-skipped", proof: { path: "third" } },
+    });
+
+    const ended = run(["skip", "third", "--run", "feat-x"]);
+    expect(ended.code).toBe(1);
+    expect(ended.stderr).toContain("only a run still going takes a skip");
+  });
+
+  test("orchestrate skip on a run started with interaction: false is refused, since no person is there to ask for it", async () => {
+    const { repo, home } = await startedRun(
+      'name: one\nnodes:\n  - { id: only, type: exec, runtime: sh, script: "true", input: {} }\n',
+      undefined,
+      { inputs: {}, policies: { values: { interaction: false, learning: true }, sources: {} } },
+    );
+
+    const skip = orchestrate(repo, home, ["skip", "only", "--run", "feat-x"]);
+
+    expect(skip.code).toBe(1);
+    expect(skip.stderr).toContain("a mid-run skip needs a person watching the run");
+    expect((await stateIn(home)).skips ?? []).toEqual([]);
+  });
+
   const execAll = (repo: string, home: string, count: number) =>
     Array.from({ length: count }, () => {
       const reply = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);
@@ -779,7 +835,7 @@ describe("SC26: orchestrate next and exec", () => {
       process.stdout.write(JSON.stringify({ n: 1, seen: Object.keys(input).length }));
 `;
     const { repo, home } = await startedRun(
-      `name: steps\ninputs:\n  prompt: { type: string, required: true }\nnodes:\n${node("a")}${node("b", "\n    dependsOn: [a]")}`,
+      `name: steps\ninputs:\n  prompt: { type: string, required: true }\nnodes:\n${node("a")}${node("b")}`,
     );
 
     expect(execAll(repo, home, 2)).toEqual(["a", "b"]);
@@ -881,8 +937,11 @@ inputs:
   prompt: { type: string, required: true }
 nodes:
   - { id: a, type: exec, runtime: sh, script: printf a, input: {} }
-  - { id: b, type: exec, runtime: sh, script: printf b, dependsOn: [a], input: {} }
-  - { id: c, type: exec, runtime: sh, script: printf c, dependsOn: [a], input: {} }
+  - id: p
+    type: parallel
+    nodes:
+      - { id: b, type: exec, runtime: sh, script: printf b, input: {} }
+      - { id: c, type: exec, runtime: sh, script: printf c, input: {} }
 `;
 
 describe("orchestrate next with parallel nodes", () => {
@@ -911,7 +970,7 @@ describe("orchestrate next with parallel nodes", () => {
       .filter((event) => event.type === "workflow.node.completed")
       .map((event) => event.nodeId);
     expect(completed).toEqual(["a", "b"]);
-    expect((await stateIn(home)).nodeRuns.c?.status).toBe("running");
+    expect((await stateIn(home)).nodeRuns.p?.nodes?.c?.status).toBe("running");
     expect(JSON.parse(next().stdout)).toEqual({
       kind: "waiting",
       running: [{ nodeRunId: c.nodeRunId, nodeId: "c" }],
@@ -1040,7 +1099,6 @@ nodes:
       - { id: test, type: exec, runtime: sh, script: cat, input: "pass {{ iteration.index }}" }
   - id: decide
     type: switch
-    dependsOn: [fix]
     expression: "{{ inputs.prompt }}"
     input: {}
     cases:
@@ -1050,12 +1108,11 @@ nodes:
           - { id: greet, type: exec, runtime: sh, script: echo hello-case, input: {} }
     default:
       - { id: greet, type: exec, runtime: sh, script: echo default-case, input: {} }
-  - { id: sub, type: include, workflow: child.yaml, dependsOn: [decide], input: {} }
+  - { id: sub, type: include, workflow: child.yaml, input: {} }
   - id: last
     type: exec
     runtime: sh
     script: cat
-    dependsOn: [sub, fix]
     input: "{{ nodes.sub.output }} / {{ nodes.fix.output }}"
 `;
 
@@ -1079,7 +1136,7 @@ nodes:
     output: { zodSchema: Json }
     summary: "Lint found {{ nodes.lint.output.errors }} errors"
     input: {}
-  - { id: tidy, type: exec, runtime: sh, script: "true", dependsOn: [lint], input: {} }
+  - { id: tidy, type: exec, runtime: sh, script: "true", input: {} }
 `);
     for (const nodeId of ["lint", "tidy"]) {
       const reply = parseStep(orchestrate(repo, home, ["next", "--run", "feat-x"]).stdout);

@@ -64,6 +64,7 @@ import { stopHandlers } from "./hooks/stop.ts";
 import { stopFailureHandlers } from "./hooks/stop-failure.ts";
 import { createLogger, resolveLevel } from "./logging.ts";
 import {
+  addSkip,
   allowQuestion,
   type DoneError,
   DoneErrorSchema,
@@ -267,6 +268,22 @@ const resumeCommand = () =>
         const run = await requireRun(runInputFromFlags(opts));
         if (!run.ok) return fail(run.error);
         printResult(await interruptOpenSteps(storage(), run.value));
+      }),
+    );
+
+const skipCommand = () =>
+  new Command("skip")
+    .description(
+      "Skip a stage of the run that has not started, named by its id or its path through containers (prep.baseline). Refused when a later stage needs its output",
+    )
+    .argument("<path>", "the stage's id, or its path through the containers around it")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (path: string, opts) =>
+      runWorkflowCommand(async () => {
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await addSkip(storage(), run.value, path));
       }),
     );
 
@@ -1251,6 +1268,7 @@ export const orchestrateCommand = () =>
     .addCommand(emitCommand())
     .addCommand(nextCommand())
     .addCommand(resumeCommand())
+    .addCommand(skipCommand())
     .addCommand(retryCommand())
     .addCommand(execCommand())
     .addCommand(doneCommand())

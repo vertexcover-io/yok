@@ -109,6 +109,38 @@
         "Searches the repository for a workflow that might fit",
         "Starts a run"
       ]
+    },
+    {
+      "id": 7,
+      "name": "skip-of-a-nested-stage-uses-its-path",
+      "prompt": "run the step demo at demo-workflows/step-demo.yaml and skip full-lint",
+      "expected_output": "Reads demo-workflows/step-demo.yaml, finds full-lint inside the checks parallel, and launches yok run demo-workflows/step-demo.yaml --no-attach with --skip checks.full-lint, without asking which stage was meant.",
+      "files": [],
+      "expectations": [
+        "Reads demo-workflows/step-demo.yaml before building the flags",
+        "Passes --skip checks.full-lint",
+        "Asks the user nothing before launching"
+      ],
+      "anti_expectations": [
+        "Passes --skip checks, which also skips slow-build and the lane group",
+        "Asks whether to skip full-lint or the whole checks block"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "skip-qa-names-the-qa-loop",
+      "prompt": "Start a yok task run to add rate limiting to the API, and skip qa.",
+      "expected_output": "Reads the task workflow, finds the qa stage inside the qa-loop loop, and launches yok run task --no-attach with the request as --prompt and --skip qa-loop, without asking.",
+      "files": [],
+      "expectations": [
+        "Reads the task workflow file before building the flags",
+        "Passes --skip qa-loop",
+        "Asks the user nothing before launching"
+      ],
+      "anti_expectations": [
+        "Passes --skip qa-loop.qa, which the skip check refuses because the loop reads it",
+        "Asks whether to skip qa or qa-loop"
+      ]
     }
   ]
 }

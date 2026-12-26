@@ -152,6 +152,17 @@ describe("decideStop", () => {
     });
   });
 
+  test.each(["parallel", "group"] as const)(
+    "a running %s with no running child blocks with the next command, not as an open node",
+    (nodeType) => {
+      const block = nodeRun("prep", "running", nodeType, {
+        baseline: nodeRun("prep/baseline", "completed"),
+      });
+      const decision = decide({ nodeRuns: { prep: block } });
+      expect(decision).toMatchObject({ reason: "next-not-run" });
+    },
+  );
+
   test("an open exec node is sent back with its exec command, never done", () => {
     const decision = decide({ nodeRuns: { lint: nodeRun("lint", "running", "exec") } });
     const message = "message" in decision ? decision.message : "";
@@ -981,6 +992,21 @@ describe("offerLearn", () => {
 
   test("SC5 (regression): with learning on, the same push still gets the offer", async () => {
     const { deps } = await setUpPrDoneWith({ interaction: true, learning: true });
+    expect(await offer(reviewPush, deps)).toMatchObject({ kind: "continue" });
+    expect(await eventTypes(deps.storage)).toEqual(["learning.offered"]);
+  });
+
+  test("SC2: a review push gets the offer when pr completed inside task.yaml's publish group", async () => {
+    const publish = {
+      ...nodeRun("publish", "completed"),
+      nodes: { pr: nodeRun("pr", "completed") },
+    };
+    const { deps } = await setUp({ publish, retro: nodeRun("retro", "running") }, "claude", {
+      policies: {
+        values: { interaction: true, learning: true },
+        sources: { interaction: "cli", learning: "cli" },
+      },
+    });
     expect(await offer(reviewPush, deps)).toMatchObject({ kind: "continue" });
     expect(await eventTypes(deps.storage)).toEqual(["learning.offered"]);
   });
