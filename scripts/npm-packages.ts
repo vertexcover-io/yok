@@ -1,4 +1,12 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -14,14 +22,26 @@ const SCOPE = "@vertexcover"
 const LAUNCHER = fileURLToPath(new URL("npm-launcher.cjs", import.meta.url))
 const REMOTE_LAUNCHER = fileURLToPath(new URL("npm-launcher-remote.cjs", import.meta.url))
 
+const README = fileURLToPath(new URL("../README.md", import.meta.url))
+const REPO = "vertexcover-io/yok"
+
 const common = {
   license: "MIT",
-  homepage: "https://github.com/vertexcover-io/yok",
+  homepage: "https://yok.vertexcover.io",
   repository: { type: "git", url: "git+https://github.com/vertexcover-io/yok.git" },
 }
 
 const writeJson = (path: string, value: unknown): void =>
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
+
+// npm shows the package's README outside the repo, so its relative links name the release's files.
+const absoluteLinks = (readme: string, version: string): string =>
+  readme.replace(/(\]\(|(?:href|src)=")\.\/([^)"]+)/g, (_match, before: string, path: string) => {
+    const base = path.endsWith(".png")
+      ? `https://raw.githubusercontent.com/${REPO}/v${version}`
+      : `https://github.com/${REPO}/blob/v${version}`
+    return `${before}${base}/${path}`
+  })
 
 const writePlatform = (dist: string, version: string, out: string, platform: string): void => {
   const [os, cpu] = platform.split("-")
@@ -49,10 +69,11 @@ const writeLauncher = (version: string, out: string): void => {
     copyFileSync(source, join(dir, "bin", name))
     chmodSync(join(dir, "bin", name), 0o755)
   }
+  writeFileSync(join(dir, "README.md"), absoluteLinks(readFileSync(README, "utf8"), version))
   writeJson(join(dir, "package.json"), {
     name: `${SCOPE}/yok`,
     version,
-    description: "Run coding agents through a workflow, from ticket to PR",
+    description: "An AI workflow builder: run Claude Code and Codex through your team's own workflows",
     ...common,
     bin: { yok: "bin/yok.js", "yok-remote": "bin/yok-remote.js" },
     files: ["bin"],
