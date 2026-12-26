@@ -4791,10 +4791,10 @@ describe("PR tab in a browser", () => {
 
   afterAll(() => stop());
 
-  const openTab = async (run: string): Promise<void> => {
+  const openTab = async (run: string, tab: "description" | "code" = "code"): Promise<void> => {
     await page.goto(`${origin}/runs/${run}`);
     await page.locator("#tabPr").click();
-    await page.locator(".pr-bar").waitFor();
+    await page.locator(`.pr-tab[data-tab="${tab}"]`).click();
   };
 
   const diffBox = (path: string) =>
@@ -4825,7 +4825,8 @@ describe("PR tab in a browser", () => {
     expect(index).toBeGreaterThan(coreSrc);
     expect(done).toBeGreaterThan(workflow);
 
-    const body = page.locator(".pr-desc .pr-desc-body");
+    await page.locator('.pr-tab[data-tab="description"]').click();
+    const body = page.locator(".pr-desc-body");
     expect(await body.textContent()).toContain("Paragraph 60 of the summary.");
     const overflow = await body.evaluate((node) => node.scrollHeight - node.clientHeight);
     expect(overflow).toBeLessThanOrEqual(1);
@@ -4842,7 +4843,7 @@ describe("PR tab in a browser", () => {
     expect((await noneList).status()).toBe(200);
     expect(await page.locator("#tabPr").isHidden()).toBe(true);
 
-    await openTab("two");
+    await openTab("two", "description");
     const picker = page.locator(".repo-pick");
     expect(await picker.locator("option").allTextContents()).toEqual([
       "alpha · #3 · feat → main",
@@ -4850,9 +4851,9 @@ describe("PR tab in a browser", () => {
     ]);
     expect(await picker.inputValue()).toBe("alpha");
 
-    const description = page.locator(".pr-desc");
-    expect(await description.getAttribute("open")).not.toBeNull();
-    expect(await description.locator("summary").textContent()).toBe("Change alpha · opened by ann");
+    const description = page.locator(".pr-desc-body");
+    expect(await page.locator(".pr-title").textContent()).toBe("Change alpha");
+    expect(await page.locator(".pr-about").textContent()).toBe("Openfeat → mainby ann#3 on GitHub");
     expect(await description.locator("h1").textContent()).toBe("Why this change");
     expect(await description.locator("img").count()).toBe(0);
     expect(await description.textContent()).toContain("<img src=x onerror=alert(1)>");
@@ -4864,6 +4865,7 @@ describe("PR tab in a browser", () => {
     expect(await secure.getAttribute("href")).toBe("https://example.com/secure");
     expect(await secure.getAttribute("target")).toBe("_blank");
 
+    await page.locator('.pr-tab[data-tab="code"]').click();
     const tree = page.locator(".pr-files");
     expect(await tree.locator("button.folder").allTextContents()).toEqual([
       "▾ docs",
@@ -4941,7 +4943,7 @@ describe("PR tab in a browser", () => {
     );
 
     // the bar's own icons after the layout pair: comments in code, fold all, files, comments panel
-    const barIcon = (index: number) => page.locator(".pr-bar > .icon-btn").nth(index);
+    const barIcon = (index: number) => page.locator(".pr-code-only > .icon-btn").nth(index);
     for (const [index, name, panel] of [
       [2, "files", ".pr-files"],
       [3, "comments panel", ".pr-panel"],
@@ -4984,11 +4986,42 @@ describe("PR tab in a browser", () => {
 
     await page.reload();
     await page.locator("#tabPr").click();
-    await page.locator(".pr-desc").waitFor();
-    expect(await page.locator(".pr-desc h1").textContent()).toBe("Why this change");
+    await page.locator('.pr-tab[data-tab="description"]').click();
+    await page.locator(".pr-desc-body").waitFor();
+    expect(await page.locator(".pr-desc-body h1").textContent()).toBe("Why this change");
     expect(await page.locator(".pr-diffs .empty").textContent()).toBe(
       "The checkout of alpha is gone, so its changes cannot be shown.",
     );
+  }, 30000);
+
+  test("the tab opens on Description with the code controls hidden, Code shows the tree, diffs, counts and controls, and Refresh keeps the tab", async () => {
+    await page.goto(`${origin}/runs/two`);
+    await page.evaluate(() => localStorage.removeItem("yok-viewer:pr-tab"));
+    await openTab("two", "description");
+    const tabs = page.locator(".pr-tabs .pr-tab");
+    expect(await tabs.allTextContents()).toEqual(["Description", "Code 3 files +4 −1"]);
+    expect(await page.locator(".pr-desc-body").isVisible()).toBe(true);
+    expect(await page.locator(".pr-files").isHidden()).toBe(true);
+    expect(await page.locator(".pr-code-only").isHidden()).toBe(true);
+    expect(await page.locator(".pr-panel").isVisible()).toBe(true);
+
+    await tabs.nth(1).click();
+    await diffBox("src/a.ts").locator("[data-line]").first().waitFor();
+    expect(await page.locator(".pr-desc-body").isHidden()).toBe(true);
+    expect(await page.locator(".pr-files").isVisible()).toBe(true);
+    expect(await page.locator(".pr-panel").isVisible()).toBe(true);
+    expect(await page.locator('.pr-code-only [data-style="split"]').isVisible()).toBe(true);
+    expect(await page.locator(".pr-code-only > .icon-btn").count()).toBe(4);
+
+    await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
+    await diffBox("src/a.ts").locator("[data-line]").first().waitFor();
+    expect(await tabs.nth(1).getAttribute("aria-selected")).toBe("true");
+    expect(await page.locator(".pr-desc-body").isHidden()).toBe(true);
+
+    await page.locator(".repo-pick").selectOption("beta");
+    await diffBox("web/page.css").waitFor();
+    expect(await tabs.nth(1).getAttribute("aria-selected")).toBe("true");
+    await page.locator(".repo-pick").selectOption("alpha");
   }, 30000);
 
   const prComment = (id: string, body: string, minutesAgo: number): PRComment => ({
@@ -5058,8 +5091,9 @@ describe("PR tab in a browser", () => {
       [BETA_URL, "Looks good overall."],
     ]);
     expect((await storage.comments.list("whole")).map((c) => c.text)).toEqual(["Why two repos?"]);
+    await page.locator('.pr-tab[data-tab="description"]').click();
     await page
-      .locator(".pr-body > .pr-threads .card.thread", { hasText: "Looks good overall." })
+      .locator(".pr-desc-pane > .pr-threads .card.thread", { hasText: "Looks good overall." })
       .waitFor();
 
     await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
@@ -5105,7 +5139,7 @@ describe("PR tab in a browser", () => {
     expect(await question.locator(".who").allTextContents()).toEqual(["You", "Agent"]);
     expect(await question.locator(".when").allTextContents()).toEqual(["just now", "just now"]);
     expect(await question.locator(".replies .msg.agent .avatar.agent").textContent()).toBe("A");
-    const review = page.locator(".pr-body > .pr-threads .card.thread.inline");
+    const review = page.locator(".pr-desc-pane > .pr-threads .card.thread.inline");
     expect(await review.locator(".card-head").textContent()).toBe("Whole PR");
     expect(await review.locator(".chip").textContent()).toBe("Changes requested");
 
@@ -5255,7 +5289,7 @@ describe("PR tab in a browser", () => {
     );
     expect(above.trim()).toBe("Move this into src.");
 
-    const top = page.locator(".pr-body > .pr-threads .card.thread");
+    const top = page.locator(".pr-desc-pane > .pr-threads .card.thread");
     expect(await top.count()).toBe(2);
     expect(await top.locator(".card-foot button").count()).toBe(0);
     const review = top.filter({ has: page.locator(".chip", { hasText: "Approved" }) });
@@ -5311,17 +5345,24 @@ describe("PR tab in a browser", () => {
     );
     await panel.locator('button[data-tab="team"]').click();
 
-    const toggle = page.locator(".pr-bar > .icon-btn").nth(0);
+    const toggle = page.locator(".pr-code-only > .icon-btn").nth(0);
     await toggle.click();
     await until("!document.querySelector('.diffbox [data-annotation-slot] .card.thread')");
     expect(await fileThread.isHidden()).toBe(true);
-    expect(await top.first().isHidden()).toBe(true);
     expect(await teamCount().textContent()).toBe("4");
+    // whole-PR comments sit on the Description tab, which hiding comments in code leaves alone
+    await page.locator('.pr-tab[data-tab="description"]').click();
+    expect(await top.first().isVisible()).toBe(true);
+    await page.locator('.pr-tab[data-tab="code"]').click();
 
     await entries.filter({ hasText: "src/a.ts:18-20" }).locator(".btn.go").click();
     await range.waitFor();
     expect(await toggle.getAttribute("aria-label")).toBe("Hide comments in code");
-    expect(await top.first().isVisible()).toBe(true);
+    expect(await page.locator("#prPane").getAttribute("data-tab")).toBe("code");
+    await entries.filter({ hasText: "Whole PR" }).first().locator(".btn.go").click();
+    await top.first().waitFor();
+    expect(await page.locator("#prPane").getAttribute("data-tab")).toBe("description");
+    await page.locator('.pr-tab[data-tab="code"]').click();
     await until(
       "(() => { const card = document.querySelector('.diffbox [slot=\"annotation-additions-20\"] .card'); const pane = document.querySelector('.pr-body').getBoundingClientRect(); const box = card.getBoundingClientRect(); return box.top >= pane.top && box.bottom <= pane.bottom; })()",
     );
@@ -5349,7 +5390,8 @@ describe("PR tab in a browser", () => {
     await openTab("no-diff");
     await page.locator(".pr-diffs .empty").waitFor();
 
-    const cards = page.locator(".pr-body > .pr-threads .card.thread");
+    await page.locator('.pr-tab[data-tab="description"]').click();
+    const cards = page.locator(".pr-desc-pane > .pr-threads .card.thread");
     await cards.first().waitFor();
     expect(await cards.locator(".card-head").allTextContents()).toEqual([
       "lib/tool.rb · whole file",
@@ -5388,8 +5430,8 @@ describe("PR tab in a browser", () => {
       ],
       reviews: [],
     };
-    await openTab("threads");
-    const card = page.locator(".pr-body > .pr-threads .card.thread", {
+    await openTab("threads", "description");
+    const card = page.locator(".pr-desc-pane > .pr-threads .card.thread", {
       hasText: "Runs are misreported",
     });
     await card.waitFor();
@@ -5405,8 +5447,8 @@ describe("PR tab in a browser", () => {
     expect(imageRequests).toEqual([]);
   }, 30000);
 
-  test("the PR tab's top bar links to the pull request on GitHub, in a new tab, and follows the repository picked", async () => {
-    const link = page.locator(".pr-bar a", { hasText: "View on GitHub" });
+  test("the PR tab's header links to the pull request on GitHub, in a new tab, and follows the repository picked", async () => {
+    const link = page.locator(".pr-about a", { hasText: "on GitHub" });
     await openTab("threads");
     expect(await link.getAttribute("href")).toBe(THREADS_URL);
     expect(await link.getAttribute("target")).toBe("_blank");
@@ -5511,7 +5553,7 @@ describe("PR tab in a browser", () => {
     await page.goto(`${origin}/runs/two`);
     await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
     await openTab("two");
-    const summary = page.locator(".pr-desc summary");
+    const summary = page.locator(".pr-title");
     await summary.waitFor();
 
     // the first view answer after this is read at once but handed to the page only when released
@@ -5542,12 +5584,12 @@ describe("PR tab in a browser", () => {
       await page.locator("#askGitHubBtn").click();
       await page.locator("#askFormText").fill("Read it again.");
       await page.locator("#askForm button[type=submit]").click();
-      await page.locator(".pr-desc summary", { hasText: "read again" }).waitFor();
+      await page.locator(".pr-title", { hasText: "read again" }).waitFor();
 
       release();
       await delivered;
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
-      expect(await summary.textContent()).toBe("Change alpha, read again · opened by ann");
+      expect(await summary.textContent()).toBe("Change alpha, read again");
     } finally {
       prs = prs.map(title("Change alpha"));
       await page.unroute("**/runs/two/pull-requests/alpha");
@@ -5558,7 +5600,7 @@ describe("PR tab in a browser", () => {
     await page.goto(`${origin}/runs/two`);
     await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
     await openTab("two");
-    await page.locator(".pr-desc summary").waitFor();
+    await page.locator(".pr-title").waitFor();
 
     // the list read the first post starts is read at once but handed to the page only when
     // released; the Ask menu reads the list too, so holding is switched on just before that post
@@ -5605,7 +5647,7 @@ describe("PR tab in a browser", () => {
       await delivered;
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
       expect(views).toBe(1);
-      expect(await page.locator(".pr-desc summary").isVisible()).toBe(true);
+      expect(await page.locator(".pr-title").isVisible()).toBe(true);
     } finally {
       release();
       await page.unroute("**/runs/two/pull-requests");
@@ -5617,7 +5659,7 @@ describe("PR tab in a browser", () => {
     await page.goto(`${origin}/runs/two`);
     await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
     await openTab("two");
-    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    const merge = page.locator(".pr-merge-main");
     await merge.waitFor();
 
     let release = () => {};
@@ -5635,8 +5677,8 @@ describe("PR tab in a browser", () => {
       return route.continue();
     });
     try {
-      page.once("dialog", (dialog) => void dialog.accept());
       await merge.click();
+      await page.locator(".pr-confirm .primary").click();
       await page.locator(".repo-pick").selectOption("beta");
       await diffBox("web/page.css").waitFor();
       const viewsBefore = views;
@@ -5646,7 +5688,9 @@ describe("PR tab in a browser", () => {
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
       expect(await titles()).toEqual(["web/page.css"]);
       expect(await page.locator(".repo-pick").inputValue()).toBe("beta");
-      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(0);
+      expect(
+        await page.locator(".pr-outcome", { hasText: "Queued. GitHub merges it" }).count(),
+      ).toBe(0);
       expect(views).toBe(viewsBefore);
     } finally {
       release();
@@ -5659,7 +5703,7 @@ describe("PR tab in a browser", () => {
     await page.goto(`${origin}/runs/two`);
     await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
     await openTab("two");
-    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    const merge = page.locator(".pr-merge-main");
     await merge.waitFor();
 
     const mergeHeld = Promise.withResolvers<void>();
@@ -5682,17 +5726,23 @@ describe("PR tab in a browser", () => {
       await route.fulfill({ response }).catch(() => {});
     });
     try {
-      page.once("dialog", (dialog) => void dialog.accept());
       await merge.click();
+      await page.locator(".pr-confirm .primary").click();
       await mergeSent.promise;
+      // the open confirm box covers Refresh while the merge is out
+      await page.keyboard.press("Escape");
       await page.locator(".pr-bar button", { hasText: "Refresh" }).click();
       await readSent.promise;
 
       mergeHeld.resolve();
-      await page.locator(".pr-outcome", { hasText: "Queued to merge" }).waitFor({ timeout: 5000 });
+      await page
+        .locator(".pr-outcome", { hasText: "Queued. GitHub merges it" })
+        .waitFor({ timeout: 5000 });
       readHeld.resolve();
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
-      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(1);
+      expect(
+        await page.locator(".pr-outcome", { hasText: "Queued. GitHub merges it" }).count(),
+      ).toBe(1);
       expect(await page.locator(".repo-pick").inputValue()).toBe("alpha");
       expect(reads).toBe(2);
     } finally {
@@ -5707,7 +5757,7 @@ describe("PR tab in a browser", () => {
     await page.goto(`${origin}/runs/two`);
     await page.evaluate(() => localStorage.setItem("yok-viewer:pull-request:two", "alpha"));
     await openTab("two");
-    const merge = page.locator(".pr-status .pr-merge button", { hasText: "Squash and merge" });
+    const merge = page.locator(".pr-merge-main");
     await merge.waitFor();
 
     await page.route("**/runs/two/pull-requests/alpha/merge", (route) =>
@@ -5730,8 +5780,8 @@ describe("PR tab in a browser", () => {
       await answered;
     });
     try {
-      page.once("dialog", (dialog) => void dialog.accept());
       await merge.click();
+      await page.locator(".pr-confirm .primary").click();
       await threadsSent.promise;
       await page.locator(".pr-diffs .empty", { hasText: "checkout of alpha is gone" }).waitFor();
       await page.locator(".repo-pick").selectOption("beta");
@@ -5741,7 +5791,9 @@ describe("PR tab in a browser", () => {
       await answered;
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
       expect(await page.locator(".repo-pick").inputValue()).toBe("beta");
-      expect(await page.locator(".pr-outcome", { hasText: "Queued to merge" }).count()).toBe(0);
+      expect(
+        await page.locator(".pr-outcome", { hasText: "Queued. GitHub merges it" }).count(),
+      ).toBe(0);
     } finally {
       threadsHeld.resolve();
       await page.unroute("**/runs/two/pull-requests/alpha/merge");
@@ -5776,6 +5828,10 @@ const url = state.pr.url;
 if (args[0] === "pr" && args[1] === "merge") {
   if (state.merge === "refuse") {
     process.stderr.write("Pull request is not mergeable: the base branch policy prohibits the merge.");
+    process.exit(1);
+  }
+  if (state.merge === "moved") {
+    process.stderr.write("Head branch was modified. Review and try the merge again.");
     process.exit(1);
   }
   if (state.merge !== "queue") state.pr.state = "MERGED";
@@ -5866,8 +5922,12 @@ describe("posting on the PR tab in a browser", () => {
     threads: readonly ShimThread[] = [],
     comments: readonly { id: string; body: string }[] = [],
     checks: readonly object[] = [],
-    // pr's fields over PR 7's; merge "queue" leaves it open as a merge queue does, "refuse" fails
-    { pr = {}, merge = "merge" }: { pr?: object; merge?: "merge" | "queue" | "refuse" } = {},
+    // pr's fields over PR 7's; merge "queue" leaves it open as a merge queue does, "refuse" fails,
+    // "moved" fails the way GitHub does when the head moved after the merge was asked for
+    {
+      pr = {},
+      merge = "merge",
+    }: { pr?: object; merge?: "merge" | "queue" | "refuse" | "moved" } = {},
   ): void => {
     const at = new Date(Date.now() - 3_600_000).toISOString();
     const state = {
@@ -6033,10 +6093,13 @@ describe("posting on the PR tab in a browser", () => {
     return stop();
   });
 
-  const openTab = async (runId = "posting"): Promise<void> => {
+  const openTab = async (
+    runId = "posting",
+    tab: "description" | "code" = "code",
+  ): Promise<void> => {
     await page.goto(`${origin}/runs/${runId}`);
     await page.locator("#tabPr").click();
-    await page.locator(".pr-bar").waitFor();
+    await page.locator(`.pr-tab[data-tab="${tab}"]`).click();
   };
 
   const aTs = () =>
@@ -6057,7 +6120,7 @@ describe("posting on the PR tab in a browser", () => {
 
   const menu = () => page.locator("#prChoices");
   const composer = () => page.locator("#prComposer");
-  const codeCommentsToggle = () => page.locator(".pr-bar > .icon-btn").nth(0);
+  const codeCommentsToggle = () => page.locator(".pr-code-only > .icon-btn").nth(0);
 
   test('SC9311: dragging line numbers or pressing a line\'s + offers "Comment on GitHub", which posts the words as typed against the head shown and draws the thread under the lines', async () => {
     seedGitHub();
@@ -6085,7 +6148,7 @@ describe("posting on the PR tab in a browser", () => {
 
     await dragLines(18, 20);
     await menu().waitFor();
-    await page.locator(".pr-bar .hint").click();
+    await page.locator(".pr-title").click();
     expect(await menu().count()).toBe(0);
 
     await dragLines(18, 20);
@@ -6191,15 +6254,18 @@ describe("posting on the PR tab in a browser", () => {
     expect(await card.locator(".md p").allTextContents()).toEqual(["Why?", "Because"]);
     expect(await entry.evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
 
-    const shipIt = page.locator(".pr-body > .pr-threads .card.thread", { hasText: "Ship it?" });
+    await page.locator('.pr-tab[data-tab="description"]').click();
+    const shipIt = page.locator(".pr-desc-pane > .pr-threads .card.thread", {
+      hasText: "Ship it?",
+    });
     await shipIt.locator(".reply-box input").fill("Yes");
     await shipIt.locator(".reply-box input").press("Enter");
-    const yes = page.locator(".pr-body > .pr-threads .card.thread", { hasText: "Yes" });
+    const yes = page.locator(".pr-desc-pane > .pr-threads .card.thread", { hasText: "Yes" });
     await yes.waitFor();
     const issuePosts = posts().filter((call) => call.args[1] === "repos/o/alpha/issues/7/comments");
     expect(issuePosts.map((call) => call.body)).toEqual(["Yes"]);
     expect(
-      await page.locator(".pr-body > .pr-threads .card.thread .card-foot button").count(),
+      await page.locator(".pr-desc-pane > .pr-threads .card.thread .card-foot button").count(),
     ).toBe(0);
   }, 30000);
 
@@ -6606,7 +6672,11 @@ describe("posting on the PR tab in a browser", () => {
     ).toBe(0);
   }, 60000);
 
-  test("the PR tab lists each CI check with a link to its run, and Squash and merge merges as the person once they confirm, pinned to the head shown", async () => {
+  const mergeMain = () => page.locator(".pr-merge-main");
+  const confirmBox = () => page.locator('.pr-confirm[aria-label="Confirm merge"]');
+  const refusal = () => page.locator('.pr-head [role="alert"]');
+
+  test("the header lists each CI check with a link to its run, and the merge button merges as the person after the in-page confirm, pinned to the head shown", async () => {
     const run = (name: string, conclusion: string, job: number) => ({
       __typename: "CheckRun",
       name,
@@ -6616,37 +6686,49 @@ describe("posting on the PR tab in a browser", () => {
       detailsUrl: `https://github.com/o/alpha/actions/runs/1/job/${job}`,
     });
     seedGitHub([], [], [run("test", "FAILURE", 2), run("lint", "SUCCESS", 3)]);
+    const dialogs: string[] = [];
+    page.on("dialog", (dialog) => {
+      dialogs.push(dialog.message());
+      void dialog.dismiss();
+    });
     await openTab();
-    const status = page.locator(".pr-status");
-    const checks = status.locator(".pr-checks li");
-    await checks.first().waitFor();
+    await page.locator(".pr-checks-btn").waitFor();
+    expect(await page.locator(".pr-checks-sum").textContent()).toBe("1 failed");
 
-    expect(await status.locator(".pr-checks-sum").textContent()).toBe("1 failed · 1 passed");
-    expect(await checks.allTextContents()).toEqual(["✕CI / testDetails", "✓CI / lintDetails"]);
+    await page.locator(".pr-checks-btn").click();
+    const checks = page.locator(".pr-pop.pr-checks .pr-check");
+    expect(await checks.allTextContents()).toEqual([
+      "FailedCI / testDetails",
+      "PassedCI / lintDetails",
+    ]);
     const details = checks.first().locator("a");
     expect(await details.getAttribute("href")).toBe(
       "https://github.com/o/alpha/actions/runs/1/job/2",
     );
     expect(await details.getAttribute("target")).toBe("_blank");
-    const merges = status.locator(".pr-merge button");
-    expect(await merges.allTextContents()).toEqual([
-      "Create a merge commit",
-      "Squash and merge",
-      "Rebase and merge",
-    ]);
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".pr-pop").count()).toBe(0);
+
+    // a failed check keeps the button but names the risk
+    expect(await mergeMain().textContent()).toBe("Merge anyway");
     const mergeCalls = () => shimCalls().filter((call) => call.args[1] === "merge");
 
-    page.once("dialog", (dialog) => void dialog.dismiss());
-    await merges.nth(1).click();
+    await mergeMain().click();
+    expect(await confirmBox().locator(".title").textContent()).toBe("Merge #7 into main?");
+    expect(await confirmBox().locator(".hint").textContent()).toBe(
+      "All commits become one commit on main. It goes out under your GitHub name.",
+    );
+    await confirmBox().locator("button", { hasText: "Cancel" }).click();
     await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
     expect(mergeCalls()).toEqual([]);
 
-    page.once("dialog", (dialog) => void dialog.accept());
-    await merges.nth(1).click();
-    await status.locator('.pr-state[data-state="merged"]').waitFor();
-    expect(await status.locator(".pr-state").textContent()).toBe("Merged");
-    expect(await status.locator(".pr-outcome").textContent()).toBe("Merged into main");
-    expect(await status.locator(".pr-merge").count()).toBe(0);
+    await mergeMain().click();
+    await confirmBox().locator("button", { hasText: "Squash and merge" }).click();
+    await page.locator('.pr-state[data-state="merged"]').waitFor();
+    expect(await page.locator(".pr-state").textContent()).toBe("Merged");
+    expect(await page.locator(".pr-outcome").textContent()).toBe("Merged into main");
+    expect(await page.locator(".pr-split").count()).toBe(0);
+    expect(dialogs).toEqual([]);
     expect(mergeCalls().map((call) => [call.args, call.tokens])).toEqual([
       [
         ["pr", "merge", "--squash", "--match-head-commit", featSha, "--", PR_URL],
@@ -6655,19 +6737,49 @@ describe("posting on the PR tab in a browser", () => {
     ]);
   }, 30000);
 
-  test("a merge GitHub queues says so on the PR tab, since the pull request stays open", async () => {
+  test("the arrow lists the three methods with their hints, the pick labels the button and is remembered, and Rebase merges with --rebase", async () => {
+    seedGitHub();
+    await openTab();
+    await mergeMain().waitFor();
+    expect(await mergeMain().textContent()).toBe("Squash and merge");
+
+    await page.locator(".pr-merge-arrow").click();
+    expect(await page.locator(".pr-method").allTextContents()).toEqual([
+      "Squash and mergeAll commits become one commit on main.",
+      "Create a merge commitEvery commit is kept, plus a merge commit.",
+      "Rebase and mergeEvery commit is replayed on top of main.",
+    ]);
+    await page.locator(".pr-method", { hasText: "Rebase and merge" }).click();
+    expect(await page.locator(".pr-pop").count()).toBe(0);
+    expect(await mergeMain().textContent()).toBe("Rebase and merge");
+
+    await page.reload();
+    await page.locator("#tabPr").click();
+    expect(await mergeMain().textContent()).toBe("Rebase and merge");
+
+    await mergeMain().click();
+    await confirmBox().locator("button", { hasText: "Rebase and merge" }).click();
+    await page.locator('.pr-state[data-state="merged"]').waitFor();
+    expect(
+      shimCalls()
+        .filter((call) => call.args[1] === "merge")
+        .map((call) => call.args[2]),
+    ).toEqual(["--rebase"]);
+    await page.evaluate(() => localStorage.removeItem("yok-viewer:merge-method"));
+  }, 30000);
+
+  test("a merge GitHub queues says so in the merge button's place, since the pull request stays open", async () => {
     seedGitHub([], [], [], { merge: "queue" });
     await openTab();
-    const status = page.locator(".pr-status");
+    await mergeMain().click();
+    await confirmBox().locator("button", { hasText: "Squash and merge" }).click();
 
-    page.once("dialog", (dialog) => void dialog.accept());
-    await status.locator(".pr-merge button").first().click();
-
-    await status.locator(".pr-outcome").waitFor();
-    expect(await status.locator(".pr-outcome").textContent()).toBe(
-      "Queued to merge into main: GitHub merges it once the merge queue's checks pass.",
+    await page.locator(".pr-outcome").waitFor();
+    expect(await page.locator(".pr-outcome").textContent()).toBe(
+      "Queued. GitHub merges it when the queue's checks pass",
     );
-    expect(await status.locator(".pr-state").textContent()).toBe("Open");
+    expect(await page.locator(".pr-state").textContent()).toBe("Open");
+    expect(await page.locator(".pr-split").count()).toBe(0);
   }, 30000);
 
   test("CI checks that cannot be fetched say so instead of reading for good", async () => {
@@ -6683,55 +6795,83 @@ describe("posting on the PR tab in a browser", () => {
     }
   }, 30000);
 
+  test("a running check quiets the merge button, which stays pressable", async () => {
+    seedGitHub(
+      [],
+      [],
+      [
+        {
+          __typename: "CheckRun",
+          name: "test",
+          workflowName: "CI",
+          status: "IN_PROGRESS",
+          conclusion: "",
+          detailsUrl: "https://github.com/o/alpha/actions/runs/1/job/2",
+        },
+      ],
+    );
+    await openTab();
+    await page.locator(".pr-checks-sum").filter({ hasText: "running" }).waitFor();
+    expect(await page.locator(".pr-checks-sum").textContent()).toBe("1 check running");
+    expect(await mergeMain().getAttribute("class")).toContain("quiet");
+    expect(await mergeMain().isEnabled()).toBe(true);
+  }, 30000);
+
   test.each([
     ["a closed", { state: "CLOSED" }],
     ["a closed draft", { state: "CLOSED", isDraft: true }],
   ])(
-    "%s pull request is badged Closed, says it closed without merging, and has no merge buttons",
+    "%s pull request is badged Closed, says it closed without merging, and has no merge button",
     async (_label, pr) => {
       seedGitHub([], [], [], { pr });
       await openTab();
-      const status = page.locator(".pr-status");
-      await status.waitFor();
+      await page.locator(".pr-outcome").waitFor();
 
-      expect(await status.locator(".pr-state").getAttribute("data-state")).toBe("closed");
-      expect(await status.locator(".pr-state").textContent()).toBe("Closed");
-      expect(await status.locator(".pr-outcome").textContent()).toBe("Closed without merging");
-      expect(await status.locator(".pr-merge").count()).toBe(0);
+      expect(await page.locator(".pr-state").getAttribute("data-state")).toBe("closed");
+      expect(await page.locator(".pr-state").textContent()).toBe("Closed");
+      expect(await page.locator(".pr-outcome").textContent()).toBe("Closed without merging");
+      expect(await page.locator(".pr-split").count()).toBe(0);
     },
     30000,
   );
 
-  test("an open draft pull request is badged Draft and says it cannot be merged until it is ready", async () => {
+  test("an open draft pull request is badged Draft and says to mark it ready on GitHub", async () => {
     seedGitHub([], [], [], { pr: { isDraft: true } });
     await openTab();
-    const status = page.locator(".pr-status");
-    await status.waitFor();
+    await page.locator(".pr-outcome").waitFor();
 
-    expect(await status.locator(".pr-state").getAttribute("data-state")).toBe("draft");
-    expect(await status.locator(".pr-state").textContent()).toBe("Draft");
-    expect(await status.locator("p.hint").textContent()).toBe(
-      "A draft pull request cannot be merged until it is ready for review.",
+    expect(await page.locator(".pr-state").getAttribute("data-state")).toBe("draft");
+    expect(await page.locator(".pr-state").textContent()).toBe("Draft");
+    expect(await page.locator(".pr-outcome").textContent()).toBe(
+      "Mark it ready on GitHub to merge",
     );
-    expect(await status.locator(".pr-merge").count()).toBe(0);
+    expect(await page.locator(".pr-split").count()).toBe(0);
   }, 30000);
 
-  test("a merge GitHub refuses shows GitHub's words under the buttons and gives the button back", async () => {
+  test("a merge GitHub refuses shows 'Not merged.' and GitHub's words in the header and gives the button back", async () => {
     seedGitHub([], [], [], { merge: "refuse" });
     await openTab();
-    const status = page.locator(".pr-status");
-    const rebase = status.locator(".pr-merge button").nth(2);
+    await mergeMain().click();
+    await confirmBox().locator("button", { hasText: "Squash and merge" }).click();
 
-    page.once("dialog", (dialog) => void dialog.accept());
-    await rebase.click();
-
-    const alert = status.locator('[role="alert"]');
-    await alert.filter({ hasText: "base branch policy" }).waitFor();
-    expect(await alert.textContent()).toContain(
-      "Pull request is not mergeable: the base branch policy prohibits the merge.",
+    await refusal().filter({ hasText: "base branch policy" }).waitFor();
+    expect(await refusal().textContent()).toBe(
+      "Not merged. Pull request is not mergeable: the base branch policy prohibits the merge.",
     );
-    expect(await rebase.isEnabled()).toBe(true);
-    expect(await rebase.textContent()).toBe("Rebase and merge");
-    expect(await status.locator(".pr-state").textContent()).toBe("Open");
+    expect(await mergeMain().isEnabled()).toBe(true);
+    expect(await page.locator(".pr-state").textContent()).toBe("Open");
+  }, 30000);
+
+  test("a merge refused because the head moved tells the person to refresh and look again", async () => {
+    seedGitHub([], [], [], { merge: "moved" });
+    await openTab();
+    await mergeMain().click();
+    await confirmBox().locator("button", { hasText: "Squash and merge" }).click();
+
+    await refusal().filter({ hasText: "Not merged" }).waitFor();
+    expect(await refusal().textContent()).toBe(
+      "Not merged. New commits were pushed after you opened this page. Refresh, look again, then merge.",
+    );
+    expect(await mergeMain().isEnabled()).toBe(true);
   }, 30000);
 });

@@ -45,6 +45,8 @@ export type ThreadsView = {
   readonly root: HTMLElement;
   readonly toggle: HTMLButtonElement;
   readonly openFile: (path: string) => void;
+  // brings the tab holding a card to the front: Code for a line or file thread, Description otherwise
+  readonly showTab: (tab: "description" | "code") => void;
   readonly prSlot: HTMLElement;
   readonly panel: HTMLElement;
   readonly fileSlots: Map<string, HTMLElement>;
@@ -177,7 +179,7 @@ const markToggle = (view: ThreadsView): void => {
   view.toggle.setAttribute("aria-pressed", String(!view.codeComments));
 };
 
-// Hidden comments leave the diff, the file headers and the top of the changes; the panel keeps them.
+// Hidden comments leave the diff and the file headers; whole-PR comments stay on Description and the panel keeps them all.
 export const showCodeComments = (view: ThreadsView, shown: boolean): void => {
   view.codeComments = shown;
   view.root.classList.toggle("no-code-comments", !shown);
@@ -189,6 +191,7 @@ export const showCodeComments = (view: ThreadsView, shown: boolean): void => {
 const goToCard = (view: ThreadsView, id: string): void => {
   if (!view.codeComments) showCodeComments(view, true);
   const path = view.paths.get(id) ?? null;
+  view.showTab(path === null ? "description" : "code");
   if (path !== null) view.openFile(path);
   requestAnimationFrame(() => {
     const card = view.cards.get(id);
@@ -331,6 +334,7 @@ export const createThreadsView = (
     root: HTMLElement;
     toggle: HTMLButtonElement;
     openFile: (path: string) => void;
+    showTab: (tab: "description" | "code") => void;
   }>,
 ): ThreadsView => {
   const view: ThreadsView = {
