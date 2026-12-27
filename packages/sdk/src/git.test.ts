@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Exec } from "./check.ts";
-import { createGit, type IGit } from "./git.ts";
+import { createGit, type IGit, pullRequestRepo, remoteRepo } from "./git.ts";
 
 type Call = Readonly<{ command: string; args: readonly string[]; cwd: string }>;
 
@@ -293,5 +293,29 @@ describe("createGit (integration)", () => {
     // Still the old tip, not the new HEAD: proof it checked the branch out rather than recreating it.
     expect(gitCmd(wt2, "rev-parse", "HEAD")).toBe(base);
     expect(gitCmd(wt2, "branch", "--show-current")).toBe("feat/new");
+  });
+});
+
+describe("remoteRepo", () => {
+  test.each([
+    ["git@github.com:o/r.git", "o/r"],
+    ["https://github.com/o/r", "o/r"],
+    ["https://github.com/o/r.git\n", "o/r"],
+    ["ssh://git@bitbucket.org/ws/repo.git", "ws/repo"],
+    ["https://ann@bitbucket.org/ws/repo.git", "ws/repo"],
+    ["/tmp/origin/r.git", undefined],
+  ])("%j is %p", (url, repo) => {
+    expect(remoteRepo(url)).toBe(repo);
+  });
+});
+
+describe("pullRequestRepo", () => {
+  test.each([
+    ["https://github.com/o/r/pull/7", "o/r"],
+    ["https://github.com/o/r/pull/7/files", "o/r"],
+    ["https://bitbucket.org/ws/repo/pull-requests/7", "ws/repo"],
+    ["https://pr.example/1", undefined],
+  ])("%s is %p", (url, repo) => {
+    expect(pullRequestRepo(url)).toBe(repo);
   });
 });

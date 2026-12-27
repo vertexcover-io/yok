@@ -749,6 +749,27 @@ describe("create events", () => {
     ]);
   });
 
+  test("each repository records the repo its origin names, and none when origin is on no known host", async () => {
+    const root = makeMulti({});
+    const base = git(join(root, "serana"), "rev-parse", "--abbrev-ref", "HEAD");
+    git(join(root, "serana"), "remote", "add", "origin", "git@github.com:refrens/serana.git");
+    git(
+      join(root, "serana"),
+      "config",
+      `url.${join(root, "serana")}.insteadOf`,
+      "git@github.com:refrens/serana.git",
+    );
+    const run = await newRun();
+    const repos = ["serana", "courier"];
+    const result = await createWorkspace({ run, root, branch: "b", base, repos });
+    if (!result.ok) throw new Error(result.error);
+    const [created] = await eventsOf(run);
+    expect(created?.payload).toMatchObject({
+      repositories: { serana: { repo: "refrens/serana" }, courier: { name: "courier" } },
+    });
+    expect(created?.payload).not.toHaveProperty("repositories.courier.repo");
+  });
+
   test("WS18 — one repo's failed setup records only workspace.create-failed naming that repo, and keeps the ready repo", async () => {
     const root = makeMulti({
       packages: {

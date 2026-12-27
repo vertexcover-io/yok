@@ -156,8 +156,8 @@ export const artifacts = sqliteTable(
     path: text("path"),
     // or a link, such as a pull request
     url: text("url"),
-    // written only by an artifact.updated event; a pull request's row holds the commits its PR tab
-    // diffs
+    // a pull request's row starts with its repo; after that only an artifact.updated event writes
+    // it, adding the commits its PR tab diffs
     metadata: json("metadata"),
     createdAt: createdAt(),
   },

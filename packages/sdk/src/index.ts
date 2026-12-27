@@ -205,7 +205,7 @@ export {
   readText,
   withLock,
 } from "./files.ts";
-export { createGit, type IGit, type WorktreeEntry } from "./git.ts";
+export { createGit, type IGit, pullRequestRepo, remoteRepo, type WorktreeEntry } from "./git.ts";
 export type {
   AgentAdapter,
   HookDeps,
