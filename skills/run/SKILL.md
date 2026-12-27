@@ -60,7 +60,7 @@ first of these that fits:
 2. A node inside a loop whose `until` reads that node's output: the loop, by its path (`qa` is
    `qa-loop`), since a loop cannot end without the node it reads.
 3. A node inside any other container, or a loop node its `until` does not read: the container ids
-   down to it, joined with dots (`prep.baseline`, `checks.full-lint`, `skill-audit-loop.skill-fix`).
+   down to it, joined with dots (`prep.baseline`, `checks.full-lint`).
 
 Ask the user which one they mean only when two nodes match.
 
