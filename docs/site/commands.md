@@ -23,6 +23,7 @@
 | `--prompt TEXT` | the task |
 | `--input KEY=VALUE` | any other input. Repeat it for more. |
 | `--name NAME` | the run's name |
+| `--skip PATH` | leave one step out of this run, by its id, or the block ids down to it (`--skip prep.baseline`). Repeat it for more. yok refuses a step a later step needs. |
 | `--no-attach` | stay in your own terminal |
 | `--no-open` | do not open the browser |
 | `--interaction false`, `--learning false` | [policies](./config-file.md#policies) for this run |

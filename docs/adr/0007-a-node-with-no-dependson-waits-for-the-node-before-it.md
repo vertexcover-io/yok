@@ -1,5 +1,5 @@
 ---
-status: active
+status: inactive
 date: 2026-10-21
 source: .yok/parallel-nodes-design/artifacts/design.md
 tags: [workflow-engine, shipped-workflows]

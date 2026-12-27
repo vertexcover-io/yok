@@ -49,7 +49,9 @@ Gather before Step 0:
 - The project repo: what `yok orchestrate get nodeRuns.create-workspace.output.workspaceDir
   --run RUN` prints, when that node ran.
 - The PR URL: in what `yok orchestrate get nodeRuns.pr.output --run RUN` prints, when that
-  node ran.
+  node ran. When that key is missing, the `pr` node may sit inside a group: find the group that
+  holds it in `.yok/RUN/workflow.yaml` and read `nodeRuns.GROUP.nodes.pr.output`, with GROUP the
+  group's id.
 
 Run this skill's `retro` script as the `retro` reference, the way you were told to run a
 skill's scripts.

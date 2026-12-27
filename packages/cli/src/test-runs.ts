@@ -126,7 +126,7 @@ export const FAIL_WORKFLOW = [
   "",
 ].join("\n");
 
-export const CYCLE_WORKFLOW = [
+export const STALE_WORKFLOW = [
   "name: bad",
   "nodes:",
   "  - id: a",
@@ -134,7 +134,6 @@ export const CYCLE_WORKFLOW = [
   "    runtime: sh",
   '    script: "true"',
   "    input: null",
-  "    dependsOn: [b]",
   "  - id: b",
   "    type: exec",
   "    runtime: sh",
@@ -151,7 +150,7 @@ export const makeRepo = (): string => {
   writeFileSync(join(dir, ".gitignore"), ".yok/\n");
   writeFileSync(join(dir, "orchestrate.config.json"), '{ "version": 2 }\n');
   writeFileSync(join(dir, "ok.yaml"), OK_WORKFLOW);
-  writeFileSync(join(dir, "bad.yaml"), CYCLE_WORKFLOW);
+  writeFileSync(join(dir, "bad.yaml"), STALE_WORKFLOW);
   writeFileSync(join(dir, "fail.yaml"), FAIL_WORKFLOW);
   git("add", ".");
   git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");

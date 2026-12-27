@@ -70,7 +70,7 @@ A step fails when its result is refused three times, when the agent reports that
 | `allowFailure: true` on the step | The run goes on. |
 | `always: true` on a later step | That step still runs, such as a clean-up. |
 
-A skipped step is not a failure. A step is skipped when its `when` is false, and the steps that depend on it are skipped with it.
+A skipped step is not a failure. A step is skipped when its `when` is false, or when you left it out with `yok run --skip`. A skip touches only that step; a `group` skips the steps inside it as one.
 
 ## When a loop runs out
 

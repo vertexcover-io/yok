@@ -499,14 +499,73 @@ describe("yok run", () => {
   );
 
   test(
-    "SC13: a cyclic workflow fails to compile on the server and records no run",
+    "SC16: yok run --skip nope is refused before any run starts, and --skip b reaches the run, whose next ends b user-skipped",
+    async () => {
+      const repo = makeRepo();
+      const { env, home, fakeOut } = makeEnv();
+      writeFileSync(
+        join(repo, "two.yaml"),
+        OK_WORKFLOW.replace("name: ok", "name: two").concat(
+          '  - { id: b, type: exec, runtime: sh, script: "true", input: null }\n',
+        ),
+      );
+      const start = (workflow: string, skip: string) =>
+        yok(
+          repo,
+          env,
+          "run",
+          workflow,
+          "--prompt",
+          "x",
+          "--skip",
+          skip,
+          "--name",
+          "demo",
+          "--no-attach",
+          "--no-open",
+        );
+
+      const refused = start("ok.yaml", "nope");
+      expect(refused.code).not.toBe(0);
+      expect(refused.stderr).toContain('ok has no stage "nope"');
+      expect(await savedRuns(home)).toEqual([]);
+
+      expect(start("two.yaml", "b").code).toBe(0);
+      await waitFor(() => readLines(fakeOut).some(isLaunch));
+      const sessionEnv = readLines(fakeOut).find(isLaunch)?.env as NodeJS.ProcessEnv;
+      const orchestrate = (...args: string[]) =>
+        spawnSync("bun", [...ORCHESTRATE, ...args], {
+          cwd: repo,
+          env: sessionEnv,
+          encoding: "utf8",
+        });
+      expect(orchestrate("init", "demo").status).toBe(0);
+      const handed = JSON.parse(orchestrate("next", "--run", "demo").stdout);
+      expect(handed.steps.map((step: { nodeId: string }) => step.nodeId)).toEqual(["a"]);
+      expect(orchestrate("exec", handed.steps[0].nodeRunId, "--run", "demo").status).toBe(0);
+      expect(JSON.parse(orchestrate("next", "--run", "demo").stdout)).toEqual({
+        kind: "finished",
+        status: "completed",
+      });
+      expect(JSON.parse(orchestrate("get", "nodeRuns.b", "--run", "demo").stdout)).toMatchObject({
+        status: "skipped",
+        output: { reason: "user-skipped", proof: { path: "b" } },
+      });
+
+      stopServer(repo, env);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC13: a workflow that names dependsOn fails to compile on the server and records no run",
     async () => {
       const repo = makeRepo();
       const { env, home } = makeEnv();
 
       const run = yok(repo, { ...env, LOG_LEVEL: "" }, "run", "bad.yaml", "--prompt", "x");
       expect(run.code).toBe(1);
-      expect(run.stderr).toContain("cycle: dependency cycle among");
+      expect(run.stderr).toContain("schema: nodes.1.dependsOn: dependsOn is gone");
       expect(run.stderr).not.toContain("    at ");
       expect(await savedRuns(home)).toEqual([]);
 

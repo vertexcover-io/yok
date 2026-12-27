@@ -158,10 +158,10 @@ const BUN_NODE = `  - id: count
       process.stdout.write(JSON.stringify({ n: NonEmptyStringSchema.parse("abc").length }));
 `;
 
-const AGENT_NODE = (dependsOn: string) => `  - id: write
+const AGENT_NODE = `  - id: write
     type: agent
     stage: alone-stage
-    input: {}${dependsOn}
+    input: {}
 `;
 
 const workflow = (nodes: string): string =>
@@ -309,7 +309,7 @@ describe("the compiled yok binary", () => {
   test("verifies a workflow by bare name from the installed plugin's workflows folder", () => {
     const claudeHome = pluginHome({ "alone-stage": stageFiles(OUT_MODULE) });
     const shipped = join(claudeHome, "plugins", "cache", "yok", "yok", VERSION, "workflows");
-    writeFiles(shipped, { "shipped.yaml": workflow(AGENT_NODE("")) });
+    writeFiles(shipped, { "shipped.yaml": workflow(AGENT_NODE) });
 
     const verified = runBinary(["verify", "shipped"], {
       cwd: tempRepo(),
@@ -321,7 +321,7 @@ describe("the compiled yok binary", () => {
 
   test("SC91: drives a workflow whose stage comes from the plugin folder and whose schema module imports the SDK", async () => {
     const { home, step } = await startRun({
-      nodes: `${BUN_NODE}${AGENT_NODE("\n    dependsOn: [count]")}`,
+      nodes: `${BUN_NODE}${AGENT_NODE}`,
     });
 
     const first = JSON.parse(step(["next"]).stdout);
@@ -374,7 +374,7 @@ describe("the compiled yok binary", () => {
       notifier: { enabled: true, type: "slack" },
     };
     const { repo, home, step } = await startRun({
-      nodes: AGENT_NODE(""),
+      nodes: AGENT_NODE,
       files: {
         "subscribers/probe.ts": SUBSCRIBER_MODULE,
         "orchestrate.config.json": JSON.stringify(config),
@@ -417,7 +417,7 @@ describe("the compiled yok binary", () => {
 
   test("SC93: refuses a module importing @yok/sdk/internal", async () => {
     const { step } = await registerRun({
-      nodes: AGENT_NODE(""),
+      nodes: AGENT_NODE,
       outModule: `import { VERSION } from "@yok/sdk/internal";\nexport const schemas = { "alone.output.v1": VERSION };\n`,
     });
 
@@ -429,7 +429,7 @@ describe("the compiled yok binary", () => {
   }, 60_000);
 
   test("SC94: yok view serves the run page and its script", async () => {
-    const { repo, env } = await startRun({ nodes: AGENT_NODE("") });
+    const { repo, env } = await startRun({ nodes: AGENT_NODE });
     try {
       const view = runBinary(["view", "feat-x", "--print"], { cwd: repo, env });
       expect([view.code, view.stderr]).toEqual([0, ""]);
@@ -491,7 +491,7 @@ describe("the compiled yok binary", () => {
     writeFileSync(join(shim, "gh"), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(pr)}\nEOF\n`);
     chmodSync(join(shim, "gh"), 0o755);
 
-    const { repo, env: runEnv, step } = await startRun({ nodes: AGENT_NODE(""), repo: checkout });
+    const { repo, env: runEnv, step } = await startRun({ nodes: AGENT_NODE, repo: checkout });
     const [write] = JSON.parse(step(["next"]).stdout).steps;
     const done = step([
       "done",

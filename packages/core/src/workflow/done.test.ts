@@ -261,7 +261,7 @@ describe("findConsumedArtifacts", () => {
 
   test("SC27 (regression): hands over the newest completed run's artifact of each consumed type, nested runs too", async () => {
     const consumer = await compileAgent(
-      "  - { id: make, type: agent, stage: stages/producer, input: {} }\n  - { id: use, type: agent, stage: stages/consumer, dependsOn: [make], input: {} }\n",
+      "  - { id: make, type: agent, stage: stages/producer, input: {} }\n  - { id: use, type: agent, stage: stages/consumer, input: {} }\n",
       "use",
     );
     if (consumer.stage === undefined) throw new Error("use has no stage");

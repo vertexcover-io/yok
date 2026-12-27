@@ -17,6 +17,5 @@ nodes:
   - id: agents-md
     type: agent
     stage: agents-md
-    dependsOn: [setup]
     input:
       setup: "{{ nodes.setup.output }}"

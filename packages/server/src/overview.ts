@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { readWorkflowFile, sortTopologically, type Workflow, type WorkflowNode } from "@yok/core";
+import { readWorkflowFile, type Workflow, type WorkflowNode } from "@yok/core";
 import type {
   Blocker,
   IStorage,
@@ -289,6 +289,7 @@ const skipReason = (output: unknown): string | null => {
   if (skip.data.reason === "dependency-skipped") {
     return `skipped because ${skip.data.proof.dependencies.join(", ")} were skipped`;
   }
+  if (skip.data.reason === "user-skipped") return "skipped by you";
   return "no case matched";
 };
 
@@ -330,26 +331,19 @@ const toStep = (
   children,
 });
 
-const inRunOrder = (nodes: readonly WorkflowNode[]): readonly WorkflowNode[] => {
-  try {
-    return sortTopologically(nodes, "");
-  } catch {
-    return nodes;
-  }
-};
-
 const caseNodes = (
   node: WorkflowNode,
   run: NodeRun | undefined,
 ): readonly WorkflowNode[] | null => {
-  if (node.type === "loop") return node.nodes;
+  if (node.type === "loop" || node.type === "parallel" || node.type === "group") return node.nodes;
   if (node.type !== "switch") return null;
   if (run?.branch === undefined) return [];
   if (run.branch === "default") return node.default ?? [];
   return node.cases.find((c) => c.id === run.branch)?.nodes ?? [];
 };
 
-// The run folder holds no copy of an included file, so its steps come from state alone.
+// The run folder holds no copy of an included file, and a run started before written order holds
+// a workflow.yaml that no longer parses, so their steps come from state alone.
 const stepsFromRuns = (runs: NodeRuns, parents: readonly string[]): readonly Step[] =>
   Object.entries(runs).map(([id, run]) => {
     const path = [...parents, id];
@@ -357,19 +351,18 @@ const stepsFromRuns = (runs: NodeRuns, parents: readonly string[]): readonly Ste
     return toStep(node, path, run, stepsFromRuns(run.nodes ?? {}, path));
   });
 
+// The steps NODES lists, in written order; with no nodes, the steps the runs hold.
 export const listSteps = (
-  nodes: readonly WorkflowNode[],
+  nodes: readonly WorkflowNode[] | null,
   runs: NodeRuns,
   parents: readonly string[] = [],
-): readonly Step[] =>
-  inRunOrder(nodes).map((node) => {
+): readonly Step[] => {
+  if (nodes === null) return stepsFromRuns(runs, parents);
+  return nodes.map((node) => {
     const run = runs[node.id];
     const path = [...parents, node.id];
-    const nested = caseNodes(node, run);
-    const children =
-      nested === null
-        ? stepsFromRuns(run?.nodes ?? {}, path)
-        : listSteps(nested, run?.nodes ?? {}, path);
+    const children = listSteps(caseNodes(node, run), run?.nodes ?? {}, path);
     const stage = node.type === "agent" ? (node.stage ?? null) : null;
     return toStep({ id: node.id, type: node.type, stage }, path, run, children);
   });
+};

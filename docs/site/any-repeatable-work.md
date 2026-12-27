@@ -94,7 +94,6 @@ nodes:
 
   - id: save
     type: exec
-    dependsOn: [write]
     runtime: sh
     script: |
       mkdir -p updates

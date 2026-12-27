@@ -41,13 +41,12 @@ The input is `{ "workspace": WORKSPACE, "task": TASK }`.
    and reply with one line saying what the note covers.
 ```
 
-**2.** Use it in a workflow, by its path from the repository root:
+**2.** Use it in a workflow, by its path from the repository root. Steps run in the order they are written, so put it below `commit`:
 
 ```yaml
   - id: release-note
     type: agent
     stage: yok/stages/release-note
-    dependsOn: [commit]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ inputs.prompt }}"

@@ -2,7 +2,9 @@ import type { JsonValue, NodeRun } from "@yok/sdk";
 import { NodeFailure } from "./types.ts";
 
 // What an expression can read of a node, from its node run in the run's state.
-export type NodeResult = Readonly<Pick<NodeRun, "status" | "input" | "output">>;
+export type NodeResult = Readonly<
+  Pick<NodeRun, "nodeType" | "status" | "input" | "output" | "nodes">
+>;
 
 export type IterationView = Readonly<{
   index: number;
@@ -34,6 +36,17 @@ export const isWholeExpression = (text: string): boolean => {
   return matches.length === 1 && matches[0]?.[0] === text;
 };
 
+// What follows `nodes.` in a path: the ids it walks in through, then the field it reads.
+export const nodeChain = (
+  segments: readonly string[],
+): Readonly<{ ids: readonly string[]; field: string | undefined; rest: readonly string[] }> => {
+  const [id, next, ...rest] = segments;
+  if (id === undefined) return { ids: [], field: undefined, rest: [] };
+  if (next !== "nodes") return { ids: [id], field: next, rest };
+  const inner = nodeChain(rest);
+  return { ...inner, ids: [id, ...inner.ids] };
+};
+
 export const parsePath = (expression: string): string[] => {
   const text = expression.trim();
   const segments = text.split(".");
@@ -44,16 +57,14 @@ export const parsePath = (expression: string): string[] => {
   if (root === "iteration" && (id === "index" || id === "max" || id === "previous"))
     return segments;
   const nodeSegments = root === "iteration" && id === "nodes" ? segments.slice(1) : segments;
-  const [nodesRoot, nodeId, nodeField] = nodeSegments;
-  const isNodePath =
-    nodesRoot === "nodes" &&
-    nodeId !== undefined &&
-    nodeField !== undefined &&
-    NODE_FIELDS.has(nodeField);
+  const [nodesRoot, ...afterRoot] = nodeSegments;
+  const { field, rest } = nodeChain(afterRoot);
+  const isNodePath = nodesRoot === "nodes" && field !== undefined && NODE_FIELDS.has(field);
   if (!isNodePath)
-    return fail(`"${text}" must start with inputs, iteration or nodes.<id>.input|output|status`);
-  if (nodeField === "status" && nodeSegments.length > 3)
-    return fail(`"${text}": status has no fields`);
+    return fail(
+      `"${text}" must start with inputs, iteration or nodes.<id>[.nodes.<id>…].input|output|status`,
+    );
+  if (field === "status" && rest.length > 0) return fail(`"${text}": status has no fields`);
   return segments;
 };
 
@@ -76,13 +87,29 @@ const descend = (value: JsonValue, keys: readonly string[], label: string): Json
     return fail(`${label}: missing field "${key}"`);
   }, value);
 
+const SKIPPED: NodeResult = { nodeType: "agent", status: "skipped" };
+
+// The child `id` of a container's run. A switch's untaken branch, and everything in a skipped
+// container, never ran: it reads as skipped.
+const findChild = (view: NodeResult, id: string, label: string): NodeResult => {
+  const children = view.nodes ?? {};
+  const child = Object.hasOwn(children, id) ? children[id] : undefined;
+  if (child !== undefined) return child;
+  if (view.status === "skipped" || view.nodeType === "switch") return SKIPPED;
+  return fail(`${label}: "${id}" has not run`);
+};
+
 const readNode = (
   views: Readonly<Record<string, NodeResult>>,
-  [id = "", field, ...rest]: readonly string[],
+  segments: readonly string[],
   label: string,
 ): JsonValue => {
-  const view = Object.hasOwn(views, id) ? views[id] : undefined;
-  if (view === undefined) return fail(`${label}: node "${id}" is not visible here`);
+  const { ids, field, rest } = nodeChain(segments);
+  const [first = "", ...inner] = ids;
+  const top = Object.hasOwn(views, first) ? views[first] : undefined;
+  if (top === undefined) return fail(`${label}: node "${first}" is not visible here`);
+  const view = inner.reduce((current, id) => findChild(current, id, label), top);
+  const id = ids.at(-1) ?? first;
   if (field === "status") return view.status;
   if (field === "input")
     return descend(present(view.input, `${label}: "${id}" has no input`), rest, label);
@@ -110,13 +137,13 @@ type Ast =
   | { kind: "literal"; value: JsonValue }
   | { kind: "path"; segments: string[] }
   | { kind: "not"; operand: Ast }
-  | { kind: "and" | "or"; left: Ast; right: Ast }
+  | { kind: "and" | "or" | "fallback"; left: Ast; right: Ast }
   | { kind: "compare"; op: CompareOp; left: Ast; right: Ast };
 
 type Token = { type: "op" | "string" | "number" | "word"; text: string };
 
 const TOKEN =
-  /\s*(?:(==|!=|<=|>=|<|>|\(|\))|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_.-]*))/y;
+  /\s*(?:(==|!=|<=|>=|\?\?|<|>|\(|\))|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_.-]*))/y;
 const COMPARE = new Set(["==", "!=", "<", "<=", ">", ">="]);
 const KEYWORDS = new Set(["and", "or", "not", "true", "false", "null"]);
 
@@ -161,12 +188,18 @@ export const parseExpression = (source: string): Ast => {
       return { kind: "path", segments: parsePath(token.text) };
     return fail(`unexpected "${token.text}" in "${source.trim()}"`);
   };
-  const parseCompare = (): Ast => {
+  const parseFallback = (): Ast => {
     const left = parseAtom();
+    if (peek()?.text !== "??") return left;
+    take();
+    return { kind: "fallback", left, right: parseFallback() };
+  };
+  const parseCompare = (): Ast => {
+    const left = parseFallback();
     const token = peek();
     if (token?.type !== "op" || !COMPARE.has(token.text)) return left;
     take();
-    return { kind: "compare", op: token.text as CompareOp, left, right: parseAtom() };
+    return { kind: "compare", op: token.text as CompareOp, left, right: parseFallback() };
   };
   const parseNot = (): Ast => {
     if (!isWord(peek(), "not")) return parseCompare();
@@ -214,6 +247,17 @@ const compare = (op: CompareOp, left: JsonValue, right: JsonValue): boolean => {
   return { "<": sign < 0, "<=": sign <= 0, ">": sign > 0, ">=": sign >= 0 }[op];
 };
 
+// The left side, unless reading it fails or gives null.
+const evaluateFallback = (left: Ast, right: Ast, scope: Scope): JsonValue => {
+  try {
+    const value = evaluateAst(left, scope);
+    return value === null ? evaluateAst(right, scope) : value;
+  } catch (error) {
+    if (!(error instanceof NodeFailure)) throw error;
+    return evaluateAst(right, scope);
+  }
+};
+
 const evaluateAst = (ast: Ast, scope: Scope): JsonValue => {
   switch (ast.kind) {
     case "literal":
@@ -232,6 +276,8 @@ const evaluateAst = (ast: Ast, scope: Scope): JsonValue => {
         asBoolean(evaluateAst(ast.left, scope), "or") ||
         asBoolean(evaluateAst(ast.right, scope), "or")
       );
+    case "fallback":
+      return evaluateFallback(ast.left, ast.right, scope);
     case "compare":
       return compare(ast.op, evaluateAst(ast.left, scope), evaluateAst(ast.right, scope));
   }
@@ -293,3 +339,39 @@ export const expressionPaths = (value: JsonValue): string[][] => {
     return Object.values(value).flatMap(expressionPaths);
   return [];
 };
+
+// A read of a node's input or output: the ids it walks, and whether it is an until's
+// iteration.nodes read.
+export type NodeRead = Readonly<{ ids: readonly string[]; field: string; iteration: boolean }>;
+
+const asNodeRead = (segments: readonly string[]): NodeRead | undefined => {
+  const [root, second] = segments;
+  const iteration = root === "iteration" && second === "nodes";
+  if (root !== "nodes" && !iteration) return undefined;
+  const { ids, field } = nodeChain(segments.slice(iteration ? 2 : 1));
+  return field === undefined ? undefined : { ids, field, iteration };
+};
+
+const readKey = (read: NodeRead): string => `${read.iteration}:${read.ids.join(".")}`;
+
+// The input and output reads in `text` that would fail on a skipped node: those neither on the
+// left of ?? nor after a read of the same node's status in the same expression, the order
+// `and` and `or` evaluate in.
+export const findUnguardedReads = (text: string): readonly NodeRead[] =>
+  expressionsIn(text).flatMap((expression) => {
+    const checked = new Set<string>();
+    const visit = (ast: Ast, guarded: boolean): NodeRead[] => {
+      if (ast.kind === "literal") return [];
+      if (ast.kind === "not") return visit(ast.operand, guarded);
+      if (ast.kind === "fallback") return [...visit(ast.left, true), ...visit(ast.right, guarded)];
+      if (ast.kind !== "path") return [...visit(ast.left, guarded), ...visit(ast.right, guarded)];
+      const read = asNodeRead(ast.segments);
+      if (read === undefined) return [];
+      if (read.field === "status") {
+        checked.add(readKey(read));
+        return [];
+      }
+      return guarded || checked.has(readKey(read)) ? [] : [read];
+    };
+    return visit(parseExpression(expression), false);
+  });
