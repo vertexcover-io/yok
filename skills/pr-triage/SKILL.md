@@ -78,6 +78,15 @@ the run takes from the pull request's host.
    from the facts' `repo`, `number`, `url`, `branch`, `base` and `head`, to
    `.yok/RUN/artifacts/pr-triage.json`. Finish the stage with that object as the output,
    `--artifact '{"type":"pr-triage","name":"pr-triage","path":"artifacts/pr-triage.json"}'` and
-   `--artifact '{"type":"pull-request","name":"REPO","url":"PR_URL"}'`, where PR_URL is the facts'
-   `url` and REPO is the one key `yok orchestrate get workspace.repositories` prints. The runs
-   list takes the run's pull request link from this artifact.
+   `--artifact '{"type":"pull-request","name":"NAME","url":"PR_URL"}'`, where PR_URL is the facts'
+   `url`.
+
+   Every repository in the project has a name and a repo:
+
+   | | what it is | example |
+   |---|---|---|
+   | name | its key in `yok orchestrate get workspace.repositories` | `api` |
+   | repo | its `OWNER/NAME` on the git host, the facts' `repo` | `acme/api-server` |
+
+   NAME is the name, here `api`. Leave the repo out: yok reads it from PR_URL. The runs list and
+   the run page's PR tab take the run's pull request from this artifact.

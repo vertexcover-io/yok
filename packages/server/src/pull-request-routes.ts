@@ -1,5 +1,4 @@
-import { stat } from "node:fs/promises";
-import { basename, relative, resolve } from "node:path";
+import { basename } from "node:path";
 import { renderHostMarkdown, unwrap } from "@yok/core";
 import type {
   EmitInput,
@@ -12,7 +11,7 @@ import type {
   PullRequest,
   Result,
 } from "@yok/sdk";
-import { emitRunEvent, MergeMethodSchema, NewThreadSchema } from "@yok/sdk";
+import { emitRunEvent, MergeMethodSchema, NewThreadSchema, pullRequestRepo } from "@yok/sdk";
 import {
   appendRunEvent,
   type Comment,
@@ -24,7 +23,15 @@ import { type Context, Hono } from "hono";
 import * as z from "zod";
 import type { Vars } from "./api.ts";
 import { readStateOrNull } from "./delivery.ts";
-import { logEvent, type ReadyRun, requireReadyRun, type ViewerDeps } from "./viewer.ts";
+import {
+  findPullRequestRow,
+  gitFolder,
+  isFolder,
+  logEvent,
+  type ReadyRun,
+  requireReadyRun,
+  type ViewerDeps,
+} from "./viewer.ts";
 
 export type PullRequestDeps = ViewerDeps &
   Readonly<{
@@ -78,17 +85,6 @@ type StoredPullRequest = Readonly<{
   commits: PullRequestCommits | null;
 }>;
 
-// A run's worktree is often removed once its PR merges. The project's own checkout shares its
-// commits, and sits at the place in the project that the worktree had in the workspace.
-const gitFolder = async (
-  projectDir: string,
-  workspaceDir: string,
-  worktreeDir: string,
-): Promise<string> =>
-  (await isFolder(worktreeDir))
-    ? worktreeDir
-    : resolve(projectDir, relative(workspaceDir, worktreeDir));
-
 // The newest pull-request row of each workspace repository, in the workspace's order.
 const listStoredPullRequests = async (
   deps: PullRequestDeps,
@@ -99,25 +95,20 @@ const listStoredPullRequests = async (
     readStateOrNull(deps.storage, page.run.id),
   ]);
   if (state === null) return [];
-  const newest = new Map(
-    rows.flatMap(({ id, type, name, url, metadata }) =>
-      type === "pull-request" && name !== null && url !== null
-        ? [[name, { id, url, metadata }] as const]
-        : [],
-    ),
-  );
   const { workspace } = state;
   const found = await Promise.all(
-    Object.entries(workspace.repositories).map(async ([repo, { path, git }]) => {
-      const row = newest.get(repo);
-      if (row === undefined) return [];
+    Object.entries(workspace.repositories).map(async ([repo, repository]) => {
+      const { path, git } = repository;
+      const folder = await gitFolder(page.run.cwd, workspace.path, path);
+      const row = await findPullRequestRow(rows, repo, repository, folder);
+      if (row === undefined || row.url === null) return [];
       const number = Number(PR_NUMBER.exec(row.url)?.[1] ?? 0);
       const commits = PullRequestCommitsSchema.safeParse(row.metadata);
       return [
         {
           entry: {
             repo,
-            folder: await gitFolder(page.run.cwd, workspace.path, path),
+            folder,
             url: row.url,
             number,
             branch: git.branch,
@@ -167,12 +158,6 @@ const runGit = async (deps: PullRequestDeps, folder: string, args: readonly stri
   }
   return ran.stdout;
 };
-
-const isFolder = (path: string): Promise<boolean> =>
-  stat(path).then(
-    (info) => info.isDirectory(),
-    () => false,
-  );
 
 // git diff --numstat -z prints "ADDED\tDELETED\tPATH\0", or for a rename
 // "ADDED\tDELETED\t\0OLD\0NEW\0"; a binary file counts "-" for both.
@@ -236,11 +221,12 @@ const pinPullRequest = async (
   if (fetched.code !== 0) throw new Error(`git fetch failed: ${fetched.stderr.trim()}`);
   const mergeBase = await findMergeBase(deps, entry.folder, pr);
   const moved = { mergeBase, head: pr.head };
+  const repo = pullRequestRepo(entry.url);
   const run = { id: page.run.id, cwd: page.run.cwd, name: basename(page.runDir) };
   const event = {
     type: "artifact.updated",
     source: "viewer",
-    payload: { artifactId, metadata: moved },
+    payload: { artifactId, metadata: repo === undefined ? moved : { repo, ...moved } },
   };
   unwrap(await appendRunEvent(deps.storage, run, event));
   return moved;

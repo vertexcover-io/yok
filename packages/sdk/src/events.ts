@@ -381,6 +381,7 @@ const WorkspaceRepositorySchema = z.strictObject({
   name: NonEmptyStringSchema,
   worktreeDir: AbsolutePathSchema,
   checkoutDir: AbsolutePathSchema,
+  repo: NonEmptyStringSchema.optional(),
   baseBranch: NonEmptyStringSchema,
   startSha: ShaSchema,
 });
@@ -1007,6 +1008,7 @@ type WorkspaceRepository = z.infer<typeof WorkspaceRepositorySchema>;
 // The run's state keeps its own `path` names; only payloads use the worktreeDir naming.
 const toRepositoryState = (repo: WorkspaceRepository, branch: string) => ({
   path: repo.worktreeDir,
+  ...(repo.repo === undefined ? {} : { repo: repo.repo }),
   git: { branch, baseBranch: repo.baseBranch, startSha: repo.startSha },
 });
 
