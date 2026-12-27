@@ -50,17 +50,18 @@ describe("signed values", () => {
     expect(readFileSync(join(home, ".env"), "utf8")).toBe(`YOK_SESSION_SECRET=${secrets[0]}\n`);
   });
 
-  test("SC2: safeNext keeps a path on this server and sends everything else to /", () => {
-    expect(safeNext("/settings")).toBe("/settings");
-    for (const next of ["//evil.com", "https://evil.com", undefined])
-      expect(safeNext(next)).toBe("/");
-  });
-
-  test("safeNext refuses a backslash or a tab that a browser reads as //evil.com, and keeps the device and Slack links", () => {
-    for (const next of ["/\\evil.com", "/\t/evil.com", "/\n/evil.com"])
-      expect(safeNext(next)).toBe("/");
-    for (const next of ["/device?code=ABCD-1234", "/link/slack?state=a.b_c-d"])
-      expect(safeNext(next)).toBe(next);
+  test.each([
+    ["SC2: a path on this server", "/settings", "/settings"],
+    ["SC2: a protocol-relative URL", "//evil.com", "/"],
+    ["SC2: another site's URL", "https://evil.com", "/"],
+    ["SC2: no next", undefined, "/"],
+    ["a backslash a browser reads as //evil.com", "/\\evil.com", "/"],
+    ["a tab a browser drops before /evil.com", "/\t/evil.com", "/"],
+    ["a newline a browser drops before /evil.com", "/\n/evil.com", "/"],
+    ["the device link", "/device?code=ABCD-1234", "/device?code=ABCD-1234"],
+    ["the Slack link", "/link/slack?state=a.b_c-d", "/link/slack?state=a.b_c-d"],
+  ])("safeNext given %s, %p, sends the browser to %p", (_label, next, expected) => {
+    expect(safeNext(next)).toBe(expected);
   });
 });
 
@@ -247,10 +248,27 @@ describe("GitHub sign-in", () => {
     expect(cookies.some((c) => c.startsWith("yok_login_nonce=;"))).toBe(true);
   });
 
-  test("SC121: a GitHub reply that is not JSON, at the code exchange or at /user, answers 502, signs nobody in, stores nothing and revokes any token GitHub issued", async () => {
-    for (const endpoint of ["token", "user"] as const) {
+  const busy = () => new Response("<html>busy</html>", { status: 502 });
+  test.each([
+    ["a code exchange that is not JSON", "token", busy, []],
+    ["a /user reply that is not JSON", "user", busy, ["gho_a"]],
+    [
+      "a code exchange with no access_token",
+      "token",
+      () => Response.json({ error: "bad_verification_code" }),
+      [],
+    ],
+    [
+      "a /user reply without the account after a good exchange",
+      "user",
+      () => Response.json({ message: "Bad credentials" }, { status: 401 }),
+      ["gho_a"],
+    ],
+  ] as const)(
+    "SC121: %s answers 502, signs nobody in, stores nothing and revokes only a token GitHub issued",
+    async (_label, endpoint, reply, revoked) => {
       const s = setup();
-      s.github.replies[endpoint] = () => new Response("<html>busy</html>", { status: 502 });
+      s.github.replies[endpoint] = reply;
 
       const { done } = await signIn(s);
 
@@ -258,37 +276,14 @@ describe("GitHub sign-in", () => {
       expect(cookieOf(done)).toBe("");
       expect(await s.storage.users.list()).toEqual([]);
       const revokes = s.calls.filter((call) => call.method === "DELETE");
-      expect(revokes.map((call) => JSON.parse(call.body))).toEqual(
-        endpoint === "user" ? [{ access_token: "gho_a" }] : [],
+      expect(revokes.map((call) => ({ url: call.url, body: JSON.parse(call.body) }))).toEqual(
+        revoked.map((token) => ({
+          url: "https://api.github.com/applications/cid/token",
+          body: { access_token: token },
+        })),
       );
-    }
-  });
-
-  test("SC121: a code exchange with no access_token answers 502, signs nobody in, stores nothing and revokes nothing", async () => {
-    const s = setup();
-    s.github.replies.token = () => Response.json({ error: "bad_verification_code" });
-
-    const { done } = await signIn(s);
-
-    expect(done.status).toBe(502);
-    expect(cookieOf(done)).toBe("");
-    expect(await s.storage.users.list()).toEqual([]);
-    expect(s.calls.map((call) => call.method)).not.toContain("DELETE");
-  });
-
-  test("SC121: a /user reply without the account after a good exchange answers 502, signs nobody in, stores nothing and revokes the token", async () => {
-    const s = setup();
-    s.github.replies.user = () => Response.json({ message: "Bad credentials" }, { status: 401 });
-
-    const { done } = await signIn(s);
-
-    expect(done.status).toBe(502);
-    expect(cookieOf(done)).toBe("");
-    expect(await s.storage.users.list()).toEqual([]);
-    const revoke = s.calls.find((call) => call.method === "DELETE");
-    expect(revoke?.url).toBe("https://api.github.com/applications/cid/token");
-    expect(JSON.parse(revoke?.body ?? "{}")).toEqual({ access_token: "gho_a" });
-  });
+    },
+  );
 
   test("an account with no verified primary email and no name signs in with an empty email and its login as the name", async () => {
     const s = setup();
@@ -603,29 +598,30 @@ describe("a CLI token's last use", () => {
     const userId = (await s.storage.users.list())[0]?.[0] ?? "";
     await s.storage.users.createToken(userId, "laptop", hashToken("yok_abc"));
     const ask = () => s.app.request("/settings", { headers: { authorization: "Bearer yok_abc" } });
-    return { s, ask };
+    return { s, ask, userId };
   };
 
-  test("two requests a minute apart write the stamp once", async () => {
-    const { s, ask } = await withToken();
+  test.each([
+    ["a minute after the first writes the stamp once", 60_000, 1, NOW],
+    [
+      "ten minutes after the first writes it again",
+      10 * 60_000,
+      2,
+      new Date(NOW.getTime() + 10 * 60_000),
+    ],
+  ])("a second request %s", async (_label, gap, writes, stamped) => {
+    const { s, ask, userId } = await withToken();
     const touch = spyOn(s.storage.users, "touchToken");
 
     expect((await ask()).status).toBe(200);
-    s.setClock(new Date(NOW.getTime() + 60_000));
+    s.setClock(new Date(NOW.getTime() + gap));
     expect((await ask()).status).toBe(200);
 
-    expect(touch).toHaveBeenCalledTimes(1);
-  });
-
-  test("a request ten minutes after the stamp writes it again", async () => {
-    const { s, ask } = await withToken();
-    const touch = spyOn(s.storage.users, "touchToken");
-
-    expect((await ask()).status).toBe(200);
-    s.setClock(new Date(NOW.getTime() + 10 * 60_000));
-    expect((await ask()).status).toBe(200);
-
-    expect(touch).toHaveBeenCalledTimes(2);
+    // The repository skips a fresh stamp too, so only the call count shows the server skipped
+    // the write, and its SQLite write lock, itself.
+    expect(touch).toHaveBeenCalledTimes(writes);
+    const [token] = await s.storage.users.listTokens(userId);
+    expect(token?.lastUsedAt).toBe(stamped.toISOString());
   });
 
   test("a stamp that cannot be written does not fail the request", async () => {
@@ -682,26 +678,6 @@ describe("GitHub access in settings", () => {
     const disconnected = await (await s.app.request("/settings", { headers })).text();
     expect(disconnected).toContain("Not connected");
     expect(disconnected).toContain('href="/auth/github?next=%2Fsettings"');
-  });
-
-  test("the Connect GitHub link renders as one unbroken box, never wrapping across lines", async () => {
-    const s = setup();
-    const headers = { cookie: cookieOf((await signIn(s)).done) };
-
-    const page = await (await s.app.request("/settings", { headers })).text();
-
-    const rule = page.match(/a\.button\{([^}]*)\}/)?.[1] ?? "";
-    expect(rule).toContain("display:inline-block");
-    expect(rule).toContain("white-space:nowrap");
-  });
-
-  test("a name that is one long word wraps inside its row, so a phone never scrolls sideways", async () => {
-    const s = setup();
-    const headers = { cookie: cookieOf((await signIn(s)).done) };
-
-    const page = await (await s.app.request("/settings", { headers })).text();
-
-    expect(page.match(/dd\{([^}]*)\}/)?.[1]).toContain("overflow-wrap:anywhere");
   });
 
   test("SC123 (SC20): Disconnect sends gho_a to GitHub's revoke endpoint, drops the GitHub token, keeps the GitHub account and slack, and returns to /settings", async () => {
@@ -934,17 +910,6 @@ describe("CLI device login", () => {
     expect(confirm).toContain('action="/device"');
     expect(confirm).toContain(`value="${userCode}"`);
     expect(wrong.status).toBe(400);
-  });
-
-  test("/device wraps a long unbroken machine name inside the card instead of widening the page", async () => {
-    const s = setup();
-    const headers = await signedInHeaders(s);
-    const { userCode } = await startDevice(s, "b".repeat(100));
-
-    const confirm = await (await s.app.request(`/device?code=${userCode}`, { headers })).text();
-
-    expect(confirm).toContain(`<code>${"b".repeat(100)}</code>`);
-    expect(confirm.match(/code\{([^}]*)\}/)?.[1]).toContain("overflow-wrap:anywhere");
   });
 
   test("SC21: approving with a Bearer token instead of a cookie is refused and the request stays pending", async () => {

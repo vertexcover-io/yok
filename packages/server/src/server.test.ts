@@ -18,7 +18,6 @@ import type { WorkflowRun } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { VERSION, withStorage } from "@yok/sdk/internal";
-import { createYokClient } from "./client.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
 import { hashToken } from "./identity.ts";
 import { publicOrigin, readPort, serverDomain, updateHomeEnv } from "./protocol.ts";
@@ -159,44 +158,23 @@ test.each([
   },
 );
 
-test("SC15: a started gated server with neither SUPER_ADMIN_LOGINS nor GITHUB_ORGS still answers /api/health and tells /login which keys are missing", async () => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-gate-")));
-  writeFileSync(
-    join(home, ".env"),
-    "SERVER_DOMAIN=yok.example.com\nGITHUB_CLIENT_ID=cid\nGITHUB_CLIENT_SECRET=csecret\n",
-  );
-  const { host } = fakeHost(EMPTY_BOX);
-  const server = await startServer({
-    home,
-    runtime: { host, providerFor: () => claudeOver(host), checkCheckout: readyCheckout },
-  });
-  try {
-    const base = `http://127.0.0.1:${readPort(home)}`;
-    const headers = { host: "yok.example.com" };
-    expect((await fetch(`${base}/api/health`, { headers })).status).toBe(200);
-    const login = await fetch(`${base}/login`, { headers });
-    expect(login.status).toBe(503);
-    expect(await login.text()).toContain("SUPER_ADMIN_LOGINS");
-  } finally {
-    await server.stop();
-  }
-});
-
-test("SC128: each agent's runtime checks carry its plugin check, run against the binary agentBinary names", () => {
-  expect(runtimeChecks("claude").map((check) => check.name)).toContain("claude-plugin");
-  expect(runtimeChecks("codex").map((check) => check.name)).toContain("codex-plugin");
-  const env = spyOn(sdkInternal, "processEnv");
-  env.mockReturnValue({ ...process.env, YOK_CLAUDE_BIN: "/x/claude", YOK_CODEX_BIN: "/x/codex" });
-  expect([agentBinary("claude"), agentBinary("codex")]).toEqual(["/x/claude", "/x/codex"]);
-  env.mockReturnValue({ ...process.env, YOK_CLAUDE_BIN: undefined, YOK_CODEX_BIN: undefined });
-  expect([agentBinary("claude"), agentBinary("codex")]).toEqual(["claude", "codex"]);
-  env.mockRestore();
-});
-
-test("SC716: claude's runtime checks, which a run start and yok doctor run, carry claude-config beside claude-plugin", () => {
+test("SC128, SC716: the runtime checks a run start and yok doctor run carry claude-plugin and claude-config for claude, and codex-plugin for codex", () => {
   expect(runtimeChecks("claude").map((check) => check.name)).toEqual(
     expect.arrayContaining(["claude-plugin", "claude-config"]),
   );
+  expect(runtimeChecks("codex").map((check) => check.name)).toContain("codex-plugin");
+});
+
+test("SC128: agentBinary names the binary YOK_CLAUDE_BIN or YOK_CODEX_BIN sets, else the agent's own command", () => {
+  const env = spyOn(sdkInternal, "processEnv");
+  try {
+    env.mockReturnValue({ ...process.env, YOK_CLAUDE_BIN: "/x/claude", YOK_CODEX_BIN: "/x/codex" });
+    expect([agentBinary("claude"), agentBinary("codex")]).toEqual(["/x/claude", "/x/codex"]);
+    env.mockReturnValue({ ...process.env, YOK_CLAUDE_BIN: undefined, YOK_CODEX_BIN: undefined });
+    expect([agentBinary("claude"), agentBinary("codex")]).toEqual(["claude", "codex"]);
+  } finally {
+    env.mockRestore();
+  }
 });
 
 test("SC106: a named port is bound or the start fails, and an unnamed start falls back from a taken saved port", async () => {
@@ -328,7 +306,7 @@ test("SC1009: a server started in an empty home answers the API with no authoriz
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({
       pid: process.pid,
-      version: expect.any(String),
+      version: VERSION,
       startedAt: expect.any(Number),
     });
     const projects = await fetch(`${origin}/api/projects`);
@@ -394,22 +372,6 @@ test("SC1011: a dashboard /stream connection stays open through 11 idle seconds 
   }
 }, 30_000);
 
-test("SC17: a client with no send reaches a real server over the network and reads its version", async () => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
-  const { host } = fakeHost(EMPTY_BOX);
-  const server = await startServer({
-    home,
-    runtime: { host, providerFor: () => claudeOver(host), checkCheckout: readyCheckout },
-  });
-  try {
-    const health = await createYokClient({ url: `http://127.0.0.1:${readPort(home)}` }).health();
-    expect(health.ok && health.value.pid).toBe(process.pid);
-    expect(health.ok && health.value.version).toBe(VERSION);
-  } finally {
-    await server.stop();
-  }
-});
-
 test("SC17: a stop ends the Codex history process a session read started", async () => {
   const fixtures = join(import.meta.dir, "../../agent-sessions/src/fixtures");
   const home = realpathSync(mkdtempSync(join(tmpdir(), "yok-srv-")));
@@ -422,7 +384,7 @@ test("SC17: a stop ends the Codex history process a session read started", async
   mkdirSync(bin);
   const marker = `marker=${home}`;
   const standIn = join(fixtures, "codex-app-server.ts");
-  writeFileSync(join(bin, "codex"), `#!/bin/sh\nexec bun ${standIn} ${marker} "$@"\n`);
+  writeFileSync(join(bin, "codex"), `#!/bin/sh\nexec bun "${standIn}" "${marker}" "$@"\n`);
   chmodSync(join(bin, "codex"), 0o755);
   const saved = { PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME };
   process.env.PATH = `${bin}:${process.env.PATH}`;

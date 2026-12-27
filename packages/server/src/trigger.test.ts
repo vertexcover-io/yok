@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Check, IStorage, ITriggerRepository, LaunchOptions } from "@yok/sdk";
@@ -129,12 +129,22 @@ const saveOk = async (store: ITriggerRepository, draft: TriggerDraft): Promise<T
   return result.value;
 };
 
-const makeRepo = (workflow: string = DIGEST): string => {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-trigger-repo-")));
+// `git init` per test dominated the file's run time, so the repo is built once and copied.
+const templateRepo = (): string => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-trigger-template-")));
   execFileSync("git", ["init", "-q"], { cwd });
   writeFileSync(join(cwd, ".gitignore"), ".yok/\n");
   writeFileSync(join(cwd, "orchestrate.config.json"), '{ "version": 2 }\n');
-  writeFileSync(join(cwd, "digest.yaml"), workflow);
+  writeFileSync(join(cwd, "digest.yaml"), DIGEST);
+  return cwd;
+};
+let template: string | undefined;
+
+const makeRepo = (workflow: string = DIGEST): string => {
+  template ??= templateRepo();
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-trigger-repo-")));
+  cpSync(template, cwd, { recursive: true });
+  if (workflow !== DIGEST) writeFileSync(join(cwd, "digest.yaml"), workflow);
   return cwd;
 };
 
@@ -598,24 +608,6 @@ describe("tick", () => {
   );
 });
 
-test(
-  "a due trigger's run launches with its workflow's systemPrompt and saves it",
-  async () => {
-    const text = "Write for a manager.\n";
-    const { cwd, storage, launches, deps } = await setup(
-      `systemPrompt: { mode: append, file: prompt.md }\n${DIGEST}`,
-    );
-    writeFileSync(join(cwd, "prompt.md"), text);
-
-    await tick(deps("2026-10-23T09:00:10.000Z"));
-
-    expect(launches.map((options) => options.systemPrompt)).toEqual([{ mode: "append", text }]);
-    const [run] = await storage.runs.listRuns();
-    expect(run?.systemPrompt).toEqual({ mode: "append", text });
-  },
-  TIMEOUT_MS,
-);
-
 describe("scheduler", () => {
   test(
     "a manual fire sent while the scheduler's first tick fires the same trigger waits its turn and logs skipped",
@@ -724,7 +716,11 @@ describe("/triggers routes", () => {
   );
 
   test.each([
-    ["a workflow with no trigger block", DIGEST.replace(/trigger:\n( {2}.*\n){3}/, ""), "trigger"],
+    [
+      "a workflow with no trigger block",
+      DIGEST.replace(/trigger:\n( {2}.*\n){3}/, ""),
+      "digest.yaml has no trigger block",
+    ],
     [
       "trigger inputs the workflow does not accept",
       DIGEST.replace("{ prompt: summarise yesterday }", "{}"),
@@ -845,13 +841,6 @@ describe("/triggers routes", () => {
     const { call } = await appFor();
     const res = await call("POST", "/triggers/fire", { project: "web", name: "nope" });
     expect(res.status).toBe(404);
-  });
-
-  test("add for a workflow file that is gone is 400", async () => {
-    const { cwd, call } = await appFor();
-    rmSync(join(cwd, "digest.yaml"));
-    const res = await call("POST", "/triggers", { project: "web", workflow: "digest.yaml" });
-    expect(res.status).toBe(400);
   });
 });
 

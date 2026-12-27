@@ -47,25 +47,40 @@ const dispatch = async (text: string) =>
   );
 
 describe("dispatchCommand", () => {
-  test("SC26: run with no --project replies that WORKFLOW and --project NAME are required, with the usage, and launches nothing", async () => {
-    const reply = await dispatch('run task --prompt "fix login"');
-    expect(reply).toContain("a WORKFLOW and --project NAME are required");
-    expect(reply).toContain('usage: `run WORKFLOW --project NAME --prompt "TEXT" [--name NAME]');
-    expect(launched).toEqual([]);
-  });
-
-  test("a prompt typed without --prompt is refused, as yok run refuses it, and launches nothing", async () => {
-    const reply = await dispatch("run task --project web fix login");
-    expect(reply).toContain('unexpected words: fix login; put the prompt in --prompt "TEXT"');
-    expect(reply).toContain("usage: `run WORKFLOW");
-    expect(launched).toEqual([]);
-  });
-
-  test("run with no --prompt says it is required, and launches nothing", async () => {
-    const reply = await dispatch("run task --project web");
-    expect(reply).toContain('--prompt "TEXT" is required');
-    expect(launched).toEqual([]);
-  });
+  test.each([
+    [
+      "SC26: run with no --project",
+      'run task --prompt "fix login"',
+      "a WORKFLOW and --project NAME are required",
+      'usage: `run WORKFLOW --project NAME --prompt "TEXT" [--name NAME]',
+    ],
+    [
+      "run with a prompt typed without --prompt, as yok run refuses it",
+      "run task --project web fix login",
+      'unexpected words: fix login; put the prompt in --prompt "TEXT"',
+      "usage: `run WORKFLOW",
+    ],
+    [
+      "run with no --prompt",
+      "run task --project web",
+      '--prompt "TEXT" is required',
+      "usage: `run WORKFLOW",
+    ],
+    [
+      "SC39: doctor with no --project",
+      "doctor",
+      "--project NAME is required",
+      "usage: `doctor --project NAME [--workflow WF]`",
+    ],
+  ])(
+    "%s, a command missing a required part, replies with the problem and its usage line and launches nothing",
+    async (_label, command, problem, usage) => {
+      const reply = await dispatch(command);
+      expect(reply).toContain(problem);
+      expect(reply).toContain(usage);
+      expect(launched).toEqual([]);
+    },
+  );
 
   test("an unclosed quote is refused before any command runs", async () => {
     expect(await dispatch('run task --project web --prompt "fix login')).toBe(
@@ -140,12 +155,6 @@ describe("dispatchCommand", () => {
       "logout",
       "help",
     ]);
-  });
-
-  test("SC39: doctor with no --project says --project NAME is required, with the doctor usage", async () => {
-    const reply = await dispatch("doctor");
-    expect(reply).toContain("--project NAME is required");
-    expect(reply).toContain("usage: `doctor --project NAME [--workflow WF]`");
   });
 });
 
@@ -250,21 +259,19 @@ describe("isSlackSigned", () => {
   const nowS = now.getTime() / 1000;
   const body = '{"type":"event_callback"}';
 
-  test("SC1: a body signed with s3cret at the current second is accepted", () => {
-    const ts = String(nowS);
-    expect(isSlackSigned("s3cret", ts, body, sign("s3cret", ts, body), now)).toBe(true);
-  });
-
-  test("SC2: a body changed by one character after signing is rejected", () => {
-    const ts = String(nowS);
-    const changed = body.replace("event", "Event");
-    expect(isSlackSigned("s3cret", ts, changed, sign("s3cret", ts, body), now)).toBe(false);
-  });
-
-  test("SC3: a valid signature 301 seconds old is rejected, and one 299 seconds old is accepted", () => {
-    const at = (age: number) => String(nowS - age);
-    expect(isSlackSigned("s3cret", at(301), body, sign("s3cret", at(301), body), now)).toBe(false);
-    expect(isSlackSigned("s3cret", at(299), body, sign("s3cret", at(299), body), now)).toBe(true);
+  test.each([
+    ["SC1: a body signed with s3cret at the current second", true, 0, body],
+    [
+      "SC2: a body changed by one character after signing",
+      false,
+      0,
+      body.replace("event", "Event"),
+    ],
+    ["SC3: a valid signature 299 seconds old", true, 299, body],
+    ["SC3: a valid signature 301 seconds old", false, 301, body],
+  ])("%s is accepted: %p", (_label, accepted, age, received) => {
+    const ts = String(nowS - age);
+    expect(isSlackSigned("s3cret", ts, received, sign("s3cret", ts, body), now)).toBe(accepted);
   });
 });
 
