@@ -51,7 +51,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
 
       - name: Bump the version, pin the marketplaces, commit and tag
         id: version
@@ -85,7 +85,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
 
       - run: bun install --frozen-lockfile
 
@@ -139,7 +139,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
 
       # binary.e2e drives yok run, whose doctor needs these tools.
       - run: sudo apt-get update && sudo apt-get install -y tmux ffmpeg ripgrep
