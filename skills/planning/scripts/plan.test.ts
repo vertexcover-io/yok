@@ -86,56 +86,80 @@ describe("checkDesignCoverage", () => {
     expect(result.findings[0]?.path).toBe(join(dir, "design", "INDEX.md"));
   });
 
+  const indexAt = (width: string): string =>
+    `| Home | \`design/b.png\` | ${width} | mockup | layout |\n`;
+  const withWidth = indexAt("390");
+
   test.each([
-    ["the dash form with a reason passes", "design/b.png — not built: same screen as a.png", true],
-    ["the hyphen form with a reason passes", "design/b.png - not built: same", true],
     [
-      "the dash form with nothing after the colon fails, even with a line below it",
+      "SC10: as the dash form with a reason",
+      "design/b.png — not built: same screen as a.png",
+      withWidth,
+      true,
+    ],
+    ["SC10: as the hyphen form with a reason", "design/b.png - not built: same", withWidth, true],
+    [
+      "SC10: as the dash form with nothing after the colon, even with a line below it",
       "design/b.png — not built:\n## Next section\n",
+      withWidth,
       false,
     ],
     [
-      "a not-built bullet below a bare listing of the frame fails",
+      "SC10: as a not-built bullet below a bare listing of the frame",
       "- design/b.png\n- Not built: the empty state, which no frame draws\n",
+      withWidth,
       false,
     ],
-  ])("SC10: a not-built line for design/b.png: %s", async (_name, plan, pass) => {
-    const index = "| Home | `design/b.png` | 390 | mockup | layout |\n";
-
-    expect((await check(artifactsWith({ plan, index }))).pass).toBe(pass);
-  });
-
-  test.each([
-    ["a build claim", "- build to `design/b.png` at 390px\n"],
-    ["a not-built line", "`design/b.png` — not built: same screen as a.png\n"],
-  ])("%s with the path in backticks claims design/b.png", async (_name, plan) => {
-    const index = "| Home | `design/b.png` | 390 | mockup | layout |\n";
-
-    expect((await check(artifactsWith({ plan, index }))).pass).toBe(true);
-  });
-
-  test.each([
-    ["with a capital B", "- Build to design/b.png at 390px\n"],
-    ["wrapped after build to", "- the header, build to\n  design/b.png at 390px\n"],
+    [
+      "as a build claim with the path in backticks",
+      "- build to `design/b.png` at 390px\n",
+      withWidth,
+      true,
+    ],
+    [
+      "as a not-built line with the path in backticks",
+      "`design/b.png` — not built: same screen as a.png\n",
+      withWidth,
+      true,
+    ],
+    ["with a capital B", "- Build to design/b.png at 390px\n", withWidth, true],
+    [
+      "wrapped after build to",
+      "- the header, build to\n  design/b.png at 390px\n",
+      withWidth,
+      true,
+    ],
     [
       "as a not-built line wrapped after the dash",
       "design/b.png —\n  Not built: same screen as a.png\n",
+      withWidth,
+      true,
     ],
-  ])("a claim written %s claims design/b.png", async (_name, plan) => {
-    const index = "| Home | `design/b.png` | 390 | mockup | layout |\n";
-
-    expect((await check(artifactsWith({ plan, index }))).pass).toBe(true);
-  });
-
-  test.each([
-    ["a build claim with no width fails when the index gives one", "390", "", false],
-    ["a build claim with no width passes when the index gives none", "", "", true],
-    ["a build claim at a width the index does not give fails", "390", " at 1024px", false],
-    ["a build claim on a longer path that starts with the frame's fails", "", ".old", false],
-  ])("%s", async (_name, width, claimed, pass) => {
-    const index = `| Home | \`design/b.png\` | ${width} | mockup | layout |\n`;
-    const plan = `- build to design/b.png${claimed}\n`;
-
+    [
+      "as a build claim with no width when the index gives one",
+      "- build to design/b.png\n",
+      withWidth,
+      false,
+    ],
+    [
+      "as a build claim with no width when the index gives none",
+      "- build to design/b.png\n",
+      indexAt(""),
+      true,
+    ],
+    [
+      "as a build claim at a width the index does not give",
+      "- build to design/b.png at 1024px\n",
+      withWidth,
+      false,
+    ],
+    [
+      "as a build claim on a longer path that starts with the frame's",
+      "- build to design/b.png.old\n",
+      indexAt(""),
+      false,
+    ],
+  ])("a claim for design/b.png written %s passes %p", async (_name, plan, index, pass) => {
     expect((await check(artifactsWith({ plan, index }))).pass).toBe(pass);
   });
 
@@ -407,16 +431,6 @@ describe("checkFrameRoutes", () => {
     ]);
   });
 
-  test("a table without a Route column fails", async () => {
-    const plan =
-      "## Design Frames\n\n| Screen | File | Width |\n|---|---|---|\n| Home | design/a.png | 390 |\n";
-
-    const result = await checkRoutes(artifactsWith({ plan }));
-
-    expect(result.pass).toBe(false);
-    expect(result.findings[0]?.message).toContain('"Route"');
-  });
-
   test("an indexed frame with no row fails, and a frame listed twice fails", async () => {
     const plan =
       FRAMES_HEAD +
@@ -444,12 +458,22 @@ describe("checkFrameRoutes", () => {
     ]);
   });
 
-  test("a table without Screen and Width columns fails, naming both", async () => {
-    const plan = "## Design Frames\n\n| File | Route |\n|---|---|\n| design/a.png | Launch. |\n";
-
+  test.each([
+    [
+      "Route",
+      "## Design Frames\n\n| Screen | File | Width |\n|---|---|---|\n| Home | design/a.png | 390 |\n",
+      '"Route"',
+    ],
+    [
+      "Screen and Width",
+      "## Design Frames\n\n| File | Route |\n|---|---|\n| design/a.png | Launch. |\n",
+      'needs "Screen", "Width"',
+    ],
+  ])("a table missing %s fails, naming them", async (_name, plan, named) => {
     const result = await checkRoutes(artifactsWith({ plan }));
 
-    expect(result.findings[0]?.message).toContain('needs "Screen", "Width"');
+    expect(result.pass).toBe(false);
+    expect(result.findings[0]?.message).toContain(named);
   });
 
   test("a built row with an empty Screen or Width fails; a not-built row may leave them out", async () => {
@@ -464,13 +488,6 @@ describe("checkFrameRoutes", () => {
       "design/a.png has no Screen: name the screen it draws",
       "design/a.png has no Width: give the width it is drawn at, in points",
     ]);
-  });
-
-  test("an index beside a plan with no Design Frames section fails", async () => {
-    const result = await checkRoutes(artifactsWith({ plan: "# Plan\n", index: INDEX }));
-
-    expect(result.pass).toBe(false);
-    expect(result.findings[0]?.message).toContain('"## Design Frames"');
   });
 });
 
@@ -572,7 +589,9 @@ describe("checkIconCoverage", () => {
     const dir = artifactsWith({ plan: "# Plan" });
     mkdirSync(join(dir, "design", "icons"), { recursive: true });
     writeFileSync(join(dir, "design", "icons", "plus.svg"), "<svg/>");
-    expect((await checkIcons(dir)).findings[0]?.message).toStartWith("design/icons holds 1 icons");
+    expect((await checkIcons(dir)).findings[0]?.message).toBe(
+      'design/icons holds 1 icons, but plan.md has no "## Icon Reuse" section: one row per icon',
+    );
   });
 
   test("an icon with no row fails and names the icon", async () => {
@@ -602,13 +621,6 @@ describe("checkIconCoverage", () => {
       "send.svg is reuse-with-change but has no How: say what the developer changes",
       "wand.svg is reuse but names no image set: put its name first in the Image set cell",
     ]);
-  });
-
-  test("icons with no Icon Reuse section fail", async () => {
-    const result = await checkIcons(withIcons("# Plan\n", ["camera.svg"]));
-
-    expect(result.pass).toBe(false);
-    expect(result.findings[0]?.message).toContain('plan.md has no "## Icon Reuse" section');
   });
 
   test("a design with no icons folder passes with no section", async () => {

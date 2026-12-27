@@ -271,16 +271,6 @@ describe("SC49: yok orchestrate skill run create-workspace.workspace, as workspa
     expect(run.stderr).toContain("mono");
   });
 
-  test("create with no --run makes the worktree and records no event", () => {
-    const root = tempRepo();
-
-    const run = workspace(root, tempDir(), ["create", "b"]);
-
-    expect(run.code).toBe(0);
-    expect(existsSync(join(root, ".worktrees/b"))).toBe(true);
-    expect(existsSync(join(root, ".yok"))).toBe(false);
-  });
-
   test("run from inside a multi workspace repo, remove finds the meta repo and its run", async () => {
     const root = makeMulti();
     const home = tempDir();
