@@ -25,6 +25,7 @@ import {
   claudeOver,
   EMPTY_BOX,
   fakeHost,
+  git,
   type HeadlessCall,
   RULE,
   seedRun,
@@ -2193,6 +2194,23 @@ describe("agent and team comments", () => {
     expect(delivered?.payload).toEqual({ ids: ["c1"], sessions: SESSIONS });
     const [added] = await eventsOf(storage, "r-pr", "artifact.comment.added");
     expect(added?.payload).toMatchObject({ comments: [{ sessions: SESSIONS, file: PR_URL }] });
+  });
+
+  test("a question on a pull request whose artifact has another name than its repository lands on that artifact", async () => {
+    const { post, storage, runDir } = await seedPrRun("r-pr", "pr", {
+      interaction: true,
+      status: "running",
+    });
+    git(runDir, "init", "-q");
+    git(runDir, "remote", "add", "origin", "https://github.com/o/r.git");
+
+    const res = await post("/runs/r-pr/comments", {
+      comments: [{ ...question, place: { pullRequest: "r" }, anchor: { ...code, repo: "r" } }],
+    });
+
+    expect(res.status).toBe(201);
+    const [stored] = await storage.comments.list("r-pr");
+    expect(stored?.file).toBe(PR_URL);
   });
 
   test("SC9411: a place the run does not have is refused, and a file with no row gets one that its next comment reuses", async () => {

@@ -112,7 +112,9 @@ describe("emitRunEvent", () => {
     const created = {
       type: "workspace.created",
       source: "test",
-      payload: createdPayload("multi", { api: repository(`${WS_DIR}/api`) }),
+      payload: createdPayload("multi", {
+        api: repository(`${WS_DIR}/api`, { repo: "o/api" }),
+      }),
     };
     const result = await emitRunEvent(run, created, storage);
 
@@ -123,6 +125,7 @@ describe("emitRunEvent", () => {
     expect(state.workspace.type).toBe("multi");
     expect(state.workspace.path).toBe(WS_DIR);
     expect(Object.keys(state.workspace.repositories)).toEqual(["api"]);
+    expect(state.workspace.repositories.api?.repo).toBe("o/api");
   });
 });
 

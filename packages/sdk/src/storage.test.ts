@@ -776,7 +776,7 @@ describe("runs, events and projects", () => {
         name: "app",
         path: null,
         url: "https://github.com/o/r/pull/7",
-        metadata: null,
+        metadata: { repo: "o/r" },
         createdAt: "2026-11-19T10:05:00.000Z",
       },
     ]);
@@ -1220,7 +1220,7 @@ describe("artifact metadata", () => {
 
   test("an artifact.updated event is stored together with its metadata on the row it names, and a later one replaces the metadata whole", async () => {
     const id = await seedPrRow();
-    expect(await metadataOf()).toEqual([null]);
+    expect(await metadataOf()).toEqual([{ repo: "o/r" }]);
 
     const first = await storage.runs.appendEvent("r1", {
       event: updated("r1", 2, id, { mergeBase: "a", head: "b" }),
@@ -1260,7 +1260,7 @@ describe("artifact metadata", () => {
     expect((await storage.runs.readEvents("r1")).map((e) => e.seq)).toEqual([1]);
     expect(await storage.runs.readEvents("r2")).toEqual([]);
     expect((await storage.runs.readState("r1"))?.lastEventSeq).toBe(1);
-    expect(await metadataOf()).toEqual([null]);
+    expect(await metadataOf()).toEqual([{ repo: "o/r" }]);
   });
 
   test("a later event whose state lists the same artifact again leaves the row and its metadata as they were", async () => {

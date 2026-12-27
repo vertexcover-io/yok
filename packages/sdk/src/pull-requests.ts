@@ -6,6 +6,7 @@ import type { Exec } from "./check.ts";
 import { type Config, loadConfigOrDefault } from "./config.ts";
 import { type MergeMethod, NonEmptyStringSchema, type Result } from "./contracts.ts";
 import { homeEnvPath, readHomeEnv, readProjectEnv } from "./env.ts";
+import { HOSTED_REMOTE } from "./git.ts";
 import { execWithTimeout } from "./process.ts";
 import { yokHome } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
@@ -1088,7 +1089,6 @@ export const bitbucketAccount = (cwd: string, deps: GitHostDeps = {}): Promise<R
     return user.nickname ?? user.display_name ?? "your account";
   });
 
-const HOSTED_REMOTE = /(github\.com|bitbucket\.org)[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/i;
 const HOST_SITES = { github: "github.com", bitbucket: "bitbucket.org" } as const;
 
 // GitHub keeps answering a renamed or moved repo's old name; its API gives the current one.

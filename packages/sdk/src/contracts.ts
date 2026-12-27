@@ -245,11 +245,10 @@ export const ArtifactUpdateSchema = z.strictObject({
   metadata: JsonObjectSchema,
 });
 
-// A pull-request row's metadata: the commits the run page's PR tab diffs.
-export const PullRequestCommitsSchema = z.strictObject({
-  mergeBase: ShaSchema,
-  head: ShaSchema,
-});
+// A pull-request row's metadata holds its repo (OWNER/NAME on the git host) from the start, and
+// the commits the run page's PR tab diffs once the tab was shown.
+export const PullRequestRepoSchema = z.object({ repo: NonEmptyStringSchema });
+export const PullRequestCommitsSchema = z.object({ mergeBase: ShaSchema, head: ShaSchema });
 
 export const GitStateSchema = z.strictObject({
   branch: NonEmptyStringSchema,
@@ -260,6 +259,8 @@ export const GitStateSchema = z.strictObject({
 
 export const RepositorySchema = z.strictObject({
   path: NonEmptyStringSchema,
+  // OWNER/NAME on the git host; missing when origin is on no known host, and on older runs
+  repo: NonEmptyStringSchema.optional(),
   git: GitStateSchema,
 });
 

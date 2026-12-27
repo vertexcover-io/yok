@@ -11,17 +11,27 @@ import {
   type WorkflowAgent,
 } from "@yok/core";
 import type {
+  ArtifactRow,
   EmitInput,
   IAgentProvider,
   ILogger,
   IStorage,
   ITerminalHost,
   NodeRun,
+  Repository,
   Result,
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
+import {
+  createGit,
+  emitRunEvent,
+  NonEmptyStringSchema,
+  pullRequestRepo,
+  readPolicies,
+  remoteRepo,
+  runDirOf,
+} from "@yok/sdk";
 import {
   type Comment,
   type CommentAuthor,
@@ -33,6 +43,7 @@ import {
   commentsAddedEvent,
   type ISessionStore,
   listApprovals,
+  PullRequestRepoSchema,
   type SessionDetail,
   type StoredDraft,
   VERSION,
@@ -390,6 +401,55 @@ const readAuthor = (c: Context<{ Variables: Vars }>, state: State | null): Comme
   runState: hasRunEnded(state) ? "finished" : "running",
 });
 
+const git = createGit();
+
+const isSameRepo = (a: string | null | undefined, b: string): boolean =>
+  a?.toLowerCase() === b.toLowerCase();
+
+const rowRepo = (row: ArtifactRow): string | undefined =>
+  PullRequestRepoSchema.safeParse(row.metadata).data?.repo ?? pullRequestRepo(row.url ?? "");
+
+// The newest pull-request row of the run's repository KEY: the one in the same repo on the git
+// host, else the one its name gives, else the one whose name is that repo. An agent types the
+// name, so it may hold either. Runs from before yok stored repo read it from the checkout's origin.
+export const findPullRequestRow = async (
+  rows: readonly ArtifactRow[],
+  key: string,
+  repository: Repository | undefined,
+  cwd: string,
+): Promise<ArtifactRow | undefined> => {
+  const prs = rows.filter((row) => row.type === "pull-request");
+  if (prs.length === 0) return undefined;
+  const repo =
+    repository === undefined
+      ? undefined
+      : (repository.repo ?? remoteRepo((await git.remoteUrl(cwd, "origin")) ?? ""));
+  const named = prs.findLast((row) => row.name === key);
+  if (repo === undefined) return named;
+  return (
+    prs.findLast((row) => isSameRepo(rowRepo(row), repo)) ??
+    named ??
+    prs.findLast((row) => isSameRepo(row.name, repo))
+  );
+};
+
+export const isFolder = (path: string): Promise<boolean> =>
+  stat(path).then(
+    (info) => info.isDirectory(),
+    () => false,
+  );
+
+// A run's worktree is often removed once its PR merges. The project's own checkout shares its
+// commits, and sits at the place in the project that the worktree had in the workspace.
+export const gitFolder = async (
+  projectDir: string,
+  workspaceDir: string,
+  worktreeDir: string,
+): Promise<string> =>
+  (await isFolder(worktreeDir))
+    ? worktreeDir
+    : resolve(projectDir, relative(workspaceDir, worktreeDir));
+
 // The artifacts row a place names: an artifact's newest row, made when the file has none; the
 // pull request's row by its repository key; null for the whole run. Undefined when the place is
 // not this run's.
@@ -403,8 +463,16 @@ const resolveArtifactId = async (
     if (resolveArtifactPath(page.runDir, place.artifact) === null) return undefined;
     return (await deps.storage.artifacts.ensureForPath(page.run.id, place.artifact)).id;
   }
-  const rows = await deps.storage.artifacts.list(page.run.id);
-  return rows.findLast((row) => row.type === "pull-request" && row.name === place.pullRequest)?.id;
+  const [rows, state] = await Promise.all([
+    deps.storage.artifacts.list(page.run.id),
+    readStateOrNull(deps.storage, page.run.id),
+  ]);
+  const repository = state?.workspace.repositories[place.pullRequest];
+  const folder =
+    state === null || repository === undefined
+      ? page.run.cwd
+      : await gitFolder(page.run.cwd, state.workspace.path, repository.path);
+  return (await findPullRequestRow(rows, place.pullRequest, repository, folder))?.id;
 };
 
 // Undefined when any draft's place is not this run's; nothing is stored then.

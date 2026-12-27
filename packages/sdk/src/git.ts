@@ -2,6 +2,17 @@ import type { Exec, ExecResult } from "./check.ts";
 import type { Result } from "./contracts.ts";
 import { execWithTimeout } from "./process.ts";
 
+export const HOSTED_REMOTE = /(github\.com|bitbucket\.org)[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/i;
+const HOSTED_PR_URL =
+  /^https:\/\/(?:github\.com\/([^/]+\/[^/]+)\/pull|bitbucket\.org\/([^/]+\/[^/]+)\/pull-requests)\/\d+/i;
+
+// OWNER/NAME from a git remote's URL, or from a pull request's link; undefined on any other host.
+export const remoteRepo = (url: string): string | undefined => HOSTED_REMOTE.exec(url.trim())?.[2];
+export const pullRequestRepo = (url: string): string | undefined => {
+  const [, github, bitbucket] = HOSTED_PR_URL.exec(url) ?? [];
+  return github ?? bitbucket;
+};
+
 export type WorktreeEntry = Readonly<{ path: string; branch: string | null }>;
 
 export interface IGit {
@@ -14,6 +25,8 @@ export interface IGit {
   branchExists(cwd: string, branch: string): Promise<boolean>;
   isIgnored(cwd: string, path: string): Promise<boolean>;
   hasRemote(cwd: string, remote: string): Promise<boolean>;
+  // The remote's URL as it is configured, before any insteadOf rewrite; null when there is none.
+  remoteUrl(cwd: string, remote: string): Promise<string | null>;
   remoteHasBranch(cwd: string, remote: string, branch: string): Promise<Result<boolean>>;
   fetch(cwd: string, target: { remote: string; ref: string }): Promise<Result<void>>;
   // Makes BRANCH track UPSTREAM, a remote-tracking branch such as origin/feat-sync.
@@ -110,6 +123,11 @@ export const createGit = (
     isIgnored: async (cwd, path) => (await run(cwd, ["check-ignore", "-q", path])).code === 0,
 
     hasRemote: async (cwd, remote) => (await run(cwd, ["remote", "get-url", remote])).code === 0,
+
+    remoteUrl: async (cwd, remote) => {
+      const { code, stdout } = await run(cwd, ["config", "--get", `remote.${remote}.url`]);
+      return code === 0 ? stdout.trim() : null;
+    },
 
     // ls-remote --exit-code exits 2 when nothing matches; any other failure is a real error.
     remoteHasBranch: async (cwd, remote, branch) => {

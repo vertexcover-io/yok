@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, getTableColumns, gt, sql } from "drizzle-orm";
 import {
+  type ArtifactRef,
   ArtifactUpdateSchema,
   type Event,
   EventSchema,
@@ -8,6 +9,7 @@ import {
   type Result,
   type State,
 } from "../contracts.ts";
+import { pullRequestRepo } from "../git.ts";
 import {
   type RunDraft,
   type RunSession,
@@ -224,6 +226,12 @@ const toEventRow = (event: Event) => ({
 const collectNodeRuns = (runs: Readonly<Record<string, NodeRun>>): readonly NodeRun[] =>
   Object.values(runs).flatMap((run) => [run, ...collectNodeRuns(run.nodes ?? {})]);
 
+const getPRMetadata = (artifact: ArtifactRef) => {
+  if (artifact.type !== "pull-request" || !("url" in artifact)) return null;
+  const repo = pullRequestRepo(artifact.url);
+  return repo === undefined ? null : { repo };
+};
+
 // One row per artifact a node run lists in the state, nested node runs too.
 const toArtifactRows = (runId: string, state: State | null, createdAt: string) =>
   collectNodeRuns(state?.nodeRuns ?? {}).flatMap((nodeRun) =>
@@ -235,12 +243,13 @@ const toArtifactRows = (runId: string, state: State | null, createdAt: string) =
       name: artifact.name,
       path: "path" in artifact ? artifact.path : null,
       url: "url" in artifact ? artifact.url : null,
+      metadata: getPRMetadata(artifact),
       createdAt,
     })),
   );
 
-// artifact.updated is the one writer of a row's metadata, and replaces it whole. An event that
-// names no row of its run throws, so the transaction stores neither.
+// Once a row is made, artifact.updated is the one writer of its metadata, and replaces it whole.
+// An event that names no row of its run throws, so the transaction stores neither.
 const applyArtifactUpdate = (db: Db, event: Event): void => {
   if (event.type !== "artifact.updated") return;
   const { artifactId, metadata } = ArtifactUpdateSchema.parse(event.payload);
