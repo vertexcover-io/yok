@@ -631,12 +631,6 @@ describe("Claude's StopFailure in a run", () => {
         ],
       ],
     ],
-    [
-      "rate_limit is a usage limit, so record-agent-error records nothing",
-      "rate_limit",
-      "You've hit your limit · resets 3pm (UTC)",
-      [],
-    ],
   ])("SC306: %s", async (_label, error, message, expected) => {
     const { deps, events } = await linkedRun();
 

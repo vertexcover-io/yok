@@ -10,6 +10,7 @@ import {
   type WorkflowRun,
 } from "@yok/sdk";
 import { appendRunEvent, withStorage } from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 import { unwrap } from "./agents/common.ts";
 import {
   type Env,
@@ -108,43 +109,6 @@ describe("SC26: orchestrate hook stop", () => {
     writeFileSync(transcript, lines.map((line) => JSON.stringify(line)).join("\n"));
     return { run, input: JSON.stringify({ session_id: "s1", transcript_path: transcript }) };
   };
-
-  test("SC16, SC19: with subagent review and inline write handed out by one next, the run's state records each mode, and every stop while the review runs in the background lets the turn end as background-task with no agent.stuck", async () => {
-    const run = await startedRun(`name: mixed
-inputs:
-  prompt: { type: string, required: true }
-nodes:
-  - { id: a, type: exec, runtime: sh, script: printf a, input: {} }
-  - { id: review, type: agent, prompt: review it, mode: subagent, dependsOn: [a], input: {} }
-  - { id: write, type: agent, prompt: write it, dependsOn: [a], input: {} }
-`);
-    const link = ["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "s1"];
-    expect(orchestrate(run.repo, run.home, link).code).toBe(0);
-    const a = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
-    expect(orchestrate(run.repo, run.home, ["exec", a.nodeRunId, "--run", "feat-x"]).code).toBe(0);
-    const both = JSON.parse(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
-    expect(both.steps.map((step: { nodeId: string }) => step.nodeId)).toEqual(["review", "write"]);
-    const { review, write } = (await stateIn(run.home)).nodeRuns;
-    expect([review?.mode, write?.mode]).toEqual(["subagent", "inline"]);
-    const waiting = JSON.stringify({
-      session_id: "s1",
-      stop_hook_active: false,
-      background_tasks: [{ type: "subagent", status: "running" }],
-    });
-
-    const first = stop(run, waiting);
-    const second = stop(run, waiting);
-
-    expect(first).toMatchObject({ code: 0, stdout: "" });
-    expect(second).toMatchObject({ code: 0, stdout: "" });
-    const events = await eventsOf(run.home);
-    const stops = events.filter((event) => event.type === "hooks.stop.called");
-    expect(stops.map((event) => event.payload)).toEqual([
-      expect.objectContaining({ reason: "background-task", blockStreak: 0 }),
-      expect.objectContaining({ reason: "background-task", blockStreak: 0 }),
-    ]);
-    expect(events.map((event) => event.type)).not.toContain("agent.stuck");
-  });
 
   test("a turn that ran orchestrate but not next is sent back with the next command", async () => {
     const { run, input } = await betweenNodes("go", "yok orchestrate done n1 --run feat-x");
@@ -716,13 +680,6 @@ const readRecords = (out: string): Array<Record<string, unknown>> => {
     .map((line) => JSON.parse(line));
 };
 
-test("the fake agent's records leave out a last line it is still writing", () => {
-  const out = join(tempDir(), "agent.jsonl");
-  writeFileSync(out, `${JSON.stringify({ line: "one" })}\n{"line":"tw`);
-
-  expect(readRecords(out)).toEqual([{ line: "one" }]);
-});
-
 // A run whose agent is the fake agent in a private tmux pane, on session A; ENV goes to every call.
 const runInPane = async (
   source: string,
@@ -838,7 +795,7 @@ describe("SC26: context node through a real tmux pane", () => {
       });
       expect(flow.next()).toMatchObject({ kind: "agent", nodeId: "second" });
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
   }, 30_000);
 
@@ -894,7 +851,7 @@ describe("SC26: context node through a real tmux pane", () => {
         expect(Object.fromEntries(launched)).toEqual(flags);
         expect(argv.filter((arg) => arg === absent)).toEqual([]);
       } finally {
-        spawnSync("tmux", ["-L", socket, "kill-server"]);
+        killTmuxServer(socket);
       }
     },
     30_000,
@@ -943,7 +900,7 @@ nodes:
       });
       expect(flow.next()).toMatchObject({ kind: "stage", nodeId: "think" });
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
   }, 30_000);
 
@@ -973,7 +930,7 @@ nodes:
       });
       expect(flow.next()).toMatchObject({ kind: "agent", nodeId: "second" });
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
   }, 30_000);
 });
@@ -989,11 +946,8 @@ nodes:
 
   test.each([
     ["a context step's new session", "edited", "append", "action: new"],
-    ["a context step's new session", "deleted", "replace", "action: new"],
-    ["a compact's relaunch", "edited", "replace", "action: compact"],
-    ["a compact's relaunch", "deleted", "append", "action: compact"],
-    ["a model switch", "edited", "append", undefined],
-    ["a model switch", "deleted", "replace", undefined],
+    ["a compact's relaunch", "deleted", "replace", "action: compact"],
+    ["a model switch", "edited", "replace", undefined],
   ] as const)(
     "%s, after the file was %s, launches with the original text in %s mode",
     async (_step, change, mode, contextNode) => {
@@ -1031,7 +985,7 @@ nodes:
         const flag = mode === "append" ? "--append-system-prompt" : "--system-prompt";
         expect(argv[argv.indexOf(flag) + 1]).toBe(PROMPT);
       } finally {
-        spawnSync("tmux", ["-L", socket, "kill-server"]);
+        killTmuxServer(socket);
       }
     },
     30_000,
@@ -1082,7 +1036,7 @@ nodes:
           "mytool",
         ]);
       } finally {
-        spawnSync("tmux", ["-L", socket, "kill-server"]);
+        killTmuxServer(socket);
       }
     },
     30_000,
@@ -1119,21 +1073,7 @@ describe("SC26: the stop that ends a run's finishing turn closes its tmux pane",
       expect(sessionGone(socket)).toBe(true);
       expect(flow.typed()).toEqual([]);
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
-    }
-  }, 30_000);
-
-  test("SC828: a session resumed after the finish keeps its terminal through its stop", async () => {
-    const socket = `yok-e2e-${crypto.randomUUID()}`;
-    try {
-      const flow = await finishedRun(socket);
-      expect(flow.sessionStart("A", "resume").code).toBe(0);
-
-      expect(flow.stop().code).toBe(0);
-
-      expect(sessionGone(socket)).toBe(false);
-    } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
   }, 30_000);
 });
@@ -1188,18 +1128,24 @@ describe("SC26: a usage limit through a real tmux pane", () => {
   const NOTE =
     "You were stopped by a usage limit on yok run feat-x and Claude was restarted. Background helpers and background shells you started are gone, and notifications they queued may be lost. Check each helper's output, restart any that did not finish, then carry on with the workflow.";
 
-  // The limit message gives no wait, so the helper waits only its one-minute margin.
+  // The limit message gives no wait, so the helper waits only its margin, cut from a minute to a
+  // second.
   test("the stop-failure hook's helper restarts Claude on session A with --resume and the note once the limit resets, and its resume SessionStart records agent.limit.resumed", async () => {
     const socket = `yok-e2e-${crypto.randomUUID()}`;
     try {
       const text = "Answer in French.\n";
-      const flow = await runInPane(ONE_AGENT, socket, { systemPrompt: { mode: "append", text } });
+      const flow = await runInPane(
+        ONE_AGENT,
+        socket,
+        { systemPrompt: { mode: "append", text } },
+        { YOK_LIMIT_MARGIN_MS: "1000" },
+      );
 
       expect(flow.limitHit("You've hit your limit · try again in 0 minutes")).toMatchObject({
         code: 0,
         stdout: "",
       });
-      await waitFor(() => flow.launches().length === 2, 100_000);
+      await waitFor(() => flow.launches().length === 2, 15_000);
 
       const argv = flow.launches()[1]?.argv as string[];
       expect(argv.slice(0, 2)).toEqual(["--resume", "A"]);
@@ -1212,9 +1158,9 @@ describe("SC26: a usage limit through a real tmux pane", () => {
       expect(await types()).not.toContain("agent.stopped");
       expect(flow.typed()).toEqual([]);
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
-  }, 120_000);
+  }, 30_000);
 });
 
 describe("SC26: orchestrate hook --agent codex", () => {

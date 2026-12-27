@@ -231,23 +231,23 @@ describe("pi check", () => {
   if (!piCheck) throw new Error("pi check missing");
 
   test.each([
-    ["1.3.0\n", "fail"],
-    ["1.4.0\n", "ok"],
-    ["1.9.1\n", "ok"],
-    ["0.85.0\n", "fail"],
-    ["pi\n", "fail"],
-  ] as const)("doctor-pi-version: pi --version %p gives %s", async (stdout, status) => {
-    expect((await piCheck.run(context({ code: 0, stdout }))).status).toBe(status);
-  });
+    [0, "1.3.0\n", "fail"],
+    [0, "1.4.0\n", "ok"],
+    [0, "1.9.1\n", "ok"],
+    [0, "0.85.0\n", "fail"],
+    [0, "pi\n", "fail"],
+    [1, "", "fail"],
+  ] as const)(
+    "doctor-pi-version: pi --version exiting %p with %p gives %s",
+    async (code, stdout, status) => {
+      expect((await piCheck.run(context({ code, stdout }))).status).toBe(status);
+    },
+  );
 
   test("doctor-pi-version: an old pi fails with the update command as its fix", async () => {
     const outcome = await piCheck.run(context({ code: 0, stdout: "1.3.0\n" }));
     expect(outcome.detail).toBe("pi 1.3.0 is older than 1.4.0");
     expect(outcome.fix).toEqual(["npm i -g @earendil-works/pi-coding-agent@latest"]);
-  });
-
-  test("doctor-pi-version: pi missing from PATH fails", async () => {
-    expect((await piCheck.run(context({ code: 1, stdout: "" }))).status).toBe("fail");
   });
 });
 

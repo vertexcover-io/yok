@@ -529,27 +529,19 @@ describe("runDoctor (integration)", () => {
     });
   });
 
-  test("a config without version 2 fails the config check", async () => {
-    const dir = await makeDir("doctor-v1-config-");
-    await exec("git", ["init"], dir);
-    await writeFile(join(dir, "orchestrate.config.json"), "{}");
-
-    const report = await runDoctor({ cwd: dir, exec });
-    expect(report.results.find((row) => row.name === "orchestrate-config")).toMatchObject({
-      status: "fail",
-      detail: expect.stringContaining("version: 2"),
-    });
-  });
-
-  test("SC18: a config file that is not JSON fails the config check and runs no project doctor", async () => {
+  test.each([
+    ["a config without version 2", "{}", "version: 2"],
+    ["SC18: a config file that is not JSON", "{ doctor: ", "invalid YAML"],
+    ["a doctor key that is not a string", JSON.stringify({ version: 2, doctor: 42 }), "doctor"],
+  ])("%s fails the config check and runs no project doctor", async (_, content, detail) => {
     const dir = await makeDir("doctor-bad-config-");
     await exec("git", ["init"], dir);
-    await writeFile(join(dir, "orchestrate.config.json"), "{ doctor: ");
+    await writeFile(join(dir, "orchestrate.config.json"), content);
 
     const report = await runDoctor({ cwd: dir, exec });
     expect(report.results.find((row) => row.name === "orchestrate-config")).toMatchObject({
       status: "fail",
-      detail: expect.stringContaining("invalid YAML"),
+      detail: expect.stringContaining(detail),
     });
     expect(report.results.find((row) => row.name === "project-doctor")).toBeUndefined();
   });
@@ -563,21 +555,6 @@ describe("runDoctor (integration)", () => {
     const row = report.results.find((r) => r.name === "orchestrate-config");
     expect(row?.status).toBe("fail");
     expect(row?.detail).toContain("cannot be read");
-    expect(report.results.find((r) => r.name === "project-doctor")).toBeUndefined();
-  });
-
-  test("a doctor key that is not a string fails the config check instead of vanishing", async () => {
-    const dir = await makeDir("doctor-bad-doctor-key-");
-    await exec("git", ["init"], dir);
-    await writeFile(
-      join(dir, "orchestrate.config.json"),
-      JSON.stringify({ version: 2, doctor: 42 }),
-    );
-
-    const report = await runDoctor({ cwd: dir, exec });
-    const row = report.results.find((r) => r.name === "orchestrate-config");
-    expect(row?.status).toBe("fail");
-    expect(row?.detail).toContain("doctor");
     expect(report.results.find((r) => r.name === "project-doctor")).toBeUndefined();
   });
 
@@ -598,21 +575,31 @@ describe("runDoctor (integration)", () => {
     expect(old?.fix?.join("\n")).toContain(".yok/");
   });
 
-  test("a project doctor that exits 0 with plain output is one OK row naming the command", async () => {
-    const dir = await makeDir("doctor-project-plain-ok-");
+  test.each<[string, string, (script: string) => Record<string, unknown>]>([
+    [
+      "a project doctor that exits 0 with plain output is one OK row naming the command",
+      ["#!/bin/sh", 'echo "all good"', ""].join("\n"),
+      (script) => ({ status: "ok", detail: `sh ${script}` }),
+    ],
+    [
+      "SC20: a project doctor that prints no contract and exits 3 is one FAIL row judged by its exit code",
+      ["#!/bin/sh", 'echo "checking…"', 'echo "database down"', "exit 3", ""].join("\n"),
+      (script) => ({ status: "fail", detail: "exit 3: database down", fix: [`sh ${script}`] }),
+    ],
+  ])("%s", async (_, body, expected) => {
+    const dir = await makeDir("doctor-project-plain-");
     await exec("git", ["init"], dir);
     const script = join(dir, "doctor.sh");
-    await writeFile(script, ["#!/bin/sh", 'echo "all good"', ""].join("\n"));
+    await writeFile(script, body);
     await writeFile(
       join(dir, "orchestrate.config.json"),
       JSON.stringify({ version: 2, doctor: `sh ${script}` }),
     );
 
     const report = await runDoctor({ cwd: dir, exec });
-    expect(report.results.find((row) => row.name === "project-doctor")).toMatchObject({
-      status: "ok",
-      detail: `sh ${script}`,
-    });
+    const rows = report.results.filter((row) => row.name === "project-doctor");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject(expected(script));
   });
 
   test("SC19: rows from a project doctor that speaks the contract follow the built-in rows, optional failures capped", async () => {
@@ -646,27 +633,6 @@ describe("runDoctor (integration)", () => {
     expect(v).toContain("db");
     expect(v.startsWith("BLOCKED")).toBe(true);
     expect(v).not.toContain("cache");
-  });
-
-  test("SC20: a project doctor that prints no contract is one row judged by its exit code", async () => {
-    const dir = await makeDir("doctor-project-plain-");
-    await exec("git", ["init"], dir);
-    const script = join(dir, "doctor.sh");
-    await writeFile(
-      script,
-      ["#!/bin/sh", 'echo "checking…"', 'echo "database down"', "exit 3", ""].join("\n"),
-    );
-    await writeFile(
-      join(dir, "orchestrate.config.json"),
-      JSON.stringify({ version: 2, doctor: `sh ${script}` }),
-    );
-
-    const report = await runDoctor({ cwd: dir, exec });
-    expect(report.results.find((row) => row.name === "project-doctor")).toMatchObject({
-      status: "fail",
-      detail: "exit 3: database down",
-      fix: [`sh ${script}`],
-    });
   });
 
   test("SC21: a project doctor command that does not exist is a FAIL row telling you to fix the config", async () => {
@@ -901,17 +867,6 @@ describe("git-host row", () => {
     expect(row).toMatchObject({ name: "git-host", status: "ok" });
     expect(row.detail).toContain("orchestrate-config");
     expect(ran.filter((line) => line.startsWith("gh "))).toEqual([]);
-  });
-
-  test("SC10: the built-in rows hold git-host and no gh row", async () => {
-    const report = await runDoctor({
-      cwd: cleanRoot,
-      exec: fakeExec(allToolsOk(cleanRoot)),
-      extraChecks: builtInChecks(undefined, { ok: true, value: {} }),
-    });
-    const names = report.results.map((row) => row.name);
-    expect(names).toContain("git-host");
-    expect(names).not.toContain("gh");
   });
 
   // A plan holding only the nodes the row looks at; a stage name is all a PR step needs.

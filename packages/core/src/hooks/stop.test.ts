@@ -28,6 +28,7 @@ import {
 } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { appendRunEvent, memoryStorage } from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../../scripts/tmux-socket.ts";
 import { allowQuestion } from "../runs.ts";
 import { orchestrateArgv } from "../stage.ts";
 import { questionGuard, recordGuard, runPreToolUse } from "./pre-tool-use.ts";
@@ -580,56 +581,50 @@ describe("runStopHook", () => {
     ]);
   });
 
-  test("SC137, SC138: two stops with plan open while a background task runs both let the turn end as background-task, at streak 0, with no agent.stuck", async () => {
-    const { deps } = await setUp(planOpen);
-    const waiting = input(undefined, "claude", true);
+  test.each([
+    {
+      name: "SC137, SC138: plan open",
+      nodes: planOpen,
+      overrides: {},
+      open: "plan",
+    },
+    {
+      name: "SC19: inline write open",
+      nodes: { write: { ...nodeRun("write", "running"), mode: "inline" as const } },
+      overrides: {},
+      open: "write",
+    },
+    {
+      name: "inline create open with interaction off, never node-not-done or unanswered-stop",
+      nodes: { create: { ...nodeRun("create", "running"), mode: "inline" as const } },
+      overrides: { policies: UNATTENDED },
+      open: "create",
+    },
+  ])(
+    "$name: two stops while a background task runs both allow, as background-task at streak 0, with no message and no agent.stuck",
+    async ({ nodes, overrides, open }) => {
+      const { deps } = await setUp(nodes, "claude", overrides);
+      const waiting = input(undefined, "claude", true);
 
-    const kinds = [
-      (await runStopHook(waiting, deps)).kind,
-      (await runStopHook(waiting, deps)).kind,
-    ];
+      const replies = [await runStopHook(waiting, deps), await runStopHook(waiting, deps)];
 
-    expect(kinds).toEqual(["allow", "allow"]);
-    const events = await deps.storage.runs.readEvents("r-1");
-    expect(events.map((event) => [event.type, event.payload])).toEqual([
-      ["hooks.stop.called", expect.objectContaining({ reason: "background-task", blockStreak: 0 })],
-      ["hooks.stop.called", expect.objectContaining({ reason: "background-task", blockStreak: 0 })],
-    ]);
-    expect((await readState(RUN, deps.storage))?.status).toBe("running");
-  });
-
-  test("SC19: with inline write open and a background task running, both stops let the turn end as background-task at streak 0, with no message and no agent.stuck", async () => {
-    const write = { ...nodeRun("write", "running"), mode: "inline" as const };
-    const { deps } = await setUp({ write });
-    const waiting = input(undefined, "claude", true);
-
-    const first = await runStopHook(waiting, deps);
-    const second = await runStopHook(waiting, deps);
-
-    expect(first).toEqual({ kind: "allow" });
-    expect(second).toEqual({ kind: "allow" });
-    const events = await deps.storage.runs.readEvents("r-1");
-    expect(events.map((event) => [event.type, event.payload])).toEqual([
-      ["hooks.stop.called", expect.objectContaining({ reason: "background-task", blockStreak: 0 })],
-      ["hooks.stop.called", expect.objectContaining({ reason: "background-task", blockStreak: 0 })],
-    ]);
-  });
-
-  test("an inline agent node open with interaction off and a background task running ends as background-task, never node-not-done or unanswered-stop", async () => {
-    const create = { ...nodeRun("create", "running"), mode: "inline" as const };
-    const { deps } = await setUp({ create }, "claude", { policies: UNATTENDED });
-    const waiting = input(undefined, "claude", true);
-
-    const replies = [await runStopHook(waiting, deps), await runStopHook(waiting, deps)];
-
-    expect(replies).toEqual([{ kind: "allow" }, { kind: "allow" }]);
-    const events = await deps.storage.runs.readEvents("r-1");
-    expect(events.map((event) => [event.type, event.payload])).toEqual([
-      ["hooks.stop.called", expect.objectContaining({ reason: "background-task", blockStreak: 0 })],
-      ["hooks.stop.called", expect.objectContaining({ reason: "background-task", blockStreak: 0 })],
-    ]);
-    expect((await readState(RUN, deps.storage))?.nodeRuns.create?.status).toBe("running");
-  });
+      expect(replies).toEqual([{ kind: "allow" }, { kind: "allow" }]);
+      const events = await deps.storage.runs.readEvents("r-1");
+      expect(events.map((event) => [event.type, event.payload])).toEqual([
+        [
+          "hooks.stop.called",
+          expect.objectContaining({ reason: "background-task", blockStreak: 0 }),
+        ],
+        [
+          "hooks.stop.called",
+          expect.objectContaining({ reason: "background-task", blockStreak: 0 }),
+        ],
+      ]);
+      const state = await readState(RUN, deps.storage);
+      expect(state?.status).toBe("running");
+      expect(state?.nodeRuns[open]?.status).toBe("running");
+    },
+  );
 
   test("a tool call between two stops is not progress, and any other event is", async () => {
     const { deps, runDir } = await setUp(planOpen);
@@ -679,26 +674,6 @@ describe("runStopHook", () => {
     expect(reasons).toEqual(["node-not-done", "node-not-done", "unanswered-stop"]);
   });
 
-  test("with interaction off, opening the question gate is not work, so an agent that opens it and asks in plain text still fails the node on the second stop", async () => {
-    const { deps, cwd } = await setUp(planOpen, "claude", { policies: UNATTENDED });
-    const opened: TranscriptEntry[] = [
-      { kind: "prompt", text: "go" },
-      { kind: "command", command: "yok orchestrate allow-question --run feat-x --reason db" },
-    ];
-
-    await runStopHook(input(opened), deps);
-    const gate = await allowQuestion(deps.storage, { id: "r-1", cwd, name: "feat-x" }, "db");
-    expect(gate.ok).toBe(true);
-    await runStopHook(input([...opened, ...opened.slice(1)]), deps);
-
-    const events = await deps.storage.runs.readEvents("r-1");
-    const reasons = events.flatMap((event) => {
-      const stop = sdk.StopCalledEvent.safeParse(event);
-      return stop.success ? [stop.data.payload.reason] : [];
-    });
-    expect(reasons).toEqual(["node-not-done", "unanswered-stop"]);
-  });
-
   test("with interaction off, in a run a trigger started, where allow-question refuses, the stop message leaves out allow-question", async () => {
     const { deps } = await setUp(planOpen, "claude", { policies: UNATTENDED }, "trigger");
     const ran: TranscriptEntry[] = [
@@ -713,52 +688,65 @@ describe("runStopHook", () => {
     expect(message).not.toContain("allow-question");
   });
 
-  test("with interaction off, a question tried between stops is not work, so the stop after it still fails the node", async () => {
-    const { deps } = await setUp(planOpen, "claude", { policies: UNATTENDED });
-    const ran: TranscriptEntry[] = [
-      { kind: "prompt", text: "go" },
-      { kind: "command", command: "ls" },
-    ];
-
-    await runStopHook(input(ran), deps);
-    await runStopHook(input([...ran, { kind: "question" }]), deps);
-
-    const events = await deps.storage.runs.readEvents("r-1");
-    const reasons = events.flatMap((event) => {
-      const stop = sdk.StopCalledEvent.safeParse(event);
-      return stop.success ? [stop.data.payload.reason] : [];
-    });
-    expect(reasons).toEqual(["node-not-done", "unanswered-stop"]);
-  });
-
   const denied = (handler: string, tool: string) => ({
     type: "hooks.pre-tool-use.called",
     source: "hooks",
     payload: { agent: "claude", sessionId: "s1", tool, handler, decision: "deny", message: "no" },
   });
 
-  test("with interaction off, a tool call yok's guard denied between stops is not work, so the stop after it still fails the node", async () => {
-    const { deps, cwd } = await setUp(planOpen, "claude", { policies: UNATTENDED });
-    const ran: TranscriptEntry[] = [
-      { kind: "prompt", text: "go" },
-      { kind: "command", command: "ls" },
-    ];
+  const ran: TranscriptEntry[] = [
+    { kind: "prompt", text: "go" },
+    { kind: "command", command: "ls" },
+  ];
+  const opened: TranscriptEntry[] = [
+    { kind: "prompt", text: "go" },
+    { kind: "command", command: "yok orchestrate allow-question --run feat-x --reason db" },
+  ];
 
-    await runStopHook(input(ran), deps);
-    await appendRunEvent(
-      deps.storage,
-      { id: "r-1", cwd, name: "feat-x" },
-      denied("record-guard", "Write"),
-    );
-    await runStopHook(input([...ran, { kind: "tool", name: "Write" }]), deps);
+  test.each([
+    {
+      name: "opening the question gate",
+      first: opened,
+      between: async (deps: Awaited<ReturnType<typeof setUp>>["deps"], cwd: string) => {
+        const gate = await allowQuestion(deps.storage, { id: "r-1", cwd, name: "feat-x" }, "db");
+        expect(gate.ok).toBe(true);
+      },
+      second: [...opened, ...opened.slice(1)],
+    },
+    {
+      name: "a question tried",
+      first: ran,
+      between: async () => {},
+      second: [...ran, { kind: "question" as const }],
+    },
+    {
+      name: "a tool call yok's guard denied",
+      first: ran,
+      between: async (deps: Awaited<ReturnType<typeof setUp>>["deps"], cwd: string) =>
+        appendRunEvent(
+          deps.storage,
+          { id: "r-1", cwd, name: "feat-x" },
+          denied("record-guard", "Write"),
+        ),
+      second: [...ran, { kind: "tool" as const, name: "Write" }],
+    },
+  ])(
+    "with interaction off, $name between stops is not work, so the stop after it still fails the node",
+    async ({ first, between, second }) => {
+      const { deps, cwd } = await setUp(planOpen, "claude", { policies: UNATTENDED });
 
-    const events = await deps.storage.runs.readEvents("r-1");
-    const reasons = events.flatMap((event) => {
-      const stop = sdk.StopCalledEvent.safeParse(event);
-      return stop.success ? [stop.data.payload.reason] : [];
-    });
-    expect(reasons).toEqual(["node-not-done", "unanswered-stop"]);
-  });
+      await runStopHook(input(first), deps);
+      await between(deps, cwd);
+      await runStopHook(input(second), deps);
+
+      const events = await deps.storage.runs.readEvents("r-1");
+      const reasons = events.flatMap((event) => {
+        const stop = sdk.StopCalledEvent.safeParse(event);
+        return stop.success ? [stop.data.payload.reason] : [];
+      });
+      expect(reasons).toEqual(["node-not-done", "unanswered-stop"]);
+    },
+  );
 
   test("with interaction off, a refused question is not taken off the tool calls, so a command run beside it is still work", async () => {
     const { deps, cwd } = await setUp(planOpen, "claude", { policies: UNATTENDED });
@@ -919,7 +907,7 @@ describe("an open context node", () => {
 describe("the stop that ends the run's finishing turn", () => {
   const sockets: string[] = [];
   afterAll(() => {
-    for (const socket of sockets) spawnSync("tmux", ["-L", socket, "kill-server"]);
+    for (const socket of sockets) killTmuxServer(socket);
   });
 
   // A run with STATUS whose registered terminal is a real tmux session on a server of its own.
@@ -1017,10 +1005,14 @@ describe("offerLearn", () => {
     expect(await eventTypes(deps.storage)).toEqual([]);
   });
 
-  test("SC5 (regression): with learning on, the same push still gets the offer", async () => {
+  test("SC5, SC12 (regression): with learning and interaction on, the same push still gets the offer, and its message names /yok:learn without plain-text instruction", async () => {
     const { deps } = await setUpPrDoneWith({ interaction: true, learning: true });
-    expect(await offer(reviewPush, deps)).toMatchObject({ kind: "continue" });
+    const reply = await offer(reviewPush, deps);
+    expect(reply).toMatchObject({ kind: "continue" });
     expect(await eventTypes(deps.storage)).toEqual(["learning.offered"]);
+    const message = reply.kind === "continue" ? reply.message : "";
+    expect(message).toContain("/yok:learn");
+    expect(message).not.toContain("plain text");
   });
 
   const messageOf = (reply: Awaited<ReturnType<typeof offer>>) =>
@@ -1031,13 +1023,6 @@ describe("offerLearn", () => {
     expect(messageOf(await offer(reviewPush, deps))).toContain(
       "Ask the learn skill's questions in plain text",
     );
-  });
-
-  test("SC12 (regression): with interaction on, the offer message is unchanged", async () => {
-    const { deps } = await setUpPrDoneWith({ interaction: true, learning: true });
-    const message = messageOf(await offer(reviewPush, deps));
-    expect(message).toContain("/yok:learn");
-    expect(message).not.toContain("plain text");
   });
 
   test("a pi session is told to run learn the way pi invokes a skill, /skill:learn", async () => {

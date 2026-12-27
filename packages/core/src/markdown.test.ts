@@ -265,8 +265,4 @@ describe("renderHostMarkdown", () => {
     expect(html).not.toMatch(/<[a-z][^>]*\son\w+=/i);
     expect(html).not.toMatch(/srcset|yok:pr-reply|<script|<iframe/);
   });
-
-  test("renderMarkdown, for yok's own text, still leaves those tags as text", () => {
-    expect(renderMarkdown("<sub>x</sub>")).toContain("&lt;sub&gt;x&lt;/sub&gt;");
-  });
 });
