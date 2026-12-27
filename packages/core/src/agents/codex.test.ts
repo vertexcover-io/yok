@@ -296,6 +296,12 @@ describe("codexProvider.run", () => {
 });
 
 describe("codexProvider.launch", () => {
+  test("a run names yok's own plugin skill, $yok:orchestrate, so a person's skill named orchestrate cannot take it", () => {
+    const provider = codexProvider({ host: fakeHost({}) });
+
+    expect(`${provider.skillPrefix}orchestrate`).toBe("$yok:orchestrate");
+  });
+
   test("trusts the folder's real path through a -c override and writes no codex config", async () => {
     const home = mkdtempSync(join(tmpdir(), "yok-codex-home-"));
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-codex-cwd-")));
@@ -376,7 +382,7 @@ describe("codexProvider.launch", () => {
     const launched = await provider.launch({
       cwd: "/repo",
       model: "gpt-x",
-      prompt: "$orchestrate --resume demo",
+      prompt: "$yok:orchestrate --resume demo",
       env: { YOK_RUN_ID: "r-9" },
       orchestrateArgv: ARGV,
       continueSession: { id: "t-1", terminalName: "codex-demo-3c4d" },
@@ -392,7 +398,7 @@ describe("codexProvider.launch", () => {
       "--dangerously-bypass-hook-trust",
     ]);
     expect(argv.slice(argv.indexOf("-m"), argv.indexOf("-m") + 2)).toEqual(["-m", "gpt-x"]);
-    expect(argv.at(-1)).toBe("$orchestrate --resume demo");
+    expect(argv.at(-1)).toBe("$yok:orchestrate --resume demo");
     expect(created.spec?.statusLine).toEqual([...ARGV, "statusline", "--run-id", "r-9"]);
   });
 });

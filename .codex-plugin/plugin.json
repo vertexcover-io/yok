@@ -31,7 +31,7 @@
     "privacyPolicyURL": "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement",
     "termsOfServiceURL": "https://docs.github.com/en/site-policy/github-terms/github-terms-of-service",
     "defaultPrompt": [
-      "Use $tdd to fix this bug"
+      "Use $yok:tdd to fix this bug"
     ],
     "brandColor": "#2563EB",
     "screenshots": []

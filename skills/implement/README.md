@@ -6,7 +6,7 @@ Builds a change test-first and commits it: an approved plan, one of its phases, 
 
 Both shipped workflows run it as the `implement` stage: `task` after planning, `quick` straight after create-workspace. The loops' `fix` nodes run the `fix` skill, not this one.
 
-Standalone, invoke it with `/yok:implement` in Claude Code or `$implement` in Codex to build any change. It then reviews its own work with `code-review` and fixes what that finds with `fix`.
+Standalone, invoke it with `/yok:implement` in Claude Code or `$yok:implement` in Codex to build any change. It then reviews its own work with `code-review` and fixes what that finds with `fix`.
 
 ## What it does
 

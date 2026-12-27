@@ -179,6 +179,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "parseBitbucketRemote",
   "parseFrontmatter",
   "parseJson",
+  "parseStoredState",
   "parseTime",
   "parseYaml",
   "pickRun",

@@ -70,6 +70,7 @@ import {
   execStep,
   finishStep,
   getNodeFacts,
+  grantApproval,
   initializeRun,
   interruptOpenSteps,
   linkRunSession,
@@ -325,6 +326,25 @@ const awaitApprovalCommand = () =>
         const run = await requireRun(runInputFromFlags(opts));
         if (!run.ok) return fail(run.error);
         printResult(await requestApproval(storage(), run.value, nodeRunId, opts.file));
+      }),
+    );
+
+const approveCommand = () =>
+  new Command("approve")
+    .description("Record that the user typed approve for the artifact a node is waiting on")
+    .argument("<nodeRunId>", "node run id from next")
+    .requiredOption(
+      "--file <path>",
+      "the artifact await-approval named, such as artifacts/design.md",
+    )
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (nodeRunId, opts) =>
+      runWorkflowCommand(async () => {
+        if (nodeRunId === "") return fail(EMPTY_NODE_RUN_ID);
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await grantApproval(storage(), run.value, nodeRunId, opts.file));
       }),
     );
 
@@ -1255,6 +1275,7 @@ export const orchestrateCommand = () =>
     .addCommand(execCommand())
     .addCommand(doneCommand())
     .addCommand(awaitApprovalCommand())
+    .addCommand(approveCommand())
     .addCommand(allowQuestionCommand())
     .addCommand(nodeCommand())
     .addCommand(skillCommand())

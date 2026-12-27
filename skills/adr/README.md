@@ -7,7 +7,7 @@ Records one architecture decision as a permanent file in the project's `docs/adr
 No shipped workflow runs it as its own stage. The planning stage calls it for the task and for every decision the user approved. You can also invoke it yourself:
 
 - Claude Code: `/yok:adr`
-- Codex: `$adr`
+- Codex: `$yok:adr`
 
 Give it the decision in one sentence and the reason behind it. Alternatives, the source ticket or document, and related ADRs are optional.
 

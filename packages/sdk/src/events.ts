@@ -335,7 +335,13 @@ export const AgentResumedEvent = z.object({
   payload: z.strictObject({
     agent: AgentTypeSchema,
     sessionId: NonEmptyStringSchema,
-    reason: z.enum(BlockerSchema.options.map((option) => option.shape.reason.value)),
+    // An approval waits on the person while the agent works on their comments, so the agent's
+    // work never closes it.
+    reason: z.enum(
+      BlockerSchema.options
+        .map((option) => option.shape.reason.value)
+        .filter((reason) => reason !== "approval"),
+    ),
     tool: NonEmptyStringSchema,
   }),
 });
@@ -630,7 +636,9 @@ const PullRequestMergeAcceptedEvent = z.object({
   }),
 });
 
-const ApprovalRequestedEvent = nodeEvent(
+// A step asks for a file's approval, or records that the person typed approve; the viewer's
+// approval is an approve comment.
+const ApprovalEvent = nodeEvent(
   z.strictObject({ path: FileArtifactSchema.shape.path, ...placement }),
 );
 
@@ -714,7 +722,8 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "artifact.comment.delivered": CommentDeliveredEvent,
   "artifact.comment.replied": CommentRepliedEvent,
   "artifact.comment.resolved": CommentResolvedEvent,
-  "artifact.approval.requested": ApprovalRequestedEvent,
+  "artifact.approval.requested": ApprovalEvent,
+  "artifact.approval.granted": ApprovalEvent,
   "policy.applied": PolicyAppliedEvent,
   "artifact.updated": ArtifactUpdatedEvent,
   "forge.pull-request.merge-accepted": PullRequestMergeAcceptedEvent,
@@ -884,10 +893,9 @@ const onStarted: EventHandler = (state, event) => {
     ...(payload.nodeType === "loop" ? { iteration: 1 } : {}),
     ...(CONTAINER_TYPES.has(payload.nodeType) ? { nodes: {} } : {}),
   };
-  return {
-    ...state,
-    nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, () => run),
-  };
+  const parents = payload.parents ?? [];
+  const started = { ...state, nodeRuns: updateNode(state.nodeRuns, parents, nodeId, () => run) };
+  return endWaitsAt(started, nodePath(parents, nodeId));
 };
 
 type EndStatus = keyof typeof nodeEndedEvents;
@@ -934,8 +942,7 @@ const onEnded = (status: EndStatus, state: State, event: Event): State => {
             completedAt: null,
             artifacts: [],
           };
-    // An ended node waits on nobody.
-    const { awaitingApproval: _, ...kept } = status === "completed" ? run : withoutOutput(run);
+    const kept = status === "completed" ? run : withoutOutput(run);
     return {
       ...kept,
       ...(output === undefined ? {} : { output }),
@@ -945,8 +952,10 @@ const onEnded = (status: EndStatus, state: State, event: Event): State => {
       completedAt: event.ts,
     };
   };
-  const nodeRuns = updateNode(state.nodeRuns, payload.parents ?? [], nodeId, end);
-  const ended = { ...state, nodeRuns };
+  const parents = payload.parents ?? [];
+  const nodeRuns = updateNode(state.nodeRuns, parents, nodeId, end);
+  // An ended node, and every node inside it, waits on nobody.
+  const ended = endWaitsAt({ ...state, nodeRuns }, nodePath(parents, nodeId));
   return state.questionAllowed?.nodeRunId === nodeRunId ? withoutQuestionGate(ended) : ended;
 };
 
@@ -960,10 +969,9 @@ const onIterated: EventHandler = (state, event) => {
       throw new Error(`${nodeId}: a loop that never started cannot iterate`);
     return { ...current, iteration: payload.iteration, output: payload.output, nodes: {} };
   };
-  return {
-    ...state,
-    nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, nextPass),
-  };
+  const parents = payload.parents ?? [];
+  const next = { ...state, nodeRuns: updateNode(state.nodeRuns, parents, nodeId, nextPass) };
+  return endWaitsAt(next, nodePath(parents, nodeId));
 };
 
 // A retried leaf ends interrupted, so next starts it again as a new run. A retried container runs
@@ -983,10 +991,9 @@ const onRetried: EventHandler = (state, event) => {
     const running: NodeRun = { ...cleared, status: "running", completedAt: null };
     return payload.previous === undefined ? running : { ...running, output: payload.previous };
   };
-  return {
-    ...state,
-    nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, reopen),
-  };
+  const parents = payload.parents ?? [];
+  const reopened = { ...state, nodeRuns: updateNode(state.nodeRuns, parents, nodeId, reopen) };
+  return endWaitsAt(reopened, nodePath(parents, nodeId));
 };
 
 const onWorkflowResumed: EventHandler = (state) => ({
@@ -1056,8 +1063,8 @@ const onWorkflowEnded = (
   event: Event,
 ): State => {
   if (state.status === "cancelled") return state;
-  const { blocker: _, questionAllowed: __, ...rest } = state;
-  return { ...rest, status, completedAt: event.ts };
+  const { questionAllowed: _, ...rest } = state;
+  return { ...rest, blockers: [], status, completedAt: event.ts };
 };
 
 const onStopCalled: EventHandler = (state, event) => {
@@ -1107,34 +1114,34 @@ const onPolicyApplied: EventHandler = (state, event) => {
 };
 
 const onApprovalRequested: EventHandler = (state, event) => {
-  const parsed = ApprovalRequestedEvent.safeParse(event);
+  const parsed = ApprovalEvent.safeParse(event);
   if (!parsed.success) return state;
   const { nodeId, nodeRunId, payload } = parsed.data;
-  const wait = (current: NodeRun | undefined): NodeRun => {
+  const parents = payload.parents ?? [];
+  const confirm = (current: NodeRun | undefined): NodeRun => {
     if (current?.nodeRunId !== nodeRunId) {
       throw new Error(`${nodeId}: ${nodeRunId} is not its current run`);
     }
-    return { ...current, awaitingApproval: payload.path };
+    return current;
   };
-  return { ...state, nodeRuns: updateNode(state.nodeRuns, payload.parents ?? [], nodeId, wait) };
+  const checked = { ...state, nodeRuns: updateNode(state.nodeRuns, parents, nodeId, confirm) };
+  return block(checked, {
+    reason: "approval",
+    node: nodePath(parents, nodeId),
+    since: event.ts,
+    details: { nodeRunId, file: payload.path },
+  });
 };
 
-const withoutWaitOn = (nodes: Nodes, approved: ReadonlySet<string>): Nodes =>
-  Object.fromEntries(
-    Object.entries(nodes).map(([id, run]) => {
-      const { awaitingApproval, ...rest } = run;
-      const cleared =
-        run.status === "running" && awaitingApproval !== undefined && approved.has(awaitingApproval)
-          ? rest
-          : run;
-      return [
-        id,
-        run.nodes === undefined
-          ? cleared
-          : { ...cleared, nodes: withoutWaitOn(run.nodes, approved) },
-      ];
-    }),
-  );
+const onApprovalGranted: EventHandler = (state, event) => {
+  const parsed = ApprovalEvent.safeParse(event);
+  if (!parsed.success) return state;
+  const { nodeId, nodeRunId, payload } = parsed.data;
+  if (findApproval(state, nodeRunId)?.details.file !== payload.path) {
+    throw new Error(`${nodeId}: ${nodeRunId} is not waiting for approval of ${payload.path}`);
+  }
+  return dropBlockers(state, (b) => b.reason === "approval" && b.details.nodeRunId === nodeRunId);
+};
 
 const onCommentAdded: EventHandler = (state, event) => {
   const parsed = CommentAddedEvent.safeParse(event);
@@ -1145,7 +1152,7 @@ const onCommentAdded: EventHandler = (state, event) => {
     ),
   );
   if (approved.size === 0) return state;
-  return { ...state, nodeRuns: withoutWaitOn(state.nodeRuns, approved) };
+  return dropBlockers(state, (b) => b.reason === "approval" && approved.has(b.details.file));
 };
 
 type RunningEntry = Readonly<{ path: string; run: NodeRun }>;
@@ -1179,15 +1186,43 @@ const blockerBase = (state: State, event: Event) => {
   return { since: event.ts, ...(leaf === undefined ? {} : { node: leaf.path }) };
 };
 
-// An agent event after the run ended changes nothing; a newer blocker replaces an older one.
-const block = (state: State, blocker: Blocker): State =>
-  isRunLive(state.status) ? { ...state, status: "blocked", blocker } : state;
+// A run waits on one of each reason at most, except approvals: one per waiting step run.
+const blockerKey = (blocker: Blocker): string =>
+  blocker.reason === "approval" ? `approval ${blocker.details.nodeRunId}` : blocker.reason;
 
-const unblock = (state: State, reason: Blocker["reason"]): State => {
-  if (state.blocker?.reason !== reason) return state;
-  const { blocker: _, ...rest } = state;
-  return { ...rest, status: "running" };
+// An agent event after the run ended changes nothing. A blocker of the same key replaces the
+// older one and goes last, so the last blocker is the newest.
+const block = (state: State, blocker: Blocker): State => {
+  if (!isRunLive(state.status)) return state;
+  const others = state.blockers.filter((b) => blockerKey(b) !== blockerKey(blocker));
+  return { ...state, status: "blocked", blockers: [...others, blocker] };
 };
+
+const dropBlockers = (state: State, drop: (blocker: Blocker) => boolean): State => {
+  if (!isRunLive(state.status) || !state.blockers.some(drop)) return state;
+  const blockers = state.blockers.filter((b) => !drop(b));
+  return { ...state, blockers, status: blockers.length === 0 ? "running" : "blocked" };
+};
+
+const unblock = (state: State, reason: Blocker["reason"]): State =>
+  dropBlockers(state, (b) => b.reason === reason);
+
+// A node starting or ending at a path replaces whatever ran there, so the waits at or under it end.
+const endWaitsAt = (state: State, path: string): State =>
+  dropBlockers(
+    state,
+    (b) =>
+      b.reason === "approval" && (b.node === path || (b.node?.startsWith(`${path}.`) ?? false)),
+  );
+
+type ApprovalBlocker = Extract<Blocker, { reason: "approval" }>;
+
+// The files steps wait on the person to approve, one entry per waiting step run.
+export const listApprovals = (state: State): readonly ApprovalBlocker[] =>
+  state.blockers.flatMap((b) => (b.reason === "approval" ? [b] : []));
+
+export const findApproval = (state: State, nodeRunId: string): ApprovalBlocker | undefined =>
+  listApprovals(state).find((b) => b.details.nodeRunId === nodeRunId);
 
 const onQuestionAsked: EventHandler = (state, event) => {
   const parsed = QuestionAskedEvent.safeParse(event);
@@ -1276,5 +1311,6 @@ export const builtInHandlers: EventHandlers = {
   "custom.state.updated": onCustomStateUpdated,
   "artifact.comment.added": onCommentAdded,
   "artifact.approval.requested": onApprovalRequested,
+  "artifact.approval.granted": onApprovalGranted,
   "policy.applied": onPolicyApplied,
 };

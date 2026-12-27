@@ -55,6 +55,7 @@ const start = (input: JsonObject = {}): State => ({
   startedAt: "2026-09-28T09:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/work",
@@ -515,7 +516,7 @@ nodes:${stage("design", "plain", "\n    input: {}")}${stage("planning", "plain",
     const { stop, state } = await advance(plan, blocked);
     expect(expectLeaf(stop).node.id).toBe("planning");
     expect(state.status).toBe("blocked");
-    expect(state.blocker).toEqual(blocked.blocker);
+    expect(state.blockers).toEqual(blocked.blockers);
   });
 
   test("IW14 — a stage whose producer completed without its artifact is blocked, and is handed out once the producer lists it", async () => {

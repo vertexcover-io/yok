@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as core from "@yok/core";
-import type { IStorage, ITerminalHost, NodeRun, State, WorkflowRun } from "@yok/sdk";
+import type { Blocker, IStorage, ITerminalHost, NodeRun, State, WorkflowRun } from "@yok/sdk";
 import { noopLogger, StateSchema } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, type SessionDetail, VERSION } from "@yok/sdk/internal";
 import { Hono } from "hono";
@@ -75,7 +75,19 @@ const putState = async (storage: IStorage, id: string, state: unknown): Promise<
   await seedRun(storage, run, StateSchema.parse(state));
 };
 
-const stateWith = (nodeRuns: unknown): State => ({ nodeRuns }) as unknown as State;
+const stateWith = (nodeRuns: unknown): State => ({ nodeRuns, blockers: [] }) as unknown as State;
+
+// STATE blocked on step run n1 waiting for each FILE's approval.
+const awaitingApprovalOf = (state: State, ...files: readonly string[]): State => ({
+  ...state,
+  status: "blocked",
+  blockers: files.map((file) => ({
+    reason: "approval",
+    node: "design",
+    since: "2026-01-01T00:00:00.000Z",
+    details: { nodeRunId: "n1", file },
+  })),
+});
 
 const nodeRun = (artifacts: readonly string[], nodes?: Record<string, unknown>) => ({
   nodeRunId: "n",
@@ -144,6 +156,29 @@ describe("listArtifacts", () => {
     expect(files.map((f) => [f.path, f.autoApproved])).toEqual([
       ["artifacts/design.md", true],
       ["artifacts/plan.md", false],
+    ]);
+  });
+
+  test("SC314: with approvals of design.md and plan.md and a question listed, both files list as awaiting approval and notes.md does not", async () => {
+    const runDir = tempDir("list-awaited");
+    for (const file of ["design", "notes", "plan"]) put(runDir, `artifacts/${file}.md`, "# x");
+    const waiting = awaitingApprovalOf(
+      seedState(runDir, {}),
+      "artifacts/design.md",
+      "artifacts/plan.md",
+    );
+    const question = {
+      reason: "question",
+      since: "2026-01-01T00:01:00.000Z",
+      details: { questions: [{ question: "Ship it?", options: ["Yes", "No"] }] },
+    } as const satisfies Blocker;
+    const state = { ...waiting, blockers: [...waiting.blockers, question] };
+
+    const files = await listArtifacts(runDir, state);
+    expect(files.map((f) => [f.path, f.awaitingApproval])).toEqual([
+      ["artifacts/design.md", true],
+      ["artifacts/notes.md", false],
+      ["artifacts/plan.md", true],
     ]);
   });
 });
@@ -334,7 +369,6 @@ describe("viewer routes", () => {
       startedAt: null,
       completedAt: null,
       artifacts: [],
-      awaitingApproval: "artifacts/design.md",
     });
     const flags = async () => {
       const body = (await (await get("/runs/r-named/files")).json()) as {
@@ -343,7 +377,11 @@ describe("viewer routes", () => {
       return body.files.map((f) => [f.path, f.awaitingApproval]);
     };
 
-    await putState(storage, "r-named", seedState(runDir, { design: design("running") }));
+    await putState(
+      storage,
+      "r-named",
+      awaitingApprovalOf(seedState(runDir, { design: design("running") }), "artifacts/design.md"),
+    );
     expect(await flags()).toEqual([
       ["artifacts/design.md", true],
       ["artifacts/notes.md", false],
@@ -629,9 +667,12 @@ describe("comment routes", () => {
       startedAt: null,
       completedAt: null,
       artifacts: [],
-      awaitingApproval: "artifacts/design.md",
     };
-    await putState(storage, "r-named", seedState(runDir, { design }));
+    await putState(
+      storage,
+      "r-named",
+      awaitingApprovalOf(seedState(runDir, { design }), "artifacts/design.md"),
+    );
     const approve = (file: string) =>
       post("/runs/r-named/comments", {
         comments: [
@@ -714,9 +755,12 @@ describe("comment routes", () => {
       startedAt: null,
       completedAt: null,
       artifacts: [],
-      awaitingApproval: "artifacts/design.md",
     };
-    await putState(ctx.storage, "r-named", seedState(ctx.runDir, { design }));
+    await putState(
+      ctx.storage,
+      "r-named",
+      awaitingApprovalOf(seedState(ctx.runDir, { design }), "artifacts/design.md"),
+    );
     return ctx;
   };
   const approveDraft = {
@@ -1396,6 +1440,7 @@ const stateJson = (
     startedAt: "2026-01-03T00:00:00.000Z",
     completedAt: null,
     status,
+    blockers: [],
     workspace: {
       type: "mono",
       path: cwd,
@@ -1522,7 +1567,7 @@ describe("runs list liveness", () => {
         run.id,
         cwd,
         run.status,
-        "blocker" in run ? { blocker: run.blocker } : {},
+        "blocker" in run ? { blockers: [run.blocker] } : {},
       );
       const record = { ...runRecord(run.id, cwd, "demo"), terminal: run.terminal, createdAt };
       await seedRun(storage, record, state);
@@ -1686,7 +1731,7 @@ describe("summary on the run stream", () => {
       await sse.waitFor(statusIs("running"), 1000);
 
       const blocked = { ...stateWithRuns(cwd, nodeRuns), status: "blocked" };
-      await putState(storage, "r-named", { ...blocked, blocker: QUESTION_BLOCKER });
+      await putState(storage, "r-named", { ...blocked, blockers: [QUESTION_BLOCKER] });
       const summary = await sse.waitFor(statusIs("blocked"));
       expect(summary.data).toMatchObject({ id: "r-named", blocker: QUESTION_BLOCKER });
       expect(sse.seen.filter((e) => e.event === "steps")).toHaveLength(1);
@@ -1790,11 +1835,13 @@ describe("agent and team comments", () => {
       status: run.status,
       ...(run.status === "blocked"
         ? {
-            blocker: {
-              reason: "stuck",
-              since: "2026-01-01T00:00:00.000Z",
-              details: { message: null },
-            },
+            blockers: [
+              {
+                reason: "stuck",
+                since: "2026-01-01T00:00:00.000Z",
+                details: { message: null },
+              },
+            ],
           }
         : {}),
       policies,

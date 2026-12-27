@@ -825,6 +825,7 @@ describe("readStateKey", () => {
     startedAt: "2026-09-26T10:00:00Z",
     completedAt: null,
     status: "running",
+    blockers: [],
     workspace: { type: "mono", path: "/repo", repositories: { app } },
     nodeRuns: {},
     activeSessions: [{ agent: "claude", sessionId: "A" }],

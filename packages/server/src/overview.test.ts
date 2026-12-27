@@ -47,6 +47,7 @@ const stateOf = (overrides: Partial<State> = {}): State => ({
   startedAt: "2026-01-01T00:01:00.000Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/x/acme",
@@ -426,7 +427,7 @@ const planningRunning = {
 describe("summarizeRun on a blocked run", () => {
   const onPlanning = { agent: "claude", tier: "high", model: "claude-opus-5-6" };
   test("SC111: a blocked state with a question on planning reads blocked with that blocker and planning's agent, tier and model, and the same state running reads running with no blocker", () => {
-    const blocked = stateOf({ status: "blocked", blocker: question, nodeRuns: planningRunning });
+    const blocked = stateOf({ status: "blocked", blockers: [question], nodeRuns: planningRunning });
     const running = stateOf({ nodeRuns: planningRunning });
     const summaries = [blocked, running].map((state) =>
       summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {}),
@@ -435,6 +436,28 @@ describe("summarizeRun on a blocked run", () => {
       { status: "blocked", blocker: question, current: "planning", ...onPlanning },
       { status: "running", blocker: null, current: "planning", ...onPlanning },
     ]);
+  });
+
+  test("SC315: a state blocked on an approval and then a question reads with the newest, the question, as its blocker; with the approval alone, the approval", () => {
+    const approval: Blocker = {
+      reason: "approval",
+      node: "planning",
+      since: "2026-01-01T00:04:00.000Z",
+      details: { nodeRunId: "nr-planning", file: "artifacts/design.md" },
+    };
+    const summaries = [[approval, question], [approval]].map((blockers) =>
+      summarizeRun(
+        runRecord(),
+        {
+          state: stateOf({ status: "blocked", blockers, nodeRuns: planningRunning }),
+          workflow: null,
+          hasRunDir: true,
+        },
+        true,
+        {},
+      ),
+    );
+    expect(summaries.map((summary) => summary.blocker)).toEqual([question, approval]);
   });
 });
 
@@ -451,7 +474,7 @@ describe("summarizeRun with a dead terminal", () => {
       given: "blocked",
       terminal: "dead",
       alive: false,
-      state: stateOf({ status: "blocked", blocker: question, nodeRuns: planningRunning }),
+      state: stateOf({ status: "blocked", blockers: [question], nodeRuns: planningRunning }),
       status: "gone",
     },
     {

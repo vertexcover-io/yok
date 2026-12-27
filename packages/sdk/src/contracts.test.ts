@@ -38,6 +38,7 @@ const validState = {
   startedAt: "2026-09-26T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/work/add-login",
@@ -188,32 +189,65 @@ describe("StateSchema", () => {
   const since = "2026-09-26T10:05:00Z";
   const question = { question: "Ship the plan as is?", options: ["Approve", "Revise"] };
 
-  test.each([
+  const everyReason = [
     ["question", { questions: [question] }],
     ["usage-limit", { resumeAt: "2026-09-26T14:00:00Z" }],
     ["api-error", { error: "server_error", resumeAt: "2026-09-26T14:00:00Z" }],
     ["stuck", { message: null }],
     ["agent-error", { error: "rate_limit", message: "slow down" }],
-  ])("SC130: a blocked run with a %s blocker and its details parses", (reason, details) => {
-    const blocker = { reason, node: "plan", since, details };
-    expect(StateSchema.safeParse({ ...validState, status: "blocked", blocker }).success).toBe(true);
+    ["approval", { nodeRunId: "plan-1", file: "artifacts/plan.md" }],
+  ] as const;
+
+  test.each(everyReason)(
+    "SC130: a blocked run with a %s blocker and its details parses",
+    (reason, details) => {
+      const blockers = [{ reason, node: "plan", since, details }];
+      expect(StateSchema.safeParse({ ...validState, status: "blocked", blockers }).success).toBe(
+        true,
+      );
+    },
+  );
+
+  test("SC309: a blocked run with one blocker of every reason parses", () => {
+    const blockers = everyReason.map(([reason, details]) => ({ reason, since, details }));
+    expect(StateSchema.safeParse({ ...validState, status: "blocked", blockers }).success).toBe(
+      true,
+    );
+  });
+
+  const issuePathsOf = (state: unknown): string[] => {
+    const parsed = StateSchema.safeParse(state);
+    return parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join("."));
+  };
+
+  test.each([
+    ["a blocked run with no blockers", { ...validState, status: "blocked", blockers: [] }],
+    [
+      "a running run with a blocker",
+      { ...validState, blockers: [{ reason: "stuck", since, details: { message: null } }] },
+    ],
+  ])("SC309: the state schema refuses %s, naming blockers", (_label, state) => {
+    expect(issuePathsOf(state)).toEqual(["blockers"]);
   });
 
   test.each([
-    ["a blocked run with no blocker", { ...validState, status: "blocked" }],
-    [
-      "a running run with a blocker",
-      { ...validState, blocker: { reason: "stuck", since, details: { message: null } } },
-    ],
     [
       "a question blocker with usage-limit details",
       {
         ...validState,
         status: "blocked",
-        blocker: { reason: "question", since, details: { resumeAt: since } },
+        blockers: [{ reason: "question", since, details: { resumeAt: since } }],
       },
     ],
-  ])("SC130: the state schema refuses %s", (_label, state) => {
+    [
+      "an approval blocker whose details lack the step run",
+      {
+        ...validState,
+        status: "blocked",
+        blockers: [{ reason: "approval", since, details: { file: "artifacts/plan.md" } }],
+      },
+    ],
+  ])("SC309: the state schema refuses %s", (_label, state) => {
     expect(StateSchema.safeParse(state).success).toBe(false);
   });
 });

@@ -248,7 +248,7 @@ nodes:
         path: "artifacts/design.md",
         autoApproved: true,
       });
-      expect((await stateIn(run.home)).nodeRuns.plan?.awaitingApproval).toBeUndefined();
+      expect((await stateIn(run.home)).blockers).toEqual([]);
       expect((await stateIn(run.home)).autoApproved).toEqual(["artifacts/design.md"]);
       const events = await eventsOf(run.home);
       expect(events.filter((event) => event.type === "policy.applied")).toEqual([
@@ -267,6 +267,56 @@ nodes:
       const done = ["done", next.nodeRunId, "--run", "feat-x", ...finish];
       expect(orchestrate(run.repo, run.home, done).code).toBe(0);
       expect((await stateIn(run.home)).nodeRuns.plan?.status).toBe("completed");
+    });
+
+    test("SC316: approve, run when the person types approve, records the approval, puts the run back to running, and the next stop is no longer let through", async () => {
+      const run = await awaitingRun();
+      awaitApproval(run, run.nodeRunId, "artifacts/design.md");
+      const waiting = await stateIn(run.home);
+      expect(waiting.status).toBe("blocked");
+      expect(waiting.blockers).toMatchObject([
+        {
+          reason: "approval",
+          node: "plan",
+          details: { nodeRunId: run.nodeRunId, file: "artifacts/design.md" },
+        },
+      ]);
+      const approve = (file: string) =>
+        orchestrate(run.repo, run.home, [
+          "approve",
+          run.nodeRunId,
+          "--run",
+          "feat-x",
+          "--file",
+          file,
+        ]);
+
+      const wrongFile = approve("artifacts/plan.md");
+      const reply = approve("artifacts/design.md");
+
+      expect(wrongFile.code).toBe(1);
+      expect(wrongFile.stderr).toContain("artifacts/plan.md");
+      expect(reply.code).toBe(0);
+      expect(JSON.parse(reply.stdout)).toEqual({
+        nodeRunId: run.nodeRunId,
+        path: "artifacts/design.md",
+      });
+      const state = await stateIn(run.home);
+      expect(state.status).toBe("running");
+      expect(state.blockers).toEqual([]);
+      expect(
+        (await eventsOf(run.home)).filter((event) => event.type === "artifact.approval.granted"),
+      ).toEqual([
+        expect.objectContaining({
+          nodeRunId: run.nodeRunId,
+          payload: { path: "artifacts/design.md" },
+        }),
+      ]);
+      stop(run);
+      expect((await eventsOf(run.home)).at(-1)).toMatchObject({
+        type: "hooks.stop.called",
+        payload: { decision: "continue", reason: "node-not-done" },
+      });
     });
 
     const writePlan = (repo: string, title: string) => {
@@ -382,7 +432,7 @@ describe("SC26: orchestrate hook pre-tool-use", () => {
     expect(failed).toMatchObject({ code: 0, stdout: "" });
     expect(await stateIn(run.home)).toMatchObject({
       status: "blocked",
-      blocker: { reason: "agent-error", node: "plan" },
+      blockers: [{ reason: "agent-error", node: "plan" }],
     });
 
     const result = preToolUse(run, "Bash", { command: "bun test" }, "record-resumed");
@@ -394,7 +444,7 @@ describe("SC26: orchestrate hook pre-tool-use", () => {
     });
     const state = await stateIn(run.home);
     expect(state.status).toBe("running");
-    expect(state).not.toHaveProperty("blocker");
+    expect(state.blockers).toEqual([]);
   });
 
   test("SC5: outside a run, record-guard still denies rm of yok.db and stop allows, with no yok.db created in the yok home", () => {
@@ -471,11 +521,13 @@ describe("SC26: a question blocks the run", () => {
     ).toBe(0);
     expect(await stateIn(run.home)).toMatchObject({
       status: "blocked",
-      blocker: {
-        reason: "question",
-        node: "make",
-        details: { questions: [{ question, header: "Plan", options: ["Approve", "Revise"] }] },
-      },
+      blockers: [
+        {
+          reason: "question",
+          node: "make",
+          details: { questions: [{ question, header: "Plan", options: ["Approve", "Revise"] }] },
+        },
+      ],
     });
 
     const answered = hook("post-tool-use", "answer-notice", {
@@ -485,7 +537,7 @@ describe("SC26: a question blocks the run", () => {
     expect(answered.code).toBe(0);
     const state = await stateIn(run.home);
     expect(state.status).toBe("running");
-    expect(state).not.toHaveProperty("blocker");
+    expect(state.blockers).toEqual([]);
   });
 });
 
@@ -560,7 +612,7 @@ nodes:
     expect(hook("pre-tool-use", "question-notice", asked).code).toBe(0);
     expect(await stateIn(run.home)).toMatchObject({
       status: "blocked",
-      blocker: { reason: "question", node: "fix" },
+      blockers: [{ reason: "question", node: "fix" }],
       questionAllowed: { nodeRunId: next.nodeRunId, reason: "askUser: 03" },
     });
 
@@ -572,7 +624,7 @@ nodes:
     expect(answered.code).toBe(0);
     const state = await stateIn(run.home);
     expect(state.status).toBe("running");
-    expect(state).not.toHaveProperty("blocker");
+    expect(state.blockers).toEqual([]);
     expect(state).not.toHaveProperty("questionAllowed");
   });
 });

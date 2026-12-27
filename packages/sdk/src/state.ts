@@ -132,6 +132,7 @@ export const createState = async ({
     startedAt: new Date().toISOString(),
     completedAt: null,
     status: "running",
+    blockers: [],
     workspace: {
       type: "mono",
       path: cwd,

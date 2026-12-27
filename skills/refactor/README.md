@@ -4,7 +4,7 @@ How to assess code for refactoring and apply the change safely: what to look for
 
 ## When it runs
 
-It is not a workflow stage. The `tdd` skill points to it for the REFACTOR step after tests go green, scoped to the code just written. You can also invoke it with `/yok:refactor` in Claude Code or `$refactor` in Codex, or ask to clean up a module; it then asks what to focus on and never refactors "everything".
+It is not a workflow stage. The `tdd` skill points to it for the REFACTOR step after tests go green, scoped to the code just written. You can also invoke it with `/yok:refactor` in Claude Code or `$yok:refactor` in Codex, or ask to clean up a module; it then asks what to focus on and never refactors "everything".
 
 ## What it does
 
