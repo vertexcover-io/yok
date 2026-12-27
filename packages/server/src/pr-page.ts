@@ -49,6 +49,8 @@ type Tab = {
   readonly closed: Set<string>;
   readonly threads: ThreadsView;
   diffStyle: DiffStyle;
+  // what the checks read said; null until it answers
+  reading: Reading;
 };
 
 const DIFF_STYLE_KEY = "yok-viewer:diff-style";
@@ -92,147 +94,6 @@ const cleanUp = (): void => {
 const showMessage = (root: HTMLElement, text: string): void => {
   cleanUp();
   root.replaceChildren(el("p", "empty", text));
-};
-
-// ---- the description and the tree
-
-const drawDescription = ({ pr, descriptionHtml }: PullRequestView): HTMLElement => {
-  const body = el("div", "doc pr-desc-body");
-  body.append(
-    descriptionHtml === ""
-      ? el("p", "hint", "No description.")
-      : parseRenderedHtml(descriptionHtml),
-  );
-  const summary = el("summary", "", `${pr.title} · opened by ${pr.author ?? "ghost"}`);
-  const box = el("details", "card pr-desc", summary, body);
-  box.open = true;
-  return box;
-};
-
-// ---- CI checks and merging
-
-const STATE_LABELS = { open: "Open", merged: "Merged", closed: "Closed" } as const;
-const CHECK_GLYPHS = { failed: "✕", pending: "●", passed: "✓", skipped: "–" } as const;
-const CHECK_ORDER = Object.keys(CHECK_GLYPHS) as readonly PRCheck["state"][];
-const MERGES: readonly (readonly [MergeMethod, string])[] = [
-  ["merge", "Create a merge commit"],
-  ["squash", "Squash and merge"],
-  ["rebase", "Rebase and merge"],
-];
-
-const summarizeChecks = (checks: readonly PRCheck[]): string =>
-  CHECK_ORDER.flatMap((state) => {
-    const count = checks.filter((check) => check.state === state).length;
-    return count === 0 ? [] : [`${count} ${state}`];
-  }).join(" · ");
-
-const checkItem = (check: PRCheck): HTMLLIElement => {
-  const item = el(
-    "li",
-    "",
-    el("span", "glyph", CHECK_GLYPHS[check.state]),
-    el("span", "name", check.name),
-  );
-  item.dataset.state = check.state;
-  if (check.url === null) return item;
-  const link = Object.assign(el("a", "pr-link", "Details"), {
-    href: check.url,
-    target: "_blank",
-    rel: "noreferrer",
-  });
-  item.append(link);
-  return item;
-};
-
-// Checks load on their own, after the tab draws, so a slow CI host never holds it.
-const readChecks = async (tab: Tab): Promise<readonly PRCheck[] | string> => {
-  try {
-    const res = await fetchSignedIn(`${pullRequestPath(tab.runId, tab.entry.repo)}/checks`);
-    if (!res.ok) return await res.text();
-    return ((await res.json()) as { checks: readonly PRCheck[] }).checks;
-  } catch (error) {
-    return String(error);
-  }
-};
-
-const loadChecks = async (tab: Tab, sum: HTMLElement, list: HTMLElement): Promise<void> => {
-  const checks = await readChecks(tab);
-  if (typeof checks === "string") {
-    sum.textContent = `CI checks could not be read: ${checks}`;
-    return;
-  }
-  sum.textContent = checks.length === 0 ? "No CI checks" : summarizeChecks(checks);
-  list.replaceChildren(...checks.map(checkItem));
-};
-
-// Merging goes out as the signed-in person, only while GitHub's head is still the one shown.
-const mergeButton = (
-  tab: Tab,
-  [method, label]: readonly [MergeMethod, string],
-  error: HTMLElement,
-  redraw: () => Promise<void>,
-): HTMLButtonElement => {
-  const button = el("button", method === "squash" ? "btn primary" : "btn", label);
-  button.type = "button";
-  button.onclick = async () => {
-    const { pr, head } = tab.shown;
-    if (!confirm(`${label}: #${pr.number} into ${pr.base}?`)) return;
-    markBusy(button, "Merging…");
-    const failed = await sendPost(`${pullRequestPath(tab.runId, tab.entry.repo)}/merge`, {
-      method,
-      head,
-    });
-    markBusy(button, null);
-    if (failed !== null) {
-      error.textContent = failed;
-      return;
-    }
-    // The person may have picked another pull request while the merge was out.
-    if (picked !== tab.entry.repo) return;
-    await redraw();
-    // Under a merge queue gh only queues the pull request, so it is still open once redrawn.
-    if (current?.shown.pr.url !== pr.url || current.shown.pr.state !== "open") return;
-    current.root
-      .querySelector(".pr-status")
-      ?.append(
-        el(
-          "p",
-          "pr-outcome",
-          `Queued to merge into ${pr.base}: GitHub merges it once the merge queue's checks pass.`,
-        ),
-      );
-  };
-  return button;
-};
-
-const drawStatus = (tab: Tab, redraw: () => Promise<void>): HTMLElement => {
-  const { pr } = tab.shown;
-  // GitHub keeps a closed draft a draft, so Draft is shown only while the pull request is open
-  const draft = pr.state === "open" && pr.draft;
-  const badge = el("span", "badge pr-state", draft ? "Draft" : STATE_LABELS[pr.state]);
-  badge.dataset.state = draft ? "draft" : pr.state;
-  const sum = el("span", "hint pr-checks-sum", "Reading CI checks…");
-  const list = el("ul", "pr-checks");
-  const box = el("section", "card pr-status", el("div", "row", badge, sum), list);
-  void loadChecks(tab, sum, list);
-  if (pr.state === "merged") {
-    box.append(el("p", "pr-outcome", `Merged into ${pr.base}`));
-    return box;
-  }
-  if (pr.state === "closed") {
-    box.append(el("p", "pr-outcome", "Closed without merging"));
-    return box;
-  }
-  if (draft) {
-    box.append(
-      el("p", "hint", "A draft pull request cannot be merged until it is ready for review."),
-    );
-    return box;
-  }
-  const error = errorLine();
-  const buttons = MERGES.map((merge) => mergeButton(tab, merge, error, redraw));
-  box.append(el("div", "row pr-merge", ...buttons), error);
-  return box;
 };
 
 type Folder = { readonly folders: Map<string, Folder>; readonly files: PullRequestFile[] };
@@ -614,27 +475,25 @@ document.addEventListener(
   },
   true,
 );
+// A press inside a menu's own button stays: that button opens or closes it.
+document.addEventListener(
+  "pointerdown",
+  (event) => {
+    const inside = event
+      .composedPath()
+      .find((node) => node instanceof Element && node.classList.contains(POP_WRAP));
+    closePops(inside instanceof Element ? inside : null);
+  },
+  true,
+);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  closePops();
   closeChoices();
   document.getElementById(COMPOSER_ID)?.remove();
 });
 
 // ---- the top bar
-
-const repoPicker = (tab: Tab, entries: readonly PullRequestEntry[]): HTMLSelectElement => {
-  const options = entries.map(
-    (pr) => new Option(`${pr.repo} · #${pr.number} · ${pr.branch} → ${pr.base}`, pr.repo),
-  );
-  const select = el("select", "btn repo-pick", ...options);
-  select.setAttribute("aria-label", "Repository and pull request");
-  select.value = tab.entry.repo;
-  select.addEventListener("change", () => {
-    const entry = entries.find((pr) => pr.repo === select.value);
-    if (entry !== undefined) void showPullRequest(tab.root, tab.runId, entries, entry);
-  });
-  return select;
-};
 
 const styleButtons = (tab: Tab): HTMLElement => {
   const group = el("div", "segmented");
@@ -695,47 +554,427 @@ const refreshButton = (tab: Tab, entries: readonly PullRequestEntry[]): HTMLButt
   return button;
 };
 
-const drawToolbar = (
+// ---- the header: title, checks and merging
+
+type PrTab = "description" | "code";
+
+const TAB_KEY = "yok-viewer:pr-tab";
+const METHOD_KEY = "yok-viewer:merge-method";
+const STATE_LABELS = { open: "Open", merged: "Merged", closed: "Closed" } as const;
+const CHECK_WORDS = {
+  failed: "Failed",
+  pending: "Running",
+  passed: "Passed",
+  skipped: "Skipped",
+} as const;
+type MergeChoice = Readonly<{ method: MergeMethod; label: string; hint: (base: string) => string }>;
+
+const SQUASH: MergeChoice = {
+  method: "squash",
+  label: "Squash and merge",
+  hint: (base) => `All commits become one commit on ${base}.`,
+};
+const MERGES: readonly MergeChoice[] = [
+  SQUASH,
+  {
+    method: "merge",
+    label: "Create a merge commit",
+    hint: () => "Every commit is kept, plus a merge commit.",
+  },
+  {
+    method: "rebase",
+    label: "Rebase and merge",
+    hint: (base) => `Every commit is replayed on top of ${base}.`,
+  },
+];
+
+// null while the checks load; the reason as text when they could not be read
+type Reading = readonly PRCheck[] | string | null;
+
+const POP = "pr-pop";
+const POP_WRAP = "pr-pop-wrap";
+
+// Each open pop remembers the button that opened it, so closing resets that button alone.
+const openedBy = new WeakMap<Element, Element>();
+
+const closePops = (except: Element | null = null): void => {
+  for (const pop of document.querySelectorAll(`.${POP}`)) {
+    if (pop.parentElement === except) continue;
+    openedBy.get(pop)?.setAttribute("aria-expanded", "false");
+    pop.remove();
+  }
+};
+
+// A pop is placed under its button, then slid back inside the window: the header wraps at some
+// widths, which leaves a button where a fixed side would push the pop off screen.
+const keepOnScreen = (pop: HTMLElement): void => {
+  const { left, right } = pop.getBoundingClientRect();
+  const edge = 8;
+  if (left < edge) pop.style.translate = `${edge - left}px`;
+  else if (right > innerWidth - edge) pop.style.translate = `${innerWidth - edge - right}px`;
+};
+
+// A menu or box under its button; a second press on the same button, Escape or a press elsewhere
+// closes it, and a press on another button of the wrap swaps it.
+const togglePop = (wrap: HTMLElement, trigger: HTMLElement, make: () => HTMLElement): void => {
+  const open = wrap.querySelector(`:scope > .${POP}`);
+  const again = open !== null && openedBy.get(open) === trigger;
+  closePops();
+  if (again) return;
+  const pop = make();
+  openedBy.set(pop, trigger);
+  wrap.append(pop);
+  keepOnScreen(pop);
+  trigger.setAttribute("aria-expanded", "true");
+};
+
+const popWrap = (...children: HTMLElement[]): HTMLElement => el("div", POP_WRAP, ...children);
+
+const checkItem = (check: PRCheck): HTMLElement => {
+  const item = el(
+    "div",
+    "pr-check",
+    el("span", "word", CHECK_WORDS[check.state]),
+    el("span", "name", check.name),
+  );
+  item.dataset.state = check.state;
+  if (check.url === null) return item;
+  item.append(
+    Object.assign(el("a", "pr-link", "Details"), {
+      href: check.url,
+      target: "_blank",
+      rel: "noreferrer",
+    }),
+  );
+  return item;
+};
+
+// Checks load on their own, after the tab draws, so a slow CI host never holds the tab or its merge button.
+const readChecks = async (tab: Tab): Promise<readonly PRCheck[] | string> => {
+  try {
+    const res = await fetchSignedIn(`${pullRequestPath(tab.runId, tab.entry.repo)}/checks`);
+    if (!res.ok) return await res.text();
+    return ((await res.json()) as { checks: readonly PRCheck[] }).checks;
+  } catch (error) {
+    return String(error);
+  }
+};
+
+const countOf = (checks: readonly PRCheck[], state: PRCheck["state"]): number =>
+  checks.filter((check) => check.state === state).length;
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+// The tone is the word the person reads first: failed beats running beats passed.
+const summarizeChecks = (reading: Reading): Readonly<{ text: string; tone: string }> => {
+  if (reading === null) return { text: "Reading CI checks…", tone: "muted" };
+  if (typeof reading === "string") {
+    return { text: `CI checks could not be read: ${reading}`, tone: "muted" };
+  }
+  if (reading.length === 0) return { text: "No CI checks", tone: "muted" };
+  const failed = countOf(reading, "failed");
+  if (failed > 0) return { text: `${failed} failed`, tone: "failed" };
+  const running = countOf(reading, "pending");
+  if (running > 0) return { text: `${plural(running, "check")} running`, tone: "pending" };
+  return { text: `${plural(reading.length, "check")} passed`, tone: "passed" };
+};
+
+const checksButton = (reading: Reading): HTMLElement => {
+  const { text, tone } = summarizeChecks(reading);
+  const label = el("span", "pr-checks-sum", text);
+  label.dataset.tone = tone;
+  if (typeof reading === "string" || reading === null || reading.length === 0) return label;
+  const button = el("button", "pr-checks-btn", label, " ▾");
+  button.type = "button";
+  button.setAttribute("aria-expanded", "false");
+  const wrap = popWrap(button);
+  button.onclick = () =>
+    togglePop(wrap, button, () => el("div", `${POP} pr-checks`, ...reading.map(checkItem)));
+  return wrap;
+};
+
+const savedMethod = (): MergeMethod => {
+  const saved = localStorage.getItem(METHOD_KEY);
+  return MERGES.find((merge) => merge.method === saved)?.method ?? SQUASH.method;
+};
+
+// GitHub's refusal when the head moved after the page was read; the merge is pinned to that head.
+const MOVED_HEAD = /head branch was modified/i;
+
+// The server prefixes gh's own words with the command that failed.
+const GH_PREFIX = /^gh pr failed: /;
+
+const refusalText = (failed: string): string =>
+  MOVED_HEAD.test(failed)
+    ? "Not merged. New commits were pushed after you opened this page. Refresh, look again, then merge."
+    : `Not merged. ${failed.replace(GH_PREFIX, "")}`;
+
+// The split button reads the method and the checks each time it is drawn or tuned, so it can
+// stand from the first paint and change in place when the checks arrive.
+const tuneMerge = (wrap: HTMLElement, reading: Reading): void => {
+  const failing = Array.isArray(reading) && countOf(reading, "failed") > 0;
+  const ready = Array.isArray(reading) && !failing && countOf(reading, "pending") === 0;
+  const tone = ready ? "primary" : failing ? "danger" : "quiet";
+  const main = wrap.querySelector<HTMLElement>(".pr-merge-main");
+  const arrow = wrap.querySelector<HTMLElement>(".pr-merge-arrow");
+  if (main === null || arrow === null) return;
+  main.className = `btn pr-merge-main ${tone}`;
+  arrow.className = `btn pr-merge-arrow ${tone}`;
+  if (main.hasAttribute("aria-busy")) return;
+  main.textContent = failing ? "Merge anyway" : chosenMerge().label;
+};
+
+const chosenMerge = (): MergeChoice =>
+  MERGES.find((merge) => merge.method === savedMethod()) ?? SQUASH;
+
+// Merging goes out as the signed-in person, only while GitHub's head is still the one shown.
+const mergeControl = (
+  tab: Tab,
+  error: HTMLElement,
+  redraw: (queued: boolean) => Promise<void>,
+): HTMLElement => {
+  const { pr, head } = tab.shown;
+  const base = pr.base;
+  const main = el("button", "btn pr-merge-main", "");
+  main.type = "button";
+  main.setAttribute("aria-expanded", "false");
+  const arrow = el("button", "btn pr-merge-arrow", "▾");
+  arrow.type = "button";
+  arrow.setAttribute("aria-label", "Choose how to merge");
+  arrow.setAttribute("aria-expanded", "false");
+  const wrap = popWrap(el("div", "pr-split", main, arrow));
+  tuneMerge(wrap, tab.reading);
+
+  const send = async (confirmButton: HTMLButtonElement): Promise<void> => {
+    const method = chosenMerge().method;
+    // the confirm box closes on Escape, so the split button itself shows the merge is out
+    markBusy(confirmButton, "Merging…");
+    markBusy(main, "Merging…");
+    arrow.disabled = true;
+    const failed = await sendPost(`${pullRequestPath(tab.runId, tab.entry.repo)}/merge`, {
+      method,
+      head,
+    });
+    markBusy(main, null);
+    arrow.disabled = false;
+    tuneMerge(wrap, tab.reading);
+    closePops();
+    if (failed !== null) {
+      error.textContent = refusalText(failed);
+      return;
+    }
+    // The person may have picked another pull request while the merge was out.
+    if (picked !== tab.entry.repo) return;
+    await redraw(true);
+  };
+
+  main.onclick = () =>
+    togglePop(wrap, main, () => {
+      const choice = chosenMerge();
+      const cancel = el("button", "btn", "Cancel");
+      cancel.type = "button";
+      cancel.onclick = () => closePops();
+      const go = el("button", "btn primary", choice.label);
+      go.type = "button";
+      go.onclick = () => void send(go);
+      const box = el(
+        "div",
+        `${POP} pr-confirm`,
+        el("div", "title", `Merge #${pr.number} into ${base}?`),
+        el("p", "hint", `${choice.hint(base)} It goes out under your GitHub name.`),
+        el("div", "row", cancel, go),
+      );
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", "Confirm merge");
+      return box;
+    });
+  arrow.onclick = () =>
+    togglePop(wrap, arrow, () => {
+      const items = MERGES.map((merge) => {
+        const item = el(
+          "button",
+          "pr-method",
+          el("span", "name", merge.label),
+          el("span", "hint", merge.hint(base)),
+        );
+        item.type = "button";
+        item.setAttribute("aria-pressed", String(merge.method === chosenMerge().method));
+        item.onclick = () => {
+          localStorage.setItem(METHOD_KEY, merge.method);
+          tuneMerge(wrap, tab.reading);
+          closePops();
+        };
+        return item;
+      });
+      return el("div", `${POP} pr-methods`, ...items);
+    });
+  return wrap;
+};
+
+// What stands in the merge button's place once there is nothing to press.
+const mergeOutcome = (tab: Tab, queued: boolean): HTMLElement | null => {
+  const { pr } = tab.shown;
+  const note = (tone: string, text: string): HTMLElement => {
+    const span = el("span", "pr-outcome", text);
+    span.dataset.tone = tone;
+    return span;
+  };
+  if (pr.state === "merged") return note("merged", `Merged into ${pr.base}`);
+  if (pr.state === "closed") return note("muted", "Closed without merging");
+  // GitHub keeps a closed draft a draft, so Draft is shown only while the pull request is open
+  if (pr.draft) return note("muted", "Mark it ready on GitHub to merge");
+  // Under a merge queue gh only queues the pull request, so it is still open once redrawn.
+  if (queued) {
+    return note("pending", "Queued. GitHub merges it when the queue's checks pass");
+  }
+  return null;
+};
+
+const repoPicker = (tab: Tab, entries: readonly PullRequestEntry[]): HTMLSelectElement => {
+  const options = entries.map(
+    (pr) => new Option(`${pr.repo} · #${pr.number} · ${pr.branch} → ${pr.base}`, pr.repo),
+  );
+  const select = el("select", "btn repo-pick", ...options);
+  select.setAttribute("aria-label", "Repository and pull request");
+  select.value = tab.entry.repo;
+  select.addEventListener("change", () => {
+    const entry = entries.find((pr) => pr.repo === select.value);
+    if (entry !== undefined) void showPullRequest(tab.root, tab.runId, entries, entry);
+  });
+  return select;
+};
+
+const drawHeader = (
   tab: Tab,
   entries: readonly PullRequestEntry[],
-  layout: HTMLElement,
+  queued: boolean,
+  redraw: (queued: boolean) => Promise<void>,
 ): HTMLElement => {
-  const { pr, files } = tab.shown;
-  const added = files.reduce((sum, file) => sum + file.additions, 0);
-  const removed = files.reduce((sum, file) => sum + file.deletions, 0);
-  const title =
-    entries.length > 1
-      ? repoPicker(tab, entries)
-      : el("span", "doc-path", `#${pr.number} ${pr.branch} → ${pr.base}`);
-  const counts = `${files.length} file${files.length === 1 ? "" : "s"} · +${added} −${removed}`;
-  const onGitHub = Object.assign(el("a", "pr-link", "View on GitHub"), {
+  const { pr } = tab.shown;
+  const draft = pr.state === "open" && pr.draft;
+  const badge = el("span", "badge pr-state", draft ? "Draft" : STATE_LABELS[pr.state]);
+  badge.dataset.state = draft ? "draft" : pr.state;
+  const onGitHub = Object.assign(el("a", "pr-link", `#${pr.number} on GitHub`), {
     href: pr.url,
     target: "_blank",
     rel: "noreferrer",
   });
+  const about = el(
+    "div",
+    "pr-about",
+    badge,
+    el("span", "pr-branch", `${pr.branch} → ${pr.base}`),
+    el("span", "", `by ${pr.author ?? "ghost"}`),
+    onGitHub,
+  );
+  const title = el(
+    "div",
+    "pr-titlebox",
+    ...(entries.length > 1 ? [repoPicker(tab, entries)] : []),
+    el("h1", "pr-title", pr.title),
+    about,
+  );
+  const error = errorLine();
+  const outcome = mergeOutcome(tab, queued);
+  // Checks of a merged or closed pull request are never shown, so they are not read.
+  if (pr.state !== "open") {
+    const actions = el("div", "pr-actions", ...(outcome === null ? [] : [outcome]));
+    return el("header", "pr-head", el("div", "pr-headline", title, actions), error);
+  }
+  const checks = el("span", "pr-checks-slot", checksButton(null));
+  const merge = outcome ?? mergeControl(tab, error, redraw);
+  const actions = el("div", "pr-actions", checks, merge);
+  void readChecks(tab).then((reading) => {
+    if (!actions.isConnected) return;
+    tab.reading = reading;
+    checks.replaceChildren(checksButton(reading));
+    tuneMerge(merge, reading);
+  });
+  return el("header", "pr-head", el("div", "pr-headline", title, actions), error);
+};
+
+// ---- the tabs
+
+const showTab = (root: HTMLElement, which: PrTab): void => {
+  root.dataset.tab = which;
+  localStorage.setItem(TAB_KEY, which);
+  for (const button of root.querySelectorAll<HTMLElement>(".pr-tabs [data-tab]")) {
+    button.setAttribute("aria-selected", String(button.dataset.tab === which));
+  }
+};
+
+const savedTab = (): PrTab => (localStorage.getItem(TAB_KEY) === "code" ? "code" : "description");
+
+const drawTabs = (
+  tab: Tab,
+  layout: HTMLElement,
+  entries: readonly PullRequestEntry[],
+): HTMLElement => {
+  const { files } = tab.shown;
+  const added = files.reduce((sum, file) => sum + file.additions, 0);
+  const removed = files.reduce((sum, file) => sum + file.deletions, 0);
+  const tabButton = (which: PrTab, ...children: (string | HTMLElement)[]): HTMLButtonElement => {
+    const button = el("button", "pr-tab", ...children);
+    button.type = "button";
+    button.setAttribute("role", "tab");
+    button.dataset.tab = which;
+    button.onclick = () => showTab(tab.root, which);
+    return button;
+  };
+  const list = el(
+    "div",
+    "pr-tabs",
+    tabButton("description", "Description"),
+    tabButton(
+      "code",
+      "Code ",
+      el(
+        "span",
+        "pr-counts",
+        `${plural(files.length, "file")} `,
+        el("span", "add", `+${added}`),
+        " ",
+        el("span", "rem", `−${removed}`),
+      ),
+    ),
+  );
+  list.setAttribute("role", "tablist");
   return el(
     "div",
     "pr-bar",
-    title,
-    el("span", "hint", counts),
-    onGitHub,
+    list,
     el("span", "spacer"),
-    styleButtons(tab),
-    tab.threads.toggle,
-    foldAllButton(tab),
-    panelButton(layout, "no-files", "files", "files"),
-    panelButton(layout, "no-threads", "threads", "comments panel"),
+    el(
+      "div",
+      "pr-code-only",
+      styleButtons(tab),
+      tab.threads.toggle,
+      foldAllButton(tab),
+      panelButton(layout, "no-files", "files", "files"),
+      panelButton(layout, "no-threads", "threads", "comments panel"),
+    ),
     refreshButton(tab, entries),
   );
 };
 
 // ---- the tab
 
+const drawBody = ({ descriptionHtml }: PullRequestView): HTMLElement => {
+  const body = el("div", "doc pr-desc-body");
+  body.append(
+    descriptionHtml === ""
+      ? el("p", "hint", "No description.")
+      : parseRenderedHtml(descriptionHtml),
+  );
+  return body;
+};
+
 const showPullRequest = async (
   root: HTMLElement,
   runId: string,
   entries: readonly PullRequestEntry[],
   entry: PullRequestEntry,
+  queued = false,
 ): Promise<void> => {
   const load = ++loads;
   picked = entry.repo;
@@ -757,6 +996,7 @@ const showPullRequest = async (
     root,
     toggle: iconButton("comments", "Hide comments in code"),
     openFile: (path) => setOpen(tab, path, true),
+    showTab: (which) => showTab(root, which),
   });
   const tab: Tab = {
     root,
@@ -767,16 +1007,21 @@ const showPullRequest = async (
     closed: new Set(),
     threads,
     diffStyle,
+    reading: null,
   };
   root.classList.remove("no-code-comments");
   current = tab;
   const diffs = el("div", "pr-diffs");
-  const status = drawStatus(tab, () => showPullRequest(root, runId, entries, entry));
-  const content = el("div", "pr-body", drawDescription(shown), status, threads.prSlot, diffs);
+  const header = drawHeader(tab, entries, queued, (again) =>
+    showPullRequest(root, runId, entries, entry, again),
+  );
+  const description = el("div", "pr-desc-pane", drawBody(shown), threads.prSlot);
+  const content = el("div", "pr-body", description, diffs);
   const tree = el("ul", "file-list", ...treeItems(tab, buildTree(shown.files)));
   const files = el("nav", "pr-files", el("div", "side-label", "Files changed"), tree);
   const layout = el("div", "pr-layout", files, content, threads.panel);
-  root.replaceChildren(drawToolbar(tab, entries, layout), layout);
+  root.replaceChildren(header, drawTabs(tab, layout, entries), layout);
+  showTab(root, savedTab());
   if (!hasDiff || shown.mergeBase === null) {
     diffs.append(
       el("p", "empty", `The checkout of ${entry.repo} is gone, so its changes cannot be shown.`),
