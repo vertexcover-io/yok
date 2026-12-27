@@ -189,9 +189,10 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
 
 **A stage the user asks to skip.** When the user asks mid-run to skip a stage ("skip qa"), find
 the node whose `id` or `stage` matches the user's word in `workflow.yaml` in the run folder, and
-name it by the first of these that fits: a top-level node by its `id`; a node inside a loop by
-the loop's path, since the loop reads its own stages (`qa` is `qa-loop`); a node inside any other
-container by the container ids down to it, joined with dots (`prep.baseline`). Ask the user which
+name it by the first of these that fits: a top-level node by its `id`; a node inside a loop
+whose `until` reads that node's output by the loop's path (`qa` is `qa-loop`); a node inside any
+other container, or a loop node its `until` does not read, by the container ids down to it, joined
+with dots (`prep.baseline`). Ask the user which
 one they mean only when two nodes match. Run
 `yok orchestrate skip PATH --run NAME`, then carry on where you were: the `next` that reaches the
 stage ends it as skipped. When the command exits non-zero, show the user its error, which says

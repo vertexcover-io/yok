@@ -62,7 +62,7 @@ inputs:
 
 - the step, or one inside it, has `skippable: false`;
 - a later step reads its result without first checking <code v-pre>{{ nodes.review.status }}</code> in the same expression, or without a `??` fallback, as in <code v-pre>{{ nodes.review.output ?? null }}</code>;
-- a later stage needs a file only that step writes.
+- a later stage needs a file that step writes, even when another stage writes it too.
 
 ## Node types
 

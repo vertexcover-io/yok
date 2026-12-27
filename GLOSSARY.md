@@ -59,6 +59,12 @@ A node that repeats its child nodes until a condition holds or it hits its itera
 **Iteration**:
 One pass through a loop node's children.
 
+**Parallel node**:
+A node whose children all start at once; each child reads only the container's input, not its siblings.
+
+**Group node**:
+A node whose children run in order as one unit, so one `when` or one skip covers them all.
+
 **Switch node**:
 A node that picks one case of child nodes by the value of an expression.
 
@@ -72,7 +78,7 @@ A node that pauses the run for a set time.
 A node that still starts after an earlier node in its scope failed.
 
 **Skipped**:
-A node run the engine passed over, with the reason: its condition was false, a dependency was skipped, or no switch case matched.
+A node run the engine passed over, with the reason: its condition was false, no switch case matched, or the person asked for the skip (`yok run --skip`, `yok orchestrate skip`). A skip never spreads to the node below.
 
 **Interrupted**:
 A node run that a dead session left open, ended by `yok orchestrate resume`. The next `next` starts the node again under a new node run.

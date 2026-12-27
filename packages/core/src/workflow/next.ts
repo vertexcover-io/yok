@@ -263,15 +263,17 @@ const isSettled = (
   return !node.always && findBlockingFailure(nodes, nodeRuns) !== undefined;
 };
 
-// In a list, the node above has settled; a parallel's children wait for nothing.
+// In a list, every node above has settled, not only the one directly above: after a failure a
+// normal node counts as settled while an earlier always node may still run. A parallel's
+// children wait for nothing.
 const isReady = (
   node: PlanNode,
   nodes: readonly PlanNode[],
   nodeRuns: Readonly<Record<string, NodeRun>>,
   ordered: boolean,
 ): boolean => {
-  const above = ordered ? nodes[nodes.indexOf(node) - 1] : undefined;
-  return above === undefined || isSettled(above, nodes, nodeRuns);
+  if (!ordered) return true;
+  return nodes.slice(0, nodes.indexOf(node)).every((above) => isSettled(above, nodes, nodeRuns));
 };
 
 // Every node in the scope is settled, so the container around it can end.

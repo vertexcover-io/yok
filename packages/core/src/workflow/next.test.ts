@@ -2185,6 +2185,25 @@ nodes:${exec("s", "\n    input: {}")}${sideBySide(exec("a", "\n    input: {}") +
     expect(done.stop).toEqual({ kind: "finished", status: "failed" });
   });
 
+  test("SC10: after a fails, an always node waits for an earlier always node still running, even with a normal node between them", async () => {
+    const plan = await compilePlan(`name: t
+nodes:${exec("a", "\n    input: {}")}${exec("x", "\n    always: true\n    input: {}")}${exec("b", "\n    input: {}")}${exec("c", "\n    always: true\n    input: {}")}
+`);
+    const first = await advance(plan, start());
+    const error = { kind: "exit", message: "exited with code 1" };
+    const afterA = end(first.state, expectLeaf(first.stop).nodeRunId, "failed", { error });
+    const second = await advance(plan, afterA);
+    const x = expectLeaf(second.stop);
+    expect(x.node.id).toBe("x");
+
+    const waiting = await advance(plan, second.state);
+    expect(waitingOn(waiting.stop)).toEqual(["x"]);
+    expect(findRun(waiting.state, "c")).toBeUndefined();
+
+    const third = await advance(plan, end(second.state, x.nodeRunId, "completed", { output: {} }));
+    expect(expectLeaf(third.stop).node.id).toBe("c");
+  });
+
   test("SC11: on a run that cannot run nodes in parallel, b and c, side by side after the completed a, go out one per next", async () => {
     const plan = await compilePlan(`name: t
 nodes:${exec("a", "\n    input: {}")}${sideBySide(exec("b", "\n    input: {}") + exec("c", "\n    input: {}"))}

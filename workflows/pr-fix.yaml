@@ -38,7 +38,7 @@ nodes:
       baseBranch: "{{ nodes.pr-triage.output.pr.base }}"
       upstream: "{{ nodes.pr-triage.output.pr.branch }}"
 
-  # Always runs, so design can depend on it: with no conflict it finishes at once.
+  # Always runs; with no conflict it finishes at once.
   - id: resolve-conflicts
     type: agent
     stage: resolve-merge-conflict

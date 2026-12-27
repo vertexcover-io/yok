@@ -19,7 +19,7 @@ Building on 0022, where a skip never spreads, people want to skip one stage for 
 
 ## Decision Outcome
 
-Chosen: the checked skip list, because a refused skip costs one retry before anything runs, a skip that fails late wastes the run up to that stage, and reading every skipped output as null would hide real bugs in runs that skipped nothing. The check refuses an unknown path, a `skippable: false` stage, and a stage whose output a later expression reads without first checking `nodes.X.status` or falling back with `??`.
+Chosen: the checked skip list, because a refused skip costs one retry before anything runs, a skip that fails late wastes the run up to that stage, and reading every skipped output as null would hide real bugs in runs that skipped nothing. The check refuses an unknown path, a `skippable: false` stage, and a stage whose output a later expression reads without first checking `nodes.X.status` or falling back with `??`, and a stage that writes an artifact a later stage needs, even when another stage also writes it.
 
 ## Consequences
 
