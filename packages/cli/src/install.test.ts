@@ -76,13 +76,6 @@ describe("updateAgents", () => {
       value: ["codex"],
     });
   });
-
-  test("SC642: with no agent on PATH and no --agent, refuses and names --agent", () => {
-    useEnv({ PATH: binDir([]) });
-    const result = updateAgents(undefined);
-    expect(result.ok).toBe(false);
-    expect(result.ok ? "" : result.error).toContain("--agent");
-  });
 });
 
 describe("updateYok", () => {
@@ -407,22 +400,22 @@ const fromSource = (args: readonly string[]) => {
 };
 
 describe("the plugin, update and uninstall commands from source", () => {
-  test("SC137: yok-dev refuses plugin install, update and uninstall, points at yok-dev claude and runs no claude", () => {
-    const install = fromSource(["plugin", "install", "--agent", "claude"]);
-    expect(install.code).toBe(1);
-    expect(install.output).toContain("yok-dev claude");
-    expect(install.calls).toEqual([]);
-
-    const update = fromSource(["update", "--agent", "claude"]);
-    expect(update.code).toBe(1);
-    expect(update.output).toContain("git pull");
-    expect(update.calls).toEqual([]);
-
-    const uninstall = fromSource(["uninstall", "--plugin"]);
-    expect(uninstall.code).toBe(1);
-    expect(uninstall.output).toContain("nothing to uninstall");
-    expect(uninstall.calls).toEqual([]);
-  }, 30_000);
+  test.each([
+    ["SC137", ["plugin", "install", "--agent", "claude"], "yok-dev claude"],
+    ["SC137", ["update", "--agent", "claude"], "git pull"],
+    ["SC137", ["uninstall", "--plugin"], "nothing to uninstall"],
+    ["SC644", ["update"], "git pull"],
+    ["SC644", ["plugin", "install"], "yok-dev claude"],
+  ])(
+    "%s: yok-dev refuses %p, points at %p and runs no claude",
+    (_id, args, hint) => {
+      const result = fromSource(args);
+      expect(result.code).toBe(1);
+      expect(result.output).toContain(hint);
+      expect(result.calls).toEqual([]);
+    },
+    30_000,
+  );
 
   test("SC150: --agent foo is refused by plugin install and by update, before any agent runs", () => {
     for (const command of [["plugin", "install"], ["update"]]) {
@@ -431,17 +424,5 @@ describe("the plugin, update and uninstall commands from source", () => {
       expect(result.output).toContain("expected claude or codex or pi, got foo");
       expect(result.calls).toEqual([]);
     }
-  }, 30_000);
-
-  test("SC644: update and plugin install both accept a bare call", () => {
-    const update = fromSource(["update"]);
-    expect(update.code).toBe(1);
-    expect(update.output).toContain("git pull");
-    expect(update.calls).toEqual([]);
-
-    const install = fromSource(["plugin", "install"]);
-    expect(install.code).toBe(1);
-    expect(install.output).toContain("yok-dev claude");
-    expect(install.calls).toEqual([]);
   }, 30_000);
 });

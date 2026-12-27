@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -18,7 +18,17 @@ import { DoctorJsonSchema } from "@yok/core";
 import type { WorkflowRun } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { chromium } from "playwright";
-import { savedEvents, savedState, seedRuns } from "./test-runs.ts";
+import {
+  isLaunch,
+  makeEnv,
+  makeRepo,
+  readLines,
+  runCleanups,
+  savedEvents,
+  savedState,
+  seedRuns,
+  waitFor,
+} from "./test-runs.ts";
 
 const ENTRY = join(import.meta.dir, "index.ts");
 const TOOLS = ["git", "jq", "sh", "tmux"] as const;
@@ -226,6 +236,8 @@ beforeAll(() => {
   if (built.status !== 0) throw new Error(`compile failed: ${built.stderr}`);
 }, 120_000);
 
+afterEach(runCleanups);
+
 afterAll(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -244,6 +256,25 @@ describe("the compiled yok binary", () => {
       JSON.parse(runBinary(["doctor", "--json"], { cwd }).stdout),
     );
     expect(doctor.results.map((row) => row.name)).toContain("git");
+  }, 60_000);
+
+  test("loads no .env, so a repo's agent variables never reach the pane", async () => {
+    const repo = makeRepo();
+    const { env, fakeOut } = makeEnv();
+    writeFileSync(join(repo, ".env"), "ANTHROPIC_BASE_URL=http://app-gateway\n");
+
+    const result = spawnSync(BIN, ["run", "ok.yaml", "--prompt", "hi", "--no-open"], {
+      cwd: repo,
+      env,
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(0);
+    await waitFor(() => readLines(fakeOut).some(isLaunch));
+    const launched = readLines(fakeOut).find(isLaunch)?.env as Record<string, string>;
+
+    expect(launched.ANTHROPIC_BASE_URL).toBeUndefined();
+
+    spawnSync(BIN, ["server", "stop"], { cwd: repo, env });
   }, 60_000);
 
   test("never runs a preload from the project's bunfig.toml", () => {

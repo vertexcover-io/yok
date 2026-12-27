@@ -104,11 +104,8 @@ describe("checkServerUrl", () => {
 });
 
 describe("checkRemoteFlag", () => {
-  test("SC5005: ls with remote=true passes, needing no --project", () => {
-    expect(() => checkRemoteFlag(true, "ls")).not.toThrow();
-  });
-
   test.each([
+    ["ls", true],
     ["run", true],
     ["project add", true],
     ["trigger fire", true],
@@ -123,7 +120,7 @@ describe("checkRemoteFlag", () => {
     ["run", false],
     ["attach", false],
     ["server start", false],
-  ])("SC4024, SC7110: %s with remote=%p passes", (path, remote) => {
+  ])("SC4024, SC7110, SC5005: %s with remote=%p passes", (path, remote) => {
     expect(() => checkRemoteFlag(remote, path)).not.toThrow();
   });
 
@@ -153,27 +150,19 @@ describe("checkRemoteFlag", () => {
       true,
       "yok server restart works only on the server's machine: run it there, without --remote",
     ],
-  ])("SC4025: %s with remote=%p is refused with its own line", (path, remote, message) => {
-    expect(() => checkRemoteFlag(remote, path)).toThrow(message);
-  });
-
-  test("SC601: yok rm with --remote is refused, as it works only on this machine", () => {
-    expect(() => checkRemoteFlag(true, "rm")).toThrow(
-      "yok rm works only on this machine: run it as yok rm, without --remote",
-    );
-  });
-
-  test("SC18: yok init with --remote is refused, as it works only on this machine", () => {
-    expect(() => checkRemoteFlag(true, "init")).toThrow(
-      "yok init works only on this machine: run it as yok init, without --remote",
-    );
-  });
-
-  test("SC701: yok import-files with --remote is refused before anything is read, as it opens this machine's yok.db", () => {
-    expect(() => checkRemoteFlag(true, "import-files")).toThrow(
+    ["rm", true, "yok rm works only on this machine: run it as yok rm, without --remote"],
+    ["init", true, "yok init works only on this machine: run it as yok init, without --remote"],
+    [
+      "import-files",
+      true,
       "yok import-files works only on this machine: run it as yok import-files, without --remote",
-    );
-  });
+    ],
+  ])(
+    "SC4025, SC601, SC18, SC701: %s with remote=%p is refused with its own line",
+    (path, remote, message) => {
+      expect(() => checkRemoteFlag(remote, path)).toThrow(message);
+    },
+  );
 });
 
 const homes: string[] = [];
