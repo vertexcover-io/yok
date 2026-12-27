@@ -1,7 +1,8 @@
 // Banner and menu cases adapted from claude-auto-retry test/time-parser.test.js and
 // test/patterns.test.js (https://github.com/cheapestinference/claude-auto-retry, commit cb99967f, MIT).
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { ResetWait } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import { limitMenuKeys, readResetWait } from "./claude-limit.ts";
 
 const MINUTE = 60_000;
@@ -68,6 +69,30 @@ describe("readResetWait", () => {
   });
 });
 
+describe("the margin added past the reset", () => {
+  const now = new Date("2026-10-01T13:00:00Z");
+  afterEach(() => mock.restore());
+
+  // The e2e usage-limit test sets YOK_LIMIT_MARGIN_MS so its helper need not wait a minute.
+  test.each<[string, string | undefined, number]>([
+    ["a minute when YOK_LIMIT_MARGIN_MS is unset", undefined, MINUTE],
+    ["YOK_LIMIT_MARGIN_MS when it is set", "1000", 1000],
+  ])("is %s", (_, margin, expected) => {
+    spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      YOK_LIMIT_MARGIN_MS: margin,
+    });
+    const screen = "● You've hit your limit · resets 4pm (UTC)";
+    expect([
+      readResetWait({ message: "try again in 5 minutes", screen: "", now }),
+      readResetWait({ message: "", screen, now }),
+    ]).toEqual([
+      { ms: 5 * MINUTE + expected, from: "message" },
+      { ms: 3 * HOUR + expected, from: "screen" },
+    ]);
+  });
+});
+
 describe("limitMenuKeys", () => {
   const FOOTER = "Enter to confirm · Esc to cancel";
   const menu = (lines: readonly string[]) =>
@@ -91,20 +116,24 @@ describe("limitMenuKeys", () => {
     expect(limitMenuKeys(menu(lines))).toEqual(keys);
   });
 
-  test("a live menu without Stop and wait in its options gets null, so Enter never confirms a guess", () => {
-    expect(limitMenuKeys(menu(["❯ 1. Upgrade your plan", "  2. Ask your admin"]))).toBeNull();
+  const DIALOG = "Do you want to run this command?\n❯ 1. Yes\n  2. No";
+  test.each([
+    [
+      "a live menu without Stop and wait in its options, so Enter never confirms a guess",
+      menu(["❯ 1. Upgrade your plan", "  2. Ask your admin"]),
+    ],
+    [
+      "a menu quoted with its cursor above a live permission dialog",
+      `${menu([UPGRADE, `❯${WAIT.slice(1)}`])}\n● Bash(ls)\n${DIALOG}`,
+    ],
+  ])("%s gets null", (_, screen) => {
+    expect(limitMenuKeys(screen)).toBeNull();
   });
 
   test("with an old menu quoted above the live one, the keys follow the live menu at the bottom", () => {
     const old = menu([UPGRADE, `❯${WAIT.slice(1)}`]);
     const live = menu([`❯${UPGRADE.slice(1)}`, WAIT]);
     expect(limitMenuKeys(`${old}\n● Later output\n${live}`)).toEqual(["Down", "Enter"]);
-  });
-
-  test("a menu quoted with its cursor, above a live permission dialog, gets null", () => {
-    const quoted = menu([UPGRADE, `❯${WAIT.slice(1)}`]);
-    const dialog = "Do you want to run this command?\n❯ 1. Yes\n  2. No";
-    expect(limitMenuKeys(`${quoted}\n● Bash(ls)\n${dialog}`)).toBeNull();
   });
 
   test.each([

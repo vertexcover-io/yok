@@ -13,9 +13,20 @@ const report = "artifacts/test-review.md";
 
 describe("ReviewRegressionTestsOutputSchema", () => {
   test.each([
-    { verdict: "APPROVED", findings: [] },
-    { verdict: "CHANGES_REQUESTED", findings: [finding] },
-  ])("SC8: $verdict with matching findings parses", (output) => {
+    ["APPROVED with no findings", { verdict: "APPROVED", findings: [] }],
+    [
+      "CHANGES_REQUESTED with a test finding",
+      { verdict: "CHANGES_REQUESTED", findings: [finding] },
+    ],
+    [
+      "CHANGES_REQUESTED with a plan finding",
+      { verdict: "CHANGES_REQUESTED", findings: [{ ...finding, id: "plan-2" }] },
+    ],
+    [
+      "CHANGES_REQUESTED with a product finding",
+      { verdict: "CHANGES_REQUESTED", findings: [{ ...finding, id: "product-3" }] },
+    ],
+  ])("SC8: %s parses", (_, output) => {
     expect(ReviewRegressionTestsOutputSchema.safeParse({ ...output, report }).success).toBe(true);
   });
 
@@ -26,12 +37,6 @@ describe("ReviewRegressionTestsOutputSchema", () => {
     const result = ReviewRegressionTestsOutputSchema.safeParse({ ...output, report });
 
     expect(result.error?.issues.map((issue) => issue.path)).toEqual([["verdict"]]);
-  });
-
-  test.each(["plan-2", "product-3"])("SC8: a %s finding parses", (id) => {
-    const output = { verdict: "CHANGES_REQUESTED", report, findings: [{ ...finding, id }] };
-
-    expect(ReviewRegressionTestsOutputSchema.safeParse(output).success).toBe(true);
   });
 
   test("SC8: a finding id without its test, plan or product label is rejected", () => {

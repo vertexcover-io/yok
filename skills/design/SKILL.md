@@ -206,7 +206,9 @@ NODE_RUN_ID is the id in the stage's `done` command, and end the turn with one l
 with the Approve button in the viewer, or type approve here. While you wait, comments arrive as
 `[review]` messages: reply to each, apply what they change, and end the turn again. An `approve`
 entry in a `[review]` message, or the user typing approve, is the approval; reply to that
-comment as `answered`. Outside a run, ask with `AskUserQuestion`: header `Approve?`, options
+comment as `answered`. When the user typed approve, first run
+`yok orchestrate approve NODE_RUN_ID --run RUN --file artifacts/design.md`, so the run stops showing as
+waiting for it. Outside a run, ask with `AskUserQuestion`: header `Approve?`, options
 `Approve the design (Recommended)` and `Revise`.
 
 If `await-approval` says the design was approved automatically, go to step 8 (Finish).

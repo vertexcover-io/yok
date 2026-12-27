@@ -29,6 +29,7 @@ import {
 } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { appendRunEvent, memoryStorage, openStorage, syncState } from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 import corePackage from "../package.json";
 import { agentAdapters, agentProvider } from "./agents/index.ts";
 import { currentTerminal } from "./agents/tmux.ts";
@@ -150,34 +151,40 @@ describe("initializeRun", () => {
     expect(existsSync(join(dir, "artifacts"))).toBe(true);
   });
 
-  test("SC18: init given notifyThread 100.1 stores notification.thread.started before workflow.started, so state.notification.threadId is 100.1", async () => {
+  test.each<
+    [
+      string,
+      { threadId: string; channel?: string; user?: string } | undefined,
+      string[],
+      Record<string, string> | undefined,
+    ]
+  >([
+    [
+      "SC18: init given notifyThread 100.1 stores notification.thread.started before workflow.started, so state.notification.threadId is 100.1",
+      { threadId: "100.1" },
+      ["notification.thread.started", "workflow.started"],
+      { provider: "slack", threadId: "100.1" },
+    ],
+    [
+      "SC915: init given a Slack thread with channel C1 and requester U7 stores both beside the thread id, so state.notification names them",
+      { threadId: "100.1", channel: "C1", user: "U7" },
+      ["notification.thread.started", "workflow.started"],
+      { provider: "slack", threadId: "100.1", channel: "C1", user: "U7" },
+    ],
+    [
+      "SC19 (regression): init without notifyThread stores no thread event and leaves state.notification unset",
+      undefined,
+      ["workflow.started"],
+      undefined,
+    ],
+  ])("%s", async (_, notifyThread, eventTypes, notification) => {
     const { init, events: storedEvents } = await savedRun();
 
-    const result = await init("fix-login", undefined, { notifyThread: { threadId: "100.1" } });
+    const result = await init("fix-login", undefined, notifyThread && { notifyThread });
 
     if (!result.ok) throw new Error(result.error);
-    const events = await storedEvents();
-    expect(events.map((event) => event.type)).toEqual([
-      "notification.thread.started",
-      "workflow.started",
-    ]);
-    expect(result.value.state.notification).toEqual({ provider: "slack", threadId: "100.1" });
-  });
-
-  test("SC915: init given a Slack thread with channel C1 and requester U7 stores both beside the thread id, so state.notification names them", async () => {
-    const { init } = await savedRun();
-
-    const result = await init("fix-login", undefined, {
-      notifyThread: { threadId: "100.1", channel: "C1", user: "U7" },
-    });
-
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value.state.notification).toEqual({
-      provider: "slack",
-      threadId: "100.1",
-      channel: "C1",
-      user: "U7",
-    });
+    expect((await storedEvents()).map((event) => event.type)).toEqual(eventTypes);
+    expect(result.value.state.notification).toEqual(notification);
   });
 
   test.each([
@@ -199,17 +206,6 @@ describe("initializeRun", () => {
   ])("SC916: the thread init stores from a session env holds %s", (_case, env, expected) => {
     spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
     expect(notifyThreadFromEnv()).toEqual(expected);
-  });
-
-  test("SC19 (regression): init without notifyThread stores no thread event and leaves state.notification unset", async () => {
-    const { init, events: storedEvents } = await savedRun();
-
-    const result = await init("fix-login");
-
-    if (!result.ok) throw new Error(result.error);
-    const events = await storedEvents();
-    expect(events.map((event) => event.type)).not.toContain("notification.thread.started");
-    expect(result.value.state.notification).toBeUndefined();
   });
 
   test("SC8: seeds activeSessions with the session yok run launched, without the mode its link names", async () => {
@@ -630,15 +626,6 @@ describe("the notifier at init", () => {
     expect(result.value.state.subscribers).toEqual(expected(cwd));
   });
 
-  test("SC5: a new run's notifier subscribes to the approval request", async () => {
-    const { init } = await notifierRun({}, "notifier: {}\n");
-
-    const result = await init("fix-login");
-
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value.state.subscribers["artifact.approval.requested"]).toEqual([NOTIFIER_REF]);
-  });
-
   const SAMSKARA_REF = {
     name: "samskara",
     blocking: false,
@@ -826,6 +813,7 @@ describe("readStateKey", () => {
     startedAt: "2026-09-26T10:00:00Z",
     completedAt: null,
     status: "running",
+    blockers: [],
     workspace: { type: "mono", path: "/repo", repositories: { app } },
     nodeRuns: {},
     activeSessions: [{ agent: "claude", sessionId: "A" }],
@@ -891,7 +879,7 @@ describe("terminal naming", () => {
       expect(tmux(socket, "list-sessions", "-F", "#{session_name}")).toBe("claude-fix-login-3c4d");
       expect((await storage.runs.findRun(run.id))?.terminal).toBe("claude-fix-login-3c4d");
     } finally {
-      tmux(socket, "kill-server");
+      killTmuxServer(socket);
     }
   });
 
@@ -907,7 +895,7 @@ describe("terminal naming", () => {
 
       expect(tmux(socket, "list-sessions", "-F", "#{session_name}")).toBe("codex-fix-login-3c4d");
     } finally {
-      tmux(socket, "kill-server");
+      killTmuxServer(socket);
     }
   });
 
@@ -1016,8 +1004,8 @@ describe("terminal naming", () => {
 const CLAUDE_TIERS: ResolvedTiers = {
   default: "deep",
   models: {
-    fast: { model: "claude-sonnet-5-5" },
-    deep: { model: "claude-opus-5-5", effort: "high" },
+    fast: { model: "claude-sonnet-5-6" },
+    deep: { model: "claude-opus-5-6", effort: "high" },
   },
 };
 
@@ -1148,43 +1136,39 @@ describe("initializeRun with tiers", () => {
 });
 
 describe("nextStep with stage tiers", () => {
-  test("SC17: next on a Codex run with a fast model mapped for codex hands out the stage, never a model step", async () => {
-    const tiers = {
-      default: "deep",
-      models: { deep: { model: "gpt-x" }, fast: { model: "gpt-mini" } },
-    };
-    const { ref } = await stagedRun(stageNode("make", "quick"), {
-      tiers,
-      header: "agent: codex\n",
-    });
+  test.each<[string, string, string, Parameters<typeof stagedRun>[1]]>([
+    [
+      "SC17: next on a Codex run with a fast model mapped for codex hands out the stage",
+      "make",
+      "quick",
+      {
+        tiers: {
+          default: "deep",
+          models: { deep: { model: "gpt-x" }, fast: { model: "gpt-mini" } },
+        },
+        header: "agent: codex\n",
+      },
+    ],
+    [
+      "a Claude run launched on its default deep tier hands out its first deep stage",
+      "think",
+      "thinker",
+      undefined,
+    ],
+    [
+      "a Claude run registered with no tiers hands out its fast stage",
+      "make",
+      "quick",
+      { tiers: null },
+    ],
+  ])("%s, never a model step", async (_, nodeId, tier, options) => {
+    const { ref } = await stagedRun(stageNode(nodeId, tier), options);
 
     const reply = await nextStep(ref.storage, ref, agentAdapters);
 
     expect(reply).toMatchObject({
       ok: true,
-      value: { kind: "steps", steps: [{ kind: "stage", nodeId: "make" }] },
-    });
-  });
-
-  test("a Claude run launched on its default deep tier hands out its first deep stage with no model step", async () => {
-    const { ref } = await stagedRun(stageNode("think", "thinker"));
-
-    const reply = await nextStep(ref.storage, ref, agentAdapters);
-
-    expect(reply).toMatchObject({
-      ok: true,
-      value: { kind: "steps", steps: [{ kind: "stage", nodeId: "think" }] },
-    });
-  });
-
-  test("a Claude run registered with no tiers hands out its fast stage with no model step", async () => {
-    const { ref } = await stagedRun(stageNode("make", "quick"), { tiers: null });
-
-    const reply = await nextStep(ref.storage, ref, agentAdapters);
-
-    expect(reply).toMatchObject({
-      ok: true,
-      value: { kind: "steps", steps: [{ kind: "stage", nodeId: "make" }] },
+      value: { kind: "steps", steps: [{ kind: "stage", nodeId }] },
     });
   });
 

@@ -1,12 +1,18 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, test } from "node:test"
+import { after, describe, test } from "node:test"
 import { PLATFORMS, writeNpmPackages } from "./npm-packages.ts"
 
-const temp = (prefix: string): string => mkdtempSync(join(tmpdir(), prefix))
+const made: string[] = []
+const temp = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  made.push(dir)
+  return dir
+}
+after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })))
 
 const readJson = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, "utf8"))
 
@@ -44,26 +50,19 @@ describe("writeNpmPackages", () => {
   })
 
   // npm trusted publishing rejects a package whose repository does not match the publishing repo.
-  test("names the GitHub repo in every package, so trusted publishing accepts it", () => {
-    const out = temp("yok-npm-")
-    writeNpmPackages(fakeDist(), "1.2.3", out)
+  for (const [field, expected, reason] of [
+    ["repository", { type: "git", url: "git+https://github.com/vertexcover-io/yok.git" }, "names the GitHub repo, so trusted publishing accepts it"],
+    ["license", "MIT", "declares the MIT license"],
+  ] as const) {
+    test(`${reason} in every package`, () => {
+      const out = temp("yok-npm-")
+      writeNpmPackages(fakeDist(), "1.2.3", out)
 
-    for (const name of [...PLATFORMS.map((p) => `yok-${p}`), "yok"]) {
-      assert.deepEqual(readJson(join(out, name, "package.json")).repository, {
-        type: "git",
-        url: "git+https://github.com/vertexcover-io/yok.git",
-      })
-    }
-  })
-
-  test("declares the MIT license in every package", () => {
-    const out = temp("yok-npm-")
-    writeNpmPackages(fakeDist(), "1.2.3", out)
-
-    for (const name of [...PLATFORMS.map((p) => `yok-${p}`), "yok"]) {
-      assert.equal(readJson(join(out, name, "package.json")).license, "MIT")
-    }
-  })
+      for (const name of [...PLATFORMS.map((p) => `yok-${p}`), "yok"]) {
+        assert.deepEqual(readJson(join(out, name, "package.json"))[field], expected, name)
+      }
+    })
+  }
 
   test("ships the repo's README with yok, its relative links and pictures pointing at the release on GitHub", () => {
     const out = temp("yok-npm-")
@@ -106,22 +105,16 @@ describe("the launcher", () => {
     })
   }
 
-  test("runs this platform's binary with the same arguments", () => {
-    const result = installed("0")
-    assert.equal(result.stdout, `${process.platform}-${process.arch} run --flag\n`)
-    assert.equal(result.status, 0)
-  })
-
-  test("exits with the binary's exit code", () => {
-    assert.equal(installed("3").status, 3)
-  })
-
-  test("SC4016: yok-remote runs this platform's binary with --remote in front, and passes its exit code through", () => {
-    const result = installed("0", "yok-remote.js")
-    assert.equal(result.stdout, `${process.platform}-${process.arch} --remote run --flag\n`)
-    assert.equal(result.status, 0)
-    assert.equal(installed("3", "yok-remote.js").status, 3)
-  })
+  for (const [id, bin, prefix] of [
+    ["", "yok.js", ""],
+    ["SC4016: ", "yok-remote.js", "--remote "],
+  ] as const) {
+    test(`${id}${bin} runs this platform's binary with ${prefix ? "--remote in front of" : "the same"} arguments, and passes its exit code through`, () => {
+      assert.equal(installed("0", bin).stdout, `${process.platform}-${process.arch} ${prefix}run --flag\n`)
+      assert.equal(installed("0", bin).status, 0)
+      assert.equal(installed("3", bin).status, 3)
+    })
+  }
 
   test("names the missing package when npm skipped this platform's binary", () => {
     const out = temp("yok-npm-")

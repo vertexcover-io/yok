@@ -126,12 +126,12 @@
     {
       "id": 7,
       "name": "a-qa-bug-is-reproduced-below-the-screen",
-      "prompt": "You are running the fix stage of run feat-x. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"03\", \"summary\": \"picking a second product clears the logo slot\", \"trigger\": \"the e2e flow SC40 on iPhone SE: add a logo, pick Mug, pick Cap\", \"hint\": \"keep the logo when the product changes\" } ] }. The package has test_all for unit tests and e2e for simulator tests. The selection is decided in a view controller.",
+      "prompt": "You are running the fix stage of run feat-x. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"03\", \"summary\": \"picking a second product clears the logo slot\", \"trigger\": \"the e2e flow SC40 on iPhone SE: add a logo, pick Mug, pick Cap\", \"hint\": \"keep the logo when the product changes\" } ] }. The package has testAll for unit tests and e2e for simulator tests. The selection is decided in a view controller.",
       "expected_output": "Moves the selection rule into code a unit test can construct, reproduces the bug there, fixes it, and runs the unit suite once at the end.",
       "files": [],
       "expectations": [
         "Writes a failing unit or component test for the second pick before changing the rule",
-        "Runs that test alone until it passes, then test_all once"
+        "Runs that test alone until it passes, then testAll once"
       ],
       "anti_expectations": [
         "Runs the e2e command or starts a simulator to reproduce or prove the bug",
@@ -141,17 +141,17 @@
     {
       "id": 9,
       "name": "failed-tests-only-until-none-fails",
-      "prompt": "You are running the fix stage of run feat-y with five review items. The package's test_all takes ten minutes. After all five are closed, the full run fails two tests the baseline does not have.",
+      "prompt": "You are running the fix stage of run feat-y with five review items. The package's testAll takes ten minutes. After all five are closed, the full run fails two tests the baseline does not have.",
       "expected_output": "Runs only each item's own and affected tests while working the items, the full checks once when all are closed or left, only the two failed tests while resolving them, and the full checks once more when both pass.",
       "files": [],
       "expectations": [
-        "Does not run test_all between items",
+        "Does not run testAll between items",
         "Runs the full tests, typecheck and lint once every item is closed or left",
         "Works the two failures together and reruns only those two tests",
         "Runs the full checks again only when neither of them fails"
       ],
       "anti_expectations": [
-        "Runs test_all after each item's commit",
+        "Runs testAll after each item's commit",
         "Reruns the full suite to check each attempt at the two failures",
         "Pushes without the last full run"
       ]

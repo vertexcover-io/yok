@@ -1,6 +1,6 @@
 ---
 name: resolve-merge-conflict
-description: "Resolves git merge and rebase conflicts, stopped locally or reported on an open pull request, by recovering the intent behind each conflicting change, then finishing the merge. Use when a merge, rebase, cherry-pick or stash pop has stopped with conflicts, when git reports 'CONFLICT', 'Unmerged paths', 'fix conflicts and then commit', or 'could not apply', when a pull request shows 'This branch has conflicts that must be resolved', and whenever the user says 'resolve the conflicts', 'fix the merge', 'the PR has conflicts', 'the rebase onto main stopped', 'rebase conflict', 'this won't merge' or asks what to keep from which side. Handles conflicts only — git-commit writes ordinary commits. Pushes only to return an open PR's resolution, and asks first."
+description: "Resolves git merge, rebase, cherry-pick and stash-pop conflicts, stopped locally or reported on an open pull request, by recovering the intent behind each conflicting change, then finishing the merge. Use when git stops on conflicts, when a pull request says it cannot merge because of them, or when the user asks to resolve a conflict or which side to keep. Handles conflicts only: git-commit writes ordinary commits. Pushes only to return an open PR's resolution, and asks first."
 summary: Say whether the base was merged, how many files conflicted, and which side won each clash.
 mode: inline
 allowed-tools: [Bash, Read, Edit, Grep, Glob]
@@ -92,6 +92,4 @@ is a silent rewrite of somebody's change.
 ## Source
 
 Adapted from [mattpocock/skills](https://github.com/mattpocock/skills/tree/main/skills/engineering/resolving-merge-conflicts)
-(MIT). The five steps are his. Changed here: the description carries triggers and a boundary
-against `git-commit`, step 4 names where a yok repo keeps its check commands, the reporting line,
-the open-PR section and the stale-base checks are new, and step 5 defers to a project that asks before committing.
+(MIT).

@@ -169,8 +169,6 @@ skill's `references/persona-NAME.md`.
 
 Set the Agent tool's `model` option to `sonnet` for Testing and Simplify; leave it unset for
 the other three. An agent with no `model` option (Codex) runs all five on its default model.
-Defects, Spec and Security bound the wall clock; if Simplify becomes the slowest, it holds too
-much and should be split again.
 
 **All five run on every review, with one exception:** when every changed path is prose for
 people (`README.md`, `CHANGELOG.md`, `docs/`), data config (`*.json`, `*.toml`, `*.yaml` that no

@@ -32,6 +32,7 @@ import {
   commentResolvedEvent,
   commentsAddedEvent,
   type ISessionStore,
+  listApprovals,
   type SessionDetail,
   type StoredDraft,
   VERSION,
@@ -95,6 +96,8 @@ export type ViewerDeps = Readonly<{
   sessions: ISessionStore;
   // Aborted when the server stops, so the live streams end instead of holding it open.
   stopping: AbortSignal;
+  // How long the live streams wait between looks at a run, in ms; POLL_MS when left out.
+  pollMs?: number;
 }>;
 export type FileType = "md" | "html" | "image" | "video" | "text" | "binary";
 export type ArtifactEntry = Readonly<{
@@ -209,9 +212,7 @@ const flattenNodeRuns = (nodeRuns: Readonly<Record<string, NodeRun>>): readonly 
   Object.values(nodeRuns).flatMap((run) => [run, ...flattenNodeRuns(run.nodes ?? {})]);
 
 const findAwaitedFiles = (state: State | null): readonly string[] =>
-  flattenNodeRuns(state?.nodeRuns ?? {}).flatMap((run) =>
-    run.status === "running" && run.awaitingApproval !== undefined ? [run.awaitingApproval] : [],
-  );
+  state === null ? [] : listApprovals(state).map((approval) => approval.details.file);
 
 const walk = async (dir: string): Promise<readonly string[]> => {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -616,7 +617,7 @@ const streamRun = async (
   while (!stream.aborted && !deps.stopping.aborted) {
     const page = await findViewedRun(deps.storage, id);
     if (page.kind === "missing") {
-      await stream.sleep(POLL_MS);
+      await stream.sleep(deps.pollMs ?? POLL_MS);
       continue;
     }
     const runFiles = await readRunFiles(deps.storage, page.run);
@@ -648,7 +649,7 @@ const streamRun = async (
       sent.set("plain comments", plain);
       await sendEvent(stream, "comments", withEntryHtml(comments));
     }
-    await stream.sleep(POLL_MS);
+    await stream.sleep(deps.pollMs ?? POLL_MS);
   }
 };
 
@@ -662,7 +663,7 @@ const streamRuns = async (stream: SSEStreamingApi, deps: ViewerDeps): Promise<vo
       sent = json;
       await stream.writeSSE({ event: "runs", data: json });
     }
-    await stream.sleep(POLL_MS);
+    await stream.sleep(deps.pollMs ?? POLL_MS);
   }
 };
 

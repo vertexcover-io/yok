@@ -105,9 +105,13 @@ const envArgs = (env: Readonly<Record<string, string>>): string[] =>
   Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
 
 // tmux gives a new pane the PATH of the client that asked for it, over -e PATH, so a PATH the
-// spec sets is applied by env in front of the program.
-const paneArgv = (spec: Pick<TerminalSpec, "argv" | "env">): readonly string[] =>
-  spec.env.PATH === undefined ? spec.argv : ["env", `PATH=${spec.env.PATH}`, ...spec.argv];
+// spec sets is applied by env in front of the program. A lone argument reaches tmux as a shell
+// command line, which splits a path with a space, so it is quoted.
+const paneArgv = (spec: Pick<TerminalSpec, "argv" | "env">): readonly string[] => {
+  if (spec.env.PATH !== undefined) return ["env", `PATH=${spec.env.PATH}`, ...spec.argv];
+  const [only, ...rest] = spec.argv;
+  return only !== undefined && rest.length === 0 ? [shellQuote(only)] : spec.argv;
+};
 
 // `expected` marks a call whose failure is an ordinary answer, such as "no server yet" from
 // list-sessions, so it is not logged as an error.

@@ -11,4 +11,4 @@ Test suites call Playwright's library directly: each test opens its own browser 
 **Occurrences:**
 - 2026-11-17 · the runs page's SC41 failed only after the viewer suite ran, because that suite's `afterAll` closed the shared agent-browser browser and SC41's cleanup then couldn't close the last tab
 
-**Stale when:** `playwright` is removed from the root package.json devDependencies, or `packages/server/src/viewer.e2e.test.ts` stops being the browser test suite.
+**Stale when:** `playwright` is removed from the root package.json devDependencies, or the viewer's browser tests (the `packages/server/src/*.e2e.test.ts` files that call `openBrowser()` from `test-browser.ts`) stop being the browser test suite.

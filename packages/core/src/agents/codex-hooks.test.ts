@@ -12,6 +12,7 @@ import { initializeRun, nextStep } from "../runs.ts";
 import { claudeAdapter } from "./claude-hooks.ts";
 import { codexAdapter, readCodexTranscript } from "./codex-hooks.ts";
 import { agentAdapters } from "./index.ts";
+import { piAdapter } from "./pi-hooks.ts";
 
 beforeEach(() => {
   spyOn(sdkInternal, "processEnv").mockReturnValue({
@@ -35,7 +36,10 @@ const NO_SWITCHES = new Set<never>();
 
 // Run feat-x of a one-agent-node workflow in a fresh git repo, owned by AGENT's session s1, saved
 // with POLICIES, and with its node `ask` open.
-const openAgentRun = async (policies?: SavedPolicies, agent: "codex" | "claude" = "codex") => {
+const openAgentRun = async (
+  policies?: SavedPolicies,
+  agent: "codex" | "claude" | "pi" = "codex",
+) => {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "codex-run-")));
   const git = (...args: string[]) => execFileSync("git", args, { cwd });
   git("init", "-q", "-b", "main");
@@ -121,9 +125,16 @@ describe("an agent that keeps stopping with its node open", () => {
     session_id: "s1",
     last_assistant_message: "Which database should this use?",
   });
+  const piStop = JSON.stringify({
+    session_id: "s1",
+    transcript: [{ kind: "prompt", text: "go" }],
+    waiting_on_background: false,
+    last_assistant_message: "Which database should this use?",
+  });
   test.each([
     ["codex", codexAdapter, stop],
     ["claude", claudeAdapter, claudeStop],
+    ["pi", piAdapter, piStop],
   ] as const)(
     "SC525: with interaction off, a %s agent's first stop is sent back with the policy's message, the second with next, and the node fails as needs-input with the agent's question",
     async (agent, adapter, stdin) => {

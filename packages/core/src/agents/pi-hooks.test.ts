@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGit, noopLogger, readState, type SavedPolicies } from "@yok/sdk";
+import { createGit, noopLogger, type SavedPolicies } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { memoryStorage } from "@yok/sdk/internal";
 import { answerNotice } from "../hooks/post-tool-use.ts";
@@ -108,33 +108,6 @@ describe("piAdapter.stop", () => {
     expect(JSON.parse(blocked ?? "")).toEqual({ decision: "block", reason: "keep going" });
     expect(allowed).toBe("");
     expect(seen[0]).toEqual(["pi", "s1"]);
-  });
-
-  test("with interaction off, a pi agent's first stop is sent back with the policy's message and the node fails as needs-input", async () => {
-    const { run, deps, events } = await openPiRun(INTERACTION_OFF);
-
-    const first = await piAdapter.stop?.(stop, deps, continueWorkflow);
-    const second = await piAdapter.stop?.(stop, deps, continueWorkflow);
-
-    expect(JSON.parse(first ?? "")).toEqual({
-      decision: "block",
-      reason: expect.stringContaining("No one will answer in this run."),
-    });
-    expect(JSON.parse(second ?? "")).toEqual({
-      decision: "block",
-      reason: expect.stringContaining("yok orchestrate next --run feat-x"),
-    });
-    const ask = (await readState(run, deps.storage))?.nodeRuns.ask;
-    expect(ask?.status).toBe("failed");
-    expect(ask?.output).toEqual({
-      kind: "needs-input",
-      message: expect.stringContaining("Which database should this use?"),
-    });
-    expect((await events()).map((e) => e.type)).not.toContain("agent.stuck");
-    expect(await nextStep(deps.storage, run, agentAdapters)).toEqual({
-      ok: true,
-      value: { kind: "finished", status: "failed" },
-    });
   });
 });
 

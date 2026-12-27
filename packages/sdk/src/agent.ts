@@ -112,7 +112,8 @@ export type AgentResult<T = string> =
 
 export interface IAgentProvider {
   readonly type: AgentType;
-  // what goes before a skill's name to invoke it in a message: "/" for Claude, "$" for Codex
+  // what goes before a yok skill's name to invoke it in a message: "/yok:" for Claude, "$yok:" for
+  // Codex
   readonly skillPrefix: string;
   readonly checks: readonly Check[];
   // interactive sessions never return a result

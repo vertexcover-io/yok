@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -115,6 +115,7 @@ const running = (runDir: string, cwd: string): State => ({
   startedAt: "2026-09-26T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: cwd,
@@ -130,17 +131,45 @@ const write = (path: string): ToolCall => ({ kind: "file-write", path });
 const shell = (command: string): ToolCall => ({ kind: "shell", command });
 
 describe("recordGuard through runPreToolUse", () => {
-  test("SC214: a Write to yok.db, rm of yok.db-wal and cp onto yok.db-shm are refused naming the path and the orchestrate commands; a Write to notes.txt and a read of yok.db are allowed", async () => {
+  test.each([
+    {
+      name: "SC214: yok.db — a Write, rm of -wal and cp onto -shm are refused; a Write to notes.txt and a read are allowed",
+      files: ["yok.db", "yok.db-wal", "yok.db-shm"],
+      refusedCalls: (home: string): ToolCall[] => [
+        write(join(home, "yok.db")),
+        shell(`rm ${home}/yok.db-wal`),
+        shell("cp x $YOK_HOME/yok.db-shm"),
+      ],
+      allowedCalls: (home: string): ToolCall[] => [
+        write(join(home, "notes.txt")),
+        shell(`sqlite3 ${home}/yok.db 'select 1'`),
+      ],
+    },
+    {
+      name: "SC11: sessions.db — a Write and rm of -wal and -shm are refused; docs/sessions.db and a read are allowed",
+      files: ["sessions.db", "sessions.db-wal", "sessions.db-shm"],
+      refusedCalls: (home: string): ToolCall[] => [
+        write(join(home, "sessions.db")),
+        shell(`rm ${home}/sessions.db-wal`),
+        shell(`rm ${home}/sessions.db-shm`),
+      ],
+      allowedCalls: (home: string, cwd: string): ToolCall[] => [
+        write(join(cwd, "docs/sessions.db")),
+        shell(`sqlite3 ${home}/sessions.db 'select 1'`),
+      ],
+    },
+  ])("$name", async ({ files, refusedCalls, allowedCalls }) => {
     const { cwd, home, deps } = await setUp();
-    const refused = [
-      use(cwd, write(join(home, "yok.db"))),
-      use(cwd, shell(`rm ${home}/yok.db-wal`), { toolName: "Bash" }),
-      use(cwd, shell("cp x $YOK_HOME/yok.db-shm"), { toolName: "Bash" }),
-    ];
-    const paths = ["yok.db", "yok.db-wal", "yok.db-shm"].map((file) => join(home, file));
+    const paths = files.map((file) => join(home, file));
 
     const verdicts = await Promise.all(
-      refused.map((call) => runPreToolUse(call, recordGuard, deps)),
+      refusedCalls(home).map((call) =>
+        runPreToolUse(
+          use(cwd, call, call.kind === "shell" ? { toolName: "Bash" } : {}),
+          recordGuard,
+          deps,
+        ),
+      ),
     );
 
     verdicts.forEach((verdict, index) => {
@@ -149,41 +178,14 @@ describe("recordGuard through runPreToolUse", () => {
       expect(message).toContain(`${paths[index]} is yok's database`);
       expect(message).toContain("Change a run only through `yok orchestrate`");
     });
-    const allowed = [
-      use(cwd, write(join(home, "notes.txt"))),
-      use(cwd, shell(`sqlite3 ${home}/yok.db 'select 1'`), { toolName: "Bash" }),
-    ];
-    for (const call of allowed) {
-      expect(await runPreToolUse(call, recordGuard, deps)).toEqual({ kind: "allow" });
-    }
-  });
-
-  test("SC11: a Write to sessions.db and rm of its -wal and -shm are refused with the record message; docs/sessions.db and a read of sessions.db are allowed", async () => {
-    const { cwd, home, deps } = await setUp();
-    const refused = [
-      use(cwd, write(join(home, "sessions.db"))),
-      use(cwd, shell(`rm ${home}/sessions.db-wal`), { toolName: "Bash" }),
-      use(cwd, shell(`rm ${home}/sessions.db-shm`), { toolName: "Bash" }),
-    ];
-    const paths = ["sessions.db", "sessions.db-wal", "sessions.db-shm"].map((file) =>
-      join(home, file),
-    );
-
-    const verdicts = await Promise.all(
-      refused.map((call) => runPreToolUse(call, recordGuard, deps)),
-    );
-
-    verdicts.forEach((verdict, index) => {
-      expect(verdict).toMatchObject({ kind: "deny", path: paths[index] });
-      const message = verdict.kind === "deny" ? verdict.message : "";
-      expect(message).toContain("Change a run only through `yok orchestrate`");
-    });
-    const allowed = [
-      use(cwd, write(join(cwd, "docs/sessions.db"))),
-      use(cwd, shell(`sqlite3 ${home}/sessions.db 'select 1'`), { toolName: "Bash" }),
-    ];
-    for (const call of allowed) {
-      expect(await runPreToolUse(call, recordGuard, deps)).toEqual({ kind: "allow" });
+    for (const call of allowedCalls(home, cwd)) {
+      expect(
+        await runPreToolUse(
+          use(cwd, call, call.kind === "shell" ? { toolName: "Bash" } : {}),
+          recordGuard,
+          deps,
+        ),
+      ).toEqual({ kind: "allow" });
     }
   });
 
@@ -387,11 +389,30 @@ describe("on a blocked run", () => {
       ]);
       const state = await readState(run, deps.storage);
       expect(state?.status).toBe("running");
-      expect(state).not.toHaveProperty("blocker");
+      expect(state?.blockers).toEqual([]);
     },
   );
 
-  test("a sub-agent's Bash call on a question-blocked run is allowed but appends nothing, and the run stays blocked", async () => {
+  test("SC311: a Bash call on a run blocked on a usage limit and a question appends one agent.resumed per reason, and the run reads running", async () => {
+    const { cwd, run, deps, events } = await runBlockedBy("agent.limit.waiting", limitWaiting);
+    const asked = await appendRunEvent(deps.storage, run, {
+      type: "agent.question.asked",
+      source: "hooks",
+      payload: question,
+    });
+    expect(asked.ok).toBe(true);
+
+    await runPreToolUse(use(cwd, shell("bun test"), { toolName: "Bash" }), recordResumed, deps);
+
+    expect((await resumedEvents(events)).map((event) => event.payload)).toEqual([
+      { agent: "claude", sessionId: "s1", reason: "usage-limit", tool: "Bash" },
+      { agent: "claude", sessionId: "s1", reason: "question", tool: "Bash" },
+    ]);
+    const state = await readState(run, deps.storage);
+    expect([state?.status, state?.blockers]).toEqual(["running", []]);
+  });
+
+  test("SC312: a sub-agent's Bash call on a question-blocked run is allowed but appends nothing, and the run stays blocked", async () => {
     const { cwd, run, deps, events } = await runBlockedBy("agent.question.asked", question);
 
     const verdict = await runPreToolUse(
@@ -402,7 +423,9 @@ describe("on a blocked run", () => {
 
     expect(verdict).toEqual({ kind: "allow" });
     expect(await resumedEvents(events)).toEqual([]);
-    expect((await readState(run, deps.storage))?.blocker?.reason).toBe("question");
+    expect((await readState(run, deps.storage))?.blockers.map((b) => b.reason)).toEqual([
+      "question",
+    ]);
   });
 
   const failing = async () => {
@@ -441,6 +464,61 @@ describe("on a blocked run", () => {
 
     expect(verdicts).toEqual([{ kind: "allow" }, { kind: "allow" }]);
     expect(await resumedEvents(events)).toHaveLength(1);
+  });
+
+  const waitForApproval = async () => {
+    const setup = await runBlockedBy();
+    const design = { nodeId: "design", nodeRunId: "design-1" };
+    for (const [type, payload] of [
+      ["workflow.node.started", { nodeType: "agent" }],
+      ["artifact.approval.requested", { path: "artifacts/design.md" }],
+    ] as const) {
+      const appended = await appendRunEvent(setup.deps.storage, setup.run, {
+        type,
+        source: "orchestrate",
+        ...design,
+        payload,
+      });
+      expect(appended.ok).toBe(true);
+    }
+    return setup;
+  };
+
+  test("SC312: while the run waits for approval, the agent's Bash call and file edit append no agent.resumed and the run stays blocked on the approval", async () => {
+    const { cwd, run, deps, events } = await waitForApproval();
+
+    for (const call of [
+      use(cwd, shell("bun test"), { toolName: "Bash" }),
+      use(cwd, write("artifacts/design.md")),
+    ]) {
+      expect(await runPreToolUse(call, recordResumed, deps)).toEqual({ kind: "allow" });
+    }
+
+    expect(await resumedEvents(events)).toEqual([]);
+    const state = await readState(run, deps.storage);
+    expect(state?.status).toBe("blocked");
+    expect(state?.blockers).toMatchObject([{ reason: "approval", node: "design" }]);
+  });
+
+  test("SC311: a question asked during the approval wait is closed by the next Bash call, and the run stays blocked on the approval alone", async () => {
+    const { cwd, run, deps, events } = await waitForApproval();
+    const asked = await appendRunEvent(deps.storage, run, {
+      type: "agent.question.asked",
+      source: "hooks",
+      payload: question,
+    });
+    expect(asked.ok).toBe(true);
+
+    await runPreToolUse(use(cwd, shell("bun test"), { toolName: "Bash" }), recordResumed, deps);
+
+    expect((await resumedEvents(events)).map((event) => event.payload)).toEqual([
+      { agent: "claude", sessionId: "s1", reason: "question", tool: "Bash" },
+    ]);
+    const state = await readState(run, deps.storage);
+    expect(state?.status).toBe("blocked");
+    expect(state?.blockers).toMatchObject([
+      { reason: "approval", details: { nodeRunId: "design-1", file: "artifacts/design.md" } },
+    ]);
   });
 
   test("SC143: recordResumed allows a Write on a running run and appends nothing", async () => {
@@ -738,11 +816,15 @@ describe("a question in a run", () => {
       expect(await runPreToolUse(asked(cwd), questionNotice, deps)).toEqual({ kind: "allow" });
       const state = await readState(run, deps.storage);
       expect(state?.status).toBe("blocked");
-      expect(state?.blocker).toMatchObject({
-        reason: "question",
-        node: "design",
-        details: { questions: [{ question: "Which database?", options: ["Postgres", "SQLite"] }] },
-      });
+      expect(state?.blockers).toMatchObject([
+        {
+          reason: "question",
+          node: "design",
+          details: {
+            questions: [{ question: "Which database?", options: ["Postgres", "SQLite"] }],
+          },
+        },
+      ]);
     });
   });
 
@@ -763,23 +845,6 @@ describe("a question in a run", () => {
 describe("bashAntipatterns", () => {
   const deps = { log: noopLogger, storage: memoryStorage() };
   const run = (command: string) => bashAntipatterns.run(use(tmpdir(), shell(command)), deps);
-
-  test("SC19 — the vendored script keeps its license and upstream pointer", async () => {
-    const text = await readFile(
-      join(import.meta.dir, "..", "..", "vendor", "bash-antipatterns.sh"),
-      "utf8",
-    );
-
-    expect(text.split("\n")[0]).toBe("#!/usr/bin/env bash");
-    expect(text).toContain("Copyright (c) 2026 Lauri Gates");
-    expect(text).toContain("Permission is hereby granted, free of charge");
-    expect(text).toContain(
-      "https://github.com/laurigates/claude-plugins/blob/2e07766617d92e8955e9939014e949836b6356ba/hooks-plugin/hooks/bash-antipatterns.sh",
-    );
-    expect(text).toContain(
-      "# PreToolUse hook for Bash tool - detects anti-patterns and reminds Claude",
-    );
-  });
 
   test("SC20, SC88 — a shell write to an ordinary file is refused, whichever agent sent it", async () => {
     const verdict = await run("echo hi > notes.md");

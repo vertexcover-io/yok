@@ -112,60 +112,75 @@ const readEvents = (file) =>
     .split("\n")
     .map((entry) => JSON.parse(entry));
 
-test("accepts a new learning that replaces an old one, and rejects the old replaced outcome", () => {
-  assert.deepEqual(validate({ ...valid, replaces: "docs/learnings/use-npm.md" }), []);
-  assert.deepEqual(validate({ ...valid, outcome: "replaced" }), [
-    "outcome must be one of new, occurrence, lint, rejected",
-  ]);
-  assert.deepEqual(validate({ ...valid, replaces: 1 }), ["replaces must be text"]);
-});
-
-test("finalLearning goes with status edited and nothing else", () => {
-  assert.deepEqual(validate({ ...valid, status: "edited", finalLearning: "A1" }), []);
-  assert.deepEqual(validate({ ...valid, status: "edited" }), [
-    "finalLearning is required when status is edited",
-  ]);
-  assert.deepEqual(validate({ ...valid, status: "accepted", finalLearning: "A1" }), [
-    "finalLearning is only for status edited",
-  ]);
-});
-
-test("reports every missing required field", () => {
-  assert.deepEqual(validate({}), [
-    "trigger is required",
-    "whyTriggered is required",
-    "proposedLearning is required",
-    "outcome is required",
-    "status is required",
-  ]);
-});
-
-test("rejects values outside the enums, wrong types, unknown fields and non-objects", () => {
-  assert.deepEqual(
-    validate({
+const validateCases = [
+  [
+    "a new learning may replace an old one",
+    { ...valid, replaces: "docs/learnings/use-npm.md" },
+    [],
+  ],
+  [
+    "the old replaced outcome is rejected",
+    { ...valid, outcome: "replaced" },
+    ["outcome must be one of new, occurrence, lint, rejected"],
+  ],
+  ["replaces must be text", { ...valid, replaces: 1 }, ["replaces must be text"]],
+  [
+    "finalLearning goes with status edited",
+    { ...valid, status: "edited", finalLearning: "A1" },
+    [],
+  ],
+  [
+    "status edited without finalLearning",
+    { ...valid, status: "edited" },
+    ["finalLearning is required when status is edited"],
+  ],
+  [
+    "finalLearning with another status",
+    { ...valid, status: "accepted", finalLearning: "A1" },
+    ["finalLearning is only for status edited"],
+  ],
+  [
+    "every missing required field is reported",
+    {},
+    [
+      "trigger is required",
+      "whyTriggered is required",
+      "proposedLearning is required",
+      "outcome is required",
+      "status is required",
+    ],
+  ],
+  [
+    "values outside the enums, wrong types and unknown fields",
+    {
       ...valid,
       outcome: "maybe",
       status: "sure",
       optionsShown: "a",
       evidenceFrom: 1,
       evidence_form: "x",
-    }),
+    },
     [
       "evidence_form is not a known field",
       "evidenceFrom must be text",
       "optionsShown must be a list",
       "outcome must be one of new, occurrence, lint, rejected",
     ],
-  );
-  assert.deepEqual(validate(null), ["the event must be a JSON object"]);
-  assert.deepEqual(validate([]), ["the event must be a JSON object"]);
-});
+  ],
+  ["null is not an event", null, ["the event must be a JSON object"]],
+  ["a list is not an event", [], ["the event must be a JSON object"]],
+  [
+    "outcome new does not allow status existing",
+    { ...valid, outcome: "new", status: "existing" },
+    ["status for outcome new must be one of accepted, edited"],
+  ],
+  ["outcome lint allows status rejected", { ...valid, outcome: "lint", status: "rejected" }, []],
+];
 
-test("each outcome allows only its own statuses", () => {
-  assert.deepEqual(validate({ ...valid, outcome: "new", status: "existing" }), [
-    "status for outcome new must be one of accepted, edited",
-  ]);
-  assert.deepEqual(validate({ ...valid, outcome: "lint", status: "rejected" }), []);
+test("validate(event) returns these errors", () => {
+  for (const [name, event, errors] of validateCases) {
+    assert.deepEqual(validate(event), errors, name);
+  }
 });
 
 test("only what the user said and the agent wrote or ran is searchable, minus calls to this script", () => {
@@ -175,45 +190,48 @@ test("only what the user said and the agent wrote or ran is searchable, minus ca
   );
 });
 
-test("finds the messages that start and end the exchange, ignoring case and spacing", () => {
-  const { ids, missing } = resolveEvidence(
+const evidenceCases = [
+  [
+    "ignores case and spacing",
     parseTranscript(transcript),
     "wrap it in try/catch with console.error",
     "ERRORS GO TO SENTRY",
-  );
-  assert.deepEqual(ids, { evidenceFromMessage: "a2", evidenceToMessage: "u2" });
-  assert.deepEqual(missing, []);
-});
+    { evidenceFromMessage: "a2", evidenceToMessage: "u2" },
+  ],
+  [
+    "the start is the last mistake before the first correction, so an earlier mention cannot stretch it",
+    [
+      { uuid: "early", text: "ran npm install for setup" },
+      { uuid: "mistake", text: "running npm install" },
+      { uuid: "fix", byUser: true, text: "use pnpm here" },
+      { uuid: "again", text: "npm install once more" },
+    ],
+    "npm install",
+    "use pnpm",
+    { evidenceFromMessage: "mistake", evidenceToMessage: "fix" },
+  ],
+  [
+    "a correction that quotes the agent's words is not taken for the mistake",
+    [
+      { uuid: "mistake", byUser: false, text: "i'll wrap it: catch (e) { console.log(e) }" },
+      {
+        uuid: "fix",
+        byUser: true,
+        text: "you wrote catch (e) { console.log(e) }, nobody reads those logs. send it to sentry",
+      },
+    ],
+    "catch (e) { console.log(e) }",
+    "send it to sentry",
+    { evidenceFromMessage: "mistake", evidenceToMessage: "fix" },
+  ],
+];
 
-test("the start is the last mistake before the first correction, so an earlier mention cannot stretch it", () => {
-  const messages = [
-    { uuid: "early", text: "ran npm install for setup" },
-    { uuid: "mistake", text: "running npm install" },
-    { uuid: "fix", byUser: true, text: "use pnpm here" },
-    { uuid: "again", text: "npm install once more" },
-  ];
-  assert.deepEqual(resolveEvidence(messages, "npm install", "use pnpm").ids, {
-    evidenceFromMessage: "mistake",
-    evidenceToMessage: "fix",
-  });
-});
-
-test("a correction that quotes the agent's words is not taken for the mistake", () => {
-  const messages = [
-    { uuid: "mistake", byUser: false, text: "i'll wrap it: catch (e) { console.log(e) }" },
-    {
-      uuid: "fix",
-      byUser: true,
-      text: "you wrote catch (e) { console.log(e) }, nobody reads those logs. send it to sentry",
-    },
-  ];
-  assert.deepEqual(
-    resolveEvidence(messages, "catch (e) { console.log(e) }", "send it to sentry").ids,
-    {
-      evidenceFromMessage: "mistake",
-      evidenceToMessage: "fix",
-    },
-  );
+test("resolveEvidence picks these start and end ids", () => {
+  for (const [name, messages, from, to, ids] of evidenceCases) {
+    const resolved = resolveEvidence(messages, from, to);
+    assert.deepEqual(resolved.ids, ids, name);
+    assert.deepEqual(resolved.missing, [], name);
+  }
 });
 
 test("the end of the exchange is only ever something the user said", () => {
@@ -236,22 +254,6 @@ test("snippets that were given but not found, or a start only after the end, are
   assert.deepEqual(resolveEvidence(messages, "", "never said").missing, [
     "evidenceTo was not found",
   ]);
-});
-
-test("fills id, timestamp, cwd and version, and swaps the snippets for message ids", () => {
-  const event = buildEvent({ ...valid, evidenceFrom: "x", evidenceTo: "y" }, "abc", {
-    now: new Date("2026-10-06T10:00:00Z"),
-    cwd: "/r",
-    evidence: { evidenceFromMessage: "a2", evidenceToMessage: "u2" },
-    version: "yok@1.0.0",
-  });
-  assert.equal(event.sessionId, "abc");
-  assert.equal(event.timestamp, "2026-10-06T10:00:00.000Z");
-  assert.equal(event.cwd, "/r");
-  assert.equal(event.skillVersion, "yok@1.0.0");
-  assert.deepEqual([event.evidenceFromMessage, event.evidenceToMessage], ["a2", "u2"]);
-  assert.equal("evidenceFrom" in event, false);
-  assert.match(event.eventId, /^[0-9a-f-]{36}$/);
 });
 
 const SCRIPT = join(import.meta.dirname, "log-learning-event.mjs");
@@ -311,7 +313,7 @@ test("SC416: without a session id, a run with no linked session and no run at al
   assert.match(outside.ran.stderr, /learn works only in a yok run/);
 });
 
-test("generated fields win over the same keys in the input", () => {
+test("buildEvent: generated fields win over the input's, snippets become message ids and eventId is a UUID", () => {
   const input = {
     ...valid,
     eventId: "dup",
@@ -319,17 +321,23 @@ test("generated fields win over the same keys in the input", () => {
     timestamp: "yesterday",
     cwd: "/x",
     skillVersion: "fake",
+    evidenceFrom: "x",
+    evidenceTo: "y",
   };
   const event = buildEvent(input, "real", {
     now: new Date("2026-10-06T10:00:00Z"),
     cwd: "/r",
+    evidence: { evidenceFromMessage: "a2", evidenceToMessage: "u2" },
     version: "yok@1.0.0",
   });
   assert.notEqual(event.eventId, "dup");
+  assert.match(event.eventId, /^[0-9a-f-]{36}$/);
   assert.equal(event.sessionId, "real");
   assert.equal(event.timestamp, "2026-10-06T10:00:00.000Z");
   assert.equal(event.cwd, "/r");
   assert.equal(event.skillVersion, "yok@1.0.0");
+  assert.deepEqual([event.evidenceFromMessage, event.evidenceToMessage], ["a2", "u2"]);
+  assert.equal("evidenceFrom" in event, false);
 });
 
 test("the version is the plugin's name and version, or empty when the manifest is missing", () => {

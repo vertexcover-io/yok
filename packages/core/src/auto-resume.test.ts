@@ -348,49 +348,90 @@ describe("runAutoResume", () => {
     },
   );
 
-  test("a newer limit for the session ends the wait within a minute, restarting nothing", async () => {
-    const { run } = await setUp();
-    const limitEventId = await limitReached(run, "limit");
-    onSleep = async () => void (await limitReached(run, "limit"));
-    const { agent, seen } = fakeAgent({ ms: 2 * HOUR, from: "message" });
-    await waitWith(run, limitEventId, agent);
-    expect(seen.prompts).toEqual([]);
-    expect(seen.relaunches).toEqual([]);
-    expect(Date.now()).toBeLessThanOrEqual(Date.parse("2026-10-01T13:01:00Z"));
-    expect(await payloadOf(run, "agent.limit.resumed")).toBeUndefined();
-  });
-
-  test.each([
+  test.each<
+    [
+      string,
+      (run: StoredRun) => Promise<string>,
+      (run: StoredRun) => Promise<void>,
+      ResetWait | null,
+      "sent" | "not-ready",
+    ]
+  >([
+    [
+      "a newer limit for the session",
+      (run) => limitReached(run, "limit"),
+      async (run) => void (await limitReached(run, "limit")),
+      { ms: 2 * HOUR, from: "message" },
+      "sent",
+    ],
     [
       "any later hook call from the session, such as a tool call after a manual resume",
-      {
-        type: "hooks.pre-tool-use.called",
-        payload: {
-          agent: "claude",
-          sessionId: "s1",
-          tool: "Bash",
-          handler: "h",
-          decision: "allow",
-        },
-      },
+      (run) => limitReached(run, "limit"),
+      async (run) =>
+        void (await appendRunEvent(run.storage, run, {
+          type: "hooks.pre-tool-use.called",
+          source: "hooks",
+          payload: {
+            agent: "claude",
+            sessionId: "s1",
+            tool: "Bash",
+            handler: "h",
+            decision: "allow",
+          },
+        })),
+      { ms: 2 * HOUR, from: "message" },
+      "sent",
     ],
     [
       "a new session starting, such as after /clear in the same terminal",
-      {
-        type: "hooks.session-start.called",
-        payload: { agent: "claude", sessionId: "s2", source: "clear" },
-      },
+      (run) => limitReached(run, "limit"),
+      async (run) =>
+        void (await appendRunEvent(run.storage, run, {
+          type: "hooks.session-start.called",
+          source: "hooks",
+          payload: { agent: "claude", sessionId: "s2", source: "clear" },
+        })),
+      { ms: 2 * HOUR, from: "message" },
+      "sent",
     ],
-  ] as const)("%s ends the wait, restarting nothing", async (_, event) => {
-    const { run } = await setUp();
-    const limitEventId = await limitReached(run, "limit");
-    onSleep = async () =>
-      void (await appendRunEvent(run.storage, run, { ...event, source: "hooks" }));
-    const { agent, seen } = fakeAgent({ ms: 2 * HOUR, from: "message" });
-    await waitWith(run, limitEventId, agent);
-    expect(seen.prompts).toEqual([]);
-    expect(seen.relaunches).toEqual([]);
-  });
+    [
+      "SC8: a newer API error",
+      async (run) => {
+        for (const _ of Array.from({ length: 3 })) await errorReached(run);
+        return errorReached(run);
+      },
+      async (run) => void (await errorReached(run)),
+      null,
+      "sent",
+    ],
+    [
+      "a person typing continue, so the agent resumes its work,",
+      (run) => errorReached(run),
+      async (run) =>
+        void (await appendRunEvent(run.storage, run, {
+          type: "agent.resumed",
+          source: "hooks",
+          payload: { agent: "claude", sessionId: "s1", reason: "api-error", tool: "Bash" },
+        })),
+      null,
+      "not-ready",
+    ],
+  ])(
+    "%s ends the wait within a minute, with no prompt, no restart and no resumed or stopped event",
+    async (_, stopReachedFor, duringWait, reset, answer) => {
+      const { run } = await setUp();
+      const eventId = await stopReachedFor(run);
+      onSleep = () => duringWait(run);
+      const { agent, seen } = fakeAgent(reset, answer);
+      await waitWith(run, eventId, agent);
+      expect(seen.prompts).toEqual([]);
+      expect(seen.relaunches).toEqual([]);
+      expect(Date.now()).toBeLessThanOrEqual(Date.parse("2026-10-01T13:01:00Z"));
+      expect(await payloadOf(run, "agent.limit.resumed")).toBeUndefined();
+      expect(await payloadOf(run, "agent.error.resumed")).toBeUndefined();
+      expect(await payloadOf(run, "agent.stopped")).toBeUndefined();
+    },
+  );
 
   test("a limit in another session leaves this session's wait to restart Claude", async () => {
     const { run } = await setUp();
@@ -403,40 +444,59 @@ describe("runAutoResume", () => {
     expect(seen.relaunches.map((relaunch) => relaunch.sessionId)).toEqual(["s1"]);
   });
 
-  test("SC9: the 21st usage limit in a row records agent.stopped instead of waiting", async () => {
+  test.each<
+    [
+      string,
+      (run: StoredRun) => Promise<string>,
+      (run: StoredRun, id: string) => ReturnType<typeof payloadsById>,
+    ]
+  >([
+    [
+      "SC9: the 21st usage limit in a row",
+      async (run) => {
+        for (const _ of Array.from({ length: 20 })) await limitReached(run, "credits");
+        return limitReached(run, "credits");
+      },
+      (run, id) => payloadsById(run, [id]),
+    ],
+    [
+      "the 21st usage limit after 20 restarts, the restart's own resume SessionStart keeping the count,",
+      async (run) => {
+        for (const _ of Array.from({ length: 20 })) {
+          await limitReached(run, "credits");
+          await restarted(run);
+        }
+        return limitReached(run, "credits");
+      },
+      (run, id) => payloadsById(run, [id]),
+    ],
+    [
+      "the 5th API error with a resume SessionStart between, keeping the count,",
+      async (run) => {
+        for (const _ of Array.from({ length: 4 })) await errorReached(run);
+        await restarted(run);
+        return errorReached(run);
+      },
+      async () => [ERROR_STOPPED],
+    ],
+    [
+      "SC5: the 5th API error in a row",
+      async (run) => {
+        for (const _ of Array.from({ length: 4 })) await errorReached(run);
+        return errorReached(run);
+      },
+      async () => [ERROR_STOPPED],
+    ],
+  ])("%s records agent.stopped with no wait and no prompt", async (_, stopPastCap, stoppedOf) => {
     const { run } = await setUp();
-    for (const _ of Array.from({ length: 20 })) await limitReached(run, "credits");
-    const limitEventId = await limitReached(run, "credits");
+    const eventId = await stopPastCap(run);
     const { agent, seen } = fakeAgent(null);
-    await waitWith(run, limitEventId, agent);
+    await waitWith(run, eventId, agent);
     expect(seen.prompts).toEqual([]);
-    expect(await payloadOf(run, "agent.limit.waiting")).toBeUndefined();
-    expect(await payloadsOf(run, "agent.stopped")).toEqual(await payloadsById(run, [limitEventId]));
-  });
-
-  test("the restart's own resume SessionStart keeps the count, so the 21st limit after 20 restarts records agent.stopped", async () => {
-    const { run } = await setUp();
-    for (const _ of Array.from({ length: 20 })) {
-      await limitReached(run, "credits");
-      await restarted(run);
-    }
-    const limitEventId = await limitReached(run, "credits");
-    const { agent, seen } = fakeAgent(null);
-    await waitWith(run, limitEventId, agent);
     expect(seen.relaunches).toEqual([]);
     expect(await payloadOf(run, "agent.limit.waiting")).toBeUndefined();
-    expect(await payloadsOf(run, "agent.stopped")).toEqual(await payloadsById(run, [limitEventId]));
-  });
-
-  test("a resume SessionStart between API errors keeps the count, so the 5th records agent.stopped", async () => {
-    const { run } = await setUp();
-    for (const _ of Array.from({ length: 4 })) await errorReached(run);
-    await restarted(run);
-    const errorEventId = await errorReached(run);
-    const { agent, seen } = fakeAgent(null);
-    await waitWith(run, errorEventId, agent);
-    expect(seen.prompts).toEqual([]);
-    expect(await payloadsOf(run, "agent.stopped")).toEqual([ERROR_STOPPED]);
+    expect(await payloadOf(run, "agent.error.waiting")).toBeUndefined();
+    expect(await payloadsOf(run, "agent.stopped")).toEqual(await stoppedOf(run, eventId));
   });
 
   test("SC10: an agent with no provider, or no terminal to reach, gets no wait and records agent.stopped", async () => {
@@ -496,17 +556,6 @@ describe("runAutoResume", () => {
     },
   );
 
-  test("SC5: the 5th API error in a row types nothing and records agent.stopped", async () => {
-    const { run } = await setUp();
-    for (const _ of Array.from({ length: 4 })) await errorReached(run);
-    const errorEventId = await errorReached(run);
-    const { agent, seen } = fakeAgent(null);
-    await waitWith(run, errorEventId, agent);
-    expect(seen.prompts).toEqual([]);
-    expect(await payloadOf(run, "agent.error.waiting")).toBeUndefined();
-    expect(await payloadsOf(run, "agent.stopped")).toEqual([ERROR_STOPPED]);
-  });
-
   test("SC6: a usage limit between two API errors neither resets nor adds to the count, so the 2nd waits 1m", async () => {
     const { run } = await setUp();
     await errorReached(run);
@@ -549,35 +598,6 @@ describe("runAutoResume", () => {
       resumeAt: "2026-10-01T13:00:30.000Z",
     });
     expect(seen.prompts).toEqual(["continue"]);
-    expect(await payloadOf(run, "agent.stopped")).toBeUndefined();
-  });
-
-  test("SC8: a newer API error during the wait ends it within a minute, typing nothing", async () => {
-    const { run } = await setUp();
-    for (const _ of Array.from({ length: 3 })) await errorReached(run);
-    const errorEventId = await errorReached(run);
-    onSleep = async () => void (await errorReached(run));
-    const { agent, seen } = fakeAgent(null);
-    await waitWith(run, errorEventId, agent);
-    expect(seen.prompts).toEqual([]);
-    expect(Date.now()).toBeLessThanOrEqual(Date.parse("2026-10-01T13:01:00Z"));
-    expect(await payloadOf(run, "agent.error.resumed")).toBeUndefined();
-    expect(await payloadOf(run, "agent.stopped")).toBeUndefined();
-  });
-
-  test("a person typing continue during the wait, so the agent resumes its work, ends the wait with no prompt and no agent.stopped", async () => {
-    const { run } = await setUp();
-    const errorEventId = await errorReached(run);
-    const resumed = { agent: "claude", sessionId: "s1", reason: "api-error", tool: "Bash" };
-    onSleep = async () =>
-      void (await appendRunEvent(run.storage, run, {
-        type: "agent.resumed",
-        source: "hooks",
-        payload: resumed,
-      }));
-    const { agent, seen } = fakeAgent(null, "not-ready");
-    await waitWith(run, errorEventId, agent);
-    expect(seen.prompts).toEqual([]);
     expect(await payloadOf(run, "agent.stopped")).toBeUndefined();
   });
 });

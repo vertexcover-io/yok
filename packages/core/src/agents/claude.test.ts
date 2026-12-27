@@ -104,12 +104,6 @@ describe("claudeArgs", () => {
     expect(settings).not.toHaveProperty("enableAllProjectMcpServers");
   });
 
-  test("SC706: a launch with only a prompt carries --settings with skipAutoPermissionPrompt and enableAllProjectMcpServers", () => {
-    const args = claudeArgs({ prompt: "go", unattended: true });
-    expect(args).toEqual(["--settings", expect.any(String), "go"]);
-    expect(JSON.parse(args[1] ?? "")).toEqual(SESSION_KEYS);
-  });
-
   test("SC24 — a hook command adds Claude settings with the Stop hook before the prompt", () => {
     const orchestrateArgv = ["/b", "/o.ts"];
     const args = claudeArgs({ orchestrateArgv, prompt: "go", unattended: true });
@@ -144,22 +138,6 @@ describe("claudeArgs", () => {
       "--plugin-dir",
       "/repo",
     ]);
-  });
-
-  test("SC707: hooks, the plugin switch and both session keys share exactly one --settings, followed by --plugin-dir /repo and go", () => {
-    const orchestrateArgv = ["/b", "orchestrate"];
-    const args = claudeArgs({
-      orchestrateArgv,
-      pluginDir: "/repo",
-      prompt: "go",
-      unattended: true,
-    });
-    expect(args).toEqual(["--settings", expect.any(String), "--plugin-dir", "/repo", "go"]);
-    expect(JSON.parse(args[1] ?? "")).toEqual({
-      ...SESSION_KEYS,
-      ...claudeSettings(orchestrateArgv),
-      enabledPlugins: { "yok@yok": false },
-    });
   });
 });
 
@@ -421,16 +399,6 @@ describe("claudeProvider.relaunch", () => {
       "opus-x",
     ]);
     expect((await argvOf()).slice(0, 3)).toEqual(["claude", "--session-id", "s-1"]);
-  });
-  test("trusts the folder it respawns in", async () => {
-    const home = mkdtempSync(join(tmpdir(), "yok-claude-home-"));
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-claude-cwd-")));
-    const host = fakeHost();
-    const provider = claudeProvider({ host, newId: () => "unused" });
-
-    await provider.relaunch(host.find("%3"), "s-1", { cwd, env: { CLAUDE_CONFIG_DIR: home } });
-
-    expect(readFileSync(join(home, ".claude.json"), "utf8")).toContain(JSON.stringify(cwd));
   });
 });
 

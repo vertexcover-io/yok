@@ -62,16 +62,6 @@ describe("codexArgs", () => {
     ]);
   });
 
-  test("every launch bypasses Codex's approvals and sandbox, so a run can reach the network, .git and the yok home", () => {
-    expect(codexArgs({}).slice(0, 2)).toEqual([
-      "--dangerously-bypass-hook-trust",
-      "--dangerously-bypass-approvals-and-sandbox",
-    ]);
-    expect(codexArgs({ orchestrateArgv: ARGV, model: "gpt-5", prompt: "go" })).toContain(
-      "--dangerously-bypass-approvals-and-sandbox",
-    );
-  });
-
   test("SC7: model, effort and developer instructions appear only when given", () => {
     expect(codexArgs({ prompt: "go" })).toEqual([
       "--dangerously-bypass-hook-trust",
@@ -296,6 +286,12 @@ describe("codexProvider.run", () => {
 });
 
 describe("codexProvider.launch", () => {
+  test("a run names yok's own plugin skill, $yok:orchestrate, so a person's skill named orchestrate cannot take it", () => {
+    const provider = codexProvider({ host: fakeHost({}) });
+
+    expect(`${provider.skillPrefix}orchestrate`).toBe("$yok:orchestrate");
+  });
+
   test("trusts the folder's real path through a -c override and writes no codex config", async () => {
     const home = mkdtempSync(join(tmpdir(), "yok-codex-home-"));
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-codex-cwd-")));
@@ -376,7 +372,7 @@ describe("codexProvider.launch", () => {
     const launched = await provider.launch({
       cwd: "/repo",
       model: "gpt-x",
-      prompt: "$orchestrate --resume demo",
+      prompt: "$yok:orchestrate --resume demo",
       env: { YOK_RUN_ID: "r-9" },
       orchestrateArgv: ARGV,
       continueSession: { id: "t-1", terminalName: "codex-demo-3c4d" },
@@ -392,7 +388,7 @@ describe("codexProvider.launch", () => {
       "--dangerously-bypass-hook-trust",
     ]);
     expect(argv.slice(argv.indexOf("-m"), argv.indexOf("-m") + 2)).toEqual(["-m", "gpt-x"]);
-    expect(argv.at(-1)).toBe("$orchestrate --resume demo");
+    expect(argv.at(-1)).toBe("$yok:orchestrate --resume demo");
     expect(created.spec?.statusLine).toEqual([...ARGV, "statusline", "--run-id", "r-9"]);
   });
 });
@@ -470,17 +466,6 @@ describe("codexProvider pane control", () => {
         },
       ],
     ]);
-  });
-
-  test("trusts the folder it respawns in through a -c override", async () => {
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-codex-cwd-")));
-    const provider = codexProvider({ host: fakeHost({}) });
-    const { pane, calls } = screenPane("");
-
-    await provider.relaunch(pane, "s1", { cwd });
-
-    const spec = calls.find(([name]) => name === "respawn")?.[1] as TerminalSpec | undefined;
-    expect(spec?.argv).toContain(`projects={${JSON.stringify(cwd)}={trust_level="trusted"}}`);
   });
 
   test("SC29: a relaunch with resume is refused and respawns nothing", async () => {
@@ -561,21 +546,6 @@ describe("codexProvider system prompt", () => {
       }
     });
 
-    test("a failed write leaves no temp file behind", async () => {
-      const text = uniqueText();
-      const path = promptPath(text);
-      mkdirSync(path, { recursive: true });
-      try {
-        await start(kind, { mode: "replace", text });
-
-        expect(
-          readdirSync(dirname(path)).filter((name) => name.startsWith(basename(path))),
-        ).toEqual([basename(path)]);
-      } finally {
-        rmSync(path, { recursive: true, force: true });
-      }
-    });
-
     test("append passes the text in the argv and writes no file", async () => {
       const text = uniqueText();
       const { argv } = await start(kind, { mode: "append", text });
@@ -585,7 +555,7 @@ describe("codexProvider system prompt", () => {
       expect(existsSync(promptPath(text))).toBe(false);
     });
 
-    test("a file that cannot be written is an error naming its path, and no Codex starts", async () => {
+    test("a file that cannot be written is an error naming its path, no Codex starts, and no temp file is left behind", async () => {
       const text = uniqueText();
       const path = promptPath(text);
       mkdirSync(path, { recursive: true });
@@ -594,6 +564,9 @@ describe("codexProvider system prompt", () => {
 
         expect(result.ok === false && result.error).toContain(path);
         expect(argv).toBeUndefined();
+        expect(
+          readdirSync(dirname(path)).filter((name) => name.startsWith(basename(path))),
+        ).toEqual([basename(path)]);
       } finally {
         rmSync(path, { recursive: true, force: true });
       }

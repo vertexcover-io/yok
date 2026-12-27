@@ -4,7 +4,7 @@ How to write anything a person will read: reports, plans, PR and issue bodies, R
 
 ## When it runs
 
-Not a stage. It applies whenever a skill writes prose for a human, so the stages that produce reports and PR bodies follow it. Load it yourself with `/yok:writing-style` in Claude Code or `$writing-style` in Codex before writing or editing a document. Agent-only files such as `design.md` are exempt.
+Not a stage. It applies whenever a skill writes prose for a human, so the stages that produce reports and PR bodies follow it. Load it yourself with `/yok:writing-style` in Claude Code or `$yok:writing-style` in Codex before writing or editing a document. Agent-only files such as `design.md` are exempt.
 
 ## What it does
 

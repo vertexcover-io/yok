@@ -50,15 +50,17 @@ describe("checkFixResults", () => {
   });
 
   test.each([
-    ["names no fix-result artifact", []],
+    ["names no fix-result artifact", [], []],
     [
       "passes only fixes/review-1.json",
       [fixResult("review-1", fileHolding("review-1.json", "[]"))],
+      [],
     ],
+    ["is handed fixes as a file path and names no fix-result artifact", [], "fixes-list.json"],
   ])(
     "a node with source review and round 2 that %s fails on fixes/review-2.json",
-    async (_, artifacts) => {
-      const result = await check(artifacts, { fixes: [], source: "review", round: 2 });
+    async (_, artifacts, fixes) => {
+      const result = await check(artifacts, { fixes, source: "review", round: 2 });
 
       expect(result.pass).toBe(false);
       expect(result.findings.map((finding) => finding.message)).toEqual([
@@ -79,14 +81,6 @@ describe("checkFixResults", () => {
     expect(result.pass).toBe(false);
     expect(result.findings.map((finding) => finding.message)).toEqual([
       expect.stringMatching(message),
-    ]);
-  });
-
-  test("a node handed fixes as a file path still owes its round file", async () => {
-    const result = await check([], { fixes: "fixes-list.json", source: "review", round: 2 });
-
-    expect(result.findings.map((finding) => finding.message)).toEqual([
-      "this round's fix-result artifact is artifacts/fixes/review-2.json: write it and pass it with --artifact",
     ]);
   });
 

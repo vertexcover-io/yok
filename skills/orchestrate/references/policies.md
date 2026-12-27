@@ -4,7 +4,8 @@ A policy is a rule that applies to the whole run. The `next` reply lists them un
 
 Each heading below is one policy and one value, written `## NAME: VALUE`. Follow every heading
 that matches a policy in the reply. If a policy has no matching heading, it is the default and
-there is nothing to do. Stage skills never mention policies; this file is the only place.
+there is nothing to do. Some stage skills also say what a policy means for their own work; follow
+both.
 
 ## interaction: false
 

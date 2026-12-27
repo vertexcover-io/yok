@@ -285,10 +285,10 @@ Four nodes do something the others do not.
 The session is running on one model. So when `next` is about to hand out `design` and the session is on the fast model, it does not hand out the stage. It replies:
 
 ```json
-{ "kind": "model", "nodeId": "design", "model": "claude-opus-5-5", "effort": "high" }
+{ "kind": "model", "nodeId": "design", "model": "claude-opus-5-6", "effort": "high" }
 ```
 
-The skill tells the agent to log `⇄ design: claude-opus-5-5` and end its turn with no other command. Ending the turn fires the Stop hook. The hook sees a pending switch and starts a helper that restarts Claude on the new model with `claude --resume`, keeping the whole conversation. The resumed session receives `/yok:orchestrate --resume add-json-flag-to-doctor` and goes back to `next`, which now hands out `design`.
+The skill tells the agent to log `⇄ design: claude-opus-5-6` and end its turn with no other command. Ending the turn fires the Stop hook. The hook sees a pending switch and starts a helper that restarts Claude on the new model with `claude --resume`, keeping the whole conversation. The resumed session receives `/yok:orchestrate --resume add-json-flag-to-doctor` and goes back to `next`, which now hands out `design`.
 
 Codex does not switch. It runs the whole workflow on its launch model.
 
@@ -309,7 +309,7 @@ Every time Claude tries to end its turn, [runStopHook](https://github.com/vertex
 
 It sends the agent back at most once in a row by default. If the agent stops again at the same spot with no progress, the hook records `agent.stuck` and lets the turn end, so a confused agent cannot loop forever. A turn that ends while a background task runs is never sent back and never records `agent.stuck`, even with an inline node open, since ending the turn is how the agent waits for a slow command. Claude lists those tasks in the Stop hook's `background_tasks` input; with Codex, or a Claude Code too old to send it, the hook behaves as if none were running. Every kind of task counts, so an agent that stops mid-step while a job that never ends, such as a dev server, runs in the background is never marked stuck. yok accepts that miss so an agent waiting on a background test run or build is never marked stuck. Every hook call is itself an event, `hooks.stop.called`, so you can read later why a turn was or was not allowed to end.
 
-A second hook guards the records. [recordGuard](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks/pre-tool-use.ts) is a PreToolUse hook that refuses the tool calls that write, move or delete `yok.db` or its `-wal` and `-shm` files by path: a file write, or a shell command such as `rm`, `mv`, `cp` or a redirect onto it. It does not read the SQL a client such as `sqlite3` runs. The agent reads a run through `yok orchestrate get`, `sessions`, and `events`. Only the orchestrate commands and the hooks write it. Beside it on the same Bash and file-write calls, [recordResumed](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks/pre-tool-use.ts) records `agent.resumed` when the main agent makes such a call on a blocked run, which puts the run back to `running`. A sub-agent's call never does, since a sub-agent can keep working while the main agent waits on the person.
+A second hook guards the records. [recordGuard](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks/pre-tool-use.ts) is a PreToolUse hook that refuses the tool calls that write, move or delete `yok.db` or its `-wal` and `-shm` files by path: a file write, or a shell command such as `rm`, `mv`, `cp` or a redirect onto it. It does not read the SQL a client such as `sqlite3` runs. The agent reads a run through `yok orchestrate get`, `sessions`, and `events`. Only the orchestrate commands and the hooks write it. Beside it on the same Bash and file-write calls, [recordResumed](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks/pre-tool-use.ts) records one `agent.resumed` per non-approval blocker when the main agent makes such a call on a blocked run. That closes every blocker but a file's approval, which only approving the file or the step ending clears; the run goes back to `running` once none is left. A sub-agent's call never does, since a sub-agent can keep working while the main agent waits on the person.
 
 ## Hop 10. The end
 

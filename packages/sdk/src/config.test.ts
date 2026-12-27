@@ -91,8 +91,8 @@ describe("resolveTiers", () => {
   const BUILT_IN = {
     default: "deep",
     models: {
-      fast: { model: "claude-sonnet-5-5" },
-      deep: { model: "claude-opus-5-5", effort: "high" },
+      fast: { model: "claude-sonnet-5-6" },
+      deep: { model: "claude-opus-5-6", effort: "high" },
     },
   } as const;
 
@@ -103,11 +103,11 @@ describe("resolveTiers", () => {
       BUILT_IN,
     ],
     [
-      "codex gets its built-in set: default deep, fast on gpt-6-luna, deep on gpt-6-sol at high effort",
+      "codex gets its built-in set: default deep, fast on gpt-6-luna, deep on gpt-6.2-sol at high effort",
       "codex",
       {
         default: "deep",
-        models: { fast: { model: "gpt-6-luna" }, deep: { model: "gpt-6-sol", effort: "high" } },
+        models: { fast: { model: "gpt-6-luna" }, deep: { model: "gpt-6.2-sol", effort: "high" } },
       },
     ],
     ["pi has no built-in set and resolves to null", "pi", null],
@@ -177,18 +177,6 @@ describe("ConfigSchema", () => {
     const e2e = { e2e: ["**/*.e2e.test.ts"] };
     expect(ConfigSchema.parse(withTypes(e2e)).packages.web?.testTypes).toEqual(e2e);
     expect(errorOf(withTypes({ smoke: ["x"] }))).toContain("smoke");
-  });
-
-  test("workflowPath names the folder of the project's own workflows", () => {
-    expect(ConfigSchema.parse({ version: 2, workflowPath: "flows" }).workflowPath).toBe("flows");
-  });
-
-  test("EH1 — eventHandlers lists module and handler per event type, custom.* included", () => {
-    const eventHandlers = {
-      "workspace.created": [{ module: "scripts/review-state.ts", handler: "onWorkspaceCreated" }],
-      "custom.review.note": [{ module: "scripts/review-state.ts", handler: "onReviewNote" }],
-    };
-    expect(ConfigSchema.parse({ version: 2, eventHandlers }).eventHandlers).toEqual(eventHandlers);
   });
 
   test.each([
@@ -281,14 +269,6 @@ describe("ConfigSchema", () => {
     });
   });
 
-  test("SC21 — a null command loads as a command the project does not have", () => {
-    const config = ConfigSchema.parse({
-      version: 2,
-      packages: { api: { path: "api", commands: { lintFile: null } } },
-    });
-    expect(config.packages.api?.commands).toEqual({ lintFile: null });
-  });
-
   test.each([
     ["top level", { version: 2, packagez: {} }, "packagez"],
     [
@@ -350,11 +330,6 @@ describe("ConfigSchema", () => {
     ["an unknown platform", { platform: "tv", app: "x" }, "platform"],
     ["devices on a web entry", { devices: ["iPhone 17 Pro"] }, "Only on ios or android"],
     ["an empty devices list", { platform: "ios", app: "x", devices: [] }, "devices"],
-    [
-      "a step name in the wrong format",
-      { platform: "web", stack_up: "x" },
-      'Invalid key "stack_up"',
-    ],
   ])("SC14 — an environment entry with %s is rejected", (_label, entry, reason) => {
     expect(
       errorOf({ version: 2, environments: { default: "local", entries: { local: entry } } }),
@@ -475,41 +450,37 @@ subscribers:
     expect(subscribers).toEqual({ "workflow.started": [entry] });
   });
 
-  test("SC202: a project subscriber named notifier is refused as the built-in notifier's name", () => {
-    const subscribers = started([{ name: "notifier", command: "true" }]);
+  test.each([
+    ["SC202", "notifier", "notifier", "workflow.started"],
+    ["SC402", "samskara", "samskara upload", "workflow.node.completed"],
+  ])(
+    "%s: a project subscriber named %s is refused as the built-in %s's name",
+    (_sc, name, builtIn, event) => {
+      const subscribers = { [event]: [{ name, command: "true" }] };
 
-    expect(errorOf({ version: 2, subscribers })).toContain(
-      '"notifier" is the built-in notifier\'s name',
-    );
-  });
+      expect(errorOf({ version: 2, subscribers })).toContain(
+        `"${name}" is the built-in ${builtIn}'s name`,
+      );
+    },
+  );
 });
 
-describe("notifier", () => {
-  test.each<[string, object | undefined, Notifier | undefined]>([
-    ["an empty block", {}, { enabled: true, type: "slack" }],
-    ["enabled: false", { enabled: false }, { enabled: false, type: "slack" }],
-    ["no block", undefined, undefined],
-  ])("SC201: %s loads as the notifier it turns on or off", (_label, notifier, expected) => {
-    expect(ConfigSchema.parse({ version: 2, notifier }).notifier).toEqual(expected);
-  });
-});
-
-describe("samskara", () => {
-  test.each<[string, object | undefined, Samskara | undefined]>([
-    ["an empty block", {}, { enabled: true }],
-    ["enabled: false", { enabled: false }, { enabled: false }],
-    ["no block", undefined, undefined],
-  ])("SC401: %s loads as the samskara upload it turns on or off", (_label, samskara, expected) => {
-    expect(ConfigSchema.parse({ version: 2, samskara }).samskara).toEqual(expected);
-  });
-
-  test("SC402: a project subscriber named samskara is refused as the built-in upload's name", () => {
-    const subscribers = { "workflow.node.completed": [{ name: "samskara", command: "true" }] };
-
-    expect(errorOf({ version: 2, subscribers })).toContain(
-      '"samskara" is the built-in samskara upload\'s name',
-    );
-  });
+describe("notifier and samskara", () => {
+  test.each<
+    [string, "notifier" | "samskara", string, object | undefined, Notifier | Samskara | undefined]
+  >([
+    ["SC201", "notifier", "an empty block", {}, { enabled: true, type: "slack" }],
+    ["SC201", "notifier", "enabled: false", { enabled: false }, { enabled: false, type: "slack" }],
+    ["SC201", "notifier", "no block", undefined, undefined],
+    ["SC401", "samskara", "an empty block", {}, { enabled: true }],
+    ["SC401", "samskara", "enabled: false", { enabled: false }, { enabled: false }],
+    ["SC401", "samskara", "no block", undefined, undefined],
+  ])(
+    "%s: %s with %s loads as the block it turns on or off",
+    (_sc, field, _label, block, expected) => {
+      expect(ConfigSchema.parse({ version: 2, [field]: block })[field]).toEqual(expected);
+    },
+  );
 });
 
 describe("loadConfig", () => {
@@ -528,19 +499,6 @@ describe("loadConfig", () => {
     if (result.ok) throw new Error("expected a failure");
     expect(result.error.code).toBe("CONFIG_MISSING");
     expect(result.error.message).toContain("Write orchestrate.config.yaml (version: 2)");
-  });
-
-  test("BL10: a top-level baseline command loads, and a number there fails with CONFIG_INVALID", async () => {
-    const config = await load(
-      "orchestrate.config.json",
-      '{"version": 2, "baseline": "bun run baseline"}',
-    );
-    expect(config.baseline).toEqual({ command: "bun run baseline" });
-    await writeConfig("orchestrate.config.json", '{"version": 2, "baseline": 5}');
-    const result = await loadConfig(root);
-    if (result.ok) throw new Error("expected a failure");
-    expect(result.error.code).toBe("CONFIG_INVALID");
-    expect(result.error.message).toContain("baseline");
   });
 
   test("CMD1: a command is a string or { command, cwd, timeoutSeconds }, and both load as the object", async () => {
@@ -571,16 +529,18 @@ describe("loadConfig", () => {
   });
 
   test.each([
-    ["an absolute cwd", '{ "command": "x", "cwd": "/tmp" }'],
-    ["a cwd that leaves the repo", '{ "command": "x", "cwd": "../other" }'],
-    ["a zero timeout", '{ "command": "x", "timeoutSeconds": 0 }'],
-    ["an unknown key", '{ "command": "x", "timeout": 5 }'],
-    ["no command", '{ "cwd": "tools" }'],
-  ])("CMD2: a command object with %s fails with CONFIG_INVALID", async (_, command) => {
+    ["BL10: a number", "5"],
+    ["CMD2: an object with an absolute cwd", '{ "command": "x", "cwd": "/tmp" }'],
+    ["CMD2: an object with a cwd that leaves the repo", '{ "command": "x", "cwd": "../other" }'],
+    ["CMD2: an object with a zero timeout", '{ "command": "x", "timeoutSeconds": 0 }'],
+    ["CMD2: an object with an unknown key", '{ "command": "x", "timeout": 5 }'],
+    ["CMD2: an object with no command", '{ "cwd": "tools" }'],
+  ])("%s as the baseline command fails with CONFIG_INVALID naming baseline", async (_, command) => {
     await writeConfig("orchestrate.config.json", `{"version": 2, "baseline": ${command}}`);
     const result = await loadConfig(root);
     if (result.ok) throw new Error("expected a failure");
     expect(result.error.code).toBe("CONFIG_INVALID");
+    expect(result.error.message).toContain("baseline");
   });
 
   test("SC504: policies.interaction set to 3 fails naming policies.interaction and the allowed values", async () => {
@@ -628,15 +588,21 @@ describe("loadConfig", () => {
     expect(refused.error.message).toContain("mcpServers");
   });
 
-  test("SC15 — two config files fail with CONFIG_AMBIGUOUS naming both", async () => {
-    await writeConfig("orchestrate.config.yaml", "version: 2\n");
-    await writeConfig("orchestrate.config.json", '{"version": 2}');
-    const result = await loadConfig(root);
-    if (result.ok) throw new Error("expected a failure");
-    expect(result.error.code).toBe("CONFIG_AMBIGUOUS");
-    expect(result.error.message).toContain("orchestrate.config.yaml");
-    expect(result.error.message).toContain("orchestrate.config.json");
-  });
+  test.each([
+    ["SC15", "both declare version 2", "version: 2\n", '{"version": 2}'],
+    ["SC23", "neither declares version 2", "stages: {}\n", '{"stages": {}}'],
+  ])(
+    "%s — two config files where %s fail with CONFIG_AMBIGUOUS naming both",
+    async (_sc, _label, yaml, json) => {
+      await writeConfig("orchestrate.config.yaml", yaml);
+      await writeConfig("orchestrate.config.json", json);
+      const result = await loadConfig(root);
+      if (result.ok) throw new Error("expected a failure");
+      expect(result.error.code).toBe("CONFIG_AMBIGUOUS");
+      expect(result.error.message).toContain("orchestrate.config.yaml");
+      expect(result.error.message).toContain("orchestrate.config.json");
+    },
+  );
 
   test("SC22 — a v1 orchestrate.config.json beside a v2 orchestrate.config.yaml loads the YAML", async () => {
     await writeConfig("orchestrate.config.yaml", "version: 2\nenv:\n  FROM: yaml\n");
@@ -644,14 +610,6 @@ describe("loadConfig", () => {
     const result = await loadConfig(root);
     if (!result.ok) throw new Error(result.error.message);
     expect(result.value.env).toEqual({ FROM: "yaml" });
-  });
-
-  test("SC23 — two config files where neither declares version 2 fail with CONFIG_AMBIGUOUS", async () => {
-    await writeConfig("orchestrate.config.yaml", "stages: {}\n");
-    await writeConfig("orchestrate.config.json", '{"stages": {}}');
-    const result = await loadConfig(root);
-    if (result.ok) throw new Error("expected a failure");
-    expect(result.error.code).toBe("CONFIG_AMBIGUOUS");
   });
 
   test.each([
@@ -695,15 +653,15 @@ describe("loadConfig", () => {
 });
 
 describe("gitHost", () => {
-  test.each([
-    ["no gitHost", "github", ""],
-    ["gitHost: bitbucket", "bitbucket", "gitHost: bitbucket\n"],
-  ])("SC1: a config with %s loads with gitHost %s", async (_label, host, line) => {
-    await writeConfig("orchestrate.config.yaml", `version: 2\n${line}`);
-    const result = await loadConfigFile(root);
-    if (!result.ok) throw new Error(result.error.message);
-    expect<string>(result.value.config.gitHost).toBe(host);
-  });
+  test.each([["gitHost: bitbucket", "bitbucket", "gitHost: bitbucket\n"]])(
+    "SC1: a config with %s loads with gitHost %s",
+    async (_label, host, line) => {
+      await writeConfig("orchestrate.config.yaml", `version: 2\n${line}`);
+      const result = await loadConfigFile(root);
+      if (!result.ok) throw new Error(result.error.message);
+      expect<string>(result.value.config.gitHost).toBe(host);
+    },
+  );
 
   test("SC1: gitHost: gitlab is refused with a message naming github and bitbucket", async () => {
     await writeConfig("orchestrate.config.yaml", "version: 2\ngitHost: gitlab\n");

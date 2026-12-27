@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigSchema } from "@yok/sdk";
@@ -11,6 +18,12 @@ const picture = (path: string, colour: string): void => {
   const input = ["-f", "lavfi", "-i", source];
   execFileSync("ffmpeg", ["-loglevel", "error", "-y", ...input, "-frames:v", "1", path]);
 };
+
+const PICTURES = mkdtempSync(join(tmpdir(), "frame-shots-pictures-"));
+const WHITE = join(PICTURES, "white.png");
+const RED = join(PICTURES, "red.png");
+picture(WHITE, "white");
+picture(RED, "red");
 
 const FRAMES = ["empty", "filled", "chat"];
 // Flows that pass through the empty and filled states and never reach the chat.
@@ -23,12 +36,12 @@ const setup = (steps: Readonly<Record<string, string>> = { e2eShots: FLOWS }) =>
   mkdirSync(workspace);
   mkdirSync(join(runDir, "artifacts", "design"), { recursive: true });
   for (const frame of FRAMES) {
-    picture(join(runDir, "artifacts", "design", `${frame}.png`), "white");
+    copyFileSync(WHITE, join(runDir, "artifacts", "design", `${frame}.png`));
   }
   const rows = FRAMES.map((frame) => `| Choose | design/${frame}.png | 60 | open it |`);
   const table = ["| Screen | File | Width | Route |", "|---|---|---|---|", ...rows].join("\n");
   writeFileSync(join(runDir, "artifacts", "plan.md"), `# Plan\n\n## Design Frames\n\n${table}\n`);
-  picture(join(workspace, "app.png"), "red");
+  copyFileSync(RED, join(workspace, "app.png"));
   const entry = { platform: "ios", app: "a", devices: ["Small", "Large"], ...steps };
   const config = ConfigSchema.parse({
     version: 2,
@@ -134,7 +147,7 @@ describe("shootFrames", () => {
     await run({ name: "qa-2-try", frames: ["design/empty.png"], devices: ["Small"] });
     const { shots } = await run({ name: "qa-2" });
     expect(shots.every(({ changed }) => changed)).toBe(true);
-    picture(join(workspace, "app.png"), "red");
+    copyFileSync(RED, join(workspace, "app.png"));
     expect((await run({ name: "qa-2b" })).shots.some(({ changed }) => changed)).toBe(false);
   });
 

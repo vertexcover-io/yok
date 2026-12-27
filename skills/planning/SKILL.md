@@ -320,8 +320,10 @@ Then ask for approval:
   `screen-reuse`, `design-clashes` and `icon-reuse` references say), run the same `await-approval` again so the page shows the
   change, and end the turn again.
 - **Take only an approve as approval.** An `approve` entry in a `[review]` message, or the user
-  typing approve, is the approval; reply to that comment as `answered`. When `await-approval`
-  says the plan was approved automatically, go to step 6.
+  typing approve, is the approval; reply to that comment as `answered`. When the user typed
+  approve, first run `yok orchestrate approve NODE_RUN_ID --run RUN --file artifacts/plan.html`,
+  so the run stops showing as waiting for it. When `await-approval` says the plan was approved
+  automatically, go to step 6.
 - **Treat a revision as a new round.** Apply it to the markdown files, re-run step 4's
   self-review, say what changed and ask again the same way. Phase numbers stay as they are,
   since commits will reference them; a deleted phase leaves a gap. When a revision changes a

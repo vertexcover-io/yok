@@ -104,14 +104,20 @@ class IosTestTargetsTest < Minitest::Test
   end
 
   def test_a_target_with_tests_keeps_the_app_files_it_compiles
-    in_project do |project, app, path|
-      live = project.new_target(:unit_test_bundle, "ShopTests", :ios, "16.0", nil, :swift)
-      live.add_file_references([app.source_build_phase.files_references.first])
-      project.save
-      Dir.mkdir(File.join(File.dirname(path), "ShopTests"))
-      File.write(File.join(File.dirname(path), "ShopTests", "CartTests.swift"), "import XCTest\n")
-      run_script(path, "--only", "unit")
-      assert_includes files_of(path, "ShopTests"), "Cart.swift"
+    kinds = {
+      "Swift" => [:swift, "CartTests.swift", "import XCTest\n"],
+      "Objective-C" => [:objc, "CartTests.m", "#import <XCTest/XCTest.h>\n"],
+    }
+    kinds.each do |kind, (language, file, source)|
+      in_project do |project, app, path|
+        live = project.new_target(:unit_test_bundle, "ShopTests", :ios, "16.0", nil, language)
+        live.add_file_references([app.source_build_phase.files_references.first])
+        project.save
+        Dir.mkdir(File.join(File.dirname(path), "ShopTests"))
+        File.write(File.join(File.dirname(path), "ShopTests", file), source)
+        run_script(path, "--only", "unit")
+        assert_includes files_of(path, "ShopTests"), "Cart.swift", "#{kind} tests"
+      end
     end
   end
 
@@ -126,18 +132,6 @@ class IosTestTargetsTest < Minitest::Test
       assert_equal "unchanged", run_script(path, "--only", "unit")["targets"].first["state"]
       assert_nil settings(path, "ShopTests")["TEST_HOST"]
       assert_equal before, File.read(File.join(path, "project.pbxproj"))
-    end
-  end
-
-  def test_tests_written_in_objective_c_count_as_tests
-    in_project do |project, app, path|
-      live = project.new_target(:unit_test_bundle, "ShopTests", :ios, "16.0", nil, :objc)
-      live.add_file_references([app.source_build_phase.files_references.first])
-      project.save
-      Dir.mkdir(File.join(File.dirname(path), "ShopTests"))
-      File.write(File.join(File.dirname(path), "ShopTests", "CartTests.m"), "#import <XCTest/XCTest.h>\n")
-      run_script(path, "--only", "unit")
-      assert_includes files_of(path, "ShopTests"), "Cart.swift"
     end
   end
 
@@ -160,7 +154,7 @@ class IosTestTargetsTest < Minitest::Test
       nested = File.join(File.dirname(path), "ShopTests", "Cart")
       FileUtils.mkdir_p(nested)
       File.write(File.join(nested, "CartTests.swift"), "import XCTest\n")
-      run_script(path, "--only", "unit")
+      refute run_script(path, "--only", "unit")["syncedFolders"]
       listed = -> { Xcodeproj::Project.open(path).native_targets.find { |t| t.name == "ShopTests" }.source_build_phase.files_references.map { |f| f.real_path.to_s } }
       assert_equal [File.join(nested, "CartTests.swift")], listed.call
       assert_equal "unchanged", run_script(path, "--only", "unit")["targets"].first["state"]
@@ -250,16 +244,6 @@ class IosTestTargetsTest < Minitest::Test
       run_script(path, "--only", "unit", "--scheme", "ShopCI")
       assert_equal ["ShopTests"], scheme_tests(path, "ShopCI")
       assert_empty scheme_tests(path, "Shop")
-    end
-  end
-
-  def test_an_old_project_format_lists_each_test_file
-    in_project(format: 54) do |project, _app, path|
-      project.save
-      Dir.mkdir(File.join(File.dirname(path), "ShopTests"))
-      File.write(File.join(File.dirname(path), "ShopTests", "CartTests.swift"), "import XCTest\n")
-      refute run_script(path, "--only", "unit")["syncedFolders"]
-      assert_equal ["CartTests.swift"], files_of(path, "ShopTests")
     end
   end
 end

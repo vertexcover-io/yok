@@ -101,11 +101,12 @@ export const runtimeChecks = (agent: WorkflowAgent): readonly Check[] => {
 export const checkCheckoutWith = async (
   runtime: readonly Check[],
   { cwd, config, plan, run, ...given }: Parameters<CheckCheckout>[0],
+  doctor: typeof runDoctor = runDoctor,
 ): ReturnType<CheckCheckout> => {
   const agent = plan?.agent ?? "claude";
   const env = given.env ?? (await loadStartEnv(config ?? null, cwd, plan ?? { env: {}, agent }));
   const declared = plan === undefined ? [] : workflowChecks(plan.doctor, env);
-  const report = await runDoctor({
+  const report = await doctor({
     cwd,
     config,
     extraChecks: [...runtime, ...declared, ...builtInChecks(plan, env, run)],

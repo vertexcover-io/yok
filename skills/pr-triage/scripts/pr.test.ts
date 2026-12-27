@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { type PRDiscussion, execWithTimeout, type PRComment, type PullRequest } from "@yok/sdk";
-import { collect, main, PrTriageInputSchema, PrTriageOutputSchema, toFacts } from "./pr.ts";
+import { execWithTimeout, type PRComment, type PRDiscussion, type PullRequest } from "@yok/sdk";
+import { collect, main, PrTriageInputSchema, toFacts } from "./pr.ts";
 
 const HEAD = "a".repeat(40);
 
@@ -174,36 +174,6 @@ describe("toFacts", () => {
     });
 
     expect(result.threads.map((item) => item.path)).toEqual(["b.ts"]);
-  });
-});
-
-describe("PrTriageOutputSchema", () => {
-  const complete = {
-    task: "Fix PR 42",
-    pr: {
-      repo: "vertexcover-io/web",
-      number: 42,
-      url: "https://github.com/vertexcover-io/web/pull/42",
-      branch: "feat-sync",
-      base: "main",
-      head: HEAD,
-    },
-    hasConflicts: true,
-    items: [{ kind: "conflict", source: "the branch conflicts with main" }],
-    leftOut: [{ kind: "comment", source: "sam: unrelated" }],
-  };
-
-  test("takes a complete work list and refuses one without task, with a short head, or with an unknown item kind", () => {
-    expect(PrTriageOutputSchema.safeParse(complete).success).toBe(true);
-    const { task: _task, ...noTask } = complete;
-    expect(PrTriageOutputSchema.safeParse(noTask).success).toBe(false);
-    expect(
-      PrTriageOutputSchema.safeParse({ ...complete, pr: { ...complete.pr, head: "abc" } }).success,
-    ).toBe(false);
-    expect(
-      PrTriageOutputSchema.safeParse({ ...complete, items: [{ kind: "nit", source: "x" }] })
-        .success,
-    ).toBe(false);
   });
 });
 

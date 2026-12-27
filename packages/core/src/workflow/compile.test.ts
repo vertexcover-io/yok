@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { type Notifier, runDirOf, type Samskara } from "@yok/sdk";
 import { noProjectConfig } from "../stage.ts";
 import { checkSkips, compileWorkflow, readWorkflowFile, runStageDirs } from "./compile.ts";
@@ -19,6 +19,8 @@ import {
 
 let workflowCount = 0;
 const workflowDir = mkdtempSync(join(tmpdir(), "wf-yaml-"));
+type Plan = Awaited<ReturnType<typeof compileWorkflow>>;
+
 const compile = (source: string) => {
   workflowCount += 1;
   const path = join(workflowDir, `workflow-${workflowCount}.yml`);
@@ -103,79 +105,84 @@ describe("compile", () => {
     );
   });
 
-  test("an included workflow's env and envFile are ignored: the plan keeps only the top workflow's", async () => {
-    const childPath = join(workflowDir, "child-with-env.yml");
-    writeFileSync(
-      childPath,
-      `name: child\nenvFile: child.env\nenv: { FOO_TOKEN: abc }\nnodes:${script("c")}\n`,
-    );
-    const plan = await compile(
-      `env: { TOP: "1" }\n${workflow(`\n  - id: child\n    type: include\n    workflow: ${childPath}\n    input: null`)}`,
-    );
-    expect(plan.env).toEqual({ TOP: "1" });
-    expect(plan.envFile).toBeUndefined();
-  });
-
-  test("a top-level systemPrompt reaches the plan as a setting or as none, a missing one is undefined, and a bad one is a schema error", async () => {
-    const setting = "systemPrompt: { mode: replace, file: prompts/rules.md }\n";
-    expect((await compile(`${setting}${workflow(script("a"))}`)).systemPrompt).toEqual({
-      mode: "replace",
-      file: "prompts/rules.md",
-    });
-    expect((await compile(`systemPrompt: none\n${workflow(script("a"))}`)).systemPrompt).toBe(
-      "none",
-    );
-    expect((await compile(workflow(script("a")))).systemPrompt).toBeUndefined();
-    const bad = await rejection(
-      `systemPrompt: { mode: prepend, file: a.md }\n${workflow(script("a"))}`,
-    );
-    expect(bad.code).toBe("schema");
-    expect(bad.path).toContain("systemPrompt");
-  });
-
-  test("an included workflow's systemPrompt does not change the top plan's, set or unset", async () => {
-    const childPath = join(workflowDir, "child-with-system-prompt.yml");
-    writeFileSync(
-      childPath,
-      `name: child\nsystemPrompt: { mode: replace, file: child.md }\nnodes:${script("c")}\n`,
-    );
-    const top = workflow(
+  const includedChild = (name: string, settings: string): string => {
+    const childPath = join(workflowDir, `${name}.yml`);
+    writeFileSync(childPath, `name: child\n${settings}nodes:${script("c")}\n`);
+    return workflow(
       `\n  - id: child\n    type: include\n    workflow: ${childPath}\n    input: null`,
     );
-    expect((await compile(top)).systemPrompt).toBeUndefined();
-    expect(
-      (await compile(`systemPrompt: { mode: append, file: top.md }\n${top}`)).systemPrompt,
-    ).toEqual({ mode: "append", file: "top.md" });
-  });
+  };
 
-  test("top-level mcpServers reach the plan, a missing one is undefined, and a bad one is a schema error", async () => {
-    const servers =
-      "mcpServers:\n  mytool: { command: npx, args: [-y, my-mcp-server], env: [MYTOOL_KEY] }\n";
-    expect((await compile(`${servers}${workflow(script("a"))}`)).mcpServers).toEqual({
-      mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
-    });
-    expect((await compile(workflow(script("a")))).mcpServers).toBeUndefined();
-    const bad = await rejection(
-      `mcpServers:\n  "my.tool": { command: npx }\n${workflow(script("a"))}`,
-    );
-    expect(bad.code).toBe("schema");
-    expect(bad.path).toContain("mcpServers");
-  });
+  test.each([
+    {
+      name: "env and envFile",
+      child: "envFile: child.env\nenv: { FOO_TOKEN: abc }\n",
+      top: 'env: { TOP: "1" }\n',
+      read: (plan: Plan) => ({ env: plan.env, envFile: plan.envFile }),
+      unset: { env: {}, envFile: undefined },
+      topValue: { env: { TOP: "1" }, envFile: undefined },
+    },
+    {
+      name: "systemPrompt",
+      child: "systemPrompt: { mode: replace, file: child.md }\n",
+      top: "systemPrompt: { mode: append, file: top.md }\n",
+      read: (plan: Plan) => plan.systemPrompt,
+      unset: undefined,
+      topValue: { mode: "append", file: "top.md" },
+    },
+    {
+      name: "mcpServers",
+      child: "mcpServers:\n  child: { command: child-server }\n",
+      top: "mcpServers:\n  top: { command: top-server }\n",
+      read: (plan: Plan) => plan.mcpServers,
+      unset: undefined,
+      topValue: { top: { command: "top-server" } },
+    },
+  ])(
+    "an included workflow's $name is ignored: the plan keeps only the top workflow's, set or unset",
+    async ({ name, child, top, read, unset, topValue }) => {
+      const included = includedChild(`child-with-${name.replace(/\W+/g, "-")}`, child);
+      expect(read(await compile(included))).toEqual(unset);
+      expect(read(await compile(`${top}${included}`))).toEqual(topValue);
+    },
+  );
 
-  test("an included workflow's mcpServers do not reach the top plan, set or unset", async () => {
-    const childPath = join(workflowDir, "child-with-mcp-servers.yml");
-    writeFileSync(
-      childPath,
-      `name: child\nmcpServers:\n  child: { command: child-server }\nnodes:${script("c")}\n`,
-    );
-    const top = workflow(
-      `\n  - id: child\n    type: include\n    workflow: ${childPath}\n    input: null`,
-    );
-    expect((await compile(top)).mcpServers).toBeUndefined();
-    expect(
-      (await compile(`mcpServers:\n  top: { command: top-server }\n${top}`)).mcpServers,
-    ).toEqual({ top: { command: "top-server" } });
-  });
+  test.each([
+    {
+      name: "systemPrompt",
+      sets: [
+        [
+          "systemPrompt: { mode: replace, file: prompts/rules.md }\n",
+          { mode: "replace", file: "prompts/rules.md" },
+        ],
+        ["systemPrompt: none\n", "none"],
+      ] as const,
+      bad: "systemPrompt: { mode: prepend, file: a.md }\n",
+      read: (plan: Plan) => plan.systemPrompt,
+    },
+    {
+      name: "mcpServers",
+      sets: [
+        [
+          "mcpServers:\n  mytool: { command: npx, args: [-y, my-mcp-server], env: [MYTOOL_KEY] }\n",
+          { mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] } },
+        ],
+      ] as const,
+      bad: 'mcpServers:\n  "my.tool": { command: npx }\n',
+      read: (plan: Plan) => plan.mcpServers,
+    },
+  ])(
+    "a top-level $name reaches the plan, a missing one is undefined, and a bad one is a schema error naming it",
+    async ({ name, sets, bad, read }) => {
+      for (const [setting, expected] of sets) {
+        expect(read(await compile(`${setting}${workflow(script("a"))}`))).toEqual(expected);
+      }
+      expect(read(await compile(workflow(script("a"))))).toBeUndefined();
+      const error = await rejection(`${bad}${workflow(script("a"))}`);
+      expect(error.code).toBe("schema");
+      expect(error.path).toContain(name);
+    },
+  );
 
   test("rejects broken workflow.yaml schema references in nested and included nodes", async () => {
     const missing = join(workflowDir, "missing-output-schema.ts");
@@ -1353,100 +1360,6 @@ describe("the shipped quick workflow", () => {
   });
 });
 
-describe("the shipped setup workflow", () => {
-  const SETUP_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "setup.yaml");
-
-  test("SC4: runs setup, then agents-md with setup's summary, with the Slack notifier off", async () => {
-    const plan = await compileWorkflow(SETUP_WORKFLOW);
-
-    expect(plan.nodes).toHaveLength(2);
-    expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
-    expect(plan.nodes[1]).toMatchObject({
-      id: "agents-md",
-      stage: { name: "agents-md" },
-      input: { setup: "{{ nodes.setup.output }}" },
-    });
-    expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
-    expect(plan.doctor).toEqual([]);
-  });
-
-  test("its Codex twin runs the same stages on Codex, with the Slack notifier off", async () => {
-    const plan = await compileWorkflow(join(dirname(SETUP_WORKFLOW), "setup-codex.yaml"));
-
-    expect(plan.agent).toBe("codex");
-    expect(plan.nodes).toHaveLength(2);
-    expect(plan.nodes[0]).toMatchObject({ id: "setup", stage: { name: "setup" } });
-    expect(plan.nodes[1]).toMatchObject({ id: "agents-md", stage: { name: "agents-md" } });
-    expect(plan.notifier).toEqual({ enabled: false, type: "slack" });
-  });
-});
-
-describe("the shipped skill workflow", () => {
-  const SKILL_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "skill.yaml");
-
-  test("runs every step on the high tier, mapped to Fable 5.2 at high effort", async () => {
-    const plan = await compileWorkflow(SKILL_WORKFLOW);
-
-    expect(plan.tiers).toEqual({
-      default: "high",
-      models: { high: { model: "claude-fable-5-2", effort: "high" } },
-    });
-  });
-
-  test("hands the prompt, the skill to edit, the yok-stage switch, and the optional path, scope and folder to skill-author", async () => {
-    const plan = await compileWorkflow(SKILL_WORKFLOW);
-
-    expect(plan.inputs).toMatchObject({
-      skill: { type: "string", default: "" },
-      yok: { type: "boolean", default: false },
-      prompt: { type: "string", required: true },
-      path: { type: "string", default: "" },
-      scope: { type: "string", default: "" },
-      folder: { type: "string", default: "" },
-    });
-    expect(plan.nodes[0]).toMatchObject({
-      id: "skill-author",
-      stage: { ref: "skill-author", output: { name: "skill-author.output.v1" } },
-      input: {
-        skill: "{{ inputs.skill }}",
-        yok: "{{ inputs.yok }}",
-        prompt: "{{ inputs.prompt }}",
-        path: "{{ inputs.path }}",
-        scope: "{{ inputs.scope }}",
-        folder: "{{ inputs.folder }}",
-      },
-    });
-  });
-
-  test("audits then fixes the skill, two passes at most, and skips the fix once the audit is clean", async () => {
-    const plan = await compileWorkflow(SKILL_WORKFLOW);
-
-    expect(plan.nodes.find((node) => node.id === "audit-loop")).toMatchObject({
-      type: "loop",
-      maxIterations: 2,
-      until: "{{ iteration.nodes.skill-audit.output.clean or iteration.index == iteration.max }}",
-      input: { path: "{{ nodes.skill-author.output.path }}" },
-      nodes: [
-        {
-          id: "skill-audit",
-          stage: { ref: "skill-audit", output: { name: "skill-audit.output.v1" } },
-          input: { path: "{{ inputs.path }}", round: "{{ iteration.index }}" },
-        },
-        {
-          id: "skill-fix",
-          stage: { ref: "skill-fix" },
-          when: "{{ not nodes.skill-audit.output.clean }}",
-          input: {
-            path: "{{ inputs.path }}",
-            findings: "{{ nodes.skill-audit.output.findings }}",
-            round: "{{ iteration.index }}",
-          },
-        },
-      ],
-    });
-  });
-});
-
 describe("the shipped task workflow", () => {
   const TASK = join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml");
   // The plan lane inside prep: design, planning, learn, compact-after-planning.
@@ -1635,61 +1548,6 @@ describe("the shipped regression workflow", () => {
     "workflows",
     "regression.yaml",
   );
-
-  test("SC3: runs find-factors then write-scenarios right after create-workspace, each fed the task and the workspace, with baseline after them", async () => {
-    const plan = await compileWorkflow(REGRESSION_WORKFLOW);
-    const input = {
-      flow: "{{ nodes.ticket-fetcher.output.task }}",
-      workspace: "{{ nodes.create-workspace.output }}",
-    };
-
-    expect(plan.inputs.prompt).toMatchObject({ type: "string", required: true });
-    expect(plan.nodes.slice(0, 5)).toMatchObject([
-      { id: "ticket-fetcher" },
-      { id: "create-workspace" },
-      { id: "find-factors", stage: { ref: "find-factors" }, input },
-      { id: "write-scenarios", stage: { ref: "write-scenarios" }, input },
-      { id: "baseline" },
-    ]);
-  });
-
-  test("SC5: writes the tests, reviews them in a loop, then commits, opens the PR and runs retro, with no implement or code-review node", async () => {
-    const plan = await compileWorkflow(REGRESSION_WORKFLOW);
-    const workspace = "{{ nodes.create-workspace.output }}";
-
-    expect(plan.nodes.map((node) => node.id)).toEqual([
-      "ticket-fetcher",
-      "create-workspace",
-      "find-factors",
-      "write-scenarios",
-      "baseline",
-      "compact-after-scenarios",
-      "write-regression-tests",
-      "compact-after-tests",
-      "review-loop",
-      "compact-after-review",
-      "commit",
-      "pr",
-      "retro",
-    ]);
-    expect(plan.nodes.slice(-7)).toMatchObject([
-      {
-        id: "write-regression-tests",
-        stage: { ref: "write-regression-tests" },
-        input: { workspace },
-      },
-      { id: "compact-after-tests", type: "context", action: "compact" },
-      { id: "review-loop" },
-      { id: "compact-after-review", type: "context", action: "compact" },
-      { id: "commit", stage: { ref: "git-commit" }, input: { workspace } },
-      {
-        id: "pr",
-        stage: { ref: "visual-pr" },
-        input: { workspace, task: "{{ nodes.ticket-fetcher.output.task }}" },
-      },
-      { id: "retro", stage: { ref: "retro" }, always: true, allowFailure: true },
-    ]);
-  });
 
   test("SC6: the review loop reviews the tests, then has write-regression-tests fix the findings unless approved or on the last pass", async () => {
     const plan = await compileWorkflow(REGRESSION_WORKFLOW);

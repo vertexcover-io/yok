@@ -103,6 +103,7 @@ export {
   type Notification,
   NotificationSchema,
   parseJson,
+  parseStoredState,
   type Repository,
   RepositorySchema,
   type ResolvedTiers,

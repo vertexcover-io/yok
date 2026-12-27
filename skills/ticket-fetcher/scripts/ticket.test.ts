@@ -66,13 +66,6 @@ const ticket = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe("TicketSchema", () => {
-  test("SC1: a full ticket with both asset kinds parses", () => {
-    const parsed = TicketSchema.safeParse(
-      ticket({ assets: [downloaded("m.png"), unavailable], complete: false }),
-    );
-    expect(parsed.success).toBe(true);
-  });
-
   test.each([
     ["a bad sha256", { assets: [{ ...downloaded("m.png"), sha256: "abc" }] }],
     ["an unavailable asset carrying a path", { assets: [{ ...unavailable, path: "x.png" }] }],

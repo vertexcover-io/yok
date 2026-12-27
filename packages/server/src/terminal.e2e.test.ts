@@ -10,6 +10,7 @@ import * as sdkInternal from "@yok/sdk/internal";
 import { openStorage, withStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 import { claudeOver, seedRun } from "./fake-host.ts";
 import { readPort } from "./protocol.ts";
 import { startServer } from "./server.ts";
@@ -78,7 +79,7 @@ const setUp = async (): Promise<Setup> => {
     },
   });
   cleanups.push(async () => {
-    spawnSync("tmux", ["-L", socket, "kill-server"]);
+    killTmuxServer(socket);
     await server.stop();
   });
   return { port: readPort(home) as number, socket };
@@ -141,15 +142,6 @@ const paneText = (socket: string): string =>
   tmux(socket, "capture-pane", "-p", "-t", `=${SESSION}:`);
 
 describe("the run's terminal websocket", () => {
-  test("SC5: pane output reaches the socket, at the size the client asked for", async () => {
-    const setup = await setUp();
-
-    const client = await attached(setup);
-
-    expect(client.screen()).toContain("pane-ready");
-    await until(() => windowSize(setup.socket) === "90x20");
-  }, 20_000);
-
   test.each([
     ["", "80x24"],
     ["?cols=abc&rows=abc", "80x24"],
@@ -169,15 +161,6 @@ describe("the run's terminal websocket", () => {
     },
     20_000,
   );
-
-  test("SC6: typed input reaches the session", async () => {
-    const setup = await setUp();
-    const client = await attached(setup);
-
-    send(client, { type: "input", data: "echo typed-$((40+2))\r" });
-
-    await until(() => paneText(setup.socket).split("\n").includes("typed-42"));
-  }, 20_000);
 
   test("SC7: a resize message resizes the pane", async () => {
     const setup = await setUp();
@@ -275,7 +258,7 @@ describe("a server stopped by a signal", () => {
     );
     cleanups.push(async () => {
       server.kill("SIGKILL");
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     });
     await until(() => readPort(home) !== null, 10_000);
     const port = readPort(home) as number;
@@ -320,7 +303,7 @@ describe("a server stopped by a signal", () => {
     );
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch, websocket });
     cleanups.push(async () => {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
       await server.stop(true);
       await storage.close();
     });

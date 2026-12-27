@@ -20,6 +20,6 @@ For another stack it uses what the language's own documentation recommends, and 
 
 - `SKILL.md`: the steps.
 - `references/ios.md`, `references/web-node.md`, `references/python.md`: what to pick, how to set it up, and the traps, per stack.
-- `scripts/ios-test-targets.rb`: adds or repairs an Xcode project's test targets. Tested by `scripts/test_ios_test_targets.rb`; both need the `xcodeproj` gem.
+- `scripts/ios-test-targets.rb`: adds or repairs an Xcode project's test targets. Tested by `scripts/test_ios_test_targets.rb`; both need the `xcodeproj` gem. No CI command runs that test; run it by hand with `ruby skills/test-setup/scripts/test_ios_test_targets.rb` after `gem install xcodeproj`.
 - `assets/xcode_test.py`: the test runner an iOS project gets a copy of: it fails a run of zero tests and stops at a deadline. Tested by `assets/test_xcode_test.py`.
 - `evals/evals.json`: the cases it is checked against.

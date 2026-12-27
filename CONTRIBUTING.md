@@ -130,6 +130,8 @@ bun test packages/core/src/workflow/next.test.ts
 
 Tests sit beside the code they test. `*.test.ts` files are unit tests. `*.e2e.test.ts` files drive the real commands against a temporary repo and home, and take longer. Tests that drive a browser use Playwright, which needs the Chromium it installed during setup. The testing standard is [skills/tdd/references/testing.md](./skills/tdd/references/testing.md), with [anti-patterns.md](./skills/tdd/references/anti-patterns.md) beside it. It applies to this repo too.
 
+`bun run test` runs the test files in parallel, slowest first, in the order `scripts/test-timings.json` records. One file that runs far longer than the rest sets the whole suite's wall time, so split a long e2e file by `describe` rather than let it grow. After you add, split or speed up a slow test file, refresh the order with `bun run test --update-timings` and commit the file.
+
 Inside a `.worktrees/` checkout, `bun run lint` finds no files because `biome.json` excludes that path. Lint from the main checkout, or use a temporary Biome config without the exclusion.
 
 Then follow the normal flow. Make a branch, write conventional commits, and open a PR with a change outline. The `/yok:git-commit` and `/yok:visual-pr` skills do both.

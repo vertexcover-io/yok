@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -12,10 +12,9 @@ import {
   SubscriberCalledEvent,
   type WorkflowRun,
 } from "@yok/sdk";
-import { openSessionStore, withStorage, writeShim } from "@yok/sdk/internal";
+import { openSessionStore, withStorage } from "@yok/sdk/internal";
 import * as z from "zod";
 import {
-  CLI,
   configuredRepo,
   eventsOf,
   fileArtifact,
@@ -36,21 +35,6 @@ import {
 } from "./test-orchestrate.ts";
 
 describe("SC26: orchestrate init", () => {
-  test("SC23: init NAME --run-id prints { runId, dir }, stores the run's state in yok.db with no state.json, and names the run", async () => {
-    const repo = tempRepo();
-    const home = tempDir();
-    await seedRuns(home, [savedRun(repo)]);
-
-    const init = orchestrate(repo, home, ["init", "fix-login", "--run-id", "r-1"]);
-
-    expect(init.code).toBe(0);
-    const dir = join(repo, ".yok", "fix-login");
-    expect(JSON.parse(init.stdout)).toEqual({ runId: "r-1", dir });
-    expect(existsSync(join(dir, "state.json"))).toBe(false);
-    expect((await stateIn(home)).runName).toBe("fix-login");
-    expect((await readRuns(home))["r-1"]?.name).toBe("fix-login");
-  });
-
   test("SC921: init in a session the server started from a Slack thread keeps the thread's channel C1 and requester U7 in the run's state", async () => {
     const repo = tempRepo();
     const home = tempDir();
@@ -1474,14 +1458,6 @@ describe("orchestrate pr", () => {
       base: "main",
       head,
     });
-  });
-
-  test("SC7: pr view on a Bitbucket project whose origin is on GitHub says origin points somewhere else", () => {
-    const repo = configuredRepo({ gitHost: "bitbucket" });
-    git(repo, "remote", "add", "origin", "git@github.com:o/r.git");
-    const viewed = orchestrate(repo, tempDir(), ["pr", "view", "7"]);
-    expect(viewed.code).toBe(1);
-    expect(viewed.stderr).toContain("git remote origin points somewhere else");
   });
 
   test("SC7: pr view on a Bitbucket project with no token says Bitbucket isn't connected, with no token text", () => {

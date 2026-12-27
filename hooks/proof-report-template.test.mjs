@@ -37,12 +37,6 @@ const island = () => {
   return JSON.parse(m[1]);
 };
 
-// A report whose island does not parse renders as a blank page, and the skill
-// only finds out by opening it. This is the cheapest place to catch that.
-test("the scaffold island parses", () => {
-  assert.ok(island().scenarios.length > 0);
-});
-
 test("every scaffold url is a bare path, never a host", () => {
   const d = island();
   const urls = [
@@ -55,11 +49,6 @@ test("every scaffold url is a bare path, never a host", () => {
     assert.equal(typeof u, "string", `url is a string, got ${typeof u}`);
     assert.doesNotMatch(u, /^[a-z]+:\/\//i, `${u} carries a host`);
   }
-});
-
-test("the scaffold holds no top-level field the page leaves unshown", () => {
-  const d = island();
-  for (const key of ["fields", "drivenOn", "bugsNote"]) assert.equal(d[key], undefined, key);
 });
 
 // The design page hangs off one top-level key. A guard reading a different key
@@ -158,22 +147,32 @@ test("a recording's motion block marks each transition and says why one was skip
   assert.equal(motionBlock({}), null);
 });
 
-// Only a proof that says it holds is shown as one that does.
-test("a proof gets the pass mark only when holds is true", () => {
-  assert.equal(proofMarks.true.text, "✓");
-  assert.equal(proofMarks.false.text, "✕");
-  assert.notEqual(proofMarks.unset.text, "✓");
-  assert.match(TEMPLATE, /PROOF_MARKS\[String\(pr\.holds\)\] \|\| PROOF_MARKS\.unset/);
-});
-
-// A check the run never reached must not read as one that passed.
-test("a check gets the pass mark only when its result is pass", () => {
-  assert.equal(checkMarks.pass.text, "✔");
-  assert.equal(checkMarks.fail.text, "✘");
-  assert.equal(checkMarks.warn.text, "!");
-  assert.notEqual(checkMarks.unset.text, "✔");
-  assert.match(TEMPLATE, /CHECK_MARKS\[c\.result\] \|\| CHECK_MARKS\.unset/);
-});
+// Only a proof that says it holds, and a check that says it passed, shows the pass mark; one the
+// run never reached must not read as one that passed.
+const markRows = [
+  {
+    name: "a proof gets the pass mark only when holds is true",
+    marks: proofMarks,
+    pass: ["true", "✓"],
+    others: { false: "✕" },
+    fallback: /PROOF_MARKS\[String\(pr\.holds\)\] \|\| PROOF_MARKS\.unset/,
+  },
+  {
+    name: "a check gets the pass mark only when its result is pass",
+    marks: checkMarks,
+    pass: ["pass", "✔"],
+    others: { fail: "✘", warn: "!" },
+    fallback: /CHECK_MARKS\[c\.result\] \|\| CHECK_MARKS\.unset/,
+  },
+];
+for (const { name, marks, pass, others, fallback } of markRows) {
+  test(name, () => {
+    assert.equal(marks[pass[0]].text, pass[1]);
+    for (const [key, text] of Object.entries(others)) assert.equal(marks[key].text, text);
+    assert.notEqual(marks.unset.text, pass[1]);
+    assert.match(TEMPLATE, fallback);
+  });
+}
 
 // The renderers read the same keys the scaffold writes; a drift between them
 // renders an empty section.

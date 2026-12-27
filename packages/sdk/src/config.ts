@@ -73,15 +73,15 @@ const BUILT_IN_TIERS: Readonly<Partial<Record<AgentType, TiersConfig>>> = {
   claude: {
     default: "deep",
     models: {
-      fast: { model: "claude-sonnet-5-5" },
-      deep: { model: "claude-opus-5-5", effort: "high" },
+      fast: { model: "claude-sonnet-5-6" },
+      deep: { model: "claude-opus-5-6", effort: "high" },
     },
   },
   codex: {
     default: "deep",
     models: {
       fast: { model: "gpt-6-luna" },
-      deep: { model: "gpt-6-sol", effort: "high" },
+      deep: { model: "gpt-6.2-sol", effort: "high" },
     },
   },
 };
