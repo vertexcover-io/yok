@@ -1225,13 +1225,21 @@ describe("blocker", () => {
     ["cancelled", attempts],
     ["interrupted", attempts],
   ];
-  test.each(ends)(
-    "SC3: workflow.node.%s for design-1 removes the gate design-1 opened",
-    (status, payload) => {
-      const ended = runEvent(3, `workflow.node.${status}`, payload, design);
-      expect(project([designRunning, allowed(2), ended])).not.toHaveProperty("questionAllowed");
-    },
-  );
+  const gateEnds: readonly (readonly [string, Event])[] = [
+    ...ends.map(
+      ([status, payload]) =>
+        [
+          `SC3: workflow.node.${status} for design-1`,
+          runEvent(3, `workflow.node.${status}`, payload, design),
+        ] as const,
+    ),
+    ...["completed", "failed", "cancelled"].map(
+      (status) => [`SC4: workflow.${status}`, runEvent(3, `workflow.${status}`, {})] as const,
+    ),
+  ];
+  test.each(gateEnds)("%s removes the gate design-1 opened", (_event, ended) => {
+    expect(project([designRunning, allowed(2), ended])).not.toHaveProperty("questionAllowed");
+  });
 
   test("SC3: workflow.node.completed for another node, build-1, leaves design-1's gate open", () => {
     const ended = runEvent(3, "workflow.node.completed", attempts, {
@@ -1240,14 +1248,6 @@ describe("blocker", () => {
     });
     expect(project([designRunning, allowed(2), ended]).questionAllowed).toEqual(gate);
   });
-
-  test.each(["completed", "failed", "cancelled"])(
-    "SC4: workflow.%s removes an open gate",
-    (status) => {
-      const ended = runEvent(3, `workflow.${status}`, {});
-      expect(project([designRunning, allowed(2), ended])).not.toHaveProperty("questionAllowed");
-    },
-  );
 
   const file = "artifacts/design.md";
   const approvalRequested = (seq: number) =>
@@ -1695,56 +1695,62 @@ describe("findRunningLeaf", () => {
     ...extra,
   });
   const qa = nodeRun("running", { nodeRunId: "qa" });
+  const review = nodeRun("running", { nodeRunId: "review", nodeType: "agent", mode: "subagent" });
+  const write = nodeRun("running", { nodeRunId: "write", nodeType: "agent", mode: "inline" });
+  const loop = nodeRun("running", { nodeRunId: "loop", nodeType: "loop", nodes: {} });
+  const lint = nodeRun("running", { nodeRunId: "lint" });
 
   test.each([
     {
+      sc: "SC113",
       given: "qa-loop running qa",
       nodes: { plan: nodeRun("completed"), "qa-loop": nodeRun("running", { nodes: { qa } }) },
       found: { path: "qa-loop.qa", run: qa },
     },
     {
-      given: "qa-loop running with no running child",
-      nodes: { "qa-loop": nodeRun("running", { nodeRunId: "loop", nodes: {} }) },
-      found: { path: "qa-loop", run: nodeRun("running", { nodeRunId: "loop", nodes: {} }) },
+      sc: "SC113",
+      given: "no running node",
+      nodes: { plan: nodeRun("completed") },
+      found: undefined,
     },
-    { given: "no running node", nodes: { plan: nodeRun("completed") }, found: undefined },
-  ])("SC113: the running leaf of $given is the deepest running node", ({ nodes, found }) => {
-    expect(findRunningLeaf(nodes)).toEqual(found);
-  });
-
-  const review = nodeRun("running", { nodeRunId: "review", nodeType: "agent", mode: "subagent" });
-  const write = nodeRun("running", { nodeRunId: "write", nodeType: "agent", mode: "inline" });
-  const loop = nodeRun("running", { nodeRunId: "loop", nodeType: "loop", nodes: {} });
-  const lint = nodeRun("running", { nodeRunId: "lint" });
-  test.each([
     {
+      sc: "SC18",
       given: "review (subagent) listed before write (inline)",
       nodes: { review, write },
       found: { path: "write", run: write },
     },
-    { given: "only review running", nodes: { review }, found: { path: "review", run: review } },
     {
+      sc: "SC18",
+      given: "only review running",
+      nodes: { review },
+      found: { path: "review", run: review },
+    },
+    {
+      sc: "SC18",
       given: "a loop with nothing inside running",
       nodes: { loop },
       found: { path: "loop", run: loop },
     },
     {
+      sc: "SC18",
       given: "exec lint listed before review (subagent)",
       nodes: { lint, review },
       found: { path: "review", run: review },
     },
     {
+      sc: "SC18",
       given: "a loop with nothing inside running listed before review (subagent)",
       nodes: { loop, review },
       found: { path: "review", run: review },
     },
     {
+      sc: "SC18",
       given: "a loop with nothing inside running listed before exec lint",
       nodes: { loop, lint },
       found: { path: "lint", run: lint },
     },
   ])(
-    "SC18: with $given, the running step is the session's inline node, else an agent node, else the first running one",
+    "$sc: the running step of $given is the deepest running node, and among siblings the session's inline node, else an agent node, else the first running one",
     ({ nodes, found }) => {
       expect(findRunningLeaf(nodes)).toEqual(found);
     },

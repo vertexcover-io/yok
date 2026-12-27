@@ -55,8 +55,12 @@ describe("readDesignFrames", () => {
 
   test("no list gives undefined, and one that cannot be read throws naming its file", async () => {
     expect(await readDesignFrames(designWith({}))).toBeUndefined();
-    expect(readDesignFrames(designWith({ "spec.yaml": "a: [" }))).rejects.toThrow("spec.yaml");
-    expect(readDesignFrames(designWith({ "manifest.json": "{" }))).rejects.toThrow("manifest.json");
+    await expect(readDesignFrames(designWith({ "spec.yaml": "a: [" }))).rejects.toThrow(
+      "spec.yaml",
+    );
+    await expect(readDesignFrames(designWith({ "manifest.json": "{" }))).rejects.toThrow(
+      "manifest.json",
+    );
   });
 });
 

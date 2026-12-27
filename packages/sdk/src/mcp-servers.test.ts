@@ -136,14 +136,18 @@ describe("resolveMcpServers", () => {
 describe("missingMcpEnv", () => {
   const servers = { linear: LINEAR, mytool: TOOL, docs: { url: "https://d.dev/mcp" } };
 
-  test("every named variable set to a value is nothing missing", () => {
-    expect(missingMcpEnv(servers, { LINEAR_TOKEN: "lin_1", MYTOOL_KEY: "k" })).toEqual([]);
-  });
-
-  test("an unset and an empty variable are each named with their server, the token one and the env one alike", () => {
-    expect(missingMcpEnv(servers, { MYTOOL_KEY: "" })).toEqual([
-      "linear needs LINEAR_TOKEN, which is not set",
-      "mytool needs MYTOOL_KEY, which is empty",
-    ]);
+  test.each<[string, Record<string, string>, string[]]>([
+    [
+      "every named variable set to a value is nothing missing",
+      { LINEAR_TOKEN: "lin_1", MYTOOL_KEY: "k" },
+      [],
+    ],
+    [
+      "an unset and an empty variable are each named with their server, the token one and the env one alike",
+      { MYTOOL_KEY: "" },
+      ["linear needs LINEAR_TOKEN, which is not set", "mytool needs MYTOOL_KEY, which is empty"],
+    ],
+  ])("%s", (_case, env, missing) => {
+    expect(missingMcpEnv(servers, env)).toEqual(missing);
   });
 });

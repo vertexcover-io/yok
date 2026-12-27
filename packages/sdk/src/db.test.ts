@@ -20,25 +20,20 @@ describe("checkSqliteVersion", () => {
 });
 
 describe("migrations", () => {
-  test("SC102: MIGRATIONS holds every .sql file in packages/sdk/src/migrations, in file-name order", () => {
-    const folder = join(import.meta.dir, "migrations");
-    const files = readdirSync(folder)
-      .filter((file) => file.endsWith(".sql"))
-      .sort();
-    expect(files.length).toBeGreaterThan(0);
-    expect(MIGRATIONS).toEqual(files.map((file) => readFileSync(join(folder, file), "utf8")));
-  });
-
-  test("SESSION_MIGRATIONS holds every .sql file in packages/sdk/src/sessions-migrations, in file-name order", () => {
-    const folder = join(import.meta.dir, "sessions-migrations");
-    const files = readdirSync(folder)
-      .filter((file) => file.endsWith(".sql"))
-      .sort();
-    expect(files.length).toBeGreaterThan(0);
-    expect(SESSION_MIGRATIONS).toEqual(
-      files.map((file) => readFileSync(join(folder, file), "utf8")),
-    );
-  });
+  test.each([
+    ["SC102: MIGRATIONS", "migrations", MIGRATIONS],
+    ["SESSION_MIGRATIONS", "sessions-migrations", SESSION_MIGRATIONS],
+  ])(
+    "%s holds every .sql file in packages/sdk/src/%s, in file-name order",
+    (_name, folderName, migrations) => {
+      const folder = join(import.meta.dir, folderName);
+      const files = readdirSync(folder)
+        .filter((file) => file.endsWith(".sql"))
+        .sort();
+      expect(files.length).toBeGreaterThan(0);
+      expect(migrations).toEqual(files.map((file) => readFileSync(join(folder, file), "utf8")));
+    },
+  );
 });
 
 describe("schema checks", () => {

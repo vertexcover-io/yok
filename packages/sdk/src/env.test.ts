@@ -204,28 +204,27 @@ describe("loadEnv", () => {
     expect(unwrap(env)).toEqual({ FROM_ABSOLUTE: "1" });
   });
 
-  test("an envFile that is a folder fails with a Result instead of throwing", async () => {
-    const repo = makeRepo();
-    mkdirSync(join(repo, "env"));
-    const env = await loadEnv(
-      checkout(repo, {}),
-      {
-        agent: "claude",
-        env: {},
-        envFile: "env",
-      },
-      repo,
-    );
-    expect(errorOf(env)).toContain(join(repo, "env"));
-  });
-
-  test.each([
-    ["the config's", { envFile: "missing.env" }, {}],
-    ["the workflow's", {}, { envFile: "missing.env" }],
+  test.each<[string, object, object, string, (repo: string) => void]>([
+    ["a folder", {}, { envFile: "env" }, "env", (repo) => mkdirSync(join(repo, "env"))],
+    [
+      "a missing file in the config's layer",
+      { envFile: "missing.env" },
+      {},
+      "missing.env",
+      () => {},
+    ],
+    [
+      "a missing file in the workflow's layer",
+      {},
+      { envFile: "missing.env" },
+      "missing.env",
+      () => {},
+    ],
   ])(
-    "an envFile %s that does not exist fails, naming the file",
-    async (_label, config, workflow) => {
+    "an envFile that is %s fails as a Result naming it",
+    async (_label, config, workflow, file, prepare) => {
       const repo = makeRepo();
+      prepare(repo);
       const env = await loadEnv(
         checkout(repo, config),
         {
@@ -235,7 +234,7 @@ describe("loadEnv", () => {
         },
         repo,
       );
-      expect(errorOf(env)).toContain(join(repo, "missing.env"));
+      expect(errorOf(env)).toContain(join(repo, file));
     },
   );
 });
