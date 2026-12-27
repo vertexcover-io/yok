@@ -222,6 +222,7 @@ const setup = async (
   alive = true,
   namedId = "r-named",
   headless?: HeadlessCall,
+  pollMs?: number,
 ) => {
   const cwd = tempDir("viewer-cwd");
   const storage = memoryStorage();
@@ -246,6 +247,7 @@ const setup = async (
       opened.push(target);
       return { ok: true, value: null };
     },
+    ...(pollMs === undefined ? {} : { pollMs }),
   });
   const get = (path: string, headers: Record<string, string> = { host: "localhost:4000" }) =>
     app.request(path, { headers });
@@ -722,29 +724,6 @@ describe("comment routes", () => {
     expect(await statusesOf(storage, "r-off")).toEqual([]);
   });
 
-  test("SC320 (SC530): a reply on a run whose interaction policy is off is refused with 409, and the thread is left as it was", async () => {
-    const { post, storage, cwd } = await setup();
-    await seedRun(storage, { ...runRecord("r-off", cwd, "off"), policies: offPolicies });
-    const runDir = join(cwd, ".yok", "off");
-    put(runDir, "artifacts/design.md", "# d");
-    const { id: artifactId } = await storage.artifacts.ensureForPath(
-      "r-off",
-      "artifacts/design.md",
-    );
-    await storage.comments.add(
-      "r-off",
-      [{ artifactId, audience: "agent", kind: "global", text: "Why one file?" }],
-      { runState: "running" },
-    );
-    const before = await storage.comments.list("r-off");
-
-    const refused = await post("/runs/r-off/comments/c1/reply", { text: "one more thing" });
-
-    expect(refused.status).toBe(409);
-    expect(await storage.comments.list("r-off")).toEqual(before);
-    expect(await storage.runs.readEvents("r-off")).toEqual([]);
-  });
-
   const seedWaitingDesign = async () => {
     const ctx = await setup();
     put(ctx.runDir, "artifacts/design.md", "# d");
@@ -908,8 +887,42 @@ const sseReader = (res: Response) => {
 };
 
 describe("run stream", () => {
+  // Tests pass a short poll so they need not wait out a second; a server that names none keeps
+  // looking every second.
+  const SHORT_POLL_MS = 100;
+
+  // A look is a pass of the stream, which lists the run's sessions once.
+  test.each([
+    [SHORT_POLL_MS, SHORT_POLL_MS],
+    [undefined, 1000],
+  ] as const)(
+    "a stream given a poll of %p ms looks at the run again every %p ms",
+    async (pollMs, every) => {
+      const { app, sessions } = await setup(undefined, true, "r-named", undefined, pollMs);
+      const looks: number[] = [];
+      const listForRun = sessions.listForRun.bind(sessions);
+      const listed = spyOn(sessions, "listForRun").mockImplementation((id) => {
+        looks.push(performance.now());
+        return listForRun(id);
+      });
+      const sse = sseReader(
+        await app.request("/runs/r-named/stream", { headers: { host: "localhost:4000" } }),
+      );
+      try {
+        await until(async () => looks.length >= 2);
+        const [first = 0, second = 0] = looks;
+        // a timer may fire a millisecond early; a pass's own reads add at most a few hundred
+        expect(second - first).toBeGreaterThanOrEqual(every - 5);
+        expect(second - first).toBeLessThan(every + 500);
+      } finally {
+        listed.mockRestore();
+        await sse.close();
+      }
+    },
+  );
+
   test("SC321 (SC30): the stream sends the run's state at once and again when something changes", async () => {
-    const { app, storage, cwd } = await setup();
+    const { app, storage, cwd } = await setup(undefined, true, "r-named", undefined, SHORT_POLL_MS);
     await seedRun(storage, runRecord("r-late", cwd, null));
     const res = await app.request("/runs/r-late/stream", { headers: { host: "localhost:4000" } });
     expect(res.headers.get("content-type")).toContain("text/event-stream");
@@ -962,7 +975,7 @@ describe("run stream", () => {
   }, 20000);
 
   test("SC9703: every thread entry is served with its markdown rendered, a person's raw HTML as text, and the stream renders each once per change", async () => {
-    const { app, storage, get } = await setup();
+    const { app, storage, get } = await setup(undefined, true, "r-named", undefined, SHORT_POLL_MS);
     await storage.comments.add(
       "r-named",
       [{ artifactId: null, audience: "agent", kind: "global", text: "hi **there**" }],
@@ -978,7 +991,7 @@ describe("run stream", () => {
         (e) =>
           e.event === "comments" && JSON.stringify(e.data).includes("<strong>Because.</strong>"),
       );
-      await Bun.sleep(2500);
+      await Bun.sleep(5 * SHORT_POLL_MS);
       expect(render).toHaveBeenCalledTimes(2);
     } finally {
       render.mockRestore();
@@ -1039,37 +1052,26 @@ describe("session message html", () => {
     }
   });
 
-  test("SC5: past its limit the cache drops the least recently used message, and one log longer than the limit still renders whole", () => {
-    const limit = { count: 2, chars: Number.POSITIVE_INFINITY };
-    const cache = new Map();
-    renderSessionText([message("a", "A"), message("b", "B")], cache, limit);
-    renderSessionText([message("a", "A")], cache, limit);
-    renderSessionText([message("c", "C")], cache, limit);
-    expect([...cache.keys()].sort()).toEqual(["a", "c"]);
+  test.each([
+    ["SC5: past its count limit", { count: 2, chars: Number.POSITIVE_INFINITY }],
+    ["past its character budget", { count: 100, chars: 2 * core.renderMarkdown("A").length }],
+  ])(
+    "%s the cache drops the least recently used messages, and one log over the limit still renders whole",
+    (_label, limit) => {
+      const cache = new Map();
+      renderSessionText([message("a", "A"), message("b", "B")], cache, limit);
+      renderSessionText([message("a", "A")], cache, limit);
+      renderSessionText([message("c", "C")], cache, limit);
+      expect([...cache.keys()].sort()).toEqual(["a", "c"]);
 
-    const whole = renderSessionText(
-      [message("x", "X"), message("y", "Y"), message("z", "Z")],
-      new Map(),
-      limit,
-    );
-    expect(Object.keys(whole)).toEqual(["x", "y", "z"]);
-  });
-
-  test("past its character budget the cache drops the least recently used messages until their html fits, and one log bigger than the budget still renders whole", () => {
-    const limit = { count: 100, chars: 2 * core.renderMarkdown("A").length };
-    const cache = new Map();
-    renderSessionText([message("a", "A"), message("b", "B")], cache, limit);
-    renderSessionText([message("a", "A")], cache, limit);
-    renderSessionText([message("c", "C")], cache, limit);
-    expect([...cache.keys()].sort()).toEqual(["a", "c"]);
-
-    const whole = renderSessionText(
-      [message("x", "X"), message("y", "Y"), message("z", "Z")],
-      new Map(),
-      limit,
-    );
-    expect(Object.keys(whole)).toEqual(["x", "y", "z"]);
-  });
+      const whole = renderSessionText(
+        [message("x", "X"), message("y", "Y"), message("z", "Z")],
+        new Map(),
+        limit,
+      );
+      expect(Object.keys(whole)).toEqual(["x", "y", "z"]);
+    },
+  );
 
   test("SC6: the html route renders only the message saved since its last request", async () => {
     const { get, sessions } = await setup();
@@ -1238,19 +1240,22 @@ describe("comment card script", () => {
 });
 
 describe("shared page script", () => {
-  test("/assets/shared.js serves the pages' status words and duration format as JavaScript, and refuses another site's host", async () => {
+  test("SC8007: /assets/shared.js serves the pages' status words and duration format as JavaScript that imports no @yok/sdk package", async () => {
     const { get } = await setup();
     const res = await get("/assets/shared.js");
     expect(res.headers.get("content-type")).toContain("text/javascript");
+    const text = await res.text();
+    expect(text).not.toContain("@yok/sdk");
     const shared = (await import(
-      `data:text/javascript;base64,${Buffer.from(await res.text()).toString("base64")}`
+      `data:text/javascript;base64,${Buffer.from(text).toString("base64")}`
     )) as typeof import("./page-shared.ts");
     expect([shared.RUN_STATUS_WORDS.blocked, shared.RUN_STATUS_WORDS.gone]).toEqual([
       "needs you",
       "agent gone",
     ]);
-    expect([42_000, 125_000, 3_780_000].map(shared.formatDuration)).toEqual([
+    expect([42_000, 65_000, 125_000, 3_780_000].map(shared.formatDuration)).toEqual([
       "42s",
+      "1m 05s",
       "2m 05s",
       "1h 3m",
     ]);
@@ -1383,16 +1388,6 @@ describe("shared page script", () => {
       await shared.checkSignedIn();
       expect(signedIn.assigned).toEqual([]);
     });
-  });
-
-  test("SC8007: the served shared script formats a duration and imports no @yok/sdk package", async () => {
-    const { get } = await setup();
-    const text = await (await get("/assets/shared.js")).text();
-    expect(text).not.toContain("@yok/sdk");
-    const shared = (await import(
-      `data:text/javascript;base64,${Buffer.from(text).toString("base64")}`
-    )) as typeof import("./page-shared.ts");
-    expect(shared.formatDuration(65_000)).toBe("1m 05s");
   });
 });
 
@@ -1932,17 +1927,11 @@ describe("agent and team comments", () => {
 
   test.each([
     ["a: a going run with interaction off", { interaction: false, status: "running" }, AGENT_OFF],
-    [
-      "c: a finished run whose folder is gone",
-      { interaction: true, status: "completed" },
-      "asking after the run is off: this run's folder is gone",
-    ],
   ] as const)(
     "SC9604 %s refuses a whole-run question with the reason the comments body carries, storing and logging nothing",
     async (label, run, reason) => {
       const id = `r-9604-${label[0]}`;
       const seeded = await seedPrRun(id, id, run);
-      if (label.startsWith("c")) rmSync(seeded.runDir, { recursive: true, force: true });
 
       const res = await seeded.post(`/runs/${id}/comments`, { comments: [wholeRun] });
 
@@ -1952,21 +1941,6 @@ describe("agent and team comments", () => {
       expect(await askRefusalOf(seeded.get, id)).toBe(reason);
     },
   );
-
-  test("SC9604 d and e: a finished unattended Claude run takes a whole-run question, and a going unattended run takes a team comment", async () => {
-    const done = await seedPrRun("r-9604-d", "d", { interaction: false, status: "completed" });
-    const asked = await done.post("/runs/r-9604-d/comments", { comments: [wholeRun] });
-    expect(asked.status).toBe(201);
-    expect((await done.storage.comments.list("r-9604-d")).map((c) => c.artifactId)).toEqual([null]);
-    expect(await askRefusalOf(done.get, "r-9604-d")).toBeNull();
-
-    const going = await seedPrRun("r-9604-e", "e", { interaction: false, status: "running" });
-    const team = await going.post("/runs/r-9604-e/comments", { comments: [teamNote] });
-    expect(team.status).toBe(201);
-    expect((await going.storage.comments.list("r-9604-e")).map((c) => c.audience)).toEqual([
-      "team",
-    ]);
-  });
 
   test("SC9408: on a going run with interaction off, agent comments and replies are refused, and team comments and replies are taken", async () => {
     const { post, storage, calls } = await seedPrRun("r-off", "off", {

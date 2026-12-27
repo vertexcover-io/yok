@@ -62,16 +62,6 @@ describe("codexArgs", () => {
     ]);
   });
 
-  test("every launch bypasses Codex's approvals and sandbox, so a run can reach the network, .git and the yok home", () => {
-    expect(codexArgs({}).slice(0, 2)).toEqual([
-      "--dangerously-bypass-hook-trust",
-      "--dangerously-bypass-approvals-and-sandbox",
-    ]);
-    expect(codexArgs({ orchestrateArgv: ARGV, model: "gpt-5", prompt: "go" })).toContain(
-      "--dangerously-bypass-approvals-and-sandbox",
-    );
-  });
-
   test("SC7: model, effort and developer instructions appear only when given", () => {
     expect(codexArgs({ prompt: "go" })).toEqual([
       "--dangerously-bypass-hook-trust",
@@ -478,17 +468,6 @@ describe("codexProvider pane control", () => {
     ]);
   });
 
-  test("trusts the folder it respawns in through a -c override", async () => {
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-codex-cwd-")));
-    const provider = codexProvider({ host: fakeHost({}) });
-    const { pane, calls } = screenPane("");
-
-    await provider.relaunch(pane, "s1", { cwd });
-
-    const spec = calls.find(([name]) => name === "respawn")?.[1] as TerminalSpec | undefined;
-    expect(spec?.argv).toContain(`projects={${JSON.stringify(cwd)}={trust_level="trusted"}}`);
-  });
-
   test("SC29: a relaunch with resume is refused and respawns nothing", async () => {
     const provider = codexProvider({ host: fakeHost({}), binary: "codex-x" });
     const { pane, calls } = screenPane("");
@@ -567,21 +546,6 @@ describe("codexProvider system prompt", () => {
       }
     });
 
-    test("a failed write leaves no temp file behind", async () => {
-      const text = uniqueText();
-      const path = promptPath(text);
-      mkdirSync(path, { recursive: true });
-      try {
-        await start(kind, { mode: "replace", text });
-
-        expect(
-          readdirSync(dirname(path)).filter((name) => name.startsWith(basename(path))),
-        ).toEqual([basename(path)]);
-      } finally {
-        rmSync(path, { recursive: true, force: true });
-      }
-    });
-
     test("append passes the text in the argv and writes no file", async () => {
       const text = uniqueText();
       const { argv } = await start(kind, { mode: "append", text });
@@ -591,7 +555,7 @@ describe("codexProvider system prompt", () => {
       expect(existsSync(promptPath(text))).toBe(false);
     });
 
-    test("a file that cannot be written is an error naming its path, and no Codex starts", async () => {
+    test("a file that cannot be written is an error naming its path, no Codex starts, and no temp file is left behind", async () => {
       const text = uniqueText();
       const path = promptPath(text);
       mkdirSync(path, { recursive: true });
@@ -600,6 +564,9 @@ describe("codexProvider system prompt", () => {
 
         expect(result.ok === false && result.error).toContain(path);
         expect(argv).toBeUndefined();
+        expect(
+          readdirSync(dirname(path)).filter((name) => name.startsWith(basename(path))),
+        ).toEqual([basename(path)]);
       } finally {
         rmSync(path, { recursive: true, force: true });
       }

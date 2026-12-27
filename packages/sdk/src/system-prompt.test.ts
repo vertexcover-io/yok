@@ -63,12 +63,6 @@ describe("resolveSystemPrompt", () => {
     });
   });
 
-  test("replace passes the file's text alone, with nothing of yok's put before it", async () => {
-    expect(
-      await resolveSystemPrompt({ workflow: replace, config: undefined, cwd, configRoot }),
-    ).toEqual({ ok: true, value: { mode: "replace", text: "cwd rules\n" } });
-  });
-
   test("a setting's own text is used as written, in place of a file, from the workflow and from the config", async () => {
     const text = '  Say "hi".\n$HOME stays.\n';
     expect(

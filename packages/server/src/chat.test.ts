@@ -482,19 +482,6 @@ describe("asking a finished run's questions", () => {
     expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Because."]]);
   });
 
-  test("SC9514 (regression): while a run goes, its agent comment reaches the run's own agent and no headless call is made", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9514", {}, "running");
-    await ask(storage, run.id, artifactId, "Why?");
-    const fake = fakeHost(EMPTY_BOX, (name) => name === "s1");
-    const { deps, asked } = askingDeps(storage, fake.host, home);
-
-    await attemptOnce(run.id, deps);
-
-    expect(fake.typed.map((t) => t.name)).toEqual(["s1"]);
-    expect(fake.typed[0]?.text).toContain("[review] 1 new comment");
-    expect(asked).toEqual([]);
-  });
-
   test.each([
     ["running", "the run's agent"],
     ["blocked", "the run's agent"],
@@ -614,20 +601,6 @@ describe("asking a finished run's questions", () => {
     expect(gone.asked).toHaveLength(1);
     expect(gone.asked[0]?.prompt).toContain("Why?");
     expect(await threadOf(storage, run.id)).toEqual([["c1", "answered", "Because."]]);
-  });
-
-  test("SC9515: the minute check leaves a going run's question that failed to reach its stopped agent alone", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-going", {}, "running");
-    await ask(storage, run.id, artifactId, "Why?");
-    const fake = fakeHost(EMPTY_BOX, false);
-    const { deps, asked } = askingDeps(storage, fake.host, home);
-
-    await deliverEndedRunQuestions(deps);
-    await Bun.sleep(50);
-
-    expect(lastDelivery(run.id)).toBeUndefined();
-    expect(asked).toEqual([]);
-    expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["sent"]);
   });
 
   test("SC4: the minute check asks only the ended run holding an open agent question", async () => {

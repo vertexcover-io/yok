@@ -24,11 +24,10 @@
 // SOFTWARE.
 
 import type { ResetWait } from "@yok/sdk";
+import { processEnv } from "@yok/sdk/internal";
 
 const MINUTE_MS = 60_000;
 const DAY_MINUTES = 24 * 60;
-// A minute past the reset, so the wait never ends just before it.
-const MARGIN_MS = MINUTE_MS;
 
 // "resets 3pm (Asia/Kolkata)", "resets at 15:30", "resets Aug 21 at 3pm (UTC)", "resets Jan 2,
 // 2027, 9am (UTC)". A weekly limit's date is skipped: the wait ends at the next such clock time and the retry loop waits again.
@@ -79,10 +78,8 @@ const clockWait = (text: string, now: Date): number | null => {
   return Math.min(...hours.map(until)) * MINUTE_MS;
 };
 
-const waitIn = (text: string, now: Date): number | null => {
-  const wait = relativeWait(text) ?? clockWait(text, now);
-  return wait === null ? null : wait + MARGIN_MS;
-};
+const waitIn = (text: string, now: Date): number | null =>
+  relativeWait(text) ?? clockWait(text, now);
 
 // The screen keeps old banners above the new one, and a statusline can show its own "resets in"
 // meter, so only limit lines count, newest first.
@@ -94,16 +91,20 @@ const waitOnScreen = (screen: string, now: Date): number | null =>
     .map((line) => waitIn(line, now))
     .find((ms) => ms !== null) ?? null;
 
-// How long until the limit Claude reported resets: from its error message, else its screen.
+// How long until the limit Claude reported resets: from its error message, else its screen, plus
+// a minute so the wait never ends just before the reset. Only tests set YOK_LIMIT_MARGIN_MS: this
+// runs in the detached auto-resume helper, which a test cannot hand an option, and a minute's
+// margin would make a test of the restart wait that minute.
 export const readResetWait = ({
   message,
   screen,
   now,
 }: Readonly<{ message: string; screen: string; now: Date }>): ResetWait | null => {
+  const margin = Number(processEnv().YOK_LIMIT_MARGIN_MS ?? MINUTE_MS);
   const fromMessage = waitIn(message, now);
-  if (fromMessage !== null) return { ms: fromMessage, from: "message" };
+  if (fromMessage !== null) return { ms: fromMessage + margin, from: "message" };
   const fromScreen = waitOnScreen(screen, now);
-  return fromScreen === null ? null : { ms: fromScreen, from: "screen" };
+  return fromScreen === null ? null : { ms: fromScreen + margin, from: "screen" };
 };
 
 const OPTION = /^\s*❯?\s*\d+\.\s/;

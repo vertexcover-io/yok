@@ -136,15 +136,6 @@ describe("captureBaseline", () => {
     expect(result.value.baseline.packages.core?.output).toBe(join(run.root, "packages", "core"));
   });
 
-  test("CMD4: a baseline object's timeoutSeconds replaces the default timeout", async () => {
-    const run = await setup({ baseline: { command: "echo partial; sleep 5", timeoutSeconds: 1 } });
-
-    const result = await capture(run);
-
-    if (!result.ok || result.value === null) throw new Error("expected a baseline");
-    expect(result.value.baseline.workspace).toMatchObject({ exitCode: 124, output: "partial" });
-  });
-
   test("CMD5: a baseline cwd that is not a folder stops with CONFIG_STALE and writes nothing", async () => {
     const run = await setup({ packages: { core: pkg({ command: "pwd", cwd: "nope" }) } });
 
@@ -213,17 +204,26 @@ describe("captureBaseline", () => {
     });
   });
 
-  test("BL6: a package script past its timeout is killed and recorded as 124 with its output so far", async () => {
-    const run = await setup({
-      packages: { core: { ...pkg("echo partial; sleep 5"), timeoutSeconds: 1 } },
-    });
+  test.each([
+    {
+      name: "CMD4: a baseline object's timeoutSeconds replaces the default timeout",
+      config: { baseline: { command: "echo partial; sleep 5", timeoutSeconds: 1 } },
+      entry: (baseline: { workspace?: unknown }) => baseline.workspace,
+    },
+    {
+      name: "BL6: a package script past its timeout is killed and recorded as 124 with its output so far",
+      config: { packages: { core: { ...pkg("echo partial; sleep 5"), timeoutSeconds: 1 } } },
+      entry: (baseline: { packages: Record<string, unknown> }) => baseline.packages.core,
+    },
+  ])("$name, with its output so far", async ({ config, entry }) => {
+    const run = await setup(config);
     const started = Date.now();
 
     const result = await capture(run);
 
     expect(Date.now() - started).toBeLessThan(5000);
     if (!result.ok || result.value === null) throw new Error("expected a baseline");
-    expect(result.value.baseline.packages.core).toMatchObject({ exitCode: 124, output: "partial" });
+    expect(entry(result.value.baseline)).toMatchObject({ exitCode: 124, output: "partial" });
   });
 
   test("BL7: named packages run with the workspace script; an unknown name stops with PACKAGE_UNKNOWN", async () => {

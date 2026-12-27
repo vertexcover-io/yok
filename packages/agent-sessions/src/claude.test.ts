@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
+import { ZodError } from "zod";
 import { readSession } from "./index.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures/claude");
@@ -143,7 +144,13 @@ describe("readSession on a Claude log", () => {
       `${entryLine(1, "11111111-1111-4111-8111-111111111111")}\n`,
     );
     const traversal = { agent: "claude", sessionId: "../../outside" } as const;
-    await expect(readSession(traversal, undefined, { claudeDir: dir })).rejects.toThrow();
+    // The session id is refused before any folder is listed; had the file been read, the call
+    // would have resolved with its row.
+    const refusal = await readSession(traversal, undefined, { claudeDir: dir }).catch(
+      (error: unknown) => error,
+    );
+    expect(refusal).toBeInstanceOf(ZodError);
+    expect((refusal as ZodError).issues.map((issue) => issue.path)).toEqual([["sessionId"]]);
   });
 
   test("SC2: a line still being written is left for the next read, and bad lines are skipped", async () => {

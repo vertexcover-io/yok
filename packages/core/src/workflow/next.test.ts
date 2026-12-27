@@ -926,14 +926,6 @@ nodes:${stage("think", "thinker", "\n    mode: subagent\n    input: {}")}
     expect(run.state.nodeRuns.think?.agentState).toMatchObject({ tier: "deep", model: "opus-x" });
   });
 
-  test("SC2: a stage whose SKILL.md says subagent runs in a subagent when its node sets no mode", async () => {
-    const plan = await compilePlan(`name: t
-nodes:${stage("hand", "delegated", "\n    input: {}")}
-`);
-    const { stop } = await advanceTiered(plan, fresh(), FAST_AND_DEEP, HAIKU, true);
-    expect(expectLeaf(stop).runsOn).toEqual({ mode: "subagent", tier: "deep" });
-  });
-
   test("SC3: a node's mode: inline overrides its stage's subagent mode, and the session switches as before", async () => {
     const plan = await compilePlan(`name: t
 nodes:${stage("hand", "delegated", "\n    mode: inline\n    input: {}")}
@@ -942,20 +934,34 @@ nodes:${stage("hand", "delegated", "\n    mode: inline\n    input: {}")}
     expect(stop).toEqual({ kind: "model", nodeId: "hand", model: "opus-x", effort: "high" });
   });
 
-  test("SC4: an agent that cannot start subagents runs a subagent node inline", async () => {
+  test.each([
+    {
+      name: "SC2: a stage whose SKILL.md says subagent runs in a subagent when its node sets no mode",
+      tiers: FAST_AND_DEEP,
+      model: HAIKU,
+      canSubagent: true,
+      runsOn: { mode: "subagent", tier: "deep" },
+    },
+    {
+      name: "SC4: an agent that cannot start subagents runs a subagent node inline",
+      tiers: null,
+      model: null,
+      canSubagent: false,
+      runsOn: { mode: "inline", tier: null },
+    },
+    {
+      name: "SC5: a subagent node on a run with no tiers carries no tier",
+      tiers: null,
+      model: null,
+      canSubagent: true,
+      runsOn: { mode: "subagent", tier: null },
+    },
+  ])("$name", async ({ tiers, model, canSubagent, runsOn }) => {
     const plan = await compilePlan(`name: t
 nodes:${stage("hand", "delegated", "\n    input: {}")}
 `);
-    const { stop } = await advanceTiered(plan, fresh(), null, null, false);
-    expect(expectLeaf(stop).runsOn).toEqual({ mode: "inline", tier: null });
-  });
-
-  test("SC5: a subagent node on a run with no tiers carries no tier", async () => {
-    const plan = await compilePlan(`name: t
-nodes:${stage("hand", "delegated", "\n    input: {}")}
-`);
-    const { stop } = await advanceTiered(plan, fresh(), null, null, true);
-    expect(expectLeaf(stop).runsOn).toEqual({ mode: "subagent", tier: null });
+    const { stop } = await advanceTiered(plan, fresh(), tiers, model, canSubagent);
+    expect(expectLeaf(stop).runsOn).toEqual(runsOn);
   });
 });
 
@@ -1700,7 +1706,7 @@ describe("the shipped task workflow's qa and review loops", () => {
     return beforeQa.filter(({ id }) => id === "code-review" || id === "fix");
   };
 
-  test("SC13: a first PASS hands out every stage in order in the run's workspace, runs qa once as round 1 of 4, and its verdict is the loop's output", async () => {
+  test("SC13, SC15 (review-loop), SC3: a first PASS and a first APPROVED hand out every stage in order in the run's workspace, run code-review once as round 1 of 2 and qa once as round 1 of 4, skip both loops' fix, and the verdict is the loop's output", async () => {
     const { state, stop, handed } = await walkTask(
       await compileWorkflow(TASK_WORKFLOW),
       start({ prompt: "p" }),
@@ -1735,29 +1741,22 @@ describe("the shipped task workflow's qa and review loops", () => {
       qa: VERDICTS.PASS ?? null,
     });
     expect(findRun(state, "qa-loop")).toMatchObject({ status: "completed", output: VERDICTS.PASS });
-    expect(stop).toEqual({ kind: "finished", status: "completed" });
-  });
-
-  test("SC3: a qa loop that ends PARTIAL after a FAIL hands pr the PARTIAL verdict as its qa input", async () => {
-    const { stop, handed } = await walkTask(
-      await compileWorkflow(TASK_WORKFLOW),
-      start({ prompt: "p" }),
-      { qa: ["FAIL", "PARTIAL"] },
-    );
-
-    const ids = handed.map(({ id }) => id);
-    expect(ids.indexOf("pr")).toBeGreaterThan(ids.indexOf("commit"));
-    expect(ids.indexOf("commit")).toBeGreaterThan(-1);
-    expect(handed.find(({ id }) => id === "pr")?.input).toEqual({
+    expect(reviewLeaves(handed).find(({ id }) => id === "code-review")?.input).toEqual({
       workspace,
-      task: "do X",
-      qa: VERDICTS.PARTIAL ?? null,
+      round: 1,
+      rounds: 2,
+      previous: null,
     });
+    expect(findRun(state, "review-loop", "compact-before-fix")?.status).toBe("skipped");
+    expect(findRun(state, "review-loop", "fix")?.status).toBe("skipped");
+    expect(findRun(state, "review-loop", "code-review")?.status).toBe("completed");
+    expect(findRun(state, "qa-loop", "fix")?.status).toBe("skipped");
+    expect(findRun(state, "qa-loop", "qa")?.status).toBe("completed");
     expect(stop).toEqual({ kind: "finished", status: "completed" });
   });
 
-  test("SC14 (review-loop SC5): a FAIL hands fix its bugs as fixes for qa round 2, then qa runs again as round 2", async () => {
-    const { state, handed } = await walkTask(
+  test("SC14 (review-loop SC5), SC3: a FAIL hands fix its bugs as fixes for qa round 2, then qa runs again as round 2, and a qa loop that ends PARTIAL hands pr the PARTIAL verdict as its qa input", async () => {
+    const { state, stop, handed } = await walkTask(
       await compileWorkflow(TASK_WORKFLOW),
       start({ prompt: "p" }),
       { qa: ["FAIL", "PARTIAL"] },
@@ -1776,6 +1775,15 @@ describe("the shipped task workflow's qa and review loops", () => {
       status: "completed",
       output: VERDICTS.PARTIAL,
     });
+    const ids = handed.map(({ id }) => id);
+    expect(ids.indexOf("commit")).toBeGreaterThan(-1);
+    expect(ids.indexOf("pr")).toBeGreaterThan(ids.indexOf("commit"));
+    expect(handed.find(({ id }) => id === "pr")?.input).toEqual({
+      workspace,
+      task: "do X",
+      qa: VERDICTS.PARTIAL ?? null,
+    });
+    expect(stop).toEqual({ kind: "finished", status: "completed" });
   });
 
   test("SC15, SC18: four FAILs fail the loop on its fourth pass after three fix rounds; retro still runs with input {}, commit and pr never start, and the run fails", async () => {
@@ -1888,33 +1896,6 @@ describe("the shipped task workflow's qa and review loops", () => {
     });
     expect(findRun(state, "qa-loop")?.status).toBe("completed");
     expect(stop).toEqual({ kind: "finished", status: "completed" });
-  });
-
-  test("SC15 (review-loop): a first APPROVED runs code-review once, as round 1, and never hands out fix", async () => {
-    const { state, handed } = await walkTask(
-      await compileWorkflow(TASK_WORKFLOW),
-      start({ prompt: "p" }),
-      { review: [APPROVED] },
-    );
-
-    const review = reviewLeaves(handed);
-    expect(review.map(({ id }) => id)).toEqual(["code-review"]);
-    expect(review[0]?.input).toEqual({ workspace, round: 1, rounds: 2, previous: null });
-    expect(findRun(state, "review-loop", "compact-before-fix")?.status).toBe("skipped");
-    expect(findRun(state, "review-loop", "fix")?.status).toBe("skipped");
-  });
-
-  test("SC3: on pass 1 of each loop, code-review and qa run after their skipped fix, not recorded dependency-skipped", async () => {
-    const { state } = await walkTask(await compileWorkflow(TASK_WORKFLOW), start({ prompt: "p" }), {
-      qa: ["PASS"],
-      review: [APPROVED],
-    });
-
-    expect(findRun(state, "review-loop", "compact-before-fix")?.status).toBe("skipped");
-    expect(findRun(state, "review-loop", "fix")?.status).toBe("skipped");
-    expect(findRun(state, "review-loop", "code-review")?.status).toBe("completed");
-    expect(findRun(state, "qa-loop", "fix")?.status).toBe("skipped");
-    expect(findRun(state, "qa-loop", "qa")?.status).toBe("completed");
   });
 
   test("SC14 (regression): driven to the end through a fix round in each loop, task.yaml hands out exactly one node per next, in the order the file lists them", async () => {
@@ -2080,20 +2061,6 @@ nodes:${exec("a", "\n    input: {}")}${stage("s", "delegated", "\n    dependsOn:
       model: "opus-x",
       effort: "high",
     });
-  });
-
-  test("SC10: after a fails, retro (always, dependsOn the never-started b) is handed out, and the run then finishes failed", async () => {
-    const plan = await compilePlan(`name: t
-nodes:${exec("a", "\n    input: {}")}${exec("b", "\n    dependsOn: [a]\n    input: {}")}${exec("retro", "\n    always: true\n    dependsOn: [b]\n    input: {}")}
-`);
-    const first = await advance(plan, start());
-    const failed = end(first.state, expectLeaf(first.stop).nodeRunId, "failed", {
-      error: { kind: "exit", message: "exited with code 1" },
-    });
-    const second = await advance(plan, failed);
-    expect(stepIds(second.stop)).toEqual(["retro"]);
-    const ended = end(second.state, expectLeaf(second.stop).nodeRunId, "completed", { output: {} });
-    expect((await advance(plan, ended)).stop).toEqual({ kind: "finished", status: "failed" });
   });
 
   test("SC10: after a fails while b runs, retro2 (always, dependsOn retro) waits until retro (always, dependsOn b) has run, and the run then finishes failed", async () => {

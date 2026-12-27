@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const DIST = join(import.meta.dir, "dist");
+const DEFAULT_DIST = join(import.meta.dir, "dist");
 
 const bundle = async (entry: string): Promise<string> => {
   const result = await Bun.build({
@@ -17,8 +17,8 @@ const bundle = async (entry: string): Promise<string> => {
   return output.text();
 };
 
-export const build = async (): Promise<void> => {
-  await mkdir(DIST, { recursive: true });
+export const build = async (dist: string = DEFAULT_DIST): Promise<void> => {
+  await mkdir(dist, { recursive: true });
   const [code, ui, runCode, page] = await Promise.all([
     bundle("code.ts"),
     bundle("ui.ts"),
@@ -28,12 +28,12 @@ export const build = async (): Promise<void> => {
   // A `</script` inside the bundle would end the inline script early.
   const script = `<script>${ui.replaceAll("</script", "<\\/script")}</script>`;
   await Promise.all([
-    writeFile(join(DIST, "code.js"), code),
+    writeFile(join(dist, "code.js"), code),
     writeFile(
-      join(DIST, "ui.html"),
+      join(dist, "ui.html"),
       page.replace("<!-- ui.js -->", () => script),
     ),
-    writeFile(join(DIST, "run-code.js"), runCode),
+    writeFile(join(dist, "run-code.js"), runCode),
   ]);
 };
 

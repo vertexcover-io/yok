@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type State, StateSchema, type WorkflowRun } from "@yok/sdk";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 import { seedRuns } from "./test-runs.ts";
 
 const CLI = join(import.meta.dir, "index.ts");
@@ -48,7 +50,9 @@ const stateFor = (cwd: string, status: "running" | "completed"): State => {
   });
 };
 
-const TMUX = ["-L", "attach-test"];
+// A socket of its own: suites running side by side on one computer would kill each other's server.
+const SOCKET = `attach-test-${randomUUID()}`;
+const TMUX = ["-L", SOCKET];
 
 // The run's terminal, alive on the test's own tmux socket.
 const startSession = (name: string): void => {
@@ -74,14 +78,14 @@ const attach = (cwd: string, home: string, ...args: string[]) => {
   const result = spawnSync("bun", [CLI, "attach", "--print", ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, YOK_HOME: home, YOK_TMUX_SOCKET: "attach-test" },
+    env: { ...process.env, YOK_HOME: home, YOK_TMUX_SOCKET: SOCKET },
   });
   return { code: result.status ?? 1, stdout: result.stdout.trim(), stderr: result.stderr.trim() };
 };
 
 describe("yok attach", () => {
   afterEach(() => {
-    spawnSync("tmux", [...TMUX, "kill-server"]);
+    killTmuxServer(SOCKET);
   });
 
   test("SC7: finds a run by name, and refuses unknown names and runs without a terminal", async () => {

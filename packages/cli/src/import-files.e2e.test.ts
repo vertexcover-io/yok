@@ -83,7 +83,8 @@ describe("yok import-files", () => {
     const help = yok("--help");
 
     expect(help.code).toBe(0);
-    for (const command of ["doctor", "ls", "run"]) expect(help.stdout).toContain(command);
-    expect(help.stdout).not.toContain("import-files");
+    const listed = [...help.stdout.matchAll(/^ {2}([a-z-]+)/gm)].map((match) => match[1]);
+    expect(listed).toEqual(expect.arrayContaining(["doctor", "ls", "run"]));
+    expect(listed).not.toContain("import-files");
   });
 });

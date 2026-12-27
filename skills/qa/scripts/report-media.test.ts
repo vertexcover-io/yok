@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,6 +17,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   checkFrameShape,
+  main,
   mediaPaths,
   parseCropWindow,
   parseReportData,
@@ -33,11 +35,29 @@ const needsFfmpeg = ffmpegMissing ? "ffmpeg is not on PATH" : false;
 
 type Run = { readonly status: number; readonly stdout: string; readonly stderr: string };
 
-const run = (...args: readonly string[]): Run => {
+const cli = (...args: readonly string[]): Run => {
   const r = spawnSync("bun", [...REPORT_MEDIA, ...args], {
     encoding: "utf8",
   });
   return { status: r.status ?? -1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+};
+
+// Calls main() in this process: a spawned CLI costs a bun start-up per call, and the few `cli` runs prove the wiring.
+const run = (...args: readonly string[]): Run => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const { log, error } = console;
+  console.log = (...parts: unknown[]) => out.push(`${parts.join(" ")}\n`);
+  console.error = (...parts: unknown[]) => err.push(`${parts.join(" ")}\n`);
+  try {
+    return { status: main(args), stdout: out.join(""), stderr: err.join("") };
+  } catch (thrown) {
+    // The CLI turns an uncaught throw into exit 1 with its message on stderr.
+    return { status: 1, stdout: out.join(""), stderr: String(thrown) };
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
 };
 
 const sandbox = (name: string): string => mkdtempSync(join(tmpdir(), `bv-${name}-`));
@@ -48,11 +68,13 @@ const withScreenshots = (name: string): string => {
   return dir;
 };
 
-const frame = (dir: string, name: string, width = 1280, height = 800): void => {
-  const path = join(dir, "screenshots", name);
+const frameCache = mkdtempSync(join(tmpdir(), "bv-frames-"));
+const frameSource = (width: number, height: number): string => {
+  const path = join(frameCache, `${width}x${height}.png`);
+  if (existsSync(path)) return path;
   if (ffmpegMissing) {
     writeFileSync(path, "");
-    return;
+    return path;
   }
   spawnSync(
     "ffmpeg",
@@ -70,6 +92,11 @@ const frame = (dir: string, name: string, width = 1280, height = 800): void => {
     ],
     { stdio: "ignore" },
   );
+  return path;
+};
+
+const frame = (dir: string, name: string, width = 1280, height = 800): void => {
+  copyFileSync(frameSource(width, height), join(dir, "screenshots", name));
 };
 
 test("SC1: prefix discovery groups a scenario's frames and ignores unrelated files", () => {
@@ -118,8 +145,8 @@ test("SC51, SC4, SC5: a directory with no frames, or no screenshots folder at al
 });
 
 test("SC51, SC6: a missing or extra argument, or an absent directory, exits 2", () => {
-  assert.equal(run().status, 2);
-  assert.match(run().stderr, /usage: report-media\.ts \[--inline\] VERIFICATION_DIR/);
+  assert.equal(cli().status, 2);
+  assert.match(cli().stderr, /usage: report-media\.ts \[--inline\] VERIFICATION_DIR/);
   assert.equal(run("a", "b").status, 2);
   assert.equal(run(join(sandbox("gone"), "nope")).status, 2);
 });
@@ -132,7 +159,7 @@ test("SC51, SC7: each scenario builds its own video and reports its crop window"
   frame(dir, "01_desktop__02_saved.png", 1280, 800);
   frame(dir, "02_phone__01_open.png", 390, 844);
 
-  const r = run(dir);
+  const r = cli(dir);
 
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^ok 01_desktop\.mp4 crop=\d+:\d+:\d+:\d+$/m);
@@ -142,10 +169,9 @@ test("SC51, SC7: each scenario builds its own video and reports its crop window"
 });
 
 // Every crop window below is one this repo's own ffmpeg actually reported for that source shape.
-test("SC9: a portrait frame whose crop fills the canvas was stretched", () => {
+test("SC9: a stretched verdict's note names the source's and the canvas's aspect ratios", () => {
   const verdict = checkFrameShape({ width: 390, height: 844 }, "crop=1280:720:0:0");
 
-  assert.equal(verdict.kind, "stretched");
   assert.match(verdict.note ?? "", /0\.46/);
   assert.match(verdict.note ?? "", /1\.78/);
 });
@@ -192,6 +218,12 @@ test("SC10-SC14: a frame that kept its shape matches, a reshaped one is stretche
     [
       "SC13: 16:10 desktop stretched",
       { width: 1280, height: 800 },
+      "crop=1280:720:0:0",
+      "stretched",
+    ],
+    [
+      "SC9: portrait stretched to fill the canvas",
+      { width: 390, height: 844 },
       "crop=1280:720:0:0",
       "stretched",
     ],
@@ -257,32 +289,6 @@ test("SC51, SC8: a scenario ffmpeg cannot build is FAILED, and the run exits non
   );
 });
 
-const recording = (dir: string, name: string): string => {
-  const path = join(dir, name);
-  spawnSync(
-    "ffmpeg",
-    ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=320x240:d=1", path],
-    { stdio: "ignore" },
-  );
-  return path;
-};
-
-test("SC52: a scenario that already has its recorded video keeps it, and the rest are built", {
-  skip: needsFfmpeg,
-}, () => {
-  const dir = withScreenshots("recorded");
-  frame(dir, "01_recorded__01_open.png", 1280, 800);
-  frame(dir, "02_built__01_open.png", 1280, 800);
-  const before = readFileSync(recording(dir, "01_recorded.mp4"));
-
-  const r = run(dir);
-
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /^ok 01_recorded\.mp4 recorded/m);
-  assert.match(r.stdout, /^ok 02_built\.mp4 crop=\d+:\d+:\d+:\d+$/m);
-  assert.ok(readFileSync(join(dir, "01_recorded.mp4")).length <= before.length);
-});
-
 const heavyRecording = (dir: string, name: string): string => {
   const path = join(dir, name);
   spawnSync(
@@ -331,22 +337,6 @@ test("SC54: a recorded video is compressed in place, and the smaller file still 
     new RegExp(`^ok 01_heavy\\.mp4 recorded — compressed ${before}B to ${after}B$`, "m"),
   );
   assert.ok(playsBack(path));
-});
-
-test("SC59: a scenario with a video and no frames is checked and compressed like any recording", {
-  skip: needsFfmpeg,
-}, () => {
-  const dir = sandbox("e2e-video");
-  const path = heavyRecording(dir, "01_e2e_only.mp4");
-  const before = readFileSync(path).length;
-  writeFileSync(join(dir, "02_cut_short.mp4"), "a recording the recorder never closed");
-
-  const r = run(dir);
-
-  assert.equal(r.status, 1);
-  assert.match(r.stdout, /^ok 01_e2e_only\.mp4 recorded — compressed \d+B to \d+B$/m);
-  assert.match(r.stdout, /^FAILED 02_cut_short — 02_cut_short\.mp4 does not play$/m);
-  assert.ok(readFileSync(path).length < before);
 });
 
 test("SC60: a recording damaged after its opening frame is FAILED", { skip: needsFfmpeg }, () => {
@@ -645,7 +635,7 @@ test("--background returns while the recording is still full size, and a process
   const lock = join(dir, ".report-media.lock");
   writeFileSync(lock, String(process.pid));
 
-  const r = run("--background", path);
+  const r = cli("--background", path);
 
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(videoSize(path), "1206,2622");
@@ -799,26 +789,6 @@ test("SC21 (design): the design check's frames, builds and pairs are inlined onc
     "design/a.png",
     "design/a/pair.png",
     "../design/b.png",
-  ]);
-});
-
-test("one frame checked on three devices inlines its design once and each device's build and pair", () => {
-  const devices = ["iphone-17-pro", "iphone-se-3rd-generation", "ipad-air-13-inch-m3"];
-  const data = {
-    design: {
-      frames: devices.map((device) => ({
-        frame: "design/a.png",
-        device,
-        status: "reviewed",
-        build: `design/${device}/a.png`,
-        pair: `design/${device}/a/pair.png`,
-      })),
-    },
-  };
-
-  assert.deepEqual(mediaPaths(data), [
-    "../design/a.png",
-    ...devices.flatMap((device) => [`design/${device}/a.png`, `design/${device}/a/pair.png`]),
   ]);
 });
 

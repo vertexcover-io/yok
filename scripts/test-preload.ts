@@ -2,6 +2,7 @@ import { afterAll } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { killTmuxServer } from "./tmux-socket.ts";
 
 // Bun 1.4.2 and older hang `bun test --parallel` (oven-sh/bun#44581) and drop process.env changes
 // from the processes a test starts, so a run on one never ends. Fail before the first test instead.
@@ -54,4 +55,9 @@ for (const name of ["TMUX", "TMUX_PANE", "YOK_RUN_ID", "BITBUCKET_EMAIL", "BITBU
 // The stop that ends a run's finishing turn kills the run's registered terminal on yok's tmux
 // server, so tests get a server of their own and never reach the person's real sessions; a test
 // that drives tmux passes its own.
-process.env.YOK_TMUX_SOCKET ??= `yok-test-${process.pid}`;
+// A socket the person set is theirs to clean up.
+if (process.env.YOK_TMUX_SOCKET === undefined) {
+  const socket = `yok-test-${process.pid}`;
+  process.env.YOK_TMUX_SOCKET = socket;
+  afterAll(() => killTmuxServer(socket));
+}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -131,17 +131,45 @@ const write = (path: string): ToolCall => ({ kind: "file-write", path });
 const shell = (command: string): ToolCall => ({ kind: "shell", command });
 
 describe("recordGuard through runPreToolUse", () => {
-  test("SC214: a Write to yok.db, rm of yok.db-wal and cp onto yok.db-shm are refused naming the path and the orchestrate commands; a Write to notes.txt and a read of yok.db are allowed", async () => {
+  test.each([
+    {
+      name: "SC214: yok.db — a Write, rm of -wal and cp onto -shm are refused; a Write to notes.txt and a read are allowed",
+      files: ["yok.db", "yok.db-wal", "yok.db-shm"],
+      refusedCalls: (home: string): ToolCall[] => [
+        write(join(home, "yok.db")),
+        shell(`rm ${home}/yok.db-wal`),
+        shell("cp x $YOK_HOME/yok.db-shm"),
+      ],
+      allowedCalls: (home: string): ToolCall[] => [
+        write(join(home, "notes.txt")),
+        shell(`sqlite3 ${home}/yok.db 'select 1'`),
+      ],
+    },
+    {
+      name: "SC11: sessions.db — a Write and rm of -wal and -shm are refused; docs/sessions.db and a read are allowed",
+      files: ["sessions.db", "sessions.db-wal", "sessions.db-shm"],
+      refusedCalls: (home: string): ToolCall[] => [
+        write(join(home, "sessions.db")),
+        shell(`rm ${home}/sessions.db-wal`),
+        shell(`rm ${home}/sessions.db-shm`),
+      ],
+      allowedCalls: (home: string, cwd: string): ToolCall[] => [
+        write(join(cwd, "docs/sessions.db")),
+        shell(`sqlite3 ${home}/sessions.db 'select 1'`),
+      ],
+    },
+  ])("$name", async ({ files, refusedCalls, allowedCalls }) => {
     const { cwd, home, deps } = await setUp();
-    const refused = [
-      use(cwd, write(join(home, "yok.db"))),
-      use(cwd, shell(`rm ${home}/yok.db-wal`), { toolName: "Bash" }),
-      use(cwd, shell("cp x $YOK_HOME/yok.db-shm"), { toolName: "Bash" }),
-    ];
-    const paths = ["yok.db", "yok.db-wal", "yok.db-shm"].map((file) => join(home, file));
+    const paths = files.map((file) => join(home, file));
 
     const verdicts = await Promise.all(
-      refused.map((call) => runPreToolUse(call, recordGuard, deps)),
+      refusedCalls(home).map((call) =>
+        runPreToolUse(
+          use(cwd, call, call.kind === "shell" ? { toolName: "Bash" } : {}),
+          recordGuard,
+          deps,
+        ),
+      ),
     );
 
     verdicts.forEach((verdict, index) => {
@@ -150,41 +178,14 @@ describe("recordGuard through runPreToolUse", () => {
       expect(message).toContain(`${paths[index]} is yok's database`);
       expect(message).toContain("Change a run only through `yok orchestrate`");
     });
-    const allowed = [
-      use(cwd, write(join(home, "notes.txt"))),
-      use(cwd, shell(`sqlite3 ${home}/yok.db 'select 1'`), { toolName: "Bash" }),
-    ];
-    for (const call of allowed) {
-      expect(await runPreToolUse(call, recordGuard, deps)).toEqual({ kind: "allow" });
-    }
-  });
-
-  test("SC11: a Write to sessions.db and rm of its -wal and -shm are refused with the record message; docs/sessions.db and a read of sessions.db are allowed", async () => {
-    const { cwd, home, deps } = await setUp();
-    const refused = [
-      use(cwd, write(join(home, "sessions.db"))),
-      use(cwd, shell(`rm ${home}/sessions.db-wal`), { toolName: "Bash" }),
-      use(cwd, shell(`rm ${home}/sessions.db-shm`), { toolName: "Bash" }),
-    ];
-    const paths = ["sessions.db", "sessions.db-wal", "sessions.db-shm"].map((file) =>
-      join(home, file),
-    );
-
-    const verdicts = await Promise.all(
-      refused.map((call) => runPreToolUse(call, recordGuard, deps)),
-    );
-
-    verdicts.forEach((verdict, index) => {
-      expect(verdict).toMatchObject({ kind: "deny", path: paths[index] });
-      const message = verdict.kind === "deny" ? verdict.message : "";
-      expect(message).toContain("Change a run only through `yok orchestrate`");
-    });
-    const allowed = [
-      use(cwd, write(join(cwd, "docs/sessions.db"))),
-      use(cwd, shell(`sqlite3 ${home}/sessions.db 'select 1'`), { toolName: "Bash" }),
-    ];
-    for (const call of allowed) {
-      expect(await runPreToolUse(call, recordGuard, deps)).toEqual({ kind: "allow" });
+    for (const call of allowedCalls(home, cwd)) {
+      expect(
+        await runPreToolUse(
+          use(cwd, call, call.kind === "shell" ? { toolName: "Bash" } : {}),
+          recordGuard,
+          deps,
+        ),
+      ).toEqual({ kind: "allow" });
     }
   });
 
@@ -825,23 +826,6 @@ describe("a question in a run", () => {
 describe("bashAntipatterns", () => {
   const deps = { log: noopLogger, storage: memoryStorage() };
   const run = (command: string) => bashAntipatterns.run(use(tmpdir(), shell(command)), deps);
-
-  test("SC19 — the vendored script keeps its license and upstream pointer", async () => {
-    const text = await readFile(
-      join(import.meta.dir, "..", "..", "vendor", "bash-antipatterns.sh"),
-      "utf8",
-    );
-
-    expect(text.split("\n")[0]).toBe("#!/usr/bin/env bash");
-    expect(text).toContain("Copyright (c) 2026 Lauri Gates");
-    expect(text).toContain("Permission is hereby granted, free of charge");
-    expect(text).toContain(
-      "https://github.com/laurigates/claude-plugins/blob/2e07766617d92e8955e9939014e949836b6356ba/hooks-plugin/hooks/bash-antipatterns.sh",
-    );
-    expect(text).toContain(
-      "# PreToolUse hook for Bash tool - detects anti-patterns and reminds Claude",
-    );
-  });
 
   test("SC20, SC88 — a shell write to an ordinary file is refused, whichever agent sent it", async () => {
     const verdict = await run("echo hi > notes.md");

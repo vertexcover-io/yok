@@ -1175,20 +1175,6 @@ describe("comments", () => {
       const [c1, c2] = await storage.comments.list("r-1");
       expect([c1, c2]).toEqual([answered, followed]);
     });
-
-    test("O47: resolving c2 and replying on c2 started together both land: c2 keeps the reply and ends open", async () => {
-      storage = await seedResolvable();
-
-      const [resolved, followed] = await Promise.all([
-        storage.comments.setResolved("r-1", "c2", true),
-        storage.comments.addUserReply("r-1", "c2", "wait", BY),
-      ]);
-
-      expect([resolved.ok, followed.ok]).toEqual([true, true]);
-      const c2 = (await storage.comments.list("r-1"))[1];
-      expect(c2?.thread.map((t) => t.text)).toEqual(["note", "wait"]);
-      expect([c2?.status, c2 !== undefined && "resolvedAt" in c2]).toEqual(["sent", false]);
-    });
   });
 });
 

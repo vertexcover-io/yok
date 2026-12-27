@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStorage } from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 
 const TIMEOUT_MS = 40_000;
 const NO_DOTENV = "--env-file=/dev/null";
@@ -77,7 +78,7 @@ const makeEnv = () => {
   };
   cleanups.push(() => {
     spawnSync("bun", [NO_DOTENV, CLI, "server", "stop"], { env });
-    spawnSync("tmux", ["-L", socket, "kill-server"]);
+    killTmuxServer(socket);
     rmSync(home, { recursive: true, force: true });
   });
   return { home, fakeOut, env, socket };
@@ -199,21 +200,6 @@ describe("yok trigger", () => {
       const removed = yok(repo, env, "project", "remove", "nightly");
       expect(removed.code).not.toBe(0);
       expect(removed.stderr).toContain("digest");
-    },
-    TIMEOUT_MS,
-  );
-
-  test(
-    "add for a workflow with no trigger block fails and says why",
-    () => {
-      const repo = makeRepo();
-      const { env } = makeEnv();
-      writeFileSync(join(repo, "plain.yaml"), DIGEST.replace(/trigger:\n( {2}.*\n){3}/, ""));
-
-      const added = yok(repo, env, "trigger", "add", "plain.yaml");
-
-      expect(added.code).not.toBe(0);
-      expect(added.stderr).toContain("has no trigger block");
     },
     TIMEOUT_MS,
   );

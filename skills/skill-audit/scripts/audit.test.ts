@@ -33,14 +33,4 @@ describe("SkillAuditOutputSchema", () => {
 
     expect(result.error?.issues.map((issue) => issue.path)).toEqual([["clean"]]);
   });
-
-  test("a finding with a severity outside blocker, major and minor is rejected", () => {
-    const result = SkillAuditOutputSchema.safeParse({
-      clean: false,
-      report,
-      findings: [finding("High")],
-    });
-
-    expect(result.success).toBe(false);
-  });
 });

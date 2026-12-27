@@ -492,7 +492,9 @@ describe("read-only sessions.db", () => {
     expect(await store.search("r-7", "text", 1)).toEqual([
       { sessionId: "s1", at: at(5), role: "user", line: "the text it wrote" },
     ]);
-    expect(store.linkLog({ id: "s2", runId: "r-7", agent: "claude" })).rejects.toThrow("readonly");
+    await expect(store.linkLog({ id: "s2", runId: "r-7", agent: "claude" })).rejects.toThrow(
+      "readonly",
+    );
     await store.close();
     expect(pragmas()).toEqual(before);
   });

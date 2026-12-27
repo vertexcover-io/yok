@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { runDirOf, type SavedPolicies, type WorkflowRun } from "@yok/sdk";
 import { appendRunEvent, createState, type StoredDraft, withStorage } from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 import { validateTicketDir } from "../../../skills/ticket-fetcher/scripts/ticket.ts";
 import {
   eventsOf,
@@ -1095,7 +1096,7 @@ nodes:
       expect(orchestrate(repo, home, ["retry", "--run", "feat-x"], env).code).toBe(0);
       expect((await stateIn(home)).status).toBe("running");
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
   });
 

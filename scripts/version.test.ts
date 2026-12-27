@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { describe, test } from "node:test"
+import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { agreedVersion, nextVersion, readVersion, setRef, setVersion } from "./version.ts"
 
@@ -113,8 +113,12 @@ const MANIFESTS = ["package.json", ".claude-plugin/plugin.json", ".codex-plugin/
 const MARKETPLACES = [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"]
 const RELEASE_FILES = ["scripts/version.ts", "scripts/check-release-tag.sh", "bun.lock", ...MANIFESTS, ...MARKETPLACES]
 
+const copies: string[] = []
+after(() => copies.forEach((copy) => rmSync(copy, { recursive: true, force: true })))
+
 const copyReleaseFiles = (extra: Readonly<Record<string, string>> = {}): string => {
   const copy = mkdtempSync(join(tmpdir(), "release-"))
+  copies.push(copy)
   RELEASE_FILES.forEach((file) => {
     mkdirSync(dirname(join(copy, file)), { recursive: true })
     cpSync(join(repoDir, file), join(copy, file))
@@ -154,22 +158,23 @@ const EXTRA_PACKAGE = {
 // A release cut on the wrong runtime once silently did nothing. process.execPath is the runtime
 // running this suite, so test:scripts proves the script under Node and test:scripts:bun under Bun.
 describe("the release script, run as a command", () => {
-  test("SC120: a stable release writes its version to every manifest, a new package included, and pins both marketplaces", () => {
-    const { copy, read } = releaseInCopy("99.99.99", EXTRA_PACKAGE)
-    ;[...MANIFESTS, "packages/extra/package.json"].forEach((manifest) =>
-      assert.match(read(manifest), /"version": "99\.99\.99"/, manifest),
-    )
-    assert.ok(PACKAGE_MANIFESTS.includes("packages/sdk/package.json"))
-    assert.ok(PACKAGE_MANIFESTS.includes("packages/server/package.json"))
-    MARKETPLACES.forEach((marketplace) => assert.match(read(marketplace), /"ref": "v99\.99\.99"/, marketplace))
-    assert.equal(checkTag(copy, "v99.99.99").code, 0)
-  })
-
-  test("SC121: a pre-release pins both marketplaces to its own rc tag, the stable Claude one included", () => {
-    const { copy, read } = releaseInCopy("99.99.99-rc.1")
-    MARKETPLACES.forEach((marketplace) => assert.match(read(marketplace), /"ref": "v99\.99\.99-rc\.1"/, marketplace))
-    assert.equal(checkTag(copy, "v99.99.99-rc.1").code, 0)
-  })
+  for (const [id, kind, version] of [
+    ["SC120", "stable", "99.99.99"],
+    ["SC121", "pre-release", "99.99.99-rc.1"],
+  ] as const) {
+    test(`${id}: a ${kind} release writes its version to every manifest, a new package included, and pins both marketplaces to its own tag`, () => {
+      const { copy, read } = releaseInCopy(version, EXTRA_PACKAGE)
+      ;[...MANIFESTS, "packages/extra/package.json"].forEach((manifest) =>
+        assert.ok(read(manifest).includes(`"version": "${version}"`), manifest),
+      )
+      assert.ok(PACKAGE_MANIFESTS.includes("packages/sdk/package.json"))
+      assert.ok(PACKAGE_MANIFESTS.includes("packages/server/package.json"))
+      MARKETPLACES.forEach((marketplace) =>
+        assert.ok(read(marketplace).includes(`"ref": "v${version}"`), marketplace),
+      )
+      assert.equal(checkTag(copy, `v${version}`).code, 0)
+    })
+  }
 
   test("SC149: a release writes its version into bun.lock's workspace packages and commits the lock", () => {
     const copy = copyReleaseFiles()

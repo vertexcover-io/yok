@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Iterator, Literal
 
 Outcome = Literal["pass", "fail", "skip"]
-Key = tuple[str, str]
+# file, "describe > name", and Bun's line attribute ("" where the runner gives none)
+Key = tuple[str, str, str]
 SLOW_FILE_SHARE = 0.05
 
 
@@ -26,6 +27,11 @@ class Case:
     name: str
     seconds: float
     outcome: Outcome
+    line: str = ""
+
+    @property
+    def key(self) -> Key:
+        return (self.file, self.name, self.line)
 
 
 def outcome_of(case: ET.Element) -> Outcome:
@@ -49,7 +55,11 @@ def walk(element: ET.Element, suite_file: str | None) -> Iterator[Case]:
             yield from walk(child, child.get("file") or suite_file or child.get("name"))
         elif child.tag == "testcase":
             file = child.get("file") or suite_file or child.get("classname") or "?"
-            yield Case(file, child.get("name") or "?", seconds_of(child), outcome_of(child))
+            name = child.get("name") or "?"
+            group = child.get("classname") or ""
+            # A classname equal to the file is the runner's file-level group, not a describe.
+            label = f"{group} > {name}" if group and group != file else name
+            yield Case(file, label, seconds_of(child), outcome_of(child), child.get("line") or "")
 
 
 def parse_report(path: Path) -> list[Case]:
@@ -82,7 +92,7 @@ def load_tree(root: Path) -> dict[str, list[list[Case]]]:
 def classify(cases: list[Case]) -> tuple[list[Key], list[Key]]:
     outcomes: dict[Key, set[Outcome]] = defaultdict(set)
     for case in cases:
-        outcomes[(case.file, case.name)].add(case.outcome)
+        outcomes[case.key].add(case.outcome)
     seen = {key: found - {"skip"} for key, found in outcomes.items()}
     always = sorted(key for key, found in seen.items() if found == {"fail"})
     flaky = sorted(key for key, found in seen.items() if found == {"fail", "pass"})
@@ -90,7 +100,7 @@ def classify(cases: list[Case]) -> tuple[list[Key], list[Key]]:
 
 
 def mismatch_warning(runs: list[list[Case]]) -> str | None:
-    sets = [{(case.file, case.name) for case in run} for run in runs]
+    sets = [{case.key for case in run} for run in runs]
     only_some = set.union(*sets) - set.intersection(*sets)
     if not only_some:
         return None
@@ -104,7 +114,7 @@ def seconds_per_pass(cases: list[Case]) -> dict[Key, float]:
     totals: dict[Key, float] = defaultdict(float)
     copies: dict[Key, int] = defaultdict(int)
     for case in cases:
-        key = (case.file, case.name)
+        key = case.key
         totals[key] += case.seconds
         copies[key] += 1
     return {key: totals[key] / copies[key] for key in totals}
@@ -126,7 +136,7 @@ def measure_layer(runs: list[list[Case]]) -> Layer:
     always, flaky = classify(cases)
     tests = seconds_per_pass(cases)
     files: dict[str, float] = defaultdict(float)
-    for (file, _), seconds in tests.items():
+    for (file, _, _), seconds in tests.items():
         files[file] += seconds
     slow_files = sorted(files.items(), key=lambda item: -item[1])
     return Layer(always, flaky, tests, slow_files, sum(files.values()), mismatch_warning(runs))
@@ -145,10 +155,10 @@ def render_layer(name: str, runs: list[list[Case]], top: int) -> str:
         *([layer.warning] if layer.warning else []),
         "",
         f"## Failing every time ({len(layer.always)})",
-        *[f"- {file} :: {test}" for file, test in layer.always],
+        *[f"- {file} :: {test}" for file, test, _ in layer.always],
         "",
         f"## Flaky: some copies failed, some passed ({len(layer.flaky)})",
-        *[f"- {file} :: {test}" for file, test in layer.flaky],
+        *[f"- {file} :: {test}" for file, test, _ in layer.flaky],
         "",
         f"## Slowest files (seconds per pass, share of the layer; every file at {SLOW_FILE_SHARE:.0%} or more is listed)",
         *[f"- {seconds:.2f}s  {seconds / total:.0%}  {file}" for file, seconds in shown_files],
@@ -156,7 +166,7 @@ def render_layer(name: str, runs: list[list[Case]], top: int) -> str:
         "## Slowest tests",
         *[
             f"- {seconds:.2f}s  {file} :: {test}"
-            for (file, test), seconds in sorted(layer.tests.items(), key=lambda item: -item[1])[:top]
+            for (file, test, _), seconds in sorted(layer.tests.items(), key=lambda item: -item[1])[:top]
         ],
     ]
     return "\n".join(lines)
@@ -169,7 +179,7 @@ and the other fails they show as flaky; check the test's rows before calling it 
 
 
 def run_outcome(run: list[Case], key: Key) -> str:
-    found = {case.outcome for case in run if (case.file, case.name) == key}
+    found = {case.outcome for case in run if case.key == key}
     if "fail" in found:
         return "fail"
     if "pass" in found:
@@ -184,10 +194,10 @@ def summarize_layer(runs: list[list[Case]]) -> dict[str, object]:
         "runs": len(runs),
         "tests": len(layer.tests),
         "seconds": round(layer.total, 3),
-        "failing": [{"file": file, "name": name} for file, name in layer.always],
+        "failing": [{"file": file, "name": name} for file, name, _ in layer.always],
         "flaky": [
-            {"file": file, "name": name, "runs": [run_outcome(run, (file, name)) for run in runs]}
-            for file, name in layer.flaky
+            {"file": key[0], "name": key[1], "runs": [run_outcome(run, key) for run in runs]}
+            for key in layer.flaky
         ],
         # Only files over the share: the top-N rule of the text report would flag a fast suite.
         "slow": [

@@ -175,84 +175,89 @@ describe("uploadArtifacts", () => {
     expect(result).toEqual({ skipped: "no artifact files" });
   });
 
-  test("SC406: a run whose only session is codex skips the upload without running samskara", async () => {
+  const nextPass: NodeRun = {
+    nodeRunId: "design-2",
+    nodeType: "agent",
+    status: "running",
+    startedAt: "2026-10-02T10:06:00Z",
+    completedAt: null,
+    artifacts: [],
+    agentState: { agent: "claude", tier: null, model: null, sessionId: "s-new", tokens: null },
+  };
+
+  test.each<
+    [string, State["activeSessions"], SessionRef | undefined, Partial<State>, string[], object]
+  >([
+    [
+      "SC406: a run whose only session is codex skips the upload without running samskara",
+      [{ agent: "codex", sessionId: "c-1" }],
+      undefined,
+      {},
+      [],
+      { skipped: "no claude session" },
+    ],
+    [
+      "SC407: with a codex session c-1 listed before claude s-2, the upload goes to s-2",
+      [
+        { agent: "codex", sessionId: "c-1" },
+        { agent: "claude", sessionId: "s-2" },
+      ],
+      undefined,
+      {},
+      ["s-2"],
+      { session: "s-2" },
+    ],
+    [
+      "SC407: design-1 ran on s-old; when its upload runs after design-2 replaced it on s-new, the upload still goes to s-old",
+      [{ agent: "claude", sessionId: "s-new" }],
+      { agent: "claude", sessionId: "s-old" },
+      { nodeRuns: { design: nextPass } },
+      ["s-old"],
+      { session: "s-old" },
+    ],
+    [
+      "SC406: a node that ran on codex skips the upload, even when the run also has a claude session",
+      [...CLAUDE],
+      { agent: "codex", sessionId: "c-1" },
+      {},
+      [],
+      { skipped: "no claude session" },
+    ],
+  ])("%s", async (_, sessions, session, stateOverride, calledWith, outcome) => {
     const { exec, calls } = recordingExec();
-    const state = stateOf(runDir, [{ agent: "codex", sessionId: "c-1" }]);
+    const state = { ...stateOf(runDir, sessions), ...stateOverride };
 
     const result = await uploadArtifacts(
-      { event: completed([file("artifacts/design.md")]), state },
+      { event: completed([file("artifacts/design.md")], session), state },
       exec,
     );
 
-    expect(calls).toEqual([]);
-    expect(result).toEqual({ skipped: "no claude session" });
+    expect(calls.map((call) => call.args[2])).toEqual(calledWith);
+    expect(result).toMatchObject(outcome);
   });
 
-  test("SC407: with a codex session c-1 listed before claude s-2, the upload goes to s-2", async () => {
-    const { exec, calls } = recordingExec();
-    const state = stateOf(runDir, [
-      { agent: "codex", sessionId: "c-1" },
-      { agent: "claude", sessionId: "s-2" },
-    ]);
-
-    await uploadArtifacts({ event: completed([file("artifacts/design.md")]), state }, exec);
-
-    expect(calls.map((call) => call.args[2])).toEqual(["s-2"]);
-  });
-
-  test("SC407: design-1 ran on s-old; when its upload runs after design-2 replaced it on s-new, the upload still goes to s-old", async () => {
-    const { exec, calls } = recordingExec();
-    const nextPass: NodeRun = {
-      nodeRunId: "design-2",
-      nodeType: "agent",
-      status: "running",
-      startedAt: "2026-10-02T10:06:00Z",
-      completedAt: null,
-      artifacts: [],
-      agentState: { agent: "claude", tier: null, model: null, sessionId: "s-new", tokens: null },
-    };
-    const state = {
-      ...stateOf(runDir, [{ agent: "claude", sessionId: "s-new" }]),
-      nodeRuns: { design: nextPass },
-    };
-    const event = completed([file("artifacts/design.md")], { agent: "claude", sessionId: "s-old" });
-
-    await uploadArtifacts({ event, state }, exec);
-
-    expect(calls.map((call) => call.args[2])).toEqual(["s-old"]);
-  });
-
-  test("SC406: a node that ran on codex skips the upload, even when the run also has a claude session", async () => {
-    const { exec, calls } = recordingExec();
-    const event = completed([file("artifacts/design.md")], { agent: "codex", sessionId: "c-1" });
-
-    const result = await uploadArtifacts({ event, state: stateOf(runDir, [...CLAUDE]) }, exec);
-
-    expect(calls).toEqual([]);
-    expect(result).toEqual({ skipped: "no claude session" });
-  });
-
-  test("SC408: samskara exiting 1 rejects with the exit code and samskara's own message", async () => {
-    const stderr = "Session s-1 does not exist, or is not yours. Stopping.\n";
-    const { exec } = recordingExec({ code: 1, stdout: "", stderr });
-    const event = completed([file("artifacts/design.md")]);
-
-    const upload = uploadArtifacts({ event, state: stateOf(runDir, [...CLAUDE]) }, exec);
-
-    await expect(upload).rejects.toThrow(/exit 1.*does not exist, or is not yours/);
-  });
-
-  test("SC408: a server-change warning on stderr does not hide the refusal samskara printed on stdout", async () => {
-    const stderr =
-      "Local state was captured against https://old.test. Run `samskara init --force`.\n";
-    const stdout = "\nSession s-1 does not exist, or is not yours. Stopping.\n";
+  test.each([
+    [
+      "SC408: samskara exiting 1 rejects with the exit code and samskara's own message",
+      "",
+      "Session s-1 does not exist, or is not yours. Stopping.\n",
+      /exit 1.*does not exist, or is not yours/,
+    ],
+    [
+      "SC408: a server-change warning on stderr does not hide the refusal samskara printed on stdout",
+      "\nSession s-1 does not exist, or is not yours. Stopping.\n",
+      "Local state was captured against https://old.test. Run `samskara init --force`.\n",
+      /captured against[\s\S]*does not exist, or is not yours/,
+    ],
+  ])("%s", async (_, stdout, stderr, message) => {
     const { exec } = recordingExec({ code: 1, stdout, stderr });
     const event = completed([file("artifacts/design.md")]);
 
     const upload = uploadArtifacts({ event, state: stateOf(runDir, [...CLAUDE]) }, exec);
 
-    await expect(upload).rejects.toThrow(/captured against[\s\S]*does not exist, or is not yours/);
+    await expect(upload).rejects.toThrow(message);
   });
+
   test("SC408: a folder upload whose first file fails keeps that file's failure and the count, within the error limit, after 30 ok lines", async () => {
     const shot = (n: number) =>
       `  ok       artifacts/verification/screenshots/${String(n).padStart(2, "0")}_checkout_step_frame.png`;

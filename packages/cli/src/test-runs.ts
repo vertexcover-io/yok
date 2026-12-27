@@ -1,5 +1,14 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Event, type IStorage, runDirOf, type State, type WorkflowRun } from "@yok/sdk";
@@ -7,9 +16,11 @@ import {
   builtInHandlers,
   createState,
   type ImportedComment,
+  processEnv,
   projectEvents,
   withStorage,
 } from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 
 const addProject = async (storage: IStorage, run: WorkflowRun): Promise<void> => {
   if ((await storage.projects.find(run.project)) !== undefined) return;
@@ -70,6 +81,183 @@ export const savedState = (home: string, runId: string): Promise<State | null> =
 
 export const savedEvents = (home: string, runId: string): Promise<readonly Event[]> =>
   withStorage(home, (storage) => storage.runs.readEvents(runId));
+
+// The yok CLI as a subprocess against a repo and a home of their own, for the run e2e tests.
+// Bun would load the repo's .env into the CLI, and from there the server and tmux, by itself.
+export const NO_DOTENV = "--env-file=/dev/null";
+
+export const CLI = join(import.meta.dir, "index.ts");
+export const FAKE_AGENT = join(
+  import.meta.dir,
+  "..",
+  "..",
+  "core",
+  "src",
+  "agents",
+  "fixtures",
+  "fake-agent.ts",
+);
+export const ORCHESTRATE = [CLI, "orchestrate"] as const;
+
+export const OK_WORKFLOW = [
+  "name: ok",
+  "inputs:",
+  "  prompt: { type: string }",
+  "nodes:",
+  "  - id: a",
+  "    type: exec",
+  "    runtime: sh",
+  '    script: "true"',
+  "    input: null",
+  "",
+].join("\n");
+
+// One exec node that exits 1, so the run fails on it.
+export const FAIL_WORKFLOW = [
+  "name: fail",
+  "inputs:",
+  "  prompt: { type: string }",
+  "nodes:",
+  "  - id: two",
+  "    type: exec",
+  "    runtime: sh",
+  '    script: "exit 1"',
+  "    input: null",
+  "",
+].join("\n");
+
+export const CYCLE_WORKFLOW = [
+  "name: bad",
+  "nodes:",
+  "  - id: a",
+  "    type: exec",
+  "    runtime: sh",
+  '    script: "true"',
+  "    input: null",
+  "    dependsOn: [b]",
+  "  - id: b",
+  "    type: exec",
+  "    runtime: sh",
+  '    script: "true"',
+  "    input: null",
+  "    dependsOn: [a]",
+  "",
+].join("\n");
+
+export const makeRepo = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "yok-run-e2e-repo-")));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(dir, ".gitignore"), ".yok/\n");
+  writeFileSync(join(dir, "orchestrate.config.json"), '{ "version": 2 }\n');
+  writeFileSync(join(dir, "ok.yaml"), OK_WORKFLOW);
+  writeFileSync(join(dir, "bad.yaml"), CYCLE_WORKFLOW);
+  writeFileSync(join(dir, "fail.yaml"), FAIL_WORKFLOW);
+  git("add", ".");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+  return dir;
+};
+
+// A server started by ensureServer runs with its cwd set to YOK_HOME.
+export const serverPids = (home: string): readonly number[] =>
+  spawnSync("lsof", ["-t", "-a", "-d", "cwd", "+d", home], { encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((line) => line !== "")
+    .map(Number)
+    .filter((pid) =>
+      spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes(
+        "server start",
+      ),
+    );
+
+export type TestEnv = Readonly<{
+  home: string;
+  socket: string;
+  fakeOut: string;
+  env: NodeJS.ProcessEnv;
+}>;
+
+export const cleanups: Array<() => void> = [];
+// Each file calls this from afterEach; the helpers here only queue what a test made.
+export const runCleanups = (): void => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+};
+
+export const makeEnv = (owner: Array<() => void> = cleanups): TestEnv => {
+  const home = mkdtempSync(join(tmpdir(), "yok-run-e2e-home-"));
+  const socket = `yok-e2e-${randomUUID()}`;
+  const fakeOut = join(mkdtempSync(join(tmpdir(), "yok-run-e2e-out-")), "out.jsonl");
+  owner.push(() => {
+    for (const pid of serverPids(home)) process.kill(pid, "SIGKILL");
+    killTmuxServer(socket);
+    rmSync(home, { recursive: true, force: true });
+  });
+  return {
+    home,
+    socket,
+    fakeOut,
+    env: {
+      ...processEnv(),
+      YOK_HOME: home,
+      YOK_TMUX_SOCKET: socket,
+      YOK_CLAUDE_BIN: FAKE_AGENT,
+      FAKE_AGENT_OUT: fakeOut,
+    },
+  };
+};
+
+export const yok = (
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  ...args: string[]
+): { code: number; stdout: string; stderr: string } => {
+  const run = spawnSync("bun", [NO_DOTENV, CLI, ...args], { cwd, env, encoding: "utf8" });
+  return { code: run.status ?? 1, stdout: run.stdout, stderr: run.stderr };
+};
+
+export const spawnHarness = (
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  args: readonly string[],
+): Promise<{ code: number; stdout: string; stderr: string }> =>
+  new Promise((resolvePromise) => {
+    const child = spawn("bun", [NO_DOTENV, CLI, ...args], { cwd, env });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("close", (code) => resolvePromise({ code: code ?? 1, stdout, stderr }));
+  });
+
+export const stopServer = (cwd: string, env: NodeJS.ProcessEnv): void => {
+  yok(cwd, env, "server", "stop");
+};
+
+// A record still being written has no newline yet, so the text after the last one is left out.
+export const readLines = (path: string): Array<Record<string, unknown>> =>
+  existsSync(path)
+    ? readFileSync(path, "utf8")
+        .split("\n")
+        .slice(0, -1)
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+    : [];
+
+// The doctor runs the fake agent with --version; the launch is the call that carries the hooks.
+export const isLaunch = (record: Record<string, unknown>): boolean =>
+  Array.isArray(record.argv) && record.argv.includes("--settings");
+
+export const waitFor = async (predicate: () => boolean, timeoutMs = 5000): Promise<void> => {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error("timed out waiting for condition");
+    await Bun.sleep(50);
+  }
+};
 
 // The files a yok from before yok.db kept, for the yok import-files tests.
 

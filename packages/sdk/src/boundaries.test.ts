@@ -4,6 +4,16 @@ import { dirname, join } from "node:path";
 import { Glob } from "bun";
 import { ArtifactRefSchema } from "./contracts";
 
+// Several checks sweep the same sources, so each file is read once for the whole file.
+const texts = new Map<string, string>();
+const readOnce = (file: string): string => {
+  const known = texts.get(file);
+  if (known !== undefined) return known;
+  const text = readFileSync(file, "utf8");
+  texts.set(file, text);
+  return text;
+};
+
 const filesContaining = (
   pattern: string,
   needle: string | RegExp,
@@ -12,7 +22,7 @@ const filesContaining = (
   const matches: string[] = [];
   for (const file of new Glob(pattern).scanSync(".")) {
     if (options?.excludeTests === true && file.includes(".test.")) continue;
-    const text = readFileSync(file, "utf8");
+    const text = readOnce(file);
     if (typeof needle === "string" ? text.includes(needle) : needle.test(text)) matches.push(file);
   }
   return matches.sort();
@@ -218,27 +228,74 @@ const PUBLIC_RUNTIME_NAMES = [
 ];
 
 describe("source boundaries", () => {
-  test('SC33: only packages/sdk/src/git.ts calls exec("git"', () => {
-    expect(filesContaining("packages/*/src/**/*.ts", 'exec("git"', { excludeTests: true })).toEqual(
+  test.each<[string, string, string | RegExp, boolean, string[]]>([
+    [
+      'SC33: only packages/sdk/src/git.ts calls exec("git"',
+      "packages/*/src/**/*.ts",
+      'exec("git"',
+      true,
       ["packages/sdk/src/git.ts"],
-    );
-  });
-
-  test("SC40: sdk src never import pino directly", () => {
-    // excludeTests: true, so this assertion's own needle text can't match itself.
-    expect(
-      filesContaining("packages/sdk/src/**/*.ts", 'from "pino', { excludeTests: true }),
-    ).toEqual([]);
-  });
-
-  test("SC3: no source file imports the deleted agents package, and the package is gone", () => {
-    // Built from parts so this file's own needle text can't match itself.
-    const agentsImport = ["@yok", "agents"].join("/");
-    const sources = ["packages/*/src/**/*.ts", "skills/**/*.{ts,mts,js,mjs}"].flatMap((pattern) =>
-      filesContaining(pattern, agentsImport),
-    );
-    expect(sources).toEqual([]);
-    expect(existsSync("packages/agents")).toBe(false);
+    ],
+    // excludeTests: true, so this row's own needle text can't match itself.
+    [
+      "SC40: sdk src never import pino directly",
+      "packages/sdk/src/**/*.ts",
+      'from "pino',
+      true,
+      [],
+    ],
+    [
+      "core's stage.ts never imports the workflow compiler, which imports it",
+      "packages/core/src/stage.ts",
+      /from "\.\/workflow\/compile\.ts"/,
+      false,
+      [],
+    ],
+    [
+      "sdk never imports core, so it installs as a library on its own",
+      "packages/sdk/**/*.ts",
+      // Built from parts so this file's own needle text can't match itself.
+      `from "${["@yok", "core"].join("/")}"`,
+      false,
+      [],
+    ],
+    [
+      "EH12 — no skill script imports @yok/core; skills act on a run through the orchestrate script or the sdk",
+      "skills/**/*.{ts,mts,js,mjs}",
+      /["']@yok\/core["'/]/,
+      false,
+      [],
+    ],
+    [
+      "SC105: only db.ts, schema.ts, sessions-schema.ts, storage.ts and storage/ import bun:sqlite or drizzle-orm",
+      "packages/*/src/**/*.ts",
+      new RegExp(`from "(${["bun", "sqlite"].join(":")}|${["drizzle", "orm"].join("-")})`),
+      true,
+      [
+        "packages/sdk/src/db.ts",
+        "packages/sdk/src/schema.ts",
+        "packages/sdk/src/sessions-schema.ts",
+        "packages/sdk/src/storage.ts",
+        "packages/sdk/src/storage/artifacts.ts",
+        "packages/sdk/src/storage/comments.ts",
+        "packages/sdk/src/storage/common.ts",
+        "packages/sdk/src/storage/projects.ts",
+        "packages/sdk/src/storage/runs.ts",
+        "packages/sdk/src/storage/session-logs.ts",
+        "packages/sdk/src/storage/triggers.ts",
+        "packages/sdk/src/storage/users.ts",
+      ],
+    ],
+    [
+      // The learn sim builds its fake run in yok.db before any agent starts.
+      "SC7, SC404: no skill script but the learn sim's seed imports the sdk's internal entry",
+      "skills/**/*.{ts,mts,js,mjs}",
+      ["@yok/sdk", "internal"].join("/"),
+      true,
+      ["skills/learn/evals/sim/seed.ts"],
+    ],
+  ])("%s", (_rule, glob, needle, excludeTests, allowed) => {
+    expect(filesContaining(glob, needle, { excludeTests })).toEqual(allowed);
   });
 
   test("SC25: no skill, demo stage or engine source tells anyone to run orchestrate through bun run", () => {
@@ -292,51 +349,14 @@ describe("source boundaries", () => {
     expect(broken).toEqual([]);
   });
 
-  test("core's stage.ts never imports the workflow compiler, which imports it", () => {
-    expect(
-      filesContaining("packages/core/src/stage.ts", /from "\.\/workflow\/compile\.ts"/),
-    ).toEqual([]);
-  });
-
-  test("sdk never imports core, so it installs as a library on its own", () => {
-    // Built from parts so this file's own needle text can't match itself.
-    const coreImport = `from "${["@yok", "core"].join("/")}"`;
-    expect(filesContaining("packages/sdk/**/*.ts", coreImport)).toEqual([]);
-  });
-
   // A write can name the file through a variable or helper, so the check is on the path itself.
   // yok import-files reads the old files once, and its test helper writes them.
-  test("EH11 — no source but yok import-files builds a path to state.json: a run's state lives in yok.db", () => {
-    const statePath = /[/"'`]state\.json["'`]/;
+  test("EH11, SC404 — no source or skill script but yok import-files builds a path to state.json, event.jsonl or registry.json: a run's records live in yok.db", () => {
+    const oldRecordPath = /[/"'`](state\.json|event\.jsonl|registry\.json)["'`]/;
     const sources = ["packages/*/src/**/*.ts", "skills/**/*.{ts,mts,js,mjs}"].flatMap((pattern) =>
-      filesContaining(pattern, statePath, { excludeTests: true }),
+      filesContaining(pattern, oldRecordPath, { excludeTests: true }),
     );
     expect(sources).toEqual(["packages/cli/src/import-files.ts", "packages/cli/src/test-runs.ts"]);
-  });
-
-  test("SC404: no skill script names state.json, event.jsonl or registry.json, and the sdk offers the run readers in place of readEvents", async () => {
-    // Built from parts so this file's own needle text can't match itself.
-    const oldRecords = new RegExp(
-      [
-        ["state", "json"],
-        ["event", "jsonl"],
-        ["registry", "json"],
-      ]
-        .map((parts) => parts.join("\\."))
-        .join("|"),
-    );
-    expect(
-      filesContaining("skills/**/*.{ts,mts,js,mjs}", oldRecords, { excludeTests: true }),
-    ).toEqual([]);
-    const names = Object.keys(await import("@yok/sdk"));
-    expect(names).toEqual(
-      expect.arrayContaining(["readRunEvents", "readRunSessions", "collectEventSessions"]),
-    );
-    expect(names).not.toContain("readEvents");
-  });
-
-  test("EH12 — no skill script imports @yok/core; skills act on a run through the orchestrate script or the sdk", () => {
-    expect(filesContaining("skills/**/*.{ts,mts,js,mjs}", /["']@yok\/core["'/]/)).toEqual([]);
   });
 
   test("SC5, SC7, SC215: @yok/sdk exports exactly the agreed runtime names, minus the registry reader, and never the storage openers", async () => {
@@ -365,27 +385,6 @@ describe("source boundaries", () => {
     }
   });
 
-  test("SC105: only db.ts, schema.ts, sessions-schema.ts, storage.ts and storage/ import bun:sqlite or drizzle-orm", () => {
-    // Built from parts so this file's own needle text can't match itself.
-    const storeImport = new RegExp(
-      `from "(${["bun", "sqlite"].join(":")}|${["drizzle", "orm"].join("-")})`,
-    );
-    expect(filesContaining("packages/*/src/**/*.ts", storeImport, { excludeTests: true })).toEqual([
-      "packages/sdk/src/db.ts",
-      "packages/sdk/src/schema.ts",
-      "packages/sdk/src/sessions-schema.ts",
-      "packages/sdk/src/storage.ts",
-      "packages/sdk/src/storage/artifacts.ts",
-      "packages/sdk/src/storage/comments.ts",
-      "packages/sdk/src/storage/common.ts",
-      "packages/sdk/src/storage/projects.ts",
-      "packages/sdk/src/storage/runs.ts",
-      "packages/sdk/src/storage/session-logs.ts",
-      "packages/sdk/src/storage/triggers.ts",
-      "packages/sdk/src/storage/users.ts",
-    ]);
-  });
-
   test("SC6: the public index and the internal entry name every export", () => {
     const star = ["export", "*"].join(" ");
     expect(
@@ -393,14 +392,6 @@ describe("source boundaries", () => {
         readFileSync(file, "utf8").includes(star),
       ),
     ).toEqual([]);
-  });
-
-  test("SC7, SC404: no skill script but the learn sim's seed imports the sdk's internal entry", () => {
-    const internalImport = ["@yok/sdk", "internal"].join("/");
-    // The learn sim builds its fake run in yok.db before any agent starts.
-    expect(
-      filesContaining("skills/**/*.{ts,mts,js,mjs}", internalImport, { excludeTests: true }),
-    ).toEqual(["skills/learn/evals/sim/seed.ts"]);
   });
 });
 
