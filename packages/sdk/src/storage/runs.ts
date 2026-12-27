@@ -224,7 +224,7 @@ const toEventRow = (event: Event) => ({
 const collectNodeRuns = (runs: Readonly<Record<string, NodeRun>>): readonly NodeRun[] =>
   Object.values(runs).flatMap((run) => [run, ...collectNodeRuns(run.nodes ?? {})]);
 
-const toFirstMetadata = (artifact: ArtifactRef) => {
+const getPRMetadata = (artifact: ArtifactRef) => {
   if (artifact.type !== "pull-request" || !("url" in artifact)) return null;
   const repo = pullRequestRepo(artifact.url);
   return repo === undefined ? null : { repo };
@@ -241,13 +241,13 @@ const toArtifactRows = (runId: string, state: State | null, createdAt: string) =
       name: artifact.name,
       path: "path" in artifact ? artifact.path : null,
       url: "url" in artifact ? artifact.url : null,
-      metadata: toFirstMetadata(artifact),
+      metadata: getPRMetadata(artifact),
       createdAt,
     })),
   );
 
-// Once a row is made, artifact.updated is the one writer of its metadata, and replaces it whole. An event that
-// names no row of its run throws, so the transaction stores neither.
+// Once a row is made, artifact.updated is the one writer of its metadata, and replaces it whole.
+// An event that names no row of its run throws, so the transaction stores neither.
 const applyArtifactUpdate = (db: Db, event: Event): void => {
   if (event.type !== "artifact.updated") return;
   const { artifactId, metadata } = ArtifactUpdateSchema.parse(event.payload);
