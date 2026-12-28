@@ -54,7 +54,7 @@ When Claude reaches a usage limit, yok [waits and carries on](./life-of-a-run.md
 
 To see what a run cost, open its page and look at **Cost** at the top. **Sessions** shows the cost of each session.
 
-![A run's page on its Sessions tab, with the cost of the run at the top and of one session below](./public/screenshots/run-cost.png)
+![A run's page on its Sessions tab, with the cost of the whole run at the top and of each session below](./public/screenshots/run-cost.png)
 
 This is what Claude Code reports for each session. Codex reports none, so its runs say **Not available**.
 

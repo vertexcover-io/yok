@@ -20,9 +20,13 @@
   --rep: var(--accent);
   --rep-soft: var(--accent-soft);
   --code-bg: var(--panel);
-  /* a pane scrolls inside itself and fills the window at most, with the page's gap above and below */
-  --pane-h: max(320px, calc(100vh - 48px));
+  /* the line about the run, which stands over the tabs once its head has scrolled away, and both */
+  --mini-h: 52px;
+  --bar-h: 98px;
+  /* a pane scrolls inside itself and fills the window under the tabs at most */
+  --pane-h: max(320px, calc(100vh - var(--bar-h) - 44px));
 }
+html { scroll-padding-top: var(--bar-h); }
 
 /* what the run is */
 .run-head { display: flex; flex-direction: column; gap: 12px; }
@@ -42,54 +46,46 @@
 .now-box[data-state="needs"] { border-left-color: var(--accent-fill); }
 .now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 .now-box small { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
-.run-facts { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.now-box .options { margin: 4px 0 0; padding-left: 22px; color: var(--muted); font-size: 16px; }
+/* when it started, how long it took, and each pull request with where it stands */
+.run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
+.run-line .k, .mini .k { color: var(--muted); }
+.pull-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.pull-line .link { overflow-wrap: anywhere; }
+
+/* the tabs stay in view, and what the run is stands over them once the head is gone */
+.run-bar { position: sticky; top: var(--mini-h); z-index: 6; background: var(--bg); }
+.mini { position: absolute; right: -32px; bottom: 100%; left: -32px; height: var(--mini-h); display: flex; align-items: center; gap: 18px; padding: 0 32px; background: var(--bg); visibility: hidden; white-space: nowrap; }
+.run-bar.stuck .mini { visibility: visible; }
+.mini-words { min-width: 0; display: flex; align-items: center; gap: 18px; overflow: hidden; }
+.mini b { overflow: hidden; text-overflow: ellipsis; font-size: 17px; font-weight: 500; }
+.mini .button { flex: none; min-height: 36px; margin-left: auto; }
+
+.overview-pane { display: flex; flex-direction: column; gap: 22px; }
+.overview-pane[hidden] { display: none; }
+.prompt-box { display: flex; flex-direction: column; gap: 6px; }
+.prompt-box h2 { font-family: var(--ui); font-size: 15px; color: var(--muted); }
+.prompt-box .text-button { margin-top: 0; }
+.run-facts { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 16px; margin: 0; }
+.run-facts > div { display: contents; }
+.run-facts dt { color: var(--muted); }
+.run-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 /* whole on one line, and pressing it copies the command that brings the agent back in a terminal */
 .run-id { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .run-id:hover { color: var(--fg); text-decoration: underline; }
-.run-summary > div { flex: 1 1 150px; display: flex; flex-direction: column; gap: 2px; padding: 9px 16px 10px; }
-.run-summary > .progress { flex: 4 1 420px; gap: 8px; }
-.run-summary > .cost { flex-basis: 120px; }
-.run-summary > .pulls { flex-basis: 190px; }
-.run-summary .k { font-size: 14px; color: var(--muted); }
-.run-summary .v { font-size: 19px; font-weight: 500; line-height: 1.25; white-space: nowrap; }
-.run-summary .none { padding-top: 4px; color: var(--muted); }
-.run-summary .position { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; font-size: 16px; color: var(--muted); }
-.run-summary .position .v { color: var(--fg); }
-.run-summary .stepbar > * { height: 8px; }
-.pull { padding-top: 2px; }
-
 .agent-link { display: none; }
 #panelBtn { margin-left: auto; }
 
 /* the open tab on the left, the agent on the right; a drag on the panel's edge sets --threads-w inline */
 /* the tab starts from 520px and the panel from 270px; of what is left over, three parts go to the tab */
-.app { --threads-w: max(270px, calc(25% + 67.5px)); display: grid; grid-template-columns: minmax(0, 1fr) min(var(--threads-w), 60vw); column-gap: 20px; align-items: start; }
+.app { --threads-w: max(270px, calc(25% + 67.5px)); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) min(var(--threads-w), 60vw); column-gap: 20px; align-items: start; }
+/* the files and the code beside them need the room more */
+.app[data-view="pr"] { --threads-w: max(270px, 25%); }
 .app.no-panel { grid-template-columns: minmax(0, 1fr); }
 .app.no-panel :is(.threads, .threads-grip) { display: none; }
 .app.resizing { cursor: col-resize; user-select: none; }
 .work { container: work / inline-size; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 
-/* a run that stopped: what stopped it, and the ways back */
-.stop-box { display: flex; flex-wrap: wrap; gap: 18px 36px; padding: 18px 22px 20px; border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 2px; }
-.stop-box[data-state="failed"] { border-left-color: var(--del); }
-.stop-why { flex: 2 1 440px; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
-.stop-why h2 { font-size: 24px; }
-.stop-why h2 .mark { gap: 10px; font-weight: 400; color: var(--fg); white-space: normal; }
-.stop-why h2 svg { width: 20px; height: 20px; }
-.stop-why [data-state="failed"] svg { color: var(--del); }
-.stop-why p { margin: 0; font-size: 16px; white-space: pre-wrap; }
-.stop-why .stop-files { font-size: 15px; line-height: 1.8; color: var(--muted); }
-.stop-files .file-chip { margin-right: 6px; line-height: 1.4; vertical-align: middle; }
-.stop-ways { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
-.stop-ways > div { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 14px; color: var(--muted); }
-.stop-ways > div:has(> .button[hidden]) { display: none; }
-.stop-ways .button { min-height: 42px; }
-/* whole on Steps; the other tabs need their room, and keep the headline and the ways back */
-.app:not([data-view="workflow"]) .stop-box { align-items: center; gap: 10px 24px; padding: 10px 16px; }
-.app:not([data-view="workflow"]) :is(.stop-why p, .stop-ways > div > span) { display: none; }
-.app:not([data-view="workflow"]) .stop-why { flex-basis: 240px; }
-.app:not([data-view="workflow"]) .stop-why h2 { font-size: 18px; }
-.app:not([data-view="workflow"]) .stop-ways { flex: 0 1 auto; flex-direction: row; flex-wrap: wrap; }
 .relaunch-error { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--del); border-radius: 2px; }
 .relaunch-error pre { flex: 1; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 
@@ -131,6 +127,9 @@
 .step.running .took { color: var(--fg); }
 .round { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; padding: 7px 16px 7px calc(16px + var(--depth) * 26px); border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
 .round .icon { width: 15px; height: 15px; }
+.round button { padding: 0; border: 0; background: none; color: var(--fg); font-weight: 500; text-align: left; }
+.round button::after { content: "▸"; margin-left: 7px; color: var(--faint); font-size: 12px; }
+.round button[aria-expanded="true"]::after { content: "▾"; }
 .round b { color: var(--fg); font-weight: 500; }
 .round span { min-width: 0; overflow-wrap: anywhere; }
 .file-chips { display: contents; }
@@ -147,7 +146,7 @@
 }
 
 /* terminal: the run's tmux session, attached over /api/runs/RUN_ID/terminal */
-.terminal-pane { display: flex; flex-direction: column; height: max(667px, calc(100vh - 385px)); border: 1px solid var(--line); border-radius: 2px; }
+.terminal-pane { display: flex; flex-direction: column; height: max(420px, calc(100vh - 230px)); border: 1px solid var(--line); border-radius: 2px; }
 .term-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
 .term-head h2 { display: flex; align-items: center; gap: 9px; font-family: var(--ui); font-size: 16px; font-weight: 500; }
 .term-head h2 .icon { width: 17px; height: 17px; color: var(--muted); }
@@ -258,8 +257,8 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .toast { position: fixed; z-index: 30; left: 50%; bottom: calc(var(--menu-h) + 24px); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 8px 14px; border-radius: 2px; background: var(--fg); color: var(--bg); box-shadow: var(--shadow); }
 
 /* the agent: its state, the comments with it and with the team, and the box to ask it */
-.threads { grid-column: 2; grid-row: 1; position: sticky; top: 24px; min-width: 0; max-height: max(360px, calc(100vh - 48px)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; }
-.threads-grip { grid-column: 2; grid-row: 1; justify-self: start; position: sticky; top: 24px; z-index: 3; width: 8px; height: min(100%, calc(100vh - 48px)); margin: 0 0 0 -4px; border: 0; cursor: col-resize; touch-action: none; }
+.threads { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--bar-h) + 20px); min-width: 0; max-height: max(360px, var(--pane-h)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; }
+.threads-grip { grid-column: 2; grid-row: 1; justify-self: start; position: sticky; top: calc(var(--bar-h) + 20px); z-index: 3; width: 8px; height: min(100%, var(--pane-h)); margin: 0 0 0 -4px; border: 0; cursor: col-resize; touch-action: none; }
 .threads-grip:hover, .app.resizing .threads-grip { background: var(--panel-2); }
 #threadsPanel { flex: 0 1 auto; min-height: 0; overflow: auto; }
 #threadsPanel > .send-error { padding: 14px 16px; }
@@ -267,23 +266,18 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .threads-tabs button { display: flex; justify-content: center; align-items: center; gap: 8px; min-height: 44px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); }
 .threads-tabs button:hover { color: var(--fg); }
 .threads-tabs button[aria-selected="true"] { border-bottom-color: var(--fg); color: var(--fg); font-weight: 500; }
-.agent-line { position: sticky; top: 45px; z-index: 2; padding: 11px 16px; border-bottom: 1px solid var(--line); background: var(--bg); overflow-wrap: anywhere; }
-.agent-line:empty { display: none; }
-.agent-line .mark { align-items: flex-start; white-space: normal; }
-.agent-line .mark:is([data-state="done"], [data-state="failed"], [data-state="cancelled"]) { font-weight: 400; }
-.agent-line .mark svg { margin-top: 3px; }
-.agent-error { max-height: 120px; margin: 4px 0 0; overflow-y: auto; color: var(--muted); font-size: 14px; white-space: pre-wrap; }
-.tab-note { margin: 0; padding: 11px 16px; font-size: 14px; color: var(--muted); }
 .threads-body { display: flex; flex-direction: column; }
-.threads-body > * { border-top: 1px solid var(--line); }
+.threads-body > * + * { border-top: 1px solid var(--line); }
+.threads-body:empty { display: none; }
 .group-label { padding: 9px 16px; font-size: 14px; color: var(--muted); }
-.ask-box { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 16px; border-top: 1px solid var(--line); }
+.ask-box { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 16px; }
+#threadsPanel:not(:empty) + .ask-box { border-top: 1px solid var(--line); }
 .ask-box label { font-weight: 500; }
 .ask-box textarea { min-height: 86px; padding: 9px 12px; font-size: 15px; line-height: 1.45; }
 .ask-box textarea:disabled { opacity: .5; }
 .ask-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-#askNote { flex: 1 1 120px; font-size: 14px; color: var(--muted); }
-.ask-row [data-refused] { color: var(--warn); }
+#askNote { flex: 1 1 120px; font-size: 14px; color: var(--warn); }
+#askNote:empty { display: none; }
 
 /* one comment card, in the panel, in a document and in a pull request */
 .card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 16px 14px; }
@@ -479,15 +473,17 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-strip-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 14px; }
 .pr-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
 .pr-tools, .pr-code-only { display: flex; align-items: center; gap: 4px; }
-.pr-card { flex: 2 1 360px; display: flex; flex-direction: column; gap: 7px; padding: 14px 18px 15px; border-right: 0; border-bottom: 0; background: transparent; font-size: 15px; text-align: left; overflow-wrap: anywhere; }
-.pr-card[aria-selected="true"] { background: var(--panel); box-shadow: inset 0 2px 0 var(--fg); }
+.pr-cards { display: flex; flex-wrap: wrap; gap: 14px; }
+.pr-card { position: relative; flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 7px; padding: 14px 18px 15px; border: 1px solid var(--line); border-radius: 2px; background: transparent; color: var(--fg); font-size: 15px; text-align: left; overflow-wrap: anywhere; }
+/* the picked one of several is outlined, and points at its code below */
+.pr-cards.several .pr-card { color: var(--muted); }
+.pr-cards.several .pr-card:hover { border-color: var(--fg); }
+.pr-cards.several .pr-card[aria-selected="true"] { border-color: var(--accent-fill); background: var(--panel); box-shadow: inset 0 0 0 1px var(--accent-fill); color: var(--fg); }
+.pr-cards.several .pr-card[aria-selected="true"]::after { content: ""; position: absolute; bottom: -8px; left: 28px; width: 14px; height: 14px; border: solid var(--accent-fill); border-width: 0 2px 2px 0; background: var(--panel); transform: rotate(45deg); }
 .pr-card .icon { color: var(--muted); }
-.pr-card-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
 .pr-card-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 9px; }
 .pr-card-name strong { font-size: 18px; font-weight: 500; }
 .pr-card-name code { font-family: var(--mono); font-size: 15px; }
-.pr-card-top small { font-size: 14px; white-space: nowrap; }
-.pr-card[aria-selected="false"] small { text-decoration: underline; text-underline-offset: 3px; }
 .pr-card-error { color: var(--del); }
 .pr-branch { font-size: 14px; color: var(--muted); }
 .pr-branch code { font-family: var(--mono); font-size: 13px; }
@@ -531,17 +527,19 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-check .word { font-size: 14px; color: var(--muted); }
 .pr-checks > .mark { font-weight: 400; white-space: normal; }
 
-.pr-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 20px; align-items: start; }
+/* a drag on the list's edge sets --files-w inline */
+.pr-layout { --files-w: 320px; position: relative; display: grid; grid-template-columns: min(var(--files-w), 45%) minmax(0, 1fr); gap: 20px; align-items: start; }
+.pr-grip { position: absolute; top: 0; bottom: 0; left: calc(min(var(--files-w), 45%) + 6px); width: 8px; height: auto; margin: 0; border: 0; cursor: col-resize; touch-action: none; }
+.pr-grip:hover { background: var(--panel-2); }
 .pr-files { max-height: var(--pane-h); overflow: auto; border: 1px solid var(--line); border-radius: 2px; padding-bottom: 10px; }
 .pr-files .side-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); font-size: 16px; font-weight: 500; color: var(--fg); }
 .pr-files .pr-counts { font-family: var(--mono); font-size: 13px; font-weight: 400; white-space: nowrap; }
-.pr-files .file-btn { gap: 6px; min-height: 32px; padding: 0 14px; }
-.pr-files .folder + .file-list .file-btn { padding-left: 34px; }
+.pr-files .file-btn { gap: 6px; min-height: 34px; padding: 0 14px 0 calc(14px + var(--depth, 0) * 14px); }
 .add { color: var(--ok); }
 .rem { color: var(--del); }
 .pr-body { min-width: 0; max-height: var(--pane-h); overflow: auto; }
 .pr-layout.no-files, .pr-pane[data-tab="description"] .pr-layout { grid-template-columns: minmax(0, 1fr); }
-.pr-layout.no-files .pr-files, .pr-pane[data-tab="description"] :is(.pr-code-only, .pr-files, .pr-diffs), .pr-pane[data-tab="code"] .pr-desc-pane { display: none; }
+.pr-layout.no-files :is(.pr-files, .pr-grip), .pr-pane[data-tab="description"] :is(.pr-code-only, .pr-files, .pr-grip, .pr-diffs), .pr-pane[data-tab="code"] .pr-desc-pane { display: none; }
 .pr-desc-pane { max-width: 740px; }
 .pr-desc-pane > .button { margin: 14px 0; }
 .pr-about { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
@@ -550,6 +548,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-threads .outdated { margin: 8px 12px; border: 1px solid var(--line); border-radius: 2px; }
 @container work (max-width: 660px) {
   .pr-layout { grid-template-columns: minmax(0, 1fr); }
+  .pr-grip { display: none; }
 }
 /* A PR holds tens of thousands of diff nodes: skipping the off-screen ones keeps typing and scrolling fast. */
 .diffbox { border: 1px solid var(--line); border-radius: 2px; background: var(--bg); margin-bottom: 20px; overflow: clip;
@@ -562,7 +561,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
   --diffs-bg-addition-override: color-mix(in srgb, var(--ok) 60%, var(--bg)); --diffs-bg-deletion-override: color-mix(in srgb, var(--del) 60%, var(--bg));
   --diffs-bg-selection-override: var(--accent-soft); }
 .diffbox:last-child { margin-bottom: 0; }
-button.folder { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; cursor: pointer; padding: 9px 14px 3px; overflow-wrap: anywhere; }
+button.folder { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; cursor: pointer; padding: 9px 14px 3px calc(14px + var(--depth, 0) * 14px); overflow-wrap: anywhere; }
 button.folder .icon { flex: none; width: 14px; height: 14px; color: var(--faint); }
 button.folder[aria-expanded="false"] { color: var(--faint); }
 button.folder:hover { color: var(--fg); }
@@ -592,18 +591,18 @@ button.folder:hover { color: var(--fg); }
   .threads-grip, #panelBtn { display: none; }
   .threads { position: static; max-height: none; scroll-margin-top: 12px; }
   #threadsPanel { overflow: visible; }
-  .threads-tabs, .agent-line, .doc-head { position: static; }
+  .threads-tabs, .doc-head { position: static; }
   .files, .doc-pane, .sessions-pane, .ses-rail, .pr-files, .pr-body { max-height: none; }
-  .terminal-pane { height: max(667px, 75vh); }
+  .terminal-pane { height: max(420px, calc(100vh - 230px)); }
 }
 @media (max-width: 760px) {
   .tabs { flex-wrap: nowrap; gap: 0 22px; overflow-x: auto; }
   .tab { flex: none; }
-  .run-summary > div { flex: 1 1 90px; padding: 8px 12px; }
-  .run-summary > .progress { flex-basis: 100%; }
-  .run-summary .v { font-size: 16px; }
+  .mini { right: -16px; left: -16px; gap: 12px; padding: 0 16px; }
+  .mini :is(.took, .link) { display: none; }
+  .run-facts { grid-template-columns: 104px minmax(0, 1fr); }
   .file-list#fileList, .ses-rail { max-height: 260px; overflow: auto; }
-  .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .stop-ways .button, .pr-split .button { min-height: 44px; }
+  .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .pr-split .button { min-height: 44px; }
   .pr-split .pr-merge-arrow { width: 44px; }
   .ses-rec { padding-left: 82px; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
@@ -622,20 +621,24 @@ button.folder:hover { color: var(--fg); }
     <div class="run-title">
       <div class="run-name"><h1 id="runName">Run</h1><span id="runStatus" role="status"></span></div>
       <div class="run-actions">
+        <button class="button primary" type="button" id="retryBtn" hidden><span id="retryLabel">Retry</span></button>
+        <button class="button" type="button" id="resumeBtn" title="Brings the agent back with its whole conversation, so you can tell it what to do" hidden><span id="resumeLabel">Resume session</span></button>
         <button class="button" type="button" id="stopBtn" hidden>Stop run</button>
         <button class="button" type="button" id="deleteBtn" hidden>Delete run</button>
       </div>
     </div>
-    <p class="run-prompt" id="runPrompt" hidden></p>
-    <button type="button" class="text-button" id="promptBtn" aria-expanded="false" hidden>Show full prompt</button>
-    <p class="run-facts" id="runFacts"><span id="runAbout"></span><button type="button" class="run-id" id="runId"></button></p>
-    <section class="now-box" id="nowBox" aria-label="What the run came to or needs" hidden>
-      <p id="nowText"></p>
+    <div class="run-line" id="runLine"></div>
+    <section class="now-box" id="nowBox" data-state="needs" aria-label="What the run needs" hidden>
+      <div id="nowText"></div>
       <button class="button primary" type="button" id="nowBtn" hidden></button>
     </section>
-    <div class="ruled run-summary" id="runSummary"></div>
+  </header>
+
+  <div class="run-bar" id="runBar">
+    <div class="mini" id="mini"><div class="mini-words" id="miniWords"></div><button class="button primary" type="button" id="miniBtn" hidden></button></div>
     <nav class="tabs" aria-label="Run views">
-      <button class="tab" type="button" id="tabWorkflow" aria-current="page">Steps<small id="stepCount"></small></button>
+      <button class="tab" type="button" id="tabOverview" aria-current="page">Overview</button>
+      <button class="tab" type="button" id="tabWorkflow">Steps<small id="stepCount"></small></button>
       <button class="tab" type="button" id="tabTerminal" hidden>Terminal</button>
       <button class="tab" type="button" id="tabArtifacts">Artifacts<small id="fileCount"></small></button>
       <button class="tab" type="button" id="tabSessions">Sessions<small id="sessionCount"></small></button>
@@ -643,31 +646,27 @@ button.folder:hover { color: var(--fg); }
       <button class="tab agent-link" type="button" id="agentLink">Agent</button>
       <button class="tab" type="button" id="panelBtn" aria-controls="agentPanel" aria-expanded="true">Hide agent</button>
     </nav>
-  </header>
+  </div>
 
-  <div class="app" data-view="workflow">
+  <div class="app" data-view="overview">
     <div class="work">
-      <section class="stop-box" id="stopBox" aria-label="Why the run stopped" hidden>
-        <div class="stop-why" id="stopWhy" role="alert"></div>
-        <div class="stop-ways">
-          <div>
-            <button class="button primary" type="button" id="retryBtn" hidden><span id="retryLabel">Retry</span></button>
-            <span id="retryNote"></span>
-          </div>
-          <div>
-            <button class="button" type="button" id="resumeBtn" hidden><span id="resumeLabel">Resume session</span></button>
-            <span>Brings the agent back with its whole conversation, so you can tell it what to do.</span>
-          </div>
-        </div>
-      </section>
       <div class="relaunch-error" id="relaunchError" role="alert" hidden>
         <pre id="relaunchErrorText"></pre>
         <button class="button btn" type="button" id="answeredBtn" hidden>Retry as answered</button>
         <button class="button btn ghost" type="button" id="relaunchDismiss" aria-label="Dismiss">×</button>
       </div>
 
-      <section class="workflow-pane" id="workflowPane" aria-label="Steps">
-        <div class="cell-head"><h2>Steps</h2><span id="stepTally"></span></div>
+      <section class="overview-pane" id="overviewPane" aria-label="Overview">
+        <section class="now-box" id="resultBox" aria-label="What the run came to" hidden><p id="resultText"></p></section>
+        <div class="prompt-box" id="promptBox" hidden>
+          <h2>Prompt</h2>
+          <p class="run-prompt" id="runPrompt"></p>
+          <button type="button" class="text-button" id="promptBtn" aria-expanded="false" hidden>Show full prompt</button>
+        </div>
+        <dl class="run-facts" id="runFacts"></dl>
+      </section>
+
+      <section class="workflow-pane" id="workflowPane" aria-label="Steps" hidden>
         <ol class="steps" id="stepList"></ol>
       </section>
 
@@ -734,7 +733,7 @@ button.folder:hover { color: var(--fg); }
         <textarea class="field" id="askText" rows="3" placeholder="Ask about this run, or ask for a change" aria-describedby="askNote"></textarea>
         <div class="ask-row">
           <button class="button" type="submit" id="askSend"><span id="askLabel">Ask agent</span></button>
-          <span id="askNote">It answers here.</span>
+          <span id="askNote" role="status"></span>
         </div>
         <p class="send-error" id="askError" role="alert"></p>
       </form>
@@ -788,10 +787,10 @@ button.folder:hover { color: var(--fg); }
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
-  BLOCKER_WORDS, checkSignedIn, classifyRun,
-  countDone, deleteQuestion, deleteRunRequest, describeAgent, describeAround, describeBlocker, describeElapsed, describePosition, describeProject, describeRefusal, describeRound, describeShown, describeSource, describeStatus, describeStepNote, describeSteps, describeStopPosition, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
-  formatDuration, formatElapsed, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStep, pullLink, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
-  STOPPABLE_STATUSES, statusMark, stepBar, stepCells, stopQuestion, stopRunRequest, sumCosts,
+  checkSignedIn, classifyRun,
+  countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeRound, describeShown, describeSource, describeStepNote, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
+  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStep, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  STOPPABLE_STATUSES, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
@@ -1453,10 +1452,6 @@ function locationText(c) {
   return c.anchor.heading ? `${name} · ${c.anchor.heading}` : name;
 }
 
-const PANEL_TIPS = {
-  agent: "Between you and the run's agent, never posted to GitHub.",
-  team: "For your team on yok, never posted to GitHub.",
-};
 const KIND_CHIPS = { delete: "Delete", replace: "Replace", approve: "Approved" };
 
 function kindChip(c) {
@@ -1577,12 +1572,6 @@ function draftsFoot() {
   return nodes;
 }
 
-function emptyText(canCommentNow, tab) {
-  if (tab === "team") return "No team comments yet. Select text in a file, press Comment, then pick Team.";
-  if (canCommentNow) return "No comments on this file yet.";
-  return "No comments yet. Ask the agent about this run below.";
-}
-
 // The same list whichever tab is open: the file last opened in Artifacts first, then the rest of
 // the run.
 function panelSections(tab) {
@@ -1600,16 +1589,6 @@ function panelSections(tab) {
   ];
 }
 
-// The agent's state stands under the panel's tabs. One node for the page's life: a new state
-// changes it in place, with no redraw of the cards under it.
-const agentLine = el("div", "agent-line");
-function renderAgentLine() {
-  if (run === null) return;
-  const { state, text } = describeAgent(run, askRefusal);
-  const error = readBlockerError(run.blocker);
-  replaceIfChanged(agentLine, [statusMark(state, text), ...(error === null ? [] : [el("p", "agent-error", error)])]);
-}
-
 // The server refuses a comment with no words, and everything sent with it.
 function syncSendButtons() {
   const isOff = isSending || drafts.some(isWordless);
@@ -1620,15 +1599,12 @@ function syncSendButtons() {
 
 function renderThreads() {
   if (!cards) return;
-  const file = currentFile();
-  const canCommentNow = Boolean($(".app").dataset.view === "artifacts" && file && canComment(file.type));
+  // with no comment for the team there is one list, and no tab to pick it by
+  const hasTeam = comments.some((c) => tabFor(c) === "team");
   const writing = document.activeElement?.matches(".draft-text") ? document.activeElement : null;
   cards.drawPanel($("#threadsPanel"), {
-    tab: threadsTab,
-    line: agentLine,
-    tips: PANEL_TIPS,
-    hint: canCommentNow ? "Select text in the file to comment on it." : null,
-    empty: { agent: emptyText(canCommentNow, "agent"), team: emptyText(canCommentNow, "team") },
+    tab: hasTeam ? threadsTab : "agent",
+    hasTabs: hasTeam,
     sections: { agent: panelSections("agent"), team: panelSections("team") },
     draw: ({ id }) => {
       const draft = drafts.find((d) => d.id === id);
@@ -1718,7 +1694,6 @@ function applyComments(body) {
   prModule?.showAgentComments(body);
   refresh();
   renderHead();
-  renderAgentLine();
   renderAskBox();
   renderSteps();
 }
@@ -2067,8 +2042,7 @@ function renderAskBox() {
   $("#askSend").disabled = asking || askRefusal !== null;
   $("#askSend").setAttribute("aria-busy", String(asking));
   $("#askLabel").textContent = asking ? "Asking…" : "Ask agent";
-  $("#askNote").textContent = askRefusal ?? "It answers here.";
-  $("#askNote").toggleAttribute("data-refused", askRefusal !== null);
+  $("#askNote").textContent = askRefusal ?? "";
 }
 
 function sendAsk(target, text) {
@@ -2233,7 +2207,7 @@ function applyAgent({ state, reason }) {
   $("#agentPill").replaceChildren(mark);
   agentLive = state === "running" || state === "waiting";
   $("#tabTerminal").hidden = !agentLive;
-  if (!agentLive && $(".app").dataset.view === "terminal") showView("workflow");
+  if (!agentLive && $(".app").dataset.view === "terminal") showView("overview");
   agentState = state;
   renderRunActions();
   renderNow();
@@ -2249,7 +2223,7 @@ function renderRunActions() {
   $("#retryBtn").hidden = !(stopped && runStatus === "failed");
   $("#stopBtn").hidden = !STOPPABLE_STATUSES.has(runStatus);
   $("#deleteBtn").hidden = runStatus === null;
-  renderStopBox();
+  renderRelaunch();
 }
 
 // which relaunch is out, or null; its button says so until the answer
@@ -2260,42 +2234,14 @@ function describeKept(kept) {
   return kept === 1 ? " Step 1 is kept." : ` Steps 1 to ${kept} are kept.`;
 }
 
-// "Proof: qa-4.json · Commit and PR did not run. Retro ran and wrote retro.md"
-function aroundLine({ proof, unrun, after }) {
-  const said = after.flatMap(({ text, files }) => (files.length === 0 ? [` ${text}.`] : [` ${text} and wrote `, fileChips(files, rel)]));
-  const rest = [...(unrun === "" ? [] : [unrun]), ...said];
-  if (proof.length === 0 && rest.length === 0) return [];
-  const line = el("p", "stop-files");
-  line.append(...(proof.length === 0 ? [] : ["Proof: ", fileChips(proof, rel)]), ...(proof.length > 0 && rest.length > 0 ? ["· "] : []), ...rest);
-  return [line];
-}
-
-// What stopped the run and the ways back: whole on Steps, its headline and buttons on the other tabs.
-function renderStopBox() {
-  const canRelaunch = !$("#resumeBtn").hidden || !$("#retryBtn").hidden;
-  $("#stopBox").hidden = run === null || !(canRelaunch || runStatus === "failed");
+function renderRelaunch() {
   if (run === null) return;
-  const state = classifyRun(run);
-  const place = run.current === null ? null : nameStep(run.current, run.round);
-  const reason = run.current === null ? null : describeStopReason(steps, run.current);
-  const around = run.current === null ? null : describeAround(steps, run.current);
-  $("#stopBox").dataset.state = state;
-  const title = el("h2");
-  title.append(statusMark(state, place === null ? describeStatus(run) : `${describeStatus(run)} at ${place}`));
-  const words = JSON.stringify([title.textContent, reason, around]);
-  // drawn again only on new words, or the alert is read out again
-  if ($("#stopWhy").dataset.words !== words) {
-    $("#stopWhy").dataset.words = words;
-    $("#stopWhy").replaceChildren(
-      title,
-      ...(reason === null ? [] : [el("p", "", reason)]),
-      ...(around === null ? [] : aroundLine(around)),
-    );
-  }
-  $("#retryLabel").textContent = relaunching === "retry" ? "Retrying…" : `Retry${place === null ? "" : ` from ${place}`}`;
+  const place = run.current === null ? "" : ` from ${nameStep(run.current, run.round)}`;
+  $("#retryLabel").textContent = relaunching === "retry" ? "Retrying…" : `Retry${place}`;
   $("#resumeLabel").textContent = relaunching === "resume" ? "Resuming…" : "Resume session";
-  $("#retryNote").textContent = `Starts the failed step again.${describeKept(stepCells(run).indexOf("now"))}`;
+  $("#retryBtn").title = `Starts the failed step again.${describeKept(stepCells(run).indexOf("now"))}`;
   for (const id of ["#retryBtn", "#resumeBtn"]) $(id).disabled = relaunching !== null;
+  renderMini();
 }
 
 function showRelaunchError(error, answerable) {
@@ -2307,10 +2253,10 @@ function showRelaunchError(error, answerable) {
 async function relaunch(action, answered) {
   showRelaunchError(null, false);
   relaunching = action;
-  renderStopBox();
+  renderRelaunch();
   const res = await relaunchRunRequest(runId, action, answered).catch(() => null);
   relaunching = null;
-  renderStopBox();
+  renderRelaunch();
   if (res?.ok) return toast(action === "retry" ? "Run retried; the agent is starting" : "Run resumed; the agent is starting");
   const body = res === null ? null : await res.json().catch(() => null);
   const error = body?.error ?? { message: res === null ? "The server is not reachable." : `The server answered ${res.status}` };
@@ -2552,17 +2498,18 @@ let runStatus = null;
 const openSteps = new Set();
 
 // The tabs that have a name in the page's address; an open file has its path there.
-const VIEW_HASH = { sessions: "#sessions", pr: "#code" };
+const VIEW_HASH = { workflow: "#steps", sessions: "#sessions", pr: "#code" };
 
 function showView(name) {
   $(".app").dataset.view = name;
   hideSelbar();
   if (name !== "artifacts") history.replaceState(null, "", `${location.pathname}${location.search}${VIEW_HASH[name] ?? ""}`);
   else if (current) history.replaceState(null, "", `#${encodePath(current)}`);
-  for (const [tab, view] of [["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
+  for (const [tab, view] of [["#tabOverview", "overview"], ["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
     if (view === name) $(tab).setAttribute("aria-current", "page");
     else $(tab).removeAttribute("aria-current");
   }
+  $("#overviewPane").hidden = name !== "overview";
   $("#workflowPane").hidden = name !== "workflow";
   $("#artifactsPane").hidden = name !== "artifacts";
   $("#terminalPane").hidden = name !== "terminal";
@@ -2570,8 +2517,8 @@ function showView(name) {
   $("#prPane").hidden = name !== "pr";
   // A file opened while the pane was hidden measured every heading at the top.
   if (name === "artifacts") markOutline();
-  // the hint over the comments is about the open file
-  renderThreads();
+  // a hidden prompt has no height to measure
+  if (name === "overview") syncPromptButton();
 }
 
 const durationCell = (step) => {
@@ -2611,7 +2558,8 @@ const fileChips = (paths, nameOf) => {
 
 const stepDetail = (step) => {
   const detail = el("div", "step-detail");
-  if (step.reason !== null) detail.append(el("div", `reason ${step.status}`, step.reason));
+  const reason = step.status === "failed" ? describeStopReason([step], step.path) : step.reason;
+  if (reason !== null) detail.append(el("div", `reason ${step.status}`, reason));
   if (step.output !== null) detail.append(el("div", "label", "Output"), el("pre", "", step.output));
   if (detail.childElementCount === 0) detail.append(el("div", "label", step.status === "pending" ? "Not started" : "No output"));
   return detail;
@@ -2667,10 +2615,19 @@ function stepRow(step, depth, key) {
   return row;
 }
 
-const roundRow = (number, result, depth) => {
-  const row = box("round", lineIcon("round"), el("b", "", `Round ${number}`));
+// key: null for the round a loop is in, which always shows its steps
+const roundRow = (number, result, depth, key) => {
+  const title = el(key === null ? "b" : "button", "", `Round ${number}`);
+  const row = box("round", lineIcon("round"), title);
   if (result !== null) row.append(el("span", "", result));
   row.style.setProperty("--depth", depth);
+  if (key === null) return row;
+  title.type = "button";
+  title.setAttribute("aria-expanded", String(openSteps.has(key)));
+  title.addEventListener("click", () => {
+    if (!openSteps.delete(key)) openSteps.add(key);
+    renderSteps();
+  });
   return row;
 };
 
@@ -2689,10 +2646,14 @@ function stepItem(step, depth, prefix) {
   if (step.maxRounds !== null && step.status === "pending") return item;
   const said = step.status === "running" ? null : findRoundResult(step.children);
   const now = step.iteration === null ? [] : [{ number: step.iteration, result: said ?? describeRound(step.children), steps: step.children, prefix }];
-  const inside = [...rounds, ...now].flatMap((round) => [
-    roundRow(round.number, round.result, depth + 1),
-    stepList(round.steps, depth + 1, round.prefix, rounds.includes(round)),
-  ]);
+  // what a finished round came to is one line; its steps open on a press
+  const inside = [...rounds, ...now].flatMap((round) => {
+    const isPast = rounds.includes(round);
+    const foldKey = isPast || step.status === "completed" ? `${key}#${round.number}` : null;
+    const row = roundRow(round.number, round.result, depth + 1, foldKey);
+    if (foldKey !== null && !openSteps.has(foldKey)) return [row];
+    return [row, stepList(round.steps, depth + 1, round.prefix, isPast)];
+  });
   item.append(...inside);
   if (step.iteration === null && step.children.length > 0) item.append(stepList(step.children, depth + 1, prefix));
   return item;
@@ -2727,13 +2688,10 @@ setInterval(() => {
 
 const joinWords = (parts) => parts.filter(Boolean).join(" · ");
 
-const describeNow = (state) => {
-  if (state === "done") return run.result === null ? "All steps passed" : "";
-  if (state === "failed" || state === "cancelled") return run.current === null ? "" : describeStopPosition(run, steps);
-  return run.current === null && state !== "running" ? "" : describePosition(run);
-};
-
-$("#runId").addEventListener("click", async () => {
+const runIdBtn = el("button", "run-id", runId);
+runIdBtn.type = "button";
+runIdBtn.id = "runId";
+runIdBtn.addEventListener("click", async () => {
   if (run === null) return;
   const command = relaunchCommand(run);
   const copied = await (navigator.clipboard?.writeText(command) ?? Promise.reject()).then(() => true, () => false);
@@ -2742,50 +2700,158 @@ $("#runId").addEventListener("click", async () => {
 
 const LIVE_STATES = new Set(["needs", "paused", "running", "starting"]);
 
-// How far the run got, how long it took, what it cost and what it opened. Cost comes from the
-// sessions, which Codex records none for.
-function renderSummary() {
-  if (run === null) return;
-  const state = classifyRun(run);
-  const position = box("position", el("span", "v", describeSteps(run) || describeStatus(run)), el("span", "", describeNow(state)));
+const labelled = (className, label, value) => {
+  const node = el("span", className);
+  node.append(el("span", "k", `${label} `), value);
+  return node;
+};
+
+const describeTook = () => {
   const elapsed = describeElapsed(run, Date.now());
-  const cost = sessions === null ? null : sumCosts(sessions);
-  const known = (text) => (text === null ? el("span", "none", "Not available") : el("span", "v", text));
-  const pulls = run.pullRequests.length > 0
-    ? run.pullRequests.map((pull) => pullLink(pull))
-    : [el("span", "none", LIVE_STATES.has(state) ? "None yet" : "None")];
-  replaceIfChanged($("#runSummary"), [
-    box("progress", position, stepBar(run)),
-    box("elapsed", el("span", "k", "Elapsed"), known(elapsed)),
-    box("cost", el("span", "k", "Cost"), ...(sessions === null ? [] : [known(cost === null ? null : `$${cost.toFixed(2)}`)])),
-    box("pulls", el("span", "k", "Pull requests"), ...pulls),
+  return elapsed === null ? [] : [labelled("took", LIVE_STATES.has(classifyRun(run)) ? "Running for" : "Took", elapsed)];
+};
+
+const linkPull = ({ repo, number, url }) => {
+  const link = el("a", "link", `${repo.split("/").at(-1)} #${number} ↗`);
+  Object.assign(link, { href: url, target: "_blank", rel: "noreferrer" });
+  return link;
+};
+
+// Where each pull request stands on GitHub, by its url. A run on Bitbucket has none.
+const pullStates = new Map();
+const isSettled = (url) => ["merged", "closed"].includes(pullStates.get(url)?.state);
+
+const headlineOf = () => {
+  const known = run.pullRequests.map(({ url }) => pullStates.get(url));
+  return describeHeadline(run, known.includes(undefined) ? null : known);
+};
+
+function renderHeadline() {
+  if (run === null) return;
+  const headline = headlineOf();
+  replaceIfChanged($("#runStatus"), [statusMark(headline.state, headline.text)]);
+  const pulls = run.pullRequests.map((pull) => {
+    const line = el("span", "pull-line");
+    line.append(linkPull(pull));
+    const known = pullStates.get(pull.url);
+    const said = known === undefined ? null : describePullRequest(known);
+    // the run's own status already says it for the only one
+    if (said !== null && said.text !== headline.text) line.append(statusMark(said.state, said.text));
+    return line;
+  });
+  replaceIfChanged($("#runLine"), [
+    labelled("", "Started", formatMoment(new Date(run.startedAt), new Date())),
+    ...describeTook(),
+    ...pulls,
   ]);
-}
-setInterval(renderSummary, 15000);
-
-// "Needs you: approve plan.md"; any other status in its own words.
-function describeHeadline() {
-  const { blocker } = run;
-  if (classifyRun(run) !== "needs" || blocker === null) return describeStatus(run);
-  const need = blocker.reason === "approval" ? `approve ${base(blocker.details.file)}` : BLOCKER_WORDS[blocker.reason].toLowerCase();
-  return `${describeStatus(run)}: ${need}`;
+  renderMini();
 }
 
-// What a finished run came to in its own words, or what a waiting one needs with the way there.
+// The way on that the page offers now: what the run needs, else a retry.
+const mainButton = () => ["#nowBtn", "#retryBtn"].map($).find((button) => !button.hidden) ?? null;
+
+function renderMini() {
+  if (run === null) return;
+  const { state, text } = headlineOf();
+  replaceIfChanged($("#miniWords"), [el("b", "", run.name ?? run.id), statusMark(state, text), ...describeTook(), ...run.pullRequests.slice(0, 1).map(linkPull)]);
+  const main = mainButton();
+  $("#miniBtn").hidden = main === null;
+  $("#miniBtn").textContent = main?.textContent ?? "";
+  $("#miniBtn").disabled = main?.disabled ?? false;
+}
+$("#miniBtn").addEventListener("click", () => mainButton()?.click());
+
+{
+  const bar = $("#runBar");
+  const markStuck = () => bar.classList.toggle("stuck", bar.getBoundingClientRect().top <= Number.parseFloat(getComputedStyle(bar).top) && scrollY > 0);
+  addEventListener("scroll", markStuck, { passive: true });
+  addEventListener("resize", markStuck);
+}
+
+const PULLS_EVERY_MS = 60_000;
+
+// One read at a time, or a slow answer from GitHub would land over a newer one.
+let readingPulls = false;
+async function readPullStates() {
+  if (run === null || readingPulls || run.pullRequests.every(({ url }) => isSettled(url))) return;
+  readingPulls = true;
+  const read = async (path) => {
+    const res = await fetchSignedIn(`/runs/${runId}/pull-requests${path}`).catch(() => null);
+    return res?.ok ? res.json() : null;
+  };
+  const { pullRequests = [] } = (await read("")) ?? {};
+  await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(async ({ repo, url }) => {
+    const status = await read(`/${encodeURIComponent(repo)}/status`);
+    if (status !== null) pullStates.set(url, status);
+  }));
+  readingPulls = false;
+  renderHeadline();
+}
+setInterval(() => {
+  if (document.visibilityState === "visible") void readPullStates();
+}, PULLS_EVERY_MS);
+// the Code and PR tab says so after a merge
+document.addEventListener("yok:merged", () => void readPullStates());
+
+// What the run is, for the first tab. Cost comes from the sessions, which Codex records none for.
+function renderFacts() {
+  if (run === null) return;
+  const source = describeSource(run.source);
+  const starter = [run.startedBy === null ? null : firstName(run.startedBy.name), source === null ? null : run.startedBy === null ? source : `from ${source}`].filter(Boolean).join(", ");
+  const cost = sessions === null ? null : sumCosts(sessions);
+  const facts = [
+    ["Workflow", run.workflow],
+    ["Project", describeProject(run)],
+    ["Started", formatFullMoment(new Date(run.startedAt))],
+    ...(starter === "" ? [] : [["Started by", starter]]),
+    ["Asks questions", run.policies.values.interaction ? "Yes" : "No"],
+    ["Elapsed", describeElapsed(run, Date.now()) ?? "Not available"],
+    ...(sessions === null ? [] : [["Cost", cost === null ? "Not available" : `$${cost.toFixed(2)}`]]),
+    ["Run id", runIdBtn],
+  ];
+  const rows = facts.map(([name, value]) => {
+    const about = el("dd");
+    about.append(value);
+    return box("", el("dt", "", name), about);
+  });
+  runIdBtn.title = `Copy ${relaunchCommand(run)}`;
+  const focused = document.activeElement === runIdBtn;
+  $("#runFacts").replaceChildren(...rows);
+  if (focused) runIdBtn.focus({ preventScroll: true });
+  const policies = Object.entries(run.policies.values)
+    .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`);
+  $("#runFacts").title = `Policies: ${joinWords(policies)}`;
+}
+
+setInterval(() => {
+  renderHeadline();
+  renderFacts();
+  renderNow();
+}, 15000);
+
+// What a waiting run needs, on every tab, with the way there.
 function renderNow() {
   if (run === null) return;
-  const state = classifyRun(run);
   const { blocker } = run;
-  const isNeed = state === "needs" && blocker !== null;
-  const text = isNeed ? describeBlocker(blocker) : state === "done" ? run.result : null;
-  $("#nowBox").hidden = text === null;
-  if (text === null) return;
-  $("#nowBox").dataset.state = state;
-  const error = isNeed ? readBlockerError(blocker) : null;
-  replaceIfChanged($("#nowText"), [document.createTextNode(text), ...(error === null ? [] : [el("small", "", error)])]);
+  const isNeed = classifyRun(run) === "needs" && blocker !== null;
+  $("#resultBox").hidden = run.status !== "completed" || run.result === null;
+  $("#resultText").textContent = run.result ?? "";
+  $("#nowBox").hidden = !isNeed;
   const isApproval = isNeed && blocker.reason === "approval";
   $("#nowBtn").hidden = !(isApproval || (isNeed && agentLive));
-  $("#nowBtn").textContent = isApproval ? `Review ${base(blocker.details.file)}` : blocker?.reason === "question" ? "Answer in terminal" : "Open terminal";
+  if (!isNeed) return;
+  const error = readBlockerError(blocker);
+  const { questions = [] } = blocker.details;
+  const options = el("ol", "options");
+  options.append(...(questions[0]?.options ?? []).map((option) => el("li", "", option)));
+  const more = questions.length > 1 ? ` · and ${plural(questions.length - 1, "more question")}` : "";
+  replaceIfChanged($("#nowText"), [
+    el("p", "", describeBlocker(blocker)),
+    ...(options.childElementCount === 0 ? [] : [options]),
+    ...(error === null ? [] : [el("small", "", error)]),
+    el("small", "", `Waiting ${formatElapsed(Date.now() - Date.parse(blocker.since))}${more}`),
+  ]);
+  $("#nowBtn").textContent = isApproval ? `Review ${base(blocker.details.file)}` : blocker.reason === "question" ? "Answer in terminal" : "Open terminal";
 }
 
 $("#nowBtn").addEventListener("click", () => {
@@ -2806,17 +2872,10 @@ $("#promptBtn").addEventListener("click", () => {
 addEventListener("resize", syncPromptButton);
 
 function renderAbout() {
-  replaceIfChanged($("#runStatus"), [statusMark(classifyRun(run), describeHeadline())]);
-  $("#runPrompt").hidden = run.prompt === null;
+  $("#promptBox").hidden = run.prompt === null;
   $("#runPrompt").textContent = `“${run.prompt}”`;
   syncPromptButton();
-  const source = describeSource(run.source);
-  const started = `started ${formatStart(new Date(run.startedAt), new Date())}`;
-  $("#runAbout").textContent = `${joinWords([run.workflow, describeProject(run), run.startedBy === null ? null : firstName(run.startedBy.name), source === null ? null : `from ${source}`, started, run.policies.values.interaction ? null : "asks no questions"])} · `;
-  $("#runId").title = `Copy ${relaunchCommand(run)}`;
-  const policies = Object.entries(run.policies.values)
-    .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`);
-  $("#runFacts").title = `Policies: ${joinWords(policies)}`;
+  renderFacts();
   $("#prCount").textContent = run.pullRequests.length === 0 ? "" : String(run.pullRequests.length);
 }
 
@@ -2827,35 +2886,34 @@ function applySummary(body) {
   renderTab();
   renderAbout();
   renderNow();
-  renderSummary();
   renderRunActions();
-  renderAgentLine();
+  renderHeadline();
+  if (run.pullRequests.some(({ url }) => !pullStates.has(url))) void readPullStates();
   if (steps.length === 0) renderSteps();
-  else renderTally();
+  else {
+    renderTally();
+    openStoppedStep();
+    renderSteps();
+  }
 }
-
-const isDone = (step) => !["pending", "running", "failed"].includes(step.status);
 
 function renderTally() {
   $("#stepCount").textContent = `${countDone(steps, run?.steps.stoppedAt ?? null)}/${steps.length}`;
-  const count = (test) => steps.filter(test).length;
-  const failed = count((step) => step.status === "failed");
-  const running = count((step) => step.status === "running");
-  const pending = count((step) => step.status === "pending");
-  $("#stepTally").textContent = `workflow ${run?.workflow ?? ""} · ${[
-    `${count(isDone)} done`,
-    ...(failed === 0 ? [] : [`${failed} failed`]),
-    ...(running === 0 ? [] : [`${running} running`]),
-    ...(pending === 0 ? [] : [`${pending} to go`]),
-  ].join(", ")}`;
+}
+
+// The step a run stopped at opens by itself, once, so its reason is on screen.
+let openedStop = null;
+function openStoppedStep() {
+  if (runStatus !== "failed" || !run?.current || openedStop === run.current) return;
+  openedStop = run.current;
+  openSteps.add(run.current);
 }
 
 function applySteps(body) {
   steps = body.steps;
-  renderSummary();
   if (steps.length > 0) renderTally();
+  openStoppedStep();
   renderSteps();
-  renderStopBox();
 }
 
 const capitalized = (word) => word.charAt(0).toUpperCase() + word.slice(1);
@@ -2865,7 +2923,7 @@ function applySessions(body) {
   const rows = sessions.reduce((sum, { subagents }) => sum + 1 + subagents.length, 0);
   $("#sessionCount").textContent = rows === 0 ? "" : String(rows);
   $("#termSession").textContent = sessions.length === 0 ? "" : `Session ${sessions.length} · ${capitalized(sessions.at(-1).agent)}`;
-  renderSummary();
+  renderFacts();
 }
 
 /* ---------- sessions ---------- */
@@ -3570,7 +3628,7 @@ async function findCode() {
   const { repos = [] } = pullRequests.length > 0 ? {} : await read("changes");
   if (pullRequests.length + repos.length === 0) return;
   $("#tabPr").hidden = false;
-  if (askedView === "code" && $(".app").dataset.view === "workflow") openPullRequest();
+  if (askedView === "code" && $(".app").dataset.view === "overview") openPullRequest();
 }
 
 // Resolves once the picked repository's pull request or changes are drawn.
@@ -3592,6 +3650,7 @@ function openPullRequest() {
 }
 
 $("#tabArtifacts").addEventListener("click", () => showView("artifacts"));
+$("#tabOverview").addEventListener("click", () => showView("overview"));
 $("#tabWorkflow").addEventListener("click", () => showView("workflow"));
 $("#tabPr").addEventListener("click", () => openPullRequest());
 $("#tabTerminal").addEventListener("click", () => openTerminal());
@@ -3686,9 +3745,9 @@ function connect() {
 }
 
 async function load() {
-  $("#runId").textContent = runId;
-  // An address naming an artifact, as an approval link does, opens on it; any other on the steps.
+  // An address naming an artifact, as an approval link does, opens on it; any other on the overview.
   if (askedView === "sessions") $("#tabSessions").click();
+  else if (askedView === "steps") showView("workflow");
   else if (askedView !== "" && askedView !== "code") showView("artifacts");
   void mountFrame();
   const res = await fetchSignedIn(`/runs/${runId}/files`);

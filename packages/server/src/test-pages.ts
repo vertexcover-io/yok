@@ -117,6 +117,7 @@ export const settingsPage = {
 };
 
 const RUN_TABS = {
+  Overview: ["#tabOverview", "#overviewPane"],
   Steps: ["#tabWorkflow", "#workflowPane"],
   Terminal: ["#tabTerminal", "#terminalPane"],
   Artifacts: ["#tabArtifacts", "#artifactsPane"],
@@ -130,20 +131,27 @@ export const runPage = {
     await page.goto(`${origin}/runs/${id}${hash}`);
     await runPage.isOpen();
   },
-  // the summary fills the page's head once the stream has sent it
-  isOpen: () => waitOpen("the run's page", page.locator("#runSummary .v")),
-  about: () => page.locator("#runAbout").textContent(),
+  // the page's head fills once the stream has sent the run's summary
+  isOpen: () => waitOpen("the run's page", page.locator("#runLine .k").first()),
+  // one line of the Overview: "Started by", "Cost"
+  fact: (name: string) =>
+    page
+      .locator("#runFacts > div")
+      .filter({ has: page.getByText(name, { exact: true }) })
+      .locator("dd"),
   policies: () => page.locator("#runFacts").getAttribute("title"),
-  cost: () => page.locator("#runSummary .cost"),
-  position: () => page.locator("#runSummary .position").textContent(),
+  // when it started, how long it took and its pull requests, under its name
+  line: () => page.locator("#runLine"),
+  // the short line about the run that stands over the tabs once its head has scrolled away
+  mini: () => page.locator("#mini"),
   // each round of a loop, and each step's own line, in the order they stand
   round: (number: number) => page.locator("#stepList .round", { hasText: `Round ${number}` }),
   step: (path: string) =>
     page.locator("#stepList .step", { has: page.locator(`[title="${path}"]`) }),
-  // what the run came to, or what it needs with the button that goes there
+  // what the run needs, with the button that goes there
   now: () => page.locator("#nowBox"),
-  // why the run stopped, and the ways back
-  stopBox: () => page.locator("#stopBox"),
+  // what a finished run came to
+  result: () => page.locator("#resultBox"),
   status: () => page.locator("#runStatus"),
   openTab: async (tab: RunTab): Promise<void> => {
     const [button, pane] = RUN_TABS[tab];
@@ -172,7 +180,7 @@ export const agentPanel = {
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
   box: () => page.locator("#askText"),
   send: () => page.locator("#askSend"),
-  // what stands beside the button: where the answer comes, or why the agent takes no question
+  // why the agent takes no question, beside the button
   note: () => page.locator("#askNote"),
   ask: async (words: string): Promise<void> => {
     await agentPanel.box().fill(words);

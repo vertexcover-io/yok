@@ -992,6 +992,7 @@ describe("GitHub posting", () => {
       post: await host.post("5", "Looks good"),
       setResolved: await host.setResolved("PRRT_1", true),
       checks: await host.checks("5"),
+      status: await host.status("5"),
       merge: await host.merge("5", "merge", FULL_HEAD),
     }).toEqual({
       startThread: refused,
@@ -999,6 +1000,7 @@ describe("GitHub posting", () => {
       post: refused,
       setResolved: refused,
       checks: refused,
+      status: refused,
       merge: refused,
     });
     expect(sent).toHaveLength(0);
@@ -1007,7 +1009,7 @@ describe("GitHub posting", () => {
 
 describe("GitHub checks and merge", () => {
   // gh answering pr view with ROLLUP as PR 7's status checks, and pr merge with exit MERGE_CODE.
-  const openGh = async (rollup: readonly object[], mergeCode = 0) => {
+  const openGh = async (rollup: readonly object[], mergeCode = 0, view: object = {}) => {
     const calls: string[] = [];
     const exec: Exec = async (_command, args) => {
       const joined = args.join(" ");
@@ -1021,7 +1023,8 @@ describe("GitHub checks and merge", () => {
               stderr: "Head branch was modified. Review and try again",
             };
       }
-      return { code: 0, stdout: JSON.stringify({ statusCheckRollup: rollup }), stderr: "" };
+      const stdout = JSON.stringify({ statusCheckRollup: rollup, ...view });
+      return { code: 0, stdout, stderr: "" };
     };
     const host = await openGitHost(makeRepo(""), { exec });
     if (!host.ok) throw new Error(host.error);
@@ -1036,6 +1039,38 @@ describe("GitHub checks and merge", () => {
     detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
     ...fields,
   });
+
+  test.each([
+    ["CLEAN", "APPROVED", "ready"],
+    ["UNSTABLE", "", "ready"],
+    ["DIRTY", "", "conflicts"],
+    ["BEHIND", "APPROVED", "behind"],
+    ["BLOCKED", "REVIEW_REQUIRED", "review"],
+    ["BLOCKED", "CHANGES_REQUESTED", "changes-requested"],
+    ["BLOCKED", "APPROVED", "blocked"],
+    ["UNKNOWN", "", "unknown"],
+  ] as const)(
+    "status reads GitHub's %s with review decision '%s' as %s, with the state and checks, in one call",
+    async (mergeStateStatus, reviewDecision, merge) => {
+      const view = { state: "OPEN", isDraft: false, mergeStateStatus, reviewDecision };
+      const { host, calls } = await openGh([run({ status: "IN_PROGRESS" })], 0, view);
+
+      const status = await host.status("7");
+
+      expect(status).toEqual({
+        ok: true,
+        value: {
+          state: "open",
+          draft: false,
+          merge,
+          checks: [expect.objectContaining({ name: "CI / test", state: "pending" })],
+        },
+      });
+      expect(calls).toEqual([
+        "pr view --json state,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup -- 7",
+      ]);
+    },
+  );
 
   test("checks reads every check run and commit status with its state, its workflow and its link", async () => {
     const { host, calls } = await openGh([
@@ -1386,6 +1421,7 @@ describe("conflicts and checkout through git", () => {
       post: fail,
       setResolved: fail,
       checks: fail,
+      status: fail,
       merge: fail,
       view: async (branch) => ({
         ok: true,

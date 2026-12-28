@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import type { DoctorReport } from "@yok/core";
-import type { Blocker, PRCheck } from "@yok/sdk";
+import type { Blocker, PRCheck, PRStatus } from "@yok/sdk";
 import type { SessionSummary } from "@yok/sdk/internal";
 import type { RunPullRequest, RunStatus, RunSummary, Step } from "./overview.ts";
 import type { RepoChanges } from "./worktree-changes.ts";
@@ -366,6 +366,22 @@ export const formatStart = (at: Date, now: Date): string => {
   return at.getFullYear() === now.getFullYear() ? date : `${date} ${at.getFullYear()}`;
 };
 
+const dateWithClock = (at: Date, day: string): string => `${day}, ${formatClock(at)}`;
+
+// "14 Dec, 23:32", with the year when it is not this one.
+export const formatMoment = (at: Date, now: Date): string => {
+  const day = `${at.getDate()} ${MONTHS[at.getMonth()]}`;
+  const isThisYear = at.getFullYear() === now.getFullYear();
+  return dateWithClock(at, isThisYear ? day : `${day} ${at.getFullYear()}`);
+};
+
+// "Monday 14 December 2026, 23:32"
+export const formatFullMoment = (at: Date): string => {
+  const weekday = at.toLocaleDateString("en-GB", { weekday: "long" });
+  const month = at.toLocaleDateString("en-GB", { month: "long" });
+  return dateWithClock(at, `${weekday} ${at.getDate()} ${month} ${at.getFullYear()}`);
+};
+
 // The same with today said too: "today 09:40".
 export const formatDay = (at: Date, now: Date): string =>
   countDays(at, now) === 0 ? `today ${formatClock(at)}` : formatStart(at, now);
@@ -445,22 +461,6 @@ export const humanizeStep = (path: string): string => {
 export const nameStep = (path: string, round: number | null): string =>
   humanizeStep(round === null ? path : path.replace(/\..*/, ""));
 
-const listNames = (names: readonly string[]): string =>
-  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-
-const describeUnrun = (names: readonly string[]): string => {
-  if (names.length === 0) return "";
-  const [first] = names;
-  const subject =
-    names.length > 3 ? `${first} and the ${names.length - 1} steps after it` : listNames(names);
-  return `${subject} did not run.`;
-};
-
-const listArtifacts = (step: Step): readonly string[] => [
-  ...step.artifacts,
-  ...step.children.flatMap(listArtifacts),
-];
-
 // What stands beside a step's name on top of its state. approved: each approved file, and how.
 export const describeStepNote = (
   step: Pick<Step, "stage" | "artifacts">,
@@ -493,17 +493,6 @@ export const describeRound = (
       return hasFix && stage !== "fix" ? `${words} the fix` : words;
     })
     .join(", then ");
-};
-
-// "QA loop, round 4 of 4" for a run that stopped in a loop; a running one says the round alone.
-export const describeStopPosition = (
-  run: Pick<RunSummary, "current" | "round">,
-  steps: readonly Pick<Step, "path" | "maxRounds">[],
-): string => {
-  const { current, round } = run;
-  const loop = steps.find(({ path }) => round !== null && current?.startsWith(`${path}.`));
-  const limit = loop?.maxRounds ?? null;
-  return limit === null ? describePosition(run) : `${describePosition(run)} of ${limit}`;
 };
 
 const findStep = (steps: readonly Step[], path: string): Step | null =>
@@ -575,7 +564,6 @@ const describeFailure = (
 };
 
 // What yok would say of a run as it went: each step as it ended, and, for a run that stopped, where.
-// Why it stopped, and what ran after that, stand in the box above every tab.
 export const listStepEnds = (
   steps: readonly Step[],
   run: Pick<RunSummary, "status" | "current" | "round" | "completedAt"> | null,
@@ -592,29 +580,6 @@ export const listStepEnds = (
     ? describeFailure({ current, round }, steps[place])
     : `The run was cancelled at ${nameStep(current, round)}.`;
   return [...ends.toSorted((a, b) => a.at.localeCompare(b.at)), { at: completedAt, text, failed }];
-};
-
-export type Around = Readonly<{
-  proof: readonly string[];
-  unrun: string;
-  after: readonly Readonly<{ text: string; files: readonly string[] }>[];
-}>;
-
-// What stands around the step a run stopped at: the files left by the steps that finished inside
-// the same loop or group, the later steps that never ran, and those that run after any failure.
-export const describeAround = (steps: readonly Step[], current: string): Around => {
-  const at = steps.findIndex(({ path }) => current === path || current.startsWith(`${path}.`));
-  const stopped = steps[at];
-  const later = steps.slice(at + 1).filter(({ type }) => type !== "context");
-  return {
-    proof: stopped === undefined ? [] : listArtifacts(stopped),
-    unrun: describeUnrun(
-      later.filter(({ status }) => status === "pending").map(({ id }) => humanizeStep(id)),
-    ),
-    after: later
-      .filter(({ status }) => status === "completed")
-      .map((step) => ({ text: `${humanizeStep(step.id)} ran`, files: listArtifacts(step) })),
-  };
 };
 
 export const describeBlocker = (blocker: Blocker): string => {
@@ -668,46 +633,6 @@ export const sumCosts = (sessions: readonly Pick<SessionSummary, "cost">[]): num
   return costs.length === 0 ? null : costs.reduce((sum, cost) => sum + cost, 0);
 };
 
-export type AgentLine = Readonly<{ state: RunState; text: string }>;
-
-const ENDED_WORDS: Readonly<Partial<Record<RunStatus, string>>> = {
-  completed: "Run finished",
-  failed: "Run failed",
-  cancelled: "Run cancelled",
-};
-
-const describeNeed = (blocker: Blocker | null): string => {
-  if (blocker === null) return "Waiting for you";
-  if (blocker.reason !== "approval") return describeBlocker(blocker);
-  return `Waiting for you to approve ${blocker.details.file.split("/").at(-1)}`;
-};
-
-// What the agent is doing, in a few words. askRefusal: why it takes no question now, or null.
-export const describeAgent = (run: RunSummary, askRefusal: string | null): AgentLine => {
-  const state = classifyRun(run);
-  const { current, round } = run;
-  switch (state) {
-    case "needs":
-    case "paused":
-      return { state, text: describeNeed(run.blocker) };
-    case "starting":
-      return { state, text: "Setting up the session" };
-    case "running": {
-      const step = current === null ? "the next step" : humanizeStep(current);
-      return { state, text: `Working on ${step}${round === null ? "" : `, round ${round}`}` };
-    }
-    default: {
-      const ended = ENDED_WORDS[run.status];
-      // a run whose agent or folder is gone has not ended, so nothing can answer yet
-      if (ended === undefined) return { state, text: describeStatus(run) };
-      return {
-        state,
-        text: `${ended}.${askRefusal === null ? " The agent can still answer." : ""}`,
-      };
-    }
-  }
-};
-
 export const describeChecks = (
   checks: readonly PRCheck[],
 ): Readonly<{ state: RunState | "none"; text: string }> => {
@@ -726,12 +651,81 @@ export const describeChecks = (
   return { state: running > 0 ? "running" : "done", text: text.join(", ") };
 };
 
+const MERGE_WORDS = {
+  ready: ["done", "Ready to merge"],
+  conflicts: ["failed", "Has conflicts"],
+  review: ["needs", "Needs a review"],
+  "changes-requested": ["needs", "Changes requested"],
+  behind: ["needs", "Behind its base branch"],
+  blocked: ["needs", "Can't be merged yet"],
+  unknown: ["none", "Open"],
+} as const satisfies Record<PRStatus["merge"], readonly [RunState | "none", string]>;
+
+export type Said = Readonly<{ state: RunState | "none"; text: string }>;
+
+// The one thing to know about a pull request: that it is in, else what holds it back.
+export const describePullRequest = ({ state, draft, merge, checks }: PRStatus): Said => {
+  if (state === "merged") return { state: "done", text: "Merged" };
+  if (state === "closed") return { state: "cancelled", text: "Closed" };
+  if (draft) return { state: "none", text: "Draft" };
+  const count = (wanted: PRCheck["state"]): number =>
+    checks.filter((check) => check.state === wanted).length;
+  const [failed, pending] = [count("failed"), count("pending")];
+  if (failed > 0) {
+    return { state: "failed", text: `${failed} ${failed === 1 ? "check" : "checks"} failed` };
+  }
+  if (merge === "conflicts") return { state: "failed", text: MERGE_WORDS.conflicts[1] };
+  if (pending > 0) {
+    return { state: "running", text: `${pending} of ${checks.length} checks still running` };
+  }
+  const [mark, text] = MERGE_WORDS[merge];
+  return { state: mark, text };
+};
+
+export const describeNeed = (blocker: Blocker): string =>
+  blocker.reason === "approval"
+    ? `approve ${blocker.details.file.split("/").at(-1)}`
+    : NEED_WORDS[blocker.reason];
+
+// The run's one status on its own page. pulls: where each of its pull requests stands, or null
+// until every one is known.
+export const describeHeadline = (
+  run: Pick<RunSummary, "status" | "blocker" | "current" | "round">,
+  pulls: readonly PRStatus[] | null,
+): Said => {
+  const state = classifyRun(run);
+  const { blocker, current, round, status } = run;
+  if (state === "needs" && blocker !== null) {
+    return { state, text: `Blocked: ${describeNeed(blocker)}` };
+  }
+  if (state === "running" && current !== null) {
+    return { state, text: `Running: ${describePosition(run)}` };
+  }
+  if ((status === "failed" || status === "cancelled") && current !== null) {
+    return { state, text: `${describeStatus(run)} at ${nameStep(current, round)}` };
+  }
+  if (status !== "completed" || pulls === null) return { state, text: describeStatus(run) };
+  if (pulls.some((pull) => pull.state === "open"))
+    return { state: "needs", text: "Pending review" };
+  const isMerged = pulls.some((pull) => pull.state === "merged");
+  return { state, text: isMerged ? "Merged" : describeStatus(run) };
+};
+
 export const BLOCKER_WORDS: Readonly<Record<Blocker["reason"], string>> = {
   approval: "Approve",
   question: "Question",
   stuck: "Stuck",
   "agent-error": "Agent error",
   "usage-limit": "Usage limit",
+  "api-error": "API error",
+};
+
+// What a blocked run waits for, after "Blocked: ".
+const NEED_WORDS: Readonly<Record<Exclude<Blocker["reason"], "approval">, string>> = {
+  question: "question",
+  stuck: "agent stuck",
+  "agent-error": "agent error",
+  "usage-limit": "usage limit",
   "api-error": "API error",
 };
 
@@ -855,20 +849,48 @@ const countChanged = (files: readonly ChangedFile[]): number =>
 
 const folderOf = (path: string): string => path.slice(0, path.lastIndexOf("/") + 1);
 
+export type FileTree<T> = Readonly<{
+  // the folder's path from the top, "" for the top itself
+  path: string;
+  // what to call it inside its parent: "orders/", or "packages/server/" for a chain of folders that
+  // each hold one folder and nothing else
+  name: string;
+  folders: readonly FileTree<T>[];
+  files: readonly T[];
+}>;
+
 // The biggest change first: folders by their changed lines, and files the same within one.
-export const groupByFolder = <T extends ChangedFile>(
+export const buildFileTree = <T extends ChangedFile>(
   files: readonly T[],
-): readonly Readonly<{ folder: string; files: readonly T[] }>[] =>
-  [...Map.groupBy(files, ({ path }) => folderOf(path))]
-    .map(([folder, inside]) => ({
-      folder,
-      files: inside.toSorted(
-        (a, b) => countChanged([b]) - countChanged([a]) || a.path.localeCompare(b.path),
-      ),
-    }))
-    .toSorted(
-      (a, b) => countChanged(b.files) - countChanged(a.files) || a.folder.localeCompare(b.folder),
-    );
+  path = "",
+  name = "",
+): FileTree<T> => {
+  const here = files.filter((file) => folderOf(file.path) === path);
+  const inside = files.filter((file) => folderOf(file.path) !== path);
+  const groups = [
+    ...Map.groupBy(inside, (file) => file.path.slice(0, file.path.indexOf("/", path.length) + 1)),
+  ];
+  const [only] = groups;
+  if (path !== "" && here.length === 0 && groups.length === 1 && only !== undefined) {
+    return buildFileTree(files, only[0], name + only[0].slice(path.length));
+  }
+  return {
+    path,
+    name,
+    folders: groups
+      .toSorted(([a, one], [b, two]) => countChanged(two) - countChanged(one) || a.localeCompare(b))
+      .map(([folder, held]) => buildFileTree(held, folder, folder.slice(path.length))),
+    files: here.toSorted(
+      (a, b) => countChanged([b]) - countChanged([a]) || a.path.localeCompare(b.path),
+    ),
+  };
+};
+
+// Every file in the order the tree shows them.
+export const listTreeFiles = <T>({ folders, files }: FileTree<T>): readonly T[] => [
+  ...folders.flatMap(listTreeFiles),
+  ...files,
+];
 
 const ICONS = {
   arrow: '<path d="M6 9l6 6 6-6"/>',
@@ -893,13 +915,6 @@ export const lineIcon = (name: IconName): DocumentFragment => {
   template.innerHTML = iconSvg(name);
   return template.content;
 };
-
-// A project's only repository goes by the project's name, so its pull request's number says enough.
-export const areReposNamed = ({
-  project,
-  pullRequests,
-}: Pick<RunSummary, "project" | "pullRequests">): boolean =>
-  pullRequests.length > 1 || pullRequests.some(({ repo }) => repo.split("/").at(-1) !== project);
 
 // A pull request's link; the number alone where its repository is plain.
 export const pullLink = (

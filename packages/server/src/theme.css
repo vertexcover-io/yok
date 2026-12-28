@@ -215,6 +215,33 @@ h2 {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.side-fold {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  margin-top: 6px;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+}
+.side-fold:hover {
+  color: var(--fg);
+}
+.side-fold:focus-visible {
+  outline-offset: -2px;
+}
+.side-fold svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .side-badge {
   margin-left: auto;
   min-width: 22px;
@@ -259,6 +286,35 @@ h2 {
   font-size: 13px;
   font-weight: 400;
   color: var(--muted);
+}
+
+/* folded to its icons; a phone has the menu along the bottom and never folds it */
+@media (min-width: 761px) {
+  .menu-folded .side {
+    flex-basis: 57px;
+  }
+  .menu-folded
+    :is(.side-brand a span, .side-brand .version, .side-links a > span, .side-fold span, .who) {
+    display: none;
+  }
+  .menu-folded .side-links .side-badge:not([hidden]) {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: block;
+    min-width: 0;
+    margin: 0;
+    padding: 0 4px;
+    background: var(--bg);
+    font-size: 11px;
+    line-height: 14px;
+  }
+  .menu-folded .side-person {
+    padding: 14px 12px;
+  }
+  .menu-folded .side-fold svg {
+    transform: scaleX(-1);
+  }
 }
 
 .button {
@@ -672,7 +728,8 @@ textarea.field {
     margin: 0;
     background: var(--bg);
   }
-  .side-person {
+  .side-person,
+  .side-fold {
     display: none;
   }
   .button,

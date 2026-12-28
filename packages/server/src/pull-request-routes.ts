@@ -574,6 +574,11 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       if (found instanceof Response) return found;
       return c.json({ checks: unwrap(await found.host.checks(found.entry.url)) });
     })
+    .get("/runs/:id/pull-requests/:repo/status", async (c) => {
+      const found = await findPullRequest(c, deps);
+      if (found instanceof Response) return found;
+      return c.json(unwrap(await found.host.status(found.entry.url)));
+    })
     .post("/runs/:id/pull-requests/:repo/merge", async (c) => {
       const target = await openPostTarget(c, deps);
       if (target instanceof Response) return target;

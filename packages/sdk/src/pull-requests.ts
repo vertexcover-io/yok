@@ -112,6 +112,15 @@ export const PRCheckSchema = z.strictObject({
 });
 export type PRCheck = z.infer<typeof PRCheckSchema>;
 
+// Where a pull request stands on its way in. merge: what the host says of merging it now, whatever
+// its checks say; unknown while the host has not worked it out.
+export type PRStatus = Readonly<{
+  state: PullRequest["state"];
+  draft: boolean;
+  merge: "ready" | "conflicts" | "review" | "changes-requested" | "behind" | "blocked" | "unknown";
+  checks: readonly PRCheck[];
+}>;
+
 // Every comment yok's agents post starts with this, on both hosts; words a person types on the
 // PR tab go out as typed. Every post goes out under a person's own login, so readers see who
 // wrote it and triage leaves yok's own replies out by it.
@@ -142,6 +151,8 @@ export interface IPullRequests {
   setResolved(threadId: string, resolved: boolean): Promise<Result<void>>;
   // every check and commit status on the pull request's head
   checks(pr: string): Promise<Result<readonly PRCheck[]>>;
+  // its state, its checks and whether it can be merged, in one read
+  status(pr: string): Promise<Result<PRStatus>>;
   // merges only while the pull request's head is still head, the commit the person was shown
   merge(pr: string, method: MergeMethod, head: string): Promise<Result<void>>;
 }
@@ -424,6 +435,35 @@ const fromRollupItem = (item: GhRollupItem): PRCheck =>
         tookMs: item.status === "COMPLETED" ? readTook(item.startedAt, item.completedAt) : null,
       };
 
+const GhStatusSchema = GhRollupSchema.extend({
+  state: z.enum(["OPEN", "MERGED", "CLOSED"]),
+  isDraft: z.boolean(),
+  mergeStateStatus: z.string(),
+  reviewDecision: z.string().nullish(),
+});
+
+const readMerge = ({
+  mergeStateStatus,
+  reviewDecision,
+}: z.infer<typeof GhStatusSchema>): PRStatus["merge"] => {
+  switch (mergeStateStatus) {
+    // UNSTABLE: a check that is not required failed or still runs, which GitHub lets through
+    case "CLEAN":
+    case "HAS_HOOKS":
+    case "UNSTABLE":
+      return "ready";
+    case "DIRTY":
+      return "conflicts";
+    case "BEHIND":
+      return "behind";
+    case "BLOCKED":
+      if (reviewDecision === "CHANGES_REQUESTED") return "changes-requested";
+      return reviewDecision === "REVIEW_REQUIRED" ? "review" : "blocked";
+    default:
+      return "unknown";
+  }
+};
+
 // What GitHub's REST API answers for a comment it has just stored.
 const GhPostedSchema = z.looseObject({
   id: z.number().int(),
@@ -588,6 +628,18 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     const read = await gh(["pr", "view", "--json", "statusCheckRollup", "--", pr]);
     return newestRuns(GhRollupSchema.parse(JSON.parse(read)).statusCheckRollup).map(fromRollupItem);
   };
+  const status = async (pr: string): Promise<PRStatus> => {
+    const fields = "state,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup";
+    const read = GhStatusSchema.parse(
+      JSON.parse(await gh(["pr", "view", "--json", fields, "--", pr])),
+    );
+    return {
+      state: GH_STATES[read.state],
+      draft: read.isDraft,
+      merge: readMerge(read),
+      checks: newestRuns(read.statusCheckRollup).map(fromRollupItem),
+    };
+  };
   const merge = async (pr: string, method: MergeMethod, head: string): Promise<void> => {
     await gh(["pr", "merge", `--${method}`, "--match-head-commit", head, "--", pr]);
   };
@@ -660,6 +712,7 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     post: (pr, body) => attempt(() => post(pr, body)),
     setResolved: (threadId, resolved) => attempt(() => setResolved(threadId, resolved)),
     checks: (pr) => attempt(() => checks(pr)),
+    status: (pr) => attempt(() => status(pr)),
     merge: (pr, method, head) => attempt(() => merge(pr, method, head)),
   };
 };
@@ -1026,6 +1079,7 @@ const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPull
     post: notOnBitbucket,
     setResolved: notOnBitbucket,
     checks: notOnBitbucket,
+    status: notOnBitbucket,
     merge: notOnBitbucket,
   };
 };

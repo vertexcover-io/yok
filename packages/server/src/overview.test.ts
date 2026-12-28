@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readWorkflowFile, type Workflow, WorkflowSchema } from "@yok/core";
+import { type Workflow, WorkflowSchema } from "@yok/core";
 import type {
   Blocker,
   Event,
@@ -112,6 +112,25 @@ describe("summarizeRun", () => {
       cwd: "/x/acme",
       project: "shop",
     });
+  });
+
+  test("a finished run came to what its last step before the retro said", () => {
+    const said = (summary: string, minute: number, stage: string) =>
+      nodeRun("completed", {
+        stage,
+        agentState: { agent: "claude", tier: null, model: null, sessionId: null, tokens: null },
+        summary,
+        completedAt: `2026-01-01T00:0${minute}:00.000Z`,
+      });
+    const state = stateOf({
+      status: "completed",
+      nodeRuns: {
+        pr: said("Opened PR 140.", 1, "visual-pr"),
+        retro: said("yok's branch tracks main.", 2, "retro"),
+      },
+    });
+    const files = { state, workflow: workflowOf(["pr", "retro"]), hasRunDir: true };
+    expect(summarizeRun(runRecord(), files, false, {}).result).toBe("Opened PR 140.");
   });
 });
 

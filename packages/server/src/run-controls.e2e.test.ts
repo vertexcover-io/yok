@@ -396,7 +396,7 @@ describe("terminal tab in a browser", () => {
     await waitFor(() => clientCount() === 1);
   }, 60000);
 
-  test("SC18: a session that ends shows the attach wording, with no reconnect loop, and the page returns to Steps as the tab hides", async () => {
+  test("SC18: a session that ends shows the attach wording, with no reconnect loop, and the page returns to the Overview as the tab hides", async () => {
     // its own session and run, since it ends the session it attaches to
     await startSession("term-e2e-end", "r2", "ending");
     await openTerminal(`${origin}/runs/r2`, "term-e2e-end");
@@ -426,7 +426,7 @@ describe("terminal tab in a browser", () => {
     expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
     expect(
       await evaluate(
-        "['terminalPane', 'workflowPane'].map((id) => document.getElementById(id).hidden)",
+        "['terminalPane', 'overviewPane'].map((id) => document.getElementById(id).hidden)",
       ),
     ).toEqual([true, false]);
   }, 60000);
@@ -536,7 +536,7 @@ describe("resume and retry buttons in a browser", () => {
       alive = running;
 
       await open();
-      await until(`!!document.querySelector('#runSummary').textContent`);
+      await until(`!!document.querySelector('#runLine').textContent`);
 
       expect({ resume: !(await hidden("resumeBtn")), retry: !(await hidden("retryBtn")) }).toEqual(
         shown,
@@ -660,7 +660,7 @@ describe("resume and retry buttons in a browser", () => {
     expect(await hidden("relaunchError")).toBe(true);
   }, 30000);
 
-  test("on a 390px phone a failed run's Retry and Resume stand one under the other, both whole inside the window", async () => {
+  test("on a 390px phone a failed run's Retry and Resume both stand whole inside the window", async () => {
     await seedStatus("failed");
     await page.setViewportSize({ width: 390, height: 844 });
     try {
@@ -671,8 +671,6 @@ describe("resume and retry buttons in a browser", () => {
         "['retryBtn', 'resumeBtn'].map((id) => { const { left, right, top, bottom } = document.getElementById(id).getBoundingClientRect(); return { left, right, top, bottom }; })",
       )) as { left: number; right: number; top: number; bottom: number }[];
 
-      const [retry, resume] = boxes;
-      expect(retry?.bottom ?? Number.NaN).toBeLessThan(resume?.top ?? Number.NaN);
       for (const { left, right } of boxes) {
         expect(left).toBeGreaterThanOrEqual(0);
         expect(right).toBeLessThanOrEqual(390);
@@ -843,7 +841,7 @@ describe("stop and delete in a browser", () => {
   const openRun = async (env: Env, id: string): Promise<void> => {
     await page.goto(`${env.origin}/runs/${id}`);
     await until("document.querySelector('#pillText').textContent !== 'Agent starting'", 10_000);
-    await until("!!document.querySelector('#runSummary').textContent");
+    await until("!!document.querySelector('#runLine').textContent");
   };
 
   const shown = async (id: string): Promise<boolean> =>
@@ -875,7 +873,7 @@ describe("stop and delete in a browser", () => {
     await page.click("#stopBtn");
 
     await until("document.querySelector('#toast').textContent === 'Run stopped'");
-    await until(`${summaryStatus} === 'Cancelled'`, 10_000);
+    await until(`${summaryStatus} === 'Cancelled at Two'`, 10_000);
     await until("!document.querySelector('#resumeBtn').hidden", 10_000);
     expect({
       stop: await shown("stopBtn"),
@@ -905,7 +903,7 @@ describe("stop and delete in a browser", () => {
 
     expect(await evaluate("window.sent")).toEqual([]);
     expect(env.requests).not.toContain("POST /api/runs/r1/stop");
-    expect(await evaluate(summaryStatus)).toBe("Running");
+    expect(await evaluate(summaryStatus)).toBe("Running: Two");
     expect(env.killed).toEqual([]);
   }, 30000);
 
