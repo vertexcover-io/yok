@@ -13,6 +13,7 @@ import {
 import type {
   ArtifactRow,
   EmitInput,
+  Exec,
   IAgentProvider,
   ILogger,
   IStorage,
@@ -46,7 +47,6 @@ import {
   PullRequestRepoSchema,
   type SessionDetail,
   type StoredDraft,
-  VERSION,
   workflowSessions,
 } from "@yok/sdk/internal";
 import type { Context, MiddlewareHandler } from "hono";
@@ -56,6 +56,7 @@ import * as z from "zod";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import ANCHOR_SOURCE from "./anchor.ts" with { type: "text" };
 import type { Vars } from "./api.ts";
+import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
 import { findAfterRunRefusal } from "./chat.ts";
 import {
   hasRunEnded,
@@ -68,9 +69,12 @@ import {
 import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
+import HOME_HTML from "./home.html" with { type: "text" };
 import {
+  foldRounds,
   listRunSummaries,
   listSteps,
+  type RoundsByLoop,
   type RunFiles,
   readRunFiles,
   type Step,
@@ -78,6 +82,7 @@ import {
   type UsersById,
   usersById,
 } from "./overview.ts";
+import { renderPage } from "./page-frame.ts";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
 import { publicOrigin } from "./protocol.ts";
@@ -86,7 +91,9 @@ import VIEWER_HTML from "./viewer.html" with { type: "text" };
 
 // The document styles live in core, shared with the plan page; the viewer page carries a slot for them.
 const VIEWER_PAGE = (VIEWER_HTML as unknown as string).replace("/* {{DOC_STYLES}} */", DOC_STYLES);
-const RUNS_PAGE = (RUNS_HTML as unknown as string).replace("{{VERSION}}", VERSION);
+const RUNS_PAGE = RUNS_HTML as unknown as string;
+const HOME_PAGE = HOME_HTML as unknown as string;
+const AUTOMATIONS_PAGE = AUTOMATIONS_HTML as unknown as string;
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });
 const ANCHOR_JS = transpiler.transformSync(ANCHOR_SOURCE as string);
@@ -102,6 +109,8 @@ export type ViewerDeps = Readonly<{
   host: ITerminalHost;
   // the yok home the env and shim of a finished run's question call name
   home: string;
+  // every caller must sign in, so the menu lists Settings
+  gated: boolean;
   now: () => Date;
   // the agent session logs (sessions.db), whose text the Sessions tab shows rendered
   sessions: ISessionStore;
@@ -450,6 +459,18 @@ export const gitFolder = async (
     ? worktreeDir
     : resolve(projectDir, relative(workspaceDir, worktreeDir));
 
+export const runGit = async (
+  git: Exec,
+  folder: string,
+  args: readonly string[],
+): Promise<string> => {
+  const ran = await git("git", args, folder);
+  if (ran.code !== 0) {
+    throw new Error(`git ${args[0]} failed: ${ran.stderr.trim() || `exit ${ran.code}`}`);
+  }
+  return ran.stdout;
+};
+
 // The artifacts row a place names: an artifact's newest row, made when the file has none; the
 // pull request's row by its repository key; null for the whole run. Undefined when the place is
 // not this run's.
@@ -488,7 +509,7 @@ const placeDrafts = async (
 
 export const requireReadyRun = async (
   c: Context,
-  deps: ViewerDeps,
+  deps: Pick<ViewerDeps, "storage">,
 ): Promise<ReadyRun | Response> => {
   const page = await findViewedRun(deps.storage, c.req.param("id") ?? "");
   if (page.kind === "missing") return notFound(c);
@@ -549,20 +570,31 @@ type CommentsBody = Readonly<{
 const flatSteps = (steps: readonly Step[]): readonly Step[] =>
   steps.flatMap((step) => [step, ...flatSteps(step.children)]);
 
-// A file belongs to the first stage, in workflow order, that delivered it; the rest come last.
+// A file belongs to the first stage, in workflow order, that delivered it. One that waits for
+// approval belongs to the step that asks, and one still being written to the running step. The rest
+// come last.
 const withStages = (
   files: readonly ArtifactEntry[],
   steps: readonly Step[],
+  state: State | null,
 ): readonly StagedFile[] => {
   const staged = flatSteps(steps).filter((step) => step.stage !== null);
   const order = [...new Set(staged.map((step) => step.stage))];
-  const stageOf = (path: string): string | null =>
-    staged.find((step) => step.artifacts.includes(path))?.stage ?? null;
+  const asking = new Map(
+    (state?.blockers ?? []).flatMap((blocker) =>
+      blocker.reason === "approval" ? [[blocker.details.file, blocker.node] as const] : [],
+    ),
+  );
+  const running = staged.find((step) => step.status === "running")?.stage ?? null;
+  const stageOf = ({ path, draft }: ArtifactEntry): string | null => {
+    const delivered = staged.find((step) => step.artifacts.includes(path))?.stage;
+    const asker = asking.get(path);
+    const asked = staged.find((step) => step.path === asker || step.id === asker)?.stage;
+    return delivered ?? asked ?? (draft ? running : null);
+  };
   const rank = (file: StagedFile): number =>
     file.stage === null ? order.length : order.indexOf(file.stage);
-  return files
-    .map((file) => ({ ...file, stage: stageOf(file.path) }))
-    .sort((a, b) => rank(a) - rank(b));
+  return files.map((file) => ({ ...file, stage: stageOf(file) })).sort((a, b) => rank(a) - rank(b));
 };
 
 const filesBody = async (
@@ -572,12 +604,19 @@ const filesBody = async (
   const run = { id: page.run.id, name: page.run.name };
   if (page.kind === "starting") return { state: "starting", run, files: [] };
   const files = await listArtifacts(page.runDir, runFiles.state);
-  return { state: "ready", run, files: withStages(files, stepsBody(runFiles).steps) };
+  return {
+    state: "ready",
+    run,
+    files: withStages(files, stepsBody(runFiles).steps, runFiles.state),
+  };
 };
 
-const stepsBody = ({ state, workflow }: RunFiles): Readonly<{ steps: readonly Step[] }> => {
+const stepsBody = (
+  { state, workflow }: RunFiles,
+  rounds?: RoundsByLoop,
+): Readonly<{ steps: readonly Step[] }> => {
   if (state === null) return { steps: [] };
-  return { steps: listSteps(workflow?.nodes ?? null, state.nodeRuns) };
+  return { steps: listSteps(workflow?.nodes ?? null, state.nodeRuns, [], rounds) };
 };
 
 // A user removed since is left out, and the page shows their words as a teammate's.
@@ -587,9 +626,7 @@ const namePeople = (comments: readonly Comment[], users: UsersById): Record<stri
       .flatMap((c) => [c.userId, ...c.thread.map((entry) => entry.userId)])
       .flatMap((id) => {
         const user = id === undefined ? undefined : users[id];
-        return id === undefined || user === undefined
-          ? []
-          : [[id, user.accounts.github?.login ?? user.name] as const];
+        return id === undefined || user === undefined ? [] : [[id, user.name] as const];
       }),
   );
 
@@ -597,14 +634,14 @@ const commentsBody = async (
   deps: ViewerDeps,
   page: Exclude<ViewedRun, { kind: "missing" }>,
   you: string | null,
+  users: UsersById,
 ): Promise<CommentsBody> => {
   if (page.kind === "starting") {
     return { comments: [], delivery: null, askRefusal: "run has no name yet", you, people: {} };
   }
-  const [comments, state, users] = await Promise.all([
+  const [comments, state] = await Promise.all([
     deps.storage.comments.list(page.run.id),
     readStateOrNull(deps.storage, page.run.id),
-    usersById(deps.storage),
   ]);
   return {
     comments,
@@ -673,6 +710,28 @@ const sendChanged = async (
   await stream.writeSSE({ event, data: json });
 };
 
+const hasPastRounds = (nodeRuns: State["nodeRuns"]): boolean =>
+  Object.values(nodeRuns).some(
+    (node) => (node.iteration ?? 1) > 1 || hasPastRounds(node.nodes ?? {}),
+  );
+
+// The loops' finished rounds; the whole log is read only when there are some. A log that cannot be replayed, such as an old imported run's, costs the
+// page its earlier rounds and nothing else.
+const readRounds = async (
+  { storage, log }: ViewerDeps,
+  id: string,
+  state: State,
+): Promise<RoundsByLoop | undefined> => {
+  if (!hasPastRounds(state.nodeRuns)) return undefined;
+  const events = await storage.runs.readEvents(id);
+  try {
+    return foldRounds(events, state);
+  } catch (error) {
+    log.warn({ err: error, runId: id }, "a run's earlier rounds were not read");
+    return undefined;
+  }
+};
+
 const streamRun = async (
   stream: SSEStreamingApi,
   deps: ViewerDeps,
@@ -682,6 +741,11 @@ const streamRun = async (
   const sent = new Map<string, string>();
   // null until the first look at the folder: files already there on connect are not "changed".
   let stamps: ReadonlyMap<string, Stamp> | null = null;
+  // the loops' finished rounds as of an event; the log is read again only once it has grown
+  let rounds: Readonly<{ seq: number; byLoop: RoundsByLoop | undefined }> = {
+    seq: -1,
+    byLoop: undefined,
+  };
   while (!stream.aborted && !deps.stopping.aborted) {
     const page = await findViewedRun(deps.storage, id);
     if (page.kind === "missing") {
@@ -700,18 +764,19 @@ const streamRun = async (
         }
       }
       stamps = now;
-      await sendChanged(stream, sent, "steps", stepsBody(runFiles));
+      const { state } = runFiles;
+      if (state !== null && rounds.seq !== state.lastEventSeq) {
+        rounds = { seq: state.lastEventSeq, byLoop: await readRounds(deps, id, state) };
+      }
+      await sendChanged(stream, sent, "steps", stepsBody(runFiles, rounds.byLoop));
     }
-    await sendChanged(
-      stream,
-      sent,
-      "summary",
-      summarizeRun(page.run, runFiles, agentAlive, await usersById(deps.storage)),
-    );
+    const users = await usersById(deps.storage);
+    const summary = summarizeRun(page.run, runFiles, agentAlive, users);
+    await sendChanged(stream, sent, "summary", summary);
     await sendChanged(stream, sent, "agent", agentStatus(page.run.id, agentAlive));
     await sendChanged(stream, sent, "sessions", { sessions: await deps.sessions.listForRun(id) });
     // compared before rendering, so an unchanged run's replies are not rendered again every poll
-    const comments = await commentsBody(deps, page, you);
+    const comments = await commentsBody(deps, page, you, users);
     const plain = JSON.stringify(comments);
     if (sent.get("plain comments") !== plain) {
       sent.set("plain comments", plain);
@@ -738,10 +803,11 @@ const streamRuns = async (stream: SSEStreamingApi, deps: ViewerDeps): Promise<vo
 // createRoot (server.ts) puts hostGuard in front of these routes.
 export const viewerRoutes = (deps: ViewerDeps) =>
   new Hono<{ Variables: Vars }>()
-    .get("/", (c) => c.html(RUNS_PAGE))
-    .get("/runs", async (c) => c.json({ runs: await listRunSummaries(deps.storage, deps.host) }))
+    .get("/", (c) => c.html(renderPage(HOME_PAGE, "home", deps.gated)))
+    .get("/runs", (c) => c.html(renderPage(RUNS_PAGE, "runs", deps.gated)))
+    .get("/automations", (c) => c.html(renderPage(AUTOMATIONS_PAGE, "automations", deps.gated)))
     .get("/stream", (c) => streamSSE(c, (stream) => streamRuns(stream, deps)))
-    .get("/runs/:id", (c) => c.html(VIEWER_PAGE))
+    .get("/runs/:id", (c) => c.html(renderPage(VIEWER_PAGE, "runs", deps.gated)))
     .get("/assets/anchor.js", (c) =>
       c.body(ANCHOR_JS, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
@@ -808,7 +874,9 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/runs/:id/comments", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
-      return c.json(withEntryHtml(await commentsBody(deps, page, c.get("caller")?.userId ?? null)));
+      const you = c.get("caller")?.userId ?? null;
+      const users = await usersById(deps.storage);
+      return c.json(withEntryHtml(await commentsBody(deps, page, you, users)));
     })
     .post("/runs/:id/comments", async (c) => {
       const id = c.req.param("id");

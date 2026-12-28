@@ -46,6 +46,7 @@ yok run task --prompt "https://linear.app/acme/issue/ENG-123"
 
 ## Other ways to start one
 
+- **In your browser:** run `yok view` and go to **Home**. Type the task, pick the project and the workflow, and press **Start run**. It asks you questions along the way, unless you clear that box.
 - **Inside a Claude Code session:** type `/yok:run` and say what you want.
 - **On a shared server:** [`yok --remote run`](./teams.md#join-your-team-s-server), from your own terminal.
 - **From Slack:** [write to `@yok`](./runs-from-slack.md).

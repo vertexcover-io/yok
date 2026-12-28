@@ -272,10 +272,12 @@ export const seedPullRequestRun = async (
   {
     workspacePath = run.cwd,
     repos = {},
+    startSha = "s",
   }: Readonly<{
     workspacePath?: string;
     // key → OWNER/NAME, for a run that stored its repositories' repos
     repos?: Readonly<Record<string, string>> | undefined;
+    startSha?: string | undefined;
   }> = {},
 ): Promise<void> => {
   const name = run.name ?? run.id;
@@ -292,7 +294,7 @@ export const seedPullRequestRun = async (
           {
             path,
             ...(repos[repo] === undefined ? {} : { repo: repos[repo] }),
-            git: { branch: "feat", baseBranch: "main", startSha: "s" },
+            git: { branch: "feat", baseBranch: "main", startSha },
           },
         ]),
       ),

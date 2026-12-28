@@ -1,0 +1,299 @@
+import type { Locator } from "playwright";
+import { barShown, page, selectText, until } from "./test-browser.ts";
+
+// The web pages as a person sees them: how to find what is on each, and what a person does there.
+// An action that leads to another page waits until that page is open.
+
+const OPEN_MS = 10_000;
+
+const waitOpen = (name: string, own: Locator): Promise<void> =>
+  own
+    .first()
+    .waitFor({ timeout: OPEN_MS })
+    .catch(() => {
+      throw new Error(`${name} did not open within ${OPEN_MS / 1000}s: ${page.url()}`);
+    });
+
+const texts = (selector: string): Promise<string[]> => page.locator(selector).allTextContents();
+
+type StartChoices = Readonly<{ project: string; workflow: string; asks: boolean }>;
+
+export const homePage = {
+  open: async (origin: string): Promise<void> => {
+    await page.goto(origin);
+    await waitOpen("Home", page.locator("#start"));
+    // the first list from the stream replaces the loading words
+    await until("!document.querySelector('#needs').textContent.includes('Loading')", OPEN_MS);
+  },
+  needs: () => texts("#needs .run-name"),
+  waiting: (run: string) => page.locator("#needs .waiting", { hasText: run }),
+  working: () => texts("#working .run-name"),
+  live: (run: string) => page.locator("#working .live", { hasText: run }),
+  badge: () => page.locator("#needsBadge"),
+  // the workflows a first run can pick from, shown while there are no runs
+  workflowCards: () => page.locator("#workflowCards .workflow"),
+  pressStart: async (task: string, { project, workflow, asks }: StartChoices): Promise<void> => {
+    await page.locator("#task").fill(task);
+    await page.locator("#project").selectOption(project);
+    await page.locator("#workflow").selectOption(workflow);
+    await page.locator("#interaction").setChecked(asks);
+    await page.locator("#startBtn").click();
+  },
+  startButton: () => page.locator("#startBtn"),
+  pickProject: (name: string) => page.locator("#project").selectOption(name),
+  offeredWorkflows: () =>
+    page
+      .locator("#workflow option")
+      .evaluateAll((options) => options.map((o) => o.getAttribute("value") ?? "")),
+  // why a start was refused
+  startError: () => page.locator("#startError"),
+  // what a started run's person must know before it pushes
+  startNote: () => page.locator("#startNote"),
+  workflowProblems: () => page.locator("#warnings"),
+  // Answers the new run's id.
+  startRun: async (task: string, choices: StartChoices): Promise<string> => {
+    await homePage.pressStart(task, choices);
+    await page.waitForURL("**/runs/*", { timeout: OPEN_MS });
+    await runPage.isOpen();
+    return new URL(page.url()).pathname.split("/").at(-1) ?? "";
+  },
+  // Presses the button that says what the run needs.
+  openWaiting: async (run: string): Promise<void> => {
+    await homePage.waiting(run).locator("a.button").click();
+    await runPage.isOpen();
+  },
+};
+
+// Runs and Automations keep the picked project in their address.
+const projectMenu = {
+  project: () => page.locator("#project").inputValue(),
+  pickProject: (name: string) => page.locator("#project").selectOption(name),
+  projectInAddress: () => new URL(page.url()).searchParams.get("project"),
+};
+
+export const runsPage = {
+  ...projectMenu,
+  open: async (origin: string, query = ""): Promise<void> => {
+    await page.goto(`${origin}/runs${query}`);
+    await runsPage.isOpen();
+  },
+  isOpen: () => waitOpen("Runs", page.locator("#list .item, #list .empty")),
+  reload: async (): Promise<void> => {
+    await page.reload();
+    await runsPage.isOpen();
+  },
+  names: () => texts("#list .item a.open"),
+  row: (run: string) => page.locator("#list .item", { hasText: run }),
+  empty: () => page.locator("#list .empty"),
+  search: (words: string) => page.locator("#search").fill(words),
+  status: (run: string) => runsPage.row(run).locator(".state .mark"),
+  press: (run: string, act: "retry" | "resume" | "stop" | "delete") =>
+    runsPage.row(run).locator(`[data-act="${act}"]`).click(),
+};
+
+export const automationsPage = {
+  ...projectMenu,
+  open: async (origin: string): Promise<void> => {
+    await page.goto(`${origin}/automations`);
+    await automationsPage.isOpen();
+  },
+  isOpen: () => waitOpen("Automations", page.locator("#list .item")),
+  reload: async (): Promise<void> => {
+    await page.reload();
+    await automationsPage.isOpen();
+  },
+  names: () => texts("#list .item .name"),
+  row: (schedule: string) => page.locator("#list .item", { hasText: schedule }),
+  lastRun: (schedule: string) => automationsPage.row(schedule).locator(".last"),
+  runNow: (schedule: string) => automationsPage.row(schedule).locator(".run-now").click(),
+};
+
+export const settingsPage = {
+  open: async (origin: string): Promise<void> => {
+    await page.goto(`${origin}/settings`);
+    await waitOpen("Settings", page.locator(".token"));
+  },
+  token: (name: string) => page.locator(".token", { hasText: name }),
+};
+
+const RUN_TABS = {
+  Steps: ["#tabWorkflow", "#workflowPane"],
+  Terminal: ["#tabTerminal", "#terminalPane"],
+  Artifacts: ["#tabArtifacts", "#artifactsPane"],
+  Sessions: ["#tabSessions", "#sessionsPane"],
+  "Code and PR": ["#tabPr", "#prPane"],
+} as const;
+export type RunTab = keyof typeof RUN_TABS;
+
+export const runPage = {
+  open: async (origin: string, id: string, hash = ""): Promise<void> => {
+    await page.goto(`${origin}/runs/${id}${hash}`);
+    await runPage.isOpen();
+  },
+  // the summary fills the page's head once the stream has sent it
+  isOpen: () => waitOpen("the run's page", page.locator("#runSummary .v")),
+  about: () => page.locator("#runAbout").textContent(),
+  policies: () => page.locator("#runFacts").getAttribute("title"),
+  cost: () => page.locator("#runSummary .cost"),
+  position: () => page.locator("#runSummary .position").textContent(),
+  // each round of a loop, and each step's own line, in the order they stand
+  round: (number: number) => page.locator("#stepList .round", { hasText: `Round ${number}` }),
+  step: (path: string) =>
+    page.locator("#stepList .step", { has: page.locator(`[title="${path}"]`) }),
+  // what the run came to, or what it needs with the button that goes there
+  now: () => page.locator("#nowBox"),
+  // why the run stopped, and the ways back
+  stopBox: () => page.locator("#stopBox"),
+  status: () => page.locator("#runStatus"),
+  openTab: async (tab: RunTab): Promise<void> => {
+    const [button, pane] = RUN_TABS[tab];
+    await page.locator(button).click();
+    await waitOpen(`the ${tab} tab`, page.locator(pane));
+  },
+  // xterm.js draws on a canvas, so its words are read from its own buffer
+  terminalReads: (words: string) =>
+    until(
+      `(() => {
+        const screen = window.yokTerminal?.buffer.active;
+        const rows = Array.from({ length: screen?.length ?? 0 }, (_, i) => screen.getLine(i)?.translateToString(true));
+        return rows.some((row) => row?.includes(${JSON.stringify(words)}));
+      })()`,
+      OPEN_MS,
+    ),
+  sessionReads: (words: string) => page.locator("#sesPanel", { hasText: words }).waitFor(),
+};
+
+// The panel beside every tab of a run.
+export const agentPanel = {
+  self: () => page.locator("#agentPanel"),
+  // the button that hides the panel, or shows it again
+  toggle: () => page.locator("#panelBtn"),
+  card: (words: string) => page.locator("#threadsPanel .card", { hasText: words }),
+  tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
+  box: () => page.locator("#askText"),
+  send: () => page.locator("#askSend"),
+  // what stands beside the button: where the answer comes, or why the agent takes no question
+  note: () => page.locator("#askNote"),
+  ask: async (words: string): Promise<void> => {
+    await agentPanel.box().fill(words);
+    await agentPanel.send().click();
+    await agentPanel.card(words).waitFor();
+  },
+  scrollTo: (top: number) =>
+    page.locator("#threadsPanel").evaluate((panel, y) => panel.scrollTo(0, y), top),
+  scrollTop: () => page.locator("#threadsPanel").evaluate((panel) => panel.scrollTop),
+};
+
+// The open file on the Artifacts tab, and the boxes to comment on it.
+export const filePage = {
+  isOpen: (path: string) =>
+    waitOpen(path, page.locator("#docPath", { hasText: `artifacts/${path}` })),
+  open: async (path: string): Promise<void> => {
+    await page.locator("#fileList .file-btn", { hasText: path }).click();
+    await filePage.isOpen(path);
+  },
+  // Selects words; the menu over them shows by itself.
+  select: async (words: string, { inFrame = false } = {}): Promise<void> => {
+    await selectText(inFrame, words);
+    await until(barShown);
+  },
+  clearSelection: () =>
+    page.evaluate(() => {
+      getSelection()?.removeAllRanges();
+    }),
+  commentOnFile: () => page.locator("#globalBtn"),
+  approve: () => page.locator("#approveBtn"),
+  composer: () => page.locator("#composer"),
+  quote: () => page.locator("#composerQuote"),
+  composerTitle: () => page.locator("#composerTitle").textContent(),
+  words: () => page.locator("#composerText"),
+  closeComposer: async (): Promise<void> => {
+    await page.locator("#composerCancel").click();
+    await filePage.composer().waitFor({ state: "hidden" });
+  },
+  // Writes about the selected words and keeps it, to be sent with others.
+  addToBatch: async (words: string): Promise<void> => {
+    await page.locator("#selbar button[data-kind=comment]").click();
+    await filePage.words().fill(words);
+    await page.locator("#batchBtn").click();
+    await agentPanel.card(words).waitFor();
+  },
+  // the words of the comment not sent yet, still open to change
+  unsent: () => page.locator(".draft-text"),
+  sendUnsent: () => page.locator("#sendBtn"),
+  discardUnsent: () =>
+    page.locator("#threadsPanel .card.draft").getByRole("button", { name: "Discard" }),
+  // Comments on the selected words, from the menu over them.
+  comment: async (words: string): Promise<void> => {
+    await page.locator("#selbar button[data-kind=comment]").click();
+    await filePage.words().fill(words);
+    await page.locator("#sendNowBtn").click();
+    await agentPanel.card(words).waitFor();
+  },
+};
+
+export const codeTab = {
+  self: () => page.locator("#prPane"),
+  // the words over the cards
+  strip: () => page.locator("#prPane .pr-strip-head"),
+  cards: () => texts(".pr-card-name"),
+  card: (repo: string) => page.locator(`.pr-card[data-key="${repo}"]`),
+  show: async (repo: string): Promise<void> => {
+    await codeTab.card(repo).click();
+    await page.locator(`.pr-card[data-key="${repo}"][aria-selected="true"]`).waitFor();
+  },
+  openCode: () => page.locator('.pr-tab[data-tab="code"]').click(),
+  foldFiles: () => page.locator("#prPane .fold-all").click(),
+  pressFile: (path: string) => page.locator(`.pr-files .file-btn[title="${path}"]`).click(),
+  // Waits until the code has come to rest at the file: the page puts it there again for half a second.
+  openFile: async (path: string): Promise<void> => {
+    await codeTab.pressFile(path);
+    const place = () =>
+      page.evaluate(() => [document.querySelector(".pr-body")?.scrollTop, window.scrollY].join());
+    for (let last = ""; last !== (await place()); ) {
+      last = await place();
+      await page.waitForTimeout(700);
+    }
+  },
+  openPath: () => page.locator('.pr-files .file-btn[aria-current="true"]').getAttribute("title"),
+  code: (path: string) =>
+    page.locator(".diffbox").filter({ has: page.locator(`.file-fold code:text-is("${path}")`) }),
+  // how far under the top of the code the first line of an open file stands
+  firstLineBelowTop: (path: string) =>
+    codeTab
+      .code(path)
+      .locator("[data-line]")
+      .first()
+      .evaluate((line) => {
+        const pane = document.querySelector(".pr-body")?.getBoundingClientRect().top ?? 0;
+        return line.getBoundingClientRect().top - pane;
+      }),
+  line: (path: string, words: string) =>
+    codeTab.code(path).locator("[data-line]", { hasText: words }).first(),
+  scrollTo: (top: number) =>
+    page.locator(".pr-body").evaluate((code, y) => code.scrollTo(0, y), top),
+  scrollTop: () => page.locator(".pr-body").evaluate((code) => code.scrollTop),
+  wheel: async (by: number): Promise<void> => {
+    await page.locator(".pr-body").hover();
+    await page.mouse.wheel(0, by);
+  },
+  // everything a person can do to a pull request, none of which stands over a worktree's changes
+  reviewControls: () =>
+    page.locator("#askGitHubBtn, .pr-merge-main, .pr-checks, .file-comment, .pr-tabs"),
+  // a comment under its line
+  thread: (words: string) => page.locator(".diffbox .card.thread", { hasText: words }),
+  mergeButton: () => page.locator(".pr-merge-main"),
+  // On the whole pull request; the tab then reads it again and shows the comment.
+  comment: async (words: string): Promise<void> => {
+    await page.locator('.pr-tab[data-tab="description"]').click();
+    await page.locator("#askGitHubBtn").click();
+    await page.locator("#askFormText").fill(words);
+    await page.locator("#askForm button[type=submit]").click();
+    await page.locator(".pr-threads .card", { hasText: words }).waitFor({ state: "attached" });
+  },
+  merge: async (): Promise<void> => {
+    await codeTab.mergeButton().click();
+    await page.locator(".pr-confirm .primary").click();
+    await page.locator(".pr-merge.pr-outcome").waitFor();
+  },
+};

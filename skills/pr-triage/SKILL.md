@@ -89,4 +89,4 @@ the run takes from the pull request's host.
    | repo | its `OWNER/NAME` on the git host, the facts' `repo` | `acme/api-server` |
 
    NAME is the name, here `api`. Leave the repo out: yok reads it from PR_URL. The runs list and
-   the run page's PR tab take the run's pull request from this artifact.
+   the run page's Code and PR tab take the run's pull request from this artifact.

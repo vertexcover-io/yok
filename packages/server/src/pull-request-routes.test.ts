@@ -1228,7 +1228,12 @@ describe("posting to GitHub", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       checks: [
-        { name: "CI / test", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        {
+          name: "CI / test",
+          state: "failed",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+          tookMs: null,
+        },
       ],
     });
   });

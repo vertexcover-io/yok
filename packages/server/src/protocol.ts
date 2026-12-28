@@ -111,6 +111,11 @@ export const DeviceTokenReplySchema = z.discriminatedUnion("status", [
 ]);
 export type DeviceTokenReply = z.infer<typeof DeviceTokenReplySchema>;
 
+// How POST /runs learns what started a run. A header, since the body refuses unknown fields and a
+// new yok --remote may call an older server.
+export const SOURCE_HEADER = "x-yok-source";
+export const StartSourceSchema = z.enum(["cli", "web", "pr-comment"]);
+
 // The agent, tiers and env come from the compiled workflow and the checkout, on the server.
 export const StartRunBodySchema = z.strictObject({
   // a registered project's name; the server never picks one

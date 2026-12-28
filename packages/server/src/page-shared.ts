@@ -1,4 +1,9 @@
-import type { RunStatus } from "./overview.ts";
+/// <reference lib="dom" />
+import type { DoctorReport } from "@yok/core";
+import type { Blocker, PRCheck } from "@yok/sdk";
+import type { SessionSummary } from "@yok/sdk/internal";
+import type { RunPullRequest, RunStatus, RunSummary, Step } from "./overview.ts";
+import type { RepoChanges } from "./worktree-changes.ts";
 
 export const RUN_STATUS_WORDS: Readonly<Record<RunStatus, string>> = {
   starting: "starting",
@@ -20,8 +25,6 @@ export const formatDuration = (ms: number): string => {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 };
 
-declare const location: { pathname: string; search: string; assign(url: string): void };
-
 // A gated server answers a signed-out dashboard request with 401; the person signs in and comes
 // back to this page.
 export const fetchSignedIn = async (input: string, init?: RequestInit): Promise<Response> => {
@@ -30,6 +33,15 @@ export const fetchSignedIn = async (input: string, init?: RequestInit): Promise<
     location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
   }
   return res;
+};
+
+// For what a page reads once as it opens: a server that is down or restarting is asked again until it
+// answers, so the page never goes on with less than it needs.
+export const fetchWhenUp = async (path: string, waitMs = 1000): Promise<Response> => {
+  const res = await fetchSignedIn(path).catch(() => null);
+  if (res !== null && res.status < 500) return res;
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
+  return fetchWhenUp(path, Math.min(waitMs * 2, 15_000));
 };
 
 // An EventSource or a websocket cannot read why it failed, so a failure asks /api/me, which
@@ -85,6 +97,19 @@ export const deleteRunRequest = async (id: string, status: string): Promise<Resp
   return fetchSignedIn(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" });
 };
 
+// Brings a stopped run back in a new agent session. answered: a person has dealt with what the
+// failed step asked, so a retry may run it again.
+export const relaunchRunRequest = (
+  id: string,
+  action: "retry" | "resume",
+  answered = false,
+): Promise<Response> =>
+  fetchSignedIn(`/api/runs/${action}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ run: { id }, ...(answered ? { answered } : {}) }),
+  });
+
 const messageIn = (body: unknown): string | undefined => {
   if (typeof body !== "object" || body === null || !("error" in body)) return undefined;
   const { error } = body;
@@ -97,4 +122,930 @@ export const readErrorMessage = async (res: Response | null): Promise<string> =>
   if (res === null) return "The server is not reachable.";
   const body: unknown = await res.json().catch(() => null);
   return messageIn(body) ?? `The server answered ${res.status}`;
+};
+
+// The message, then each failed doctor check and its fixes, as yok run prints a blocked start.
+export const describeRefusal = ({
+  message,
+  details,
+}: Readonly<{ message: string; details?: Pick<DoctorReport, "results"> }>): string => {
+  const failed = (details?.results ?? []).filter((row) => row.status === "fail");
+  const rows = failed.flatMap((row) => [
+    `${row.name}: ${row.detail}`,
+    ...row.fix.map((step) => `  fix: ${step}`),
+  ]);
+  return [message, ...rows].join("\n");
+};
+
+// The whole refusal of a start, a retry or a resume, or why there is none.
+export const readRefusal = async (res: Response | null): Promise<string> => {
+  const body: Readonly<{ error?: Parameters<typeof describeRefusal>[0] }> | null | undefined =
+    await res
+      ?.clone()
+      .json()
+      .catch(() => null);
+  return body?.error ? describeRefusal(body.error) : readErrorMessage(res);
+};
+
+export type RunState =
+  | "needs"
+  | "paused"
+  | "running"
+  | "starting"
+  | "failed"
+  | "done"
+  | "cancelled";
+
+const PAUSES: ReadonlySet<string> = new Set(["usage-limit", "api-error"]);
+
+// A run stopped by a limit or an API error goes on by itself, so it is paused, not waiting on a person.
+export const classifyRun = ({
+  status,
+  blocker,
+}: Pick<RunSummary, "status" | "blocker">): RunState => {
+  if (status === "blocked") return PAUSES.has(blocker?.reason ?? "") ? "paused" : "needs";
+  if (status === "running" || status === "starting" || status === "cancelled") return status;
+  return status === "completed" ? "done" : "failed";
+};
+
+// With no sign-in there is no me, and every run is mine.
+export const isMine = ({ startedBy }: Pick<RunSummary, "startedBy">, me: string | null): boolean =>
+  me === null || startedBy?.user === me;
+
+// Who the Person menu and the search know a run by: a yok user id, since two people can share a
+// name. A run from a schedule has no person, so the schedule stands in for one. Empty for a run
+// with neither.
+export const personKey = ({
+  startedBy,
+  source,
+}: Pick<RunSummary, "startedBy" | "source">): string => {
+  if (startedBy !== null) return startedBy.user ?? "unlinked";
+  return source === "trigger" ? "schedule" : "";
+};
+
+export const describeProject = ({
+  project,
+  repositories,
+}: Pick<RunSummary, "project" | "repositories">): string =>
+  repositories.length > 1 ? `${project} (${repositories.join(", ")})` : project;
+
+// The Person menu: a first name each, with the login where two people share one, the schedule last.
+export const listPeople = (
+  runs: readonly Pick<RunSummary, "startedBy" | "source">[],
+): readonly Readonly<{ key: string; label: string }>[] => {
+  const people = [...new Map(runs.map((run) => [personKey(run), run])).entries()].flatMap(
+    ([key, run]) => (key === "" ? [] : [{ key, short: firstName(personLabel(run)), run }]),
+  );
+  return people
+    .map(({ key, short, run }) => ({
+      key,
+      label: people.some((other) => other.key !== key && other.short === short)
+        ? personLabel(run)
+        : short,
+    }))
+    .toSorted(
+      (a, b) =>
+        Number(a.key === "schedule") - Number(b.key === "schedule") ||
+        a.label.localeCompare(b.label),
+    );
+};
+
+// The command that brings a run's agent back in a terminal. A finished run's session is usually
+// closed, so it is resumed, not attached to.
+export const relaunchCommand = ({ id, status }: Pick<RunSummary, "id" | "status">): string => {
+  if (status === "failed") return `yok retry --run-id ${id}`;
+  if (status === "completed" || status === "cancelled") return `yok resume --run-id ${id}`;
+  return `yok attach --run-id ${id}`;
+};
+
+// yok's own workflows first, in the order a person is likely to want them, and the rest by name.
+export const FIRST_WORKFLOWS: readonly string[] = ["task", "quick", "pr-fix", "regression"];
+
+export const orderWorkflows = <T extends Readonly<{ workflow: string }>>(
+  workflows: readonly T[],
+): T[] => {
+  const placeOf = ({ workflow }: T): number =>
+    FIRST_WORKFLOWS.includes(workflow) ? FIRST_WORKFLOWS.indexOf(workflow) : FIRST_WORKFLOWS.length;
+  return workflows.toSorted(
+    (a, b) => placeOf(a) - placeOf(b) || a.workflow.localeCompare(b.workflow),
+  );
+};
+
+// Home's lists stand by what a person can do about each run, and by the longest wait within that;
+// the Runs page alone is newest first.
+const NEED_ORDER: readonly (Blocker["reason"] | undefined)[] = [
+  "approval",
+  "question",
+  "stuck",
+  "agent-error",
+];
+const WORK_ORDER: readonly RunState[] = ["running", "paused", "starting"];
+
+export const orderWaiting = <T extends Pick<RunSummary, "blocker">>(runs: readonly T[]): T[] =>
+  runs.toSorted(
+    (a, b) =>
+      NEED_ORDER.indexOf(a.blocker?.reason) - NEED_ORDER.indexOf(b.blocker?.reason) ||
+      (a.blocker?.since ?? "").localeCompare(b.blocker?.since ?? ""),
+  );
+
+export const orderWorking = <T extends Pick<RunSummary, "status" | "blocker" | "startedAt">>(
+  runs: readonly T[],
+): T[] =>
+  runs.toSorted(
+    (a, b) =>
+      WORK_ORDER.indexOf(classifyRun(a)) - WORK_ORDER.indexOf(classifyRun(b)) ||
+      a.startedAt.localeCompare(b.startedAt),
+  );
+
+export const personLabel = ({
+  startedBy,
+  source,
+}: Pick<RunSummary, "startedBy" | "source">): string => {
+  if (startedBy === null) return source === "trigger" ? "Schedule" : "";
+  return startedBy.login === null ? startedBy.name : `${startedBy.name} (${startedBy.login})`;
+};
+
+const matchesQuery = (run: RunSummary, query: string): boolean => {
+  const wanted = query.trim().toLowerCase();
+  const { startedBy } = run;
+  return [
+    run.name,
+    run.id,
+    run.workflow,
+    run.project,
+    run.folder,
+    run.prompt,
+    personLabel(run),
+    startedBy?.email,
+    startedBy?.githubId?.toString(),
+  ].some((field) => field?.toLowerCase().includes(wanted));
+};
+
+export type RunTab = "all" | "active" | "needs" | "failed" | "done" | "cancelled";
+export type RunFilter = Readonly<{ tab: RunTab; query: string; person: string; project: string }>;
+
+const STATE_TABS: Readonly<Record<RunState, RunTab>> = {
+  needs: "needs",
+  paused: "active",
+  running: "active",
+  starting: "active",
+  failed: "failed",
+  done: "done",
+  cancelled: "cancelled",
+};
+
+// An empty person or project is everyone's, or every project's.
+export const filterRuns = (runs: readonly RunSummary[], filter: RunFilter): readonly RunSummary[] =>
+  runs.filter(
+    (run) =>
+      (filter.tab === "all" || STATE_TABS[classifyRun(run)] === filter.tab) &&
+      (filter.project === "" || run.project === filter.project) &&
+      (filter.person === "" || personKey(run) === filter.person) &&
+      matchesQuery(run, filter.query),
+  );
+
+export const isWaitingOnMe = (
+  run: Pick<RunSummary, "status" | "blocker" | "startedBy">,
+  me: string | null,
+): boolean => classifyRun(run) === "needs" && isMine(run, me);
+
+const SOURCE_WORDS: Readonly<Record<NonNullable<RunSummary["source"]>, string>> = {
+  cli: "yok command",
+  web: "the web",
+  "pr-comment": "PR comment",
+  slack: "Slack",
+  trigger: "a schedule",
+};
+
+// How a list names a person; the whole name is in the menu and the Person filter.
+export const firstName = (name: string): string => name.split(/\s+/)[0] ?? name;
+
+// Reads after "from", or on its own.
+export const describeSource = (source: RunSummary["source"]): string | null =>
+  source === null ? null : SOURCE_WORDS[source];
+
+const joinUnits = (big: number, bigUnit: string, small: number, smallUnit: string): string =>
+  small === 0 ? `${big} ${bigUnit}` : `${big} ${bigUnit} ${small} ${smallUnit}`;
+
+export const formatElapsed = (ms: number): string => {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "under 1 min";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return joinUnits(hours, "h", minutes % 60, "min");
+  return joinUnits(Math.floor(hours / 24), "d", hours % 24, "h");
+};
+
+// A run that stopped without finishing, such as one whose agent is gone, has no end to measure to.
+export const describeElapsed = (run: RunSummary, now: number): string | null => {
+  if (run.completedAt === null && classifyRun(run) === "failed") return null;
+  const end = run.completedAt === null ? now : Date.parse(run.completedAt);
+  return formatElapsed(end - Date.parse(run.startedAt));
+};
+
+// 24-hour whatever the browser's locale, as every page writes a time.
+export const formatClock = (at: Date): string =>
+  [at.getHours(), at.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+const countDays = (from: Date, to: Date): number => {
+  const [start, end] = [from, to].map((at) =>
+    Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()),
+  );
+  return ((end ?? 0) - (start ?? 0)) / 86_400_000;
+};
+
+// The clock time today, with its weekday for the last six days, and the date alone before that.
+export const formatStart = (at: Date, now: Date): string => {
+  const days = countDays(at, now);
+  if (days === 0) return formatClock(at);
+  if (days < 7) return `${WEEKDAYS[at.getDay()]} ${formatClock(at)}`;
+  const date = `${at.getDate()} ${MONTHS[at.getMonth()]}`;
+  return at.getFullYear() === now.getFullYear() ? date : `${date} ${at.getFullYear()}`;
+};
+
+// The same with today said too: "today 09:40".
+export const formatDay = (at: Date, now: Date): string =>
+  countDays(at, now) === 0 ? `today ${formatClock(at)}` : formatStart(at, now);
+
+// The day and clock time in a schedule's own zone: "today" or "Mon 21 Dec", and "10:00".
+export const formatZoned = (
+  at: Date,
+  now: Date,
+  timeZone?: string,
+): Readonly<{ day: string; time: string }> => {
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const read = (moment: Date): Readonly<{ day: string; year: string; time: string }> => {
+    const parts = Object.fromEntries(
+      format.formatToParts(moment).map(({ type, value }) => [type, value]),
+    );
+    return {
+      day: `${parts.weekday} ${parts.day} ${parts.month}`,
+      year: `${parts.year}`,
+      time: `${parts.hour}:${parts.minute}`,
+    };
+  };
+  const { day, year, time } = read(at);
+  const today = read(now);
+  if (year !== today.year) return { day: `${day} ${year}`, time };
+  return { day: day === today.day ? "today" : day, time };
+};
+
+// How long until a schedule's next run, in its largest unit.
+export const formatUntil = (ms: number): string => {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 1) return "due now";
+  if (minutes < 60) return `in ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `in ${hours} h`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "in 1 day" : `in ${days} days`;
+};
+
+const DAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+
+// "0 10 * * 1" is "Mondays, 10:00"; null when the cron is not one time on a plain set of days.
+export const describeCron = (cron: string): string | null => {
+  const [, minute = "", hour = "", days = ""] =
+    /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-7])$/.exec(cron) ?? [];
+  if (minute === "") return null;
+  const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
+  if (days === "*") return `Every day, ${time}`;
+  if (days === "1-5") {
+    const isNight = Number(hour) < 6 || Number(hour) >= 20;
+    return `${isNight ? "Weeknights" : "Weekdays"}, ${time}`;
+  }
+  return `${DAYS[Number(days) % 7]}, ${time}`;
+};
+
+const capitalize = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+
+// "review-loop.code-review" reads "Code review".
+export const humanizeStep = (path: string): string => {
+  const words = path
+    .slice(path.lastIndexOf(".") + 1)
+    .replaceAll("-", " ")
+    .replace(/\b(?:qa|pr|ci|api|ui)\b/g, (word) => word.toUpperCase());
+  return capitalize(words);
+};
+
+// The step a person knows a run by: the loop while it is in one, else the step itself. round is
+// null outside a loop; yok's workflows keep each loop at the top level, so it is the first part.
+export const nameStep = (path: string, round: number | null): string =>
+  humanizeStep(round === null ? path : path.replace(/\..*/, ""));
+
+const listNames = (names: readonly string[]): string =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+const describeUnrun = (names: readonly string[]): string => {
+  if (names.length === 0) return "";
+  const [first] = names;
+  const subject =
+    names.length > 3 ? `${first} and the ${names.length - 1} steps after it` : listNames(names);
+  return `${subject} did not run.`;
+};
+
+const listArtifacts = (step: Step): readonly string[] => [
+  ...step.artifacts,
+  ...step.children.flatMap(listArtifacts),
+];
+
+// What stands beside a step's name on top of its state. approved: each approved file, and how.
+export const describeStepNote = (
+  step: Pick<Step, "stage" | "artifacts">,
+  repositories: readonly string[],
+  approved: ReadonlyMap<string, string>,
+): string => {
+  const isOnSeveral = repositories.length > 1;
+  if (step.stage === "create-workspace" && isOnSeveral) return `${repositories.length} repos`;
+  if (step.stage === "visual-pr" && isOnSeveral) return "one per repo";
+  return step.artifacts.flatMap((path) => approved.get(path) ?? [])[0] ?? "";
+};
+
+// What yok's own stages do in a round; a step of another kind goes by its name.
+const ROUND_WORDS: Readonly<Record<string, string>> = {
+  fix: "fixing",
+  "code-review": "reviewing",
+  qa: "testing",
+};
+
+// The round a loop is in, from its own steps: "fixing, then reviewing the fix".
+export const describeRound = (
+  steps: readonly Pick<Step, "id" | "type" | "stage" | "status">[],
+): string => {
+  const told = steps.filter(({ type, status }) => type !== "context" && status !== "skipped");
+  const hasFix = told.some(({ stage }) => stage === "fix");
+  return told
+    .map(({ id, stage }) => {
+      const words = ROUND_WORDS[stage ?? ""];
+      if (words === undefined) return humanizeStep(id);
+      return hasFix && stage !== "fix" ? `${words} the fix` : words;
+    })
+    .join(", then ");
+};
+
+// "QA loop, round 4 of 4" for a run that stopped in a loop; a running one says the round alone.
+export const describeStopPosition = (
+  run: Pick<RunSummary, "current" | "round">,
+  steps: readonly Pick<Step, "path" | "maxRounds">[],
+): string => {
+  const { current, round } = run;
+  const loop = steps.find(({ path }) => round !== null && current?.startsWith(`${path}.`));
+  const limit = loop?.maxRounds ?? null;
+  return limit === null ? describePosition(run) : `${describePosition(run)} of ${limit}`;
+};
+
+const findStep = (steps: readonly Step[], path: string): Step | null =>
+  steps.reduce<Step | null>(
+    (found, step) => found ?? (step.path === path ? step : findStep(step.children, path)),
+    null,
+  );
+
+// What the last step to say anything said of the round it ended.
+export const findRoundResult = (steps: readonly Pick<Step, "summary">[]): string | null =>
+  steps.findLast(({ summary }) => summary !== null)?.summary ?? null;
+
+// The engine's own words for a loop out of rounds, as stored on every run that ended so.
+const OUT_OF_ROUNDS = /^\S+ ran (\d+) times and until never held$/;
+
+const describeReason = (step: Step): string | null => {
+  const rounds = step.reason?.match(OUT_OF_ROUNDS)?.[1];
+  if (rounds === undefined) return step.reason;
+  const limit = `${humanizeStep(step.id)} reached its limit of ${rounds} ${rounds === "1" ? "round" : "rounds"}.`;
+  return [limit, findRoundResult(step.children)].filter((part) => part !== null).join(" ");
+};
+
+// The stopped step's own words, else those of the loop or group around it.
+export const describeStopReason = (steps: readonly Step[], path: string): string | null => {
+  const parts = path.split(".");
+  return parts
+    .map((_, i) => findStep(steps, parts.slice(0, parts.length - i).join(".")))
+    .reduce<string | null>(
+      (found, step) => found ?? (step === null ? null : describeReason(step)),
+      null,
+    );
+};
+
+// What stands over a session's rows. listed: those the search and the switch leave, of which the
+// last SHOWN are on screen.
+export const describeShown = ({
+  all,
+  listed,
+  shown,
+  isSearch,
+}: Readonly<{ all: number; listed: number; shown: number; isSearch: boolean }>): string => {
+  const messages = `${all} ${all === 1 ? "message" : "messages"}`;
+  if (isSearch) return `${listed} of ${messages} match`;
+  if (listed < all) return `${listed} of ${messages}`;
+  return shown < all ? `Showing the last ${shown} of ${messages}` : messages;
+};
+
+export type StepEnd = Readonly<{ at: string; text: string; failed: boolean }>;
+
+// A loop is told by the steps inside it.
+const listEnds = (steps: readonly Step[]): readonly StepEnd[] =>
+  steps.flatMap((step) => {
+    const inside = [...step.rounds.flatMap((round) => round.steps), ...step.children];
+    if (inside.length > 0) return listEnds(inside);
+    if (step.completedAt === null || step.type === "context") return [];
+    if (step.status !== "completed" && step.status !== "skipped") return [];
+    const end = `${humanizeStep(step.id)} step ${step.status === "completed" ? "done" : "skipped"}.`;
+    const text = step.summary === null ? end : `${end} ${step.summary}`;
+    return [{ at: step.completedAt, text, failed: false }];
+  });
+
+const describeFailure = (
+  { current, round }: Readonly<{ current: string; round: number | null }>,
+  stopped: Step | undefined,
+): string => {
+  const rounds = stopped?.maxRounds ? `${round} of ${stopped.maxRounds} rounds` : `round ${round}`;
+  const after = round === null ? "" : ` after ${rounds}`;
+  return `${nameStep(current, round)} ended with status FAIL${after}. The run failed.`;
+};
+
+// What yok would say of a run as it went: each step as it ended, and, for a run that stopped, where.
+// Why it stopped, and what ran after that, stand in the box above every tab.
+export const listStepEnds = (
+  steps: readonly Step[],
+  run: Pick<RunSummary, "status" | "current" | "round" | "completedAt"> | null,
+): readonly StepEnd[] => {
+  const isStopped = run?.status === "failed" || run?.status === "cancelled";
+  const { current = null, completedAt = null, round = null } = run ?? {};
+  if (!isStopped || completedAt === null || current === null) {
+    return listEnds(steps).toSorted((a, b) => a.at.localeCompare(b.at));
+  }
+  const place = steps.findIndex(({ path }) => `${current}.`.startsWith(`${path}.`));
+  const ends = listEnds(place === -1 ? steps : steps.slice(0, place + 1));
+  const failed = run?.status === "failed";
+  const text = failed
+    ? describeFailure({ current, round }, steps[place])
+    : `The run was cancelled at ${nameStep(current, round)}.`;
+  return [...ends.toSorted((a, b) => a.at.localeCompare(b.at)), { at: completedAt, text, failed }];
+};
+
+export type Around = Readonly<{
+  proof: readonly string[];
+  unrun: string;
+  after: readonly Readonly<{ text: string; files: readonly string[] }>[];
+}>;
+
+// What stands around the step a run stopped at: the files left by the steps that finished inside
+// the same loop or group, the later steps that never ran, and those that run after any failure.
+export const describeAround = (steps: readonly Step[], current: string): Around => {
+  const at = steps.findIndex(({ path }) => current === path || current.startsWith(`${path}.`));
+  const stopped = steps[at];
+  const later = steps.slice(at + 1).filter(({ type }) => type !== "context");
+  return {
+    proof: stopped === undefined ? [] : listArtifacts(stopped),
+    unrun: describeUnrun(
+      later.filter(({ status }) => status === "pending").map(({ id }) => humanizeStep(id)),
+    ),
+    after: later
+      .filter(({ status }) => status === "completed")
+      .map((step) => ({ text: `${humanizeStep(step.id)} ran`, files: listArtifacts(step) })),
+  };
+};
+
+export const describeBlocker = (blocker: Blocker): string => {
+  switch (blocker.reason) {
+    case "approval":
+      return `${blocker.details.file.split("/").at(-1)} is ready for you to approve`;
+    case "question":
+      return blocker.details.questions[0]?.question ?? "The agent asked a question";
+    case "stuck":
+      return "The agent stopped making progress";
+    case "agent-error":
+      return "The agent hit an error and stopped";
+    case "usage-limit":
+    case "api-error":
+      return `Paused, resumes ${formatClock(new Date(blocker.details.resumeAt))}`;
+  }
+};
+
+// What went wrong in the agent's own words, for a page to show as text beside describeBlocker's.
+export const readBlockerError = (blocker: Blocker | null): string | null => {
+  switch (blocker?.reason) {
+    case "agent-error":
+      return blocker.details.message ?? blocker.details.error;
+    case "stuck":
+      return blocker.details.message;
+    case "api-error":
+      return blocker.details.error;
+    default:
+      return null;
+  }
+};
+
+export const describeStatus = (run: Pick<RunSummary, "status" | "blocker">): string =>
+  classifyRun(run) === "paused" && run.blocker !== null
+    ? describeBlocker(run.blocker)
+    : capitalize(RUN_STATUS_WORDS[run.status]);
+
+// The step a run is on, with the round of its loop.
+export const describePosition = ({
+  current,
+  round,
+}: Pick<RunSummary, "current" | "round">): string => {
+  if (current === null) return "Between steps";
+  const step = nameStep(current, round);
+  return round === null ? step : `${step}, round ${round}`;
+};
+
+// Claude Code records a session's whole cost, its subagents included; Codex records none.
+export const sumCosts = (sessions: readonly Pick<SessionSummary, "cost">[]): number | null => {
+  const costs = sessions.flatMap(({ cost }) => (cost == null ? [] : [cost.totalUsd]));
+  return costs.length === 0 ? null : costs.reduce((sum, cost) => sum + cost, 0);
+};
+
+export type AgentLine = Readonly<{ state: RunState; text: string }>;
+
+const ENDED_WORDS: Readonly<Partial<Record<RunStatus, string>>> = {
+  completed: "Run finished",
+  failed: "Run failed",
+  cancelled: "Run cancelled",
+};
+
+const describeNeed = (blocker: Blocker | null): string => {
+  if (blocker === null) return "Waiting for you";
+  if (blocker.reason !== "approval") return describeBlocker(blocker);
+  return `Waiting for you to approve ${blocker.details.file.split("/").at(-1)}`;
+};
+
+// What the agent is doing, in a few words. askRefusal: why it takes no question now, or null.
+export const describeAgent = (run: RunSummary, askRefusal: string | null): AgentLine => {
+  const state = classifyRun(run);
+  const { current, round } = run;
+  switch (state) {
+    case "needs":
+    case "paused":
+      return { state, text: describeNeed(run.blocker) };
+    case "starting":
+      return { state, text: "Setting up the session" };
+    case "running": {
+      const step = current === null ? "the next step" : humanizeStep(current);
+      return { state, text: `Working on ${step}${round === null ? "" : `, round ${round}`}` };
+    }
+    default: {
+      const ended = ENDED_WORDS[run.status];
+      // a run whose agent or folder is gone has not ended, so nothing can answer yet
+      if (ended === undefined) return { state, text: describeStatus(run) };
+      return {
+        state,
+        text: `${ended}.${askRefusal === null ? " The agent can still answer." : ""}`,
+      };
+    }
+  }
+};
+
+export const describeChecks = (
+  checks: readonly PRCheck[],
+): Readonly<{ state: RunState | "none"; text: string }> => {
+  if (checks.length === 0) return { state: "none", text: "No CI checks" };
+  const count = (state: PRCheck["state"]): number =>
+    checks.filter((check) => check.state === state).length;
+  const [failed, running, skipped] = [count("failed"), count("pending"), count("skipped")];
+  const passed = `${count("passed")} of ${checks.length} ${checks.length === 1 ? "check" : "checks"} passed`;
+  const others = [
+    [failed, "failed"],
+    [running, "running"],
+    [skipped, "skipped"],
+  ] as const;
+  const text = [passed, ...others.flatMap(([n, word]) => (n === 0 ? [] : [`${n} ${word}`]))];
+  if (failed > 0) return { state: "failed", text: text.join(", ") };
+  return { state: running > 0 ? "running" : "done", text: text.join(", ") };
+};
+
+export const BLOCKER_WORDS: Readonly<Record<Blocker["reason"], string>> = {
+  approval: "Approve",
+  question: "Question",
+  stuck: "Stuck",
+  "agent-error": "Agent error",
+  "usage-limit": "Usage limit",
+  "api-error": "API error",
+};
+
+// A list has room for a few words; a longer reason stands on the run's page.
+const SHORT_REASON = 40;
+
+const describeStop = ({
+  current,
+  round,
+  result,
+}: Pick<RunSummary, "current" | "round" | "result">): string => {
+  if (current === null) return "";
+  const place = `at ${nameStep(current, round)}`;
+  if (round !== null) return `${place}, after ${round} ${round === 1 ? "round" : "rounds"}`;
+  return result !== null && result.length <= SHORT_REASON ? `${place}: ${result}` : place;
+};
+
+// What a run is doing, waits for, or ended with, in a few words. Empty when there is nothing to say.
+export const describeActivity = (run: RunSummary, now: number): string => {
+  const { blocker, current, round } = run;
+  switch (classifyRun(run)) {
+    case "starting":
+      return "Setting up the session";
+    case "running":
+      return describePosition(run);
+    case "needs":
+      if (blocker === null) return "";
+      return `${BLOCKER_WORDS[blocker.reason]}, ${formatElapsed(now - Date.parse(blocker.since))}`;
+    case "paused": {
+      if (blocker === null) return "";
+      const pause = BLOCKER_WORDS[blocker.reason];
+      return current === null ? pause : `${pause}, in ${nameStep(current, round)}`;
+    }
+    case "done":
+      return "";
+    case "failed":
+    case "cancelled":
+      return describeStop(run);
+  }
+};
+
+type SteppedRun = Pick<RunSummary, "status" | "blocker" | "steps" | "current">;
+export type StepCell = "done" | "now" | "todo";
+
+// The step a run is at, counted from 1. With no known place, a step that failed or was cancelled is
+// already among the finished ones, unless it was cancelled inside a loop or group, which stays running.
+const findPosition = ({ status, steps, current }: SteppedRun): number => {
+  if (steps.stoppedAt !== null) return steps.stoppedAt;
+  if (status === "completed") return steps.total ?? steps.done;
+  const isCounted =
+    status === "failed" || (status === "cancelled" && current !== null && !current.includes("."));
+  const position = Math.max(1, isCounted ? steps.done : steps.done + 1);
+  return steps.total === null ? position : Math.min(position, steps.total);
+};
+
+const pickCell = (state: RunState, at: number, position: number): StepCell => {
+  if (state === "done" || at < position) return "done";
+  return at === position && state !== "cancelled" ? "now" : "todo";
+};
+
+export const stepCells = (run: SteppedRun): readonly StepCell[] => {
+  const position = findPosition(run);
+  const state = classifyRun(run);
+  // a run that is starting on a workflow nobody could read has no step to draw
+  const known = run.status === "starting" ? 0 : position;
+  return Array.from({ length: run.steps.total ?? known }, (_, index) =>
+    pickCell(state, index + 1, position),
+  );
+};
+
+// The steps behind a run: one that ran after the run had stopped, such as the retro, is none of them.
+export const countDone = (
+  steps: readonly Pick<Step, "status">[],
+  stoppedAt: number | null,
+): number =>
+  stoppedAt === null
+    ? steps.filter(({ status }) => !["pending", "running", "failed"].includes(status)).length
+    : stoppedAt - 1;
+
+export const describeSteps = (run: SteppedRun): string => {
+  const { done, total } = run.steps;
+  const count = total ?? done;
+  if (classifyRun(run) === "done" || (done === 0 && run.current === null)) {
+    return count === 0 ? "" : `${count} ${count === 1 ? "step" : "steps"}`;
+  }
+  if (total === null) return `Step ${findPosition(run)}`;
+  return `Step ${findPosition(run)} of ${total}`;
+};
+
+// 24×24 line icons.
+type ChangedFile = Readonly<{ path: string; additions: number; deletions: number }>;
+
+const countChanged = (files: readonly ChangedFile[]): number =>
+  files.reduce((sum, { additions, deletions }) => sum + additions + deletions, 0);
+
+const folderOf = (path: string): string => path.slice(0, path.lastIndexOf("/") + 1);
+
+// The biggest change first: folders by their changed lines, and files the same within one.
+export const groupByFolder = <T extends ChangedFile>(
+  files: readonly T[],
+): readonly Readonly<{ folder: string; files: readonly T[] }>[] =>
+  [...Map.groupBy(files, ({ path }) => folderOf(path))]
+    .map(([folder, inside]) => ({
+      folder,
+      files: inside.toSorted(
+        (a, b) => countChanged([b]) - countChanged([a]) || a.path.localeCompare(b.path),
+      ),
+    }))
+    .toSorted(
+      (a, b) => countChanged(b.files) - countChanged(a.files) || a.folder.localeCompare(b.folder),
+    );
+
+const ICONS = {
+  arrow: '<path d="M6 9l6 6 6-6"/>',
+  ask: '<path d="M4 12l16-8-6 16-3-7z"/>',
+  comment: '<path d="M4 5h16v11H9l-5 4z"/>',
+  delete: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
+  folder: '<path d="M3 6.5h6l2 2.5h10V19H3z"/>',
+  pull: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M6 8.2v7.6M18 15.8V10a3 3 0 0 0-3-3h-3"/>',
+  resume: '<path d="M8 5.5l10 6.5-10 6.5z"/>',
+  retry: '<path d="M4.5 12a7.5 7.5 0 1 0 2.6-5.7M4.5 4v4.5H9"/>',
+  round: '<path d="M17 4l3 3-3 3M20 7H8a4 4 0 0 0-4 4M7 20l-3-3 3-3M4 17h12a4 4 0 0 0 4-4"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11"/>',
+  terminal: '<path d="M4 6l6 6-6 6M12 18h8"/>',
+} as const;
+type IconName = keyof typeof ICONS;
+
+export const iconSvg = (name: IconName): string =>
+  `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
+export const lineIcon = (name: IconName): DocumentFragment => {
+  const template = document.createElement("template");
+  template.innerHTML = iconSvg(name);
+  return template.content;
+};
+
+// A project's only repository goes by the project's name, so its pull request's number says enough.
+export const areReposNamed = ({
+  project,
+  pullRequests,
+}: Pick<RunSummary, "project" | "pullRequests">): boolean =>
+  pullRequests.length > 1 || pullRequests.some(({ repo }) => repo.split("/").at(-1) !== project);
+
+// A pull request's link; the number alone where its repository is plain.
+export const pullLink = (
+  { repo, number, url }: RunPullRequest,
+  isRepoShown = true,
+): HTMLAnchorElement => {
+  const part = (className: string, text: string): HTMLElement => {
+    const span = document.createElement("span");
+    span.className = className;
+    span.textContent = text;
+    return span;
+  };
+  const link = document.createElement("a");
+  link.className = "pull";
+  Object.assign(link, {
+    href: url,
+    target: "_blank",
+    rel: "noopener",
+    title: `${repo} #${number}`,
+  });
+  link.setAttribute("aria-label", `Pull request ${repo} #${number}`);
+  link.append(
+    lineIcon("pull"),
+    ...(isRepoShown ? [part("repo", repo.split("/").at(-1) ?? repo)] : []),
+    part("number", `#${number}`),
+  );
+  return link;
+};
+
+// 16×16 line marks, coloured by the state in theme.css. none is for what has not happened yet.
+const MARKS: Readonly<Record<RunState | "none" | "skipped", string>> = {
+  needs: '<path d="M8 1.6 14.4 8 8 14.4 1.6 8z" class="solid"/>',
+  paused: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
+  running: '<circle cx="8" cy="8" r="5.6"/><circle cx="8" cy="8" r="2.1" class="solid"/>',
+  starting: '<circle cx="8" cy="8" r="5.6" stroke-dasharray="2.6 2.6"/>',
+  done: '<path d="M3 8.6l3.2 3.2L13 4.8"/>',
+  cancelled: '<circle cx="8" cy="8" r="5.6"/><path d="M4.2 11.8l7.6-7.6"/>',
+  none: '<circle cx="8" cy="8" r="5.6"/>',
+  // a step only; a run is never skipped
+  skipped: '<path d="M3.5 8h9"/>',
+  failed: '<path d="M4 4l8 8M12 4l-8 8"/>',
+};
+
+export const statusMark = (state: keyof typeof MARKS, text: string): HTMLElement => {
+  const mark = document.createElement("span");
+  mark.className = "mark";
+  mark.dataset.state = state;
+  mark.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${MARKS[state]}</svg>`;
+  mark.append(text);
+  return mark;
+};
+
+export const cellBar = (cells: readonly StepCell[], label: string): HTMLElement => {
+  const bar = document.createElement("div");
+  bar.className = "stepbar";
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", label);
+  bar.append(
+    ...cells.map((cell) => {
+      const span = document.createElement("span");
+      span.className = cell;
+      return span;
+    }),
+  );
+  return bar;
+};
+
+export const stepBar = (run: RunSummary): HTMLElement => {
+  const cells = stepCells(run);
+  const done = cells.filter((cell) => cell === "done").length;
+  const bar = cellBar(cells, `${done} of ${run.steps.total ?? "an unknown number of"} steps done`);
+  bar.dataset.state = classifyRun(run);
+  return bar;
+};
+
+// Whether a pull request's link belongs to a repository of the run's workspace. The link names it as
+// its host does, OWNER/NAME; the workspace's key is a cleaned name, so it stands in only for a run
+// that did not store the host's.
+export const isLinkFor = (
+  link: Pick<RunPullRequest, "repo">,
+  { repo, remote }: Pick<RepoChanges, "repo" | "remote">,
+): boolean => {
+  const linked = link.repo.toLowerCase();
+  if (remote !== null) return linked === remote.toLowerCase();
+  return linked.split("/").at(-1) === repo.toLowerCase();
+};
+
+// A redraw that would change nothing leaves the page alone, so focus and a text selection stay.
+export const replaceIfChanged = (host: HTMLElement, children: readonly Node[]): void => {
+  const drawn = host.cloneNode(false) as HTMLElement;
+  drawn.append(...children);
+  if (!host.isEqualNode(drawn)) host.replaceChildren(...drawn.childNodes);
+};
+
+// Fills a Project menu and keeps the choice in the page's address, so it survives a reload and can
+// be shared. onChange also gets the first choice; an empty string is every project, which a name
+// that is not a project counts as.
+export const mountProjectMenu = async (
+  select: HTMLSelectElement,
+  onChange: (project: string) => void,
+): Promise<void> => {
+  const res = await fetchWhenUp("/api/projects");
+  const { projects }: Readonly<{ projects: readonly Readonly<{ name: string }>[] }> = res.ok
+    ? await res.json()
+    : { projects: [] };
+  const names = projects.map(({ name }) => name).toSorted((a, b) => a.localeCompare(b));
+  select.replaceChildren(
+    new Option("All projects", ""),
+    ...names.map((name) => new Option(name, name)),
+  );
+  const asked = new URLSearchParams(location.search).get("project") ?? "";
+  select.value = names.includes(asked) ? asked : "";
+  select.addEventListener("change", () => {
+    const url = new URL(location.href);
+    if (select.value === "") url.searchParams.delete("project");
+    else url.searchParams.set("project", select.value);
+    history.replaceState(null, "", url);
+    onChange(select.value);
+  });
+  onChange(select.value);
+};
+
+const BADGE_POLL_MS = 15_000;
+let badgeTimer: ReturnType<typeof setInterval> | undefined;
+
+const drawBadge = (runs: readonly RunSummary[], me: string | null): void => {
+  const badge = document.querySelector<HTMLElement>("#needsBadge");
+  if (badge === null) return;
+  const count = runs.filter((run) => isWaitingOnMe(run, me)).length;
+  badge.hidden = count === 0;
+  badge.textContent = String(count);
+  badge.setAttribute("aria-label", count === 1 ? "1 run needs you" : `${count} runs need you`);
+};
+
+// For a page that streams the runs: it draws the badge from them, and the polling stops.
+export const showBadge = (runs: readonly RunSummary[], me: string | null): void => {
+  clearInterval(badgeTimer);
+  drawBadge(runs, me);
+};
+
+const pollBadge = async (me: string | null): Promise<void> => {
+  const res = await fetchSignedIn("/api/runs?status=blocked&all=true").catch(() => null);
+  if (!res?.ok) return;
+  const { runs }: Readonly<{ runs: readonly RunSummary[] }> = await res.json();
+  drawBadge(runs, me);
+};
+
+type Me = Readonly<{ id: string; name: string; login: string | null }>;
+
+const showPerson = ({ name, login }: Me): void => {
+  const fill = (id: string, text: string): void => {
+    const node = document.getElementById(id);
+    if (node !== null) node.textContent = text;
+  };
+  const words = name.split(/\s+/).filter((word) => word !== "");
+  const initials = [words.at(0), words.length > 1 ? words.at(-1) : undefined];
+  fill("personInitials", initials.map((word) => (word ?? "").charAt(0).toUpperCase()).join(""));
+  fill("personName", name);
+  fill("personLogin", login ?? "");
+  for (const link of document.querySelectorAll<HTMLElement>("#person, #settingsLink")) {
+    link.hidden = false;
+  }
+};
+
+// Starts the menu: the signed-in person and Home's badge. Answers my user id, or null with no
+// sign-in.
+export const mountFrame = async (): Promise<string | null> => {
+  const res = await fetchWhenUp("/api/me");
+  const { user }: Readonly<{ user: Me | null }> = res.ok ? await res.json() : { user: null };
+  if (user !== null) showPerson(user);
+  const me = user?.id ?? null;
+  void pollBadge(me);
+  badgeTimer = setInterval(() => void pollBadge(me), BADGE_POLL_MS);
+  return me;
 };

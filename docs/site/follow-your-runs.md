@@ -12,16 +12,49 @@ A run keeps going whether you watch it or not. There are four ways to keep up wi
 ## In the browser
 
 ```sh
-yok view              # the dashboard: every run, from every project
+yok view              # Runs: every run, from every project
 yok view RUN_NAME     # one run
 ```
 
-![The yok dashboard: a banner for a run that needs an answer, cards for the active runs, and a list of recent ones](./public/screenshots/dashboard.png)
+![yok's Home page: a box to start a run, the runs that need you, and the runs that are working](./public/screenshots/dashboard.png)
 
-It updates by itself, so you can leave it open. Click a run to see its steps, read its documents and [review them](./comment-and-approve.md).
+**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu shows which version of yok is running, and has five pages:
 
-- **To find a run,** press `/` and type part of its name, prompt or project.
-- **To move to your terminal,** press a run's copy button, then paste. You get the right command for its state: attach, resume or retry.
+| Page | What it is for |
+|---|---|
+| **Home** | start a run, and see which runs need you and which are working |
+| **Runs** | every run, newest first |
+| **Automations** | your [schedules](./schedules.md), with their next run and last result |
+| **Integrations** | whether GitHub, Bitbucket and Slack are connected |
+| **Settings** | your account and access tokens; only on a [shared server](./shared-server.md) |
+
+**Needs you** on Home lists only your own runs, and each has a button that opens what it waits for. A run that waits out a usage limit is not there. It is under **Working now**, with the time it goes on.
+
+On **Runs**:
+
+- **To find a run,** press `/` and type part of its name, prompt or project. Or pick a status, a person or a project.
+- **To bring one back,** press **Retry** on a failed run, or **Resume** on a cancelled one.
+- **To move to your terminal,** open the run and press its id under the title, then paste. You get the right command for its state: attach, resume or retry.
+
+### One run
+
+Press a run's name to open its page. The top shows how far it is, how long it took, what it cost, and its pull requests. A finished run also says what came of it, and a run that needs you has a button that goes there. Below that are its tabs:
+
+| Tab | What it shows |
+|---|---|
+| **Steps** | each step with its time, model, documents and result. A loop shows every round. |
+| **Terminal** | the agent's own screen, while its session is open |
+| **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md) |
+| **Sessions** | what the agent said and did, and what each session cost. It opens on the last messages; press their count for earlier ones. |
+| **Code and PR** | the code. [See below](#watch-the-code). |
+
+The agent's panel stands beside every tab: what it is doing now, your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). For more room, press **Hide agent**; the page remembers it.
+
+### Watch the code
+
+**Code and PR** shows every change in the run's own copy of your code, while the agent makes it, one repository at a time. You can only read it here. To ask for something else, [tell the agent](./ask-for-changes.md#while-it-is-building).
+
+Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, checks and comments, and a button to merge it. A run that opened several shows a card for each, and you merge each one separately. For Bitbucket, you get a link to the pull request.
 
 ## Inside the agent
 

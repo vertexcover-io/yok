@@ -116,7 +116,7 @@ jobs:
               policies: {interaction: false}}')
           reply=$(mktemp)
           status=$(curl -sS -o "$reply" -w '%{http_code}' -H "Authorization: Bearer $YOK_TOKEN" \
-            -H 'Content-Type: application/json' --data "$body" "${YOK_SERVER_URL%/}/api/runs")
+            -H 'Content-Type: application/json' -H 'x-yok-source: pr-comment' --data "$body" "${YOK_SERVER_URL%/}/api/runs")
           if [ "$status" = 201 ]; then
             view=$(jq -r .view "$reply")
             echo "Started: $view"

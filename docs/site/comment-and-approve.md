@@ -2,19 +2,19 @@
 
 Talk to the agent about its work, right on the document. It works like comments in a shared doc, except that the agent answers.
 
-Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document.
+Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. In a long one, press its name again to list its headings.
 
-![A run's page: its documents on the left, the open document in the middle, comments on the right](./public/screenshots/run-artifacts.png)
+![A run's page: its documents on the left, the open document in the middle, the agent's panel on the right](./public/screenshots/run-artifacts.png)
 
 ## Comment
 
-1. Turn on **Comment mode**, or press `C`.
-2. Select the words you mean, and write your comment.
-3. Press **Send**. To send several together, press **Add to batch** on each one, then send them all.
+1. Select the words you mean, and press **Comment** or the `C` key.
+2. Write your comment.
+3. Press **Send**. To send several together, press **Add to batch** on each one, then send them all. Until you send them, you can still change or discard each one in the agent's panel.
 
 The agent replies under your comment and updates the document. Reply to go on, or press **Resolve** when it is settled.
 
-To comment on all of it, press **Comment on whole file**.
+To comment on all of it, press **Comment on file**, or `C` with nothing selected.
 
 You can comment at any time, not only when the run waits for you. If the agent is busy, it reads your comment when it is free.
 
@@ -29,10 +29,12 @@ You can also type `approve` in the agent's terminal.
 
 ## Ask a question
 
-Press **Ask or comment** at the top, then **Ask agent**, to ask about the whole run, such as "why did you add a new table?".
+Type in the **Ask the agent** box and press **Ask agent**, to ask about the whole run, such as "why did you add a new table?". The box is beside every tab of the run's page, and the answer comes back above it.
 
 You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
 
 ## Talk to your team
 
-The comments panel has two sides. **Agent** is for the run's agent. **Team** is for people, and the agent does not see it. On the **PR** tab, Team shows the pull request's comments on GitHub, and what you write there is posted under your name.
+The panel has two sides. **Agent** is for the run's agent. **Team** is for people, and the agent does not see it.
+
+To comment on a pull request, open **Code and PR** and press **Comment on GitHub** on **Description**, or pick a line of code first. It is posted on GitHub under your name. The pull request's comments from GitHub show there too, under their lines and on **Description**. Under a comment on the code, **Comment on GitHub** replies to it, and **Ask agent** asks the run's agent about that line instead.

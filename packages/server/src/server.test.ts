@@ -286,7 +286,7 @@ test.each([
     const headers = { authorization: `Bearer ${token}` };
     try {
       expect(await (await fetch(`${origin}/api/runs/view`, { headers })).json()).toEqual({
-        view: `${expected}/`,
+        view: `${expected}/runs`,
       });
       expect(await (await fetch(`${origin}/api/runs/r-1/view`, { headers })).json()).toEqual({
         view: `${expected}/runs/r-1`,
@@ -328,7 +328,7 @@ test("SC1010: on the one port in server.port, /runs/view is the dashboard page a
     const link = await fetch(`${origin}/api/runs/view`);
     expect(link.status).toBe(200);
     expect(await link.json()).toEqual({
-      view: expect.stringMatching(/^http:\/\/localhost:\d+\/$/),
+      view: expect.stringMatching(/^http:\/\/localhost:\d+\/runs$/),
     });
   } finally {
     await server.stop();

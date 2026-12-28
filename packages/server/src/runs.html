@@ -1,431 +1,329 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>yok runs</title>
+<title>Runs · yok</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
-/* Tokens match viewer.html so the list and the run page read as one product. */
-:root {
-  --bg: #f4f6f5; --panel: #ffffff; --panel-2: #edf1ef; --line: #d9e0dc;
-  --fg: #18211d; --muted: #5a6862; --accent: #1d6b62; --accent-fg: #ffffff; --accent-soft: #d9eeea;
-  --del: #b2362d; --del-soft: #fbe2df;
-  --ok: #2d7a32; --ok-soft: #e0f1e1; --info: #2b5ca4; --info-soft: #e0eaf8; --warn: #915f00; --warn-soft: #faeed3;
-  --ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+/* {{THEME}} */
+
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.search { flex: 1 1 320px; display: flex; align-items: center; gap: 10px; padding: 0 12px; }
+.search input { flex: 1; min-width: 0; min-height: 38px; padding: 0; border: 0; background: transparent; }
+.search input:focus-visible { outline: none; }
+.search:focus-within { outline: 2px solid var(--fg); outline-offset: 2px; }
+.search .icon { width: 17px; height: 17px; color: var(--muted); }
+.search kbd { padding: 0 7px; border: 1px solid var(--line); border-radius: 2px; color: var(--muted); font-family: var(--mono); font-size: 13px; }
+.search input:focus + kbd { display: none; }
+
+.tabs { gap: 0 26px; min-width: 0; margin: 0; padding: 0; border-width: 0 0 1px; }
+
+/* Focus scrolls a run clear of the phone's menu, which stays at the bottom of the window. */
+#list * { scroll-margin-bottom: var(--menu-h); }
+.empty { margin: 0; padding: 32px 16px; color: var(--muted); text-align: center; }
+.empty .button { margin-left: 14px; }
+.empty code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
+
+.head, .item { display: grid; grid-template-columns: minmax(0, 1fr) 184px 138px 100px 146px 280px; column-gap: 14px; }
+.head { padding: 10px 16px; font-size: 14px; color: var(--muted); }
+.item { align-items: center; padding: 11px 16px; cursor: pointer; }
+.item:hover { background: var(--panel); }
+.item:has(.open:focus-visible) { outline: 2px solid var(--fg); outline-offset: -2px; }
+.open:focus-visible { outline: none; }
+.item > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.sub { font-size: 14px; color: var(--muted); }
+.result { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; color: var(--muted); }
+.open { font-size: 16px; font-weight: 500; }
+.open, .prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brief { display: none; }
+.state .mark { white-space: normal; }
+.item > .steps { gap: 6px; }
+/* The result and the actions share one column, so a row with two actions takes its room from the first. */
+.head > .tail, .item > .tail { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 14px; }
+.pulls { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.pull { gap: 4px; font-size: 14px; }
+.pull .icon { margin-right: 2px; }
+.pull .number { font-size: 13px; }
+.dash { color: var(--faint); }
+.actions { flex: none; display: flex; justify-content: flex-end; gap: 12px; }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 36px; min-height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 2px; background: transparent; color: var(--muted); }
+.icon-button:hover:enabled { border-color: var(--fg); color: var(--fg); }
+.icon-button[data-act="delete"]:is(:hover, :focus-visible):enabled { border-color: var(--del); color: var(--del); }
+.icon-button:disabled { opacity: .5; }
+.word { display: none; }
+
+/* The fixed columns leave no room for the name here, so two of them move under it. */
+@media (max-width: 1700px) {
+  .head, .item { grid-template-columns: minmax(0, 1fr) 184px 100px minmax(280px, .6fr); }
+  .head > .wide, .item > .wide { display: none; }
+  .brief { display: block; }
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0f1412; --panel: #161d1a; --panel-2: #1c2521; --line: #29342f;
-    --fg: #e1eae6; --muted: #92a29b; --accent: #5cc0b2; --accent-fg: #0c1714; --accent-soft: #173330;
-    --del: #f07f75; --del-soft: #3b1d1a;
-    --ok: #79c97d; --ok-soft: #1a321e; --info: #8bb2f2; --info-soft: #1a2740; --warn: #e7b65c; --warn-soft: #3a2d12;
-    color-scheme: dark;
-  }
+@media (max-width: 1120px) {
+  .head { display: none; }
+  .item { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; align-items: start; }
+  .item > .run, .item > .steps, .pulls { grid-column: 1 / -1; }
+  .item > .state { grid-column: 1; grid-row: 2; }
+  .item > .tail { display: contents; }
+  .actions { grid-column: 2; grid-row: 2; }
+  .pulls.is-empty { display: none; }
+  /* a card has room for each action's word, and no hover to show it */
+  .icon-button { padding: 0 12px; font-size: 14px; }
+  .word { display: inline; }
+  .icon-button::after { content: none; }
 }
-:root[data-theme="dark"] {
-  --bg: #0f1412; --panel: #161d1a; --panel-2: #1c2521; --line: #29342f;
-  --fg: #e1eae6; --muted: #92a29b; --accent: #5cc0b2; --accent-fg: #0c1714; --accent-soft: #173330;
-  --del: #f07f75; --del-soft: #3b1d1a;
-  --ok: #79c97d; --ok-soft: #1a321e; --info: #8bb2f2; --info-soft: #1a2740; --warn: #e7b65c; --warn-soft: #3a2d12;
-  color-scheme: dark;
-}
-
-* { box-sizing: border-box; }
-/* A column at least the window's height, so the footer sits at the bottom even when the list is short. */
-body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--ui); }
-[hidden] { display: none !important; }
-button, input { font: inherit; color: inherit; }
-button { cursor: pointer; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-a { color: inherit; }
-
-.bar { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .01em; }
-.brand-mark { width: 18px; height: 18px; border-radius: 4px; background: var(--accent); position: relative; }
-.brand-mark::after { content: ""; position: absolute; inset: 5px 4px; border-top: 2px solid var(--accent-fg); border-bottom: 2px solid var(--accent-fg); }
-.note { font-size: 12.5px; color: var(--muted); }
-.search { margin-left: auto; flex: 0 1 280px; min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; background: var(--bg); font-size: 13px; }
-.search::placeholder { color: var(--muted); }
-.nav { font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: none; white-space: nowrap; }
-.nav:hover { color: var(--fg); }
-
-.tabs { display: flex; gap: 2px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); overflow-x: auto; }
-.tab { border: 0; background: transparent; padding: 8px 12px; font-size: 13px; font-weight: 500; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
-.tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
-.tab .n { font-family: var(--mono); font-size: 11px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--panel-2); }
-
-.top { position: sticky; top: 0; z-index: 2; }
-.foot { position: sticky; bottom: 0; z-index: 2; padding: 6px 16px; border-top: 1px solid var(--line); background: var(--panel); font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; }
-
-main { flex: 1; width: 100%; max-width: 1040px; margin: 0 auto; padding: 16px 16px 48px; }
-/* Focus scrolls a run clear of the pinned bars. The margin is on the list only: on the page it would also move the bars' own controls, and focusing the search box would jump the page. */
-#list * { scroll-margin: var(--top-h, 0px) 0 var(--foot-h, 0px); }
-.label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 8px 0; }
-.empty { color: var(--muted); padding: 32px 0; text-align: center; }
-.empty code { font-family: var(--mono); font-size: 12.5px; background: var(--panel-2); padding: 1px 6px; border-radius: 4px; }
-
-.item { position: relative; }
-.open { text-decoration: none; font-weight: 600; }
-.open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-.item:hover { background: var(--panel-2); }
-.icon-btn, .pr { position: relative; z-index: 1; }
-.icon-btn { display: inline-grid; place-items: center; width: 24px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--muted); vertical-align: middle; }
-.icon-btn svg { width: 14px; height: 14px; }
-.icon-btn:hover { color: var(--fg); border-color: var(--muted); }
-.icon-btn[data-act="delete"]:hover { color: var(--del); border-color: var(--del); }
-.icon-btn[data-state="failed"] { color: var(--del); }
-.actions { display: inline-flex; gap: 4px; }
-.pr { color: var(--accent); text-decoration: none; }
-.pr:hover { text-decoration: underline; }
-
-.card { border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: 8px; background: var(--panel); padding: 10px 12px; margin-bottom: 10px; }
-.card[data-status="starting"] { border-left-color: var(--line); }
-.card[data-status="blocked"] { border-left-color: var(--warn); }
-.blocker { color: var(--warn); margin-top: 4px; }
-.banner { display: flex; gap: 6px 10px; align-items: baseline; flex-wrap: wrap; background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
-.banner a { font-weight: 600; }
-.line1 { display: flex; gap: 6px 10px; align-items: baseline; flex-wrap: wrap; }
-.line1 .right { margin-left: auto; display: flex; gap: 10px; align-items: baseline; }
-.dim { color: var(--muted); }
-.owner { overflow-wrap: anywhere; }
-.mono { font-family: var(--mono); font-size: 12px; }
-.prompt { color: var(--muted); font-style: italic; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.now { margin-top: 4px; }
-.st { font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
-.st .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.st[data-tone="info"] .dot { animation: pulse 1.4s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: .3; } }
-[data-tone="info"] { color: var(--info); }
-[data-tone="ok"] { color: var(--ok); }
-[data-tone="warn"] { color: var(--warn); }
-[data-tone="del"] { color: var(--del); }
-[data-tone="muted"] { color: var(--muted); }
-
-.rows { display: grid; grid-template-columns: 22px minmax(0, 1.8fr) minmax(0, .8fr) 56px 64px minmax(0, .9fr) minmax(0, .8fr) minmax(0, 1fr) auto; column-gap: 8px; border-top: 1px solid var(--line); }
-.row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 7px 4px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12px; align-items: center; }
-.row.head { color: var(--muted); font-family: var(--ui); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
-.row.head:hover { background: transparent; }
-.row .name { font-family: var(--ui); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row > .result { white-space: normal; overflow-wrap: anywhere; }
-
-@media (max-width: 640px) {
-  .search { flex-basis: 100%; margin-left: 0; }
-  .rows { grid-template-columns: 18px minmax(0, 1fr) 56px auto; }
-  .row > .wide { display: none; }
-  .line1 .right { margin-left: 0; width: 100%; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .st .dot { animation: none; }
+@media (max-width: 760px) {
+  .tab, .icon-button, .pull { min-height: 44px; }
+  .pull { align-items: center; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .tab { flex: none; }
+  /* keeps the two menus on one line */
+  .search { flex-basis: 100%; }
+  .filter { flex: 1 1 0; }
+  .filter select { flex: 1; width: 0; }
+  .search kbd { display: none; }
 }
 </style>
-
-<div class="top">
-<header class="bar">
-  <div class="brand"><span class="brand-mark" aria-hidden="true"></span>yok runs</div>
-  <span class="note" id="conn" role="status" hidden>reconnecting…</span>
-  <input class="search" id="search" type="search" placeholder="/ search name, prompt, project, person" aria-label="Search runs" autocomplete="off">
-  <select class="search" id="who" aria-label="Started by"><option value="">Anyone</option></select>
-  <a class="nav" href="/settings">Settings</a>
-</header>
-<div class="tabs" id="tabs" role="tablist" aria-label="Run status"></div>
+</head>
+<body>
+<div class="frame">
+<!-- {{MENU}} -->
+<main class="page">
+  <header class="page-head">
+    <h1>Runs</h1>
+    <span><span id="conn" role="status" hidden>reconnecting… </span><span id="count" class="visually-hidden" role="status"></span></span>
+  </header>
+  <div class="controls">
+    <div class="field search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg><input id="search" type="search" placeholder="Search by name, prompt, project or person" aria-label="Search runs" aria-keyshortcuts="/" autocomplete="off"><kbd aria-hidden="true">/</kbd></div>
+    <div class="filter" id="whoFilter" hidden><label for="who">Person</label><select class="field" id="who"><option value="">Everyone</option></select></div>
+    <div class="filter"><label for="project">Project</label><select class="field" id="project"><option value="">All projects</option></select></div>
+  </div>
+  <fieldset class="tabs" id="tabs" aria-label="Status"></fieldset>
+  <div class="table" id="list"><p class="empty">Loading runs…</p></div>
+</main>
 </div>
-<main id="list" aria-live="polite"><p class="empty">Loading runs…</p></main>
-<footer class="foot">yok v{{VERSION}}</footer>
 
 <script type="module">
-import { checkSignedIn, deleteQuestion, deleteRunRequest, formatDuration, RUN_STATUS_WORDS, readErrorMessage, STOPPABLE_STATUSES, stopQuestion, stopRunRequest } from "/assets/shared.js";
+import {
+  areReposNamed, checkSignedIn, classifyRun, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker,
+  describeElapsed, describeSource, describeStatus, describeSteps, filterRuns, firstName, formatStart, iconSvg, listPeople,
+  mountFrame, mountProjectMenu, personLabel, pullLink, readBlockerError, readRefusal, relaunchRunRequest, replaceIfChanged,
+  STOPPABLE_STATUSES, showBadge, statusMark, stepBar, stopQuestion, stopRunRequest,
+} from "/assets/shared.js";
 
-// section: "active" runs are cards at the top, "recent" ones are one-line rows below.
-// tab: the status tab that counts the run. An unknown status falls back to UNKNOWN.
-const STATUS = {
-  starting: { section: "active", tab: "active", tone: "muted", glyph: "○" },
-  running: { section: "active", tab: "active", tone: "info", glyph: "●" },
-  blocked: { section: "active", tab: "needs", tone: "warn", glyph: "✋" },
-  completed: { section: "recent", tab: "done", tone: "ok", glyph: "✓" },
-  failed: { section: "recent", tab: "failed", tone: "del", glyph: "✗" },
-  cancelled: { section: "recent", tab: "other", tone: "muted", glyph: "■" },
-  missing: { section: "recent", tab: "other", tone: "muted", glyph: "?" },
-  unreadable: { section: "recent", tab: "other", tone: "muted", glyph: "!" },
-  gone: { section: "recent", tab: "other", tone: "muted", glyph: "■" },
-};
-const UNKNOWN = { section: "recent", tab: "other", tone: "muted", glyph: "·" };
-const TABS = [["all", "All"], ["active", "Active"], ["needs", "Needs you"], ["failed", "Failed"], ["done", "Done"], ["other", "Other"]];
+const TABS = [["all", "All"], ["active", "Active"], ["needs", "Needs you"], ["failed", "Failed"], ["done", "Done"], ["cancelled", "Cancelled"]];
 
-const view = { runs: null, tab: "all", query: "", who: "" };
+// busy: the runs an action is out for; their buttons stay off through a redraw.
+const view = { runs: null, me: null, filter: { tab: "all", query: "", person: "", project: "" }, busy: new Set() };
 const $ = (id) => document.getElementById(id);
-
-// The header's height changes with the width and the reconnecting note, so the bars are measured, not written in CSS.
-const bars = { top: document.querySelector(".top"), foot: document.querySelector(".foot") };
-new ResizeObserver(() => {
-  document.documentElement.style.setProperty("--top-h", `${Math.ceil(bars.top.getBoundingClientRect().height)}px`);
-  document.documentElement.style.setProperty("--foot-h", `${Math.ceil(bars.foot.getBoundingClientRect().height)}px`);
-}).observe(bars.top);
-
-const statusOf = (run) => ({ ...(STATUS[run.status] ?? UNKNOWN), label: RUN_STATUS_WORDS[run.status] ?? run.status });
-
-// Active counts every run in the active section, so a blocked run shows under Active and Needs you.
-const inTab = (run, tab) => {
-  if (tab === "all") return true;
-  return tab === "active" ? statusOf(run).section === "active" : statusOf(run).tab === tab;
-};
 
 const el = (tag, props = {}, children = []) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
 };
-const span = (className, text) => el("span", { className, textContent: text ?? "" });
-
-// A run that stopped without finishing, such as one whose agent is gone, has no end to measure to.
-const duration = (run, now) => {
-  if (run.completedAt === null && statusOf(run).section !== "active") return "—";
-  const end = run.completedAt === null ? now : Date.parse(run.completedAt);
-  return formatDuration(end - Date.parse(run.startedAt));
-};
-const startedText = (run) =>
-  new Date(run.startedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const stepsText = (run) => `${run.steps.done}/${run.steps.total ?? "?"}`;
+const span = (className, text, title = "") => el("span", { className, textContent: text, ...(title === "" ? {} : { title }) });
+const cell = (className, children) => el("div", { className }, children);
+const joinWords = (parts) => parts.filter((part) => part !== null && part !== "").join(" · ");
 const displayName = (run) => run.name ?? run.id;
 
-// startedBy is null for a run no one owns; an unlinked Slack member has no yok user id.
-const ownerKey = (run) => run.startedBy === null ? "" : (run.startedBy.user ?? "unlinked");
-const ownerLabel = ({ startedBy: by }) =>
-  by === null ? "—" : by.login === null ? by.name : `${by.name} (${by.login})`;
+// The actions.
 
-const matches = (run, query) =>
-  [run.name, run.id, run.workflow, run.project, run.folder, run.prompt,
-    run.startedBy?.name, run.startedBy?.login, run.startedBy?.email, run.startedBy?.githubId?.toString()]
-    .some((field) => typeof field === "string" && field.toLowerCase().includes(query));
-
-// A finished run's session is usually closed, so it is brought back with resume, not attach.
-const ENDED = new Set(["completed", "failed", "cancelled"]);
-
-const relaunchCommand = (run) => {
-  if (run.status === "failed") return `yok retry --run-id ${run.id}`;
-  if (ENDED.has(run.status)) return `yok resume --run-id ${run.id}`;
-  return `yok attach --run-id ${run.id}`;
+const ACTS = {
+  stop: (run) => confirm(stopQuestion(displayName(run), run.status)) && stopRunRequest(run.id),
+  delete: (run) => confirm(deleteQuestion(displayName(run), run.status)) && deleteRunRequest(run.id, run.status),
+  retry: (run) => relaunchRunRequest(run.id, "retry"),
+  resume: (run) => relaunchRunRequest(run.id, "resume"),
 };
 
-// 16×16 line icons, drawn in the button's text colour.
-const ICONS = {
-  copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>',
-  copied: '<path d="M3 8.5l3 3 7-7"/>',
-  failed: '<path d="M4 4l8 8M12 4l-8 8"/>',
-  stop: '<rect x="4" y="4" width="8" height="8" rx="1"/>',
-  delete: '<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v5M9.5 6.5v5"/>',
+const act = async (name, run) => {
+  const request = ACTS[name](run);
+  if (request === false) return;
+  view.busy.add(run.id);
+  render();
+  const res = await request.catch(() => null);
+  const refusal = res?.ok ? null : await readRefusal(res);
+  view.busy.delete(run.id);
+  render();
+  if (refusal !== null) alert(refusal);
 };
-const iconSvg = (name) =>
-  `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
-const iconButton = (icon, label, title) => {
-  const button = el("button", { type: "button", className: "icon-btn", title, innerHTML: iconSvg(icon) });
-  button.setAttribute("aria-label", label);
+// The word shows where rows stand as cards, and the tooltip where they do not.
+const actButton = (name, word, run) => {
+  const button = el("button", { type: "button", className: "icon-button", innerHTML: iconSvg(name) }, [span("word", word)]);
+  button.setAttribute("aria-label", `${word} ${displayName(run)}`);
+  button.dataset.tip = `${word} run`;
+  button.dataset.act = name;
+  button.disabled = view.busy.has(run.id);
+  button.addEventListener("click", () => act(name, run));
   return button;
 };
 
-const copyButton = (run) => {
-  const command = relaunchCommand(run);
-  const button = iconButton("copy", `Copy ${command}`, command);
-  button.addEventListener("click", async (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const copied = await (navigator.clipboard?.writeText(command) ?? Promise.reject()).then(() => true, () => false);
-    // On failure the title, which already holds the command, is the way to copy it by hand.
-    const state = copied ? "copied" : "failed";
-    button.dataset.state = state;
-    button.innerHTML = iconSvg(state);
-    setTimeout(() => {
-      delete button.dataset.state;
-      button.innerHTML = iconSvg("copy");
-    }, 1200);
-  });
-  return button;
-};
-
-// ACT runs on a click that neither opens the run nor bubbles; it answers null when done or called
-// off, else the message to show.
-const actButton = (act, title, onClick) => {
-  const button = iconButton(act, title, title);
-  button.dataset.act = act;
-  button.addEventListener("click", async (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    button.disabled = true;
-    const failure = await onClick();
-    button.disabled = false;
-    if (failure !== null) alert(failure);
-  });
-  return button;
-};
-
-const stopFromList = async (run) => {
-  if (!confirm(stopQuestion(displayName(run), run.status))) return null;
-  const res = await stopRunRequest(run.id).catch(() => null);
-  return res?.ok ? null : readErrorMessage(res);
-};
-
-const deleteFromList = async (run) => {
-  if (!confirm(deleteQuestion(displayName(run), run.status))) return null;
-  const res = await deleteRunRequest(run.id, run.status).catch(() => null);
-  return res?.ok ? null : readErrorMessage(res);
-};
-
-const runActions = (run) => [
-  ...(STOPPABLE_STATUSES.has(run.status) ? [actButton("stop", "Stop this run", () => stopFromList(run))] : []),
-  actButton("delete", "Delete this run", () => deleteFromList(run)),
+const actions = (run) => [
+  ...(STOPPABLE_STATUSES.has(run.status) ? [actButton("stop", "Stop", run)] : []),
+  ...(run.status === "failed" ? [actButton("retry", "Retry", run)] : []),
+  ...(run.status === "cancelled" ? [actButton("resume", "Resume", run)] : []),
+  actButton("delete", "Delete", run),
 ];
 
-const openLink = (run, className = "open") =>
-  el("a", { className, href: `/runs/${encodeURIComponent(run.id)}`, textContent: displayName(run) });
+// The rows.
 
-const statusMark = (run) => {
-  const status = statusOf(run);
-  const mark = el("span", { className: "st" }, [span("dot"), status.label]);
-  mark.dataset.tone = status.tone;
-  return mark;
+const personName = (run) => (run.startedBy === null ? personLabel(run) : firstName(run.startedBy.name));
+
+const personAndSource = (run) => {
+  const source = run.source === "trigger" ? "Schedule" : describeSource(run.source);
+  return joinWords([run.startedBy === null ? null : firstName(run.startedBy.name), source]).replace(/^the /, "The ");
 };
 
-const formatClock = (iso) =>
-  new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const startOf = (run, now) => formatStart(new Date(run.startedAt), new Date(now));
 
-const describeBlocker = ({ reason, details }) => {
-  switch (reason) {
-    case "question": return details.questions[0].question;
-    case "usage-limit": return `hit its usage limit; resumes at ${formatClock(details.resumeAt)}`;
-    case "api-error": return `API error ${details.error}; retrying at ${formatClock(details.resumeAt)}`;
-    case "stuck": return details.message ?? "stopped making progress";
-    case "agent-error": return details.message ?? details.error;
-    case "approval": return `approve ${details.file.replace(/^artifacts\//, "")}`;
-    default: return reason;
-  }
+const describeTook = (run, now) => {
+  const elapsed = describeElapsed(run, now);
+  if (elapsed === null) return "";
+  return run.completedAt === null ? `${elapsed} so far` : `took ${elapsed}`;
 };
 
-const blockerText = (blocker) => {
-  const text = describeBlocker(blocker);
-  return blocker.node === undefined ? text : `${text} · in ${blocker.node}`;
+// Who and what started a run stands first, for a run that has either.
+const began = (run, now) => {
+  const by = personAndSource(run);
+  const exact = new Date(run.startedAt).toLocaleString();
+  if (by === "") return [span("", startOf(run, now), exact), span("sub", describeTook(run, now))];
+  return [span("", by, personLabel(run)), span("sub", joinWords([startOf(run, now), describeTook(run, now)]), exact)];
 };
 
-const banner = (run) =>
-  el("div", { className: "banner" }, [
-    "✋", openLink(run, ""), span("", `needs you — ${blockerText(run.blocker)}`), copyButton(run),
+// What the few words under the status leave out.
+const activityDetail = (run) =>
+  joinWords([run.result, run.blocker === null ? null : describeBlocker(run.blocker), readBlockerError(run.blocker), run.current, run.model ?? run.agent, run.tier]);
+
+// What a run came to: its pull requests, else what its last step said of it.
+const results = (run) => {
+  if (run.pullRequests.length > 0) return cell("pulls", run.pullRequests.map((pull) => pullLink(pull, areReposNamed(run))));
+  if (classifyRun(run) === "done" && run.result !== null) return cell("pulls", [span("result", run.result)]);
+  const dash = span("dash", "–");
+  dash.setAttribute("role", "img");
+  dash.setAttribute("aria-label", "No pull request");
+  return cell("pulls is-empty", [dash]);
+};
+
+const state = (run, now) => {
+  const activity = describeActivity(run, now);
+  return cell("state", [
+    statusMark(classifyRun(run), describeStatus(run)),
+    ...(activity === "" ? [] : [span("sub", activity, activityDetail(run))]),
   ]);
-
-const prLink = (url) =>
-  el("a", { className: "pr", href: url, target: "_blank", rel: "noopener", textContent: `PR #${url.split("/").pop()} ↗` });
-
-const card = (run, now) => {
-  const project = span("dim", run.project);
-  project.title = run.cwd;
-  const right = el("span", { className: "right" }, [
-    span("mono dim", `${stepsText(run)} steps · ${duration(run, now)}`),
-    copyButton(run),
-    ...runActions(run),
-  ]);
-  right.title = `started ${startedText(run)}`;
-  const node = el("article", { className: "card item" }, [
-    el("div", { className: "line1" }, [
-      statusMark(run), openLink(run), span("dim", run.workflow), span("mono dim", run.id), project,
-      span("dim owner", run.startedBy === null ? "" : ownerLabel(run)), right,
-    ]),
-  ]);
-  node.dataset.status = run.status;
-  if (run.prompt !== null) node.append(el("div", { className: "prompt", textContent: `“${run.prompt}”`, title: run.prompt }));
-  if (run.blocker !== null) node.append(el("div", { className: "blocker", textContent: blockerText(run.blocker) }));
-  if (run.current !== null) {
-    const now = [run.current, run.model ?? run.agent, run.tier].filter((part) => part !== null).join(" · ");
-    node.append(el("div", { className: "now mono dim", textContent: `now: ${now}` }));
-  }
-  return node;
-};
-
-const resultCell = (run) => {
-  const pr = run.pr?.startsWith("https://") ? [prLink(run.pr)] : [];
-  if (run.status === "completed") return el("span", { className: "wide result" }, pr);
-  const status = statusOf(run);
-  const text = run.current === null ? status.label : `${status.label} · ${run.current}`;
-  const label = span("", text);
-  label.dataset.tone = status.tone;
-  return el("span", { className: "wide result", title: text }, [...pr.flatMap((link) => [link, " "]), label]);
 };
 
 const row = (run, now) => {
-  const status = statusOf(run);
-  const glyph = el("span", { textContent: status.glyph, title: status.label });
-  glyph.dataset.tone = status.tone;
-  const name = el("span", { className: "name" }, [openLink(run), " ", span("dim", run.workflow)]);
-  if (run.prompt !== null) name.title = run.prompt;
-  const project = span("wide", run.project);
-  project.title = run.cwd;
-  return el("div", { className: "row item" }, [
-    glyph, name, project, span("", stepsText(run)), span("wide", duration(run, now)),
-    span("wide", startedText(run)), span("wide owner", ownerLabel(run)), resultCell(run), el("span", { className: "actions" }, [copyButton(run), ...runActions(run)]),
+  const item = el("li", { className: "item" }, [
+    cell("run", [
+      el("a", { className: "open", href: `/runs/${encodeURIComponent(run.id)}`, textContent: displayName(run), title: displayName(run) }),
+      ...(run.prompt === null ? [] : [span("prompt sub", run.prompt)]),
+      span("brief sub", joinWords([run.workflow, run.project, personName(run), startOf(run, now), describeTook(run, now)])),
+    ]),
+    state(run, now),
+    cell("wide", [span("", run.workflow), span("sub", run.project, run.cwd)]),
+    cell("steps", [...(classifyRun(run) === "done" ? [] : [stepBar(run)]), span("sub", describeSteps(run))]),
+    cell("began wide", began(run, now)),
+    cell("tail", [results(run), cell("actions", actions(run))]),
   ]);
+  item.dataset.run = run.id;
+  // a press anywhere on the row opens the run; its links and buttons, and a text selection, keep their own
+  item.addEventListener("click", (event) => {
+    if (event.target.closest("a, button") !== null || getSelection()?.isCollapsed === false) return;
+    item.querySelector(".open").click();
+  });
+  return item;
 };
 
-const HEAD = ["", "run", "project", "steps", "took", "started", "by", "result", "actions"];
 const headRow = () => {
-  const head = el("div", { className: "row head" }, HEAD.map((text, i) => span([0, 1, 3, 8].includes(i) ? "" : "wide", text)));
+  const head = el("li", { className: "head" }, [
+    span("", "Run"), span("", "Status"), span("wide", "Workflow, project"), span("", "Steps"), span("wide", "Started"),
+    el("span", { className: "tail" }, [span("", "Result"), span("", "Actions")]),
+  ]);
   head.setAttribute("aria-hidden", "true");
   return head;
 };
 
-const renderTabs = (filtered) => {
-  const counts = Object.fromEntries(TABS.map(([key]) => [key, filtered.filter((run) => inTab(run, key)).length]));
-  $("tabs").replaceChildren(...TABS.map(([key, label]) => {
-    const tab = el("button", { type: "button", className: "tab", role: "tab" }, [label, span("n", String(counts[key]))]);
-    tab.setAttribute("aria-selected", String(view.tab === key));
-    tab.addEventListener("click", () => { view.tab = key; render(); });
-    return tab;
-  }));
+const NO_FILTER = { tab: "all", query: "", person: "" };
+
+const describeNone = ({ tab, query, project }) => {
+  if (query.trim() !== "") return `No runs match “${query.trim()}”.`;
+  const kind = tab === "all" ? "runs" : tab === "needs" ? "runs that need you" : `${tab} runs`;
+  return `No ${kind}${project === "" ? "" : ` in ${project}`}.`;
+};
+
+const clearFilters = () => {
+  $("search").value = "";
+  if ($("project").value !== "") {
+    $("project").value = "";
+    $("project").dispatchEvent(new Event("change"));
+  }
+  filterBy(NO_FILTER);
+  $("search").focus();
 };
 
 const emptyState = () => {
-  if (view.runs.length > 0) return el("p", { className: "empty", textContent: "No runs match." });
-  return el("p", { className: "empty" }, ["No runs yet. Start one with ", el("code", { textContent: "yok run task" }), "."]);
+  if (view.runs.length === 0) {
+    return el("p", { className: "empty" }, [
+      "No runs yet. Start one on ", el("a", { className: "link", href: "/", textContent: "Home" }),
+      ", or with ", el("code", { textContent: "yok run task" }), ".",
+    ]);
+  }
+  const clear = el("button", { type: "button", className: "button", textContent: "Clear filters" });
+  clear.addEventListener("click", clearFilters);
+  return el("p", { className: "empty" }, [describeNone(view.filter), clear]);
 };
 
-// One entry per person in the current runs, keyed by yok user id so two people with one display
-// name stay apart; a picked person stays picked while they have runs.
+// The page.
+
+const tabs = TABS.map(([key, label]) => {
+  const count = span("n", "");
+  const button = el("button", { type: "button", className: "tab" }, [label, count]);
+  button.addEventListener("click", () => filterBy({ tab: key }));
+  return { key, button, count };
+});
+
+const renderTabs = () => {
+  for (const { key, button, count } of tabs) {
+    button.setAttribute("aria-pressed", String(view.filter.tab === key));
+    count.textContent = String(filterRuns(view.runs, { ...view.filter, tab: key }).length);
+  }
+};
+
+// A picked person stays picked while they have runs.
 const renderWho = () => {
-  const people = new Map(view.runs.filter((run) => run.startedBy !== null).map((run) => [ownerKey(run), ownerLabel(run)]));
-  if (!people.has(view.who)) view.who = "";
-  const sorted = [...people].sort(([, a], [, b]) => a.localeCompare(b));
-  $("who").replaceChildren(
-    el("option", { value: "", textContent: "Anyone" }),
-    ...sorted.map(([key, label]) => el("option", { value: key, textContent: label, selected: key === view.who })),
-  );
+  const people = listPeople(view.runs);
+  replaceIfChanged($("who"), [new Option("Everyone", ""), ...people.map(({ key, label }) => new Option(label, key))]);
+  if (!people.some(({ key }) => key === view.filter.person)) view.filter = { ...view.filter, person: "" };
+  $("who").value = view.filter.person;
+  $("whoFilter").hidden = people.length === 0;
+};
+
+// A redraw makes the rows again, so the focus goes back to the same control of the same run.
+const redrawList = (children) => {
+  const held = document.activeElement;
+  const id = held?.closest(".item")?.dataset.run;
+  replaceIfChanged($("list"), children);
+  if (id === undefined || held.isConnected) return;
+  const row = $("list").querySelector(`.item[data-run="${CSS.escape(id)}"]`);
+  (row?.querySelector(`[data-act="${held.dataset.act}"]:enabled`) ?? row?.querySelector(".open"))?.focus({ preventScroll: true });
 };
 
 const render = () => {
   if (view.runs === null) return;
   const now = Date.now();
-  const query = view.query.trim().toLowerCase();
   renderWho();
-  const filtered = view.runs.filter((run) =>
-    (query === "" || matches(run, query)) && (view.who === "" || ownerKey(run) === view.who));
-  renderTabs(filtered);
-  const shown = filtered.filter((run) => inTab(run, view.tab));
-  // Banners ignore the tab, the search and Started by: a run that needs the person never drops out
-  // of sight.
-  const banners = view.runs.filter((run) => run.status === "blocked" && run.blocker !== null).map(banner);
-  const active = shown.filter((run) => statusOf(run).section === "active");
-  const recent = shown.filter((run) => statusOf(run).section !== "active");
-  const parts = [
-    ...(active.length === 0 ? [] : [el("div", { className: "label", textContent: "Active" }), ...active.map((run) => card(run, now))]),
-    ...(recent.length === 0 ? [] : [
-      el("div", { className: "label", textContent: "Recent" }),
-      el("div", { className: "rows" }, [headRow(), ...recent.map((run) => row(run, now))]),
-    ]),
-  ];
-  $("list").replaceChildren(...banners, ...(parts.length === 0 ? [emptyState()] : parts));
+  renderTabs();
+  const shown = filterRuns(view.runs, view.filter);
+  const count = `${shown.length} ${shown.length === 1 ? "run" : "runs"}`;
+  if ($("count").textContent !== count) $("count").textContent = count;
+  redrawList([shown.length === 0 ? emptyState() : el("ul", {}, [headRow(), ...shown.map((run) => row(run, now))])]);
 };
 
-const show = (body) => {
-  view.runs = body.runs;
+const filterBy = (change) => {
+  view.filter = { ...view.filter, ...change };
   render();
 };
 
@@ -434,7 +332,9 @@ const load = () => {
   const source = new EventSource("/stream");
   source.addEventListener("runs", (event) => {
     $("conn").hidden = true;
-    show(JSON.parse(event.data));
+    view.runs = JSON.parse(event.data).runs;
+    showBadge(view.runs, view.me);
+    render();
   });
   source.addEventListener("error", () => {
     $("conn").hidden = false;
@@ -442,14 +342,17 @@ const load = () => {
   });
 };
 
-$("search").addEventListener("input", (event) => { view.query = event.target.value; render(); });
-$("who").addEventListener("change", (event) => { view.who = event.target.value; render(); });
+$("tabs").append(...tabs.map(({ button }) => button));
+$("search").addEventListener("input", (event) => filterBy({ query: event.target.value }));
+$("who").addEventListener("change", (event) => filterBy({ person: event.target.value }));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "/" || document.activeElement === $("search")) return;
   event.preventDefault();
   $("search").focus();
 });
 setInterval(render, 15000);
+[view.me] = await Promise.all([mountFrame(), mountProjectMenu($("project"), (project) => filterBy({ project }))]);
 load();
 </script>
+</body>
 </html>

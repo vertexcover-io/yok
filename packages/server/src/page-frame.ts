@@ -1,0 +1,89 @@
+import { VERSION } from "@yok/sdk/internal";
+import { html, raw } from "hono/html";
+import THEME from "./theme.css" with { type: "text" };
+
+export type MenuItem = "home" | "runs" | "automations" | "integrations" | "settings";
+
+// 24×24 line icons, drawn in the link's text colour.
+const LINKS: readonly Readonly<{ item: MenuItem; href: string; word: string; icon: string }>[] = [
+  { item: "home", href: "/", word: "Home", icon: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>' },
+  { item: "runs", href: "/runs", word: "Runs", icon: '<path d="M5 6h14M5 12h14M5 18h9"/>' },
+  {
+    item: "automations",
+    href: "/automations",
+    word: "Automations",
+    icon: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  },
+  {
+    item: "integrations",
+    href: "/integrations",
+    word: "Integrations",
+    icon: '<path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"/>',
+  },
+  {
+    item: "settings",
+    href: "/settings",
+    word: "Settings",
+    icon: '<path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/>',
+  },
+];
+
+const BRAND_MARK =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="factory" d="M2 21V10.5L8.5 6v4.5L15 6v4.5L22 6v15z"/><path class="prompt" d="m7 13 3 2.5L7 18M12.5 18H17"/></svg>';
+
+const brand = (after = ""): string =>
+  `<div class="side-brand"><a href="/">${BRAND_MARK}<span>yok</span></a>${after}</div>`;
+export const BRAND = brand();
+
+const menu = (active: MenuItem, gated: boolean): string => {
+  const links = LINKS.map(({ item, href, word, icon }) => {
+    const current = item === active ? ' aria-current="page"' : "";
+    const settings = item === "settings" ? ` id="settingsLink"${gated ? "" : " hidden"}` : "";
+    const badge = item === "home" ? '<span class="side-badge" id="needsBadge" hidden></span>' : "";
+    return `<a href="${href}"${settings}${current}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${word}</span>${badge}</a>`;
+  });
+  return `<nav class="side" aria-label="Main">
+${brand(`<span class="version">v${VERSION}</span>`)}
+<div class="side-links">${links.join("")}</div>
+<a class="side-person" id="person" href="/settings" hidden><span class="initials" id="personInitials" aria-hidden="true"></span><span class="who"><span id="personName"></span><span class="login" id="personLogin"></span></span></a>
+</nav>`;
+};
+
+// Fills a page file's two slots. With no sign-in the Settings link is hidden; page-shared.ts shows
+// it once /api/me names a person.
+export const renderPage = (html: string, active: MenuItem, gated: boolean): string =>
+  html
+    .replace("/* {{THEME}} */", () => THEME as unknown as string)
+    .replace("<!-- {{MENU}} -->", () => menu(active, gated));
+
+// The start of a page the server writes whole, up to its body; a page file has its own.
+export const pageHead = (title: string, style = "") => html`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} · yok</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>${raw(THEME as unknown as string)}
+${raw(style)}</style></head>`;
+
+export type FramedPage = Readonly<{
+  title: string;
+  item: MenuItem;
+  gated: boolean;
+  style: string;
+  body: ReturnType<typeof html>;
+}>;
+
+// A page the server writes whole, with the menu beside it. Each time in it reads in UTC until the
+// script puts it in the reader's own zone.
+export const framePage = ({ title, item, gated, style, body }: FramedPage) =>
+  html`${pageHead(title, style)}
+<body><div class="frame">${raw(menu(item, gated))}<main class="page"><header class="page-head"><h1>${title}</h1></header>${body}</main></div>
+<script type="module">
+import { formatZoned, mountFrame } from "/assets/shared.js";
+for (const node of document.querySelectorAll("time")) {
+  const { day, time } = formatZoned(new Date(node.dateTime), new Date());
+  node.textContent = day + " " + time;
+}
+mountFrame();
+</script></body></html>`;

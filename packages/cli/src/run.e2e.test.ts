@@ -593,7 +593,7 @@ describe("yok run", () => {
       expect(page.headers.get("content-type")).toContain("text/html");
 
       const printed = yok(repo, env, "view", "--print");
-      expect([printed.code, printed.stdout.trim()]).toEqual([0, `http://localhost:${port}/`]);
+      expect([printed.code, printed.stdout.trim()]).toEqual([0, `http://localhost:${port}/runs`]);
       expect(existsSync(join(home, "viewer.port"))).toBe(false);
       expect(existsSync(join(home, ".env"))).toBe(false);
 

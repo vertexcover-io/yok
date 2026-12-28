@@ -860,13 +860,21 @@ const completedRuns = (runs: Nodes): readonly NodeRun[] =>
     ...completedRuns(run.nodes ?? {}),
   ]);
 
+const sortNewestFirst = (nodeRuns: Nodes): readonly NodeRun[] =>
+  [...completedRuns(nodeRuns)].sort((a, b) =>
+    (b.completedAt ?? "").localeCompare(a.completedAt ?? ""),
+  );
+
+// Every artifact of TYPE that any completed node listed, the newest node's first.
+export const listArtifactsNewestFirst = (type: string, nodeRuns: Nodes): readonly ArtifactRef[] =>
+  sortNewestFirst(nodeRuns).flatMap((run) => run.artifacts.filter((ref) => ref.type === type));
+
 // Every artifact of TYPE that the newest completed node listing one listed, such as visual-pr's
 // pull-request for each repo; an older node's refs of that type are superseded.
 export const findNewestArtifacts = (type: string, nodeRuns: Nodes): readonly ArtifactRef[] => {
-  const newestFirst = [...completedRuns(nodeRuns)].sort((a, b) =>
-    (b.completedAt ?? "").localeCompare(a.completedAt ?? ""),
+  const owner = sortNewestFirst(nodeRuns).find((run) =>
+    run.artifacts.some((ref) => ref.type === type),
   );
-  const owner = newestFirst.find((run) => run.artifacts.some((ref) => ref.type === type));
   return owner === undefined ? [] : owner.artifacts.filter((ref) => ref.type === type);
 };
 
