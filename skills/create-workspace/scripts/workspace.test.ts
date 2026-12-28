@@ -554,6 +554,14 @@ describe("starting from an upstream branch on origin", () => {
     expect(upstreamOf(remote.clone, "run-a")).toBe("origin/feat-sync");
   });
 
+  test("a run with no upstream starts from origin's main but does not track it, so a push to the upstream never lands on main", async () => {
+    const remote = makeRemote();
+    const result = await createWorkspace({ root: remote.clone, branch: "run-a", base: "main" });
+    if (!result.ok) throw new Error(result.error);
+    const tracked = git(remote.clone, "for-each-ref", "--format=%(upstream)", "refs/heads/run-a");
+    expect(tracked).toBe("");
+  });
+
   test("SC18 — a stale local branch of the upstream's name is ignored", async () => {
     const { remote, tip } = remoteWithFeat();
     git(remote.clone, "branch", "feat-sync", "main");
