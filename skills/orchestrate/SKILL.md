@@ -111,7 +111,14 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
      If the skill could not finish, pass `--error -` instead, with the reason in the heredoc.
      Always pass the output in the quoted heredoc (`<<'OUT'`), never inside `'…'` on the command line:
      the shell leaves a quoted heredoc alone, while a single apostrophe in quoted text ends the
-     quote and lets the rest run as shell. If `done --output` exits non-zero, read its JSON error.
+     quote and lets the rest run as shell.
+
+     To find every fault before you hand the output in, run `yok orchestrate check` with the
+     flags and heredoc `done` will get. It names what the schema and every verifier would refuse,
+     all at once, and never counts as a try. Run it first when the skill says to, and before any
+     second `done`: fix each issue and check again until it prints `"ok": true`.
+
+     If `done --output` exits non-zero, read its JSON error.
      When `retryable` is `true`, fix the command input or each issue in `issues` and retry `done`
      with the same `nodeRunId`; the node is still running. An issue of kind `verifier` or
      `verifier-error` is a stage check that failed: read its `findings` or `message`, fix the

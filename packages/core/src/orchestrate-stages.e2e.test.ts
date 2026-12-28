@@ -153,6 +153,25 @@ describe("SC26: stage verifiers", () => {
     expect(parseStep(next.stdout)).toEqual({ kind: "finished", status: "failed" });
   });
 
+  test("check prints every fault as JSON and leaves done its tries", async () => {
+    const { finishProducer, finish, step } = await verifiedRun(`[${fn("lint", "failLong")}]`);
+    const use = finishProducer();
+    const check = (output: string) =>
+      step([
+        ...["check", use.nodeRunId, "--run", "feat-x", "--summary", "Did the work."],
+        ...["--output", output],
+      ]);
+    for (const _ of [1, 2, 3]) {
+      const checked = check("[]");
+      expect(checked.code).toBe(1);
+      expect(JSON.parse(checked.stdout)).toMatchObject({
+        ok: false,
+        issues: [{ kind: "output-schema" }, { kind: "verifier", verifier: "lint" }],
+      });
+    }
+    expect(refusal(finish(use.nodeRunId).stderr).retryable).toBe(true);
+  });
+
   test("node show prints the node run's facts as JSON", async () => {
     const { repo, finishProducer, step, artifactsDir } = await verifiedRun(undefined);
     const use = finishProducer();

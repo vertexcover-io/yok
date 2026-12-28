@@ -17,7 +17,7 @@ Nobody types it. `yok run WORKFLOW --prompt "…"` starts a Claude Code, Codex o
   - `stage` or `agent` with `mode: subagent`: hands the node to a background subagent with a fixed brief, relays its questions and approval requests to the user, and closes the node with `done` from the subagent's report. The subagent runs on the reply's `tier`.
   - `context` and `model`: ends the turn so yok can compact, replace or restart the session; the session comes back with `--resume`.
   - `blocked`, `waiting`, `finished`: reports and waits or stops.
-- Retries `done` when the engine rejects the output as fixable (a schema or verifier issue); the third rejection fails the node for good.
+- Retries `done` when the engine rejects the output as fixable (a schema or verifier issue); the third rejection fails the node for good. `yok orchestrate check` takes the same flags and names every such issue at once without counting as a try.
 - Reads references and scripts through `yok orchestrate skill ref STAGE.REF` and `yok orchestrate skill run STAGE.REF ARGS`, so a project's overrides apply.
 - Mirrors each node into the agent's task list. Reads a run through `yok orchestrate get`, `events` and `sessions`, and never writes `yok.db` by hand; a hook refuses the common ways to write it.
 

@@ -37,6 +37,8 @@ When the agent hands in a step, the engine checks:
 
 If anything is wrong, yok refuses the result and tells the agent what to fix. The step stays open, and the agent hands it in again. The third refusal fails the step.
 
+The agent can ask first. `yok orchestrate check` takes the same result, runs all four checks at once, and names everything `done` would refuse. It hands nothing in, so it never counts as a refusal.
+
 ## Verifiers
 
 A verifier is a small script that checks something the agent might get wrong or make up. For example, yok's own `qa` step has one that refuses a proof report if a screen from the design is missing from it.

@@ -66,6 +66,7 @@ import { createLogger, resolveLevel } from "./logging.ts";
 import {
   addSkip,
   allowQuestion,
+  checkStep,
   type DoneError,
   DoneErrorSchema,
   execStep,
@@ -423,6 +424,38 @@ const parseOutcome = async (
   const summary = flags.summary?.trim();
   return { ok: true, value: summary ? { output, summary } : { output } };
 };
+
+const checkCommand = () =>
+  new Command("check")
+    .description(
+      "Name everything done would refuse this output for, without handing it in: it never counts as a try",
+    )
+    .argument("<nodeRunId>", "node run id from next")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .requiredOption("--output <text>", "the output done would be given; - reads stdin")
+    .option("--summary <text>", "the summary done would be given")
+    .option(
+      "--artifact <json>",
+      `an artifact done would be given, as one JSON object: ${ARTIFACT_SHAPE}; repeatable`,
+      collect,
+      [] as string[],
+    )
+    .action(async (nodeRunId, opts) =>
+      runWorkflowCommand(async () => {
+        if (nodeRunId === "") return fail(EMPTY_NODE_RUN_ID);
+        const artifacts = parseArtifacts(opts.artifact);
+        if (!artifacts.ok) return fail(artifacts.error);
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        const output = await readValue(opts.output);
+        const summary = opts.summary?.trim();
+        const outcome = summary ? { output, summary } : { output };
+        const report = await checkStep(storage(), run.value, nodeRunId, outcome, artifacts.value);
+        printResult(report);
+        if (report.ok && !report.value.ok) process.exitCode = 1;
+      }),
+    );
 
 const doneCommand = () =>
   new Command("done")
@@ -1291,6 +1324,7 @@ export const orchestrateCommand = () =>
     .addCommand(skipCommand())
     .addCommand(retryCommand())
     .addCommand(execCommand())
+    .addCommand(checkCommand())
     .addCommand(doneCommand())
     .addCommand(awaitApprovalCommand())
     .addCommand(approveCommand())

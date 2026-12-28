@@ -1395,41 +1395,97 @@ const storeStepEnd = async (
   return { ok: true, value: buildReport(step, record) };
 };
 
+type OutputOutcome = Extract<StepOutcome, Readonly<{ output: string }>>;
+
+// The output a done hands in, and what is wrong with it before any verifier runs. `parsed` is false
+// when the node wants JSON and the output is not.
+const readCompletion = async (
+  run: RunRef,
+  node: PlanAgentNode,
+  outcome: OutputOutcome,
+  artifacts: readonly ArtifactRef[],
+): Promise<
+  Readonly<{ output: JsonValue; parsed: boolean; issues: readonly CompletionIssue[] }>
+> => {
+  const read = readOutput(node, outcome.output);
+  const output = read.ok ? read.value : outcome.output;
+  const issues = [
+    ...(read.ok
+      ? await findDefaultIssues(node, output, artifacts, runDirOf(run.cwd, run.name))
+      : [read.error]),
+    ...summaryIssues(outcome.summary),
+  ];
+  return { output, parsed: read.ok, issues };
+};
+
+const runStepVerifiers = (
+  run: RunRef,
+  node: PlanAgentNode,
+  nodeRun: NodeRun,
+  output: JsonValue,
+  artifacts: readonly ArtifactRef[],
+  attempt: number,
+): Promise<readonly VerifierRun[]> =>
+  runVerifiers(
+    node.stage?.verifiers ?? [],
+    {
+      run: run.name,
+      nodeRunId: nodeRun.nodeRunId,
+      output,
+      artifacts: resolveArtifacts(runDirOf(run.cwd, run.name), artifacts),
+      nodeInput: nodeRun.input ?? null,
+    },
+    run.cwd,
+    attempt,
+  );
+
 // The log is read only when this done could be rejected.
 const checkCompletion = async (
   storage: IStorage,
   run: RunRef,
   node: PlanAgentNode,
   nodeRun: NodeRun,
-  outcome: Readonly<{ output: string; summary?: string | undefined }>,
+  outcome: OutputOutcome,
   artifacts: readonly ArtifactRef[],
 ): Promise<
   Readonly<{ output: JsonValue; issues: readonly CompletionIssue[]; rejected: number }>
 > => {
   const { nodeRunId } = nodeRun;
-  const text = outcome.output;
-  const read = readOutput(node, text);
-  const output = read.ok ? read.value : text;
-  const defaults = [
-    ...(read.ok
-      ? await findDefaultIssues(node, output, artifacts, runDirOf(run.cwd, run.name))
-      : [read.error]),
-    ...summaryIssues(outcome.summary),
-  ];
+  const { output, issues } = await readCompletion(run, node, outcome, artifacts);
   const verifiers = node.stage?.verifiers ?? [];
-  if (defaults.length === 0 && verifiers.length === 0) return { output, issues: [], rejected: 0 };
+  if (issues.length === 0 && verifiers.length === 0) return { output, issues: [], rejected: 0 };
   const rejected = await countRejectedDones(storage, run.id, nodeRunId);
-  if (defaults.length > 0) return { output, issues: defaults, rejected };
-  const input = {
-    run: run.name,
-    nodeRunId,
-    output,
-    artifacts: resolveArtifacts(runDirOf(run.cwd, run.name), artifacts),
-    nodeInput: nodeRun.input ?? null,
-  };
-  const runs = await runVerifiers(verifiers, input, run.cwd, rejected + 1);
+  if (issues.length > 0) return { output, issues, rejected };
+  const runs = await runStepVerifiers(run, node, nodeRun, output, artifacts, rejected + 1);
   await logVerifierRuns(storage, run, node, nodeRunId, runs);
   return { output, issues: issuesOf(runs), rejected };
+};
+
+export type CheckReport = Readonly<{ ok: boolean; issues: readonly CompletionIssue[] }>;
+
+// Everything a done with this output would be refused for, at once: unlike done, the verifiers run
+// even when the schema fails. It writes nothing to the run, so it never counts as a try.
+export const checkStep = async (
+  storage: IStorage,
+  run: RunRef,
+  nodeRunId: string,
+  outcome: OutputOutcome,
+  artifacts: readonly ArtifactRef[],
+): Promise<Result<CheckReport>> => {
+  const step = await loadRunningLeaf(storage, run, nodeRunId);
+  if (!step.ok) return step;
+  const { node, nodeRun } = step.value;
+  if (node.type !== "agent") {
+    return {
+      ok: false,
+      error: `${nodeRunId} is a node of type ${node.type}; check reads agent and stage nodes`,
+    };
+  }
+  const { output, parsed, issues } = await readCompletion(run, node, outcome, artifacts);
+  const attempt = (await countRejectedDones(storage, run.id, nodeRunId)) + 1;
+  const runs = parsed ? await runStepVerifiers(run, node, nodeRun, output, artifacts, attempt) : [];
+  const all = [...issues, ...issuesOf(runs)];
+  return { ok: true, value: { ok: all.length === 0, issues: all } };
 };
 
 const logVerifierRuns = async (
