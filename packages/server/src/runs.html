@@ -21,15 +21,19 @@
 
 .tabs { gap: 0 26px; min-width: 0; margin: 0; padding: 0; border-width: 0 0 1px; }
 
-/* Focus scrolls a run clear of the phone's menu, which stays at the bottom of the window. */
-#list * { scroll-margin-bottom: var(--menu-h); }
+/* Focus scrolls a run clear of the column names over it, and of the pager and the phone's menu under it. */
+#list * { scroll-margin: 72px 0 calc(var(--menu-h) + 110px); }
+.pager { position: sticky; bottom: var(--menu-h); z-index: 1; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); background: var(--bg); color: var(--muted); }
 .empty { margin: 0; padding: 32px 16px; color: var(--muted); text-align: center; }
 .empty .button { margin-left: 14px; }
 .empty code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
 
 /* a wide window's spare room is shared, so the name does not push the rest to the far side */
 .head, .item { display: grid; grid-template-columns: minmax(178px, 1.2fr) minmax(0, 3.4fr) minmax(80px, .9fr) minmax(92px, 1fr) minmax(64px, .7fr) minmax(64px, .8fr) minmax(72px, .8fr) minmax(108px, 1fr) minmax(84px, .8fr) 84px; column-gap: 36px; }
-.head { padding: 10px 16px; font-size: 14px; color: var(--muted); }
+.head { position: sticky; top: 0; z-index: 1; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 14px; color: var(--muted); }
+.head + .item { border-top: 0; }
+/* over its button, where the end of the list does not cut it */
+.item [data-tip]::after { top: auto; bottom: calc(100% + 6px); }
 .item { align-items: center; padding: 11px 16px; cursor: pointer; }
 .item:hover { background: var(--panel); }
 .item:has(.open:focus-visible) { outline: 2px solid var(--fg); outline-offset: -2px; }
@@ -51,6 +55,14 @@
 .dash { color: var(--faint); }
 .item > .actions { flex-direction: row; justify-content: flex-end; gap: 12px; }
 .head .last { text-align: right; }
+.sort { display: inline-flex; align-items: center; gap: 6px; justify-self: start; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.sort:hover, .sort.is-on { color: var(--fg); }
+.sort::after { content: "↓"; opacity: 0; }
+.sort.is-up::after { content: "↑"; }
+.sort.is-on::after { opacity: 1; }
+.sort:not(.is-on):is(:hover, :focus-visible)::after { opacity: .5; }
+/* the headings sort the table; cards have none */
+#sortMenu { display: none; }
 .icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 36px; min-height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 2px; background: transparent; color: var(--muted); }
 .icon-button:hover:enabled { border-color: var(--fg); color: var(--fg); }
 .icon-button[data-act="delete"]:is(:hover, :focus-visible):enabled { border-color: var(--del); color: var(--del); }
@@ -69,6 +81,7 @@
 }
 @media (max-width: 1280px) {
   .head { display: none; }
+  #sortMenu { display: flex; }
   .item { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: start; }
   .item > .run { order: -1; }
   .item > :is(.run, .state, .pulls) { grid-column: 1 / -1; }
@@ -97,6 +110,14 @@
   .filter select { flex: 1; width: 0; }
   .search kbd { display: none; }
 }
+/* With room for it the page stands still, and only the rows scroll. */
+@media (min-width: 761px) and (min-height: 600px) {
+  .page { height: 100vh; padding-bottom: 16px; gap: 16px; overflow: clip; }
+  /* positioned, so a label hidden inside a row scrolls with it and does not stretch the page */
+  #list { position: relative; min-height: 0; overflow: auto; }
+  #list * { scroll-margin-bottom: 40px; }
+  .pager { padding: 0; border: 0; }
+}
 </style>
 </head>
 <body>
@@ -111,24 +132,41 @@
     <div class="field search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg><input id="search" type="search" placeholder="Search by name, prompt, project or person" aria-label="Search runs" aria-keyshortcuts="/" autocomplete="off"><kbd aria-hidden="true">/</kbd></div>
     <div class="filter" id="whoFilter" hidden><label for="who">Person</label><select class="field" id="who"><option value="">Everyone</option></select></div>
     <div class="filter"><label for="project">Project</label><select class="field" id="project"><option value="">All projects</option></select></div>
+    <div class="filter" id="sortMenu"><label for="sort">Sort</label><select class="field" id="sort"><option value="started-down">Newest first</option><option value="started-up">Oldest first</option><option value="duration-down">Longest first</option><option value="duration-up">Shortest first</option></select></div>
   </div>
   <fieldset class="tabs" id="tabs" aria-label="Status"></fieldset>
   <div class="table" id="list"><p class="empty">Loading runs…</p></div>
+  <nav class="pager" id="pager" aria-label="Pages of runs" hidden>
+    <span id="range"></span>
+    <button class="button" type="button" id="previous">Previous</button>
+    <button class="button" type="button" id="next">Next</button>
+  </nav>
 </main>
 </div>
 
 <script type="module">
 import {
   checkSignedIn, classifyRun, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed,
-  filterRuns, firstName, formatAgo, iconSvg, labelRun, listPeople,
-  mountFrame, mountProjectMenu, personLabel, pullLink, readBlockerError, readRefusal, relaunchRunRequest, replaceIfChanged,
-  STOPPABLE_STATUSES, showBadge, statusMark, stopQuestion, stopRunRequest,
+  filterRuns, formatAgo, iconSvg, labelRun, listPeople,
+  mountFrame, mountProjectMenu, nameStarter, personLabel, pullLink, readBlockerError, readRefusal, relaunchRunRequest, replaceIfChanged,
+  STOPPABLE_STATUSES, showBadge, sortRuns, statusMark, stopQuestion, stopRunRequest,
 } from "/assets/shared.js";
 
 const TABS = [["all", "All"], ["active", "Active"], ["needs", "Blocked"], ["failed", "Failed"], ["done", "Done"], ["cancelled", "Cancelled"]];
 
+const RUNS_A_PAGE = 20;
+
+// the sort's name in the address and in the menu
+const SORTS = {
+  "started-down": { by: "started", isAscending: false },
+  "started-up": { by: "started", isAscending: true },
+  "duration-down": { by: "duration", isAscending: false },
+  "duration-up": { by: "duration", isAscending: true },
+};
+const FIRST_SORT = "started-down";
+
 // busy: the runs an action is out for; their buttons stay off through a redraw.
-const view = { runs: null, me: null, filter: { tab: "all", query: "", person: "", project: "" }, busy: new Set() };
+const view = { runs: null, me: null, filter: { tab: "all", query: "", person: "", project: "" }, sort: FIRST_SORT, page: 1, busy: new Set() };
 const $ = (id) => document.getElementById(id);
 
 const el = (tag, props = {}, children = []) => {
@@ -182,15 +220,14 @@ const actions = (run) => [
 
 // The rows.
 
-const FROM = { cli: "Terminal", web: "Web", "pr-comment": "PR comment", slack: "Slack", trigger: "Schedule" };
+const FROM = { cli: "CLI", web: "Web", "pr-comment": "PR comment", slack: "Slack", trigger: "Schedule" };
 const fromOf = (run) => (run.source === null ? "" : FROM[run.source]);
-const nameOf = (run) => (run.startedBy === null ? "" : firstName(run.startedBy.name));
 const orDash = (className, text, title) => cell(className, [text === "" ? dash("Not known") : span("", text, title)]);
 
 const began = (run, now) =>
   cell("began", [
     span("", formatAgo(now - Date.parse(run.startedAt)), new Date(run.startedAt).toLocaleString()),
-    ...[nameOf(run), fromOf(run)].filter((part) => part !== "").map((part) => span("who sub", part)),
+    ...[nameStarter(run, view.me), fromOf(run)].filter((part) => part !== "").map((part) => span("who sub", part)),
     ...(run.completedAt === null ? [] : [span("took sub", `took ${describeElapsed(run, now)}`)]),
   ]);
 
@@ -237,7 +274,7 @@ const row = (run, now) => {
     cell("project", [span("", run.project, run.cwd)]),
     cell("flow", [span("", run.workflow)]),
     pulls(run),
-    orDash("by", nameOf(run), personLabel(run)),
+    orDash("by", nameStarter(run, view.me), personLabel(run)),
     orDash("from", fromOf(run)),
     began(run, now),
     cell("duration", [describeElapsed(run, now) ?? dash("Not known")]),
@@ -252,16 +289,31 @@ const row = (run, now) => {
   return item;
 };
 
+// The first press puts the newest or the longest on top, the next one turns the order round.
+const sortHeading = (word, by) => {
+  const isOn = SORTS[view.sort].by === by;
+  const isUp = isOn && SORTS[view.sort].isAscending;
+  const button = el("button", { type: "button", className: `sort${isOn ? " is-on" : ""}${isUp ? " is-up" : ""}`, textContent: word });
+  const next = `${by}-${isOn && !isUp ? "up" : "down"}`;
+  button.dataset.sort = by;
+  button.title = $("sort").querySelector(`[value="${next}"]`).textContent;
+  button.setAttribute("aria-label", `${word}: sort ${button.title.toLowerCase()}`);
+  button.addEventListener("click", () => sortBy(next));
+  return button;
+};
+
 const headRow = () => {
   const head = el("li", { className: "head" }, [
     ...["Status", "Run", "Project"].map((word) => span("", word)),
     span("flow", "Workflow"),
-    ...["PR", "By"].map((word) => span("", word)),
-    span("from", "From"),
-    ...["Started", "Duration"].map((word) => span("", word)),
+    ...["PR", "User"].map((word) => span("", word)),
+    span("from", "Source"),
+    sortHeading("Started", "started"),
+    sortHeading("Duration", "duration"),
     span("last", "Actions"),
   ]);
-  head.setAttribute("aria-hidden", "true");
+  // each row says these itself
+  for (const heading of head.querySelectorAll("span")) heading.setAttribute("aria-hidden", "true");
   return head;
 };
 
@@ -324,10 +376,54 @@ const renderWho = () => {
 const redrawList = (children) => {
   const held = document.activeElement;
   const id = held?.closest(".item")?.dataset.run;
+  const heading = held?.closest("#list .sort")?.dataset.sort;
   replaceIfChanged($("list"), children);
+  if (heading !== undefined && !held.isConnected) $("list").querySelector(`[data-sort="${heading}"]`)?.focus({ preventScroll: true });
   if (id === undefined || held.isConnected) return;
   const row = $("list").querySelector(`.item[data-run="${CSS.escape(id)}"]`);
   (row?.querySelector(`[data-act="${held.dataset.act}"]:enabled`) ?? row?.querySelector(".open"))?.focus({ preventScroll: true });
+};
+
+// Where the page's rows start and end among TOTAL. A page past the end, after a run was deleted, is
+// the last one.
+const renderPager = (total) => {
+  const last = Math.max(1, Math.ceil(total / RUNS_A_PAGE));
+  if (view.page > last) setPage(last);
+  const start = (view.page - 1) * RUNS_A_PAGE;
+  const end = Math.min(start + RUNS_A_PAGE, total);
+  $("pager").hidden = last === 1;
+  $("range").textContent = `${start + 1} to ${end} of ${total}`;
+  $("previous").disabled = view.page === 1;
+  $("next").disabled = view.page === last;
+  return [start, end];
+};
+
+// The address holds the page and the sort, so coming back from a run opens the same list.
+const setInAddress = (name, value, first) => {
+  const url = new URL(location.href);
+  if (value === first) url.searchParams.delete(name);
+  else url.searchParams.set(name, value);
+  history.replaceState(null, "", url);
+};
+
+const setPage = (page) => {
+  view.page = page;
+  $("list").scrollTop = 0;
+  setInAddress("page", String(page), "1");
+};
+
+const sortBy = (sort) => {
+  view.sort = sort;
+  $("sort").value = sort;
+  setInAddress("sort", sort, FIRST_SORT);
+  setPage(1);
+  render();
+};
+
+const turnTo = (page) => {
+  setPage(page);
+  render();
+  $("tabs").scrollIntoView({ block: "nearest" });
 };
 
 const render = () => {
@@ -335,14 +431,16 @@ const render = () => {
   const now = Date.now();
   renderWho();
   renderTabs();
-  const shown = filterRuns(view.runs, view.filter);
+  const shown = sortRuns(filterRuns(view.runs, view.filter), SORTS[view.sort], now);
   const count = `${shown.length} ${shown.length === 1 ? "run" : "runs"}`;
   if ($("count").textContent !== count) $("count").textContent = count;
-  redrawList([shown.length === 0 ? emptyState() : el("ul", {}, [headRow(), ...shown.map((run) => row(run, now))])]);
+  const onPage = shown.slice(...renderPager(shown.length));
+  redrawList([shown.length === 0 ? emptyState() : el("ul", {}, [headRow(), ...onPage.map((run) => row(run, now))])]);
 };
 
 const filterBy = (change) => {
   view.filter = { ...view.filter, ...change };
+  setPage(1);
   render();
 };
 
@@ -362,7 +460,10 @@ const load = () => {
 };
 
 $("tabs").append(...tabs.map(({ button }) => button));
+$("previous").addEventListener("click", () => turnTo(view.page - 1));
+$("next").addEventListener("click", () => turnTo(view.page + 1));
 $("search").addEventListener("input", (event) => filterBy({ query: event.target.value }));
+$("sort").addEventListener("change", (event) => sortBy(event.target.value));
 $("who").addEventListener("change", (event) => filterBy({ person: event.target.value }));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "/" || document.activeElement === $("search")) return;
@@ -370,7 +471,12 @@ document.addEventListener("keydown", (event) => {
   $("search").focus();
 });
 setInterval(render, 15000);
+const asked = new URLSearchParams(location.search);
+const askedPage = Number(asked.get("page"));
+if (Object.hasOwn(SORTS, asked.get("sort") ?? "")) sortBy(asked.get("sort"));
 [view.me] = await Promise.all([mountFrame(), mountProjectMenu($("project"), (project) => filterBy({ project }))]);
+// the project menu's first call went back to page 1
+if (Number.isInteger(askedPage) && askedPage > 1) setPage(askedPage);
 load();
 </script>
 </body>

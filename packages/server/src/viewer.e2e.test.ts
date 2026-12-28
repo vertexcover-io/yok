@@ -568,6 +568,45 @@ describe("viewer in a browser", () => {
     card(cid).getByRole("button", { name: "Reply", exact: true }).click();
   const countOn = (tab: string) => page.locator(`#threadsPanel [data-tab=${tab}] .count`);
 
+  test("a long comment shows its first lines until its button is pressed, a redraw keeps it as it was left, a short one has no button, and an answer that was waited for shows whole", async () => {
+    const long = Array.from({ length: 30 }, (_, n) => `- point ${n + 1}`).join("\n");
+    await addTeammateComment(long);
+    await addTeammateComment("Short.");
+    await page.goto(`${url}#artifacts/design.md`);
+    await page.click("#threadsPanel [data-tab=team]");
+    const moreOf = (cid: string) => card(cid).locator(".clip-btn").first();
+    const sizes = (cid: string) =>
+      card(cid)
+        .locator(".clip")
+        .last()
+        .evaluate((clip) => [clip.clientHeight, clip.scrollHeight] as const);
+    const isWhole = async (cid: string): Promise<boolean> => {
+      const [shown, all] = await sizes(cid);
+      return shown >= all;
+    };
+
+    await moreOf("c1").waitFor();
+    expect(await isWhole("c1")).toBe(false);
+    expect([await isWhole("c2"), await moreOf("c2").isVisible()]).toEqual([true, false]);
+    await moreOf("c1").click();
+    expect(await isWhole("c1")).toBe(true);
+    await addTeammateComment("Another one, which draws the panel again.");
+    await card("c3").waitFor();
+    expect(await isWhole("c1")).toBe(true);
+    await moreOf("c1").click();
+    expect(await isWhole("c1")).toBe(false);
+
+    await postAgentComment("Why one?", ONE_FILE);
+    await page.click("#threadsPanel [data-tab=agent]");
+    await card("c4").locator(".awaited").waitFor();
+    await storage.comments.reply("r1", "c4", { status: "answered", text: long });
+    await card("c4").locator(".replies .clip").waitFor();
+    expect(await isWhole("c4")).toBe(true);
+    await page.reload();
+    await card("c4").locator(".fold-line").click();
+    expect(await isWhole("c4")).toBe(false);
+  }, 30000);
+
   test("SC9710: a Markdown artifact holds the numbered marks of its threads and no card, each tab lists its own cards, and a thread ends at its first message until it is opened", async () => {
     await postAgentComment("Why one?", ONE_FILE);
     await storage.comments.reply("r1", "c1", { status: "answered", text: "**Yes** — see `x`" });
@@ -970,6 +1009,8 @@ describe("viewer in a browser", () => {
   };
 
   test("the + beside a block opens the box on that block's own words, a nested item's among them", async () => {
+    // a diagram drawn meanwhile would move the blocks under it away from the pointer
+    await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
     await page.goto(`${url}#artifacts/diagram.md`);
     const root = page.locator("#docRoot");
     await pressPlus(root.getByText("After the diagram."));
@@ -984,6 +1025,19 @@ describe("viewer in a browser", () => {
     expect(await page.locator("#plusBtn").isHidden()).toBe(true);
     const [stored] = await storage.comments.list("r1");
     expect(stored?.anchor).toMatchObject({ quote: "Inner item", lines: [13, 13] });
+  }, 30000);
+
+  test("a + pressed before the comments have loaded opens the box once they have", async () => {
+    const { promise: isLoaded, resolve: load } = Promise.withResolvers<void>();
+    await page.route("**/assets/comment-card.js", async (route) => {
+      await isLoaded;
+      await route.continue();
+    });
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await pressPlus(page.locator("#docRoot").getByText("Before the diagram."));
+    expect(await page.locator("#composer").count()).toBe(0);
+    load();
+    expect(await page.locator("#composerQuote").textContent()).toBe("Before the diagram.");
   }, 30000);
 
   test("a comment on a diagram is on the whole of it, outlines it, keeps its drawing, finds it after a reload and reaches the agent with the diagram's lines", async () => {

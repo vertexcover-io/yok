@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkSqliteVersion, MIGRATIONS, openDatabase, SESSION_MIGRATIONS } from "./db.ts";
 
@@ -34,6 +35,48 @@ describe("migrations", () => {
       expect(migrations).toEqual(files.map((file) => readFileSync(join(folder, file), "utf8")));
     },
   );
+});
+
+describe("0009_run_source", () => {
+  test("a run saved as api or with no source becomes pr-comment when its prompt ends as a /yok comment's does, else cli, and every other source stays", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "yok-source-")), "yok.db");
+    const old = openDatabase(path, MIGRATIONS.slice(0, 9));
+    old.run(
+      "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('web', '/w', 'cli', 'x', 'x')",
+    );
+    const asked =
+      "fix CI\n\nPull request: https://github.com/o/r/pull/7\nAsked in https://github.com/o/r/pull/7#issuecomment-1";
+    const runs = [
+      ["api-comment", "api", { prompt: asked }],
+      ["none-comment", null, { prompt: asked }],
+      ["api", "api", { prompt: "fix CI" }],
+      ["none", null, {}],
+      ["names-a-pr", "api", { prompt: "fix CI\n\nPull request: https://github.com/o/r/pull/7" }],
+      ["web", "web", { prompt: "x" }],
+      ["slack", "slack", { prompt: "x" }],
+      ["trigger", "trigger", { prompt: "x" }],
+    ] as const;
+    for (const [id, source, inputs] of runs) {
+      old.run(
+        "INSERT INTO runs (id, project, workflow, workflow_path, source, inputs, sessions, created_at, updated_at) VALUES (?, 'web', 'task', '/w/t.yaml', ?, ?, '[]', 'x', 'x')",
+        [id, source, JSON.stringify(inputs)],
+      );
+    }
+    old.close();
+
+    const db = openDatabase(path);
+    expect(db.query("SELECT id, source FROM runs ORDER BY rowid").values()).toEqual([
+      ["api-comment", "pr-comment"],
+      ["none-comment", "pr-comment"],
+      ["api", "cli"],
+      ["none", "cli"],
+      ["names-a-pr", "cli"],
+      ["web", "web"],
+      ["slack", "slack"],
+      ["trigger", "trigger"],
+    ]);
+    db.close();
+  });
 });
 
 describe("schema checks", () => {

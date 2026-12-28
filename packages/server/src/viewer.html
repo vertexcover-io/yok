@@ -297,6 +297,10 @@ mark.hl.is-done { background: transparent; }
 .chip { align-self: flex-start; font-size: 14px; color: var(--accent); }
 .msg { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 /* one line down the left ties the replies to the message over them */
+/* the first lines of a long message; LONG_PX in comment-card.ts says what is long */
+.clip.short { max-height: 132px; overflow: hidden; mask-image: linear-gradient(#000 55%, transparent); }
+.clip-btn { align-self: flex-start; padding: 2px 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.clip-btn:hover { color: var(--fg); }
 .replies { display: flex; flex-direction: column; gap: 14px; margin: 4px 0; padding-left: 12px; border-left: 2px solid var(--border); }
 .fold-line { position: relative; padding: 0; border: 0; background: none; text-align: left; }
 .fold-line::after { content: ""; position: absolute; inset: -8px 0; }
@@ -865,7 +869,7 @@ import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun,
   countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeRound, describeSource, describeStepNote, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStep, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStarter, nameStep, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
@@ -896,6 +900,8 @@ let comments = [];
 let delivery = null;
 // the signed-in viewer's user id, or null; and each author's display name by user id
 let you = null;
+// the same id from the page's menu: undefined until read, then null with no sign-in
+let me;
 let people = {};
 // why the server takes no agent comment on this run now, or null; the ask box, the composer's
 // Agent option and replies on agent threads all read it, team comments never
@@ -913,6 +919,7 @@ let threadsTab = "agent";
 let prModule = null;
 // the comment card module (/assets/comment-card.js) once it has loaded; the panel waits for it
 let cards = null;
+let cardsLoad = null;
 // each pull request's GitHub comments, for the Team list
 let teams = [];
 // the panel's folds a person opened or closed, by label
@@ -2148,14 +2155,15 @@ $("#plusBtn").addEventListener("click", (e) => {
 
 // ANCHOR: the words commented on, or null for the whole file. SHOWN: what the box calls them, when
 // they are not words a person reads, as a diagram's source is.
-function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote, 160)) {
-  if (!cards) return toast("The comments have not loaded. Reload the page to retry.");
+async function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote, 160)) {
+  const file = current;
+  if (!cards) await cardsLoad;
+  if (!cards) return toast("The comments could not load. Reload the page to retry.");
   hideSelbar();
   hidePlus();
   // the box quotes the words; left selected in an HTML file's frame, they would bring the menu back
   window.getSelection()?.removeAllRanges();
   $("#htmlFrame")?.contentDocument?.getSelection()?.removeAllRanges();
-  const file = current;
   cards.openComposer({
     title: anchor ? "Comment" : `Comment on ${base(file)}`,
     quote: shown,
@@ -2980,7 +2988,8 @@ document.addEventListener("yok:merged", () => void readPullStates());
 function renderFacts() {
   if (run === null) return;
   const source = describeSource(run.source);
-  const starter = [run.startedBy === null ? null : firstName(run.startedBy.name), source === null ? null : run.startedBy === null ? source : `from ${source}`].filter(Boolean).join(", ");
+  const name = nameStarter(run, me);
+  const starter = [name, source === null ? "" : name === "" ? source : `from ${source}`].filter((part) => part !== "").join(", ");
   const cost = sessions === null ? null : sumCosts(sessions);
   const facts = [
     ["Workflow", run.workflow],
@@ -4202,17 +4211,18 @@ async function load() {
   if (askedView === "sessions") $("#tabSessions").click();
   else if (askedView === "steps") showView("workflow");
   else if (askedView !== "" && askedView !== "code") showView("artifacts");
-  void mountFrame();
+  void mountFrame().then((id) => {
+    me = id;
+    renderFacts();
+  });
   const res = await fetchSignedIn(`/runs/${runId}/files`);
   if (!res.ok) {
     showView("artifacts");
     $("#docHost").replaceChildren(el("p", "empty", "No run with this id."));
     return;
   }
-  await applyFiles(await res.json());
-  void findCode();
-  connect();
-  import("/assets/comment-card.js")
+  // before the file shows, so that a comment started on it at once has the box to wait for
+  cardsLoad = import("/assets/comment-card.js")
     .then((loaded) => {
       cards = loaded;
       refresh();
@@ -4220,6 +4230,9 @@ async function load() {
     .catch(() => {
       $("#threadsPanel").replaceChildren(el("p", "send-error", "Could not load the comments. Reload the page to retry."));
     });
+  await applyFiles(await res.json());
+  void findCode();
+  connect();
 }
 
 addEventListener("hashchange", async () => {

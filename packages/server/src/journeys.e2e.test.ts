@@ -411,6 +411,138 @@ describe("Runs", () => {
   );
 
   test(
+    "a press on Started or Duration sorts every page's runs, a second press turns the order round, coming back keeps it, and a phone sorts from a menu",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      // run-1 is the newest and took the least time
+      const names = Array.from({ length: 25 }, (_, n) => `run-${n + 1}`);
+      const now = Date.now();
+      for (const [n, name] of names.entries()) {
+        const createdAt = new Date(now - (n + 1) * 3_600_000).toISOString();
+        const completedAt = new Date(Date.parse(createdAt) + (n + 1) * 60_000).toISOString();
+        const state = { status: "completed", completedAt } as const;
+        await addTestRun(app, {
+          name,
+          project: "shop",
+          cwd,
+          live: false,
+          run: { createdAt },
+          state,
+        });
+      }
+      const oldest = names.toReversed();
+
+      await page.setViewportSize({ width: 1700, height: 900 });
+      await runsPage.open(app.origin);
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await runsPage.turn("Next");
+      await runsPage.sortBy("Started").click();
+      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+      await runsPage.sortBy("Duration").click();
+      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+      await page.keyboard.press("Enter");
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+
+      await runsPage.sortBy("Duration").click();
+      await runsPage.row("run-25").locator(".state").click();
+      await runPage.isOpen();
+      await page.goBack();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+
+      await page.setViewportSize({ width: 390, height: 800 });
+      await page.getByRole("combobox", { name: "Sort" }).selectOption("Newest first");
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "Runs lists 20 at a time, coming back from a run opens the page it was on, and a search looks through every page",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      // run-1 is the newest
+      const names = Array.from({ length: 45 }, (_, n) => `run-${n + 1}`);
+      for (const [n, name] of names.entries()) {
+        const createdAt = new Date(Date.now() - (n + 1) * 60_000).toISOString();
+        await addTestRun(app, { name, project: "shop", cwd, live: false, run: { createdAt } });
+      }
+
+      await runsPage.open(app.origin);
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await runsPage.turn("Next");
+      expect(await runsPage.names()).toEqual(names.slice(20, 40));
+      await runsPage.turn("Next");
+      expect(await runsPage.names()).toEqual(names.slice(40));
+      expect(await runsPage.pager().getByRole("button", { name: "Next" }).isDisabled()).toBe(true);
+
+      await runsPage.row("run-45").locator(".state").click();
+      await runPage.isOpen();
+      await page.goBack();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(names.slice(40));
+
+      await runsPage.search("run-3");
+      expect(await runsPage.names()).toEqual(names.filter((name) => name.includes("run-3")));
+      expect(await runsPage.pager().isVisible()).toBe(false);
+
+      await runsPage.open(app.origin, "?page=9");
+      expect(await runsPage.names()).toEqual(names.slice(40));
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "only the rows of Runs scroll: the filters, column names and Next stay in view, a redraw keeps the place, and another page starts at its top",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      for (let n = 1; n <= 45; n += 1) {
+        const createdAt = new Date(Date.now() - n * 60_000).toISOString();
+        await addTestRun(app, {
+          name: `run-${n}`,
+          project: "shop",
+          cwd,
+          live: false,
+          run: { createdAt },
+        });
+      }
+      const around = ["#search", "#project", "#tabs", ".head", "#next"];
+
+      await page.setViewportSize({ width: 1500, height: 900 });
+      await runsPage.open(app.origin);
+      expect(await runsPage.inView()).toEqual(around);
+      await runsPage.scrollRowsToEnd();
+      expect(await runsPage.inView()).toEqual(around);
+      expect(await runsPage.windowScrolls()).toEqual({ by: 0, at: 0 });
+
+      const place = await runsPage.scrollTop();
+      expect(place).toBeGreaterThan(0);
+      const remove = runsPage.row("run-19").locator('[data-act="delete"]');
+      await remove.focus();
+      await addTestRun(app, { name: "newest", project: "shop", cwd, live: false });
+      await runsPage.row("newest").waitFor();
+      expect(await runsPage.scrollTop()).toBe(place);
+      expect(
+        await page.evaluate(() =>
+          document.activeElement?.closest("[data-run]")?.getAttribute("data-run"),
+        ),
+      ).toBe("r-run-19");
+
+      await runsPage.turn("Next");
+      expect(await runsPage.scrollTop()).toBe(0);
+      expect(await runsPage.inView()).toEqual(around);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect((await runsPage.windowScrolls()).by).toBeGreaterThan(0);
+      expect(await runsPage.inView()).toContain("#next");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
     "a search that finds nothing says so and clears, a press on the row opens the run, and the run says what it came to and shows its whole prompt",
     async () => {
       const app = await start();
@@ -448,7 +580,7 @@ describe("Runs", () => {
         "shop",
         "task",
         "–",
-        "–",
+        "You",
         "Web",
       ]);
 

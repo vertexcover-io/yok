@@ -2685,7 +2685,7 @@ describe("run and project owners", () => {
 describe("GET /runs", () => {
   const minute = (n: number): string => new Date(Date.UTC(2026, 9, 29, 10, n)).toISOString();
 
-  test("SC5006: 21 runs list the newest 20 by default, limit=5 shows 5, all=true shows 21, limit=0 is bad-request", async () => {
+  test("SC5006: 21 runs list the newest 20 by default, limit=5 shows 5, page=2 the ones after the first page, all=true shows 21, and limit=0, limit=101 and page=0 are bad requests", async () => {
     const { deps } = await chatDeps();
     const cwd = gitRepo();
     for (let n = 0; n < 21; n++) {
@@ -2700,8 +2700,19 @@ describe("GET /runs", () => {
     expect(await listIds(deps, { limit: "5" })).toMatchObject({ total: 21 });
     expect((await listIds(deps, { limit: "5" })).ids).toHaveLength(5);
     expect((await listIds(deps, { all: "true" })).ids).toHaveLength(21);
-    const refused = await deps.client.runs({ limit: "0" });
-    expect(!refused.ok && refused.error.code).toBe("bad-request");
+    expect(await listIds(deps, { page: "2" })).toEqual({ ids: ["r-0"], total: 21 });
+    expect(await listIds(deps, { page: "2", limit: "3" })).toEqual({
+      ids: ["r-17", "r-16", "r-15"],
+      total: 21,
+    });
+    expect(await listIds(deps, { page: "3" })).toEqual({ ids: [], total: 21 });
+    expect((await listIds(deps, { limit: "100" })).ids).toHaveLength(21);
+    for (const query of [{ limit: "0" }, { limit: "101" }, { page: "0" }]) {
+      const refused = await deps.client.runs(query);
+      expect(!refused.ok && refused.error.code).toBe("bad-request");
+    }
+    const paged = await deps.client.runs({ all: "true", page: "2" });
+    expect(!paged.ok && paged.error.code).toBe("bad-request");
     const both = await deps.client.runs({ all: "true", limit: "5" });
     expect(!both.ok && both.error.code).toBe("bad-request");
     expect(!both.ok && both.error.message).toContain("--all");

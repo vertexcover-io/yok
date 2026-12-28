@@ -154,9 +154,13 @@ const isOpen = (id: string): boolean => opened.has(id) || hasUnsent(id);
 // The threads seen waiting for the agent. A wait opens its thread once, when it begins, so the answer
 // never comes hidden and a person can still close it.
 const waiting = new Set<string>();
-const noteWait = ({ id, awaited }: CardThread): void => {
+// The long messages a person opened (true) or shortened again.
+const shownWhole = new Map<string, boolean>();
+const messageKey = (threadId: string, at: number): string => `${threadId} ${at}`;
+const noteWait = ({ id, awaited, messages }: CardThread): void => {
   if (!awaited) {
-    waiting.delete(id);
+    // the answer waited for shows in full
+    if (waiting.delete(id)) shownWhole.set(messageKey(id, messages.length - 1), true);
     return;
   }
   if (waiting.has(id)) return;
@@ -650,12 +654,67 @@ const drawHead = (thread: CardThread): HTMLButtonElement => {
 const drawBody = (m: CardMessage): HTMLElement =>
   m.html === null ? el("div", "md words-full", m.text) : el("div", "md", parseRenderedHtml(m.html));
 
-const drawReply = (m: CardMessage, thread: CardThread): HTMLElement =>
+// About ten lines. A message taller than this is long, and shows about six (.clip.short).
+const LONG_PX = 230;
+
+const fitMessage = (clip: HTMLElement, height: number): void => {
+  const isLong = height > LONG_PX;
+  const isWhole = shownWhole.get(clip.dataset.message ?? "") ?? false;
+  clip.classList.toggle("short", isLong && !isWhole);
+  const button = clip.nextElementSibling;
+  if (!(button instanceof HTMLButtonElement)) return;
+  button.hidden = !isLong;
+  button.textContent = isWhole ? "Show less" : "Show more";
+  button.setAttribute("aria-expanded", String(isWhole));
+};
+
+const heightOf = (clip: HTMLElement): number =>
+  clip.firstElementChild?.getBoundingClientRect().height ?? 0;
+
+// Every height is read before the first message changes, so the page is laid out once.
+const fitMessages = (within: HTMLElement): void => {
+  const clips = [...within.querySelectorAll<HTMLElement>(".clip")];
+  const heights = clips.map(heightOf);
+  for (const [at, clip] of clips.entries()) fitMessage(clip, heights[at] ?? 0);
+};
+
+// A message's words, and the button that shows all of a long one.
+const drawWords = (key: string, m: CardMessage): readonly HTMLElement[] => {
+  const body = drawBody(m);
+  const clip = el("div", "clip", body);
+  clip.dataset.message = key;
+  const button = el("button", "clip-btn");
+  button.type = "button";
+  button.hidden = true;
+  const show = (isWhole: boolean): void => {
+    shownWhole.set(key, isWhole);
+    fitMessage(clip, heightOf(clip));
+  };
+  button.onclick = () => {
+    const isWhole = clip.classList.contains("short");
+    show(isWhole);
+    // shortened from its end, a long message would leave the reader far below it
+    if (!isWhole) clip.closest(".msg")?.scrollIntoView({ block: "nearest" });
+  };
+  // a fold opened inside a short message, or a link reached by keyboard under its end
+  body.addEventListener("click", ({ target }) => {
+    if (target instanceof Element && target.closest("summary") !== null) show(true);
+  });
+  body.addEventListener("focusin", ({ target }) => {
+    if (!(target instanceof Element)) return;
+    const isUnderEnd = target.getBoundingClientRect().bottom > clip.getBoundingClientRect().bottom;
+    if (clip.classList.contains("short") && (isUnderEnd || clip.scrollTop > 0)) show(true);
+  });
+  new ResizeObserver(() => fitMessage(clip, heightOf(clip))).observe(body);
+  return [clip, button];
+};
+
+const drawReply = (m: CardMessage, at: number, thread: CardThread): HTMLElement =>
   el(
     "div",
     `msg ${m.agent ? "agent" : "user"}`,
     el("span", "byline", ...drawWho(m), ...describeTime(m.at, thread)),
-    drawBody(m),
+    ...drawWords(messageKey(thread.id, at), m),
   );
 
 // The place of a reply that is on its way.
@@ -847,7 +906,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     ...(thread.chip === null ? [] : [el("span", "chip", thread.chip)]),
     ...(thread.snippet === null ? [] : [el("pre", "snippet", thread.snippet)]),
     ...(thread.quote == null ? [] : [el("blockquote", "quote", `“${thread.quote}”`)]),
-    ...(first === undefined ? [] : [el("div", "msg user", drawBody(first))]),
+    ...(first === undefined ? [] : [el("div", "msg user", ...drawWords(messageKey(id, 0), first))]),
     ...(canFold ? [line] : []),
     rest,
   );
@@ -859,7 +918,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
   };
   const drawRest = (): readonly HTMLElement[] => {
     const messages = [
-      ...replies.map((message) => drawReply(message, thread)),
+      ...replies.map((message, at) => drawReply(message, at + 1, thread)),
       ...(awaited === null ? [] : [drawAwaited(awaited)]),
     ];
     const hasBox = reply !== null && (replying.has(id) || hasUnsent(id));
@@ -877,6 +936,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     }
     rest.replaceChildren(...(open ? drawRest() : []));
     rest.hidden = rest.childElementCount === 0;
+    fitMessages(rest);
   };
   card.addEventListener("click", (event) => {
     const { target } = event;
@@ -1009,5 +1069,7 @@ export const drawPanel = (target: HTMLElement, view: PanelView): void => {
     ...(view.hasTabs ? [tabs] : []),
     ...(cards.length === 0 ? [] : [el("div", "threads-body", ...cards)]),
   );
+  // now, so what scrolls to a card next finds it where it will stand
+  fitMessages(target);
   refocus(target, held);
 };

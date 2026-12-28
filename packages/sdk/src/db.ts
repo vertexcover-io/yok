@@ -12,12 +12,13 @@ import m0005 from "./migrations/0005_comment_resolved.sql" with { type: "text" }
 import m0006 from "./migrations/0006_system_prompt.sql" with { type: "text" };
 import m0007 from "./migrations/0007_mcp_servers.sql" with { type: "text" };
 import m0008 from "./migrations/0008_run_skips.sql" with { type: "text" };
+import m0009 from "./migrations/0009_run_source.sql" with { type: "text" };
 import s0000 from "./sessions-migrations/0000_session_logs.sql" with { type: "text" };
 import s0001 from "./sessions-migrations/0001_session_revision.sql" with { type: "text" };
 
 export const MIN_SQLITE = "3.38.0";
 
-// Every file drizzle-kit wrote to migrations/, in its number order; a test checks none is missing.
+// Every file in migrations/, in its number order; a test checks none is missing.
 export const MIGRATIONS: readonly string[] = [
   m0000,
   m0001,
@@ -28,6 +29,7 @@ export const MIGRATIONS: readonly string[] = [
   m0006,
   m0007,
   m0008,
+  m0009,
 ];
 
 // The same for sessions.db, from sessions-migrations/.

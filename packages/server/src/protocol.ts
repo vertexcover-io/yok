@@ -169,11 +169,12 @@ export const RetryRunBodySchema = ResumeRunBodySchema.extend({ answered: z.boole
 export type RetryRunBody = z.infer<typeof RetryRunBodySchema>;
 
 // Query values arrive as text.
-const LimitSchema = z
-  .string()
-  .regex(/^[1-9][0-9]*$/, "limit must be a whole number above 0")
-  .transform(Number)
-  .pipe(z.int().max(Number.MAX_SAFE_INTEGER, "limit is too large"));
+const readCount = (name: string, max: number) =>
+  z
+    .string()
+    .regex(/^[1-9][0-9]*$/, `${name} must be a whole number above 0`)
+    .transform(Number)
+    .pipe(z.int().max(max, `${name} can be ${max} at most`));
 
 // GET /runs. Query values arrive as text; status is one comma list.
 export const ListRunsQuerySchema = z
@@ -184,13 +185,18 @@ export const ListRunsQuerySchema = z
       .transform((text) => text.split(","))
       .pipe(z.array(RunStatusSchema))
       .optional(),
-    limit: LimitSchema.optional(),
+    // how many runs one page holds; 20 when left out
+    limit: readCount("limit", 100).optional(),
+    page: readCount("page", 1_000_000).optional(),
     all: z.enum(["true", "false"]).optional(),
     // a yok user id, GitHub login, GitHub id or email
     by: NonEmptyStringSchema.optional(),
   })
   .refine((query) => query.all !== "true" || query.limit === undefined, {
     message: "--all and --limit cannot be used together",
+  })
+  .refine((query) => query.all !== "true" || query.page === undefined, {
+    message: "all and page cannot be used together",
   });
 export type ListRunsQuery = z.input<typeof ListRunsQuerySchema>;
 export type RunsFilter = z.output<typeof ListRunsQuerySchema>;

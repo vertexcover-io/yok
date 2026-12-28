@@ -725,7 +725,7 @@ const relaunchFoundRun = async (
   );
 };
 
-const RUNS_SHOWN = 20;
+const RUNS_A_PAGE = 20;
 
 // Filters run before the cut, so total counts only the runs that match.
 const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: RunsFilter) => {
@@ -740,7 +740,8 @@ const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: R
       (query.status === undefined || query.status.includes(run.status)) &&
       (query.by === undefined || ownerMatches(run.startedBy, query.by)),
   );
-  const runs = query.all === "true" ? matched : matched.slice(0, query.limit ?? RUNS_SHOWN);
+  const { page = 1, limit = RUNS_A_PAGE } = query;
+  const runs = query.all === "true" ? matched : matched.slice((page - 1) * limit, page * limit);
   return c.json({ runs, total: matched.length }, 200);
 };
 
