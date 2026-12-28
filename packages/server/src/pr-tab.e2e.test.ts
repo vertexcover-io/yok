@@ -523,7 +523,7 @@ describe("PR tab in a browser", () => {
   });
   const rangeThread = () => prThread({});
   const markIn = (slot: string) => diffBox("src/a.ts").locator(`[slot="${slot}"] .code-mark`);
-  const openComments = (repo = "alpha") => cardFor(repo).locator(".pr-open").allTextContents();
+  const teamCount = () => page.locator("#threadsPanel [data-tab=team] .count").textContent();
 
   test("SC9608: a team comment under the description posts to GitHub as typed to the picked repository's PR, which the open tab shows, and the whole-run question stays under Whole run", async () => {
     const posted: (readonly [string, string])[] = [];
@@ -618,8 +618,8 @@ describe("PR tab in a browser", () => {
     expect(await answer.locator("code").textContent()).toBe("code");
     expect(await answer.locator("li").allTextContents()).toEqual(["one", "two"]);
 
-    // the thread, the outdated one and the review, as the Team tab counts them
-    expect(await openComments()).toEqual(["3 open comments"]);
+    // the thread, the outdated one and the review
+    expect(await teamCount()).toBe("3");
     const entry = page.locator("#threadsPanel .card.thread.panel", { hasText: "Why 2000?" });
     expect(await entry.locator(".card-place").textContent()).toBe("a.ts:20");
     // its answer stands under it, so it needs no word
@@ -673,7 +673,7 @@ describe("PR tab in a browser", () => {
     }
   }, 30000);
 
-  test("SC9707 (SC9208): every GitHub comment stands on the panel's Team side, whole-PR ones first and Outdated folded last, with marks under the lines and above the file, and the card counts the open ones", async () => {
+  test("SC9707 (SC9208): every GitHub comment stands on the panel's Team side, whole-PR ones first and Outdated folded last, with marks under the lines and above the file, and the tab counts all but the resolved", async () => {
     const imageRequests: string[] = [];
     page.on("request", (request) => {
       if (request.url().startsWith("https://images.example/")) imageRequests.push(request.url());
@@ -777,7 +777,7 @@ describe("PR tab in a browser", () => {
     );
 
     // all but the resolved thread
-    expect(await openComments()).toEqual(["5 open comments"]);
+    expect(await teamCount()).toBe("5");
 
     const outdated = outdatedFold();
     expect(await outdated.locator("summary").textContent()).toBe("Outdated 1");
@@ -898,7 +898,6 @@ describe("PR tab in a browser", () => {
     discussionReads = 0;
     await refresh().click();
     await markIn("annotation-additions-20").waitFor();
-    expect(await openComments()).toEqual(["1 open comment"]);
     await page.waitForTimeout(3000);
     expect(discussionReads).toBe(1);
 
@@ -914,14 +913,12 @@ describe("PR tab in a browser", () => {
     await diffBox("src/b.ts").waitFor();
     await markIn("annotation-additions-20").waitFor();
     expect(discussionReads).toBe(2);
-    expect(await openComments()).toEqual(["1 open comment"]);
     expect(await outdatedFold().count()).toBe(0);
 
     discussion = { ...discussion, threads: [prThread({ line: null, outdated: true })] };
     await refresh().click();
     await until("document.querySelector('#threadsPanel details[data-fold=Outdated]') !== null");
     expect(await page.locator(".diffbox [data-annotation-slot] .code-mark").count()).toBe(0);
-    expect(await openComments()).toEqual(["1 open comment"]);
     const outdated = outdatedFold();
     expect(await outdated.locator("summary").textContent()).toBe("Outdated 1");
     await outdated.locator("summary").click();

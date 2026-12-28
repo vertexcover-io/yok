@@ -57,10 +57,6 @@ export type ThreadsView = {
   readonly paths: Map<string, string>;
 };
 
-// How many of a pull request's comments nobody resolved, as the panel's Team tab counts them, or why
-// they could not be read.
-export type OpenThreads = number | Readonly<{ error: string }>;
-
 export type Placed = Readonly<{
   current: readonly ShownThread[];
   lines: ReadonlyMap<string, readonly ShownThread[]>;
@@ -75,10 +71,6 @@ type HostRead = Readonly<{ runId: string; body: ThreadsBody; error: string | nul
 // What GitHub last said of each repository's pull request.
 let hostReads: ReadonlyMap<string, HostRead> = new Map();
 const newestRead = new Map<string, number>();
-let onRead: (repo: string, open: OpenThreads) => void = () => undefined;
-export const followOpenThreads = (listener: typeof onRead): void => {
-  onRead = listener;
-};
 const readBody = (repo: string): ThreadsBody => hostReads.get(repo)?.body ?? EMPTY;
 
 // The run's comments come from viewer.html's live stream and the refusal from the page, not from
@@ -399,13 +391,6 @@ const readThreads = async (
   return res.ok ? ((await res.json()) as ThreadsBody) : res.text();
 };
 
-const countOpen = (read: ThreadsBody | string): OpenThreads =>
-  typeof read === "string"
-    ? { error: read }
-    : read.threads.filter((thread) => !thread.resolved).length +
-      read.comments.length +
-      read.reviews.length;
-
 // Reads as the run's page opens, on tab open, on Refresh and after a post; never on a timer. Of two
 // reads that overlap, the one started last is kept. isLatest: the server looks for a newer head too,
 // for a page that has not drawn the pull request, which brings one itself.
@@ -420,7 +405,6 @@ export const loadThreads = async (
   if (newestRead.get(repo) !== turn) return;
   const [body, error] = typeof read === "string" ? [EMPTY, read] : [read, null];
   hostReads = new Map([...hostReads, [repo, { runId, body, error }]]);
-  onRead(repo, countOpen(read));
   drawThreads();
 };
 

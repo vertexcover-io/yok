@@ -43,11 +43,9 @@ import {
   type CodePlace,
   createThreadsView,
   findThreadId,
-  followOpenThreads,
   goToMark,
   leaveThreads,
   loadThreads,
-  type OpenThreads,
   pullRequestPath,
   readAgentRefusal,
   refreshQuestions,
@@ -113,9 +111,8 @@ type Reading = readonly PRCheck[] | string | null;
 type Facts = Readonly<{
   view: PullRequestView | Readonly<{ error: string }> | null;
   checks: Reading;
-  open: OpenThreads | null;
 }>;
-const UNREAD: Facts = { view: null, checks: null, open: null };
+const UNREAD: Facts = { view: null, checks: null };
 
 const DIFF_STYLE_KEY = "yok-viewer:diff-style";
 const CHANGES_EVERY_MS = 3000;
@@ -815,13 +812,6 @@ const describeCode = (
   return el("span", "pr-branch", el("code", "", branch), " into ", el("code", "", base), counts);
 };
 
-const markOpen = (open: OpenThreads | null): readonly HTMLElement[] => {
-  if (open === null || open === 0) return [];
-  const text =
-    typeof open === "number" ? plural(open, "open comment") : "Comments could not be read";
-  return [el("span", "pr-open", lineIcon("comment"), text)];
-};
-
 const markChecks = (reading: Reading): HTMLElement => {
   if (reading === null) return statusMark("none", "Reading CI checks…");
   if (typeof reading === "string") {
@@ -833,7 +823,7 @@ const markChecks = (reading: Reading): HTMLElement => {
 
 // The lines of a card under its name.
 const pullRequestLines = ({ url, branch, base }: PullRequestEntry): readonly HTMLElement[] => {
-  const { view, checks, open } = readFacts(url);
+  const { view, checks } = readFacts(url);
   if (view === null) {
     return [el("span", "", "Reading the pull request…"), describeCode(branch, base, null)];
   }
@@ -850,7 +840,7 @@ const pullRequestLines = ({ url, branch, base }: PullRequestEntry): readonly HTM
   return [
     el("span", "", pr.title),
     describeCode(pr.branch, pr.base, checkout ? files : null),
-    el("span", "pr-facts", ...running, ...markOpen(open), markMerge(pr)),
+    el("span", "pr-facts", ...running, markMerge(pr)),
   ];
 };
 
@@ -1508,11 +1498,6 @@ const listPullRequests = async (runId: string): Promise<Listed | Readonly<{ erro
 };
 
 let listed: Listed = { entries: [], isGitHub: true };
-
-followOpenThreads((repo, open) => {
-  const entry = listed.entries.find((one) => one.repo === repo);
-  if (entry !== undefined) noteFacts(entry.url, { open });
-});
 
 const readOtherCards = (runId: string, known: ReadonlySet<string>): void => {
   for (const card of cards) {
