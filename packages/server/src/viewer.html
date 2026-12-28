@@ -292,8 +292,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .card.thread .replies { display: flex; flex-direction: column; gap: 8px; }
 .card.thread .replies .msg { padding: 9px 11px; border: 1px solid var(--line); border-radius: 2px; }
 .card.thread .replies .msg.agent { background: var(--panel); }
-.byline { min-width: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
-.byline > * + *::before { content: " · "; color: var(--muted); }
+.byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; min-width: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .card-head .who, .card:not(:has(> .quote)) .replies .who { font-weight: 500; color: var(--fg); }
 .card-place { font-family: var(--mono); font-size: 13px; }
 .card.thread .md { display: flex; flex-direction: column; gap: 6px; font-size: 15px; overflow-wrap: anywhere; }

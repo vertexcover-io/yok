@@ -360,7 +360,7 @@ const describeTime = (
   return [when];
 };
 
-// "1 · Asha · 10:01 · redeem.ts:18", with the dots drawn by CSS.
+// The number, who, when and where, told apart by weight and colour: "1 Asha 10:01 redeem.ts:18".
 const drawByline = (m: CardMessage, about: Pick<CardThread, "status" | "place" | "number">) => {
   const number = about.number ?? null;
   const parts = [
