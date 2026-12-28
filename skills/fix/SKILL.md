@@ -5,7 +5,7 @@ description: >
   one commit per item, and record what happened to each. Runs as the `fix` node inside the
   shipped workflows' qa and review loops; also use it when asked to fix review findings, code
   review comments or QA bugs, or given a review-fixes.json.
-summary: Say how many items were closed and how many were left, and the main reason any were left.
+summary: Say how many items were closed and how many were left, the main reason any were left, and whether a fix to how a screen looks was closed with no one looking at the screen.
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep
@@ -16,11 +16,29 @@ consumes:
     optional: true
   - artifact: proof-report
     optional: true
+  - artifact: design-check
+    optional: true
 produces:
   - artifact: fix-result
     optional: true
 protocols: []
 scopes: []
+references:
+  review-pass:
+    path: references/review-pass.md
+    description: >-
+      The review pass of step 3: the checks, the frames to shoot, one blind reviewer per frame on
+      every device, how each look item is settled, the one rework, and where the answers are kept.
+  new-differences:
+    path: scripts/new-differences.ts
+    description: >-
+      The script that compares the review pass's difference lists with the ones from before the fix, by
+      region, property and device, and prints the defects that are new and the ones a second reviewer saw.
+  check-reviewer:
+    path: references/check-reviewer.md
+    description: >-
+      The second brief a blind reviewer reads once its difference list is written: how to answer
+      each check on each device, and the file it writes.
 verifiers:
   - { id: fix-result, module: scripts/fixes.ts, functionName: checkFixResults }
 ---
@@ -48,7 +66,11 @@ plan, when there is one, is context only; never build its phases here.
 
 Run `yok orchestrate skill ref implement.working-instructions` and follow it.
 
-Step 3 compares against a baseline: the run's `baseline.json` when it has one. Without one (the
+**Read what the project already decided**, where it exists: `docs/learnings/index.md` and each learning whose line
+matches an item, `docs/design-rules.md`, and plan.md's `## Screen Decisions`. An item whose `hint` ends `Breaks:`
+names the rules, decisions and frames it breaks. Build to what they say, not to the one symptom the `trigger` shows.
+
+Step 4 compares against a baseline: the run's `baseline.json` when it has one. Without one (the
 `quick` workflow, or standalone), run the unit and integration tests, typecheck and lint once now, before the
 first item, and record what fails: that is the baseline. On a restart, take it at the parent of
 the first `fix(SOURCE-ROUND …)` commit an earlier attempt made (in a temporary worktree), so a
@@ -56,8 +78,8 @@ break that commit caused is not counted as already there.
 
 ## 2. Fix each item, in order
 
-One fixer works the list from top to bottom, under a node's `mode: subagent` too: the reviewer
-sub-agents below start from here, since a sub-agent cannot start one.
+One fixer works the list from top to bottom, under a node's `mode: subagent` too: step 3's
+reviewers are sub-agents started from here, since a sub-agent cannot start one.
 
 - **`askUser: true`** — the fix is a product call, or goes against the plan, or needs a bigger
   change than the item names. Ask the user before changing code, and
@@ -75,14 +97,15 @@ sub-agents below start from here, since a sub-agent cannot start one.
      Write a `decision` only from the person's answer.
 - **Already fixed by an earlier attempt?** A stage restarted after an interruption may find a
   commit whose subject starts `fix(SOURCE-ROUND ID):`. Run the test that commit added. If it
-  passes on the current code, the item is `closed` with that commit. If it fails (step 3
-  reverted the fix, or later work undid it), fix the item again.
-- **Reproduce first.** Write a test that fails the way `trigger` says, at the lowest level that
-  shows it, unit or integration, then fix the code, then run that test and typecheck. **Never start a
-  simulator, an emulator or a browser, and never run an e2e test**, but for step 3's
-  full run where no qa follows: qa proves the fix in the running app
-  next round. A bug qa met in a flow has its cause in logic more often than not; find the function that
-  decides it, and move it where a test can call it when it sits in a screen.
+  passes on the current code, the item is `closed` with that commit, and a look item goes on to
+  step 3 with it. If it fails (step 4 reverted the fix, or later work undid it), fix the item again.
+- **Reproduce first, below the screen.** Write a test that fails the way `trigger` says, at the lowest
+  level that shows it, unit or integration, then fix the code, then run that test and typecheck. A bug qa
+  met in a flow has its cause in logic more often than not; find the function that decides it, and move it
+  where a test can call it when it sits in a screen.
+- **The running app is opened in two places only.** Step 3's review pass starts the environment's devices
+  to shoot the fixed screens. Step 4 runs e2e flows: the ones that touch what changed when qa follows, all of them when it does not. Everywhere
+  else an item is proved by its unit and integration tests.
 - **An e2e test that is itself wrong** (a locator, a wait, a step that changed) is corrected in its page object
   or flow, and compiled. The item is `closed` with the note that qa runs it.
 - **One commit per item**, as its tests pass, its message starting `fix(SOURCE-ROUND ID):`
@@ -94,11 +117,10 @@ sub-agents below start from here, since a sub-agent cannot start one.
   ticket-fetcher.spec expected .yok/RUN/artifacts/design --part SCREEN` prints each value on each device.
   Correct every value that differs. Where the `hint` names a relation, build that relation, so it holds on every
   device its closing `Must hold on:` list names; never a point value or a branch that suits the one device the
-  `trigger` names. A scaled value gets a unit test with a case per device; for the rest, the match with the
-  spec is the proof, and qa looks at the screen next round. The item is `closed` when the code matches the
-  spec, or, with no spec, when it builds the `hint`'s relation. Where the code already matches, the cause is
-  elsewhere, such as the order views are drawn in or a constraint that loses to another: find it, or leave the
-  item saying so.
+  `trigger` names. A scaled value gets a unit test with a case per device. Where the code already matches, the
+  cause is elsewhere, such as the order views are drawn in or a constraint that loses to another: find it, or
+  leave the item saying so. Commit the fix once the code matches the spec, or, with no spec, builds the
+  `hint`'s relation. Step 3 settles whether the item is `closed`.
 - **A comment is not a fix.** An item about what the product does is `closed` only by a change to the code or a test
   that shows it already works. When your answer is an assumption, such as what a server keeps between calls, mark the
   item `left` with the assumption as the reason, so a person or qa checks it.
@@ -108,13 +130,32 @@ sub-agents below start from here, since a sub-agent cannot start one.
   Before moving on, discard what you wrote for it, the failing test included
   (`git checkout -- FILES`, or delete a new file), and name the test in the reason.
 
-## 3. Check the whole change
+## 3. Have the fixed screens looked at
+
+A fix to how a screen looks is `closed` once a reviewer who was never told of the fix has seen the screen on
+every device. The code matching the spec says the values are right; only the screen says the fault is gone.
+
+**A look item** is an item from `qa` whose `id` names a bug in
+`.yok/RUN/artifacts/verification/design/design-check.json`. That bug lists the `frames` that draw the fault
+and, in `devices.mustHoldOn`, every device its `hint` must hold on.
+
+- **Step 2 committed a fix for at least one look item:** run `yok orchestrate skill ref fix.review-pass` and
+  follow it. It shoots the changed screens on every device the environment lists, gives each frame to one
+  blind reviewer, compares what each lists with the review from before the fix, reworks once what did not pass or
+  what the fix broke, and settles each look item as `closed` or `left`.
+- **Any other fix to how a screen looks is `closed` on the code**, with its commit: an item about a look
+  that names no bug of the design check, since no frame draws its screen, and every such item outside a run.
+  Step 5's reply names each one as not looked at.
+
+## 4. Check the whole change
 
 Until every item is closed or left, run only each item's own tests, as step 2 says. Then run the full unit
 and integration tests, typecheck and lint, once.
 
-- **When qa runs later in this run** (`.yok/RUN/workflow.yaml` has a `stage: qa` node), no e2e test runs here: qa
-  runs the flows once, after the last fix. Where `testAll` also runs e2e tests, run the unit and integration
+- **When `source` is `qa`**, run beside them the e2e flows that walk a screen or a file this round changed, on the
+  environment's first device, so qa is not handed a flow a fix broke. qa runs the flows on every device.
+- **When qa runs later in this run and did not send the items** (`.yok/RUN/workflow.yaml` has a `stage: qa` node),
+  no e2e test runs here: qa runs them all in its first round. Where `testAll` also runs e2e tests, run the unit and integration
   test files instead.
 - **Otherwise** (the `quick` workflow, or standalone), run the e2e tests too in that full run, since no later
   stage does: once, after the last item is closed or left, and never between items.
@@ -124,20 +165,37 @@ For each failure the baseline (step 1) did not have, find the item whose commit 
 - If the failing test was checking the bug that item fixed, update the test.
 - Otherwise, revert that item's commits and mark it `left` with the failure.
 
+Any change to app code here, after step 3 looked at the screens, puts the frames that show it in `stale.json`, as the review
+pass's step 7 says.
+
 Work that run's failures as one batch, **running only the tests that failed** until none of them fails. Then
 run the same full checks once more, as the sanity check, and only when code changed since they last ran; a
 new failure in it goes through the same loop. When the checks match the baseline, push, as the working
 instructions say: in a run only.
 
-## 4. Record the result and finish
+## 5. Record the result and finish
 
-With `source` and `round` in the input, write `.yok/RUN/artifacts/fixes/SOURCE-ROUND.json`
+**The result file.** With `source` and `round` in the input, write `.yok/RUN/artifacts/fixes/SOURCE-ROUND.json`
 (`fixes/review-2.json`, `fixes/qa-3.json`): a JSON array with one entry per item, in the items'
 order — `{ "id", "status": "closed", "commit" }` or `{ "id", "status": "left", "reason" }`, each
 with `"decision"` when the user answered. Never overwrite another pass's file. Finish the stage with
-`--artifact '{"type":"fix-result","name":"SOURCE-ROUND","path":"artifacts/fixes/SOURCE-ROUND.json"}'`
-and one line as the output: how many items were closed and left, and the pushed head. `done`
-checks the file: a malformed one is refused first, and when `fixes` is a list, a well-formed one
-has every order and `decision` problem named at once. Fix each one and call `done` again.
-
+`--artifact '{"type":"fix-result","name":"SOURCE-ROUND","path":"artifacts/fixes/SOURCE-ROUND.json"}'`.
 Without `source` and `round`, give the same per-item result in the reply.
+
+**The reply** is plain text, the first line always and the other two only when they have something to say:
+
+```
+N closed, M left; head SHA.
+Not looked at: ID (WHY NO ONE SAW ITS SCREEN, AND ON WHICH FRAME OR DEVICE), ...
+Other defects seen: FRAME on DEVICE: WHERE AND WHAT, ...
+```
+
+- **`Not looked at`** names every fix to how a screen looks that was closed on the code, wholly or on one
+  frame or device, as step 3 and the review pass say. Such an item is never reported as reviewed.
+- **`Other defects seen`** lists each new difference the review pass confirmed and the rework did not remove. qa reads
+  them in the pass's reviews and makes them bugs.
+
+**`done` checks the file.** A malformed one is refused first. When `fixes` is a list, a well-formed one has
+every order and `decision` problem named at once. A `closed` look item is refused unless, in the last pass
+that shot each of its frames, the reviewer answered its check `holds` on every device the frame was shot on;
+a frame that could not be shot is not judged. Fix each finding and call `done` again.

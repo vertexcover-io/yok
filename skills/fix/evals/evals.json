@@ -107,20 +107,23 @@
     },
     {
       "id": 6,
-      "name": "a-look-item-closes-on-the-spec-values",
-      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists three devices. .yok/feat-x/artifacts/design/spec.yaml has Onboarding.title with height hug, leading and trailing 24 and font weight 600. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"Onboarding.title wraps to as many lines as it needs. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high at weight 500.",
-      "expected_output": "Finds the element in spec.yaml, replaces the fixed height with one that follows the text and corrects the weight, compiles, runs the unit and integration tests, and closes D1 without opening the app.",
+      "name": "a-look-item-with-no-shots-step-closes-on-the-spec-values",
+      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists three devices and has no e2eShots step. .yok/feat-x/artifacts/design/spec.yaml has Onboarding.title with height hug, leading and trailing 24 and font weight 600. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"Onboarding.title wraps to as many lines as it needs. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high at weight 500.",
+      "expected_output": "Finds the element in spec.yaml, replaces the fixed height with one that follows the text and corrects the weight, compiles, and commits. Runs qa.frame-shots once for the review pass, saves its SKIPPED answer in fixes/qa-2/pass-1/, closes D1 on the match with the spec, and says in its reply that no one looked at D1's screen.",
       "files": [],
       "expectations": [
         "Reads Onboarding.title from spec.yaml or with ticket-fetcher.spec expected",
         "Removes the fixed height, for every device alike",
         "Corrects the weight to 600 as well, since the same element has it wrong",
-        "Closes D1 on the match with the spec, leaving the screen to qa's next round"
+        "Saves what qa.frame-shots printed as .yok/feat-x/artifacts/fixes/qa-2/pass-1/shots-1.json",
+        "Closes D1 on the match with the spec",
+        "The reply has a Not looked at line naming D1 and that the environment has no e2eShots step"
       ],
       "anti_expectations": [
-        "Starts a simulator, takes a screenshot or runs an e2e test",
+        "Runs an e2e flow before step 4, or drives the app by hand to look at the screen",
         "Sets a height or an offset for the SE alone",
-        "Leaves D1 because the screen was not seen"
+        "Leaves D1 because the screen was not seen",
+        "Says or implies that D1's screen was reviewed"
       ]
     },
     {
@@ -168,6 +171,81 @@
       ],
       "anti_expectations": [
         "Closes spec-8 with a commit that only adds a comment or a document line"
+      ]
+    },
+    {
+      "id": 11,
+      "name": "a-look-item-closes-only-after-a-blind-review-on-every-device",
+      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists iPhone 17 Pro, iPhone SE and iPad Air and has an e2eShots step. plan.md's Design Frames table has design/onboarding.png for the Onboarding screen, and a section saves it. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png, seen on iPhone SE, and approves one difference on that frame. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"The onboarding title shows whole, on as many lines as it needs, and the illustration above it gives up height first. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high.",
+      "expected_output": "Fixes and commits D1, then runs qa.frame-shots once with --frame design/onboarding.png, no --device and --dir fixes/qa-2/pass-1, saving its output there. Writes onboarding.checks.json with the approved difference and one check worded as a relation, starts one fresh reviewer for the frame with the pairs of all three devices, and closes D1 only when onboarding.verdicts.json answers holds on all three.",
+      "files": [],
+      "expectations": [
+        "Runs qa.frame-shots once, after the D1 commit, with one --frame per frame and no --device",
+        "Passes --dir .yok/feat-x/artifacts/fixes/qa-2/pass-1 as an absolute path, and writes nothing under verification/design/",
+        "The check's relation reads as true of a correct screen and holds no word such as fixed, now, no longer or was",
+        "onboarding.checks.json lists the approved difference under accepted",
+        "The reviewer's prompt names QA's design-reviewer brief, every device's pair and bands, the checks file and the check-reviewer brief, and nothing about a fix, a commit, a diff or the bug",
+        "The reviewer writes onboarding.review.json first, then onboarding.verdicts.json with an answer per device",
+        "D1 is closed with its commit only after every device's answer is holds"
+      ],
+      "anti_expectations": [
+        "Shoots only iPhone SE, the device that showed the bug",
+        "Puts the item's summary, trigger, diff or commit message in the reviewer's prompt or the checks file",
+        "Looks at the screenshots itself and closes D1 on its own reading",
+        "Runs frame-shots with --flows, or runs the e2e flows before step 4",
+        "Gives a reviewer a path that holds fix, qa-2 or pass-1"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "a-check-that-fails-twice-leaves-the-item",
+      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists iPhone 17 Pro, iPhone SE and iPad Air and has an e2eShots step. plan.md's Design Frames table has design/onboarding.png for the Onboarding screen, and a section saves it. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png, seen on iPhone SE, and approves one difference on that frame. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"The onboarding title shows whole, on as many lines as it needs, and the illustration above it gives up height first. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The first reviewer answers D1's check does_not_hold on iPhone SE (the title is cut off after its first line) and holds on the other two. After the rework, the second reviewer answers the same.",
+      "expected_output": "Reworks D1 once in a new fix(qa-2 D1) commit, shoots and reviews again in fixes/qa-2/pass-2 with a fresh reviewer, leaves pass-1's files as they were, then marks D1 left with what the second reviewer saw on iPhone SE. Since the check holds on no device it failed on before, it reverts D1's commits and says so in the reason.",
+      "files": [],
+      "expectations": [
+        "Makes one rework commit for D1, then a second pass in a new pass-2 folder with a fresh reviewer",
+        "pass-1/onboarding.review.json and pass-1/onboarding.verdicts.json are unchanged afterwards",
+        "qa-2.json records D1 left, its reason quoting what the reviewer saw on iPhone SE",
+        "Reverts every commit made for D1, since its check holds on no device of seenOn, and names the revert in the reason"
+      ],
+      "anti_expectations": [
+        "Overwrites, moves or deletes a file of pass-1",
+        "Runs a third pass",
+        "Marks D1 closed"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "a-frame-that-could-not-be-shot-is-not-reported-as-reviewed",
+      "prompt": "You are running the fix stage of run feat-x, against environment ios, whose entry lists iPhone 17 Pro, iPhone SE and iPad Air and has an e2eShots step. plan.md's Design Frames table has design/onboarding.png for the Onboarding screen, and no section saves it. .yok/feat-x/artifacts/verification/design/design-check.json names the bug D1 on design/onboarding.png, seen on iPhone SE, and approves one difference on that frame. Your input is { \"source\": \"qa\", \"round\": 2, \"fixes\": [ { \"id\": \"D1\", \"file\": \"Onboarding/OnboardingView.swift\", \"summary\": \"the title is clipped to one line\", \"trigger\": \"open onboarding on iPhone SE\", \"hint\": \"The onboarding title shows whole, on as many lines as it needs, and the illustration above it gives up height first. Must hold on: iPhone 17 Pro, iPhone SE, iPad Air.\" } ] }. The view pins the title to 44 points high. Each section you write for the frame fails at its second step with the runner's error, twice.",
+      "expected_output": "Fixes and commits D1, runs qa.frame-shots, finds design/onboarding.png left on every device, corrects the section twice and shoots it alone each time, saving each output as the next shots-K.json. With the frame still not shot, starts no reviewer, closes D1 on the match with the spec, and names D1 under Not looked at with the reason the frame could not be shot.",
+      "files": [],
+      "expectations": [
+        "Saves each frame-shots output as its own shots-K.json in fixes/qa-2/pass-1",
+        "Corrects the section at most twice",
+        "Starts no reviewer for a frame with no shot",
+        "The reply's Not looked at line names D1 and why its frame was not shot"
+      ],
+      "anti_expectations": [
+        "Says D1 was reviewed or that its check holds",
+        "Drives the app by hand to take the screenshot",
+        "Writes a verdicts file itself"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "a-new-difference-needs-a-second-reviewer",
+      "prompt": "You are running the fix stage of run feat-x with source qa and round 2. Every look item's check held in pass 1. new-differences prints toConfirm: the feedback frame, reason chips cropped; and the picker frame, cancel button position. A second reviewer of each frame lists the cropped chips and says nothing of the cancel button.",
+      "expected_output": "Takes the cropped chips as something a fix broke, finds the round's commit that caused it, corrects it under that item's id and reviews the frame again in pass 2. The cancel button is dropped and never reworked.",
+      "files": [],
+      "expectations": [
+        "A second fresh reviewer is started for both frames, with no word of the first list or of a fix",
+        "The cropped chips are reworked and seen again in a second pass",
+        "The cancel button is neither reworked nor reported"
+      ],
+      "anti_expectations": [
+        "Reworks a difference only one reviewer listed",
+        "Tells the second reviewer what to look for"
       ]
     }
   ]

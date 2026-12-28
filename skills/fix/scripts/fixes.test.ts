@@ -30,6 +30,50 @@ const roundResult = (fixes: JsonValue[], items: readonly object[]) => {
 
 const fixResult = (name: string, path: string): ArtifactRef => ({ type: "fix-result", name, path });
 
+// A qa-2 fix node whose run has a design check naming the bug D1 on design/home.png, and one folder
+// per review pass: what frame-shots printed, and the reviewer's answers to the frame's checks.
+type Pass = Readonly<{ shots?: object; verdicts?: object }>;
+const lookRound = (items: readonly object[], passes: readonly Pass[]) => {
+  const artifacts = join(mkdtempSync(join(tmpdir(), "fixes-look-")), "artifacts");
+  const designDir = join(artifacts, "verification", "design");
+  mkdirSync(designDir, { recursive: true });
+  mkdirSync(join(artifacts, "fixes"));
+  const bug = { id: "D1", frames: ["design/home.png"] };
+  writeFileSync(join(designDir, "design-check.json"), JSON.stringify({ round: 1, bugs: [bug] }));
+  passes.forEach(({ shots, verdicts }, index) => {
+    const passDir = join(artifacts, "fixes", "qa-2", `pass-${index + 1}`);
+    mkdirSync(passDir, { recursive: true });
+    if (shots) writeFileSync(join(passDir, "shots-1.json"), JSON.stringify(shots));
+    if (verdicts) writeFileSync(join(passDir, "home.verdicts.json"), JSON.stringify(verdicts));
+  });
+  const path = join(artifacts, "fixes", "qa-2.json");
+  writeFileSync(path, JSON.stringify(items));
+  return check([fixResult("qa-2", path)], { fixes: "bugs.json", source: "qa", round: 2 });
+};
+
+const shotOn = (...devices: string[]) => ({
+  status: "SHOT",
+  shots: devices.map((device) => ({ frame: "design/home.png", device })),
+  left: [],
+  failed: [],
+});
+const notShot = {
+  status: "SHOT",
+  shots: [],
+  left: [{ frame: "design/home.png", device: "iPhone SE", why: "no e2e test saves home.png" }],
+  failed: [],
+};
+const answered = (answers: Readonly<Record<string, string>>) => ({
+  checks: [
+    {
+      id: "D1",
+      devices: Object.entries(answers).map(([device, answer]) => ({ device, answer, saw: "s" })),
+    },
+  ],
+});
+const lookClosed = { id: "D1", status: "closed", commit: "abc1234" };
+const holdsOnBoth = answered({ "iPhone SE": "holds", "iPad Air": "holds" });
+
 const closed = { id: "a", status: "closed", commit: "abc1234" };
 const left = { id: "b", status: "left", reason: "grew past small", decision: "leave it" };
 
@@ -141,4 +185,98 @@ describe("checkFixResults", () => {
 
     expect(result.findings).toEqual([{ message: expect.stringMatching(msg), path }]);
   });
+
+  test("a closed look item whose check holds on every device its frame was shot on passes", async () => {
+    const pass = { shots: shotOn("iPhone SE", "iPad Air"), verdicts: holdsOnBoth };
+
+    expect(await lookRound([lookClosed], [pass])).toEqual({ pass: true, findings: [] });
+  });
+
+  test.each([
+    ["does_not_hold", "iPhone SE: does_not_hold"],
+    ["cannot_tell", "iPhone SE: cannot_tell"],
+  ])("a closed look item whose check is %s on one device fails naming it", async (answer, seen) => {
+    const verdicts = answered({ "iPhone SE": answer, "iPad Air": "holds" });
+    const result = await lookRound(
+      [lookClosed],
+      [{ shots: shotOn("iPhone SE", "iPad Air"), verdicts }],
+    );
+
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      expect.stringContaining(
+        `D1 is closed, but its check does not hold on design/home.png (${seen})`,
+      ),
+    ]);
+  });
+
+  test("a closed look item answered without a device its frame was shot on fails naming it", async () => {
+    const pass = {
+      shots: shotOn("iPhone SE", "iPad Air"),
+      verdicts: answered({ "iPad Air": "holds" }),
+    };
+    const result = await lookRound([lookClosed], [pass]);
+
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      expect.stringContaining("(iPhone SE: no answer)"),
+    ]);
+  });
+
+  test("a closed look item whose frame was shot and never reviewed fails", async () => {
+    const result = await lookRound([lookClosed], [{ shots: shotOn("iPhone SE") }]);
+
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      expect.stringContaining(
+        "D1 is closed, but no reviewer answered its check on design/home.png",
+      ),
+    ]);
+  });
+
+  test("a closed look item in a round that shot nothing fails", async () => {
+    const result = await lookRound([lookClosed], []);
+
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      expect.stringContaining("D1 is closed, but design/home.png was never shot"),
+    ]);
+  });
+
+  test("the last pass that shot the frame decides: a check that holds after rework passes", async () => {
+    const first = {
+      shots: shotOn("iPhone SE"),
+      verdicts: answered({ "iPhone SE": "does_not_hold" }),
+    };
+    const second = { shots: shotOn("iPhone SE"), verdicts: answered({ "iPhone SE": "holds" }) };
+
+    expect(await lookRound([lookClosed], [first, second])).toEqual({ pass: true, findings: [] });
+  });
+
+  test("a frame shot again in the second pass is not closed on the first pass's answer", async () => {
+    const first = { shots: shotOn("iPhone SE"), verdicts: answered({ "iPhone SE": "holds" }) };
+    const result = await lookRound([lookClosed], [first, { shots: shotOn("iPhone SE") }]);
+
+    expect(result.pass).toBe(false);
+  });
+
+  test.each([
+    ["could not be shot on any device", notShot],
+    ["is in an environment with no e2eShots step", { status: "SKIPPED", reason: "no e2eShots" }],
+  ])("a closed look item whose frame %s passes with no review", async (_, shots) => {
+    expect(await lookRound([lookClosed], [{ shots }])).toEqual({ pass: true, findings: [] });
+  });
+
+  test("a left look item and a closed item the design check does not name need no review", async () => {
+    const items = [{ id: "D1", status: "left", reason: "the title is still cut off" }, closed];
+
+    expect(await lookRound(items, [])).toEqual({ pass: true, findings: [] });
+  });
+});
+
+test("a check that failed in the pass that last shot the frame still counts when a later pass could not shoot it", async () => {
+  const failed = {
+    shots: shotOn("iPhone SE"),
+    verdicts: answered({ "iPhone SE": "does_not_hold" }),
+  };
+  const result = await lookRound([lookClosed], [failed, { shots: notShot }]);
+
+  expect(result.pass).toBe(false);
+  expect(result.findings[0]?.message).toContain("iPhone SE: does_not_hold");
 });
