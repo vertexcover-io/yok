@@ -811,6 +811,86 @@ describe("sessions tab in a browser", () => {
     30000,
   );
 
+  test("what a subagent reported stands in the main log where it came back, on its card when the agent waited for it, and at the end of its own log, with tool calls hidden", async () => {
+    const report = [
+      "**Built** the setting.",
+      ...Array.from({ length: 30 }, (_, i) => `- point ${i}`),
+    ].join("\n");
+    const callOf = (
+      id: string,
+      over: Partial<EntryInput>,
+      name: string,
+      input: Readonly<Record<string, string>>,
+    ) =>
+      entry(id, {
+        msgType: "toolCall",
+        content: null,
+        details: { callId: `c-${id}`, name, input },
+        ...over,
+      });
+    const launch = (id: string) => callOf(id, {}, "Agent", { prompt: `Do ${id}` });
+    const handBack = (agentId: string, message: string) =>
+      callOf(`hand-${agentId}`, { agentId }, "SubagentHandback", { message });
+    const harness = (id: string, subType: string, value: string): EntryInput =>
+      entry(id, { role: "harness", subType, content: { type: "text", value } });
+    const stored = (agentId: string, launchId: string, description: string) => ({
+      agentId,
+      agentType: "general-purpose",
+      description,
+      spawnToolUseId: `c-${launchId}`,
+    });
+    const note = "<tool-use-id>c-go1</tool-use-id>\n<status>completed</status>";
+    const env = await start((sessions) =>
+      logged(
+        sessions,
+        SECOND,
+        [
+          launch("go1"),
+          launch("go2"),
+          { ...say("a1-said", "agent", "Working"), agentId: "a1" },
+          handBack("a1", report),
+          handBack("a2", "Waited **answer**"),
+          harness(
+            "peer1",
+            "peer",
+            `Another Claude session sent a message:\n<agent-message from="a1">\n[Subagent hand-back] The report follows:\n  ${report}`,
+          ),
+          harness(
+            "done1",
+            "taskNotification",
+            `<task-notification>\n${note}\n<summary>Agent "Build it" finished</summary>`,
+          ),
+          say("after", "agent", "Thanks"),
+        ],
+        { subagents: [stored("a1", "go1", "Build it"), stored("a2", "go2", "Look it up")] },
+      ),
+    );
+    await openTab(env);
+    const row = page.locator(".ses-rec.report");
+    await row.waitFor();
+    expect(await row.count()).toBe(1);
+    expect(await row.locator(".ses-actor").innerText()).toContain("Build it");
+    expect(await row.locator("strong").innerText()).toBe("Built");
+    // it stands in for the framed copy and the notice that the agent finished
+    expect(await text("#sesPanel")).not.toContain("Subagent report");
+    expect(await text("#sesPanel")).not.toContain("Background task finished");
+    const height = () => row.evaluate((node) => node.clientHeight);
+    const folded = await height();
+    await row.getByRole("button", { name: "Show full report" }).click();
+    expect(await height()).toBeGreaterThan(folded * 2);
+
+    const cards = page.locator(".ses-annex");
+    expect(await cards.nth(0).innerText()).not.toContain("Built the setting.");
+    await cards.nth(0).getByRole("button", { name: "Go to report" }).click();
+    expect(await cards.nth(1).locator(".ses-report strong").innerText()).toBe("answer");
+
+    await row.getByRole("button", { name: "View logs" }).click();
+    await until("document.querySelector('.ses-h1').innerText.includes('Build it')");
+    const last = page.locator("#sesPanel .ses-rec").last();
+    expect(await last.innerText()).toContain("Reported to Session 1");
+    expect(await last.innerText()).toContain("point 29");
+  }, 30000);
+
   test("SC21: a log keeps its search, tab and scroll; nothing matching says so; a log shows whole, and one past 1,000 rows opens on its last 1,000 with the rest a press away; a message is searched past 12,000 characters", async () => {
     const env = await start(async (sessions) => {
       await standard(sessions);

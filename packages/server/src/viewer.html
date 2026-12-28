@@ -399,7 +399,8 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 /* who a record comes from reads at a glance: the person's words are tinted, the agent's carry its
    colour, yok's are green, and what neither said stands back */
 .ses-rec { min-width: 0; padding: 12px 18px 13px 15px; border-left: 3px solid var(--rec, transparent); }
-.ses-rec.agent { --rec: var(--lane); }
+.ses-rec:is(.agent, .report) { --rec: var(--lane); }
+.ses-rec.report { background: color-mix(in srgb, var(--lane) 9%, var(--bg)); }
 .ses-rec.person { --rec: var(--info); background: var(--info-soft); }
 .ses-rec.yok { --rec: var(--ok); }
 .ses-rec:is(.tool, .aside) { padding-top: 5px; padding-bottom: 5px; }
@@ -471,7 +472,13 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-adesc { margin: 1px 0 0; font-size: 14px; color: var(--muted); }
 .ses-anums { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; color: var(--muted); }
 .ses-annex .ses-task { padding: 8px 12px 0; }
-.ses-annex-actions { padding: 8px 12px 12px; }
+.ses-report { position: relative; max-height: 190px; overflow: hidden; }
+.ses-report.open { max-height: none; }
+/* the cut end fades, so it reads as more to come */
+.ses-report:not(.open, .fits) { mask-image: linear-gradient(#000 60%, transparent); }
+.ses-whole { margin: 6px 0 8px; }
+.ses-rec.report > .ses-abtn { display: block; }
+.ses-annex-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px 12px; }
 .ses-abtn { min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 2px; background: transparent; font-size: 14px; font-weight: 500; }
 :is(.ses-abtn, .ses-open-sub):hover { border-color: var(--fg); }
 .ses-alink { padding: 0; border: 0; background: none; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
@@ -3005,6 +3012,16 @@ function applySessions(body) {
     return null;
   }
 
+  // What Claude Code tells an agent about a subagent of its: that its report is here (from), or that
+  // it ended (ended: the call that started it).
+  const readDelivery = (entry, text) => {
+    if (entry.subType === "peer" && text.includes("[Subagent hand-back]")) {
+      return { from: /<agent-message from="([^"]+)"/.exec(text)?.[1] };
+    }
+    const isDone = entry.subType === "taskNotification" && text.includes("<status>completed</status>");
+    return isDone ? { ended: /<tool-use-id>([^<]+)/.exec(text)?.[1] } : {};
+  };
+
   // A user line is often context the agent was handed, not something the person typed.
   const userItem = (base, entry, text) => {
     const t = text.trim();
@@ -3013,7 +3030,7 @@ function applySessions(body) {
     if (entry.subType === "agentPrompt") return { ...base, kind: "user", text };
     if (t.startsWith("Stop hook feedback:")) return { ...base, kind: "hook", text: clip(text) };
     const label = contextFold(entry, text);
-    if (label !== null) return fold(base, label, text);
+    if (label !== null) return { ...fold(base, label, text), ...readDelivery(entry, t) };
     if (entry.details?.promptSource === "queued") return { ...base, kind: "queued", text: clip(text) };
     if (entry.subType) return { ...base, kind: "meta", tag: /^<([a-z-]+)/.exec(t)?.[1] ?? "context", text: clip(text) };
     // yok types its own prompts into the session, and its hooks speak as the program does
@@ -3088,6 +3105,9 @@ function applySessions(body) {
       case "message":
         return messageItem(base, entry, usage);
       case "toolCall":
+        if (entry.details?.name === "SubagentHandback" && entry.html !== undefined) {
+          return { ...base, kind: "handback", text: entry.details.input.message };
+        }
         return toolItem(base, entry, calls.get(entry.id), usage);
       case "hookCall":
         if (entry.details?.phase === "context") {
@@ -3158,10 +3178,34 @@ function applySessions(body) {
     };
     const subs = detail.subagents.map((s, i) => ({
       ...trackOf(byAgent.get(s.agentId) ?? [], calls, responsesOf.get(s.agentId) ?? []),
-      key: `${key}/${s.agentId}`, sessionKey: key, sessionName, isSub: true, lane: LANES[i % LANES.length], status: "ended",
+      key: `${key}/${s.agentId}`, agentId: s.agentId, sessionKey: key, sessionName, isSub: true, lane: LANES[i % LANES.length], status: "ended",
       name: s.description ?? s.agentId, kind: s.agentType ?? "subagent", agent: main.agent, toolUseId: s.spawnToolUseId,
     }));
-    return [main, ...subs];
+    return placeReports([main, ...subs]);
+  };
+
+  // Puts each subagent's report in the log of the agent it went back to, where it arrived: the
+  // nth delivery from a subagent is its nth report. The row stands in for the framed copy Claude Code
+  // sends and for the notice that the subagent finished. arrived: whether any row shows them; the
+  // report of a subagent that was waited for comes back with its call, so its card shows it.
+  const placeReports = (tracks) => {
+    const byAgent = new Map(tracks.filter((a) => a.isSub).map((a) => [a.agentId, { key: a.key, toolUseId: a.toolUseId, reports: a.items.filter((it) => it.kind === "handback") }]));
+    const taken = new Map();
+    const place = (it) => {
+      const sub = byAgent.get(it.from);
+      const nth = taken.get(it.from) ?? 0;
+      const report = sub?.reports[nth];
+      if (report === undefined) return it;
+      taken.set(it.from, nth + 1);
+      return { key: it.key, ts: it.ts, kind: "report", sub: sub.key, text: report.text, html: report.html };
+    };
+    const placed = tracks.map((a) => ({ ...a, items: a.items.map(place) }));
+    const arrived = new Set([...byAgent].filter(([id]) => taken.has(id)).map(([, sub]) => sub.toolUseId));
+    return placed.map((a) => ({
+      ...a,
+      items: a.items.filter((it) => !arrived.has(it.ended)),
+      arrived: arrived.has(a.toolUseId),
+    }));
   };
 
   const TOOLS_KEY = "yok-viewer:session-tools";
@@ -3322,15 +3366,31 @@ function applySessions(body) {
     </details>`;
   };
 
+  // The reports the reader opened, by the key of the row they stand in.
+  const openReports = new Set();
+  // A long report shows its start; renderPanel takes the button away from one that fits.
+  const reportBody = (it) => {
+    const isOpen = openReports.has(it.key);
+    return `<div class="ses-report ${isOpen ? "open" : ""}">${body(it)}</div>
+      <button class="ses-alink ses-whole" type="button" data-whole="${esc(it.key)}">${isOpen ? "Show less" : "Show full report"}</button>`;
+  };
+  const reportRow = (it) => {
+    const sub = subOf(it.sub);
+    return actor(esc(sub.name), "<span>reported back</span>", it.ts) + reportBody(it) +
+      `<button class="ses-abtn" type="button" data-key="${esc(sub.key)}">View logs →</button>`;
+  };
+
   // The card for a call that started a subagent: the way into that subagent's log.
   const annex = (it) => {
     const sub = subOf(byToolUse().get(it.id));
     if (!sub) return toolBlock(it);
+    const report = sub.items.findLast((item) => item.kind === "handback");
     return `<div class="ses-annex" style="--lane:${sub.lane}">
       <div class="ses-annex-head"><p class="ses-aname"><span class="ses-sw" style="display:inline-block;margin-right:8px"></span>${esc(sub.name)}</p><p class="ses-adesc">subagent · ${esc(sub.kind)} · ${esc(sub.models.map(shortModel).join(", "))}</p>
         <p class="ses-anums"><span>${sub.items.length} msg</span><span>${tools(sub).length} tools</span><span>${dur(spanOf(sub))}</span><span>${num(inTok(sub.tokens) + sub.tokens.output)} tok</span><span class="ses-st ${it.status}">${it.status === "success" ? "finished" : it.status}</span></p></div>
       <div class="ses-task">${pill("Task it was given", it.input?.prompt ?? "")}</div>
-      <div class="ses-annex-actions"><button class="ses-abtn" data-key="${esc(sub.key)}">View logs →</button></div>
+      ${report === undefined || sub.arrived ? "" : `<div class="ses-task">${reportBody(report)}</div>`}
+      <div class="ses-annex-actions">${sub.arrived ? `<button class="ses-abtn" type="button" data-report="${esc(sub.key)}">Go to report ↓</button>` : ""}<button class="ses-abtn" type="button" data-key="${esc(sub.key)}">View logs →</button></div>
     </div>`;
   };
 
@@ -3431,6 +3491,10 @@ function applySessions(body) {
         return actor("Person", `<span>typed while the agent was busy</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
       case "assistant":
         return marker(a, it) ?? actor("Agent", "", it.ts, describeCall(a, it)) + body(it);
+      case "handback":
+        return actor("Agent", `<span>Reported to ${esc(a.sessionName)}</span>`, it.ts) + body(it);
+      case "report":
+        return reportRow(it);
       case "thinking":
         return pill("Thinking", it.text, it.ts);
       case "tool":
@@ -3452,7 +3516,7 @@ function applySessions(body) {
   };
 
   // Whose words a record is: the class its colour comes from.
-  const WHO = { user: "person", command: "person", queued: "person", yok: "yok", assistant: "agent", tool: "tool" };
+  const WHO = { user: "person", command: "person", queued: "person", yok: "yok", assistant: "agent", handback: "agent", report: "report", tool: "tool" };
   const whoOf = (a, it) => {
     if (it.kind === "user" && !a.isSub && it.who === "yok") return "yok";
     if (it.kind === "tool" && isQuestion(it)) return "agent";
@@ -3508,7 +3572,7 @@ function applySessions(body) {
         .map((it) =>
           it.kind === "compaction"
             ? `<div class="ses-divider">Context compacted</div>`
-            : `<div class="ses-rec ${whoOf(a, it)}" id="ses-${esc(it.key)}">${record(a, it)}</div>`,
+            : `<div class="ses-rec ${whoOf(a, it)}" id="ses-${esc(it.key)}"${it.kind === "report" ? ` style="--lane:${subOf(it.sub).lane}" data-from="${esc(it.sub)}"` : ""}>${record(a, it)}</div>`,
         )
         .join("") || `<div class="ses-empty">Nothing matches.</div>`
     }</div>`;
@@ -3520,6 +3584,11 @@ function applySessions(body) {
       pane().scrollTop = pane().scrollHeight - under;
       $("#sesMore")?.focus({ preventScroll: true });
     };
+    for (const report of $("#sesPanel").querySelectorAll(".ses-report:not(.open)")) {
+      const fits = report.scrollHeight <= report.clientHeight + 1;
+      report.classList.toggle("fits", fits);
+      report.nextElementSibling.hidden = fits;
+    }
     for (const details of $("#sesPanel").querySelectorAll(".ses-rec details")) {
       if (openBlocks.has(blockKey(details))) details.open = true;
     }
@@ -3629,6 +3698,16 @@ function applySessions(body) {
     true,
   );
   pane().addEventListener("click", (e) => {
+    const whole = e.target.closest("[data-whole]");
+    if (whole) {
+      const isOpen = !openReports.delete(whole.dataset.whole);
+      if (isOpen) openReports.add(whole.dataset.whole);
+      whole.previousElementSibling.classList.toggle("open", isOpen);
+      whole.textContent = isOpen ? "Show less" : "Show full report";
+      return;
+    }
+    const from = e.target.closest("[data-report]")?.dataset.report;
+    if (from) return $("#sesPanel").querySelector(`[data-from="${CSS.escape(from)}"]`)?.scrollIntoView({ block: "center" });
     const key = e.target.closest("[data-key]")?.dataset.key;
     if (key) return go(key);
     const tab = e.target.closest("[data-tab]")?.dataset.tab;
