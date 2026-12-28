@@ -1497,6 +1497,7 @@ describe("posting on the PR tab in a browser", () => {
       { ...posting, ...LIVE, id: "quiet", name: "quiet", policies },
       { alpha: alpha.clone },
       [["alpha", PR_URL]],
+      { files: ["artifacts/design.md"] },
     );
     const { id: designRow } = await storage.artifacts.ensureForPath("quiet", "artifacts/design.md");
     await storage.comments.add(
@@ -2007,7 +2008,9 @@ describe("posting on the PR tab in a browser", () => {
       tiers: null,
       createdAt: "2026-01-01T00:00:00.000Z",
     };
-    await seedPullRequestRun(storage, run, { alpha: alpha.clone }, [["alpha", PR_URL]]);
+    await seedPullRequestRun(storage, run, { alpha: alpha.clone }, [["alpha", PR_URL]], {
+      files: ["artifacts/design.md"],
+    });
     await storage.users.importUser("u2", {
       name: "Bo",
       email: "",

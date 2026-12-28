@@ -155,13 +155,15 @@ export type ArtifactRow = Readonly<{
   nodeRunId: string | null;
   type: string | null;
   name: string | null;
-  // a file, relative to the run folder
+  // a file, relative to the run folder; on a row of type files, a pattern such as artifacts/phases/*
   path: string | null;
   // or a link, such as a pull request
   url: string | null;
   // a pull request's repo, then whatever an artifact.updated event put there; null on other rows
   // until one names them; the reader checks its shape
   metadata: unknown;
+  // the run page folds the file away
+  internal: boolean;
   createdAt: string;
 }>;
 

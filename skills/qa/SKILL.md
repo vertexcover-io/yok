@@ -32,6 +32,13 @@ produces:
     optional: true
   - artifact: design-check
     optional: true
+    internal: true
+  - files: verification/screenshots/*
+    name: Screenshots
+    internal: true
+  - files: verification/*.mp4
+    name: Videos
+    internal: true
 protocols: []
 scopes: []
 requires:

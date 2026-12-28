@@ -1,5 +1,5 @@
-import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { isAbsolute, join, posix, relative } from "node:path";
 import type { ArtifactRef, FileArtifact, JsonValue, NodeRun, Result } from "@yok/sdk";
 import { findNewestArtifacts } from "@yok/sdk/internal";
 import * as z from "zod";
@@ -221,6 +221,47 @@ export const findDefaultIssues = async (
           }),
         );
   return [...artifactIssues, ...schemaIssues];
+};
+
+// The files a pattern such as artifacts/phases/* names now, in number order: phase-2 before phase-10.
+export const listMatchingFiles = async (
+  runDir: string,
+  pattern: string,
+): Promise<readonly string[]> => {
+  const folder = posix.dirname(pattern);
+  const names = new Bun.Glob(posix.basename(pattern));
+  const entries = await readdir(join(runDir, folder), { withFileTypes: true }).catch(() => []);
+  return entries
+    .filter((entry) => entry.isFile() && names.match(entry.name))
+    .map((entry) => posix.join(folder, entry.name))
+    .toSorted((a, b) => a.localeCompare(b, "en", { numeric: true }));
+};
+
+// What a finished node's artifacts are saved as: a file its stage calls internal, or does not name,
+// is marked so, and each group of files the stage names is added once it holds a file. A node whose
+// stage names nothing keeps every file unmarked.
+export const markArtifacts = async (
+  runDir: string,
+  stage: PlanStage | undefined,
+  artifacts: readonly ArtifactRef[],
+): Promise<readonly ArtifactRef[]> => {
+  if (stage === undefined || stage.produces.length + stage.producedFiles.length === 0) {
+    return artifacts;
+  }
+  const isMain = ({ type }: ArtifactRef): boolean =>
+    stage.produces.some((produced) => produced.artifact === type && !produced.internal);
+  const marked = artifacts.map((artifact) =>
+    "path" in artifact && !isMain(artifact) ? { ...artifact, internal: true as const } : artifact,
+  );
+  const groups = await Promise.all(
+    stage.producedFiles.map(async ({ files, name, internal }) => {
+      const pattern = `artifacts/${files}`;
+      if ((await listMatchingFiles(runDir, pattern)).length === 0) return [];
+      const group = { type: "files" as const, name, files: pattern };
+      return [internal ? { ...group, internal: true as const } : group];
+    }),
+  );
+  return [...marked, ...groups.flat()];
 };
 
 // The artifacts a stage consumes that a completed node listed; when several did, the latest wins.

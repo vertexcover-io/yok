@@ -19,6 +19,7 @@ consumes:
 produces:
   - artifact: fix-result
     optional: true
+    internal: true
 protocols: []
 scopes: []
 verifiers:

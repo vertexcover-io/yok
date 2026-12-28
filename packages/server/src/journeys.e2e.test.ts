@@ -1593,7 +1593,7 @@ describe("a run's page", () => {
   };
 
   // A run on two repositories, each in its own worktree, with nothing changed yet.
-  const addTwoRepoRun = async (app: TestApp) => {
+  const addTwoRepoRun = async (app: TestApp, files: Readonly<Record<string, string>> = {}) => {
     const cwd = await addTestProject(app, "shop");
     const [api, web] = [addWorktree("checkout-api"), addWorktree("checkout-web")];
     const run = await addTestRun(app, {
@@ -1601,6 +1601,7 @@ describe("a run's page", () => {
       project: "shop",
       cwd,
       live: true,
+      files,
       state: {
         workspace: {
           type: "multi",
@@ -1818,9 +1819,7 @@ describe("a run's page", () => {
     "each tab lists the comments on what it shows and asks about that: the run, a file or the words picked in it, and a repository before it has a pull request; the rest are one press away, and lead back to their place",
     async () => {
       const app = await start();
-      const { run } = await addTwoRepoRun(app);
-      const plan = join(runDirOf(run.cwd, "gift-cards"), "artifacts", "plan.md");
-      writeTree(join(plan, ".."), { "plan.md": DESIGN });
+      const { run } = await addTwoRepoRun(app, { "artifacts/plan.md": DESIGN });
       await page.setViewportSize({ width: 1400, height: 900 });
       await runPage.open(app.origin, run.id);
       const cards = () => page.locator("#threadsPanel .card").count();

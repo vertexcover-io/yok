@@ -16,7 +16,11 @@ consumes:
     optional: true
 produces:
   - artifact: plan
+    internal: true
   - artifact: plan-page
+  - files: phases/*
+    name: Phases
+    internal: true
 protocols: []
 scopes: []
 verifiers:

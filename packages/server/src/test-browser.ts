@@ -195,7 +195,8 @@ export const storeRun = async (
   storage: IStorage,
   run: WorkflowRun,
   state?: State,
+  files: readonly string[] = [],
 ): Promise<void> => {
   await storage.runs.removeRun(run.id);
-  await seedRun(storage, run, state);
+  await seedRun(storage, run, state, files);
 };

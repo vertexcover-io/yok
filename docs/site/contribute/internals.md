@@ -42,7 +42,7 @@ variables:
 ```
 
 - `outputs.schema` names a key in the `schemas` object the `module` file exports. `done` parses the output with it.
-- `produces` and `consumes` are artifact names. A required produced artifact must be passed to `done`. A consumed one must exist before `next` will start the stage.
+- `produces` and `consumes` are artifact names. A required produced artifact must be passed to `done`. A consumed one must exist before `next` will start the stage. `done` saves `internal` with each file, and a `files` entry as one `artifacts` row of type `files` whose path is the pattern; the run page lists its files from that table, never by searching the folder.
 - `references` are files the agent loads on demand with `yok orchestrate skill ref STAGE.REF`, never by path, so a project's extension applies. A reference that is a script runs with `yok orchestrate skill run STAGE.REF ARGS`.
 - `verifiers` run inside `done`. Each is a function (`module` + `functionName`) or a script (`runtime` + `script`) and must return `{ pass, findings }`.
 - `variables` are named values the workflow's node can set, handed to the skill with the card.

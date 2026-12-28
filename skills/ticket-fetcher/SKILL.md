@@ -19,10 +19,13 @@ outputs:
 produces:
   - artifact: ticket
     optional: true
+    internal: true
   - artifact: design-refs
     optional: true
+    internal: true
   - artifact: design-spec
     optional: true
+    internal: true
 protocols: []
 scopes: []
 verifiers:

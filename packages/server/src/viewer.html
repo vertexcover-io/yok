@@ -159,7 +159,7 @@ html { scroll-padding-top: var(--bar-h); }
 .term-host { flex: 1; min-height: 0; padding: 14px 16px 16px; box-sizing: content-box; background: #1b1b1b; }
 
 /* artifacts: the files on the left, the open one on the right */
-.artifacts-pane { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; }
+.artifacts-pane { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 20px; align-items: start; }
 .files { display: flex; flex-direction: column; max-height: var(--pane-h); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
 .files h2 { padding: 12px 14px; border-bottom: 1px solid var(--line); font-family: var(--ui); font-size: 16px; font-weight: 500; line-height: 1.45; }
 .file-list { list-style: none; margin: 0; padding: 0; }
@@ -173,16 +173,30 @@ html { scroll-padding-top: var(--bar-h); }
 .outline-btn[aria-current="true"] { border-left-color: var(--fg); color: var(--fg); }
 .stage, .folder, .side-label { padding: 9px 14px 2px; font-size: 14px; color: var(--muted); }
 .folder { font-family: var(--mono); font-size: 13px; }
-/* each folder's files sit one step right of its name, however deep */
-#fileList .folder + .file-list { margin-left: 12px; }
 .file-btn { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--muted); font-family: var(--mono); font-size: 13px; text-align: left; }
 .file-btn:hover { color: var(--fg); }
 .file-btn[aria-current="true"] { border-left-color: var(--fg); background: var(--panel); color: var(--fg); }
 .file-btn .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#fileList .name { display: flex; flex-direction: column; }
+.file-btn :is(b, code) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-btn b { color: var(--fg); font-family: var(--ui); font-size: 15px; font-weight: 500; }
+.file-btn code { font-family: var(--mono); font-size: 12px; }
+/* how many comments on the file still wait for an answer */
+.open-mark { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-family: var(--ui); font-size: 13px; }
+.open-mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.list-fold { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; background: transparent; color: var(--muted); font-size: 14px; text-align: left; }
+.list-fold:hover { color: var(--fg); }
+.list-fold::before { content: "▸"; color: var(--faint); }
+.list-fold[aria-expanded="true"]::before { content: "▾"; }
+.list-fold span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.internal { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--line); }
+.internal > .list-fold { min-height: 40px; font-size: 15px; }
+.internal .file-btn { padding-block: 5px; }
+.internal .file-btn b { color: inherit; font-size: 14px; font-weight: 400; }
+.fold-files { margin-left: 12px; }
 .file-btn[aria-expanded]::after { content: "▸"; color: var(--faint); }
 .file-btn[aria-expanded="true"]::after { content: "▾"; }
 .file-btn[aria-expanded="false"]:not(:hover, :focus-visible)::after { content: none; }
-.file-btn .dir { color: var(--faint); }
 .count { font-family: var(--ui); font-size: 14px; font-weight: 400; color: var(--muted); }
 .divider { border-top: 1px solid var(--line); margin: 10px 14px 4px; }
 .side-empty { padding: 10px 14px; color: var(--muted); }
@@ -648,7 +662,7 @@ button.folder:hover { color: var(--fg); }
 /* The fixed columns leave the document too little room here, so its files move above it. */
 @media (max-width: 1100px) {
   .artifacts-pane { grid-template-columns: minmax(0, 1fr); }
-  .files { max-height: 320px; }
+  .files { max-height: 440px; }
 }
 /* No room for a panel beside the tab: everything stacks, and the page is what scrolls. */
 @media (max-width: 860px) {
@@ -668,7 +682,8 @@ button.folder:hover { color: var(--fg); }
   .mini { right: -16px; left: -16px; gap: 12px; padding: 0 16px; }
   .mini :is(.took, .link) { display: none; }
   .run-facts { grid-template-columns: 104px minmax(0, 1fr); }
-  .file-list#fileList, .ses-rail { max-height: 260px; overflow: auto; }
+  .file-list#fileList { max-height: 380px; overflow: auto; }
+  .ses-rail { max-height: 260px; overflow: auto; }
   /* a call is two lines: when, what and how it went, then the words */
   .ses-calls tr:has(th) { display: none; }
   .ses-calls tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 2px 12px; padding: 9px 16px; border-bottom: 1px solid var(--line); }
@@ -962,22 +977,39 @@ const forFile = (path) => [...comments, ...drafts].filter((c) => c.file === path
 const findTeam = (id) => teams.find(({ threads }) => threads.some((thread) => thread.id === id));
 const tabFor = (c) => (c.audience === "team" ? "team" : "agent");
 
-/* ---------- file tree ---------- */
+/* ---------- file list ---------- */
 
-function fileButton(file, folder = "") {
+// What a person calls a file: the name its step gave it, or for a document of a group its own.
+const KIND_TITLES = { "plan-page": "Plan" };
+function titleOf(file) {
+  if (file.kind !== null) return KIND_TITLES[file.kind] ?? humanizeStep(file.kind);
+  if (!canComment(file.type)) return base(file.path);
+  return humanizeStep(base(file.path).replace(/\.\w+$/, "").replaceAll("_", " "));
+}
+
+// A comment for the agent waits until it answers, one for the team until someone resolves it.
+function isUnsettled(c) {
+  if (c.resolvedAt !== undefined || c.kind === "approve") return false;
+  return c.audience === "team" || c.status === "sent" || c.status === "delivered";
+}
+
+function openMark(paths) {
+  const count = comments.filter((c) => paths.includes(c.file) && isUnsettled(c)).length;
+  return count === 0 ? [] : [el("span", "open-mark", `${count} open`)];
+}
+
+function fileButton(file) {
   const li = el("li");
   const btn = el("button", "file-btn");
   btn.type = "button";
   btn.setAttribute("aria-current", String(file.path === current));
   if (!canComment(file.type)) btn.classList.add("view-only");
   const name = el("span", "name");
-  const dir = rel(file.path).slice(folder.length).split("/").slice(0, -1).join("/");
-  if (dir !== "") name.append(el("span", "dir", `${dir}/`));
-  name.append(base(file.path));
-  btn.append(name);
+  const title = titleOf(file);
+  name.append(el("b", "", title), ...(title === base(file.path) ? [] : [el("code", "", base(file.path))]));
+  btn.append(name, ...openMark([file.path]));
   const count = forFile(file.path).length;
   btn.title = count === 0 ? rel(file.path) : `${rel(file.path)}, ${plural(count, "comment")}`;
-  if (count > 0) btn.setAttribute("aria-label", btn.title);
   btn.addEventListener("click", () => {
     if (file.path !== current) return step(() => select(file.path));
     if (outlineHeadings.length === 0) return select(file.path);
@@ -989,41 +1021,87 @@ function fileButton(file, folder = "") {
   return li;
 }
 
-function renderFiles() {
-  const list = $("#fileList");
-  list.replaceChildren();
-  $("#fileCount").textContent = files.length === 0 ? "" : String(files.length);
-  if (files.length === 0) {
-    list.append(el("li", "side-empty", "No files yet."));
-    return;
-  }
-  // The server sends files in stage order, with the ones no stage delivered last.
-  const stages = [...new Set(files.flatMap((f) => (f.stage === null ? [] : [f.stage])))];
-  for (const stage of stages) list.append(nested("stage", humanizeStep(stage), treeItems(files.filter((f) => f.stage === stage))));
-  const rest = files.filter((f) => f.stage === null);
-  if (stages.length > 0 && rest.length > 0) list.append(el("li", "divider"));
-  list.append(...treeItems(rest));
-  syncOutline();
-}
+// the folds a person opened or closed, by name
+const fileFolds = new Map();
+const INTERNAL = "Internal files";
+const SHORT_GROUP = 5;
+const groupKey = (file) => `${file.stage}/${file.group}`;
 
-function nested(kind, label, items) {
-  const li = el("li", "nested");
-  li.append(el("div", kind, label));
-  const sub = el("ul", "file-list");
-  sub.append(...items);
+// ITEMS makes the fold's rows once it is open. Closed, its line says what still waits inside.
+function fileFold({ key, label, inside, isOpen, items }) {
+  const li = el("li");
+  const open = fileFolds.get(key) ?? (isOpen || inside.some((f) => f.path === current));
+  const btn = el("button", "list-fold");
+  btn.type = "button";
+  btn.dataset.fold = key;
+  btn.setAttribute("aria-expanded", String(open));
+  btn.append(el("span", "", label), ...(open ? [] : openMark(inside.map((f) => f.path))), el("span", "count", String(inside.length)));
+  btn.addEventListener("click", () => {
+    fileFolds.set(key, !open);
+    renderFiles();
+    [...document.querySelectorAll("#fileList .list-fold")].find((other) => other.dataset.fold === key)?.focus({ preventScroll: true });
+  });
+  li.append(btn);
+  if (!open) return li;
+  const sub = el("ul", "file-list fold-files");
+  sub.append(...items());
   li.append(sub);
   return li;
 }
 
-// Files at the top of the tree come first, then one folder per first path segment.
-function treeItems(list) {
-  const items = list.filter((f) => !rel(f.path).includes("/")).map((f) => fileButton(f));
-  const folders = [...new Set(list.map((f) => rel(f.path)).filter((p) => p.includes("/")).map((p) => p.split("/")[0]))];
-  for (const folder of folders) {
-    const inside = list.filter((f) => rel(f.path).startsWith(`${folder}/`));
-    items.push(nested("folder", `${folder}/`, inside.map((f) => fileButton(f, `${folder}/`))));
+// Files one below the other, those of a group under its name.
+function fileItems(list) {
+  const groups = Map.groupBy(list.filter((f) => f.group !== null), groupKey);
+  return [
+    ...list.filter((f) => f.group === null).map(fileButton),
+    ...[...groups].map(([key, inside]) =>
+      fileFold({ key, label: inside[0].group, inside, isOpen: inside.length <= SHORT_GROUP, items: () => inside.map(fileButton) })),
+  ];
+}
+
+// The server sends the files in the order their stages ran.
+function internalItems(list) {
+  const stages = [...Map.groupBy(list, (f) => f.stage)];
+  return stages.flatMap(([stage, inside]) => {
+    if (stage === null) return fileItems(inside);
+    const li = el("li");
+    const sub = el("ul", "file-list");
+    sub.append(...fileItems(inside));
+    li.append(el("div", "stage", humanizeStep(stage)), sub);
+    return [li];
+  });
+}
+
+function renderFiles() {
+  const list = $("#fileList");
+  const scroll = list.scrollTop;
+  $("#fileCount").textContent = files.length === 0 ? "" : String(files.length);
+  const internal = files.filter((f) => f.internal);
+  list.replaceChildren(...fileItems(files.filter((f) => !f.internal)));
+  if (files.length === 0) list.append(el("li", "side-empty", "No files yet."));
+  if (internal.length > 0) {
+    const fold = fileFold({ key: INTERNAL, label: INTERNAL, inside: internal, isOpen: false, items: () => internalItems(internal) });
+    fold.classList.add("internal");
+    list.append(fold);
   }
-  return items;
+  list.scrollTop = scroll;
+  syncOutline();
+}
+
+// The list alone scrolls, not the page around it.
+function scrollListTo(row) {
+  if (!row) return;
+  const list = $("#fileList");
+  const [box, view] = [row.getBoundingClientRect(), list.getBoundingClientRect()];
+  if (box.top < view.top || box.bottom > view.bottom) list.scrollTop += box.top - view.top - view.height / 3;
+}
+
+// A file opened from elsewhere, such as its comment, shows in the list whatever was folded.
+function unfoldFile(path) {
+  const file = files.find((f) => f.path === path);
+  if (file === undefined) return;
+  if (file.internal) fileFolds.delete(INTERNAL);
+  if (file.group !== null) fileFolds.delete(groupKey(file));
 }
 
 function describeFile(file) {
@@ -1057,7 +1135,7 @@ function emptyState(starting) {
   }
   box.append(
     el("h2", "", "No artifacts in this run yet"),
-    el("p", "", "Files show up here as soon as the agent writes them."),
+    el("p", "", "A file shows up here once its step hands it over."),
   );
   return box;
 }
@@ -1159,7 +1237,7 @@ function followDocLink(event) {
   const here = formatRunAddress({ view: "artifacts", file: current, section: "" });
   const to = new URL(href, `http://run/${here.slice(1)}`);
   const place = parseRunAddress(`#${to.pathname.slice(1)}${to.hash}`);
-  if (!files.some((f) => f.path === place.file)) return toast(`${base(href.split("#")[0])} is not in artifacts/`);
+  if (!files.some((f) => f.path === place.file)) return toast(`${base(href.split("#")[0])} is not one of this run's files`);
   step(async () => {
     if (place.file !== current) await select(place.file);
     if (place.section !== "") goToSection(place.section);
@@ -1445,6 +1523,7 @@ async function showFile(path, { keepScroll }) {
 
 async function select(path) {
   current = path;
+  unfoldFile(path);
   currentSection = "";
   focusId = null;
   currentReply = null;
@@ -1452,6 +1531,7 @@ async function select(path) {
   syncAddress();
   hideSelbar();
   renderFiles();
+  scrollListTo($("#fileList .file-btn[aria-current='true']"));
   renderHead();
   await showFile(path, { keepScroll: false });
 }
@@ -1662,7 +1742,7 @@ async function goToPlace(c) {
     else if (repo !== null) await prModule?.showRepo(repo);
     return;
   }
-  if (!files.some((f) => f.path === c.file)) return toast(`${base(c.file)} is not in artifacts/`);
+  if (!files.some((f) => f.path === c.file)) return toast(`${base(c.file)} is not one of this run's files`);
   if (viewName() !== "artifacts") showView("artifacts");
   if (c.file !== current) await select(c.file);
   const mark = docRoot()?.querySelector(`:is(mark, [data-hl-picture])[data-cid="${c.id}"]`);
@@ -2465,13 +2545,16 @@ async function applyFiles(body) {
 }
 
 // with no file asked for: the one that waits for approval, else the first one written for a person
-const firstFile = () => files.find((f) => f.awaitingApproval) ?? files.find((f) => f.type === "md") ?? files[0];
+const firstFile = () => {
+  const main = files.filter((f) => !f.internal);
+  return main.find((f) => f.awaitingApproval) ?? main.find((f) => f.type === "md") ?? main[0] ?? files[0];
+};
 
 // The file an address names with its section, or the file that stands for one that is not there.
 async function openFilePlace(place) {
   const { file, section } = place;
   const isThere = files.some((f) => f.path === file);
-  if (file !== null && !isThere) toast(`${base(file)} is not in artifacts/`);
+  if (file !== null && !isThere) toast(`${base(file)} is not one of this run's files`);
   const path = isThere ? file : files.some((f) => f.path === current) ? current : firstFile().path;
   if (path !== current) await select(path);
   if (asked !== place) return;

@@ -79,6 +79,74 @@ describe("0009_run_source", () => {
   });
 });
 
+describe("0010_artifact_internal", () => {
+  test("only the five kinds a person reads stay main, a link is left alone, and a run with a plan or a proof report gets its groups once, under the step that made it", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "yok-internal-")), "yok.db");
+    const old = openDatabase(path, MIGRATIONS.slice(0, 10));
+    old.run(
+      "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('web', '/w', 'cli', 'x', 'x')",
+    );
+    for (const id of ["r-1", "r-2"]) {
+      old.run(
+        "INSERT INTO runs (id, project, workflow, workflow_path, inputs, sessions, created_at, updated_at) VALUES (?, 'web', 'task', '/w/t.yaml', '{}', '[]', 'x', 'x')",
+        [id],
+      );
+    }
+    const rows = [
+      ["r-1", "n-plan", "plan", "artifacts/plan.md"],
+      ["r-1", "n-plan", "plan-page", "artifacts/plan.html"],
+      ["r-1", "n-qa-1", "proof-report", "artifacts/verification/proof-report.html"],
+      ["r-1", "n-qa-2", "proof-report", "artifacts/verification/proof-report.html"],
+      ["r-1", null, null, "artifacts/notes.md"],
+      ["r-2", "n-1", "design", "artifacts/design.md"],
+      ["r-2", "n-1", "implementation", "artifacts/implementation.md"],
+      ["r-2", "n-1", "review", "artifacts/review.md"],
+      ["r-2", "n-1", "retro", "artifacts/retro.md"],
+    ] as const;
+    for (const [at, [run, node, type, file]] of rows.entries()) {
+      old.run(
+        "INSERT INTO artifacts (id, run_id, node_run_id, type, name, path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [`a${at}`, run, node, type, type, file, `2026-01-0${at + 1}`],
+      );
+    }
+    old.run(
+      "INSERT INTO artifacts (id, run_id, node_run_id, type, name, url, created_at) VALUES ('link', 'r-2', 'n-1', 'pull-request', 'web', 'https://x', 'x')",
+    );
+    old.close();
+
+    const db = openDatabase(path);
+    const listed = (where: string) =>
+      db
+        .query<{ type: string | null }, []>(
+          `SELECT type FROM artifacts WHERE ${where} ORDER BY rowid`,
+        )
+        .all()
+        .map(({ type }) => type);
+    expect(listed("internal = 0")).toEqual([
+      "plan-page",
+      "proof-report",
+      "proof-report",
+      "design",
+      "implementation",
+      "review",
+      "pull-request",
+    ]);
+    expect(listed("internal = 1 AND type IS NOT 'files'")).toEqual(["plan", null, "retro"]);
+    expect(
+      db
+        .query(
+          "SELECT run_id, node_run_id, name, path, internal FROM artifacts WHERE type = 'files' ORDER BY name",
+        )
+        .values(),
+    ).toEqual([
+      ["r-1", "n-plan", "Phases", "artifacts/phases/*", 1],
+      ["r-1", "n-qa-2", "Screenshots", "artifacts/verification/screenshots/*", 1],
+      ["r-1", "n-qa-2", "Videos", "artifacts/verification/*.mp4", 1],
+    ]);
+    db.close();
+  });
+});
+
 describe("schema checks", () => {
   const seeded = () => {
     const db = openDatabase(":memory:");

@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { summarize } from "@yok/core";
-import type { IStorage, State, WorkflowRun } from "@yok/sdk";
+import type { IStorage, NodeRun, State, WorkflowRun } from "@yok/sdk";
 import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage, withStorage } from "@yok/sdk/internal";
 import type { Locator } from "playwright";
@@ -197,11 +197,13 @@ const ARTIFACTS: Readonly<Record<string, string>> = {
   "scenarios.md": CHECKLIST,
 };
 
+const ALL_FILES = Object.keys(ARTIFACTS).map((name) => `artifacts/${name}`);
+
 // Every test starts from the seeded files, no comments and no state: removing the run row takes
 // its comments.
 const resetRun = async (storage: IStorage, run: WorkflowRun, runDir: string): Promise<void> => {
   stopDeliveries();
-  await storeRun(storage, run);
+  await storeRun(storage, run, seedState(runDir, {}), ALL_FILES);
   for (const [name, text] of Object.entries(ARTIFACTS))
     writeFileSync(join(runDir, "artifacts", name), text);
 };
@@ -221,7 +223,7 @@ describe("viewer in a browser", () => {
   // a file storage: the orchestrate commands this suite spawns open the same home's yok.db
   let storage: IStorage;
   let run: WorkflowRun;
-  const putState = (state: State) => storeRun(storage, run, state);
+  const putState = (state: State) => storeRun(storage, run, state, ALL_FILES);
 
   beforeAll(async () => {
     home = tempDir();
@@ -1137,6 +1139,7 @@ describe("viewer in a browser", () => {
   test("SC2: an mp4 artifact opens as a video player with controls on its raw URL, not the no-preview message", async () => {
     const clip = join(runDir, "artifacts", "clip.mp4");
     writeFileSync(clip, new Uint8Array([0, 0, 0, 24]));
+    await storeRun(storage, run, seedState(runDir, {}), ["artifacts/clip.mp4"]);
     try {
       await page.goto(`${url}#artifacts/clip.mp4`);
       await until("document.querySelector('#docHost video') !== null");
@@ -1217,6 +1220,10 @@ describe("viewer in a browser", () => {
     mkdirSync(join(runDir, "artifacts", "notes"));
     writeFileSync(join(runDir, "artifacts", "notes", "round #2.md"), OUTLINE);
     writeFileSync(join(runDir, "artifacts", "release notes.md"), "# Release\n");
+    await storeRun(storage, run, seedState(runDir, {}), [
+      "artifacts/notes/round #2.md",
+      "artifacts/release notes.md",
+    ]);
     const shown = (path: string): string =>
       `document.querySelector('#docPath').textContent === ${JSON.stringify(path)}`;
     try {
@@ -1656,71 +1663,100 @@ describe("viewer in a browser", () => {
       await storeRun(storage, run);
     }
   }, 30000);
-  test("the file list groups files under the stage that delivered them, with folders, the rest after a divider, and a bare link opens the first stage's file", async () => {
-    const delivered = (...paths: readonly string[]) => ({
-      nodeRunId: "n",
-      nodeType: "agent" as const,
-      status: "completed" as const,
-      startedAt: null,
-      completedAt: null,
-      artifacts: paths.map((path) => ({ type: "file", name: path, path })),
+  test("the file list holds the files a person reads on top and the internal ones folded below, by stage and group, each fold saying how many comments wait inside", async () => {
+    const step = (
+      nodeRunId: string,
+      startedAt: string,
+      artifacts: NodeRun["artifacts"],
+    ): NodeRun => ({
+      nodeRunId,
+      nodeType: "agent",
+      status: "completed",
+      startedAt,
+      completedAt: startedAt,
+      artifacts,
     });
-    writeFileSync(
-      join(runDir, "workflow.yaml"),
-      [
-        "name: w",
-        "nodes:",
-        "  - { id: design, type: agent, stage: design, input: {} }",
-        "  - { id: plan, type: agent, stage: planning, input: {} }",
-        "  - { id: review, type: agent, stage: code-review, input: {} }",
-        "",
-      ].join("\n"),
-    );
-    mkdirSync(join(runDir, "artifacts", "ux"));
-    writeFileSync(join(runDir, "artifacts", "ux", "flow.md"), "# Flow\n");
-    mkdirSync(join(runDir, "artifacts", "notes"));
-    writeFileSync(join(runDir, "artifacts", "notes", "todo.md"), "# Todo\n");
+    const shots = [1, 2, 10, 3, 4, 5].map((n) => `verification/screenshots/shot-${n}.png`);
+    const loose = ["phases/phase-1.md", "phases/phase-2.md", "verification/run-log.jsonl"];
+    const documents = ["plan.md", "plan.html", "verification/proof-report.html"];
+    for (const file of [...documents, ...loose, ...shots]) {
+      mkdirSync(dirname(join(runDir, "artifacts", file)), { recursive: true });
+      writeFileSync(join(runDir, "artifacts", file), "# Words here\n\nSome words.\n");
+    }
+    const group = (name: string, files: string) =>
+      ({ type: "files", name, files, internal: true }) as const;
     const state = seedState(runDir, {
-      design: delivered("artifacts/design.md"),
-      plan: delivered("artifacts/outline.md", "artifacts/code.md"),
-      review: delivered("artifacts/mock.html", "artifacts/ux/flow.md"),
+      qa: step("n-3", "2026-01-01T03:00:00.000Z", [
+        {
+          type: "proof-report",
+          name: "proof-report",
+          path: "artifacts/verification/proof-report.html",
+        },
+        group("Screenshots", "artifacts/verification/screenshots/*"),
+      ]),
+      design: step("n-1", "2026-01-01T01:00:00.000Z", [
+        { type: "design", name: "design", path: "artifacts/design.md" },
+      ]),
+      planning: step("n-2", "2026-01-01T02:00:00.000Z", [
+        { type: "plan", name: "plan", path: "artifacts/plan.md", internal: true },
+        { type: "plan-page", name: "plan-page", path: "artifacts/plan.html" },
+        group("Phases", "artifacts/phases/*"),
+      ]),
     });
-    await putState(state);
+    await storeRun(storage, run, state);
+    const phase = await storage.artifacts.ensureForPath("r1", "artifacts/phases/phase-2.md");
+    const design = await storage.artifacts.ensureForPath("r1", "artifacts/design.md");
+    const say = (artifactId: string, audience: "agent" | "team") =>
+      ({ artifactId, audience, kind: "global", text: `For the ${audience}` }) as const;
+    await storage.comments.add("r1", [say(phase.id, "agent"), say(design.id, "team")], {
+      runState: "running",
+    });
+    const list = page.locator("#fileList");
+    const rows = () => list.locator("b, .stage, .list-fold span:first-child").allTextContents();
+    const fold = (name: string) => list.locator(".list-fold", { hasText: name });
     try {
       await page.goto(`${url}#artifacts/design.md`);
-      await until(
-        "document.querySelectorAll('#fileList .stage').length === 3 && document.querySelectorAll('#fileList .folder').length === 2",
+      await fold("Internal files").waitFor();
+      expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files"]);
+      expect(await list.locator(".file-btn").first().locator(".open-mark").textContent()).toBe(
+        "1 open",
       );
-      const tree = await evaluate(
-        "(function walk(ul) { return [...ul.children].map((li) => { if (li.classList.contains('divider')) return '---'; const label = li.querySelector(':scope > .stage, :scope > .folder'); return label ? [label.textContent, walk(li.querySelector(':scope > ul'))] : li.querySelector('.name').textContent; }); })(document.querySelector('#fileList'))",
-      );
-      expect(tree).toEqual([
-        ["Design", ["design.md"]],
-        ["Planning", ["code.md", "outline.md"]],
-        ["Code review", ["mock.html", ["ux/", ["flow.md"]]]],
-        "---",
-        "diagram.md",
-        "drawn.html",
-        "factors.md",
-        "list.md",
-        "module.html",
-        "module.js",
-        "module.json",
-        "scenarios.md",
-        "steps.md",
-        ["notes/", ["todo.md"]],
-      ]);
-      expect(await evaluate("document.querySelectorAll('#fileList .draft-dot').length")).toBe(0);
+      expect(await fold("Internal files").locator(".open-mark").textContent()).toBe("1 open");
+      expect(await fold("Internal files").locator(".count").textContent()).toBe("9");
 
-      await page.goto(url);
-      await until(
-        "document.querySelector('#fileList [aria-current=\"true\"] .name')?.textContent === 'design.md'",
-      );
+      await fold("Internal files").click();
+      // a short group stands open; the longer one waits to be asked for
+      const inside = ["Planning", "Plan", "Phases", "Phase 1", "Phase 2", "QA", "Screenshots"];
+      expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files", ...inside]);
+      await fold("Screenshots").click();
+      expect((await rows()).slice(-6)).toEqual([1, 2, 3, 4, 5, 10].map((n) => `shot-${n}.png`));
+
+      // an answer settles the agent's, Resolve the team's
+      await storage.comments.reply("r1", "c1", { status: "answered", text: "Yes." });
+      await storage.comments.setResolved("r1", "c2", true);
+      await list.locator(".open-mark").first().waitFor({ state: "detached" });
+      await until("document.querySelector('#fileList .open-mark') === null");
+
+      // opened from elsewhere, a folded file shows in the list
+      await fold("Internal files").click();
+      await page.goto(`${url}#artifacts/phases/phase-1.md`);
+      await list.locator('.file-btn[aria-current="true"]', { hasText: "Phase 1" }).waitFor();
+
+      // in a short list, the open file is in sight
+      await page.setViewportSize({ width: 1280, height: 420 });
+      await page.goto(`${url}#artifacts/design.md`);
+      await page.goto(`${url}#artifacts/verification/screenshots/shot-10.png`);
+      const open = list.locator('.file-btn[aria-current="true"]', { hasText: "shot-10.png" });
+      await open.waitFor();
+      await until(`(() => {
+        const list = document.querySelector('#fileList').getBoundingClientRect();
+        const row = document.querySelector('#fileList .file-btn[aria-current="true"]').getBoundingClientRect();
+        return row.top >= list.top && row.bottom <= list.bottom;
+      })()`);
     } finally {
-      rmSync(join(runDir, "workflow.yaml"), { force: true });
-      await storeRun(storage, run);
-      rmSync(join(runDir, "artifacts", "ux"), { recursive: true, force: true });
-      rmSync(join(runDir, "artifacts", "notes"), { recursive: true, force: true });
+      for (const folder of ["phases", "verification", "plan.md", "plan.html"]) {
+        rmSync(join(runDir, "artifacts", folder), { recursive: true, force: true });
+      }
     }
   }, 30000);
 });
@@ -1764,7 +1800,7 @@ describe("asking after the run in a browser", () => {
       runName: name,
       status: "completed",
     };
-    await seedRun(storage, run, state);
+    await seedRun(storage, run, state, ["artifacts/design.md"]);
   };
 
   beforeAll(async () => {

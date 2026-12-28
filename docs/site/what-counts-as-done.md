@@ -24,6 +24,19 @@ consumes:
 
 yok will not start this step until an earlier step has handed in a `design`, and will not accept it as done without a `plan`. Add `optional: true` to one that may be missing.
 
+On the run's page, a document stands on top of the list. Add `internal: true` to one a person rarely opens, and it goes under **Internal files**. To show files the agent does not hand in one by one, name them as a group:
+
+```yaml
+produces:
+  - artifact: plan
+    internal: true
+  - files: phases/*
+    name: Phases
+    internal: true
+```
+
+`*` stands for any part of a file's name, so `verification/*.mp4` is every video in that folder. The page shows only documents a step handed in and groups it named. A document waiting for your approval is always on top.
+
 A later step reads the document, not what the agent remembers of writing it. That is why yok can [clear the agent's memory](./models-and-memory.md) between steps.
 
 ## The checks

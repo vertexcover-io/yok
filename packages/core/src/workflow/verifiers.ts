@@ -164,8 +164,10 @@ export const artifactPaths = (
   refs: readonly ArtifactRef[],
 ): Record<string, string> =>
   Object.fromEntries(
-    refs.map((ref) => [
-      ref.name === ref.type ? ref.type : `${ref.type}:${ref.name}`,
-      "path" in ref ? join(runDir, ref.path) : ref.url,
-    ]),
+    refs.flatMap((ref) => {
+      // a group of files is no one path
+      if ("files" in ref) return [];
+      const key = ref.name === ref.type ? ref.type : `${ref.type}:${ref.name}`;
+      return [[key, "path" in ref ? join(runDir, ref.path) : ref.url]];
+    }),
   );

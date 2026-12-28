@@ -19,6 +19,7 @@ outputs:
   module: scripts/pr.ts
 produces:
   - artifact: pr-triage
+    internal: true
   - artifact: pull-request
 protocols: []
 scopes: []

@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as core from "@yok/core";
 import type {
+  ArtifactRow,
   Blocker,
   EmitInput,
   Event,
@@ -84,11 +85,17 @@ const runRecord = (id: string, cwd: string, name: string | null): WorkflowRun =>
 });
 
 // Stores STATE as run ID's own, as an engine write would leave it; the run is stored afresh.
-const putState = async (storage: IStorage, id: string, state: unknown): Promise<void> => {
+// FILES are listed as handed over.
+const putState = async (
+  storage: IStorage,
+  id: string,
+  state: unknown,
+  files: readonly string[] = [],
+): Promise<void> => {
   const run = await storage.runs.findRun(id);
   if (run === undefined) throw new Error(`no run ${id}`);
   await storage.runs.removeRun(id);
-  await seedRun(storage, run, StateSchema.parse(state));
+  await seedRun(storage, run, StateSchema.parse(state), files);
 };
 
 const stateWith = (nodeRuns: unknown): State => ({ nodeRuns, blockers: [] }) as unknown as State;
@@ -146,21 +153,112 @@ describe("the run page's bundles", () => {
   }, 60_000);
 });
 
+// A row of the artifacts table; TYPE null is one a comment made.
+const rowOf = (
+  path: string,
+  type: string | null,
+  extra: Partial<ArtifactRow> = {},
+): ArtifactRow => ({
+  id: `a-${path}`,
+  runId: "r-1",
+  nodeRunId: null,
+  type,
+  name: type,
+  path,
+  url: null,
+  metadata: null,
+  internal: false,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  ...extra,
+});
+
 describe("listArtifacts", () => {
-  test("SC3: a file is a draft until a node run hands it over, including inside a loop", async () => {
+  const ranAt = (nodeRunId: string, hour: number, stage?: string): NodeRun => ({
+    nodeRunId,
+    nodeType: "agent",
+    status: "completed",
+    startedAt: `2026-01-01T0${hour}:00:00.000Z`,
+    completedAt: null,
+    artifacts: [],
+    ...(stage === undefined ? {} : { stage }),
+  });
+
+  test("only files a step handed over, or a group names, are listed: not a loose one, a commented one, a deleted one or a link out of artifacts/", async () => {
     const runDir = tempDir("list");
-    put(runDir, "artifacts/design.md", "# d");
-    put(runDir, "artifacts/notes.md", "# n");
-    const state = stateWith({
-      loop: nodeRun([], { inner: nodeRun(["artifacts/design.md"]) }),
-    });
+    for (const file of ["design.md", "loose.md", "noted.md"]) put(runDir, `artifacts/${file}`, "#");
+    writeFileSync(join(runDir, "secret.txt"), "outside");
+    symlinkSync(join(runDir, "secret.txt"), join(runDir, "artifacts", "leak.txt"));
+    const files = await listArtifacts(runDir, null, [
+      rowOf("artifacts/design.md", "design"),
+      rowOf("artifacts/noted.md", null),
+      rowOf("artifacts/gone.md", "plan"),
+      rowOf("artifacts/leak.txt", "log"),
+    ]);
+    expect(files.map((f) => [f.path, f.kind, f.stage])).toEqual([
+      ["artifacts/design.md", "design", null],
+    ]);
+  });
 
-    const withState = await listArtifacts(runDir, state);
-    expect(withState.find((f) => f.path === "artifacts/design.md")?.draft).toBe(false);
-    expect(withState.find((f) => f.path === "artifacts/notes.md")?.draft).toBe(true);
+  test("a group's files stand in number order with its name, stage and mark, and one handed over by itself keeps its own", async () => {
+    const runDir = tempDir("list-groups");
+    for (const n of [10, 2, 1]) put(runDir, `artifacts/phases/phase-${n}.md`, "#");
+    put(runDir, "artifacts/phases/deep/x.md", "#");
+    put(runDir, "artifacts/qa/report.html", "r");
+    put(runDir, "artifacts/qa/a.mp4", "v");
+    const state = seedState(runDir, { qa: ranAt("n-2", 2), plan: ranAt("n-1", 1, "planning") });
+    const group = (path: string, name: string, nodeRunId: string) =>
+      rowOf(path, "files", { name, nodeRunId, internal: true });
+    const files = await listArtifacts(runDir, state, [
+      group("artifacts/qa/*", "Everything", "n-2"),
+      rowOf("artifacts/qa/report.html", "proof-report", { nodeRunId: "n-2" }),
+      group("artifacts/phases/*", "Phases", "n-1"),
+    ]);
+    expect(files.map((f) => [f.path, f.stage, f.group, f.internal])).toEqual([
+      ["artifacts/phases/phase-1.md", "planning", "Phases", true],
+      ["artifacts/phases/phase-2.md", "planning", "Phases", true],
+      ["artifacts/phases/phase-10.md", "planning", "Phases", true],
+      ["artifacts/qa/report.html", "qa", null, false],
+      ["artifacts/qa/a.mp4", "qa", "Everything", true],
+    ]);
+  });
 
-    const noState = await listArtifacts(runDir, null);
-    expect(noState.every((f) => f.draft)).toBe(true);
+  test("a file of a loop's earlier pass takes the stage of its type, and the newest row of a path wins", async () => {
+    const runDir = tempDir("list-loop");
+    for (const file of ["qa-1.json", "qa-2.json", "review.md"])
+      put(runDir, `artifacts/${file}`, "x");
+    const state = seedState(runDir, { fix: ranAt("n-2", 2), review: ranAt("n-3", 3) });
+    const files = await listArtifacts(runDir, state, [
+      rowOf("artifacts/review.md", "review", { nodeRunId: "n-0", internal: true }),
+      rowOf("artifacts/qa-1.json", "fix-result", { nodeRunId: "n-1" }),
+      rowOf("artifacts/qa-2.json", "fix-result", { nodeRunId: "n-2" }),
+      rowOf("artifacts/review.md", "review", { nodeRunId: "n-3" }),
+    ]);
+    expect(files.map((f) => [f.path, f.stage, f.internal])).toEqual([
+      ["artifacts/qa-1.json", "fix", false],
+      ["artifacts/qa-2.json", "fix", false],
+      ["artifacts/review.md", "review", false],
+    ]);
+  });
+
+  test("SC314: a file that waits for approval is listed as main under the step that asks, before that step hands it over and when it is internal", async () => {
+    const runDir = tempDir("list-awaited");
+    for (const file of ["design", "notes", "plan"]) put(runDir, `artifacts/${file}.md`, "# x");
+    const waiting = awaitingApprovalOf(
+      seedState(runDir, { design: ranAt("n1", 1) }),
+      "artifacts/design.md",
+      "artifacts/plan.md",
+    );
+    const files = await listArtifacts(runDir, waiting, [
+      rowOf("artifacts/plan.md", "plan", { nodeRunId: "n1", internal: true }),
+      rowOf("artifacts/notes.md", "notes", { nodeRunId: "n1", internal: true }),
+    ]);
+    expect(
+      files.map((f) => [f.path, f.awaitingApproval, f.internal, f.draft, f.stage]).toSorted(),
+    ).toEqual([
+      ["artifacts/design.md", true, false, true, "design"],
+      ["artifacts/notes.md", false, true, false, "design"],
+      ["artifacts/plan.md", true, false, false, "design"],
+    ]);
   });
 
   test("SC528: design.md, which the run's state lists as auto-approved, lists as auto-approved and plan.md does not", async () => {
@@ -168,46 +266,14 @@ describe("listArtifacts", () => {
     put(runDir, "artifacts/design.md", "# d");
     put(runDir, "artifacts/plan.md", "# p");
     const state = { ...seedState(runDir, {}), autoApproved: ["artifacts/design.md"] };
-
-    const files = await listArtifacts(runDir, state);
+    const files = await listArtifacts(runDir, state, [
+      rowOf("artifacts/design.md", "design"),
+      rowOf("artifacts/plan.md", "plan"),
+    ]);
     expect(files.map((f) => [f.path, f.autoApproved])).toEqual([
       ["artifacts/design.md", true],
       ["artifacts/plan.md", false],
     ]);
-  });
-
-  test("SC314: with approvals of design.md and plan.md and a question listed, both files list as awaiting approval and notes.md does not", async () => {
-    const runDir = tempDir("list-awaited");
-    for (const file of ["design", "notes", "plan"]) put(runDir, `artifacts/${file}.md`, "# x");
-    const waiting = awaitingApprovalOf(
-      seedState(runDir, {}),
-      "artifacts/design.md",
-      "artifacts/plan.md",
-    );
-    const question = {
-      reason: "question",
-      since: "2026-01-01T00:01:00.000Z",
-      details: { questions: [{ question: "Ship it?", options: ["Yes", "No"] }] },
-    } as const satisfies Blocker;
-    const state = { ...waiting, blockers: [...waiting.blockers, question] };
-
-    const files = await listArtifacts(runDir, state);
-    expect(files.map((f) => [f.path, f.awaitingApproval])).toEqual([
-      ["artifacts/design.md", true],
-      ["artifacts/notes.md", false],
-      ["artifacts/plan.md", true],
-    ]);
-  });
-});
-
-describe("listArtifacts symlinks", () => {
-  test("a symlink that points outside artifacts/ is not listed", async () => {
-    const runDir = tempDir("list-link");
-    put(runDir, "artifacts/ok.md", "# ok");
-    writeFileSync(join(runDir, "secret.txt"), "outside");
-    symlinkSync(join(runDir, "secret.txt"), join(runDir, "artifacts", "leak.txt"));
-    const files = await listArtifacts(runDir, null);
-    expect(files.map((f) => f.path)).toEqual(["artifacts/ok.md"]);
   });
 });
 
@@ -288,6 +354,14 @@ const setup = async (
     typed,
     opened,
     runDir: join(cwd, ".yok", "demo"),
+    // the named run's step handed these over, under artifacts/
+    handOver: (...files: readonly string[]) =>
+      putState(
+        storage,
+        namedId,
+        stateJson(namedId, cwd, "running"),
+        files.map((file) => `artifacts/${file}`),
+      ),
   };
 };
 
@@ -305,124 +379,9 @@ describe("viewer routes", () => {
     expect(page).toContain(`<span class="version">v${VERSION}</span>`);
   });
 
-  test("SC6: the file list shows every artifact with type and draft flag, top-level first", async () => {
-    const { get, runDir } = await setup();
-    put(runDir, "artifacts/design.md", "# d");
-    put(runDir, "artifacts/state.json", "{}");
-    put(runDir, "artifacts/history/v1.md", "# v1");
-    put(runDir, "artifacts/logs/run.log", "x");
-    put(runDir, "artifacts/mockups/login.png", new Uint8Array([1]));
-
-    const body = (await (await get("/runs/r-named/files")).json()) as {
-      files: { path: string; type: string }[];
-    };
-
-    expect(body.files.map((f) => [f.path, f.type])).toEqual([
-      ["artifacts/design.md", "md"],
-      ["artifacts/history/v1.md", "md"],
-      ["artifacts/logs/run.log", "text"],
-      ["artifacts/mockups/login.png", "image"],
-    ]);
-  });
-
-  test("a file that waits for approval stands under the step that asks, and one still being written under the running step", async () => {
-    const { get, runDir, storage } = await setup();
-    put(
-      runDir,
-      "workflow.yaml",
-      [
-        "name: w",
-        "nodes:",
-        "  - { id: design, type: agent, stage: design, input: {} }",
-        "  - { id: plan, type: agent, stage: planning, input: {} }",
-        "",
-      ].join("\n"),
-    );
-    put(runDir, "artifacts/plan.md", "# p");
-    put(runDir, "artifacts/notes.md", "# n");
-    const nodeRun = (nodeRunId: string, status: NodeRun["status"]): NodeRun => ({
-      nodeRunId,
-      nodeType: "agent",
-      status,
-      startedAt: null,
-      completedAt: null,
-      artifacts: [],
-    });
-    const waits = {
-      reason: "approval" as const,
-      node: "design",
-      since: "2026-01-01T00:00:00.000Z",
-      details: { nodeRunId: "n-1", file: "artifacts/plan.md" },
-    };
-    await putState(storage, "r-named", {
-      ...seedState(runDir, {
-        design: nodeRun("n-1", "completed"),
-        plan: nodeRun("n-2", "running"),
-      }),
-      status: "blocked",
-      blockers: [waits],
-    });
-
-    const body = (await (await get("/runs/r-named/files")).json()) as {
-      files: { path: string; stage: string | null }[];
-    };
-
-    expect(body.files.map((file) => [file.path, file.stage])).toEqual([
-      ["artifacts/plan.md", "design"],
-      ["artifacts/notes.md", "planning"],
-    ]);
-  });
-
-  test("each file names the first stage, in workflow order, that delivered it, and files no stage delivered come last", async () => {
-    const { get, cwd, runDir, storage } = await setup();
-    put(
-      runDir,
-      "workflow.yaml",
-      [
-        "name: w",
-        "nodes:",
-        "  - { id: design, type: agent, stage: design, input: {} }",
-        "  - { id: plan, type: agent, stage: planning, input: {} }",
-        "  - { id: tidy, type: exec, input: {}, runtime: sh, script: 'true' }",
-        "  - { id: review, type: agent, stage: code-review, input: {} }",
-        "",
-      ].join("\n"),
-    );
-    for (const name of ["a.md", "design.md", "outline.md", "review.md", "tidy.md"]) {
-      put(runDir, `artifacts/${name}`, "# x");
-    }
-    const delivered = (...paths: readonly string[]) => ({
-      ...nodeRun([]),
-      artifacts: paths.map((path) => ({ type: "file", name: path, path })),
-    });
-    await putState(
-      storage,
-      "r-named",
-      stateWithRuns(cwd, {
-        review: delivered("artifacts/review.md", "artifacts/design.md"),
-        tidy: delivered("artifacts/tidy.md"),
-        plan: delivered("artifacts/outline.md"),
-        design: delivered("artifacts/design.md"),
-      }),
-    );
-
-    const body = (await (await get("/runs/r-named/files")).json()) as {
-      files: { path: string; stage: string | null }[];
-    };
-
-    expect(body.files.map((f) => [f.path, f.stage])).toEqual([
-      ["artifacts/design.md", "design"],
-      ["artifacts/outline.md", "planning"],
-      ["artifacts/review.md", "code-review"],
-      ["artifacts/a.md", null],
-      ["artifacts/tidy.md", null],
-    ]);
-  });
-
   test("SC10: the file list flags design.md while its running node waits on it, and stops once the node completes", async () => {
     const { get, runDir, storage } = await setup();
     put(runDir, "artifacts/design.md", "# d");
-    put(runDir, "artifacts/notes.md", "# n");
     const design = (status: NodeRun["status"]): NodeRun => ({
       nodeRunId: "n1",
       nodeType: "agent",
@@ -443,16 +402,12 @@ describe("viewer routes", () => {
       "r-named",
       awaitingApprovalOf(seedState(runDir, { design: design("running") }), "artifacts/design.md"),
     );
-    expect(await flags()).toEqual([
-      ["artifacts/design.md", true],
-      ["artifacts/notes.md", false],
-    ]);
+    expect(await flags()).toEqual([["artifacts/design.md", true]]);
 
-    await putState(storage, "r-named", seedState(runDir, { design: design("completed") }));
-    expect(await flags()).toEqual([
-      ["artifacts/design.md", false],
-      ["artifacts/notes.md", false],
+    await putState(storage, "r-named", seedState(runDir, { design: design("completed") }), [
+      "artifacts/design.md",
     ]);
+    expect(await flags()).toEqual([["artifacts/design.md", false]]);
   });
 
   test("SC7: an unnamed run is starting, a named one without artifacts is empty, an unknown one is 404", async () => {
@@ -469,7 +424,8 @@ describe("viewer routes", () => {
   });
 
   test("SC9: each file type comes back in the form the page shows", async () => {
-    const { get, runDir } = await setup();
+    const { get, runDir, handOver } = await setup();
+    await handOver("a.md", "b.json", "c.html", "d.png", "e.bin");
     put(runDir, "artifacts/a.md", "# Hi\n");
     put(runDir, "artifacts/b.json", '{"a":1}');
     put(runDir, "artifacts/c.html", "<p>x</p>");
@@ -495,7 +451,8 @@ describe("viewer routes", () => {
   });
 
   test("SC1: mp4 and webm artifacts are typed video and the mp4 streams a 206 byte range as video/mp4", async () => {
-    const { app, get, runDir } = await setup();
+    const { app, get, runDir, handOver } = await setup();
+    await handOver("d.png", "e.bin", "v.mp4", "w.webm");
     put(runDir, "artifacts/v.mp4", new Uint8Array([0, 0, 0, 24, 102, 116]));
     put(runDir, "artifacts/w.webm", new Uint8Array([26, 69]));
     put(runDir, "artifacts/d.png", new Uint8Array([137, 80]));
@@ -526,7 +483,8 @@ describe("viewer routes", () => {
   });
 
   test("an image in design.md loads from the run's artifacts, so the design frame and the existing screen show side by side", async () => {
-    const { get, runDir } = await setup();
+    const { get, runDir, handOver } = await setup();
+    await handOver("design.md");
     put(
       runDir,
       "artifacts/design.md",
@@ -549,7 +507,8 @@ describe("viewer routes", () => {
   });
 
   test("SC709: the run page carries core's document styles in place of their slot, and a markdown diff still comes back placed in the repo", async () => {
-    const { get, cwd, runDir } = await setup();
+    const { get, cwd, runDir, handOver } = await setup();
+    await handOver("p.md");
     put(cwd, "src/a.ts", "const a = 1;\nconst b = 2;\n");
     put(runDir, "artifacts/p.md", "`src/a.ts`\n\n```diff\n+const b = 2;\n```\n");
 
@@ -564,7 +523,8 @@ describe("viewer routes", () => {
   });
 
   test("a range of a repo file comes back as colored lines, an artifact's diffs are placed in the repo, and a path outside the repo is 404", async () => {
-    const { get, cwd, runDir } = await setup();
+    const { get, cwd, runDir, handOver } = await setup();
+    await handOver("p.md");
     put(cwd, "src/a.ts", "const a = 1;\nconst b = 2;\nconst c = 3;\n");
     put(runDir, "artifacts/p.md", "`src/a.ts`\n\n```diff\n+const b = 2;\n```\n");
 
@@ -1005,6 +965,7 @@ describe("run stream", () => {
       );
 
       put(lateDir, "artifacts/design.md", "# d\n");
+      await putState(storage, "r-late", late, ["artifacts/design.md"]);
       await sse.waitFor(
         (e) =>
           e.event === "files" &&

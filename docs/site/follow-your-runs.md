@@ -62,7 +62,7 @@ Below that are its tabs:
 | **Overview** | what came of the run, its prompt, who started it, how long it took and what it cost |
 | **Activity** | the run's story, live. Each step is a box with its time and summary, and a loop has one for each round. Press a box to see what happened in it: questions and answers, comments, model changes, usage limits, and work yok sent back. The steps still to come stand at the end. |
 | **Terminal** | the agent's own screen, while its session is open |
-| **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md) |
+| **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md). The main ones are on top; **Internal files** holds the rest, by step. **1 open** marks a file with a comment that waits for an answer. |
 | **Sessions** | everything the agent said and did, each agent in a colour of its own, and what each session cost. A subagent's report stands where it came back. Tick **Tool calls and system lines** to see those too, or search for a word in all of it. **Shorten all** leaves the first lines of each message. |
 | **Code** | the code. [See below](#watch-the-code). |
 

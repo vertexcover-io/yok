@@ -199,7 +199,8 @@ export const addTestRun = async (
     writeFileSync(join(runDir, file), text);
   }
   const named = { runId: id, runName: name, startedAt: stored.createdAt };
-  await seedRun(app.storage, stored, { ...seedState(runDir, {}), ...named, ...state });
+  const handed = Object.keys(files).filter((file) => file.startsWith("artifacts/"));
+  await seedRun(app.storage, stored, { ...seedState(runDir, {}), ...named, ...state }, handed);
   if (live && stored.terminal !== null) app.alive.add(stored.terminal);
   return stored;
 };

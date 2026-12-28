@@ -140,7 +140,9 @@ describe("sessions tab in a browser", () => {
     const storage = memoryStorage();
     const sessions = memorySessionStore();
     const cwd = tempDir();
-    await seedRun(storage, runOf("r1", cwd));
+    await seedRun(storage, runOf("r1", cwd), seedState(join(cwd, ".yok", "r1"), {}), [
+      "artifacts/design.md",
+    ]);
     await seedRun(storage, runOf("r0", cwd));
     // still starting: live, with no session linked yet
     await seedRun(storage, { ...runOf("r2", cwd), name: null });

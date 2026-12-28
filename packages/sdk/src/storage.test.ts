@@ -81,7 +81,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(10);
+    expect(readPragma(db, "user_version")).toBe(11);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -109,22 +109,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(10);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(11);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 11 is refused as written by a newer yok and left at 11", async () => {
+  test("SC110: a yok.db at user_version 12 is refused as written by a newer yok and left at 12", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 11");
+    raw.run("PRAGMA user_version = 12");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 11); update yok",
+      "yok.db was written by a newer yok (schema 12); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(11);
+    expect(readPragma(path, "user_version")).toBe(12);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -135,7 +135,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(10);
+    expect(readPragma(path, "user_version")).toBe(11);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -766,6 +766,7 @@ describe("runs, events and projects", () => {
         path: "artifacts/plan.md",
         url: null,
         metadata: null,
+        internal: false,
         createdAt: "2026-11-19T10:00:00.000Z",
       },
       {
@@ -777,6 +778,7 @@ describe("runs, events and projects", () => {
         path: null,
         url: "https://github.com/o/r/pull/7",
         metadata: { repo: "o/r" },
+        internal: false,
         createdAt: "2026-11-19T10:05:00.000Z",
       },
     ]);
@@ -1346,7 +1348,7 @@ describe("artifact metadata", () => {
 
     storage = openStorage(home);
 
-    expect(readPragma(path, "user_version")).toBe(10);
+    expect(readPragma(path, "user_version")).toBe(11);
     expect(await storage.comments.list("r1")).toEqual(
       ["c1", "c2"].map((id) => ({
         id,
@@ -1401,9 +1403,9 @@ describe("the runs' columns added by hand", () => {
         expect(run?.name).toBe("one");
         expect(run !== undefined && field in run).toBe(false);
         expect((await storage.runs.readEvents("r1")).map((stored) => stored.id)).toEqual(["e1"]);
-        expect((await storage.artifacts.list("r1")).map((row) => row.id)).toEqual([
-          "a0000000000000001",
-        ]);
+        // 0010 adds the plan's group of phase files
+        const kept = (await storage.artifacts.list("r1")).filter(({ type }) => type !== "files");
+        expect(kept.map((row) => row.id)).toEqual(["a0000000000000001"]);
         expect((await storage.comments.list("r1")).map((comment) => comment.id)).toEqual(["c1"]);
       } finally {
         await storage.close();

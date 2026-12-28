@@ -6,16 +6,17 @@ import {
   type AgentType,
   AgentTypeSchema,
   type ArtifactRef,
-  ArtifactRefSchema,
   checkoutPullRequest,
   createGit,
   diffPullRequest,
   emitRunEvent,
+  FileArtifactSchema,
   type HookDeps,
   type ILogger,
   type IPullRequests,
   type IStorage,
   type JsonValue,
+  LinkArtifactSchema,
   loadRunConfig,
   openGitHost,
   type PickRunInput,
@@ -400,9 +401,12 @@ const collect = (value: string, acc: readonly string[]): string[] => [...acc, va
 const ARTIFACT_SHAPE =
   '{"type":"TYPE","name":"NAME","path":"artifacts/PATH"} or {"type":"TYPE","name":"NAME","url":"https://…"}';
 
+// Whether a file is internal, and which files are a group, is for the stage to say.
+const HandedFileSchema = FileArtifactSchema.omit({ internal: true });
+
 const parseArtifact = (text: string): ArtifactRef | undefined => {
   try {
-    return ArtifactRefSchema.safeParse(JSON.parse(text)).data;
+    return HandedFileSchema.or(LinkArtifactSchema).safeParse(JSON.parse(text)).data;
   } catch {
     return undefined;
   }

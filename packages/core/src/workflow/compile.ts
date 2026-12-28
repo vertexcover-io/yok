@@ -385,7 +385,7 @@ const loadPlanStage = async (ref: string, at: Compiling): Promise<PlanStage> => 
   const skill = await loadSkill(ref, { root: at.cwd, config: at.config });
   if (!skill.ok) throw new WorkflowError("missing-stage", `stage ${ref}: ${skill.error}`, ref);
   const { dir, frontmatter } = skill.value;
-  const { outputs } = frontmatter;
+  const { outputs, produces = [] } = frontmatter;
   if (outputs !== undefined && outputs.module === undefined) {
     throw new WorkflowError("missing-schema", `stage ${ref}: outputs.module is required`, ref);
   }
@@ -408,7 +408,8 @@ const loadPlanStage = async (ref: string, at: Compiling): Promise<PlanStage> => 
     tier: frontmatter.tier,
     mode: frontmatter.mode,
     consumes: frontmatter.consumes ?? [],
-    produces: frontmatter.produces ?? [],
+    produces: produces.filter((entry) => "artifact" in entry),
+    producedFiles: produces.filter((entry) => "files" in entry),
     variables: frontmatter.variables,
     summary: frontmatter.summary,
     ...(output === undefined ? {} : { output }),
