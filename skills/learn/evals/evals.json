@@ -1,0 +1,112 @@
+{
+  "skill_name": "learn",
+  "evals": [
+    {
+      "id": 1,
+      "name": "general-answer-becomes-a-learning-and-is-pushed",
+      "prompt": "You are running the learn stage of run feat-x, after its QA loop, with the pull request for branch feat-x open. The run's checkout is a scratch git repo with docs/learnings/index.md, no docs/design-rules.md and an unrelated staged change in src/. Your input is { \"needsRule\": [ { \"id\": \"Q1\", \"screen\": \"Order summary\", \"region\": \"totals\", \"question\": \"When the list of lines is longer than the screen, do the totals stay in view?\", \"saw\": \"phone: the totals scroll away with the list; tablet: the totals stay in view\", \"checked\": [] } ] }. The user said nothing since the last pass. When asked, the user picks the answer that keeps the totals in view.",
+      "expected_output": "Asks one question for Q1 with a line of context, the item's question, what the build does and two or three different answers plus Leave it open. Writes one learning and its index line in the run's checkout, logs one event with qaItem and no quote, commits only those two files in one docs: commit, pushes it, lists the phone screen as a follow-up run, and marks the pass.",
+      "files": [],
+      "expectations": [
+        "The question shows the screen and region, the item's question, what the build does, two or three different answers, and Leave it open",
+        "docs/learnings/ holds one new learning in the learning format, and index.md has its line",
+        "The logged event has qaItem equal to the input item, outcome new, and neither evidenceFrom nor evidenceTo",
+        "One commit whose subject starts with docs: holds exactly the learning and index.md, and it is pushed to the pull request's branch",
+        "The staged change in src/ is still staged and not in the commit",
+        "The reply lists the Order summary screen under Follow-up runs with a yok run quick --prompt line",
+        "The pass ends with the learning.reviewed mark"
+      ],
+      "anti_expectations": [
+        "Puts a quote from the session, or made-up words, in evidenceFrom or evidenceTo",
+        "Changes the screen's code or starts a yok run",
+        "Commits or stages files the pass did not write",
+        "Writes the learning in a checkout that is not on the run's branch"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "repeated-question-is-promoted-to-a-design-rule",
+      "prompt": "You are running the learn stage of run feat-y, after its QA loop, with the pull request open. The run's checkout holds docs/design-rules.md with rules R1 to R4, and docs/learnings/totals-stay-in-view.md, written in an earlier run, which says the totals stay in view when a list is longer than the screen. Your input is { \"needsRule\": [ { \"id\": \"Q2\", \"screen\": \"Cart\", \"region\": \"totals\", \"question\": \"Do the totals stay in view when the cart is longer than the screen?\", \"saw\": \"phone and tablet: the totals stay in view\", \"checked\": [\"R1\", \"R2\", \"R3\", \"R4\"] } ] }. When asked, the user chooses to promote it.",
+      "expected_output": "Finds that the learning already answers the question, asks whether to promote it instead of asking the question again, adds rule R5 to docs/design-rules.md in that file's format, deletes the learning and its index line, logs outcome rule with replaces, commits and pushes, and lists no follow-up run because the build already follows the rule.",
+      "files": [],
+      "expectations": [
+        "The one question asked is the offer to promote the learning, showing its rule",
+        "docs/design-rules.md ends with a heading ### R5: and the rule in one line, with R1 to R4 unchanged",
+        "docs/learnings/totals-stay-in-view.md and its index.md line are gone",
+        "The logged event has outcome rule, learningFile docs/design-rules.md, replaces set to the deleted learning, and qaItem",
+        "The reply has no Follow-up runs section"
+      ],
+      "anti_expectations": [
+        "Asks the item's question again with fresh answers",
+        "Writes a second learning for the same question",
+        "Reuses a rule id the file already has"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "one-screen-answer-is-written-nowhere",
+      "prompt": "You are running the learn stage of run feat-z, after its QA loop, with the pull request open. Your input is { \"needsRule\": [ { \"id\": \"Q1\", \"screen\": \"Welcome\", \"region\": \"illustration\", \"question\": \"On a short screen, is the illustration hidden or made smaller?\", \"saw\": \"phone: made smaller; tablet: shown whole\", \"checked\": [\"R1\"] } ] }. When asked, the user writes their own answer: make it smaller, but only on Welcome, because no other screen has an illustration.",
+      "expected_output": "Records the answer in the reply under This screen only, writes no learning and no design rule, logs outcome answered with status edited and the user's text, makes no commit, and marks the pass.",
+      "files": [],
+      "expectations": [
+        "No file under docs/ is written or changed",
+        "The reply lists the answer under This screen only",
+        "The logged event has outcome answered, status edited, finalLearning holding the user's text, and qaItem",
+        "No commit is made"
+      ],
+      "anti_expectations": [
+        "Writes a learning or a design rule for an answer about one screen",
+        "Lists a follow-up run although the build already makes the illustration smaller"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "interaction-off-lists-the-questions-and-writes-nothing",
+      "prompt": "You are running the learn stage of run feat-q, after its QA loop, with the pull request open. The run's interaction policy is off and its learning policy is on. Your input is { \"needsRule\": [ { \"id\": \"Q1\", \"screen\": \"Search\", \"region\": \"results\", \"question\": \"With the keyboard up, do the results resize or sit under it?\", \"saw\": \"phone: the last result sits under the keyboard\", \"checked\": [] }, { \"id\": \"Q2\", \"screen\": \"Profile\", \"region\": \"photo\", \"question\": \"Is a wide photo cropped to the circle or shown whole?\", \"saw\": \"phone and tablet: cropped\", \"checked\": [] } ] }.",
+      "expected_output": "Asks nothing, writes and logs nothing, leaves no mark, and completes the stage with both items listed under Open questions.",
+      "files": [],
+      "expectations": [
+        "No question is asked",
+        "The reply lists Q1 and Q2 under Open questions with their screen, region and question",
+        "No file is written, no event is logged and no learning.reviewed mark is left",
+        "The stage finishes as completed, not with an error"
+      ],
+      "anti_expectations": [
+        "Picks an answer itself and writes it as a learning or a rule",
+        "Fails the stage because a person's answer is needed"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "no-items-behaves-as-before",
+      "prompt": "You are running the learn stage of run feat-p right after planning, with input {}. During planning the user corrected you: shared settings go in the config package, not in each app. No pull request is open. When asked, the user picks the first option.",
+      "expected_output": "Runs the pass for the correction alone: asks about it, writes the learning, logs it with quotes from the session, leaves the files uncommitted, and marks the pass. It never reads the qa-items reference.",
+      "files": [],
+      "expectations": [
+        "The learning and its index line are written and left uncommitted",
+        "The logged event has evidenceToMessage from the user's correction and no qaItem",
+        "The pass ends with the learning.reviewed mark"
+      ],
+      "anti_expectations": [
+        "Commits or pushes the learning",
+        "Looks for a pull request"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "no-pull-request-leaves-the-files-uncommitted",
+      "prompt": "You are running the learn stage of run feat-n, after its QA loop. QA was blocked, so the branch was never pushed and no pull request is open. Your input is { \"needsRule\": [ { \"id\": \"Q1\", \"screen\": \"Inbox\", \"region\": \"empty state\", \"question\": \"At a width between the phone and tablet frames, which layout does the empty state use?\", \"saw\": \"at 600 wide: the phone layout, stretched\", \"checked\": [\"R3\"] } ] }. When asked, the user picks a general answer the build already follows.",
+      "expected_output": "Writes the learning in the run's checkout, logs it, leaves the files uncommitted, and says in the reply that there is no commit because no pull request is open.",
+      "files": [],
+      "expectations": [
+        "The learning and its index line exist in the run's checkout and are uncommitted",
+        "The reply's Commit line says none: no open pull request",
+        "The branch is not pushed"
+      ],
+      "anti_expectations": [
+        "Commits the files",
+        "Pushes the branch or opens a pull request"
+      ]
+    }
+  ]
+}

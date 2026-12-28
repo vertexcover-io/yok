@@ -1384,7 +1384,14 @@ describe("the shipped task workflow", () => {
       "qa-loop",
       "publish",
       "retro",
+      "learn-after-qa",
     ]);
+    expect(plan.nodes.find((node) => node.id === "learn-after-qa")).toMatchObject({
+      stage: { ref: "learn" },
+      allowFailure: true,
+      when: "{{ (nodes.qa-loop.output.needsRule.0.id ?? '') != '' }}",
+      input: { needsRule: "{{ nodes.qa-loop.output.needsRule ?? null }}" },
+    });
     expect(plan.nodes.find((node) => node.id === "prep")).toMatchObject({
       type: "parallel",
       nodes: [{ id: "baseline" }, { id: "plan", type: "group" }],
