@@ -23,7 +23,7 @@ yok view RUN_NAME     # one run
 | Page | What it is for |
 |---|---|
 | **Home** | start a run, and see which runs need you and which are working |
-| **Runs** | every run, newest first |
+| **Runs** | every run, newest first, 20 to a page |
 | **Automations** | your [schedules](./schedules.md), with their next run and last result |
 | **Integrations** | whether GitHub, Bitbucket and Slack are connected |
 | **Settings** | your account and access tokens; only on a [shared server](./shared-server.md) |

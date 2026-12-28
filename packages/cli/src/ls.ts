@@ -5,7 +5,7 @@ import { apiErrorText, fail, isRemote, resolveClient } from "./client.ts";
 export const lsCommand = () =>
   new Command("ls")
     .description("List runs, newest first, across every project")
-    .option("--limit <n>", "show the newest N runs instead of 20")
+    .option("--limit <n>", "show the newest N runs instead of 20, 100 at most")
     .option("--all", "show every run")
     .option("--project <name>", "show only this project's runs")
     .option("--status <statuses>", "show only runs with these statuses, comma-separated")

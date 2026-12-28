@@ -411,6 +411,42 @@ describe("Runs", () => {
   );
 
   test(
+    "Runs lists 20 at a time, coming back from a run opens the page it was on, and a search looks through every page",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      // run-1 is the newest
+      const names = Array.from({ length: 45 }, (_, n) => `run-${n + 1}`);
+      for (const [n, name] of names.entries()) {
+        const createdAt = new Date(Date.now() - (n + 1) * 60_000).toISOString();
+        await addTestRun(app, { name, project: "shop", cwd, live: false, run: { createdAt } });
+      }
+
+      await runsPage.open(app.origin);
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await runsPage.turn("Next");
+      expect(await runsPage.names()).toEqual(names.slice(20, 40));
+      await runsPage.turn("Next");
+      expect(await runsPage.names()).toEqual(names.slice(40));
+      expect(await runsPage.pager().getByRole("button", { name: "Next" }).isDisabled()).toBe(true);
+
+      await runsPage.row("run-45").locator(".state").click();
+      await runPage.isOpen();
+      await page.goBack();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(names.slice(40));
+
+      await runsPage.search("run-3");
+      expect(await runsPage.names()).toEqual(names.filter((name) => name.includes("run-3")));
+      expect(await runsPage.pager().isVisible()).toBe(false);
+
+      await runsPage.open(app.origin, "?page=9");
+      expect(await runsPage.names()).toEqual(names.slice(40));
+    },
+    JOURNEY_MS,
+  );
+
+  test(
     "a search that finds nothing says so and clears, a press on the row opens the run, and the run says what it came to and shows its whole prompt",
     async () => {
       const app = await start();
