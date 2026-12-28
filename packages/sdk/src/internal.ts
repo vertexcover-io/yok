@@ -20,6 +20,7 @@ export {
   isRunLive,
   type PullRequestCommits,
   PullRequestCommitsSchema,
+  PullRequestRepoSchema,
   pickTierModel,
 } from "./contracts.ts";
 export { checkSqliteVersion, sqliteVersion } from "./db.ts";
@@ -44,10 +45,12 @@ export {
   CommentStatusSchema,
   type DoneStatus,
   DoneStatusSchema,
+  findApproval,
   findNewestArtifacts,
   findNodeRuns,
   findRunningLeaf,
   foldModelSwitch,
+  listApprovals,
   type ModelSwitch,
   nodePath,
   type StepOutcome,

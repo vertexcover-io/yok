@@ -66,6 +66,7 @@ const seed = (runDir: string): State => ({
   startedAt: "2026-09-26T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/repo",
@@ -380,23 +381,16 @@ describe("runContextStep: new", () => {
     expect(await typesIn(context)).not.toContain("workflow.context.started");
   });
 
-  test("a new session that never starts completes the node unapplied after the timeout", async () => {
-    const context = await setUp("type: context, action: new");
-
-    await helper(context, fakeTerminal(() => IDLE).terminal);
-
-    expect(await stepOutput(context)).toMatchObject({
-      output: { action: "new", applied: false, reason: expect.stringContaining("SessionStart") },
-    });
-  });
-
-  test("after a relaunch with no SessionStart, the new session already holds the resume line as its prompt: nothing is typed, and a session that sits idle without running it is recorded unreachable", async () => {
+  test("a new session that never starts completes the node unapplied naming SessionStart, types nothing because the new session already holds the resume line as its prompt, and records the idle session unreachable", async () => {
     const context = await setUp("type: context, action: new");
     const { provider, relaunches } = fakeProvider();
     const fake = fakeTerminal(() => IDLE);
 
     await helper(context, fake.terminal, provider);
 
+    expect(await stepOutput(context)).toMatchObject({
+      output: { action: "new", applied: false, reason: expect.stringContaining("SessionStart") },
+    });
     expect(fake.typed).toEqual([]);
     const unreachable = (await eventsOf(context)).filter(
       (event) => event.type === "agent.input.unreachable",
@@ -643,26 +637,22 @@ describe("runContextStep: compact", () => {
     },
   );
 
-  test("a permission prompt with no spinner gets no Escape: yok waits for a person to answer it and relaunches once the box shows", async () => {
+  test.each([
+    [
+      "a permission prompt with no spinner: yok waits for a person to answer it and relaunches once the box shows",
+      (captures: number) => (captures < 5 ? PERMISSION_PROMPT : IDLE),
+    ],
+    [
+      "a permission dialog raised while Claude works: yok waits for the busy sign to go and relaunches once the box shows",
+      (captures: number) => (captures < 5 ? BUSY_DIALOG : IDLE),
+    ],
+    [
+      "a dialog footer quoted in the transcript above a real input box does not hide the box: the compact relaunches and it",
+      () => `● The picker shows "Enter to select · Esc to cancel" under its list.\n${IDLE}`,
+    ],
+  ])("%s gets no Escape", async (_label, screen) => {
     const context = await setUp("type: context, action: compact");
-    const fake = losingTerminal(
-      context,
-      () => true,
-      (captures) => (captures < 5 ? PERMISSION_PROMPT : IDLE),
-    );
-
-    await compactHelper(context, fake.terminal);
-
-    expect(typesOf(fake.typed)).toEqual(typedLine(RESUME));
-  });
-
-  test("a permission dialog raised while Claude works gets no Escape: yok waits for the busy sign to go, and relaunches once the box shows", async () => {
-    const context = await setUp("type: context, action: compact");
-    const fake = losingTerminal(
-      context,
-      () => true,
-      (captures) => (captures < 5 ? BUSY_DIALOG : IDLE),
-    );
+    const fake = losingTerminal(context, () => true, screen);
 
     await compactHelper(context, fake.terminal);
 
@@ -686,20 +676,6 @@ describe("runContextStep: compact", () => {
       output: { action: "compact", applied: false, reason: "Claude did not go idle" },
     });
     expect(await typesIn(context)).toContain("orchestrate.resume");
-  });
-
-  test("a dialog footer quoted in the transcript above a real input box does not hide the box: the compact relaunches with no Escape", async () => {
-    const context = await setUp("type: context, action: compact");
-    const quoted = `● The picker shows "Enter to select · Esc to cancel" under its list.\n${IDLE}`;
-    const fake = losingTerminal(
-      context,
-      () => true,
-      () => quoted,
-    );
-
-    await compactHelper(context, fake.terminal);
-
-    expect(typesOf(fake.typed)).toEqual(typedLine(RESUME));
   });
 
   test("a permission prompt with an unknown footer under a box left in scrollback gets no line and no Escape: Enter there would approve it", async () => {
@@ -998,7 +974,7 @@ describe("runContextStep: compact", () => {
     expect(fake.typed.filter((entry) => typeof entry === "string")).toEqual([]);
   });
 
-  test("SC43: Claude refusing the relaunched compact ends the step at once with that reason, not after the 180-second wait, and the resume line is typed", async () => {
+  test("SC43, SC14: Claude refusing the relaunched compact ends the step at once with that reason, not after the 180-second wait, types the resume line, records no unreachable notice and leaves the run running", async () => {
     const context = await setUp("type: context, action: compact");
     const { provider, relaunches } = compactingProvider(context, ["resume"]);
     const fake = losingTerminal(
@@ -1015,6 +991,8 @@ describe("runContextStep: compact", () => {
     expect(await stepOutput(context)).toMatchObject({
       output: { action: "compact", applied: false, reason: "Not enough messages to compact." },
     });
+    expect(await typesIn(context)).not.toContain("agent.input.unreachable");
+    expect((await stateOf(context))?.status).toBe("running");
   });
 
   test("an orchestrate resume recorded before the helper started does not confirm the resume line, so it is typed again", async () => {
@@ -1146,7 +1124,7 @@ describe("runContextStep: compact", () => {
     const agentEvents = (await typesIn(context)).filter((type) => type.startsWith("agent."));
     expect(agentEvents).toEqual([]);
     expect((await stateOf(context))?.status).toBe("running");
-    expect((await stateOf(context))?.blocker).toBeUndefined();
+    expect((await stateOf(context))?.blockers).toEqual([]);
     expect(await stepOutput(context)).toMatchObject({
       output: { action: "compact", applied: true, sessionId: "A" },
     });
@@ -1164,21 +1142,6 @@ describe("runContextStep: compact", () => {
 
     expect(typesOf(fake.typed)).toEqual([...typedLine(RESUME), ...Array(3).fill("Escape")]);
     expect(await typesIn(context)).not.toContain("agent.input.unreachable");
-  });
-
-  test("SC14: a compact Claude refuses with nothing to compact, then a resume line it takes, records no notice and leaves the run running", async () => {
-    const context = await setUp("type: context, action: compact");
-    const { provider, relaunches } = compactingProvider(context, ["resume"]);
-    const fake = losingTerminal(
-      context,
-      (line) => line === RESUME,
-      afterRelaunch(relaunches, () => REFUSED),
-    );
-
-    await helper(context, fake.terminal, provider);
-
-    expect(await typesIn(context)).not.toContain("agent.input.unreachable");
-    expect((await stateOf(context))?.status).toBe("running");
   });
 });
 

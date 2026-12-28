@@ -111,15 +111,14 @@ describe("stableSvgIds", () => {
   const drawing = (node: string) =>
     `<svg><g clip-path="url(#clip0_${node})"><path fill="url(#paint0_linear_${node})" filter="url(#filter0_${node})"/></g><defs><filter id="filter0_${node}"/><linearGradient id="paint0_linear_${node}"/><clipPath id="clip0_${node}"><use href="#paint0_linear_${node}" xlink:href="#clip0_${node}"/></clipPath></defs></svg>`;
 
-  test("two drawings that differ only by the node ids Figma embeds become the same text", () => {
-    expect(stableSvgIds(drawing("335_15816"))).toBe(stableSvgIds(drawing("12_7")));
-  });
-
-  test("names each id by first appearance and rewrites every reference to it", () => {
-    expect(stableSvgIds(drawing("1_2"))).toBe(
-      '<svg><g clip-path="url(#i0)"><path fill="url(#i1)" filter="url(#i2)"/></g><defs><filter id="i2"/><linearGradient id="i1"/><clipPath id="i0"><use href="#i1" xlink:href="#i0"/></clipPath></defs></svg>',
-    );
-  });
+  test.each(["1_2", "335_15816", "12_7"])(
+    "node id %s that Figma embeds becomes i0, i1, i2 by first appearance, with every reference rewritten",
+    (node) => {
+      expect(stableSvgIds(drawing(node))).toBe(
+        '<svg><g clip-path="url(#i0)"><path fill="url(#i1)" filter="url(#i2)"/></g><defs><filter id="i2"/><linearGradient id="i1"/><clipPath id="i0"><use href="#i1" xlink:href="#i0"/></clipPath></defs></svg>',
+      );
+    },
+  );
 
   test("leaves an SVG without ids as it is", () => {
     const plain = '<svg viewBox="0 0 24 24"><path d="M0 0h24" fill="#000"/></svg>';

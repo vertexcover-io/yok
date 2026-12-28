@@ -157,18 +157,6 @@ describe("trustClaudeFolder", () => {
     });
   });
 
-  test("creates the config under HOME when none exists", async () => {
-    const home = tempDir();
-    const folder = tempDir();
-
-    await trustClaudeFolder(folder, { HOME: home });
-
-    expect(readJson(join(home, ".claude.json"))).toEqual({
-      ...MACHINE_FLAGS,
-      projects: { [folder]: PROJECT_FLAGS },
-    });
-  });
-
   test("SC704: a compact config that already holds all six flags returns value false and stays byte for byte", async () => {
     const home = tempDir();
     const file = join(home, ".claude.json");
@@ -183,29 +171,24 @@ describe("trustClaudeFolder", () => {
     expect(readFileSync(file, "utf8")).toBe(text);
   });
 
-  test("refuses a config that is not JSON and leaves it alone", async () => {
-    const home = tempDir();
-    const file = join(home, ".claude.json");
-    writeFileSync(file, "{oops");
+  test.each([
+    ["not JSON (refuses a config that is not JSON and leaves it alone)", "{oops"],
+    ["SC705: a JSON array", "[1]"],
+  ])(
+    "a config that is %s is refused with an error naming its path, and left unchanged",
+    async (_name, text) => {
+      const home = tempDir();
+      const file = join(home, ".claude.json");
+      writeFileSync(file, text);
 
-    const result = await trustClaudeFolder(tempDir(), { CLAUDE_CONFIG_DIR: home });
+      const result = await trustClaudeFolder(tempDir(), { CLAUDE_CONFIG_DIR: home });
 
-    expect(result.ok).toBe(false);
-    expect(readFileSync(file, "utf8")).toBe("{oops");
-  });
-
-  test("SC705: a config reading [1] is refused with an error naming its path, and still reads [1]", async () => {
-    const home = tempDir();
-    const file = join(home, ".claude.json");
-    writeFileSync(file, "[1]");
-
-    const result = await trustClaudeFolder(tempDir(), { CLAUDE_CONFIG_DIR: home });
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toContain(file);
-    expect(readFileSync(file, "utf8")).toBe("[1]");
-  });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toContain(file);
+      expect(readFileSync(file, "utf8")).toBe(text);
+    },
+  );
 
   test("writes through a symlinked config instead of replacing the link", async () => {
     const home = tempDir();

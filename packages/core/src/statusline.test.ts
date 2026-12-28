@@ -34,7 +34,7 @@ const agentYaml = (id: string, indent: number, stage?: string): string => {
 
 type Fixture = Readonly<{
   status?: string;
-  blocker?: Record<string, unknown>;
+  blockers?: readonly Record<string, unknown>[];
   nodeRuns?: Record<string, unknown>;
   workflow?: string | null;
   // the run is named but holds no state yet
@@ -46,7 +46,7 @@ type StoredRun = RunRef & Readonly<{ storage: IStorage }>;
 
 const makeRun = async ({
   status = "running",
-  blocker,
+  blockers = [],
   nodeRuns = {},
   workflow = `name: w\nnodes:\n${["a", "b", "c", "d"].map((id) => agentYaml(id, 2)).join("")}`,
   unstarted = false,
@@ -67,7 +67,7 @@ const makeRun = async ({
     startedAt: ago(10 * MINUTE),
     completedAt: null,
     status,
-    ...(blocker === undefined ? {} : { blocker }),
+    blockers,
     workspace: {
       type: "mono",
       path: cwd,
@@ -138,6 +138,17 @@ describe("renderStatusline", () => {
       "yok feat-x ▸ build #3 [",
     );
   });
+
+  test.each(["parallel", "group"] as const)(
+    "a stage node inside a %s keeps its stage label",
+    async (nodeType) => {
+      const workflow = `name: w\nnodes:\n  - id: prep\n    type: ${nodeType}\n    nodes:\n${agentYaml("plan", 10, "planning")}`;
+      const nodeRuns = { prep: node("running", { nodeType, nodes: { plan: node("running") } }) };
+      expect(await lineOf(await makeRun({ nodeRuns, workflow }))).toStartWith(
+        "yok feat-x ▸ prep › plan (stage planning) [",
+      );
+    },
+  );
 
   test("a stage node inside a switch case or its default keeps its stage label", async () => {
     const workflow = `name: w\nnodes:\n  - id: pick\n    type: switch\n    expression: "{{ inputs.kind }}"\n    input: {}\n    cases:\n      - id: big\n        value: big\n        nodes:\n${agentYaml("plan", 10, "planning")}    default:\n${agentYaml("fix", 6, "implement")}`;
@@ -241,13 +252,14 @@ describe("renderStatusline", () => {
     ],
     ["stuck", { message: null }, "stuck"],
     ["agent-error", { error: "authentication_failed", message: null }, "agent error"],
+    ["approval", { nodeRunId: "design-1", file: "artifacts/design.md" }, "approve design.md"],
   ])(
     "SC135: a run blocked on %s shows ⏸ and its phrase and keeps its elapsed time",
     async (reason, details, phrase) => {
       const blocker = { reason, node: "design", since: ago(MINUTE), details };
       const run = await makeRun({
         status: "blocked",
-        blocker,
+        blockers: [blocker],
         nodeRuns: { design: node("running") },
       });
       const line = await lineOf(run);
@@ -255,6 +267,36 @@ describe("renderStatusline", () => {
       expect(line).toEndWith(" · 45s");
       expect(SPINNER_START.test(line)).toBe(false);
       for (const word of FORBIDDEN) expect(line).not.toContain(word);
+    },
+  );
+});
+
+describe("the newest blocker", () => {
+  const approval = {
+    reason: "approval",
+    node: "design",
+    since: ago(2 * MINUTE),
+    details: { nodeRunId: "design-1", file: "artifacts/design.md" },
+  };
+  const question = {
+    reason: "question",
+    node: "design",
+    since: ago(MINUTE),
+    details: { questions: [{ question: "Ship?", options: [] }] },
+  };
+
+  test.each([
+    ["an approval alone", [approval], "approve design.md"],
+    ["an approval, then a question", [approval, question], "needs your answer"],
+  ])(
+    "SC315: a run blocked on %s shows the newest one's phrase",
+    async (_name, blockers, phrase) => {
+      const run = await makeRun({
+        status: "blocked",
+        blockers,
+        nodeRuns: { design: node("running") },
+      });
+      expect(await lineOf(run)).toContain(`▸ ⏸ ${phrase}`);
     },
   );
 });

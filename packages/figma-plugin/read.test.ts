@@ -145,19 +145,35 @@ describe("SC4: the whole file is exported when nothing is selected, and only the
     };
   };
 
-  test("nothing selected: every top-level frame of every page, sections included, and no component or group", async () => {
-    const found = await screenIds(() => []);
-    expect(found.screens).toEqual(["F1", "F2", "F3", "F4"]);
-    expect(found.loads).toEqual(["0:1", "0:2"]);
-  });
-
-  test("a selected section: the frames inside it and its nested section", async () => {
-    const found = await screenIds((nodes) => [nodes.s]);
-    expect(found).toEqual({ screens: ["F2", "F3"], sections: ["S"], loads: [] });
-  });
-
-  test("a selected text layer on page B: the screen that holds it", async () => {
-    expect((await screenIds((nodes) => [nodes.label])).screens).toEqual(["F4"]);
+  test.each<
+    [
+      string,
+      (nodes: ReturnType<typeof fileFixture>["nodes"]) => Fake[],
+      { screens: string[]; sections?: string[]; loads?: string[] },
+    ]
+  >([
+    [
+      "nothing selected: every top-level frame of every page, sections included, and no component or group",
+      () => [],
+      { screens: ["F1", "F2", "F3", "F4"], loads: ["0:1", "0:2"] },
+    ],
+    [
+      "a selected section: the frames inside it and its nested section",
+      (nodes) => [nodes.s],
+      { screens: ["F2", "F3"], sections: ["S"], loads: [] },
+    ],
+    [
+      "a selected text layer on page B: the screen that holds it",
+      (nodes) => [nodes.label],
+      { screens: ["F4"] },
+    ],
+    [
+      "a frame selected with its own section: each screen once",
+      (nodes) => [nodes.f2, nodes.s],
+      { screens: ["F2", "F3"] },
+    ],
+  ])("%s", async (_, pick, expected) => {
+    expect(await screenIds(pick)).toMatchObject(expected);
   });
 
   test("a hidden section's frames are no screens, though each frame is visible itself", async () => {
@@ -178,10 +194,6 @@ describe("SC4: the whole file is exported when nothing is selected, and only the
 
     expect(found.screens.map((frame) => frame.name)).toEqual(["F1", "F4"]);
     expect(found.pages.map((page) => page.name)).toEqual(["A", "B"]);
-  });
-
-  test("a frame selected with its own section: each screen once", async () => {
-    expect((await screenIds((nodes) => [nodes.f2, nodes.s])).screens).toEqual(["F2", "F3"]);
   });
 
   test("O53: a selected component holds no frame, so no screens and still a valid export", async () => {
@@ -1552,21 +1564,6 @@ test("a component property Figma gives no default, such as a slot, is listed wit
     set: null,
     properties: { Content: { type: "SLOT" } },
   });
-});
-
-test("separate layers that draw the same SVG share one icon file", async () => {
-  const wifi = (id: string) =>
-    fake({ id, type: "VECTOR", name: "Wifi", exportAsync: async () => '<svg d="wifi"/>' });
-
-  const exported = await run(oneFile([screen("1:1", [wifi("1:2")]), screen("2:1", [wifi("2:2")])]));
-
-  expect(Object.values(exported.nodes).map((tree) => tree.children?.[0]?.svg)).toEqual([
-    "icons/1-2.svg",
-    "icons/1-2.svg",
-  ]);
-  expect([...exported.files.keys()].filter((path) => path.endsWith(".svg"))).toEqual([
-    "icons/1-2.svg",
-  ]);
 });
 
 test("layers whose SVGs differ only by the node ids Figma embeds share one icon file", async () => {

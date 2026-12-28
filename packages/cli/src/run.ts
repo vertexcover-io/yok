@@ -40,6 +40,8 @@ export const collectInput = (pair: string, acc: Record<string, string>): Record<
   return { ...acc, [pair.slice(0, index)]: pair.slice(index + 1) };
 };
 
+export const collectSkip = (path: string, acc: readonly string[]): string[] => [...acc, path];
+
 // The run's saved policies have no say here: an unattended run can still be watched.
 export const followUps = ({
   open,
@@ -230,6 +232,12 @@ export const runCommand = () => {
       "project to run on (default: this checkout, added if new; required with --remote)",
     )
     .option("--input <key=value>", "extra input, repeatable", collectInput, {})
+    .option(
+      "--skip <path>",
+      "skip a stage, by its id or its path through containers (prep.baseline); repeatable",
+      collectSkip,
+      [],
+    )
     .option("--no-attach", "do not attach to the session's terminal once it starts")
     .option("--config <file>", "orchestrate config file the run reads (default: the checkout's)")
     .option("--no-open", "do not open the run's page in the browser")
@@ -256,6 +264,7 @@ export const runCommand = () => {
         // Nobody sits at a remote run's terminal, so by default no stage waits for an answer.
         policies: remote ? { interaction: false, ...cliPolicies.value } : cliPolicies.value,
         ...(opts.name === undefined ? {} : { name: opts.name }),
+        ...(opts.skip.length === 0 ? {} : { skip: opts.skip }),
       });
       if (!result.ok) return fail(startError(result.error));
       const { run } = result.value;

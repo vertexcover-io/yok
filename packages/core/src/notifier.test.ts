@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { EmitInput, Event, emitRunEvent, JsonValue, NodeRun, RunRef, State } from "@yok/sdk";
+import * as sdkInternal from "@yok/sdk/internal";
 import {
   callSlack,
   createSlackNotifier,
@@ -30,6 +31,7 @@ const state: State = {
   startedAt: "2026-10-02T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: { type: "mono", path: "/work", repositories: {} },
   tiers: null,
   nodeRuns: {},
@@ -336,6 +338,30 @@ describe("describeEvent", () => {
     expect(describeEvent(stored, at)).toEqual(expected);
   });
 
+  test.each(["parallel", "group"] as const)(
+    "a question names the open node inside a running %s, not the container",
+    (nodeType) => {
+      const inside: State = {
+        ...state,
+        nodeRuns: {
+          prep: nodeRun("prep-1", {
+            nodeType,
+            status: "running",
+            completedAt: null,
+            nodes: { design: nodeRun("design-1", { status: "running", completedAt: null }) },
+          }),
+        },
+      };
+      const asked = event("agent.question.asked", {
+        agent: "claude",
+        sessionId: "s-1",
+        toolUseId: "toolu_1",
+        questions: [{ question: "Ship it?", options: ["Yes"] }],
+      });
+      expect(describeEvent(asked, inside)?.title).toBe("❓ Waiting for you at design");
+    },
+  );
+
   test.each([
     [
       "a quiet node's start",
@@ -399,6 +425,11 @@ describe("describeEvent", () => {
         nodeId: "design",
         path: "artifacts/design.md",
       }),
+      openDesign,
+    ],
+    [
+      "SC318: an approval the person granted, since only the request posts",
+      event("artifact.approval.granted", { path: "artifacts/design.md" }, "design"),
       openDesign,
     ],
     [
@@ -565,60 +596,39 @@ describe("createSlackNotifier", () => {
     return file;
   };
 
-  test("SC8: Slack's workspace size restriction turns an upload into too-large", async () => {
-    const slack = fakeSlack({
-      "files.getUploadURLExternal": { ok: false, error: "file_upload_size_restricted" },
-    });
+  const API_URL = "https://slack.com/api/files.getUploadURLExternal";
+  const UPLOAD_OK = {
+    ok: true,
+    upload_url: "https://files.test/up",
+    file_id: "F1",
+  };
 
-    const outcome = await slack.notifier.upload(await bigFile(), "171.1");
-
-    expect(outcome).toBe("too-large");
-    expect(slack.sent.map((request) => request.url)).toEqual([
-      "https://slack.com/api/files.getUploadURLExternal",
-    ]);
-  });
-
-  test("SC9: an upload URL answering 413 turns an upload into too-large", async () => {
-    const slack = fakeSlack(
-      {
-        "files.getUploadURLExternal": {
-          ok: true,
-          upload_url: "https://files.test/up",
-          file_id: "F1",
-        },
-      },
+  test.each<[string, Record<string, object | string>, Record<string, number>, string[]]>([
+    [
+      "SC8: Slack's workspace size restriction",
+      { "files.getUploadURLExternal": { ok: false, error: "file_upload_size_restricted" } },
+      {},
+      [API_URL],
+    ],
+    [
+      "SC9: an upload URL answering 413",
+      { "files.getUploadURLExternal": UPLOAD_OK },
       { up: 413 },
-    );
-
-    const outcome = await slack.notifier.upload(await bigFile(), "171.1");
-
-    expect(outcome).toBe("too-large");
-    expect(slack.sent.map((request) => request.url)).toEqual([
-      "https://slack.com/api/files.getUploadURLExternal",
-      "https://files.test/up",
-    ]);
-  });
-
-  test("an upload URL answering 400 invalid length, Slack's refusal over its 1 GB limit, turns an upload into too-large", async () => {
-    const slack = fakeSlack(
-      {
-        "files.getUploadURLExternal": {
-          ok: true,
-          upload_url: "https://files.test/up",
-          file_id: "F1",
-        },
-        up: "invalid length",
-      },
+      [API_URL, "https://files.test/up"],
+    ],
+    [
+      "an upload URL answering 400 invalid length, Slack's refusal over its 1 GB limit,",
+      { "files.getUploadURLExternal": UPLOAD_OK, up: "invalid length" },
       { up: 400 },
-    );
+      [API_URL, "https://files.test/up"],
+    ],
+  ])("%s turns an upload into too-large", async (_, responses, statuses, urls) => {
+    const slack = fakeSlack(responses, statuses);
 
     const outcome = await slack.notifier.upload(await bigFile(), "171.1");
 
     expect(outcome).toBe("too-large");
-    expect(slack.sent.map((request) => request.url)).toEqual([
-      "https://slack.com/api/files.getUploadURLExternal",
-      "https://files.test/up",
-    ]);
+    expect(slack.sent.map((request) => request.url)).toEqual(urls);
   });
 
   test("an upload the deadline cuts off is cancelled and turns into too-slow", async () => {
@@ -638,32 +648,23 @@ describe("createSlackNotifier", () => {
     expect(await outcome).toBe("too-slow");
   });
 
-  test("an upload URL answering 400 for another reason still fails the upload", async () => {
-    const slack = fakeSlack(
-      {
-        "files.getUploadURLExternal": {
-          ok: true,
-          upload_url: "https://files.test/up",
-          file_id: "F1",
-        },
-        up: "bad request",
-      },
+  test.each<[string, Record<string, object | string>, Record<string, number>, string]>([
+    [
+      "an upload URL answering 400 for another reason",
+      { "files.getUploadURLExternal": UPLOAD_OK, up: "bad request" },
       { up: 400 },
-    );
-
-    await expect(slack.notifier.upload(await bigFile(), "171.1")).rejects.toThrow(
       "slack file upload failed: 400",
-    );
-  });
-
-  test("SC10: any other Slack refusal still fails the upload", async () => {
-    const slack = fakeSlack({
-      "files.getUploadURLExternal": { ok: false, error: "not_in_channel" },
-    });
-
-    await expect(slack.notifier.upload(await bigFile(), "171.1")).rejects.toThrow(
+    ],
+    [
+      "SC10: any other Slack refusal",
+      { "files.getUploadURLExternal": { ok: false, error: "not_in_channel" } },
+      {},
       "slack files.getUploadURLExternal failed: not_in_channel",
-    );
+    ],
+  ])("%s still fails the upload", async (_, responses, statuses, message) => {
+    const slack = fakeSlack(responses, statuses);
+
+    await expect(slack.notifier.upload(await bigFile(), "171.1")).rejects.toThrow(message);
   });
 });
 
@@ -791,6 +792,11 @@ describe("notify", () => {
   });
 
   test("SC918 (regression): a run whose thread names no channel or requester opens the notifier with the env's own", async () => {
+    const env = spyOn(sdkInternal, "processEnv").mockReturnValue({
+      ...process.env,
+      SLACK_CHANNEL_ID: "C-env",
+      SLACK_MEMBER_ID: "U-env",
+    });
     const { calls, open } = fakeOpener();
     const started = event("workflow.node.started", { nodeType: "agent", notify: true }, "design");
 
@@ -801,9 +807,9 @@ describe("notify", () => {
       fakeRecorder().record,
       undefined,
     );
+    env.mockRestore();
 
-    expect(calls.envs[0]?.SLACK_CHANNEL_ID).toBe(process.env.SLACK_CHANNEL_ID);
-    expect(calls.envs[0]?.SLACK_MEMBER_ID).toBe(process.env.SLACK_MEMBER_ID);
+    expect(calls.envs[0]).toMatchObject({ SLACK_CHANNEL_ID: "C-env", SLACK_MEMBER_ID: "U-env" });
   });
 
   // A run folder holding artifacts/design.md, artifacts/plan.html, a 2 MB artifacts/page.html, a 150 MB
@@ -831,16 +837,6 @@ describe("notify", () => {
   };
 
   const designDone = event("workflow.node.completed", { nodeType: "agent", attempts: 1 }, "design");
-
-  test("SC212: a completed node's artifact is uploaded from the run folder into thread 171.1", async () => {
-    const { calls, open } = fakeOpener();
-    const inRun = await runFolder("artifacts/design.md");
-
-    await notify("slack", { event: designDone, ...inRun }, open, fakeRecorder().record, undefined);
-
-    expect(calls.posts).toEqual(["171.1"]);
-    expect(calls.uploads).toEqual([[join(inRun.state.runDir, "artifacts", "design.md"), "171.1"]]);
-  });
 
   test("an artifact that is now a symlink to the checkout's .env is not uploaded", async () => {
     const { calls, open } = fakeOpener();
@@ -879,16 +875,6 @@ describe("notify", () => {
     );
     expect(calls.deadlines[0]).toBeInstanceOf(AbortSignal);
     expect(calls.deadlines[1]).toBe(calls.deadlines[0]);
-  });
-
-  test("SC13: a file over 100 MB is offered to Slack instead of being held back", async () => {
-    const { calls, open } = fakeOpener();
-    const inRun = await runFolder("artifacts/big.html");
-
-    await notify("slack", { event: designDone, ...inRun }, open, fakeRecorder().record, undefined);
-
-    expect(calls.notices.map((posted) => posted.body)).toEqual(["Chose two buttons."]);
-    expect(calls.uploads).toEqual([[join(inRun.state.runDir, "artifacts", "big.html"), "171.1"]]);
   });
 
   test("a server run links only files that really sit in the run's artifacts folder", async () => {

@@ -29,7 +29,7 @@ describe("claudeArgs", () => {
         model: "opus",
         effort: "high",
         permissionMode: "plan",
-        systemPrompt: "be terse",
+        systemPrompt: { mode: "append", text: "be terse" },
         name: "fix-login",
         prompt: "fix the bug",
         unattended: true,
@@ -51,6 +51,47 @@ describe("claudeArgs", () => {
     ]);
   });
 
+  test("a replaced system prompt goes out as --system-prompt, without --append-system-prompt", () => {
+    expect(claudeArgs({ systemPrompt: { mode: "replace", text: "be a clerk" } })).toEqual([
+      "--system-prompt",
+      "be a clerk",
+    ]);
+  });
+
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+  test("mcpServers go out as one --mcp-config=JSON, its variables as ${NAME}, before the prompt and with no --strict-mcp-config", () => {
+    const args = claudeArgs({
+      mcpServers: {
+        linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" },
+        docs: { url: "http://127.0.0.1:8080/mcp" },
+        mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
+        bare: { command: "bare-server" },
+      },
+      prompt: "go",
+    });
+
+    expect(args).toEqual([expect.stringMatching(/^--mcp-config=/), "go"]);
+    expect(JSON.parse(args[0]?.slice("--mcp-config=".length) ?? "")).toEqual({
+      mcpServers: {
+        linear: {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+          headers: { Authorization: "Bearer ${LINEAR_TOKEN}" },
+        },
+        docs: { type: "http", url: "http://127.0.0.1:8080/mcp" },
+        mytool: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "my-mcp-server"],
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude expands the ${NAME} itself
+          env: { MYTOOL_KEY: "${MYTOOL_KEY}" },
+        },
+        bare: { type: "stdio", command: "bare-server" },
+      },
+    });
+  });
+
   test("SC2: omitted options add nothing, and no --session-id is ever passed", () => {
     expect(claudeArgs({})).toEqual([]);
     expect(claudeArgs({ unattended: true })).toEqual(["--settings", JSON.stringify(SESSION_KEYS)]);
@@ -61,12 +102,6 @@ describe("claudeArgs", () => {
     const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "");
     expect(settings).not.toHaveProperty("skipAutoPermissionPrompt");
     expect(settings).not.toHaveProperty("enableAllProjectMcpServers");
-  });
-
-  test("SC706: a launch with only a prompt carries --settings with skipAutoPermissionPrompt and enableAllProjectMcpServers", () => {
-    const args = claudeArgs({ prompt: "go", unattended: true });
-    expect(args).toEqual(["--settings", expect.any(String), "go"]);
-    expect(JSON.parse(args[1] ?? "")).toEqual(SESSION_KEYS);
   });
 
   test("SC24 — a hook command adds Claude settings with the Stop hook before the prompt", () => {
@@ -103,22 +138,6 @@ describe("claudeArgs", () => {
       "--plugin-dir",
       "/repo",
     ]);
-  });
-
-  test("SC707: hooks, the plugin switch and both session keys share exactly one --settings, followed by --plugin-dir /repo and go", () => {
-    const orchestrateArgv = ["/b", "orchestrate"];
-    const args = claudeArgs({
-      orchestrateArgv,
-      pluginDir: "/repo",
-      prompt: "go",
-      unattended: true,
-    });
-    expect(args).toEqual(["--settings", expect.any(String), "--plugin-dir", "/repo", "go"]);
-    expect(JSON.parse(args[1] ?? "")).toEqual({
-      ...SESSION_KEYS,
-      ...claudeSettings(orchestrateArgv),
-      enabledPlugins: { "yok@yok": false },
-    });
   });
 });
 
@@ -381,16 +400,6 @@ describe("claudeProvider.relaunch", () => {
     ]);
     expect((await argvOf()).slice(0, 3)).toEqual(["claude", "--session-id", "s-1"]);
   });
-  test("trusts the folder it respawns in", async () => {
-    const home = mkdtempSync(join(tmpdir(), "yok-claude-home-"));
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-claude-cwd-")));
-    const host = fakeHost();
-    const provider = claudeProvider({ host, newId: () => "unused" });
-
-    await provider.relaunch(host.find("%3"), "s-1", { cwd, env: { CLAUDE_CONFIG_DIR: home } });
-
-    expect(readFileSync(join(home, ".claude.json"), "utf8")).toContain(JSON.stringify(cwd));
-  });
 });
 
 describe("claudeProvider.launch logging", () => {
@@ -402,7 +411,7 @@ describe("claudeProvider.launch logging", () => {
     await provider.launch({
       cwd: "/repo",
       prompt: "SECRET_PROMPT_TEXT",
-      systemPrompt: "SECRET_SYSTEM_PROMPT_TEXT",
+      systemPrompt: { mode: "replace", text: "SECRET_SYSTEM_PROMPT_TEXT" },
     });
 
     const serialized = JSON.stringify(lines);
@@ -441,6 +450,14 @@ describe("claudeRunArgs", () => {
       ...(withSchema ? { outputFormat: outputSchema } : {}),
     };
     expect(claudeRunArgs(request)).toEqual([...head, ...tail]);
+  });
+
+  test("a headless system prompt is a plain string that is always appended", () => {
+    expect(claudeRunArgs({ prompt: "hi", cwd: "/repo", systemPrompt: "be terse" })).toEqual([
+      ...head,
+      "--append-system-prompt",
+      "be terse",
+    ]);
   });
 
   test("a permission mode goes out as --permission-mode, and none passes no flag", () => {

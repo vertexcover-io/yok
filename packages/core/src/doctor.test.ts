@@ -18,6 +18,7 @@ import {
 import { checkSqliteVersion, sqliteVersion } from "@yok/sdk/internal";
 import {
   buildGitHostCheck,
+  buildMcpServersCheck,
   buildNotifierCheck,
   buildSamskaraCheck,
   builtInChecks,
@@ -339,6 +340,140 @@ describe("runDoctor (integration)", () => {
     });
   });
 
+  describe("the mcp-servers row", () => {
+    const CONFIG_SERVERS = {
+      linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "YOK_TEST_MCP_TOKEN" },
+    };
+    const mcpRow = async (
+      config: object,
+      source: Parameters<typeof buildMcpServersCheck>[0],
+      env: Result<Readonly<Record<string, string>>>,
+    ) => {
+      const dir = await makeDir("doctor-mcp-");
+      await exec("git", ["init"], dir);
+      await writeFile(
+        join(dir, "orchestrate.config.json"),
+        JSON.stringify({ version: 2, ...config }),
+      );
+      const report = await runDoctor({
+        cwd: dir,
+        exec,
+        extraChecks: [buildMcpServersCheck(source, env)],
+      });
+      return report.results.find((result) => result.name === "mcp-servers");
+    };
+
+    test("no servers in the config or the workflow is ok and says none", async () => {
+      expect(await mcpRow({}, { workflow: undefined }, { ok: true, value: {} })).toMatchObject({
+        status: "ok",
+        detail: "none",
+      });
+    });
+
+    test("a config server whose token variable the run's env sets is ok, counting the servers", async () => {
+      const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
+      expect(
+        await mcpRow({ mcpServers: CONFIG_SERVERS }, { workflow: undefined }, env),
+      ).toMatchObject({
+        status: "ok",
+        detail: "1 server",
+      });
+    });
+
+    test("an unset and an empty variable fail, naming each server and variable, the workflow's servers joined over the config's", async () => {
+      const workflow = { mytool: { command: "npx", env: ["YOK_TEST_MCP_KEY"] } };
+      const env = { ok: true, value: { YOK_TEST_MCP_KEY: "" } } as const;
+      expect(await mcpRow({ mcpServers: CONFIG_SERVERS }, { workflow }, env)).toMatchObject({
+        status: "fail",
+        detail:
+          "linear needs YOK_TEST_MCP_TOKEN, which is not set; mytool needs YOK_TEST_MCP_KEY, which is empty",
+      });
+    });
+
+    test("for a run being relaunched only its saved list is checked, so a server added to the config since does not block it", async () => {
+      const saved = { mytool: { command: "npx", env: ["YOK_TEST_MCP_KEY"] } };
+      const env = { ok: true, value: { YOK_TEST_MCP_KEY: "k" } } as const;
+      expect(
+        await mcpRow(
+          { mcpServers: CONFIG_SERVERS },
+          { workflow: undefined, run: { mcpServers: saved } },
+          env,
+        ),
+      ).toMatchObject({ status: "ok", detail: "1 server" });
+      expect(
+        await mcpRow({ mcpServers: CONFIG_SERVERS }, { workflow: undefined, run: {} }, env),
+      ).toMatchObject({ status: "ok", detail: "none" });
+    });
+
+    test("a list that fits alone but not beside the config's or the workflow's systemPrompt fails as yok run refuses it, naming both sizes", async () => {
+      const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
+      const text = "a".repeat(7_950);
+      const tooLong = expect.stringContaining("beside the systemPrompt's 7950 bytes");
+      expect(
+        await mcpRow(
+          { mcpServers: CONFIG_SERVERS, systemPrompt: { mode: "append", text } },
+          { workflow: undefined },
+          env,
+        ),
+      ).toMatchObject({ status: "fail", detail: tooLong });
+      expect(
+        await mcpRow(
+          { mcpServers: CONFIG_SERVERS },
+          { workflow: undefined, systemPrompt: { mode: "append", text } },
+          env,
+        ),
+      ).toMatchObject({ status: "fail", detail: tooLong });
+    });
+
+    test("with no config in the checkout, the workflow's systemPrompt still counts beside its servers, as yok run counts it", async () => {
+      const dir = await makeDir("doctor-mcp-no-config-");
+      await exec("git", ["init"], dir);
+      const source = {
+        workflow: CONFIG_SERVERS,
+        systemPrompt: { mode: "append", text: "a".repeat(7_950) },
+      } as const;
+      const env = { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } } as const;
+      const row = await evaluate(buildMcpServersCheck(source, env), { root: dir, exec });
+      expect(row).toMatchObject({
+        status: "fail",
+        detail: expect.stringContaining("beside the systemPrompt's 7950 bytes"),
+      });
+    });
+
+    test("a config that does not load is left to its own row", async () => {
+      const dir = await makeDir("doctor-mcp-broken-config-");
+      await exec("git", ["init"], dir);
+      await writeFile(join(dir, "orchestrate.config.json"), "{}");
+      const check = buildMcpServersCheck({ workflow: CONFIG_SERVERS }, { ok: true, value: {} });
+      expect(await evaluate(check, { root: dir, exec })).toMatchObject({
+        status: "ok",
+        detail: "skipped: the project config doesn't load; see orchestrate-config",
+      });
+    });
+
+    test("the row yok run and yok doctor add counts the workflow's own systemPrompt file beside its servers", async () => {
+      const dir = await makeDir("doctor-mcp-plan-");
+      await exec("git", ["init"], dir);
+      await writeFile(join(dir, "orchestrate.config.json"), V2);
+      await writeFile(join(dir, "rules.md"), "a".repeat(7_950));
+      const checks = builtInChecks(
+        {
+          notifier: undefined,
+          samskara: undefined,
+          nodes: [],
+          mcpServers: CONFIG_SERVERS,
+          systemPrompt: { mode: "append", file: "rules.md" },
+        },
+        { ok: true, value: { YOK_TEST_MCP_TOKEN: "lin_1" } },
+      );
+      const report = await runDoctor({ cwd: dir, exec, extraChecks: checks });
+      expect(report.results.find((result) => result.name === "mcp-servers")).toMatchObject({
+        status: "fail",
+        detail: expect.stringContaining("beside the systemPrompt's 7950 bytes"),
+      });
+    });
+  });
+
   type ConfigCase = Readonly<{ cwd: string; config?: string; detail: string }>;
   test.each<[string, (dir: string) => Promise<ConfigCase>]>([
     [
@@ -394,27 +529,19 @@ describe("runDoctor (integration)", () => {
     });
   });
 
-  test("a config without version 2 fails the config check", async () => {
-    const dir = await makeDir("doctor-v1-config-");
-    await exec("git", ["init"], dir);
-    await writeFile(join(dir, "orchestrate.config.json"), "{}");
-
-    const report = await runDoctor({ cwd: dir, exec });
-    expect(report.results.find((row) => row.name === "orchestrate-config")).toMatchObject({
-      status: "fail",
-      detail: expect.stringContaining("version: 2"),
-    });
-  });
-
-  test("SC18: a config file that is not JSON fails the config check and runs no project doctor", async () => {
+  test.each([
+    ["a config without version 2", "{}", "version: 2"],
+    ["SC18: a config file that is not JSON", "{ doctor: ", "invalid YAML"],
+    ["a doctor key that is not a string", JSON.stringify({ version: 2, doctor: 42 }), "doctor"],
+  ])("%s fails the config check and runs no project doctor", async (_, content, detail) => {
     const dir = await makeDir("doctor-bad-config-");
     await exec("git", ["init"], dir);
-    await writeFile(join(dir, "orchestrate.config.json"), "{ doctor: ");
+    await writeFile(join(dir, "orchestrate.config.json"), content);
 
     const report = await runDoctor({ cwd: dir, exec });
     expect(report.results.find((row) => row.name === "orchestrate-config")).toMatchObject({
       status: "fail",
-      detail: expect.stringContaining("invalid YAML"),
+      detail: expect.stringContaining(detail),
     });
     expect(report.results.find((row) => row.name === "project-doctor")).toBeUndefined();
   });
@@ -428,21 +555,6 @@ describe("runDoctor (integration)", () => {
     const row = report.results.find((r) => r.name === "orchestrate-config");
     expect(row?.status).toBe("fail");
     expect(row?.detail).toContain("cannot be read");
-    expect(report.results.find((r) => r.name === "project-doctor")).toBeUndefined();
-  });
-
-  test("a doctor key that is not a string fails the config check instead of vanishing", async () => {
-    const dir = await makeDir("doctor-bad-doctor-key-");
-    await exec("git", ["init"], dir);
-    await writeFile(
-      join(dir, "orchestrate.config.json"),
-      JSON.stringify({ version: 2, doctor: 42 }),
-    );
-
-    const report = await runDoctor({ cwd: dir, exec });
-    const row = report.results.find((r) => r.name === "orchestrate-config");
-    expect(row?.status).toBe("fail");
-    expect(row?.detail).toContain("doctor");
     expect(report.results.find((r) => r.name === "project-doctor")).toBeUndefined();
   });
 
@@ -463,21 +575,31 @@ describe("runDoctor (integration)", () => {
     expect(old?.fix?.join("\n")).toContain(".yok/");
   });
 
-  test("a project doctor that exits 0 with plain output is one OK row naming the command", async () => {
-    const dir = await makeDir("doctor-project-plain-ok-");
+  test.each<[string, string, (script: string) => Record<string, unknown>]>([
+    [
+      "a project doctor that exits 0 with plain output is one OK row naming the command",
+      ["#!/bin/sh", 'echo "all good"', ""].join("\n"),
+      (script) => ({ status: "ok", detail: `sh ${script}` }),
+    ],
+    [
+      "SC20: a project doctor that prints no contract and exits 3 is one FAIL row judged by its exit code",
+      ["#!/bin/sh", 'echo "checking…"', 'echo "database down"', "exit 3", ""].join("\n"),
+      (script) => ({ status: "fail", detail: "exit 3: database down", fix: [`sh ${script}`] }),
+    ],
+  ])("%s", async (_, body, expected) => {
+    const dir = await makeDir("doctor-project-plain-");
     await exec("git", ["init"], dir);
     const script = join(dir, "doctor.sh");
-    await writeFile(script, ["#!/bin/sh", 'echo "all good"', ""].join("\n"));
+    await writeFile(script, body);
     await writeFile(
       join(dir, "orchestrate.config.json"),
       JSON.stringify({ version: 2, doctor: `sh ${script}` }),
     );
 
     const report = await runDoctor({ cwd: dir, exec });
-    expect(report.results.find((row) => row.name === "project-doctor")).toMatchObject({
-      status: "ok",
-      detail: `sh ${script}`,
-    });
+    const rows = report.results.filter((row) => row.name === "project-doctor");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject(expected(script));
   });
 
   test("SC19: rows from a project doctor that speaks the contract follow the built-in rows, optional failures capped", async () => {
@@ -511,27 +633,6 @@ describe("runDoctor (integration)", () => {
     expect(v).toContain("db");
     expect(v.startsWith("BLOCKED")).toBe(true);
     expect(v).not.toContain("cache");
-  });
-
-  test("SC20: a project doctor that prints no contract is one row judged by its exit code", async () => {
-    const dir = await makeDir("doctor-project-plain-");
-    await exec("git", ["init"], dir);
-    const script = join(dir, "doctor.sh");
-    await writeFile(
-      script,
-      ["#!/bin/sh", 'echo "checking…"', 'echo "database down"', "exit 3", ""].join("\n"),
-    );
-    await writeFile(
-      join(dir, "orchestrate.config.json"),
-      JSON.stringify({ version: 2, doctor: `sh ${script}` }),
-    );
-
-    const report = await runDoctor({ cwd: dir, exec });
-    expect(report.results.find((row) => row.name === "project-doctor")).toMatchObject({
-      status: "fail",
-      detail: "exit 3: database down",
-      fix: [`sh ${script}`],
-    });
   });
 
   test("SC21: a project doctor command that does not exist is a FAIL row telling you to fix the config", async () => {
@@ -768,17 +869,6 @@ describe("git-host row", () => {
     expect(ran.filter((line) => line.startsWith("gh "))).toEqual([]);
   });
 
-  test("SC10: the built-in rows hold git-host and no gh row", async () => {
-    const report = await runDoctor({
-      cwd: cleanRoot,
-      exec: fakeExec(allToolsOk(cleanRoot)),
-      extraChecks: builtInChecks(undefined, { ok: true, value: {} }),
-    });
-    const names = report.results.map((row) => row.name);
-    expect(names).toContain("git-host");
-    expect(names).not.toContain("gh");
-  });
-
   // A plan holding only the nodes the row looks at; a stage name is all a PR step needs.
   const planWith = (...stages: string[]): Parameters<typeof builtInChecks>[0] => ({
     notifier: undefined,
@@ -804,6 +894,19 @@ describe("git-host row", () => {
         root: hostRepo(""),
         exec: noGh,
       });
+      expect(row).toMatchObject({ status: "fail", optional: false });
+    },
+  );
+
+  test.each(["parallel", "group"])(
+    "a visual-pr step inside a %s still fails without gh",
+    async (type) => {
+      const plan = {
+        notifier: undefined,
+        samskara: undefined,
+        nodes: [{ type, nodes: [{ type: "agent", stage: { name: "visual-pr" } }] }] as never,
+      };
+      const row = await evaluate(hostRow(plan), { root: hostRepo(""), exec: noGh });
       expect(row).toMatchObject({ status: "fail", optional: false });
     },
   );

@@ -1,6 +1,8 @@
 import * as z from "zod";
 import type { Check } from "./check.ts";
 import type { Result } from "./contracts.ts";
+import type { McpServers } from "./mcp-servers.ts";
+import type { SystemPrompt } from "./system-prompt.ts";
 
 export const EffortSchema = z.enum(["low", "medium", "high", "max"]);
 export type Effort = z.infer<typeof EffortSchema>;
@@ -64,8 +66,10 @@ export type LaunchOptions = Readonly<{
   // first message, passed as the agent's positional argument
   prompt?: string;
   env?: Readonly<Record<string, string>>;
-  // becomes --append-system-prompt
-  systemPrompt?: string;
+  // added to the agent's own system prompt, or put in its place
+  systemPrompt?: SystemPrompt;
+  // given to the agent beside the servers its own config files name
+  mcpServers?: McpServers;
   permissionMode?: PermissionMode;
   model?: string;
   effort?: Effort;
@@ -91,6 +95,7 @@ export type RunRequest<T = string> = {
   readonly cwd: string;
   readonly model?: string;
   readonly effort?: Effort;
+  // always added to the agent's own system prompt
   readonly systemPrompt?: string;
   // Claude only (--permission-mode)
   readonly permissionMode?: PermissionMode;
@@ -107,7 +112,8 @@ export type AgentResult<T = string> =
 
 export interface IAgentProvider {
   readonly type: AgentType;
-  // what goes before a skill's name to invoke it in a message: "/" for Claude, "$" for Codex
+  // what goes before a yok skill's name to invoke it in a message: "/yok:" for Claude, "$yok:" for
+  // Codex
   readonly skillPrefix: string;
   readonly checks: readonly Check[];
   // interactive sessions never return a result

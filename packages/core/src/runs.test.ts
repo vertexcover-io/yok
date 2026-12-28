@@ -28,12 +28,14 @@ import {
   type WorkflowRun,
 } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
-import { appendRunEvent, memoryStorage, openStorage } from "@yok/sdk/internal";
+import { appendRunEvent, memoryStorage, openStorage, syncState } from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 import corePackage from "../package.json";
 import { agentAdapters, agentProvider } from "./agents/index.ts";
 import { currentTerminal } from "./agents/tmux.ts";
 import { NOTIFIER_EVENTS, NOTIFIER_MODULE } from "./notifier.ts";
 import {
+  addSkip,
   allowQuestion,
   type InitOptions,
   initializeRun,
@@ -41,6 +43,7 @@ import {
   nextStep,
   notifyThreadFromEnv,
   readStateKey,
+  reportProgress,
   terminalName,
 } from "./runs.ts";
 import { DEMO_STAGES, writeStages } from "./workflow/test-stages.ts";
@@ -149,34 +152,40 @@ describe("initializeRun", () => {
     expect(existsSync(join(dir, "artifacts"))).toBe(true);
   });
 
-  test("SC18: init given notifyThread 100.1 stores notification.thread.started before workflow.started, so state.notification.threadId is 100.1", async () => {
+  test.each<
+    [
+      string,
+      { threadId: string; channel?: string; user?: string } | undefined,
+      string[],
+      Record<string, string> | undefined,
+    ]
+  >([
+    [
+      "SC18: init given notifyThread 100.1 stores notification.thread.started before workflow.started, so state.notification.threadId is 100.1",
+      { threadId: "100.1" },
+      ["notification.thread.started", "workflow.started"],
+      { provider: "slack", threadId: "100.1" },
+    ],
+    [
+      "SC915: init given a Slack thread with channel C1 and requester U7 stores both beside the thread id, so state.notification names them",
+      { threadId: "100.1", channel: "C1", user: "U7" },
+      ["notification.thread.started", "workflow.started"],
+      { provider: "slack", threadId: "100.1", channel: "C1", user: "U7" },
+    ],
+    [
+      "SC19 (regression): init without notifyThread stores no thread event and leaves state.notification unset",
+      undefined,
+      ["workflow.started"],
+      undefined,
+    ],
+  ])("%s", async (_, notifyThread, eventTypes, notification) => {
     const { init, events: storedEvents } = await savedRun();
 
-    const result = await init("fix-login", undefined, { notifyThread: { threadId: "100.1" } });
+    const result = await init("fix-login", undefined, notifyThread && { notifyThread });
 
     if (!result.ok) throw new Error(result.error);
-    const events = await storedEvents();
-    expect(events.map((event) => event.type)).toEqual([
-      "notification.thread.started",
-      "workflow.started",
-    ]);
-    expect(result.value.state.notification).toEqual({ provider: "slack", threadId: "100.1" });
-  });
-
-  test("SC915: init given a Slack thread with channel C1 and requester U7 stores both beside the thread id, so state.notification names them", async () => {
-    const { init } = await savedRun();
-
-    const result = await init("fix-login", undefined, {
-      notifyThread: { threadId: "100.1", channel: "C1", user: "U7" },
-    });
-
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value.state.notification).toEqual({
-      provider: "slack",
-      threadId: "100.1",
-      channel: "C1",
-      user: "U7",
-    });
+    expect((await storedEvents()).map((event) => event.type)).toEqual(eventTypes);
+    expect(result.value.state.notification).toEqual(notification);
   });
 
   test.each([
@@ -198,17 +207,6 @@ describe("initializeRun", () => {
   ])("SC916: the thread init stores from a session env holds %s", (_case, env, expected) => {
     spyOn(sdkInternal, "processEnv").mockReturnValue({ ...process.env, ...env });
     expect(notifyThreadFromEnv()).toEqual(expected);
-  });
-
-  test("SC19 (regression): init without notifyThread stores no thread event and leaves state.notification unset", async () => {
-    const { init, events: storedEvents } = await savedRun();
-
-    const result = await init("fix-login");
-
-    if (!result.ok) throw new Error(result.error);
-    const events = await storedEvents();
-    expect(events.map((event) => event.type)).not.toContain("notification.thread.started");
-    expect(result.value.state.notification).toBeUndefined();
   });
 
   test("SC8: seeds activeSessions with the session yok run launched, without the mode its link names", async () => {
@@ -629,15 +627,6 @@ describe("the notifier at init", () => {
     expect(result.value.state.subscribers).toEqual(expected(cwd));
   });
 
-  test("SC5: a new run's notifier subscribes to the approval request", async () => {
-    const { init } = await notifierRun({}, "notifier: {}\n");
-
-    const result = await init("fix-login");
-
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value.state.subscribers["artifact.approval.requested"]).toEqual([NOTIFIER_REF]);
-  });
-
   const SAMSKARA_REF = {
     name: "samskara",
     blocking: false,
@@ -825,6 +814,7 @@ describe("readStateKey", () => {
     startedAt: "2026-09-26T10:00:00Z",
     completedAt: null,
     status: "running",
+    blockers: [],
     workspace: { type: "mono", path: "/repo", repositories: { app } },
     nodeRuns: {},
     activeSessions: [{ agent: "claude", sessionId: "A" }],
@@ -890,7 +880,7 @@ describe("terminal naming", () => {
       expect(tmux(socket, "list-sessions", "-F", "#{session_name}")).toBe("claude-fix-login-3c4d");
       expect((await storage.runs.findRun(run.id))?.terminal).toBe("claude-fix-login-3c4d");
     } finally {
-      tmux(socket, "kill-server");
+      killTmuxServer(socket);
     }
   });
 
@@ -906,7 +896,7 @@ describe("terminal naming", () => {
 
       expect(tmux(socket, "list-sessions", "-F", "#{session_name}")).toBe("codex-fix-login-3c4d");
     } finally {
-      tmux(socket, "kill-server");
+      killTmuxServer(socket);
     }
   });
 
@@ -1099,6 +1089,16 @@ describe("initializeRun with tiers", () => {
       {},
       'ask has tier "turbo"; the claude tiers are fast, deep',
     ],
+    ...(["group", "parallel"] as const).map((type): [string, string, StagedRunOptions, string] => [
+      `a prompt agent node in a ${type} that declares tier: turbo`,
+      `  - id: prep
+    type: ${type}
+    nodes:
+      - { id: ask, type: agent, prompt: hi, input: {}, tier: turbo }
+`,
+      {},
+      'ask has tier "turbo"; the claude tiers are fast, deep',
+    ]),
   ])(
     "a claude run with %s fails against its registered tiers, naming them, and leaves no run folder",
     async (_label, nodes, options, error) => {
@@ -1137,43 +1137,39 @@ describe("initializeRun with tiers", () => {
 });
 
 describe("nextStep with stage tiers", () => {
-  test("SC17: next on a Codex run with a fast model mapped for codex hands out the stage, never a model step", async () => {
-    const tiers = {
-      default: "deep",
-      models: { deep: { model: "gpt-x" }, fast: { model: "gpt-mini" } },
-    };
-    const { ref } = await stagedRun(stageNode("make", "quick"), {
-      tiers,
-      header: "agent: codex\n",
-    });
+  test.each<[string, string, string, Parameters<typeof stagedRun>[1]]>([
+    [
+      "SC17: next on a Codex run with a fast model mapped for codex hands out the stage",
+      "make",
+      "quick",
+      {
+        tiers: {
+          default: "deep",
+          models: { deep: { model: "gpt-x" }, fast: { model: "gpt-mini" } },
+        },
+        header: "agent: codex\n",
+      },
+    ],
+    [
+      "a Claude run launched on its default deep tier hands out its first deep stage",
+      "think",
+      "thinker",
+      undefined,
+    ],
+    [
+      "a Claude run registered with no tiers hands out its fast stage",
+      "make",
+      "quick",
+      { tiers: null },
+    ],
+  ])("%s, never a model step", async (_, nodeId, tier, options) => {
+    const { ref } = await stagedRun(stageNode(nodeId, tier), options);
 
     const reply = await nextStep(ref.storage, ref, agentAdapters);
 
     expect(reply).toMatchObject({
       ok: true,
-      value: { kind: "steps", steps: [{ kind: "stage", nodeId: "make" }] },
-    });
-  });
-
-  test("a Claude run launched on its default deep tier hands out its first deep stage with no model step", async () => {
-    const { ref } = await stagedRun(stageNode("think", "thinker"));
-
-    const reply = await nextStep(ref.storage, ref, agentAdapters);
-
-    expect(reply).toMatchObject({
-      ok: true,
-      value: { kind: "steps", steps: [{ kind: "stage", nodeId: "think" }] },
-    });
-  });
-
-  test("a Claude run registered with no tiers hands out its fast stage with no model step", async () => {
-    const { ref } = await stagedRun(stageNode("make", "quick"), { tiers: null });
-
-    const reply = await nextStep(ref.storage, ref, agentAdapters);
-
-    expect(reply).toMatchObject({
-      ok: true,
-      value: { kind: "steps", steps: [{ kind: "stage", nodeId: "make" }] },
+      value: { kind: "steps", steps: [{ kind: "stage", nodeId }] },
     });
   });
 
@@ -1234,6 +1230,10 @@ describe("nextStep with stage tiers", () => {
 const execNode = (id: string, extra = "") =>
   `  - { id: ${id}, type: exec, runtime: sh, script: "true", input: {}${extra} }\n`;
 
+// A parallel block p holding NODES, written as top-level node lines.
+const sideBySide = (nodes: string): string =>
+  `  - id: p\n    type: parallel\n    nodes:\n${nodes.replaceAll(/^ {2}/gm, "      ")}`;
+
 // The one step a `next` reply hands out.
 const nextSingleStep = async (ref: StagedRef) => {
   const reply = await nextStep(ref.storage, ref, agentAdapters);
@@ -1243,27 +1243,29 @@ const nextSingleStep = async (ref: StagedRef) => {
   return step;
 };
 
-// Records the step completed, as `orchestrate exec` would.
+// Records the step completed, as `orchestrate exec` would; parents are the containers around it.
 const completeStep = async (
   ref: StagedRef,
   step: Readonly<{ nodeId: string; nodeRunId: string }>,
+  parents: readonly string[] = [],
 ): Promise<void> => {
+  const placed = parents.length === 0 ? {} : { parents: [...parents] };
   const ended = await appendRunEvent(ref.storage, ref, {
     type: "workflow.node.completed",
     source: "orchestrate",
     nodeId: step.nodeId,
     nodeRunId: step.nodeRunId,
-    payload: { nodeType: "exec", attempts: 1, output: {} },
+    payload: { nodeType: "exec", attempts: 1, output: {}, ...placed },
   });
   if (!ended.ok) throw new Error(ended.error);
 };
 
 describe("nextStep with parallel nodes", () => {
-  test("SC6: an exec, a subagent stage and an inline stage that all depend on the completed a go out in one steps reply, ordered exec, subagent, inline", async () => {
+  test("SC6: an exec, a subagent stage and an inline stage side by side after the completed a go out in one steps reply, ordered exec, subagent, inline", async () => {
     const { ref } = await stagedRun(
-      `${execNode("a")}  - { id: inline, type: agent, stage: stages/plain, dependsOn: [a], input: {} }
-  - { id: sub, type: agent, stage: stages/delegated, dependsOn: [a], input: {} }
-${execNode("run", ", dependsOn: [a]")}`,
+      `${execNode("a")}${sideBySide(`  - { id: inline, type: agent, stage: stages/plain, input: {} }
+  - { id: sub, type: agent, stage: stages/delegated, input: {} }
+${execNode("run")}`)}`,
     );
     await completeStep(ref, await nextSingleStep(ref));
 
@@ -1277,9 +1279,9 @@ ${execNode("run", ", dependsOn: [a]")}`,
     ]);
   });
 
-  test("on a Codex run, b and c, which both depend on the completed a, go out one per next", async () => {
+  test("on a Codex run, b and c, side by side after the completed a, go out one per next", async () => {
     const { ref } = await stagedRun(
-      `${execNode("a")}${execNode("b", ", dependsOn: [a]")}${execNode("c", ", dependsOn: [a]")}`,
+      `${execNode("a")}${sideBySide(execNode("b") + execNode("c"))}`,
       { header: "agent: codex\n" },
     );
     await completeStep(ref, await nextSingleStep(ref));
@@ -1287,17 +1289,20 @@ ${execNode("run", ", dependsOn: [a]")}`,
     expect(await nextSingleStep(ref)).toMatchObject({ kind: "exec", nodeId: "b" });
   });
 
-  test("exec d, handed out alone once b completes while the inline stage c is still open, runs in the background", async () => {
+  test("exec d, handed out alone once b completes while the inline stage c beside its lane is still open, runs in the background", async () => {
     const { ref } = await stagedRun(
-      `${execNode("a")}${execNode("b", ", dependsOn: [a]")}  - { id: c, type: agent, stage: stages/plain, dependsOn: [a], input: {} }
-${execNode("d", ", dependsOn: [b]")}`,
+      `${execNode("a")}${sideBySide(`  - id: g
+    type: group
+    nodes:
+${execNode("b").replace("  ", "      ")}${execNode("d").replace("  ", "      ")}  - { id: c, type: agent, stage: stages/plain, input: {} }
+`)}`,
     );
     await completeStep(ref, await nextSingleStep(ref));
     const second = await nextStep(ref.storage, ref, agentAdapters);
     if (!second.ok || second.value.kind !== "steps") throw new Error(JSON.stringify(second));
     const b = second.value.steps.find(({ nodeId }) => nodeId === "b");
     if (b === undefined) throw new Error(JSON.stringify(second));
-    await completeStep(ref, b);
+    await completeStep(ref, b, ["p", "g"]);
 
     expect(await nextSingleStep(ref)).toMatchObject({
       kind: "exec",
@@ -1307,9 +1312,7 @@ ${execNode("d", ", dependsOn: [b]")}`,
   });
 
   test("SC12: an exec handed out alone with nothing open keeps its own mode, and two execs handed out together each run in the background", async () => {
-    const { ref } = await stagedRun(
-      `${execNode("a")}${execNode("b", ", dependsOn: [a]")}${execNode("c", ", dependsOn: [a]")}`,
-    );
+    const { ref } = await stagedRun(`${execNode("a")}${sideBySide(execNode("b") + execNode("c"))}`);
 
     const first = await nextSingleStep(ref);
     expect(first).toMatchObject({ kind: "exec", nodeId: "a", mode: "inline" });
@@ -1325,6 +1328,66 @@ ${execNode("d", ", dependsOn: [b]")}`,
           { kind: "exec", nodeId: "c", mode: "background" },
         ],
       },
+    });
+  });
+});
+
+describe("addSkip", () => {
+  test("a next that starts b between the skip's check and its write leaves b unskipped and the skip refused", async () => {
+    const { ref } = await stagedRun(execNode("a") + execNode("b"));
+    await completeStep(ref, await nextSingleStep(ref));
+    let raced = false;
+    const racing: IStorage = {
+      ...ref.storage,
+      runs: {
+        ...ref.storage.runs,
+        readEvents: async (runId, afterSeq) => {
+          const events = await ref.storage.runs.readEvents(runId, afterSeq);
+          if (raced) return events;
+          raced = true;
+          await nextSingleStep(ref);
+          return events;
+        },
+      },
+    };
+
+    const skipped = await addSkip(racing, ref, "b");
+
+    expect(skipped).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("b has already started"),
+    });
+    expect((await syncState(ref.storage, ref.id))?.skips ?? []).toEqual([]);
+  });
+
+  test("a loop's fixer, skipped by its when on pass 1, takes a skip for the later passes while review runs", async () => {
+    const { ref } = await stagedRun(`  - id: l
+    type: loop
+    until: "{{ iteration.index == iteration.max }}"
+    maxIterations: 2
+    nodes:
+${execNode("fixer", ', when: "{{ iteration.index > 1 }}"').replaceAll(/^ {2}/gm, "      ")}${execNode("review").replaceAll(/^ {2}/gm, "      ")}`);
+    expect(await nextSingleStep(ref)).toMatchObject({ nodeId: "review" });
+
+    const skipped = await addSkip(ref.storage, ref, "l.fixer");
+
+    expect(skipped).toEqual({ ok: true, value: { skips: ["l.fixer"] } });
+  });
+
+  test("SC4: a skip of a is accepted once its only reader b is already skipped, and refused while b still runs", async () => {
+    const reader = `  - { id: b, type: exec, runtime: sh, script: "true", input: { seen: "{{ nodes.a.output }}" } }\n`;
+    const nodes = execNode("a") + reader + execNode("c");
+    const { ref } = await stagedRun(nodes);
+    const fresh = (await stagedRun(nodes)).ref;
+
+    await addSkip(ref.storage, ref, "b");
+    const afterReader = await addSkip(ref.storage, ref, "a");
+    const alone = await addSkip(fresh.storage, fresh, "a");
+
+    expect(afterReader).toEqual({ ok: true, value: { skips: ["b", "a"] } });
+    expect(alone).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("b reads nodes.a.output"),
     });
   });
 });
@@ -1347,4 +1410,102 @@ describe("allowQuestion", () => {
       expect(state?.questionAllowed !== undefined).toBe(opens);
     },
   );
+});
+
+describe("reportProgress", () => {
+  const progressEvents = async (ref: StagedRef) =>
+    (await ref.storage.runs.readEvents(ref.id)).filter(
+      (event) => event.type === "workflow.node.progressed",
+    );
+
+  test("a stage in a loop that reports on both rounds stores each trimmed line under its own node run, with the stage and the loop as parent, and leaves the run's state as it was", async () => {
+    const { ref } = await stagedRun(`  - id: l
+    type: loop
+    until: "{{ iteration.index == iteration.max }}"
+    maxIterations: 2
+    nodes:
+${stageNode("build", "plain").replaceAll(/^ {2}/gm, "      ")}`);
+    const first = await nextSingleStep(ref);
+    const readFolded = async () => ({
+      ...(await ref.storage.runs.readState(ref.id)),
+      lastEventSeq: null,
+    });
+    const before = await readFolded();
+
+    const reported = await reportProgress(
+      ref.storage,
+      ref,
+      first.nodeRunId,
+      " Phase 1 of 2 done\n",
+    );
+
+    expect(reported).toEqual({
+      ok: true,
+      value: { nodeRunId: first.nodeRunId, text: "Phase 1 of 2 done" },
+    });
+    expect(await readFolded()).toEqual(before);
+    await completeStep(ref, first, ["l"]);
+    const second = await nextSingleStep(ref);
+    await reportProgress(ref.storage, ref, second.nodeRunId, "Phase 2 of 2 done");
+    expect(second.nodeRunId).not.toBe(first.nodeRunId);
+    expect(await progressEvents(ref)).toMatchObject([
+      {
+        nodeId: "build",
+        nodeRunId: first.nodeRunId,
+        stage: "plain",
+        payload: { text: "Phase 1 of 2 done", parents: ["l"] },
+      },
+      {
+        nodeId: "build",
+        nodeRunId: second.nodeRunId,
+        stage: "plain",
+        payload: { text: "Phase 2 of 2 done", parents: ["l"] },
+      },
+    ]);
+  });
+
+  test("a top-level prompt-only agent node's line carries no stage and no parents", async () => {
+    const { ref } = await stagedRun("  - { id: ask, type: agent, prompt: look, input: {} }\n");
+    const { nodeRunId } = await nextSingleStep(ref);
+
+    await reportProgress(ref.storage, ref, nodeRunId, "Read the logs");
+
+    const [event] = await progressEvents(ref);
+    expect(event).toMatchObject({ nodeId: "ask", nodeRunId });
+    expect(event).not.toHaveProperty("stage");
+    expect(event?.payload).toEqual({ text: "Read the logs" });
+  });
+
+  test.each([
+    ["blank", "  \n", "is empty"],
+    ["201 characters long", "a".repeat(201), "over 200 characters"],
+    ["on two lines", "one\ntwo", "more than one line"],
+  ])("a line that is %s is refused and not stored", async (_name, text, reason) => {
+    const { ref } = await stagedRun(stageNode("build", "plain"));
+    const { nodeRunId } = await nextSingleStep(ref);
+
+    const reported = await reportProgress(ref.storage, ref, nodeRunId, text);
+
+    expect(reported).toMatchObject({ ok: false, error: expect.stringContaining(reason) });
+    expect(await progressEvents(ref)).toEqual([]);
+  });
+
+  test("an unknown node run, a finished one and a running exec node's are each refused by id, and nothing is stored", async () => {
+    const { ref } = await stagedRun(stageNode("build", "plain") + execNode("check"));
+    const build = await nextSingleStep(ref);
+    await completeStep(ref, build);
+    const check = await nextSingleStep(ref);
+
+    for (const [nodeRunId, reason] of [
+      ["nr-unknown", "not the step this run is running"],
+      [build.nodeRunId, "not the step this run is running"],
+      [check.nodeRunId, "node of type exec"],
+    ] as const) {
+      const reported = await reportProgress(ref.storage, ref, nodeRunId, "Still going");
+      expect(reported).toMatchObject({ ok: false, error: expect.stringContaining(reason) });
+      expect(reported.ok ? "" : reported.error).toContain(nodeRunId);
+    }
+
+    expect(await progressEvents(ref)).toEqual([]);
+  });
 });

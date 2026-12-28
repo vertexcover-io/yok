@@ -22,6 +22,19 @@ BUN_RUN = """<?xml version="1.0"?>
 </testsuites>
 """
 
+SAME_NAME_IN_TWO_DESCRIBES = """<?xml version="1.0"?>
+<testsuites name="bun test">
+  <testsuite name="a.test.ts" file="a.test.ts">
+    <testsuite name="A" file="a.test.ts" line="2">
+      <testcase name="same" classname="A" time="1" file="a.test.ts" line="2" />
+    </testsuite>
+    <testsuite name="B" file="a.test.ts" line="3">
+      <testcase name="same" classname="B" time="1" file="a.test.ts" line="3"><failure /></testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+"""
+
 PLAYWRIGHT_REPEATED = """<?xml version="1.0"?>
 <testsuites>
   <testsuite name="login.spec.ts">
@@ -53,22 +66,22 @@ def write(folder: Path, name: str, text: str) -> None:
 
 
 class JunitSummaryTest(unittest.TestCase):
-    def test_a_test_that_fails_in_one_run_and_passes_in_another_is_flaky(self) -> None:
+    def test_same_named_tests_in_different_describes_are_different_tests(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            write(root / "unit" / "run1", "r.xml", BUN_RUN.format(flaky=""))
-            write(root / "unit" / "run2", "r.xml", BUN_RUN.format(flaky="<failure />"))
+            write(root / "unit" / "run1", "r.xml", SAME_NAME_IN_TWO_DESCRIBES)
             runs = load_tree(root)["unit"]
-        always, flaky = classify([case for run in runs for case in run])
-        self.assertEqual(always, [("b.test.ts", "broken")])
-        self.assertEqual(flaky, [("a.test.ts", "sometimes")])
+        self.assertEqual(classify(runs[0]), ([("a.test.ts", "B > same", "3")], []))
+        summary = summarize_layer(runs)
+        self.assertEqual(summary["tests"], 2)
+        self.assertEqual(summary["failing"], [{"file": "a.test.ts", "name": "B > same"}])
 
     def test_copies_inside_one_repeated_run_count_as_flaky_and_time_once(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write(root / "e2e" / "run1", "r.xml", PLAYWRIGHT_REPEATED)
             runs = load_tree(root)["e2e"]
-        self.assertEqual(classify(runs[0]), ([], [("login.spec.ts", "signs in")]))
+        self.assertEqual(classify(runs[0]), ([], [("login.spec.ts", "signs in", "")]))
         self.assertIn("1 tests, 2.0s of test time per pass", render_layer("e2e", runs, top=5))
 
     def test_each_layer_is_reported_on_its_own(self) -> None:

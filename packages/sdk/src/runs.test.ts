@@ -11,7 +11,6 @@ import type { RunRef } from "./events.ts";
 import type { RunDraft, WorkflowRun } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
 import {
-  closingLine,
   findConfigRoot,
   findRunPane,
   loadCheckoutConfig,
@@ -330,15 +329,6 @@ describe("loadPickedConfig", () => {
   });
 });
 
-describe("closingLine", () => {
-  test.each([
-    ["failed", "Run demo failed. Retry it from the failed step with: yok retry demo"],
-    ["completed", "Run demo completed. Resume it with: yok resume demo"],
-  ] as const)("SC11: a %s run's closing line reads %s", (status, line) => {
-    expect(closingLine("demo", status)).toBe(line);
-  });
-});
-
 // A pane that answers isAlive as told; findRunPane only asks that and hands it back.
 const fakePane = (alive: boolean): ITerminal => ({
   sendText: async () => ({ ok: true, value: undefined }),
@@ -374,6 +364,7 @@ const runState = (cwd: string, status: State["status"]): State => ({
   startedAt: "2026-01-01T00:00:00.000Z",
   completedAt: null,
   status,
+  blockers: [],
   workspace: {
     type: "mono",
     path: cwd,

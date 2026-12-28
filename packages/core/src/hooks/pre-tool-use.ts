@@ -107,7 +107,8 @@ export const recordGuard: PreToolUseHandler = {
 };
 
 // The main agent's Bash call or file edit on a blocked run shows it working again, so it closes
-// the blocker. A sub-agent shares the session id but may run while the main agent waits on the
+// every blocker but an approval, which stays open while the agent works on the person's
+// comments. A sub-agent shares the session id but may run while the main agent waits on the
 // person. Always allows: a failed record must not refuse the call.
 export const recordResumed: PreToolUseHandler = {
   name: "record-resumed",
@@ -117,16 +118,17 @@ export const recordResumed: PreToolUseHandler = {
       const found = await findSessionState(use, deps);
       if (found === undefined) return ALLOW;
       const { run, state } = found;
-      if (state.status !== "blocked" || state.blocker === undefined) return ALLOW;
-      const { reason } = state.blocker;
-      const payload = { agent: use.agent, sessionId: use.sessionId, reason, tool: use.toolName };
-      // Another call may have closed the blocker since the read above.
-      await recordRunEvent(
-        run,
-        { type: "agent.resumed", payload },
-        deps,
-        (latest) => latest?.status === "blocked" && latest.blocker?.reason === reason,
-      );
+      const reasons = state.blockers.flatMap((b) => (b.reason === "approval" ? [] : [b.reason]));
+      for (const reason of reasons) {
+        const payload = { agent: use.agent, sessionId: use.sessionId, reason, tool: use.toolName };
+        // Another call may have closed the blocker since the read above.
+        await recordRunEvent(
+          run,
+          { type: "agent.resumed", payload },
+          deps,
+          (latest) => latest?.blockers.some((b) => b.reason === reason) === true,
+        );
+      }
     } catch (error) {
       deps.log.warn({ err: error }, "agent.resumed not recorded");
     }
@@ -209,10 +211,17 @@ export const isLearnOfferOpen = (events: readonly Event[]): boolean =>
     (event) => event.type === "learning.offered" || OfferEndedEvent.safeParse(event).success,
   )?.type === "learning.offered";
 
+// Whether a node run named `pr` has completed at any depth: task.yaml holds it in its publish
+// group, quick and regression at the top.
+export const isPrCompleted = (nodeRuns: State["nodeRuns"]): boolean =>
+  Object.entries(nodeRuns).some(
+    ([id, run]) => (id === "pr" && run.status === "completed") || isPrCompleted(run.nodes ?? {}),
+  );
+
 // Once the PR exists a person is reviewing, so with interaction off the one question asked while
 // the learn offer is open is the offer, and it may be asked.
 export const isLearnOfferQuestion = (state: State, events: readonly Event[]): boolean =>
-  state.nodeRuns.pr?.status === "completed" && isLearnOfferOpen(events);
+  isPrCompleted(state.nodeRuns) && isLearnOfferOpen(events);
 
 // With interaction off no one will answer, so the question is refused before it is shown and the
 // agent is told what to do instead; the learn offer after the PR is the one exception. Outside a

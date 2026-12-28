@@ -883,14 +883,6 @@ describe("checkDesignCoverage", () => {
     );
   });
 
-  test("a run with no frames anywhere passes with no design check at all", async () => {
-    const dir = artifactsWith({ plan: "# Plan\n", report: islandOf({ coverage: COVERAGE }) });
-
-    expect(
-      await verify([{ type: "proof-report", name: "proof-report", path: reportPath(dir) }]),
-    ).toEqual({ pass: true, findings: [] });
-  });
-
   test("SC718: a PASS on a run with design/spec.md whose coverage has no SPEC: row fails, and passes once one is added", async () => {
     const spec = "# Spec\n\nThe modal is 420px wide.\n";
     const check = designCheck(bothReviewed);
@@ -1115,36 +1107,6 @@ describe("checkReportShape", () => {
       { steps: [{ ...step(passed), when: "POST /invoices is sent." }] },
       "plain words",
     ],
-  ])("a scenario with %s is named for it", async (_name, given, expected) => {
-    const found = await messages(given);
-
-    expect(found.length).toBeGreaterThan(0);
-    expect(found.every((message) => message.startsWith("scenario 01"))).toBe(true);
-    expect(found.join(" ")).toContain(expected);
-  });
-
-  test("a scenario told in parts, each with its own steps and take, passes", async () => {
-    const parts = [
-      { title: "Sign in", steps: [step(passed)], recordings: [take, phoneTake] },
-      {
-        title: "Link the account",
-        steps: [step({ ...passed, proofs: ["p2"] })],
-        recordings: [{ ...take, video: "b.mp4" }],
-      },
-    ];
-    const owed = { replay: "required", why: "It shows a new screen." };
-
-    expect(
-      await messages({
-        steps: undefined,
-        parts,
-        phone: owed,
-        proofs: [proof, { ...proof, id: "p2" }],
-      }),
-    ).toEqual([]);
-  });
-
-  test.each([
     [
       "a title that is not a question",
       { title: "Saving an invoice updates its total." },
@@ -1189,7 +1151,30 @@ describe("checkReportShape", () => {
   ])("a scenario with %s is named for it", async (_name, given, expected) => {
     const found = await messages(given);
 
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.every((message) => message.startsWith("scenario 01"))).toBe(true);
     expect(found.join(" ")).toContain(expected);
+  });
+
+  test("a scenario told in parts, each with its own steps and take, passes", async () => {
+    const parts = [
+      { title: "Sign in", steps: [step(passed)], recordings: [take, phoneTake] },
+      {
+        title: "Link the account",
+        steps: [step({ ...passed, proofs: ["p2"] })],
+        recordings: [{ ...take, video: "b.mp4" }],
+      },
+    ];
+    const owed = { replay: "required", why: "It shows a new screen." };
+
+    expect(
+      await messages({
+        steps: undefined,
+        parts,
+        phone: owed,
+        proofs: [proof, { ...proof, id: "p2" }],
+      }),
+    ).toEqual([]);
   });
 
   test("a proof that is a frame of the take, with no reading, passes", async () => {

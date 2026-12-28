@@ -6,7 +6,7 @@ Audits a finished `yok run` and reports the defects in yok itself that the run e
 
 Last stage of the `task` workflow, after `visual-pr`. It runs even when an earlier stage failed, and its own failure never changes the run's status. The `quick` workflow does not run it.
 
-You can also invoke it yourself with `/yok:retro` in Claude Code or `$retro` in Codex, with a run or a transcript path.
+You can also invoke it yourself with `/yok:retro` in Claude Code or `$yok:retro` in Codex, with a run or a transcript path.
 
 ## What it does
 

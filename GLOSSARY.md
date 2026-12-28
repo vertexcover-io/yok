@@ -59,6 +59,12 @@ A node that repeats its child nodes until a condition holds or it hits its itera
 **Iteration**:
 One pass through a loop node's children.
 
+**Parallel node**:
+A node whose children all start at once; each child reads only the container's input, not its siblings.
+
+**Group node**:
+A node whose children run in order as one unit, so one `when` or one skip covers them all.
+
 **Switch node**:
 A node that picks one case of child nodes by the value of an expression.
 
@@ -72,7 +78,7 @@ A node that pauses the run for a set time.
 A node that still starts after an earlier node in its scope failed.
 
 **Skipped**:
-A node run the engine passed over, with the reason: its condition was false, a dependency was skipped, or no switch case matched.
+A node run the engine passed over, with the reason: its condition was false, no switch case matched, or the person asked for the skip (`yok run --skip`, `yok orchestrate skip`). A skip never spreads to the node below.
 
 **Interrupted**:
 A node run that a dead session left open, ended by `yok orchestrate resume`. The next `next` starts the node again under a new node run.
@@ -172,10 +178,10 @@ A function that folds one event type into the run's state.
 _Avoid_: Reducer, subscriber
 
 **Blocked**:
-A run's status while it waits on the person; its **Blocker** says why. A blocked run is still live: `next` and the Stop hook treat it like a running one.
+A run's status while it waits on the person; its **Blockers** say why. A blocked run is still live: `next` and the Stop hook treat it like a running one.
 
 **Blocker**:
-Why a run's status is `blocked`: the agent is waiting on the person for a question, a usage limit, a stuck turn or an agent error. It clears when that cause clears (the answer, the limit resuming), when the main agent makes its next Bash call or file edit (`agent.resumed`), or when the workflow ends.
+One reason a run's status is `blocked`: the agent is waiting on the person for a question, a usage limit, an API error, a stuck turn or an agent error, or a step waits for the person to approve a file. A run holds a list of them (`blockers`), one per reason and one approval per waiting step, and is blocked while the list is non-empty; the newest is the one the dashboard and statusline show. One clears when its cause clears (the answer, the limit resuming), when the main agent makes its next Bash call or file edit (`agent.resumed`), or when the workflow ends. An approval clears only when the file is approved (the viewer's Approve button, or `yok orchestrate approve` after the person types approve) or its step ends; the agent's work on the person's comments, and any other blocker coming and going, leaves it in the list.
 
 **Custom state**:
 Values a subscriber or skill keeps in a run's state between calls, under its own key.

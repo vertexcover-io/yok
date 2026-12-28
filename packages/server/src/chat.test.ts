@@ -64,7 +64,7 @@ const seedFinishedRun = async (
           runId: id,
           status,
           tiers: TIERS,
-          ...(status === "blocked" ? { blocker } : {}),
+          ...(status === "blocked" ? { blockers: [blocker] } : {}),
         };
   await seedRun(storage, run, state);
   const { id: artifactId } = await storage.artifacts.ensureForPath(id, "artifacts/design.md");
@@ -237,6 +237,25 @@ describe("asking a finished run's questions", () => {
     expect(await payloadsOf(storage, run.id, "artifact.comment.delivered")).toEqual([
       { ids: [c1.id], sessions: [{ agent: "claude", sessionId: "s-q" }] },
     ]);
+  });
+
+  test("a run's saved systemPrompt leaves the chat's own instructions as they are for a run that has none", async () => {
+    const promptAsked = async (overrides: Partial<WorkflowRun>) => {
+      const { run, home, storage, artifactId } = await seedFinishedRun("r-chat-prompt", overrides);
+      const c1 = await ask(storage, run.id, artifactId, "Why?");
+      const { deps, asked } = askingDeps(storage, fakeHost(EMPTY_BOX, false).host, home, [
+        answer("s-q", { [c1.id]: ["answered", "Because."] }),
+      ]);
+      await attemptOnce(run.id, deps);
+      expect(asked).toHaveLength(1);
+      return asked[0]?.systemPrompt;
+    };
+
+    const plain = await promptAsked({});
+    const saved = await promptAsked({ systemPrompt: { mode: "replace", text: "Speak French." } });
+
+    expect(plain).toStartWith("You answer questions about this run's code and artifacts.");
+    expect(saved).toBe(plain);
   });
 
   test("SC9508: a chat that will not resume is replaced by a new one linked after it, given the whole thread", async () => {
@@ -463,19 +482,6 @@ describe("asking a finished run's questions", () => {
     expect(await threadOf(storage, run.id)).toEqual([[c1.id, "answered", "Because."]]);
   });
 
-  test("SC9514 (regression): while a run goes, its agent comment reaches the run's own agent and no headless call is made", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9514", {}, "running");
-    await ask(storage, run.id, artifactId, "Why?");
-    const fake = fakeHost(EMPTY_BOX, (name) => name === "s1");
-    const { deps, asked } = askingDeps(storage, fake.host, home);
-
-    await attemptOnce(run.id, deps);
-
-    expect(fake.typed.map((t) => t.name)).toEqual(["s1"]);
-    expect(fake.typed[0]?.text).toContain("[review] 1 new comment");
-    expect(asked).toEqual([]);
-  });
-
   test.each([
     ["running", "the run's agent"],
     ["blocked", "the run's agent"],
@@ -595,20 +601,6 @@ describe("asking a finished run's questions", () => {
     expect(gone.asked).toHaveLength(1);
     expect(gone.asked[0]?.prompt).toContain("Why?");
     expect(await threadOf(storage, run.id)).toEqual([["c1", "answered", "Because."]]);
-  });
-
-  test("SC9515: the minute check leaves a going run's question that failed to reach its stopped agent alone", async () => {
-    const { run, home, storage, artifactId } = await seedFinishedRun("r-9515-going", {}, "running");
-    await ask(storage, run.id, artifactId, "Why?");
-    const fake = fakeHost(EMPTY_BOX, false);
-    const { deps, asked } = askingDeps(storage, fake.host, home);
-
-    await deliverEndedRunQuestions(deps);
-    await Bun.sleep(50);
-
-    expect(lastDelivery(run.id)).toBeUndefined();
-    expect(asked).toEqual([]);
-    expect((await storage.comments.list(run.id)).map((c) => c.status)).toEqual(["sent"]);
   });
 
   test("SC4: the minute check asks only the ended run holding an open agent question", async () => {

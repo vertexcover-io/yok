@@ -4,7 +4,7 @@ The skill that drives a `yok run`. It sits inside the agent session, asks the wo
 
 ## When it runs
 
-Nobody types it. `yok run WORKFLOW --prompt "…"` starts a Claude Code, Codex or pi session with `YOK_RUN_ID` and `YOK_HOME` set, then sends `/yok:orchestrate --workflow PATH --inputs JSON` (Codex: `$orchestrate …`, pi: `/skill:orchestrate …`) as the first message. A resumed or replaced session receives `--resume RUN_NAME` instead and skips the init step.
+Nobody types it. `yok run WORKFLOW --prompt "…"` starts a Claude Code, Codex or pi session with `YOK_RUN_ID` and `YOK_HOME` set, then sends `/yok:orchestrate --workflow PATH --inputs JSON` (Codex: `$yok:orchestrate …`, pi: `/skill:orchestrate …`) as the first message. A resumed or replaced session receives `--resume RUN_NAME` instead and skips the init step.
 
 ## What it does
 
@@ -17,6 +17,7 @@ Nobody types it. `yok run WORKFLOW --prompt "…"` starts a Claude Code, Codex o
   - `stage` or `agent` with `mode: subagent`: hands the node to a background subagent with a fixed brief, relays its questions and approval requests to the user, and closes the node with `done` from the subagent's report. The subagent runs on the reply's `tier`.
   - `context` and `model`: ends the turn so yok can compact, replace or restart the session; the session comes back with `--resume`.
   - `blocked`, `waiting`, `finished`: reports and waits or stops.
+- May report what a running node is doing with `yok orchestrate progress NODE_RUN_ID "TEXT"`, a few lines per node. A failed report never stops the work.
 - Retries `done` when the engine rejects the output as fixable (a schema or verifier issue); the third rejection fails the node for good.
 - Reads references and scripts through `yok orchestrate skill ref STAGE.REF` and `yok orchestrate skill run STAGE.REF ARGS`, so a project's overrides apply.
 - Mirrors each node into the agent's task list. Reads a run through `yok orchestrate get`, `events` and `sessions`, and never writes `yok.db` by hand; a hook refuses the common ways to write it.

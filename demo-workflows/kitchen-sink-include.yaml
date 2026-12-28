@@ -9,16 +9,19 @@ nodes:
     durationMs: 1000
     input: {}
 
-  - id: strict-check
-    type: exec
-    runtime: sh
-    script: echo "strict mode"
-    when: "{{ inputs.strict }}"
-    input: {}
+  # Both follow pause, side by side.
+  - id: checks
+    type: parallel
+    nodes:
+      - id: strict-check
+        type: exec
+        runtime: sh
+        script: echo "strict mode"
+        when: "{{ inputs.strict }}"
+        input: {}
 
-  - id: review
-    type: agent
-    stage: demo-workflows/stages/demo-review
-    dependsOn: [pause]
-    input:
-      passes: "{{ inputs.passes }}"
+      - id: review
+        type: agent
+        stage: demo-workflows/stages/demo-review
+        input:
+          passes: "{{ inputs.passes }}"

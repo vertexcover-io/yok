@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { readWorkflowFile, sortTopologically, type Workflow, type WorkflowNode } from "@yok/core";
+import { readWorkflowFile, type Workflow, type WorkflowNode } from "@yok/core";
 import type {
   Blocker,
   IStorage,
@@ -15,6 +15,7 @@ import {
   findNewestArtifacts,
   findRunningLeaf,
   isRunLive,
+  nodePath,
   resolvePolicies,
   type User,
 } from "@yok/sdk/internal";
@@ -34,6 +35,7 @@ export type RunSummary = Readonly<{
   id: string;
   name: string | null;
   workflow: string;
+  project: string;
   folder: string;
   cwd: string;
   prompt: string | null;
@@ -62,9 +64,6 @@ export type StartedBy = Readonly<{
   email: string | null;
 }>;
 
-// A summary as GET /runs lists it: the registered project whose path is the run's folder.
-export type ListedRun = RunSummary & Readonly<{ project: string | null }>;
-
 export type RunFiles = Readonly<{
   state: State | null;
   workflow: Workflow | null;
@@ -72,6 +71,27 @@ export type RunFiles = Readonly<{
 }>;
 
 type NodeRuns = Readonly<Record<string, NodeRun>>;
+
+const STOPPED = new Set<NodeRun["status"]>(["failed", "interrupted", "cancelled"]);
+
+// Each deepest node that failed, was interrupted or was cancelled, in run order. Stop interrupts
+// only the step inside a loop and leaves the loop running, so running containers are searched too.
+const listStoppedLeaves = (nodes: NodeRuns, parents: readonly string[]): readonly string[] =>
+  Object.entries(nodes).flatMap(([id, run]) => {
+    if (!STOPPED.has(run.status) && run.status !== "running") return [];
+    const inside = listStoppedLeaves(run.nodes ?? {}, [...parents, id]);
+    if (inside.length > 0) return inside;
+    return STOPPED.has(run.status) ? [nodePath(parents, id)] : [];
+  });
+
+// The step a run stopped at, under its dotted path such as "review-loop.code-review". An
+// allowFailure node, such as the retro that runs after every failure, is named only when nothing
+// else stopped.
+const findStoppedLeaf = (nodes: NodeRuns, workflow: Workflow | null): string | null => {
+  const optional = new Set(workflow?.nodes.filter((node) => node.allowFailure).map(({ id }) => id));
+  const required = Object.fromEntries(Object.entries(nodes).filter(([id]) => !optional.has(id)));
+  return listStoppedLeaves(required, []).at(-1) ?? listStoppedLeaves(nodes, []).at(-1) ?? null;
+};
 
 const promptOf = (inputs: WorkflowRun["inputs"]): string | null => {
   const text = inputs.prompt ?? inputs.task;
@@ -139,6 +159,7 @@ export const summarizeRun = (
     id: run.id,
     name: run.name,
     workflow: run.workflow,
+    project: run.project,
     folder: basename(run.cwd),
     cwd: run.cwd,
     prompt: promptOf(run.inputs),
@@ -160,15 +181,19 @@ export const summarizeRun = (
   const finished = Object.values(state.nodeRuns).filter((node) => node.status !== "running");
   const leaf = findRunningLeaf(state.nodeRuns);
   const status = isRunLive(state.status) && agentAlive === false ? "gone" : state.status;
+  const stoppedAt =
+    state.status === "failed" || state.status === "cancelled"
+      ? findStoppedLeaf(state.nodeRuns, files.workflow)
+      : null;
   return {
     ...base,
     status,
     steps: { ...base.steps, done: finished.length },
-    current: leaf?.path ?? null,
+    current: stoppedAt ?? leaf?.path ?? null,
     agent: leaf?.run.agentState?.agent ?? null,
     tier: leaf?.run.agentState?.tier ?? null,
     model: leaf?.run.agentState?.model ?? null,
-    blocker: status === "blocked" ? (state.blocker ?? null) : null,
+    blocker: status === "blocked" ? (state.blockers.at(-1) ?? null) : null,
     startedAt: state.startedAt,
     completedAt: state.completedAt,
     pr: findPr(state),
@@ -264,6 +289,7 @@ const skipReason = (output: unknown): string | null => {
   if (skip.data.reason === "dependency-skipped") {
     return `skipped because ${skip.data.proof.dependencies.join(", ")} were skipped`;
   }
+  if (skip.data.reason === "user-skipped") return "skipped by you";
   return "no case matched";
 };
 
@@ -305,26 +331,19 @@ const toStep = (
   children,
 });
 
-const inRunOrder = (nodes: readonly WorkflowNode[]): readonly WorkflowNode[] => {
-  try {
-    return sortTopologically(nodes, "");
-  } catch {
-    return nodes;
-  }
-};
-
 const caseNodes = (
   node: WorkflowNode,
   run: NodeRun | undefined,
 ): readonly WorkflowNode[] | null => {
-  if (node.type === "loop") return node.nodes;
+  if (node.type === "loop" || node.type === "parallel" || node.type === "group") return node.nodes;
   if (node.type !== "switch") return null;
   if (run?.branch === undefined) return [];
   if (run.branch === "default") return node.default ?? [];
   return node.cases.find((c) => c.id === run.branch)?.nodes ?? [];
 };
 
-// The run folder holds no copy of an included file, so its steps come from state alone.
+// The run folder holds no copy of an included file, and a run started before written order holds
+// a workflow.yaml that no longer parses, so their steps come from state alone.
 const stepsFromRuns = (runs: NodeRuns, parents: readonly string[]): readonly Step[] =>
   Object.entries(runs).map(([id, run]) => {
     const path = [...parents, id];
@@ -332,19 +351,18 @@ const stepsFromRuns = (runs: NodeRuns, parents: readonly string[]): readonly Ste
     return toStep(node, path, run, stepsFromRuns(run.nodes ?? {}, path));
   });
 
+// The steps NODES lists, in written order; with no nodes, the steps the runs hold.
 export const listSteps = (
-  nodes: readonly WorkflowNode[],
+  nodes: readonly WorkflowNode[] | null,
   runs: NodeRuns,
   parents: readonly string[] = [],
-): readonly Step[] =>
-  inRunOrder(nodes).map((node) => {
+): readonly Step[] => {
+  if (nodes === null) return stepsFromRuns(runs, parents);
+  return nodes.map((node) => {
     const run = runs[node.id];
     const path = [...parents, node.id];
-    const nested = caseNodes(node, run);
-    const children =
-      nested === null
-        ? stepsFromRuns(run?.nodes ?? {}, path)
-        : listSteps(nested, run?.nodes ?? {}, path);
+    const children = listSteps(caseNodes(node, run), run?.nodes ?? {}, path);
     const stage = node.type === "agent" ? (node.stage ?? null) : null;
     return toStep({ id: node.id, type: node.type, stage }, path, run, children);
   });
+};

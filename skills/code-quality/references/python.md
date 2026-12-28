@@ -274,17 +274,6 @@ Use keyword-only arguments (`*`) for dependency injection to make call sites exp
 
 ## Functional Patterns in Python
 
-### List Comprehensions Over Loops
-
-Python's comprehensions are the idiomatic equivalent of `map`/`filter`:
-
-| Intent | Expression |
-|---|---|
-| Transform | `[u.email for u in users]` |
-| Filter | `[u for u in users if u.is_active]` |
-| Filter + transform | `[u.email for u in users if u.is_active]` |
-| Dict comprehension | `{u.id: u for u in users}` |
-
 ### functools for Composition
 
 To aggregate, prefer `sum` with a generator over `reduce` with a lambda:

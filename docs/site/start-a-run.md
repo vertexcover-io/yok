@@ -1,0 +1,53 @@
+# Start a run
+
+A run takes one task through one [workflow](./how-yok-works.md). You pick the workflow and describe the task:
+
+```sh
+yok run WORKFLOW --prompt "what you want"
+```
+
+## Pick a workflow
+
+| Workflow | Use it when | Asks you things? |
+|---|---|---|
+| `quick` | you could describe the change in two sentences | rarely |
+| `task` | the change needs decisions, touches several parts, or must be proven in the running app | design and plan |
+| `pr-fix` | an open pull request needs changes | design and plan |
+| `regression` | the code works and you want tests that keep it so | which cases to cover |
+| `skill` | you want to write or edit an agent skill | the plan |
+| `setup` | your project's commands changed | yes |
+
+`yok orchestrate workflows` lists these and your own. To run a file directly, give its path: `yok run ./my-flow.yaml`.
+
+## Write a good prompt
+
+Say what should change, where, and how you will know it is right.
+
+> **Weak:** Fix the login
+>
+> **Good:** Login fails when the email has a capital letter. Compare emails without case in the sign-in API. Signing in as Ana@x.com must reach the account ana@x.com.
+
+Name the limits too: "do not change the database", "keep the old endpoint working".
+
+With [Linear or Asana](./issue-trackers.md) set up, give the ticket instead:
+
+```sh
+yok run task --prompt "https://linear.app/acme/issue/ENG-123"
+```
+
+## Useful options
+
+| Option | What it does |
+|---|---|
+| `--name login-fix` | names the run yourself |
+| `--no-attach` | starts it without taking over your terminal |
+| `--input KEY=VALUE` | sets another input the workflow takes |
+| `--interaction false` | [nobody will be there to answer](./unattended-runs.md) |
+
+## Other ways to start one
+
+- **Inside a Claude Code session:** type `/yok:run` and say what you want.
+- **On a shared server:** [`yok --remote run`](./teams.md#join-your-team-s-server), from your own terminal.
+- **From Slack:** [write to `@yok`](./runs-from-slack.md).
+- **From a pull request:** [comment `/yok`](./git-providers.md#start-a-run-from-a-pull-request-comment).
+- **On a schedule:** [set a time](./schedules.md).

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderRuns } from "@yok/server";
 
-const run = (id: string, project: string | null) => ({
+const run = (id: string, project: string) => ({
   id,
   name: null,
   workflow: "ok",
@@ -25,9 +25,9 @@ const run = (id: string, project: string | null) => ({
 const NO_FLAGS = { project: undefined, status: undefined };
 const HINT = "Use --limit N or --all to see more";
 
-test("SC5001: 2 of 3 runs on a terminal print 'Showing 2 of 3 runs', a PROJECT column showing demo and -, and the --limit hint last", () => {
+test("SC5001: 2 of 3 runs on a terminal print 'Showing 2 of 3 runs', a PROJECT column showing demo and shop, and the --limit hint last", () => {
   const lines = renderRuns(
-    { runs: [run("r-2", "demo"), run("r-1", null)], total: 3 },
+    { runs: [run("r-2", "demo"), run("r-1", "shop")], total: 3 },
     NO_FLAGS,
     true,
   ).split("\n");
@@ -46,7 +46,7 @@ test("SC5001: 2 of 3 runs on a terminal print 'Showing 2 of 3 runs', a PROJECT c
   expect(lines[3]?.split(/\s{2,}/)).toEqual([
     "r-1",
     "-",
-    "-",
+    "shop",
     "ok",
     "completed",
     "3/3",
@@ -73,7 +73,7 @@ test("SC5003: no runs says how to start one, and a filtered-empty list says noth
 
 test("SC5004: piped output is the header and two rows, with no count line and no hint", () => {
   const lines = renderRuns(
-    { runs: [run("r-2", "demo"), run("r-1", null)], total: 3 },
+    { runs: [run("r-2", "demo"), run("r-1", "shop")], total: 3 },
     NO_FLAGS,
     false,
   ).split("\n");

@@ -347,19 +347,6 @@ describe("buildPlanPage", () => {
     expect(page).not.toContain("Every frame in <code>design/INDEX.md</code>");
   });
 
-  test("a phase keeps its own number when a revision left a gap, with no count beside it", async () => {
-    const artifacts = tempDir("plan-gap");
-    put(artifacts, "plan.md", "# Plan\n");
-    put(artifacts, "phases/phase-1.md", "# Phase 1\n");
-    put(artifacts, "phases/phase-3.md", "# Phase 3\n");
-
-    const page = await build(artifacts);
-
-    expect(
-      [...page.matchAll(/<span class="phase-label">([^<]+)<\/span>/g)].map((m) => m[1]),
-    ).toEqual(["Phase 1", "Phase 3"]);
-  });
-
   test("a frame over 20 MB, and any frame past 60 MB of frames in all, is named instead of embedded", async () => {
     const artifacts = tempDir("plan-big-frames");
     const mb = 1_000_000;

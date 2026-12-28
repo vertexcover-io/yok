@@ -157,7 +157,8 @@ export type ArtifactRow = Readonly<{
   path: string | null;
   // or a link, such as a pull request
   url: string | null;
-  // null until an artifact.updated event names the row; the reader checks its shape
+  // a pull request's repo, then whatever an artifact.updated event put there; null on other rows
+  // until one names them; the reader checks its shape
   metadata: unknown;
   createdAt: string;
 }>;

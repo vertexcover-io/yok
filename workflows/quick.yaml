@@ -16,42 +16,42 @@ nodes:
   - id: create-workspace
     type: agent
     stage: create-workspace
-    dependsOn: [ticket-fetcher]
     input:
       request: "{{ nodes.ticket-fetcher.output.task }}"
 
   - id: implement
     type: agent
     stage: implement
-    dependsOn: [create-workspace]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ nodes.ticket-fetcher.output.task }}"
 
   - id: review-loop
     type: loop
-    dependsOn: [implement]
     until: "{{ iteration.nodes.code-review.output.verdict == 'APPROVED' or iteration.index == iteration.max }}"
     maxIterations: 2
     input:
       workspace: "{{ nodes.create-workspace.output }}"
     nodes:
-      # A later pass starts the fix stage without pass 1's review in the session.
-      - id: compact-before-fix
-        type: context
-        action: compact
+      # A later pass compacts, then fixes the previous pass's findings; pass 1 skips both.
+      - id: fix-round
+        type: group
         when: "{{ iteration.index > 1 }}"
-        prompt: "Keep the workspace path and the run name."
+        nodes:
+          # The fix stage starts without pass 1's review in the session.
+          - id: compact-before-fix
+            type: context
+            action: compact
+            prompt: "Keep the workspace path and the run name."
 
-      - id: fix
-        type: agent
-        stage: fix
-        dependsOn: [compact-before-fix]
-        input:
-          workspace: "{{ inputs.workspace }}"
-          fixes: "{{ iteration.previous.findings }}"
-          source: review
-          round: "{{ iteration.index }}"
+          - id: fix
+            type: agent
+            stage: fix
+            input:
+              workspace: "{{ inputs.workspace }}"
+              fixes: "{{ iteration.previous.findings }}"
+              source: review
+              round: "{{ iteration.index }}"
 
       - id: code-review
         type: agent
@@ -65,14 +65,12 @@ nodes:
   - id: commit
     type: agent
     stage: git-commit
-    dependsOn: [review-loop]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
 
   - id: pr
     type: agent
     stage: visual-pr
-    dependsOn: [commit]
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ nodes.ticket-fetcher.output.task }}"

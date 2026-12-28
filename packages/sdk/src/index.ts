@@ -93,6 +93,8 @@ export {
   LayoutSchema,
   type LinkArtifact,
   LinkArtifactSchema,
+  type MergeMethod,
+  MergeMethodSchema,
   NameSchema,
   type NodeRun,
   NodeRunSchema,
@@ -101,6 +103,7 @@ export {
   type Notification,
   NotificationSchema,
   parseJson,
+  parseStoredState,
   type Repository,
   RepositorySchema,
   type ResolvedTiers,
@@ -202,7 +205,7 @@ export {
   readText,
   withLock,
 } from "./files.ts";
-export { createGit, type IGit, type WorktreeEntry } from "./git.ts";
+export { createGit, type IGit, pullRequestRepo, remoteRepo, type WorktreeEntry } from "./git.ts";
 export type {
   AgentAdapter,
   HookDeps,
@@ -230,6 +233,14 @@ export {
   LogLevelSchema,
   noopLogger,
 } from "./logger.ts";
+export {
+  type McpServer,
+  McpServerSchema,
+  type McpServers,
+  McpServersSchema,
+  missingMcpEnv,
+  resolveMcpServers,
+} from "./mcp-servers.ts";
 export {
   POLICY_NAMES,
   type Policies,
@@ -272,6 +283,7 @@ export {
   type OpenRequest,
   openGitHost,
   openGitHostForUrl,
+  type PRCheck,
   type PRComment,
   PRCommentSchema,
   type PRDiscussion,
@@ -317,6 +329,7 @@ export {
   pickRun,
   type RunLookup,
   requireRun,
+  resolveAgentSettings,
   resolveRun,
 } from "./runs.ts";
 // Reading a run's state and storing an event are open to every caller; the engine's writes stay
@@ -330,6 +343,13 @@ export {
   toRepoId,
 } from "./state.ts";
 export type { Subscriber, SubscriberInput } from "./subscribers.ts";
+export {
+  resolveSystemPrompt,
+  type SystemPrompt,
+  SystemPromptSchema,
+  type SystemPromptSetting,
+  SystemPromptSettingSchema,
+} from "./system-prompt.ts";
 export {
   type Answer,
   answers,

@@ -303,9 +303,6 @@ def main() -> int:
     return 1 if failed else 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
-
 
 def test_bracketed_allowed_tools_list_declares_its_last_tool():
     """`[Bash, Read]` declares Read. Regression: the closing bracket stuck to the last name and fired I1."""
@@ -316,3 +313,7 @@ def test_bracketed_allowed_tools_list_declares_its_last_tool():
     )
     got = findings_for({"SKILL.md": skill})
     assert "I1" not in got, f"declared tool flagged: {[f.evidence for f in got['I1']]}"
+
+
+if __name__ == "__main__":
+    sys.exit(main())

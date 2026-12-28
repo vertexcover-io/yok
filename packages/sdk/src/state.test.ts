@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { seedEvents, seedRuns } from "../../cli/src/test-runs.ts";
 import { type Event, type JsonValue, type State, StateSchema } from "./contracts.ts";
-import { type RunRef, runDirOf } from "./events.ts";
-import type { SessionRef } from "./registry.ts";
+import { builtInHandlers, type RunRef, runDirOf } from "./events.ts";
+import type { RunDraft, SessionRef } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
 import { requireRun } from "./runs.ts";
 import {
@@ -76,6 +76,7 @@ const seed: State = {
   startedAt: "2026-09-26T10:00:00Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/work",
@@ -258,6 +259,7 @@ const runWithHandlers = async (
 describe("emitRunEvent", () => {
   test.each([
     ["workflow.node.completed", {}],
+    ["workflow.node.progressed", { text: "Phase 1 done" }],
     ["orchestrate.done", {}],
     ["hooks.session-start.called", {}],
     ["artifact.updated", { artifactId: "a1", metadata: { head: "b" } }],
@@ -480,6 +482,56 @@ describe("createState", () => {
     expect(state.workspace.path).toBe(repo);
     expect(Object.keys(state.workspace.repositories)).toEqual(["fix-login-app"]);
     expect(await readdir(runDir)).toEqual(["workflow.yaml"]);
+  });
+
+  test("SC14: the skip list survives createState, workflow.skip.added without doubling, and the run row", async () => {
+    const repo = await repoIn("skips");
+    const runDir = join(repo, ".yok", "skip-run");
+    await mkdir(runDir, { recursive: true });
+    await writeFile(join(runDir, "workflow.yaml"), "name: demo\nnodes: []\n");
+    const created = await createState({
+      runId: "r-1",
+      runDir,
+      version: "1.0.0",
+      eventHandlers: {},
+      skips: ["x"],
+    });
+    expect(created.skips).toEqual(["x"]);
+
+    const added = (seq: number, path: string) => event(seq, "workflow.skip.added", { path });
+    const events = [added(1, "x"), added(2, "y")];
+    const folded = projectEvents({
+      state: { ...seed, skips: ["x"] },
+      events,
+      handlers: builtInHandlers,
+    });
+    expect(folded.skips).toEqual(["x", "y"]);
+
+    const AT = "2026-11-19T10:00:00.000Z";
+    const storage = memoryStorage();
+    await storage.projects.add("repo", {
+      path: "/abs/repo",
+      addedBy: { channel: "cli" },
+      addedAt: AT,
+    });
+    const draft = (id: string, extra: Partial<RunDraft> = {}): RunDraft => ({
+      id,
+      project: "repo",
+      workflow: "feature",
+      workflowPath: "/abs/repo/workflow.yaml",
+      inputs: {},
+      sessions: [],
+      name: null,
+      terminal: null,
+      config: null,
+      tiers: null,
+      createdAt: AT,
+      ...extra,
+    });
+    await storage.runs.addRun(draft("with", { skips: ["x"] }));
+    await storage.runs.addRun(draft("without"));
+    expect((await storage.runs.findRun("with"))?.skips).toEqual(["x"]);
+    expect(await storage.runs.findRun("without")).not.toHaveProperty("skips");
   });
 });
 

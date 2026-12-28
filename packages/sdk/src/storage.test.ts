@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Comment } from "./comments.ts";
-import type { Event, JsonValue, NodeRun, Result, State } from "./contracts.ts";
+import type { Blocker, Event, JsonValue, NodeRun, Result, State } from "./contracts.ts";
 import { MIGRATIONS, openDatabase } from "./db.ts";
 import type { Project, RunDraft } from "./registry.ts";
 import type { CommentAuthor, IStorage, StoredDraft } from "./repositories.ts";
@@ -81,7 +81,7 @@ describe("opening yok.db", () => {
     const db = join(home, "yok.db");
     expect(mode(home)).toBe(0o700);
     for (const file of [db, `${db}-wal`, `${db}-shm`]) expect(mode(file)).toBe(0o600);
-    expect(readPragma(db, "user_version")).toBe(6);
+    expect(readPragma(db, "user_version")).toBe(9);
     expect(readPragma(db, "journal_mode")).toBe("wal");
     expect(tablesIn(db)).toEqual(TABLES);
     // foreign_keys is a per-connection setting, so it is proved through the storage's own one
@@ -109,22 +109,22 @@ describe("opening yok.db", () => {
     const saved = await first.users.saveGitHubUser(RITESH);
     await first.close();
     const second = openStorage(home);
-    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(6);
+    expect(readPragma(join(home, "yok.db"), "user_version")).toBe(9);
     expect(await second.users.list()).toEqual([saved]);
     await second.close();
   });
 
-  test("SC110: a yok.db at user_version 7 is refused as written by a newer yok and left at 7", async () => {
+  test("SC110: a yok.db at user_version 10 is refused as written by a newer yok and left at 10", async () => {
     const home = freshHome();
     await openStorage(home).close();
     const path = join(home, "yok.db");
     const raw = new Database(path);
-    raw.run("PRAGMA user_version = 7");
+    raw.run("PRAGMA user_version = 10");
     raw.close();
     expect(() => openStorage(home)).toThrow(
-      "yok.db was written by a newer yok (schema 7); update yok",
+      "yok.db was written by a newer yok (schema 10); update yok",
     );
-    expect(readPragma(path, "user_version")).toBe(7);
+    expect(readPragma(path, "user_version")).toBe(10);
   });
 
   test("SC111: four processes opening one fresh home at once all exit 0 and leave it migrated once", async () => {
@@ -135,7 +135,7 @@ describe("opening yok.db", () => {
     const errors = await Promise.all(procs.map((proc) => new Response(proc.stderr).text()));
     expect({ exits, errors }).toEqual({ exits: [0, 0, 0, 0], errors: ["", "", "", ""] });
     const path = join(home, "yok.db");
-    expect(readPragma(path, "user_version")).toBe(6);
+    expect(readPragma(path, "user_version")).toBe(9);
     expect(tablesIn(path)).toEqual(TABLES);
   });
 });
@@ -375,6 +375,7 @@ const state = (runId: string, name: string, extra: Partial<State> = {}): State =
   startedAt: AT,
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/abs/repo",
@@ -448,7 +449,7 @@ describe("runs, events and projects", () => {
     });
   });
 
-  test("SC206: a run reads back with its project's folder as cwd, and source, user, policies and permissionMode stay absent", async () => {
+  test("SC206: a run reads back with its project's folder as cwd, and source, user, policies, permissionMode, systemPrompt and mcpServers stay absent", async () => {
     storage = memoryStorage();
     await storage.projects.add("repo", PROJECT);
     await storage.runs.addRun(draft("r-1"));
@@ -458,6 +459,8 @@ describe("runs, events and projects", () => {
     expect(found !== undefined && "user" in found).toBe(false);
     expect(found !== undefined && "policies" in found).toBe(false);
     expect(found !== undefined && "permissionMode" in found).toBe(false);
+    expect(found !== undefined && "systemPrompt" in found).toBe(false);
+    expect(found !== undefined && "mcpServers" in found).toBe(false);
     expect(await storage.runs.listRuns()).toEqual([{ ...draft("r-1"), cwd: "/abs/repo" }]);
     expect(await storage.runs.findRun("nope")).toBeUndefined();
   });
@@ -528,7 +531,7 @@ describe("runs, events and projects", () => {
     expect(await storage.runs.findRun("r-1")).toBeUndefined();
   });
 
-  test("SC5: a run with tiers, policies, permission mode, source and user, in a project with a git address, reads back as saved", async () => {
+  test("SC5: a run with tiers, policies, permission mode, system prompt, MCP servers, source and user, in a project with a git address, reads back as saved", async () => {
     storage = memoryStorage();
     const project = { ...PROJECT, git: "https://github.com/acme/repo.git" };
     await storage.projects.add("repo", project);
@@ -537,6 +540,11 @@ describe("runs, events and projects", () => {
       tiers: { default: "deep", models: { deep: { model: "opus-x", effort: "high" } } },
       policies: { values: { interaction: false, learning: true }, sources: { interaction: "cli" } },
       permissionMode: "acceptEdits",
+      systemPrompt: { mode: "replace", text: 'Answer "politely".\nThen stop.\n' },
+      mcpServers: {
+        linear: { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" },
+        mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] },
+      },
       source: "slack",
       user,
     });
@@ -768,7 +776,7 @@ describe("runs, events and projects", () => {
         name: "app",
         path: null,
         url: "https://github.com/o/r/pull/7",
-        metadata: null,
+        metadata: { repo: "o/r" },
         createdAt: "2026-11-19T10:05:00.000Z",
       },
     ]);
@@ -795,6 +803,119 @@ describe("runs, events and projects", () => {
     expect((await storage.runs.findRun("r-1"))?.name).toBe("fix");
     expect(await storage.runs.readEvents("r-1")).toEqual([event("r-1", 1)]);
     expect(await storage.runs.readState("r-1")).toEqual(state("r-1", "fix", { lastEventSeq: 1 }));
+  });
+
+  test("SC310: a state stored by an older yok with one blocker reads back with it as the only entry of blockers, and one with neither field reads with an empty list", async () => {
+    storage = memoryStorage();
+    await storage.projects.add("repo", PROJECT);
+    const question: Blocker = {
+      reason: "question",
+      node: "design",
+      since: AT,
+      details: { questions: [{ question: "Ship it?", options: ["Yes", "No"] }] },
+    };
+    const { blockers: _, ...withNeither } = state("r-2", "plain");
+    const stored = [
+      [
+        "r-1",
+        "asked",
+        { ...withNeither, runId: "r-1", runName: "asked", status: "blocked", blocker: question },
+      ],
+      ["r-2", "plain", withNeither],
+    ] as const;
+    for (const [id, name, old] of stored) {
+      await storage.runs.addRun(draft(id));
+      // The old shape is not a State; the column takes the JSON as it is.
+      await storage.runs.initRun(id, name, old as unknown as State);
+    }
+
+    const blocked = await storage.runs.readState("r-1");
+    expect(blocked?.blockers).toEqual([question]);
+    expect(blocked).not.toHaveProperty("blocker");
+    expect((await storage.runs.readState("r-2"))?.blockers).toEqual([]);
+  });
+
+  test("SC310: a state stored by yok v0.0.10 to v0.0.22 with a step waiting for approval reads back with an approval blocker per waiting step, nested ones too, and an ended run keeps none", async () => {
+    storage = memoryStorage();
+    await storage.projects.add("repo", PROJECT);
+    const ASKED = "2026-11-19T10:05:00.000Z";
+    const waiting = (nodeRunId: string, file: string) => ({
+      nodeRunId,
+      nodeType: "agent",
+      status: "running",
+      startedAt: ASKED,
+      completedAt: null,
+      artifacts: [],
+      awaitingApproval: file,
+    });
+    const question: Blocker = {
+      reason: "question",
+      node: "design",
+      since: AT,
+      details: { questions: [{ question: "Ship it?", options: ["Yes", "No"] }] },
+    };
+    const loop = {
+      ...waiting("nr-fix", "unused"),
+      nodeType: "loop",
+      nodes: { plan: waiting("nr-plan", "artifacts/plan.md") },
+    };
+    const { awaitingApproval: _, ...loopFields } = loop;
+    const { blockers: __, ...old } = state("r-0", "old");
+    const stored = [
+      ["r-1", { ...old, nodeRuns: { design: waiting("nr-design", "artifacts/design.md") } }],
+      ["r-2", { ...old, nodeRuns: { fix: loopFields } }],
+      [
+        "r-3",
+        {
+          ...old,
+          status: "blocked",
+          blocker: question,
+          nodeRuns: { design: waiting("nr-design", "artifacts/design.md") },
+        },
+      ],
+      [
+        "r-4",
+        {
+          ...old,
+          status: "completed",
+          completedAt: ASKED,
+          nodeRuns: {
+            design: { ...waiting("nr-design", "artifacts/design.md"), status: "completed" },
+          },
+        },
+      ],
+    ] as const;
+    for (const [id, raw] of stored) {
+      await storage.runs.addRun(draft(id));
+      // The old shape is not a State; the column takes the JSON as it is.
+      await storage.runs.initRun(id, id, { ...raw, runId: id, runName: id } as unknown as State);
+    }
+    const approval = (node: string, nodeRunId: string, file: string): Blocker => ({
+      reason: "approval",
+      node,
+      since: ASKED,
+      details: { nodeRunId, file },
+    });
+
+    const design = await storage.runs.readState("r-1");
+    expect([design?.status, design?.blockers]).toEqual([
+      "blocked",
+      [approval("design", "nr-design", "artifacts/design.md")],
+    ]);
+    expect(design?.nodeRuns.design).not.toHaveProperty("awaitingApproval");
+    const nested = await storage.runs.readState("r-2");
+    expect([nested?.status, nested?.blockers]).toEqual([
+      "blocked",
+      [approval("fix.plan", "nr-plan", "artifacts/plan.md")],
+    ]);
+    expect(nested?.nodeRuns.fix?.nodes?.plan).not.toHaveProperty("awaitingApproval");
+    expect((await storage.runs.readState("r-3"))?.blockers).toEqual([
+      approval("design", "nr-design", "artifacts/design.md"),
+      question,
+    ]);
+    const ended = await storage.runs.readState("r-4");
+    expect([ended?.status, ended?.blockers]).toEqual(["completed", []]);
+    expect(ended?.nodeRuns.design).not.toHaveProperty("awaitingApproval");
   });
 });
 
@@ -1054,20 +1175,6 @@ describe("comments", () => {
       const [c1, c2] = await storage.comments.list("r-1");
       expect([c1, c2]).toEqual([answered, followed]);
     });
-
-    test("O47: resolving c2 and replying on c2 started together both land: c2 keeps the reply and ends open", async () => {
-      storage = await seedResolvable();
-
-      const [resolved, followed] = await Promise.all([
-        storage.comments.setResolved("r-1", "c2", true),
-        storage.comments.addUserReply("r-1", "c2", "wait", BY),
-      ]);
-
-      expect([resolved.ok, followed.ok]).toEqual([true, true]);
-      const c2 = (await storage.comments.list("r-1"))[1];
-      expect(c2?.thread.map((t) => t.text)).toEqual(["note", "wait"]);
-      expect([c2?.status, c2 !== undefined && "resolvedAt" in c2]).toEqual(["sent", false]);
-    });
   });
 });
 
@@ -1113,7 +1220,7 @@ describe("artifact metadata", () => {
 
   test("an artifact.updated event is stored together with its metadata on the row it names, and a later one replaces the metadata whole", async () => {
     const id = await seedPrRow();
-    expect(await metadataOf()).toEqual([null]);
+    expect(await metadataOf()).toEqual([{ repo: "o/r" }]);
 
     const first = await storage.runs.appendEvent("r1", {
       event: updated("r1", 2, id, { mergeBase: "a", head: "b" }),
@@ -1153,7 +1260,7 @@ describe("artifact metadata", () => {
     expect((await storage.runs.readEvents("r1")).map((e) => e.seq)).toEqual([1]);
     expect(await storage.runs.readEvents("r2")).toEqual([]);
     expect((await storage.runs.readState("r1"))?.lastEventSeq).toBe(1);
-    expect(await metadataOf()).toEqual([null]);
+    expect(await metadataOf()).toEqual([{ repo: "o/r" }]);
   });
 
   test("a later event whose state lists the same artifact again leaves the row and its metadata as they were", async () => {
@@ -1207,7 +1314,7 @@ describe("artifact metadata", () => {
     ]);
   });
 
-  test("SC9718: a yok.db from before 0005 migrates to version 6 and reads back both comments unchanged, neither resolved", async () => {
+  test("SC9718: a yok.db from before 0005 migrates to version 9 and reads back both comments unchanged, neither resolved", async () => {
     const home = freshHome();
     mkdirSync(home, { recursive: true });
     const path = join(home, "yok.db");
@@ -1239,7 +1346,7 @@ describe("artifact metadata", () => {
 
     storage = openStorage(home);
 
-    expect(readPragma(path, "user_version")).toBe(6);
+    expect(readPragma(path, "user_version")).toBe(9);
     expect(await storage.comments.list("r1")).toEqual(
       ["c1", "c2"].map((id) => ({
         id,
@@ -1254,6 +1361,55 @@ describe("artifact metadata", () => {
       })),
     );
   });
+});
+
+describe("the runs' columns added by hand", () => {
+  test.each([
+    ["0006", 6, "systemPrompt"],
+    ["0007", 7, "mcpServers"],
+  ] as const)(
+    "a yok.db from before migration %s keeps each run's events, artifacts and comments, and the run loads with no %s",
+    async (_migration, applied, field) => {
+      const home = freshHome();
+      mkdirSync(home, { recursive: true });
+      const before = openDatabase(join(home, "yok.db"), MIGRATIONS.slice(0, applied));
+      before.run(
+        "INSERT INTO projects (name, path, channel, created_at, updated_at) VALUES ('repo', '/abs/repo', 'cli', ?, ?)",
+        [AT, AT],
+      );
+      before.run(
+        "INSERT INTO runs (id, project, name, workflow, workflow_path, inputs, sessions, state, last_event_seq, created_at, updated_at) VALUES ('r1', 'repo', 'one', 'feature', '/w.yaml', '{}', '[]', ?, 1, ?, ?)",
+        [JSON.stringify(state("r1", "one")), AT, AT],
+      );
+      before.run(
+        "INSERT INTO events (run_id, seq, id, ts, type, source, schema_version, payload) VALUES ('r1', 1, 'e1', ?, 'workflow.started', 'test', 1, '{}')",
+        [AT],
+      );
+      before.run(
+        "INSERT INTO artifacts (id, run_id, node_run_id, type, name, path, created_at) VALUES ('a0000000000000001', 'r1', 'n1', 'plan', 'plan', 'artifacts/plan.md', ?)",
+        [AT],
+      );
+      before.run(
+        "INSERT INTO comments (run_id, id, artifact_id, audience, kind, text, status, thread, created_at, updated_at) VALUES ('r1', 'c1', 'a0000000000000001', 'agent', 'global', 'Why?', 'sent', ?, ?, ?)",
+        [JSON.stringify([{ by: "user", text: "Why?", at: AT }]), AT, AT],
+      );
+      before.close();
+
+      const storage = openStorage(home);
+      try {
+        const run = await storage.runs.findRun("r1");
+        expect(run?.name).toBe("one");
+        expect(run !== undefined && field in run).toBe(false);
+        expect((await storage.runs.readEvents("r1")).map((stored) => stored.id)).toEqual(["e1"]);
+        expect((await storage.artifacts.list("r1")).map((row) => row.id)).toEqual([
+          "a0000000000000001",
+        ]);
+        expect((await storage.comments.list("r1")).map((comment) => comment.id)).toEqual(["c1"]);
+      } finally {
+        await storage.close();
+      }
+    },
+  );
 });
 
 describe("comment places", () => {

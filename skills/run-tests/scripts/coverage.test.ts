@@ -29,30 +29,30 @@ const diffOf = (files: Readonly<Record<string, string>>): string =>
     .join("\n");
 
 describe("measureCoverage", () => {
-  test("SC10: a.ts hits 1,1,0,0 and b.ts hit 1 is 60% overall; changed a.ts 3-4 and b.ts 1 is 33.3% over 3 lines", () => {
-    const measured = measureCoverage(
-      parseLcov(lcov({ "a.ts": [1, 1, 0, 0], "b.ts": [1] }), "/repo"),
-      parseChangedLines(
-        diffOf({ "a.ts": "@@ -3,0 +3,2 @@\n+x\n+y", "b.ts": "@@ -1 +1 @@\n-a\n+b" }),
-      ),
-    );
-    expect(measured).toEqual({ coverage: 60, coverageChanged: 33.3, changedLines: 3 });
-  });
-
-  test("SC11: a diff touching only README.md leaves coverageChanged null over 0 changed lines", () => {
-    const measured = measureCoverage(
-      parseLcov(lcov({ "a.ts": [1] }), "/repo"),
-      parseChangedLines(diffOf({ "README.md": "@@ -1 +1 @@\n-a\n+b" })),
-    );
-    expect(measured).toMatchObject({ coverageChanged: null, changedLines: 0 });
-  });
-
-  test("SC12: an absolute SF path under the root matches the diff's repo-relative path", () => {
-    const measured = measureCoverage(
-      parseLcov(lcov({ "/work/repo/src/a.ts": [0] }), "/work/repo"),
-      parseChangedLines(diffOf({ "src/a.ts": "@@ -0,0 +1 @@\n+x" })),
-    );
-    expect(measured).toEqual({ coverage: 0, coverageChanged: 0, changedLines: 1 });
+  test.each([
+    {
+      name: "SC10: a.ts hits 1,1,0,0 and b.ts hit 1 is 60% overall; changed a.ts 3-4 and b.ts 1 is 33.3% over 3 lines",
+      records: lcov({ "a.ts": [1, 1, 0, 0], "b.ts": [1] }),
+      root: "/repo",
+      diff: diffOf({ "a.ts": "@@ -3,0 +3,2 @@\n+x\n+y", "b.ts": "@@ -1 +1 @@\n-a\n+b" }),
+      expected: { coverage: 60, coverageChanged: 33.3, changedLines: 3 },
+    },
+    {
+      name: "SC11: a diff touching only README.md leaves coverageChanged null over 0 changed lines",
+      records: lcov({ "a.ts": [1] }),
+      root: "/repo",
+      diff: diffOf({ "README.md": "@@ -1 +1 @@\n-a\n+b" }),
+      expected: { coverage: 100, coverageChanged: null, changedLines: 0 },
+    },
+    {
+      name: "SC12: an absolute SF path under the root matches the diff's repo-relative path",
+      records: lcov({ "/work/repo/src/a.ts": [0] }),
+      root: "/work/repo",
+      diff: diffOf({ "src/a.ts": "@@ -0,0 +1 @@\n+x" }),
+      expected: { coverage: 0, coverageChanged: 0, changedLines: 1 },
+    },
+  ])("$name", ({ records, root, diff, expected }) => {
+    expect(measureCoverage(parseLcov(records, root), parseChangedLines(diff))).toEqual(expected);
   });
 
   test("SC16: a file in two lcov records keeps every line, and a line either record hit counts as hit", () => {

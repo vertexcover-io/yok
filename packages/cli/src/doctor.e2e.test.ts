@@ -89,8 +89,10 @@ describe("yok doctor --workflow", () => {
     expect(rowOf(stdout, "claude")).toBeUndefined();
   });
 
-  test("without --workflow the declared checks do not run", () => {
+  test("SC17: without --workflow the tmux and claude rows are present and the declared checks do not run", () => {
     const { stdout } = doctor({ "wf.yaml": WORKFLOW }, ["--json"]);
+    expect(rowOf(stdout, "tmux")).toBeDefined();
+    expect(rowOf(stdout, "claude")).toBeDefined();
     expect(rowOf(stdout, "env:DOCTOR_E2E_KEY")).toBeUndefined();
   });
 

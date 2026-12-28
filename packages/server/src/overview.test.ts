@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Workflow, WorkflowSchema } from "@yok/core";
+import { readWorkflowFile, type Workflow, WorkflowSchema } from "@yok/core";
 import type { Blocker, NodeRun, SavedPolicies, State, WorkflowRun } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
@@ -47,6 +47,7 @@ const stateOf = (overrides: Partial<State> = {}): State => ({
   startedAt: "2026-01-01T00:01:00.000Z",
   completedAt: null,
   status: "running",
+  blockers: [],
   workspace: {
     type: "mono",
     path: "/x/acme",
@@ -69,7 +70,7 @@ const workflowOf = (ids: readonly string[]): Workflow =>
   });
 
 describe("summarizeRun", () => {
-  test("SC101: a completed run with 3 ended nodes reads 3 of 3 steps, no current step, its state's times, prompt and folder", () => {
+  test("SC101: a completed run with 3 ended nodes reads 3 of 3 steps, no current step, its state's times, prompt, folder and project shop", () => {
     const state = stateOf({
       status: "completed",
       completedAt: "2026-01-01T00:41:00.000Z",
@@ -82,7 +83,7 @@ describe("summarizeRun", () => {
       },
     });
     const summary = summarizeRun(
-      runRecord({ inputs: { prompt: "Add CSV export" } }),
+      runRecord({ project: "shop", inputs: { prompt: "Add CSV export" } }),
       {
         state,
         workflow: workflowOf(["a", "b", "c"]),
@@ -100,6 +101,7 @@ describe("summarizeRun", () => {
       prompt: "Add CSV export",
       folder: "acme",
       cwd: "/x/acme",
+      project: "shop",
     });
   });
 });
@@ -162,6 +164,84 @@ describe("summarizeRun on a running run", () => {
     });
     const summary = summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {});
     expect(summary).toMatchObject({ current: "qa-loop.qa", steps: { done: 1 } });
+  });
+});
+
+describe("summarizeRun on a stopped run", () => {
+  test.each([
+    {
+      given: "a failed run whose review-loop failed at code-review",
+      status: "failed",
+      nodeRuns: {
+        "ticket-fetcher": nodeRun("completed"),
+        "review-loop": nodeRun("failed", {
+          nodes: { fix: nodeRun("completed"), "code-review": nodeRun("failed") },
+        }),
+      },
+      current: "review-loop.code-review",
+    },
+    {
+      given: "a cancelled run with design interrupted",
+      status: "cancelled",
+      nodeRuns: { design: nodeRun("interrupted") },
+      current: "design",
+    },
+    {
+      given: "a cancelled run stopped inside review-loop, which stays running",
+      status: "cancelled",
+      nodeRuns: {
+        "review-loop": nodeRun("running", {
+          nodes: { fix: nodeRun("completed"), "code-review": nodeRun("interrupted") },
+        }),
+      },
+      current: "review-loop.code-review",
+    },
+    {
+      given: "a failed run where learn failed early and implement failed later",
+      status: "failed",
+      nodeRuns: { learn: nodeRun("failed"), implement: nodeRun("failed") },
+      current: "implement",
+    },
+    {
+      given: "a completed run where learn failed",
+      status: "completed",
+      nodeRuns: { learn: nodeRun("failed"), implement: nodeRun("completed") },
+      current: null,
+    },
+    {
+      given: "a running run where learn failed and nothing runs",
+      status: "running",
+      nodeRuns: { learn: nodeRun("failed") },
+      current: null,
+    },
+  ] as const)("SC3: $given reads current step $current", ({ status, nodeRuns, current }) => {
+    const state = stateOf({ status, nodeRuns });
+    const summary = summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {});
+    expect(summary.current).toBe(current);
+  });
+
+  test("SC3: a failed run whose implement failed and whose trailing allowFailure retro failed after it reads current step implement", () => {
+    const workflow = WorkflowSchema.parse({
+      name: "task",
+      nodes: [
+        { id: "implement", type: "exec", input: {}, runtime: "sh", script: "true" },
+        {
+          id: "retro",
+          type: "exec",
+          input: {},
+          runtime: "sh",
+          script: "true",
+          always: true,
+          allowFailure: true,
+        },
+      ],
+    });
+    const state = stateOf({
+      status: "failed",
+      nodeRuns: { implement: nodeRun("failed"), retro: nodeRun("failed") },
+    });
+    const summary = summarizeRun(runRecord(), { state, workflow, hasRunDir: true }, true, {});
+    expect(summary.current).toBe("implement");
   });
 });
 
@@ -347,7 +427,7 @@ const planningRunning = {
 describe("summarizeRun on a blocked run", () => {
   const onPlanning = { agent: "claude", tier: "high", model: "claude-opus-5-6" };
   test("SC111: a blocked state with a question on planning reads blocked with that blocker and planning's agent, tier and model, and the same state running reads running with no blocker", () => {
-    const blocked = stateOf({ status: "blocked", blocker: question, nodeRuns: planningRunning });
+    const blocked = stateOf({ status: "blocked", blockers: [question], nodeRuns: planningRunning });
     const running = stateOf({ nodeRuns: planningRunning });
     const summaries = [blocked, running].map((state) =>
       summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {}),
@@ -356,6 +436,28 @@ describe("summarizeRun on a blocked run", () => {
       { status: "blocked", blocker: question, current: "planning", ...onPlanning },
       { status: "running", blocker: null, current: "planning", ...onPlanning },
     ]);
+  });
+
+  test("SC315: a state blocked on an approval and then a question reads with the newest, the question, as its blocker; with the approval alone, the approval", () => {
+    const approval: Blocker = {
+      reason: "approval",
+      node: "planning",
+      since: "2026-01-01T00:04:00.000Z",
+      details: { nodeRunId: "nr-planning", file: "artifacts/design.md" },
+    };
+    const summaries = [[approval, question], [approval]].map((blockers) =>
+      summarizeRun(
+        runRecord(),
+        {
+          state: stateOf({ status: "blocked", blockers, nodeRuns: planningRunning }),
+          workflow: null,
+          hasRunDir: true,
+        },
+        true,
+        {},
+      ),
+    );
+    expect(summaries.map((summary) => summary.blocker)).toEqual([question, approval]);
   });
 });
 
@@ -372,7 +474,7 @@ describe("summarizeRun with a dead terminal", () => {
       given: "blocked",
       terminal: "dead",
       alive: false,
-      state: stateOf({ status: "blocked", blocker: question, nodeRuns: planningRunning }),
+      state: stateOf({ status: "blocked", blockers: [question], nodeRuns: planningRunning }),
       status: "gone",
     },
     {
@@ -428,21 +530,20 @@ describe("summarizeRun policies", () => {
   });
 });
 
-const exec = (id: string, dependsOn: readonly string[] = []) => ({
+const exec = (id: string) => ({
   id,
   type: "exec",
   input: {},
   runtime: "sh",
   script: "true",
-  dependsOn,
 });
 
 const workflowWith = (nodes: readonly unknown[]): Workflow =>
   WorkflowSchema.parse({ name: "task", nodes });
 
 describe("listSteps", () => {
-  test("SC119: review (after build) listed before build, then plan, with only build completed, comes out build, review, plan with review and plan pending and empty", () => {
-    const workflow = workflowWith([exec("review", ["build"]), exec("build"), exec("plan")]);
+  test("SC119: review, build, plan with only build completed come out in written order, with review and plan pending and empty", () => {
+    const workflow = workflowWith([exec("review"), exec("build"), exec("plan")]);
     const runs = {
       build: nodeRun("completed", {
         startedAt: "2026-01-01T00:01:00.000Z",
@@ -452,8 +553,8 @@ describe("listSteps", () => {
 
     const steps = listSteps(workflow.nodes, runs);
 
-    expect(steps.map((step) => step.id)).toEqual(["build", "review", "plan"]);
-    expect(steps[0]).toMatchObject({ status: "completed", startedAt: "2026-01-01T00:01:00.000Z" });
+    expect(steps.map((step) => step.id)).toEqual(["review", "build", "plan"]);
+    expect(steps[1]).toMatchObject({ status: "completed", startedAt: "2026-01-01T00:01:00.000Z" });
     const empty = {
       status: "pending",
       startedAt: null,
@@ -462,7 +563,35 @@ describe("listSteps", () => {
       reason: null,
       output: null,
     };
-    expect(steps.slice(1)).toMatchObject([empty, empty]);
+    expect([steps[0], steps[2]]).toMatchObject([empty, empty]);
+  });
+
+  test("SC9: task.yaml's prep step holds baseline then the plan group, which holds design, planning, learn and compact-after-planning in order", async () => {
+    const task = await readWorkflowFile(
+      join(import.meta.dir, "..", "..", "..", "workflows", "task.yaml"),
+    );
+    const runs = {
+      prep: nodeRun("running", {
+        nodeType: "parallel",
+        nodes: {
+          baseline: nodeRun("completed"),
+          plan: nodeRun("running", { nodeType: "group", nodes: { design: nodeRun("running") } }),
+        },
+      }),
+    };
+
+    const prep = listSteps(task.nodes, runs).find((step) => step.id === "prep");
+
+    expect(prep?.children.map((step) => [step.path, step.status])).toEqual([
+      ["prep.baseline", "completed"],
+      ["prep.plan", "running"],
+    ]);
+    expect(prep?.children[1]?.children.map((step) => [step.id, step.status])).toEqual([
+      ["design", "running"],
+      ["planning", "pending"],
+      ["learn", "pending"],
+      ["compact-after-planning", "pending"],
+    ]);
   });
 });
 
@@ -475,7 +604,7 @@ describe("listSteps containers", () => {
         input: {},
         until: "{{ true }}",
         maxIterations: 3,
-        nodes: [exec("fix"), exec("qa", ["fix"])],
+        nodes: [exec("fix"), exec("qa")],
       },
       {
         id: "route",
@@ -500,7 +629,7 @@ describe("listSteps containers", () => {
         input: {},
         expression: "{{ 'z' }}",
         cases: [{ id: "x", value: "x", nodes: [exec("never")] }],
-        default: [exec("guess"), exec("check", ["guess"])],
+        default: [exec("guess"), exec("check")],
       },
       { id: "sub", type: "include", input: {}, workflow: "sub.yaml" },
     ]);
@@ -594,6 +723,19 @@ describe("listSteps details", () => {
       expect(step).toMatchObject(expected);
     },
   );
+
+  test("SC18: a step the person skipped reads 'skipped by you', and an old run's dependency-skipped step keeps its reason", () => {
+    const steps = listSteps(workflowWith([exec("a"), exec("b")]).nodes, {
+      a: nodeRun("skipped", {
+        output: { reason: "dependency-skipped", proof: { dependencies: ["a"] } },
+      }),
+      b: nodeRun("skipped", { output: { reason: "user-skipped", proof: { path: "b" } } }),
+    });
+    expect(steps.map((step) => step.reason)).toEqual([
+      "skipped because a were skipped",
+      "skipped by you",
+    ]);
+  });
 });
 
 describe("listSteps agents", () => {

@@ -15,6 +15,7 @@ import type {
 import { emitRunEvent, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
 import { appendRunEvent, memorySessionStore, memoryStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
+import * as z from "zod";
 import type { Vars } from "./api.ts";
 import {
   ALPHA_A_TS,
@@ -254,6 +255,72 @@ describe("GET /runs/:id/pull-requests", () => {
   });
 });
 
+describe("which pull request belongs to which repository", () => {
+  const cloneFrom = (origin: string): string => {
+    const dir = tempDir("origin-of");
+    git(dir, "init", "-q");
+    git(dir, "remote", "add", "origin", origin);
+    return dir;
+  };
+  const listed = async (
+    repositories: Readonly<Record<string, string>>,
+    prs: readonly (readonly [string, string])[],
+    repos?: Readonly<Record<string, string>>,
+  ): Promise<readonly (readonly [string, number])[]> => {
+    const storage = memoryStorage();
+    const run = runRecord("r-1", tempDir("run"), "r-1");
+    await seedPullRequestRun(storage, run, repositories, prs, { repos });
+    const app = buildApp(storage, () => fakePullRequests([]));
+    const res = await app.request("/runs/r-1/pull-requests");
+    const { pullRequests } = z
+      .object({ pullRequests: z.array(z.object({ repo: z.string(), number: z.number() })) })
+      .parse(await res.json());
+    return pullRequests.map((pr) => [pr.repo, pr.number] as const);
+  };
+  const missing = "/nowhere/checkout";
+
+  test.each<[string, string, string, string]>([
+    ["its name is the repository's key", "alpha", "https://github.com/x/y/pull/3", "o/alpha"],
+    ["its link is in the repository's repo", "anything", ALPHA_URL, "o/alpha"],
+    ["the two repos differ only in case", "anything", ALPHA_URL, "O/Alpha"],
+    ["its name is the repository's repo", "o/old-name", ALPHA_URL, "o/old-name"],
+  ])("found when %s", async (_label, name, url, repo) => {
+    expect(await listed({ alpha: missing }, [[name, url]], { alpha: repo })).toEqual([
+      ["alpha", 3],
+    ]);
+  });
+
+  test("a pull request in the repository's repo wins over a newer one that only has its name", async () => {
+    const prs = [
+      ["anything", ALPHA_URL],
+      ["alpha", "https://github.com/o/other/pull/5"],
+    ] as const;
+    expect(await listed({ alpha: missing }, prs, { alpha: "o/alpha" })).toEqual([["alpha", 3]]);
+  });
+
+  test("a run that stored no repo reads it from the checkout's origin", async () => {
+    const alpha = cloneFrom("git@github.com:o/alpha.git");
+    expect(await listed({ alpha }, [["o/alpha", ALPHA_URL]])).toEqual([["alpha", 3]]);
+  });
+
+  test("two repositories each get their own pull request, whatever the names", async () => {
+    const prs = [
+      ["o/beta", "https://github.com/o/beta/pull/9"],
+      ["o/alpha", ALPHA_URL],
+    ] as const;
+    const repos = { alpha: "o/alpha", beta: "o/beta" };
+    expect(await listed({ alpha: missing, beta: missing }, prs, repos)).toEqual([
+      ["alpha", 3],
+      ["beta", 9],
+    ]);
+  });
+
+  test("a pull request in another repo is not listed", async () => {
+    const prs = [["other", "https://github.com/o/other/pull/5"]] as const;
+    expect(await listed({ alpha: missing }, prs, { alpha: "o/alpha" })).toEqual([]);
+  });
+});
+
 describe("GET /runs/:id/pull-requests/:repo", () => {
   test("SC9107: the first show stores merge base and head on the pull request's artifacts row with one artifact.updated event, the same head writes nothing, a new head replaces them, and a merge keeps the diff", async () => {
     const { origin, show, pins, stored, setHead } = await pinnedSetup();
@@ -274,13 +341,16 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(first.descriptionHtml).not.toContain("<script>");
     const commits = { mergeBase: origin.mainSha, head: origin.featSha };
     expect((await pins()).map((event) => event.payload)).toEqual([
-      { artifactId: expect.stringMatching(/^a[0-9a-f]{16}$/), metadata: commits },
+      {
+        artifactId: expect.stringMatching(/^a[0-9a-f]{16}$/),
+        metadata: { repo: "o/alpha", ...commits },
+      },
     ]);
-    expect(await stored()).toEqual(commits);
+    expect(await stored()).toEqual({ repo: "o/alpha", ...commits });
 
     await show();
     expect(await pins()).toHaveLength(1);
-    expect(await stored()).toEqual(commits);
+    expect(await stored()).toEqual({ repo: "o/alpha", ...commits });
 
     git(origin.source, "checkout", "-q", "feat");
     writeTree(origin.source, { "src/b.ts": "export const b = 1;\n" });
@@ -291,7 +361,7 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     setHead(newHead);
     const moved = await show();
     expect(await pins()).toHaveLength(2);
-    expect(await stored()).toEqual({ mergeBase: origin.mainSha, head: newHead });
+    expect(await stored()).toEqual({ repo: "o/alpha", mergeBase: origin.mainSha, head: newHead });
     expect(moved.head).toBe(newHead);
     expect(moved.patch).toContain("+export const b = 1;");
 
@@ -397,7 +467,11 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(again.head).toBe(origin.featSha);
     expect(again.patch).toBe(first.patch);
     expect(await pins()).toHaveLength(1);
-    expect(await stored()).toEqual({ mergeBase: origin.mainSha, head: origin.featSha });
+    expect(await stored()).toEqual({
+      repo: "o/alpha",
+      mergeBase: origin.mainSha,
+      head: origin.featSha,
+    });
   });
 
   test("SC9109: with the checkout gone, the reply has the description, the pinned merge base and no diff", async () => {
@@ -421,7 +495,9 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     const workspace = tempDir("workspace");
     const removed = join(workspace, basename(origin.clone));
     const run = runRecord("r-1", project, "r-1");
-    await seedPullRequestRun(storage, run, { alpha: removed }, [["alpha", ALPHA_URL]], workspace);
+    await seedPullRequestRun(storage, run, { alpha: removed }, [["alpha", ALPHA_URL]], {
+      workspacePath: workspace,
+    });
     const app = buildApp(storage, () => fakePullRequests([alphaPr(origin.featSha)]));
 
     const res = await app.request("/runs/r-1/pull-requests/alpha");
@@ -819,6 +895,17 @@ describe("posting to GitHub", () => {
     },
   };
 
+  const ROLLUP = [
+    {
+      __typename: "CheckRun",
+      name: "test",
+      workflowName: "CI",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
+    },
+  ];
+
   type Options = Readonly<{
     gated: boolean;
     github?: { id: number; login: string; token?: string } | null;
@@ -850,6 +937,13 @@ describe("posting to GitHub", () => {
       const joined = args.join(" ");
       calls.push(joined);
       const answer = (reply: unknown) => ({ code: 0, stdout: JSON.stringify(reply), stderr: "" });
+      if (args[0] === "pr" && args[1] === "merge") {
+        if (options.refuse === true) {
+          return { code: 1, stdout: "", stderr: "Head branch was modified. Review and try again" };
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (joined.includes("statusCheckRollup")) return answer({ statusCheckRollup: ROLLUP });
       if (args[0] === "pr") {
         return answer(joined.includes("comments,reviews") ? { comments: [], reviews: [] } : GH_PR);
       }
@@ -986,6 +1080,7 @@ describe("posting to GitHub", () => {
         post("/comments/55/replies", { body: "Thanks" }),
         post("/comments", { body: "Looks good" }),
         post("/threads/PRRT_1/resolve", { resolved: true }),
+        post("/merge", { method: "squash", head: H2 }),
       ]);
       for (const res of replies) {
         expect(res.status).toBe(403);
@@ -1123,5 +1218,54 @@ describe("posting to GitHub", () => {
     expect(own.status).toBe(200);
     expect(await own.json()).toEqual({ resolved: true });
     expect(resolves()).toEqual([expect.stringMatching(/resolveReviewThread.* -f id=PRRT_1$/s)]);
+  });
+
+  test("the checks route gives each CI check on the pull request's head with a link to its run", async () => {
+    const { app } = await postSetup({ gated: true });
+
+    const res = await app.request("/runs/r1/pull-requests/app/checks");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      checks: [
+        { name: "CI / test", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/2" },
+      ],
+    });
+  });
+
+  const mergeEvents = async (storage: IStorage): Promise<readonly Event[]> =>
+    (await storage.runs.readEvents("r1")).filter(
+      (event) => event.type === "forge.pull-request.merge-accepted",
+    );
+
+  test("SC1: a gated server merges as the signed-in person, by the method picked, pinned to the head they saw, and logs the merge once", async () => {
+    const { post, calls, envs, storage } = await postSetup({ gated: true });
+
+    const res = await post("/merge", { method: "rebase", head: H2 });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({});
+    const merge = `pr merge --rebase --match-head-commit ${H2} -- ${PR_URL}`;
+    expect(calls.slice(calls.indexOf(merge))).toEqual([merge]);
+    expect(envs).toEqual([{ GH_TOKEN: "tok-u1", GITHUB_TOKEN: "tok-u1" }]);
+    expect((await mergeEvents(storage)).map((event) => [event.source, event.payload])).toEqual([
+      ["viewer", { repo: "app", url: PR_URL, method: "rebase", head: H2, userId: "u1" }],
+    ]);
+  });
+
+  test("SC2: a merge with an unknown method or a short head is refused without gh; one GitHub refuses answers its words and logs no merge", async () => {
+    const bad = await postSetup({ gated: true });
+    const refused = await Promise.all([
+      bad.post("/merge", { method: "fast-forward", head: H2 }),
+      bad.post("/merge", { method: "merge", head: "abc" }),
+    ]);
+    expect(refused.map((res) => res.status)).toEqual([400, 400]);
+    expect(bad.calls.filter((call) => call.startsWith("pr merge"))).toEqual([]);
+
+    const f = await postSetup({ gated: true, refuse: true });
+    const failed = await f.post("/merge", { method: "merge", head: H2 });
+    expect(failed.status).toBe(502);
+    expect(await failed.text()).toContain("Head branch was modified");
+    expect(await mergeEvents(f.storage)).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { zValidator } from "@hono/zod-validator";
 import {
   cancelRun,
+  checkSkips,
   clearDeadSwitchLocks,
   compilePlan,
   compileRunWorkflow,
@@ -33,17 +34,20 @@ import {
   loadEnv,
   loadRunConfig,
   loadStartConfig,
+  type McpServers,
   type Notifier,
   type PermissionMode,
   type PolicyLayer,
   type ResolvedTiers,
   type Result,
   type RunRef,
+  resolveAgentSettings,
   resolveRun,
   runDirOf,
   type SavedPolicies,
   type SessionRef,
   SessionStartCalledEvent,
+  type SystemPrompt,
   sessionEnv,
   tierLaunch,
   type WorkflowRun,
@@ -65,7 +69,7 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
 import { isAgentAlive, readStateOrNull, scheduleDelivery } from "./delivery.ts";
-import { forgetFinishedRun, type ListedRun, listRunSummaries, ownerMatches } from "./overview.ts";
+import { forgetFinishedRun, listRunSummaries, ownerMatches } from "./overview.ts";
 import { deleteRun, holdsCheckout, pickProject, refuseBody } from "./projects.ts";
 import {
   type DoctorBody,
@@ -113,6 +117,8 @@ const viewUrl = (deps: RunDeps, runId: string): string => `${deps.publicOrigin}/
 
 // The run's tier set and policies, merged once here; init copies both into the run's state.
 // The caller's layer wins over the workflow's, which comes from the compiled plan.
+// The systemPrompt file is read and the mcpServers joined only here: later launches use the copies
+// saved on the run.
 const resolveRunSettings = async (
   config: string | null,
   cwd: string,
@@ -124,6 +130,8 @@ const resolveRunSettings = async (
       tiers: ResolvedTiers | null;
       policies: SavedPolicies;
       notifier: Notifier | undefined;
+      systemPrompt: SystemPrompt | undefined;
+      mcpServers: McpServers | undefined;
     }>
   >
 > => {
@@ -131,13 +139,25 @@ const resolveRunSettings = async (
   if (!loaded.ok) return loaded;
   const tiers = resolveTiers(loaded.value.config, plan.agent, plan.tiers);
   if (!tiers.ok) return tiers;
+  const { systemPrompt, mcpServers } = await resolveAgentSettings(loaded.value, plan, cwd);
+  if (!systemPrompt.ok) return systemPrompt;
+  if (!mcpServers.ok) return mcpServers;
   const policies = resolvePolicies({
     config: loaded.value.config.policies ?? {},
     workflow: plan.policies,
     cli,
   });
   const notifier = pickNotifier(plan.notifier, loaded.value.config.notifier);
-  return { ok: true, value: { tiers: tiers.value, policies, notifier } };
+  return {
+    ok: true,
+    value: {
+      tiers: tiers.value,
+      policies,
+      notifier,
+      systemPrompt: systemPrompt.value,
+      mcpServers: mcpServers.value,
+    },
+  };
 };
 
 // The channel a Slack command was typed in, the ts of its thread's first message, and the
@@ -185,6 +205,8 @@ export type LaunchRequest = Readonly<{
   inputs: JsonObject;
   name?: string;
   policies: PolicyLayer;
+  // node paths to skip, already checked by checkSkips
+  skips?: readonly string[];
   permissionMode?: PermissionMode;
   thread?: ChatThread;
   source: RunSource;
@@ -230,11 +252,11 @@ export const launchRun = async (
   if (!resolved.ok) {
     log.error(
       { err: resolved.error, workflow, agent },
-      "run not started: its tiers do not resolve",
+      "run not started: its settings do not resolve",
     );
     return refused(400, "bad-request", resolved.error);
   }
-  const { tiers, policies, notifier } = resolved.value;
+  const { tiers, policies, notifier, systemPrompt, mcpServers } = resolved.value;
   const threaded = threadEnv(request.thread, notifier);
 
   const provider = deps.providerFor(agent);
@@ -253,7 +275,10 @@ export const launchRun = async (
     config,
     tiers,
     policies,
+    ...(request.skips === undefined ? {} : { skips: [...request.skips] }),
     ...(permissionMode === undefined ? {} : { permissionMode }),
+    ...(systemPrompt === undefined ? {} : { systemPrompt }),
+    ...(mcpServers === undefined ? {} : { mcpServers }),
     source,
     ...(user === undefined ? {} : { user }),
     createdAt: new Date().toISOString(),
@@ -284,6 +309,8 @@ export const launchRun = async (
       orchestrateArgv: orchestrateArgv(),
       ...tierLaunch(tiers === null ? null : (tiers.models[tiers.default] ?? null)),
       ...(permissionMode === undefined ? {} : { permissionMode }),
+      ...(systemPrompt === undefined ? {} : { systemPrompt }),
+      ...(mcpServers === undefined ? {} : { mcpServers }),
     })
     .catch(async (error: unknown) => {
       await deps.storage.runs.removeRun(id);
@@ -377,6 +404,8 @@ export const startProjectRun = async (
   const config = body.config === undefined ? null : resolve(cwd, body.config);
   const compiled = await compileWorkflow(body.workflow, cwd, config);
   if (!compiled.ok) return refused(400, "bad-request", compiled.error);
+  const badSkip = checkSkips(compiled.value.plan, body.skip ?? []);
+  if (badSkip !== undefined) return refused(400, "bad-request", badSkip);
   const { permissionMode, stillWanted, thread, source, user } = extra;
   return launchRun(
     {
@@ -387,6 +416,7 @@ export const startProjectRun = async (
       inputs: body.inputs,
       ...(body.name === undefined ? {} : { name: body.name }),
       policies: body.policies ?? {},
+      ...(body.skip === undefined || body.skip.length === 0 ? {} : { skips: body.skip }),
       ...(permissionMode === undefined ? {} : { permissionMode }),
       ...(thread === undefined ? {} : { thread }),
       source,
@@ -504,7 +534,7 @@ const findRunId = async (deps: RunDeps, pick: RunPick): Promise<Result<string>> 
 // the doctor over the env the session gets, built as every later session of the run builds it.
 const checkRelaunch = async (
   deps: RunDeps,
-  run: RunRef,
+  run: RunRef & Pick<WorkflowRun, "mcpServers">,
   agent: WorkflowAgent,
 ): Promise<Result<Record<string, string>, LaunchError>> => {
   const loaded = await (async () => {
@@ -521,6 +551,7 @@ const checkRelaunch = async (
     cwd: run.cwd,
     plan,
     env,
+    run: run.mcpServers === undefined ? {} : { mcpServers: run.mcpServers },
     ...(config.path === null ? {} : { config: config.path }),
   });
   if (checked.report.failed.length > 0) {
@@ -586,7 +617,16 @@ const relaunchFoundRun = async (
     );
   }
 
-  const checked = await checkRelaunch(deps, { id, cwd: run.cwd, name: run.name }, agent.data);
+  const checked = await checkRelaunch(
+    deps,
+    {
+      id,
+      cwd: run.cwd,
+      name: run.name,
+      ...(run.mcpServers === undefined ? {} : { mcpServers: run.mcpServers }),
+    },
+    agent.data,
+  );
   if (!checked.ok) {
     const { status, code, message, details } = checked.error;
     log.info({ err: message }, "run not relaunched: its checks failed");
@@ -627,6 +667,8 @@ const relaunchFoundRun = async (
     continueSession: { id: session.sessionId, terminalName: run.terminal },
     ...tierLaunch(current),
     ...(run.permissionMode === undefined ? {} : { permissionMode: run.permissionMode }),
+    ...(run.systemPrompt === undefined ? {} : { systemPrompt: run.systemPrompt }),
+    ...(run.mcpServers === undefined ? {} : { mcpServers: run.mcpServers }),
   });
   // The run is left as it was: removing it, as a failed start does, would lose it.
   if (!launched.ok) {
@@ -669,11 +711,7 @@ const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: R
   if (query.project !== undefined && !projects.some(([name]) => name === query.project)) {
     return errorResponse(c, 404, "not-found", `no project named ${query.project}`);
   }
-  const projectAt = (cwd: string): string | null =>
-    projects.find(([, project]) => project.path === cwd)?.[0] ?? null;
-  const listed: readonly ListedRun[] = (await listRunSummaries(deps.storage, deps.host)).map(
-    (run) => ({ ...run, project: projectAt(run.cwd) }),
-  );
+  const listed = await listRunSummaries(deps.storage, deps.host);
   const matched = listed.filter(
     (run) =>
       (query.project === undefined || run.project === query.project) &&

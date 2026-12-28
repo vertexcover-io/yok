@@ -11,17 +11,27 @@ import {
   type WorkflowAgent,
 } from "@yok/core";
 import type {
+  ArtifactRow,
   EmitInput,
   IAgentProvider,
   ILogger,
   IStorage,
   ITerminalHost,
   NodeRun,
+  Repository,
   Result,
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
+import {
+  createGit,
+  emitRunEvent,
+  NonEmptyStringSchema,
+  pullRequestRepo,
+  readPolicies,
+  remoteRepo,
+  runDirOf,
+} from "@yok/sdk";
 import {
   type Comment,
   type CommentAuthor,
@@ -32,6 +42,8 @@ import {
   commentResolvedEvent,
   commentsAddedEvent,
   type ISessionStore,
+  listApprovals,
+  PullRequestRepoSchema,
   type SessionDetail,
   type StoredDraft,
   VERSION,
@@ -95,6 +107,8 @@ export type ViewerDeps = Readonly<{
   sessions: ISessionStore;
   // Aborted when the server stops, so the live streams end instead of holding it open.
   stopping: AbortSignal;
+  // How long the live streams wait between looks at a run, in ms; POLL_MS when left out.
+  pollMs?: number;
 }>;
 export type FileType = "md" | "html" | "image" | "video" | "text" | "binary";
 export type ArtifactEntry = Readonly<{
@@ -209,9 +223,7 @@ const flattenNodeRuns = (nodeRuns: Readonly<Record<string, NodeRun>>): readonly 
   Object.values(nodeRuns).flatMap((run) => [run, ...flattenNodeRuns(run.nodes ?? {})]);
 
 const findAwaitedFiles = (state: State | null): readonly string[] =>
-  flattenNodeRuns(state?.nodeRuns ?? {}).flatMap((run) =>
-    run.status === "running" && run.awaitingApproval !== undefined ? [run.awaitingApproval] : [],
-  );
+  state === null ? [] : listApprovals(state).map((approval) => approval.details.file);
 
 const walk = async (dir: string): Promise<readonly string[]> => {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -389,6 +401,55 @@ const readAuthor = (c: Context<{ Variables: Vars }>, state: State | null): Comme
   runState: hasRunEnded(state) ? "finished" : "running",
 });
 
+const git = createGit();
+
+const isSameRepo = (a: string | null | undefined, b: string): boolean =>
+  a?.toLowerCase() === b.toLowerCase();
+
+const rowRepo = (row: ArtifactRow): string | undefined =>
+  PullRequestRepoSchema.safeParse(row.metadata).data?.repo ?? pullRequestRepo(row.url ?? "");
+
+// The newest pull-request row of the run's repository KEY: the one in the same repo on the git
+// host, else the one its name gives, else the one whose name is that repo. An agent types the
+// name, so it may hold either. Runs from before yok stored repo read it from the checkout's origin.
+export const findPullRequestRow = async (
+  rows: readonly ArtifactRow[],
+  key: string,
+  repository: Repository | undefined,
+  cwd: string,
+): Promise<ArtifactRow | undefined> => {
+  const prs = rows.filter((row) => row.type === "pull-request");
+  if (prs.length === 0) return undefined;
+  const repo =
+    repository === undefined
+      ? undefined
+      : (repository.repo ?? remoteRepo((await git.remoteUrl(cwd, "origin")) ?? ""));
+  const named = prs.findLast((row) => row.name === key);
+  if (repo === undefined) return named;
+  return (
+    prs.findLast((row) => isSameRepo(rowRepo(row), repo)) ??
+    named ??
+    prs.findLast((row) => isSameRepo(row.name, repo))
+  );
+};
+
+export const isFolder = (path: string): Promise<boolean> =>
+  stat(path).then(
+    (info) => info.isDirectory(),
+    () => false,
+  );
+
+// A run's worktree is often removed once its PR merges. The project's own checkout shares its
+// commits, and sits at the place in the project that the worktree had in the workspace.
+export const gitFolder = async (
+  projectDir: string,
+  workspaceDir: string,
+  worktreeDir: string,
+): Promise<string> =>
+  (await isFolder(worktreeDir))
+    ? worktreeDir
+    : resolve(projectDir, relative(workspaceDir, worktreeDir));
+
 // The artifacts row a place names: an artifact's newest row, made when the file has none; the
 // pull request's row by its repository key; null for the whole run. Undefined when the place is
 // not this run's.
@@ -402,8 +463,16 @@ const resolveArtifactId = async (
     if (resolveArtifactPath(page.runDir, place.artifact) === null) return undefined;
     return (await deps.storage.artifacts.ensureForPath(page.run.id, place.artifact)).id;
   }
-  const rows = await deps.storage.artifacts.list(page.run.id);
-  return rows.findLast((row) => row.type === "pull-request" && row.name === place.pullRequest)?.id;
+  const [rows, state] = await Promise.all([
+    deps.storage.artifacts.list(page.run.id),
+    readStateOrNull(deps.storage, page.run.id),
+  ]);
+  const repository = state?.workspace.repositories[place.pullRequest];
+  const folder =
+    state === null || repository === undefined
+      ? page.run.cwd
+      : await gitFolder(page.run.cwd, state.workspace.path, repository.path);
+  return (await findPullRequestRow(rows, place.pullRequest, repository, folder))?.id;
 };
 
 // Undefined when any draft's place is not this run's; nothing is stored then.
@@ -442,7 +511,7 @@ export const logEvent = async (
 ): Promise<void> => {
   const { id, cwd } = page.run;
   const logged = await emitRunEvent({ id, cwd, name: basename(page.runDir) }, event, deps.storage);
-  if (!logged.ok) deps.log.error({ runId: id, error: logged.error }, "comment event not logged");
+  if (!logged.ok) deps.log.error({ runId: id, error: logged.error }, "page event not logged");
 };
 
 const runQueues = new Map<string, Promise<unknown>>();
@@ -507,8 +576,8 @@ const filesBody = async (
 };
 
 const stepsBody = ({ state, workflow }: RunFiles): Readonly<{ steps: readonly Step[] }> => {
-  if (state === null || workflow === null) return { steps: [] };
-  return { steps: listSteps(workflow.nodes, state.nodeRuns) };
+  if (state === null) return { steps: [] };
+  return { steps: listSteps(workflow?.nodes ?? null, state.nodeRuns) };
 };
 
 // A user removed since is left out, and the page shows their words as a teammate's.
@@ -616,7 +685,7 @@ const streamRun = async (
   while (!stream.aborted && !deps.stopping.aborted) {
     const page = await findViewedRun(deps.storage, id);
     if (page.kind === "missing") {
-      await stream.sleep(POLL_MS);
+      await stream.sleep(deps.pollMs ?? POLL_MS);
       continue;
     }
     const runFiles = await readRunFiles(deps.storage, page.run);
@@ -648,7 +717,7 @@ const streamRun = async (
       sent.set("plain comments", plain);
       await sendEvent(stream, "comments", withEntryHtml(comments));
     }
-    await stream.sleep(POLL_MS);
+    await stream.sleep(deps.pollMs ?? POLL_MS);
   }
 };
 
@@ -662,7 +731,7 @@ const streamRuns = async (stream: SSEStreamingApi, deps: ViewerDeps): Promise<vo
       sent = json;
       await stream.writeSSE({ event: "runs", data: json });
     }
-    await stream.sleep(POLL_MS);
+    await stream.sleep(deps.pollMs ?? POLL_MS);
   }
 };
 

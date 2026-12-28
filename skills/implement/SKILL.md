@@ -83,6 +83,12 @@ The node's mode decides who builds each phase:
   `BLOCKED` and its commit SHA. You brief it, collect its result and write the report.
 - `mode: inline`, or run standalone: build every phase here, inline.
 
+**Report each finished phase** in a run, when the plan has phases. Once a phase is committed, the stage
+itself, never a phase sub-agent, runs
+`yok orchestrate progress NODE_RUN_ID "Phase 2 of 3 done: WHAT_IT_BUILT" --run RUN`, where NODE_RUN_ID is the id in
+this step's `done` command and WHAT_IT_BUILT is a few plain words with no `"`, `$` or backtick, since the shell
+would run a command named in backticks. If it fails, go on to the next phase.
+
 For each phase:
 
 - **Read the design first.** When a step names a frame or a `Spec: design/spec.md` part, open
@@ -102,8 +108,8 @@ For each phase:
 - **Test as you go, without a simulator:** affected unit and integration tests and typecheck while
   iterating. No phase starts a simulator, an emulator or a browser: the e2e flows are section 4's. Once the phase is built, run
   the tests it added or changed, then typecheck and lint: their files with the package's
-  `test_file`, or, where a file also holds earlier phases' tests, the runner's own filter for
-  this phase's tests alone. A phase never runs a package's `test_all`: section 4 runs it once,
+  `testFile`, or, where a file also holds earlier phases' tests, the runner's own filter for
+  this phase's tests alone. A phase never runs a package's `testAll`: section 4 runs it once,
   after the last phase. Docs-only changes need the artifact checked, not invented tests.
 - **Account for every spec rule.** In `implementation.md`, list each rule the phase's steps point
   at with its test, or `visual, for qa`. Build any rule with neither; one the code cannot meet
@@ -149,7 +155,7 @@ Failures the baseline has too are not yours. For the others, do one round of fix
 
 1. **Batch the failures.** Read every failure before changing code: several often share one cause. Prove a
    logic fault with a unit or component test, and fix them together.
-2. **Rerun only what failed**, by `test_file` or the runner's own filter for one test, until none of them
+2. **Rerun only what failed**, by `testFile` or the runner's own filter for one test, until none of them
    fails. Never rerun a test that passed to see whether one fix worked.
 3. **Sanity check, once.** With no failing test left, commit the batch with a `fix:` message naming what
    broke, then run every unit and integration test, typecheck and lint once more. Run no e2e flow again but

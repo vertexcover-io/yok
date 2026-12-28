@@ -33,4 +33,4 @@ wrong result — report it anyway and say what you couldn't verify.
 ## Don't flag
 
 Behaviour the change was asked for but didn't deliver — `spec` owns that. Code that works and
-should have been written differently — the four cleanup axes own that.
+should have been written differently — `simplify` owns that.

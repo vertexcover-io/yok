@@ -64,30 +64,21 @@ describe("the skills folder", () => {
   };
   afterEach(() => mock.restore());
 
-  test("SC80: a compiled binary finds the stages in Claude's plugin folder for its own version", async () => {
-    const claude = await emptyDir();
-    const skills = await pluginSkills(claude, "0.0.1");
-    useEnv({ CLAUDE_CONFIG_DIR: claude, CODEX_HOME: await emptyDir() });
-
-    expect(findPluginSkills("0.0.1")).toEqual({ ok: true, value: skills });
-  });
-
-  test("SC81: with only Codex's plugin installed, its folder is used", async () => {
-    const codex = await emptyDir();
-    const skills = await pluginSkills(codex, "0.0.1");
-    useEnv({ CLAUDE_CONFIG_DIR: await emptyDir(), CODEX_HOME: codex });
-
-    expect(findPluginSkills("0.0.1")).toEqual({ ok: true, value: skills });
-  });
-
-  test("with only pi's plugin installed, the clone in pi's folder is used", async () => {
-    const pi = await emptyDir();
-    const skills = await pluginSkills(pi, "0.0.1");
-    useEnv({
+  test.each([
+    [
+      "SC80: a compiled binary finds the stages in Claude's plugin folder for its own version",
+      "CLAUDE_CONFIG_DIR",
+    ],
+    ["SC81: with only Codex's plugin installed, its folder is used", "CODEX_HOME"],
+    ["with only pi's plugin installed, the clone in pi's folder is used", "PI_CODING_AGENT_DIR"],
+  ])("%s", async (_label, holder) => {
+    const env: Record<string, string> = {
       CLAUDE_CONFIG_DIR: await emptyDir(),
       CODEX_HOME: await emptyDir(),
-      PI_CODING_AGENT_DIR: pi,
-    });
+      PI_CODING_AGENT_DIR: await emptyDir(),
+    };
+    const skills = await pluginSkills(env[holder] ?? "", "0.0.1");
+    useEnv(env);
 
     expect(findPluginSkills("0.0.1")).toEqual({ ok: true, value: skills });
   });

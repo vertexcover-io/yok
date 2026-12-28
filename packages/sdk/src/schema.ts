@@ -96,6 +96,9 @@ export const runs = sqliteTable(
     sessions: json("sessions").notNull(),
     tiers: json("tiers"),
     policies: json("policies"),
+    systemPrompt: json("system_prompt"),
+    mcpServers: json("mcp_servers"),
+    skips: json("skips"),
     // null until init
     state: json("state"),
     lastEventSeq: integer("last_event_seq").notNull().default(0),
@@ -108,6 +111,9 @@ export const runs = sqliteTable(
     check("runs_sessions_json", jsonValid(t.sessions)),
     check("runs_tiers_json", jsonValid(t.tiers)),
     check("runs_policies_json", jsonValid(t.policies)),
+    check("runs_system_prompt_json", jsonValid(t.systemPrompt)),
+    check("runs_mcp_servers_json", jsonValid(t.mcpServers)),
+    check("runs_skips_json", jsonValid(t.skips)),
     check("runs_state_json", jsonValid(t.state)),
   ],
 );
@@ -152,8 +158,8 @@ export const artifacts = sqliteTable(
     path: text("path"),
     // or a link, such as a pull request
     url: text("url"),
-    // written only by an artifact.updated event; a pull request's row holds the commits its PR tab
-    // diffs
+    // a pull request's row starts with its repo; after that only an artifact.updated event writes
+    // it, adding the commits its PR tab diffs
     metadata: json("metadata"),
     createdAt: createdAt(),
   },

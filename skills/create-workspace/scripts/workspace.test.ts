@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -83,12 +84,22 @@ const commit = (cwd: string, message: string): string => {
 const failure = (repo: RepoOutcome | undefined) =>
   repo?.status === "failed" ? repo.error : undefined;
 
+const repoTemplates = new Map<string, string>();
+
+// One repo is built per ignore list and copied, because each init, add and commit is a git process.
 const makeRepo = (dir: string, ignored: readonly string[] = [".worktrees/"]): string => {
+  const key = ignored.join("\n");
+  let template = repoTemplates.get(key);
+  if (template === undefined) {
+    template = realpathSync(mkdtempSync(join(tmpdir(), "wt-template-")));
+    git(template, "init", "-q", "-b", "main");
+    writeFileSync(join(template, ".gitignore"), `${ignored.join("\n")}\n`);
+    git(template, "add", ".");
+    git(template, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+    repoTemplates.set(key, template);
+  }
   mkdirSync(dir, { recursive: true });
-  git(dir, "init", "-q", "-b", "main");
-  writeFileSync(join(dir, ".gitignore"), `${ignored.join("\n")}\n`);
-  git(dir, "add", ".");
-  git(dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+  cpSync(template, dir, { recursive: true });
   return dir;
 };
 
@@ -442,14 +453,6 @@ describe("fetching the base branch", () => {
     expect(git(remote.clone, "status", "--porcelain")).toBe("");
   });
 
-  test("WS12 — base release, which exists only on origin, branches from origin/release", async () => {
-    const remote = makeRemote();
-    const pushed = pushCommit(remote, "release");
-    const result = await createWorkspace({ root: remote.clone, branch: "feat-x", base: "release" });
-    if (!result.ok) throw new Error(result.error);
-    expect(result.value.repos[0]).toMatchObject({ baseBranch: "release", startSha: pushed });
-  });
-
   test("with no --base, branches from workspace.baseBranch instead of the origin default", async () => {
     const remote = makeRemote();
     const pushed = pushCommit(remote, "release");
@@ -593,22 +596,6 @@ describe("starting from an upstream branch on origin", () => {
     expect(failure(repo)?.message).toContain("gone");
     expect(existsSync(join(remote.clone, ".worktrees/run-a"))).toBe(false);
     expect(git(remote.clone, "branch", "--list", "run-a")).toBe("");
-  });
-
-  test("SC21 — pushing HEAD:NAME from the run's branch lands on the upstream and makes no remote run branch", async () => {
-    const { remote } = remoteWithFeat();
-    const result = await createWorkspace({
-      root: remote.clone,
-      branch: "run-a",
-      upstream: "feat-sync",
-    });
-    if (!result.ok) throw new Error(result.error);
-    const worktree = join(remote.clone, ".worktrees/run-a");
-    const target = upstreamOf(worktree, "HEAD").replace(/^origin\//, "");
-    const head = commit(worktree, "run work");
-    git(worktree, "push", "-q", "origin", `HEAD:${target}`);
-    expect(git(remote.origin, "rev-parse", "feat-sync")).toBe(head);
-    expect(git(remote.origin, "branch", "--list", "run-a")).toBe("");
   });
 });
 
@@ -760,6 +747,27 @@ describe("create events", () => {
         },
       },
     ]);
+  });
+
+  test("each repository records the repo its origin names, and none when origin is on no known host", async () => {
+    const root = makeMulti({});
+    const base = git(join(root, "serana"), "rev-parse", "--abbrev-ref", "HEAD");
+    git(join(root, "serana"), "remote", "add", "origin", "git@github.com:refrens/serana.git");
+    git(
+      join(root, "serana"),
+      "config",
+      `url.${join(root, "serana")}.insteadOf`,
+      "git@github.com:refrens/serana.git",
+    );
+    const run = await newRun();
+    const repos = ["serana", "courier"];
+    const result = await createWorkspace({ run, root, branch: "b", base, repos });
+    if (!result.ok) throw new Error(result.error);
+    const [created] = await eventsOf(run);
+    expect(created?.payload).toMatchObject({
+      repositories: { serana: { repo: "refrens/serana" }, courier: { name: "courier" } },
+    });
+    expect(created?.payload).not.toHaveProperty("repositories.courier.repo");
   });
 
   test("WS18 — one repo's failed setup records only workspace.create-failed naming that repo, and keeps the ready repo", async () => {

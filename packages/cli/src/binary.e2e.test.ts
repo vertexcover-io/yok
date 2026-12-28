@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -18,7 +18,17 @@ import { DoctorJsonSchema } from "@yok/core";
 import type { WorkflowRun } from "@yok/sdk";
 import { VERSION } from "@yok/sdk/internal";
 import { chromium } from "playwright";
-import { savedEvents, savedState, seedRuns } from "./test-runs.ts";
+import {
+  isLaunch,
+  makeEnv,
+  makeRepo,
+  readLines,
+  runCleanups,
+  savedEvents,
+  savedState,
+  seedRuns,
+  waitFor,
+} from "./test-runs.ts";
 
 const ENTRY = join(import.meta.dir, "index.ts");
 const TOOLS = ["git", "jq", "sh", "tmux"] as const;
@@ -148,10 +158,10 @@ const BUN_NODE = `  - id: count
       process.stdout.write(JSON.stringify({ n: NonEmptyStringSchema.parse("abc").length }));
 `;
 
-const AGENT_NODE = (dependsOn: string) => `  - id: write
+const AGENT_NODE = `  - id: write
     type: agent
     stage: alone-stage
-    input: {}${dependsOn}
+    input: {}
 `;
 
 const workflow = (nodes: string): string =>
@@ -226,6 +236,8 @@ beforeAll(() => {
   if (built.status !== 0) throw new Error(`compile failed: ${built.stderr}`);
 }, 120_000);
 
+afterEach(runCleanups);
+
 afterAll(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -244,6 +256,25 @@ describe("the compiled yok binary", () => {
       JSON.parse(runBinary(["doctor", "--json"], { cwd }).stdout),
     );
     expect(doctor.results.map((row) => row.name)).toContain("git");
+  }, 60_000);
+
+  test("loads no .env, so a repo's agent variables never reach the pane", async () => {
+    const repo = makeRepo();
+    const { env, fakeOut } = makeEnv();
+    writeFileSync(join(repo, ".env"), "ANTHROPIC_BASE_URL=http://app-gateway\n");
+
+    const result = spawnSync(BIN, ["run", "ok.yaml", "--prompt", "hi", "--no-open"], {
+      cwd: repo,
+      env,
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(0);
+    await waitFor(() => readLines(fakeOut).some(isLaunch));
+    const launched = readLines(fakeOut).find(isLaunch)?.env as Record<string, string>;
+
+    expect(launched.ANTHROPIC_BASE_URL).toBeUndefined();
+
+    spawnSync(BIN, ["server", "stop"], { cwd: repo, env });
   }, 60_000);
 
   test("never runs a preload from the project's bunfig.toml", () => {
@@ -278,7 +309,7 @@ describe("the compiled yok binary", () => {
   test("verifies a workflow by bare name from the installed plugin's workflows folder", () => {
     const claudeHome = pluginHome({ "alone-stage": stageFiles(OUT_MODULE) });
     const shipped = join(claudeHome, "plugins", "cache", "yok", "yok", VERSION, "workflows");
-    writeFiles(shipped, { "shipped.yaml": workflow(AGENT_NODE("")) });
+    writeFiles(shipped, { "shipped.yaml": workflow(AGENT_NODE) });
 
     const verified = runBinary(["verify", "shipped"], {
       cwd: tempRepo(),
@@ -290,7 +321,7 @@ describe("the compiled yok binary", () => {
 
   test("SC91: drives a workflow whose stage comes from the plugin folder and whose schema module imports the SDK", async () => {
     const { home, step } = await startRun({
-      nodes: `${BUN_NODE}${AGENT_NODE("\n    dependsOn: [count]")}`,
+      nodes: `${BUN_NODE}${AGENT_NODE}`,
     });
 
     const first = JSON.parse(step(["next"]).stdout);
@@ -343,7 +374,7 @@ describe("the compiled yok binary", () => {
       notifier: { enabled: true, type: "slack" },
     };
     const { repo, home, step } = await startRun({
-      nodes: AGENT_NODE(""),
+      nodes: AGENT_NODE,
       files: {
         "subscribers/probe.ts": SUBSCRIBER_MODULE,
         "orchestrate.config.json": JSON.stringify(config),
@@ -386,7 +417,7 @@ describe("the compiled yok binary", () => {
 
   test("SC93: refuses a module importing @yok/sdk/internal", async () => {
     const { step } = await registerRun({
-      nodes: AGENT_NODE(""),
+      nodes: AGENT_NODE,
       outModule: `import { VERSION } from "@yok/sdk/internal";\nexport const schemas = { "alone.output.v1": VERSION };\n`,
     });
 
@@ -398,7 +429,7 @@ describe("the compiled yok binary", () => {
   }, 60_000);
 
   test("SC94: yok view serves the run page and its script", async () => {
-    const { repo, env } = await startRun({ nodes: AGENT_NODE("") });
+    const { repo, env } = await startRun({ nodes: AGENT_NODE });
     try {
       const view = runBinary(["view", "feat-x", "--print"], { cwd: repo, env });
       expect([view.code, view.stderr]).toEqual([0, ""]);
@@ -460,7 +491,7 @@ describe("the compiled yok binary", () => {
     writeFileSync(join(shim, "gh"), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(pr)}\nEOF\n`);
     chmodSync(join(shim, "gh"), 0o755);
 
-    const { repo, env: runEnv, step } = await startRun({ nodes: AGENT_NODE(""), repo: checkout });
+    const { repo, env: runEnv, step } = await startRun({ nodes: AGENT_NODE, repo: checkout });
     const [write] = JSON.parse(step(["next"]).stdout).steps;
     const done = step([
       "done",
@@ -490,6 +521,7 @@ describe("the compiled yok binary", () => {
       });
       await page.goto(url);
       await page.locator("#tabPr").click();
+      await page.locator('.pr-tab[data-tab="code"]').click();
       const box = (path: string) =>
         page
           .locator(".diffbox")

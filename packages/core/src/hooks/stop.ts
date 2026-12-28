@@ -19,6 +19,7 @@ import {
 } from "@yok/sdk";
 import {
   appendRunEvent,
+  findApproval,
   findRunningLeaf,
   foldModelSwitch,
   isRunLive,
@@ -37,7 +38,7 @@ import {
   noAnswerMessage,
   recordRunEvent,
 } from "./common.ts";
-import { isLearnOfferOpen } from "./pre-tool-use.ts";
+import { isLearnOfferOpen, isPrCompleted } from "./pre-tool-use.ts";
 
 const RUN_ENDED: ReadonlySet<string> = new Set(["workflow.completed", "workflow.failed"]);
 
@@ -72,6 +73,10 @@ const ORCHESTRATE =
   /\borchestrate(?:\.ts)?\s+(?:init|link-session|emit|next|resume|retry|exec|done|await-approval)\b/;
 // Opening the question gate, like the event it writes, is not work.
 const ALLOW_QUESTION = /\borchestrate(?:\.ts)?\s+allow-question\b/;
+// Nor is a progress line, when it is the whole command: real work chained to one, or run in a $(…)
+// inside it, still counts.
+const ONLY_PROGRESS =
+  /^[^;&|\n"'`$]*\borchestrate(?:\.ts)?\s+progress\s(?:"(?:\\.|[^"\\`$])*"|'[^']*'|2>&1|\|\|\s*true\b|[^;&|\n"'`$])*\s*$/;
 const ASK_RULE =
   "If you need the user's input, ask the way the orchestrate skill's reference for your agent says.";
 
@@ -81,7 +86,6 @@ type ActiveLeaf = Readonly<{
   nodeId: string;
   nodeRunId: string;
   nodeType: NodeRun["nodeType"];
-  awaitingApproval: string | undefined;
   mode: NodeRun["mode"];
 }>;
 
@@ -126,9 +130,15 @@ type Position =
   | Readonly<{ kind: "open-node"; leaf: ActiveLeaf }>
   | Readonly<{ kind: "between-nodes" }>;
 
-// A loop, switch or include stays running while it waits between children, so the node being
-// worked on is the running entry of any other type; with several open, the session's inline one.
-const CONTAINERS: ReadonlySet<NodeRun["nodeType"]> = new Set(["loop", "switch", "include"]);
+// A container stays running while it waits between children, so the node being worked on is the
+// running entry of any other type; with several open, the session's inline one.
+const CONTAINERS: ReadonlySet<NodeRun["nodeType"]> = new Set([
+  "loop",
+  "switch",
+  "include",
+  "parallel",
+  "group",
+]);
 
 const findActiveLeaf = (nodeRuns: Readonly<Record<string, NodeRun>>): ActiveLeaf | undefined => {
   const leaf = findRunningLeaf(nodeRuns);
@@ -138,7 +148,6 @@ const findActiveLeaf = (nodeRuns: Readonly<Record<string, NodeRun>>): ActiveLeaf
     nodeId: path.slice(path.lastIndexOf(".") + 1),
     nodeRunId: run.nodeRunId,
     nodeType: run.nodeType,
-    awaitingApproval: run.awaitingApproval,
     mode: run.mode,
   };
 };
@@ -163,9 +172,16 @@ const priorBlocks = (state: State, progressSinceCheck: boolean): number =>
   state.stopHook === undefined || progressSinceCheck ? 0 : state.stopHook.blockStreak;
 
 // Progress is any event after the last check except the hooks' own logs, which only observe the
-// run, agent.stuck, which this hook records as it gives up, and an opened question gate, which is
-// no answer: an agent that opens it and then asks in plain text must still fail.
-const NOT_PROGRESS: ReadonlySet<string> = new Set(["agent.stuck", "orchestrate.question.allowed"]);
+// run, agent.stuck, which this hook records as it gives up, an opened question gate, which is no
+// answer: an agent that opens it and then asks in plain text must still fail, a step's progress
+// line, which is a claim of work: an agent that only reports would be sent back forever, and yok's
+// record of a subscriber's call, which that line may start. What a subscriber stores itself counts.
+const NOT_PROGRESS: ReadonlySet<string> = new Set([
+  "agent.stuck",
+  "orchestrate.question.allowed",
+  "subscriber.called",
+  "workflow.node.progressed",
+]);
 const progressSince = (events: readonly Event[], seq: number | undefined): boolean =>
   seq !== undefined &&
   events.some(
@@ -233,7 +249,7 @@ export const decideStop = ({
     return { reason: "context-node", blockStreak: prior, nodeRunId: position.leaf.nodeRunId };
   }
   // The user reviews now; an empty input box is what lets their viewer comments in.
-  if (position.kind === "open-node" && position.leaf.awaitingApproval !== undefined) {
+  if (position.kind === "open-node" && findApproval(state, position.leaf.nodeRunId) !== undefined) {
     return { reason: "awaiting-approval", blockStreak: prior, nodeRunId: position.leaf.nodeRunId };
   }
   // A model step's switch also starts once the turn is over.
@@ -318,7 +334,10 @@ const readTranscriptFacts = async (
     touchedRun: position.kind === "between-nodes" ? touchedRunSinceLastPrompt(entries) : undefined,
     toolCalls: entries?.filter(
       (entry) =>
-        entry.kind === "tool" || (entry.kind === "command" && !ALLOW_QUESTION.test(entry.command)),
+        entry.kind === "tool" ||
+        (entry.kind === "command" &&
+          !ALLOW_QUESTION.test(entry.command) &&
+          !ONLY_PROGRESS.test(entry.command)),
     ).length,
   };
 };
@@ -506,7 +525,7 @@ const runLearnOffer = async (input: StopInput, deps: HookDeps): Promise<HookRepl
     const run = await findSessionRun(input, deps);
     if (run === undefined) return ALLOW;
     const state = await deps.storage.runs.readState(run.id);
-    if (state?.nodeRuns.pr?.status !== "completed") return ALLOW;
+    if (state === null || !isPrCompleted(state.nodeRuns)) return ALLOW;
     const policies = readPolicies(state.policies);
     if (!policies.learning) return ALLOW;
     const [events, entries] = await Promise.all([

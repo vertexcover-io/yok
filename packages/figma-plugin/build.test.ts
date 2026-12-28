@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { unzipSync } from "fflate";
@@ -7,10 +9,18 @@ import { type Browser, chromium, type Page } from "playwright";
 import { build } from "./build.ts";
 import type { Manifest } from "./format.ts";
 
-const read = (path: string): Promise<string> => readFile(join(import.meta.dir, path), "utf8");
+const DIST = mkdtempSync(join(tmpdir(), "figma-dist-"));
+
+// The manifest is source; everything under dist/ is read from the temp build folder.
+const read = (path: string): Promise<string> =>
+  readFile(
+    path.startsWith("dist/") ? join(DIST, path.slice("dist/".length)) : join(import.meta.dir, path),
+    "utf8",
+  );
 
 // The build runs once, before every test here: the tests below drive what it wrote.
-beforeAll(() => build(), 60_000);
+beforeAll(() => build(DIST), 60_000);
+afterAll(() => rmSync(DIST, { recursive: true, force: true }));
 
 test("SC8: the build writes the plugin bundle the manifest names, the window with its script inlined, and a run-code bundle under 50,000 characters", async () => {
   const manifest: unknown = JSON.parse(await read("manifest.json"));

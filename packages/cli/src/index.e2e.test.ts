@@ -36,6 +36,7 @@ const callRequest = (module: string, handler: string) => ({
       startedAt: "2026-10-03T10:00:00Z",
       completedAt: null,
       status: "running",
+      blockers: [],
       workspace: {
         type: "mono",
         path: "/work",

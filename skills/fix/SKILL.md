@@ -114,7 +114,7 @@ Until every item is closed or left, run only each item's own tests, as step 2 sa
 and integration tests, typecheck and lint, once.
 
 - **When qa runs later in this run** (`.yok/RUN/workflow.yaml` has a `stage: qa` node), no e2e test runs here: qa
-  runs the flows once, after the last fix. Where `test_all` also runs e2e tests, run the unit and integration
+  runs the flows once, after the last fix. Where `testAll` also runs e2e tests, run the unit and integration
   test files instead.
 - **Otherwise** (the `quick` workflow, or standalone), run the e2e tests too in that full run, since no later
   stage does: once, after the last item is closed or left, and never between items.

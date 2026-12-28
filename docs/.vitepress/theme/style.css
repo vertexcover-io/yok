@@ -1,0 +1,147 @@
+/* The Vertexcover deck's colors and fonts. */
+:root {
+  --vp-font-family-base: "Jost Variable", ui-sans-serif, system-ui, sans-serif;
+  --yok-font-display: "Marcellus", ui-serif, Georgia, serif;
+}
+
+.dark {
+  --vp-c-bg: #131313;
+  --vp-c-bg-alt: #131313;
+  --vp-c-bg-elv: #1b1b1b;
+  --vp-c-bg-soft: #1b1b1b;
+  --vp-c-text-1: #ffffff;
+  --vp-c-text-2: #b4b4b4;
+  --vp-c-text-3: #8a8a8a;
+  --vp-c-divider: #3a3a3a;
+  --vp-c-gutter: #3a3a3a;
+  --vp-c-border: #5a5a5a;
+  --vp-c-brand-1: #f5a623;
+  --vp-c-brand-2: #ffba47;
+  --vp-c-brand-3: #f5a623;
+  --vp-c-brand-soft: rgb(245 166 35 / 14%);
+  --vp-button-brand-text: #131313;
+  --vp-button-brand-bg: #f5a623;
+  --vp-button-brand-hover-text: #131313;
+  --vp-button-brand-hover-bg: #ffba47;
+  --vp-button-brand-active-text: #131313;
+  --vp-button-brand-active-bg: #f5a623;
+  --vp-button-alt-text: #ffffff;
+  --vp-button-alt-bg: transparent;
+  --vp-button-alt-border: #5a5a5a;
+  --vp-button-alt-hover-bg: transparent;
+  --vp-button-alt-hover-border: #ffffff;
+  --vp-home-hero-name-color: #ffffff;
+}
+
+.VPNavBarTitle .title {
+  font-family: var(--yok-font-display);
+  font-size: 20px;
+  font-weight: 400;
+}
+
+.VPSidebarItem.VPSidebarItem.level-0 > .item > .text,
+.VPDocAsideOutline .outline-title {
+  color: var(--vp-c-brand-1);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.vp-doc {
+  font-size: 17px;
+}
+
+.vp-doc p,
+.vp-doc li {
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc strong {
+  color: var(--vp-c-text-1);
+  font-weight: 500;
+}
+
+.vp-doc :is(h1, h2, h3) {
+  font-family: var(--yok-font-display);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.vp-doc h1 {
+  font-size: 40px;
+  line-height: 1.15;
+}
+
+.vp-doc h2 {
+  font-size: 28px;
+}
+
+.vp-doc h3 {
+  font-size: 21px;
+}
+
+.vp-doc div[class*="language-"] {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 2px;
+}
+
+.VPButton.VPButton.medium {
+  border-radius: 2px;
+}
+
+.vp-doc .custom-block {
+  border: 1px solid var(--vp-c-brand-1);
+  border-radius: 2px;
+  background: transparent;
+}
+
+.VPHome .VPHero .heading {
+  font-family: var(--yok-font-display);
+}
+
+.VPHome .VPHero .text {
+  font-size: clamp(38px, 6vw, 64px);
+  font-weight: 400;
+  line-height: 1.1;
+  max-width: 14em;
+  text-wrap: balance;
+}
+
+.VPHome .VPHero .tagline {
+  font-size: 20px;
+  line-height: 1.5;
+}
+
+.VPHome .vp-doc h2 {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+
+.VPHome .split {
+  display: grid;
+  gap: 32px 64px;
+  margin-bottom: 72px;
+}
+
+.VPHome .split > div {
+  min-width: 0;
+}
+
+.VPHome .vp-doc table {
+  display: table;
+  width: 100%;
+}
+
+.VPHome .vp-doc :is(tr, th, td) {
+  background: transparent;
+  border-left: 0;
+  border-right: 0;
+}
+
+@media (min-width: 960px) {
+  .VPHome .split {
+    grid-template-columns: 1fr 1fr;
+  }
+}

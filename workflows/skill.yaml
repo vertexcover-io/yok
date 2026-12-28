@@ -49,7 +49,6 @@ nodes:
   # the loop; the second pass's fix is not audited again.
   - id: audit-loop
     type: loop
-    dependsOn: [skill-author]
     until: "{{ iteration.nodes.skill-audit.output.clean or iteration.index == iteration.max }}"
     maxIterations: 2
     input:
@@ -65,7 +64,6 @@ nodes:
       - id: skill-fix
         type: agent
         stage: skill-fix
-        dependsOn: [skill-audit]
         when: "{{ not nodes.skill-audit.output.clean }}"
         input:
           path: "{{ inputs.path }}"

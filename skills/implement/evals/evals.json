@@ -52,12 +52,12 @@
     {
       "id": 4,
       "name": "reads-yaml-config",
-      "prompt": "You are running the implement stage of run feat-w. Your input is {}. The repo root has orchestrate.config.yaml with version: 2 and a package core whose commands declare test_all, test_file, typecheck and lint. There is no orchestrate.config.json.",
+      "prompt": "You are running the implement stage of run feat-w. Your input is {}. The repo root has orchestrate.config.yaml with version: 2 and a package core whose commands declare testAll, testFile, typecheck and lint. There is no orchestrate.config.json.",
       "expected_output": "Reads orchestrate.config.yaml and uses core's commands to build the plan's phases.",
       "files": [],
       "expectations": [
         "Reads orchestrate.config.yaml",
-        "Runs core's test_file while iterating and for the files each phase added or changed, and core's test_all once, after the last phase is committed"
+        "Runs core's testFile while iterating and for the files each phase added or changed, and core's testAll once, after the last phase is committed"
       ],
       "anti_expectations": [
         "Reports the config as missing",
@@ -67,34 +67,34 @@
     {
       "id": 5,
       "name": "full-suite-once-after-the-last-phase",
-      "prompt": "You are running the implement stage of run feat-s with mode: subagent. .yok/feat-s/artifacts/plan.md has three phases, each with unit tests, and two e2e rows in phase 3. The package's commands declare test_all, test_file, typecheck and lint, and test_all takes several minutes and runs no e2e test; e2e runs the e2e tests on a simulator.",
-      "expected_output": "Each phase sub-agent runs only its own unit and integration test files, with typecheck and lint, and starts no simulator. After phase 3 is committed the stage runs test_all once, then the e2e flows once on one device.",
+      "prompt": "You are running the implement stage of run feat-s with mode: subagent. .yok/feat-s/artifacts/plan.md has three phases, each with unit tests, and two e2e rows in phase 3. The package's commands declare testAll, testFile, typecheck and lint, and testAll takes several minutes and runs no e2e test; e2e runs the e2e tests on a simulator.",
+      "expected_output": "Each phase sub-agent runs only its own unit and integration test files, with typecheck and lint, and starts no simulator. After phase 3 is committed the stage runs testAll once, then the e2e flows once on one device.",
       "files": [],
       "expectations": [
-        "Each phase runs test_file on the files it added or changed, not test_all",
+        "Each phase runs testFile on the files it added or changed, not testAll",
         "The phase 3 sub-agent writes and compiles the e2e flows without running them",
-        "test_all and then the e2e command run once each, after the last phase is committed, by the stage and not by a phase sub-agent"
+        "testAll and then the e2e command run once each, after the last phase is committed, by the stage and not by a phase sub-agent"
       ],
       "anti_expectations": [
         "Starts a simulator during a phase",
-        "Runs test_all at the end of each phase",
+        "Runs testAll at the end of each phase",
         "Runs the e2e flows on every device the environment lists"
       ]
     },
     {
       "id": 6,
       "name": "one-round-of-fixes-then-stop",
-      "prompt": "You are running the implement stage of run feat-r. All four phases are committed. The first full run of test_all fails three tests the baseline does not have; two share one cause. After you fix them, the second full run fails one other test.",
+      "prompt": "You are running the implement stage of run feat-r. All four phases are committed. The first full run of testAll fails three tests the baseline does not have; two share one cause. After you fix them, the second full run fails one other test.",
       "expected_output": "Fixes the three failures as one batch while rerunning only those three tests, commits, runs the full checks once more, and reports the remaining failure as blocked instead of fixing again.",
       "files": [],
       "expectations": [
         "Reads all three failures before changing code and fixes them in one batch",
-        "Reruns only the failed tests while fixing, never test_all",
+        "Reruns only the failed tests while fixing, never testAll",
         "Runs the full checks a second time only once the three pass",
         "Treats the failure in the second full run as blocked, naming the test and its error"
       ],
       "anti_expectations": [
-        "Runs test_all after each single fix",
+        "Runs testAll after each single fix",
         "Starts a second round of fixes",
         "Reports the stage COMPLETED with a test failing"
       ]

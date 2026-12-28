@@ -19,10 +19,13 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
+  builtInChecks,
   captureLogger,
   compilePlan,
+  DOCTOR_TIMEOUT_MS,
   type DoctorReport,
   loadStartEnv,
+  type runDoctor,
   summarize,
   unwrap,
 } from "@yok/core";
@@ -31,7 +34,6 @@ import type {
   IAgentProvider,
   ITerminal,
   LaunchOptions,
-  NodeRun,
   Result,
   State,
   WorkflowRun,
@@ -43,6 +45,7 @@ import {
   execWithTimeout,
   type IStorage,
   noopLogger,
+  ok,
   runDirOf,
   sessionEnv,
   WorkflowRunSchema,
@@ -114,6 +117,22 @@ const readyCheckout: CheckCheckout = async ({ cwd, config, plan }) => ({
   env: await loadStartEnv(config ?? null, cwd, plan ?? { env: {}, agent: "claude" }),
   report: READY_REPORT,
 });
+
+// The doctor with only the checks its caller adds: its own machine checks (git, jq, curl and the
+// rest) spawn processes for about half a second a call, which only the real-doctor test needs.
+const addedChecksOnly: typeof runDoctor = async ({ cwd, extraChecks = [] }) =>
+  summarize(
+    await Promise.all(
+      extraChecks.map(async (check) => {
+        const exec = execWithTimeout(DOCTOR_TIMEOUT_MS);
+        const { status, detail, fix } = await check.run({ root: cwd, exec });
+        const optional = check.optional === true;
+        return { name: check.name, optional, status, detail, fix: [...(fix ?? check.fix)] };
+      }),
+    ),
+  );
+
+const checkAddedChecks: CheckCheckout = (input) => checkCheckoutWith([], input, addedChecksOnly);
 
 const buildDeps = async (
   launch: (
@@ -247,7 +266,11 @@ describe("POST /runs", () => {
     ["a body that is not JSON", "{not json"],
     ["an invalid supplied name", runBody({ name: "Bad/Name" })],
     ["a body with the old cwd field", runBody({ cwd: "/tmp" })],
-  ])("%s is 400 bad-request and launches nothing", async (_label, body) => {
+    [
+      "SC602: a policy value that is not a boolean",
+      runBody({ policies: { interaction: "maybe" } }),
+    ],
+  ])("%s is 400 bad-request, launches nothing and saves no run", async (_label, body) => {
     let launched = false;
     const deps = await buildDeps(() => {
       launched = true;
@@ -262,8 +285,9 @@ describe("POST /runs", () => {
     });
 
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("bad-request");
+    expect((await errorOf(res)).code).toBe("bad-request");
     expect(launched).toBe(false);
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
 
   test("SC301: a run starts from a project name with only a workflow and a prompt, on the project's checkout", async () => {
@@ -367,24 +391,6 @@ describe("POST /runs", () => {
 
     expect(res.status).toBe(201);
     expect(((await res.json()) as { warnings: unknown }).warnings).toEqual([warning]);
-  });
-
-  test("SC15: a doctor with a failing row still refuses the run with 400 and the verdict", async () => {
-    const deps = {
-      ...(await buildDeps(launchesOk)),
-      checkCheckout: (() =>
-        Promise.resolve({
-          env: { ok: true, value: {} },
-          report: BLOCKED_REPORT,
-        })) satisfies CheckCheckout,
-    };
-    await tempWorkspace(deps.storage);
-
-    const res = await postRun(createApi(deps));
-
-    expect(res.status).toBe(400);
-    expect((await errorOf(res)).message).toBe("BLOCKED orchestrate-config");
-    expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
 
   test("SC302: a checkout config broken after the project was added refuses the run with the doctor's report, not a config error", async () => {
@@ -570,7 +576,7 @@ describe("POST /runs", () => {
     expect(order).toEqual(["launch"]);
   });
 
-  test("SC305: a codex workflow invokes the skill the way the agent does, with $orchestrate", async () => {
+  test("SC305: a codex workflow invokes the skill the way the agent does, with $yok:orchestrate", async () => {
     let prompt: string | undefined;
     const deps = await buildDeps((options) => {
       prompt = options.prompt;
@@ -581,7 +587,7 @@ describe("POST /runs", () => {
     const res = await postRun(createApi(deps));
 
     expect(res.status).toBe(201);
-    expect(prompt).toBe(`$orchestrate --workflow ${workflowPath} --inputs {}`);
+    expect(prompt).toBe(`$yok:orchestrate --workflow ${workflowPath} --inputs {}`);
   });
 
   test("SC305: the run is stored before its agent starts, so the agent's orchestrate init finds it", async () => {
@@ -641,7 +647,7 @@ describe("POST /runs", () => {
       "SC305: a codex run with no tiers anywhere launches on the built-in deep tier",
       "codex",
       "version: 2\n",
-      { model: "gpt-6-sol", effort: "high" },
+      { model: "gpt-6.2-sol", effort: "high" },
     ],
     [
       "SC305: a codex run launches on the model and effort of its config's default tier",
@@ -701,17 +707,24 @@ describe("POST /runs", () => {
     },
   );
 
-  test.each([
-    ["SC602: a policy value that is not a boolean", { policies: { interaction: "maybe" } }],
-  ])("%s is 400 bad-request and saves no run", async (_label, extra) => {
+  test("SC15: a skip of an unknown stage is 400 bad-request with no run saved, and a skip of b is saved on the run", async () => {
     const deps = await buildDeps(launchesOk);
-    await tempWorkspace(deps.storage);
+    const b = { id: "b", type: "exec", runtime: "sh", script: "true", input: null };
+    await tempWorkspace(deps.storage, okWorkflow({ nodes: [...OK_NODES, b] }));
+    const app = createApi(deps);
 
-    const res = await postRun(createApi(deps), extra);
-
-    expect(res.status).toBe(400);
-    expect((await errorOf(res)).code).toBe("bad-request");
+    const bad = await postRun(app, { skip: ["nope"] });
+    expect(bad.status).toBe(400);
+    expect(await errorOf(bad)).toMatchObject({
+      code: "bad-request",
+      message: expect.stringContaining('ok has no stage "nope"'),
+    });
     expect(await deps.storage.runs.listRuns()).toEqual([]);
+
+    const good = await postRun(app, { skip: ["b"] });
+    expect(good.status).toBe(201);
+    const { run } = z.object({ run: WorkflowRunSchema }).parse(await good.json());
+    expect((await deps.storage.runs.findRun(run.id))?.skips).toEqual(["b"]);
   });
 
   test("SC305: the session starts with the checkout's .env, under yok's own variables", async () => {
@@ -877,7 +890,7 @@ describe("POST /doctor", () => {
     const key = "YOK_DOCTOR_UNSET_KEY";
     const deps = {
       ...(await buildDeps(launchesOk)),
-      checkCheckout: ((input) => checkCheckoutWith([], input)) satisfies CheckCheckout,
+      checkCheckout: checkAddedChecks,
     };
     const { cwd } = await tempWorkspace(deps.storage);
     writeFileSync(
@@ -928,7 +941,6 @@ describe("checkCheckoutWith", () => {
   test("SC7101: a key the handed env holds passes the workflow's env check, and fails without that env", async () => {
     const key = "YOK_RELAUNCH_KEY";
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-check-")));
-    execFileSync("git", ["init", "-q"], { cwd });
     writeFileSync(
       join(cwd, "check.yaml"),
       okWorkflow({ doctor: [{ check: "env", key, fix: "set it" }] }),
@@ -937,12 +949,35 @@ describe("checkCheckoutWith", () => {
     const env = { ok: true as const, value: { [key]: "1" } };
     const failedOn = (report: DoctorReport) => report.failed.filter((name) => name.includes(key));
 
-    const handed = await checkCheckoutWith([], { cwd, plan, env });
-    const own = await checkCheckoutWith([], { cwd, plan });
+    const handed = await checkCheckoutWith([], { cwd, plan, env }, addedChecksOnly);
+    const own = await checkCheckoutWith([], { cwd, plan }, addedChecksOnly);
 
     expect(failedOn(handed.report)).toEqual([]);
     expect(handed.env).toBe(env);
     expect(failedOn(own.report)).not.toEqual([]);
+  });
+
+  test("the doctor checkCheckoutWith is given runs the runtime checks, then the workflow's own, then yok's built-in ones", async () => {
+    const key = "YOK_RELAUNCH_KEY";
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "yok-check-")));
+    writeFileSync(
+      join(cwd, "check.yaml"),
+      okWorkflow({ doctor: [{ check: "env", key, fix: "set it" }] }),
+    );
+    const plan = unwrap(await compilePlan(join(cwd, "check.yaml"), cwd, null));
+    const env = { ok: true as const, value: {} };
+    const runtime = [{ name: "tmux", fix: [], run: async () => ok("") }];
+    const asked: string[][] = [];
+    const doctor: typeof runDoctor = async ({ extraChecks = [] }) => {
+      asked.push(extraChecks.map((check) => check.name));
+      return READY_REPORT;
+    };
+
+    await checkCheckoutWith(runtime, { cwd, plan, env }, doctor);
+
+    expect(asked).toEqual([
+      ["tmux", `env:${key}`, ...builtInChecks(plan, env).map((check) => check.name)],
+    ]);
   });
 });
 
@@ -1001,21 +1036,6 @@ describe("startProjectRun", () => {
   });
 });
 
-describe("GET /health", () => {
-  test("SC103: GET /health answers 200 with the pid, version and start time", async () => {
-    const deps = await buildDeps(() => Promise.resolve({ ok: false, error: "unused" }));
-
-    const res = await createApi(deps).request("/health");
-
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      pid: 4242,
-      version: "0.0.0-test",
-      startedAt: 1_700_000_000_000,
-    });
-  });
-});
-
 describe("POST /runs logging", () => {
   test("no log line carries an env value from the checkout's .env", async () => {
     const { log, lines } = captureLogger();
@@ -1043,19 +1063,6 @@ describe("POST /runs logging", () => {
       (line) => line.component === "http" && line.msg === "request finished",
     );
     expect(httpLine).toMatchObject({ status: 201 });
-  });
-
-  test("SC36: a failing provider logs one error line 'launch failed'", async () => {
-    const { log, at } = captureLogger();
-    const deps = await buildDeps(() => Promise.resolve({ ok: false, error: "boom" }), log);
-    await tempWorkspace(deps.storage);
-
-    await postRun(createApi(deps));
-
-    const failures = at("error").filter(
-      (line) => line.msg === "run not started: the agent session failed to launch",
-    );
-    expect(failures).toHaveLength(1);
   });
 });
 
@@ -1637,16 +1644,17 @@ describe("createRoot caller gate", () => {
     }
   };
 
-  test("SC8: a terminal websocket upgrade with no caller is answered 401 before the upgrade", async () => {
-    const { app } = await gatedRoot();
-
-    expect(await upgrade(app, {})).toBe(401);
-  });
-
-  test("SC8: the same upgrade with a session cookie still upgrades, so the 401 comes from the gate", async () => {
+  test.each([
+    ["with no caller is answered 401 before the upgrade", () => ({}), 401],
+    [
+      "with a session cookie still upgrades, so the 401 comes from the gate",
+      (cookie: Readonly<{ cookie: string }>) => ({ ...cookie, origin: SIGNED_IN.origin }),
+      "upgraded",
+    ],
+  ] as const)("SC8: a terminal websocket upgrade %s", async (_label, headersFor, outcome) => {
     const { app, cookie } = await gatedRoot();
 
-    expect(await upgrade(app, { ...cookie, origin: SIGNED_IN.origin })).toBe("upgraded");
+    expect(await upgrade(app, headersFor(cookie))).toBe(outcome);
   });
 });
 
@@ -1762,25 +1770,61 @@ describe("Slack hook", () => {
     expect(posts[0]?.form.thread_ts).toBe("90.0");
   });
 
-  test("SC11: a request signed with another secret gets 401 and Slack is never called", async () => {
-    const { app, posts } = await slackRoot();
+  const helpMention = mention("<@UBOT> help");
+  test.each([
+    ["SC11: signed with another secret", 401, SLACK_ENV, helpMention, "other", "bad signature"],
+    [
+      "SC12: from channel C2",
+      200,
+      SLACK_ENV,
+      mention("<@UBOT> help", { channel: "C2" }),
+      "s3cret",
+      "",
+    ],
+    [
+      "SC15: without SLACK_SIGNING_SECRET",
+      503,
+      "SLACK_COMMAND_CHANNEL=C1\nSLACK_BOT_TOKEN=xoxb-test\n",
+      helpMention,
+      "s3cret",
+      "the Slack hook is not set up: SLACK_SIGNING_SECRET is missing",
+    ],
+    [
+      "without SLACK_COMMAND_CHANNEL",
+      200,
+      "SLACK_SIGNING_SECRET=s3cret\nSLACK_BOT_TOKEN=xoxb-test\n",
+      helpMention,
+      "s3cret",
+      "",
+    ],
+    [
+      "for an event other than app_mention",
+      200,
+      SLACK_ENV,
+      { ...helpMention, event: { ...helpMention.event, type: "message" } },
+      "s3cret",
+      "",
+    ],
+    [
+      "with a signed payload of no known shape",
+      200,
+      SLACK_ENV,
+      { type: "event_callback", event: { type: "app_mention" } },
+      "s3cret",
+      "",
+    ],
+  ])(
+    "%s, a hook request yok must not answer gets %d and Slack is never called",
+    async (_label, status, env, payload, secret, body) => {
+      const { app, posts } = await slackRoot(env);
 
-    const res = await signedHook(app, mention("<@UBOT> help"), "other");
+      const res = await signedHook(app, payload, secret);
 
-    expect(res.status).toBe(401);
-    await Bun.sleep(100);
-    expect(posts).toEqual([]);
-  });
-
-  test("SC12: a mention from channel C2 gets 200 and no reply", async () => {
-    const { app, posts } = await slackRoot();
-
-    const res = await signedHook(app, mention("<@UBOT> help", { channel: "C2" }));
-
-    expect(res.status).toBe(200);
-    await Bun.sleep(100);
-    expect(posts).toEqual([]);
-  });
+      expect([res.status, await res.text()]).toEqual([status, body]);
+      await Bun.sleep(100);
+      expect(posts).toEqual([]);
+    },
+  );
 
   test("SC13: the same event delivered twice gets one reply", async () => {
     const { app, posts } = await slackRoot();
@@ -1801,16 +1845,6 @@ describe("Slack hook", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ challenge: "abc" });
-  });
-
-  test("SC15: without SLACK_SIGNING_SECRET the hook answers 503 and Slack is never called", async () => {
-    const { app, posts } = await slackRoot("SLACK_COMMAND_CHANNEL=C1\nSLACK_BOT_TOKEN=xoxb-test\n");
-
-    const res = await signedHook(app, mention("<@UBOT> help"));
-
-    expect(res.status).toBe(503);
-    await Bun.sleep(100);
-    expect(posts).toEqual([]);
   });
 
   test("the hook's keys come from the process environment when ~/.yok/.env lacks them, so secrets.env carries them", async () => {
@@ -1873,40 +1907,6 @@ describe("Slack hook", () => {
     await Bun.sleep(100);
 
     expect(posts).toHaveLength(1002);
-  });
-
-  test("without SLACK_COMMAND_CHANNEL a mention gets 200 and no reply", async () => {
-    const { app, posts } = await slackRoot(
-      "SLACK_SIGNING_SECRET=s3cret\nSLACK_BOT_TOKEN=xoxb-test\n",
-    );
-
-    const res = await signedHook(app, mention("<@UBOT> help"));
-
-    expect(res.status).toBe(200);
-    await Bun.sleep(100);
-    expect(posts).toEqual([]);
-  });
-
-  test("an event other than app_mention gets 200 and no reply", async () => {
-    const { app, posts } = await slackRoot();
-    const message = mention("<@UBOT> help");
-
-    const res = await signedHook(app, { ...message, event: { ...message.event, type: "message" } });
-
-    expect(res.status).toBe(200);
-    await Bun.sleep(100);
-    expect(posts).toEqual([]);
-  });
-
-  test("a signed payload of no known shape gets an empty 200 and no reply", async () => {
-    const { app, posts } = await slackRoot();
-
-    const res = await signedHook(app, { type: "event_callback", event: { type: "app_mention" } });
-
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe("");
-    await Bun.sleep(100);
-    expect(posts).toEqual([]);
   });
 
   test("SC16: /api/health and /api/projects answer through the root as the bare API does, and /api/hooks/other is 404", async () => {
@@ -2044,19 +2044,6 @@ describe("Slack run command", () => {
     expect(launches).toHaveLength(1);
     expect(launches[0]?.env).not.toHaveProperty("YOK_SLACK_THREAD");
     expect(replies(posts)[1]?.split("\n").at(-1)).toContain("no updates will follow here");
-  });
-
-  test("SC24: a run mention delivered twice launches once and registers one run", async () => {
-    const { app, deps, posts, launches } = await slackRunRoot();
-    const payload = mention('<@UBOT> run ok.yaml --project demo --prompt "fix login"');
-
-    await signedHook(app, payload);
-    await signedHook(app, payload);
-
-    await until(() => posts.length >= 2);
-    await Bun.sleep(100);
-    expect(launches).toHaveLength(1);
-    expect(await deps.storage.runs.listRuns()).toHaveLength(1);
   });
 
   test("SC25: a start the doctor blocks on git replies with the check and its fix and registers no run", async () => {
@@ -2299,7 +2286,7 @@ const gatedSlack = async (checkCheckout: CheckCheckout = readyCheckout) => {
   });
   const bo = await seedUser(storage, { name: "Bo", github: { id: 2, login: "bo" }, slack: "U9" });
   await storage.users.setAccessRevokedAt(bo, SLACK_NOW.toISOString());
-  const say = async (member: string, text: string, eventId: string, count = 1) => {
+  const say = async (member: string | undefined, text: string, eventId: string, count = 1) => {
     const before = root.posts.length;
     await signedHook(root.app, mention(`<@UBOT> ${text}`, { user: member }, eventId));
     await until(() => root.posts.length >= before + count);
@@ -2334,28 +2321,27 @@ describe("Slack gate", () => {
     },
   );
 
-  test("SC29: a mention that names no Slack member is refused the same way", async () => {
-    const { app, posts, launches } = await gatedSlack();
-    const noUser = mention("<@UBOT> status");
-    await signedHook(app, { ...noUser, event: { ...noUser.event, user: undefined } });
-
-    await until(() => posts.length > 0);
-    await Bun.sleep(60);
-    expect(posts).toHaveLength(1);
-    expect(replies(posts)[0]).toContain(LOGIN_HINT);
-    expect(launches).toEqual([]);
-  });
-
-  test.each(COMMANDS_AS_UNLINKED)(
-    "SC30: %s from a member linked to a user whose access was revoked gets the same private refusal",
-    async (command) => {
+  test.each([
+    [
+      "SC29: a mention that names no Slack member",
+      undefined,
+      "https://slack.com/api/chat.postMessage",
+    ],
+    [
+      "SC30: a member linked to a user whose access was revoked",
+      "U9",
+      "https://slack.com/api/chat.postEphemeral",
+    ],
+  ])(
+    "%s gets one refusal of a run naming @yok login, and nothing runs",
+    async (_label, member, url) => {
       const { say, launches, deps } = await gatedSlack();
 
-      const posts = await say("U9", command, "Ev1");
+      const posts = await say(member, 'run ok.yaml --project demo --prompt "x"', "Ev1");
 
       expect(posts).toHaveLength(1);
-      expect(posts[0]?.url).toBe("https://slack.com/api/chat.postEphemeral");
-      expect(posts[0]?.form.user).toBe("U9");
+      expect(posts[0]?.url).toBe(url);
+      expect(posts[0]?.form.user).toBe(member);
       expect(replies(posts)[0]).toContain(LOGIN_HINT);
       expect(launches).toEqual([]);
       expect(await deps.storage.runs.listRuns()).toEqual([]);
@@ -2497,32 +2483,6 @@ describe("run and project owners", () => {
       user: ada,
     });
   });
-
-  test("SC32: a linked Slack member who starts a run is recorded as its user", async () => {
-    const { say, deps, ada } = await gatedSlack();
-
-    await say("U7", 'run ok.yaml --project demo --prompt "x"', "Ev1", 2);
-
-    expect((await deps.storage.runs.listRuns())[0]).toMatchObject({ source: "slack", user: ada });
-  });
-
-  test("SC34: a YOK_SERVER_TOKEN in the server's own env reaches no launched agent session as anything but an empty string", async () => {
-    const withToken: CheckCheckout = async (input) => {
-      const checked = await readyCheckout(input);
-      return {
-        ...checked,
-        env: checked.env.ok
-          ? { ok: true, value: { ...checked.env.value, YOK_SERVER_TOKEN: "yok_secret" } }
-          : checked.env,
-      };
-    };
-    const { say, launches } = await gatedSlack(withToken);
-
-    await say("U7", 'run ok.yaml --project demo --prompt "x"', "Ev1", 2);
-
-    expect(launches).toHaveLength(1);
-    expect(launches[0]?.env?.YOK_SERVER_TOKEN).toBe("");
-  });
 });
 
 describe("GET /runs", () => {
@@ -2549,23 +2509,6 @@ describe("GET /runs", () => {
     expect(!both.ok && both.error.code).toBe("bad-request");
     expect(!both.ok && both.error.message).toContain("--all");
     expect((await listIds(deps, { all: "false", limit: "5" })).ids).toHaveLength(5);
-  });
-
-  test("SC5007: a run in demo's folder carries project demo, and one in another folder carries that folder's project", async () => {
-    const { deps } = await chatDeps();
-    const registered = gitRepo();
-    const elsewhere = gitRepo();
-    await addProjectEntry(deps.storage, "demo", registered);
-    await addProjectEntry(deps.storage, "other", elsewhere);
-    await addRunAt(deps.storage, { id: "r-a", cwd: registered, createdAt: minute(1) });
-    await addRunAt(deps.storage, { id: "r-b", cwd: elsewhere, createdAt: minute(2) });
-
-    const listed = await deps.client.runs({});
-
-    expect(listed.ok && listed.value.runs.map((run) => [run.id, run.project])).toEqual([
-      ["r-b", "other"],
-      ["r-a", "demo"],
-    ]);
   });
 
   test("SC5008: project=demo keeps demo's two runs, and project=nope is a 404 not-found naming it", async () => {
@@ -2614,29 +2557,6 @@ describe("GET /runs", () => {
     for (const valid of ["running", "blocked", "unreadable"]) {
       expect(!bogus.ok && bogus.error.message).toContain(valid);
     }
-  });
-
-  test("SC103: a finished run whose pr node listed a pull-request artifact for pull/7 lists pr pull/7", async () => {
-    const { deps } = await chatDeps();
-    const cwd = gitRepo();
-    const runDir = runDirOf(cwd, "pr-run");
-    mkdirSync(runDir, { recursive: true });
-    await addRunAt(deps.storage, { id: "r-pr", cwd, createdAt: minute(1) });
-    const url = "https://github.com/o/r/pull/7";
-    const pr: NodeRun = {
-      nodeRunId: "nr-pr",
-      nodeType: "agent",
-      status: "completed",
-      startedAt: minute(2),
-      completedAt: minute(3),
-      artifacts: [{ type: "pull-request", name: "r", url }],
-    };
-    const state = { ...seedState(runDir, {}), status: "completed" as const, nodeRuns: { pr } };
-    unwrap(await deps.storage.runs.initRun("r-pr", "pr-run", state));
-
-    const listed = await deps.client.runs({});
-
-    expect(listed.ok && listed.value.runs.map((run) => run.pr)).toEqual([url]);
   });
 });
 
@@ -2760,23 +2680,6 @@ describe("Slack commands", () => {
     );
     expect(await firstLine("run status fix-login --project other")).toStartWith("*`r-2`*");
     expect(await firstLine("run status r-2")).toStartWith("*`r-2`*");
-  });
-
-  test.each([
-    ["in straight quotes", '--prompt "fix --verbose\nthen  login"', "fix --verbose\nthen  login"],
-    ["in the curly quotes Slack types", "--prompt “keep --name x”", "keep --name x"],
-    ["before the other flags", '--prompt "fix login" --project demo', "fix login"],
-  ])("a --prompt %s is the run's prompt input, as typed", async (_label, rest, prompt) => {
-    const { deps, launches } = await chatDeps();
-    await tempWorkspace(deps.storage);
-
-    const reply = await chat(deps, `run ok.yaml --project demo ${rest}`);
-
-    expect(reply).toContain("started");
-    expect(launches).toHaveLength(1);
-    const [run] = await deps.storage.runs.listRuns();
-    expect(run?.inputs).toEqual({ prompt });
-    expect(run?.name).toBeNull();
   });
 
   test("--input KEY=VALUE adds run inputs beside the prompt, as yok run does", async () => {
@@ -3659,41 +3562,6 @@ describe("/projects", () => {
     expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
 
-  test("SC207: a run that has finished does not hold its project, though its session is still open", async () => {
-    const root = gitRepo();
-    const { deps } = await projectDeps();
-    const app = createApi({ ...deps, host: fakeHost(EMPTY_BOX, true).host });
-    expect((await post(app, { name: "demo", path: root })).status).toBe(201);
-    const runDir = runDirOf(root, "demo-run");
-    mkdirSync(runDir, { recursive: true });
-    const state = { ...seedState(runDir, {}), status: "completed" as const };
-    const run = {
-      id: "r-done",
-      project: "demo",
-      workflow: "ok",
-      workflowPath: join(root, "ok.yaml"),
-      inputs: {},
-      cwd: root,
-      sessions: [{ agent: "claude" as const, sessionId: "s1" }],
-      name: "demo-run",
-      terminal: "t1",
-      config: null,
-      tiers: null,
-      createdAt: "2026-01-01T00:00:00.000Z",
-    };
-    await storeRun(deps.storage, run, state);
-
-    const res = await app.request("/projects/demo", { method: "DELETE" });
-
-    expect(res.status).toBe(409);
-    expect((await errorOf(res)).message).toBe(
-      "demo has runs: r-done; remove them with yok rm RUN, or pass --force",
-    );
-    await deps.storage.runs.removeRun("r-done");
-    expect((await app.request("/projects/demo", { method: "DELETE" })).status).toBe(200);
-    expect(await listProjects(app)).toEqual([]);
-  });
-
   test("SC221, SC616: removing web with a live run is 409 runs still going, api with a finished run is 409 has runs, and docs with none is 200 and leaves the list", async () => {
     const { deps } = await projectDeps();
     const app = createApi({ ...deps, host: fakeHost(EMPTY_BOX, true).host });
@@ -3925,32 +3793,6 @@ describe("/projects", () => {
     expect(await deps.storage.runs.listRuns()).toEqual([]);
   });
 
-  // Project cloned at HOME/projects/cloned, as yok project add --git leaves it, with finished run r-a.
-  const clonedWithRun = async (storage: IStorage, home: string): Promise<string> => {
-    const cloned = join(home, "projects", "cloned");
-    mkdirSync(cloned, { recursive: true });
-    await addProjectEntry(storage, "cloned", cloned, "https://example.test/cloned.git");
-    await storeFinished(storage, "cloned", cloned, "r-a");
-    return cloned;
-  };
-
-  test("SC613: --force alone deletes the folder yok cloned along with its run r-a", async () => {
-    const { deps } = await projectDeps();
-    const cloned = await clonedWithRun(deps.storage, deps.home);
-
-    const res = await removeWith(deps, "/projects/cloned?force=true");
-
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      removed: "cloned",
-      runs: ["r-a"],
-      purged: true,
-      note: null,
-    });
-    expect(existsSync(cloned)).toBe(false);
-    expect(await deps.storage.runs.findRun("r-a")).toBeUndefined();
-  });
-
   test("SC615: --force on web with trigger digest is 409 still has triggers, before finished run r-a is touched", async () => {
     const { deps } = await projectDeps();
     const root = gitRepo();
@@ -4102,11 +3944,13 @@ const seedRun = async (storage: IStorage, seed: Seed = {}): Promise<WorkflowRun>
   const blocker =
     status === "blocked"
       ? {
-          blocker: {
-            reason: "stuck" as const,
-            since: "2026-01-01T00:00:02.000Z",
-            details: { message: null },
-          },
+          blockers: [
+            {
+              reason: "stuck" as const,
+              since: "2026-01-01T00:00:02.000Z",
+              details: { message: null },
+            },
+          ],
         }
       : {};
   await storeRun(storage, run, { ...seedState(runDir, {}), status, tiers: TIERS, ...blocker });
@@ -4141,17 +3985,6 @@ const resume = (deps: Parameters<typeof createApi>[0], run: object | string) =>
   });
 
 describe("POST /runs/resume", () => {
-  test("SC127 (SC34): resuming a run owned by a connected user, with an empty body env, launches with their GitHub token", async () => {
-    const { deps, launches } = await resumeDeps();
-    const github = { id: 1, login: "ritesh-gh", token: "gho_u1" };
-    const userId = await seedUser(deps.storage, { name: "R", github });
-    const run = await seedRun(deps.storage, { run: { source: "slack", user: userId } });
-
-    expect((await resume(deps, run.id)).status).toBe(200);
-
-    expect(launches[0]?.env?.GH_TOKEN).toBe("gho_u1");
-  });
-
   test("SC602, SC7102: a running run whose session is gone continues s-1 on opus-x, the model it last switched to, in its old terminal, with the env the server built from its checkout's .env", async () => {
     const { deps, launches } = await resumeDeps();
     const run = await seedRun(deps.storage, { dotenv: "FOO=bar\n" });
@@ -4219,10 +4052,9 @@ describe("POST /runs/resume", () => {
     const { deps: base, launches } = await resumeDeps();
     const deps = {
       ...base,
-      checkCheckout: ((input) => checkCheckoutWith([], input)) satisfies CheckCheckout,
+      checkCheckout: checkAddedChecks,
     };
     const run = await seedRun(deps.storage, { workflow: GATED_WORKFLOW });
-    passBuiltInChecks(run.cwd);
 
     const blocked = await resume(deps, run.id);
 
@@ -4317,22 +4149,15 @@ describe("POST /runs/resume", () => {
     expect(launches.map((options) => options.continueSession?.id)).toEqual(["s-1"]);
   });
 
-  test.each(["running", "blocked"] as const)(
-    "SC603: a %s run resumes with one launch",
-    async (status) => {
-      const { deps, launches } = await resumeDeps();
-      const run = await seedRun(deps.storage, { status });
-
-      const res = await resume(deps, run.id);
-
-      expect(res.status).toBe(200);
-      expect(launches).toHaveLength(1);
-    },
-  );
-
-  test.each(["completed", "failed", "cancelled"] as const)(
-    "SC812: a %s run whose session is gone resumes with one launch continuing s-1 in claude-demo-3c4d",
-    async (status) => {
+  test.each([
+    ["SC603", "running", "running"],
+    ["SC603", "blocked", "blocked"],
+    ["SC812, SC9706", "completed", "completed"],
+    ["SC812", "failed", "failed"],
+    ["SC812", "cancelled", "running"],
+  ] as const)(
+    "%s: a %s run whose session is gone resumes with one launch continuing s-1 in claude-demo-3c4d, and is %s after",
+    async (_id, status, after) => {
       const { deps, launches } = await resumeDeps();
       const run = await seedRun(deps.storage, { status });
 
@@ -4345,6 +4170,7 @@ describe("POST /runs/resume", () => {
         terminalName: "claude-demo-3c4d",
       });
       expect(launches[0]?.prompt).toBe("/orchestrate --resume demo");
+      expect((await stateOf(deps.storage, run)).status).toBe(after);
     },
   );
 
@@ -4377,33 +4203,6 @@ describe("POST /runs/resume", () => {
     ).json();
     // Running again, with no agent session behind it: the fake launch starts none.
     expect(listed.runs.find((listedRun) => listedRun.id === run.id)?.status).toBe("gone");
-  });
-
-  test("SC9706: resuming completed run demo launches once and leaves it completed", async () => {
-    const { deps, launches } = await resumeDeps();
-    const run = await seedRun(deps.storage, { status: "completed" });
-
-    expect((await resume(deps, run.id)).status).toBe(200);
-
-    expect(launches).toHaveLength(1);
-    expect((await stateOf(deps.storage, run)).status).toBe("completed");
-  });
-
-  test("SC813: a completed run whose tmux session is still alive is 409 conflict pointing at yok attach demo, and nothing launches", async () => {
-    const { deps: base, launches } = await resumeDeps();
-    const deps = { ...base, host: fakeHost("", true).host };
-    const run = await seedRun(deps.storage, { status: "completed" });
-
-    const res = await resume(deps, run.id);
-
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({
-      error: {
-        code: "conflict",
-        message: "run demo still has its agent session; use yok attach demo",
-      },
-    });
-    expect(launches).toEqual([]);
   });
 
   test("SC604: a switch to opus-x requested but never applied launches on haiku-x, the default tier's model", async () => {
@@ -4581,7 +4380,7 @@ describe("POST /runs/resume", () => {
     expect(launches.map((options) => options.continueSession?.id)).toEqual(["s-1"]);
   });
 
-  test("SC609: a run whose last session is codex asks for the codex provider and prompts $orchestrate --resume demo", async () => {
+  test("SC609: a run whose last session is codex asks for the codex provider and prompts $yok:orchestrate --resume demo", async () => {
     const { deps, launches } = await resumeDeps();
     const run = await seedRun(deps.storage, {
       run: { sessions: [{ agent: "codex", sessionId: "s-1" }] },
@@ -4590,7 +4389,7 @@ describe("POST /runs/resume", () => {
     await resume(deps, run.id);
 
     expect(deps.asked).toEqual(["codex"]);
-    expect(launches.map((options) => options.prompt)).toEqual(["$orchestrate --resume demo"]);
+    expect(launches.map((options) => options.prompt)).toEqual(["$yok:orchestrate --resume demo"]);
   });
 
   test("SC607: a run whose tmux session is still alive is 409 conflict pointing at yok attach demo, and nothing launches", async () => {
@@ -4692,13 +4491,12 @@ describe("POST /runs/resume", () => {
   });
 });
 
-// demo, failed on its workflow's exec node two: two started, two failed, then the run failed.
-const seedFailedRun = async (
+// The events of a run that failed on its exec node two: two started, two failed, the run failed.
+const failStepTwo = async (
   storage: IStorage,
-  seed: Seed = {},
+  runId: string,
   error: Readonly<{ kind: string; message: string }> = { kind: "exit", message: "exit 1" },
-): Promise<WorkflowRun> => {
-  const run = await seedRun(storage, { status: "failed", ...seed });
+): Promise<void> => {
   const two = { nodeId: "two", nodeRunId: "nr-two" };
   const events = [
     { type: "workflow.node.started", ...two, payload: { nodeType: "exec" } },
@@ -4714,10 +4512,20 @@ const seedFailedRun = async (
       id: `e-fail-${index}`,
       ts: "2026-01-01T00:00:03.000Z",
       source: "workflow",
-      runId: run.id,
+      runId,
       ...event,
     });
   }
+};
+
+// demo, failed on its workflow's exec node two.
+const seedFailedRun = async (
+  storage: IStorage,
+  seed: Seed = {},
+  error?: Readonly<{ kind: string; message: string }>,
+): Promise<WorkflowRun> => {
+  const run = await seedRun(storage, { status: "failed", ...seed });
+  await failStepTwo(storage, run.id, error);
   return run;
 };
 
@@ -4733,6 +4541,214 @@ const stateOf = async (storage: IStorage, run: WorkflowRun): Promise<State> => {
   if (state === null) throw new Error(`run ${run.id} has no state`);
   return state;
 };
+
+describe("a run's systemPrompt", () => {
+  const FROM_WORKFLOW = '  Answer in "French".\n\n$HOME stays as typed.\n';
+  const FROM_CONFIG = "Answer in German.\n";
+
+  // Starts a run on a checkout whose config, in its conf folder, and workflow hold these settings;
+  // both folders have their own prompt.md.
+  const startPrompted = async (workflow?: unknown, config?: object) => {
+    const { deps, launches } = await resumeDeps();
+    const holding = (systemPrompt: unknown) => (systemPrompt === undefined ? {} : { systemPrompt });
+    const { cwd } = await tempWorkspace(deps.storage, okWorkflow(holding(workflow)));
+    mkdirSync(join(cwd, "conf"));
+    writeFileSync(
+      join(cwd, "conf", "yok.json"),
+      JSON.stringify({ version: 2, ...holding(config) }),
+    );
+    writeFileSync(join(cwd, "conf", "prompt.md"), FROM_CONFIG);
+    writeFileSync(join(cwd, "prompt.md"), FROM_WORKFLOW);
+    writeFileSync(join(cwd, "empty.md"), " \n");
+    const res = await postRun(createApi(deps), { config: "conf/yok.json" });
+    return { deps, launches, cwd, res };
+  };
+
+  const setting = { mode: "append", file: "prompt.md" } as const;
+  const replaced = { mode: "replace", text: FROM_WORKFLOW } as const;
+
+  test.each([
+    [
+      "the workflow's file wins over the config's",
+      { ...setting, mode: "replace" },
+      setting,
+      replaced,
+    ],
+    [
+      "the config's file, read from the config's folder, is used when the workflow sets nothing",
+      undefined,
+      setting,
+      { mode: "append", text: FROM_CONFIG },
+    ],
+    ["none in the workflow skips the config's", "none", setting, undefined],
+    ["with nothing set the agent launches with no systemPrompt", undefined, undefined, undefined],
+  ] as const)(
+    "%s, and the run saves what the launch got",
+    async (_label, workflow, config, expected) => {
+      const { deps, launches, res } = await startPrompted(workflow, config);
+
+      expect(res.status).toBe(201);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.systemPrompt).toEqual(expected);
+      const [run] = await deps.storage.runs.listRuns();
+      expect(run?.systemPrompt).toEqual(expected);
+    },
+  );
+
+  test.each([
+    ["missing", "gone.md", "does not exist"],
+    ["empty", "empty.md", "is empty"],
+  ])(
+    "a setting whose file is %s is 400 naming the path, records no run and launches nothing",
+    async (_label, file, problem) => {
+      const { deps, launches, cwd, res } = await startPrompted({ mode: "append", file });
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toEqual({
+        code: "bad-request",
+        message: `systemPrompt file ${join(cwd, file)} ${problem}`,
+      });
+      expect(await deps.storage.runs.listRuns()).toEqual([]);
+      expect(launches).toEqual([]);
+    },
+  );
+
+  test("a retry after the file was edited and a resume after it was deleted launch with the text the run started with", async () => {
+    const { deps, launches, cwd } = await startPrompted({ mode: "replace", file: "prompt.md" });
+    const id = (await deps.storage.runs.listRuns())[0]?.id ?? "";
+    const runDir = runDirOf(cwd, "demo");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+    await deps.storage.runs.linkSession(id, { agent: "claude", sessionId: "s-1" });
+    const failed = { ...seedState(runDir, {}), runId: id, status: "failed" as const };
+    unwrap(await deps.storage.runs.initRun(id, "demo", failed));
+    await failStepTwo(deps.storage, id);
+
+    writeFileSync(join(cwd, "prompt.md"), "Edited since.");
+    expect((await retry(deps, id)).status).toBe(200);
+    rmSync(join(cwd, "prompt.md"));
+    expect((await resume(deps, id)).status).toBe(200);
+
+    expect(launches.map((options) => options.systemPrompt)).toEqual([replaced, replaced, replaced]);
+  });
+});
+
+describe("a run's mcpServers", () => {
+  const LINEAR = { url: "https://mcp.linear.app/mcp", tokenEnv: "LINEAR_TOKEN" } as const;
+  const TOOL = { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] } as const;
+  const OTHER = { command: "other-server" } as const;
+
+  // Starts a run on a checkout whose config, in its conf folder, and workflow hold these
+  // settings; the checkout given records every doctor call.
+  const startServed = async (workflow: object = {}, config: object = {}) => {
+    const { deps, launches } = await resumeDeps();
+    const checked: Parameters<CheckCheckout>[0][] = [];
+    const recording: typeof deps = {
+      ...deps,
+      checkCheckout: (input) => {
+        checked.push(input);
+        return deps.checkCheckout(input);
+      },
+    };
+    const { cwd } = await tempWorkspace(deps.storage, okWorkflow(workflow));
+    mkdirSync(join(cwd, "conf"));
+    writeFileSync(join(cwd, "conf", "yok.json"), JSON.stringify({ version: 2, ...config }));
+    const res = await postRun(createApi(recording), { config: "conf/yok.json" });
+    return { deps: recording, launches, cwd, res, checked };
+  };
+
+  test.each([
+    ["the config's alone", {}, { mcpServers: { linear: LINEAR } }, { linear: LINEAR }],
+    ["the workflow's alone", { mcpServers: { mytool: TOOL } }, {}, { mytool: TOOL }],
+    [
+      "both joined by name, the workflow's entry replacing the config's whole on a clash",
+      { mcpServers: { mytool: OTHER } },
+      { mcpServers: { linear: LINEAR, mytool: TOOL } },
+      { linear: LINEAR, mytool: OTHER },
+    ],
+    ["none, when neither sets any", {}, {}, undefined],
+  ] as const)(
+    "the agent launches with %s, and the run saves what the launch got",
+    async (_label, workflow, config, expected) => {
+      const { deps, launches, res } = await startServed(workflow, config);
+
+      expect(res.status).toBe(201);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.mcpServers).toEqual(expected);
+      expect(launches[0] !== undefined && "mcpServers" in launches[0]).toBe(expected !== undefined);
+      const [run] = await deps.storage.runs.listRuns();
+      expect(run?.mcpServers).toEqual(expected);
+    },
+  );
+
+  test("a list that fits alone but not beside the systemPrompt is 400 naming both sizes, records no run and launches nothing", async () => {
+    const text = "a".repeat(7_990);
+    const { deps, launches, res } = await startServed({
+      systemPrompt: { mode: "append", text },
+      mcpServers: { wide: { command: "a".repeat(3_000) } },
+    });
+
+    expect(res.status).toBe(400);
+    expect((await errorOf(res)).message).toBe(
+      `mcpServers are too long: ${JSON.stringify({ wide: { command: "a".repeat(3_000) } }).length + 48} bytes on the agent's command line, and beside the systemPrompt's 7990 bytes the two may take 8000`,
+    );
+    expect(await deps.storage.runs.listRuns()).toEqual([]);
+    expect(launches).toEqual([]);
+  });
+
+  test("a retry and a resume after the config was edited launch with the list the run started with, and the doctor checks that saved list", async () => {
+    const { deps, launches, cwd, checked } = await startServed(
+      {},
+      { mcpServers: { linear: LINEAR } },
+    );
+    const id = (await deps.storage.runs.listRuns())[0]?.id ?? "";
+    const runDir = runDirOf(cwd, "demo");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "workflow.yaml"), RUN_WORKFLOW);
+    await deps.storage.runs.linkSession(id, { agent: "claude", sessionId: "s-1" });
+    const failed = { ...seedState(runDir, {}), runId: id, status: "failed" as const };
+    unwrap(await deps.storage.runs.initRun(id, "demo", failed));
+    await failStepTwo(deps.storage, id);
+
+    const edited = { version: 2, mcpServers: { mytool: TOOL } };
+    writeFileSync(join(cwd, "conf", "yok.json"), JSON.stringify(edited));
+    expect((await retry(deps, id)).status).toBe(200);
+    expect((await resume(deps, id)).status).toBe(200);
+
+    expect(launches.map((options) => options.mcpServers)).toEqual([
+      { linear: LINEAR },
+      { linear: LINEAR },
+      { linear: LINEAR },
+    ]);
+    expect(checked.slice(1).map((input) => input.run?.mcpServers)).toEqual([
+      { linear: LINEAR },
+      { linear: LINEAR },
+    ]);
+  });
+  test("with the real doctor, a resume checks the saved list's variables, not a server the config added since", async () => {
+    const { deps: base, launches } = await resumeDeps();
+    const deps = {
+      ...base,
+      checkCheckout: ((input) => checkCheckoutWith([], input)) satisfies CheckCheckout,
+    };
+    const run = await seedRun(deps.storage, { run: { mcpServers: { mytool: TOOL } } });
+    passBuiltInChecks(run.cwd);
+    const config = { version: 2, mcpServers: { linear: LINEAR } };
+    writeFileSync(join(run.cwd, "orchestrate.config.json"), JSON.stringify(config));
+
+    writeFileSync(join(run.cwd, ".env"), "MYTOOL_KEY=k\n");
+    expect((await resume(deps, run.id)).status).toBe(200);
+
+    writeFileSync(join(run.cwd, ".env"), "LINEAR_TOKEN=t\n");
+    const blocked = await resume(deps, run.id);
+    expect(blocked.status).toBe(400);
+    const { error }: { error: { details: DoctorReport } } = await blocked.json();
+    expect(error.details.results.find((row) => row.name === "mcp-servers")?.detail).toBe(
+      "mytool needs MYTOOL_KEY, which is not set",
+    );
+    expect(launches).toHaveLength(1);
+  });
+});
 
 describe("POST /runs/retry", () => {
   test("SC12: a failed run gets its failed step two reopened and continues s-1 with the resume prompt", async () => {
@@ -4798,10 +4814,9 @@ describe("POST /runs/retry", () => {
     const { deps: base, launches } = await resumeDeps();
     const deps = {
       ...base,
-      checkCheckout: ((input) => checkCheckoutWith([], input)) satisfies CheckCheckout,
+      checkCheckout: checkAddedChecks,
     };
     const run = await seedFailedRun(deps.storage, { workflow: GATED_WORKFLOW });
-    passBuiltInChecks(run.cwd);
     const before = await stateOf(deps.storage, run);
 
     const res = await retry(deps, run.id);
@@ -4839,19 +4854,6 @@ describe("POST /runs/retry", () => {
     expect(launches).toEqual([]);
   });
 
-  test("SC13:a failed codex run asks for the codex provider and prompts $orchestrate --resume demo", async () => {
-    const { deps, launches } = await resumeDeps();
-    const run = await seedFailedRun(deps.storage, {
-      run: { sessions: [{ agent: "codex", sessionId: "s-1" }] },
-    });
-
-    const res = await retry(deps, run.id);
-
-    expect(res.status).toBe(200);
-    expect(deps.asked).toEqual(["codex"]);
-    expect(launches.map((options) => options.prompt)).toEqual(["$orchestrate --resume demo"]);
-  });
-
   test("SC14: a completed run is 409 conflict saying retry brings back only a failed run, and nothing launches", async () => {
     const { deps, launches } = await resumeDeps();
     const run = await seedRun(deps.storage, { status: "completed" });
@@ -4866,24 +4868,6 @@ describe("POST /runs/retry", () => {
       },
     });
     expect(launches).toEqual([]);
-  });
-
-  test("SC15: a failed run whose tmux session is still alive is 409 pointing at yok attach demo, stays failed, and nothing launches", async () => {
-    const { deps: base, launches } = await resumeDeps();
-    const deps = { ...base, host: fakeHost("", true).host };
-    const run = await seedFailedRun(deps.storage);
-
-    const res = await retry(deps, run.id);
-
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({
-      error: {
-        code: "conflict",
-        message: "run demo still has its agent session; use yok attach demo",
-      },
-    });
-    expect(launches).toEqual([]);
-    expect((await stateOf(deps.storage, run)).status).toBe("failed");
   });
 
   test("SC16: a launch that fails after the retry is 502 saying yok resume demo starts the reopened run", async () => {

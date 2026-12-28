@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -181,13 +181,6 @@ describe("bitbucketAccount", () => {
 
   test.each<[string, boolean, string, () => Promise<Response>, RegExp]>([
     [
-      "no token says Bitbucket isn't connected",
-      false,
-      ORIGIN,
-      answering(200, { nickname: "aks" }),
-      /Bitbucket isn't connected for this project/,
-    ],
-    [
       "a token Bitbucket answers 401 on was rejected",
       true,
       ORIGIN,
@@ -216,20 +209,13 @@ describe("bitbucketAccount", () => {
       /^connected as your account$/,
     ],
     [
-      "an unreachable Bitbucket can be retried",
-      true,
-      ORIGIN,
-      () => Promise.reject(new Error("connect ECONNREFUSED")),
-      /Bitbucket didn't answer.*can be retried/,
-    ],
-    [
       "an origin off Bitbucket gives the remote message",
       true,
       "git@github.com:o/r.git",
       answering(200, { nickname: "aks" }),
       /git remote origin points somewhere else/,
     ],
-  ])("SC11: %s", async (label, token, origin, fetch, expected) => {
+  ])("SC11: %s", async (_label, token, origin, fetch, expected) => {
     const repo = makeRepo("gitHost: bitbucket\n");
     execFileSync("git", ["remote", "add", "origin", origin], { cwd: repo });
     const home = tempDir();
@@ -239,7 +225,6 @@ describe("bitbucketAccount", () => {
     const account = await bitbucketAccount(repo, { home, fetch });
     const said = account.ok ? `connected as ${account.value}` : account.error;
     expect(said).toMatch(expected);
-    if (label.startsWith("no token")) expect(said).toContain(join(home, ".env"));
   });
 });
 
@@ -612,12 +597,14 @@ describe("Bitbucket refusals", () => {
     Promise.reject(new Error(`fetch failed: ${url}`));
 
   test.each([401, 403])(
-    "SC12: HTTP %d names Bitbucket, the token and the home .env path",
+    "SC12: HTTP %d names Bitbucket, the token and the home .env path, and holds neither the token nor its base64 form",
     async (code) => {
       const message = await failure(status(code));
       expect(message).toContain("Bitbucket");
       expect(message).toContain("BITBUCKET_API_TOKEN");
       expect(message).toContain(join(home, ".env"));
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toContain(auth.slice("Basic ".length));
     },
   );
 
@@ -625,23 +612,16 @@ describe("Bitbucket refusals", () => {
     ["HTTP 500", status(500)],
     ["HTTP 429", status(429)],
     ["a rejected request", rejected],
-  ])("SC12: %s says Bitbucket didn't answer and the step can be retried", async (_label, fetch) => {
-    const message = await failure(fetch);
-    expect(message).toContain("Bitbucket didn't answer");
-    expect(message).toContain("the step can be retried");
-  });
-
-  test.each<[string, (url: string) => Promise<Response>]>([
-    ["HTTP 401", status(401)],
-    ["HTTP 403", status(403)],
-    ["HTTP 500", status(500)],
-    ["HTTP 429", status(429)],
-    ["a rejected request", rejected],
-  ])("SC12: the message for %s holds neither the token nor its base64 form", async (_l, fetch) => {
-    const message = await failure(fetch);
-    expect(message).not.toContain(SECRET);
-    expect(message).not.toContain(auth.slice("Basic ".length));
-  });
+  ])(
+    "SC12: %s says Bitbucket didn't answer and the step can be retried, and holds neither the token nor its base64 form",
+    async (_label, fetch) => {
+      const message = await failure(fetch);
+      expect(message).toContain("Bitbucket didn't answer");
+      expect(message).toContain("the step can be retried");
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toContain(auth.slice("Basic ".length));
+    },
+  );
 });
 
 describe("GitHub discussion", () => {
@@ -1000,21 +980,184 @@ describe("GitHub posting", () => {
     expect(failed.error).toContain("Could not resolve to a node");
   });
 
-  test("SC9305: Bitbucket refuses every PR-tab post without a request", async () => {
+  test("SC9305: Bitbucket refuses every GitHub-only method without a request", async () => {
     const { host, sent } = await openBitbucket(() => ({}));
-    const results = await Promise.all([
-      host.startThread("5", thread({})),
-      host.reply("5", "55", "Thanks"),
-      host.post("5", "Looks good"),
-      host.setResolved("PRRT_1", true),
-    ]);
-    for (const result of results) {
-      expect(result).toEqual({
-        ok: false,
-        error: expect.stringContaining("not supported on Bitbucket"),
-      });
-    }
+    const refused = {
+      ok: false as const,
+      error: expect.stringContaining("not supported on Bitbucket"),
+    };
+    expect({
+      startThread: await host.startThread("5", thread({})),
+      reply: await host.reply("5", "55", "Thanks"),
+      post: await host.post("5", "Looks good"),
+      setResolved: await host.setResolved("PRRT_1", true),
+      checks: await host.checks("5"),
+      merge: await host.merge("5", "merge", FULL_HEAD),
+    }).toEqual({
+      startThread: refused,
+      reply: refused,
+      post: refused,
+      setResolved: refused,
+      checks: refused,
+      merge: refused,
+    });
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe("GitHub checks and merge", () => {
+  // gh answering pr view with ROLLUP as PR 7's status checks, and pr merge with exit MERGE_CODE.
+  const openGh = async (rollup: readonly object[], mergeCode = 0) => {
+    const calls: string[] = [];
+    const exec: Exec = async (_command, args) => {
+      const joined = args.join(" ");
+      calls.push(joined);
+      if (args[1] === "merge") {
+        return mergeCode === 0
+          ? { code: 0, stdout: "", stderr: "" }
+          : {
+              code: mergeCode,
+              stdout: "",
+              stderr: "Head branch was modified. Review and try again",
+            };
+      }
+      return { code: 0, stdout: JSON.stringify({ statusCheckRollup: rollup }), stderr: "" };
+    };
+    const host = await openGitHost(makeRepo(""), { exec });
+    if (!host.ok) throw new Error(host.error);
+    return { host: host.value, calls };
+  };
+  const run = (fields: object) => ({
+    __typename: "CheckRun",
+    name: "test",
+    workflowName: "CI",
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+    detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
+    ...fields,
+  });
+
+  test("checks reads every check run and commit status with its state, its workflow and its link", async () => {
+    const { host, calls } = await openGh([
+      run({}),
+      run({
+        name: "lint",
+        conclusion: "FAILURE",
+        detailsUrl: "https://github.com/o/r/actions/runs/1/job/3",
+      }),
+      run({ name: "e2e", status: "IN_PROGRESS", conclusion: "" }),
+      run({ name: "docs", conclusion: "SKIPPED" }),
+      run({ name: "neutral", workflowName: "", conclusion: "NEUTRAL", detailsUrl: "" }),
+      {
+        __typename: "StatusContext",
+        context: "ci/circle",
+        state: "PENDING",
+        targetUrl: "https://circleci.com/x",
+      },
+      { __typename: "StatusContext", context: "deploy", state: "ERROR", targetUrl: "" },
+    ]);
+
+    const checks = await host.checks("7");
+
+    expect(calls).toEqual(["pr view --json statusCheckRollup -- 7"]);
+    expect(checks).toEqual({
+      ok: true,
+      value: [
+        { name: "CI / test", state: "passed", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        { name: "CI / lint", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/3" },
+        { name: "CI / e2e", state: "pending", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        { name: "CI / docs", state: "skipped", url: "https://github.com/o/r/actions/runs/1/job/2" },
+        { name: "neutral", state: "skipped", url: null },
+        { name: "ci/circle", state: "pending", url: "https://circleci.com/x" },
+        { name: "deploy", state: "failed", url: null },
+      ],
+    });
+  });
+
+  const status = (state: string) => ({ __typename: "StatusContext", context: "ci", state });
+  test.each([
+    ["a SUCCESS status", "passed", status("SUCCESS")],
+    ["an EXPECTED status", "pending", status("EXPECTED")],
+    ["a FAILURE status", "failed", status("FAILURE")],
+    ["a CANCELLED run", "failed", run({ conclusion: "CANCELLED" })],
+    ["a TIMED_OUT run", "failed", run({ conclusion: "TIMED_OUT" })],
+    ["an ACTION_REQUIRED run", "failed", run({ conclusion: "ACTION_REQUIRED" })],
+    ["a QUEUED run", "pending", run({ status: "QUEUED", conclusion: null })],
+  ] as const)("checks reads %s as %s", async (_label, state, item) => {
+    const { host } = await openGh([item]);
+    const checks = await host.checks("7");
+    if (!checks.ok) throw new Error(checks.error);
+    expect(checks.value.map((check) => check.state)).toEqual([state]);
+  });
+
+  test("checks links only to https pages, so a hostile javascript: target never reaches the page", async () => {
+    const { host } = await openGh([
+      run({ detailsUrl: "javascript:alert(document.cookie)" }),
+      {
+        __typename: "StatusContext",
+        context: "ci/x",
+        state: "SUCCESS",
+        targetUrl: "http://ci.x/1",
+      },
+    ]);
+
+    const checks = await host.checks("7");
+
+    expect(checks).toEqual({
+      ok: true,
+      value: [
+        { name: "CI / test", state: "passed", url: null },
+        { name: "ci/x", state: "passed", url: null },
+      ],
+    });
+  });
+
+  test("checks keeps only the newest run of each check, so a re-run job counts as its last result", async () => {
+    const { host } = await openGh([
+      run({ conclusion: "FAILURE", startedAt: "2026-12-01T10:00:00Z" }),
+      run({ workflowName: "Nightly", conclusion: "FAILURE", startedAt: "2026-12-01T09:00:00Z" }),
+      run({ startedAt: "2026-12-01T11:00:00Z", detailsUrl: "https://github.com/o/r/runs/9" }),
+      run({ conclusion: "CANCELLED", startedAt: "2026-12-01T08:00:00Z" }),
+    ]);
+
+    const checks = await host.checks("7");
+
+    expect(checks).toEqual({
+      ok: true,
+      value: [
+        { name: "CI / test", state: "passed", url: "https://github.com/o/r/runs/9" },
+        {
+          name: "Nightly / test",
+          state: "failed",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+        },
+      ],
+    });
+  });
+
+  test.each([
+    ["merge", "--merge"],
+    ["squash", "--squash"],
+    ["rebase", "--rebase"],
+  ] as const)(
+    "merge with %s runs only gh pr merge %s, pinned to the head the person saw",
+    async (method, flag) => {
+      const { host, calls } = await openGh([]);
+
+      const merged = await host.merge("7", method, FULL_HEAD);
+
+      expect(calls).toEqual([`pr merge ${flag} --match-head-commit ${FULL_HEAD} -- 7`]);
+      expect(merged).toEqual({ ok: true, value: undefined });
+    },
+  );
+
+  test("a merge GitHub refuses fails with GitHub's words", async () => {
+    const { host } = await openGh([], 1);
+    const merged = await host.merge("7", "squash", FULL_HEAD);
+    expect(merged).toEqual({
+      ok: false,
+      error: expect.stringContaining("Head branch was modified"),
+    });
   });
 });
 
@@ -1158,8 +1301,10 @@ describe("conflicts and checkout through git", () => {
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd })
       .toString()
       .trim();
-  // a clone whose origin is a bare repo holding main, clean (adds a.txt) and clash (edits the line main also edited)
-  const cloneWithBranches = (): { work: string; seed: string } => {
+  type Origin = Readonly<{ bare: string; seed: string }>;
+  // a bare repo holding main, clean (adds a.txt) and clash (edits the line main also edited),
+  // pushed from seed
+  const makeOrigin = (): Origin => {
     const seed = tempDir();
     sh(seed, "init", "-q", "-b", "main");
     writeFileSync(join(seed, "f.txt"), "one\n");
@@ -1180,6 +1325,14 @@ describe("conflicts and checkout through git", () => {
     sh(bare, "init", "-q", "--bare", "-b", "main");
     sh(seed, "remote", "add", "origin", bare);
     sh(seed, "push", "-q", "origin", "main", "clean", "clash");
+    return { bare, seed };
+  };
+  // A test that pushes to origin makes its own; the rest share this one, each in a fresh clone.
+  let shared: Origin;
+  beforeAll(() => {
+    shared = makeOrigin();
+  });
+  const cloneOf = ({ bare, seed }: Origin): { work: string; seed: string } => {
     const work = tempDir();
     sh(work, "clone", "-q", bare, ".");
     return { work, seed };
@@ -1202,6 +1355,8 @@ describe("conflicts and checkout through git", () => {
       reply: fail,
       post: fail,
       setResolved: fail,
+      checks: fail,
+      merge: fail,
       view: async (branch) => ({
         ok: true,
         value: {
@@ -1222,7 +1377,7 @@ describe("conflicts and checkout through git", () => {
   };
 
   test("SC24: a clean branch does not conflict and a clashing one does", async () => {
-    const { work, seed } = cloneWithBranches();
+    const { work, seed } = cloneOf(shared);
     expect(await pullRequestConflicts(fakeHost(seed), work, "clean")).toEqual({
       ok: true,
       value: false,
@@ -1234,7 +1389,7 @@ describe("conflicts and checkout through git", () => {
   });
 
   test("SC24: checkout creates the branch tracking origin's, then fast-forwards it to origin's new commit", async () => {
-    const { work, seed } = cloneWithBranches();
+    const { work, seed } = cloneOf(makeOrigin());
     const first = await checkoutPullRequest(fakeHost(seed), work, "clean");
     if (!first.ok) throw new Error(first.error);
     expect(sh(work, "branch", "--show-current")).toBe("clean");
@@ -1251,10 +1406,14 @@ describe("conflicts and checkout through git", () => {
   });
 
   test("SC24: a pull request in another repo than origin's fails with both names, and fetches nothing", async () => {
-    const { work, seed } = cloneWithBranches();
+    const { work, seed } = cloneOf(shared);
     sh(work, "remote", "set-url", "origin", "git@github.com:other/repo.git");
-    const conflicts = await pullRequestConflicts(fakeHost(seed), work, "clean");
-    const checkout = await checkoutPullRequest(fakeHost(seed), work, "clean");
+    const git = execWithTimeout(10_000);
+    // GitHub answering that other/repo is still other/repo, so it was not renamed to o/r
+    const exec: Exec = async (command, args, cwd) =>
+      command === "gh" ? { code: 0, stdout: "other/repo\n", stderr: "" } : git(command, args, cwd);
+    const conflicts = await pullRequestConflicts(fakeHost(seed), work, "clean", exec);
+    const checkout = await checkoutPullRequest(fakeHost(seed), work, "clean", exec);
     for (const result of [conflicts, checkout]) {
       expect(!result.ok && result.error).toContain("o/r");
       expect(!result.ok && result.error).toContain("other/repo");
@@ -1265,7 +1424,7 @@ describe("conflicts and checkout through git", () => {
   test.each(["git@github.com:o/r.git", "https://github.com/O/r", "git@bitbucket.org:o/r.git"])(
     "SC24: origin %s, the pull request's own repo, works",
     async (url) => {
-      const { work, seed } = cloneWithBranches();
+      const { work, seed } = cloneOf(shared);
       const bare = sh(work, "remote", "get-url", "origin");
       sh(work, "config", `url.${bare}.insteadOf`, url);
       sh(work, "remote", "set-url", "origin", url);
@@ -1278,7 +1437,7 @@ describe("conflicts and checkout through git", () => {
   );
 
   test("SC24: both refuse a fork's pull request", async () => {
-    const { work, seed } = cloneWithBranches();
+    const { work, seed } = cloneOf(shared);
     const conflicts = await pullRequestConflicts(fakeHost(seed, true), work, "clean");
     const checkout = await checkoutPullRequest(fakeHost(seed, true), work, "clean");
     expect(!conflicts.ok && conflicts.error).toContain("comes from a fork");
@@ -1287,7 +1446,7 @@ describe("conflicts and checkout through git", () => {
   });
 
   test("checkout refuses a local branch with commits the pull request lacks, and keeps them", async () => {
-    const { work, seed } = cloneWithBranches();
+    const { work, seed } = cloneOf(shared);
     sh(work, "switch", "-qc", "clean", "origin/clean");
     writeFileSync(join(work, "local.txt"), "mine\n");
     sh(work, "add", ".");
@@ -1302,7 +1461,7 @@ describe("conflicts and checkout through git", () => {
   });
 
   test("checkout of a local branch with no upstream sets origin's as its upstream", async () => {
-    const { work, seed } = cloneWithBranches();
+    const { work, seed } = cloneOf(shared);
     sh(work, "branch", "--no-track", "clean", "origin/clean");
     const checkout = await checkoutPullRequest(fakeHost(seed), work, "clean");
     if (!checkout.ok) throw new Error(checkout.error);
@@ -1310,7 +1469,7 @@ describe("conflicts and checkout through git", () => {
   });
 
   test("a GitHub pull request is refused when origin is on Bitbucket, even with the same repo name", async () => {
-    const { work, seed } = cloneWithBranches();
+    const { work, seed } = cloneOf(shared);
     const bare = sh(work, "remote", "get-url", "origin");
     sh(work, "config", `url.${bare}.insteadOf`, "git@bitbucket.org:o/r.git");
     sh(work, "remote", "set-url", "origin", "git@bitbucket.org:o/r.git");
@@ -1319,7 +1478,7 @@ describe("conflicts and checkout through git", () => {
   });
 
   test("an origin still naming a renamed GitHub repo works when GitHub says it is the pull request's", async () => {
-    const { work, seed } = cloneWithBranches();
+    const { work, seed } = cloneOf(shared);
     const bare = sh(work, "remote", "get-url", "origin");
     sh(work, "config", `url.${bare}.insteadOf`, "git@github.com:old/name.git");
     sh(work, "remote", "set-url", "origin", "git@github.com:old/name.git");

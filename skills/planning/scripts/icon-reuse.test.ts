@@ -356,7 +356,7 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     );
   });
 
-  test("a second run reads the image sets' features from the cache and ranks the same", async () => {
+  test("a second run reads the image sets' features from the cache, not from the files", async () => {
     const dirs = workspace({
       icons: { "next.svg": svg(arrow("#000")) },
       sets: {
@@ -366,9 +366,20 @@ describe.skipIf(ffmpegMissing)("iconReuse", () => {
     });
 
     const first = await reuse(dirs);
+    expect(first.icons[0]?.candidates[0]?.name).toBe("ic_next");
+    // Swap what the cache holds for the two sets: a second run that reads it ranks them the other way.
+    const [file] = readdirSync(dirs.cacheDir);
+    const path = join(dirs.cacheDir, file ?? "");
+    const { version, entries } = JSON.parse(readFileSync(path, "utf8"));
+    const [swapped, other] = Object.values<unknown>(entries);
+    const keys = Object.keys(entries);
+    entries[keys[0] ?? ""] = other;
+    entries[keys[1] ?? ""] = swapped;
+    writeFileSync(path, JSON.stringify({ version, entries }));
+
     const second = await reuse(dirs);
 
-    expect(second).toEqual(first);
+    expect(second.icons[0]?.candidates[0]?.name).toBe("ic_plus");
   });
 });
 

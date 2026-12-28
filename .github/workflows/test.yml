@@ -32,7 +32,11 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
+
+      # The e2e tests and the script tests drive tmux sessions, yok run's doctor needs ffmpeg and
+      # agent-browser, and the bash guard calls rg and ast-grep.
+      - run: sudo apt-get update && sudo apt-get install -y tmux ffmpeg ripgrep
 
       - run: npm run test:scripts
 
@@ -42,9 +46,6 @@ jobs:
 
       - run: npm run test:python
 
-      # The e2e tests drive tmux sessions, yok run's doctor needs ffmpeg and agent-browser, and the
-      # bash guard calls rg and ast-grep.
-      - run: sudo apt-get update && sudo apt-get install -y tmux ffmpeg ripgrep
       - run: npm i -g agent-browser @ast-grep/cli && agent-browser install --with-deps
 
       # Tests commit in temp repos, and a runner has no git identity of its own.

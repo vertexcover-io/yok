@@ -7,7 +7,7 @@ A deep review of one change that hunts for subtle bugs and for code that works b
 Both shipped workflows run it inside the `review-loop` right after `implement`: pass 1 reviews, and when it asks for changes, pass 2 compacts the session, runs the `fix` stage on the findings, and reviews only the fix commits, starting from the heads pass 1 recorded. In `task` it is followed by the `qa` loop; in `quick` by `git-commit`. You can also invoke it yourself, and standalone it only runs when you ask:
 
 - Claude Code: `/yok:code-review [--plan PATH] [--pr NUMBER] [--commits RANGE] [--output PATH]`
-- Codex: `$code-review`
+- Codex: `$yok:code-review`
 
 Scope, first match wins: `--pr` reviews the PR diff, `--commits` a range such as `HEAD~3..HEAD`, a run reviews its branch against the merge-base with the base branch, and with nothing it reviews the working tree.
 

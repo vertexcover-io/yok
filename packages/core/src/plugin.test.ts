@@ -163,18 +163,6 @@ describe("installPlugin", () => {
     ]);
   });
 
-  test("refuses a Codex yok marketplace that records no source and changes nothing", async () => {
-    const { exec, calls } = recordingExec({
-      [list("codex")]: { stdout: listOf("codex", []) },
-      [MARKETS]: { stdout: codexMarket(undefined) },
-    });
-
-    const result = await installPlugin("codex", "codex", "0.0.2", exec, "/p");
-
-    expect(result.ok).toBe(false);
-    expect(calls).toEqual([list("codex"), MARKETS]);
-  });
-
   test("SC131: does nothing past the list when Claude already has only 0.0.2 on", async () => {
     const { exec, calls } = recordingExec({
       [list("claude")]: { stdout: listOf("claude", ["0.0.2"]) },
@@ -186,17 +174,30 @@ describe("installPlugin", () => {
     expect(result).toEqual({ ok: true, value: "yok 0.0.2 is already installed for claude" });
   });
 
-  test("SC132: refuses a yok marketplace pointing at someone/else and changes nothing", async () => {
+  test.each([
+    [
+      "a Codex yok marketplace that records no source",
+      "codex",
+      codexMarket(undefined),
+      "points at null",
+    ],
+    [
+      "SC132: a yok marketplace pointing at someone/else",
+      "claude",
+      claudeMarket("someone/else"),
+      "someone/else",
+    ],
+  ] as const)("refuses %s and changes nothing", async (_, agent, market, error) => {
     const { exec, calls } = recordingExec({
-      [list("claude")]: { stdout: listOf("claude", []) },
-      [MARKETS]: { stdout: claudeMarket("someone/else") },
+      [list(agent)]: { stdout: listOf(agent, []) },
+      [MARKETS]: { stdout: market },
     });
 
-    const result = await installPlugin("claude", "claude", "0.0.2", exec, "/p");
+    const result = await installPlugin(agent, agent, "0.0.2", exec, "/p");
 
     expect(result.ok).toBe(false);
-    expect(!result.ok && result.error).toContain("someone/else");
-    expect(calls).toEqual([list("claude"), MARKETS]);
+    expect(!result.ok && result.error).toContain(error);
+    expect(calls).toEqual([list(agent), MARKETS]);
   });
 
   test("SC133: stops at a marketplace add that exits 1 with 'network down' and reports it", async () => {
@@ -322,8 +323,8 @@ describe("the pi plugin", () => {
     return { exec, calls };
   };
 
-  test("install clones the version's tag into the cache folder for that version", async () => {
-    const dir = join(tempRoot(), "0.0.2");
+  test("SC1: a first install into an empty pi folder creates the cache folders, then clones the version's tag into the cache folder for that version", async () => {
+    const dir = join(tempRoot(), "plugins", "cache", "yok", "yok", "0.0.2");
     const { exec, calls } = cloningExec();
 
     const result = await installPiPlugin(dir, "0.0.2", exec);
@@ -334,16 +335,6 @@ describe("the pi plugin", () => {
     );
     expect(existsSync(join(dir, EXTENSION))).toBe(true);
     expect(result).toEqual({ ok: true, value: "installed yok 0.0.2 for pi" });
-  });
-
-  test("SC1: a first install into an empty pi folder creates the cache folders before it clones", async () => {
-    const dir = join(tempRoot(), "plugins", "cache", "yok", "yok", "0.0.2");
-    const { exec } = cloningExec();
-
-    const result = await installPiPlugin(dir, "0.0.2", exec);
-
-    expect(result).toEqual({ ok: true, value: "installed yok 0.0.2 for pi" });
-    expect(existsSync(join(dir, EXTENSION))).toBe(true);
   });
 
   test("install does nothing when the version is already in the cache", async () => {

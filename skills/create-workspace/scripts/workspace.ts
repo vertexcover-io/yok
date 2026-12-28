@@ -26,6 +26,7 @@ import {
   processEnv,
   type Result,
   type RunRef,
+  remoteRepo,
   SlugSchema,
   spawn,
   stackOf,
@@ -75,7 +76,9 @@ export type WorkspaceOptions = Readonly<{
 }>;
 
 type RepoDirs = Readonly<{ name: string; worktreeDir: string; checkoutDir: string }>;
-type ReadyRepo = RepoDirs & Readonly<{ status: "ready"; baseBranch: string; startSha: string }>;
+type ReadyRepo = RepoDirs &
+  // repo: OWNER/NAME on the git host, when origin is on a known one
+  Readonly<{ status: "ready"; repo?: string; baseBranch: string; startSha: string }>;
 type RemovedRepo = RepoDirs & Readonly<{ status: "removed" }>;
 type FailedRepo = RepoDirs & Readonly<{ status: "failed"; error: EventError }>;
 export type RepoOutcome = ReadyRepo | RemovedRepo | FailedRepo;
@@ -402,9 +405,11 @@ const createOne = async (
     return failed(repo, "setup", setup);
   }
   log.info({ repo: repo.name, worktreeDir: repo.worktreeDir }, "worktree ready");
+  const hosted = remoteRepo((await git.remoteUrl(repo.checkoutDir, "origin")) ?? "");
   return {
     ...dirsOf(repo),
     status: "ready",
+    ...(hosted === undefined ? {} : { repo: hosted }),
     baseBranch: baseBranch.value,
     startSha: startSha.value,
   };
@@ -439,6 +444,7 @@ const repositoryEntry = (repo: ReadyRepo) => ({
   name: repo.name,
   worktreeDir: repo.worktreeDir,
   checkoutDir: repo.checkoutDir,
+  ...(repo.repo === undefined ? {} : { repo: repo.repo }),
   baseBranch: repo.baseBranch,
   startSha: repo.startSha,
 });

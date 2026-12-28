@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as sdk from "@yok/sdk";
 import { type CheckContext, type Exec, execWithTimeout, type ITerminalHost } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../../scripts/tmux-socket.ts";
 import { captureLogger } from "../logging.ts";
 import { claudeProvider } from "./claude.ts";
 import TMUX_CONFIG from "./tmux.conf" with { type: "text" };
@@ -16,12 +17,9 @@ const exec = execWithTimeout(10_000);
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.ts");
 
 const sockets: string[] = [];
-afterEach(async () => {
+afterEach(() => {
   mock.restore();
-  const toKill = sockets.splice(0);
-  await Promise.all(
-    toKill.map((socketName) => exec("tmux", ["-L", socketName, "kill-server"], process.cwd())),
-  );
+  for (const socketName of sockets.splice(0)) killTmuxServer(socketName);
 });
 
 const makeSocket = (): { socketName: string; configPath: string } => {
@@ -109,7 +107,7 @@ describe("tmuxTerminal.sendText logging", () => {
     await provider.launch({
       cwd: "/repo",
       prompt: "SECRET_PROMPT",
-      systemPrompt: "SECRET_SYS",
+      systemPrompt: { mode: "replace", text: "SECRET_SYS" },
       env: { API_TOKEN: "SECRET_ENV" },
     });
 
@@ -187,6 +185,25 @@ describe("tmuxHost against a real tmux", () => {
     expect((record?.env as Record<string, string> | undefined)?.PATH).toBe(
       `/shim-dir:${process.env.PATH}`,
     );
+    await pane.kill();
+  });
+
+  test("a pane whose lone program path contains a space starts", async () => {
+    const { host } = makeTerminal();
+    const folder = mkdtempSync(join(tmpdir(), "spaced dir-"));
+    const marker = join(folder, "started");
+    const program = join(folder, "run it.sh");
+    writeFileSync(program, `#!/bin/sh\ntouch '${marker}'\nsleep 30\n`);
+    chmodSync(program, 0o755);
+
+    const pane = await created(host, {
+      name: `s-${randomUUID()}`,
+      cwd: process.cwd(),
+      argv: [program],
+      env: {},
+    });
+
+    await waitFor(() => existsSync(marker));
     await pane.kill();
   });
 

@@ -64,18 +64,21 @@ import { stopHandlers } from "./hooks/stop.ts";
 import { stopFailureHandlers } from "./hooks/stop-failure.ts";
 import { createLogger, resolveLevel } from "./logging.ts";
 import {
+  addSkip,
   allowQuestion,
   type DoneError,
   DoneErrorSchema,
   execStep,
   finishStep,
   getNodeFacts,
+  grantApproval,
   initializeRun,
   interruptOpenSteps,
   linkRunSession,
   nextStep,
   notifyThreadFromEnv,
   readStateKey,
+  reportProgress,
   requestApproval,
   retryFailedSteps,
 } from "./runs.ts";
@@ -270,6 +273,22 @@ const resumeCommand = () =>
       }),
     );
 
+const skipCommand = () =>
+  new Command("skip")
+    .description(
+      "Skip a stage of the run that has not started, named by its id or its path through containers (prep.baseline). Refused when a later stage needs its output",
+    )
+    .argument("<path>", "the stage's id, or its path through the containers around it")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (path: string, opts) =>
+      runWorkflowCommand(async () => {
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await addSkip(storage(), run.value, path));
+      }),
+    );
+
 const retryCommand = () =>
   new Command("retry")
     .description(
@@ -325,6 +344,41 @@ const awaitApprovalCommand = () =>
         const run = await requireRun(runInputFromFlags(opts));
         if (!run.ok) return fail(run.error);
         printResult(await requestApproval(storage(), run.value, nodeRunId, opts.file));
+      }),
+    );
+
+const approveCommand = () =>
+  new Command("approve")
+    .description("Record that the user typed approve for the artifact a node is waiting on")
+    .argument("<nodeRunId>", "node run id from next")
+    .requiredOption(
+      "--file <path>",
+      "the artifact await-approval named, such as artifacts/design.md",
+    )
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (nodeRunId, opts) =>
+      runWorkflowCommand(async () => {
+        if (nodeRunId === "") return fail(EMPTY_NODE_RUN_ID);
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await grantApproval(storage(), run.value, nodeRunId, opts.file));
+      }),
+    );
+
+const progressCommand = () =>
+  new Command("progress")
+    .description("Record one short line saying what a running agent node is doing")
+    .argument("<nodeRunId>", "node run id from next")
+    .argument("<text>", "one line of at most 200 characters, such as: Phase 2 of 3 done")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (nodeRunId, text, opts) =>
+      runWorkflowCommand(async () => {
+        if (nodeRunId === "") return fail(EMPTY_NODE_RUN_ID);
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await reportProgress(storage(), run.value, nodeRunId, text));
       }),
     );
 
@@ -746,12 +800,14 @@ const loadHelper = async (flags: HelperFlags, service: string, file: string) => 
   const log = helperLogger(run, service, file);
   const linked = await storage().runs.findRun(run.id);
   const provider = sessionProvider(linked, flags.sessionId, log);
-  const permissionMode = linked?.permissionMode;
+  const { permissionMode, systemPrompt, mcpServers } = linked ?? {};
   const launch = {
     cwd: run.cwd,
     orchestrateArgv: orchestrateArgv(),
     pluginDir: devPluginDir(),
     ...(permissionMode === undefined ? {} : { permissionMode }),
+    ...(systemPrompt === undefined ? {} : { systemPrompt }),
+    ...(mcpServers === undefined ? {} : { mcpServers }),
   };
   return { run, log, provider, launch };
 };
@@ -1249,11 +1305,14 @@ export const orchestrateCommand = () =>
     .addCommand(emitCommand())
     .addCommand(nextCommand())
     .addCommand(resumeCommand())
+    .addCommand(skipCommand())
     .addCommand(retryCommand())
     .addCommand(execCommand())
     .addCommand(doneCommand())
     .addCommand(awaitApprovalCommand())
+    .addCommand(approveCommand())
     .addCommand(allowQuestionCommand())
+    .addCommand(progressCommand())
     .addCommand(nodeCommand())
     .addCommand(skillCommand())
     .addCommand(scriptCommand())

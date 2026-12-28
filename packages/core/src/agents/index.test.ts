@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { type Exec, type ITerminalHost, noopLogger } from "@yok/sdk";
+import {
+  type Exec,
+  type ITerminalHost,
+  McpServersSchema,
+  noopLogger,
+  resolveMcpServers,
+} from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
+import { claudeArgs } from "./claude.ts";
+import { codexArgs } from "./codex.ts";
 import { agentProvider, findSessionAgent } from "./index.ts";
 import { yokTerminalHost } from "./tmux.ts";
 
@@ -82,4 +90,40 @@ describe("agentProvider binaries", () => {
       expect(launched.map((argv) => argv[0])).toEqual([binary]);
     }
   });
+});
+
+describe("the mcpServers size check", () => {
+  const shapes = {
+    "stdio servers with 20 variables each": (i: number) => ({
+      command: "x",
+      env: Array.from({ length: 20 }, (_, j) => `V_${i}_${j}`),
+    }),
+    "bare stdio servers": () => ({ command: "x" }),
+    "HTTP servers with a token": () => ({ url: "https://a.b/m", tokenEnv: "T" }),
+  };
+  const list = (shape: (i: number) => object, count: number) =>
+    McpServersSchema.parse(
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`s${i}`, shape(i)])),
+    );
+
+  test.each(Object.entries(shapes))(
+    "the longest list of %s the check accepts is at most 8000 bytes in Claude's and Codex's form",
+    (_label, shape) => {
+      const fits = (count: number) =>
+        resolveMcpServers({
+          config: undefined,
+          workflow: list(shape, count),
+          systemPrompt: undefined,
+        }).ok;
+      const count = Array.from({ length: 1_000 }, (_, i) => i + 1).findLast(fits) ?? 0;
+      const servers = list(shape, count);
+      const claude = claudeArgs({ mcpServers: servers }).join(" ");
+      const codex =
+        codexArgs({ mcpServers: servers }).join(" ").length - codexArgs({}).join(" ").length;
+
+      expect(count).toBeGreaterThan(0);
+      expect(claude.length).toBeLessThanOrEqual(8_000);
+      expect(codex).toBeLessThanOrEqual(8_000);
+    },
+  );
 });

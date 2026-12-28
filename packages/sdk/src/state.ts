@@ -108,6 +108,7 @@ export const createState = async ({
   config,
   tiers = null,
   policies,
+  skips,
 }: Readonly<{
   runId: string;
   runDir: string;
@@ -117,6 +118,7 @@ export const createState = async ({
   config?: State["config"];
   tiers?: State["tiers"];
   policies?: State["policies"];
+  skips?: State["skips"];
 }>): Promise<State> => {
   const cwd = dirname(dirname(runDir));
   const state: State = {
@@ -132,6 +134,7 @@ export const createState = async ({
     startedAt: new Date().toISOString(),
     completedAt: null,
     status: "running",
+    blockers: [],
     workspace: {
       type: "mono",
       path: cwd,
@@ -141,6 +144,7 @@ export const createState = async ({
     activeSessions: [],
     tiers,
     ...(policies === undefined ? {} : { policies }),
+    ...(skips === undefined ? {} : { skips }),
     eventHandlers,
     subscribers: subscribers ?? {},
     ...(config === undefined ? {} : { config }),
@@ -307,7 +311,7 @@ export const appendRunEvent = (
 // orchestrate.done counts a node's rejected attempts, and a context node completes on
 // hooks.session-start.called. Extension code may record anything else.
 const ENGINE_OWNED: readonly (readonly [prefix: string, reason: string])[] = [
-  ["workflow.", "is engine-owned; use next, exec, or done for workflow lifecycle"],
+  ["workflow.", "is engine-owned; use next, exec, done or progress instead"],
   ["orchestrate.", "is written only by the orchestrate script"],
   ["hooks.", "is written only by the agent's hooks"],
   ["subscriber.", "is written only by the run's subscribers"],

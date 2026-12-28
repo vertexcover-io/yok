@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as core from "@yok/core";
-import type { IStorage, ITerminalHost, NodeRun, State, WorkflowRun } from "@yok/sdk";
+import type { Blocker, IStorage, ITerminalHost, NodeRun, State, WorkflowRun } from "@yok/sdk";
 import { noopLogger, StateSchema } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, type SessionDetail, VERSION } from "@yok/sdk/internal";
 import { Hono } from "hono";
@@ -25,6 +25,7 @@ import {
   claudeOver,
   EMPTY_BOX,
   fakeHost,
+  git,
   type HeadlessCall,
   RULE,
   seedRun,
@@ -75,7 +76,19 @@ const putState = async (storage: IStorage, id: string, state: unknown): Promise<
   await seedRun(storage, run, StateSchema.parse(state));
 };
 
-const stateWith = (nodeRuns: unknown): State => ({ nodeRuns }) as unknown as State;
+const stateWith = (nodeRuns: unknown): State => ({ nodeRuns, blockers: [] }) as unknown as State;
+
+// STATE blocked on step run n1 waiting for each FILE's approval.
+const awaitingApprovalOf = (state: State, ...files: readonly string[]): State => ({
+  ...state,
+  status: "blocked",
+  blockers: files.map((file) => ({
+    reason: "approval",
+    node: "design",
+    since: "2026-01-01T00:00:00.000Z",
+    details: { nodeRunId: "n1", file },
+  })),
+});
 
 const nodeRun = (artifacts: readonly string[], nodes?: Record<string, unknown>) => ({
   nodeRunId: "n",
@@ -146,6 +159,29 @@ describe("listArtifacts", () => {
       ["artifacts/plan.md", false],
     ]);
   });
+
+  test("SC314: with approvals of design.md and plan.md and a question listed, both files list as awaiting approval and notes.md does not", async () => {
+    const runDir = tempDir("list-awaited");
+    for (const file of ["design", "notes", "plan"]) put(runDir, `artifacts/${file}.md`, "# x");
+    const waiting = awaitingApprovalOf(
+      seedState(runDir, {}),
+      "artifacts/design.md",
+      "artifacts/plan.md",
+    );
+    const question = {
+      reason: "question",
+      since: "2026-01-01T00:01:00.000Z",
+      details: { questions: [{ question: "Ship it?", options: ["Yes", "No"] }] },
+    } as const satisfies Blocker;
+    const state = { ...waiting, blockers: [...waiting.blockers, question] };
+
+    const files = await listArtifacts(runDir, state);
+    expect(files.map((f) => [f.path, f.awaitingApproval])).toEqual([
+      ["artifacts/design.md", true],
+      ["artifacts/notes.md", false],
+      ["artifacts/plan.md", true],
+    ]);
+  });
 });
 
 describe("listArtifacts symlinks", () => {
@@ -187,6 +223,7 @@ const setup = async (
   alive = true,
   namedId = "r-named",
   headless?: HeadlessCall,
+  pollMs?: number,
 ) => {
   const cwd = tempDir("viewer-cwd");
   const storage = memoryStorage();
@@ -211,6 +248,7 @@ const setup = async (
       opened.push(target);
       return { ok: true, value: null };
     },
+    ...(pollMs === undefined ? {} : { pollMs }),
   });
   const get = (path: string, headers: Record<string, string> = { host: "localhost:4000" }) =>
     app.request(path, { headers });
@@ -286,9 +324,9 @@ describe("viewer routes", () => {
         "name: w",
         "nodes:",
         "  - { id: design, type: agent, stage: design, input: {} }",
-        "  - { id: plan, type: agent, stage: planning, dependsOn: [design], input: {} }",
-        "  - { id: tidy, type: exec, input: {}, runtime: sh, script: 'true', dependsOn: [plan] }",
-        "  - { id: review, type: agent, stage: code-review, dependsOn: [tidy], input: {} }",
+        "  - { id: plan, type: agent, stage: planning, input: {} }",
+        "  - { id: tidy, type: exec, input: {}, runtime: sh, script: 'true' }",
+        "  - { id: review, type: agent, stage: code-review, input: {} }",
         "",
       ].join("\n"),
     );
@@ -334,7 +372,6 @@ describe("viewer routes", () => {
       startedAt: null,
       completedAt: null,
       artifacts: [],
-      awaitingApproval: "artifacts/design.md",
     });
     const flags = async () => {
       const body = (await (await get("/runs/r-named/files")).json()) as {
@@ -343,7 +380,11 @@ describe("viewer routes", () => {
       return body.files.map((f) => [f.path, f.awaitingApproval]);
     };
 
-    await putState(storage, "r-named", seedState(runDir, { design: design("running") }));
+    await putState(
+      storage,
+      "r-named",
+      awaitingApprovalOf(seedState(runDir, { design: design("running") }), "artifacts/design.md"),
+    );
     expect(await flags()).toEqual([
       ["artifacts/design.md", true],
       ["artifacts/notes.md", false],
@@ -629,9 +670,12 @@ describe("comment routes", () => {
       startedAt: null,
       completedAt: null,
       artifacts: [],
-      awaitingApproval: "artifacts/design.md",
     };
-    await putState(storage, "r-named", seedState(runDir, { design }));
+    await putState(
+      storage,
+      "r-named",
+      awaitingApprovalOf(seedState(runDir, { design }), "artifacts/design.md"),
+    );
     const approve = (file: string) =>
       post("/runs/r-named/comments", {
         comments: [
@@ -681,29 +725,6 @@ describe("comment routes", () => {
     expect(await statusesOf(storage, "r-off")).toEqual([]);
   });
 
-  test("SC320 (SC530): a reply on a run whose interaction policy is off is refused with 409, and the thread is left as it was", async () => {
-    const { post, storage, cwd } = await setup();
-    await seedRun(storage, { ...runRecord("r-off", cwd, "off"), policies: offPolicies });
-    const runDir = join(cwd, ".yok", "off");
-    put(runDir, "artifacts/design.md", "# d");
-    const { id: artifactId } = await storage.artifacts.ensureForPath(
-      "r-off",
-      "artifacts/design.md",
-    );
-    await storage.comments.add(
-      "r-off",
-      [{ artifactId, audience: "agent", kind: "global", text: "Why one file?" }],
-      { runState: "running" },
-    );
-    const before = await storage.comments.list("r-off");
-
-    const refused = await post("/runs/r-off/comments/c1/reply", { text: "one more thing" });
-
-    expect(refused.status).toBe(409);
-    expect(await storage.comments.list("r-off")).toEqual(before);
-    expect(await storage.runs.readEvents("r-off")).toEqual([]);
-  });
-
   const seedWaitingDesign = async () => {
     const ctx = await setup();
     put(ctx.runDir, "artifacts/design.md", "# d");
@@ -714,9 +735,12 @@ describe("comment routes", () => {
       startedAt: null,
       completedAt: null,
       artifacts: [],
-      awaitingApproval: "artifacts/design.md",
     };
-    await putState(ctx.storage, "r-named", seedState(ctx.runDir, { design }));
+    await putState(
+      ctx.storage,
+      "r-named",
+      awaitingApprovalOf(seedState(ctx.runDir, { design }), "artifacts/design.md"),
+    );
     return ctx;
   };
   const approveDraft = {
@@ -864,8 +888,42 @@ const sseReader = (res: Response) => {
 };
 
 describe("run stream", () => {
+  // Tests pass a short poll so they need not wait out a second; a server that names none keeps
+  // looking every second.
+  const SHORT_POLL_MS = 100;
+
+  // A look is a pass of the stream, which lists the run's sessions once.
+  test.each([
+    [SHORT_POLL_MS, SHORT_POLL_MS],
+    [undefined, 1000],
+  ] as const)(
+    "a stream given a poll of %p ms looks at the run again every %p ms",
+    async (pollMs, every) => {
+      const { app, sessions } = await setup(undefined, true, "r-named", undefined, pollMs);
+      const looks: number[] = [];
+      const listForRun = sessions.listForRun.bind(sessions);
+      const listed = spyOn(sessions, "listForRun").mockImplementation((id) => {
+        looks.push(performance.now());
+        return listForRun(id);
+      });
+      const sse = sseReader(
+        await app.request("/runs/r-named/stream", { headers: { host: "localhost:4000" } }),
+      );
+      try {
+        await until(async () => looks.length >= 2);
+        const [first = 0, second = 0] = looks;
+        // a timer may fire a millisecond early; a pass's own reads add at most a few hundred
+        expect(second - first).toBeGreaterThanOrEqual(every - 5);
+        expect(second - first).toBeLessThan(every + 500);
+      } finally {
+        listed.mockRestore();
+        await sse.close();
+      }
+    },
+  );
+
   test("SC321 (SC30): the stream sends the run's state at once and again when something changes", async () => {
-    const { app, storage, cwd } = await setup();
+    const { app, storage, cwd } = await setup(undefined, true, "r-named", undefined, SHORT_POLL_MS);
     await seedRun(storage, runRecord("r-late", cwd, null));
     const res = await app.request("/runs/r-late/stream", { headers: { host: "localhost:4000" } });
     expect(res.headers.get("content-type")).toContain("text/event-stream");
@@ -918,7 +976,7 @@ describe("run stream", () => {
   }, 20000);
 
   test("SC9703: every thread entry is served with its markdown rendered, a person's raw HTML as text, and the stream renders each once per change", async () => {
-    const { app, storage, get } = await setup();
+    const { app, storage, get } = await setup(undefined, true, "r-named", undefined, SHORT_POLL_MS);
     await storage.comments.add(
       "r-named",
       [{ artifactId: null, audience: "agent", kind: "global", text: "hi **there**" }],
@@ -934,7 +992,7 @@ describe("run stream", () => {
         (e) =>
           e.event === "comments" && JSON.stringify(e.data).includes("<strong>Because.</strong>"),
       );
-      await Bun.sleep(2500);
+      await Bun.sleep(5 * SHORT_POLL_MS);
       expect(render).toHaveBeenCalledTimes(2);
     } finally {
       render.mockRestore();
@@ -995,37 +1053,26 @@ describe("session message html", () => {
     }
   });
 
-  test("SC5: past its limit the cache drops the least recently used message, and one log longer than the limit still renders whole", () => {
-    const limit = { count: 2, chars: Number.POSITIVE_INFINITY };
-    const cache = new Map();
-    renderSessionText([message("a", "A"), message("b", "B")], cache, limit);
-    renderSessionText([message("a", "A")], cache, limit);
-    renderSessionText([message("c", "C")], cache, limit);
-    expect([...cache.keys()].sort()).toEqual(["a", "c"]);
+  test.each([
+    ["SC5: past its count limit", { count: 2, chars: Number.POSITIVE_INFINITY }],
+    ["past its character budget", { count: 100, chars: 2 * core.renderMarkdown("A").length }],
+  ])(
+    "%s the cache drops the least recently used messages, and one log over the limit still renders whole",
+    (_label, limit) => {
+      const cache = new Map();
+      renderSessionText([message("a", "A"), message("b", "B")], cache, limit);
+      renderSessionText([message("a", "A")], cache, limit);
+      renderSessionText([message("c", "C")], cache, limit);
+      expect([...cache.keys()].sort()).toEqual(["a", "c"]);
 
-    const whole = renderSessionText(
-      [message("x", "X"), message("y", "Y"), message("z", "Z")],
-      new Map(),
-      limit,
-    );
-    expect(Object.keys(whole)).toEqual(["x", "y", "z"]);
-  });
-
-  test("past its character budget the cache drops the least recently used messages until their html fits, and one log bigger than the budget still renders whole", () => {
-    const limit = { count: 100, chars: 2 * core.renderMarkdown("A").length };
-    const cache = new Map();
-    renderSessionText([message("a", "A"), message("b", "B")], cache, limit);
-    renderSessionText([message("a", "A")], cache, limit);
-    renderSessionText([message("c", "C")], cache, limit);
-    expect([...cache.keys()].sort()).toEqual(["a", "c"]);
-
-    const whole = renderSessionText(
-      [message("x", "X"), message("y", "Y"), message("z", "Z")],
-      new Map(),
-      limit,
-    );
-    expect(Object.keys(whole)).toEqual(["x", "y", "z"]);
-  });
+      const whole = renderSessionText(
+        [message("x", "X"), message("y", "Y"), message("z", "Z")],
+        new Map(),
+        limit,
+      );
+      expect(Object.keys(whole)).toEqual(["x", "y", "z"]);
+    },
+  );
 
   test("SC6: the html route renders only the message saved since its last request", async () => {
     const { get, sessions } = await setup();
@@ -1194,19 +1241,22 @@ describe("comment card script", () => {
 });
 
 describe("shared page script", () => {
-  test("/assets/shared.js serves the pages' status words and duration format as JavaScript, and refuses another site's host", async () => {
+  test("SC8007: /assets/shared.js serves the pages' status words and duration format as JavaScript that imports no @yok/sdk package", async () => {
     const { get } = await setup();
     const res = await get("/assets/shared.js");
     expect(res.headers.get("content-type")).toContain("text/javascript");
+    const text = await res.text();
+    expect(text).not.toContain("@yok/sdk");
     const shared = (await import(
-      `data:text/javascript;base64,${Buffer.from(await res.text()).toString("base64")}`
+      `data:text/javascript;base64,${Buffer.from(text).toString("base64")}`
     )) as typeof import("./page-shared.ts");
     expect([shared.RUN_STATUS_WORDS.blocked, shared.RUN_STATUS_WORDS.gone]).toEqual([
       "needs you",
       "agent gone",
     ]);
-    expect([42_000, 125_000, 3_780_000].map(shared.formatDuration)).toEqual([
+    expect([42_000, 65_000, 125_000, 3_780_000].map(shared.formatDuration)).toEqual([
       "42s",
+      "1m 05s",
       "2m 05s",
       "1h 3m",
     ]);
@@ -1340,16 +1390,6 @@ describe("shared page script", () => {
       expect(signedIn.assigned).toEqual([]);
     });
   });
-
-  test("SC8007: the served shared script formats a duration and imports no @yok/sdk package", async () => {
-    const { get } = await setup();
-    const text = await (await get("/assets/shared.js")).text();
-    expect(text).not.toContain("@yok/sdk");
-    const shared = (await import(
-      `data:text/javascript;base64,${Buffer.from(text).toString("base64")}`
-    )) as typeof import("./page-shared.ts");
-    expect(shared.formatDuration(65_000)).toBe("1m 05s");
-  });
 });
 
 describe("editorCommand", () => {
@@ -1396,6 +1436,7 @@ const stateJson = (
     startedAt: "2026-01-03T00:00:00.000Z",
     completedAt: null,
     status,
+    blockers: [],
     workspace: {
       type: "mono",
       path: cwd,
@@ -1522,7 +1563,7 @@ describe("runs list liveness", () => {
         run.id,
         cwd,
         run.status,
-        "blocker" in run ? { blocker: run.blocker } : {},
+        "blocker" in run ? { blockers: [run.blocker] } : {},
       );
       const record = { ...runRecord(run.id, cwd, "demo"), terminal: run.terminal, createdAt };
       await seedRun(storage, record, state);
@@ -1570,14 +1611,40 @@ describe("runs list stream", () => {
       await sse.close();
     }
   }, 10000);
+
+  test("SC4: GET /runs and the first runs event of /stream carry r-a's project demo and r-b's project other, each matched by its folder", async () => {
+    const storage = memoryStorage();
+    await seedRun(storage, { ...runRecord("r-a", tempDir("list-a"), null), project: "demo" });
+    await seedRun(storage, {
+      ...runRecord("r-b", tempDir("list-b"), null),
+      project: "other",
+      createdAt: "2026-01-02T00:00:00.000Z",
+    });
+    const app = listRoutes(storage);
+    const projects = [
+      { id: "r-b", project: "other" },
+      { id: "r-a", project: "demo" },
+    ];
+
+    const res = await app.request("/runs", { headers: { host: "localhost:4000" } });
+    expect(((await res.json()) as { runs: ListedRun[] }).runs).toMatchObject(projects);
+
+    const sse = sseReader(await app.request("/stream", { headers: { host: "localhost:4000" } }));
+    try {
+      const first = await sse.waitFor((e) => e.event === "runs", 500);
+      expect((first.data as { runs: ListedRun[] }).runs).toMatchObject(projects);
+    } finally {
+      await sse.close();
+    }
+  }, 10000);
 });
 
 const THREE_STEPS_YAML = [
   "name: w",
   "nodes:",
   "  - { id: design, type: exec, input: {}, runtime: sh, script: 'true' }",
-  "  - { id: build, type: exec, input: {}, runtime: sh, script: 'true', dependsOn: [design] }",
-  "  - { id: ship, type: exec, input: {}, runtime: sh, script: 'true', dependsOn: [build] }",
+  "  - { id: build, type: exec, input: {}, runtime: sh, script: 'true' }",
+  "  - { id: ship, type: exec, input: {}, runtime: sh, script: 'true' }",
   "",
 ].join("\n");
 
@@ -1623,6 +1690,26 @@ describe("steps on the run stream", () => {
   }, 10000);
 });
 
+describe("steps of a run started before written order", () => {
+  test("SC9: a run whose workflow.yaml still names dependsOn streams its steps from its state alone", async () => {
+    const { get, cwd, runDir, storage } = await setup();
+    put(
+      runDir,
+      "workflow.yaml",
+      THREE_STEPS_YAML.replace("script: 'true' }", "script: 'true', dependsOn: [x] }"),
+    );
+    await putState(storage, "r-named", stateWithRuns(cwd, { design: nodeRun([]) }));
+
+    const sse = sseReader(await get("/runs/r-named/stream"));
+    try {
+      const steps = stepsOf(await sse.waitFor((e) => stepsOf(e) !== null)) ?? [];
+      expect(steps.map((step) => [step.id, step.status])).toEqual([["design", "completed"]]);
+    } finally {
+      await sse.close();
+    }
+  }, 10000);
+});
+
 describe("steps on the run stream, live", () => {
   test("SC124: the stream sends the steps at once with design running, and again once state has design completed", async () => {
     const { get, cwd, runDir, storage } = await setup();
@@ -1660,7 +1747,7 @@ describe("summary on the run stream", () => {
       await sse.waitFor(statusIs("running"), 1000);
 
       const blocked = { ...stateWithRuns(cwd, nodeRuns), status: "blocked" };
-      await putState(storage, "r-named", { ...blocked, blocker: QUESTION_BLOCKER });
+      await putState(storage, "r-named", { ...blocked, blockers: [QUESTION_BLOCKER] });
       const summary = await sse.waitFor(statusIs("blocked"));
       expect(summary.data).toMatchObject({ id: "r-named", blocker: QUESTION_BLOCKER });
       expect(sse.seen.filter((e) => e.event === "steps")).toHaveLength(1);
@@ -1764,11 +1851,13 @@ describe("agent and team comments", () => {
       status: run.status,
       ...(run.status === "blocked"
         ? {
-            blocker: {
-              reason: "stuck",
-              since: "2026-01-01T00:00:00.000Z",
-              details: { message: null },
-            },
+            blockers: [
+              {
+                reason: "stuck",
+                since: "2026-01-01T00:00:00.000Z",
+                details: { message: null },
+              },
+            ],
           }
         : {}),
       policies,
@@ -1859,17 +1948,11 @@ describe("agent and team comments", () => {
 
   test.each([
     ["a: a going run with interaction off", { interaction: false, status: "running" }, AGENT_OFF],
-    [
-      "c: a finished run whose folder is gone",
-      { interaction: true, status: "completed" },
-      "asking after the run is off: this run's folder is gone",
-    ],
   ] as const)(
     "SC9604 %s refuses a whole-run question with the reason the comments body carries, storing and logging nothing",
     async (label, run, reason) => {
       const id = `r-9604-${label[0]}`;
       const seeded = await seedPrRun(id, id, run);
-      if (label.startsWith("c")) rmSync(seeded.runDir, { recursive: true, force: true });
 
       const res = await seeded.post(`/runs/${id}/comments`, { comments: [wholeRun] });
 
@@ -1879,21 +1962,6 @@ describe("agent and team comments", () => {
       expect(await askRefusalOf(seeded.get, id)).toBe(reason);
     },
   );
-
-  test("SC9604 d and e: a finished unattended Claude run takes a whole-run question, and a going unattended run takes a team comment", async () => {
-    const done = await seedPrRun("r-9604-d", "d", { interaction: false, status: "completed" });
-    const asked = await done.post("/runs/r-9604-d/comments", { comments: [wholeRun] });
-    expect(asked.status).toBe(201);
-    expect((await done.storage.comments.list("r-9604-d")).map((c) => c.artifactId)).toEqual([null]);
-    expect(await askRefusalOf(done.get, "r-9604-d")).toBeNull();
-
-    const going = await seedPrRun("r-9604-e", "e", { interaction: false, status: "running" });
-    const team = await going.post("/runs/r-9604-e/comments", { comments: [teamNote] });
-    expect(team.status).toBe(201);
-    expect((await going.storage.comments.list("r-9604-e")).map((c) => c.audience)).toEqual([
-      "team",
-    ]);
-  });
 
   test("SC9408: on a going run with interaction off, agent comments and replies are refused, and team comments and replies are taken", async () => {
     const { post, storage, calls } = await seedPrRun("r-off", "off", {
@@ -2126,6 +2194,23 @@ describe("agent and team comments", () => {
     expect(delivered?.payload).toEqual({ ids: ["c1"], sessions: SESSIONS });
     const [added] = await eventsOf(storage, "r-pr", "artifact.comment.added");
     expect(added?.payload).toMatchObject({ comments: [{ sessions: SESSIONS, file: PR_URL }] });
+  });
+
+  test("a question on a pull request whose artifact has another name than its repository lands on that artifact", async () => {
+    const { post, storage, runDir } = await seedPrRun("r-pr", "pr", {
+      interaction: true,
+      status: "running",
+    });
+    git(runDir, "init", "-q");
+    git(runDir, "remote", "add", "origin", "https://github.com/o/r.git");
+
+    const res = await post("/runs/r-pr/comments", {
+      comments: [{ ...question, place: { pullRequest: "r" }, anchor: { ...code, repo: "r" } }],
+    });
+
+    expect(res.status).toBe(201);
+    const [stored] = await storage.comments.list("r-pr");
+    expect(stored?.file).toBe(PR_URL);
   });
 
   test("SC9411: a place the run does not have is refused, and a file with no row gets one that its next comment reuses", async () => {

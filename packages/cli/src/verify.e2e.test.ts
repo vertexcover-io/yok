@@ -17,7 +17,7 @@ const OK_WORKFLOW = [
   "",
 ].join("\n");
 
-const CYCLE_WORKFLOW = [
+const STALE_WORKFLOW = [
   "name: bad",
   "nodes:",
   "  - id: a",
@@ -25,7 +25,6 @@ const CYCLE_WORKFLOW = [
   "    runtime: sh",
   '    script: "true"',
   "    input: null",
-  "    dependsOn: [b]",
   "  - id: b",
   "    type: exec",
   "    runtime: sh",
@@ -60,7 +59,7 @@ describe("yok verify", () => {
   });
 
   test.each([
-    ["a cyclic workflow", "bad.yaml", CYCLE_WORKFLOW, "cycle: dependency cycle"],
+    ["a workflow that names dependsOn", "bad.yaml", STALE_WORKFLOW, "schema: nodes.1.dependsOn"],
     ["a missing file", "nope.yaml", null, "missing-workflow:"],
   ])(
     "%s prints its error code and message, without a stack, and exits 1",

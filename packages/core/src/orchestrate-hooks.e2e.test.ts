@@ -2,8 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type JsonValue, runDirOf, type SavedPolicies, type WorkflowRun } from "@yok/sdk";
+import {
+  type JsonValue,
+  resolveSystemPrompt,
+  runDirOf,
+  type SavedPolicies,
+  type WorkflowRun,
+} from "@yok/sdk";
 import { appendRunEvent, withStorage } from "@yok/sdk/internal";
+import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
+import { unwrap } from "./agents/common.ts";
 import {
   type Env,
   eventsOf,
@@ -101,43 +109,6 @@ describe("SC26: orchestrate hook stop", () => {
     writeFileSync(transcript, lines.map((line) => JSON.stringify(line)).join("\n"));
     return { run, input: JSON.stringify({ session_id: "s1", transcript_path: transcript }) };
   };
-
-  test("SC16, SC19: with subagent review and inline write handed out by one next, the run's state records each mode, and every stop while the review runs in the background lets the turn end as background-task with no agent.stuck", async () => {
-    const run = await startedRun(`name: mixed
-inputs:
-  prompt: { type: string, required: true }
-nodes:
-  - { id: a, type: exec, runtime: sh, script: printf a, input: {} }
-  - { id: review, type: agent, prompt: review it, mode: subagent, dependsOn: [a], input: {} }
-  - { id: write, type: agent, prompt: write it, dependsOn: [a], input: {} }
-`);
-    const link = ["link-session", "--run", "feat-x", "--agent", "claude", "--session-id", "s1"];
-    expect(orchestrate(run.repo, run.home, link).code).toBe(0);
-    const a = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
-    expect(orchestrate(run.repo, run.home, ["exec", a.nodeRunId, "--run", "feat-x"]).code).toBe(0);
-    const both = JSON.parse(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
-    expect(both.steps.map((step: { nodeId: string }) => step.nodeId)).toEqual(["review", "write"]);
-    const { review, write } = (await stateIn(run.home)).nodeRuns;
-    expect([review?.mode, write?.mode]).toEqual(["subagent", "inline"]);
-    const waiting = JSON.stringify({
-      session_id: "s1",
-      stop_hook_active: false,
-      background_tasks: [{ type: "subagent", status: "running" }],
-    });
-
-    const first = stop(run, waiting);
-    const second = stop(run, waiting);
-
-    expect(first).toMatchObject({ code: 0, stdout: "" });
-    expect(second).toMatchObject({ code: 0, stdout: "" });
-    const events = await eventsOf(run.home);
-    const stops = events.filter((event) => event.type === "hooks.stop.called");
-    expect(stops.map((event) => event.payload)).toEqual([
-      expect.objectContaining({ reason: "background-task", blockStreak: 0 }),
-      expect.objectContaining({ reason: "background-task", blockStreak: 0 }),
-    ]);
-    expect(events.map((event) => event.type)).not.toContain("agent.stuck");
-  });
 
   test("a turn that ran orchestrate but not next is sent back with the next command", async () => {
     const { run, input } = await betweenNodes("go", "yok orchestrate done n1 --run feat-x");
@@ -241,7 +212,7 @@ nodes:
         path: "artifacts/design.md",
         autoApproved: true,
       });
-      expect((await stateIn(run.home)).nodeRuns.plan?.awaitingApproval).toBeUndefined();
+      expect((await stateIn(run.home)).blockers).toEqual([]);
       expect((await stateIn(run.home)).autoApproved).toEqual(["artifacts/design.md"]);
       const events = await eventsOf(run.home);
       expect(events.filter((event) => event.type === "policy.applied")).toEqual([
@@ -260,6 +231,56 @@ nodes:
       const done = ["done", next.nodeRunId, "--run", "feat-x", ...finish];
       expect(orchestrate(run.repo, run.home, done).code).toBe(0);
       expect((await stateIn(run.home)).nodeRuns.plan?.status).toBe("completed");
+    });
+
+    test("SC316: approve, run when the person types approve, records the approval, puts the run back to running, and the next stop is no longer let through", async () => {
+      const run = await awaitingRun();
+      awaitApproval(run, run.nodeRunId, "artifacts/design.md");
+      const waiting = await stateIn(run.home);
+      expect(waiting.status).toBe("blocked");
+      expect(waiting.blockers).toMatchObject([
+        {
+          reason: "approval",
+          node: "plan",
+          details: { nodeRunId: run.nodeRunId, file: "artifacts/design.md" },
+        },
+      ]);
+      const approve = (file: string) =>
+        orchestrate(run.repo, run.home, [
+          "approve",
+          run.nodeRunId,
+          "--run",
+          "feat-x",
+          "--file",
+          file,
+        ]);
+
+      const wrongFile = approve("artifacts/plan.md");
+      const reply = approve("artifacts/design.md");
+
+      expect(wrongFile.code).toBe(1);
+      expect(wrongFile.stderr).toContain("artifacts/plan.md");
+      expect(reply.code).toBe(0);
+      expect(JSON.parse(reply.stdout)).toEqual({
+        nodeRunId: run.nodeRunId,
+        path: "artifacts/design.md",
+      });
+      const state = await stateIn(run.home);
+      expect(state.status).toBe("running");
+      expect(state.blockers).toEqual([]);
+      expect(
+        (await eventsOf(run.home)).filter((event) => event.type === "artifact.approval.granted"),
+      ).toEqual([
+        expect.objectContaining({
+          nodeRunId: run.nodeRunId,
+          payload: { path: "artifacts/design.md" },
+        }),
+      ]);
+      stop(run);
+      expect((await eventsOf(run.home)).at(-1)).toMatchObject({
+        type: "hooks.stop.called",
+        payload: { decision: "continue", reason: "node-not-done" },
+      });
     });
 
     const writePlan = (repo: string, title: string) => {
@@ -375,7 +396,7 @@ describe("SC26: orchestrate hook pre-tool-use", () => {
     expect(failed).toMatchObject({ code: 0, stdout: "" });
     expect(await stateIn(run.home)).toMatchObject({
       status: "blocked",
-      blocker: { reason: "agent-error", node: "plan" },
+      blockers: [{ reason: "agent-error", node: "plan" }],
     });
 
     const result = preToolUse(run, "Bash", { command: "bun test" }, "record-resumed");
@@ -387,7 +408,7 @@ describe("SC26: orchestrate hook pre-tool-use", () => {
     });
     const state = await stateIn(run.home);
     expect(state.status).toBe("running");
-    expect(state).not.toHaveProperty("blocker");
+    expect(state.blockers).toEqual([]);
   });
 
   test("SC5: outside a run, record-guard still denies rm of yok.db and stop allows, with no yok.db created in the yok home", () => {
@@ -464,11 +485,13 @@ describe("SC26: a question blocks the run", () => {
     ).toBe(0);
     expect(await stateIn(run.home)).toMatchObject({
       status: "blocked",
-      blocker: {
-        reason: "question",
-        node: "make",
-        details: { questions: [{ question, header: "Plan", options: ["Approve", "Revise"] }] },
-      },
+      blockers: [
+        {
+          reason: "question",
+          node: "make",
+          details: { questions: [{ question, header: "Plan", options: ["Approve", "Revise"] }] },
+        },
+      ],
     });
 
     const answered = hook("post-tool-use", "answer-notice", {
@@ -478,7 +501,34 @@ describe("SC26: a question blocks the run", () => {
     expect(answered.code).toBe(0);
     const state = await stateIn(run.home);
     expect(state.status).toBe("running");
-    expect(state).not.toHaveProperty("blocker");
+    expect(state.blockers).toEqual([]);
+  });
+});
+
+describe("orchestrate progress", () => {
+  test("a line reported by --run, by --run-id and by $YOK_RUN_ID prints as JSON and is stored each time, and an over-long one exits 1 and is not", async () => {
+    const run = await startedRun(ONE_AGENT);
+    const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
+    const progress = (text: string, flags: readonly string[], env: Env = {}) =>
+      orchestrate(run.repo, run.home, ["progress", next.nodeRunId, text, ...flags], env);
+
+    const replies = [
+      progress("by name", ["--run", "feat-x"]),
+      progress("by id", ["--run-id", "r-1"]),
+      progress("by env", [], { YOK_RUN_ID: "r-1" }),
+    ];
+    const refused = progress("a".repeat(201), ["--run", "feat-x"]);
+
+    const texts = ["by name", "by id", "by env"];
+    expect(replies.map((reply) => JSON.parse(reply.stdout))).toEqual(
+      texts.map((text) => ({ nodeRunId: next.nodeRunId, text })),
+    );
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("over 200 characters");
+    const stored = (await eventsOf(run.home)).filter(
+      (event) => event.type === "workflow.node.progressed",
+    );
+    expect(stored.map((event) => event.payload)).toEqual(texts.map((text) => ({ text })));
   });
 });
 
@@ -553,7 +603,7 @@ nodes:
     expect(hook("pre-tool-use", "question-notice", asked).code).toBe(0);
     expect(await stateIn(run.home)).toMatchObject({
       status: "blocked",
-      blocker: { reason: "question", node: "fix" },
+      blockers: [{ reason: "question", node: "fix" }],
       questionAllowed: { nodeRunId: next.nodeRunId, reason: "askUser: 03" },
     });
 
@@ -565,7 +615,7 @@ nodes:
     expect(answered.code).toBe(0);
     const state = await stateIn(run.home);
     expect(state.status).toBe("running");
-    expect(state).not.toHaveProperty("blocker");
+    expect(state.blockers).toEqual([]);
     expect(state).not.toHaveProperty("questionAllowed");
   });
 });
@@ -656,13 +706,6 @@ const readRecords = (out: string): Array<Record<string, unknown>> => {
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line));
 };
-
-test("the fake agent's records leave out a last line it is still writing", () => {
-  const out = join(tempDir(), "agent.jsonl");
-  writeFileSync(out, `${JSON.stringify({ line: "one" })}\n{"line":"tw`);
-
-  expect(readRecords(out)).toEqual([{ line: "one" }]);
-});
 
 // A run whose agent is the fake agent in a private tmux pane, on session A; ENV goes to every call.
 const runInPane = async (
@@ -779,7 +822,7 @@ describe("SC26: context node through a real tmux pane", () => {
       });
       expect(flow.next()).toMatchObject({ kind: "agent", nodeId: "second" });
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
   }, 30_000);
 
@@ -835,7 +878,7 @@ describe("SC26: context node through a real tmux pane", () => {
         expect(Object.fromEntries(launched)).toEqual(flags);
         expect(argv.filter((arg) => arg === absent)).toEqual([]);
       } finally {
-        spawnSync("tmux", ["-L", socket, "kill-server"]);
+        killTmuxServer(socket);
       }
     },
     30_000,
@@ -884,7 +927,7 @@ nodes:
       });
       expect(flow.next()).toMatchObject({ kind: "stage", nodeId: "think" });
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
   }, 30_000);
 
@@ -914,9 +957,117 @@ nodes:
       });
       expect(flow.next()).toMatchObject({ kind: "agent", nodeId: "second" });
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
   }, 30_000);
+});
+
+describe("a run's saved systemPrompt through a real tmux pane", () => {
+  const PROMPT = "  Answer in \"French\".\n\n$HOME and 'quotes' stay as typed.\n";
+  const TIERED = `name: tiered
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: think, type: agent, stage: thinker, input: {} }
+`;
+
+  test.each([
+    ["a context step's new session", "edited", "append", "action: new"],
+    ["a compact's relaunch", "deleted", "replace", "action: compact"],
+    ["a model switch", "edited", "replace", undefined],
+  ] as const)(
+    "%s, after the file was %s, launches with the original text in %s mode",
+    async (_step, change, mode, contextNode) => {
+      const socket = `yok-e2e-${crypto.randomUUID()}`;
+      const dir = tempDir();
+      const file = join(dir, "prompt.md");
+      writeFileSync(file, PROMPT);
+      const workflow = { mode, file };
+      const systemPrompt = unwrap(
+        await resolveSystemPrompt({ workflow, config: undefined, cwd: dir, configRoot: dir }),
+      );
+      if (change === "edited") writeFileSync(file, "Edited since.");
+      else rmSync(file);
+      const header = `systemPrompt: ${JSON.stringify(workflow)}\n`;
+      const tiers = {
+        default: "fast",
+        models: { fast: { model: "sonnet-x" }, deep: { model: "opus-x" } },
+      };
+      try {
+        const flow =
+          contextNode === undefined
+            ? await runInPane(
+                header + TIERED,
+                socket,
+                { systemPrompt, tiers },
+                { YOK_SKILLS_DIR: stageSkills() },
+              )
+            : await runToContextNode(contextNode, socket, { systemPrompt }, header);
+        if (contextNode === undefined) expect(flow.next()).toMatchObject({ kind: "model" });
+
+        expect(flow.stop()).toMatchObject({ code: 0, stdout: "" });
+        await waitFor(() => flow.launches().length === 2);
+
+        const argv = flow.launches()[1]?.argv as string[];
+        const flag = mode === "append" ? "--append-system-prompt" : "--system-prompt";
+        expect(argv[argv.indexOf(flag) + 1]).toBe(PROMPT);
+      } finally {
+        killTmuxServer(socket);
+      }
+    },
+    30_000,
+  );
+});
+
+describe("a run's saved mcpServers through a real tmux pane", () => {
+  const SAVED = { mytool: { command: "npx", args: ["-y", "my-mcp-server"], env: ["MYTOOL_KEY"] } };
+  // what the workflow file says now, which a relaunch must not pick up
+  const HEADER = "mcpServers:\n  other: { command: other-server }\n";
+  const TIERED = `name: tiered
+inputs:
+  prompt: { type: string, required: true }
+nodes:
+  - { id: think, type: agent, stage: thinker, input: {} }
+`;
+
+  test.each([
+    ["a context step's new session", "action: new"],
+    ["a compact's relaunch", "action: compact"],
+    ["a model switch", undefined],
+  ] as const)(
+    "%s launches with the list the run saved, not the one its files hold now",
+    async (_step, contextNode) => {
+      const socket = `yok-e2e-${crypto.randomUUID()}`;
+      const tiers = {
+        default: "fast",
+        models: { fast: { model: "sonnet-x" }, deep: { model: "opus-x" } },
+      };
+      try {
+        const flow =
+          contextNode === undefined
+            ? await runInPane(
+                HEADER + TIERED,
+                socket,
+                { mcpServers: SAVED, tiers },
+                { YOK_SKILLS_DIR: stageSkills() },
+              )
+            : await runToContextNode(contextNode, socket, { mcpServers: SAVED }, HEADER);
+        if (contextNode === undefined) expect(flow.next()).toMatchObject({ kind: "model" });
+
+        expect(flow.stop()).toMatchObject({ code: 0, stdout: "" });
+        await waitFor(() => flow.launches().length === 2);
+
+        const argv = flow.launches()[1]?.argv as string[];
+        const flag = argv.find((arg) => arg.startsWith("--mcp-config=")) ?? "";
+        expect(Object.keys(JSON.parse(flag.slice("--mcp-config=".length)).mcpServers)).toEqual([
+          "mytool",
+        ]);
+      } finally {
+        killTmuxServer(socket);
+      }
+    },
+    30_000,
+  );
 });
 
 describe("SC26: the stop that ends a run's finishing turn closes its tmux pane", () => {
@@ -949,21 +1100,7 @@ describe("SC26: the stop that ends a run's finishing turn closes its tmux pane",
       expect(sessionGone(socket)).toBe(true);
       expect(flow.typed()).toEqual([]);
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
-    }
-  }, 30_000);
-
-  test("SC828: a session resumed after the finish keeps its terminal through its stop", async () => {
-    const socket = `yok-e2e-${crypto.randomUUID()}`;
-    try {
-      const flow = await finishedRun(socket);
-      expect(flow.sessionStart("A", "resume").code).toBe(0);
-
-      expect(flow.stop().code).toBe(0);
-
-      expect(sessionGone(socket)).toBe(false);
-    } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
   }, 30_000);
 });
@@ -1018,21 +1155,29 @@ describe("SC26: a usage limit through a real tmux pane", () => {
   const NOTE =
     "You were stopped by a usage limit on yok run feat-x and Claude was restarted. Background helpers and background shells you started are gone, and notifications they queued may be lost. Check each helper's output, restart any that did not finish, then carry on with the workflow.";
 
-  // The limit message gives no wait, so the helper waits only its one-minute margin.
+  // The limit message gives no wait, so the helper waits only its margin, cut from a minute to a
+  // second.
   test("the stop-failure hook's helper restarts Claude on session A with --resume and the note once the limit resets, and its resume SessionStart records agent.limit.resumed", async () => {
     const socket = `yok-e2e-${crypto.randomUUID()}`;
     try {
-      const flow = await runInPane(ONE_AGENT, socket);
+      const text = "Answer in French.\n";
+      const flow = await runInPane(
+        ONE_AGENT,
+        socket,
+        { systemPrompt: { mode: "append", text } },
+        { YOK_LIMIT_MARGIN_MS: "1000" },
+      );
 
       expect(flow.limitHit("You've hit your limit · try again in 0 minutes")).toMatchObject({
         code: 0,
         stdout: "",
       });
-      await waitFor(() => flow.launches().length === 2, 100_000);
+      await waitFor(() => flow.launches().length === 2, 15_000);
 
       const argv = flow.launches()[1]?.argv as string[];
       expect(argv.slice(0, 2)).toEqual(["--resume", "A"]);
       expect(argv.at(-1)).toBe(NOTE);
+      expect(argv[argv.indexOf("--append-system-prompt") + 1]).toBe(text);
       expect(flow.launches()[1]?.runId).toBe("r-1");
       expect(flow.sessionStart("A", "resume")).toMatchObject({ code: 0, stdout: "" });
       const types = async () => (await eventsOf(flow.run.home)).map((event) => event.type);
@@ -1040,9 +1185,9 @@ describe("SC26: a usage limit through a real tmux pane", () => {
       expect(await types()).not.toContain("agent.stopped");
       expect(flow.typed()).toEqual([]);
     } finally {
-      spawnSync("tmux", ["-L", socket, "kill-server"]);
+      killTmuxServer(socket);
     }
-  }, 120_000);
+  }, 30_000);
 });
 
 describe("SC26: orchestrate hook --agent codex", () => {

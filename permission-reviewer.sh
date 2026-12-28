@@ -5,7 +5,7 @@ set -euo pipefail
 LOG_FILE="/tmp/permission-reviewer.log"
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG_FILE"; }
 
-REVIEWER_MODEL="claude-opus-4-5-20251101"
+REVIEWER_MODEL="claude-opus-5-6"
 
 # --- Cache config ---
 CACHE_DIR="/tmp/permission-reviewer-cache"

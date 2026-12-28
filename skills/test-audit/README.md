@@ -4,7 +4,7 @@ Audits a whole test suite and proposes ranked actions to make it smaller, faster
 
 ## When it runs
 
-It is a stage no shipped workflow uses yet; a project workflow can add it as a node. In a run it works unattended, writes `.yok/RUN/artifacts/test-audit.md` and stops at the report; it never applies the actions. You can also invoke it with `/yok:test-audit` in Claude Code or `$test-audit` in Codex, or say "audit the tests", "the suite is slow" or "find duplicate tests"; standalone, it asks which actions to apply and then applies them.
+It is a stage no shipped workflow uses yet; a project workflow can add it as a node. In a run it works unattended, writes `.yok/RUN/artifacts/test-audit.md` and stops at the report; it never applies the actions. You can also invoke it with `/yok:test-audit` in Claude Code or `$yok:test-audit` in Codex, or say "audit the tests", "the suite is slow" or "find duplicate tests"; standalone, it asks which actions to apply and then applies them.
 
 ## What it does
 

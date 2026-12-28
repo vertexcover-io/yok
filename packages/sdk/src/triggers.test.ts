@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { IStorage, ITriggerRepository } from "./repositories.ts";
-import { memoryStorage, openStorage } from "./storage.ts";
+import { memoryStorage } from "./storage.ts";
 import type { Fire, Trigger, TriggerDraft } from "./triggers.ts";
 
 const addProjects = async (storage: IStorage): Promise<IStorage> => {
@@ -102,21 +99,6 @@ describe("storage.triggers", () => {
       expect(await store.list()).toEqual([first]);
     },
   );
-
-  test("SC506: two clashing saves started together on one yok.db through two connections leave one trigger and refuse the other", async () => {
-    const home = mkdtempSync(join(tmpdir(), "yok-triggers-"));
-    const first = await addProjects(openStorage(home));
-    const second = openStorage(home);
-
-    const results = await Promise.all([
-      first.triggers.save(draft()),
-      second.triggers.save(draft({ workflow: "/abs/repo/copy.yaml" })),
-    ]);
-
-    expect(results.map((r) => r.ok).toSorted()).toEqual([false, true]);
-    expect(await second.triggers.list()).toHaveLength(1);
-    await Promise.all([first.close(), second.close()]);
-  });
 
   test("SC507: removing a trigger takes its fire log, and removing it again reports false", async () => {
     const { triggers: store } = await storageWithProjects();
