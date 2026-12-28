@@ -237,8 +237,19 @@ export const runPage = {
   toLatest: () => page.getByRole("button", { name: "Jump to latest" }),
   // what the run needs, with the button that goes there
   now: () => page.locator("#nowBox"),
-  // what a finished run came to
+  // the Overview's box on the step at hand, its line on how the agent moves, and the step before it
+  atWork: () => page.locator("#atNow"),
+  active: () => page.locator("#atNow .active"),
+  quiet: () => page.locator("#atNow .quiet"),
+  justFinished: () => page.locator("#atLast"),
+  // what a finished run came to, or why it stopped
   result: () => page.locator("#resultBox"),
+  // one repository on the Overview: how much changed, and its pull request
+  repo: (name: string) => page.locator(`#repoRows [data-repo="${name}"]`),
+  openRepo: async (name: string): Promise<void> => {
+    await runPage.repo(name).getByRole("button").click();
+    await waitOpen("the Code tab", page.locator("#prPane"));
+  },
   status: () => page.locator("#runStatus"),
   openTab: async (tab: RunTab): Promise<void> => {
     const [button, pane] = RUN_TABS[tab];
@@ -422,6 +433,7 @@ export const codeTab = {
       .evaluateAll((marked) => marked.map((button) => button.getAttribute("title")));
     return [repo, part, ...file].join(" ");
   },
+  refresh: () => page.locator(".pr-tools").getByRole("button", { name: "Refresh" }).click(),
   foldFiles: () => page.locator("#prPane .fold-all").click(),
   pressFile: (path: string) => page.locator(`.pr-files .file-btn[title="${path}"]`).click(),
   // Waits until the code has come to rest: the page puts a file under the top again for half a second.

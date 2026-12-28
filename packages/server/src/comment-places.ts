@@ -2,6 +2,7 @@ import type { Exec, IStorage } from "@yok/sdk";
 import type { Comment, PullRequestCommits } from "@yok/sdk/internal";
 import { decodeHTML } from "entities";
 import { findQuote, type QuoteAnchor } from "./anchor.ts";
+import type { ReadyRun } from "./overview.ts";
 import {
   isFolder,
   listStoredPullRequests,
@@ -9,7 +10,6 @@ import {
   parseNumstat,
   type StoredPullRequest,
 } from "./pull-request-rows.ts";
-import type { ReadyRun } from "./viewer.ts";
 
 // Where a comment's code stands at the pull request's head; the lines are null on a whole file.
 export type CodeNow = Readonly<{

@@ -120,6 +120,8 @@ export const startTestApp = async ({
     gated,
     now: () => new Date(),
     openInEditor: () => ({ ok: true, value: null }),
+    // no journey waits out the half minute between two readings of a run's code
+    changesEveryMs: 300,
   });
   server.reload({ fetch: root.fetch, websocket });
   return {

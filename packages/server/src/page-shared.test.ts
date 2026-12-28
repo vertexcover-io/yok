@@ -11,9 +11,13 @@ import {
   describeCron,
   describeHeadline,
   describePullRequest,
+  describeQuiet,
   describeRefusal,
+  describeStop,
   type FileTree,
   filterRuns,
+  findLastFinished,
+  findRunningSteps,
   formatAgo,
   formatDay,
   formatElapsed,
@@ -29,6 +33,7 @@ import {
   listPeople,
   listStepEnds,
   listTreeFiles,
+  nameInRound,
   nameStarter,
   nameStep,
   orderWaiting,
@@ -45,6 +50,28 @@ import {
   stepCells,
   sumCosts,
 } from "./page-shared.ts";
+
+const step = (path: string, given: Partial<Step> = {}): Step => ({
+  id: path.split(".").at(-1) ?? path,
+  path,
+  type: "agent",
+  stage: null,
+  status: "completed",
+  startedAt: null,
+  completedAt: null,
+  iteration: null,
+  maxRounds: null,
+  agent: null,
+  tier: null,
+  model: null,
+  artifacts: [],
+  reason: null,
+  summary: null,
+  output: null,
+  rounds: [],
+  children: [],
+  ...given,
+});
 
 test("changed files stand in one tree, each folder in its parent, the most changed lines first and by path on a tie", () => {
   const file = (path: string, additions: number, deletions = 0) => ({ path, additions, deletions });
@@ -406,27 +433,6 @@ test.each([
 
 test("yok tells a run by its steps as they ended and what came of them, rounds included, and a failed run by where it stopped, with nothing that ran after", () => {
   const at = (minute: number) => `2026-12-14T10:0${minute}:00.000Z`;
-  const step = (path: string, given: Partial<Step> = {}): Step => ({
-    id: path.split(".").at(-1) ?? path,
-    path,
-    type: "agent",
-    stage: null,
-    status: "completed",
-    startedAt: null,
-    completedAt: null,
-    iteration: null,
-    maxRounds: null,
-    agent: null,
-    tier: null,
-    model: null,
-    artifacts: [],
-    reason: null,
-    summary: null,
-    output: null,
-    rounds: [],
-    children: [],
-    ...given,
-  });
   const steps = [
     step("plan", { completedAt: at(1) }),
     step("compact-after-planning", { type: "context", completedAt: at(2) }),
@@ -462,37 +468,18 @@ test("yok tells a run by its steps as they ended and what came of them, rounds i
 });
 
 test("the steps still to come leave out what ended and what makes room, and give a loop under way the rest of its round", () => {
-  const step = (path: string, given: Partial<Step> = {}): Step => ({
-    id: path.split(".").at(-1) ?? path,
-    path,
-    type: "agent",
-    stage: null,
-    status: "pending",
-    startedAt: null,
-    completedAt: null,
-    iteration: null,
-    maxRounds: null,
-    agent: null,
-    tier: null,
-    model: null,
-    artifacts: [],
-    reason: null,
-    summary: null,
-    output: null,
-    rounds: [],
-    children: [],
-    ...given,
-  });
+  const todo = (path: string, given: Partial<Step> = {}): Step =>
+    step(path, { status: "pending", ...given });
   const steps = [
-    step("implement", { status: "completed" }),
-    step("review-loop", {
+    todo("implement", { status: "completed" }),
+    todo("review-loop", {
       type: "loop",
       status: "running",
-      children: [step("review-loop.fix", { status: "running" }), step("review-loop.code-review")],
+      children: [todo("review-loop.fix", { status: "running" }), todo("review-loop.code-review")],
     }),
-    step("compact-after-review", { type: "context" }),
-    step("qa-loop", { type: "loop", maxRounds: 4, children: [step("qa-loop.qa")] }),
-    step("pr"),
+    todo("compact-after-review", { type: "context" }),
+    todo("qa-loop", { type: "loop", maxRounds: 4, children: [todo("qa-loop.qa")] }),
+    todo("pr"),
   ];
   expect(listNextSteps(steps).map(({ path }) => path)).toEqual([
     "review-loop.code-review",
@@ -781,5 +768,89 @@ describe("a run page's address", () => {
       tab: "description",
       path: null,
     });
+  });
+});
+
+describe("where a run is and what it did last", () => {
+  const at = (minute: number): string => `2026-01-01T10:0${minute}:00.000Z`;
+  const running = { status: "running", startedAt: at(1) } as const;
+  const names = (placed: ReturnType<typeof findRunningSteps>) => placed.map(nameInRound);
+  const reviewLoop = (over: Partial<Step>) =>
+    step("review-loop", { ...running, type: "loop", iteration: 2, ...over });
+
+  test("each running step is named with its loop's round, a loop between two steps stands for itself, and between steps there is none", () => {
+    const review = step("review-loop.code-review", running);
+    const fixed = step("review-loop.fix", {});
+    const waiting = step("commit", { status: "pending" });
+    expect(
+      names(findRunningSteps([step("plan", {}), reviewLoop({ children: [fixed, review] })])),
+    ).toEqual(["Code review, round 2"]);
+    expect(names(findRunningSteps([step("api", running), step("web", running), waiting]))).toEqual([
+      "API",
+      "Web",
+    ]);
+    expect(names(findRunningSteps([reviewLoop({ children: [fixed] })]))).toEqual([
+      "Review loop, round 2",
+    ]);
+    expect(findRunningSteps([step("plan", {}), waiting])).toEqual([]);
+  });
+
+  test("the last finished step is the newest one with work in it, from an earlier round too, and never the loop, a context step or a skipped one", () => {
+    const fix = step("review-loop.fix", { completedAt: at(5) });
+    const loop = reviewLoop({
+      status: "completed",
+      completedAt: at(6),
+      rounds: [{ number: 1, result: null, steps: [fix] }],
+      children: [step("review-loop.code-review", { status: "pending" })],
+    });
+    const steps = [
+      step("plan", { completedAt: at(2) }),
+      loop,
+      step("compact-after-review", { type: "context", completedAt: at(7) }),
+      step("qa", { status: "skipped", completedAt: at(8) }),
+    ];
+    expect(findLastFinished(steps)).toEqual({ step: fix, round: 1 });
+    const failed = step("lint", { status: "failed", completedAt: at(9) });
+    expect(findLastFinished([...steps, failed])?.step).toBe(failed);
+    expect(findLastFinished([step("plan", running)])).toBeNull();
+  });
+
+  test("an agent counts as quiet from ten minutes on, and a clock behind the server's shows no negative time", () => {
+    const minute = 60_000;
+    expect(
+      [-5000, 24_000, minute, 10 * minute - 1, 10 * minute, 78 * minute].map(describeQuiet),
+    ).toEqual([
+      { text: "Active just now", isQuiet: false },
+      { text: "Active 20 sec ago", isQuiet: false },
+      { text: "Active 1 min ago", isQuiet: false },
+      { text: "Active 9 min ago", isQuiet: false },
+      { text: "Nothing for 10 min", isQuiet: true },
+      { text: "Nothing for 1 h 18 min", isQuiet: true },
+    ]);
+  });
+
+  test("a stopped run gives its reason, with the step only when it is inside the loop the head names, and nothing with no reason", () => {
+    const qa = step("qa-loop.qa", { status: "failed", reason: "exit 1" });
+    const loop = step("qa-loop", { type: "loop", status: "failed", iteration: 2, children: [qa] });
+    const stopped = { round: null, result: null };
+    expect(describeStop({ ...stopped, current: "qa-loop.qa", round: 2 }, [loop])).toEqual({
+      at: "QA, round 2",
+      reason: "exit 1",
+    });
+    const build = step("build", { status: "failed", reason: "exit 2" });
+    expect(describeStop({ ...stopped, current: "build" }, [build])).toEqual({
+      at: null,
+      reason: "exit 2",
+    });
+    expect(describeStop({ ...stopped, current: "build" }, [step("build", {})])).toBeNull();
+    expect(describeStop({ ...stopped, current: null }, [])).toBeNull();
+
+    // a loop out of rounds: its limit and what its last step found, not the engine's words
+    const reason = "qa-loop ran 4 times and until never held";
+    const children = [step("qa-loop.qa", { summary: "Bug 24 is still open." })];
+    const spent = step("qa-loop", { type: "loop", status: "failed", reason, children });
+    const told = describeStop({ ...stopped, current: "qa-loop", round: 4 }, [spent]);
+    expect(told?.at).toBeNull();
+    expect(told?.reason).toMatch(/4 rounds.*Bug 24 is still open\./);
   });
 });

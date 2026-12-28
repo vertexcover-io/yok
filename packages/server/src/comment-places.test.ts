@@ -13,7 +13,7 @@ import {
   readHtmlWords,
 } from "./comment-places.ts";
 import { alphaOrigin, git, seedPullRequestRun, writeTree } from "./fake-host.ts";
-import type { ReadyRun } from "./viewer.ts";
+import type { ReadyRun } from "./overview.ts";
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 index 1..2 100644

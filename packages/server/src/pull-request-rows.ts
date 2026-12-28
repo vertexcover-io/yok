@@ -8,7 +8,7 @@ import {
   PullRequestRepoSchema,
 } from "@yok/sdk/internal";
 import { readStateOrNull } from "./delivery.ts";
-import type { ReadyRun } from "./viewer.ts";
+import type { ReadyRun } from "./overview.ts";
 
 // One pull request the run recorded, for the repository picker.
 export type PullRequestEntry = Readonly<{

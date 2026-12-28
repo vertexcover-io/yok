@@ -388,3 +388,38 @@ export const alphaOrigin = () =>
       "lib/tool.rb": "puts 'hi'\nputs 'there'\n",
     },
   );
+
+export type SseEvent = { event: string; data: unknown };
+
+// The events of a live stream as they arrive.
+export const sseReader = (res: Response) => {
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const decoder = new TextDecoder();
+  const seen: SseEvent[] = [];
+  let buffer = "";
+  const parse = (chunk: string): void => {
+    const event = /^event: (.*)$/m.exec(chunk)?.[1];
+    const data = /^data: (.*)$/m.exec(chunk)?.[1];
+    if (event !== undefined && data !== undefined) seen.push({ event, data: JSON.parse(data) });
+  };
+  const pump = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() ?? "";
+      chunks.forEach(parse);
+    }
+  })().catch(() => undefined);
+  const waitFor = async (match: (e: SseEvent) => boolean, ms = 3000): Promise<SseEvent> => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      const hit = seen.find(match);
+      if (hit !== undefined) return hit;
+      await Bun.sleep(25);
+    }
+    throw new Error(`no matching event in ${ms}ms; saw ${JSON.stringify(seen)}`);
+  };
+  return { seen, waitFor, close: () => reader.cancel().then(() => pump) };
+};

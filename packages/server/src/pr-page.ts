@@ -118,7 +118,6 @@ type Facts = Readonly<{
 const UNREAD: Facts = { view: null, checks: null };
 
 const DIFF_STYLE_KEY = "yok-viewer:diff-style";
-const CHANGES_EVERY_MS = 3000;
 const pickedKey = (runId: string): string => `yok-viewer:pull-request:${runId}`;
 const readDiffStyle = (): DiffStyle =>
   localStorage.getItem(DIFF_STYLE_KEY) === "split" ? "split" : "unified";
@@ -149,6 +148,8 @@ const facts = new Map<string, Facts>();
 let links: readonly RunPullRequest[] = [];
 // the worktrees' changes as last read, with their ETag
 let changes: Readonly<{ repos: readonly RepoChanges[]; etag: string }> = { repos: [], etag: "" };
+// the ETag of the changes as the server last read them, which the run's stream names
+let newestEtag = "";
 // why the latest read of them failed, or null
 let changesError: string | null = null;
 
@@ -784,7 +785,7 @@ const filesButton = (layout: HTMLElement): HTMLButtonElement => {
 // to Outdated.
 const refreshButton = (): HTMLButtonElement => {
   const button = iconButton("refresh", "Refresh");
-  button.addEventListener("click", () => void refreshPullRequestTab());
+  button.addEventListener("click", () => void refreshPullRequestTab(true));
   return button;
 };
 
@@ -1507,8 +1508,11 @@ const buildCards = (entries: readonly PullRequestEntry[], isGitHub: boolean): Re
 };
 
 // Keeps the last read when nothing changed since, or when this one fails.
-const readChanges = async (runId: string): Promise<void> => {
-  const headers = { "if-none-match": changes.etag };
+const readChanges = async (runId: string, isAnew: boolean): Promise<void> => {
+  const headers = {
+    "if-none-match": changes.etag,
+    ...(isAnew ? { "cache-control": "no-cache" } : {}),
+  };
   const res = await fetchSignedIn(`/runs/${encodeURIComponent(runId)}/changes`, { headers });
   changesError = res.ok || res.status === 304 ? null : await res.text();
   if (!res.ok) return;
@@ -1522,8 +1526,8 @@ const readChanges = async (runId: string): Promise<void> => {
 };
 
 // A connection can also drop while the body, which holds a whole patch, is on its way.
-const tryReadChanges = (runId: string): Promise<void> =>
-  readChanges(runId).catch(() => {
+const tryReadChanges = (runId: string, isAnew = false): Promise<void> =>
+  readChanges(runId, isAnew).catch(() => {
     changesError = "the yok server did not answer";
   });
 
@@ -1554,11 +1558,12 @@ const readOtherCards = (runId: string, known: ReadonlySet<string>): void => {
 };
 
 // Reads the run's pull requests and worktrees again and draws the picked one into the mounted root.
-export const refreshPullRequestTab = async (): Promise<void> => {
+// IS_ANEW has the server ask git, not hand back its latest reading.
+export const refreshPullRequestTab = async (isAnew = false): Promise<void> => {
   if (mounted === null) return;
   const { root, runId, title, tools, cardList, detail } = mounted;
   const load = ++loads;
-  const [found] = await Promise.all([listPullRequests(runId), tryReadChanges(runId)]);
+  const [found] = await Promise.all([listPullRequests(runId), tryReadChanges(runId, isAnew)]);
   if (load !== loads) return;
   if (!detail.isConnected) {
     const head = el("div", "pr-strip-head", title, tools);
@@ -1612,9 +1617,13 @@ export const setPullRequestLinks = (found: readonly RunPullRequest[]): void => {
 
 let isReadingChanges = false;
 
-const followChanges = async (): Promise<void> => {
+// Reads the changes again when the server has newer ones and the tab is on screen. viewer.html calls
+// this as the tab opens again, and with the ETag of each "changes" event.
+export const followChanges = async (etag = newestEtag): Promise<void> => {
+  newestEtag = etag;
   if (mounted === null || mounted.root.hidden || document.visibilityState !== "visible") return;
   if (isReadingChanges || hasEveryPullRequest()) return;
+  if (etag === changes.etag && changesError === null) return;
   isReadingChanges = true;
   const before = changes;
   await tryReadChanges(mounted.runId);
@@ -1622,6 +1631,8 @@ const followChanges = async (): Promise<void> => {
   const isUnread = cards.length === 0 && mounted.detail.isConnected;
   const found = isUnread ? await listPullRequests(mounted.runId) : null;
   isReadingChanges = false;
+  // an event that came meanwhile was only noted
+  if (newestEtag !== etag) void followChanges();
   if (found !== null) return "error" in found ? undefined : refreshPullRequestTab();
   if (changes === before) return drawStrip();
   if (!mounted.detail.isConnected) return refreshPullRequestTab();
@@ -1632,7 +1643,7 @@ const followChanges = async (): Promise<void> => {
   if (shown.kind === "changes") showChanges(mounted, shown.changes);
 };
 
-setInterval(() => void followChanges(), CHANGES_EVERY_MS);
+document.addEventListener("visibilitychange", () => void followChanges());
 
 // REPO is the one to open on, when the page's address names one; else the last one picked shows.
 export const mountPullRequestTab = async (

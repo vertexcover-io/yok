@@ -16,6 +16,7 @@ import { type Context, Hono } from "hono";
 import * as z from "zod";
 import type { Vars } from "./api.ts";
 import { GITHUB_ONLY } from "./github-only.ts";
+import { type ReadyRun, requireReadyRun } from "./overview.ts";
 import {
   isFolder,
   listStoredPullRequests,
@@ -25,7 +26,7 @@ import {
   runGit,
   type StoredPullRequest,
 } from "./pull-request-rows.ts";
-import { logEvent, type ReadyRun, requireReadyRun, type ViewerDeps } from "./viewer.ts";
+import { logEvent, type ViewerDeps } from "./viewer.ts";
 
 export type PullRequestDeps = ViewerDeps &
   Readonly<{

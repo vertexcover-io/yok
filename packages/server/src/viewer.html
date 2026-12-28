@@ -63,8 +63,41 @@ html { scroll-padding-top: var(--bar-h); }
 
 .overview-pane { display: flex; flex-direction: column; gap: 22px; }
 .overview-pane[hidden] { display: none; }
+.overview-pane h2 { margin: 0 0 8px; font-family: var(--ui); font-size: 15px; color: var(--muted); }
+.result-box[data-state="failed"] { border-left-color: var(--del); }
+.result-box[data-state="cancelled"] { border-left-color: var(--muted); }
+.result-box b { display: block; margin-bottom: 2px; font-weight: 500; }
+/* the step at hand and how the agent moves on it, over the step that ended last */
+.at-box { border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 2px; }
+.at-box[data-state="running"] { border-left-color: var(--info); }
+.at-now, .at-last { padding: 14px 18px; }
+.at-last { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 4px 16px; border-top: 1px solid var(--line); }
+.at-last[hidden] { display: none; }
+.at-now > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 16px; color: var(--muted); }
+.at-now b { font-size: 19px; font-weight: 500; color: var(--fg); overflow-wrap: anywhere; }
+.at-now .tally { margin-left: auto; }
+.at-now .active { color: var(--info); }
+.at-now .quiet { color: var(--warn); font-weight: 500; }
+.at-last > span { color: var(--muted); }
+.at-last b { margin-right: 14px; font-weight: 500; }
+.at-last p { margin: 3px 0 0; color: var(--muted); overflow-wrap: anywhere; white-space: pre-line; }
+/* one row for each repository of the run; a press on one opens its code */
+.repo-rows { border: 1px solid var(--line); border-radius: 2px; }
+.repo-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.2fr); align-items: center; gap: 6px 18px; padding: 13px 18px; }
+.repo-row + .repo-row { border-top: 1px solid var(--line); }
+.repo-row[data-repo] { cursor: pointer; }
+.repo-row[data-repo]:hover .repo-name { text-decoration: underline; text-underline-offset: 3px; }
+.repo-name { max-width: 100%; padding: 0; border: 0; background: none; color: var(--fg); font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.repo-row > div > small { display: block; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.repo-row small :is(.add, .rem) { margin-right: 8px; }
+.repo-pull { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 12px; color: var(--muted); }
+@container work (max-width: 560px) {
+  .repo-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .repo-row > :first-child { grid-column: 1 / -1; }
+  .at-last { grid-template-columns: minmax(0, 1fr); }
+}
 .prompt-box { display: flex; flex-direction: column; gap: 6px; }
-.prompt-box h2 { font-family: var(--ui); font-size: 15px; color: var(--muted); }
+.prompt-box h2 { margin: 0; }
 .prompt-box .text-button { margin-top: 0; }
 .run-facts { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 16px; margin: 0; }
 .run-facts > div { display: contents; }
@@ -795,7 +828,18 @@ button.folder:hover { color: var(--fg); }
       </div>
 
       <section class="overview-pane" id="overviewPane" aria-label="Overview">
-        <section class="now-box" id="resultBox" aria-label="What the run came to" hidden><p id="resultText"></p></section>
+        <section id="atPart" hidden>
+          <h2 id="atTitle"></h2>
+          <div class="at-box" id="atBox"><div class="at-now" id="atNow"></div><div class="at-last" id="atLast"></div></div>
+        </section>
+        <section id="resultPart" hidden>
+          <h2>Result</h2>
+          <div class="now-box result-box" id="resultBox"></div>
+        </section>
+        <section id="changesPart" hidden>
+          <h2 id="changesTitle"></h2>
+          <div class="repo-rows" id="repoRows"></div>
+        </section>
         <div class="prompt-box" id="promptBox" hidden>
           <h2>Prompt</h2>
           <p class="run-prompt" id="runPrompt"></p>
@@ -897,8 +941,8 @@ button.folder:hover { color: var(--fg); }
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun,
-  countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeSource, fetchSignedIn, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatRunAddress, formatStart, humanizeStep, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameStarter, nameStep, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  countDone, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
+  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
@@ -3362,6 +3406,7 @@ async function readPullStates() {
   }));
   readingPulls = false;
   renderHeadline();
+  renderRepos();
 }
 setInterval(() => {
   if (document.visibilityState === "visible") void readPullStates();
@@ -3382,7 +3427,7 @@ function renderFacts() {
     ["Started", formatFullMoment(new Date(run.startedAt))],
     ...(starter === "" ? [] : [["Started by", starter]]),
     ["Asks questions", run.policies.values.interaction ? "Yes" : "No"],
-    ["Elapsed", describeElapsed(run, Date.now()) ?? "Not available"],
+    ...(describeElapsed(run, Date.now()) === null ? [["Elapsed", "Not available"]] : []),
     ...(sessions === null ? [] : [["Cost", cost === null ? "Not available" : `$${cost.toFixed(2)}`]]),
     ["Run id", runIdBtn],
   ];
@@ -3411,8 +3456,6 @@ function renderNow() {
   if (run === null) return;
   const { blocker } = run;
   const isNeed = classifyRun(run) === "needs" && blocker !== null;
-  $("#resultBox").hidden = run.status !== "completed" || run.result === null;
-  $("#resultText").textContent = run.result ?? "";
   $("#nowBox").hidden = !isNeed;
   const isApproval = isNeed && blocker.reason === "approval";
   $("#nowBtn").hidden = !(isApproval || (isNeed && agentLive));
@@ -3435,6 +3478,153 @@ $("#nowBtn").addEventListener("click", () => {
   const { reason, details } = run?.blocker ?? {};
   step(() => (reason === "approval" ? openArtifact(details.file) : openTerminal()));
 });
+
+/* ---------- the Overview: where the run is, and what it changed ---------- */
+
+// how much each repository changed, once the stream has sent it
+let changes = null;
+
+// How long since the agent last did something, or null when that says nothing: no log to read it
+// from, or an agent that waits or is gone.
+const readQuiet = () => {
+  if (classifyRun(run) !== "running" || sessions === null) return null;
+  const times = sessions.flatMap(({ lastMessageAt }) => (lastMessageAt == null ? [] : [Date.parse(lastMessageAt)]));
+  return times.length === 0 ? null : describeQuiet(Date.now() - Math.max(...times));
+};
+
+const listNow = () => {
+  const running = findRunningSteps(steps);
+  if (running.length === 0) {
+    return [box("", el("b", "", run.status === "starting" ? describeActivity(run, Date.now()) : describePosition(run)))];
+  }
+  return running.map((placed) => {
+    const since = run.status === "gone" ? null : placed.step.startedAt;
+    const time = since === null ? [] : [el("span", "", `for ${formatElapsed(Date.now() - Date.parse(since))}`)];
+    return box("", el("b", "", nameInRound(placed)), ...time);
+  });
+};
+
+const listLast = (last) => {
+  const { step } = last;
+  const isFailed = step.status === "failed";
+  const said = isFailed ? step.reason : step.summary;
+  return [
+    el("span", "", "Just finished"),
+    box("", el("b", "", nameInRound(last)), ...(isFailed ? [statusMark("failed", "Failed")] : []), ...(said === null ? [] : [el("p", "", said)])),
+  ];
+};
+
+const isGoing = () => STOPPABLE_STATUSES.has(run.status);
+
+function renderAt() {
+  $("#atPart").hidden = !isGoing();
+  if (!isGoing()) return;
+  $("#atTitle").textContent = run.status === "gone" ? "Stopped at" : "Now";
+  $("#atBox").dataset.state = classifyRun(run);
+  const quiet = readQuiet();
+  const done = countDone(steps, run.steps.stoppedAt);
+  const about = [
+    ...(quiet === null ? [] : [el("span", quiet.isQuiet ? "quiet" : "active", quiet.text)]),
+    ...(steps.length === 0 ? [] : [el("span", "tally", `${done} of ${plural(steps.length, "step")} done`)]),
+  ];
+  replaceIfChanged($("#atNow"), [...listNow(), ...(about.length === 0 ? [] : [box("", ...about)])]);
+  const last = findLastFinished(steps);
+  $("#atLast").hidden = last === null;
+  replaceIfChanged($("#atLast"), last === null ? [] : listLast(last));
+}
+
+// What came of a run that is over, or why it stopped; the head already says that it did and where.
+const describeOutcome = () => {
+  if (run.status === "completed") return run.result === null ? null : { at: null, reason: run.result };
+  return run.status === "failed" || run.status === "cancelled" ? describeStop(run, steps) : null;
+};
+
+function renderResult() {
+  const outcome = describeOutcome();
+  $("#resultPart").hidden = outcome === null;
+  if (outcome === null) return;
+  $("#resultBox").dataset.state = classifyRun(run);
+  const said = el("p");
+  said.append(...(outcome.at === null ? [] : [el("b", "", outcome.at)]), outcome.reason);
+  replaceIfChanged($("#resultBox"), [said]);
+}
+
+const countLines = (sign, count) => `${sign}${count.toLocaleString("en-US")}`;
+
+const describeCounts = ({ gone, unread, counts }) => {
+  if (counts === null) {
+    if (unread) return [el("small", "rem", "Could not be read")];
+    return gone ? [el("small", "", "Its worktree is gone")] : [];
+  }
+  const { files, additions, deletions } = counts;
+  if (files === 0) return [el("small", "", isGoing() ? "No changes yet" : "No changes")];
+  const lines = el("small");
+  lines.append(el("span", "add", countLines("+", additions)), el("span", "rem", countLines("−", deletions)));
+  return [el("small", "", `${files.toLocaleString("en-US")} ${files === 1 ? "file" : "files"}`), lines];
+};
+
+const describePull = (pull) => {
+  if (pull === undefined) return [isGoing() ? "No pull request yet" : "No pull request"];
+  const link = el("a", "link", `#${pull.number} ↗`);
+  Object.assign(link, { href: pull.url, target: "_blank", rel: "noreferrer" });
+  link.setAttribute("aria-label", `Pull request ${pull.repo} #${pull.number}`);
+  const known = pullStates.get(pull.url);
+  if (known === undefined) return [link];
+  const { state, text } = describePullRequest(known);
+  return [link, statusMark(state, text)];
+};
+
+const repoRow = (item, pull) => {
+  const name = el("button", "repo-name", item.repo);
+  name.type = "button";
+  const row = box("repo-row", box("", name, el("small", "", `${item.branch} into ${item.base}`)), box("", ...describeCounts(item)), box("repo-pull", ...describePull(pull)));
+  row.dataset.repo = item.repo;
+  return row;
+};
+
+// A pull request the run was given, in a repository it has no copy of.
+const linkRow = (pull) => box("repo-row", box("", el("span", "repo-name", pull.repo.split("/").at(-1))), el("div"), box("repo-pull", ...describePull(pull)));
+
+function renderRepos() {
+  if (run === null || changes === null) return;
+  const { repos } = changes;
+  const pullOf = (item) => run.pullRequests.find((link) => isLinkFor(link, item));
+  const loose = run.pullRequests.filter((link) => !repos.some((item) => isLinkFor(link, item)));
+  const rows = [...repos.map((item) => repoRow(item, pullOf(item))), ...loose.map(linkRow)];
+  $("#changesPart").hidden = rows.length === 0;
+  $("#changesTitle").textContent = isGoing() ? "Changed so far" : "Changes";
+  const host = $("#repoRows");
+  const focused = host.contains(document.activeElement) ? document.activeElement.closest("[data-repo]")?.dataset.repo : undefined;
+  replaceIfChanged(host, rows);
+  if (focused !== undefined && !host.contains(document.activeElement)) {
+    host.querySelector(`[data-repo="${CSS.escape(focused)}"] .repo-name`)?.focus({ preventScroll: true });
+  }
+}
+
+$("#repoRows").addEventListener("click", (event) => {
+  const { repo } = event.target.closest("[data-repo]")?.dataset ?? {};
+  if (repo === undefined || event.target.closest("a") !== null) return;
+  step(async () => {
+    await openPullRequest(repo);
+    await prModule?.showCodePlace({ repo, tab: "code", path: null }, false);
+  });
+});
+
+function renderOverview() {
+  if (run === null) return;
+  renderAt();
+  renderResult();
+  renderRepos();
+}
+
+setInterval(() => {
+  if (run !== null && viewName() === "overview") renderAt();
+}, 1000);
+
+function applyChanges(body) {
+  changes = body;
+  renderRepos();
+}
 
 function syncPromptButton() {
   const prompt = $("#runPrompt");
@@ -3462,6 +3652,7 @@ function applySummary(body) {
   renderTab();
   renderAbout();
   renderNow();
+  renderOverview();
   renderRunActions();
   renderHeadline();
   if (run.pullRequests.some(({ url }) => !pullStates.has(url))) void readPullStates();
@@ -3479,6 +3670,7 @@ function applySteps(body) {
   steps = body.steps;
   if (steps.length > 0) renderTally();
   renderActivity();
+  renderOverview();
 }
 
 function applyActivity(body) {
@@ -3494,6 +3686,7 @@ function applySessions(body) {
   $("#sessionCount").textContent = rows === 0 ? "" : String(rows);
   $("#termSession").textContent = sessions.length === 0 ? "" : `Session ${sessions.length} · ${capitalized(sessions.at(-1).agent)}`;
   renderFacts();
+  renderOverview();
 }
 
 /* ---------- sessions ---------- */
@@ -4424,16 +4617,12 @@ function applySessions(body) {
 let pullRequestTab = null;
 
 // The tab shows once the run has code of its own: a pull request, or a worktree with its changes.
-// Until then each step change asks again.
+// Until then each change of its steps or its code asks again.
 async function findCode() {
   if (!$("#tabPr").hidden) return;
-  const read = async (what) => {
-    const res = await fetchSignedIn(`/runs/${runId}/${what}`).catch(() => null);
-    return res?.ok ? res.json() : {};
-  };
-  const { pullRequests = [] } = await read("pull-requests");
-  const { repos = [] } = pullRequests.length > 0 ? {} : await read("changes");
-  if (pullRequests.length + repos.length === 0) return;
+  const res = await fetchSignedIn(`/runs/${runId}/pull-requests`).catch(() => null);
+  const { pullRequests = [] } = res?.ok ? await res.json() : {};
+  if (pullRequests.length + (changes?.repos.length ?? 0) === 0) return;
   $("#tabPr").hidden = false;
   if (asked?.view === "pr" && viewName() === "overview") return openCode();
   if (pullRequests.length === 0) return;
@@ -4463,6 +4652,7 @@ function loadPrModule() {
       loaded.setAgentRefusal(askRefusal);
       loaded.showAgentComments({ comments, you, people });
       loaded.setPullRequestLinks(run?.pullRequests ?? []);
+      void loaded.followChanges(changes?.etag);
       return loaded;
     })
     .catch((error) => {
@@ -4476,6 +4666,7 @@ function loadPrModule() {
 // on it, else the one the reader last had open.
 function openPullRequest(repo = null) {
   showView("pr");
+  void prModule?.followChanges();
   pullRequestTab ??= loadPrModule()
     .then((loaded) => loaded.mountPullRequestTab($("#prPane"), runId, repo))
     .catch(() => {
@@ -4596,6 +4787,11 @@ function connect() {
     void prModule?.checkPullRequests();
   });
   source.addEventListener("activity", (e) => applyActivity(JSON.parse(e.data)));
+  source.addEventListener("changes", (e) => {
+    applyChanges(JSON.parse(e.data));
+    void findCode();
+    void prModule?.followChanges(changes.etag);
+  });
   source.addEventListener("summary", (e) => applySummary(JSON.parse(e.data)));
   // the Sessions tab keeps its own state, so its summaries reach it as an event on its pane
   source.addEventListener("sessions", (e) => {

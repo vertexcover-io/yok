@@ -13,10 +13,21 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IStorage, WorkflowRun } from "@yok/sdk";
-import { noopLogger } from "@yok/sdk";
-import { memoryStorage } from "@yok/sdk/internal";
-import { git, gitOrigin, seedPullRequestRun, writeTree } from "./fake-host.ts";
-import { changesRoutes, type RepoChanges } from "./worktree-changes.ts";
+import { execWithTimeout, noopLogger } from "@yok/sdk";
+import { appendRunEvent, memorySessionStore, memoryStorage } from "@yok/sdk/internal";
+import { Hono } from "hono";
+import {
+  claudeOver,
+  fakeHost,
+  git,
+  gitOrigin,
+  type SseEvent,
+  seedPullRequestRun,
+  sseReader,
+  writeTree,
+} from "./fake-host.ts";
+import { viewerRoutes } from "./viewer.ts";
+import { type ChangesSummary, changesRoutes, type RepoChanges } from "./worktree-changes.ts";
 
 const tempDir = (prefix: string): string =>
   realpathSync(mkdtempSync(join(tmpdir(), `yok-${prefix}-`)));
@@ -281,5 +292,231 @@ describe("GET /runs/:id/changes", () => {
     const third = await app.request("/runs/r-1/changes", { headers });
     expect((await readRepos(third))[0]?.files).toHaveLength(1);
     rmSync(worktree, { recursive: true, force: true });
+  });
+});
+
+describe("the changes event of a run's stream", () => {
+  const EVERY_MS = 400;
+
+  // NAME's worktree with one file whose every read by git adds a line to a log and takes SLOW seconds.
+  const watchedWorktree = (name: string, slow = 0) => {
+    const { clone, worktree } = checkoutWithWorktree(name);
+    const marker = join(tempDir("reads"), "log");
+    writeFileSync(marker, "");
+    git(clone, "config", "filter.seen.clean", `echo read >> ${marker}; sleep ${slow}; cat`);
+    writeTree(worktree, { ".gitattributes": "*.seen filter=seen\n", "a.seen": "one\n" });
+    return { clone, worktree, reads: () => readFileSync(marker, "utf8").split("\n").length - 1 };
+  };
+
+  const openRun = async (
+    repositories: Readonly<Record<string, string>>,
+    pulls: readonly (readonly [string, string])[] = [],
+  ) => {
+    const storage: IStorage = memoryStorage();
+    const run = runRecord("r-1", tempDir("run"));
+    await seedPullRequestRun(storage, run, repositories, pulls);
+    const { host } = fakeHost("");
+    const deps = {
+      storage,
+      sessions: memorySessionStore(),
+      gitExec: execWithTimeout(60_000),
+      log: noopLogger,
+      providerFor: () => claudeOver(host),
+      host,
+      home: tempDir("home"),
+      gated: false,
+      now: () => new Date(),
+      stopping: new AbortController().signal,
+      openInEditor: () => ({ ok: true, value: null }) as const,
+      pollMs: 50,
+      changesEveryMs: EVERY_MS,
+    };
+    const app = new Hono().route("/", viewerRoutes(deps)).route("/", changesRoutes(deps));
+    const openPage = async () => sseReader(await app.request("/runs/r-1/stream"));
+    const emit = async (event: Parameters<typeof appendRunEvent>[2]): Promise<void> => {
+      const added = await appendRunEvent(storage, { ...run, name: "r-1" }, event);
+      if (!added.ok) throw new Error(added.error);
+    };
+    return { app, storage, openPage, emit };
+  };
+
+  type ChangesEvent = SseEvent & Readonly<{ data: ChangesSummary }>;
+  const isChanges = (event: SseEvent): event is ChangesEvent => event.event === "changes";
+  const changesOf = (sse: ReturnType<typeof sseReader>): readonly ChangesSummary[] =>
+    sse.seen.filter(isChanges).map(({ data }) => data);
+  const waitUntil = async (check: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(25);
+    expect(check()).toBe(true);
+  };
+
+  test("a stream gets each repo's counts with the route's ETag and never the patch, once until a file changes", async () => {
+    const { worktree } = checkoutWithWorktree("alpha");
+    writeTree(worktree, { "src/edited.ts": "export const b = 9;\n", "new.md": "one\ntwo\n" });
+    const removed = checkoutWithWorktree("removed");
+    git(removed.clone, "worktree", "remove", removed.worktree);
+    const { app, openPage } = await openRun({ alpha: worktree, beta: removed.worktree });
+    const sse = await openPage();
+    try {
+      await sse.waitFor(isChanges);
+      const about = { remote: null, branch: "feat", base: "main", unread: false };
+      const counts = { files: 2, additions: 3, deletions: 1 };
+      const etag = (await app.request("/runs/r-1/changes")).headers.get("etag") ?? "";
+      expect(changesOf(sse)).toEqual([
+        {
+          etag,
+          repos: [
+            { ...about, repo: "alpha", gone: false, counts },
+            { ...about, repo: "beta", gone: true, counts: null },
+          ],
+        },
+      ]);
+
+      await Bun.sleep(3 * EVERY_MS);
+      expect(changesOf(sse)).toHaveLength(1);
+      writeTree(worktree, { "new.md": "one\ntwo\nthree\n" });
+      await waitUntil(() => changesOf(sse).length === 2);
+      expect(changesOf(sse)[1]?.repos[0]?.counts).toEqual({ ...counts, additions: 4 });
+    } finally {
+      await sse.close();
+    }
+  });
+
+  test("two pages share one reading, no page means no reading, and a page that opens later reads anew", async () => {
+    const { worktree, reads } = watchedWorktree("shared");
+    const { app, openPage } = await openRun({ alpha: worktree });
+    await app.request("/runs/r-1/changes");
+    const once = reads();
+    expect(once).toBeGreaterThan(0);
+    await Bun.sleep(2 * EVERY_MS);
+    expect(reads()).toBe(once);
+
+    const pages = [await openPage(), await openPage()];
+    for (const sse of pages) await sse.waitFor(isChanges);
+    expect(reads()).toBe(2 * once);
+    // the Code tab takes the reading the pages share
+    await app.request("/runs/r-1/changes");
+    expect(reads()).toBe(2 * once);
+
+    for (const sse of pages) await sse.close();
+    await Bun.sleep(EVERY_MS);
+    const left = reads();
+    await Bun.sleep(3 * EVERY_MS);
+    expect(reads()).toBe(left);
+
+    writeTree(worktree, { "b.md": "later\n" });
+    const later = await openPage();
+    await later.waitFor(isChanges);
+    expect(changesOf(later)[0]?.repos[0]?.counts?.files).toBe(3);
+    await later.close();
+  });
+
+  test("the changes are read once more as the run ends, then never again, and a run opened after its end is read once", async () => {
+    const { worktree, reads } = watchedWorktree("ends");
+    const { app, openPage, emit } = await openRun({ alpha: worktree });
+    await app.request("/runs/r-1/changes");
+    const once = reads();
+    const sse = await openPage();
+    await sse.waitFor(isChanges);
+    writeTree(worktree, { "last.md": "the last edit\n" });
+    await emit({ type: "workflow.completed", source: "workflow", payload: {} });
+    await waitUntil(() => changesOf(sse).at(-1)?.repos[0]?.counts?.files === 3);
+    await Bun.sleep(EVERY_MS);
+    const ended = reads();
+    await Bun.sleep(3 * EVERY_MS);
+    expect(reads()).toBe(ended);
+    await sse.close();
+    await Bun.sleep(EVERY_MS);
+
+    const later = await openPage();
+    await later.waitFor(isChanges);
+    await Bun.sleep(3 * EVERY_MS);
+    expect(reads()).toBe(ended + once);
+    await later.close();
+  });
+
+  test("a git that takes seconds delays no other event, and no second reading starts beside it", async () => {
+    const { worktree, reads } = watchedWorktree("slow", 2);
+    const { storage, openPage } = await openRun({ alpha: worktree });
+    const sse = await openPage();
+    try {
+      await waitUntil(() => reads() > 0);
+      const note = { artifactId: null, audience: "team", kind: "global", text: "Hi" } as const;
+      await storage.comments.add("r-1", [note], { runState: "running" });
+      await sse.waitFor(
+        ({ event, data }) => event === "comments" && JSON.stringify(data).includes("Hi"),
+      );
+      expect(changesOf(sse)).toEqual([]);
+      const begun = reads();
+      await Bun.sleep(2 * EVERY_MS);
+      expect(reads()).toBe(begun);
+      await sse.waitFor(isChanges, 15_000);
+    } finally {
+      await sse.close();
+    }
+  }, 30_000);
+
+  test("a request that asks for no kept copy reads git again, even while an older reading is under way", async () => {
+    const { worktree, reads } = watchedWorktree("refresh", 0.5);
+    const { app, openPage, emit } = await openRun({ alpha: worktree });
+    await emit({ type: "workflow.completed", source: "workflow", payload: {} });
+    const anew = async () => {
+      const headers = { "cache-control": "no-cache" };
+      const [changes] = await readRepos(await app.request("/runs/r-1/changes", { headers }));
+      return changes?.files.map(({ path }) => path);
+    };
+    const sse = await openPage();
+    try {
+      await waitUntil(() => reads() > 0);
+      writeTree(worktree, { "late.md": "x\n" });
+      expect(await anew()).toContain("late.md");
+      writeTree(worktree, { "later.md": "x\n" });
+      const [kept] = await readRepos(await app.request("/runs/r-1/changes"));
+      expect(kept?.files.map(({ path }) => path)).not.toContain("later.md");
+      expect(await anew()).toContain("later.md");
+      // the open page hears of it too
+      await waitUntil(() => changesOf(sse).at(-1)?.repos[0]?.counts?.files === 4);
+    } finally {
+      await sse.close();
+    }
+  }, 30_000);
+
+  test("a repo with a pull request counts what the pull request holds once its commits are stored, and a run in the project's own folder shows nothing but its pull request", async () => {
+    const { clone, worktree } = checkoutWithWorktree("pulled");
+    writeTree(worktree, { "src/edited.ts": "export const b = 9;\n" });
+    git(worktree, "commit", "-qam", "work");
+    const [mergeBase, head] = ["HEAD~1", "HEAD"].map((at) => git(worktree, "rev-parse", at));
+    writeTree(worktree, { "not-pushed.md": "x\n" });
+    const own = checkoutWithWorktree("own");
+    writeTree(own.clone, { "src/edited.ts": "a person's private work\n" });
+    const { storage, openPage, emit } = await openRun({ alpha: worktree, own: own.clone }, [
+      ["alpha", "https://github.com/o/alpha/pull/1"],
+      ["own", "https://github.com/o/own/pull/2"],
+    ]);
+    expect(existsSync(clone)).toBe(true);
+    const sse = await openPage();
+    try {
+      await sse.waitFor(isChanges);
+      const countsNow = () =>
+        changesOf(sse)
+          .at(-1)
+          ?.repos.map(({ repo, counts }) => [repo, counts]);
+      const inWorktree = { files: 2, additions: 2, deletions: 1 };
+      expect(countsNow()).toEqual([
+        ["alpha", inWorktree],
+        ["own", null],
+      ]);
+
+      const [row] = (await storage.artifacts.list("r-1")).filter(({ name }) => name === "alpha");
+      const metadata = { mergeBase: mergeBase ?? "", head: head ?? "" };
+      const payload = { artifactId: row?.id ?? "", metadata };
+      await emit({ type: "artifact.updated", source: "viewer", payload });
+      await waitUntil(() => changesOf(sse).length === 2);
+      expect(countsNow()).toEqual([
+        ["alpha", { files: 1, additions: 1, deletions: 1 }],
+        ["own", null],
+      ]);
+    } finally {
+      await sse.close();
+    }
   });
 });

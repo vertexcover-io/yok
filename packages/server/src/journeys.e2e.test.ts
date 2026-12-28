@@ -1544,6 +1544,10 @@ describe("a run's page", () => {
     const host: IPullRequests = {
       ...fakePullRequests([]),
       view: async (url) => ({ ok: true, value: view(url) }),
+      status: async (url) => {
+        const { state, draft } = view(url);
+        return { ok: true, value: { state, draft, merge: "ready", checks: [] } };
+      },
       discussion: async (url) => ({ ok: true, value: discuss(url) }),
       checks: async (url) => ({
         ok: true,
@@ -1624,9 +1628,11 @@ describe("a run's page", () => {
       await runPage.open(app.origin, run.id);
       await runPage.openTab("Code");
       await codeTab.self().getByText(why).waitFor();
-      // the changes are read again every 3 seconds, which redraws the strip
-      await page.waitForResponse("**/changes");
-      await page.waitForResponse("**/changes");
+      // newer changes are read as they come, which redraws the strip
+      const read = page.waitForResponse("**/changes");
+      writeTree(api.path, { "src/a.ts": "export const a = 3;\n" });
+      await read;
+      await codeTab.self().getByText(why).waitFor();
       expect(await codeTab.self().textContent()).not.toContain("No pull request yet");
     },
     JOURNEY_MS,
@@ -1771,9 +1777,11 @@ describe("a run's page", () => {
 
       const reads = "**/runs/r-gift-cards/changes";
       await page.route(reads, (route) => route.abort());
+      writeTree(api.path, { "src/b.ts": "export const b = 4;\n" });
       await codeTab.strip().filter({ hasText: "The code could not be read again" }).waitFor();
       expect(await codeTab.scrollTop()).toBe(place);
       await page.unroute(reads);
+      writeTree(api.path, { "src/b.ts": "export const b = 3;\n" });
       await codeTab.strip().filter({ hasNotText: "could not be read" }).waitFor();
 
       writeTree(web.path, { "src/a.ts": "export const a = 2;\n" });
@@ -1877,6 +1885,154 @@ describe("a run's page", () => {
       expect(await cards()).toBe(2);
     },
     JOURNEY_MS,
+  );
+
+  const REVIEWS = [
+    "name: task",
+    "nodes:",
+    '  - { id: planning, type: exec, runtime: sh, script: "true", input: {} }',
+    "  - { id: compact-after-planning, type: context, action: compact }",
+    "  - id: review-loop",
+    "    type: loop",
+    '    until: "{{ false }}"',
+    "    maxIterations: 3",
+    "    nodes:",
+    '      - { id: code-review, type: exec, runtime: sh, script: "true", input: {} }',
+    '      - { id: fix, type: exec, runtime: sh, script: "true", input: {} }',
+    '  - { id: commit, type: exec, runtime: sh, script: "true", input: {} }',
+    "",
+  ].join("\n");
+
+  test(
+    "the Overview follows a run: the step at hand with its loop's round, an agent gone quiet, the step that ended last, and what each repo changed before and after its pull request; a repo leads to its code and Back returns; the code is read only when it changed; and the end brings the result",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const cwd = await addTestProject(app, "shop");
+      const [api, web] = [addWorktree("checkout-api"), addWorktree("checkout-web")];
+      const run = await addTestRun(app, {
+        name: "gift-cards",
+        project: "shop",
+        cwd,
+        live: true,
+        state: {
+          workspace: {
+            type: "multi",
+            path: runDirOf(cwd, "gift-cards"),
+            repositories: { "checkout-api": api, "checkout-web": web },
+          },
+        },
+        files: { "workflow.yaml": REVIEWS },
+      });
+      const emit = async (
+        type: string,
+        nodeId?: string,
+        payload: Record<string, JsonValue> = {},
+      ) => {
+        const node = nodeId === undefined ? {} : { nodeId, nodeRunId: `n-${nodeId}` };
+        const named = { id: run.id, cwd, name: "gift-cards" };
+        const event = { source: "workflow", type: `workflow.${type}`, ...node, payload };
+        const added = await appendRunEvent(app.storage, named, event);
+        if (!added.ok) throw new Error(added.error);
+      };
+      const finish = async (id: string, about: Record<string, JsonValue>, summary?: string) => {
+        await emit("node.started", id, about);
+        const said = summary === undefined ? {} : { summary };
+        await emit("node.completed", id, { ...about, attempts: 1, ...said });
+      };
+      const inLoop = { nodeType: "exec", parents: ["review-loop"] };
+      const has = (at: ReturnType<typeof runPage.atWork>, words: string | RegExp) =>
+        at.filter({ hasText: words }).waitFor();
+
+      await page.clock.install();
+      await runPage.open(app.origin, run.id);
+      await runPage.atWork().waitFor();
+      expect(await runPage.justFinished().isVisible()).toBe(false);
+      expect(await runPage.active().count()).toBe(0);
+      await has(runPage.repo("checkout-api"), "No changes yet");
+
+      await finish("planning", { nodeType: "exec" }, "Cards are kept per person.\nTwo new tables.");
+      await finish("compact-after-planning", { nodeType: "context" });
+      await has(runPage.justFinished(), "Planning");
+      expect(await runPage.justFinished().innerText()).toContain("person.\nTwo new tables.");
+      await emit("node.started", "review-loop", { nodeType: "loop" });
+      await finish("code-review", inLoop);
+      await finish("fix", inLoop, "All 7 problems are fixed.");
+      await emit("node.iterated", "review-loop", { nodeType: "loop", iteration: 2, output: {} });
+      await emit("node.started", "code-review", inLoop);
+      await has(runPage.atWork(), "Code review, round 2");
+      await has(runPage.atWork(), "2 of 4 steps");
+      await has(runPage.justFinished(), /Fix, round 1.*All 7 problems/s);
+
+      await addTestSession(app, "gift-cards", 1, [["agent", "Reviewing."]], { began: 0 });
+      await runPage.active().waitFor();
+      // only the page's own clock moves on
+      await page.clock.fastForward("12:00");
+      await runPage.quiet().waitFor();
+      expect(await runPage.active().count()).toBe(0);
+
+      const reads: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().endsWith("/changes")) reads.push(request.url());
+      });
+      writeTree(api.path, { "src/a.ts": "export const a = 2;\n", "src/c.ts": "one\ntwo\n" });
+      writeTree(web.path, { "src/b.ts": "export const b = 2;\n" });
+      await has(runPage.repo("checkout-api"), /2 files.*\+3.*−1/s);
+      await has(runPage.repo("checkout-web"), /1 file.*\+1.*−1/s);
+      expect(reads).toEqual([]);
+      await runPage.openRepo("checkout-web");
+      await codeTab.line("src/b.ts", "b = 2").waitFor();
+      await standsAt("Code checkout-web code");
+      await runPage.back();
+      await standsAt("Overview");
+      await runPage.openRepo("checkout-api");
+      await codeTab.line("src/a.ts", "a = 2").waitFor();
+      const before = reads.length;
+      await page.waitForTimeout(1500);
+      expect(reads.length).toBe(before);
+      writeTree(api.path, { "src/a.ts": "export const a = 3;\n" });
+      await codeTab.line("src/a.ts", "a = 3").waitFor();
+      await runPage.back();
+      await standsAt("Overview");
+      // read again once it is on screen, and not before
+      const unseen = reads.length;
+      writeTree(web.path, { "src/b.ts": "export const b = 3;\nexport const c = 3;\n" });
+      await has(runPage.repo("checkout-web"), "+2");
+      expect(reads.length).toBe(unseen);
+      await runPage.openRepo("checkout-web");
+      await codeTab.line("src/b.ts", "b = 3").waitFor();
+      await runPage.back();
+
+      git(api.path, "commit", "-qam", "Work");
+      git(api.path, "push", "-q", "origin", "cards");
+      github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, ["checkout-api", API_URL]);
+      const link = runPage.repo("checkout-api").getByRole("link");
+      await link.waitFor();
+      expect(await link.getAttribute("href")).toBe(API_URL);
+      expect(await runPage.repo("checkout-web").getByRole("link").count()).toBe(0);
+
+      await emit("node.completed", "code-review", { ...inLoop, attempts: 1 });
+      await emit("node.completed", "review-loop", { nodeType: "loop", attempts: 1 });
+      await finish("commit", { nodeType: "exec" }, "Gift cards work.");
+      await emit("completed");
+      await has(runPage.result(), "Gift cards work.");
+      expect(await runPage.atWork().isVisible()).toBe(false);
+      // the pull request holds the one file that was committed
+      await runPage.reload();
+      await has(runPage.repo("checkout-api"), /1 file.*\+1.*−1/s);
+      await runPage.repo("checkout-api").locator(".mark").waitFor();
+
+      // nothing reads a finished run's code by itself, and Refresh does
+      await runPage.openRepo("checkout-web");
+      await codeTab.line("src/b.ts", "b = 3").waitFor();
+      writeTree(web.path, { "src/b.ts": "export const b = 4;\n" });
+      await page.waitForTimeout(1500);
+      expect(await codeTab.line("src/b.ts", "b = 4").count()).toBe(0);
+      await codeTab.refresh();
+      await codeTab.line("src/b.ts", "b = 4").waitFor();
+    },
+    2 * JOURNEY_MS,
   );
 
   const paragraphs = (words: string, count: number): string[] =>

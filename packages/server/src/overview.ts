@@ -25,6 +25,7 @@ import {
   resolvePolicies,
   type User,
 } from "@yok/sdk/internal";
+import type { Context } from "hono";
 import * as z from "zod";
 import { isAgentAlive, readStateOrNull } from "./delivery.ts";
 
@@ -90,6 +91,30 @@ export type RunFiles = Readonly<{
   workflow: Workflow | null;
   hasRunDir: boolean;
 }>;
+
+export type ViewedRun =
+  | Readonly<{ kind: "missing" }>
+  | Readonly<{ kind: "starting"; run: WorkflowRun }>
+  | Readonly<{ kind: "ready"; run: WorkflowRun; runDir: string }>;
+
+export type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
+
+export const findViewedRun = async (storage: IStorage, runId: string): Promise<ViewedRun> => {
+  const run = await storage.runs.findRun(runId);
+  if (run === undefined) return { kind: "missing" };
+  if (run.name === null) return { kind: "starting", run };
+  return { kind: "ready", run, runDir: runDirOf(run.cwd, run.name) };
+};
+
+export const requireReadyRun = async (
+  c: Context,
+  deps: Readonly<{ storage: IStorage }>,
+): Promise<ReadyRun | Response> => {
+  const page = await findViewedRun(deps.storage, c.req.param("id") ?? "");
+  if (page.kind === "missing") return c.text("not found", 404);
+  if (page.kind === "starting") return c.text("run has no name yet", 409);
+  return page;
+};
 
 type NodeRuns = Readonly<Record<string, NodeRun>>;
 

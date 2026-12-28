@@ -69,16 +69,20 @@ import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
 import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
 import HOME_HTML from "./home.html" with { type: "text" };
 import {
+  findViewedRun,
   foldRounds,
   listRunSummaries,
   listSteps,
+  type ReadyRun,
   type RoundsByLoop,
   type RunFiles,
   readRunFiles,
+  requireReadyRun,
   type Step,
   summarizeRun,
   type UsersById,
   usersById,
+  type ViewedRun,
 } from "./overview.ts";
 import { renderPage } from "./page-frame.ts";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
@@ -86,6 +90,7 @@ import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
 import { publicOrigin } from "./protocol.ts";
 import RUNS_HTML from "./runs.html" with { type: "text" };
 import VIEWER_HTML from "./viewer.html" with { type: "text" };
+import { streamChanges } from "./worktree-changes.ts";
 
 // The document styles live in core, shared with the plan page; the viewer page carries a slot for them.
 const VIEWER_PAGE = (VIEWER_HTML as unknown as string).replace("/* {{DOC_STYLES}} */", DOC_STYLES);
@@ -117,6 +122,9 @@ export type ViewerDeps = Readonly<{
   stopping: AbortSignal;
   // How long the live streams wait between looks at a run, in ms; POLL_MS when left out.
   pollMs?: number;
+  // How long a run's changes count as read while a page is open on it, in ms; CHANGES_EVERY_MS
+  // (worktree-changes.ts) when left out.
+  changesEveryMs?: number;
 }>;
 export type FileType = "md" | "html" | "image" | "video" | "text" | "binary";
 export type ArtifactEntry = Readonly<{
@@ -134,11 +142,6 @@ export type ArtifactEntry = Readonly<{
   awaitingApproval: boolean;
   autoApproved: boolean;
 }>;
-export type ViewedRun =
-  | Readonly<{ kind: "missing" }>
-  | Readonly<{ kind: "starting"; run: WorkflowRun }>
-  | Readonly<{ kind: "ready"; run: WorkflowRun; runDir: string }>;
-
 const EXTENSIONS: Readonly<Record<Exclude<FileType, "binary">, readonly string[]>> = {
   md: [".md", ".markdown"],
   html: [".html", ".htm"],
@@ -336,13 +339,6 @@ export const listArtifacts = async (
     }));
 };
 
-export const findViewedRun = async (storage: IStorage, runId: string): Promise<ViewedRun> => {
-  const run = await storage.runs.findRun(runId);
-  if (run === undefined) return { kind: "missing" };
-  if (run.name === null) return { kind: "starting", run };
-  return { kind: "ready", run, runDir: runDirOf(run.cwd, run.name) };
-};
-
 // A page another site serves to this machine's browser can reach the port, directly or through
 // DNS rebinding; either way its Host or its Origin is not one of these.
 export const hostGuard =
@@ -371,8 +367,6 @@ const isFile = (path: string): Promise<boolean> =>
 
 const contentType = (path: string): string =>
   fileType(path) === "html" ? "text/html; charset=utf-8" : Bun.file(path).type;
-
-export type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 
 // a session entry's content when it is text, the only kind the Sessions tab renders as markdown
 const TextContentSchema = z.object({ type: z.literal("text"), value: z.string() });
@@ -529,16 +523,6 @@ const placeDrafts = async (
   const placed = await Promise.all(drafts.map((draft) => placeDraft(deps, page, draft)));
   const found = placed.filter((draft) => draft !== undefined);
   return found.length === drafts.length ? found : undefined;
-};
-
-export const requireReadyRun = async (
-  c: Context,
-  deps: Pick<ViewerDeps, "storage">,
-): Promise<ReadyRun | Response> => {
-  const page = await findViewedRun(deps.storage, c.req.param("id") ?? "");
-  if (page.kind === "missing") return notFound(c);
-  if (page.kind === "starting") return c.text("run has no name yet", 409);
-  return page;
 };
 
 const BatchSchema = z.strictObject({ comments: z.array(CommentDraftSchema).min(1).max(50) });
@@ -732,6 +716,7 @@ const streamRun = async (
   id: string,
   you: string | null,
 ): Promise<void> => {
+  void streamChanges(stream, deps, id);
   const sent = new Map<string, string>();
   // null until the first look at the folder: files already there on connect are not "changed".
   let stamps: ReadonlyMap<string, Stamp> | null = null;

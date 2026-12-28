@@ -606,6 +606,92 @@ export const listNextSteps = (steps: readonly Step[]): readonly Step[] =>
     return step.status === "running" ? listNextSteps(step.children) : [];
   });
 
+// A step, and the round of the innermost loop around it; null outside a loop.
+export type PlacedStep = Readonly<{ step: Step; round: number | null }>;
+
+export const nameInRound = ({ step, round }: PlacedStep): string =>
+  round === null ? humanizeStep(step.id) : `${humanizeStep(step.id)}, round ${round}`;
+
+// Every step going on now. A loop between two of its steps stands for itself.
+export const findRunningSteps = (
+  steps: readonly Step[],
+  round: number | null = null,
+): readonly PlacedStep[] =>
+  steps
+    .filter(({ status }) => status === "running")
+    .flatMap((step) => {
+      const at = step.iteration ?? round;
+      const inside = findRunningSteps(step.children, at);
+      return inside.length > 0 ? inside : [{ step, round: at }];
+    });
+
+const placeLeaves = (steps: readonly Step[], round: number | null = null): readonly PlacedStep[] =>
+  steps.flatMap((step) => {
+    const past = step.rounds.flatMap(({ number, steps: ended }) => placeLeaves(ended, number));
+    const inside = [...past, ...placeLeaves(step.children, step.iteration ?? round)];
+    return inside.length > 0 ? inside : [{ step, round }];
+  });
+
+const NO_WORK: ReadonlySet<string> = new Set(["context", "loop"]);
+
+// The step that ended last, in whichever round. A context step, such as a compact, is no work, and a
+// loop is told by the steps inside it.
+export const findLastFinished = (steps: readonly Step[]): PlacedStep | null =>
+  placeLeaves(steps)
+    .filter(({ step }) => !NO_WORK.has(step.type))
+    .filter(({ step }) => step.status === "completed" || step.status === "failed")
+    .toSorted((a, b) => (a.step.completedAt ?? "").localeCompare(b.step.completedAt ?? ""))
+    .at(-1) ?? null;
+
+const QUIET_MS = 10 * 60_000;
+
+// How long ago the agent last wrote a line. Within the first minute it moves on in tens of seconds.
+export const describeQuiet = (ms: number): Readonly<{ text: string; isQuiet: boolean }> => {
+  if (ms >= QUIET_MS) return { text: `Nothing for ${formatElapsed(ms)}`, isQuiet: true };
+  if (ms >= 60_000) return { text: `Active ${formatElapsed(ms)} ago`, isQuiet: false };
+  const seconds = Math.floor(ms / 10_000) * 10;
+  return { text: seconds <= 0 ? "Active just now" : `Active ${seconds} sec ago`, isQuiet: false };
+};
+
+const findStep = (steps: readonly Step[], path: string): Step | null =>
+  steps.reduce<Step | null>(
+    (found, step) => found ?? (step.path === path ? step : findStep(step.children, path)),
+    null,
+  );
+
+// The engine's own words for a loop out of rounds, as stored on every run that ended so.
+const OUT_OF_ROUNDS = /^\S+ ran (\d+) times and until never held$/;
+
+const describeReason = (step: Step): string | null => {
+  const rounds = step.reason?.match(OUT_OF_ROUNDS)?.[1];
+  if (rounds === undefined) return step.reason;
+  const limit = `${humanizeStep(step.id)} used up its ${rounds} ${rounds === "1" ? "round" : "rounds"}.`;
+  const said = step.children.findLast(({ summary }) => summary !== null)?.summary ?? null;
+  return said === null ? limit : `${limit} ${said}`;
+};
+
+// The stopped step's own words, else those of the loop or group around it.
+const describeStopReason = (steps: readonly Step[], path: string): string | null => {
+  const parts = path.split(".");
+  return parts
+    .map((_, i) => findStep(steps, parts.slice(0, parts.length - i).join(".")))
+    .reduce<string | null>(
+      (found, step) => found ?? (step === null ? null : describeReason(step)),
+      null,
+    );
+};
+
+// Why a run stopped, with the step inside a loop it stopped at: the run's own line names the loop.
+export const describeStop = (
+  { current, round, result }: Pick<RunSummary, "current" | "round" | "result">,
+  steps: readonly Step[],
+): Readonly<{ at: string | null; reason: string }> | null => {
+  const reason = (current === null ? null : describeStopReason(steps, current)) ?? result;
+  if (reason === null) return null;
+  const isInside = current !== null && humanizeStep(current) !== nameStep(current, round);
+  return { at: isInside ? `${humanizeStep(current)}, round ${round}` : null, reason };
+};
+
 export type StepEnd = Readonly<{ at: string; text: string; failed: boolean }>;
 
 // A loop is told by the steps inside it.

@@ -59,7 +59,7 @@ Below that are its tabs:
 
 | Tab | What it shows |
 |---|---|
-| **Overview** | what came of the run, its prompt, who started it, how long it took and what it cost |
+| **Overview** | the step the run is on, how long ago the agent last did something, the step that ended last, and what each repository changed. Press a repository to see its code. Once the run is over, it shows what came of it, or why it stopped. Below are its prompt, who started it and what it cost. |
 | **Activity** | the run's story, live. Each step is a box with its time and summary, and a loop has one for each round. Press a box to see what happened in it: questions and answers, comments, model changes, usage limits, and work yok sent back. The steps still to come stand at the end. |
 | **Terminal** | the agent's own screen, while its session is open |
 | **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md). The main ones are on top; **Internal files** holds the rest, by step. **1 open** marks a file with a comment that waits for an answer. |
@@ -70,7 +70,7 @@ The agent's panel stands beside every tab: your comments and its answers, and a 
 
 ### Watch the code
 
-**Code** shows every change in the run's own copy of your code, while the agent makes it, one repository at a time. You can only read it here. To ask for something else, [tell the agent](./ask-for-changes.md#while-it-is-building).
+**Code** shows every change in the run's own copy of your code, while the agent makes it, one repository at a time. yok looks for new changes every 30 seconds while the run's page is open; press **Refresh** to see them at once. You can only read the code here. To ask for something else, [tell the agent](./ask-for-changes.md#while-it-is-building).
 
 Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, checks and comments, and a button to merge it. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request.
 

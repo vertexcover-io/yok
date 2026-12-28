@@ -1,12 +1,21 @@
 import { copyFile, mkdtemp, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Exec, ILogger, Repository } from "@yok/sdk";
+import type { Exec, ILogger, IStorage, Repository } from "@yok/sdk";
 import { execWithTimeout } from "@yok/sdk";
 import { Hono } from "hono";
-import { readStateOrNull } from "./delivery.ts";
-import { isFolder, type PullRequestFile, parseNumstat, runGit } from "./pull-request-rows.ts";
-import { type ReadyRun, requireReadyRun, type ViewerDeps } from "./viewer.ts";
+import type { SSEStreamingApi } from "hono/streaming";
+import { hasRunEnded, readStateOrNull } from "./delivery.ts";
+import { findViewedRun, type ReadyRun, requireReadyRun } from "./overview.ts";
+import {
+  isFolder,
+  listStoredPullRequests,
+  type PullRequestFile,
+  parseNumstat,
+  runGit,
+  type StoredPullRequest,
+} from "./pull-request-rows.ts";
+import type { ViewerDeps } from "./viewer.ts";
 
 export type RepoChanges = Readonly<{
   // the repository's key in the run's workspace
@@ -23,11 +32,23 @@ export type RepoChanges = Readonly<{
   patch: string;
 }>;
 
-type ChangesDeps = Pick<ViewerDeps, "storage"> & Readonly<{ log: ILogger }>;
+type Counts = Readonly<{ files: number; additions: number; deletions: number }>;
+
+// What the stream tells of a repository: how much changed, never the code. counts are those of its
+// pull request once the commits of one are stored, else the worktree's; null when neither was read.
+export type RepoSummary = Pick<RepoChanges, "repo" | "remote" | "branch" | "base" | "gone"> &
+  Readonly<{ unread: boolean; counts: Counts | null }>;
+
+// The stream's "changes" event; etag is the one GET /runs/:id/changes gives with the same reading.
+export type ChangesSummary = Readonly<{ etag: string; repos: readonly RepoSummary[] }>;
+
+type ChangesDeps = Pick<ViewerDeps, "storage" | "log">;
 
 const COPY_PREFIX = "yok-changes-";
 const COPY_FOLDER = new RegExp(`\\S*${COPY_PREFIX}[^/]+/`, "g");
 const GIT_TIMEOUT_MS = 60_000;
+const CHANGES_EVERY_MS = 30_000;
+const LOOK_EVERY_MS = 1000;
 // The agent writes the worktree's git config, which can name programs for git to run; these reads
 // run as the server, so its hooks and its file monitor stay off.
 const GIT_ENV = {
@@ -153,21 +174,192 @@ const readChanges = async (
   }
 };
 
-const readBody = async ({ storage, log }: ChangesDeps, page: ReadyRun): Promise<string> => {
-  const state = await readStateOrNull(storage, page.run.id);
-  const repositories = Object.entries(state?.workspace.repositories ?? {});
-  const { cwd } = page.run;
-  const read = await Promise.all(
-    repositories.map(([repo, at]) => readChanges(repo, at, { cwd, log })),
-  );
-  return JSON.stringify({ repos: read.filter((changes) => changes !== null) });
+const countFiles = (files: readonly PullRequestFile[]): Counts => ({
+  files: files.length,
+  additions: files.reduce((sum, file) => sum + file.additions, 0),
+  deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+});
+
+const countPullRequest = async (
+  { entry, commits }: StoredPullRequest,
+  log: ILogger,
+): Promise<Counts | null> => {
+  if (commits === null) return null;
+  const range = [commits.mergeBase, commits.head];
+  try {
+    return countFiles(
+      parseNumstat(await runGit(plainGit, entry.folder, [...DIFF, "--numstat", "-z", ...range])),
+    );
+  } catch (error) {
+    log.warn({ err: error, url: entry.url }, "a pull request's files were not counted");
+    return null;
+  }
 };
 
-// createRoot (server.ts) puts hostGuard and requireCaller in front of this route.
-export const changesRoutes = (deps: ChangesDeps) => {
-  // the read each run has going, which every tab that asks meanwhile shares
-  const reads = new Map<string, Promise<string>>();
-  return new Hono()
+// One look at a run: whether it is over, and what besides its files a reading rests on, as text.
+const lookAtRun = async ({ storage }: ChangesDeps, { run }: ReadyRun) => {
+  const [state, rows] = await Promise.all([
+    readStateOrNull(storage, run.id),
+    storage.artifacts.list(run.id),
+  ]);
+  const repositories = state?.workspace.repositories ?? {};
+  const pulls = rows
+    .filter(({ type }) => type === "pull-request")
+    .map(({ id, url, metadata }) => [id, url, metadata]);
+  const isOver = hasRunEnded(state);
+  return { isOver, repositories, stamp: JSON.stringify([isOver, repositories, pulls]) };
+};
+
+type Reading = Readonly<{ body: string; summary: ChangesSummary }>;
+
+const readRun = async (
+  deps: ChangesDeps,
+  page: ReadyRun,
+  repositories: Readonly<Record<string, Repository>>,
+): Promise<Reading> => {
+  const { log } = deps;
+  const { cwd } = page.run;
+  const [found, stored] = await Promise.all([
+    Promise.all(
+      Object.entries(repositories).map(([repo, at]) => readChanges(repo, at, { cwd, log })),
+    ),
+    listStoredPullRequests(deps, page),
+  ]);
+  const read = found.filter((changes) => changes !== null);
+  const summaries = await Promise.all(
+    Object.entries(repositories).map(async ([repo, at]): Promise<RepoSummary | null> => {
+      const changes = read.find((item) => item.repo === repo);
+      const pull = stored.find(({ entry }) => entry.repo === repo);
+      if (changes === undefined && pull === undefined) return null;
+      const { gone = false, error = null, files = [] } = changes ?? {};
+      const isRead = changes !== undefined && !gone && error === null;
+      const inPull = pull === undefined ? null : await countPullRequest(pull, log);
+      return {
+        repo,
+        remote: at.repo ?? null,
+        branch: at.git.branch,
+        base: at.git.baseBranch,
+        gone,
+        unread: error !== null,
+        counts: inPull ?? (isRead ? countFiles(files) : null),
+      };
+    }),
+  );
+  const body = JSON.stringify({ repos: read });
+  const etag = `"${Bun.hash(body).toString(16)}"`;
+  return { body, summary: { etag, repos: summaries.filter((repo) => repo !== null) } };
+};
+
+// What the pages open on one run share: the latest reading, the one under way, and the one a
+// Refresh waits for because the one under way began before it.
+type Shared = {
+  pages: number;
+  latest: Reading | null;
+  // when the latest one began, and what lookAtRun saw then
+  begun: Readonly<{ at: number; stamp: string }> | null;
+  going: Promise<Reading> | null;
+  next: Promise<Reading> | null;
+};
+
+const sharedByStorage = new WeakMap<IStorage, Map<string, Shared>>();
+
+const findShared = (storage: IStorage, id: string): Shared => {
+  const runs = sharedByStorage.get(storage) ?? new Map<string, Shared>();
+  sharedByStorage.set(storage, runs);
+  const shared = runs.get(id) ?? { pages: 0, latest: null, begun: null, going: null, next: null };
+  runs.set(id, shared);
+  return shared;
+};
+
+// A reading holds a whole patch, so it goes with the last page that shows it.
+const dropUnused = (storage: IStorage, id: string): void => {
+  const { pages, going, next } = findShared(storage, id);
+  if (pages === 0 && going === null && next === null) sharedByStorage.get(storage)?.delete(id);
+};
+
+// The reading under way, else a new one: a run never has two at once.
+const beginReading = (deps: ChangesDeps, page: ReadyRun): Promise<Reading> => {
+  const { id } = page.run;
+  const shared = findShared(deps.storage, id);
+  const read = async (): Promise<Reading> => {
+    const at = performance.now();
+    const { stamp, repositories } = await lookAtRun(deps, page);
+    shared.begun = { at, stamp };
+    shared.latest = await readRun(deps, page, repositories);
+    return shared.latest;
+  };
+  shared.going ??= read().finally(() => {
+    shared.going = null;
+    dropUnused(deps.storage, id);
+  });
+  return shared.going;
+};
+
+// Reads git after this call, whatever is under way.
+const readAnew = (deps: ChangesDeps, page: ReadyRun): Promise<Reading> => {
+  const shared = findShared(deps.storage, page.run.id);
+  if (shared.going === null) return beginReading(deps, page);
+  shared.next ??= shared.going
+    .catch(() => null)
+    .then(() => {
+      shared.next = null;
+      return beginReading(deps, page);
+    });
+  return shared.next;
+};
+
+const readShared = async (deps: ChangesDeps, page: ReadyRun): Promise<Reading> => {
+  const { pages, latest } = findShared(deps.storage, page.run.id);
+  return pages > 0 && latest !== null ? latest : beginReading(deps, page);
+};
+
+// A run that goes on is read again after EVERY ms; one that is over only when what it holds changes.
+const isDue = async (deps: ChangesDeps, page: ReadyRun, every: number): Promise<boolean> => {
+  const { isOver, stamp } = await lookAtRun(deps, page);
+  const { begun, latest } = findShared(deps.storage, page.run.id);
+  if (begun === null || begun.stamp !== stamp) return true;
+  return (!isOver || latest === null) && performance.now() - begun.at >= every;
+};
+
+// Sends a page the "changes" event, in a loop beside the stream's own, so a slow git holds up
+// nothing else the stream sends. While no page is open on a run, nothing reads its changes.
+export const streamChanges = async (
+  stream: SSEStreamingApi,
+  deps: ViewerDeps,
+  id: string,
+): Promise<void> => {
+  const {
+    storage,
+    log,
+    stopping,
+    pollMs = LOOK_EVERY_MS,
+    changesEveryMs = CHANGES_EVERY_MS,
+  } = deps;
+  const shared = findShared(storage, id);
+  shared.pages += 1;
+  let sent: string | null = null;
+  while (!stream.aborted && !stream.closed && !stopping.aborted) {
+    try {
+      const page = await findViewedRun(storage, id);
+      if (page.kind === "ready" && (await isDue(deps, page, changesEveryMs))) {
+        await beginReading(deps, page);
+      }
+    } catch (error) {
+      log.warn({ err: error, runId: id }, "a run's changes were not read");
+    }
+    const data = shared.latest === null ? null : JSON.stringify(shared.latest.summary);
+    if (data !== null && data !== sent) await stream.writeSSE({ event: "changes", data });
+    sent = data;
+    await stream.sleep(pollMs);
+  }
+  shared.pages -= 1;
+  dropUnused(storage, id);
+};
+
+// createRoot (server.ts) puts hostGuard and requireCaller in front of this route. A request with
+// "cache-control: no-cache" reads git; any other may get the reading the open pages share.
+export const changesRoutes = (deps: ChangesDeps) =>
+  new Hono()
     .onError((error, c) => {
       deps.log.warn({ err: error, path: c.req.path }, "a run's changes were not read");
       return c.text(error.message, 502);
@@ -175,12 +367,9 @@ export const changesRoutes = (deps: ChangesDeps) => {
     .get("/runs/:id/changes", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
-      const { id } = page.run;
-      const reading = reads.get(id) ?? readBody(deps, page).finally(() => reads.delete(id));
-      reads.set(id, reading);
-      const body = await reading;
-      const etag = `"${Bun.hash(body).toString(16)}"`;
+      const isAnew = c.req.header("cache-control") === "no-cache";
+      const { body, summary } = await (isAnew ? readAnew : readShared)(deps, page);
+      const { etag } = summary;
       if (c.req.header("if-none-match") === etag) return c.body(null, 304, { etag });
       return c.body(body, 200, { etag, "content-type": "application/json" });
     });
-};
