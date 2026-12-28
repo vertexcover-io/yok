@@ -970,6 +970,8 @@ describe("viewer in a browser", () => {
   };
 
   test("the + beside a block opens the box on that block's own words, a nested item's among them", async () => {
+    // a diagram drawn meanwhile would move the blocks under it away from the pointer
+    await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
     await page.goto(`${url}#artifacts/diagram.md`);
     const root = page.locator("#docRoot");
     await pressPlus(root.getByText("After the diagram."));
@@ -984,6 +986,19 @@ describe("viewer in a browser", () => {
     expect(await page.locator("#plusBtn").isHidden()).toBe(true);
     const [stored] = await storage.comments.list("r1");
     expect(stored?.anchor).toMatchObject({ quote: "Inner item", lines: [13, 13] });
+  }, 30000);
+
+  test("a + pressed before the comments have loaded opens the box once they have", async () => {
+    const { promise: isLoaded, resolve: load } = Promise.withResolvers<void>();
+    await page.route("**/assets/comment-card.js", async (route) => {
+      await isLoaded;
+      await route.continue();
+    });
+    await page.goto(`${url}#artifacts/diagram.md`);
+    await pressPlus(page.locator("#docRoot").getByText("Before the diagram."));
+    expect(await page.locator("#composer").count()).toBe(0);
+    load();
+    expect(await page.locator("#composerQuote").textContent()).toBe("Before the diagram.");
   }, 30000);
 
   test("a comment on a diagram is on the whole of it, outlines it, keeps its drawing, finds it after a reload and reaches the agent with the diagram's lines", async () => {

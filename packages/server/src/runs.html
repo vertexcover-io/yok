@@ -182,7 +182,7 @@ const actions = (run) => [
 
 // The rows.
 
-const FROM = { cli: "Terminal", web: "Web", "pr-comment": "PR comment", slack: "Slack", trigger: "Schedule" };
+const FROM = { cli: "CLI", web: "Web", "pr-comment": "PR comment", slack: "Slack", trigger: "Schedule" };
 const fromOf = (run) => (run.source === null ? "" : FROM[run.source]);
 const nameOf = (run) => (run.startedBy === null ? "" : firstName(run.startedBy.name));
 const orDash = (className, text, title) => cell(className, [text === "" ? dash("Not known") : span("", text, title)]);
@@ -256,8 +256,8 @@ const headRow = () => {
   const head = el("li", { className: "head" }, [
     ...["Status", "Run", "Project"].map((word) => span("", word)),
     span("flow", "Workflow"),
-    ...["PR", "By"].map((word) => span("", word)),
-    span("from", "From"),
+    ...["PR", "User"].map((word) => span("", word)),
+    span("from", "Source"),
     ...["Started", "Duration"].map((word) => span("", word)),
     span("last", "Actions"),
   ]);

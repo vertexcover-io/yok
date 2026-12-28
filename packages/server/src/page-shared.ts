@@ -310,7 +310,7 @@ export const isWaitingOnMe = (
 ): boolean => classifyRun(run) === "needs" && isMine(run, me);
 
 const SOURCE_WORDS: Readonly<Record<NonNullable<RunSummary["source"]>, string>> = {
-  cli: "yok command",
+  cli: "CLI",
   web: "the web",
   "pr-comment": "PR comment",
   slack: "Slack",

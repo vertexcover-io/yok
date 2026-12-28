@@ -913,6 +913,7 @@ let threadsTab = "agent";
 let prModule = null;
 // the comment card module (/assets/comment-card.js) once it has loaded; the panel waits for it
 let cards = null;
+let cardsLoad = null;
 // each pull request's GitHub comments, for the Team list
 let teams = [];
 // the panel's folds a person opened or closed, by label
@@ -2148,14 +2149,15 @@ $("#plusBtn").addEventListener("click", (e) => {
 
 // ANCHOR: the words commented on, or null for the whole file. SHOWN: what the box calls them, when
 // they are not words a person reads, as a diagram's source is.
-function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote, 160)) {
-  if (!cards) return toast("The comments have not loaded. Reload the page to retry.");
+async function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote, 160)) {
+  const file = current;
+  if (!cards) await cardsLoad;
+  if (!cards) return toast("The comments could not load. Reload the page to retry.");
   hideSelbar();
   hidePlus();
   // the box quotes the words; left selected in an HTML file's frame, they would bring the menu back
   window.getSelection()?.removeAllRanges();
   $("#htmlFrame")?.contentDocument?.getSelection()?.removeAllRanges();
-  const file = current;
   cards.openComposer({
     title: anchor ? "Comment" : `Comment on ${base(file)}`,
     quote: shown,
@@ -4209,10 +4211,8 @@ async function load() {
     $("#docHost").replaceChildren(el("p", "empty", "No run with this id."));
     return;
   }
-  await applyFiles(await res.json());
-  void findCode();
-  connect();
-  import("/assets/comment-card.js")
+  // before the file shows, so that a comment started on it at once has the box to wait for
+  cardsLoad = import("/assets/comment-card.js")
     .then((loaded) => {
       cards = loaded;
       refresh();
@@ -4220,6 +4220,9 @@ async function load() {
     .catch(() => {
       $("#threadsPanel").replaceChildren(el("p", "send-error", "Could not load the comments. Reload the page to retry."));
     });
+  await applyFiles(await res.json());
+  void findCode();
+  connect();
 }
 
 addEventListener("hashchange", async () => {

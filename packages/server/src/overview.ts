@@ -66,7 +66,7 @@ export type RunSummary = Readonly<{
   // one sentence on what a finished run came to, from its last step that gave one, or the first line
   // of why a failed one stopped
   result: string | null;
-  // null for a run started through the API, and for runs saved before this field
+  // null for a run started through the API by something other than yok itself
   source: Exclude<NonNullable<WorkflowRun["source"]>, "api"> | null;
   // the pass of the outermost loop the current step is in
   round: number | null;
