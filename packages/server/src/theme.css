@@ -300,6 +300,37 @@ h2 {
   border-color: var(--accent-edge);
   background: var(--accent-fill);
 }
+/* an icon's name, at once on hover and on keyboard focus */
+[data-tip] {
+  position: relative;
+}
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  padding: 4px 8px;
+  border-radius: 2px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 400;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+[data-tip]:is(:hover, :focus-visible)::after {
+  opacity: 1;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 /* a 24×24 line icon, drawn in the text colour */
 .icon {
   flex: none;
@@ -332,7 +363,7 @@ h2 {
 .tab:hover {
   color: var(--fg);
 }
-.tab:is([aria-selected="true"], [aria-current="page"]) {
+.tab:is([aria-pressed="true"], [aria-current="page"]) {
   border-bottom-color: var(--fg);
   color: var(--fg);
   font-weight: 500;

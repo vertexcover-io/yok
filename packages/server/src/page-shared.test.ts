@@ -21,6 +21,7 @@ import {
   describeStepNote,
   describeSteps,
   describeStopPosition,
+  describeStopReason,
   filterRuns,
   firstName,
   formatDay,
@@ -214,7 +215,6 @@ describe("filterRuns", () => {
 
 describe("what a run in the list is doing", () => {
   const now = Date.parse(since) + 12 * 60_000;
-  const pr = (number: number) => ({ repo: `o/r${number}`, number, url: `https://x.io/${number}` });
 
   test.each([
     ["starting", { status: "starting" }, "Setting up the session"],
@@ -249,18 +249,7 @@ describe("what a run in the list is doing", () => {
     ],
     ["cancelled", { status: "cancelled", current: "design" }, "at Design"],
     ["with no run folder", { status: "missing" }, ""],
-    ["done with nothing to say", { status: "completed" }, "All steps passed"],
-    ["done with a result", { status: "completed", result: "Posted to Slack." }, "Posted to Slack."],
-    [
-      "done with one pull request",
-      { status: "completed", pullRequests: [pr(1)] },
-      "Opened a pull request",
-    ],
-    [
-      "done with two",
-      { status: "completed", pullRequests: [pr(1), pr(2)] },
-      "Opened 2 pull requests",
-    ],
+    ["done, whose result has a column of its own", { status: "completed", result: "Posted." }, ""],
   ] as const)("a run %s", (_label, run, words) => {
     expect(describeActivity({ ...RUN, ...run }, now)).toBe(words);
   });
@@ -397,7 +386,9 @@ describe("a run's step cells and count", () => {
       "done done todo todo",
       "Step 3 of 4",
     ],
-    ["done", at("completed", 3, 3, null), "done done done", "3 of 3"],
+    ["done", at("completed", 3, 3, null), "done done done", "3 steps"],
+    ["done, its workflow unreadable", at("completed", 2, null, null), "done done", "2 steps"],
+    ["done in its only step", at("completed", 1, null, null), "done", "1 step"],
     ["not at a step yet", at("running", 0, 3, null), "now todo todo", "3 steps"],
     ["starting, its workflow not read", at("starting", 0, null, null), "", ""],
     ["running, its workflow unreadable", at("running", 1, null, "qa"), "done now", "Step 2"],
@@ -462,6 +453,53 @@ describe("what stands around the step a run stopped at", () => {
       "Test and the 3 steps after it did not run.",
     );
     expect(later()).toBe("");
+  });
+});
+
+describe("why a run stopped", () => {
+  const step = (path: string, over: Partial<Step>): Step => ({
+    id: path.split(".").at(-1) ?? path,
+    path,
+    type: "agent",
+    stage: null,
+    status: "completed",
+    startedAt: null,
+    completedAt: null,
+    iteration: null,
+    maxRounds: null,
+    agent: null,
+    tier: null,
+    model: null,
+    artifacts: [],
+    reason: null,
+    summary: null,
+    output: null,
+    rounds: [],
+    children: [],
+    ...over,
+  });
+  const loop = (children: readonly Step[]) =>
+    step("qa-loop", {
+      type: "loop",
+      status: "failed",
+      reason: "qa-loop ran 4 times and until never held",
+      children,
+    });
+
+  test("a loop out of rounds says so in plain words, with what its last step found", () => {
+    const qa = step("qa-loop.qa", { summary: "Bug 24 is still open." });
+    expect(describeStopReason([loop([step("qa-loop.fix", {}), qa])], "qa-loop.qa")).toBe(
+      "QA loop reached its limit of 4 rounds. Bug 24 is still open.",
+    );
+    expect(describeStopReason([loop([])], "qa-loop")).toBe(
+      "QA loop reached its limit of 4 rounds.",
+    );
+  });
+
+  test("a failed step's own words come before its loop's, and a step with none says nothing", () => {
+    const qa = step("qa-loop.qa", { status: "failed", reason: "exit 1" });
+    expect(describeStopReason([loop([qa])], "qa-loop.qa")).toBe("exit 1");
+    expect(describeStopReason([step("build", {})], "build")).toBeNull();
   });
 });
 

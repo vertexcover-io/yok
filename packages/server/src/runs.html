@@ -12,44 +12,52 @@
 
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .search { flex: 1 1 320px; display: flex; align-items: center; gap: 10px; padding: 0 12px; }
-.search input { flex: 1; min-width: 0; min-height: 38px; padding: 0; border: 0; background: transparent; outline-offset: 4px; }
+.search input { flex: 1; min-width: 0; min-height: 38px; padding: 0; border: 0; background: transparent; }
+.search input:focus-visible { outline: none; }
+.search:focus-within { outline: 2px solid var(--fg); outline-offset: 2px; }
 .search .icon { width: 17px; height: 17px; color: var(--muted); }
+.search kbd { padding: 0 7px; border: 1px solid var(--line); border-radius: 2px; color: var(--muted); font-family: var(--mono); font-size: 13px; }
+.search input:focus + kbd { display: none; }
 
-.tabs { gap: 0 26px; }
+.tabs { gap: 0 26px; min-width: 0; margin: 0; padding: 0; border-width: 0 0 1px; }
 
 /* Focus scrolls a run clear of the phone's menu, which stays at the bottom of the window. */
 #list * { scroll-margin-bottom: var(--menu-h); }
 .empty { margin: 0; padding: 32px 16px; color: var(--muted); text-align: center; }
+.empty .button { margin-left: 14px; }
 .empty code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
 
-.head, .item { display: grid; grid-template-columns: minmax(0, 1fr) 180px 138px 108px 146px 270px; column-gap: 14px; }
+.head, .item { display: grid; grid-template-columns: minmax(0, 1fr) 184px 138px 100px 146px 280px; column-gap: 14px; }
 .head { padding: 10px 16px; font-size: 14px; color: var(--muted); }
-.item { align-items: center; padding: 11px 16px; }
+.item { align-items: center; padding: 11px 16px; cursor: pointer; }
 .item:hover { background: var(--panel); }
+.item:has(.open:focus-visible) { outline: 2px solid var(--fg); outline-offset: -2px; }
+.open:focus-visible { outline: none; }
 .item > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .sub { font-size: 14px; color: var(--muted); }
-.result { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.open { margin: -10px 0; padding: 10px 0; font-size: 16px; font-weight: 500; }
+.result { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; color: var(--muted); }
+.open { font-size: 16px; font-weight: 500; }
 .open, .prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brief { display: none; }
+.state .mark { white-space: normal; }
 .item > .steps { gap: 6px; }
-/* Pull requests and actions share one column, so a row with Retry takes its room from the first. */
+/* The result and the actions share one column, so a row with two actions takes its room from the first. */
 .head > .tail, .item > .tail { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 14px; }
 .pulls { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .pull { gap: 4px; font-size: 14px; }
 .pull .icon { margin-right: 2px; }
 .pull .number { font-size: 13px; }
 .dash { color: var(--faint); }
-.actions { flex: none; display: flex; justify-content: flex-end; gap: 6px; }
-.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; min-height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 2px; background: transparent; color: var(--muted); }
-.icon-button:hover:enabled { border-color: var(--fg); }
+.actions { flex: none; display: flex; justify-content: flex-end; gap: 12px; }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 36px; min-height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 2px; background: transparent; color: var(--muted); }
+.icon-button:hover:enabled { border-color: var(--fg); color: var(--fg); }
+.icon-button[data-act="delete"]:is(:hover, :focus-visible):enabled { border-color: var(--del); color: var(--del); }
 .icon-button:disabled { opacity: .5; }
-.relaunch { min-height: 36px; padding: 0 10px; font-size: 14px; }
-
+.word { display: none; }
 
 /* The fixed columns leave no room for the name here, so two of them move under it. */
-@media (max-width: 1400px) {
-  .head, .item { grid-template-columns: minmax(0, 1fr) 180px 108px 270px; }
+@media (max-width: 1700px) {
+  .head, .item { grid-template-columns: minmax(0, 1fr) 184px 100px minmax(280px, .6fr); }
   .head > .wide, .item > .wide { display: none; }
   .brief { display: block; }
 }
@@ -61,11 +69,21 @@
   .item > .tail { display: contents; }
   .actions { grid-column: 2; grid-row: 2; }
   .pulls.is-empty { display: none; }
+  /* a card has room for each action's word, and no hover to show it */
+  .icon-button { padding: 0 12px; font-size: 14px; }
+  .word { display: inline; }
+  .icon-button::after { content: none; }
 }
 @media (max-width: 760px) {
-  .tab, .icon-button, .relaunch { min-height: 44px; }
+  .tab, .icon-button, .pull { min-height: 44px; }
+  .pull { align-items: center; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .tab { flex: none; }
   /* keeps the two menus on one line */
-  #who { max-width: 104px; }
+  .search { flex-basis: 100%; }
+  .filter { flex: 1 1 0; }
+  .filter select { flex: 1; width: 0; }
+  .search kbd { display: none; }
 }
 </style>
 </head>
@@ -75,14 +93,14 @@
 <main class="page">
   <header class="page-head">
     <h1>Runs</h1>
-    <span><span id="conn" role="status" hidden>reconnecting… </span><span id="count" role="status"></span></span>
+    <span><span id="conn" role="status" hidden>reconnecting… </span><span id="count" class="visually-hidden" role="status"></span></span>
   </header>
   <div class="controls">
-    <div class="field search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg><input id="search" type="search" placeholder="Search by name, prompt, project or person" aria-label="Search runs" aria-keyshortcuts="/" autocomplete="off"></div>
-    <div class="filter"><label for="who">Person</label><select class="field" id="who"><option value="">Everyone</option></select></div>
+    <div class="field search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg><input id="search" type="search" placeholder="Search by name, prompt, project or person" aria-label="Search runs" aria-keyshortcuts="/" autocomplete="off"><kbd aria-hidden="true">/</kbd></div>
+    <div class="filter" id="whoFilter" hidden><label for="who">Person</label><select class="field" id="who"><option value="">Everyone</option></select></div>
     <div class="filter"><label for="project">Project</label><select class="field" id="project"><option value="">All projects</option></select></div>
   </div>
-  <div class="tabs" id="tabs" role="tablist" aria-label="Status"></div>
+  <fieldset class="tabs" id="tabs" aria-label="Status"></fieldset>
   <div class="table" id="list"><p class="empty">Loading runs…</p></div>
 </main>
 </div>
@@ -111,12 +129,6 @@ const cell = (className, children) => el("div", { className }, children);
 const joinWords = (parts) => parts.filter((part) => part !== null && part !== "").join(" · ");
 const displayName = (run) => run.name ?? run.id;
 
-const iconButton = (icon, label, title = label) => {
-  const button = el("button", { type: "button", className: "icon-button", title, innerHTML: iconSvg(icon) });
-  button.setAttribute("aria-label", label);
-  return button;
-};
-
 // The actions.
 
 const ACTS = {
@@ -138,24 +150,22 @@ const act = async (name, run) => {
   if (refusal !== null) alert(refusal);
 };
 
-const actButton = (name, run, button) => {
+// The word shows where rows stand as cards, and the tooltip where they do not.
+const actButton = (name, word, run) => {
+  const button = el("button", { type: "button", className: "icon-button", innerHTML: iconSvg(name) }, [span("word", word)]);
+  button.setAttribute("aria-label", `${word} ${displayName(run)}`);
+  button.dataset.tip = `${word} run`;
   button.dataset.act = name;
   button.disabled = view.busy.has(run.id);
   button.addEventListener("click", () => act(name, run));
   return button;
 };
 
-const relaunchButton = (name, word, run) => {
-  const button = el("button", { type: "button", className: "button relaunch", innerHTML: iconSvg(name) }, [word]);
-  button.setAttribute("aria-label", `${word} ${displayName(run)}`);
-  return actButton(name, run, button);
-};
-
 const actions = (run) => [
-  ...(STOPPABLE_STATUSES.has(run.status) ? [actButton("stop", run, iconButton("stop", `Stop ${displayName(run)}`))] : []),
-  ...(run.status === "failed" ? [relaunchButton("retry", "Retry", run)] : []),
-  ...(run.status === "cancelled" ? [relaunchButton("resume", "Resume", run)] : []),
-  actButton("delete", run, iconButton("delete", `Delete ${displayName(run)}`)),
+  ...(STOPPABLE_STATUSES.has(run.status) ? [actButton("stop", "Stop", run)] : []),
+  ...(run.status === "failed" ? [actButton("retry", "Retry", run)] : []),
+  ...(run.status === "cancelled" ? [actButton("resume", "Resume", run)] : []),
+  actButton("delete", "Delete", run),
 ];
 
 // The rows.
@@ -164,55 +174,106 @@ const personName = (run) => (run.startedBy === null ? personLabel(run) : firstNa
 
 const personAndSource = (run) => {
   const source = run.source === "trigger" ? "Schedule" : describeSource(run.source);
-  return joinWords([run.startedBy === null ? null : firstName(run.startedBy.name), source]).replace(/^the /, "The ") || "–";
+  return joinWords([run.startedBy === null ? null : firstName(run.startedBy.name), source]).replace(/^the /, "The ");
 };
 
-const startAndElapsed = (run, now) => joinWords([formatStart(new Date(run.startedAt), new Date(now)), describeElapsed(run, now)]);
+const startOf = (run, now) => formatStart(new Date(run.startedAt), new Date(now));
+
+const describeTook = (run, now) => {
+  const elapsed = describeElapsed(run, now);
+  if (elapsed === null) return "";
+  return run.completedAt === null ? `${elapsed} so far` : `took ${elapsed}`;
+};
+
+// Who and what started a run stands first, for a run that has either.
+const began = (run, now) => {
+  const by = personAndSource(run);
+  const exact = new Date(run.startedAt).toLocaleString();
+  if (by === "") return [span("", startOf(run, now), exact), span("sub", describeTook(run, now))];
+  return [span("", by, personLabel(run)), span("sub", joinWords([startOf(run, now), describeTook(run, now)]), exact)];
+};
 
 // What the few words under the status leave out.
 const activityDetail = (run) =>
   joinWords([run.result, run.blocker === null ? null : describeBlocker(run.blocker), readBlockerError(run.blocker), run.current, run.model ?? run.agent, run.tier]);
 
-const pulls = (run) => {
+// What a run came to: its pull requests, else what its last step said of it.
+const results = (run) => {
   if (run.pullRequests.length > 0) return cell("pulls", run.pullRequests.map((pull) => pullLink(pull, areReposNamed(run))));
+  if (classifyRun(run) === "done" && run.result !== null) return cell("pulls", [span("result", run.result)]);
   const dash = span("dash", "–");
   dash.setAttribute("role", "img");
   dash.setAttribute("aria-label", "No pull request");
   return cell("pulls is-empty", [dash]);
 };
 
-const row = (run, now) =>
-  el("li", { className: "item" }, [
+const state = (run, now) => {
+  const activity = describeActivity(run, now);
+  return cell("state", [
+    statusMark(classifyRun(run), describeStatus(run)),
+    ...(activity === "" ? [] : [span("sub", activity, activityDetail(run))]),
+  ]);
+};
+
+const row = (run, now) => {
+  const item = el("li", { className: "item" }, [
     cell("run", [
       el("a", { className: "open", href: `/runs/${encodeURIComponent(run.id)}`, textContent: displayName(run), title: displayName(run) }),
-      ...(run.prompt === null ? [] : [span("prompt sub", run.prompt, run.prompt)]),
-      span("brief sub", joinWords([run.workflow, run.project, personName(run), startAndElapsed(run, now)])),
+      ...(run.prompt === null ? [] : [span("prompt sub", run.prompt)]),
+      span("brief sub", joinWords([run.workflow, run.project, personName(run), startOf(run, now), describeTook(run, now)])),
     ]),
-    cell("state", [
-      statusMark(classifyRun(run), describeStatus(run)),
-      span(classifyRun(run) === "done" ? "sub result" : "sub", describeActivity(run, now), activityDetail(run)),
-    ]),
+    state(run, now),
     cell("wide", [span("", run.workflow), span("sub", run.project, run.cwd)]),
-    cell("steps", [stepBar(run), span("sub", describeSteps(run))]),
-    cell("began wide", [
-      span("", personAndSource(run), personLabel(run)),
-      span("sub", startAndElapsed(run, now), new Date(run.startedAt).toLocaleString()),
-    ]),
-    cell("tail", [pulls(run), cell("actions", actions(run))]),
+    cell("steps", [...(classifyRun(run) === "done" ? [] : [stepBar(run)]), span("sub", describeSteps(run))]),
+    cell("began wide", began(run, now)),
+    cell("tail", [results(run), cell("actions", actions(run))]),
   ]);
+  item.dataset.run = run.id;
+  // a press anywhere on the row opens the run; its links and buttons, and a text selection, keep their own
+  item.addEventListener("click", (event) => {
+    if (event.target.closest("a, button") !== null || getSelection()?.isCollapsed === false) return;
+    item.querySelector(".open").click();
+  });
+  return item;
+};
 
 const headRow = () => {
   const head = el("li", { className: "head" }, [
     span("", "Run"), span("", "Status"), span("wide", "Workflow, project"), span("", "Steps"), span("wide", "Started"),
-    el("span", { className: "tail" }, [span("", "Pull requests"), span("", "Actions")]),
+    el("span", { className: "tail" }, [span("", "Result"), span("", "Actions")]),
   ]);
   head.setAttribute("aria-hidden", "true");
   return head;
 };
 
+const NO_FILTER = { tab: "all", query: "", person: "" };
+
+const describeNone = ({ tab, query, project }) => {
+  if (query.trim() !== "") return `No runs match “${query.trim()}”.`;
+  const kind = tab === "all" ? "runs" : tab === "needs" ? "runs that need you" : `${tab} runs`;
+  return `No ${kind}${project === "" ? "" : ` in ${project}`}.`;
+};
+
+const clearFilters = () => {
+  $("search").value = "";
+  if ($("project").value !== "") {
+    $("project").value = "";
+    $("project").dispatchEvent(new Event("change"));
+  }
+  filterBy(NO_FILTER);
+  $("search").focus();
+};
+
 const emptyState = () => {
-  if (view.runs.length > 0) return el("p", { className: "empty", textContent: "No runs match." });
-  return el("p", { className: "empty" }, ["No runs yet. Start one with ", el("code", { textContent: "yok run task" }), "."]);
+  if (view.runs.length === 0) {
+    return el("p", { className: "empty" }, [
+      "No runs yet. Start one on ", el("a", { className: "link", href: "/", textContent: "Home" }),
+      ", or with ", el("code", { textContent: "yok run task" }), ".",
+    ]);
+  }
+  const clear = el("button", { type: "button", className: "button", textContent: "Clear filters" });
+  clear.addEventListener("click", clearFilters);
+  return el("p", { className: "empty" }, [describeNone(view.filter), clear]);
 };
 
 // The page.
@@ -220,14 +281,13 @@ const emptyState = () => {
 const tabs = TABS.map(([key, label]) => {
   const count = span("n", "");
   const button = el("button", { type: "button", className: "tab" }, [label, count]);
-  button.setAttribute("role", "tab");
   button.addEventListener("click", () => filterBy({ tab: key }));
   return { key, button, count };
 });
 
 const renderTabs = () => {
   for (const { key, button, count } of tabs) {
-    button.setAttribute("aria-selected", String(view.filter.tab === key));
+    button.setAttribute("aria-pressed", String(view.filter.tab === key));
     count.textContent = String(filterRuns(view.runs, { ...view.filter, tab: key }).length);
   }
 };
@@ -238,11 +298,17 @@ const renderWho = () => {
   replaceIfChanged($("who"), [new Option("Everyone", ""), ...people.map(({ key, label }) => new Option(label, key))]);
   if (!people.some(({ key }) => key === view.filter.person)) view.filter = { ...view.filter, person: "" };
   $("who").value = view.filter.person;
+  $("whoFilter").hidden = people.length === 0;
 };
 
-const describeCount = (runs) => {
-  const projects = new Set(runs.map(({ project }) => project)).size;
-  return `${runs.length} ${runs.length === 1 ? "run" : "runs"} in ${projects} ${projects === 1 ? "project" : "projects"}, newest first`;
+// A redraw makes the rows again, so the focus goes back to the same control of the same run.
+const redrawList = (children) => {
+  const held = document.activeElement;
+  const id = held?.closest(".item")?.dataset.run;
+  replaceIfChanged($("list"), children);
+  if (id === undefined || held.isConnected) return;
+  const row = $("list").querySelector(`.item[data-run="${CSS.escape(id)}"]`);
+  (row?.querySelector(`[data-act="${held.dataset.act}"]:enabled`) ?? row?.querySelector(".open"))?.focus({ preventScroll: true });
 };
 
 const render = () => {
@@ -251,9 +317,9 @@ const render = () => {
   renderWho();
   renderTabs();
   const shown = filterRuns(view.runs, view.filter);
-  const count = shown.length === 0 ? "" : describeCount(shown);
+  const count = `${shown.length} ${shown.length === 1 ? "run" : "runs"}`;
   if ($("count").textContent !== count) $("count").textContent = count;
-  replaceIfChanged($("list"), [shown.length === 0 ? emptyState() : el("ul", {}, [headRow(), ...shown.map((run) => row(run, now))])]);
+  redrawList([shown.length === 0 ? emptyState() : el("ul", {}, [headRow(), ...shown.map((run) => row(run, now))])]);
 };
 
 const filterBy = (change) => {

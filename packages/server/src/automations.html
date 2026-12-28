@@ -11,7 +11,6 @@
 /* {{THEME}} */
 
 p { margin: 0; }
-.page-head p { margin-top: 6px; font-size: 16px; }
 .sub { font-size: 14px; color: var(--muted); }
 .table code { font-family: var(--mono); font-size: 13px; }
 
@@ -27,8 +26,14 @@ p { margin: 0; }
 .item .cap { display: none; }
 
 .empty { padding: 32px 20px; color: var(--muted); text-align: center; }
-.note { padding: 14px 20px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
-.note code { color: var(--fg); }
+.empty .button { margin-left: 14px; }
+.how { max-width: 600px; display: flex; flex-direction: column; gap: 12px; padding: 20px; }
+.how h3 { margin: 0; font-size: 17px; font-weight: 500; }
+.how ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.how li { border: 0; }
+.how pre { margin: 6px 0 0; padding: 10px 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); font: 13px/1.5 var(--mono); }
+.add { border-bottom: 1px solid var(--line); }
+.add summary { padding: 12px 20px; cursor: pointer; }
 
 @media (max-width: 1120px) {
   .head { display: none; }
@@ -42,13 +47,13 @@ p { margin: 0; }
 <!-- {{MENU}} -->
 <main class="page">
   <header class="page-head">
-    <div><h1>Automations</h1><p>Workflows that start by themselves on a schedule.</p></div>
+    <h1>Automations</h1>
     <div class="filter"><label for="project">Project</label><select class="field" id="project"><option value="">All projects</option></select></div>
   </header>
   <section class="table" aria-labelledby="schedulesTitle">
     <div class="cell-head"><h2 id="schedulesTitle">Schedules</h2><span class="sub"><span id="conn" role="status" hidden>reconnecting… </span><span id="count" role="status"></span></span></div>
+    <details class="add" id="add" hidden><summary>Add a schedule</summary></details>
     <div id="list"><p class="empty">Loading schedules…</p></div>
-    <p class="note">A scheduled run has no person and asks no questions. Schedules run on Claude, and only while the yok server is running. To add one, put a <code>trigger</code> in the workflow file, then run <code>yok trigger add NAME</code>.</p>
   </section>
 </main>
 </div>
@@ -69,6 +74,18 @@ const el = (tag, props = {}, children = []) => {
   return node;
 };
 const span = (className, text, title = "") => el("span", { className, textContent: text, ...(title === "" ? {} : { title }) });
+
+const HOW_TO_ADD = [
+  el("ol", {}, [
+    el("li", {}, ["Add a ", el("code", { textContent: "trigger" }), " to the workflow file:", el("pre", { textContent: 'trigger:\n  cron: "0 9 * * 1-5"' })]),
+    el("li", {}, ["Run ", el("code", { textContent: "yok trigger add NAME" }), "."]),
+  ]),
+  el("p", { className: "sub" }, [
+    "Schedules run only while the yok server is running. ",
+    el("a", { className: "link", href: "https://yok.vertexcover.io/schedules", target: "_blank", rel: "noopener", textContent: "Schedules guide" }),
+  ]),
+];
+const howToAdd = (...heading) => el("div", { className: "how" }, [...heading, ...HOW_TO_ADD.map((part) => part.cloneNode(true))]);
 
 const loadSchedules = async () => {
   const res = await fetchSignedIn("/api/triggers").catch(() => null);
@@ -132,7 +149,7 @@ const lastRun = ({ lastFire, createdAt, timezone }, now) => {
   const { status, reason, runId, runName, at } = lastFire;
   if (status !== "started") {
     const mark = status === "failed" ? statusMark("failed", "Not started") : statusMark("none", "Skipped");
-    return [mark, span("sub reason", reason), span("sub", showTime(at, now, timezone))];
+    return [mark, span("sub reason", reason.startsWith("missed:") ? "Missed: yok was not running then" : reason), span("sub", showTime(at, now, timezone))];
   }
   const run = view.runs.find(({ id }) => id === runId);
   const link = el("a", { className: "link", href: `/runs/${encodeURIComponent(runId)}`, textContent: runName });
@@ -180,6 +197,21 @@ const describeCount = (schedules, zones) => {
   return zones.size === 1 ? `${count} · times in ${[...zones][0]}` : count;
 };
 
+const emptyState = () => {
+  if (view.schedules.length === 0) {
+    return howToAdd(
+      el("h3", { textContent: "No schedules yet" }),
+      el("p", { textContent: "A schedule starts a workflow by itself, for example every weekday at 9:00." }),
+    );
+  }
+  const all = el("button", { type: "button", className: "button", textContent: "Show all projects" });
+  all.addEventListener("click", () => {
+    $("project").value = "";
+    $("project").dispatchEvent(new Event("change"));
+  });
+  return el("p", { className: "empty" }, ["No schedules in this project.", all]);
+};
+
 const render = () => {
   if (view.schedules === null || view.runs === null) return;
   const now = Date.now();
@@ -187,14 +219,15 @@ const render = () => {
   const zones = new Set(shown.map(({ timezone }) => timezone));
   const count = describeCount(shown, zones);
   if ($("count").textContent !== count) $("count").textContent = count;
-  const empty = view.schedules.length === 0 ? "No schedules yet." : "No schedules in this project.";
+  $("add").hidden = view.schedules.length === 0;
   replaceIfChanged($("list"), [
     shown.length === 0
-      ? el("p", { className: "empty", textContent: empty })
+      ? emptyState()
       : el("ul", {}, [headRow(), ...shown.map((schedule) => row(schedule, zones.size > 1, now))]),
   ]);
 };
 
+$("add").append(howToAdd());
 void loadSchedules();
 // A schedule fires on the server's own clock, so the list is read again as often as it looks.
 setInterval(loadSchedules, 15000);

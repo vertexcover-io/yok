@@ -38,7 +38,7 @@ On **Runs**:
 
 ### One run
 
-Press a run's name to open its page. The top shows how far it is, how long it took, what it cost, and its pull requests. Below that are its tabs:
+Press a run's name to open its page. The top shows how far it is, how long it took, what it cost, and its pull requests. A finished run also says what came of it, and a run that needs you has a button that goes there. Below that are its tabs:
 
 | Tab | What it shows |
 |---|---|
@@ -48,7 +48,7 @@ Press a run's name to open its page. The top shows how far it is, how long it to
 | **Sessions** | what the agent said and did, and what each session cost. It opens on the last messages; press their count for earlier ones. |
 | **Code and PR** | the code. [See below](#watch-the-code). |
 
-The agent's panel stands beside every tab: what it is doing now, your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question).
+The agent's panel stands beside every tab: what it is doing now, your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). For more room, press **Hide agent**; the page remembers it.
 
 ### Watch the code
 

@@ -1033,7 +1033,7 @@ describe("stop and delete in a browser", () => {
     );
   const listItem = (id: string) => `#list .item:has(a[href="/runs/${id}"])`;
 
-  test("SC1: the list's header and rows start every column within 1px at 1440px and 1200px, a phone shows no header, the last column reads Actions, and every action is a labelled icon button with no text", async () => {
+  test("SC1: the list's header and rows start every column within 1px at 1920px and 1440px, a phone shows no header, the last column reads Actions, and every action is an icon button named by its tooltip, or by its word on a phone", async () => {
     const env = await startMixed();
     await page.goto(`${env.origin}/runs`);
     await until(`!!document.querySelector('${listItem("r4")}')`);
@@ -1050,8 +1050,8 @@ describe("stop and delete in a browser", () => {
     const shownColumns =
       "[...document.querySelector('#list .head').children].filter((cell) => getComputedStyle(cell).display !== 'none').length";
     for (const [width, columns] of [
-      [1440, 6],
-      [1200, 4],
+      [1920, 6],
+      [1440, 4],
     ] as const) {
       // O1, O2
       await page.setViewportSize({ width, height: 800 });
@@ -1079,18 +1079,20 @@ describe("stop and delete in a browser", () => {
     // O4
     const buttons = (id: string) =>
       evaluate(
-        `[...document.querySelector('${listItem(id)}').querySelectorAll('button')].map((b) => ({ svg: !!b.querySelector('svg'), label: b.getAttribute('aria-label'), title: b.title, text: b.textContent.trim() }))`,
+        `[...document.querySelector('${listItem(id)}').querySelectorAll('button')].map((b) => ({ svg: !!b.querySelector('svg'), label: b.getAttribute('aria-label'), tip: b.dataset.tip, text: b.innerText.trim() }))`,
       );
-    const icon = (label: string, title = label) => ({ svg: true, label, title, text: "" });
+    const icon = (label: string, tip: string) => ({ svg: true, label, tip, text: "" });
     expect({
       done: await buttons("r2"),
       other: await buttons("r4"),
       demo: await buttons("r1"),
     }).toEqual({
-      done: [icon("Delete done")],
-      other: [icon("Stop other"), icon("Delete other")],
-      demo: [icon("Stop demo"), icon("Delete demo")],
+      done: [icon("Delete done", "Delete run")],
+      other: [icon("Stop other", "Stop run"), icon("Delete other", "Delete run")],
+      demo: [icon("Stop demo", "Stop run"), icon("Delete demo", "Delete run")],
     });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await buttons("r2")).toEqual([{ ...icon("Delete done", "Delete run"), text: "Delete" }]);
   }, 30000);
 
   test("SC2: pressing the id on done's page copies the command that resumes it, and says so", async () => {
@@ -1171,7 +1173,7 @@ describe("stop and delete in a browser", () => {
     }).toEqual({
       broke: { state: ["Failed", "at Two: exit 1"], pulls: [["r#7", pr]] },
       other: { state: ["Agent gone", "at Two"], pulls: [] },
-      done: { state: ["Done", "All steps passed"], pulls: [] },
+      done: { state: ["Done"], pulls: [] },
     });
 
     // O19

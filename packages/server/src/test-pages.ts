@@ -84,6 +84,8 @@ export const runsPage = {
   },
   names: () => texts("#list .item a.open"),
   row: (run: string) => page.locator("#list .item", { hasText: run }),
+  empty: () => page.locator("#list .empty"),
+  search: (words: string) => page.locator("#search").fill(words),
   status: (run: string) => runsPage.row(run).locator(".state .mark"),
   press: (run: string, act: "retry" | "resume" | "stop" | "delete") =>
     runsPage.row(run).locator(`[data-act="${act}"]`).click(),
@@ -138,6 +140,8 @@ export const runPage = {
   round: (number: number) => page.locator("#stepList .round", { hasText: `Round ${number}` }),
   step: (path: string) =>
     page.locator("#stepList .step", { has: page.locator(`[title="${path}"]`) }),
+  // what the run came to, or what it needs with the button that goes there
+  now: () => page.locator("#nowBox"),
   // why the run stopped, and the ways back
   stopBox: () => page.locator("#stopBox"),
   status: () => page.locator("#runStatus"),
@@ -162,6 +166,8 @@ export const runPage = {
 // The panel beside every tab of a run.
 export const agentPanel = {
   self: () => page.locator("#agentPanel"),
+  // the button that hides the panel, or shows it again
+  toggle: () => page.locator("#panelBtn"),
   card: (words: string) => page.locator("#threadsPanel .card", { hasText: words }),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
   box: () => page.locator("#askText"),

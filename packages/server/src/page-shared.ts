@@ -506,6 +506,37 @@ export const describeStopPosition = (
   return limit === null ? describePosition(run) : `${describePosition(run)} of ${limit}`;
 };
 
+const findStep = (steps: readonly Step[], path: string): Step | null =>
+  steps.reduce<Step | null>(
+    (found, step) => found ?? (step.path === path ? step : findStep(step.children, path)),
+    null,
+  );
+
+// What the last step to say anything said of the round it ended.
+export const findRoundResult = (steps: readonly Pick<Step, "summary">[]): string | null =>
+  steps.findLast(({ summary }) => summary !== null)?.summary ?? null;
+
+// The engine's own words for a loop out of rounds, as stored on every run that ended so.
+const OUT_OF_ROUNDS = /^\S+ ran (\d+) times and until never held$/;
+
+const describeReason = (step: Step): string | null => {
+  const rounds = step.reason?.match(OUT_OF_ROUNDS)?.[1];
+  if (rounds === undefined) return step.reason;
+  const limit = `${humanizeStep(step.id)} reached its limit of ${rounds} ${rounds === "1" ? "round" : "rounds"}.`;
+  return [limit, findRoundResult(step.children)].filter((part) => part !== null).join(" ");
+};
+
+// The stopped step's own words, else those of the loop or group around it.
+export const describeStopReason = (steps: readonly Step[], path: string): string | null => {
+  const parts = path.split(".");
+  return parts
+    .map((_, i) => findStep(steps, parts.slice(0, parts.length - i).join(".")))
+    .reduce<string | null>(
+      (found, step) => found ?? (step === null ? null : describeReason(step)),
+      null,
+    );
+};
+
 // What stands over a session's rows. listed: those the search and the switch leave, of which the
 // last SHOWN are on screen.
 export const describeShown = ({
@@ -718,16 +749,6 @@ const describeStop = ({
   return result !== null && result.length <= SHORT_REASON ? `${place}: ${result}` : place;
 };
 
-const describeResult = ({
-  pullRequests,
-  result,
-}: Pick<RunSummary, "pullRequests" | "result">): string => {
-  if (pullRequests.length === 0) return result ?? "All steps passed";
-  return pullRequests.length === 1
-    ? "Opened a pull request"
-    : `Opened ${pullRequests.length} pull requests`;
-};
-
 // What a run is doing, waits for, or ended with, in a few words. Empty when there is nothing to say.
 export const describeActivity = (run: RunSummary, now: number): string => {
   const { blocker, current, round } = run;
@@ -745,7 +766,7 @@ export const describeActivity = (run: RunSummary, now: number): string => {
       return current === null ? pause : `${pause}, in ${nameStep(current, round)}`;
     }
     case "done":
-      return describeResult(run);
+      return "";
     case "failed":
     case "cancelled":
       return describeStop(run);
@@ -759,6 +780,7 @@ export type StepCell = "done" | "now" | "todo";
 // already among the finished ones, unless it was cancelled inside a loop or group, which stays running.
 const findPosition = ({ status, steps, current }: SteppedRun): number => {
   if (steps.stoppedAt !== null) return steps.stoppedAt;
+  if (status === "completed") return steps.total ?? steps.done;
   const isCounted =
     status === "failed" || (status === "cancelled" && current !== null && !current.includes("."));
   const position = Math.max(1, isCounted ? steps.done : steps.done + 1);
@@ -791,9 +813,11 @@ export const countDone = (
 
 export const describeSteps = (run: SteppedRun): string => {
   const { done, total } = run.steps;
-  if (done === 0 && run.current === null) return total === null ? "" : `${total} steps`;
+  const count = total ?? done;
+  if (classifyRun(run) === "done" || (done === 0 && run.current === null)) {
+    return count === 0 ? "" : `${count} ${count === 1 ? "step" : "steps"}`;
+  }
   if (total === null) return `Step ${findPosition(run)}`;
-  if (classifyRun(run) === "done") return `${total} of ${total}`;
   return `Step ${findPosition(run)} of ${total}`;
 };
 
@@ -955,7 +979,7 @@ export const mountProjectMenu = async (
   const { projects }: Readonly<{ projects: readonly Readonly<{ name: string }>[] }> = res.ok
     ? await res.json()
     : { projects: [] };
-  const names = projects.map(({ name }) => name);
+  const names = projects.map(({ name }) => name).toSorted((a, b) => a.localeCompare(b));
   select.replaceChildren(
     new Option("All projects", ""),
     ...names.map((name) => new Option(name, name)),

@@ -575,7 +575,6 @@ const drawTab = (view: PanelView, tab: Audience, label: string): HTMLButtonEleme
   const button = el("button", "", `${label} `, el("span", "count", String(count)));
   button.type = "button";
   button.dataset.tab = tab;
-  button.title = view.tips[tab];
   button.setAttribute("role", "tab");
   button.setAttribute("aria-selected", String(view.tab === tab));
   button.onclick = () => view.pick(tab);
@@ -603,7 +602,7 @@ const drawSection = (view: PanelView, section: PanelSection): readonly HTMLEleme
   return [details];
 };
 
-// The side panel: Agent and Team, the agent's line, a hint, then cards.
+// The side panel: Agent and Team, the agent's line, who reads the open tab and a hint, then cards.
 export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   const tabs = el(
     "div",
@@ -621,7 +620,7 @@ export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   target.replaceChildren(
     tabs,
     ...(view.line === null ? [] : [view.line]),
-    ...(view.hint === null ? [] : [el("p", "tab-note", view.hint)]),
+    el("p", "tab-note", [view.tips[view.tab], view.hint].filter((part) => part !== null).join(" ")),
     el("div", "threads-body", ...empty, ...sections.flatMap((s) => drawSection(view, s)), ...after),
   );
   if (headOf === null) return;

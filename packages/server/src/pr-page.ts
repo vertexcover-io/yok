@@ -916,7 +916,12 @@ const pullRequestCard = (card: RepoCard): HTMLButtonElement => {
   const button = el(
     "button",
     "pr-card",
-    el("span", "pr-card-top", name, el("small", "", isShown ? "Showing below" : "Show this one")),
+    el(
+      "span",
+      "pr-card-top",
+      name,
+      ...(cards.length === 1 ? [] : [el("small", "", isShown ? "Showing below" : "Show this one")]),
+    ),
     ...cardLines(card),
   );
   button.type = "button";
@@ -938,7 +943,9 @@ const describeStrip = (): readonly HTMLElement[] => {
   if (pulls.length === 0) {
     const [title, note] = cards.some((card) => card.kind === "link")
       ? ["Pull requests", "yok shows the code and checks of GitHub pull requests only."]
-      : ["Code so far", "No pull request yet. This follows the code as it changes."];
+      : cards.every((card) => card.kind === "changes" && card.changes.gone)
+        ? ["Code", "No pull request was opened."]
+        : ["Code so far", "No pull request yet. This follows the code as it changes."];
     return [el("h2", "", title), el("span", "hint", note), ...stale];
   }
   const merged = pulls.filter(({ url }) => readShown(url)?.pr.state === "merged").length;

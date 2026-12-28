@@ -32,18 +32,26 @@
 .run-name h1, .crumbs { overflow-wrap: anywhere; }
 .run-name .mark { font-size: 16px; }
 .run-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-/* a prompt can be a whole ticket: two lines of it, and the rest in its tooltip */
+/* a prompt can be a whole ticket: two lines of it, and the rest on a press */
 .run-prompt { margin: 0; max-width: 900px; font-size: 16px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.run-prompt.whole { display: block; max-height: 50vh; overflow: auto; white-space: pre-wrap; }
+.text-button { align-self: flex-start; margin-top: -6px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.text-button:hover { color: var(--fg); }
+/* what the run came to, or what it needs and the button that goes there */
+.now-box { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 24px; padding: 14px 18px; border: 1px solid var(--line); border-left: 3px solid var(--ok); border-radius: 2px; }
+.now-box[data-state="needs"] { border-left-color: var(--accent-fill); }
+.now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.now-box small { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
 .run-facts { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 /* whole on one line, and pressing it copies the command that brings the agent back in a terminal */
 .run-id { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .run-id:hover { color: var(--fg); text-decoration: underline; }
-.run-summary > div { flex: 1 1 150px; display: flex; flex-direction: column; gap: 2px; padding: 12px 18px 13px; }
+.run-summary > div { flex: 1 1 150px; display: flex; flex-direction: column; gap: 2px; padding: 9px 16px 10px; }
 .run-summary > .progress { flex: 4 1 420px; gap: 8px; }
 .run-summary > .cost { flex-basis: 120px; }
 .run-summary > .pulls { flex-basis: 190px; }
 .run-summary .k { font-size: 14px; color: var(--muted); }
-.run-summary .v { font-size: 24px; font-weight: 500; line-height: 1.25; white-space: nowrap; }
+.run-summary .v { font-size: 19px; font-weight: 500; line-height: 1.25; white-space: nowrap; }
 .run-summary .none { padding-top: 4px; color: var(--muted); }
 .run-summary .position { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; font-size: 16px; color: var(--muted); }
 .run-summary .position .v { color: var(--fg); }
@@ -51,10 +59,13 @@
 .pull { padding-top: 2px; }
 
 .agent-link { display: none; }
+#panelBtn { margin-left: auto; }
 
 /* the open tab on the left, the agent on the right; a drag on the panel's edge sets --threads-w inline */
 /* the tab starts from 520px and the panel from 270px; of what is left over, three parts go to the tab */
 .app { --threads-w: max(270px, calc(25% + 67.5px)); display: grid; grid-template-columns: minmax(0, 1fr) min(var(--threads-w), 60vw); column-gap: 20px; align-items: start; }
+.app.no-panel { grid-template-columns: minmax(0, 1fr); }
+.app.no-panel :is(.threads, .threads-grip) { display: none; }
 .app.resizing { cursor: col-resize; user-select: none; }
 .work { container: work / inline-size; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 
@@ -73,6 +84,12 @@
 .stop-ways > div { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 14px; color: var(--muted); }
 .stop-ways > div:has(> .button[hidden]) { display: none; }
 .stop-ways .button { min-height: 42px; }
+/* whole on Steps; the other tabs need their room, and keep the headline and the ways back */
+.app:not([data-view="workflow"]) .stop-box { align-items: center; gap: 10px 24px; padding: 10px 16px; }
+.app:not([data-view="workflow"]) :is(.stop-why p, .stop-ways > div > span) { display: none; }
+.app:not([data-view="workflow"]) .stop-why { flex-basis: 240px; }
+.app:not([data-view="workflow"]) .stop-why h2 { font-size: 18px; }
+.app:not([data-view="workflow"]) .stop-ways { flex: 0 1 auto; flex-direction: row; flex-wrap: wrap; }
 .relaunch-error { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--del); border-radius: 2px; }
 .relaunch-error pre { flex: 1; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 
@@ -80,10 +97,8 @@
 .button[aria-busy="true"]::before { content: ""; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
 .button[aria-busy="true"] > svg { display: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes pulse { 50% { opacity: .25; } }
 .hint { font-size: 14px; color: var(--muted); }
 .spacer { flex: 1; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .empty { margin: 0; padding: 14px 16px; color: var(--muted); }
 .send-error { margin: 0; font-size: 14px; color: var(--del); }
 .send-error:empty { display: none; }
@@ -96,6 +111,12 @@
 /* --depth: how many loops and groups the step sits inside */
 .step { display: grid; grid-template-columns: minmax(0, 1fr) 190px 66px; column-gap: 12px; align-items: center; min-height: 44px; padding: 7px 16px 7px calc(14px + var(--depth) * 26px); border-top: 1px solid var(--line); border-left: 2px solid transparent; }
 .step.opens { cursor: pointer; }
+/* the housekeeping between steps, and what did not run, stand back from the steps that did the work */
+.step:is(.context, .skipped) { min-height: 30px; padding-top: 2px; padding-bottom: 2px; color: var(--muted); }
+.step:is(.context, .skipped) .step-name { font-size: 14px; }
+.step.context .mark { color: var(--faint); }
+/* a tick says the step ran; in a round that another one followed, it did not settle the loop */
+.steps.past .mark[data-state="done"] { color: var(--muted); }
 .step.opens:hover, .step.open, .step.running { background: var(--panel); }
 .step.running { border-left-color: var(--info); }
 .step-main { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; min-width: 0; }
@@ -191,9 +212,6 @@
 .img-view :is(img, video) { max-width: 100%; border: 1px solid var(--line); border-radius: 2px; }
 .empty-state { max-width: 520px; padding: 24px 28px 30px; display: flex; flex-direction: column; gap: 14px; }
 .empty-state p { margin: 0; color: var(--muted); }
-.empty-state .watch { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
-.empty-state .watch .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--info); animation: pulse 1.4s ease-in-out infinite; }
-.empty-state ol { margin: 0; padding-left: 20px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
 .html-frame { margin: 24px 28px 30px; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
 .html-chrome { padding: 8px 12px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 13px; color: var(--muted); }
 
@@ -558,10 +576,8 @@ button.folder:hover { color: var(--fg); }
 .file-comment::after { content: ""; position: absolute; inset: -6px 0; }
 .segmented { display: inline-flex; }
 .segmented .icon-btn:last-child { margin-left: -1px; }
-.icon-btn { position: relative; padding: 0 8px; color: var(--muted); }
+.icon-btn { padding: 0 8px; color: var(--muted); }
 .icon-btn:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--fg); }
-.icon-btn::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; white-space: nowrap; padding: 4px 8px; border-radius: 2px; background: var(--fg); color: var(--bg); font-size: 14px; pointer-events: none; opacity: 0; }
-.icon-btn:is(:hover, :focus-visible)::after { opacity: 1; }
 
 /* The fixed columns leave the document too little room here, so its files move above it. */
 @media (max-width: 1100px) {
@@ -572,7 +588,8 @@ button.folder:hover { color: var(--fg); }
 @media (max-width: 860px) {
   .app { display: flex; flex-direction: column; align-items: stretch; row-gap: 20px; }
   .agent-link { display: inline-flex; }
-  .threads-grip { display: none; }
+  .app.no-panel .threads { display: flex; }
+  .threads-grip, #panelBtn { display: none; }
   .threads { position: static; max-height: none; scroll-margin-top: 12px; }
   #threadsPanel { overflow: visible; }
   .threads-tabs, .agent-line, .doc-head { position: static; }
@@ -580,13 +597,19 @@ button.folder:hover { color: var(--fg); }
   .terminal-pane { height: max(667px, 75vh); }
 }
 @media (max-width: 760px) {
+  .tabs { flex-wrap: nowrap; gap: 0 22px; overflow-x: auto; }
+  .tab { flex: none; }
+  .run-summary > div { flex: 1 1 90px; padding: 8px 12px; }
+  .run-summary > .progress { flex-basis: 100%; }
+  .run-summary .v { font-size: 16px; }
+  .file-list#fileList, .ses-rail { max-height: 260px; overflow: auto; }
   .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .stop-ways .button, .pr-split .button { min-height: 44px; }
   .pr-split .pr-merge-arrow { width: 44px; }
   .ses-rec { padding-left: 82px; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .empty-state .watch .dot, .button[aria-busy="true"]::before { animation: none; }
+  .button[aria-busy="true"]::before { animation: none; }
 }
 </style>
 </head>
@@ -599,20 +622,26 @@ button.folder:hover { color: var(--fg); }
     <div class="run-title">
       <div class="run-name"><h1 id="runName">Run</h1><span id="runStatus" role="status"></span></div>
       <div class="run-actions">
-        <button class="button" type="button" id="stopBtn" title="End the agent session and mark the run cancelled" hidden>Stop run</button>
-        <button class="button" type="button" id="deleteBtn" title="Remove the run's record and .yok folder" hidden>Delete run</button>
+        <button class="button" type="button" id="stopBtn" hidden>Stop run</button>
+        <button class="button" type="button" id="deleteBtn" hidden>Delete run</button>
       </div>
     </div>
     <p class="run-prompt" id="runPrompt" hidden></p>
+    <button type="button" class="text-button" id="promptBtn" aria-expanded="false" hidden>Show full prompt</button>
     <p class="run-facts" id="runFacts"><span id="runAbout"></span><button type="button" class="run-id" id="runId"></button></p>
+    <section class="now-box" id="nowBox" aria-label="What the run came to or needs" hidden>
+      <p id="nowText"></p>
+      <button class="button primary" type="button" id="nowBtn" hidden></button>
+    </section>
     <div class="ruled run-summary" id="runSummary"></div>
     <nav class="tabs" aria-label="Run views">
       <button class="tab" type="button" id="tabWorkflow" aria-current="page">Steps<small id="stepCount"></small></button>
-      <button class="tab" type="button" id="tabTerminal" title="Open the agent's terminal" hidden>Terminal</button>
+      <button class="tab" type="button" id="tabTerminal" hidden>Terminal</button>
       <button class="tab" type="button" id="tabArtifacts">Artifacts<small id="fileCount"></small></button>
-      <button class="tab" type="button" id="tabSessions" title="Read the agent sessions of this run">Sessions<small id="sessionCount"></small></button>
-      <button class="tab" type="button" id="tabPr" title="Read the run's code and its pull requests" hidden>Code and PR<small id="prCount"></small></button>
+      <button class="tab" type="button" id="tabSessions">Sessions<small id="sessionCount"></small></button>
+      <button class="tab" type="button" id="tabPr" hidden>Code and PR<small id="prCount"></small></button>
       <button class="tab agent-link" type="button" id="agentLink">Agent</button>
+      <button class="tab" type="button" id="panelBtn" aria-controls="agentPanel" aria-expanded="true">Hide agent</button>
     </nav>
   </header>
 
@@ -672,8 +701,8 @@ button.folder:hover { color: var(--fg); }
             </div>
             <div class="doc-actions">
               <button class="button" type="button" id="globalBtn" aria-keyshortcuts="c" hidden>Comment on file</button>
-              <button class="button" type="button" id="editBtn" title="Open this file in your editor">Open in editor</button>
-              <button class="button primary" type="button" id="approveBtn" title="Tell the agent this page is approved" hidden>Approve</button>
+              <button class="button" type="button" id="editBtn">Open in editor</button>
+              <button class="button primary" type="button" id="approveBtn" hidden>Approve</button>
             </div>
           </div>
           <div id="docHost"></div>
@@ -759,8 +788,8 @@ button.folder:hover { color: var(--fg); }
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
-  BLOCKER_WORDS, checkSignedIn, classifyRun, 
-  countDone, deleteQuestion, deleteRunRequest, describeAgent, describeAround, describeElapsed,describePosition, describeProject, describeRefusal, describeRound, describeShown, describeSource, describeStatus, describeStepNote, describeSteps, describeStopPosition, fetchSignedIn, firstName, formatClock,
+  BLOCKER_WORDS, checkSignedIn, classifyRun,
+  countDone, deleteQuestion, deleteRunRequest, describeAgent, describeAround, describeBlocker, describeElapsed, describePosition, describeProject, describeRefusal, describeRound, describeShown, describeSource, describeStatus, describeStepNote, describeSteps, describeStopPosition, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
   formatDuration, formatElapsed, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStep, pullLink, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, statusMark, stepBar, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
@@ -903,30 +932,17 @@ function renderHead() {
 
 function emptyState(starting) {
   const box = el("div", "empty-state");
-  const watch = el("div", "watch");
-  watch.append(el("span", "dot"));
   if (starting) {
     box.append(
       el("h2", "", "The run is starting"),
-      el("p", "", "yok run opened this page right away. The agent is reading the task and will name the run in a moment; its files appear here after that."),
+      el("p", "", "The agent is reading the task. Its files appear here."),
     );
-    watch.append("waiting for orchestrate init");
-    box.append(watch);
     return box;
   }
   box.append(
     el("h2", "", "No artifacts in this run yet"),
     el("p", "", "Files show up here as soon as the agent writes them."),
   );
-  watch.append(`watching .yok/${runName}/artifacts/`);
-  box.append(watch);
-  const steps = el("ol");
-  for (const text of [
-    "The design stage writes design.md here first.",
-    "Open it and read it, even while it is still a draft.",
-    "Select text in it to comment on it.",
-  ]) steps.append(el("li", "", text));
-  box.append(steps);
   return box;
 }
 
@@ -1393,6 +1409,7 @@ function pulse(mark) {
 }
 
 function focusComment(id, target) {
+  if (target === "card") showPanel(true);
   focusId = id;
   const c = comments.find((x) => x.id === id);
   if (c) threadsTab = tabFor(c);
@@ -1437,8 +1454,8 @@ function locationText(c) {
 }
 
 const PANEL_TIPS = {
-  agent: "Between you and the run's agent. Never posted to GitHub.",
-  team: "Your team on yok. Stays here; never posted to GitHub.",
+  agent: "Between you and the run's agent, never posted to GitHub.",
+  team: "For your team on yok, never posted to GitHub.",
 };
 const KIND_CHIPS = { delete: "Delete", replace: "Replace", approve: "Approved" };
 
@@ -1560,9 +1577,9 @@ function draftsFoot() {
   return nodes;
 }
 
-function emptyText(file, tab) {
+function emptyText(canCommentNow, tab) {
   if (tab === "team") return "No team comments yet. Select text in a file, press Comment, then pick Team.";
-  if (file && canComment(file.type)) return "No comments on this file yet.";
+  if (canCommentNow) return "No comments on this file yet.";
   return "No comments yet. Ask the agent about this run below.";
 }
 
@@ -1611,7 +1628,7 @@ function renderThreads() {
     line: agentLine,
     tips: PANEL_TIPS,
     hint: canCommentNow ? "Select text in the file to comment on it." : null,
-    empty: { agent: emptyText(file, "agent"), team: emptyText(file, "team") },
+    empty: { agent: emptyText(canCommentNow, "agent"), team: emptyText(canCommentNow, "team") },
     sections: { agent: panelSections("agent"), team: panelSections("team") },
     draw: ({ id }) => {
       const draft = drafts.find((d) => d.id === id);
@@ -1842,6 +1859,7 @@ $("#docHost").addEventListener("change", (e) => {
   if (draft) drafts = drafts.filter((d) => d !== draft);
   else {
     const text = box.checked ? "Tick this" : "Untick this";
+    showPanel(true);
     drafts.push({ id: `d${nextDraft++}`, draft: true, task: box.checked, file: current, kind: "comment", text, anchor, thread: [] });
   }
   refresh();
@@ -1915,6 +1933,7 @@ function openComposer(kind, anchor, rect) {
   const labels = { comment: "Your comment", delete: "Why? (optional)", replace: "Replace with", global: "Your comment" };
   $("#composerTitle").textContent = titles[kind];
   $("#composerLabel").textContent = labels[kind];
+  showPanel(true);
   const q = $("#composerQuote");
   q.className = `quote k-${kind}`;
   q.hidden = !anchor;
@@ -2181,9 +2200,11 @@ async function applyFiles(body) {
     return;
   }
   const wanted = parseHash();
+  // with no file asked for: the one that waits for approval, else the first one written for a person
+  const first = files.find((f) => f.awaitingApproval) ?? files.find((f) => f.type === "md") ?? files[0];
   if (!current || !files.some((f) => f.path === current)) {
     const found = files.some((f) => f.path === wanted.path);
-    await select(found ? wanted.path : files[0].path);
+    await select(found ? wanted.path : first.path);
     if (found && wanted.section) goToSection(wanted.section);
   }
 }
@@ -2215,6 +2236,7 @@ function applyAgent({ state, reason }) {
   if (!agentLive && $(".app").dataset.view === "terminal") showView("workflow");
   agentState = state;
   renderRunActions();
+  renderNow();
 }
 
 /* ---------- resume, retry, stop and delete ---------- */
@@ -2228,16 +2250,6 @@ function renderRunActions() {
   $("#stopBtn").hidden = !STOPPABLE_STATUSES.has(runStatus);
   $("#deleteBtn").hidden = runStatus === null;
   renderStopBox();
-}
-
-const findStep = (list, path) =>
-  list.reduce((found, step) => found ?? (step.path === path ? step : findStep(step.children, path)), null);
-
-// The stopped step's own words, else those of the loop or group around it.
-function findStopReason(path) {
-  const parts = path.split(".");
-  const paths = parts.map((_, i) => parts.slice(0, parts.length - i).join("."));
-  return paths.map((at) => findStep(steps, at)?.reason ?? null).find((reason) => reason !== null) ?? null;
 }
 
 // which relaunch is out, or null; its button says so until the answer
@@ -2258,14 +2270,14 @@ function aroundLine({ proof, unrun, after }) {
   return [line];
 }
 
-// What stopped the run and the ways back, above every tab while the run is stopped.
+// What stopped the run and the ways back: whole on Steps, its headline and buttons on the other tabs.
 function renderStopBox() {
   const canRelaunch = !$("#resumeBtn").hidden || !$("#retryBtn").hidden;
   $("#stopBox").hidden = run === null || !(canRelaunch || runStatus === "failed");
   if (run === null) return;
   const state = classifyRun(run);
   const place = run.current === null ? null : nameStep(run.current, run.round);
-  const reason = run.current === null ? null : findStopReason(run.current);
+  const reason = run.current === null ? null : describeStopReason(steps, run.current);
   const around = run.current === null ? null : describeAround(steps, run.current);
   $("#stopBox").dataset.state = state;
   const title = el("h2");
@@ -2539,10 +2551,13 @@ let sessions = null;
 let runStatus = null;
 const openSteps = new Set();
 
+// The tabs that have a name in the page's address; an open file has its path there.
+const VIEW_HASH = { sessions: "#sessions", pr: "#code" };
+
 function showView(name) {
   $(".app").dataset.view = name;
   hideSelbar();
-  if (name !== "artifacts") history.replaceState(null, "", location.pathname + location.search);
+  if (name !== "artifacts") history.replaceState(null, "", `${location.pathname}${location.search}${VIEW_HASH[name] ?? ""}`);
   else if (current) history.replaceState(null, "", `#${encodePath(current)}`);
   for (const [tab, view] of [["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
     if (view === name) $(tab).setAttribute("aria-current", "page");
@@ -2573,6 +2588,8 @@ const durationCell = (step) => {
 
 function openArtifact(path) {
   showView("artifacts");
+  // the open file keeps its scroll place
+  if (path === current) return;
   if (files.some((f) => f.path === path)) select(path);
   else toast(`${base(path)} is not in artifacts/`);
 }
@@ -2595,7 +2612,7 @@ const fileChips = (paths, nameOf) => {
 const stepDetail = (step) => {
   const detail = el("div", "step-detail");
   if (step.reason !== null) detail.append(el("div", `reason ${step.status}`, step.reason));
-  if (step.output !== null) detail.append(el("div", "label", "Gave back"), el("pre", "", step.output));
+  if (step.output !== null) detail.append(el("div", "label", "Output"), el("pre", "", step.output));
   if (detail.childElementCount === 0) detail.append(el("div", "label", step.status === "pending" ? "Not started" : "No output"));
   return detail;
 };
@@ -2631,7 +2648,7 @@ function stepRow(step, depth, key) {
   // a context step is done or not; it has nothing to open
   const opens = step.type !== "context";
   const open = opens && openSteps.has(key);
-  const row = el("div", `step ${step.status}${opens ? " opens" : ""}${open ? " open" : ""}`);
+  const row = el("div", `step ${step.status}${step.type === "context" ? " context" : ""}${opens ? " opens" : ""}${open ? " open" : ""}`);
   row.style.setProperty("--depth", depth);
   const name = el(opens ? "button" : "span", "step-name", humanizeStep(step.id));
   name.title = step.path;
@@ -2670,18 +2687,19 @@ function stepItem(step, depth, prefix) {
   const rounds = step.rounds.map((round) => ({ ...round, prefix: `${key}#${round.number}/` }));
   // a loop that has not started is one line, with how many rounds it may take
   if (step.maxRounds !== null && step.status === "pending") return item;
-  const now = step.iteration === null ? [] : [{ number: step.iteration, result: describeRound(step.children), steps: step.children, prefix }];
+  const said = step.status === "running" ? null : findRoundResult(step.children);
+  const now = step.iteration === null ? [] : [{ number: step.iteration, result: said ?? describeRound(step.children), steps: step.children, prefix }];
   const inside = [...rounds, ...now].flatMap((round) => [
     roundRow(round.number, round.result, depth + 1),
-    stepList(round.steps, depth + 1, round.prefix),
+    stepList(round.steps, depth + 1, round.prefix, rounds.includes(round)),
   ]);
   item.append(...inside);
   if (step.iteration === null && step.children.length > 0) item.append(stepList(step.children, depth + 1, prefix));
   return item;
 }
 
-function stepList(list, depth, prefix) {
-  const node = el("ol", "steps");
+function stepList(list, depth, prefix, isPast = false) {
+  const node = el("ol", isPast ? "steps past" : "steps");
   node.append(...list.map((step) => stepItem(step, depth, prefix)));
   return node;
 }
@@ -2710,7 +2728,7 @@ setInterval(() => {
 const joinWords = (parts) => parts.filter(Boolean).join(" · ");
 
 const describeNow = (state) => {
-  if (state === "done") return "All steps passed";
+  if (state === "done") return run.result === null ? "All steps passed" : "";
   if (state === "failed" || state === "cancelled") return run.current === null ? "" : describeStopPosition(run, steps);
   return run.current === null && state !== "running" ? "" : describePosition(run);
 };
@@ -2753,14 +2771,48 @@ function describeHeadline() {
   return `${describeStatus(run)}: ${need}`;
 }
 
+// What a finished run came to in its own words, or what a waiting one needs with the way there.
+function renderNow() {
+  if (run === null) return;
+  const state = classifyRun(run);
+  const { blocker } = run;
+  const isNeed = state === "needs" && blocker !== null;
+  const text = isNeed ? describeBlocker(blocker) : state === "done" ? run.result : null;
+  $("#nowBox").hidden = text === null;
+  if (text === null) return;
+  $("#nowBox").dataset.state = state;
+  const error = isNeed ? readBlockerError(blocker) : null;
+  replaceIfChanged($("#nowText"), [document.createTextNode(text), ...(error === null ? [] : [el("small", "", error)])]);
+  const isApproval = isNeed && blocker.reason === "approval";
+  $("#nowBtn").hidden = !(isApproval || (isNeed && agentLive));
+  $("#nowBtn").textContent = isApproval ? `Review ${base(blocker.details.file)}` : blocker?.reason === "question" ? "Answer in terminal" : "Open terminal";
+}
+
+$("#nowBtn").addEventListener("click", () => {
+  if (run?.blocker?.reason === "approval") return openArtifact(run.blocker.details.file);
+  return openTerminal();
+});
+
+function syncPromptButton() {
+  const prompt = $("#runPrompt");
+  const isWhole = prompt.classList.contains("whole");
+  $("#promptBtn").hidden = prompt.hidden || !(isWhole || prompt.scrollHeight > prompt.clientHeight + 1);
+}
+$("#promptBtn").addEventListener("click", () => {
+  const isWhole = $("#runPrompt").classList.toggle("whole");
+  $("#promptBtn").textContent = isWhole ? "Show less" : "Show full prompt";
+  $("#promptBtn").setAttribute("aria-expanded", String(isWhole));
+});
+addEventListener("resize", syncPromptButton);
+
 function renderAbout() {
   replaceIfChanged($("#runStatus"), [statusMark(classifyRun(run), describeHeadline())]);
   $("#runPrompt").hidden = run.prompt === null;
   $("#runPrompt").textContent = `“${run.prompt}”`;
-  $("#runPrompt").title = run.prompt ?? "";
+  syncPromptButton();
   const source = describeSource(run.source);
   const started = `started ${formatStart(new Date(run.startedAt), new Date())}`;
-  $("#runAbout").textContent = `${joinWords([run.workflow, describeProject(run), run.startedBy === null ? null : firstName(run.startedBy.name), source === null ? null : `from ${source}`, started])} · `;
+  $("#runAbout").textContent = `${joinWords([run.workflow, describeProject(run), run.startedBy === null ? null : firstName(run.startedBy.name), source === null ? null : `from ${source}`, started, run.policies.values.interaction ? null : "asks no questions"])} · `;
   $("#runId").title = `Copy ${relaunchCommand(run)}`;
   const policies = Object.entries(run.policies.values)
     .map(([name, value]) => `${name}: ${value} (${run.policies.sources[name] ?? "default"})`);
@@ -2774,6 +2826,7 @@ function applySummary(body) {
   prModule?.setPullRequestLinks(run.pullRequests);
   renderTab();
   renderAbout();
+  renderNow();
   renderSummary();
   renderRunActions();
   renderAgentLine();
@@ -2788,11 +2841,12 @@ function renderTally() {
   const count = (test) => steps.filter(test).length;
   const failed = count((step) => step.status === "failed");
   const running = count((step) => step.status === "running");
+  const pending = count((step) => step.status === "pending");
   $("#stepTally").textContent = `workflow ${run?.workflow ?? ""} · ${[
     `${count(isDone)} done`,
     ...(failed === 0 ? [] : [`${failed} failed`]),
     ...(running === 0 ? [] : [`${running} running`]),
-    `${count((step) => step.status === "pending")} to go`,
+    ...(pending === 0 ? [] : [`${pending} to go`]),
   ].join(", ")}`;
 }
 
@@ -3378,13 +3432,13 @@ function applySessions(body) {
 
   const render = () => {
     if (current() === undefined) {
-      $("#sesRailLabel").textContent = "No sessions";
+      $("#sesRailLabel").textContent = summaries.length > 0 ? "" : "No sessions";
       $("#sesTotal").textContent = "";
       $("#sesAgents").replaceChildren();
       $("#sesHead").replaceChildren();
       $("#sesPanel").innerHTML = loadFailed
-        ? `<div class="ses-empty">Could not load this run's sessions.</div>`
-        : `<div class="ses-empty">No agent session is recorded for this run yet. A session appears here a few seconds after its agent starts.</div>`;
+        ? `<div class="ses-empty">Could not load this run's sessions. Open the tab again to retry.</div>`
+        : summaries.length > 0 ? `<div class="ses-empty">Loading sessions…</div>` : `<div class="ses-empty">No agent session is recorded for this run yet. A session appears here a few seconds after its agent starts.</div>`;
       return;
     }
     renderRail();
@@ -3454,6 +3508,10 @@ function applySessions(body) {
 
   const openSessions = () => {
     showView("sessions");
+    if (current() === undefined) {
+      loadFailed = false;
+      render();
+    }
     queueRefresh();
   };
 
@@ -3497,6 +3555,8 @@ function applySessions(body) {
 /* ---------- pull request ---------- */
 
 let pullRequestTab = null;
+// the tab the page was opened on by its address, which showView rewrites
+const askedView = parseHash().path;
 
 // The tab shows once the run has code of its own: a pull request, or a worktree with its changes.
 // Until then each step change asks again.
@@ -3508,7 +3568,9 @@ async function findCode() {
   };
   const { pullRequests = [] } = await read("pull-requests");
   const { repos = [] } = pullRequests.length > 0 ? {} : await read("changes");
-  if (pullRequests.length + repos.length > 0) $("#tabPr").hidden = false;
+  if (pullRequests.length + repos.length === 0) return;
+  $("#tabPr").hidden = false;
+  if (askedView === "code" && $(".app").dataset.view === "workflow") openPullRequest();
 }
 
 // Resolves once the picked repository's pull request or changes are drawn.
@@ -3535,7 +3597,26 @@ $("#tabPr").addEventListener("click", () => openPullRequest());
 $("#tabTerminal").addEventListener("click", () => openTerminal());
 $("#reattachBtn").addEventListener("click", () => attach());
 
-/* ---------- agent panel width ---------- */
+/* ---------- agent panel: shown or not, and its width ---------- */
+
+const PANEL_KEY = "yok-viewer:panel";
+
+function showPanel(isShown) {
+  $(".app").classList.toggle("no-panel", !isShown);
+  $("#panelBtn").textContent = isShown ? "Hide agent" : "Show agent";
+  $("#panelBtn").setAttribute("aria-expanded", String(isShown));
+}
+
+$("#panelBtn").addEventListener("click", () => {
+  const isShown = $(".app").classList.contains("no-panel");
+  showPanel(isShown);
+  try {
+    localStorage.setItem(PANEL_KEY, isShown ? "shown" : "hidden");
+  } catch {}
+});
+try {
+  showPanel(localStorage.getItem(PANEL_KEY) !== "hidden");
+} catch {}
 
 {
   const WIDTH_KEY = "yok-viewer:comments-width";
@@ -3607,7 +3688,8 @@ function connect() {
 async function load() {
   $("#runId").textContent = runId;
   // An address naming an artifact, as an approval link does, opens on it; any other on the steps.
-  if (parseHash().path !== "") showView("artifacts");
+  if (askedView === "sessions") $("#tabSessions").click();
+  else if (askedView !== "" && askedView !== "code") showView("artifacts");
   void mountFrame();
   const res = await fetchSignedIn(`/runs/${runId}/files`);
   if (!res.ok) {
@@ -3630,6 +3712,8 @@ async function load() {
 
 addEventListener("hashchange", async () => {
   const { path, section } = parseHash();
+  if (path === "sessions") return $("#tabSessions").click();
+  if (path === "code" && !$("#tabPr").hidden) return openPullRequest();
   if (files.some((f) => f.path === path)) {
     showView("artifacts");
     if (path !== current) await select(path);

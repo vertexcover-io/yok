@@ -334,6 +334,9 @@ describe("Home", () => {
         "/runs/r-retry-bug#artifacts/plan.md",
       );
       await filePage.isOpen("plan.md");
+      await runPage.openTab("Steps");
+      await runPage.now().getByRole("button", { name: "Review plan.md" }).click();
+      await filePage.isOpen("plan.md");
       await filePage.select("Start small");
       await filePage.comment("How small?");
       expect(await agentPanel.tab("agent").getAttribute("aria-selected")).toBe("true");
@@ -399,6 +402,58 @@ describe("Runs", () => {
 
       await runsPage.open(app.origin, "?project=nobody");
       expect(await shown()).toEqual(every);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a search that finds nothing says so and clears, a press on the row opens the run, and the run says what it came to and shows its whole prompt",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const prompt = `Save cards. ${"Keep every card a person has paid with. ".repeat(30)}The end.`;
+      await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: false,
+        run: { inputs: { prompt } },
+        state: {
+          status: "completed",
+          completedAt: new Date().toISOString(),
+          nodeRuns: {
+            ship: {
+              nodeRunId: "n-ship",
+              nodeType: "agent",
+              status: "completed",
+              startedAt: since,
+              completedAt: since,
+              artifacts: [],
+              summary: "Cards are saved, and 12 tests pass.",
+            },
+          },
+        },
+      });
+
+      await runsPage.open(app.origin);
+      await runsPage.search("zzz");
+      await runsPage.empty().filter({ hasText: "No runs match “zzz”." }).waitFor();
+      await runsPage.empty().getByRole("button", { name: "Clear filters" }).click();
+      const row = runsPage.row("saved-cards");
+      expect(await row.locator(".result").textContent()).toBe(
+        "Cards are saved, and 12 tests pass.",
+      );
+      expect(await row.locator(".steps").textContent()).toBe("1 step");
+      expect(await row.locator(".stepbar").count()).toBe(0);
+
+      await row.locator(".state").click();
+      await runPage.isOpen();
+      expect(await runPage.now().textContent()).toContain("Cards are saved, and 12 tests pass.");
+      const shown = () =>
+        page.locator("#runPrompt").evaluate((node) => node.scrollHeight <= node.clientHeight + 1);
+      expect(await shown()).toBe(false);
+      await page.getByRole("button", { name: "Show full prompt" }).click();
+      expect(await shown()).toBe(true);
     },
     JOURNEY_MS,
   );
@@ -526,6 +581,9 @@ describe("Automations", () => {
       const refused = automationsPage.lastRun("audit");
       expect(await refused.locator(".mark").textContent()).toBe("Not started");
       expect(await refused.locator(".reason").textContent()).toBe("BLOCKED GH_TOKEN");
+
+      await page.getByText("Add a schedule").click();
+      expect(await page.locator("#add").innerText()).toContain("yok trigger add NAME");
 
       await automationsPage.pickProject("shop");
       expect(await automationsPage.names()).toEqual(["nightly"]);
@@ -696,6 +754,14 @@ describe("a run's page", () => {
       await agentPanel.note().filter({ hasText: "interaction policy is off" }).waitFor();
       expect(await agentPanel.box().isDisabled()).toBe(true);
       expect(await agentPanel.send().isDisabled()).toBe(true);
+      expect(await runPage.about()).toContain("asks no questions");
+
+      await agentPanel.toggle().click();
+      expect(await agentPanel.self().isVisible()).toBe(false);
+      await runPage.open(app.origin, "r-nightly");
+      expect(await agentPanel.self().isVisible()).toBe(false);
+      await agentPanel.toggle().click();
+      expect(await agentPanel.self().isVisible()).toBe(true);
 
       await page.setViewportSize({ width: 390, height: 844 });
       await runPage.open(app.origin, run.id);
