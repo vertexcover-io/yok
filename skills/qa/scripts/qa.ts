@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -10,7 +10,9 @@ import {
   loadRunConfig,
   NonEmptyStringSchema,
   planFrameTable,
+  type RunRef,
   readDesignFrames,
+  readState,
   resolveRun,
   type VerifierInput,
   type VerifierResult,
@@ -143,56 +145,74 @@ const CoversSchema = z
 const pairKey = ({ frame, device }: Readonly<{ frame: string; device: string }>): string =>
   JSON.stringify([frame, device]);
 
+// The same fault seen on several frames is one bug naming all of them.
+const DesignBugSchema = z
+  .strictObject({
+    id: NonEmptyStringSchema,
+    summary: NonEmptyStringSchema,
+    trigger: NonEmptyStringSchema,
+    hint: NonEmptyStringSchema,
+    frames: z.array(NonEmptyStringSchema).min(1),
+    covers: CoversSchema,
+    // where the defect shows, and every device its hint's relation must hold on
+    devices: z.strictObject({
+      seenOn: z.array(NonEmptyStringSchema).min(1),
+      mustHoldOn: z.array(NonEmptyStringSchema).min(1),
+    }),
+    // the fix request's own field: the stage's bugs carry this value on, so the two take one rule
+    file: FixRequestSchema.shape.file,
+  })
+  .refine((bug) => bug.covers.every(({ frame }) => bug.frames.includes(frame)), {
+    path: ["covers"],
+    message: "a bug covers differences only on the frames it names",
+  });
+
+// A difference somebody outside the build decided, with the decision quoted, once per decision.
+const ApprovalSchema = z.strictObject({
+  text: NonEmptyStringSchema,
+  approvedBy: NonEmptyStringSchema,
+  covers: CoversSchema,
+});
+
+// A bug that was raised and then withdrawn, with why. It is no bug any more, and the differences
+// it covered stay answered for.
+const DroppedBugSchema = z.strictObject({
+  id: NonEmptyStringSchema,
+  summary: NonEmptyStringSchema,
+  reason: NonEmptyStringSchema,
+  covers: CoversSchema,
+});
+
 // The round's design check, verification/design/design-check.json, as the triage runner writes it
 // and the report's design block carries it.
-export const DesignCheckSchema = z.strictObject({
-  round: z.int().positive(),
-  fidelity: z.enum(["exact", "approximate", "sketch"]),
-  frames: z.array(FrameEntrySchema).refine((frames) => unique(frames.map(pairKey)), {
-    message: "each frame appears once per device",
-  }),
-  // the same fault seen on several frames is one bug naming all of them
-  bugs: z
-    .array(
-      z
-        .strictObject({
-          id: NonEmptyStringSchema,
-          summary: NonEmptyStringSchema,
-          trigger: NonEmptyStringSchema,
-          hint: NonEmptyStringSchema,
-          frames: z.array(NonEmptyStringSchema).min(1),
-          covers: CoversSchema,
-          // where the defect shows, and every device its hint's relation must hold on
-          devices: z.strictObject({
-            seenOn: z.array(NonEmptyStringSchema).min(1),
-            mustHoldOn: z.array(NonEmptyStringSchema).min(1),
-          }),
-          file: NonEmptyStringSchema.optional(),
-        })
-        .refine((bug) => bug.covers.every(({ frame }) => bug.frames.includes(frame)), {
-          path: ["covers"],
-          message: "a bug covers differences only on the frames it names",
-        }),
-    )
-    .refine((bugs) => unique(bugs.map((bug) => bug.id)), { message: "each bug id appears once" }),
-  // small drifts, listed once per screen, never a bug
-  polish: z.array(
-    z.strictObject({ screen: NonEmptyStringSchema, items: z.array(NonEmptyStringSchema) }),
-  ),
-  // a difference somebody outside the build decided, with the decision quoted, once per decision
-  approved: z.array(
-    z.strictObject({
-      text: NonEmptyStringSchema,
-      approvedBy: NonEmptyStringSchema,
-      covers: CoversSchema,
+export const DesignCheckSchema = z
+  .strictObject({
+    round: z.int().positive(),
+    fidelity: z.enum(["exact", "approximate", "sketch"]),
+    frames: z.array(FrameEntrySchema).refine((frames) => unique(frames.map(pairKey)), {
+      message: "each frame appears once per device",
     }),
-  ),
-});
+    bugs: z
+      .array(DesignBugSchema)
+      .refine((bugs) => unique(bugs.map((bug) => bug.id)), { message: "each bug id appears once" }),
+    // small drifts, listed once per screen, never a bug
+    polish: z.array(
+      z.strictObject({ screen: NonEmptyStringSchema, items: z.array(NonEmptyStringSchema) }),
+    ),
+    approved: z.array(ApprovalSchema),
+    // a design check written before bugs could be dropped has no list
+    dropped: z.array(DroppedBugSchema).default([]),
+  })
+  .refine((check) => check.dropped.every(({ id }) => check.bugs.every((bug) => bug.id !== id)), {
+    path: ["dropped"],
+    message: "a dropped bug is not also in bugs",
+  });
 
 const readOptional = (path: string): Promise<string | undefined> =>
   readFile(path, "utf8").catch(() => undefined);
 
-const parseJson = (raw: string): unknown => {
+// Undefined when RAW is not JSON.
+export const parseJson = (raw: string): unknown => {
   try {
     return JSON.parse(raw);
   } catch {
@@ -223,6 +243,164 @@ const statesRules = (spec: string): boolean =>
 
 type Finding = VerifierResult["findings"][number];
 type DesignCheck = z.infer<typeof DesignCheckSchema>;
+type Cover = z.infer<typeof CoversSchema>[number];
+
+// One issue as where it sits and what is wrong there: `bugs[2].file: MESSAGE`.
+const writeIssue = ({ path, message }: z.core.$ZodIssue): string => {
+  const where = path.reduce<string>((written, key) => {
+    if (typeof key === "number") return `${written}[${key}]`;
+    return written === "" ? String(key) : `${written}.${String(key)}`;
+  }, "");
+  return where === "" ? message : `${where}: ${message}`;
+};
+
+// VALUE without the keys an unrecognized-keys issue names at PATH.
+const removeKeysAt = (
+  value: unknown,
+  path: readonly PropertyKey[],
+  keys: readonly string[],
+): unknown => {
+  const [head, ...rest] = path;
+  if (Array.isArray(value))
+    return value.map((item, i) => (i === head ? removeKeysAt(item, rest, keys) : item));
+  const fields = z.record(z.string(), z.unknown()).safeParse(value).data;
+  if (fields === undefined) return value;
+  return Object.fromEntries(
+    Object.entries(fields).flatMap(([key, item]) => {
+      if (head === undefined) return keys.includes(key) ? [] : [[key, item]];
+      return [[key, key === head ? removeKeysAt(item, rest, keys) : item]];
+    }),
+  );
+};
+
+// A bug's file names the one file its cause was traced to. Only a checkout can tell a folder from
+// a file, so this is asked of the disk and not of the schema.
+const findFolderFiles = async (
+  bugs: readonly Readonly<{ file?: string | undefined }>[],
+  checkouts: readonly string[],
+): Promise<readonly string[]> => {
+  const isFolder = (path: string): Promise<boolean> =>
+    stat(path).then(
+      (found) => found.isDirectory(),
+      () => false,
+    );
+  const faults = await Promise.all(
+    bugs.map(async ({ file }, i) => {
+      if (file === undefined) return [];
+      const folders = await Promise.all(
+        checkouts.map((checkout) => isFolder(join(checkout, file))),
+      );
+      return folders.includes(true)
+        ? [
+            `bugs[${i}].file: ${file} is a folder: name the one file the cause was traced to, or leave file out`,
+          ]
+        : [];
+    }),
+  );
+  return faults.flat();
+};
+
+// The checkouts a bug's file is relative to: each repo of the run's workspace, else CWD.
+export const listCheckouts = async (
+  run: RunRef | undefined,
+  cwd: string,
+): Promise<readonly string[]> => {
+  const state = run === undefined ? null : await readState(run).catch(() => null);
+  const repos = Object.values(state?.workspace.repositories ?? {}).map(({ path }) => path);
+  return repos.length > 0 ? repos : [cwd];
+};
+
+// What the coverage checks read of design-check.json: the entries in shape, and what the others
+// still name. A field is undefined where an entry cannot be read that far, so nothing is concluded
+// from what that entry leaves out.
+type PartialCheck = Readonly<{
+  frames: DesignCheck["frames"];
+  bugs: DesignCheck["bugs"];
+  otherFrames: readonly Readonly<{ frame: string; device: string }>[] | undefined;
+  otherBugs: readonly string[] | undefined;
+  // every difference a bug, an approval or a dropped bug answers for
+  covers: readonly Cover[] | undefined;
+}>;
+
+const splitByShape = <T>(value: unknown, schema: z.ZodType<T>) => {
+  const entries = z.array(z.unknown()).safeParse(value).data;
+  const read = (entries ?? []).map((entry) => ({ entry, parsed: schema.safeParse(entry) }));
+  return {
+    isList: entries !== undefined,
+    inShape: read.flatMap(({ parsed }) => (parsed.success ? [parsed.data] : [])),
+    others: read.flatMap(({ entry, parsed }) => (parsed.success ? [] : [entry])),
+  };
+};
+
+const readEvery = <T>(
+  entries: readonly unknown[],
+  schema: z.ZodType<T>,
+): readonly T[] | undefined => {
+  const read = entries.flatMap((entry) => schema.safeParse(entry).data ?? []);
+  return read.length === entries.length ? read : undefined;
+};
+
+const readPartialCheck = (raw: unknown): PartialCheck => {
+  const file = z.record(z.string(), z.unknown()).safeParse(raw).data ?? {};
+  const frames = splitByShape(file["frames"], FrameEntrySchema);
+  const bugs = splitByShape(file["bugs"], DesignBugSchema);
+  const approved = splitByShape(file["approved"], ApprovalSchema);
+  const dropped = splitByShape(file["dropped"] ?? [], DroppedBugSchema);
+  const otherCovers = readEvery(
+    [...bugs.others, ...approved.others, ...dropped.others],
+    z.looseObject({ covers: CoversSchema }),
+  );
+  const answering = [...bugs.inShape, ...approved.inShape, ...dropped.inShape];
+  return {
+    frames: frames.inShape,
+    bugs: bugs.inShape,
+    otherFrames: frames.isList
+      ? readEvery(
+          frames.others,
+          z.looseObject({ frame: NonEmptyStringSchema, device: NonEmptyStringSchema }),
+        )
+      : undefined,
+    otherBugs: bugs.isList
+      ? readEvery(bugs.others, z.looseObject({ id: NonEmptyStringSchema }))?.map(({ id }) => id)
+      : undefined,
+    covers:
+      bugs.isList && approved.isList && dropped.isList && otherCovers !== undefined
+        ? [...answering, ...otherCovers].flatMap(({ covers }) => covers)
+        : undefined,
+  };
+};
+
+// design-check.json as its JSON was read, undefined when it is missing or is not JSON: every way
+// it departs from its shape, each as where and what, and what the coverage checks can still read.
+// An entry whose only fault is a key the shape does not know is read without that key, so its
+// coverage is checked in the same pass.
+const readDesignCheck = async (
+  raw: unknown,
+  checkouts: readonly string[],
+): Promise<Readonly<{ faults: readonly string[]; check: PartialCheck }>> => {
+  if (raw === undefined)
+    return { faults: ["it is missing or is not JSON"], check: readPartialCheck(raw) };
+  const issues = DesignCheckSchema.safeParse(raw).error?.issues ?? [];
+  const known = issues.reduce<unknown>(
+    (value, issue) =>
+      issue.code === "unrecognized_keys" ? removeKeysAt(value, issue.path, issue.keys) : value,
+    raw,
+  );
+  // read by position, so a folder is named by the place its bug has in the file
+  const bugs = z.looseObject({ bugs: z.array(z.unknown()) }).safeParse(known).data?.bugs ?? [];
+  const files = bugs.map(
+    (bug) => z.looseObject({ file: FixRequestSchema.shape.file }).safeParse(bug).data ?? {},
+  );
+  const folders = await findFolderFiles(files, checkouts);
+  return { faults: [...issues.map(writeIssue), ...folders], check: readPartialCheck(known) };
+};
+
+// Every fault design-check.json is refused for before its coverage is read.
+export const findDesignCheckFaults = async (
+  raw: unknown,
+  checkouts: readonly string[],
+): Promise<readonly string[]> => (await readDesignCheck(raw, checkouts)).faults;
+
 type Verdict = {
   status: string;
   gaps: readonly z.infer<typeof GapSchema>[];
@@ -231,10 +409,10 @@ type Verdict = {
 
 // The ways one reviewed frame on one device departs from what a passing design check owes: the
 // frame's review is beside the report, is the reviewer's answer, covers this device in the frame's
-// state, and every defect it lists on this device is a bug or an approval.
+// state, and every defect it lists on this device is a bug, an approval or a dropped bug.
 const reviewProblems = async (
   entry: Extract<DesignCheck["frames"][number], { status: "reviewed" }>,
-  check: DesignCheck,
+  covers: PartialCheck["covers"],
   verificationDir: string,
 ): Promise<readonly string[]> => {
   const raw = await readOptional(resolve(verificationDir, entry.review));
@@ -255,9 +433,9 @@ const reviewProblems = async (
     return [
       `${on} was reviewed in another state than the design draws: capture it in that state on ${entry.device} and have the frame reviewed again, or mark it not reached there`,
     ];
+  if (covers === undefined) return [];
   const covered = new Set(
-    [...check.bugs, ...check.approved]
-      .flatMap(({ covers }) => covers)
+    covers
       .filter((cover) => pairKey(cover) === pairKey(entry))
       .flatMap(({ differences }) => differences),
   );
@@ -270,7 +448,7 @@ const reviewProblems = async (
   return open.length === 0
     ? []
     : [
-        `${on}: the review lists the defect(s) ${open.join(", ")}, which no bug or approval covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
+        `${on}: the review lists the defect(s) ${open.join(", ")}, which no bug, approval or dropped bug covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
       ];
 };
 
@@ -285,6 +463,11 @@ const configuredDevices = async (run: string, cwd: string): Promise<readonly str
   return Object.values(loaded.value.config.environments?.entries ?? {}).flatMap(({ devices }) =>
     devices === undefined ? [] : [[...new Set(devices)]],
   );
+};
+
+const findCheckouts = async (run: string, cwd: string): Promise<readonly string[]> => {
+  const ref = await resolveRun({ root: cwd, name: run }).catch(() => undefined);
+  return listCheckouts(ref?.ok ? ref.value : undefined, cwd);
 };
 
 // The devices every frame owes an entry on. A verifier is not told which environment entry the
@@ -307,30 +490,34 @@ const owedDevices = (
 // bugs, and a frame not reached keeps it from PASS and has a gap naming the frame.
 const checkFrames = async (
   frames: readonly DesignFrame[],
-  check: DesignCheck,
+  check: PartialCheck,
   verdict: Verdict,
   verificationDir: string,
   configured: readonly (readonly string[])[],
 ): Promise<readonly string[]> => {
-  const entries = new Set(check.frames.map(pairKey));
-  const checked = [...new Set(check.frames.map(({ device }) => device))];
+  const listed = [...check.frames, ...(check.otherFrames ?? [])];
+  const entries = new Set(listed.map(pairKey));
+  const checked = [...new Set(listed.map(({ device }) => device))];
   const devices = owedDevices(checked, configured);
-  const named = new Set(check.frames.map(({ frame }) => frame));
-  const missing = frames.flatMap(({ frame }) =>
-    !named.has(frame)
-      ? [
-          `${frame} is a frame the plan builds, but design-check.json has no entry for it: capture and review it on every device, or mark it not reached with the step tried and what stopped it`,
-        ]
-      : devices
-          .filter((device) => !entries.has(pairKey({ frame, device })))
-          .map(
-            (device) =>
-              `${frame} has no entry on ${device}, which ${checked.includes(device) ? "other frames were checked on" : "the environment lists in its devices"}: capture and review every frame on every device, or mark it not reached there`,
-          ),
-  );
+  const named = new Set(listed.map(({ frame }) => frame));
+  const missing =
+    check.otherFrames === undefined
+      ? []
+      : frames.flatMap(({ frame }) =>
+          !named.has(frame)
+            ? [
+                `${frame} is a frame the plan builds, but design-check.json has no entry for it: capture and review it on every device, or mark it not reached with the step tried and what stopped it`,
+              ]
+            : devices
+                .filter((device) => !entries.has(pairKey({ frame, device })))
+                .map(
+                  (device) =>
+                    `${frame} has no entry on ${device}, which ${checked.includes(device) ? "other frames were checked on" : "the environment lists in its devices"}: capture and review every frame on every device, or mark it not reached there`,
+                ),
+        );
   const reviews = await Promise.all(
     check.frames.map((entry) =>
-      entry.status === "reviewed" ? reviewProblems(entry, check, verificationDir) : [],
+      entry.status === "reviewed" ? reviewProblems(entry, check.covers, verificationDir) : [],
     ),
   );
   const unreached = [
@@ -348,28 +535,32 @@ const checkFrames = async (
           .filter((frame) => !excused.has(frame))
           .map((frame) => `${frame} was not reached but no gaps[] entry has it as its req`);
   const reported = new Set(verdict.bugs.map(({ id }) => id));
-  const owed = check.bugs;
+  // an out-of-shape bug that names its id is still a bug the fix stage is owed
+  const owed = [...check.bugs.map(({ id }) => id), ...(check.otherBugs ?? [])];
   const bugProblems =
     owed.length > 0 && verdict.status !== "FAIL"
       ? [
           `design-check.json names ${owed.length} bug(s), which makes the round FAIL: report FAIL with them in bugs[]`,
         ]
       : owed
-          .filter(({ id }) => !reported.has(id))
+          .filter((id) => !reported.has(id))
           .map(
-            ({ id }) =>
+            (id) =>
               `design-check.json names the bug ${id}, but bugs[] has no ${id}: add it, so the fix stage receives it`,
           );
   // A frame's bug is one the fix stage receives: a design bug of this check, or a bug of the verdict.
-  const known = new Set([...reported, ...check.bugs.map(({ id }) => id)]);
-  const strayBugs = check.frames.flatMap(({ frame, device, bugs = [] }) =>
-    bugs
-      .filter((id) => !known.has(id))
-      .map(
-        (id) =>
-          `${frame} on ${device} names the bug ${id}, but neither design-check.json's bugs nor bugs[] has ${id}: report the bug, or take the id off the frame`,
-      ),
-  );
+  const known = new Set([...reported, ...owed]);
+  const strayBugs =
+    check.otherBugs === undefined
+      ? []
+      : check.frames.flatMap(({ frame, device, bugs = [] }) =>
+          bugs
+            .filter((id) => !known.has(id))
+            .map(
+              (id) =>
+                `${frame} on ${device} names the bug ${id}, but neither design-check.json's bugs nor bugs[] has ${id}: report the bug, or take the id off the frame`,
+            ),
+        );
   // A hint tuned to the devices that show the defect breaks the others, so it must hold on all.
   const narrowBugs = check.bugs.flatMap(({ id, devices: note }) => {
     const left = devices.filter((device) => !note.mustHoldOn.includes(device));
@@ -425,6 +616,7 @@ const fileArtifact = (input: VerifierInput, type: string): FileArtifact | undefi
 // The qa stage's verifier, on every verdict but BLOCKED: every frame the plan builds is in the
 // round's design check, reviewed in its state or not reached with the step tried and what stopped
 // it, and on a PASS or PARTIAL the report carries the design block and a SPEC: row per spec rule.
+// It names every fault in one pass: a check out of shape is still read as far as it parses.
 export const checkDesignCoverage = async (
   input: VerifierInput,
   context?: Readonly<{ cwd: string }>,
@@ -468,34 +660,44 @@ export const checkDesignCoverage = async (
         },
       ],
     };
-  const parsed = DesignCheckSchema.safeParse(
-    parseJson((await readOptional(designCheck.path)) ?? ""),
-  );
-  if (!parsed.success)
-    return {
-      pass: false,
-      findings: [
-        ...specFindings,
-        {
-          message: `design-check.json is out of shape: ${z.prettifyError(parsed.error)}`,
-          path: designCheck.path,
-        },
-      ],
-    };
+  const raw = parseJson((await readOptional(designCheck.path)) ?? "");
+  const checkouts = context === undefined ? [] : await findCheckouts(input.run, context.cwd);
+  const { faults, check } = await readDesignCheck(raw, checkouts);
   const configured = context === undefined ? [] : await configuredDevices(input.run, context.cwd);
-  const frameFindings = (
-    await checkFrames(
-      frames,
-      parsed.data,
-      verdict.data,
-      dirname(dirname(designCheck.path)),
-      configured,
-    )
-  ).map((message) => ({ message, path: designCheck.path }));
+  const frameMessages = await checkFrames(
+    frames,
+    check,
+    verdict.data,
+    dirname(dirname(designCheck.path)),
+    configured,
+  );
+  const checkFindings = [
+    ...faults.map((fault) => `design-check.json is out of shape: ${fault}`),
+    ...frameMessages,
+  ].map((message) => ({ message, path: designCheck.path }));
+  // a check out of shape is rewritten, so the report's copy is compared once it is in shape
+  const whole = DesignCheckSchema.safeParse(raw);
   const reportFindings =
-    shipped && report !== undefined ? checkReportDesign(data, parsed.data, report.path) : [];
-  const all = [...frameFindings, ...reportFindings, ...specFindings];
+    shipped && report !== undefined && whole.success
+      ? checkReportDesign(data, whole.data, report.path)
+      : [];
+  const all = [...checkFindings, ...reportFindings, ...specFindings];
   return { pass: all.length === 0, findings: all };
+};
+
+// The qa stage's verifier for a bug's file, on every verdict that names a bug: the schema holds
+// its form, and this refuses one that is a folder in a checkout.
+export const checkBugFiles = async (
+  input: VerifierInput,
+  context?: Readonly<{ cwd: string }>,
+): Promise<VerifierResult> => {
+  const bugs =
+    z
+      .looseObject({ bugs: z.array(z.looseObject({ file: z.string().optional() })) })
+      .safeParse(input.output).data?.bugs ?? [];
+  if (context === undefined || bugs.length === 0) return { pass: true, findings: [] };
+  const faults = await findFolderFiles(bugs, await findCheckouts(input.run, context.cwd));
+  return { pass: faults.length === 0, findings: faults.map((message) => ({ message })) };
 };
 
 // What the report page shows a reader is held loosely here, so that every departure from the

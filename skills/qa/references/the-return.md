@@ -24,7 +24,7 @@ Step 1 or a later step ends the round `BLOCKED`.
   "reason": "one line, required unless PASS — what failed, or what stopped the round",
   "report": "verification/proof-report.html, or null on a deferred or BLOCKED round",
   "gaps": [{ "scenario": "NN", "req": "REQ_ID", "mechanism": "what blocked it" }],
-  "bugs": [{ "id": "NN", "file": "PATH", "summary": "what is wrong and why", "trigger": "the steps that make it fire", "hint": "the change that fixes it", "askUser": false }]
+  "bugs": [{ "id": "NN", "file": "PATH/FROM/THE/REPO/ROOT", "summary": "what is wrong and why", "trigger": "the steps that make it fire", "hint": "the change that fixes it", "askUser": false }]
 }
 ```
 
@@ -42,10 +42,13 @@ Step 1 or a later step ends the round `BLOCKED`.
   is a fix request the `fix` stage receives on its own, written in your own words: `id` is the scenario
   number, with `.2`, `.3` for a second and third bug in one scenario; `summary` says what is wrong and why;
   `trigger` gives the steps that make it fire; `hint` is the change you would make; `file` and `line` point at
-  the cause where you traced it in the code. A design bug keeps its `D1`, `D2` id, its `summary`, `hint` and
-  `file` from `design-check.json`, its `trigger` names every frame and device that shows it, its `hint` ends
-  `Must hold on:` and its `devices.mustHoldOn`, and `askUser` is set like any other bug's; no other key.
-  The report's `bugs[]` is the richer entry for the same bug.
+  the cause where you traced it in the code.
+- **A bug's `file` is one file, as its path from the root of its repo.** A cause you did not trace to one file
+  has no `file` key: an empty `file`, an absolute path and a folder are each refused.
+- **A design bug keeps its `D1`, `D2` id, its `summary`, `hint` and `file` from `design-check.json`**: its
+  `trigger` names every frame and device that shows it, its `hint` ends `Must hold on:` and its
+  `devices.mustHoldOn`, and `askUser` is set like any other bug's; no other key. The report's `bugs[]` is the
+  richer entry for the same bug.
 - **`askUser` is yours to set.** `true` where the fix is a product call — two requirements that contradict, a
   fix that would change behaviour somebody intended — and the fix stage puts it to the user. `false` where you
   can name a cause and a fix. With the run's `interaction` policy off, make the call yourself, write it into

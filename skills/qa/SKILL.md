@@ -40,6 +40,7 @@ requires:
 verifiers:
   - { id: design-coverage, module: scripts/qa.ts, functionName: checkDesignCoverage }
   - { id: report-shape, module: scripts/qa.ts, functionName: checkReportShape }
+  - { id: bug-files, module: scripts/qa.ts, functionName: checkBugFiles }
 references:
   driving-the-browser:
     path: references/driving-the-browser.md
@@ -52,7 +53,7 @@ references:
     description: The parts of a headless walk, the guards that prove the code under test ran, and the order a headless scenario is driven in, each effect proven at its sink.
   visual-verification:
     path: references/visual-verification.md
-    description: The design check the main session orchestrates. Short e2e sections save each frame's state on every device, or capture runners reach it where the environment has no e2eShots step; then one fresh reviewer per frame judging every device's pair together, and a triage runner that merges defects into bugs, polish listed and never a bug.
+    description: The design check the main session orchestrates. Short e2e sections save each frame's state on every device, or capture runners reach it where the environment has no e2eShots step; then one fresh reviewer per frame judging every device's pair together, and a triage runner that merges defects into bugs, polish listed and never a bug, and ends on a clean check of the file it wrote. A bug leaves that file only by being dropped, with the reason recorded.
   design-reviewer:
     path: references/design-reviewer.md
     description: The brief a design reviewer is given with one frame's pair on every device and the project's fidelity rule, and the answer it writes, each difference a defect, polish or not-app by how it looks, naming the devices it shows on.
@@ -74,6 +75,9 @@ references:
   report-media:
     path: scripts/report-media.ts
     description: The script that shrinks each recorded video, in the background while filming goes on, checks it, builds the videos no take recorded, and inlines the media into the report.
+  round:
+    path: scripts/round.ts
+    description: The script that prints every fault in the round's design-check.json, drops a bug from it and records the drop, saves the round before its hand-off, and tells a fresh agent whether a saved round is taken up at the hand-off.
   stack-up:
     path: references/stack-up.md
     description: How to take stock of the access a round needs, then bring up, wait for, reach, seed and tear down the stack an environment entry declares, its command placeholders filled.
@@ -146,7 +150,8 @@ RUN below is the run's name; standalone, use a short kebab-case name for the fea
 `yok orchestrate skill ref --path qa.NAME`. Standalone, read them from this skill's folder: `stack-up.md`,
 `driving-the-browser.md`, `driving-the-device.md`, `headless-verification.md`, `visual-verification.md`,
 `design-reviewer.md`, `motion-check.md`, `writing-the-report.md`, `the-return.md` and `proof-report-template.html`
-in `references/`, `scripts/report-media.ts` and `scripts/design-pair.ts`, and `README.md` as the overview. In a
+in `references/`, `scripts/report-media.ts`, `scripts/design-pair.ts` and `scripts/round.ts`, and `README.md` as
+the overview. In a
 run, the input may hold:
 
 | Field | Meaning |
@@ -223,16 +228,40 @@ deletes. **Name every scenario `NN_SLUG` before capturing anything**, and every 
 as that section's naming rules say. A frame is `NN_SLUG__SS_STEP.png`; Step 6 groups a recording's frames on that
 `__`, so the slug carries single underscores only.
 
-## Step 0 — Read the Run Log
+## Step 0 — Read the Saved Round, Then the Run Log
 
-Each round is a fresh agent. `verification/run-log.jsonl` is the **ledger**, its memory across rounds: one JSON
-line appended each time a scenario finishes, the last line per scenario winning. Append to it only. Steps 2
-to 6 append each line in the shape the `writing-the-report` reference's *The ledger line* gives, and a scenario
-gains a line each time it gains a recording.
+Each round is a fresh agent. Two files in the run folder carry what the agent before it left: the **saved
+round**, which Step 9 writes before a round's first `done`, and the **ledger**, `verification/run-log.jsonl`.
 
-**Read it first.** No file means a first round: every scenario is driven, and `round` is the input's, else
-`1`. Skip the rest of this step. A file means a later round: read it as the `writing-the-report` reference's
-*Reading the ledger on a later round* says, which fixes `round` and what each scenario keeps.
+**In a run, read the saved round first.** A round that finished and failed at its hand-off is retried or resumed
+as a fresh agent, and this is how it finds the finished work:
+
+```bash
+yok orchestrate skill run qa.round saved --round ROUND
+```
+
+ROUND is the input's `round`; leave the flag out when the input has none. The script prints `"resume": true`
+when all three hold, each read from what the run already records:
+
+- **the saved round is this round's**: its number is ROUND;
+- **it was not accepted**: no `qa` node of the run completed after it was saved, which is what an accepted `done`
+  leaves in the run's events;
+- **the code has not moved**: each repo's `HEAD` is the commit the round was saved at.
+
+Then act on what it prints:
+
+- **`"resume": true`: only the hand-off is owed.** Take the `round`, `output`, `summary` and `artifacts` it
+  prints, skip the rest of this step and Steps 1 to 8, and go to Step 9. The reviews, captures, design check and
+  ledger of the round are still in the run folder.
+- **`"resume": false`: go on below.** `why` says which of the three did not hold. The saved round is left alone,
+  and Step 9 writes over it.
+
+**Then read the ledger**, the round's memory of the scenarios: one JSON line appended each time a scenario
+finishes, the last line per scenario winning. Append to it only. Steps 2 to 6 append each line in the shape the
+`writing-the-report` reference's *The ledger line* gives, and a scenario gains a line each time it gains a
+recording. No file means a first round: every scenario is driven, and `round` is the input's, else `1`. Skip the
+rest of this step. A file means a later round: read it as the `writing-the-report` reference's *Reading the
+ledger on a later round* says, which fixes `round` and what each scenario keeps.
 
 **Then derive the re-drive set**, the flows that failed:
 
@@ -247,6 +276,7 @@ scenario in the set**, as *Reading the ledger on a later round* says.
 
 **Done when:**
 
+- in a run, the saved round was read, and the round goes on from Step 9 or from the ledger;
 - the re-drive set is named, each scenario in it keeps its `NN_SLUG`, and its old evidence is deleted;
 - every scenario outside the set stands on its ledger line and files as they are;
 - `round` is fixed for every line this round appends.
@@ -494,9 +524,13 @@ no difference yourself.
    once so it judges the devices together, as *Review runners* says. On a later round a frame keeps its earlier
    review only when its screenshot changed on no device.
 3. **Start the triage runner** once every capture has a result and every new pair its review; it writes
-   `verification/design/design-check.json`. A device it reports in another state than the frame draws is
-   captured again, once, as *The triage runner* says: only its section runs again.
-4. **Carry the result forward**: each bug into the round's `bugs[]`, each frame not
+   `verification/design/design-check.json` and ends on a clean check of that file. A device it reports in
+   another state than the frame draws is captured again, once, as *The triage runner* says: only its section
+   runs again.
+4. **Change `design-check.json` only through a triage runner or the drop command**, as the reference's
+   *Dropping a bug* says: a fault in the file goes back to a triage runner, and a bug you withdraw is dropped
+   with its reason.
+5. **Carry the result forward**: each bug into the round's `bugs[]`, each frame not
    reached on any device into one `gaps[]` entry with the frame as its `req`, and the file whole into the report's
    `design` block (Step 7).
 
@@ -676,9 +710,45 @@ under `.yok/RUN/qa/`.
 Read the `the-return` reference before you write either: it lists what the prose holds and how each field of
 the block is filled, from the `BLOCKED` reason tokens to the `Must hold on:` list that ends a design bug's `hint`.
 
-**The JSON block** is the stage's output, checked against `qa.output.v1`. Finish the stage by passing it to the
-`done` command with `--output -`, adding
-`--artifact '{"type":"design-check","name":"design-check","path":"artifacts/verification/design/design-check.json"}'`
-on every round that ran the design check, deferred or not, and
-`--artifact '{"type":"proof-report","name":"proof-report","path":"artifacts/verification/proof-report.html"}'`
-on a round that wrote the report.
+**The JSON block** is the stage's output, checked against `qa.output.v1`. Step 9 hands it over. Outside a run
+there is no hand-off, and the return is your reply.
+
+## Step 9 — Hand Off the Round
+
+`done` takes three tries, and the third one refused fails the node. So the round is saved before the first try,
+and no try is spent on a fault `check` can name.
+
+1. **Gather what `done` is given**, or take what Step 0 printed for a saved round:
+   - the JSON block, as the output on stdin;
+   - the one-sentence `--summary`;
+   - `--artifact '{"type":"design-check","name":"design-check","path":"artifacts/verification/design/design-check.json"}'`
+     on every round that ran the design check, deferred or not;
+   - `--artifact '{"type":"proof-report","name":"proof-report","path":"artifacts/verification/proof-report.html"}'`
+     on a round that wrote the report.
+2. **Save the round**, with the round's number and, as ARTIFACT_FLAGS, each `--artifact` of item 1:
+
+   ```bash
+   yok orchestrate skill run qa.round save --round ROUND --summary "..." ARTIFACT_FLAGS <<'OUT'
+   { the JSON block }
+   OUT
+   ```
+
+   It writes `.yok/RUN/qa/saved-round.json`: the output, the summary, the artifacts, the round and each repo's
+   `HEAD`, which is all Step 0 needs to take the round up here.
+3. **Run `check`**: `yok orchestrate check` with the node run id, flags and heredoc `done` will get. It runs the
+   output schema and every verifier together and prints `"ok": true`, or `"ok": false` with every fault in
+   `issues`. It never counts as a try and never ends the node.
+4. **Fix every issue it names, where the fault sits**, then go back to 1 and gather what `done` is given as
+   it now stands:
+   - **in the JSON block**: correct the field as the `the-return` reference fills it;
+   - **in `design-check.json`**: send the issue's lines to a triage runner, or drop the bug, as Step 2b item 4
+     says;
+   - **on a frame the issue names**, one with no entry, with no review beside the report or reviewed in
+     another state: shoot that frame again on the device named and have it reviewed and triaged, as Step 2b
+     says. Bring back with Step 1 only what Step 8 released, and release it again after. Capture and review no
+     other frame;
+   - **in the report**: correct its JSON island, then inline the media again (Step 7).
+5. **Run `done` once `check` prints `"ok": true`**, with exactly what that check was given. A `done` refused all
+   the same goes back to 3 before any second `done`.
+
+**Done when** `done` reports the node completed.

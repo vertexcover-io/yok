@@ -1223,3 +1223,42 @@ nodes:
     });
   });
 });
+
+describe("a qa round refused at its hand-off", () => {
+  test("is offered to the retried node with fresh tries, until a done is accepted", async () => {
+    const env = { YOK_SKILLS_DIR: join(import.meta.dir, "../../../skills") };
+    const { repo, home } = await startedRun(
+      "name: t\nnodes:\n  - { id: qa, type: agent, stage: qa, input: { round: 1 } }\n",
+      undefined,
+      { inputs: {} },
+      { env },
+    );
+    const step = (args: readonly string[], input = "") =>
+      orchestrate(repo, home, [...args, "--run", "feat-x"], env, input);
+    const round = (args: readonly string[], input = "") =>
+      JSON.parse(step(["skill", "run", "qa.round", ...args, "--round", "1"], input).stdout);
+    const bug = { id: "01", summary: "s", trigger: "t", hint: "h", askUser: false };
+    const outputWith = (bugs: readonly object[]) =>
+      JSON.stringify({ status: "FAIL", reason: "it's broken", report: null, gaps: [], bugs });
+    const refused = outputWith([{ ...bug, file: "" }]);
+    const done = (nodeRunId: string, output: string) =>
+      step(["done", nodeRunId, "--summary", "It failed.", "--output", "-"], output);
+    const first = parseStep(step(["next"]).stdout).nodeRunId;
+
+    round(["save", "--summary", "It failed."], refused);
+    for (const _ of [1, 2, 3]) done(first, refused);
+    step(["next"]);
+    expect(step(["retry"]).code).toBe(0);
+    const again = parseStep(step(["next"]).stdout).nodeRunId;
+
+    expect(round(["saved"])).toMatchObject({
+      resume: true,
+      round: 1,
+      output: JSON.parse(refused),
+      summary: "It failed.",
+    });
+    expect(JSON.parse(done(again, refused).stderr).kind).toBe("validation");
+    expect(done(again, outputWith([bug])).code).toBe(0);
+    expect(round(["saved"])).toMatchObject({ resume: false });
+  });
+});

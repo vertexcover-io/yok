@@ -32,6 +32,7 @@ in `driving-the-browser.md` and `driving-the-device.md`.
     └── design-check.json                    frame per device, a review per frame, and triage's result (Step 2b)
 
 .yok/RUN/qa/routes/DEVICE/FRAME.json     the replayable route to each frame's state, kept across rounds
+.yok/RUN/qa/saved-round.json             what the round's hand-off needs, saved before its first done (Step 9)
 .yok/RUN/verify-staging/                 scratch; frames land here first, and Step 8 deletes it
 ```
 
@@ -316,10 +317,11 @@ the order it runs them, the checks from their `Expected`, and each `result` from
 
 **The design check is the report's own page, from the top-level `design` block**, and it is `design-check.json`
 as the triage runner wrote it (`visual-verification.md`, *The triage runner*), copied whole: `round`, `fidelity`,
-`frames[]`, `bugs[]`, `polish[]` and `approved[]`, with one `frames[]` entry per frame per device. The page
-shows one block per screen: each frame beside the screen as built on each device, at one scale, labelled by its
-device and marked by its status, then the screen's polish, folded. A frame's `frame` is the plan's `design/`
-path, which the page shows from `../`; its `build` and `pair` are report-relative, under the device's folder, and
+`frames[]`, `bugs[]`, `polish[]`, `approved[]` and `dropped[]`, with one `frames[]` entry per frame per device.
+The page shows one block per screen: each frame beside the screen as built on each device, at one scale,
+labelled by its device and marked by its status, then the screen's polish, folded. Under the screens it lists
+the differences somebody approved and the bugs that were dropped, each with its reason, folded. A frame's
+`frame` is the plan's `design/` path, which the page shows from `../`; its `build` and `pair` are report-relative, under the device's folder, and
 its `review` is the frame's one review, `design/FRAME.review.json`, shared by every device's entry. No scenario
 carries a design check of its own: a screen no frame draws is read by the questions in `visual-verification.md`'s
 *A screen nobody drew*, and a `design/spec.md` rule by its *Spec rules*, each as a check of the step that showed
@@ -327,8 +329,9 @@ the screen, in the shape *Given, steps and checks* gives.
 
 **A frame passes on a review, never on a look.** A frame with no entry on a device the check covers, a reviewed
 frame whose review is not beside the report, leaves out the device or shows another state on it, a defect whose id
-no bug and no approval covers on a device it shows on, or a frame not reached without the step tried and what stopped it: the `design-coverage` verifier rejects
-the round, on every verdict.
+no bug, no approval and no dropped bug covers on a device it shows on, or a frame not reached without the step
+tried and what stopped it: the `design-coverage` verifier rejects the round, on every verdict, naming every such
+fault in one pass.
 
 ## Grading — two tracks
 

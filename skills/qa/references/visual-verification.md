@@ -19,6 +19,7 @@ what to expect, which is why your reading is not what the check rests on, and wh
 - Capture runners
 - Review runners
 - The triage runner
+- Dropping a bug
 - Later rounds
 - A screen nobody drew
 - Spec rules
@@ -81,6 +82,7 @@ skill. A route that names a test mode for a slow or paid backend call is run in 
 │   └── FRAME.capture.json         the capture runner's result for the frame on that device
 ├── FRAME.review.json              the reviewer's answer for the frame, on every device at once
 └── design-check.json              the triage runner's result for the round: frames, bugs, polish, approvals
+                                   and dropped bugs
 
 .yok/RUN/qa/routes/DEVICE/FRAME.json  the replayable route on that device, kept across rounds
 ```
@@ -201,7 +203,7 @@ one device (*Later rounds*).
 ## The triage runner
 
 **Once every capture has a result and every frame with a new pair its review, start one triage runner** for the
-round, a subagent given this section, the frame rows, the devices, the project's fidelity passage, every
+round, a subagent given this section and *Dropping a bug*, the frame rows, the devices, the project's fidelity passage, every
 `FRAME.capture.json` under each device's folder, every `FRAME.review.json`, the task text, the user's answers in this
 run, the decisions file the task names where there is one, the entries of
 `plan.md`'s `## Design Clashes` tagged
@@ -224,13 +226,17 @@ run, the decisions file the task names where there is one, the entries of
       "hint": "THE RELATION THAT MUST HOLD", "frames": ["design/FILE"],
       "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d1", "d4"] } ],
       "devices": { "seenOn": ["DEVICE NAME"], "mustHoldOn": ["EVERY DEVICE THE WALK CHECKED"] },
-      "file": "PATH WHERE TRACED" }
+      "file": "PATH/FROM/THE/REPO/ROOT/TO/THE/FILE" }
   ],
   "polish": [ { "screen": "SCREEN", "items": ["WHAT DRIFTS, IN ONE PLAIN SENTENCE"] } ],
   "approved": [ { "text": "WHAT DIFFERS", "approvedBy": "THE QUOTED DECISION",
-      "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d2"] } ] } ]
+      "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d2"] } ] } ],
+  "dropped": [ { "id": "D2", "summary": "THE BUG'S SUMMARY", "reason": "WHY IT WAS WITHDRAWN",
+      "covers": [ { "frame": "design/FILE", "device": "DEVICE NAME", "differences": ["d3"] } ] } ]
 }
 ```
+
+The file holds these keys and no others; a remark that fits none of them goes in the runner's reply.
 
 - **Every built frame row has one entry per device, and only one.** A capture with a review is `reviewed`, its
   `review` the frame's one review file, shared by every device's entry; a capture with no screenshot is `not
@@ -247,7 +253,9 @@ run, the decisions file the task names where there is one, the entries of
   difference names the devices it shows on, and the bug's `covers` gets one entry per frame and device in that
   list, each naming the difference's id. `id` is `D1`, `D2` and so on, stable across rounds where the fault is
   the same; `summary` says what is wrong and why in the reviewer's words; `trigger` is the route to a frame that
-  shows it; `file` where the code that draws it is plain.
+  shows it.
+- **A bug's `file` is the one file that draws the fault**, written as its path from the root of its repo, where
+  that file is plain from the code. A fault not traced to one file has no `file` key.
 - **A bug's `hint` names the relation to fix, and it holds on every device.** Say what is pinned, centred or
   stacked, what lines up with what, and which region gives up height when the screen is short: "the title wraps
   to as many lines as it needs, and the illustration above it gives up height first". Never a point value, an
@@ -257,13 +265,9 @@ run, the decisions file the task names where there is one, the entries of
   defect shows on, and `devices.mustHoldOn` every device the walk checked, so the fixer knows where to look.
   Where the run has a `design/spec.yaml`, the `hint` also names the element's id there, `Choose.header.title`: the
   fixer compares the code with its values and never opens the app.
-- **Every `defect` id is answered for by name, on every device it shows on.** Each review numbers its own
-  differences, so a bug's `covers` lists, per frame and device, the ids of that frame's review it answers for, and
-  an approval's `covers` lists the ids the decision allows the same way. A defect whose id is in neither on one of
-  its devices is rejected, even on a frame another bug names.
-- **A difference somebody outside the build approved is dropped**, listed under `approved` with the decision quoted
-  and its source named, one entry per decision covering every frame and device it allows: the ticket or task, the
-  user's answer in this run, a decisions file the task names, or a *(user)* entry in `plan.md`'s
+- **A difference somebody outside the build approved is no bug**: it is listed under `approved` with the decision
+  quoted and its source named, one entry per decision covering every frame and device it allows: the ticket or
+  task, the user's answer in this run, a decisions file the task names, or a *(user)* entry in `plan.md`'s
   `## Design Clashes`. The quoted line names the element or the change; a general line approves nothing.
   **The build's own documents approve nothing**: `design.md`, `plan.md`, a phase file or `implementation.md` says
   what the build chose, not that anyone allowed it. The one exception is a design-clash entry tagged *(user)*: a
@@ -272,14 +276,62 @@ run, the decisions file the task names where there is one, the entries of
   or `shared` means the screen draws what the frame draws, so it approves nothing, and neither does an entry
   still tagged *(agent)*, the planner's own default. A bug that undoes what an earlier round's fix put in names
   that fix in its `summary` and the source that overrides it.
+- **A drop already on record stands while its review does.** Before it writes, the runner reads `dropped` in
+  the file already at this path, from the last round or an earlier pass of this one. It copies an entry forward
+  when every frame in its `covers` kept the review those differences are numbered in, and raises no bug for
+  them. It leaves the entry out when one of those frames was reviewed again: the new review's defects are
+  merged like any other. *Dropping a bug* says what a drop is.
+- **Every `defect` id is answered for by name, on every device it shows on.** Each review numbers its own
+  differences, so a bug's `covers` lists, per frame and device, the ids of that frame's review it answers for,
+  an approval's `covers` lists the ids the decision allows the same way, and a dropped bug keeps the `covers` it
+  had. A defect whose id is in none of the three on one of its devices is rejected, even on a frame another bug
+  names.
 - **Polish is listed once per screen**, every `polish` entry of the screen's reviews in a few words each, with
   repeats folded. Polish is never a bug, never fails a frame, and is never sent to fix.
-- **`not-app` entries are dropped** without a word.
+- **`not-app` entries are left out** without a word.
+- **The runner ends on a clean check of the file**, which it runs once the file is written:
+
+  ```bash
+  yok orchestrate skill run qa.round check-design
+  ```
+
+  It prints `"ok": true`, or `"ok": false` with every fault at once, each as where it sits and what is wrong
+  there: a key the shape does not have, a field missing or empty, a `file` that is not a path from its repo's
+  root or that names a folder. The runner corrects the file and runs the check again. Its step is done, and it
+  replies, only when the check prints `"ok": true`.
 
 A frame with a bug on any device is a failed frame. The main session carries `bugs` into the round's `bugs[]`,
 each frame not reached on some device into one `gaps[]` entry with the frame as its `req` and, as its
 `mechanism`, each such device with its `tried` and `stopped`, and the whole file into the report's `design` block
 (`writing-the-report.md`, *The design check*).
+
+## Dropping a bug
+
+**To drop a bug is to withdraw it after triage wrote it, with the reason on record.** A dropped bug is not a
+bug: it is not sent to fix and does not make the round `FAIL`. The review differences it covered count as
+answered for, as an approved one's do, and the report lists it beside the approved differences.
+
+**Two may drop a bug.** The triage runner writes the `dropped` entry itself, with the reason: for a bug an
+earlier pass of triage wrote and it now withdraws, and for a recorded drop it copies forward. The main session
+uses this command:
+
+```bash
+yok orchestrate skill run qa.round drop-bug ID --reason "WHY THE BUG IS WITHDRAWN"
+```
+
+It takes the bug out of `bugs`, takes its id off every frame entry, and adds its `id`, its `summary`, the reason
+and the `covers` it had to `dropped`. It writes the file only when the file was valid and stays valid: an id the
+file does not have, an empty reason or a fault in the file changes nothing, and the command prints why.
+
+Once it prints `"ok": true`:
+
+1. **Take the bug out of the round's `bugs[]`.**
+2. **Derive the verdict again**, as SKILL.md's Step 6 says. A round whose last bug was dropped is no longer a
+   `FAIL`, so it is no longer deferred: it owes Steps 5 to 8 as any round that is not deferred does.
+3. **Copy the file into the report's `design` block again**, where the report is already written.
+
+**Nobody edits `design-check.json` by hand.** A fault in the file goes back to a triage runner with the lines
+the check printed; it corrects the file and ends on a clean check again.
 
 ## Later rounds
 
@@ -341,6 +393,7 @@ rule is a `fail` check and a bug.
 
 Every built frame row of the table has its one entry per device in `design-check.json`: `reviewed`, with a
 screenshot in the frame's state and a pair beside it, and the frame's one review covering that device, or `not
-reached` naming the step tried and what stopped it; every defect is in a bug naming its frames, or under
-`approved` with the decision quoted, each defect by its review's id on every device it shows on; polish is listed once per screen and nowhere else; and no frame a runner's take passed
-through is not reached.
+reached` naming the step tried and what stopped it; every defect is in a bug naming its frames, under
+`approved` with the decision quoted, or in the `covers` of a dropped bug, each defect by its review's id on every
+device it shows on; polish is listed once per screen and nowhere else; no frame a runner's take passed through
+is not reached; and the `check-design` command prints `"ok": true` for the file.

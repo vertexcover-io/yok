@@ -37,7 +37,7 @@
        bugs[]      {severity,origin,reachedBy,scenario,title,body}
        gaps[]      {scenario,req,mechanism,attempted,wouldClose}
        design      the design check, design-check.json as the triage runner wrote it:
-                   {round, fidelity, frames[], bugs[], polish[], approved[]}
+                   {round, fidelity, frames[], bugs[], polish[], approved[], dropped[]}
                    frames[]: {frame, device, screen, status, build, pair, review, carried, bugs[]}
                      or {frame, device, screen, status: "not reached", tried, stopped}
                      one entry per frame per device
@@ -53,6 +53,7 @@
                    polish[]: {screen, items[]}: drifts seen only when told where to look, once per
                      screen, never a bug
                    approved[]: {text, approvedBy, covers[]}: what somebody decided, once per decision
+                   dropped[]: {id, summary, reason, covers[]}: a bug that was withdrawn, and why; not a bug
 
      SCENARIO
        n           stable two-digit number
@@ -449,6 +450,14 @@
         "text": "<what differs>",
         "approvedBy": "<the decision, quoted, and where it was made>",
         "covers": [{ "frame": "design/<file>.png", "device": "<the device's name>", "differences": ["d2"] }]
+      }
+    ],
+    "dropped": [
+      {
+        "id": "D2",
+        "summary": "<the summary the bug had>",
+        "reason": "<why the bug was withdrawn>",
+        "covers": [{ "frame": "design/<file>.png", "device": "<the device's name>", "differences": ["d3"] }]
       }
     ]
   }
@@ -1790,6 +1799,15 @@ code {
       fold.appendChild(el('summary', null, 'Differences somebody approved (' + approved.length + ')'));
       const ul = el('ul');
       approved.forEach(a => ul.appendChild(el('li', null, a.text + ' (' + a.approvedBy + ')')));
+      fold.appendChild(ul);
+      sec.appendChild(fold);
+    }
+    const dropped = DESIGN.dropped || [];
+    if (dropped.length) {
+      const fold = el('details', 'dsg__diff');
+      fold.appendChild(el('summary', null, 'Bugs that were dropped (' + dropped.length + ')'));
+      const ul = el('ul');
+      dropped.forEach(d => ul.appendChild(el('li', null, d.id + ': ' + d.summary + ' (' + d.reason + ')')));
       fold.appendChild(ul);
       sec.appendChild(fold);
     }

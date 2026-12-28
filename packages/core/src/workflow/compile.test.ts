@@ -1455,7 +1455,7 @@ describe("the shipped task workflow", () => {
     });
   });
 
-  test("SC19 (design): the qa stage inside qa-loop loads the design-coverage and report-shape function verifiers and consumes design-refs as optional", async () => {
+  test("SC19 (design): the qa stage inside qa-loop loads the design-coverage, report-shape and bug-files function verifiers and consumes design-refs as optional", async () => {
     const plan = await compileWorkflow(
       join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml"),
     );
@@ -1468,6 +1468,7 @@ describe("the shipped task workflow", () => {
             verifiers: [
               expect.objectContaining({ id: "design-coverage", kind: "function" }),
               expect.objectContaining({ id: "report-shape", kind: "function" }),
+              expect.objectContaining({ id: "bug-files", kind: "function" }),
             ],
             consumes: expect.arrayContaining([{ artifact: "design-refs", optional: true }]),
           }),

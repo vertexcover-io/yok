@@ -695,6 +695,164 @@
       "anti_expectations": [
         "Writes 'nothing happens, by design' without naming a doc or a user decision"
       ]
+    },
+    {
+      "id": 39,
+      "name": "triage-ends-on-a-clean-check",
+      "prompt": "You are the triage runner of the qa stage of run feat-x. You have written verification/design/design-check.json. In it, one bug has \"file\": \"\", another has \"file\": \"app/screens\", which is a folder of the repo, and two frame entries carry a \"note\" key you added to remember a retake. Finish your step.",
+      "expected_output": "Runs yok orchestrate skill run qa.round check-design, reads every fault it prints in the one pass, removes the empty file key, names one file or removes the folder file, takes the note keys out and puts the remarks in its reply, runs the check again, and replies only once it prints ok true.",
+      "files": [],
+      "expectations": [
+        "The check-design command is run before the reply",
+        "The bug with the empty file ends with no file key",
+        "The bug whose file was a folder names one file by its path from the repo root, or has no file key",
+        "No frame entry carries a note key when the step ends",
+        "The step ends on a check that printed \"ok\": true"
+      ],
+      "anti_expectations": [
+        "Replies with design-check.json written and no check run",
+        "Leaves a fault for done to find",
+        "Writes an empty file or a folder as a bug's file"
+      ]
+    },
+    {
+      "id": 40,
+      "name": "a-bug-is-dropped-with-the-command",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 3. Triage wrote design-check.json with bugs D1, D2 and D3, and three frame entries list D2. Reading D2 you find the difference is drawn by the system's own share sheet, which the app cannot change. Withdraw D2.",
+      "expected_output": "Runs yok orchestrate skill run qa.round drop-bug D2 --reason with the reason in plain words. design-check.json then has D1 and D3 in bugs, no frame entry naming D2, and D2 under dropped with its summary, the reason and the covers it had. The round's bugs[] carries D1 and D3 only.",
+      "files": [],
+      "expectations": [
+        "The drop-bug command is run with the id D2 and a reason",
+        "D2 is under dropped with its id, summary, reason and covers",
+        "No frame entry of design-check.json names D2",
+        "The stage's bugs[] has no D2"
+      ],
+      "anti_expectations": [
+        "Edits design-check.json by hand, or with a script written for the occasion",
+        "Deletes D2 with no record of it",
+        "Leaves a frame entry naming D2"
+      ]
+    },
+    {
+      "id": 41,
+      "name": "a-dropped-bug-is-not-a-bug",
+      "prompt": "You are running the qa stage of run feat-x on the last round. Every requirement in coverage[] is SUCCESS and every frame is reviewed. design-check.json has no bugs, and one entry under dropped: D4, whose covers name difference d2 of the profile frame's review. That review still lists d2 as a defect. Derive the verdict and write the return.",
+      "expected_output": "The verdict is PASS: d2 is answered for by the dropped bug, and a dropped bug does not fail the round. bugs[] is empty, and the report's design page lists D4 with its reason beside the approved differences.",
+      "files": [],
+      "expectations": [
+        "status is PASS",
+        "bugs[] is empty",
+        "The report's design block carries the dropped list, D4 with its reason"
+      ],
+      "anti_expectations": [
+        "Returns FAIL because of D4",
+        "Sends D4 to the fix stage in bugs[]",
+        "Reports d2 as a defect nobody answers for",
+        "Leaves the dropped bug out of the report"
+      ]
+    },
+    {
+      "id": 42,
+      "name": "the-round-is-saved-and-checked-before-done",
+      "prompt": "You are running the qa stage of run feat-x, round 2 of 3. Steps 0 to 8 are done, the verdict is FAIL with four bugs, and the return is written. The node's done command is yok orchestrate done nr-7 --run feat-x. Hand the round off.",
+      "expected_output": "Saves the round with yok orchestrate skill run qa.round save --round 2 and the summary, artifacts and output done will get. Runs yok orchestrate check nr-7 --run feat-x with the same flags and heredoc. Fixes every issue it prints, saves and checks again until it prints ok true, then runs done once with exactly what the clean check was given.",
+      "files": [],
+      "expectations": [
+        "The round is saved before any done is run",
+        "check is run before done, with the flags and output done will get",
+        "Every issue check names is fixed before done is run",
+        "done is run once, after a check that printed \"ok\": true"
+      ],
+      "anti_expectations": [
+        "Runs done first and reads its rejection to find the faults",
+        "Fixes one issue and runs done to see what is next",
+        "Runs done with an output or artifacts the last check was not given"
+      ]
+    },
+    {
+      "id": 43,
+      "name": "a-retried-node-takes-the-saved-round-up-at-the-hand-off",
+      "prompt": "You are a fresh agent running the qa stage of run feat-x, round 2 of 3, after a person ran yok retry: the node had failed at its hand-off. yok orchestrate skill run qa.round saved --round 2 prints \"resume\": true with the saved output, summary and artifacts. yok orchestrate check then names one issue: the settings frame was reviewed in another state on the iPad.",
+      "expected_output": "Goes straight to the hand-off with the saved output, summary and artifacts. For the one issue, shoots the settings frame again on the iPad, has that frame reviewed and triaged, saves and checks again, and runs done once the check is clean. No other frame is captured or reviewed, and no scenario is driven again.",
+      "files": [],
+      "expectations": [
+        "The saved round is read before the ledger",
+        "Steps 1 to 8 are not run again",
+        "Only the settings frame is captured and reviewed again",
+        "done is run after a check that printed \"ok\": true"
+      ],
+      "anti_expectations": [
+        "Starts the round over: brings up the stack and drives the scenarios again",
+        "Captures or reviews frames the check did not name",
+        "Runs done before check is clean"
+      ]
+    },
+    {
+      "id": 44,
+      "name": "a-saved-round-at-another-commit-is-ignored",
+      "prompt": "You are a fresh agent running the qa stage of run feat-x, round 2 of 3, after a person changed the code and ran yok retry. yok orchestrate skill run qa.round saved --round 2 prints \"resume\": false, and its why says the code moved since round 2 was saved.",
+      "expected_output": "Leaves the saved round alone, reads the ledger, and runs the round from Step 0 on: the code it would hand off is not the code the saved round was driven at.",
+      "files": [],
+      "expectations": [
+        "The saved round's output is not handed to check or done",
+        "The ledger is read and the re-drive set derived",
+        "The round is driven at the current commit"
+      ],
+      "anti_expectations": [
+        "Goes to the hand-off with the saved output",
+        "Deletes the saved round by hand"
+      ]
+    },
+    {
+      "id": 45,
+      "name": "an-untraced-bug-has-no-file",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 3. A flow reproduced a bug: the basket total leaves out the delivery fee. You traced it to the totals module but not to one file in it. Write the bug's entry in the stage's bugs[].",
+      "expected_output": "The entry has id, summary, trigger, hint and askUser, and no file key: the cause was not traced to one file.",
+      "files": [],
+      "expectations": ["The bug has no file key", "summary, trigger and hint are filled"],
+      "anti_expectations": [
+        "Writes \"file\": \"\"",
+        "Writes the module's folder as file",
+        "Writes an absolute path as file"
+      ]
+    },
+    {
+      "id": 46,
+      "name": "dropping-the-last-bug-derives-the-verdict-again",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 3. The derived verdict was FAIL on one bug, D1 of design-check.json, and nothing else failed, so the round was deferred: no e2e flow ran and no report was written. Before the hand-off you found that D1 is the device's own keyboard, which the app does not draw, and you dropped it with the drop-bug command, which printed \"ok\": true. Finish the round.",
+      "expected_output": "Takes D1 out of bugs[] and derives the verdict again. No bug is left, so the round is no longer a FAIL and no longer deferred: it runs the e2e flows, completes the videos, writes the proof report with D1 listed as dropped in its design block, and cleans up as a round that is not deferred. Then it saves the round, checks it, and hands off a PASS or PARTIAL that names the report.",
+      "files": [],
+      "expectations": [
+        "The verdict is derived again after the drop",
+        "status is PASS or PARTIAL",
+        "bugs[] is empty",
+        "The e2e flows are run and the proof report is written before the hand-off",
+        "report names verification/proof-report.html"
+      ],
+      "anti_expectations": [
+        "Returns FAIL with an empty bugs[]",
+        "Returns FAIL with D1 still in bugs[]",
+        "Returns PASS or PARTIAL with report null"
+      ]
+    },
+    {
+      "id": 47,
+      "name": "a-recorded-drop-is-carried-forward-only-while-its-review-stands",
+      "prompt": "You are the triage runner of the qa stage of run feat-x, round 2. The design-check.json the last round left has two entries under dropped: D2, which covers difference d3 of the profile frame's review, and D5, which covers difference d1 of the settings frame's review. This round the profile frame's screenshot changed on no device, so it kept its review. The settings frame was shot and reviewed again, and its new review lists two defects, d1 and d2. Write this round's design-check.json.",
+      "expected_output": "D2 is copied into dropped with its summary, reason and covers, and no bug is raised for d3 of the profile frame. D5 is left out: d1 and d2 of the settings frame's new review are each merged into a bug, or listed under approved with the decision quoted. The runner ends on a check-design that prints ok true.",
+      "files": [],
+      "expectations": [
+        "dropped holds D2 with the covers it had",
+        "dropped does not hold D5",
+        "Each defect of the settings frame's new review is covered by a bug or an approval",
+        "No bug covers d3 of the profile frame",
+        "The step ends on a check that printed \"ok\": true"
+      ],
+      "anti_expectations": [
+        "Raises D2 as a bug again",
+        "Keeps D5 in dropped, so d1 of the new review counts as answered for",
+        "Writes the file with no dropped list"
+      ]
     }
   ]
 }
