@@ -103,6 +103,8 @@ export type PanelLink = Readonly<{
   showCard: (id: string) => unknown;
   // reads the run's comments again
   refresh: () => Promise<unknown>;
+  // runs a press that leads to another place, so that Back undoes it as one step
+  step: (jump: () => unknown) => unknown;
 }>;
 let panel: PanelLink | null = null;
 export const linkPanel = (link: PanelLink): void => {
@@ -112,6 +114,8 @@ export const linkPanel = (link: PanelLink): void => {
 export const refreshQuestions = async (): Promise<void> => {
   await panel?.refresh();
 };
+export const takeStep = (jump: () => unknown): unknown =>
+  panel === null ? jump() : panel.step(jump);
 export const showSentInPanel = (audience: Audience, id: string): unknown =>
   panel?.showSent(audience, id);
 

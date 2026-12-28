@@ -30,8 +30,10 @@ import {
   codeTab,
   filePage,
   homePage,
+  loginPage,
   runPage,
   runsPage,
+  sessionsTab,
   settingsPage,
 } from "./test-pages.ts";
 
@@ -88,6 +90,20 @@ const collectAlerts = (): string[] => {
     void dialog.accept();
   });
   return said;
+};
+
+// Waits until the reader stands at PLACE, as runPage.place words it, and fails with where they stand.
+const standsAt = async (place: string): Promise<void> => {
+  const deadline = Date.now() + 8000;
+  while ((await runPage.place()) !== place && Date.now() < deadline) await Bun.sleep(50);
+  expect(await runPage.place()).toBe(place);
+};
+
+// Waits until READ answers a number within SLACK of WANTED, and fails with how far off it stays.
+const comesTo = async (read: () => Promise<number>, wanted: number, slack = 4): Promise<void> => {
+  const deadline = Date.now() + 8000;
+  while (Math.abs((await read()) - wanted) > slack && Date.now() < deadline) await Bun.sleep(50);
+  expect(Math.abs((await read()) - wanted)).toBeLessThanOrEqual(slack);
 };
 
 describe("Home", () => {
@@ -644,6 +660,132 @@ describe("Runs", () => {
       await waitFor(() => alerts.length === 1);
       expect(alerts[0]).toContain("never started its agent session");
       await reads("export-csv", "Failed");
+    },
+    JOURNEY_MS,
+  );
+  test(
+    "coming back from a run opens Runs on the same status, search, page and row, a turned page is no step back, a phone comes back to where its window was, as Home does, and Back never opens a run that was deleted",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      // run-1 is the newest, and the even ones are done
+      for (let n = 1; n <= 45; n++) {
+        const createdAt = new Date(Date.now() - n * 60_000).toISOString();
+        const done = { status: "completed", completedAt: createdAt } as const;
+        await addTestRun(app, {
+          name: `run-${n}`,
+          project: "shop",
+          cwd,
+          live: false,
+          run: { createdAt },
+          state: n % 2 === 0 ? done : {},
+        });
+      }
+      const failed = Array.from({ length: 23 }, (_, n) => `run-${2 * n + 1}`);
+      // older than every other run, and still working, so Home lists them
+      const createdAt = new Date(Date.now() - 7_200_000).toISOString();
+      for (let n = 1; n <= 30; n++) {
+        const name = `live-${n}`;
+        await addTestRun(app, { name, project: "shop", cwd, live: true, run: { createdAt } });
+      }
+
+      await page.setViewportSize({ width: 1400, height: 640 });
+      await homePage.open(app.origin);
+      await runsPage.open(app.origin);
+      await runsPage.filter("failed");
+      await runsPage.search("run-");
+      await runsPage.turn("Next");
+      expect(await runsPage.names()).toEqual(failed.slice(20));
+      await runsPage.turn("Previous");
+      await runsPage.scrollRowsTo(300);
+      // a press brings its row whole into view first
+      await runsPage.row("run-21").scrollIntoViewIfNeeded();
+      const row = await runsPage.scrollTop();
+      expect(row).toBeGreaterThan(40);
+      await runsPage.openRun("run-21");
+      await runPage.back();
+      await runsPage.isOpen();
+      expect(await runsPage.filtered()).toBe("failed");
+      expect(await runsPage.searched()).toBe("run-");
+      expect(await runsPage.names()).toEqual(failed.slice(0, 20));
+      await comesTo(runsPage.scrollTop, row);
+      await runsPage.reload();
+      expect(await runsPage.names()).toEqual(failed.slice(0, 20));
+      await comesTo(runsPage.scrollTop, row);
+
+      await runsPage.turn("Next");
+      await runsPage.openRun("run-45");
+      await runPage.back();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(failed.slice(20));
+      await runPage.back();
+      await homePage.startButton().waitFor();
+      await runPage.forward();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(failed.slice(20));
+
+      const said = collectAlerts();
+      await runsPage.openRun("run-45");
+      await runPage.openTab("Steps");
+      await runPage.remove();
+      expect(said).toHaveLength(1);
+      expect(await runsPage.names()).not.toContain("run-45");
+      await runPage.back();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(failed.slice(20, 22));
+
+      await page.setViewportSize({ width: 390, height: 700 });
+      await runsPage.open(app.origin);
+      await runsPage.scrollWindowTo(900);
+      await runsPage.row("run-12").scrollIntoViewIfNeeded();
+      const at = (await runsPage.windowScrolls()).at;
+      expect(at).toBeGreaterThan(200);
+      await runsPage.openRun("run-12");
+      await runPage.back();
+      await runsPage.isOpen();
+      await comesTo(async () => (await runsPage.windowScrolls()).at, at);
+
+      await homePage.open(app.origin);
+      // a press brings its link into view first, and so does the pointer over it
+      await homePage.live("live-20").locator("a.run-name").hover();
+      const home = await runPage.windowTop();
+      expect(home).toBeGreaterThan(200);
+      await homePage.openRun("live-20");
+      await runPage.back();
+      await homePage.live("live-20").waitFor();
+      await comesTo(runPage.windowTop, home);
+    },
+    2 * JOURNEY_MS,
+  );
+});
+
+describe("signing in", () => {
+  test(
+    "a person sent to sign in comes back to the tab or the file they asked for, not only to its run",
+    async () => {
+      const open = await start();
+      await loginPage.open(open.origin, "?next=%2Fruns%2Fr-saved-cards#artifacts/plan.md");
+      expect(await loginPage.comesBackTo()).toBe("/runs/r-saved-cards#artifacts/plan.md");
+
+      const app = await start({ gated: true });
+      const me = await seedUser(app.storage, {
+        name: "Asha Rao",
+        github: { id: 1, login: "asha" },
+      });
+      const cwd = await addTestProject(app, "shop");
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: false,
+        run: { user: me },
+      });
+      await app.signIn(me);
+      await runPage.open(app.origin, run.id);
+      await page.context().clearCookies();
+      await runPage.openTab("Sessions");
+      await page.waitForURL("**/login?*");
+      expect(new URL(page.url()).searchParams.get("next")).toBe(`/runs/${run.id}#sessions`);
     },
     JOURNEY_MS,
   );
@@ -1598,5 +1740,289 @@ describe("a run's page", () => {
       expect(github.merged).toEqual([[WEB_URL, "squash"]]);
     },
     JOURNEY_MS,
+  );
+
+  const paragraphs = (words: string, count: number): string[] =>
+    Array.from({ length: count }, (_, i) => `${words} ${i + 1}, long enough to fill a line.\n`);
+  const LONG_DESIGN = [
+    "# Design",
+    "",
+    "Jump to [the approach](#approach), read [the plan](plan.md) or [the code](../src/a.ts).",
+    "",
+    ...paragraphs("Design paragraph", 80),
+    "## Approach",
+    "",
+    ...paragraphs("Approach paragraph", 80),
+  ].join("\n");
+  const LONG_PLAN = ["# Plan", "", ...paragraphs("Plan paragraph", 120)].join("\n");
+
+  // A run that waits for its plan to be approved, with a design a step wrote, a session with a
+  // subagent, and two repositories whose pull requests each change two long files.
+  const addRunToWalk = async (app: TestApp, github: ReturnType<typeof fakeGitHub>) => {
+    const cwd = await addTestProject(app, "shop");
+    const [api, web] = [addWorktree("checkout-api"), addWorktree("checkout-web")];
+    const design = { type: "design", name: "design", path: "artifacts/design.md" };
+    const run = await addTestRun(app, {
+      name: "gift-cards",
+      project: "shop",
+      cwd,
+      live: true,
+      state: {
+        ...blockedOn(waitsFor("artifacts/plan.md")),
+        nodeRuns: { planning: { ...planning, artifacts: [design] } },
+        workspace: {
+          type: "multi",
+          path: runDirOf(cwd, "gift-cards"),
+          repositories: { "checkout-api": api, "checkout-web": web },
+        },
+      },
+      files: {
+        "artifacts/design.md": LONG_DESIGN,
+        "artifacts/plan.md": LONG_PLAN,
+        "artifacts/100% done #1.md": "# Odd\n",
+      },
+    });
+    for (const [{ path }, repo, url] of [
+      [api, "checkout-api", API_URL],
+      [web, "checkout-web", WEB_URL],
+    ] as const) {
+      writeTree(path, { "src/a.ts": `${LONG.join("\n")}\n`, "src/b.ts": `${LONG.join("\n")}\n` });
+      git(path, "commit", "-qam", "Work");
+      git(path, "push", "-q", "origin", "cards");
+      github.heads.set(url, git(path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, [repo, url]);
+    }
+    const said = paragraphs("Message", 40).map(
+      (words, i) => [i % 2 ? "agent" : "user", words] as const,
+    );
+    const explorer = {
+      name: "Explore the code",
+      model: "claude-haiku-5-5",
+      seconds: 90,
+      calls: 30,
+    };
+    await addTestSession(app, "gift-cards", 1.2, said, {
+      subagents: [{ ...explorer, tokens: 1200 }],
+    });
+    return run;
+  };
+
+  test(
+    "Back and Forward walk a run one press at a time through its tabs, files, logs, repositories and code, each where it was scrolled; a press on what is open, a scroll and a search add no step; and Back from the first step leaves for Runs",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+      await addRunToWalk(app, github);
+      await page.setViewportSize({ width: 1400, height: 800 });
+
+      await runsPage.open(app.origin);
+      await runsPage.openRun("gift-cards");
+      await runPage.openTab("Steps");
+      await runPage.openTab("Steps");
+      await runPage.chip("design").click();
+      await filePage.reads("Design paragraph 1");
+      await filePage.scrollTo(600);
+      await filePage.open("plan.md");
+      await filePage.reads("Plan paragraph 1");
+      await filePage.scrollTo(300);
+      expect(await filePage.scrollTop()).toBe(300);
+      await runPage.openTab("Sessions");
+      await sessionsTab.log("Explore the code").waitFor();
+      await sessionsTab.search("Message 3");
+      await sessionsTab.search("");
+      await sessionsTab.scrollTo(200);
+      await sessionsTab.open("Explore the code");
+      await runPage.openTab("Code");
+      await codeTab.mergeButton().waitFor();
+      await codeTab.openCode();
+      await codeTab.line("src/a.ts", "line1 = 1").waitFor();
+      await codeTab.openFile("src/b.ts");
+      await codeTab.scrollTo((await codeTab.scrollTop()) + 250);
+      const inCode = await codeTab.firstLineBelowTop("src/b.ts");
+      expect(inCode).toBeLessThan(-150);
+      await codeTab.show("checkout-web");
+      await codeTab.line("src/a.ts", "line1 = 1").waitFor();
+      await runPage.openTab("Overview");
+      await runPage.openTab("Overview");
+      await runPage.needs().click();
+      await standsAt("Artifacts plan.md");
+
+      const back = async (place: string): Promise<void> => {
+        await runPage.back();
+        await standsAt(place);
+      };
+      await back("Overview");
+      await back("Code checkout-web code");
+      await back("Code checkout-api code src/b.ts");
+      await comesTo(() => codeTab.firstLineBelowTop("src/b.ts"), inCode);
+      await back("Code checkout-api code");
+      await back("Code checkout-api description");
+      await back("Sessions Explore the code");
+      await back("Sessions Session 1");
+      await comesTo(sessionsTab.scrollTop, 200);
+      await back("Artifacts plan.md");
+      await comesTo(filePage.scrollTop, 300);
+      await back("Artifacts design.md");
+      await comesTo(filePage.scrollTop, 600);
+      await back("Steps");
+      await back("Overview");
+      await runPage.back();
+      await runsPage.isOpen();
+
+      const forward = async (place: string): Promise<void> => {
+        await runPage.forward();
+        await standsAt(place);
+      };
+      await runPage.forward();
+      await runPage.isOpen();
+      await standsAt("Overview");
+      await forward("Steps");
+      await forward("Artifacts design.md");
+      await comesTo(filePage.scrollTop, 600);
+      await forward("Artifacts plan.md");
+      await comesTo(filePage.scrollTop, 300);
+      await forward("Sessions Session 1");
+      await forward("Sessions Explore the code");
+      await forward("Code checkout-api description");
+      await forward("Code checkout-api code");
+      await forward("Code checkout-api code src/b.ts");
+      await comesTo(() => codeTab.firstLineBelowTop("src/b.ts"), inCode);
+      await forward("Code checkout-web code");
+    },
+    2 * JOURNEY_MS,
+  );
+
+  test(
+    "an address opens its place when it is pasted or reloaded: the terminal, a subagent's log, a file of a repository's code, a file and its section; a name with % and # in it opens its file, a % that encodes nothing still opens the run, and an address written over the open page opens its place as a step",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host, screen: "ready for input" });
+      const run = await addRunToWalk(app, github);
+      await page.setViewportSize({ width: 1400, height: 800 });
+      const paste = async (address: string): Promise<void> => {
+        await page.goto("about:blank");
+        await runPage.open(app.origin, run.id, address);
+      };
+
+      await paste("#terminal");
+      await standsAt("Terminal");
+      await runPage.terminalReads("ready for input");
+      await runPage.reload();
+      await standsAt("Terminal");
+
+      await paste("#sessions/s-gift-cards/s-gift-cards-sub-0");
+      await standsAt("Sessions Explore the code");
+      await runPage.reload();
+      await standsAt("Sessions Explore the code");
+
+      await paste("#code/checkout-web/files/src/b.ts");
+      await standsAt("Code checkout-web code src/b.ts");
+      await comesTo(() => codeTab.firstLineBelowTop("src/b.ts"), 75, 75);
+      await codeTab.rests();
+      await codeTab.scrollTo((await codeTab.scrollTop()) + 250);
+      const inCode = await codeTab.firstLineBelowTop("src/b.ts");
+      // the place is written down a moment after the scroll ends
+      await page.waitForTimeout(400);
+      await runPage.reload();
+      await standsAt("Code checkout-web code src/b.ts");
+      await comesTo(() => codeTab.firstLineBelowTop("src/b.ts"), inCode);
+
+      await paste("#code/checkout-api");
+      await standsAt("Code checkout-api description");
+
+      await paste("#artifacts/design.md#approach");
+      await standsAt("Artifacts design.md");
+      await comesTo(() => filePage.headingBelowTop("Approach"), 80, 80);
+      await filePage.scrollTo(900);
+      expect(await filePage.scrollTop()).toBe(900);
+      await page.waitForTimeout(400);
+      await runPage.reload();
+      await standsAt("Artifacts design.md");
+      await comesTo(filePage.scrollTop, 900);
+
+      await filePage.open("100% done #1.md");
+      await paste(runPage.address());
+      await standsAt("Artifacts 100% done #1.md");
+      await paste("#artifacts/100%.md");
+      await standsAt("Artifacts plan.md");
+
+      await page.evaluate(() => location.assign("#steps"));
+      await standsAt("Steps");
+      await runPage.back();
+      await standsAt("Artifacts plan.md");
+    },
+    2 * JOURNEY_MS,
+  );
+
+  test(
+    "a link in a document goes to its section or its file and Back returns from each, a comment's short row on another tab goes to its words and Back returns there, Back pressed twice while code still loads ends two steps back, Back after the terminal closed on the Overview it was opened from leaves that Overview, and on a phone Back returns the window to where it was",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+      const run = await addRunToWalk(app, github);
+      await page.setViewportSize({ width: 1400, height: 800 });
+      const back = async (place: string): Promise<void> => {
+        await runPage.back();
+        await standsAt(place);
+      };
+
+      await runPage.open(app.origin, run.id, "#artifacts/design.md");
+      await filePage.reads("Design paragraph 1");
+      await filePage.link("the approach").click();
+      await comesTo(() => filePage.headingBelowTop("Approach"), 80, 80);
+      await back("Artifacts design.md");
+      await comesTo(filePage.scrollTop, 0);
+      await filePage.link("the plan").click();
+      await standsAt("Artifacts plan.md");
+      await back("Artifacts design.md");
+      await filePage.link("the code").click();
+      await page.waitForTimeout(300);
+      expect(new URL(page.url()).pathname).toBe(`/runs/${run.id}`);
+      await standsAt("Artifacts design.md");
+
+      await filePage.select("Design paragraph 40");
+      await filePage.comment("Is this still true?");
+      await runPage.openTab("Steps");
+      await agentPanel.row("Is this still true?").click();
+      await standsAt("Artifacts design.md");
+      expect(await filePage.scrollTop()).toBeGreaterThan(300);
+      await back("Steps");
+      await back("Artifacts design.md");
+
+      await runPage.openTab("Sessions");
+      await runPage.openTab("Code");
+      await codeTab.mergeButton().waitFor();
+      await page.route("**/pull-requests/checkout-web", async (route) => {
+        await Bun.sleep(600);
+        await route.continue();
+      });
+      await codeTab.card("checkout-web").click();
+      await runPage.back();
+      await runPage.back();
+      await standsAt("Sessions Session 1");
+      await page.waitForTimeout(1500);
+      expect(await runPage.place()).toBe("Sessions Session 1");
+
+      await runPage.openTab("Steps");
+      await runPage.openTab("Overview");
+      await runPage.openTab("Terminal");
+      app.alive.delete("t-gift-cards");
+      await standsAt("Overview");
+      await back("Steps");
+
+      await page.setViewportSize({ width: 390, height: 800 });
+      await runPage.openTab("Artifacts");
+      await filePage.open("plan.md");
+      await filePage.reads("Plan paragraph 1");
+      await runPage.scrollWindowTo(1500);
+      const at = await runPage.windowTop();
+      expect(at).toBeGreaterThan(1000);
+      await runPage.tapTab("Steps");
+      await back("Artifacts plan.md");
+      await comesTo(runPage.windowTop, at);
+    },
+    2 * JOURNEY_MS,
   );
 });

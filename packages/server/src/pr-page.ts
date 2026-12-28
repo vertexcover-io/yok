@@ -52,6 +52,7 @@ import {
   showSentInPanel,
   type ThreadAnnotation,
   type ThreadsView,
+  takeStep,
 } from "./pr-threads.ts";
 import type { PullRequestView } from "./pull-request-routes.ts";
 import type { PullRequestEntry, PullRequestFile } from "./pull-request-rows.ts";
@@ -238,9 +239,18 @@ const treeItems = (
   ...files.map((file) => fileItem(view, file, depth)),
 ];
 
-// A box is drawn, at its real height, only once it is near the window. The boxes passed on the way
-// move the place, so the scroll is made again for half a second of frames, or until the person acts.
-const bringToTop = (box: HTMLElement): void => {
+// Scrolls the code by BY: in its own pane, or with the window where the pane is as tall as its code.
+const scrollCode = (box: HTMLElement, by: number): void => {
+  const body = box.closest<HTMLElement>(".pr-body");
+  const before = body?.scrollTop ?? 0;
+  if (body !== null) body.scrollTop += by;
+  scrollBy(0, by - ((body?.scrollTop ?? 0) - before));
+};
+
+// Brings a file's box to the top of the code, or PAST pixels beyond it. A box is drawn, at its real
+// height, only once it is near the window. The boxes passed on the way move the place, so the scroll
+// is made again for half a second of frames, or until the person acts.
+const bringToTop = (box: HTMLElement, past = 0): void => {
   const acted = new AbortController();
   const { signal } = acted;
   for (const act of ["wheel", "touchstart", "pointerdown", "keydown"]) {
@@ -249,10 +259,25 @@ const bringToTop = (box: HTMLElement): void => {
   const scroll = (frames: number): void => {
     if (signal.aborted) return;
     box.scrollIntoView();
+    scrollCode(box, past);
     if (frames > 0) requestAnimationFrame(() => scroll(frames - 1));
     else acted.abort();
   };
   scroll(30);
+};
+
+const markTreeFile = (view: CodeView, path: string | null): void => {
+  view.openPath = path;
+  for (const button of view.root.querySelectorAll<HTMLElement>(".pr-files .file-btn")) {
+    button.setAttribute("aria-current", String(button.dataset.key === path));
+  }
+};
+
+const openTreeFile = (view: CodeView, path: string): void => {
+  markTreeFile(view, path);
+  setOpen(view, path, true);
+  const box = view.files.get(path)?.box;
+  if (box !== undefined) bringToTop(box);
 };
 
 const fileItem = (view: CodeView, file: PullRequestFile, depth: number): HTMLLIElement => {
@@ -269,15 +294,7 @@ const fileItem = (view: CodeView, file: PullRequestFile, depth: number): HTMLLIE
   button.style.setProperty("--depth", String(depth));
   button.dataset.key = file.path;
   button.setAttribute("aria-current", String(view.openPath === file.path));
-  button.addEventListener("click", () => {
-    view.openPath = file.path;
-    for (const other of view.root.querySelectorAll<HTMLElement>(".pr-files .file-btn")) {
-      other.setAttribute("aria-current", String(other === button));
-    }
-    setOpen(view, file.path, true);
-    const box = view.files.get(file.path)?.box;
-    if (box !== undefined) bringToTop(box);
-  });
+  button.addEventListener("click", () => takeStep(() => openTreeFile(view, file.path)));
   return el("li", "", button);
 };
 
@@ -876,7 +893,7 @@ const pullRequestCard = (card: RepoCard): HTMLButtonElement => {
   button.setAttribute("role", "tab");
   button.setAttribute("aria-selected", String(isShown));
   button.onclick = () => {
-    if (card.repo !== picked) void showRepo(card.repo);
+    if (card.repo !== picked) void takeStep(() => showRepo(card.repo));
   };
   return button;
 };
@@ -1197,7 +1214,7 @@ const drawTabs = ({ root, entry, shown }: Tab): HTMLElement => {
     button.type = "button";
     button.setAttribute("role", "tab");
     button.dataset.tab = which;
-    button.onclick = () => showTab(root, which);
+    button.onclick = () => takeStep(() => showTab(root, which));
     return button;
   };
   const list = el(
@@ -1587,7 +1604,13 @@ const followChanges = async (): Promise<void> => {
 
 setInterval(() => void followChanges(), CHANGES_EVERY_MS);
 
-export const mountPullRequestTab = async (root: HTMLElement, runId: string): Promise<void> => {
+// REPO is the one to open on, when the page's address names one; else the last one picked shows.
+export const mountPullRequestTab = async (
+  root: HTMLElement,
+  runId: string,
+  repo: string | null,
+): Promise<void> => {
+  if (repo !== null) localStorage.setItem(pickedKey(runId), repo);
   const cardList = el("div", "pr-cards");
   cardList.setAttribute("role", "tablist");
   cardList.setAttribute("aria-label", "Repositories of this run");
@@ -1600,6 +1623,49 @@ export const mountPullRequestTab = async (root: HTMLElement, runId: string): Pro
     detail: el("div", "pr-detail"),
   };
   await refreshPullRequestTab();
+};
+
+// Where the reader stands in the tab, which the page's address names.
+export type ReaderPlace = Readonly<{ repo: string | null; tab: PrTab; path: string | null }>;
+
+const findBody = (root: HTMLElement): HTMLElement | null => root.querySelector(".pr-body");
+
+export const readCodePlace = (): ReaderPlace | null => {
+  if (mounted === null || picked === null) return null;
+  const tab = mounted.root.dataset.tab === "code" ? "code" : "description";
+  return { repo: picked, tab, path: code?.openPath ?? null };
+};
+
+// Shows the repository, the part of its pull request and the file an address names. TO_FILE brings
+// the file under the top of the code; without it the caller puts the code where it was scrolled.
+export const showCodePlace = async (place: ReaderPlace, toFile: boolean): Promise<void> => {
+  if (mounted === null || place.repo === null) return;
+  if (place.repo !== picked) await showRepo(place.repo);
+  if (picked !== place.repo) return;
+  if (current !== null) showTab(mounted.root, place.tab);
+  if (code === null) return;
+  const path = place.path !== null && code.files.has(place.path) ? place.path : null;
+  if (path !== null && toFile) return openTreeFile(code, path);
+  markTreeFile(code, path);
+};
+
+// The file at the top of the code and how far the reader has scrolled past its start. A file off
+// screen counts with a guessed height until it is drawn, so only a place kept this way is the same
+// place after the code is drawn again.
+export type CodeScroll = Readonly<{ path: string; past: number }>;
+
+export const readCodeScroll = (): CodeScroll | null => {
+  if (mounted === null || code === null || mounted.root.dataset.tab !== "code") return null;
+  const top = Math.max(0, findBody(mounted.root)?.getBoundingClientRect().top ?? 0);
+  const first = [...code.files].find(([, { box }]) => box.getBoundingClientRect().bottom > top);
+  if (first === undefined) return null;
+  const [path, { box }] = first;
+  return { path, past: top - box.getBoundingClientRect().top };
+};
+
+export const showCodeScroll = ({ path, past }: CodeScroll): void => {
+  const box = code?.files.get(path)?.box;
+  if (box !== undefined) bringToTop(box, past);
 };
 
 // The pull request on screen, or null while none is drawn.
