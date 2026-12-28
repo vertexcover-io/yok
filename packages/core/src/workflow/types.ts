@@ -558,3 +558,16 @@ export const resolveWorkflowInputs = (
     issue === undefined || issue.path.length === 0 ? "inputs" : `inputs.${issue.path.join(".")}`;
   throw new WorkflowError("input", `${where}: ${issue?.message ?? "invalid inputs"}`);
 };
+
+// The dotted path of every step a person counts, in written order. A group or a parallel only
+// orders its steps, so they stand in its place; a loop is one step, whatever its rounds hold.
+export const listStepPaths = (
+  nodes: readonly WorkflowNode[],
+  parents: readonly string[] = [],
+): readonly string[] =>
+  nodes.flatMap((node) => {
+    const path = [...parents, node.id];
+    return node.type === "group" || node.type === "parallel"
+      ? listStepPaths(node.nodes, path)
+      : [path.join(".")];
+  });

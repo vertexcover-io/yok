@@ -1,7 +1,7 @@
 name: regression
 description: >-
-  Cover a product flow that already works with regression tests: find what changes its behavior,
-  write scenarios for the factors that matter, write the tests, then review and fix them in a loop.
+  Protect a flow that works today with regression tests. Find what changes its behavior, write
+  scenarios for the factors that matter, write the tests, then review and fix them in a loop.
 inputs:
   prompt:
     type: string

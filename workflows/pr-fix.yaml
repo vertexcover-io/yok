@@ -1,7 +1,8 @@
 name: pr-fix
 description: >-
-  Pick up an open pull request: read it, work out what the prompt asks, do it on the pull
-  request's own branch, check it, push, and reply on the pull request.
+  Pick up an open pull request: its review comments or a conflict. Read it, work out what the
+  prompt asks, do it on the pull request's own branch, check it, push, and reply on the pull
+  request.
 inputs:
   # The pull request's number in the project's repo, or its URL. Empty takes it from the prompt's
   # "Pull request: URL" line, which a /yok comment always adds.
