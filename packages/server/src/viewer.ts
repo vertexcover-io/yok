@@ -12,6 +12,7 @@ import {
 } from "@yok/core";
 import type {
   EmitInput,
+  Event,
   Exec,
   IAgentProvider,
   ILogger,
@@ -42,6 +43,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import * as z from "zod";
+import { listActivity } from "./activity.ts";
 import type { Vars } from "./api.ts";
 import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
 import { findAfterRunRefusal } from "./chat.ts";
@@ -690,15 +692,15 @@ const hasPastRounds = (nodeRuns: State["nodeRuns"]): boolean =>
     (node) => (node.iteration ?? 1) > 1 || hasPastRounds(node.nodes ?? {}),
   );
 
-// The loops' finished rounds; the whole log is read only when there are some. A log that cannot be replayed, such as an old imported run's, costs the
+// The loops' finished rounds. A log that cannot be replayed, such as an old imported run's, costs the
 // page its earlier rounds and nothing else.
-const readRounds = async (
-  { storage, log }: ViewerDeps,
+const readRounds = (
+  { log }: ViewerDeps,
   id: string,
   state: State,
-): Promise<RoundsByLoop | undefined> => {
+  events: readonly Event[],
+): RoundsByLoop | undefined => {
   if (!hasPastRounds(state.nodeRuns)) return undefined;
-  const events = await storage.runs.readEvents(id);
   try {
     return foldRounds(events, state);
   } catch (error) {
@@ -716,7 +718,8 @@ const streamRun = async (
   const sent = new Map<string, string>();
   // null until the first look at the folder: files already there on connect are not "changed".
   let stamps: ReadonlyMap<string, Stamp> | null = null;
-  // the loops' finished rounds as of an event; the log is read again only once it has grown
+  // the run's log so far: each look reads only what is new, and works out the rest once it has grown
+  let events: readonly Event[] = [];
   let rounds: Readonly<{ seq: number; byLoop: RoundsByLoop | undefined }> = {
     seq: -1,
     byLoop: undefined,
@@ -731,6 +734,8 @@ const streamRun = async (
     const agentAlive = page.kind === "ready" ? await isAgentAlive(page.run, deps.host) : null;
     const files = await filesBody(page, runFiles);
     await sendChanged(stream, sent, "files", files);
+    // a run that lost its name lost its log with it
+    if (page.kind === "starting") events = [];
     if (page.kind === "ready") {
       const now = await fileStamps(page.runDir, files.files);
       for (const [path, stamp] of stamps === null ? [] : now) {
@@ -740,10 +745,15 @@ const streamRun = async (
       }
       stamps = now;
       const { state } = runFiles;
+      const fresh = await deps.storage.runs.readEvents(id, events.at(-1)?.seq);
+      events = fresh.length === 0 ? events : [...events, ...fresh];
       if (state !== null && rounds.seq !== state.lastEventSeq) {
-        rounds = { seq: state.lastEventSeq, byLoop: await readRounds(deps, id, state) };
+        rounds = { seq: state.lastEventSeq, byLoop: readRounds(deps, id, state, events) };
       }
       await sendChanged(stream, sent, "steps", stepsBody(runFiles, rounds.byLoop));
+      if (fresh.length > 0 || !sent.has("activity")) {
+        await sendChanged(stream, sent, "activity", { items: listActivity(events) });
+      }
     }
     const users = await usersById(deps.storage);
     const summary = summarizeRun(page.run, runFiles, agentAlive, users);

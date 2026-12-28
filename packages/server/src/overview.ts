@@ -138,7 +138,7 @@ const findPr = (state: State): string | null =>
   TriageOutputSchema.safeParse(state.nodeRuns["pr-triage"]?.output).data?.pr.url ??
   null;
 
-const PR_NUMBER = /\/(?:pull|pull-requests)\/(\d+)/;
+export const PR_NUMBER = /\/(?:pull|pull-requests)\/(\d+)/;
 
 const linkTo = (url: string, name: string): readonly RunPullRequest[] => {
   const number = PR_NUMBER.exec(url)?.[1];
@@ -463,7 +463,7 @@ export const foldRounds = (events: readonly Event[], state: State): RoundsByLoop
 
 const OUTPUT_LIMIT = 4000;
 
-const skipReason = (output: unknown): string | null => {
+export const skipReason = (output: unknown): string | null => {
   const skip = SkipOutputSchema.safeParse(output);
   if (!skip.success) return null;
   if (skip.data.reason === "when-false")

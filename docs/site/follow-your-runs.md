@@ -60,7 +60,7 @@ Below that are its tabs:
 | Tab | What it shows |
 |---|---|
 | **Overview** | what came of the run, its prompt, who started it, how long it took and what it cost |
-| **Steps** | each step with its time, model, documents and result. A loop shows every round; press a finished one to see its steps. |
+| **Activity** | the run's story, live. Each step is a box with its time and summary, and a loop has one for each round. Press a box to see what happened in it: questions and answers, comments, model changes, usage limits, and work yok sent back. The steps still to come stand at the end. |
 | **Terminal** | the agent's own screen, while its session is open |
 | **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md) |
 | **Sessions** | everything the agent said and did, each agent in a colour of its own, and what each session cost. A subagent's report stands where it came back. Tick **Tool calls and system lines** to see those too, or search for a word in all of it. **Shorten all** leaves the first lines of each message. |

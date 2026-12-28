@@ -337,7 +337,7 @@ describe("Home", () => {
         "/runs/r-retry-bug#artifacts/plan.md",
       );
       await filePage.isOpen("plan.md");
-      await runPage.openTab("Steps");
+      await runPage.openTab("Activity");
       await runPage.now().getByRole("button", { name: "Review plan.md" }).click();
       await filePage.isOpen("plan.md");
       await filePage.select("Start small");
@@ -847,7 +847,7 @@ describe("a run's page", () => {
         "Sessions",
         "Code",
         "Terminal",
-        "Steps",
+        "Activity",
         "Overview",
       ] as const) {
         await runPage.openTab(tab);
@@ -1009,22 +1009,16 @@ describe("a run's page", () => {
       expect(await retry.textContent()).toBe("Retry from QA loop");
       expect(await retry.getAttribute("title")).toContain("Steps 1 to 2 are kept.");
 
-      await runPage.openTab("Steps");
+      await runPage.openTab("Activity");
       expect(await page.locator("#stepCount").textContent()).toBe("2/5");
-      await runPage.step("qa-loop.qa").first().waitFor();
-      expect(await runPage.round(1).locator("span").textContent()).toBe("2 bugs open");
-      expect(await runPage.round(2).count()).toBe(1);
-      // the finished round is folded, so qa has one line until the round is opened
-      expect(await runPage.step("qa-loop.qa").count()).toBe(1);
-      await runPage.round(1).getByRole("button").click();
-      expect(await runPage.step("qa-loop.qa").count()).toBe(2);
-      const context = runPage.step("compact-after-planning");
-      expect(await context.count()).toBe(1);
-      expect(await context.locator("button").count()).toBe(0);
-
-      expect(await page.locator("#stepList .reason").allTextContents()).toEqual([
-        "One bug is still open.",
-      ]);
+      const qa = runPage.activityStep("qa-loop.qa");
+      await qa.last().waitFor();
+      expect(await qa.count()).toBe(2);
+      expect(await qa.first().innerText()).toContain("2 bugs open");
+      expect(await qa.last().innerText()).toContain("One bug is still open.");
+      // commit never ran, and the retro ran after the failure
+      expect((await runPage.activityNames()).slice(-2)).toEqual(["retro", "commit"]);
+      expect(await runPage.activityStep("compact-after-planning").count()).toBe(0);
     },
     JOURNEY_MS,
   );
@@ -1107,45 +1101,121 @@ describe("a run's page", () => {
     JOURNEY_MS,
   );
 
+  const emitOn = async (
+    app: TestApp,
+    { id, cwd, name }: Pick<WorkflowRun, "id" | "cwd" | "name">,
+    type: string,
+    payload: Record<string, JsonValue>,
+    nodeId?: string,
+  ) => {
+    const node = nodeId === undefined ? {} : { nodeId, nodeRunId: `n-${nodeId}` };
+    const event = { type, source: "test", payload, ...node };
+    const added = await appendRunEvent(app.storage, { id, cwd, name: name ?? "" }, event);
+    if (!added.ok) throw new Error(added.error);
+  };
+
   test(
-    "an opened step shows its summary with its raw output folded, and the file on its line opens",
+    "a finished step is closed to its summary, line by line, and opens to its log, whose file opens",
     async () => {
       const app = await start();
       const cwd = await addTestProject(app, "shop");
-      const step = { startedAt: since, completedAt: since, status: "completed" } as const;
       const run = await addTestRun(app, {
         name: "saved-cards",
         project: "shop",
         cwd,
         live: false,
-        state: {
-          status: "completed",
-          completedAt: since,
-          nodeRuns: {
-            design: {
-              ...step,
-              nodeRunId: "n-design",
-              nodeType: "agent",
-              artifacts: [{ type: "design", name: "design", path: "artifacts/design.md" }],
-              summary: "One card per saved payment.\nPassed: 44",
-              output: "raw words for the next step",
-            },
-          },
-        },
         files: { "artifacts/design.md": DESIGN },
       });
-      await runPage.open(app.origin, run.id);
-      await runPage.openTab("Steps");
-      await runPage.step("design").locator(".step-name").click();
-      const detail = runPage.stepDetail();
-      // each line of a summary stands on its own
-      expect(await detail.innerText()).toContain("One card per saved payment.\nPassed: 44");
-      const raw = detail.getByText("raw words for the next step");
-      expect(await raw.isVisible()).toBe(false);
-      await detail.locator("summary").click();
-      expect(await raw.isVisible()).toBe(true);
-      await runPage.step("design").getByRole("button", { name: "design.md" }).click();
+      const question = "One table or two?";
+      const asks = { agent: "claude", sessionId: "s-saved-cards", toolUseId: "t1" };
+      const agent = { nodeType: "agent" };
+      const questions = [{ question, header: "Tables", options: ["One", "Two"] }];
+      const summary = "One card per saved payment.\nPassed: 44";
+      const artifacts = [{ type: "design", name: "design", path: "artifacts/design.md" }];
+      const done = { ...agent, attempts: 1, summary, artifacts };
+      await emitOn(app, run, "workflow.node.started", agent, "design");
+      await emitOn(app, run, "agent.question.asked", { ...asks, questions });
+      const answers = [{ question, answer: "One" }];
+      await emitOn(app, run, "agent.question.answered", { ...asks, answers });
+      await emitOn(app, run, "workflow.node.completed", done, "design");
+      await emitOn(app, run, "workflow.completed", {});
+
+      await runPage.open(app.origin, run.id, "#steps");
+      const design = runPage.activityStep("design");
+      await design.waitFor();
+      expect(await design.innerText()).toContain("One card per saved payment.\nPassed: 44");
+      expect(await design.innerText()).toContain("1 question");
+      expect(await design.getByText(question).isVisible()).toBe(false);
+
+      await design.locator("summary").focus();
+      await page.keyboard.press("Enter");
+      await design.getByText(question).waitFor();
+      expect(await design.getByText(summary).filter({ visible: true }).count()).toBe(1);
+      await design.getByRole("button", { name: "design.md" }).click();
       await filePage.isOpen("design.md");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a live run opens on the step at work and grows as it happens, keeps the box a reader opened, and takes them back down on a press",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const steps = ["design", "implement", "pr"].map(
+        (id) => `  - { id: ${id}, type: exec, runtime: sh, script: "true", input: {} }`,
+      );
+      const workflow = ["name: small", "version: 1", "nodes:", ...steps, ""].join("\n");
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: true,
+        files: { "workflow.yaml": workflow },
+      });
+      const exec = { nodeType: "exec" };
+      await emitOn(app, run, "workflow.node.started", exec, "design");
+      const checks = { agent: "claude", sessionId: "s-saved-cards" };
+      for (let i = 0; i < 30; i += 1) {
+        const file = `artifacts/note-${i}.md`;
+        await emitOn(app, run, "artifact.approval.requested", { path: file }, "design");
+      }
+      await emitOn(app, run, "workflow.node.completed", { ...exec, attempts: 1 }, "design");
+      await emitOn(app, run, "workflow.node.started", exec, "implement");
+
+      await page.setViewportSize({ width: 1280, height: 700 });
+      await runPage.open(app.origin, run.id, "#activity");
+      const design = runPage.activityStep("design");
+      const implement = runPage.activityStep("implement");
+      await implement.waitFor();
+      expect(await runPage.activityNames()).toEqual(["design", "implement", "pr"]);
+      const isOpen = async (box: typeof design) => (await box.getAttribute("open")) !== null;
+      expect([await isOpen(design), await isOpen(implement)]).toEqual([false, true]);
+      expect(await runPage.toLatest().isVisible()).toBe(false);
+
+      await design.locator("summary").click();
+      await runPage.toLatest().waitFor();
+      const scrollTop = () => page.locator("#activityPane").evaluate((pane) => pane.scrollTop);
+      const before = await scrollTop();
+      const limit = { ...checks, error: "rate_limit", message: "Back at 4:10" };
+      await emitOn(app, run, "agent.limit.reached", limit);
+      await implement.getByText("Back at 4:10").waitFor();
+      expect([await scrollTop(), await isOpen(design)]).toEqual([before, true]);
+
+      await runPage.toLatest().click();
+      await runPage.toLatest().waitFor({ state: "hidden" });
+      // the question's box over the tabs takes room from the list, which keeps to the live step
+      const questions = [{ question: "One table or two?", options: ["One", "Two"] }];
+      await emitOn(app, run, "agent.question.asked", { ...checks, questions });
+      await runPage.now().waitFor();
+      await implement.getByText("One table or two?").waitFor();
+      await page.waitForTimeout(300);
+      expect(await runPage.toLatest().isVisible()).toBe(false);
+      await emitOn(app, run, "workflow.node.completed", { ...exec, attempts: 1 }, "implement");
+      await emitOn(app, run, "workflow.node.started", exec, "pr");
+      await runPage.activityStep("pr").waitFor();
+      expect([await isOpen(design), await isOpen(implement)]).toEqual([true, false]);
+      expect(await isOpen(runPage.activityStep("pr"))).toBe(true);
     },
     JOURNEY_MS,
   );
@@ -1165,7 +1235,7 @@ describe("a run's page", () => {
       });
       await page.setViewportSize({ width: 1440, height: 900 });
       await runPage.open(app.origin, run.id);
-      for (const tab of ["Overview", "Steps", "Artifacts", "Sessions"] as const) {
+      for (const tab of ["Overview", "Activity", "Artifacts", "Sessions"] as const) {
         await runPage.openTab(tab);
         const { scrolls, head, ask } = await runPage.layout();
         expect([tab, scrolls]).toEqual([tab, 0]);
@@ -1187,7 +1257,7 @@ describe("a run's page", () => {
   );
 
   test(
-    "scrolling a run's steps leaves its name, status and main button over the tabs, and the menu folds to icons on every page until it is opened again",
+    "scrolling a run's page leaves its name, status and main button over the tabs, and the menu folds to icons on every page until it is opened again",
     async () => {
       const app = await start();
       const run = await addWaitingRun(app);

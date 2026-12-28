@@ -196,5 +196,5 @@ Put the shared steps in a file of their own, and include it:
 ## Find out what went wrong
 
 1. `yok verify YOUR_WORKFLOW` finds mistakes in the file.
-2. The run's page, under **Steps**, shows each step's input, result and error.
+2. The run's page, under **Activity**, shows what happened in each step, its summary and its error.
 3. To see what the steps pass to each other without waiting for an agent, replace the slow steps with a script that prints a made-up result, such as `echo '{"verdict": "APPROVED"}'`.

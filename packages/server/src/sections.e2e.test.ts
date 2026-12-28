@@ -1145,7 +1145,7 @@ describe.each([
 
   section("run-live", async () => {
     await runPage.open(app.origin, "r-add-saved-cards");
-    await runPage.openTab("Steps");
+    await runPage.openTab("Activity");
     await agentPanel.card("Why does this need a new column?").waitFor();
   });
 
