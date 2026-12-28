@@ -8,19 +8,22 @@ Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. 
 
 ## Comment
 
-1. Select the words you mean, and press **Comment** or the `C` key.
+1. Select the words you mean, and press **Comment** or the `C` key. Or point at a paragraph, a list item, a table row or a diagram, and press the **+** beside it.
 2. Write your comment.
-3. Press **Send**. To send several together, press **Add to batch** on each one, then send them all. Until you send them, you can still change or discard each one in the agent's panel.
+3. Pick who it is for: **Agent** or **Team**.
+4. Press **Send**. Your comment shows in the panel on the right.
 
-The agent replies under your comment and updates the document. Reply to go on, or press **Resolve** when it is settled.
+The agent replies under your comment and updates the document. A comment with replies shows how many it has: press that line to read them, and again to close them. Reply to go on, or press **Resolve** when it is settled.
 
-To comment on all of it, press **Comment on file**, or `C` with nothing selected.
+A comment on a diagram or an image is on the whole of it, so name the part you mean.
+
+To comment on the whole document, press **Comment on file**, or `C` with nothing selected.
 
 You can comment at any time, not only when the run waits for you. If the agent is busy, it reads your comment when it is free.
 
 ## Approve
 
-Some steps wait for your OK, such as [design](./skills.md#design) and [planning](./skills.md#planning). Press **Approve**, and the run carries on. If you have comments you have not sent, the button sends them too.
+Some steps wait for your OK, such as [design](./skills.md#design) and [planning](./skills.md#planning). Press **Approve**, and the run carries on. If you ticked boxes in the document and have not sent them, the button sends them too.
 
 You can also type `approve` in the agent's terminal.
 
@@ -35,6 +38,18 @@ You can ask after a run has ended too. The agent then only answers, and changes 
 
 ## Talk to your team
 
-To leave a note for people, select text in a document, press **Comment**, then pick **Team**. The agent does not see it. The panel then has two sides, **Agent** and **Team**.
+To leave a note for people, pick **Team** in the comment box. The agent does not see it. The panel then has two sides, **Agent** and **Team**.
 
-To comment on a pull request, open **Code and PR** and press **Comment on GitHub** on **Description**, or pick a line of code first. It is posted on GitHub under your name. The pull request's comments from GitHub show there too, under their lines and on **Description**. Under a comment on the code, **Comment on GitHub** replies to it, and **Ask agent** asks the run's agent about that line instead.
+## Find a comment again
+
+The panel puts the comments on what you have open first. The rest are under **Elsewhere**, one short line each. Press a line to go to its place. On tabs with nothing to comment on, such as **Overview**, all of them are listed by place.
+
+A comment moves to **Outdated** when its words leave the file, or when the first or last line of its code changes. This is GitHub's own rule for code. A comment you resolve moves to **Resolved**. The number on **Agent** and **Team** counts every comment that is not resolved.
+
+## Comment on code
+
+Open **Code** and pick a line of code, or press **Comment on file**. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.
+
+Every comment on the pull request in GitHub shows on the panel's **Team** side. The code holds only a small mark with the writer's name. Press it to open the comment in the panel, or press **Go to line** in the panel to find it in the code.
+
+On the card of a comment on code, **Comment on GitHub** replies to it, and **Ask agent** asks the run's agent about that line instead.

@@ -122,7 +122,7 @@ const RUN_TABS = {
   Terminal: ["#tabTerminal", "#terminalPane"],
   Artifacts: ["#tabArtifacts", "#artifactsPane"],
   Sessions: ["#tabSessions", "#sessionsPane"],
-  "Code and PR": ["#tabPr", "#prPane"],
+  Code: ["#tabPr", "#prPane"],
 } as const;
 export type RunTab = keyof typeof RUN_TABS;
 
@@ -157,6 +157,8 @@ export const runPage = {
     }),
   // each round of a loop, and each step's own line, in the order they stand
   round: (number: number) => page.locator("#stepList .round", { hasText: `Round ${number}` }),
+  // what an opened step shows under its line
+  stepDetail: () => page.locator("#stepList .step-detail"),
   step: (path: string) =>
     page.locator("#stepList .step", { has: page.locator(`[title="${path}"]`) }),
   // what the run needs, with the button that goes there
@@ -188,6 +190,8 @@ export const agentPanel = {
   // the button that hides the panel, or shows it again
   toggle: () => page.locator("#panelBtn"),
   card: (words: string) => page.locator("#threadsPanel .card", { hasText: words }),
+  // the line that opens and closes a comment's replies
+  thread: (words: string) => agentPanel.card(words).locator(".fold-line"),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
   box: () => page.locator("#askText"),
   send: () => page.locator("#askSend"),
@@ -230,18 +234,6 @@ export const filePage = {
     await page.locator("#composerCancel").click();
     await filePage.composer().waitFor({ state: "hidden" });
   },
-  // Writes about the selected words and keeps it, to be sent with others.
-  addToBatch: async (words: string): Promise<void> => {
-    await page.locator("#selbar button[data-kind=comment]").click();
-    await filePage.words().fill(words);
-    await page.locator("#batchBtn").click();
-    await agentPanel.card(words).waitFor();
-  },
-  // the words of the comment not sent yet, still open to change
-  unsent: () => page.locator(".draft-text"),
-  sendUnsent: () => page.locator("#sendBtn"),
-  discardUnsent: () =>
-    page.locator("#threadsPanel .card.draft").getByRole("button", { name: "Discard" }),
   // Comments on the selected words, from the menu over them.
   comment: async (words: string): Promise<void> => {
     await page.locator("#selbar button[data-kind=comment]").click();
@@ -298,17 +290,18 @@ export const codeTab = {
   },
   // everything a person can do to a pull request, none of which stands over a worktree's changes
   reviewControls: () =>
-    page.locator("#askGitHubBtn, .pr-merge-main, .pr-checks, .file-comment, .pr-tabs"),
-  // a comment under its line
-  thread: (words: string) => page.locator(".diffbox .card.thread", { hasText: words }),
+    page.locator("#prCommentBtn, .pr-merge-main, .pr-checks, .file-comment, .pr-tabs"),
+  // the mark of a comment under its line
+  mark: (author: string) => page.locator(".diffbox .code-mark", { hasText: author }),
   mergeButton: () => page.locator(".pr-merge-main"),
-  // On the whole pull request; the tab then reads it again and shows the comment.
+  // On the whole pull request, for the team.
   comment: async (words: string): Promise<void> => {
     await page.locator('.pr-tab[data-tab="description"]').click();
-    await page.locator("#askGitHubBtn").click();
-    await page.locator("#askFormText").fill(words);
-    await page.locator("#askForm button[type=submit]").click();
-    await page.locator(".pr-threads .card", { hasText: words }).waitFor({ state: "attached" });
+    await page.locator("#prCommentBtn").click();
+    await filePage.composer().getByRole("radio", { name: "Team" }).click();
+    await filePage.words().fill(words);
+    await page.locator("#sendNowBtn").click();
+    await agentPanel.card(words).waitFor();
   },
   merge: async (): Promise<void> => {
     await codeTab.mergeButton().click();

@@ -412,6 +412,11 @@ describe("CommentDraftSchema", () => {
       false,
     ],
     [
+      "an agent global on the whole pull request",
+      { place: { pullRequest: "app" }, audience: "agent", kind: "global", text: "x" },
+      true,
+    ],
+    [
       "SC9403 (i): a draft naming a file",
       { file: "artifacts/a.md", audience: "agent", kind: "global", text: "x" },
       false,

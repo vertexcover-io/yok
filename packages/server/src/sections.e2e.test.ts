@@ -423,7 +423,7 @@ const drawScreen = (columns: number): string => {
 const pullUrl = (repo: string, number: number): string =>
   `https://github.com/shop/${repo}/pull/${number}`;
 
-// An event with the run's state, which is what records its pull requests for the Code and PR tab.
+// An event with the run's state, which is what records its pull requests for the Code tab.
 const recordPulls = async (app: TestApp, run: WorkflowRun): Promise<void> => {
   const state = await app.storage.runs.readState(run.id);
   if (state === null) throw new Error(`run ${run.id} has no state`);
@@ -1171,7 +1171,7 @@ describe.each([
     await comments.reply("r-checkout-retry-bug", sent.id, { status: "answered", text });
     await agentPanel.card("Agreed. I will change phase 1").waitFor();
     await filePage.select("every decline code the gateway returns");
-    await filePage.addToBatch("Only soft declines. Never retry insufficient_funds or stolen_card.");
+    await filePage.comment("Only soft declines. Never retry insufficient_funds or stolen_card.");
   });
 
   section("run-failed", async () => {
@@ -1182,7 +1182,7 @@ describe.each([
 
   const openTotals = async (): Promise<void> => {
     await runPage.open(app.origin, "r-gift-card-balance");
-    await runPage.openTab("Code and PR");
+    await runPage.openTab("Code");
     await codeTab.card("checkout-web").filter({ hasText: "2 running" }).waitFor();
     await codeTab.openCode();
     // a phone has no pane that shows the picked file alone, so the others are folded
@@ -1194,7 +1194,7 @@ describe.each([
       await page.setViewportSize({ ...viewport, height: Math.ceil(box?.height ?? 0) + 48 });
       await codeTab.openFile("src/orders/total.ts");
     }
-    await codeTab.thread("Can due go below zero").waitFor();
+    await codeTab.mark("").waitFor();
   };
   section("run-code-and-pr", openTotals, true);
 

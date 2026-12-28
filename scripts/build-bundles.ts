@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { BunPlugin } from "bun"
 
-/** Builds the run page's two browser files into packages/server/src/generated/ (or the folder given), which viewer.ts embeds: pr-page.js, the PR tab with @pierre/diffs, and comment-card.js, the comment card every tab draws. */
+/** Builds the run page's three browser files into packages/server/src/generated/ (or the folder given), which viewer.ts embeds: pr-page.js, the PR tab with @pierre/diffs, comment-card.js, the comment card every tab draws, and anchor.js, which finds a comment's words. The server runs anchor.ts too, so viewer.ts cannot embed that file as text: a compiled yok would then have no module of it. */
 
 const SERVER_SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "server", "src")
 const OUT_DIR = process.argv[2] ?? join(SERVER_SRC, "generated")
@@ -67,3 +67,4 @@ const bundle = async (entry: string, plugins: BunPlugin[]): Promise<string> => {
 mkdirSync(OUT_DIR, { recursive: true })
 writeFileSync(join(OUT_DIR, "pr-page.js"), await bundle("pr-page.ts", [PR_PAGE_TRIM, CARD_FROM_ASSETS]))
 writeFileSync(join(OUT_DIR, "comment-card.js"), await bundle("comment-card.ts", []))
+writeFileSync(join(OUT_DIR, "anchor.js"), await bundle("anchor.ts", []))

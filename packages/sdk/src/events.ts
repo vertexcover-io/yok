@@ -573,8 +573,8 @@ export const CommentDraftSchema = z
   )
   .refine((c) => c.kind !== "approve" || "artifact" in c.place, "an approval is on an artifact")
   .refine(
-    (c) => !("pullRequest" in c.place) || (c.anchor !== undefined && "repo" in c.anchor),
-    "a question on a pull request names its code",
+    (c) => !("pullRequest" in c.place) || c.anchor === undefined || "repo" in c.anchor,
+    "a comment on part of a pull request names its code",
   );
 export type CommentDraft = z.infer<typeof CommentDraftSchema>;
 

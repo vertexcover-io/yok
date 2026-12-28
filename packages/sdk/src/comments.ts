@@ -53,8 +53,11 @@ export const isOpen = (comment: Comment): boolean =>
   comment.status === "sent" || comment.status === "delivered";
 
 const QUOTE_LIMIT = 80;
-const cut = (quote: string): string =>
-  quote.length > QUOTE_LIMIT ? `${quote.slice(0, QUOTE_LIMIT)}…` : quote;
+// On one line: a diagram's quote is its source.
+const cut = (quote: string): string => {
+  const line = quote.replace(/\s+/g, " ");
+  return line.length > QUOTE_LIMIT ? `${line.slice(0, QUOTE_LIMIT)}…` : line;
+};
 
 type CodeAnchor = Exclude<NonNullable<Comment["anchor"]>, Anchor>;
 
@@ -108,7 +111,11 @@ const firstBlock = (c: Comment): string => {
   const words = `\n  ${c.text}`;
   if (c.kind === "approve")
     return `${c.id} · ${c.file} · approved: finish the stage that waits on it`;
-  if (c.kind === "global") return `${c.id} · ${c.file} · whole file${words}`;
+  if (c.kind === "global") {
+    // a pull request's comment has its address for a file
+    const whole = c.file.startsWith("https://") ? "whole pull request" : "whole file";
+    return `${c.id} · ${c.file} · ${whole}${words}`;
+  }
   if (c.kind === "delete") {
     return `${placeOf(c)} · delete "${quote}"${c.text.trim() === "" ? "" : words}`;
   }

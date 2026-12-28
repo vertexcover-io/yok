@@ -4,8 +4,9 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { summarize } from "@yok/core";
 import type { IStorage, State, WorkflowRun } from "@yok/sdk";
-import { noopLogger } from "@yok/sdk";
+import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage, withStorage } from "@yok/sdk/internal";
+import type { Locator } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
 import { sessionSecret, signValue } from "./identity.ts";
@@ -141,6 +142,27 @@ const MODULE_PAGE = `<!doctype html><html><body>
 <script>fetch("./module.json").then((r) => r.json()).then((d) => { document.getElementById("data").textContent = d.word; });</script>
 </body></html>`;
 
+const DIAGRAM = [
+  "# Flow",
+  "",
+  "Before the diagram.",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  Browser --> Server",
+  "```",
+  "",
+  "After the diagram.",
+  "",
+  "- Outer item",
+  "  - Inner item",
+  "",
+].join("\n");
+
+const DRAWN_PAGE = `<!doctype html><html><body style="margin:40px"><p>Read this first.</p><div id="host"></div>
+<script>setTimeout(() => { document.getElementById("host").innerHTML = '<svg width="300" height="120"><text x="20" y="40">Browser</text><text x="180" y="40">Server</text></svg>'; }, 300);</script>
+</body></html>`;
+
 const gapBelowHead = (heading: string): string => `(() => {
   const head = document.querySelector('#docHead').getBoundingClientRect().bottom;
   const target = [...document.querySelectorAll('#docRoot h1, #docRoot h2, #docRoot h3')].find((h) => h.textContent === ${JSON.stringify(heading)});
@@ -163,6 +185,8 @@ const ARTIFACTS: Readonly<Record<string, string>> = {
   "design.md": DESIGN,
   "mock.html": MOCKUP,
   "module.html": MODULE_PAGE,
+  "diagram.md": DIAGRAM,
+  "drawn.html": DRAWN_PAGE,
   "module.js": 'document.getElementById("mod").textContent = "module ran";',
   "module.json": '{ "word": "fetched" }',
   "code.md": CODE,
@@ -229,6 +253,7 @@ describe("viewer in a browser", () => {
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
+        gitExec: execWithTimeout(60_000),
         providerFor: () => claudeOver(host),
         host,
         home: QUESTION_HOME,
@@ -256,32 +281,24 @@ describe("viewer in a browser", () => {
     await storage.close();
   });
 
-  test("SC33, SC14: selecting words shows the selection bar with no switch to turn on, Add to batch holds comments listed by place until Send 2, where one can still be changed, and both reach the agent's status", async () => {
+  test("SC33, SC14: selecting words offers Comment alone, and each sent comment stands in the panel by its place, with its quote and number, and reaches the agent's status", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
 
-    await selectText(false, "one file per run");
-    await until(barShown);
-
-    await page.click("#selbar button[data-kind=comment]");
-    await page.fill("#composerText", "Why only one file?");
-    await page.click("#batchBtn");
-    await page.locator("#threadsPanel .card.draft .status", { hasText: "Not sent" }).waitFor();
-    expect(await page.locator("#docRoot mark.hl.is-draft").count()).toBe(1);
-
-    await selectText(false, "Start small");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
-    await page.fill("#composerText", "How small?");
-    await page.click("#batchBtn");
-    await until("document.querySelectorAll('#threadsPanel .card.draft').length === 2");
-    // each card names its words and carries the number its words have in the file
-    const unsent = page.locator("#threadsPanel .card.draft");
-    expect(await unsent.locator(".quote").allTextContents()).toEqual([
-      "“Start small”",
-      "“one file per run”",
-    ]);
-    expect(await unsent.locator(".card-number").allTextContents()).toEqual(["1", "2"]);
+    const comment = async (words: string, text: string): Promise<void> => {
+      await selectText(false, words);
+      await until(barShown);
+      expect(await page.locator("#selbar button").allTextContents()).toEqual(["Comment"]);
+      await page.click("#selbar button[data-kind=comment]");
+      await page.fill("#composerText", text);
+      await page.click("#sendNowBtn");
+      await page.locator("#threadsPanel .card.focus", { hasText: text }).waitFor();
+      expect(await page.locator("#composer").count()).toBe(0);
+    };
+    await comment("one file per run", "Why just one file?");
+    await comment("Start small", "How small?");
+    const sent = page.locator("#threadsPanel .card");
+    expect(await sent.locator(".card-number").allTextContents()).toEqual(["1", "2"]);
     expect(
       await evaluate(
         "[...document.querySelectorAll('#docRoot mark[data-number]')].map((m) => [m.dataset.number, m.textContent])",
@@ -290,19 +307,6 @@ describe("viewer in a browser", () => {
       ["1", "Start small"],
       ["2", "one file per run"],
     ]);
-    // an unsent comment can still be changed, and is not sent while it is empty
-    const words = unsent.nth(1).getByRole("textbox", { name: "Your unsent comment" });
-    await words.fill("");
-    expect(await page.locator("#sendBtn").isDisabled()).toBe(true);
-    await words.fill("Why just one file?");
-    const before = await (await fetch(`${viewer.origin}/runs/r1/comments`)).json();
-    expect(before.comments).toEqual([]);
-
-    expect(await evaluate("document.querySelector('#sendBtn').textContent")).toBe(
-      "Send 2 to the agent",
-    );
-    await page.click("#sendBtn");
-    await until("document.querySelector('#threadsPanel .card.draft') === null");
     await until(
       "[...document.querySelectorAll('#threadsPanel .card .status')].filter((s) => s.textContent === 'Sent').length === 2",
       5000,
@@ -311,20 +315,19 @@ describe("viewer in a browser", () => {
       "How small?",
       "Why just one file?",
     ]);
-    // sent, a card still quotes its words
     expect(await page.locator("#threadsPanel .card .quote").allTextContents()).toEqual([
       "“Start small”",
       "“one file per run”",
     ]);
   }, 60000);
 
-  test("the composer's To switch starts on Agent; Team changes the placeholder, the one send button and the border; ⌘↵ sends to the picked audience; and the delete kind is locked to Agent", async () => {
+  test("the composer's To switch starts on Agent; Team changes the placeholder, the one send button and the border; and ⌘↵ sends to the picked audience and opens its side of the panel", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    const compose = async (kind: string, words: string): Promise<void> => {
+    const compose = async (words: string): Promise<void> => {
       await selectText(false, words);
       await until(barShown);
-      await page.click(`#selbar button[data-kind=${kind}]`);
+      await page.click("#selbar button[data-kind=comment]");
     };
     const option = (name: string) => page.locator("#composerAudience").getByRole("radio", { name });
     const checked = async () => [
@@ -334,7 +337,6 @@ describe("viewer in a browser", () => {
     type Shown = Readonly<{
       placeholder: string;
       send: string;
-      batch: boolean;
       border: string;
       sendColor: string;
       agentColor: string;
@@ -346,20 +348,18 @@ describe("viewer in a browser", () => {
         return {
           placeholder: document.querySelector('#composerText').placeholder,
           send: send.textContent,
-          batch: !document.querySelector('#batchBtn').hidden,
           border: getComputedStyle(document.querySelector('#composer')).borderTopColor,
           sendColor: getComputedStyle(send).backgroundColor,
           agentColor: getComputedStyle(agent).color,
         };
       })()`)) as Shown;
 
-    await compose("comment", "Start small");
+    await compose("Start small");
     expect(await checked()).toEqual([true, false]);
     const forAgent = await shown();
     expect(forAgent).toMatchObject({
       placeholder: "Ask or tell the agent…",
       send: "Send ⌘↵",
-      batch: true,
     });
     expect([forAgent.border, forAgent.sendColor]).toEqual([
       forAgent.agentColor,
@@ -372,7 +372,6 @@ describe("viewer in a browser", () => {
     expect(forTeam).toMatchObject({
       placeholder: "Note for teammates. The agent won't see this.",
       send: "Post for team ⌘↵",
-      batch: false,
     });
     expect(forTeam.border).not.toBe(forAgent.border);
     expect(forTeam.sendColor).not.toBe(forAgent.sendColor);
@@ -384,12 +383,15 @@ describe("viewer in a browser", () => {
       "document.querySelector('#threadsPanel [data-tab=team] .count')?.textContent === '1'",
     );
 
-    await compose("comment", "one file per run");
+    await compose("one file per run");
     expect(await checked()).toEqual([true, false]);
     await page.fill("#composerText", "For the agent only");
     await page.keyboard.press("Control+Enter");
     await until(
       "document.querySelector('#threadsPanel [data-tab=agent] .count').textContent === '1'",
+    );
+    await until(
+      "document.querySelector('#threadsPanel [data-tab=agent]').getAttribute('aria-selected') === 'true'",
     );
     const stored = (await (await fetch(`${viewer.origin}/runs/r1/comments`)).json()) as {
       comments: { text: string; audience: string }[];
@@ -398,13 +400,6 @@ describe("viewer in a browser", () => {
       ["For the team only", "team"],
       ["For the agent only", "agent"],
     ]);
-
-    await compose("delete", "A second sentence");
-    expect(await checked()).toEqual([true, false]);
-    expect(await option("Team").isDisabled()).toBe(true);
-    expect(await evaluate("document.querySelector('#composerText').placeholder")).toBe(
-      "Why? (optional)",
-    );
   }, 60000);
 
   test("SC324 (SC34): a reply sent by the agent from another process and an edit by the agent appear without a reload", async () => {
@@ -471,10 +466,7 @@ describe("viewer in a browser", () => {
       "document.querySelector('#toast').textContent === 'design.md changed' && !document.querySelector('#toast').hidden",
       3500,
     );
-    await until(
-      "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
-      3500,
-    );
+    await until("document.querySelector('#threadsPanel [data-fold=Outdated]') !== null", 3500);
     const [c1] = await storage.comments.list("r1");
     expect(c1?.thread.at(-1)).toMatchObject({ by: "agent", text: "Simpler to review." });
   }, 30000);
@@ -500,6 +492,7 @@ describe("viewer in a browser", () => {
     await storage.comments.reply("r1", comment?.id ?? "", { status: "answered", text });
     await page.goto(`${url}#artifacts/design.md`);
     const reply = "#threadsPanel .card .msg.agent";
+    await page.locator("#threadsPanel .fold-line").click();
     await until(`!!document.querySelector(${JSON.stringify(`${reply} pre`)})`);
 
     // O12
@@ -569,9 +562,13 @@ describe("viewer in a browser", () => {
   const START_SMALL = { quote: "Start small", before: "", after: " and grow." };
 
   const card = (cid: string) => page.locator(`#threadsPanel .card[data-cid="${cid}"]`);
+  const isOpen = async (cid: string) =>
+    (await card(cid).locator(".fold-line").getAttribute("aria-expanded")) === "true";
+  const pressReply = (cid: string) =>
+    card(cid).getByRole("button", { name: "Reply", exact: true }).click();
   const countOn = (tab: string) => page.locator(`#threadsPanel [data-tab=${tab}] .count`);
 
-  test("SC9710: a Markdown artifact holds the numbered marks of its threads and no card, each tab lists its own cards, and a card at rest ends at its last message until it is pressed", async () => {
+  test("SC9710: a Markdown artifact holds the numbered marks of its threads and no card, each tab lists its own cards, and a thread ends at its first message until it is opened", async () => {
     await postAgentComment("Why one?", ONE_FILE);
     await storage.comments.reply("r1", "c1", { status: "answered", text: "**Yes** — see `x`" });
     await addTeammateComment("Too vague.", START_SMALL);
@@ -591,16 +588,16 @@ describe("viewer in a browser", () => {
     // O23, O24
     expect(await countOn("agent").textContent()).toBe("1");
     expect(await countOn("team").textContent()).toBe("2");
+    expect(await card("c1").locator(".card-head .status").textContent()).toBe("Sent");
+    expect(await isOpen("c1")).toBe(false);
+    expect(await card("c1").locator(".msg.agent, .card-foot").count()).toBe(0);
+    await card("c1").locator(".fold-line").click();
+    expect(await isOpen("c1")).toBe(true);
     expect(await card("c1").locator(".msg.agent strong").textContent()).toBe("Yes");
     expect(await card("c1").locator(".msg.agent code").textContent()).toBe("x");
-    expect(await card("c1").locator(".card-head .status").textContent()).toBe("Sent");
-    const head = card("c1").locator(".card-head");
-    expect(await head.getAttribute("aria-expanded")).toBe("false");
     expect(await card("c1").locator(".reply-box").count()).toBe(0);
-    await head.click();
-    await card("c1").locator(".reply-box").waitFor();
-    expect(await head.getAttribute("aria-expanded")).toBe("true");
     expect(await card("c1").locator(".card-foot button").allTextContents()).toEqual([
+      "Reply",
       "Resolve",
       "Go to text",
     ]);
@@ -613,17 +610,16 @@ describe("viewer in a browser", () => {
       before: "",
       after: "",
     });
-    await page
-      .locator("#threadsPanel .group-label", { hasText: "Text no longer in the file" })
-      .waitFor();
-    expect(await card("c4").locator(".card-place").textContent()).toContain(
-      "was “words no longer here”",
-    );
+    await page.locator("#threadsPanel [data-fold=Outdated]").waitFor();
+    expect(await card("c4").locator(".quote").textContent()).toBe("“words no longer here”");
 
-    // O25: Go to text brings the words on screen, and a press on a mark opens its card
+    // O25: Go to text brings the words on screen, and a press on a mark opens its thread
+    await page.click("#threadsPanel [data-tab=agent]");
+    await card("c1").locator(".fold-line").click();
+    expect(await isOpen("c1")).toBe(false);
+    await page.click("#threadsPanel [data-tab=team]");
     const pane = page.locator("#docPane");
     await pane.evaluate((node) => node.scrollTo(0, node.scrollHeight));
-    await card("c2").locator(".card-head").click();
     await card("c2").locator(".btn.go").click();
     await until(`(() => {
       const mark = document.querySelector('#docRoot mark[data-cid=c2]').getBoundingClientRect();
@@ -633,7 +629,7 @@ describe("viewer in a browser", () => {
     await page.click("#docRoot mark[data-cid=c1]");
     await until(`${panelTab("agent")}.getAttribute('aria-selected') === 'true'`);
     expect(await evaluate(`${panelCard("c1")}.classList.contains('focus')`)).toBe(true);
-    await card("c1").locator(".reply-box").waitFor();
+    expect(await isOpen("c1")).toBe(true);
   }, 30000);
 
   test("SC9709: threads leave highlights on their words, and the words around a new comment are the file's own", async () => {
@@ -693,7 +689,7 @@ describe("viewer in a browser", () => {
 
     // O26
     const typedBefore = typed.length;
-    await card("c1").locator(".card-head").click();
+    await pressReply("c1");
     await card("c1").getByRole("textbox").fill("And the tests?");
     await card("c1").getByRole("textbox").press("Enter");
     await card("c1").locator(".replies", { hasText: "And the tests?" }).waitFor();
@@ -705,7 +701,7 @@ describe("viewer in a browser", () => {
     // O27
     const typedBeforeTeam = typed.length;
     await page.click("#threadsPanel [data-tab=team]");
-    await card("c2").locator(".card-head").click();
+    await pressReply("c2");
     await card("c2").getByRole("textbox").fill("Agreed, cut it.");
     await card("c2").getByRole("textbox").press("Enter");
     await card("c2").locator(".replies", { hasText: "Agreed, cut it." }).waitFor();
@@ -757,9 +753,10 @@ describe("viewer in a browser", () => {
     await page.click("#threadsPanel [data-tab=team]");
     expect(await looks()).toEqual(folded);
 
-    await card("c2").locator(".card-head").click();
+    await page.click("#threadsPanel [data-fold=Resolved] summary");
     await card("c2").getByRole("button", { name: "Unresolve" }).click();
     await until(`${panelCard("c2")}?.classList.contains('resolved') === false`);
+    await card("c2").locator(".fold-line").click();
     expect(await looks()).toEqual({ messages: 2, opacity: "1", status: [], highlight: false });
   }, 30000);
 
@@ -794,7 +791,6 @@ describe("viewer in a browser", () => {
     expect(await evaluate(`${frameDoc}.querySelectorAll('.card').length`)).toBe(0);
     await page.click("#threadsPanel .card[data-cid=c1] .card-head");
     await until(`${frameDoc}.querySelector('mark[data-cid=c1]').classList.contains('pulse')`);
-    await until(`!!${panelCard("c1")}.querySelector('form.reply-box input')`);
   }, 30000);
 
   test("SC9713: with the card bundle answering 500, the artifact's text draws, the Steps tab opens, and the panel says the comments could not load", async () => {
@@ -955,11 +951,102 @@ describe("viewer in a browser", () => {
       expect(await page.locator("#askSend").isDisabled()).toBe(true);
       expect(await page.locator("#askNote").textContent()).toBe(reason);
       const asked = page.locator("#threadsPanel .card", { hasText: "Asked before" });
-      await asked.locator(".card-head").click();
+      await asked.getByRole("button", { name: "Reply", exact: true }).click();
       expect(await asked.getByRole("textbox").isDisabled()).toBe(true);
     },
     30000,
   );
+
+  // Hovers what is at the locator, moves to the + as a hand does, and presses it.
+  const pressPlus = async (at: Locator): Promise<void> => {
+    await at.hover();
+    const plus = page.locator("#plusBtn");
+    await plus.waitFor();
+    const box = await plus.boundingBox();
+    if (box === null) throw new Error("the + is not on screen");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 });
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+
+  test("the + beside a block opens the box on that block's own words, a nested item's among them", async () => {
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const root = page.locator("#docRoot");
+    await pressPlus(root.getByText("After the diagram."));
+    expect(await page.locator("#composerQuote").textContent()).toBe("After the diagram.");
+    await page.keyboard.press("Escape");
+
+    await pressPlus(root.getByText("Inner item"));
+    expect(await page.locator("#composerQuote").textContent()).toBe("Inner item");
+    await page.fill("#composerText", "Is this one needed?");
+    await page.click("#sendNowBtn");
+    await page.locator("#docRoot mark.hl", { hasText: "Inner item" }).waitFor();
+    expect(await page.locator("#plusBtn").isHidden()).toBe(true);
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ quote: "Inner item", lines: [13, 13] });
+  }, 30000);
+
+  test("a comment on a diagram is on the whole of it, outlines it, keeps its drawing, finds it after a reload and reaches the agent with the diagram's lines", async () => {
+    await page.route("https://cdn.jsdelivr.net/**", (route) =>
+      route.fulfill({
+        path: join(import.meta.dir, "../../../node_modules/mermaid/dist/mermaid.min.js"),
+        contentType: "text/javascript",
+      }),
+    );
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const diagram = page.locator("#docRoot pre.mermaid");
+    await diagram.locator("svg").waitFor();
+    const drawn = await diagram.locator("svg").innerHTML();
+    expect(drawn).toContain("Browser");
+
+    const before = typed.length;
+    await pressPlus(diagram);
+    expect(await page.locator("#composerQuote").textContent()).toBe("Diagram");
+    const [picture, box] = await Promise.all([
+      diagram.boundingBox(),
+      page.locator("#composer").boundingBox(),
+    ]);
+    expect(box?.y ?? 0).toBeGreaterThanOrEqual((picture?.y ?? 0) + (picture?.height ?? 0));
+    await page.fill("#composerText", "Where is the database?");
+    await page.click("#sendNowBtn");
+    const card = page.locator("#threadsPanel .card", { hasText: "Where is the database?" });
+    const outlined = page.locator("#docRoot pre.mermaid[data-hl-picture]");
+    await outlined.waitFor();
+    expect(await card.locator(".quote").textContent()).toBe("“Diagram”");
+    expect(await diagram.locator("svg").innerHTML()).toBe(drawn);
+    await waitFor(() => typed.length > before);
+    expect(typed.slice(before).join("\n")).toContain(
+      'diagram.md:5-8 on "flowchart LR Browser --> Server"',
+    );
+
+    await page.reload();
+    await outlined.locator("svg").waitFor();
+    expect(await diagram.locator("svg").innerHTML()).toBe(drawn);
+    await outlined.click();
+    await page.locator("#threadsPanel .card.focus", { hasText: "Where is" }).waitFor();
+    // the words beside the diagram still take a comment
+    await selectText(false, "After the diagram");
+    await until(barShown);
+  }, 30000);
+
+  test("a diagram an HTML artifact draws after it loads takes a comment as a whole, which finds it after a reload", async () => {
+    await page.goto(`${url}#artifacts/drawn.html`);
+    const frame = page.frameLocator("#htmlFrame");
+    await pressPlus(frame.locator("svg"));
+    expect(await page.locator("#composerQuote").textContent()).toBe("Diagram");
+    await page.fill("#composerText", "Name the port.");
+    await page.click("#sendNowBtn");
+    const outlined = frame.locator("svg[data-hl-picture]");
+    await outlined.waitFor();
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ quote: "Browser · Server", selector: "div > svg" });
+    await page.reload();
+    await outlined.waitFor();
+    expect(await outlined.locator("text").allTextContents()).toEqual(["Browser", "Server"]);
+
+    await pressPlus(frame.getByText("Read this first."));
+    expect(await page.locator("#composerQuote").textContent()).toBe("Read this first.");
+  }, 30000);
 
   test("SC35: text selected inside an HTML artifact becomes a comment with an element path", async () => {
     await page.goto(`${url}#artifacts/mock.html`);
@@ -970,10 +1057,8 @@ describe("viewer in a browser", () => {
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
     await page.fill("#composerText", "Make the title bolder");
-    await page.click("#batchBtn");
-    await page.locator("#threadsPanel .card.draft").waitFor();
-    await page.click("#sendBtn");
-    await page.locator("#threadsPanel .card:not(.draft)", { hasText: "Make the title" }).waitFor();
+    await page.click("#sendNowBtn");
+    await page.locator("#threadsPanel .card", { hasText: "Make the title" }).waitFor();
     const [stored] = await storage.comments.list("r1");
     expect(stored?.anchor).toMatchObject({ selector: "div.mk-card > h2.mk-title" });
   }, 30000);
@@ -992,9 +1077,7 @@ describe("viewer in a browser", () => {
     const [stored] = await storage.comments.list("r1");
     expect(stored?.anchor).toMatchObject({ selector: "p:nth-of-type(2)" });
     expect(
-      await evaluate(
-        "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
-      ),
+      await evaluate("document.querySelector('#threadsPanel [data-fold=Outdated]') !== null"),
     ).toBe(false);
   }, 30000);
 
@@ -1250,7 +1333,7 @@ describe("viewer in a browser", () => {
     }
   }, 30000);
 
-  test("SC531: an unattended going run's page still takes team comments on selected words, with Delete and Replace off", async () => {
+  test("SC531: an unattended going run's page still takes team comments on selected words", async () => {
     const policies = {
       values: { interaction: false, learning: true },
       sources: { interaction: "cli" as const },
@@ -1262,15 +1345,11 @@ describe("viewer in a browser", () => {
       await until("document.querySelector('#askText').disabled");
       await selectText(false, "Start small");
       await until(barShown);
-      expect(
-        await evaluate(
-          "[...document.querySelectorAll('#selbar button')].map((b) => [b.dataset.kind, b.disabled])",
-        ),
-      ).toEqual([
-        ["comment", false],
-        ["delete", true],
-        ["replace", true],
-      ]);
+      await page.click("#selbar button[data-kind=comment]");
+      const option = (name: string) =>
+        page.locator("#composerAudience").getByRole("radio", { name });
+      expect(await option("Agent").isDisabled()).toBe(true);
+      expect(await option("Team").isChecked()).toBe(true);
     } finally {
       await storeRun(storage, run);
     }
@@ -1342,7 +1421,7 @@ describe("viewer in a browser", () => {
     expect(await evaluate(`${cardWith("Trim it.")}.querySelector('.card-place')`)).toBeNull();
   }, 30000);
 
-  test("a failed Send leaves the comment as not sent, with the send error, and a failed Approve shows the button again", async () => {
+  test("a failed Send keeps the box open with its words and the error, and a failed Approve shows the button again", async () => {
     const state = seedState(runDir, {
       design: {
         nodeRunId: "n1",
@@ -1375,12 +1454,10 @@ describe("viewer in a browser", () => {
       await page.fill("#composerText", "Never sent.");
       await page.click("#sendNowBtn");
 
-      const unsent = page.locator("#threadsPanel .card.draft");
-      await unsent.waitFor();
-      expect(await unsent.getByRole("textbox").inputValue()).toBe("Never sent.");
-      expect(await page.locator(".threads-body > .send-error").textContent()).toContain(
-        "disk full",
-      );
+      await page.locator("#composer .send-error", { hasText: "disk full" }).waitFor();
+      expect(await page.locator("#composerText").inputValue()).toBe("Never sent.");
+      await page.keyboard.press("Escape");
+      expect(await page.locator("#composer").count()).toBe(0);
 
       await page.click("#approveBtn");
       await until("!document.querySelector('#toast').hidden");
@@ -1570,6 +1647,8 @@ describe("viewer in a browser", () => {
         ["Planning", ["code.md", "outline.md"]],
         ["Code review", ["mock.html", ["ux/", ["flow.md"]]]],
         "---",
+        "diagram.md",
+        "drawn.html",
         "factors.md",
         "list.md",
         "module.html",
@@ -1651,6 +1730,7 @@ describe("asking after the run in a browser", () => {
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
+        gitExec: execWithTimeout(60_000),
         providerFor: (agent) =>
           claudeOver(fake.host, async (request) => {
             asked.push({ agent, prompt: request.prompt });
@@ -1710,7 +1790,7 @@ describe("asking after the run in a browser", () => {
 
   test("SC9517: a finished Codex run's page leaves the composer's Agent option on and picked, and a question sent there is asked of Codex and answered", async () => {
     await openComposer("codex-run");
-    expect(await evaluate("document.querySelector('#composerAgentOff').hidden")).toBe(true);
+    expect(await page.locator("#composerAgentOff").count()).toBe(0);
     const toAgent = page.locator("#composerAudience").getByRole("radio", { name: "Agent" });
     expect(await toAgent.isEnabled()).toBe(true);
     expect(await toAgent.isChecked()).toBe(true);
@@ -1803,6 +1883,7 @@ describe("runs page in a browser", () => {
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
+        gitExec: execWithTimeout(60_000),
         providerFor: () => claudeOver(host),
         host,
         home: QUESTION_HOME,

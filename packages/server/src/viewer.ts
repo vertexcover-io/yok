@@ -11,7 +11,6 @@ import {
   type WorkflowAgent,
 } from "@yok/core";
 import type {
-  ArtifactRow,
   EmitInput,
   Exec,
   IAgentProvider,
@@ -19,20 +18,11 @@ import type {
   IStorage,
   ITerminalHost,
   NodeRun,
-  Repository,
   Result,
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import {
-  createGit,
-  emitRunEvent,
-  NonEmptyStringSchema,
-  pullRequestRepo,
-  readPolicies,
-  remoteRepo,
-  runDirOf,
-} from "@yok/sdk";
+import { emitRunEvent, NonEmptyStringSchema, readPolicies, runDirOf } from "@yok/sdk";
 import {
   type Comment,
   type CommentAuthor,
@@ -44,7 +34,6 @@ import {
   commentsAddedEvent,
   type ISessionStore,
   listApprovals,
-  PullRequestRepoSchema,
   type SessionDetail,
   type StoredDraft,
   workflowSessions,
@@ -53,11 +42,15 @@ import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import * as z from "zod";
-// @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
-import ANCHOR_SOURCE from "./anchor.ts" with { type: "text" };
 import type { Vars } from "./api.ts";
 import AUTOMATIONS_HTML from "./automations.html" with { type: "text" };
 import { findAfterRunRefusal } from "./chat.ts";
+import {
+  type ArtifactWords,
+  type PlacedComment,
+  placeComments,
+  readHtmlWords,
+} from "./comment-places.ts";
 import {
   hasRunEnded,
   isAgentAlive,
@@ -65,6 +58,8 @@ import {
   readStateOrNull,
   scheduleDelivery,
 } from "./delivery.ts";
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import ANCHOR_JS from "./generated/anchor.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
@@ -86,6 +81,7 @@ import { renderPage } from "./page-frame.ts";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
 import { publicOrigin } from "./protocol.ts";
+import { findPullRequestRow, gitFolder } from "./pull-request-rows.ts";
 import RUNS_HTML from "./runs.html" with { type: "text" };
 import VIEWER_HTML from "./viewer.html" with { type: "text" };
 
@@ -96,7 +92,6 @@ const HOME_PAGE = HOME_HTML as unknown as string;
 const AUTOMATIONS_PAGE = AUTOMATIONS_HTML as unknown as string;
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });
-const ANCHOR_JS = transpiler.transformSync(ANCHOR_SOURCE as string);
 const SHARED_JS = transpiler.transformSync(SHARED_SOURCE as string);
 
 type EditorTarget = Readonly<{ file: string; line: number | null }>;
@@ -104,6 +99,8 @@ type EditorTarget = Readonly<{ file: string; line: number | null }>;
 export type ViewerDeps = Readonly<{
   openInEditor: (target: EditorTarget) => Result<null>;
   storage: IStorage;
+  // runs git in a repository's folder
+  gitExec: Exec;
   log: ILogger;
   providerFor: (agent: WorkflowAgent) => IAgentProvider;
   host: ITerminalHost;
@@ -388,13 +385,40 @@ export const renderSessionText = (
   return html;
 };
 
+const renderArtifact = (page: ReadyRun, path: string, source: string): string =>
+  renderMarkdown(
+    source,
+    repoFiles(page.run.cwd),
+    `/runs/${page.run.id}/raw/${posix.dirname(path)}/`,
+  );
+
+// Each commented artifact's words by its full path, read again once the file changes.
+const wordsRead = new Map<string, Readonly<{ stamp: Stamp; words: ArtifactWords }>>();
+
+const readWords = async (page: ReadyRun, path: string): Promise<ArtifactWords | null> => {
+  const abs = resolveArtifactPath(page.runDir, path);
+  const info = abs === null ? null : await stat(abs).catch(() => null);
+  if (abs === null || info === null || !info.isFile()) return null;
+  const stamp = { mtimeMs: info.mtimeMs, size: info.size };
+  const known = wordsRead.get(abs);
+  if (known !== undefined && sameStamp(known.stamp, stamp)) return known.words;
+  const type = fileType(path);
+  // the page takes comments on the words of these two alone
+  const source = type === "md" || type === "html" ? await readFile(abs, "utf8") : "";
+  const html = type === "md" ? renderArtifact(page, path, source) : source;
+  const words = { ...readHtmlWords(html), editedAt: info.mtimeMs };
+  wordsRead.set(abs, { stamp, words });
+  return words;
+};
+
 const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   const abs = resolveArtifactPath(page.runDir, entry.path);
   if (abs === null || !(await isFile(abs))) return notFound(c);
   if (entry.type === "md") {
-    const folder = `/runs/${page.run.id}/raw/${posix.dirname(entry.path)}/`;
-    const html = renderMarkdown(await readFile(abs, "utf8"), repoFiles(page.run.cwd), folder);
-    return c.json({ ...entry, html });
+    return c.json({
+      ...entry,
+      html: renderArtifact(page, entry.path, await readFile(abs, "utf8")),
+    });
   }
   if (entry.type === "text") return c.json({ ...entry, text: await readFile(abs, "utf8") });
   if (entry.type === "html" || entry.type === "image" || entry.type === "video") {
@@ -420,67 +444,6 @@ const readAuthor = (c: Context<{ Variables: Vars }>, state: State | null): Comme
   userId: c.get("caller")?.userId,
   runState: hasRunEnded(state) ? "finished" : "running",
 });
-
-const git = createGit();
-
-const isSameRepo = (a: string | null | undefined, b: string): boolean =>
-  a?.toLowerCase() === b.toLowerCase();
-
-const rowRepo = (row: ArtifactRow): string | undefined =>
-  PullRequestRepoSchema.safeParse(row.metadata).data?.repo ?? pullRequestRepo(row.url ?? "");
-
-// The newest pull-request row of the run's repository KEY: the one in the same repo on the git
-// host, else the one its name gives, else the one whose name is that repo. An agent types the
-// name, so it may hold either. Runs from before yok stored repo read it from the checkout's origin.
-export const findPullRequestRow = async (
-  rows: readonly ArtifactRow[],
-  key: string,
-  repository: Repository | undefined,
-  cwd: string,
-): Promise<ArtifactRow | undefined> => {
-  const prs = rows.filter((row) => row.type === "pull-request");
-  if (prs.length === 0) return undefined;
-  const repo =
-    repository === undefined
-      ? undefined
-      : (repository.repo ?? remoteRepo((await git.remoteUrl(cwd, "origin")) ?? ""));
-  const named = prs.findLast((row) => row.name === key);
-  if (repo === undefined) return named;
-  return (
-    prs.findLast((row) => isSameRepo(rowRepo(row), repo)) ??
-    named ??
-    prs.findLast((row) => isSameRepo(row.name, repo))
-  );
-};
-
-export const isFolder = (path: string): Promise<boolean> =>
-  stat(path).then(
-    (info) => info.isDirectory(),
-    () => false,
-  );
-
-// A run's worktree is often removed once its PR merges. The project's own checkout shares its
-// commits, and sits at the place in the project that the worktree had in the workspace.
-export const gitFolder = async (
-  projectDir: string,
-  workspaceDir: string,
-  worktreeDir: string,
-): Promise<string> =>
-  (await isFolder(worktreeDir))
-    ? worktreeDir
-    : resolve(projectDir, relative(workspaceDir, worktreeDir));
-
-export const runGit = async (
-  git: Exec,
-  folder: string,
-  args: readonly string[],
-): Promise<string> => {
-  const ran = await git("git", args, folder);
-  if (ran.code !== 0) {
-    throw new Error(`git ${args[0]} failed: ${ran.stderr.trim() || `exit ${ran.code}`}`);
-  }
-  return ran.stdout;
-};
 
 // The artifacts row a place names: an artifact's newest row, made when the file has none; the
 // pull request's row by its repository key; null for the whole run. Undefined when the place is
@@ -571,7 +534,7 @@ type FilesBody = Readonly<{
 // askRefusal: why the run takes no agent comment now, or null; the page shows it on Ask agent
 // you: the caller's user id, or null with no sign-in; people: each author's GitHub login, else name
 type CommentsBody = Readonly<{
-  comments: readonly Comment[];
+  comments: readonly PlacedComment[];
   delivery: unknown;
   askRefusal: string | null;
   you: string | null;
@@ -654,8 +617,9 @@ const commentsBody = async (
     deps.storage.comments.list(page.run.id),
     readStateOrNull(deps.storage, page.run.id),
   ]);
+  const read = (path: string) => readWords(page, path);
   return {
-    comments,
+    comments: await placeComments({ ...deps, readWords: read }, page, comments),
     delivery: lastDelivery(page.run.id) ?? null,
     askRefusal: findAskRefusal(page, state),
     you,
@@ -820,7 +784,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     .get("/stream", (c) => streamSSE(c, (stream) => streamRuns(stream, deps)))
     .get("/runs/:id", (c) => c.html(renderPage(VIEWER_PAGE, "runs", deps.gated)))
     .get("/assets/anchor.js", (c) =>
-      c.body(ANCHOR_JS, 200, { "content-type": "text/javascript; charset=utf-8" }),
+      c.body(ANCHOR_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
     )
     .get("/assets/shared.js", (c) =>
       c.body(SHARED_JS, 200, { "content-type": "text/javascript; charset=utf-8" }),

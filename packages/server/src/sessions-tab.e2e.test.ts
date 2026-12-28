@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeSessionReaders, readSession } from "@yok/agent-sessions";
 import type { WorkflowRun } from "@yok/sdk";
-import { createGit, noopLogger } from "@yok/sdk";
+import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
 import {
   type ISessionStore,
   memorySessionStore,
@@ -183,6 +183,7 @@ describe("sessions tab in a browser", () => {
       .route(
         "/",
         viewerRoutes({
+          gitExec: execWithTimeout(60_000),
           providerFor: () => claudeOver(host),
           host,
           home: QUESTION_HOME,

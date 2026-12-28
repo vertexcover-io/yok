@@ -44,7 +44,7 @@ html { scroll-padding-top: var(--bar-h); }
 /* what the run came to, or what it needs and the button that goes there */
 .now-box { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 24px; padding: 14px 18px; border: 1px solid var(--line); border-left: 3px solid var(--ok); border-radius: 2px; }
 .now-box[data-state="needs"] { border-left-color: var(--accent-fill); }
-.now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .now-box small { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
 .now-box .options { margin: 4px 0 0; padding-left: 22px; color: var(--muted); font-size: 16px; }
 /* when it started, how long it took, and each pull request with where it stands */
@@ -135,7 +135,7 @@ html { scroll-padding-top: var(--bar-h); }
 .round button::after { content: "▸"; margin-left: 7px; color: var(--faint); font-size: 12px; }
 .round button[aria-expanded="true"]::after { content: "▾"; }
 .round b { color: var(--fg); font-weight: 500; }
-.round span { min-width: 0; overflow-wrap: anywhere; }
+.round span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .file-chips { display: contents; }
 .file-chip { max-width: 100%; padding: 2px 8px; border: 1px solid var(--line); border-radius: 2px; background: transparent; color: var(--fg); font-family: var(--mono); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-chip:hover { border-color: var(--fg); }
@@ -143,6 +143,11 @@ html { scroll-padding-top: var(--bar-h); }
 .step-detail .reason { overflow-wrap: anywhere; }
 .step-detail .reason:is(.failed, .cancelled) { color: var(--del); }
 .step-detail .label { font-size: 14px; color: var(--muted); }
+.step-summary { margin: 0; max-width: 90ch; overflow-wrap: anywhere; white-space: pre-wrap; }
+.raw-output { align-self: stretch; }
+.raw-output summary { width: fit-content; font-size: 14px; color: var(--muted); cursor: pointer; }
+.raw-output summary:hover { color: var(--fg); }
+.raw-output pre { margin-top: 8px; }
 .step-detail pre { align-self: stretch; max-height: 360px; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 2px; background: var(--bg); font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 @container work (max-width: 520px) {
   .step { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
@@ -227,18 +232,20 @@ mark.hl.is-done { background: transparent; }
 /* the number of the comment's card, drawn by CSS so that it is no part of the file's text */
 .hl-number { cursor: pointer; }
 .hl-number::after { content: attr(data-number); padding: 0 3px; color: var(--accent); font-family: var(--mono); font-size: 12px; line-height: 0; vertical-align: super; }
-mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
+[data-hl-picture] { outline: 2px solid var(--mark-line); outline-offset: 3px; cursor: pointer; }
+:is(mark.hl, [data-hl-picture]).pulse { animation: pulseMark 1.2s ease-out; }
 @keyframes pulseMark { 0%, 40% { box-shadow: 0 0 0 4px var(--mark-line); } 100% { box-shadow: 0 0 0 0 transparent; } }
+/* beside the block under the pointer, as the code's own + stands beside a line */
+.plus { position: fixed; z-index: 19; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: var(--info); color: var(--bg); font-size: 17px; line-height: 1; }
+.plus[hidden] { display: none; }
 .selbar { position: fixed; z-index: 20; display: flex; gap: 2px; padding: 3px; border-radius: 2px; background: var(--fg); box-shadow: var(--shadow); transform: translate(-50%, -100%); }
 .selbar button { padding: 6px 12px; border: 0; border-radius: 2px; background: transparent; color: var(--bg); font-size: 14px; font-weight: 500; }
 .selbar button:hover:enabled { background: rgba(127, 127, 127, .3); }
-.selbar button:disabled { opacity: .5; }
 .composer { position: fixed; z-index: 21; width: min(360px, calc(100vw - 32px)); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); box-shadow: var(--shadow); }
 .composer h3 { margin: 0; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
 .composer textarea { width: 100%; min-height: 84px; resize: vertical; padding: 9px 12px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); line-height: 1.45; }
 .composer .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
-.composer .row > span { margin-right: auto; }
-/* the comment composer's To switch: its border and its one send button take the audience's colour */
+/* the composer's To switch: its border and its one send button take the audience's colour */
 .composer-head { display: flex; align-items: center; gap: 8px; }
 .composer-head h3 { margin-right: auto; }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 2px; }
@@ -250,14 +257,11 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .seg input:focus-visible + .seg-option { outline: 2px solid var(--fg); outline-offset: 1px; }
 .seg input:checked + .seg-option { background: var(--panel-2); color: var(--fg); }
 .seg input[value="agent"]:checked + .seg-option { color: var(--rep); }
-#composer.to-agent { border-color: var(--rep); }
-#composer.to-agent #sendNowBtn { background: var(--rep); border-color: var(--rep); color: var(--bg); }
-#composer.to-team #sendNowBtn { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.composer.to-agent { border-color: var(--rep); }
+.composer.to-agent #sendNowBtn { background: var(--rep); border-color: var(--rep); color: var(--bg); }
+.composer.to-team #sendNowBtn { background: var(--fg); border-color: var(--fg); color: var(--bg); }
 #composerCancel { margin-right: auto; }
-.composer .agent-off, .selbar-why { margin: 0; font-size: 14px; color: var(--warn); white-space: normal; }
-.composer .agent-off { display: flex; gap: 6px; align-items: flex-start; }
-.composer .agent-off svg { flex: none; margin-top: 3px; }
-.selbar-why { display: block; max-width: 260px; padding: 4px 8px; color: var(--bg); }
+.composer .agent-off { margin: 0; font-size: 14px; color: var(--warn); }
 .toast { position: fixed; z-index: 30; left: 50%; bottom: calc(var(--menu-h) + 24px); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 8px 14px; border-radius: 2px; background: var(--fg); color: var(--bg); box-shadow: var(--shadow); }
 
 /* the agent: its state, the comments with it and with the team, and the box to ask it */
@@ -287,17 +291,16 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 
 /* one comment card, in the panel, in a document and in a pull request */
 .card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 16px 14px; }
-.card.thread.inline { max-width: 640px; margin: 8px 12px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); font-family: var(--ui); font-size: 15px; color: var(--fg); white-space: normal; }
-.diffbox .card.thread.inline { margin: 6px 14px 10px 18px; }
 .card.thread.focus { box-shadow: inset 2px 0 0 var(--accent); }
 .card-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 0; border: 0; background: none; text-align: left; }
-.card.inline .card-head { flex-wrap: wrap; gap: 4px 12px; }
 .card-more { display: flex; flex-direction: column; gap: 8px; }
 .chip { align-self: flex-start; font-size: 14px; color: var(--accent); }
 .msg { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
-.card.thread .replies { display: flex; flex-direction: column; gap: 8px; }
-.card.thread .replies .msg { padding: 9px 11px; border: 1px solid var(--line); border-radius: 2px; }
-.card.thread .replies .msg.agent { background: var(--panel); }
+/* one line down the left ties the replies to the message over them */
+.replies { display: flex; flex-direction: column; gap: 14px; margin: 4px 0; padding-left: 12px; border-left: 2px solid var(--border); }
+.fold-line { position: relative; padding: 0; border: 0; background: none; text-align: left; }
+.fold-line::after { content: ""; position: absolute; inset: -8px 0; }
+.fold-count { color: var(--fg); font-weight: 500; }
 .byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; min-width: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 /* the colours the Sessions tab tells them apart by */
 .byline .who { font-weight: 600; }
@@ -339,13 +342,23 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .reply-ways { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .reply-ways .button { min-height: 38px; padding: 0 16px; gap: 8px; font-size: 15px; }
 .card-number { font-family: var(--mono); font-size: 12px; color: var(--accent); }
-:is(.reply-box textarea, .draft-text) { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); font-size: 15px; resize: vertical; }
+.reply-box textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); font-size: 15px; resize: vertical; }
 .reply-line input { flex: 1; min-width: 0; min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); }
 .snippet { margin: 0; padding: 8px 10px; overflow-x: auto; white-space: pre; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; font: 13px/1.5 var(--mono); }
 .quote { margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--mark-line); font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
-.quote.k-delete { border-left-color: var(--del); text-decoration: line-through; }
-.no-code-comments .file-threads { display: none; }
-.outdated > summary { padding: 11px 16px; cursor: pointer; font-size: 14px; color: var(--muted); }
+/* where a comment is in the code; its card is in the panel */
+.code-mark { max-width: calc(100% - 32px); display: inline-flex; align-items: center; gap: 7px; margin: 4px 14px 6px 18px; padding: 2px 9px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--info); font-family: var(--ui); font-size: 14px; overflow-wrap: anywhere; }
+.code-mark svg { flex: none; }
+.code-mark:hover { border-color: var(--fg); }
+.code-mark.agent { color: var(--accent); }
+.code-mark.resolved { opacity: .6; }
+.code-mark.focus { box-shadow: 0 0 0 2px var(--accent); }
+.card-row { width: 100%; display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 10px 16px; border: 0; background: none; text-align: left; }
+.card-row:hover { background: var(--panel); }
+.row-words { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; color: var(--muted); }
+.panel-fold > :is(.card, .card-row) { border-top: 1px solid var(--line); }
+.bot-tag { padding: 0 5px; border: 1px solid var(--border); border-radius: 2px; font-size: 12px; }
+.panel-fold > summary { padding: 11px 16px; cursor: pointer; font-size: 14px; color: var(--muted); }
 
 /* sessions: the agent sessions of the run, sent on the run's stream. Every class is prefixed ses-
    because the artifact view already owns .status, .stage and .divider. */
@@ -533,7 +546,6 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-branch code { font-family: var(--mono); font-size: 13px; }
 .pr-facts { display: flex; flex-wrap: wrap; gap: 5px 18px; padding-top: 2px; }
 .pr-facts .mark { font-weight: 400; white-space: normal; }
-.pr-open { display: inline-flex; align-items: center; gap: 7px; }
 
 .pr-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 24px; }
 .pr-tabs { display: flex; gap: 26px; }
@@ -589,7 +601,6 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .pr-about { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
 .doc.pr-desc-body { padding: 0; }
 .pr-detail > .empty { border: 1px solid var(--line); border-radius: 2px; }
-.pr-threads .outdated { margin: 8px 12px; border: 1px solid var(--line); border-radius: 2px; }
 @container work (max-width: 660px) {
   .pr-layout { grid-template-columns: minmax(0, 1fr); }
   .pr-grip { display: none; }
@@ -741,7 +752,7 @@ button.folder:hover { color: var(--fg); }
       <button class="tab" type="button" id="tabTerminal" hidden>Terminal</button>
       <button class="tab" type="button" id="tabArtifacts">Artifacts<small id="fileCount"></small></button>
       <button class="tab" type="button" id="tabSessions">Sessions<small id="sessionCount"></small></button>
-      <button class="tab" type="button" id="tabPr" hidden>Code and PR<small id="prCount"></small></button>
+      <button class="tab" type="button" id="tabPr" hidden>Code</button>
       <button class="tab agent-link" type="button" id="agentLink">Agent</button>
       <button class="tab" type="button" id="widePanelBtn" aria-controls="agentPanel" aria-pressed="false">Expand agent</button>
       <button class="tab" type="button" id="panelBtn" aria-controls="agentPanel" aria-expanded="true">Hide agent</button>
@@ -822,7 +833,7 @@ button.folder:hover { color: var(--fg); }
         </div>
       </section>
 
-      <section class="pr-pane" id="prPane" aria-label="Code and PR" hidden></section>
+      <section class="pr-pane" id="prPane" aria-label="Code" hidden></section>
     </div>
 
     <hr class="threads-grip" id="threadsGrip" aria-orientation="vertical" aria-label="Resize the agent panel" title="Drag to resize · double-click to reset">
@@ -842,45 +853,10 @@ button.folder:hover { color: var(--fg); }
 </main>
 </div>
 
+<button class="plus" type="button" id="plusBtn" hidden>+</button>
 <div class="selbar" id="selbar" hidden>
   <button type="button" data-kind="comment">Comment</button>
-  <button type="button" data-kind="delete">Delete</button>
-  <button type="button" data-kind="replace">Replace</button>
 </div>
-
-<form class="composer to-agent" id="composer" hidden>
-  <div class="composer-head">
-    <h3 id="composerTitle">Comment</h3>
-    <span class="hint" id="composerToLabel">To</span>
-    <div class="seg" id="composerAudience" role="radiogroup" aria-labelledby="composerToLabel">
-      <label><input type="radio" name="audience" value="agent" checked><span class="seg-option">Agent</span></label>
-      <label><input type="radio" name="audience" value="team"><span class="seg-option">Team</span></label>
-    </div>
-  </div>
-  <p class="agent-off" id="composerAgentOff" hidden>
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.2"/></svg>
-    <span id="composerAgentOffWhy"></span>
-  </p>
-  <blockquote class="quote" id="composerQuote"></blockquote>
-  <label class="visually-hidden" for="composerText" id="composerLabel">Your comment</label>
-  <textarea id="composerText"></textarea>
-  <div class="row">
-    <button class="button btn ghost" type="button" id="composerCancel">Cancel</button>
-    <button class="button btn" type="submit" id="batchBtn">Add to batch</button>
-    <button class="button btn primary" type="submit" id="sendNowBtn">Send ⌘↵</button>
-  </div>
-</form>
-
-<form class="composer" id="askForm" hidden>
-  <h3 id="askFormTitle">Comment on GitHub</h3>
-  <textarea id="askFormText" aria-label="Your words"></textarea>
-  <p class="send-error" id="askFormError" role="alert" hidden></p>
-  <div class="row">
-    <span class="hint">⌘↵ to send</span>
-    <button class="button btn ghost" type="button" id="askFormCancel">Cancel</button>
-    <button class="button btn primary" type="submit">Send</button>
-  </div>
-</form>
 
 <div class="toast" id="toast" hidden></div>
 
@@ -921,9 +897,10 @@ let delivery = null;
 // the signed-in viewer's user id, or null; and each author's display name by user id
 let you = null;
 let people = {};
-// why the server takes no agent comment on this run now, or null; the ask box, Comment to agent,
-// Add to batch, Delete, Replace, Approve and replies on agent threads all read it, team comments never
+// why the server takes no agent comment on this run now, or null; the ask box, the composer's
+// Agent option and replies on agent threads all read it, team comments never
 let askRefusal = null;
+// the boxes ticked in a file and not sent yet, each a comment on its item
 let drafts = [];
 let nextDraft = 1;
 let focusId = null;
@@ -931,19 +908,26 @@ let sendError = "";
 let blockKeys = new Set();
 // the comments panel's open tab: "team" lists team comments, "agent" agent comments
 let threadsTab = "agent";
-// the Code and PR tab's bundle once it has loaded; it gets the run's comments, its pull requests and
+// the Code tab's bundle once it has loaded; it gets the run's comments, its pull requests and
 // the refusal
 let prModule = null;
 // the comment card module (/assets/comment-card.js) once it has loaded; the panel waits for it
 let cards = null;
+// each pull request's GitHub comments, for the Team list
+let teams = [];
+// the panel's folds a person opened or closed, by label
+const panelFolds = new Map();
 
 
 const base = (path) => path.split("/").pop();
 const rel = (path) => path.replace(/^artifacts\//, "");
 const canComment = (type) => type === "md" || type === "html";
 const currentFile = () => files.find((f) => f.path === current);
+// a comment on a pull request has its address for a file
+const isOnPullRequest = (c) => c.file.startsWith("https://");
 const isOnCode = (c) => c.anchor != null && "repo" in c.anchor;
 const forFile = (path) => [...comments, ...drafts].filter((c) => c.file === path);
+const findTeam = (id) => teams.find(({ threads }) => threads.some((thread) => thread.id === id));
 const tabFor = (c) => (c.audience === "team" ? "team" : "agent");
 
 /* ---------- file tree ---------- */
@@ -1079,7 +1063,7 @@ async function drawMermaid(root) {
   await mermaid.run({ nodes: blocks }).catch(() => {});
 }
 
-const MARK_CSS = "mark.hl{color:inherit;background:rgba(245,166,35,.24);border-bottom:1px solid #935600;cursor:pointer;padding:1px 0}mark.hl.k-delete{background:#fbe2df;border-bottom-color:#b2362d;text-decoration:line-through}mark.hl.is-done{background:transparent;border-bottom-width:1px}.hl-number{cursor:pointer}.hl-number::after{content:attr(data-number);padding:0 3px;color:#935600;font:12px/0 monospace;vertical-align:super}mark.hl.pulse{animation:pulseMark 1.2s ease-out}@keyframes pulseMark{0%,40%{box-shadow:0 0 0 4px #f5a623}100%{box-shadow:0 0 0 0 transparent}}";
+const MARK_CSS = "mark.hl{color:inherit;background:rgba(245,166,35,.24);border-bottom:1px solid #935600;cursor:pointer;padding:1px 0}mark.hl.k-delete{background:#fbe2df;border-bottom-color:#b2362d;text-decoration:line-through}mark.hl.is-done{background:transparent;border-bottom-width:1px}.hl-number{cursor:pointer}.hl-number::after{content:attr(data-number);padding:0 3px;color:#935600;font:12px/0 monospace;vertical-align:super}[data-hl-picture]{outline:2px solid #935600;outline-offset:3px;cursor:pointer}:is(mark.hl,[data-hl-picture]).pulse{animation:pulseMark 1.2s ease-out}@keyframes pulseMark{0%,40%{box-shadow:0 0 0 4px #f5a623}100%{box-shadow:0 0 0 0 transparent}}";
 
 function iframeLoaded(iframe) {
   const doc = iframe.contentDocument;
@@ -1091,6 +1075,12 @@ function iframeLoaded(iframe) {
   doc.addEventListener("click", onMarkClick);
   // a key pressed inside the frame does not reach the page
   doc.addEventListener("keydown", onCommentKey);
+  doc.addEventListener("mousemove", showPlus);
+  doc.addEventListener("scroll", hidePlus, true);
+  // the page's own script may draw a diagram after it has loaded, and its comments wait for it
+  new MutationObserver((records) => {
+    if (records.some(({ addedNodes }) => [...addedNodes].some((node) => node.nodeName === "svg"))) refresh();
+  }).observe(doc.body, { childList: true, subtree: true });
   refresh();
 }
 
@@ -1275,6 +1265,8 @@ function docView(reply) {
     withLineLabels(article);
     addSectionLinks(article, reply.path);
     addCodeTools(article);
+    // drawing takes the source away, and it is what a comment on the diagram quotes
+    for (const pre of article.querySelectorAll("pre.mermaid")) pre.dataset.source = pre.textContent.trim();
     drawMermaid(article);
     return article;
   }
@@ -1396,6 +1388,7 @@ async function showFile(path, { keepScroll }) {
   const before = blockKeys;
   const view = docView(currentReply);
   $("#docHost").replaceChildren(view);
+  hidePlus();
   blockKeys = new Set();
   if (currentReply.type === "md") {
     for (const block of view.querySelectorAll(":scope > [data-lines]")) blockKeys.add(blockKey(block));
@@ -1420,9 +1413,48 @@ async function select(path) {
 
 /* ---------- highlights ---------- */
 
-// The words a comment anchors to.
+// A diagram or an image takes a comment as a whole: marks inside one would break its drawing.
+function pictureAt(node) {
+  const at = elementOf(node);
+  const svg = at.closest("svg");
+  return at.closest(".mermaid") ?? svg?.parentElement.closest("svg") ?? svg ?? at.closest("img");
+}
+
+const listPictures = (root) => [...root.querySelectorAll(".mermaid, svg, img")].filter((node) => pictureAt(node) === node);
+
+// What a comment on a picture quotes. It names the picture again after a redraw, whose ids differ.
+function pictureWords(picture) {
+  if (picture.dataset.source) return picture.dataset.source;
+  if (picture.tagName === "IMG") return picture.alt || base(picture.getAttribute("src") ?? "") || "Image";
+  const svg = picture.matches("svg") ? picture : picture.querySelector("svg");
+  if (!svg) return picture.textContent.trim() || "Diagram";
+  const labels = [...svg.querySelectorAll("text, foreignObject")].map((label) => label.textContent.trim().replace(/\s+/g, " "));
+  return labels.filter(Boolean).join(" · ") || svg.getAttribute("aria-label") || "Diagram";
+}
+
+const pictureLabel = (picture) => (picture.tagName === "IMG" ? `Image ${pictureWords(picture)}` : "Diagram");
+
+const picturePlace = (picture, root) =>
+  root.id === "docRoot" ? { lines: linesOf(picture) ?? undefined } : { selector: cssPath(picture, root) };
+
+// A comment on a picture has no words around it; one on text always has some.
+function findPicture(root, anchor) {
+  if (anchor.before !== "" || anchor.after !== "") return null;
+  const same = listPictures(root).filter((picture) => pictureWords(picture) === anchor.quote);
+  const isHere = (picture) => {
+    const { lines, selector } = picturePlace(picture, root);
+    return String(lines) === String(anchor.lines) && selector === anchor.selector;
+  };
+  return same.find(isHere) ?? same[0] ?? null;
+}
+
+// The words a comment anchors to: a picture's own are not among them.
 function textNodes(root) {
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const { SHOW_ELEMENT, SHOW_TEXT, FILTER_ACCEPT, FILTER_REJECT, FILTER_SKIP } = NodeFilter;
+  const walker = root.ownerDocument.createTreeWalker(root, SHOW_ELEMENT | SHOW_TEXT, (node) => {
+    if (node.nodeType === Node.TEXT_NODE) return FILTER_ACCEPT;
+    return node.matches(".mermaid, svg, style, script") ? FILTER_REJECT : FILTER_SKIP;
+  });
   const nodes = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
   return nodes;
@@ -1431,6 +1463,9 @@ function textNodes(root) {
 const docText = (root) => textNodes(root).map((n) => n.data).join("");
 
 function clearMarks(root) {
+  for (const picture of root.querySelectorAll("[data-hl-picture]")) {
+    for (const name of ["hlPicture", "cid", "number"]) delete picture.dataset[name];
+  }
   for (const number of root.querySelectorAll(".hl-number")) number.remove();
   for (const mark of root.querySelectorAll("mark.hl")) {
     const parent = mark.parentNode;
@@ -1462,19 +1497,29 @@ function wrapRange(root, [start, end], comment) {
     mark.appendChild(text);
     // words over several nodes get several marks; the number follows the last
     if (node !== hits.at(-1)[0]) continue;
-    const number = doc.createElement("span");
-    number.className = "hl-number";
-    for (const node of [mark, number]) node.dataset.number = comment.number;
-    number.dataset.cid = comment.id;
-    mark.after(number);
+    addNumber(mark, comment);
   }
+}
+
+function addNumber(mark, comment) {
+  const number = mark.ownerDocument.createElement("span");
+  number.className = "hl-number";
+  for (const node of [mark, number]) node.dataset.number = comment.number;
+  number.dataset.cid = comment.id;
+  mark.after(number);
+}
+
+function markPicture(picture, comment) {
+  picture.dataset.hlPicture = "";
+  picture.dataset.cid = comment.id;
+  addNumber(picture, comment);
 }
 
 function applyHighlights() {
   const root = docRoot();
   for (const c of forFile(current ?? "")) {
-    c.orphan = false;
     c.number = null;
+    c.picture = null;
     c.pos = Number.POSITIVE_INFINITY;
   }
   if (!root || !currentReply) return;
@@ -1482,21 +1527,25 @@ function applyHighlights() {
   const full = docText(root);
   for (const c of forFile(current)) {
     if (!c.anchor) continue;
-    const range = findQuote(full, c.anchor);
-    if (!range) {
-      c.orphan = true;
+    c.picture = findPicture(root, c.anchor);
+    if (c.picture) {
+      c.pos = textOffset(root, c.picture.parentNode, [...c.picture.parentNode.childNodes].indexOf(c.picture));
       continue;
     }
-    c.pos = range[0];
+    const range = findQuote(full, c.anchor);
+    if (range) c.pos = range[0];
   }
-  const placed = forFile(current).filter((c) => c.anchor && !c.orphan).sort((a, b) => a.pos - b.pos);
+  const placed = forFile(current).filter((c) => c.pos !== Number.POSITIVE_INFINITY).sort((a, b) => a.pos - b.pos);
   for (const [at, c] of placed.entries()) c.number = at + 1;
   // from the end, so a mark never moves the words of one still to come
-  for (const c of placed.toReversed()) wrapRange(root, [c.pos, c.pos + c.anchor.quote.length], c);
+  for (const c of placed.toReversed()) {
+    if (c.picture) markPicture(c.picture, c);
+    else wrapRange(root, [c.pos, c.pos + c.anchor.quote.length], c);
+  }
 }
 
 function onMarkClick(e) {
-  const mark = e.target.closest?.("mark[data-cid], .hl-number");
+  const mark = e.target.closest?.("mark[data-cid], [data-hl-picture], .hl-number");
   if (!mark) return;
   const sel = (mark.ownerDocument.defaultView ?? window).getSelection();
   if (sel?.isCollapsed) focusComment(mark.dataset.cid, "card");
@@ -1512,26 +1561,59 @@ function focusComment(id, target) {
   if (target === "card") showPanel(true);
   focusId = id;
   const c = comments.find((x) => x.id === id);
-  if (c) threadsTab = tabFor(c);
+  const team = findTeam(id);
+  if (c || team) threadsTab = team ? "team" : tabFor(c);
   if (target === "card") cards?.openCard(id);
   renderThreads();
-  if (target === "doc") return goToPlace(c ?? drafts.find((x) => x.id === id));
+  if (target === "doc") return team ? goToHostThread(team, id) : goToPlace(c ?? drafts.find((x) => x.id === id));
   document.querySelector(`#threadsPanel .card[data-cid="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+async function goToHostThread(team, id) {
+  if (team.threads.find((thread) => thread.id === id).outdated) return;
+  await openPullRequest();
+  await prModule?.showThread(team.repo, id);
+}
+
+// Brings a comment just sent to the front of the panel, on the side it went to.
+async function showSent(audience, id) {
+  showPanel(true);
+  threadsTab = audience;
+  focusId = id;
+  cards?.openCard(id);
+  await refreshComments();
+  bringToFront(id);
+}
+
+// A short row in the panel was pressed: its place opens, and there the whole card stands.
+async function openRow({ id }) {
+  cards.openCard(id);
+  await focusComment(id, "doc");
+  // opening a file drops the focus
+  focusId = id;
+  renderThreads();
+  bringToFront(id);
+}
+
+function bringToFront(id) {
+  const panel = $("#threadsPanel");
+  const card = panel.querySelector(`.card[data-cid="${id}"]`);
+  // the panel alone scrolls: on a phone it stands under the file, which stays where it is
+  if (card) panel.scrollTop += card.getBoundingClientRect().top - panel.getBoundingClientRect().top - 60;
 }
 
 // Opens what the comment is on: its text in Artifacts, or its line in the pull request.
 async function goToPlace(c) {
-  if (c.artifactId === null) return;
-  // a comment on a pull request has its address for a file
-  if (c.file.startsWith("https://")) {
+  if (c.artifactId === null || c.outdated) return;
+  if (isOnPullRequest(c)) {
     await openPullRequest();
-    if (isOnCode(c)) await prModule?.showQuestion(c.anchor.repo, c.id);
+    if (isOnCode(c)) await prModule?.showThread(c.anchor.repo, c.id);
     return;
   }
   if (!files.some((f) => f.path === c.file)) return toast(`${base(c.file)} is not in artifacts/`);
   if ($(".app").dataset.view !== "artifacts") showView("artifacts");
   if (c.file !== current) await select(c.file);
-  const mark = docRoot()?.querySelector(`mark[data-cid="${c.id}"]`);
+  const mark = docRoot()?.querySelector(`:is(mark, [data-hl-picture])[data-cid="${c.id}"]`);
   if (!mark) return;
   mark.closest("pre.folded")?.classList.remove("folded");
   mark.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -1542,13 +1624,15 @@ async function goToPlace(c) {
 
 function locationText(c) {
   if (c.artifactId === null) return "";
-  const name = base(isOnCode(c) ? c.anchor.path : c.file);
+  // the code's place now, or where it was once it is gone
+  const code = c.now ?? c.anchor;
+  const name = base(isOnCode(c) ? code.path : c.file);
   if (isOnCode(c)) {
-    const { startLine, endLine } = c.anchor;
-    if (endLine === undefined) return `${name} · whole file`;
+    const { startLine, endLine } = code;
+    if (endLine == null) return `${name} · whole file`;
     return `${name}:${startLine === endLine ? endLine : `${startLine}-${endLine}`}`;
   }
-  if (!c.anchor) return `${name} · whole file`;
+  if (!c.anchor) return isOnPullRequest(c) ? "Whole pull request" : `${name} · whole file`;
   if (c.anchor.selector) return `${name} · ${c.anchor.selector}`;
   return c.anchor.heading ? `${name} · ${c.anchor.heading}` : name;
 }
@@ -1556,30 +1640,43 @@ function locationText(c) {
 const KIND_CHIPS = { delete: "Delete", replace: "Replace", approve: "Approved" };
 
 function kindChip(c) {
-  if (c.kind === "global") return c.artifactId === null ? null : "Whole file";
+  if (c.kind === "global") return c.artifactId === null || isOnPullRequest(c) ? null : "Whole file";
   return KIND_CHIPS[c.kind] ?? null;
 }
 
-// A thread whose text left the file names the words it was on, since nothing on the page shows them.
-function placeOf(c) {
-  // the quote under it says where in the open file
-  if (c.file === current && c.anchor?.quote && !c.orphan) return "";
-  return c.orphan && c.anchor?.quote ? `${locationText(c)} · was “${short(c.anchor.quote, 60)}”` : locationText(c);
+const viewName = () => $(".app").dataset.view;
+
+function isOnScreen(c) {
+  if (c.artifactId === null) return false;
+  if (!isOnPullRequest(c)) return viewName() === "artifacts" && c.file === current;
+  const shown = prModule?.readShownUrl() ?? null;
+  return viewName() === "pr" && (shown === null || shown === c.file);
 }
 
-// The words a card is on and their number in the open file. A thread whose text left the file names
-// those words in its place already.
+// Empty where the quote under it says where in the open file.
+const placeOf = (c) => (isOnScreen(c) && c.anchor?.quote && !c.outdated ? "" : locationText(c));
+
+// The words a card is on and their number in the open file.
 const quoteOf = (c) => ({
-  quote: c.anchor?.quote && !c.orphan ? short(c.anchor.quote, 160) : null,
-  number: c.file === current ? (c.number ?? null) : null,
+  quote: c.picture ? pictureLabel(c.picture) : c.anchor?.quote ? short(c.anchor.quote, 160) : null,
+  number: isOnScreen(c) ? (c.number ?? null) : null,
 });
 
+function goLabelOf(c) {
+  if (c.outdated) return null;
+  if (isOnCode(c)) return c.now?.endLine == null ? "Open file" : "Go to line";
+  if (isOnPullRequest(c)) return null;
+  return c.anchor ? "Go to text" : "Open file";
+}
+
 function threadOf(c) {
+  // the code it was asked on is gone from the diff, so the card shows it
+  const isCodeGone = isOnCode(c) && c.outdated;
   const thread = cards.fromYokComment(c, {
     runId,
-    place: placeOf(c),
-    goLabel: isOnCode(c) ? "Go to line" : "Go to text",
-    snippet: null,
+    place: isCodeGone ? `${placeOf(c)} · commit ${c.anchor.commit.slice(0, 7)}` : placeOf(c),
+    goLabel: goLabelOf(c),
+    snippet: isCodeGone ? c.anchor.snippet || null : null,
     chip: kindChip(c),
     readers: { you, people },
     refusal: askRefusal,
@@ -1591,7 +1688,7 @@ function threadOf(c) {
 function draftOf(d) {
   return {
     id: d.id,
-    audience: d.audience ?? "agent",
+    audience: "agent",
     place: placeOf(d),
     goLabel: "Go to text",
     snippet: null,
@@ -1599,32 +1696,14 @@ function draftOf(d) {
     chip: kindChip(d),
     messages: [{ author: firstName(people[you] ?? "You"), agent: false, at: null, html: null, text: d.text }],
     status: { key: "draft", label: "Not sent" },
+    outdated: false,
     resolved: false,
     resolveUrl: null,
     reply: null,
   };
 }
 
-const cardActions = { changed: () => refreshComments(), go: (thread) => focusComment(thread.id, "doc") };
-
-const DRAFT_HINTS = { delete: "Say why, if it helps", replace: "The words to put there instead" };
-const isWordless = (d) => d.kind !== "delete" && d.text.trim() === "";
-
-// The words of an unsent comment, still open to change. A redraw makes the box again, so the words
-// are its default value and renderThreads puts the caret back.
-function draftBox(d) {
-  const area = el("textarea", "draft-text", d.text);
-  area.id = `text-${d.id}`;
-  area.rows = 3;
-  area.readOnly = isSending;
-  area.placeholder = DRAFT_HINTS[d.kind] ?? "";
-  area.setAttribute("aria-label", "Your unsent comment");
-  area.addEventListener("input", () => {
-    d.text = area.value;
-    syncSendButtons();
-  });
-  return area;
-}
+const cardActions = { changed: ({ id }) => (findTeam(id)?.changed ?? refreshComments)(), go: (thread) => focusComment(thread.id, "doc") };
 
 const sendButton = (words) => {
   const send = el("button", "button");
@@ -1636,9 +1715,7 @@ const sendButton = (words) => {
 };
 
 function draftCard(d) {
-  const node = cards.drawCard(draftOf(d), "panel", cardActions);
-  // a ticked box says itself what it is about
-  if (d.task === undefined) node.querySelector(".msg .md").replaceWith(draftBox(d));
+  const node = cards.drawCard(draftOf(d), { ...cardActions, go: () => {} });
   const discard = el("button", "button quiet", "Discard");
   discard.type = "button";
   discard.disabled = isSending;
@@ -1646,8 +1723,8 @@ function draftCard(d) {
     drafts = drafts.filter((other) => other !== d);
     refresh();
   });
-  // its words are open to change already, so the card has nothing more to open
-  node.querySelector(".card-more").remove();
+  // a ticked box has nothing more to open
+  for (const more of node.querySelectorAll(".card-more")) more.remove();
   node.querySelector(".card-head").disabled = true;
   const ways = el("div", "draft-ways");
   ways.append(...(drafts.length === 1 ? [sendButton("Send to agent")] : []), discard);
@@ -1658,8 +1735,14 @@ function draftCard(d) {
 
 function byPlace(a, b) {
   if (a.file !== b.file) return a.file < b.file ? -1 : 1;
-  return (a.anchor?.lines?.[0] ?? 0) - (b.anchor?.lines?.[0] ?? 0);
+  const [here, there] = [a.now?.path ?? "", b.now?.path ?? ""];
+  if (here !== there) return here < there ? -1 : 1;
+  const [first = 0, second = 0] = [a.pos, b.pos];
+  if (first !== second) return first - second;
+  return lineOf(a) - lineOf(b);
 }
+
+const lineOf = (c) => c.now?.startLine ?? c.anchor?.lines?.[0] ?? 0;
 
 // After the comments: what sends several unsent ones as one message, and why the last send failed.
 function draftsFoot() {
@@ -1673,56 +1756,67 @@ function draftsFoot() {
   return nodes;
 }
 
-// The same list whichever tab is open: the file last opened in Artifacts first, then the rest of
-// the run.
-function panelSections(tab) {
-  const mine = [...comments, ...drafts].filter((c) => tabFor(c) === tab);
-  const onFile = mine.filter((c) => c.artifactId !== null && c.file === current);
-  // a file's approval stands on the file and on its step; a card says no more until it has an answer
-  const isApprovalOnly = (c) => c.kind === "approve" && c.thread.length < 2;
-  const elsewhere = mine.filter((c) => c.artifactId !== null && c.file !== current && !isApprovalOnly(c));
-  const section = (label, list) => ({ label, threads: list.map((c) => (c.draft ? draftOf(c) : threadOf(c))), fold: null });
-  return [
-    section(null, onFile.filter((c) => !c.orphan).sort((a, b) => a.pos - b.pos)),
-    section(null, mine.filter((c) => c.artifactId === null)),
-    section("Text no longer in the file", onFile.filter((c) => c.orphan)),
-    section(onFile.length > 0 ? "Other files" : null, elsewhere.sort(byPlace)),
-  ];
+const namePullRequest = (url) => {
+  const [, repo, number] = /([^/]+)\/pull\/(\d+)/.exec(url) ?? [];
+  return teams.length > 1 ? `Pull request #${number} · ${repo}` : `Pull request #${number}`;
+};
+
+function groupOf(c) {
+  if (c.artifactId === null) return null;
+  if (isOnPullRequest(c)) return namePullRequest(c.file);
+  const stage = files.find((f) => f.path === c.file)?.stage ?? null;
+  return stage === null ? base(c.file) : humanizeStep(stage);
 }
 
-// The server refuses a comment with no words, and everything sent with it.
+function panelSections(tab) {
+  // a file's approval stands on the file and on its step; a card says no more until it has an answer
+  const isApprovalOnly = (c) => c.kind === "approve" && c.thread.length < 2 && !isOnScreen(c);
+  const own = [...comments, ...drafts].filter((c) => tabFor(c) === tab && !isApprovalOnly(c)).sort(byPlace);
+  const items = own.map((c) => ({ thread: c.draft ? draftOf(c) : threadOf(c), isHere: isOnScreen(c), group: groupOf(c) }));
+  const hosted = tab === "agent" ? [] : teams.flatMap(({ url, threads }) =>
+    threads.map((thread) => ({ thread, isHere: isOnScreen({ file: url }), group: namePullRequest(url) })));
+  const places = { artifacts: current === null ? null : "file", pr: "pull request" };
+  return cards.arrangePanel([...items, ...hosted], {
+    place: places[viewName()] ?? null,
+    folds: panelFolds,
+    focused: focusId,
+    toggled: (label, open) => {
+      panelFolds.set(label, open);
+      if (!open) focusId = null;
+    },
+  });
+}
+
 function syncSendButtons() {
-  const isOff = isSending || drafts.some(isWordless);
-  $("#approveBtn").disabled = isOff;
+  $("#approveBtn").disabled = isSending;
   // a single unsent comment has its button on its own card, which the other tab does not show
-  $("#sendBtn")?.toggleAttribute("disabled", isOff);
+  $("#sendBtn")?.toggleAttribute("disabled", isSending);
 }
 
 function renderThreads() {
   if (!cards) return;
   // with no comment for the team there is one list, and no tab to pick it by
-  const hasTeam = comments.some((c) => tabFor(c) === "team");
-  const writing = document.activeElement?.matches(".draft-text") ? document.activeElement : null;
+  const hasTeam = comments.some((c) => tabFor(c) === "team") || teams.some((team) => team.error !== null || team.threads.length > 0);
+  const tab = hasTeam ? threadsTab : "agent";
+  $("#askBox").hidden = tab === "team";
   cards.drawPanel($("#threadsPanel"), {
-    tab: hasTeam ? threadsTab : "agent",
+    tab,
     hasTabs: hasTeam,
     sections: { agent: panelSections("agent"), team: panelSections("team") },
-    draw: ({ id }) => {
-      const draft = drafts.find((d) => d.id === id);
+    draw: (thread) => {
+      const draft = drafts.find((d) => d.id === thread.id);
       return draft === undefined ? null : draftCard(draft);
     },
-    after: { agent: draftsFoot(), team: draftsFoot() },
+    after: { agent: draftsFoot(), team: teams.filter(({ error }) => error !== null).map(({ repo, error }) => el("p", "send-error", `Could not read ${repo}'s comments on GitHub: ${error}`)) },
     focused: focusId,
-    pick: (tab) => {
-      threadsTab = tab;
+    openRow,
+    pick: (picked) => {
+      threadsTab = picked;
       renderThreads();
     },
     actions: cardActions,
   });
   syncSendButtons();
-  const again = writing === null ? null : document.getElementById(writing.id);
-  again?.focus({ preventScroll: true });
-  again?.setSelectionRange(writing.selectionStart, writing.selectionEnd);
 }
 
 function refresh() {
@@ -1738,10 +1832,15 @@ function refresh() {
   renderThreads();
 }
 
+// An answer may come before the page has seen its question wait.
+async function openPosted(res) {
+  for (const { id } of (await res.json()).comments) cards?.openCard(id);
+}
+
 async function postComments(list) {
   const batch = list.map((d) => ({
     place: { artifact: d.file },
-    audience: d.audience ?? "agent",
+    audience: "agent",
     kind: d.kind,
     text: d.text,
     ...(d.anchor ? { anchor: d.anchor } : {}),
@@ -1751,11 +1850,13 @@ async function postComments(list) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ comments: batch }),
   }).catch(() => null);
-  if (res?.status === 201) return "";
+  if (res?.status === 201) {
+    await openPosted(res);
+    return "";
+  }
   return res ? `Could not send: ${(await res.text()) || res.status}` : "Could not send: the server is not reachable.";
 }
 
-// The unsent comments are out: a word typed into one now would be lost.
 let isSending = false;
 
 // Posts the unsent comments with MORE after them, and drops them once they are stored.
@@ -1859,6 +1960,22 @@ function frameOffset() {
   return { x: box.left, y: box.top };
 }
 
+// The words in RANGE with what finds them again, or null when it holds none.
+function anchorOf(root, range) {
+  const full = docText(root);
+  const from = textOffset(root, range.startContainer, range.startOffset);
+  const raw = full.slice(from, textOffset(root, range.endContainer, range.endOffset));
+  const quote = raw.trim();
+  if (!quote) return null;
+  const anchor = { quote, ...quoteContext(full, from + (raw.length - raw.trimStart().length), quote) };
+  if (root.id !== "docRoot") return { ...anchor, selector: cssPath(range.startContainer, root) };
+  const lines = mergedLines(range.startContainer, range.endContainer);
+  if (lines) anchor.lines = lines;
+  const heading = headingFor(root, range.startContainer);
+  if (heading) anchor.heading = heading;
+  return anchor;
+}
+
 function captureSelection() {
   const file = currentFile();
   if (!file || !canComment(file.type)) return null;
@@ -1868,23 +1985,21 @@ function captureSelection() {
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
   const range = sel.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return null;
-  const raw = range.toString();
-  const quote = raw.trim();
-  if (!quote) return null;
-  const start = textOffset(root, range.startContainer, range.startOffset) + (raw.length - raw.trimStart().length);
-  const anchor = { quote, ...quoteContext(docText(root), start, quote) };
-  if (file.type === "html") {
-    anchor.selector = cssPath(range.startContainer, root);
-  } else {
-    const lines = mergedLines(range.startContainer, range.endContainer);
-    if (lines) anchor.lines = lines;
-    const heading = headingFor(root, range.startContainer);
-    if (heading) anchor.heading = heading;
-  }
+  const anchor = anchorOf(root, range);
+  if (!anchor) return null;
   const box = range.getBoundingClientRect();
   const off = frameOffset();
   const rect = { left: box.left + off.x, top: box.top + off.y, width: box.width, bottom: box.bottom + off.y };
   return { rect, anchor };
+}
+
+// A block's own words: a list item's nested list has blocks of its own.
+function ownRange(block) {
+  const range = block.ownerDocument.createRange();
+  range.selectNodeContents(block);
+  const nested = block.querySelector(":scope > ul, :scope > ol");
+  if (nested) range.setEndBefore(nested);
+  return range;
 }
 
 let pending = null;
@@ -1892,22 +2007,9 @@ let pending = null;
 
 // A checkbox item's comment quotes the item's own text: its first block, after the box.
 function taskAnchor(root, box) {
-  const block = box.parentElement;
-  const range = root.ownerDocument.createRange();
+  const range = ownRange(box.parentElement);
   range.setStartAfter(box);
-  const nested = block.querySelector(":scope > ul, :scope > ol");
-  if (nested) range.setEndBefore(nested);
-  else range.setEndAfter(block.lastChild);
-  const raw = range.toString();
-  const quote = raw.trim();
-  if (!quote) return null;
-  const start = textOffset(root, range.startContainer, range.startOffset) + (raw.length - raw.trimStart().length);
-  const anchor = { quote, ...quoteContext(docText(root), start, quote) };
-  const lines = linesOf(box.closest("li"));
-  if (lines) anchor.lines = lines;
-  const heading = headingFor(root, box);
-  if (heading) anchor.heading = heading;
-  return anchor;
+  return anchorOf(root, range);
 }
 
 const taskDraft = (anchor) => drafts.find((d) => d.task !== undefined && d.file === current && d.anchor.quote === anchor.quote);
@@ -1946,16 +2048,11 @@ const hideSelbar = () => { $("#selbar").hidden = true; };
 function showSelbar() {
   const captured = captureSelection();
   if (!captured) {
-    if (!$("#composer").contains(document.activeElement)) hideSelbar();
+    hideSelbar();
     return;
   }
   pending = captured;
   const bar = $("#selbar");
-  for (const kind of ["delete", "replace"]) {
-    const button = bar.querySelector(`[data-kind=${kind}]`);
-    button.disabled = askRefusal !== null;
-    button.title = askRefusal ?? "";
-  }
   const r = captured.rect;
   bar.style.left = `${Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120)}px`;
   bar.style.top = `${Math.max(r.top - 8, 52)}px`;
@@ -1973,86 +2070,110 @@ $("#selbar").addEventListener("mousedown", (e) => e.preventDefault());
 $("#selbar").addEventListener("click", (e) => {
   const btn = e.target.closest("button");
   if (!btn || !pending) return;
-  openComposer(btn.dataset.kind, pending.anchor, pending.rect);
+  commentOnFile(pending.anchor, pending.rect);
 });
 
-let composing = null;
+/* ---------- the + beside a block ---------- */
 
-const AUDIENCE_PLACEHOLDERS = {
-  agent: "Ask or tell the agent…",
-  team: "Note for teammates. The agent won't see this.",
-};
+const BLOCKS = "h1, h2, h3, h4, h5, h6, p, li, tr, pre, blockquote, dt, dd";
+// smaller ones are icons, part of the text they stand in
+const PICTURE_MIN = 60;
+let plusBlock = null;
 
-// The one send button, and ⌘↵ with it, sends to the audience picked in the composer's To switch.
-function setAudience(audience) {
-  composing = { ...composing, audience };
-  const toTeam = audience === "team";
-  const box = $("#composer");
-  box.classList.toggle("to-team", toTeam);
-  box.classList.toggle("to-agent", !toTeam);
-  $(`#composerAudience input[value=${audience}]`).checked = true;
-  $("#composerText").placeholder = composing.kind === "delete" ? "Why? (optional)" : AUDIENCE_PLACEHOLDERS[audience];
-  $("#sendNowBtn").textContent = toTeam ? "Post for team ⌘↵" : "Send ⌘↵";
-  $("#batchBtn").hidden = toTeam;
+function hidePlus() {
+  plusBlock = null;
+  $("#plusBtn").hidden = true;
 }
 
-$("#composerAudience").addEventListener("change", (e) => {
-  if (!composing) return;
-  setAudience(e.target.value);
-  $("#composerText").focus();
+function blockAt(node) {
+  const picture = pictureAt(node);
+  const box = picture?.getBoundingClientRect();
+  if (box && box.width >= PICTURE_MIN && box.height >= PICTURE_MIN) return picture;
+  const block = elementOf(node).closest(BLOCKS);
+  return block?.textContent.trim() ? block : null;
+}
+
+// With the pointer over no block, such as on its way to the button, the button stays where it is.
+function showPlus(e) {
+  const file = currentFile();
+  const root = docRoot();
+  if (!file || !canComment(file.type) || !root?.contains(e.target) || cards?.isComposerOpen()) return;
+  const block = blockAt(e.target);
+  if (!block || !root.contains(block) || block === plusBlock) return;
+  const last = plusBlock?.getBoundingClientRect();
+  // left of a nested item lies the item around it
+  if (last && block.contains(plusBlock) && e.clientY >= last.top && e.clientY <= last.bottom) return;
+  const button = $("#plusBtn");
+  const off = frameOffset();
+  const box = block.getBoundingClientRect();
+  const left = root.id === "docRoot" ? root.getBoundingClientRect().left + 3 : Math.max(off.x + 2, box.left + off.x - 28);
+  // a tall block scrolled past its start keeps the button in sight
+  const top = Math.max(box.top + off.y + 1, off.y + 4, $("#docHead").getBoundingClientRect().bottom + 4);
+  plusBlock = block;
+  button.style.left = `${left}px`;
+  button.style.top = `${top}px`;
+  button.setAttribute("aria-label", pictureAt(block) === block ? "Comment on this picture" : "Comment on this block");
+  button.hidden = false;
+}
+
+$("#docHost").addEventListener("mousemove", showPlus);
+$("#docPane").addEventListener("scroll", hidePlus);
+addEventListener("scroll", hidePlus);
+$("#docPane").addEventListener("mouseleave", (e) => {
+  if (e.relatedTarget !== $("#plusBtn")) hidePlus();
+});
+$("#plusBtn").addEventListener("mouseleave", (e) => {
+  if (!$("#docPane").contains(e.relatedTarget)) hidePlus();
+});
+$("#plusBtn").addEventListener("click", (e) => {
+  const block = plusBlock;
+  const root = docRoot();
+  if (!root?.contains(block)) return hidePlus();
+  const rect = e.currentTarget.getBoundingClientRect();
+  if (pictureAt(block) !== block) return commentOnFile(anchorOf(root, ownRange(block)), rect);
+  const { lines, selector } = picturePlace(block, root);
+  const heading = root.id === "docRoot" ? headingFor(root, block) : "";
+  const anchor = {
+    quote: pictureWords(block),
+    before: "",
+    after: "",
+    ...(lines ? { lines } : {}),
+    ...(selector ? { selector } : {}),
+    ...(heading ? { heading } : {}),
+  };
+  // under the picture, so that it stays in sight while the person writes about it
+  const bottom = block.getBoundingClientRect().bottom + frameOffset().y;
+  commentOnFile(anchor, { left: rect.left, bottom }, pictureLabel(block));
 });
 
-function openComposer(kind, anchor, rect) {
+// ANCHOR: the words commented on, or null for the whole file. SHOWN: what the box calls them, when
+// they are not words a person reads, as a diagram's source is.
+function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote, 160)) {
+  if (!cards) return toast("The comments have not loaded. Reload the page to retry.");
   hideSelbar();
-  composing = { kind, anchor };
-  const titles = { comment: "Comment", delete: "Ask to delete this", replace: "Suggest a replacement", global: `Comment on ${base(current)}` };
-  const labels = { comment: "Your comment", delete: "Why? (optional)", replace: "Replace with", global: "Your comment" };
-  $("#composerTitle").textContent = titles[kind];
-  $("#composerLabel").textContent = labels[kind];
-  showPanel(true);
-  const q = $("#composerQuote");
-  q.className = `quote k-${kind}`;
-  q.hidden = !anchor;
-  q.textContent = anchor ? short(anchor.quote, 160) : "";
-  const ta = $("#composerText");
-  ta.value = kind === "replace" ? anchor.quote : "";
-  // Delete and replace ask the agent for a change; only a plain comment can be for the team. The
-  // selection bar offers neither while the agent takes no comments.
-  const plain = kind === "comment" || kind === "global";
-  const [toAgent, toTeam] = $("#composerAudience").querySelectorAll("input");
-  toAgent.disabled = askRefusal !== null;
-  toAgent.parentElement.title = askRefusal ?? "";
-  toTeam.disabled = !plain;
-  toTeam.parentElement.title = plain ? "" : "Only a plain comment can be for the team";
-  $("#composerAgentOff").hidden = askRefusal === null;
-  // The line shows the reason's last clause; the Agent option's tooltip has it whole.
-  $("#composerAgentOffWhy").textContent =
-    askRefusal === null ? "" : `The agent isn't taking comments: ${askRefusal.split(": ").at(-1)}`;
-  setAudience(askRefusal !== null && plain ? "team" : "agent");
-  const box = $("#composer");
-  box.hidden = false;
-  const top = rect ? rect.bottom + 10 : 120;
-  const left = rect ? rect.left : window.innerWidth / 2 - 180;
-  box.style.top = `${Math.min(top, window.innerHeight - box.offsetHeight - 16)}px`;
-  box.style.left = `${Math.min(Math.max(left, 16), window.innerWidth - box.offsetWidth - 16)}px`;
-  ta.focus();
-  if (kind === "replace") ta.select();
-}
-
-function closeComposer() {
-  $("#composer").hidden = true;
-  composing = null;
+  hidePlus();
+  // the box quotes the words; left selected in an HTML file's frame, they would bring the menu back
   window.getSelection()?.removeAllRanges();
   $("#htmlFrame")?.contentDocument?.getSelection()?.removeAllRanges();
+  const file = current;
+  cards.openComposer({
+    title: anchor ? "Comment" : `Comment on ${base(file)}`,
+    quote: shown,
+    at: { left: rect.left, top: rect.bottom + 10 },
+    refusal: askRefusal,
+    team: { placeholder: "Note for teammates. The agent won't see this.", send: "Post for team ⌘↵" },
+    post: (audience, text) =>
+      cards.postYokComment(runId, {
+        place: { artifact: file },
+        audience,
+        kind: anchor ? "comment" : "global",
+        text,
+        ...(anchor ? { anchor } : {}),
+      }),
+    sent: showSent,
+  });
 }
 
-$("#composerCancel").addEventListener("click", closeComposer);
-$("#composerText").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-    e.preventDefault();
-    $("#composer").requestSubmit();
-  }
-});
 // The document the key was pressed in: an HTML file's frame has an active element of its own.
 const isInTextField = (doc) => {
   const a = doc.activeElement;
@@ -2060,7 +2181,7 @@ const isInTextField = (doc) => {
 };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    closeComposer();
+    cards?.closeComposer();
     hideSelbar();
     return;
   }
@@ -2080,41 +2201,16 @@ function onCommentKey(e) {
   if (e.key.toLowerCase() !== "c" || e.metaKey || e.ctrlKey || e.altKey) return;
   const file = currentFile();
   if ($(".app").dataset.view !== "artifacts" || !file || !canComment(file.type)) return;
-  if (composing !== null || isInTextField(e.target.ownerDocument)) return;
+  if (cards?.isComposerOpen() || isInTextField(e.target.ownerDocument)) return;
   // or the letter lands in the box that takes the focus
   e.preventDefault();
   const captured = captureSelection();
-  if (captured) return openComposer("comment", captured.anchor, captured.rect);
+  if (captured) return commentOnFile(captured.anchor, captured.rect);
   if (hasSelectedWords()) return toast("A comment quotes words of the file alone. Select them without the words around the file.");
-  openComposer("global", null, $("#globalBtn").getBoundingClientRect());
+  commentOnFile(null, $("#globalBtn").getBoundingClientRect());
 }
 
-$("#composer").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!composing) return;
-  const text = $("#composerText").value.trim();
-  const { kind, anchor, audience } = composing;
-  if (kind !== "delete" && !text) return;
-  const draft = { id: `d${nextDraft++}`, draft: true, file: current, audience, kind, text, anchor: anchor ?? null, thread: [] };
-  closeComposer();
-  const batching = e.submitter?.id === "batchBtn";
-  if (!batching) {
-    sendError = await postComments([draft]);
-    if (!sendError) {
-      threadsTab = tabFor(draft);
-      return refreshComments();
-    }
-  }
-  drafts.push(draft);
-  refresh();
-});
-
-$("#globalBtn").addEventListener("click", (e) => openComposer("global", null, e.currentTarget.getBoundingClientRect()));
-$("#threadsPanel").addEventListener("click", (e) => {
-  const card = e.target.closest(".card[data-cid]");
-  if (!card || e.target.closest("form, button:not(.card-head), a") || card.matches(".draft")) return;
-  focusComment(card.dataset.cid, "doc");
-});
+$("#globalBtn").addEventListener("click", (e) => commentOnFile(null, e.currentTarget.getBoundingClientRect()));
 $("#editBtn").addEventListener("click", () => current && openInEditor(current, null));
 // Approve sends the drafts not sent yet with it; the agent reads the approval last.
 $("#approveBtn").addEventListener("click", async () => {
@@ -2133,7 +2229,7 @@ $("#approveBtn").addEventListener("click", async () => {
 
 $("#docHost").addEventListener("click", onMarkClick);
 
-/* ---------- ask the agent, or comment on a whole pull request ---------- */
+/* ---------- ask the agent ---------- */
 
 let asking = false;
 
@@ -2146,14 +2242,13 @@ function renderAskBox() {
   $("#askNote").textContent = askRefusal ?? "";
 }
 
-function sendAsk(target, text) {
-  const post = { method: "POST", headers: { "content-type": "application/json" } };
-  if (target.kind === "agent") {
-    const comment = { place: { run: true }, audience: "agent", kind: "global", text };
-    return fetchSignedIn(`/runs/${runId}/comments`, { ...post, body: JSON.stringify({ comments: [comment] }) });
-  }
-  const route = `/runs/${runId}/pull-requests/${encodeURIComponent(target.repo)}/comments`;
-  return fetchSignedIn(route, { ...post, body: JSON.stringify({ body: text }) });
+function sendAsk(text) {
+  const comment = { place: { run: true }, audience: "agent", kind: "global", text };
+  return fetchSignedIn(`/runs/${runId}/comments`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ comments: [comment] }),
+  });
 }
 
 // "" once sent, else what to show.
@@ -2169,63 +2264,25 @@ $("#askBox").addEventListener("submit", async (e) => {
   if (asking || askRefusal !== null || !text) return;
   asking = true;
   renderAskBox();
-  const failure = await describeAskFailure(await sendAsk({ kind: "agent" }, text).catch(() => null));
+  const res = await sendAsk(text).catch(() => null);
+  const failure = await describeAskFailure(res);
   asking = false;
   renderAskBox();
   $("#askError").textContent = failure;
   if (failure) return;
   $("#askText").value = "";
   threadsTab = "agent";
+  await openPosted(res);
   await refreshComments();
   // the question, with the place kept for its answer, may stand below what the panel shows
   const asked = comments.findLast((c) => tabFor(c) === "agent" && c.artifactId === null);
   if (asked !== undefined) document.querySelector(`#threadsPanel .card[data-cid="${asked.id}"]`)?.scrollIntoView({ block: "nearest" });
 });
 
-// the pull request the open form comments on: { kind: "github", repo, number }
-let askTarget = null;
-
-// pr-page.js draws the button beside its merge button, again on every read of the pull request.
-$("#prPane").addEventListener("click", (e) => {
-  const button = e.target.closest("#askGitHubBtn");
-  if (!button) return;
-  const { repo, number } = button.dataset;
-  askTarget = { kind: "github", repo, number };
-  $("#askFormTitle").textContent = `Comment on GitHub · #${number} · ${repo}`;
-  $("#askFormText").value = "";
-  $("#askFormError").hidden = true;
-  const form = $("#askForm");
-  form.hidden = false;
-  form.style.left = `${Math.max(16, (innerWidth - form.offsetWidth) / 2)}px`;
-  form.style.top = "30vh";
-  $("#askFormText").focus();
-});
-
-$("#askForm").addEventListener("submit", async (e) => {
+$("#askText").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
   e.preventDefault();
-  // ⌘↵ submits even while Send is disabled, so a send still out is checked here too
-  const send = $("#askForm button[type=submit]");
-  const text = $("#askFormText").value.trim();
-  if (send.disabled || !text) return;
-  cards.markBusy(send, "Sending…");
-  const failure = await describeAskFailure(await sendAsk(askTarget, text).catch(() => null));
-  cards.markBusy(send, null);
-  $("#askFormError").textContent = failure;
-  $("#askFormError").hidden = failure === "";
-  if (failure) return;
-  $("#askForm").hidden = true;
-  await prModule.refreshPullRequestTab();
-});
-for (const [text, form] of [["#askText", "#askBox"], ["#askFormText", "#askForm"]]) {
-  $(text).addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
-    e.preventDefault();
-    $(form).requestSubmit();
-  });
-}
-$("#askFormCancel").addEventListener("click", () => { $("#askForm").hidden = true; });
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") $("#askForm").hidden = true;
+  $("#askBox").requestSubmit();
 });
 $("#agentLink").addEventListener("click", () => $("#agentPanel").scrollIntoView({ behavior: "smooth" }));
 
@@ -2626,6 +2683,8 @@ function showView(name) {
   }
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
+  // what is on screen comes first in it
+  renderThreads();
 }
 
 const durationCell = (step) => {
@@ -2663,12 +2722,29 @@ const fileChips = (paths, nameOf) => {
   return chips;
 };
 
-const stepDetail = (step) => {
+// the steps whose raw output is unfolded, so a redraw keeps it
+const openOutputs = new Set();
+
+// What an agent handed the next step: words for a machine, so they wait behind a fold.
+const rawOutput = (output, key) => {
+  const fold = el("details", "raw-output");
+  fold.open = openOutputs.has(key);
+  fold.append(el("summary", "", "Raw output"), el("pre", "", output));
+  fold.addEventListener("toggle", () => {
+    if (fold.open) openOutputs.add(key);
+    else openOutputs.delete(key);
+  });
+  return fold;
+};
+
+// What came of a step: why it failed or was skipped, and its own summary. Its files stand on its line.
+const stepDetail = (step, key) => {
   const detail = el("div", "step-detail");
   const reason = step.status === "failed" ? describeStopReason([step], step.path) : step.reason;
   if (reason !== null) detail.append(el("div", `reason ${step.status}`, reason));
-  if (step.output !== null) detail.append(el("div", "label", "Output"), el("pre", "", step.output));
-  if (detail.childElementCount === 0) detail.append(el("div", "label", step.status === "pending" ? "Not started" : "No output"));
+  if (step.summary !== null) detail.append(el("p", "step-summary", step.summary));
+  if (step.output) detail.append(rawOutput(step.output, key));
+  if (detail.childElementCount === 0) detail.append(el("div", "label", step.status === "pending" ? "Not started" : "Nothing to show"));
   return detail;
 };
 
@@ -2744,7 +2820,7 @@ function stepItem(step, depth, prefix) {
   const item = el("li");
   item.append(stepRow(step, depth, key));
   if (openSteps.has(key) && step.type !== "context") {
-    const detail = stepDetail(step);
+    const detail = stepDetail(step, key);
     detail.style.setProperty("--depth", depth);
     item.append(detail);
   }
@@ -2897,7 +2973,7 @@ async function readPullStates() {
 setInterval(() => {
   if (document.visibilityState === "visible") void readPullStates();
 }, PULLS_EVERY_MS);
-// the Code and PR tab says so after a merge
+// the Code tab says so after a merge
 document.addEventListener("yok:merged", () => void readPullStates());
 
 // What the run is, for the first tab. Cost comes from the sessions, which Codex records none for.
@@ -2983,7 +3059,6 @@ function renderAbout() {
   $("#runPrompt").textContent = `“${run.prompt}”`;
   syncPromptButton();
   renderFacts();
-  $("#prCount").textContent = run.pullRequests.length === 0 ? "" : String(run.pullRequests.length);
 }
 
 function applySummary(body) {
@@ -3961,20 +4036,45 @@ async function findCode() {
   const { repos = [] } = pullRequests.length > 0 ? {} : await read("changes");
   if (pullRequests.length + repos.length === 0) return;
   $("#tabPr").hidden = false;
-  if (askedView === "code" && $(".app").dataset.view === "overview") openPullRequest();
+  if (askedView === "code" && $(".app").dataset.view === "overview") return openPullRequest();
+  if (pullRequests.length === 0) return;
+  const loaded = await loadPrModule().catch(() => null);
+  // an open tab reads them itself
+  if (pullRequestTab === null) for (const { repo } of pullRequests) void loaded?.loadThreads(runId, repo, { isLatest: true });
+}
+
+let prModuleLoad = null;
+
+function loadPrModule() {
+  prModuleLoad ??= import("/assets/pr-page.js")
+    .then((loaded) => {
+      prModule = loaded;
+      loaded.linkPanel({
+        showTeam: (found) => {
+          teams = found;
+          renderThreads();
+        },
+        showSent,
+        showCard: (id) => focusComment(id, "card"),
+        refresh: refreshComments,
+      });
+      loaded.setAgentRefusal(askRefusal);
+      loaded.showAgentComments({ comments, you, people });
+      loaded.setPullRequestLinks(run?.pullRequests ?? []);
+      return loaded;
+    })
+    .catch((error) => {
+      prModuleLoad = null;
+      throw error;
+    });
+  return prModuleLoad;
 }
 
 // Resolves once the picked repository's pull request or changes are drawn.
 function openPullRequest() {
   showView("pr");
-  pullRequestTab ??= import("/assets/pr-page.js")
-    .then((loaded) => {
-      prModule = loaded;
-      loaded.setAgentRefusal(askRefusal);
-      loaded.showAgentComments({ comments, you, people });
-      loaded.setPullRequestLinks(run?.pullRequests ?? []);
-      return loaded.mountPullRequestTab($("#prPane"), runId);
-    })
+  pullRequestTab ??= loadPrModule()
+    .then((loaded) => loaded.mountPullRequestTab($("#prPane"), runId))
     .catch(() => {
       pullRequestTab = null;
       $("#prPane").replaceChildren(el("p", "empty", "Could not load the code. Open the tab again to retry."));

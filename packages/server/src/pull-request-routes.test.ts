@@ -31,10 +31,10 @@ import {
 import type { Caller } from "./identity.ts";
 import {
   type PullRequestDeps,
-  parseNumstat,
   pullRequestRoutes,
   type ThreadsBody,
 } from "./pull-request-routes.ts";
+import { parseNumstat } from "./pull-request-rows.ts";
 
 const tempDir = (prefix: string): string =>
   realpathSync(mkdtempSync(join(tmpdir(), `yok-${prefix}-`)));
@@ -136,7 +136,6 @@ type Shown = Readonly<{
   patch: string;
   files: readonly { path: string; oldPath: string | null; additions: number; deletions: number }[];
   checkout: boolean;
-  unchangedQuestions: readonly string[];
 }>;
 
 // SC9107's setup: run r-1 over a clone of a local origin, with alpha's pull request at feat's head.
@@ -396,65 +395,20 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(shown.patch).not.toContain("later.md");
   });
 
-  test("the view names the questions asked on an earlier commit whose code reads the same now: lines a push left alone on either side, and a whole file still in the diff; changed lines and a file outside the diff are left out", async () => {
-    const { origin, storage, show, setHead } = await pinnedSetup();
+  test("reading the comments for the latest head stores a head pushed since, once, though the view asks at the same moment; a plain read stores none", async () => {
+    const { origin, app, show, pins, setHead } = await pinnedSetup();
     await show();
-    const { id: artifactId } = await pullRequestRow(storage, "r-1", "alpha");
-    const at = { repo: "alpha", commit: origin.featSha } as const;
-    const linesAt = (commit: string, path: string, startLine: number, endLine: number) =>
-      git(origin.source, "show", `${commit}:${path}`)
-        .split("\n")
-        .slice(startLine - 1, endLine)
-        .join("\n");
-    const onLines = (text: string, side: "old" | "new", startLine: number, endLine: number) => {
-      const commit = side === "new" ? origin.featSha : origin.mainSha;
-      const snippet = linesAt(commit, "src/a.ts", startLine, endLine);
-      const anchor = { ...at, path: "src/a.ts", side, startLine, endLine, snippet };
-      return { artifactId, audience: "agent", kind: "comment", text, anchor } as const;
-    };
-    const onFile = (text: string, path: string) =>
-      ({ artifactId, audience: "agent", kind: "global", text, anchor: { ...at, path } }) as const;
-    const asked = await storage.comments.add(
-      "r-1",
-      [
-        onLines("new lines 18 to 20", "new", 18, 20),
-        onLines("new lines 2 to 3", "new", 2, 3),
-        onLines("old lines 19 to 20", "old", 19, 20),
-        onFile("the whole of a.ts", "src/a.ts"),
-        onFile("the whole of the readme", "README.md"),
-      ],
-      { runState: "running" },
-    );
-    const texts = (ids: readonly string[]) =>
-      asked.filter((c) => ids.includes(c.id)).map((c) => c.text);
-    expect((await show()).unchangedQuestions).toEqual([]);
+    git(origin.source, "checkout", "-q", "feat");
+    writeTree(origin.source, { "src/b.ts": "export const b = 1;\n" });
+    git(origin.source, "add", ".");
+    git(origin.source, "commit", "-qm", "more");
+    git(origin.source, "push", "-q", origin.bare, "feat");
+    setHead(git(origin.source, "rev-parse", "HEAD"));
 
-    const push = (files: Readonly<Record<string, string>>) => {
-      git(origin.source, "checkout", "-q", "feat");
-      writeTree(origin.source, files);
-      git(origin.source, "add", ".");
-      git(origin.source, "commit", "-qm", "more");
-      git(origin.source, "push", "-q", origin.bare, "feat");
-      setHead(git(origin.source, "rev-parse", "HEAD"));
-    };
-    push({ "src/b.ts": "export const b = 1;\n" });
-    expect(texts((await show()).unchangedQuestions)).toEqual([
-      "new lines 18 to 20",
-      "new lines 2 to 3",
-      "old lines 19 to 20",
-      "the whole of a.ts",
-    ]);
-
-    const edited = linesAt(origin.featSha, "src/a.ts", 1, 41).replace(
-      "line20 = 2000",
-      "line20 = 3",
-    );
-    push({ "src/a.ts": `${edited}\n` });
-    expect(texts((await show()).unchangedQuestions)).toEqual([
-      "new lines 2 to 3",
-      "old lines 19 to 20",
-      "the whole of a.ts",
-    ]);
+    await app.request("/runs/r-1/pull-requests/alpha/threads");
+    expect(await pins()).toHaveLength(1);
+    await Promise.all([app.request("/runs/r-1/pull-requests/alpha/threads?latest"), show()]);
+    expect(await pins()).toHaveLength(2);
   });
 
   test("SC9108: a new head that cannot be fetched logs no event and keeps the row's stored commits and the diff", async () => {

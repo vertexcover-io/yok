@@ -713,7 +713,7 @@ describe("a run's page", () => {
       for (const tab of [
         "Artifacts",
         "Sessions",
-        "Code and PR",
+        "Code",
         "Terminal",
         "Steps",
         "Overview",
@@ -976,6 +976,49 @@ describe("a run's page", () => {
   );
 
   test(
+    "an opened step shows its summary with its raw output folded, and the file on its line opens",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const step = { startedAt: since, completedAt: since, status: "completed" } as const;
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: false,
+        state: {
+          status: "completed",
+          completedAt: since,
+          nodeRuns: {
+            design: {
+              ...step,
+              nodeRunId: "n-design",
+              nodeType: "agent",
+              artifacts: [{ type: "design", name: "design", path: "artifacts/design.md" }],
+              summary: "One card per saved payment.\nPassed: 44",
+              output: "raw words for the next step",
+            },
+          },
+        },
+        files: { "artifacts/design.md": DESIGN },
+      });
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Steps");
+      await runPage.step("design").locator(".step-name").click();
+      const detail = runPage.stepDetail();
+      // each line of a summary stands on its own
+      expect(await detail.innerText()).toContain("One card per saved payment.\nPassed: 44");
+      const raw = detail.getByText("raw words for the next step");
+      expect(await raw.isVisible()).toBe(false);
+      await detail.locator("summary").click();
+      expect(await raw.isVisible()).toBe(true);
+      await runPage.step("design").getByRole("button", { name: "design.md" }).click();
+      await filePage.isOpen("design.md");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
     "on a wide window a run's page never scrolls: its head is short, each tab scrolls in its own box, and the ask box stays in view",
     async () => {
       const app = await start();
@@ -1047,50 +1090,7 @@ describe("a run's page", () => {
   );
 
   test(
-    "an unsent comment cannot be changed while it is being sent, so no word typed then is lost",
-    async () => {
-      const app = await start();
-      const run = await addWaitingRun(app);
-      await runPage.open(app.origin, run.id, "#artifacts/plan.md");
-      await filePage.isOpen("plan.md");
-      await filePage.select("Start small");
-      await filePage.addToBatch("How small?");
-
-      const { promise: isAnswered, resolve: answer } = Promise.withResolvers<void>();
-      await page.route("**/comments", async (route) => {
-        if (route.request().method() === "POST") await isAnswered;
-        await route.continue();
-      });
-      await filePage.sendUnsent().click();
-      expect(await filePage.unsent().isEditable()).toBe(false);
-      answer();
-      await filePage.unsent().waitFor({ state: "detached" });
-      const sent = await app.storage.comments.list(run.id);
-      expect(sent.map(({ text }) => text)).toEqual(["How small?"]);
-    },
-    JOURNEY_MS,
-  );
-
-  test(
-    "an unsent comment left with no words turns Approve off until it is discarded",
-    async () => {
-      const app = await start();
-      const run = await addWaitingRun(app);
-      await runPage.open(app.origin, run.id, "#artifacts/plan.md");
-      await filePage.isOpen("plan.md");
-      await filePage.select("Start small");
-      await filePage.addToBatch("How small?");
-      await filePage.unsent().fill("");
-      expect(await filePage.approve().isDisabled()).toBe(true);
-      await filePage.discardUnsent().click();
-      await filePage.approve().click();
-      await agentPanel.card("Approved").waitFor();
-    },
-    JOURNEY_MS,
-  );
-
-  test(
-    "a comment's card opens and closes from the keyboard",
+    "a thread's answer comes open, and the keyboard closes and opens it",
     async () => {
       const app = await start();
       const run = await addWaitingRun(app);
@@ -1098,12 +1098,18 @@ describe("a run's page", () => {
       await filePage.isOpen("plan.md");
       await filePage.select("Start small");
       await filePage.comment("Why small?");
-      const head = agentPanel.card("Why small?").locator(".card-head");
-      await head.focus();
+      const [asked] = await app.storage.comments.list(run.id);
+      await app.storage.comments.reply(run.id, asked?.id ?? "", {
+        status: "answered",
+        text: "It ships sooner.",
+      });
+      const answer = agentPanel.card("Why small?").getByText("It ships sooner.");
+      await answer.waitFor();
+      await agentPanel.thread("Why small?").focus();
       await page.keyboard.press("Enter");
-      expect(await head.getAttribute("aria-expanded")).toBe("true");
+      await answer.waitFor({ state: "hidden" });
       await page.keyboard.press("Enter");
-      expect(await head.getAttribute("aria-expanded")).toBe("false");
+      await answer.waitFor();
     },
     JOURNEY_MS,
   );
@@ -1140,7 +1146,7 @@ describe("a run's page", () => {
       github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
       await openPullRequest(app, run, ["checkout-api", API_URL]);
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.mergeButton().waitFor();
       const merge = await heights(".pr-merge button:visible");
       expect(merge.length).toBeGreaterThan(1);
@@ -1261,7 +1267,7 @@ describe("a run's page", () => {
   };
 
   test(
-    "while the pull request list cannot be read, the Code and PR tab says why, and never that there is no pull request",
+    "while the pull request list cannot be read, the Code tab says why, and never that there is no pull request",
     async () => {
       const app = await start();
       const { run, api } = await addTwoRepoRun(app);
@@ -1269,7 +1275,7 @@ describe("a run's page", () => {
       const why = "gh: not logged in";
       await page.route("**/pull-requests", (route) => route.fulfill({ status: 502, body: why }));
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.self().getByText(why).waitFor();
       // the changes are read again every 3 seconds, which redraws the strip
       await page.waitForResponse("**/changes");
@@ -1287,7 +1293,7 @@ describe("a run's page", () => {
       writeTree(api.path, { "src/a.ts": "export const a = 2;\n" });
       writeTree(web.path, { "src/a.ts": "export const a = 3;\n" });
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.show("checkout-web");
       await codeTab.line("src/a.ts", "a = 3").waitFor();
 
@@ -1317,7 +1323,7 @@ describe("a run's page", () => {
         "src/e.ts": numbered("e", 60),
       });
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.line("src/a.ts", "a39 = 39").waitFor();
       await codeTab.openFile("src/d.ts");
       const below = await codeTab.firstLineBelowTop("src/d.ts");
@@ -1337,7 +1343,7 @@ describe("a run's page", () => {
         "src/b.ts": `${LONG.join("\n")}\n`,
       });
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.line("src/a.ts", "line120 = 120").waitFor();
       await codeTab.pressFile("src/a.ts");
       await codeTab.wheel(600);
@@ -1372,7 +1378,7 @@ describe("a run's page", () => {
       rmSync(web.path, { recursive: true });
 
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.card("gift-cards").filter({ hasText: "on Bitbucket" }).waitFor();
       expect(await codeTab.cards()).toEqual(["gift-cards#7", "web"]);
       const link = codeTab.self().getByRole("link", { name: "Open pull request #7" });
@@ -1394,7 +1400,7 @@ describe("a run's page", () => {
       const { run, api, web } = await addTwoRepoRun(app);
 
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.self().getByText("No changes yet", { exact: true }).waitFor();
 
       writeTree(api.path, {

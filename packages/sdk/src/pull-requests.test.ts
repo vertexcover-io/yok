@@ -751,6 +751,25 @@ describe("GitHub discussion", () => {
     expect(graphql[1]?.join(" ")).toContain("-F after=CURSOR");
   });
 
+  test("discussion marks what a GitHub app wrote, in a thread, in the conversation and as a review, and nothing a person wrote", async () => {
+    const byApp = { ...ghThreadNote(1, "nit"), author: { __typename: "Bot", login: "helper" } };
+    const byPerson = { ...ghThreadNote(2, "ok"), author: { __typename: "User", login: "sam" } };
+    const reply = page([ghThread("a.ts", false, false, false, {}, [byApp, byPerson])], null);
+    const wrote = (id: string, __typename: string) => ({ id, author: { __typename } });
+    const { pullRequest } = reply.data.repository;
+    Object.assign(pullRequest, {
+      comments: { nodes: [wrote("IC_1", "User"), wrote("IC_2", "Bot")] },
+      reviews: { nodes: [wrote("PRR_1", "Bot")] },
+    });
+    const { host } = await openGitHub([reply]);
+    const read = await host.discussion("7");
+    if (!read.ok) throw new Error(read.error);
+    const { threads, comments, reviews } = read.value;
+    expect(threads[0]?.comments.map(({ bot }) => bot)).toEqual([true, undefined]);
+    expect(comments.map(({ bot }) => bot)).toEqual([undefined, true]);
+    expect(reviews.map(({ bot }) => bot)).toEqual([true]);
+  });
+
   test("SC9201: discussion gives each thread its id, side, file flag, lines, commit and hunk, and each comment its id and time", async () => {
     const LATER = "2026-11-30T11:00:00Z";
     const { host, graphql } = await openGitHub(
