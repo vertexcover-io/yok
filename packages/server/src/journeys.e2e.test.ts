@@ -976,6 +976,48 @@ describe("a run's page", () => {
   );
 
   test(
+    "an opened step shows its summary with its raw output folded, and the file on its line opens",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const step = { startedAt: since, completedAt: since, status: "completed" } as const;
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: false,
+        state: {
+          status: "completed",
+          completedAt: since,
+          nodeRuns: {
+            design: {
+              ...step,
+              nodeRunId: "n-design",
+              nodeType: "agent",
+              artifacts: [{ type: "design", name: "design", path: "artifacts/design.md" }],
+              summary: "One card per saved payment.",
+              output: "raw words for the next step",
+            },
+          },
+        },
+        files: { "artifacts/design.md": DESIGN },
+      });
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Steps");
+      await runPage.step("design").locator(".step-name").click();
+      const detail = runPage.stepDetail();
+      expect(await detail.innerText()).toContain("One card per saved payment.");
+      const raw = detail.getByText("raw words for the next step");
+      expect(await raw.isVisible()).toBe(false);
+      await detail.locator("summary").click();
+      expect(await raw.isVisible()).toBe(true);
+      await runPage.step("design").getByRole("button", { name: "design.md" }).click();
+      await filePage.isOpen("design.md");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
     "on a wide window a run's page never scrolls: its head is short, each tab scrolls in its own box, and the ask box stays in view",
     async () => {
       const app = await start();

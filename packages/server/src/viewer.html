@@ -143,6 +143,11 @@ html { scroll-padding-top: var(--bar-h); }
 .step-detail .reason { overflow-wrap: anywhere; }
 .step-detail .reason:is(.failed, .cancelled) { color: var(--del); }
 .step-detail .label { font-size: 14px; color: var(--muted); }
+.step-summary { margin: 0; max-width: 90ch; overflow-wrap: anywhere; }
+.raw-output { align-self: stretch; }
+.raw-output summary { width: fit-content; font-size: 14px; color: var(--muted); cursor: pointer; }
+.raw-output summary:hover { color: var(--fg); }
+.raw-output pre { margin-top: 8px; }
 .step-detail pre { align-self: stretch; max-height: 360px; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 2px; background: var(--bg); font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 @container work (max-width: 520px) {
   .step { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
@@ -2558,12 +2563,29 @@ const fileChips = (paths, nameOf) => {
   return chips;
 };
 
-const stepDetail = (step) => {
+// the steps whose raw output is unfolded, so a redraw keeps it
+const openOutputs = new Set();
+
+// What an agent handed the next step: words for a machine, so they wait behind a fold.
+const rawOutput = (output, key) => {
+  const fold = el("details", "raw-output");
+  fold.open = openOutputs.has(key);
+  fold.append(el("summary", "", "Raw output"), el("pre", "", output));
+  fold.addEventListener("toggle", () => {
+    if (fold.open) openOutputs.add(key);
+    else openOutputs.delete(key);
+  });
+  return fold;
+};
+
+// What came of a step: why it failed or was skipped, and its own summary. Its files stand on its line.
+const stepDetail = (step, key) => {
   const detail = el("div", "step-detail");
   const reason = step.status === "failed" ? describeStopReason([step], step.path) : step.reason;
   if (reason !== null) detail.append(el("div", `reason ${step.status}`, reason));
-  if (step.output !== null) detail.append(el("div", "label", "Output"), el("pre", "", step.output));
-  if (detail.childElementCount === 0) detail.append(el("div", "label", step.status === "pending" ? "Not started" : "No output"));
+  if (step.summary !== null) detail.append(el("p", "step-summary", step.summary));
+  if (step.output) detail.append(rawOutput(step.output, key));
+  if (detail.childElementCount === 0) detail.append(el("div", "label", step.status === "pending" ? "Not started" : "Nothing to show"));
   return detail;
 };
 
@@ -2639,7 +2661,7 @@ function stepItem(step, depth, prefix) {
   const item = el("li");
   item.append(stepRow(step, depth, key));
   if (openSteps.has(key) && step.type !== "context") {
-    const detail = stepDetail(step);
+    const detail = stepDetail(step, key);
     detail.style.setProperty("--depth", depth);
     item.append(detail);
   }

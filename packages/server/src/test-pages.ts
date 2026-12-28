@@ -157,6 +157,8 @@ export const runPage = {
     }),
   // each round of a loop, and each step's own line, in the order they stand
   round: (number: number) => page.locator("#stepList .round", { hasText: `Round ${number}` }),
+  // what an opened step shows under its line
+  stepDetail: () => page.locator("#stepList .step-detail"),
   step: (path: string) =>
     page.locator("#stepList .step", { has: page.locator(`[title="${path}"]`) }),
   // what the run needs, with the button that goes there
