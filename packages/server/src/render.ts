@@ -49,7 +49,7 @@ export const shortTime = (iso: string): string => iso.slice(5, 16).replace("T", 
 // than RunSummary's.
 export type RunRow = Pick<
   RunSummary,
-  "id" | "name" | "project" | "workflow" | "status" | "steps" | "startedAt"
+  "id" | "name" | "project" | "workflow" | "status" | "blocker" | "steps" | "startedAt"
 >;
 export type RunList = Readonly<{ runs: readonly RunRow[]; total: number }>;
 // The flags a run list was asked with, as typed.
@@ -59,6 +59,11 @@ const NO_RUNS = "No runs yet. Start one with yok run";
 const NO_MATCH = "No runs match";
 const MORE_HINT = "Use --limit N or --all to see more";
 
+// The word --status takes, but for a run that waits for its merge, which reads as it does on the
+// pages. page-shared.ts is served to the browser as text and not imported here.
+export const nameRunStatus = ({ status, blocker }: Pick<RunRow, "status" | "blocker">): string =>
+  blocker?.reason === "trigger" ? "Waiting for merge" : status;
+
 export const runTable = (runs: readonly RunRow[]): Table => ({
   headers: ["ID", "NAME", "PROJECT", "WORKFLOW", "STATUS", "STEPS", "STARTED (UTC)"],
   rows: runs.map((run) => [
@@ -66,7 +71,7 @@ export const runTable = (runs: readonly RunRow[]): Table => ({
     run.name ?? "-",
     run.project,
     run.workflow,
-    run.status,
+    nameRunStatus(run),
     `${run.steps.done}/${run.steps.total ?? "?"}`,
     shortTime(run.startedAt),
   ]),
@@ -239,6 +244,10 @@ export const startError = (error: ApiError): string => {
   const report = DoctorReportSchema.safeParse(error.details);
   return report.success ? blockedText(error.message, report.data) : apiErrorText(error);
 };
+
+// What a pr-fix start says when a run that has the pull request took the work instead.
+export const existingRunLine = (view: string): string =>
+  `A yok run already has this pull request and will take this next: ${view}`;
 
 export const startErrorReply = (error: ApiError): Reply => {
   const report = DoctorReportSchema.safeParse(error.details);

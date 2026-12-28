@@ -253,6 +253,7 @@ export const startServer = async ({
     publicOrigin: origin,
     checkCheckout,
     git,
+    gitHost,
     log: triggersLog,
     now: () => new Date(),
   });

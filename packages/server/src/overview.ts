@@ -14,6 +14,7 @@ import { runDirOf, SkipOutputSchema, StateSchema } from "@yok/sdk";
 import {
   findNewestArtifacts,
   findRunningLeaf,
+  findTriggerWait,
   isRunLive,
   nodePath,
   resolvePolicies,
@@ -180,7 +181,9 @@ export const summarizeRun = (
   if (state === null) return { ...base, status: files.hasRunDir ? "unreadable" : "missing" };
   const finished = Object.values(state.nodeRuns).filter((node) => node.status !== "running");
   const leaf = findRunningLeaf(state.nodeRuns);
-  const status = isRunLive(state.status) && agentAlive === false ? "gone" : state.status;
+  const isGone =
+    isRunLive(state.status) && agentAlive === false && findTriggerWait(state) === undefined;
+  const status = isGone ? "gone" : state.status;
   const stoppedAt =
     state.status === "failed" || state.status === "cancelled"
       ? findStoppedLeaf(state.nodeRuns, files.workflow)

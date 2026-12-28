@@ -1,3 +1,4 @@
+import type { Blocker } from "@yok/sdk";
 import type { RunStatus } from "./overview.ts";
 
 export const RUN_STATUS_WORDS: Readonly<Record<RunStatus, string>> = {
@@ -11,6 +12,13 @@ export const RUN_STATUS_WORDS: Readonly<Record<RunStatus, string>> = {
   unreadable: "state unreadable",
   gone: "agent gone",
 };
+
+export const describeRunStatus = (
+  run: Readonly<{ status: RunStatus; blocker: Blocker | null }>,
+): string =>
+  run.blocker?.reason === "trigger"
+    ? "Waiting for merge"
+    : (RUN_STATUS_WORDS[run.status] ?? run.status);
 
 export const formatDuration = (ms: number): string => {
   const s = Math.max(0, Math.floor(ms / 1000));

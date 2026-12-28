@@ -8,8 +8,10 @@ import { dropGitHubToken, sessionSecret, signValue, tokenAlive } from "./identit
 import { type ApiError, StartRunBodySchema } from "./protocol.ts";
 import {
   doctorReply,
+  existingRunLine,
   fireLine,
   fireTable,
+  nameRunStatus,
   projectTable,
   type Reply,
   runsReply,
@@ -170,7 +172,8 @@ const startRun = async (args: Args, thread: ChatThread, deps: DispatchDeps, say:
     ...(owner.user === undefined ? {} : { user: owner.user }),
   });
   if (!started.ok) return startErrorReply(started.error);
-  const { run, view, threaded } = started.value;
+  const { run, view, threaded, existing } = started.value;
+  if (existing === true) return { text: existingRunLine(view) };
   const notes = [
     ...(owner.note === null ? [] : [owner.note]),
     ...(threaded === true ? [] : [SILENT_NOTIFIER]),
@@ -325,7 +328,7 @@ const showRun = async (args: Args, _thread: ChatThread, deps: DispatchDeps) => {
   return {
     text: [
       `*\`${run.id}\`* · ${run.name ?? "unnamed"} · \`${run.workflow}\``,
-      `*Status* ${run.status} · *Step* ${step}`,
+      `*Status* ${nameRunStatus(run)} · *Step* ${step}`,
       `*Blocked* ${blocked} · *PR* ${run.pr ?? "-"}`,
       `${deps.publicOrigin}/runs/${run.id}`,
     ].join("\n"),
@@ -491,10 +494,12 @@ const helpText = (): string =>
 
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-// Slack sends a link as <url> or <url|label>, and &, < and > as entities.
+// Slack sends a link as <url> or <url|label>, also inside a word or a quoted text, and &, < and >
+// as entities.
 const plainWord = (token: string): string =>
   token
     .replace(/^<([^|>]+)(?:\|[^>]*)?>$/, "$1")
+    .replace(/<(https?:[^|>]+)(?:\|[^>]*)?>/g, "$1")
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");

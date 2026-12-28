@@ -11,7 +11,12 @@ import {
   runDirOf,
   type WorkflowRun,
 } from "@yok/sdk";
-import { findProjectConflict, type ISessionStore, isRunLive } from "@yok/sdk/internal";
+import {
+  findProjectConflict,
+  findTriggerWait,
+  type ISessionStore,
+  isRunLive,
+} from "@yok/sdk/internal";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import * as z from "zod";
@@ -164,7 +169,8 @@ const addProject = async (
 };
 
 // A run with no terminal yet holds nothing: its launch, should it still be going, sees the run
-// gone and closes the window it opened. A finished run's session may stay open, holding nothing.
+// gone and closes the window it opened. A finished run's session may stay open, holding nothing. A
+// run waiting on a trigger has no session and works in its checkout again once it is woken.
 export const holdsCheckout = async (
   storage: IStorage,
   run: WorkflowRun,
@@ -173,6 +179,7 @@ export const holdsCheckout = async (
   if (run.terminal === null) return false;
   const state = run.name === null ? null : await readStateOrNull(storage, run.id);
   if (state !== null && !isRunLive(state.status)) return false;
+  if (state !== null && findTriggerWait(state) !== undefined) return true;
   return isAgentAlive(run, host);
 };
 

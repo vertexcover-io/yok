@@ -22,7 +22,16 @@ import { websocket } from "hono/bun";
 import { killTmuxServer } from "../../../scripts/tmux-socket.ts";
 import { createApi } from "./app.ts";
 import { stopDeliveries } from "./delivery.ts";
-import { claudeOver, EMPTY_BOX, fakeHost, fakePane, seedRun, seedState } from "./fake-host.ts";
+import {
+  claudeOver,
+  EMPTY_BOX,
+  fakeHost,
+  fakePane,
+  fakePullRequests,
+  MERGE_WAIT,
+  seedRun,
+  seedState,
+} from "./fake-host.ts";
 import { forgetFinishedRun } from "./overview.ts";
 import { terminalRoutes } from "./terminal.ts";
 import {
@@ -723,6 +732,7 @@ describe("stop and delete in a browser", () => {
     id: string;
     name: string | null;
     status?: State["status"];
+    blockers?: State["blockers"];
     nodeRuns?: State["nodeRuns"];
     project?: string;
   }>;
@@ -767,7 +777,7 @@ describe("stop and delete in a browser", () => {
       const status = seeded.status ?? "running";
       const nodeRuns = seeded.nodeRuns ?? (status === "running" ? TWO_STARTED : {});
       const state = { ...seedState(runDir, nodeRuns), runId: run.id, runName: seeded.name };
-      await seedRun(storage, run, { ...state, status });
+      await seedRun(storage, run, { ...state, status, blockers: seeded.blockers ?? [] });
     }
     const fake = fakeHost("");
     const host = {
@@ -792,6 +802,7 @@ describe("stop and delete in a browser", () => {
       stopping: new AbortController().signal,
       now: () => new Date(),
       git: createGit(),
+      gitHost: async () => ({ ok: true, value: fakePullRequests([]) }),
       checkCheckout: async () => {
         throw new Error("unused");
       },
@@ -846,6 +857,43 @@ describe("stop and delete in a browser", () => {
       },
     }),
   });
+
+  const waitingRun: Seeded = { id: "r1", name: "demo", status: "blocked", blockers: [MERGE_WAIT] };
+
+  test("SC9008: a run waiting on its pull request with no session reads Waiting for merge on the runs page and its own page, and the Needs you tab counts it", async () => {
+    const env = await start([waitingRun], []);
+
+    await page.goto(`${env.origin}/`);
+    await until("!!document.querySelector('#list .item .st')");
+    expect(await evaluate("document.querySelector('#list .item .st').textContent")).toBe(
+      "Waiting for merge",
+    );
+    expect(await evaluate("document.querySelector('#list .banner').textContent")).toContain(
+      "needs you — merge its pull request · in pr-update",
+    );
+    expect(
+      await evaluate(
+        "[...document.querySelectorAll('#tabs .tab')].find((tab) => tab.textContent.startsWith('Needs you'))?.querySelector('.n').textContent",
+      ),
+    ).toBe("1");
+
+    await openRun(env, "r1");
+    expect(await evaluate(summaryStatus)).toBe("Waiting for merge");
+  }, 30000);
+
+  test("SC9047: the page of a run waiting on its pull request offers Stop and no Resume", async () => {
+    const env = await start([waitingRun], []);
+
+    await openRun(env, "r1");
+
+    expect(await evaluate("document.querySelector('#pillText').textContent")).toBe(
+      "Agent not running",
+    );
+    expect({ stop: await shown("stopBtn"), resume: await shown("resumeBtn") }).toEqual({
+      stop: true,
+      resume: false,
+    });
+  }, 30000);
 
   test("SC9707 (a): Stop, confirmed, ends running run demo: the pane is killed and the page shows it cancelled with Resume and Delete", async () => {
     const env = await start([{ id: "r1", name: "demo" }], ["r1"]);

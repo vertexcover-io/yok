@@ -725,7 +725,7 @@ button.folder:hover { background: var(--panel-2); color: var(--fg); }
 
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
-import { checkSignedIn, deleteQuestion, deleteRunRequest, fetchSignedIn, formatDuration, RUN_STATUS_WORDS, readErrorMessage, STOPPABLE_STATUSES, stopQuestion, stopRunRequest } from "/assets/shared.js";
+import { checkSignedIn, deleteQuestion, deleteRunRequest, describeRunStatus, fetchSignedIn, formatDuration, readErrorMessage, STOPPABLE_STATUSES, stopQuestion, stopRunRequest } from "/assets/shared.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
 const $ = (selector) => document.querySelector(selector);
@@ -2083,10 +2083,11 @@ function applyAgent({ state, reason }) {
 /* ---------- resume, retry, stop and delete ---------- */
 
 // The server refuses to relaunch a run whose session is still up, so Resume and Retry wait for the
-// agent to stop.
+// agent to stop. A run waiting on a trigger has no session on purpose, and a resume would only start
+// the wait again.
 function renderRunActions() {
   const stopped = agentState === "stopped" && runStatus !== null;
-  $("#resumeBtn").hidden = !(stopped && runStatus !== "completed");
+  $("#resumeBtn").hidden = !(stopped && runStatus !== "completed" && !waitsOnTrigger);
   $("#retryBtn").hidden = !(stopped && runStatus === "failed");
   $("#stopBtn").hidden = !STOPPABLE_STATUSES.has(runStatus);
   $("#deleteBtn").hidden = runStatus === null;
@@ -2345,6 +2346,7 @@ async function openTerminal() {
 
 let steps = [];
 let runStatus = null;
+let waitsOnTrigger = false;
 const openSteps = new Set();
 
 function showView(name) {
@@ -2486,11 +2488,12 @@ function applySummary(run) {
   $("#runSummary").replaceChildren(
     summaryCell("asked", asked),
     summaryCell("started", startedValue),
-    summaryCell("status", RUN_STATUS_WORDS[run.status] ?? run.status),
+    summaryCell("status", describeRunStatus(run)),
     summaryCell("pr", prCell(run.pr)),
     summaryCell("policies", policies),
   );
   runStatus = run.status;
+  waitsOnTrigger = run.blocker?.reason === "trigger";
   renderTab();
   renderRunActions();
   if (steps.length === 0) renderSteps();

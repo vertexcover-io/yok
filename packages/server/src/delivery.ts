@@ -8,7 +8,13 @@ import type {
   WorkflowRun,
 } from "@yok/sdk";
 import { emitRunEvent } from "@yok/sdk";
-import { type Comment, deliveryMessage, isRunLive, workflowSessions } from "@yok/sdk/internal";
+import {
+  type Comment,
+  deliveryMessage,
+  findTriggerWait,
+  isRunLive,
+  workflowSessions,
+} from "@yok/sdk/internal";
 import { deliverQuestions } from "./chat.ts";
 
 export type DeliveryOutcome =
@@ -75,12 +81,15 @@ export const deliverComments = async (
   if (await isAfterRun(deps.storage, run.id)) return { kind: "nothing" };
 
   // Not retried: yok resume schedules a delivery once the session is back, the next comment or
-  // reply on the run tries again, and once the run ends the minute check hands it on.
+  // reply on the run tries again, and once the run ends the minute check hands it on. A run waiting
+  // on a trigger has no session by design, and gets the comments when its session opens.
+  const state = await readStateOrNull(deps.storage, run.id);
   if (run.terminal === null || !(await isAgentAlive(run, deps.host))) {
-    return { kind: "failed", reason: "agent session is not running" };
+    return state !== null && findTriggerWait(state) !== undefined
+      ? { kind: "nothing" }
+      : { kind: "failed", reason: "agent session is not running" };
   }
   const pane = deps.host.find(run.terminal);
-  const state = await readStateOrNull(deps.storage, run.id);
   if (state !== null && findOpenContextRun(state.nodeRuns) !== undefined) {
     return waiting("agent is clearing its context");
   }

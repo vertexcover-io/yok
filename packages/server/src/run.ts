@@ -9,9 +9,12 @@ import {
   compilePlan,
   compileRunWorkflow,
   type DoctorRow,
+  hasTriggerWaitAhead,
+  listRunPullRequests,
   locateWorkflow,
   orchestrateArgv,
   pickNotifier,
+  type ResumeReport,
   reopenCancelledRun,
   resolveWorkflowInputs,
   retryFailedSteps,
@@ -27,6 +30,7 @@ import {
   type IAgentProvider,
   type IGit,
   type ILogger,
+  type IPullRequests,
   type IStorage,
   type ITerminalHost,
   type JsonObject,
@@ -47,16 +51,20 @@ import {
   type SavedPolicies,
   type SessionRef,
   SessionStartCalledEvent,
+  type State,
   type SystemPrompt,
   sessionEnv,
   tierLaunch,
   type WorkflowRun,
 } from "@yok/sdk";
 import {
+  appendRunEventIf,
   devPluginDir,
+  findTriggerWait,
   foldModelSwitch,
   type ISessionStore,
   isRunLive,
+  loadRunGitHubEnv,
   type RunDraft,
   resolvePolicies,
   resolveTiers,
@@ -97,7 +105,11 @@ export type RunDeps = Readonly<{
   checkCheckout: CheckCheckout;
 }>;
 
-export type GitDeps = Readonly<{ git: IGit }>;
+export type GitDeps = Readonly<{
+  git: IGit;
+  // env is laid over the server's own env for the gh commands this host runs
+  gitHost: (cwd: string, env?: Record<string, string>) => Promise<Result<IPullRequests>>;
+}>;
 
 // The run routes read session logs; the trigger and chat code that share RunDeps never do.
 export type SessionDeps = Readonly<{ sessions: ISessionStore }>;
@@ -179,18 +191,20 @@ const threadEnv = (
         ...(thread.user === undefined ? {} : { SLACK_MEMBER_ID: thread.user }),
       };
 
-type LaunchReply = Readonly<{
-  run: WorkflowRun;
-  attach: readonly string[];
-  view: string;
-  // the doctor rows that warned; the run started anyway
-  warnings: readonly DoctorRow[];
-  // set only for a start from a chat thread: whether the run's updates reply in it
-  threaded?: boolean;
-}>;
+type RelaunchReply = Readonly<{ run: WorkflowRun; attach: readonly string[]; view: string }>;
+
+type LaunchReply = RelaunchReply &
+  Readonly<{
+    // the doctor rows that warned; the run started anyway
+    warnings: readonly DoctorRow[];
+    // set when no run was started: this one already has the pull request and takes the work next
+    existing?: true;
+    // set only for a start from a chat thread: whether the run's updates reply in it
+    threaded?: boolean;
+  }>;
 export type LaunchError = Readonly<{
-  status: 400 | 409 | 422 | 502;
-  code: "bad-request" | "conflict" | "not-found" | "agent-failed" | "git-failed";
+  status: 400 | 403 | 404 | 409 | 422 | 502;
+  code: "bad-request" | "forbidden" | "not-found" | "conflict" | "agent-failed" | "git-failed";
   message: string;
   details?: JsonValue;
 }>;
@@ -380,6 +394,135 @@ export const compileWorkflow = async (
   return compiled.ok ? { ok: true, value: { plan: compiled.value, workflowPath } } : compiled;
 };
 
+const isWaitAhead = async (run: RunRef, state: State, storage: IStorage): Promise<boolean> => {
+  const config = await loadRunConfig(run, storage);
+  // on another git host the wait ends at once
+  if (!config.ok || config.value.config.gitHost !== "github") return false;
+  const plan = await compileRunWorkflow(run, config.value).catch(() => null);
+  return plan !== null && hasTriggerWaitAhead(plan, state);
+};
+
+// A resume marks a stopped run running before its pane exists, so for that moment the pane
+// cannot tell a delete, a stop or another resume to keep out; holding the run's lock does.
+const lockedRuns = new Set<string>();
+
+// A run held by the lock may be on its way to a new session, with its wait over and no pane yet.
+const isTakenCareOf = async (
+  run: WorkflowRun,
+  state: State,
+  deps: Pick<RunDeps, "host">,
+): Promise<boolean> =>
+  findTriggerWait(state) !== undefined || lockedRuns.has(run.id) || isAgentAlive(run, deps.host);
+
+const takesWorkOn = async (
+  run: WorkflowRun,
+  url: string,
+  deps: Pick<RunDeps, "storage" | "host">,
+): Promise<boolean> => {
+  const state = await readStateOrNull(deps.storage, run.id);
+  if (run.name === null || state === null || !isRunLive(state.status)) return false;
+  const own = listRunPullRequests(state).map((pr) => pr.toLowerCase());
+  if (!own.includes(url.toLowerCase())) return false;
+  if (!(await isTakenCareOf(run, state, deps))) return false;
+  return isWaitAhead({ ...run, name: run.name }, state, deps.storage);
+};
+
+// The live run that will still take work on this pull request, or undefined.
+export const findRunOnPullRequest = async (
+  deps: Pick<RunDeps, "storage" | "host">,
+  url: string,
+): Promise<WorkflowRun | undefined> => {
+  const runs = await deps.storage.runs.listRuns();
+  const takes = await Promise.all(runs.map((run) => takesWorkOn(run, url, deps)));
+  return runs.findLast((_run, index) => takes[index]);
+};
+
+// What PATTERN captures on the prompt's last such line: the GitHub Action adds its lines at the end.
+const readLastLine = (prompt: string, pattern: RegExp): string | undefined =>
+  [...prompt.matchAll(pattern)].at(-1)?.[1];
+
+const PLAIN_PULL_REQUEST_LINK = /^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+$/i;
+
+// The link of the pull request a pr-fix start names, in its `pr` input or on the prompt's
+// "Pull request: URL" line, as pr-triage reads them. A number, or a link under the pull request,
+// is looked up; undefined when there is none or the git host does not know it.
+const findNamedPullRequest = async (
+  { pr, prompt }: Readonly<{ pr: JsonValue | undefined; prompt: string }>,
+  cwd: string,
+  deps: GitDeps,
+): Promise<string | undefined> => {
+  const typed = typeof pr === "string" ? pr.trim() : "";
+  const named = typed || readLastLine(prompt, /^Pull request: (\S+)\s*$/gim);
+  if (named === undefined || PLAIN_PULL_REQUEST_LINK.test(named)) return named;
+  const host = await deps.gitHost(cwd);
+  const found = host.ok ? await host.value.view(named) : host;
+  return found.ok ? found.value.url : undefined;
+};
+
+// The live run works with its owner's GitHub login, so anyone else who gives it work must be able
+// to write to the repo themselves. With no yok user, a Slack member is one yok does not know, and
+// any other start comes from this machine or a schedule.
+const refuseWithoutWriteAccess = async (
+  run: WorkflowRun,
+  link: string,
+  { source, user: userId }: Pick<StartExtra, "source" | "user">,
+  deps: RunDeps & GitDeps,
+): Promise<Result<never, LaunchError> | undefined> => {
+  if (userId === undefined && source === "slack") {
+    const unknown = "this Slack account is not linked to a yok user";
+    return refused(403, "forbidden", `run ${run.name} already has ${link}, and ${unknown}`);
+  }
+  if (userId === undefined || userId === run.user) return undefined;
+  const asker = await deps.storage.users.find(userId);
+  const login = asker?.accounts.github?.login;
+  const refusal = `run ${run.name} already has ${link}, and ${asker?.name ?? "you"} cannot write to its repository`;
+  if (login === undefined) return refused(403, "forbidden", refusal);
+  const host = await deps.gitHost(
+    run.cwd,
+    await loadRunGitHubEnv(deps.storage, {}, run.id, deps.home),
+  );
+  const allowed = host.ok ? await host.value.hasPermission(link, login, "write") : host;
+  if (!allowed.ok) {
+    return refused(
+      502,
+      "git-failed",
+      `could not read ${login}'s access to ${link}: ${allowed.error}`,
+    );
+  }
+  return allowed.value ? undefined : refused(403, "forbidden", refusal);
+};
+
+// Gives a pr-fix start's work to the live run that has its pull request, so two runs never push to
+// one. undefined when there is none, or it ended meanwhile: pr-fix then starts.
+const handToLiveRun = async (
+  { pr, prompt }: JsonObject,
+  asker: Pick<StartExtra, "source" | "user">,
+  cwd: string,
+  deps: RunDeps & GitDeps,
+): Promise<Result<LaunchReply, LaunchError> | undefined> => {
+  if (typeof prompt !== "string" || prompt === "") return undefined;
+  const link = await findNamedPullRequest({ pr, prompt }, cwd, deps);
+  if (link === undefined) return undefined;
+  const run = await findRunOnPullRequest(deps, link);
+  if (run === undefined || run.name === null) return undefined;
+  const refusal = await refuseWithoutWriteAccess(run, link, asker, deps);
+  if (refusal !== undefined) return refusal;
+  const url = readLastLine(prompt, /^Asked in (https?:\S+)\s*$/gim) ?? null;
+  const stored = await appendRunEventIf(
+    deps.storage,
+    { ...run, name: run.name },
+    {
+      type: "workflow.trigger.requested",
+      source: "workflow",
+      payload: { pr: link, prompt, url, ...(asker.user === undefined ? {} : { user: asker.user }) },
+    },
+    (state) => state !== null && isRunLive(state.status),
+  );
+  if (!stored.ok) return undefined;
+  const view = viewUrl(deps, run.id);
+  return { ok: true, value: { run, attach: [], view, warnings: [], existing: true } };
+};
+
 // The one start-up path: POST /runs, trigger firings and the Slack run command all start here.
 // A project yok cloned is pulled first, and every refusal comes before the run is registered.
 export const startProjectRun = async (
@@ -406,6 +549,13 @@ export const startProjectRun = async (
   if (!compiled.ok) return refused(400, "bad-request", compiled.error);
   const badSkip = checkSkips(compiled.value.plan, body.skip ?? []);
   if (badSkip !== undefined) return refused(400, "bad-request", badSkip);
+  if (compiled.value.plan.name === "pr-fix") {
+    const handed = await handToLiveRun(body.inputs, extra, cwd, deps);
+    if (handed?.ok) {
+      log.info({ runId: handed.value.run.id }, "work given to the run that has the pull request");
+    }
+    if (handed !== undefined) return handed;
+  }
   const { permissionMode, stillWanted, thread, source, user } = extra;
   return launchRun(
     {
@@ -440,6 +590,11 @@ export const startProjectRun = async (
   );
 };
 
+const refusalResponse = (
+  c: Context<{ Variables: Vars }>,
+  { status, code, message, details }: LaunchError,
+) => errorResponse(c, status, code, message, details);
+
 const startRun = async (
   c: Context<{ Variables: Vars }>,
   deps: RunDeps & GitDeps,
@@ -450,11 +605,8 @@ const startRun = async (
     source: "api",
     ...(user === undefined ? {} : { user }),
   });
-  if (!launched.ok) {
-    const { status, code, message, details } = launched.error;
-    return errorResponse(c, status, code, message, details);
-  }
-  return c.json(launched.value, 201);
+  if (!launched.ok) return refusalResponse(c, launched.error);
+  return c.json(launched.value, launched.value.existing ? 200 : 201);
 };
 
 // The doctor on request: the checkout's checks, plus the workflow's when one is named. The
@@ -477,21 +629,17 @@ const runProjectDoctor = async (
   return c.json({ report }, 200);
 };
 
-const conflict = (c: Context<{ Variables: Vars }>, message: string) =>
-  errorResponse(c, 409, "conflict", message);
+const conflict = (message: string): Result<never, LaunchError> => refused(409, "conflict", message);
 
-// A resume marks a stopped run running before its pane exists, so for that moment the pane
-// cannot tell a delete, a stop or another resume to keep out; holding the run's lock does.
-const lockedRuns = new Set<string>();
+const noSuchRun = (id: string): Result<never, LaunchError> =>
+  refused(404, "not-found", `no run with id ${id}`);
 
-const withRunLock = async <R>(
-  c: Context<{ Variables: Vars }>,
+export const withRunLock = async <T>(
   id: string,
-  work: () => Promise<R>,
-) => {
+  work: () => Promise<Result<T, LaunchError>>,
+): Promise<Result<T, LaunchError>> => {
   if (lockedRuns.has(id)) {
     return conflict(
-      c,
       `run ${id} is busy with another resume, retry, stop or delete; try again in a moment`,
     );
   }
@@ -560,10 +708,19 @@ const checkRelaunch = async (
   return env.ok ? env : refused(400, "bad-request", env.error);
 };
 
-// Brings back a run whose agent session is gone, finished or not: the last linked session
-// continues on the model the run was on, in a tmux session under the run's old name. A finished
-// run's resumed session stays open as a chat. The doctor runs after the guards; a retry then
-// reopens a failed run's failed steps, before the launch.
+// A relaunch launches with the owner's GitHub token, so only the owner may ask for one.
+const refuseOtherOwner = async (
+  deps: RunDeps,
+  id: string,
+  callerId: string | undefined,
+): Promise<Result<never, LaunchError> | undefined> => {
+  const run = await deps.storage.runs.findRun(id);
+  if (callerId === undefined || run?.user === undefined || run.user === callerId) return undefined;
+  const owner = (await deps.storage.users.find(run.user))?.name ?? "another person";
+  const message = `run ${run.name ?? id} belongs to ${owner}; only ${owner} can resume or retry it`;
+  return refused(403, "forbidden", message);
+};
+
 const relaunchRun = async (
   c: Context<{ Variables: Vars }>,
   deps: RunDeps,
@@ -572,39 +729,44 @@ const relaunchRun = async (
 ) => {
   const found = await findRunId(deps, body.run);
   if (!found.ok) return errorResponse(c, 404, "not-found", found.error);
-  return withRunLock(c, found.value, () => relaunchFoundRun(c, deps, found.value, retry));
+  const id = found.value;
+  const relaunched = await withRunLock(
+    id,
+    async () =>
+      (await refuseOtherOwner(deps, id, c.get("caller")?.userId)) ??
+      relaunchFoundRun(deps, c.get("log"), id, retry),
+  );
+  return relaunched.ok ? c.json(relaunched.value, 200) : refusalResponse(c, relaunched.error);
 };
 
-const relaunchFoundRun = async (
-  c: Context<{ Variables: Vars }>,
+// Brings back a run whose agent session is gone, finished or not: the last linked session
+// continues on the model the run was on, in a tmux session under the run's old name. A finished
+// run's resumed session stays open as a chat. The doctor runs after the guards; a retry then
+// reopens a failed run's failed steps, before the launch. The caller holds the run's lock and has
+// checked who asks.
+export const relaunchFoundRun = async (
   deps: RunDeps,
+  serverLog: ILogger,
   id: string,
   retry?: Readonly<{ answered: boolean }>,
-) => {
-  const log = c.get("log").child({ component: "runs", runId: id });
+): Promise<Result<RelaunchReply, LaunchError>> => {
+  const log = serverLog.child({ component: "runs", runId: id });
   const run = await deps.storage.runs.findRun(id);
-  if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
-  // A relaunch launches with the owner's GitHub token, so only the owner may ask for one.
-  const caller = c.get("caller");
-  if (caller !== undefined && run.user !== undefined && run.user !== caller.userId) {
-    const owner = (await deps.storage.users.find(run.user))?.name ?? "another person";
-    const message = `run ${run.name ?? id} belongs to ${owner}; only ${owner} can resume or retry it`;
-    return errorResponse(c, 403, "forbidden", message);
-  }
+  if (run === undefined) return noSuchRun(id);
   const linked = workflowSessions(run.sessions).at(-1);
   if (run.name === null || run.terminal === null || linked === undefined) {
-    return conflict(c, `run ${id} never started its agent session; start it again with yok run`);
+    return conflict(`run ${id} never started its agent session; start it again with yok run`);
   }
   const runDir = runDirOf(run.cwd, run.name);
   const state = await readStateOrNull(deps.storage, id);
-  if (state === null) return conflict(c, `run ${run.name} has no readable state`);
+  if (state === null) return conflict(`run ${run.name} has no readable state`);
   const stillAlive = `run ${run.name} still has its agent session; use yok attach ${run.name}`;
-  if (await isAgentAlive(run, deps.host)) return conflict(c, stillAlive);
+  if (await isAgentAlive(run, deps.host)) return conflict(stillAlive);
   const events = await deps.storage.runs.readEvents(id);
   const session = lastStartedSession(events) ?? linked;
   const agent = WorkflowAgentSchema.safeParse(session.agent);
   if (!agent.success) {
-    return conflict(c, `run ${run.name} ran on ${session.agent}, which yok cannot resume`);
+    return conflict(`run ${run.name} ran on ${session.agent}, which yok cannot resume`);
   }
 
   const { removed, held } = await clearDeadSwitchLocks(runDir, state, events);
@@ -612,7 +774,6 @@ const relaunchFoundRun = async (
   // A live helper would take the resumed session's SessionStart as its own switch's.
   if (held.length > 0) {
     return conflict(
-      c,
       `run ${run.name} is still switching its model or context; try again in a minute`,
     );
   }
@@ -628,12 +789,11 @@ const relaunchFoundRun = async (
     agent.data,
   );
   if (!checked.ok) {
-    const { status, code, message, details } = checked.error;
-    log.info({ err: message }, "run not relaunched: its checks failed");
-    return errorResponse(c, status, code, message, details);
+    log.info({ err: checked.error.message }, "run not relaunched: its checks failed");
+    return checked;
   }
   // The doctor takes seconds, in which another resume or retry of this run may have launched.
-  if (await isAgentAlive(run, deps.host)) return conflict(c, stillAlive);
+  if (await isAgentAlive(run, deps.host)) return conflict(stillAlive);
 
   if (retry !== undefined) {
     const reopened = await retryFailedSteps(
@@ -641,12 +801,12 @@ const relaunchFoundRun = async (
       { id, cwd: run.cwd, name: run.name },
       retry.answered,
     );
-    if (!reopened.ok) return conflict(c, reopened.error);
+    if (!reopened.ok) return conflict(reopened.error);
     forgetFinishedRun(runDir);
   }
   if (retry === undefined && state.status === "cancelled") {
     const reopened = await reopenCancelledRun(deps.storage, { id, cwd: run.cwd, name: run.name });
-    if (!reopened.ok) return conflict(c, reopened.error);
+    if (!reopened.ok) return conflict(reopened.error);
     forgetFinishedRun(runDir);
   }
 
@@ -684,7 +844,7 @@ const relaunchFoundRun = async (
       retry === undefined
         ? ""
         : `; its failed steps are reopened, so yok resume ${run.name} starts it`;
-    return errorResponse(c, 502, "agent-failed", `${String(launched.error)}${reopened}`);
+    return refused(502, "agent-failed", `${String(launched.error)}${reopened}`);
   }
   log.info(
     {
@@ -697,10 +857,10 @@ const relaunchFoundRun = async (
   );
   // Comments posted while the session was down; delivery waits until the agent is ready for them.
   void scheduleDelivery(id, { ...deps, log });
-  return c.json(
-    { run, attach: [...launched.value.terminal.attachCommand()], view: viewUrl(deps, id) },
-    200,
-  );
+  return {
+    ok: true,
+    value: { run, attach: [...launched.value.terminal.attachCommand()], view: viewUrl(deps, id) },
+  };
 };
 
 const RUNS_SHOWN = 20;
@@ -724,48 +884,51 @@ const listRuns = async (c: Context<{ Variables: Vars }>, deps: RunDeps, query: R
 
 // yok rm: a run still going keeps everything, so its agent never loses its folder mid-step.
 const removeRun = async (
-  c: Context<{ Variables: Vars }>,
   deps: RunDeps & SessionDeps,
+  log: ILogger,
   id: string,
-) => {
+): Promise<Result<Readonly<{ removed: string }>, LaunchError>> => {
   const run = await deps.storage.runs.findRun(id);
-  if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
+  if (run === undefined) return noSuchRun(id);
   if (await holdsCheckout(deps.storage, run, deps.host)) {
     const named = run.name ?? id;
-    return conflict(c, `run ${named} is still going; stop it first with yok stop ${named}`);
+    return conflict(`run ${named} is still going; stop it first with yok stop ${named}`);
   }
   await deleteRun(deps.storage, run, deps.host, deps.sessions);
-  c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run removed");
-  return c.json({ removed: id }, 200);
+  log.child({ component: "runs", runId: id }).info({ name: run.name }, "run removed");
+  return { ok: true, value: { removed: id } };
 };
 
 // yok stop: the pane goes first, so the agent writes nothing once the run is cancelled.
-const stopRun = async (c: Context<{ Variables: Vars }>, deps: RunDeps, id: string) => {
+const stopRun = async (
+  deps: RunDeps,
+  log: ILogger,
+  id: string,
+): Promise<Result<Readonly<{ stopped: string }> & ResumeReport, LaunchError>> => {
   const run = await deps.storage.runs.findRun(id);
-  if (run === undefined) return errorResponse(c, 404, "not-found", `no run with id ${id}`);
+  if (run === undefined) return noSuchRun(id);
   if (run.terminal === null) {
     const named = run.name ?? id;
     return conflict(
-      c,
       `run ${named} has not started its agent session yet; nothing to stop, delete it with yok rm ${named}`,
     );
   }
   // A run with no name never reached yok orchestrate init, so it has no state.
   const state = run.name === null ? null : await readStateOrNull(deps.storage, id);
   if (state !== null && !isRunLive(state.status)) {
-    return conflict(c, `run ${run.name} is ${state.status}; only a run still going can be stopped`);
+    return conflict(`run ${run.name} is ${state.status}; only a run still going can be stopped`);
   }
   const pane = deps.host.find(run.terminal);
   if (await pane.isAlive()) await pane.kill();
   // Nothing to cancel without a state: the pane is ended, so the run can now be deleted.
   if (state === null || run.name === null) {
-    c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
-    return c.json({ stopped: id, interrupted: [] }, 200);
+    log.child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
+    return { ok: true, value: { stopped: id, interrupted: [] } };
   }
   const stopped = await cancelRun(deps.storage, { id, cwd: run.cwd, name: run.name });
-  if (!stopped.ok) return conflict(c, stopped.error);
-  c.get("log").child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
-  return c.json({ stopped: id, interrupted: stopped.value.interrupted }, 200);
+  if (!stopped.ok) return conflict(stopped.error);
+  log.child({ component: "runs", runId: id }).info({ name: run.name }, "run stopped");
+  return { ok: true, value: { stopped: id, interrupted: stopped.value.interrupted } };
 };
 
 // Mounted at /runs by app.ts. Chained, so each route's input and output types reach ApiType.
@@ -814,12 +977,16 @@ export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps) =>
       }
       return c.json(detail, 200);
     })
-    .post("/:id/stop", (c) =>
-      withRunLock(c, c.req.param("id"), () => stopRun(c, deps, c.req.param("id"))),
-    )
-    .delete("/:id", (c) =>
-      withRunLock(c, c.req.param("id"), () => removeRun(c, deps, c.req.param("id"))),
-    );
+    .post("/:id/stop", async (c) => {
+      const id = c.req.param("id");
+      const stopped = await withRunLock(id, () => stopRun(deps, c.get("log"), id));
+      return stopped.ok ? c.json(stopped.value, 200) : refusalResponse(c, stopped.error);
+    })
+    .delete("/:id", async (c) => {
+      const id = c.req.param("id");
+      const removed = await withRunLock(id, () => removeRun(deps, c.get("log"), id));
+      return removed.ok ? c.json(removed.value, 200) : refusalResponse(c, removed.error);
+    });
 
 // Mounted at /doctor by app.ts.
 export const doctorRoutes = (deps: RunDeps) =>

@@ -55,6 +55,29 @@ test("SC5001: 2 of 3 runs on a terminal print 'Showing 2 of 3 runs', a PROJECT c
   expect(lines.at(-1)).toBe(HINT);
 });
 
+test("SC9006: a run waiting for its merge says so under STATUS, and a run blocked on a person says blocked", () => {
+  const since = "2026-10-29T10:05:00.000Z";
+  const waiting = {
+    ...run("r-2", "demo"),
+    status: "blocked" as const,
+    blocker: {
+      reason: "trigger" as const,
+      since,
+      details: { trigger: "pull-request" as const, nodeRunId: "nr-1" },
+    },
+  };
+  const asking = {
+    ...run("r-1", "demo"),
+    status: "blocked" as const,
+    blocker: { reason: "stuck" as const, since, details: { message: null } },
+  };
+
+  const lines = renderRuns({ runs: [waiting, asking], total: 2 }, NO_FLAGS, false).split("\n");
+
+  expect(lines[1]?.split(/\s{2,}/)[4]).toBe("Waiting for merge");
+  expect(lines[2]?.split(/\s{2,}/)[4]).toBe("blocked");
+});
+
 test("SC5002: 3 of 3 runs with --project demo print '3 demo runs' and no hint", () => {
   const runs = [run("r-3", "demo"), run("r-2", "demo"), run("r-1", "demo")];
 

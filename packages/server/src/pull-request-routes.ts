@@ -9,7 +9,6 @@ import type {
   PRComment,
   PRDiscussion,
   PullRequest,
-  Result,
 } from "@yok/sdk";
 import { emitRunEvent, MergeMethodSchema, NewThreadSchema, pullRequestRepo } from "@yok/sdk";
 import {
@@ -23,6 +22,7 @@ import { type Context, Hono } from "hono";
 import * as z from "zod";
 import type { Vars } from "./api.ts";
 import { readStateOrNull } from "./delivery.ts";
+import type { GitDeps } from "./run.ts";
 import {
   findPullRequestRow,
   gitFolder,
@@ -34,9 +34,8 @@ import {
 } from "./viewer.ts";
 
 export type PullRequestDeps = ViewerDeps &
+  Pick<GitDeps, "gitHost"> &
   Readonly<{
-    // env is laid over the server's own env for the gh commands this host runs
-    gitHost: (cwd: string, env?: Record<string, string>) => Promise<Result<IPullRequests>>;
     // runs git in a repository's folder
     gitExec: Exec;
     // SERVER_DOMAIN was set when the server started: posts go out only as the signed-in person

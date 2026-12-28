@@ -12,7 +12,14 @@ import {
   type TriggerDraft,
 } from "@yok/sdk/internal";
 import { createApi } from "./app.ts";
-import { fakeHost, fakePane, fakeProvider, seedState } from "./fake-host.ts";
+import {
+  fakeHost,
+  fakePane,
+  fakeProvider,
+  fakePullRequests,
+  MERGE_WAIT,
+  seedState,
+} from "./fake-host.ts";
 import { checkCheckoutWith } from "./server.ts";
 import {
   dueSlot,
@@ -186,6 +193,7 @@ const setup = async (workflow?: string) => {
     home,
     publicOrigin: "http://localhost:1",
     git: createGit(),
+    gitHost: async () => ({ ok: true, value: fakePullRequests([]) }),
     // the fake host and provider bring no runtime checks of their own
     checkCheckout: (input) => checkCheckoutWith([], input),
     log: noopLogger,
@@ -425,6 +433,29 @@ describe("tick", () => {
       const last = (await store.readFires(trigger.id, 20)).at(-1);
       expect(last?.status).toBe(outcome);
       if (outcome === "skipped") expect(last?.reason).toBe("previous run still running");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "SC9006: a trigger whose last run waits on its pull request with no session fires its next slot",
+    async () => {
+      const { cwd, store, storage, launches, deps, trigger } = await setup();
+      await tick(deps("2026-10-23T09:00:10.000Z"));
+      const [fired] = await store.readFires(trigger.id, 20);
+      const name = "digest-20261023-090000";
+      const state = {
+        ...seedState(join(cwd, ".yok", name), {}),
+        status: "blocked" as const,
+        blockers: [MERGE_WAIT],
+      };
+      const named = await storage.runs.initRun(fired?.runId ?? "", name, state);
+      if (!named.ok) throw new Error(named.error);
+
+      await tick(deps("2026-10-24T09:00:10.000Z", false));
+
+      expect(launches).toHaveLength(2);
+      expect((await store.readFires(trigger.id, 20)).at(-1)?.status).toBe("started");
     },
     TIMEOUT_MS,
   );

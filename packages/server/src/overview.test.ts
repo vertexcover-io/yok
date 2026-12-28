@@ -6,7 +6,9 @@ import { readWorkflowFile, type Workflow, WorkflowSchema } from "@yok/core";
 import type { Blocker, NodeRun, SavedPolicies, State, WorkflowRun } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import { memoryStorage } from "@yok/sdk/internal";
+import { MERGE_WAIT } from "./fake-host.ts";
 import { listSteps, ownerMatches, readRunFiles, summarizeRun } from "./overview.ts";
+import { describeRunStatus } from "./page-shared.ts";
 
 const runRecord = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
   id: "r-1",
@@ -502,6 +504,14 @@ describe("summarizeRun with a dead terminal", () => {
       });
     },
   );
+
+  test("SC9006: a run waiting on its pull request with no session reads blocked, labelled Waiting for merge, not gone", () => {
+    const state = stateOf({ status: "blocked", blockers: [MERGE_WAIT] });
+    const files = { state, workflow: null, hasRunDir: true };
+    const summary = summarizeRun(runRecord(), files, false, {});
+    expect(summary).toMatchObject({ status: "blocked", blocker: MERGE_WAIT });
+    expect(describeRunStatus(summary)).toBe("Waiting for merge");
+  });
 });
 
 describe("summarizeRun policies", () => {

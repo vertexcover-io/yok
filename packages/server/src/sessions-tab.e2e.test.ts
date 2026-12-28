@@ -12,7 +12,7 @@ import {
 } from "@yok/sdk/internal";
 import { Hono } from "hono";
 import { createApi } from "./app.ts";
-import { claudeOver, fakeHost, seedRun, seedState } from "./fake-host.ts";
+import { claudeOver, fakeHost, fakePullRequests, seedRun, seedState } from "./fake-host.ts";
 import {
   DESIGN,
   evaluate,
@@ -169,6 +169,7 @@ describe("sessions tab in a browser", () => {
       stopping: new AbortController().signal,
       now: () => new Date(),
       git: createGit(),
+      gitHost: async () => ({ ok: true, value: fakePullRequests([]) }),
       checkCheckout: async () => {
         throw new Error("unused");
       },

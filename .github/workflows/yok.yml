@@ -10,6 +10,8 @@
 #                             repo, and copy it at once: the server shows it only that once.
 #                             A CI job has no browser, so it holds the token and calls the server's
 #                             API directly. Revoke it in /settings to cut the job off.
+#                             Its owner needs write access to the repo: without it, a run that
+#                             someone else started refuses the work a /yok comment gives it.
 #
 # Comment `/yok WHAT TO DO` on a pull request to run pr-fix on it, or
 # `/yok --workflow NAME WHAT TO DO` for any workflow that takes a prompt. The prompt ends with a
@@ -19,9 +21,11 @@
 # run for its summary and one for each of its line comments that starts with /yok, so put /yok in
 # the summary or on the lines, not both. /yok matches in any case, and a prompt wrapped whole in
 # quotes, such as /yok "fix CI", loses the quotes.
+# When a run already has the pull request and still stays on it until its merge, a pr-fix request
+# starts no second run: that run takes the work in its next round, and the reply says so.
 # Only people with write access to the repo start runs: the job asks GitHub for the commenter's
 # permission, because the event labels a member whose org membership is private CONTRIBUTOR.
-# Once the run starts, the job replies where /yok was typed with a link to the run's page, as
+# The job then replies where /yok was typed with a link to the run's page, as
 # github-actions[bot]; the run itself pushes and replies with the yok server's own GitHub login.
 name: yok
 
@@ -66,7 +70,7 @@ jobs:
             *) echo "Ignored: $COMMENTER has $permission access to $REPO and cannot start yok runs."; exit 0 ;;
           esac
           # /yok in any case: GitHub's startsWith in the job's if: ignores case too.
-          if [[ ! "${BODY,,}" =~ ^/yok([[:space:]]|$) ]]; then
+          if [[ ! "$BODY" =~ ^/[yY][oO][kK]([[:space:]]|$) ]]; then
             echo "Ignored: the comment does not start with /yok."
             exit 0
           fi
@@ -117,18 +121,23 @@ jobs:
           reply=$(mktemp)
           status=$(curl -sS -o "$reply" -w '%{http_code}' -H "Authorization: Bearer $YOK_TOKEN" \
             -H 'Content-Type: application/json' --data "$body" "${YOK_SERVER_URL%/}/api/runs")
-          if [ "$status" = 201 ]; then
+          # 201 is a new run; 200 is the run that already has the pull request, given this too.
+          if [ "$status" = 201 ] || [ "$status" = 200 ]; then
             view=$(jq -r .view "$reply")
-            echo "Started: $view"
+            said="Started a yok run on this"
+            if [ "$status" = 200 ]; then
+              said="A yok run already has this pull request and will take this next"
+            fi
+            echo "$said: $view"
             # The [yok]: prefix is what pr-triage reads to leave yok's own replies out of the work.
-            note=$(printf '[yok]: Started a yok run on this: %s' "$view")
+            note="[yok]: $said: $view"
             if [[ "${LINK:-}" =~ \#discussion_r([0-9]+)$ ]]; then
               gh api "repos/$REPO/pulls/${PR_URL##*/}/comments/${BASH_REMATCH[1]}/replies" \
                 -f body="$note" --silent ||
-                echo "::warning::The run started, but its link could not be posted in the thread."
+                echo "::warning::yok took this on, but the run's link could not be posted in the thread."
             else
               gh pr comment "$PR_URL" --body "$note" ||
-                echo "::warning::The run started, but its link could not be posted on the pull request."
+                echo "::warning::yok took this on, but the run's link could not be posted on the pull request."
             fi
             exit 0
           fi

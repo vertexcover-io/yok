@@ -137,7 +137,7 @@ main { flex: 1; width: 100%; max-width: 1040px; margin: 0 auto; padding: 16px 16
 <footer class="foot">yok v{{VERSION}}</footer>
 
 <script type="module">
-import { checkSignedIn, deleteQuestion, deleteRunRequest, formatDuration, RUN_STATUS_WORDS, readErrorMessage, STOPPABLE_STATUSES, stopQuestion, stopRunRequest } from "/assets/shared.js";
+import { checkSignedIn, deleteQuestion, deleteRunRequest, describeRunStatus, formatDuration, readErrorMessage, STOPPABLE_STATUSES, stopQuestion, stopRunRequest } from "/assets/shared.js";
 
 // section: "active" runs are cards at the top, "recent" ones are one-line rows below.
 // tab: the status tab that counts the run. An unknown status falls back to UNKNOWN.
@@ -165,7 +165,7 @@ new ResizeObserver(() => {
   document.documentElement.style.setProperty("--foot-h", `${Math.ceil(bars.foot.getBoundingClientRect().height)}px`);
 }).observe(bars.top);
 
-const statusOf = (run) => ({ ...(STATUS[run.status] ?? UNKNOWN), label: RUN_STATUS_WORDS[run.status] ?? run.status });
+const statusOf = (run) => ({ ...(STATUS[run.status] ?? UNKNOWN), label: describeRunStatus(run) });
 
 // Active counts every run in the active section, so a blocked run shows under Active and Needs you.
 const inTab = (run, tab) => {
@@ -300,6 +300,7 @@ const describeBlocker = ({ reason, details }) => {
     case "stuck": return details.message ?? "stopped making progress";
     case "agent-error": return details.message ?? details.error;
     case "approval": return `approve ${details.file.replace(/^artifacts\//, "")}`;
+    case "trigger": return "merge its pull request";
     default: return reason;
   }
 };
