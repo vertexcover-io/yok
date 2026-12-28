@@ -750,7 +750,7 @@ button.folder:hover { color: var(--fg); }
       <button class="tab" type="button" id="tabTerminal" hidden>Terminal</button>
       <button class="tab" type="button" id="tabArtifacts">Artifacts<small id="fileCount"></small></button>
       <button class="tab" type="button" id="tabSessions">Sessions<small id="sessionCount"></small></button>
-      <button class="tab" type="button" id="tabPr" hidden>Code and PR<small id="prCount"></small></button>
+      <button class="tab" type="button" id="tabPr" hidden>Code</button>
       <button class="tab agent-link" type="button" id="agentLink">Agent</button>
       <button class="tab" type="button" id="widePanelBtn" aria-controls="agentPanel" aria-pressed="false">Expand agent</button>
       <button class="tab" type="button" id="panelBtn" aria-controls="agentPanel" aria-expanded="true">Hide agent</button>
@@ -831,7 +831,7 @@ button.folder:hover { color: var(--fg); }
         </div>
       </section>
 
-      <section class="pr-pane" id="prPane" aria-label="Code and PR" hidden></section>
+      <section class="pr-pane" id="prPane" aria-label="Code" hidden></section>
     </div>
 
     <hr class="threads-grip" id="threadsGrip" aria-orientation="vertical" aria-label="Resize the agent panel" title="Drag to resize · double-click to reset">
@@ -906,7 +906,7 @@ let sendError = "";
 let blockKeys = new Set();
 // the comments panel's open tab: "team" lists team comments, "agent" agent comments
 let threadsTab = "agent";
-// the Code and PR tab's bundle once it has loaded; it gets the run's comments, its pull requests and
+// the Code tab's bundle once it has loaded; it gets the run's comments, its pull requests and
 // the refusal
 let prModule = null;
 // the comment card module (/assets/comment-card.js) once it has loaded; the panel waits for it
@@ -2964,7 +2964,7 @@ async function readPullStates() {
 setInterval(() => {
   if (document.visibilityState === "visible") void readPullStates();
 }, PULLS_EVERY_MS);
-// the Code and PR tab says so after a merge
+// the Code tab says so after a merge
 document.addEventListener("yok:merged", () => void readPullStates());
 
 // What the run is, for the first tab. Cost comes from the sessions, which Codex records none for.
@@ -3050,7 +3050,6 @@ function renderAbout() {
   $("#runPrompt").textContent = `“${run.prompt}”`;
   syncPromptButton();
   renderFacts();
-  $("#prCount").textContent = run.pullRequests.length === 0 ? "" : String(run.pullRequests.length);
 }
 
 function applySummary(body) {

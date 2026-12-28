@@ -122,7 +122,7 @@ const RUN_TABS = {
   Terminal: ["#tabTerminal", "#terminalPane"],
   Artifacts: ["#tabArtifacts", "#artifactsPane"],
   Sessions: ["#tabSessions", "#sessionsPane"],
-  "Code and PR": ["#tabPr", "#prPane"],
+  Code: ["#tabPr", "#prPane"],
 } as const;
 export type RunTab = keyof typeof RUN_TABS;
 

@@ -48,7 +48,7 @@ A comment moves to **Outdated** when its words leave the file, or when the first
 
 ## Comment on code
 
-Open **Code and PR** and pick a line of code, or press **Comment on file**. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.
+Open **Code** and pick a line of code, or press **Comment on file**. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.
 
 Every comment on the pull request in GitHub shows on the panel's **Team** side. The code holds only a small mark with the writer's name. Press it to open the comment in the panel, or press **Go to line** in the panel to find it in the code.
 

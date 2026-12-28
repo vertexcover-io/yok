@@ -713,7 +713,7 @@ describe("a run's page", () => {
       for (const tab of [
         "Artifacts",
         "Sessions",
-        "Code and PR",
+        "Code",
         "Terminal",
         "Steps",
         "Overview",
@@ -1139,7 +1139,7 @@ describe("a run's page", () => {
       github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
       await openPullRequest(app, run, ["checkout-api", API_URL]);
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.mergeButton().waitFor();
       const merge = await heights(".pr-merge button:visible");
       expect(merge.length).toBeGreaterThan(1);
@@ -1260,7 +1260,7 @@ describe("a run's page", () => {
   };
 
   test(
-    "while the pull request list cannot be read, the Code and PR tab says why, and never that there is no pull request",
+    "while the pull request list cannot be read, the Code tab says why, and never that there is no pull request",
     async () => {
       const app = await start();
       const { run, api } = await addTwoRepoRun(app);
@@ -1268,7 +1268,7 @@ describe("a run's page", () => {
       const why = "gh: not logged in";
       await page.route("**/pull-requests", (route) => route.fulfill({ status: 502, body: why }));
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.self().getByText(why).waitFor();
       // the changes are read again every 3 seconds, which redraws the strip
       await page.waitForResponse("**/changes");
@@ -1286,7 +1286,7 @@ describe("a run's page", () => {
       writeTree(api.path, { "src/a.ts": "export const a = 2;\n" });
       writeTree(web.path, { "src/a.ts": "export const a = 3;\n" });
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.show("checkout-web");
       await codeTab.line("src/a.ts", "a = 3").waitFor();
 
@@ -1316,7 +1316,7 @@ describe("a run's page", () => {
         "src/e.ts": numbered("e", 60),
       });
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.line("src/a.ts", "a39 = 39").waitFor();
       await codeTab.openFile("src/d.ts");
       const below = await codeTab.firstLineBelowTop("src/d.ts");
@@ -1336,7 +1336,7 @@ describe("a run's page", () => {
         "src/b.ts": `${LONG.join("\n")}\n`,
       });
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.line("src/a.ts", "line120 = 120").waitFor();
       await codeTab.pressFile("src/a.ts");
       await codeTab.wheel(600);
@@ -1371,7 +1371,7 @@ describe("a run's page", () => {
       rmSync(web.path, { recursive: true });
 
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.card("gift-cards").filter({ hasText: "on Bitbucket" }).waitFor();
       expect(await codeTab.cards()).toEqual(["gift-cards#7", "web"]);
       const link = codeTab.self().getByRole("link", { name: "Open pull request #7" });
@@ -1393,7 +1393,7 @@ describe("a run's page", () => {
       const { run, api, web } = await addTwoRepoRun(app);
 
       await runPage.open(app.origin, run.id);
-      await runPage.openTab("Code and PR");
+      await runPage.openTab("Code");
       await codeTab.self().getByText("No changes yet", { exact: true }).waitFor();
 
       writeTree(api.path, {

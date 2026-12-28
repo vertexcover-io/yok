@@ -423,7 +423,7 @@ const drawScreen = (columns: number): string => {
 const pullUrl = (repo: string, number: number): string =>
   `https://github.com/shop/${repo}/pull/${number}`;
 
-// An event with the run's state, which is what records its pull requests for the Code and PR tab.
+// An event with the run's state, which is what records its pull requests for the Code tab.
 const recordPulls = async (app: TestApp, run: WorkflowRun): Promise<void> => {
   const state = await app.storage.runs.readState(run.id);
   if (state === null) throw new Error(`run ${run.id} has no state`);
@@ -1182,7 +1182,7 @@ describe.each([
 
   const openTotals = async (): Promise<void> => {
     await runPage.open(app.origin, "r-gift-card-balance");
-    await runPage.openTab("Code and PR");
+    await runPage.openTab("Code");
     await codeTab.card("checkout-web").filter({ hasText: "2 running" }).waitFor();
     await codeTab.openCode();
     // a phone has no pane that shows the picked file alone, so the others are folded

@@ -854,7 +854,7 @@ describe("PR tab in a browser", () => {
       ],
       reviews: [],
     };
-    // on every tab, before Code and PR is opened, which a press on its row does
+    // on every tab, before Code is opened, which a press on its row does
     await page.goto(`${origin}/runs/threads`);
     await openTeam();
     expect(await page.locator("#askBox").isVisible()).toBe(false);

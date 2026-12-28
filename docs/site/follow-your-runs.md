@@ -64,13 +64,13 @@ Below that are its tabs:
 | **Terminal** | the agent's own screen, while its session is open |
 | **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md) |
 | **Sessions** | everything the agent said and did, each agent in a colour of its own, and what each session cost. A subagent's report stands where it came back. Tick **Tool calls and system lines** to see those too, or search for a word in all of it. **Shorten all** leaves the first lines of each message. |
-| **Code and PR** | the code. [See below](#watch-the-code). |
+| **Code** | the code. [See below](#watch-the-code). |
 
 The agent's panel stands beside every tab: your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). Press **Expand agent** to read a long answer, or **Hide agent** for more room; the page remembers both.
 
 ### Watch the code
 
-**Code and PR** shows every change in the run's own copy of your code, while the agent makes it, one repository at a time. You can only read it here. To ask for something else, [tell the agent](./ask-for-changes.md#while-it-is-building).
+**Code** shows every change in the run's own copy of your code, while the agent makes it, one repository at a time. You can only read it here. To ask for something else, [tell the agent](./ask-for-changes.md#while-it-is-building).
 
 Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, checks and comments, and a button to merge it. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request.
 
