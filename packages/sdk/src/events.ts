@@ -527,11 +527,13 @@ const CodeLinesAnchorSchema = z.strictObject({
   snippet: z.string(),
 });
 const CodeFileAnchorSchema = CodeLinesAnchorSchema.pick({ repo: true, path: true, commit: true });
-export const CommentAnchorSchema = z.union([
-  AnchorSchema,
-  CodeLinesAnchorSchema,
-  CodeFileAnchorSchema,
-]);
+// What a person can point at. A question on a whole repository has no anchor in its draft.
+const DraftAnchorSchema = z.union([AnchorSchema, CodeLinesAnchorSchema, CodeFileAnchorSchema]);
+// A whole repository, with the branch the run worked on when the question was asked.
+const RepoAnchorSchema = CodeLinesAnchorSchema.pick({ repo: true }).extend({
+  branch: NonEmptyStringSchema,
+});
+export const CommentAnchorSchema = z.union([...DraftAnchorSchema.options, RepoAnchorSchema]);
 
 export const CommentStatusSchema = z.enum(["sent", "delivered", "answered", "changed", "declined"]);
 export const AgentStatusSchema = CommentStatusSchema.extract(["answered", "changed", "declined"]);
@@ -544,11 +546,11 @@ export const CommentFieldsSchema = z.strictObject({
   anchor: AnchorSchema.optional(),
 });
 
-// Where a comment is written: an artifact by its path under artifacts/, a pull request by its
-// repository's key in workspace.repositories, or the whole run.
+// Where a comment is written: an artifact by its path under artifacts/, a repository by its key in
+// workspace.repositories, whether or not it has a pull request yet, or the whole run.
 export const CommentPlaceSchema = z.union([
   z.strictObject({ artifact: NonEmptyStringSchema }),
-  z.strictObject({ pullRequest: NonEmptyStringSchema }),
+  z.strictObject({ repo: NonEmptyStringSchema }),
   z.strictObject({ run: z.literal(true) }),
 ]);
 export type CommentPlace = z.infer<typeof CommentPlaceSchema>;
@@ -559,7 +561,7 @@ export const CommentDraftSchema = z
     audience: z.enum(["agent", "team"]),
     kind: CommentFieldsSchema.shape.kind,
     text: z.string(),
-    anchor: CommentAnchorSchema.optional(),
+    anchor: DraftAnchorSchema.optional(),
   })
   .refine(
     (c) => c.kind === "global" || c.kind === "approve" || c.anchor !== undefined,
@@ -573,8 +575,11 @@ export const CommentDraftSchema = z
   )
   .refine((c) => c.kind !== "approve" || "artifact" in c.place, "an approval is on an artifact")
   .refine(
-    (c) => !("pullRequest" in c.place) || c.anchor === undefined || "repo" in c.anchor,
-    "a comment on part of a pull request names its code",
+    (c) =>
+      !("repo" in c.place) ||
+      c.anchor === undefined ||
+      ("repo" in c.anchor && c.anchor.repo === c.place.repo),
+    "a comment on part of a repository names its code",
   );
 export type CommentDraft = z.infer<typeof CommentDraftSchema>;
 

@@ -21,7 +21,7 @@ export type CodeNow = Readonly<{
 // is not on code.
 export type PlacedComment = Comment & Readonly<{ outdated: boolean; now: CodeNow | null }>;
 
-type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { repo: string }>;
+type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { path: string }>;
 type Lines = Readonly<{ path: string; startLine: number; endLine: number }>;
 type Hunk = Readonly<{ start: number; removed: number; added: number }>;
 // each changed file by its old name; path is null once the file is deleted
@@ -235,24 +235,25 @@ export type PlaceDeps = Readonly<{
 }>;
 
 // Says of each of the run's comments whether what it is on is still there, and where its code is
-// now. A comment on the whole run or the whole pull request never goes outdated, nor an approval.
+// now. A comment on the whole run or a whole repository never goes outdated, nor an approval.
 export const placeComments = async (
   { storage, gitExec, readWords }: PlaceDeps,
   page: ReadyRun,
   comments: readonly Comment[],
 ): Promise<readonly PlacedComment[]> => {
-  const isOnCode = comments.some(({ anchor }) => anchor !== undefined && "repo" in anchor);
+  const isOnCode = comments.some(({ anchor }) => anchor !== undefined && "path" in anchor);
   const prs = isOnCode ? await listStoredPullRequests({ storage }, page) : [];
   return Promise.all(
     comments.map(async (comment): Promise<PlacedComment> => {
       const { anchor, file, kind, artifactId, createdAt } = comment;
-      if (anchor !== undefined && "repo" in anchor) {
+      if (anchor !== undefined && "path" in anchor) {
         const pr = prs.find(({ entry }) => entry.repo === anchor.repo);
         const now = await placeCode(gitExec, pr, anchor);
         return { ...comment, outdated: now === null, now };
       }
+      const isOnRepo = anchor !== undefined && "branch" in anchor;
       const isOnFile = artifactId !== null && file.startsWith("artifacts/") && kind !== "approve";
-      if (!isOnFile) return { ...comment, outdated: false, now: null };
+      if (isOnRepo || !isOnFile) return { ...comment, outdated: false, now: null };
       const words = await readWords(file);
       const isThere =
         words !== null && (anchor === undefined || holdsQuote(words, anchor, createdAt));

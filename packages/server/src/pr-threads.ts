@@ -18,7 +18,7 @@ import type { ThreadsBody } from "./pull-request-routes.ts";
 type ShownThread = ThreadsBody["threads"][number];
 type HostComment = ThreadsBody["comments"][number];
 type ShownReview = ThreadsBody["reviews"][number];
-type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { repo: string }>;
+type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { path: string }>;
 // An agent comment on the pull request's code: a question asked from the PR tab.
 export type AgentQuestion = ShownComment & Readonly<{ anchor: CodeAnchor }>;
 
@@ -123,7 +123,7 @@ export type PlacedQuestions = Readonly<{
 }>;
 
 const isAgentQuestion = (c: ShownComment): c is AgentQuestion =>
-  c.audience === "agent" && c.anchor !== undefined && "repo" in c.anchor;
+  c.audience === "agent" && c.anchor !== undefined && "path" in c.anchor;
 
 // Where a question's code stands in the diff on screen, or null once it is outdated. The server
 // tells it at the head stored last; a diff of the commit the question was asked on, still on screen
