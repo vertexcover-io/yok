@@ -1,7 +1,8 @@
 name: task
 description: >-
   The full pipeline for a change that needs decisions, touches more than one part, or must be
-  verified in the running app: baseline, design, plan, implement, review, qa, commit, PR.
+  verified in the running app: baseline, design, plan, implement, review, qa, commit, PR, then
+  stay on the PR until it is merged.
 inputs:
   prompt:
     type: string
@@ -187,6 +188,64 @@ nodes:
           workspace: "{{ inputs.workspace }}"
           task: "{{ inputs.task }}"
           qa: "{{ inputs.qa }}"
+
+      # The run stays on its pull request until it is merged or closed. The yok server ends each
+      # wait with what is new; a round fixes it, pushes once and waits again.
+      - id: merge-loop
+        type: loop
+        until: "{{ iteration.nodes.pr-update.output.state != 'open' }}"
+        maxIterations: 50
+        nodes:
+          - id: pr-update
+            type: wait
+            trigger: pull-request
+
+          - id: round
+            type: group
+            when: "{{ nodes.pr-update.output.state == 'open' }}"
+            input:
+              workspace: "{{ inputs.workspace }}"
+              items: "{{ nodes.pr-update.output.items }}"
+              round: "{{ iteration.index }}"
+            nodes:
+              - id: triage
+                type: agent
+                stage: pr-update-triage
+                input:
+                  items: "{{ inputs.items }}"
+                  round: "{{ inputs.round }}"
+                  workspace: "{{ inputs.workspace }}"
+
+              # Finishes at once when nothing conflicts.
+              - id: resolve-conflicts
+                type: agent
+                stage: resolve-merge-conflict
+                input:
+                  workspace: "{{ inputs.workspace }}"
+                  conflicts: "{{ nodes.triage.output.conflicts }}"
+
+              # Pushes the round's one commit, and the merge above it.
+              - id: fix
+                type: agent
+                stage: fix
+                mode: subagent
+                input:
+                  workspace: "{{ inputs.workspace }}"
+                  fixes: "{{ nodes.triage.output.fixes }}"
+                  source: pr
+                  round: "{{ inputs.round }}"
+
+              # tier deep, as the rest of the round, so the session does not restart inside it.
+              # allowFailure: a comment GitHub refuses never ends a run that waits for its merge.
+              - id: reply
+                type: agent
+                stage: pr-reply
+                tier: deep
+                allowFailure: true
+                input:
+                  workspace: "{{ inputs.workspace }}"
+                  answers: "{{ nodes.triage.output.answers }}"
+                  round: "{{ inputs.round }}"
 
   # Audits the run for yok defects. always: it runs after a failed node too; allowFailure:
   # its own failure never changes the run's status.

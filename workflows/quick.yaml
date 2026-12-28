@@ -1,7 +1,8 @@
 name: quick
 description: >-
   A short path for a small, well-understood change you could describe to a colleague in two
-  sentences: implement, review, commit, PR. No baseline, design, planning or qa.
+  sentences: implement, review, commit, PR, then stay on the PR until it is merged. No baseline,
+  design, planning or qa.
 inputs:
   prompt:
     type: string
@@ -74,3 +75,62 @@ nodes:
     input:
       workspace: "{{ nodes.create-workspace.output }}"
       task: "{{ nodes.ticket-fetcher.output.task }}"
+
+  # The run stays on its pull request until it is merged or closed. The yok server ends each
+  # wait with what is new; a round fixes it, pushes once and waits again.
+  - id: merge-loop
+    type: loop
+    until: "{{ iteration.nodes.pr-update.output.state != 'open' }}"
+    maxIterations: 50
+    input:
+      workspace: "{{ nodes.create-workspace.output }}"
+    nodes:
+      - id: pr-update
+        type: wait
+        trigger: pull-request
+
+      - id: round
+        type: group
+        when: "{{ nodes.pr-update.output.state == 'open' }}"
+        input:
+          workspace: "{{ inputs.workspace }}"
+          items: "{{ nodes.pr-update.output.items }}"
+          round: "{{ iteration.index }}"
+        nodes:
+          - id: triage
+            type: agent
+            stage: pr-update-triage
+            input:
+              items: "{{ inputs.items }}"
+              round: "{{ inputs.round }}"
+              workspace: "{{ inputs.workspace }}"
+
+          # Finishes at once when nothing conflicts.
+          - id: resolve-conflicts
+            type: agent
+            stage: resolve-merge-conflict
+            input:
+              workspace: "{{ inputs.workspace }}"
+              conflicts: "{{ nodes.triage.output.conflicts }}"
+
+          # Pushes the round's one commit, and the merge above it.
+          - id: fix
+            type: agent
+            stage: fix
+            input:
+              workspace: "{{ inputs.workspace }}"
+              fixes: "{{ nodes.triage.output.fixes }}"
+              source: pr
+              round: "{{ inputs.round }}"
+
+          # tier deep, as the rest of the round, so the session does not restart inside it.
+          # allowFailure: a comment GitHub refuses never ends a run that waits for its merge.
+          - id: reply
+            type: agent
+            stage: pr-reply
+            tier: deep
+            allowFailure: true
+            input:
+              workspace: "{{ inputs.workspace }}"
+              answers: "{{ nodes.triage.output.answers }}"
+              round: "{{ inputs.round }}"
