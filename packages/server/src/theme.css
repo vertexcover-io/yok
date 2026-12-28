@@ -3,14 +3,14 @@
 /* As specific as doc.css's own dark rule, so these win on the run page, which carries both. */
 :root:not([data-theme="light"]) {
   color-scheme: dark;
-  --bg: #131313;
-  --panel: #1b1b1b;
-  --panel-2: #262626;
-  --line: #3a3a3a;
-  --border: #5a5a5a;
-  --fg: #ffffff;
+  --bg: #1a1a1a;
+  --panel: #242424;
+  --panel-2: #2f2f2f;
+  --line: #3f3f3f;
+  --border: #737373;
+  --fg: #ededed;
   --muted: #b4b4b4;
-  --faint: #8a8a8a;
+  --faint: #939393;
   /* accent is text and marks; accent-fill is the one filled button and the shape of what needs you */
   --accent: #f5a623;
   --accent-fill: #f5a623;
