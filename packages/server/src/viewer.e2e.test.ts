@@ -831,7 +831,7 @@ describe("viewer in a browser", () => {
     await until(`${frameDoc}.querySelector('mark[data-cid=c1]').classList.contains('pulse')`);
   }, 30000);
 
-  test("SC9713: with the card bundle answering 500, the artifact's text draws, the Steps tab opens, and the panel says the comments could not load", async () => {
+  test("SC9713: with the card bundle answering 500, the artifact's text draws, the Activity tab opens, and the panel says the comments could not load", async () => {
     await page.route("**/assets/comment-card.js", (route) =>
       route.fulfill({ status: 500, body: "broken" }),
     );
@@ -840,8 +840,8 @@ describe("viewer in a browser", () => {
     await until(
       "document.querySelector('#threadsPanel').textContent === 'Could not load the comments. Reload the page to retry.'",
     );
-    await page.click("#tabWorkflow");
-    await until("!document.querySelector('#workflowPane').hidden");
+    await page.click("#tabActivity");
+    await until("!document.querySelector('#activityPane').hidden");
   }, 30000);
 
   test("SC9004: dragging the comments panel's edge widens it within 280px and 60% of the window, the width survives a reload in a narrower window, and a double-click resets it", async () => {
@@ -917,7 +917,7 @@ describe("viewer in a browser", () => {
   test("SC9606: the ask box stands beside every tab, and a person asks about the whole run there and reads the agent's answer there", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    for (const tab of ["#tabArtifacts", "#tabSessions", "#tabWorkflow"]) {
+    for (const tab of ["#tabArtifacts", "#tabSessions", "#tabActivity"]) {
       await page.click(tab);
       expect(await page.locator("#askText").isVisible()).toBe(true);
     }
@@ -1558,7 +1558,7 @@ describe("viewer in a browser", () => {
     try {
       await page.reload();
       await until("!document.querySelector('#approveBtn').hidden");
-      await until(`!document.querySelector('${box(1)}').disabled`);
+      await until(`document.querySelector('${box(1)}')?.disabled === false`);
     } finally {
       await storeRun(storage, run);
     }

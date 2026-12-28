@@ -36,7 +36,7 @@ Type in the box beside the run and press **Send**, such as "why did you add a ne
 
 | What is open | Your question is about |
 |---|---|
-| **Overview**, **Steps**, **Terminal** or **Sessions** | the entire run |
+| **Overview**, **Activity**, **Terminal** or **Sessions** | the entire run |
 | **Artifacts** | the open file, or the words you selected in it |
 | **Code** | the repository and its branch, or the lines you picked by their numbers |
 

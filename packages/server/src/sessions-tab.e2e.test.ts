@@ -1152,7 +1152,7 @@ describe("sessions tab in a browser", () => {
     const live = await start(standard);
     await openTab(live);
     await until("document.querySelector('#sesRailLabel').innerText === '2 sessions, 1 subagent'");
-    await page.click("#tabWorkflow");
+    await page.click("#tabActivity");
     await Bun.sleep(5 * SHORT_POLL_MS);
     const before = live.requests.length;
     await Bun.sleep(7 * SHORT_POLL_MS);
@@ -1237,7 +1237,7 @@ describe("sessions tab in a browser", () => {
 
   const view = `(() => ({
     current: document.querySelector('.tab[aria-current="page"]').id,
-    panes: ["overviewPane", "workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
+    panes: ["overviewPane", "activityPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
   }))()`;
 
   test("SC23: each tab shows only its own pane, and Sessions stays when the terminal is gone", async () => {
@@ -1247,10 +1247,10 @@ describe("sessions tab in a browser", () => {
     expect(await evaluate("document.querySelector('#tabSessions').hidden")).toBe(false);
     for (const [click, current, panes] of [
       ["#tabOverview", "tabOverview", ["overviewPane"]],
-      ["#tabWorkflow", "tabWorkflow", ["workflowPane"]],
+      ["#tabActivity", "tabActivity", ["activityPane"]],
       ["#tabArtifacts", "tabArtifacts", []],
       ["#tabSessions", "tabSessions", ["sessionsPane"]],
-      ["#tabWorkflow", "tabWorkflow", ["workflowPane"]],
+      ["#tabActivity", "tabActivity", ["activityPane"]],
     ] as const) {
       await page.click(click);
       expect(await evaluate(view)).toEqual({ current, panes });
@@ -1283,16 +1283,16 @@ describe("sessions tab in a browser", () => {
     await until(designOpen);
     expect(await evaluate(view)).toEqual({ current: "tabArtifacts", panes: [] });
 
-    await page.click("#tabWorkflow");
+    await page.click("#tabActivity");
     await page.reload();
     await until(designOpen);
-    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+    expect(await evaluate(view)).toEqual({ current: "tabActivity", panes: ["activityPane"] });
 
     await page.goto(`${env.origin}/runs/none`);
     await until("document.body.innerText.includes('No run with this id.')");
   }, 30000);
 
-  test("qa-1 01: a run's page opened on Steps, then switched to Artifacts, marks design.md's first heading in the outline, the one at the top of the page", async () => {
+  test("qa-1 01: a run's page opened on Activity, then switched to Artifacts, marks design.md's first heading in the outline, the one at the top of the page", async () => {
     const env = await start(standard);
     mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
     writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);

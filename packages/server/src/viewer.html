@@ -103,56 +103,50 @@ html { scroll-padding-top: var(--bar-h); }
 .send-error { margin: 0; font-size: 14px; color: var(--del); }
 .send-error:empty { display: none; }
 
-/* steps: the run's steps in the order the engine runs them */
-.workflow-pane { border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+/* activity: a box for each step, whose log opens on a press, with the lines about the whole run between */
+.activity-pane { min-width: 0; }
 .cell-head > span { font-size: 14px; color: var(--muted); }
-.steps { list-style: none; margin: 0; padding: 0; }
-.workflow-pane > .steps { margin-top: -1px; }
-/* --depth: how many loops and groups the step sits inside */
-.step { display: grid; grid-template-columns: minmax(0, 1fr) 190px 66px; column-gap: 12px; align-items: center; min-height: 44px; padding: 7px 16px 7px calc(14px + var(--depth) * 26px); border-top: 1px solid var(--line); border-left: 2px solid transparent; }
-.step.opens { cursor: pointer; }
-/* the housekeeping between steps, and what did not run, stand back from the steps that did the work */
-.step:is(.context, .skipped) { min-height: 30px; padding-top: 2px; padding-bottom: 2px; color: var(--muted); }
-.step:is(.context, .skipped) .step-name { font-size: 14px; }
-.step.context .mark { color: var(--faint); }
-/* a tick says the step ran; in a round that another one followed, it did not settle the loop */
-.steps.past .mark[data-state="done"] { color: var(--muted); }
-.step.opens:hover, .step.open, .step.running { background: var(--panel); }
-.step.running { border-left-color: var(--info); }
-.step-main { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; min-width: 0; }
-.step-name { min-width: 0; padding: 0; border: 0; background: none; color: inherit; font-size: 16px; text-align: left; overflow-wrap: anywhere; }
-.step.running .step-name { font-weight: 500; }
-.step.pending { color: var(--muted); }
-.step .note { font-size: 14px; color: var(--muted); }
-.step.running .note { color: var(--info); }
-.step.failed .note { color: var(--del); }
-.step .meta { font-family: var(--mono); font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.step .took { text-align: right; }
-.step.running .took { color: var(--fg); }
-.round { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; padding: 7px 16px 7px calc(16px + var(--depth) * 26px); border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
-.round .icon { width: 15px; height: 15px; }
-.round button { padding: 0; border: 0; background: none; color: var(--fg); font-weight: 500; text-align: left; }
-.round button::after { content: "▸"; margin-left: 7px; color: var(--faint); font-size: 12px; }
-.round button[aria-expanded="true"]::after { content: "▾"; }
-.round b { color: var(--fg); font-weight: 500; }
-.round span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.file-chips { display: contents; }
+.activity { list-style: none; margin: 0; padding: 0; }
+.activity > li { margin-bottom: 8px; }
+.act-day { padding: 8px 0 2px; font-size: 14px; color: var(--muted); }
+.act-step { border: 1px solid var(--line); border-radius: 2px; }
+.act-step[open] { background: var(--panel); }
+.act-step > summary { display: grid; grid-template-columns: 18px minmax(0, 1fr) 14px; gap: 2px 12px; align-items: baseline; padding: 11px 16px; list-style: none; cursor: pointer; }
+.act-step > summary::-webkit-details-marker { display: none; }
+.act-step > summary:hover { background: var(--panel); }
+.act-step > summary::after { content: "▸"; grid-area: 1 / 3; color: var(--muted); font-size: 16px; line-height: 1; }
+.act-step[open] > summary::after { content: "▾"; }
+.act-step .mark svg { margin: 0; }
+.act-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
+.act-name { margin: 0; font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
+.act-said { font-size: 14px; color: var(--warn); }
+.act-meta { margin-left: auto; font-size: 14px; color: var(--muted); }
+.act-meta .hot { color: var(--warn); }
+.act-summary { grid-column: 2; margin: 0; max-width: 90ch; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* the log ends with the same words */
+.act-step[open] .act-summary { display: none; }
+.act-next { display: flex; gap: 12px; padding: 7px 16px; border: 1px dashed var(--line); border-radius: 2px; color: var(--muted); }
+.act-log { list-style: none; margin: 0; padding: 8px 16px 12px; border-top: 1px solid var(--line); }
+.act-line { display: grid; grid-template-columns: 44px 18px minmax(0, 1fr); gap: 0 10px; align-items: baseline; padding: 4px 0; }
+.act-line time { font-size: 13px; color: var(--muted); }
+.act-line .icon { width: 14px; height: 14px; align-self: center; }
+.act-line > .act-sign { display: grid; place-items: center; min-height: 14px; color: var(--muted); }
+.act-line > .act-sign::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.act-line:is([data-icon="warn"], [data-icon="ask"]) > .act-sign { color: var(--warn); }
+.act-line[data-icon="done"] > .act-sign { color: var(--ok); }
+.act-line:is([data-icon="warn"], [data-icon="ask"], [data-icon="done"], [data-icon="start"]) > .act-sign::before { width: 8px; height: 8px; }
+.act-line[data-icon="note"] > .act-words { color: var(--muted); }
+.act-words { min-width: 0; overflow-wrap: anywhere; }
+.act-words small { margin-left: 7px; font-size: 14px; color: var(--muted); }
+.act-detail { margin: 3px 0 0; max-width: 90ch; white-space: pre-wrap; }
+.act-detail b { font-weight: 500; }
+.act-line:is([data-icon="ask"], [data-icon="person"], [data-icon="note"]) .act-detail { padding-left: 11px; border-left: 2px solid var(--line); color: var(--muted); }
+.act-files { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; }
+.act-run { padding: 2px 16px; }
+.act-latest { position: sticky; bottom: 12px; display: flex; justify-content: center; }
+.act-latest[hidden] { display: none; }
 .file-chip { max-width: 100%; padding: 2px 8px; border: 1px solid var(--line); border-radius: 2px; background: transparent; color: var(--fg); font-family: var(--mono); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-chip:hover { border-color: var(--fg); }
-.step-detail { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 4px 16px 14px calc(41px + var(--depth) * 26px); background: var(--panel); }
-.step-detail .reason { overflow-wrap: anywhere; }
-.step-detail .reason:is(.failed, .cancelled) { color: var(--del); }
-.step-detail .label { font-size: 14px; color: var(--muted); }
-.step-summary { margin: 0; max-width: 90ch; overflow-wrap: anywhere; white-space: pre-wrap; }
-.raw-output { align-self: stretch; }
-.raw-output summary { width: fit-content; font-size: 14px; color: var(--muted); cursor: pointer; }
-.raw-output summary:hover { color: var(--fg); }
-.raw-output pre { margin-top: 8px; }
-.step-detail pre { align-self: stretch; max-height: 360px; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 2px; background: var(--bg); font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-@container work (max-width: 520px) {
-  .step { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
-  .step .took { text-align: left; }
-}
 
 /* terminal: the run's tmux session, attached over /api/runs/RUN_ID/terminal */
 .terminal-pane { display: flex; flex-direction: column; height: max(420px, calc(100vh - 230px)); border: 1px solid var(--line); border-radius: 2px; }
@@ -707,7 +701,7 @@ button.folder:hover { color: var(--fg); }
   .work > * { min-height: 0; }
   .relaunch-error { flex: none; max-height: 30%; overflow: auto; }
   /* positioned, so a label hidden inside one scrolls with it and does not stretch the page */
-  .overview-pane, .workflow-pane, .sessions-pane { position: relative; max-height: none; overflow: auto; }
+  .overview-pane, .activity-pane, .sessions-pane { position: relative; max-height: none; overflow: auto; }
   .terminal-pane { flex: 1; height: auto; }
   .artifacts-pane { flex: 1; grid-template-rows: minmax(0, 1fr); }
   .files, .doc-pane, .pr-files, .pr-body { max-height: 100%; }
@@ -766,7 +760,7 @@ button.folder:hover { color: var(--fg); }
     <div class="mini" id="mini"><div class="mini-words" id="miniWords"></div><button class="button primary" type="button" id="miniBtn" hidden></button></div>
     <nav class="tabs" aria-label="Run views">
       <button class="tab" type="button" id="tabOverview" aria-current="page">Overview</button>
-      <button class="tab" type="button" id="tabWorkflow">Steps<small id="stepCount"></small></button>
+      <button class="tab" type="button" id="tabActivity">Activity<small id="stepCount"></small></button>
       <button class="tab" type="button" id="tabTerminal" hidden>Terminal</button>
       <button class="tab" type="button" id="tabArtifacts">Artifacts<small id="fileCount"></small></button>
       <button class="tab" type="button" id="tabSessions">Sessions<small id="sessionCount"></small></button>
@@ -795,8 +789,9 @@ button.folder:hover { color: var(--fg); }
         <dl class="run-facts" id="runFacts"></dl>
       </section>
 
-      <section class="workflow-pane" id="workflowPane" aria-label="Steps" hidden>
-        <ol class="steps" id="stepList"></ol>
+      <section class="activity-pane" id="activityPane" aria-label="Activity" hidden>
+        <ol class="activity" id="activityList"></ol>
+        <div class="act-latest" id="activityLatest" hidden><button class="button" type="button">Jump to latest</button></div>
       </section>
 
       <section class="terminal-pane" id="terminalPane" aria-label="Terminal" hidden>
@@ -887,9 +882,9 @@ button.folder:hover { color: var(--fg); }
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun,
-  countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeRound, describeSource, describeStepNote, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatRunAddress, formatStart, humanizeStep, keepScroll, lineIcon, listStepEnds, mountFrame, nameStarter, nameStep, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,STOPPABLE_STATUSES, 
-  showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
+  countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeSource, fetchSignedIn, firstName, formatClock,
+  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatRunAddress, formatStart, humanizeStep, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameStarter, nameStep, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  STOPPABLE_STATUSES, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
@@ -1979,7 +1974,7 @@ function applyComments(body) {
   refresh();
   renderHead();
   renderAskBox();
-  renderSteps();
+  renderActivity();
 }
 
 /* ---------- selection and composer ---------- */
@@ -2459,7 +2454,7 @@ async function applyFiles(body) {
   renderTab();
   renderFiles();
   renderHead();
-  renderSteps();
+  renderActivity();
   applyTasks();
   if (body.state === "starting" || files.length === 0) {
     if (!current) $("#docHost").replaceChildren(emptyState(body.state === "starting"));
@@ -2811,7 +2806,6 @@ let steps = [];
 let run = null;
 let sessions = null;
 let runStatus = null;
-const openSteps = new Set();
 
 /* ---------- the address, and back and forward ---------- */
 
@@ -2819,7 +2813,7 @@ const openSteps = new Set();
 // a repository's code. Whatever the page shows rewrites the address of the step it is in; a press that
 // leads to another place runs through step(), which makes it one step back however many places it
 // passes on its way. Back, Forward, a reload and a pasted address all open what the address names.
-const PANES = ["#overviewPane", "#workflowPane", "#docPane", "#sessionsPane", ".pr-body"];
+const PANES = ["#overviewPane", "#activityPane", "#docPane", "#sessionsPane", ".pr-body"];
 // the place the address asks for, until what it names has loaded and shows
 let asked = parseRunAddress(location.hash);
 // where the reader had scrolled at this step, for when its place shows
@@ -2885,6 +2879,7 @@ function settle() {
   leaveRepeatedStep();
   if (arriving === null) return;
   showTops(arriving.tops);
+  syncLatest();
   if (arriving.code !== null) prModule?.showCodeScroll(arriving.code);
   arriving = null;
 }
@@ -2912,7 +2907,7 @@ async function openAddress() {
     return files.length === 0 ? undefined : openFilePlace(asked);
   }
   if (view === "terminal" && agentLive) void openTerminal();
-  else showView(view === "workflow" ? "workflow" : "overview");
+  else showView(view === "activity" ? "activity" : "overview");
   settle();
 }
 
@@ -2923,12 +2918,12 @@ function showView(name) {
   $(".app").dataset.view = name;
   hideSelbar();
   syncAddress();
-  for (const [tab, view] of [["#tabOverview", "overview"], ["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
+  for (const [tab, view] of [["#tabOverview", "overview"], ["#tabArtifacts", "artifacts"], ["#tabActivity", "activity"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
     if (view === name) $(tab).setAttribute("aria-current", "page");
     else $(tab).removeAttribute("aria-current");
   }
   $("#overviewPane").hidden = name !== "overview";
-  $("#workflowPane").hidden = name !== "workflow";
+  $("#activityPane").hidden = name !== "activity";
   $("#artifactsPane").hidden = name !== "artifacts";
   $("#terminalPane").hidden = name !== "terminal";
   $("#sessionsPane").hidden = name !== "sessions";
@@ -2940,21 +2935,11 @@ function showView(name) {
   }
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
+  // one who comes back to it goes where they had scrolled
+  if (name === "activity" && arriving === null) showLatest();
   // what is on screen comes first in it
   renderThreads();
 }
-
-const durationCell = (step) => {
-  const cell = el("span", "meta took");
-  if (step.startedAt === null) return cell;
-  const start = Date.parse(step.startedAt);
-  if (step.completedAt !== null) cell.textContent = formatDuration(Date.parse(step.completedAt) - start);
-  else if (step.status === "running") {
-    cell.dataset.since = String(start);
-    cell.textContent = formatDuration(Date.now() - start);
-  }
-  return cell;
-};
 
 function openArtifact(path) {
   showView("artifacts");
@@ -2964,164 +2949,232 @@ function openArtifact(path) {
   toast(`${base(path)} is not in artifacts/`);
 }
 
-const fileChips = (paths, nameOf) => {
-  const chips = el("span", "file-chips");
-  for (const path of paths) {
-    const chip = el("button", "file-chip", nameOf(path));
-    chip.type = "button";
-    chip.title = `Open ${path} in Artifacts`;
-    chip.addEventListener("click", (event) => {
-      event.stopPropagation();
-      step(() => openArtifact(path));
-    });
-    chips.append(chip);
-  }
-  return chips;
+const fileChip = (path) => {
+  const chip = el("button", "file-chip", base(path));
+  chip.type = "button";
+  chip.title = `Open ${path} in Artifacts`;
+  chip.addEventListener("click", () => step(() => openArtifact(path)));
+  return chip;
 };
-
-// the steps whose raw output is unfolded, so a redraw keeps it
-const openOutputs = new Set();
-
-// What an agent handed the next step: words for a machine, so they wait behind a fold.
-const rawOutput = (output, key) => {
-  const fold = el("details", "raw-output");
-  fold.open = openOutputs.has(key);
-  fold.append(el("summary", "", "Raw output"), el("pre", "", output));
-  fold.addEventListener("toggle", () => {
-    if (fold.open) openOutputs.add(key);
-    else openOutputs.delete(key);
-  });
-  return fold;
-};
-
-// What came of a step: why it failed or was skipped, and its own summary. Its files stand on its line.
-const stepDetail = (step, key) => {
-  const detail = el("div", "step-detail");
-  const reason = step.status === "failed" ? describeStopReason([step], step.path) : step.reason;
-  if (reason !== null) detail.append(el("div", `reason ${step.status}`, reason));
-  if (step.summary !== null) detail.append(el("p", "step-summary", step.summary));
-  if (step.output) detail.append(rawOutput(step.output, key));
-  if (detail.childElementCount === 0) detail.append(el("div", "label", step.status === "pending" ? "Not started" : "Nothing to show"));
-  return detail;
-};
-
-const STEP_MARKS = { completed: "done", failed: "failed", running: "running", skipped: "skipped", cancelled: "cancelled", interrupted: "cancelled", pending: "none" };
-// the two states a row shows by its mark alone, for a person who cannot see it
-const UNSAID = { completed: "done", pending: "not started" };
 
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
-// Each approved file, and whether a person did it.
-const listApproved = () => new Map([
-  ...files.filter((file) => file.autoApproved).map(({ path }) => [path, "auto-approved"]),
-  ...comments.filter((c) => c.kind === "approve").map((c) => [c.file, "approved"]),
-]);
+/* ---------- activity ---------- */
 
-// The files a running step is still writing.
-const listWriting = (step) =>
-  step.status === "running" && step.stage !== null
-    ? files.filter((file) => file.draft && file.stage === step.stage).map(({ path }) => path)
-    : [];
+let activity = [];
+// the boxes the reader opened or closed, by their key; any other is open while its step runs
+const toggled = new Map();
+// what is drawn, so a new line redraws its own box alone
+let drawnActivity = [];
 
-function describeStepState(step) {
-  if (step.maxRounds !== null && step.status === "pending") return `up to ${plural(step.maxRounds, "round")}`;
-  if (step.iteration !== null && step.status === "running") {
-    return `round ${step.iteration}${step.maxRounds === null ? "" : ` of ${step.maxRounds}`}`;
-  }
-  if (step.iteration !== null && step.status === "completed") return plural(step.iteration, "round");
-  return UNSAID[step.status] === undefined ? step.status : "";
-}
-
-function stepRow(step, depth, key) {
-  // a context step is done or not; it has nothing to open
-  const opens = step.type !== "context";
-  const open = opens && openSteps.has(key);
-  const row = el("div", `step ${step.status}${step.type === "context" ? " context" : ""}${opens ? " opens" : ""}${open ? " open" : ""}`);
-  row.style.setProperty("--depth", depth);
-  const name = el(opens ? "button" : "span", "step-name", humanizeStep(step.id));
-  name.title = step.path;
-  const main = box("step-main", statusMark(STEP_MARKS[step.status], ""), name, fileChips([...step.artifacts, ...listWriting(step)], base), el("span", "note", joinWords([describeStepNote(step, run?.repositories ?? [], listApproved()), describeStepState(step)])));
-  if (UNSAID[step.status] !== undefined) main.append(el("span", "visually-hidden", UNSAID[step.status]));
-  const model = [step.model, step.tier].filter((part) => part !== null).join(" · ") || (step.agent ?? "");
-  row.append(main, el("span", "meta", model), durationCell(step));
-  if (!opens) return row;
-  name.type = "button";
-  name.setAttribute("aria-expanded", String(open));
-  row.addEventListener("click", () => {
-    if (open) openSteps.delete(key);
-    else openSteps.add(key);
-    renderSteps();
-  });
-  return row;
-}
-
-// key: null for the round a loop is in, which always shows its steps
-const roundRow = (number, result, depth, key) => {
-  const title = el(key === null ? "b" : "button", "", `Round ${number}`);
-  const row = box("round", lineIcon("round"), title);
-  if (result !== null) row.append(el("span", "", result));
-  row.style.setProperty("--depth", depth);
-  if (key === null) return row;
-  title.type = "button";
-  title.setAttribute("aria-expanded", String(openSteps.has(key)));
-  title.addEventListener("click", () => {
-    if (!openSteps.delete(key)) openSteps.add(key);
-    renderSteps();
-  });
-  return row;
+const STEP_LOOKS = {
+  running: ["running", "running"],
+  done: ["done", ""],
+  changes: ["needs", "asked for changes"],
+  failed: ["failed", "did not pass"],
+  stopped: ["cancelled", "cancelled"],
+  skipped: ["skipped", "skipped"],
+  // its run is not going any more, and it never ended
+  left: ["cancelled", "not finished"],
 };
 
-// A step of an earlier round has the same path as the current one's, so its key names the round too.
-function stepItem(step, depth, prefix) {
-  const key = `${prefix}${step.path}`;
-  const item = el("li");
-  item.append(stepRow(step, depth, key));
-  if (openSteps.has(key) && step.type !== "context") {
-    const detail = stepDetail(step, key);
-    detail.style.setProperty("--depth", depth);
-    item.append(detail);
-  }
-  const rounds = step.rounds.map((round) => ({ ...round, prefix: `${key}#${round.number}/` }));
-  // a loop that has not started is one line, with how many rounds it may take
-  if (step.maxRounds !== null && step.status === "pending") return item;
-  const said = step.status === "running" ? null : findRoundResult(step.children);
-  const now = step.iteration === null ? [] : [{ number: step.iteration, result: said ?? describeRound(step.children), steps: step.children, prefix }];
-  // what a finished round came to is one line; its steps open on a press
-  const inside = [...rounds, ...now].flatMap((round) => {
-    const isPast = rounds.includes(round);
-    const foldKey = isPast || step.status === "completed" ? `${key}#${round.number}` : null;
-    const row = roundRow(round.number, round.result, depth + 1, foldKey);
-    if (foldKey !== null && !openSteps.has(foldKey)) return [row];
-    return [row, stepList(round.steps, depth + 1, round.prefix, isPast)];
-  });
-  item.append(...inside);
-  if (step.iteration === null && step.children.length > 0) item.append(stepList(step.children, depth + 1, prefix));
-  return item;
-}
+const nameBy = ({ userId }) => userId === null || userId === me ? "You" : firstName(people[userId] ?? "A teammate");
 
-function stepList(list, depth, prefix, isPast = false) {
-  const node = el("ol", isPast ? "steps past" : "steps");
-  node.append(...list.map((step) => stepItem(step, depth, prefix)));
+const dayOf = (at) => new Date(at).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+
+const activityLine = (line) => {
+  const node = el("div", "act-line");
+  node.dataset.icon = line.icon;
+  const time = el("time", "", formatClock(new Date(line.at)));
+  time.dateTime = line.at;
+  time.title = formatFullMoment(new Date(line.at));
+  const words = el("div", "act-words", line.by === null ? line.text : `${nameBy(line.by)} ${line.text}`);
+  const beside = joinWords([line.note, line.tookMs === null ? null : `${line.icon === "person" ? "after " : ""}${formatDuration(line.tookMs)}`, line.count > 1 ? `× ${line.count}` : null]);
+  if (beside !== "") words.append(el("small", "", beside));
+  for (const { label, text } of line.details) {
+    const detail = el("p", "act-detail");
+    if (label !== null) detail.append(el("b", "", `${label}: `));
+    detail.append(text);
+    words.append(detail);
+  }
+  if (line.until !== null) words.append(el("p", "act-detail", `yok goes on at ${dayOf(line.until) === dayOf(line.at) ? formatClock(new Date(line.until)) : formatMoment(new Date(line.until), new Date())}`));
+  if (line.files.length + line.links.length > 0) {
+    const row = el("div", "act-files");
+    row.append(...line.files.map(fileChip), ...line.links.map(({ name, url }) => {
+      const link = el("a", "link", `${name} ↗`);
+      Object.assign(link, { href: url, target: "_blank", rel: "noreferrer" });
+      return link;
+    }));
+    words.append(row);
+  }
+  node.append(time, el("span", "act-sign"), words);
   return node;
-}
-
-const NO_STEPS_BECAUSE = {
-  unreadable: "No steps: the run's state could not be read.",
-  missing: "No steps: the run's folder is gone.",
 };
 
-function renderSteps() {
-  const list = $("#stepList");
-  if (steps.length === 0) {
-    const why = NO_STEPS_BECAUSE[runStatus] ?? "No steps yet: the run has not written its workflow and state.";
-    list.replaceChildren(el("li", "empty", why));
+// A log that runs over midnight says each new day.
+const activityLog = (lines) => {
+  const log = el("ol", "act-log");
+  log.append(...lines.flatMap((line, i) => {
+    const row = el("li");
+    row.append(activityLine(line));
+    const isNewDay = i > 0 && dayOf(line.at) !== dayOf(lines[i - 1].at);
+    return isNewDay ? [el("li", "act-day", dayOf(line.at)), row] : [row];
+  }));
+  return log;
+};
+
+// What a closed box says of its log: when, how long, and what may need a look.
+const activityMeta = ({ startedAt, endedAt, told, state }) => {
+  const meta = el("span", "act-meta");
+  const took = el("span", "");
+  const hasTime = startedAt !== null && state !== "left";
+  if (hasTime) {
+    const start = Date.parse(startedAt);
+    if (endedAt === null) took.dataset.since = String(start);
+    took.textContent = formatDuration((endedAt === null ? Date.now() : Date.parse(endedAt)) - start);
+  }
+  const parts = [
+    startedAt === null ? null : formatClock(new Date(startedAt)),
+    hasTime ? took : null,
+    told.questions > 0 ? plural(told.questions, "question") : null,
+    told.comments > 0 ? plural(told.comments, "comment") : null,
+    told.waitedMs >= 60_000 ? `waited ${formatDuration(told.waitedMs)} for an answer` : null,
+    told.hitLimit ? el("span", "hot", "hit usage limit") : null,
+    told.sentBack ? el("span", "hot", "work sent back") : null,
+  ].filter((part) => part !== null);
+  meta.append(...parts.flatMap((part, i) => (i === 0 ? [part] : [" · ", part])));
+  return meta;
+};
+
+const activityBox = (key, isOpen, mark, title, said, meta, summary, lines) => {
+  const box = el("details", "act-step");
+  box.open = isOpen;
+  const top = el("summary");
+  const head = el("span", "act-head");
+  head.append(title);
+  if (said !== "") head.append(el("span", "act-said", said));
+  head.append(meta);
+  top.append(mark, head);
+  if (summary !== null) top.append(el("p", "act-summary", summary));
+  top.addEventListener("click", () => toggled.set(key, !box.open));
+  box.append(top, activityLog(lines));
+  return box;
+};
+
+const isBoxOpen = (key, isRunning) => toggled.get(key) ?? isRunning;
+
+const stepBox = (step, isOpen) => {
+  const [mark, said] = STEP_LOOKS[step.state];
+  const name = `${humanizeStep(step.path)}${step.round === null ? "" : `, round ${step.round}`}`;
+  const title = el("h3", "act-name", name);
+  title.title = step.path;
+  return activityBox(step.key, isOpen, statusMark(mark, ""), title, step.state === "running" ? "" : said, activityMeta(step), step.summary, step.lines);
+};
+
+const restBox = (key, isOpen, item) =>
+  activityBox(key, isOpen, statusMark("none", ""), el("h3", "act-name", item.isOver ? "After the run" : "Between steps"), "", activityMeta({ startedAt: null, endedAt: null, told: item.told }), null, item.lines);
+
+// Every row of the tab, each with what it is drawn from.
+const listActivityRows = () => {
+  const startOf = (item) => item.kind === "run" ? item.line.at : item.lines[0].at;
+  const isGoing = run !== null && LIVE_STATES.has(classifyRun(run));
+  const items = activity.map((item) => item.state === "running" && !isGoing ? { ...item, state: "left" } : item);
+  const told = items.flatMap((item, i) => {
+    const day = dayOf(startOf(item));
+    const isNewDay = i === 0 || day !== dayOf(startOf(items[i - 1]));
+    const key = item.kind === "step" ? item.key : `${item.kind}@${startOf(item)}`;
+    const isNow = item.state === "running" || (item.kind === "rest" && !item.isOver && i === items.length - 1);
+    const isOpen = item.kind !== "run" && isBoxOpen(key, isNow);
+    const draw = () => {
+      if (item.kind === "step") return stepBox(item, isOpen);
+      if (item.kind === "rest") return restBox(key, isOpen, item);
+      const line = activityLine(item.line);
+      line.classList.add("act-run");
+      return line;
+    };
+    // who wrote a line can arrive after it
+    const from = JSON.stringify([item, isOpen, me, people]);
+    return [...(isNewDay ? [{ key: `day ${day} ${key}`, from: day, draw: () => el("div", "act-day", day) }] : []), { key, from, draw }];
+  });
+  const next = run === null || run.status === "completed" ? [] : listNextSteps(steps);
+  return [...told, ...next.map((step) => ({
+    key: `next ${step.path}`,
+    from: String(step.maxRounds),
+    draw: () => {
+      const row = el("div", "act-next");
+      row.title = step.path;
+      row.append(statusMark("none", ""), humanizeStep(step.id), el("span", "visually-hidden", "not started"));
+      if (step.maxRounds !== null) row.append(el("small", "", `up to ${plural(step.maxRounds, "round")}`));
+      return row;
+    },
+  }))];
+};
+
+const NO_ACTIVITY_BECAUSE = {
+  unreadable: "No activity: the run's state could not be read.",
+  missing: "No activity: the run's folder is gone.",
+};
+
+const findLiveBox = () => [...document.querySelectorAll("#activityList .act-step")].findLast((box) => box.querySelector("[data-since]") !== null);
+const isPastView = (box) => box.getBoundingClientRect().bottom > Math.min(innerHeight, $("#activityPane").getBoundingClientRect().bottom) + 8;
+// whether the reader is at the live step: new lines, and a box over the tabs that takes room, keep them there
+let isFollowing = true;
+const syncLatest = () => {
+  if ($("#activityPane").hidden) return;
+  const live = findLiveBox();
+  isFollowing = live === undefined || !isPastView(live);
+  $("#activityLatest").hidden = isFollowing;
+};
+function showLatest() {
+  findLiveBox()?.scrollIntoView({ block: "end" });
+  syncLatest();
+}
+// the room for the tab, as the pane itself also grows when a reader opens a box
+new ResizeObserver(() => {
+  if (isFollowing && arriving === null && !$("#activityPane").hidden) showLatest();
+  else syncLatest();
+}).observe($(".work"));
+$("#activityLatest button").addEventListener("click", showLatest);
+$("#activityPane").addEventListener("scroll", syncLatest, { passive: true });
+// a box that opens or closes moves the ones under it; toggle does not bubble
+$("#activityList").addEventListener("toggle", syncLatest, true);
+addEventListener("scroll", syncLatest, { passive: true });
+
+function renderActivity() {
+  if (run === null) return;
+  const list = $("#activityList");
+  const rows = listActivityRows();
+  if (rows.length === 0) {
+    drawnActivity = [];
+    list.replaceChildren(el("li", "empty", NO_ACTIVITY_BECAUSE[runStatus] ?? (LIVE_STATES.has(classifyRun(run)) ? "No activity yet." : "No activity was saved for this run.")));
     return;
   }
-  list.replaceChildren(...steps.map((step) => stepItem(step, 0, "")));
+  // someone reading further up keeps their place
+  const wasFollowing = isFollowing;
+  const focused = document.activeElement?.closest("#activityList > li")?.dataset.key;
+  const drawn = new Map(drawnActivity.map((row) => [row.key, row]));
+  drawnActivity = rows.map(({ key, from, draw }) => {
+    const known = drawn.get(key);
+    if (known?.from === from) return known;
+    const node = el("li");
+    node.dataset.key = key;
+    node.append(draw());
+    return { key, from, node };
+  });
+  const nodes = drawnActivity.map(({ node }) => node);
+  for (const old of [...list.children]) if (!nodes.includes(old)) old.remove();
+  nodes.forEach((node, i) => {
+    if (list.children[i] !== node) list.insertBefore(node, list.children[i] ?? null);
+  });
+  if (focused !== undefined && !list.contains(document.activeElement)) {
+    nodes.find((node) => node.dataset.key === focused)?.querySelector("summary")?.focus({ preventScroll: true });
+  }
+  if (wasFollowing && arriving === null && !$("#activityPane").hidden) showLatest();
+  else syncLatest();
 }
 
 setInterval(() => {
-  for (const cell of document.querySelectorAll("#workflowPane [data-since]")) {
+  for (const cell of document.querySelectorAll("#activityPane [data-since]")) {
     cell.textContent = formatDuration(Date.now() - Number(cell.dataset.since));
   }
 }, 1000);
@@ -3329,33 +3382,25 @@ function applySummary(body) {
   renderRunActions();
   renderHeadline();
   if (run.pullRequests.some(({ url }) => !pullStates.has(url))) void readPullStates();
-  if (steps.length === 0) renderSteps();
-  else {
-    renderTally();
-    openStoppedStep();
-    renderSteps();
-  }
-  // the overview and the steps are whole once the stream has sent this
-  if (asked?.view === "overview" || asked?.view === "workflow") settle();
+  if (steps.length > 0) renderTally();
+  renderActivity();
+  // the overview and the activity are whole once the stream has sent this
+  if (asked?.view === "overview" || asked?.view === "activity") settle();
 }
 
 function renderTally() {
   $("#stepCount").textContent = `${countDone(steps, run?.steps.stoppedAt ?? null)}/${steps.length}`;
 }
 
-// The step a run stopped at opens by itself, once, so its reason is on screen.
-let openedStop = null;
-function openStoppedStep() {
-  if (runStatus !== "failed" || !run?.current || openedStop === run.current) return;
-  openedStop = run.current;
-  openSteps.add(run.current);
-}
-
 function applySteps(body) {
   steps = body.steps;
   if (steps.length > 0) renderTally();
-  openStoppedStep();
-  renderSteps();
+  renderActivity();
+}
+
+function applyActivity(body) {
+  activity = body.items;
+  renderActivity();
 }
 
 const capitalized = (word) => word.charAt(0).toUpperCase() + word.slice(1);
@@ -3653,7 +3698,7 @@ function applySessions(body) {
   let loadFailed = false;
   // refreshes run one after another, so a slow fetch never overwrites a newer one
   let refreshing = Promise.resolve();
-  // The blocks the reader opened, as openSteps keeps the Steps tab's open steps: a rebuild reopens them.
+  // The blocks the reader opened, as the Activity tab keeps its open steps: a rebuild reopens them.
   const openBlocks = new Set();
 
   const pane = () => $("#sessionsPane");
@@ -4359,7 +4404,7 @@ function openPullRequest(repo = null) {
 
 const OPEN_TAB = {
   tabOverview: () => showView("overview"),
-  tabWorkflow: () => showView("workflow"),
+  tabActivity: () => showView("activity"),
   tabTerminal: () => openTerminal(),
   tabArtifacts: () => showView("artifacts"),
   tabSessions: () => openSession(null),
@@ -4467,6 +4512,7 @@ function connect() {
     void findCode();
     void prModule?.checkPullRequests();
   });
+  source.addEventListener("activity", (e) => applyActivity(JSON.parse(e.data)));
   source.addEventListener("summary", (e) => applySummary(JSON.parse(e.data)));
   // the Sessions tab keeps its own state, so its summaries reach it as an event on its pane
   source.addEventListener("sessions", (e) => {
@@ -4480,7 +4526,7 @@ async function load() {
   // An address naming a file, as an approval link does, opens on it. One naming the code or the
   // terminal stays on the overview until the run is known to have that.
   if (asked.view === "sessions") openSession(null);
-  else if (asked.view === "workflow" || asked.view === "artifacts") showView(asked.view);
+  else if (asked.view === "activity" || asked.view === "artifacts") showView(asked.view);
   void mountFrame().then((id) => {
     me = id;
     renderFacts();

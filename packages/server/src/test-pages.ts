@@ -174,7 +174,7 @@ export const settingsPage = {
 
 const RUN_TABS = {
   Overview: ["#tabOverview", "#overviewPane"],
-  Steps: ["#tabWorkflow", "#workflowPane"],
+  Activity: ["#tabActivity", "#activityPane"],
   Terminal: ["#tabTerminal", "#terminalPane"],
   Artifacts: ["#tabArtifacts", "#artifactsPane"],
   Sessions: ["#tabSessions", "#sessionsPane"],
@@ -183,7 +183,7 @@ const RUN_TABS = {
 export type RunTab = keyof typeof RUN_TABS;
 const RUN_TAB_NAMES: readonly RunTab[] = [
   "Overview",
-  "Steps",
+  "Activity",
   "Terminal",
   "Artifacts",
   "Sessions",
@@ -219,12 +219,22 @@ export const runPage = {
         ask: rect("#askBox")?.bottom ?? 0,
       };
     }),
-  // each round of a loop, and each step's own line, in the order they stand
-  round: (number: number) => page.locator("#stepList .round", { hasText: `Round ${number}` }),
-  // what an opened step shows under its line
-  stepDetail: () => page.locator("#stepList .step-detail"),
-  step: (path: string) =>
-    page.locator("#stepList .step", { has: page.locator(`[title="${path}"]`) }),
+  // the box of a step on Activity, by its path; a loop gives one for each round
+  activityStep: (path: string) =>
+    page.locator("#activityList .act-step", { has: page.locator(`[title="${path}"]`) }),
+  // the names of the boxes, and of the steps still to come, from the top
+  activityNames: () =>
+    page
+      .locator("#activityList :is(.act-name, .act-next)")
+      .evaluateAll((all) =>
+        all.map(
+          (node) =>
+            node.getAttribute("title") ??
+            node.closest("[title]")?.getAttribute("title") ??
+            node.textContent,
+        ),
+      ),
+  toLatest: () => page.getByRole("button", { name: "Jump to latest" }),
   // what the run needs, with the button that goes there
   now: () => page.locator("#nowBox"),
   // what a finished run came to
@@ -269,7 +279,7 @@ export const runPage = {
     await runsPage.isOpen();
   },
   // a file a step wrote, on its line
-  chip: (name: string) => page.locator("#stepList .file-chip", { hasText: name }),
+  chip: (name: string) => page.locator("#activityList .file-chip", { hasText: name }),
   // the button that goes to what the run needs
   needs: () => page.locator("#nowBtn"),
   scrollWindowTo: (top: number) => page.evaluate((y) => scrollTo(0, y), top),

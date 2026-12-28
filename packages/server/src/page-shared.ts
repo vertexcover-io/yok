@@ -54,14 +54,15 @@ export const checkSignedIn = (): Promise<unknown> =>
 // Back all open the same place. `log` is a session's id, with a subagent's id after a slash.
 export type RunPlace = Readonly<
   | { view: "overview" }
-  | { view: "workflow" }
+  | { view: "activity" }
   | { view: "terminal" }
   | { view: "artifacts"; file: string | null; section: string }
   | { view: "sessions"; log: string | null }
   | { view: "pr"; repo: string | null; tab: "description" | "code"; path: string | null }
 >;
 
-const TAB_WORDS = { steps: "workflow", terminal: "terminal" } as const;
+// steps is what addresses from before the Activity tab say
+const TAB_WORDS = { activity: "activity", steps: "activity", terminal: "terminal" } as const;
 
 // A % that encodes nothing, as a hand-written address may hold, is read as it stands.
 const decodePart = (part: string): string => {
@@ -81,7 +82,8 @@ export const parseRunAddress = (hash: string): RunPlace => {
   const [path = "", section = ""] = hash.replace(/^#/, "").split(/#(.*)/s);
   const [word = "", ...rest] = path.split("/");
   if (path === "") return { view: "overview" };
-  if (word === "steps" || word === "terminal") return { view: TAB_WORDS[word] };
+  if (word === "activity" || word === "steps" || word === "terminal")
+    return { view: TAB_WORDS[word] };
   if (word === "sessions") return { view: "sessions", log: decodePath(rest) };
   if (word === "code") {
     const [repo = "", files, ...file] = rest;
@@ -98,7 +100,7 @@ export const parseRunAddress = (hash: string): RunPlace => {
 
 export const formatRunAddress = (place: RunPlace): string => {
   if (place.view === "overview") return "";
-  if (place.view === "workflow") return "#steps";
+  if (place.view === "activity") return "#activity";
   if (place.view === "terminal") return "#terminal";
   if (place.view === "sessions") {
     return place.log === null ? "#sessions" : `#sessions/${encodePath(place.log)}`;
@@ -595,70 +597,14 @@ export const humanizeStep = (path: string): string => {
 export const nameStep = (path: string, round: number | null): string =>
   humanizeStep(round === null ? path : path.replace(/\..*/, ""));
 
-// What stands beside a step's name on top of its state. approved: each approved file, and how.
-export const describeStepNote = (
-  step: Pick<Step, "stage" | "artifacts">,
-  repositories: readonly string[],
-  approved: ReadonlyMap<string, string>,
-): string => {
-  const isOnSeveral = repositories.length > 1;
-  if (step.stage === "create-workspace" && isOnSeveral) return `${repositories.length} repos`;
-  if (step.stage === "visual-pr" && isOnSeveral) return "one per repo";
-  return step.artifacts.flatMap((path) => approved.get(path) ?? [])[0] ?? "";
-};
-
-// What yok's own stages do in a round; a step of another kind goes by its name.
-const ROUND_WORDS: Readonly<Record<string, string>> = {
-  fix: "fixing",
-  "code-review": "reviewing",
-  qa: "testing",
-};
-
-// The round a loop is in, from its own steps: "fixing, then reviewing the fix".
-export const describeRound = (
-  steps: readonly Pick<Step, "id" | "type" | "stage" | "status">[],
-): string => {
-  const told = steps.filter(({ type, status }) => type !== "context" && status !== "skipped");
-  const hasFix = told.some(({ stage }) => stage === "fix");
-  return told
-    .map(({ id, stage }) => {
-      const words = ROUND_WORDS[stage ?? ""];
-      if (words === undefined) return humanizeStep(id);
-      return hasFix && stage !== "fix" ? `${words} the fix` : words;
-    })
-    .join(", then ");
-};
-
-const findStep = (steps: readonly Step[], path: string): Step | null =>
-  steps.reduce<Step | null>(
-    (found, step) => found ?? (step.path === path ? step : findStep(step.children, path)),
-    null,
-  );
-
-// What the last step to say anything said of the round it ended.
-export const findRoundResult = (steps: readonly Pick<Step, "summary">[]): string | null =>
-  steps.findLast(({ summary }) => summary !== null)?.summary ?? null;
-
-// The engine's own words for a loop out of rounds, as stored on every run that ended so.
-const OUT_OF_ROUNDS = /^\S+ ran (\d+) times and until never held$/;
-
-const describeReason = (step: Step): string | null => {
-  const rounds = step.reason?.match(OUT_OF_ROUNDS)?.[1];
-  if (rounds === undefined) return step.reason;
-  const limit = `${humanizeStep(step.id)} reached its limit of ${rounds} ${rounds === "1" ? "round" : "rounds"}.`;
-  return [limit, findRoundResult(step.children)].filter((part) => part !== null).join(" ");
-};
-
-// The stopped step's own words, else those of the loop or group around it.
-export const describeStopReason = (steps: readonly Step[], path: string): string | null => {
-  const parts = path.split(".");
-  return parts
-    .map((_, i) => findStep(steps, parts.slice(0, parts.length - i).join(".")))
-    .reduce<string | null>(
-      (found, step) => found ?? (step === null ? null : describeReason(step)),
-      null,
-    );
-};
+// The steps still to come, in order. A loop that has not started is one of them, and one under way
+// gives those left in its round.
+export const listNextSteps = (steps: readonly Step[]): readonly Step[] =>
+  steps.flatMap((step) => {
+    if (step.type === "context") return [];
+    if (step.status === "pending") return [step];
+    return step.status === "running" ? listNextSteps(step.children) : [];
+  });
 
 export type StepEnd = Readonly<{ at: string; text: string; failed: boolean }>;
 

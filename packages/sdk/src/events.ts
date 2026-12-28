@@ -690,7 +690,7 @@ const QuestionAllowedEvent = z.object({ payload: QuestionGateSchema });
 // diffs. The store copies it onto the row in the write that stores the event.
 const ArtifactUpdatedEvent = z.object({ payload: ArtifactUpdateSchema });
 
-const catalog: Readonly<Record<string, z.ZodType>> = {
+export const EVENT_SCHEMAS = {
   "workflow.started": WorkflowStartedEvent,
   "workflow.completed": WorkflowEndedEvent,
   "workflow.failed": WorkflowEndedEvent,
@@ -753,7 +753,8 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "policy.applied": PolicyAppliedEvent,
   "artifact.updated": ArtifactUpdatedEvent,
   "forge.pull-request.merge-accepted": PullRequestMergeAcceptedEvent,
-};
+} as const satisfies Readonly<Record<string, z.ZodType>>;
+const catalog: Readonly<Record<string, z.ZodType>> = EVENT_SCHEMAS;
 
 // An event before the emitter fills runId, ts and (when not given) id. Built from the shape,
 // since EventSchema's refinements rule out omit(); the store checks the whole event on append.

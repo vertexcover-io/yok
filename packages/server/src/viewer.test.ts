@@ -1836,7 +1836,7 @@ describe("a loop's rounds on the run stream", () => {
   }, 10000);
 });
 
-test("with no loop past its first round, new events are sent without reading the log, and each look reads the users once", async () => {
+test("each look reads the users once, and of the log only what is new", async () => {
   const { get, cwd, storage } = await setup();
   const loop = { ...nodeRun([]), nodeType: "loop", status: "running", iteration: 1 };
   const inRound = (status: string) =>
@@ -1851,9 +1851,16 @@ test("with no loop past its first round, new events are sent without reading the
   const sse = sseReader(await get("/runs/r-named/stream"));
   try {
     await sse.waitFor((e) => e.event === "comments");
-    await putState(storage, "r-named", { ...inRound("completed"), lastEventSeq: 9 });
+    await putState(storage, "r-named", { ...inRound("completed"), lastEventSeq: 0 });
     await sse.waitFor((e) => fixIn(e)?.status === "completed");
-    expect(readEvents).not.toHaveBeenCalled();
+    const pinged = await appendRunEvent(
+      storage,
+      { id: "r-named", cwd, name: "demo" },
+      { type: "custom.demo.ping", source: "test", payload: null },
+    );
+    if (!pinged.ok) throw new Error(pinged.error);
+    const { seq } = pinged.value.event;
+    await until(async () => readEvents.mock.calls.at(-1)?.[1] === seq);
     // the comments are listed once a look
     expect(listUsers.mock.calls.length).toBeLessThanOrEqual(listComments.mock.calls.length + 1);
   } finally {
@@ -1861,6 +1868,45 @@ test("with no loop past its first round, new events are sent without reading the
     for (const spy of [readEvents, listUsers, listComments]) spy.mockRestore();
   }
 }, 10000);
+
+describe("activity on the run stream", () => {
+  type ActivityBody = {
+    items: { kind: string; path?: string; lines?: { details: unknown[] }[] }[];
+  };
+  const itemsOf = (e: SseEvent) =>
+    e.event === "activity" ? (e.data as ActivityBody).items : undefined;
+
+  test("a step shows as it starts, and a comment written after the run's end arrives with no reload", async () => {
+    const { get, cwd, storage } = await setup();
+    await putState(storage, "r-named", stateWithRuns(cwd, {}));
+    const run = { id: "r-named", cwd, name: "demo" };
+    const emit = async (event: EmitInput) => {
+      const appended = await appendRunEvent(storage, run, event);
+      if (!appended.ok) throw new Error(appended.error);
+    };
+    const node = { source: "test", nodeId: "design", nodeRunId: "nr-design" };
+
+    const sse = sseReader(await get("/runs/r-named/stream"));
+    try {
+      await sse.waitFor((e) => itemsOf(e)?.length === 0);
+      await emit({ ...node, type: "workflow.node.started", payload: { nodeType: "agent" } });
+      const live = await sse.waitFor((e) => itemsOf(e)?.length === 1);
+      expect(itemsOf(live)).toMatchObject([{ kind: "step", path: "design", state: "running" }]);
+
+      const done = { nodeType: "agent", attempts: 1 };
+      await emit({ ...node, type: "workflow.node.completed", payload: done });
+      await emit({ type: "workflow.completed", source: "test", payload: {} });
+      await sse.waitFor((e) => itemsOf(e)?.at(-1)?.kind === "run");
+
+      const said = { id: "c1", kind: "global", text: "Nice", platform: "yok", audience: "team" };
+      await emit({ type: "artifact.comment.added", source: "test", payload: { comments: [said] } });
+      const after = await sse.waitFor((e) => itemsOf(e)?.at(-1)?.kind === "rest");
+      expect(itemsOf(after)?.at(-1)?.lines?.[0]?.details).toEqual([{ label: null, text: "Nice" }]);
+    } finally {
+      await sse.close();
+    }
+  }, 10000);
+});
 
 describe("an event log that cannot be replayed", () => {
   test("the stream still sends the steps, without earlier rounds, and the summary and comments after them", async () => {

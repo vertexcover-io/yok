@@ -12,7 +12,6 @@ import {
   describeHeadline,
   describePullRequest,
   describeRefusal,
-  describeStopReason,
   type FileTree,
   filterRuns,
   formatAgo,
@@ -26,6 +25,7 @@ import {
   humanizeStep,
   isLinkFor,
   isMine,
+  listNextSteps,
   listPeople,
   listStepEnds,
   listTreeFiles,
@@ -375,51 +375,6 @@ describe("a run's step cells", () => {
   });
 });
 
-describe("why a run stopped", () => {
-  const step = (path: string, over: Partial<Step>): Step => ({
-    id: path.split(".").at(-1) ?? path,
-    path,
-    type: "agent",
-    stage: null,
-    status: "completed",
-    startedAt: null,
-    completedAt: null,
-    iteration: null,
-    maxRounds: null,
-    agent: null,
-    tier: null,
-    model: null,
-    artifacts: [],
-    reason: null,
-    summary: null,
-    output: null,
-    rounds: [],
-    children: [],
-    ...over,
-  });
-  const loop = (children: readonly Step[]) =>
-    step("qa-loop", {
-      type: "loop",
-      status: "failed",
-      reason: "qa-loop ran 4 times and until never held",
-      children,
-    });
-
-  test("a loop out of rounds gives its limit and what its last step found, not the engine's words", () => {
-    const qa = step("qa-loop.qa", { summary: "Bug 24 is still open." });
-    const reason = describeStopReason([loop([step("qa-loop.fix", {}), qa])], "qa-loop.qa");
-    expect(reason).toContain("4");
-    expect(reason).toContain("Bug 24 is still open.");
-    expect(reason).not.toContain("until never held");
-  });
-
-  test("a failed step's own words come before its loop's, and a step with none says nothing", () => {
-    const qa = step("qa-loop.qa", { status: "failed", reason: "exit 1" });
-    expect(describeStopReason([loop([qa])], "qa-loop.qa")).toBe("exit 1");
-    expect(describeStopReason([step("build", {})], "build")).toBeNull();
-  });
-});
-
 test("a refused start names each failed check with its fix, and leaves out the ones that passed", () => {
   const row = { optional: false, detail: "not set", fix: ["add it to .env"] };
   const words = describeRefusal({
@@ -504,6 +459,46 @@ test("yok tells a run by its steps as they ended and what came of them, rounds i
   const cancelled = { ...run, status: "cancelled", current: "plan", round: null } as const;
   expect(listStepEnds(steps, cancelled).map(({ failed }) => failed)).toEqual([false, false]);
   expect(listStepEnds([], null)).toEqual([]);
+});
+
+test("the steps still to come leave out what ended and what makes room, and give a loop under way the rest of its round", () => {
+  const step = (path: string, given: Partial<Step> = {}): Step => ({
+    id: path.split(".").at(-1) ?? path,
+    path,
+    type: "agent",
+    stage: null,
+    status: "pending",
+    startedAt: null,
+    completedAt: null,
+    iteration: null,
+    maxRounds: null,
+    agent: null,
+    tier: null,
+    model: null,
+    artifacts: [],
+    reason: null,
+    summary: null,
+    output: null,
+    rounds: [],
+    children: [],
+    ...given,
+  });
+  const steps = [
+    step("implement", { status: "completed" }),
+    step("review-loop", {
+      type: "loop",
+      status: "running",
+      children: [step("review-loop.fix", { status: "running" }), step("review-loop.code-review")],
+    }),
+    step("compact-after-review", { type: "context" }),
+    step("qa-loop", { type: "loop", maxRounds: 4, children: [step("qa-loop.qa")] }),
+    step("pr"),
+  ];
+  expect(listNextSteps(steps).map(({ path }) => path)).toEqual([
+    "review-loop.code-review",
+    "qa-loop",
+    "pr",
+  ]);
 });
 
 test("a failed run counts the steps before the one it stopped at, and any other run every step that ended", () => {
@@ -739,7 +734,7 @@ test("runs sort by start or by duration either way, a going run by its time so f
 describe("a run page's address", () => {
   const PLACES: readonly (readonly [string, RunPlace])[] = [
     ["", { view: "overview" }],
-    ["#steps", { view: "workflow" }],
+    ["#activity", { view: "activity" }],
     ["#terminal", { view: "terminal" }],
     ["#artifacts", { view: "artifacts", file: null, section: "" }],
     ["#artifacts/plan.md", { view: "artifacts", file: "artifacts/plan.md", section: "" }],
@@ -779,7 +774,7 @@ describe("a run page's address", () => {
       file: "artifacts/100%.md",
       section: "",
     });
-    expect(parseRunAddress("#steps/")).toEqual({ view: "workflow" });
+    expect(parseRunAddress("#steps/")).toEqual({ view: "activity" });
     expect(parseRunAddress("#code/checkout-api/")).toEqual({
       view: "pr",
       repo: "checkout-api",
