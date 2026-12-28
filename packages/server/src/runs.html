@@ -126,8 +126,8 @@
 <script type="module">
 import {
   checkSignedIn, classifyRun, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed,
-  filterRuns, firstName, formatAgo, iconSvg, labelRun, listPeople,
-  mountFrame, mountProjectMenu, personLabel, pullLink, readBlockerError, readRefusal, relaunchRunRequest, replaceIfChanged,
+  filterRuns, formatAgo, iconSvg, labelRun, listPeople,
+  mountFrame, mountProjectMenu, nameStarter, personLabel, pullLink, readBlockerError, readRefusal, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, showBadge, statusMark, stopQuestion, stopRunRequest,
 } from "/assets/shared.js";
 
@@ -192,13 +192,12 @@ const actions = (run) => [
 
 const FROM = { cli: "CLI", web: "Web", "pr-comment": "PR comment", slack: "Slack", trigger: "Schedule" };
 const fromOf = (run) => (run.source === null ? "" : FROM[run.source]);
-const nameOf = (run) => (run.startedBy === null ? "" : firstName(run.startedBy.name));
 const orDash = (className, text, title) => cell(className, [text === "" ? dash("Not known") : span("", text, title)]);
 
 const began = (run, now) =>
   cell("began", [
     span("", formatAgo(now - Date.parse(run.startedAt)), new Date(run.startedAt).toLocaleString()),
-    ...[nameOf(run), fromOf(run)].filter((part) => part !== "").map((part) => span("who sub", part)),
+    ...[nameStarter(run, view.me), fromOf(run)].filter((part) => part !== "").map((part) => span("who sub", part)),
     ...(run.completedAt === null ? [] : [span("took sub", `took ${describeElapsed(run, now)}`)]),
   ]);
 
@@ -245,7 +244,7 @@ const row = (run, now) => {
     cell("project", [span("", run.project, run.cwd)]),
     cell("flow", [span("", run.workflow)]),
     pulls(run),
-    orDash("by", nameOf(run), personLabel(run)),
+    orDash("by", nameStarter(run, view.me), personLabel(run)),
     orDash("from", fromOf(run)),
     began(run, now),
     cell("duration", [describeElapsed(run, now) ?? dash("Not known")]),

@@ -121,8 +121,8 @@ p { margin: 0; }
 <script type="module">
 import {
   BLOCKER_WORDS, cellBar, checkSignedIn, classifyRun, describeBlocker, describePosition, describeSource,
-  describeStatus, describeSteps, FIRST_WORKFLOWS, fetchSignedIn, fetchWhenUp, firstName, formatElapsed, isWaitingOnMe, mountFrame,
-  nameStep, orderWaiting, orderWorkflows, orderWorking, readErrorMessage, readRefusal, replaceIfChanged, showBadge, statusMark, stepBar,
+  describeStatus, describeSteps, FIRST_WORKFLOWS, fetchSignedIn, fetchWhenUp, formatElapsed, isWaitingOnMe, mountFrame,
+  nameStarter, nameStep, orderWaiting, orderWorkflows, orderWorking, readErrorMessage, readRefusal, replaceIfChanged, showBadge, statusMark, stepBar,
 } from "/assets/shared.js";
 
 // reading: the picked project's workflows are on their way, and the list shown is another project's
@@ -301,7 +301,7 @@ const doing = (run, state) => {
 
 const whoAndHow = (run) => {
   const source = describeSource(run.source);
-  const parts = [run.startedBy === null ? undefined : firstName(run.startedBy.name), source === null ? undefined : `from ${source}`, sinceNow(run.startedAt)];
+  const parts = [nameStarter(run, view.me) || undefined, source === null ? undefined : `from ${source}`, sinceNow(run.startedAt)];
   return parts.filter((part) => part !== undefined).join(" · ").replace(/^from/, "From");
 };
 

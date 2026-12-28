@@ -484,7 +484,7 @@ describe("Runs", () => {
         "shop",
         "task",
         "–",
-        "–",
+        "You",
         "Web",
       ]);
 

@@ -28,6 +28,7 @@ import {
   listPeople,
   listStepEnds,
   listTreeFiles,
+  nameStarter,
   nameStep,
   orderWaiting,
   orderWorkflows,
@@ -687,4 +688,20 @@ describe("a pull request's checks, taken together", () => {
       expect(describeChecks(checks).state).toBe(state);
     },
   );
+});
+
+test("a run with no user reads You where nobody signs in and a person started it, and has no name on a server with sign-in or when a schedule started it", () => {
+  const asha: StartedBy = {
+    user: "u_1",
+    name: "Asha Rao",
+    login: null,
+    githubId: null,
+    email: null,
+  };
+  const name = (startedBy: StartedBy | null, source: RunSummary["source"], me: string | null) =>
+    nameStarter({ startedBy, source }, me);
+  expect([name(null, "cli", null), name(null, "web", null)]).toEqual(["You", "You"]);
+  expect([name(null, "trigger", null), name(null, null, null)]).toEqual(["", ""]);
+  expect(name(null, "cli", "u_2")).toBe("");
+  expect([name(asha, "cli", null), name(asha, "web", "u_2")]).toEqual(["Asha", "Asha"]);
 });

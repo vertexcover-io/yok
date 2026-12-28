@@ -320,6 +320,16 @@ const SOURCE_WORDS: Readonly<Record<NonNullable<RunSummary["source"]>, string>> 
 // How a list names a person; the whole name is in the menu and the Person filter.
 export const firstName = (name: string): string => name.split(/\s+/)[0] ?? name;
 
+// A list's name for who started a run, or "" when nobody is known. ME is null on a server with no
+// sign-in, where a run started by hand has no user and is the reader's own.
+export const nameStarter = (
+  { startedBy, source }: Pick<RunSummary, "startedBy" | "source">,
+  me: string | null,
+): string => {
+  if (startedBy !== null) return firstName(startedBy.name);
+  return me === null && (source === "cli" || source === "web") ? "You" : "";
+};
+
 // Reads after "from", or on its own.
 export const describeSource = (source: RunSummary["source"]): string | null =>
   source === null ? null : SOURCE_WORDS[source];

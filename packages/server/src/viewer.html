@@ -865,7 +865,7 @@ import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun,
   countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeRound, describeSource, describeStepNote, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStep, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStarter, nameStep, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
@@ -896,6 +896,8 @@ let comments = [];
 let delivery = null;
 // the signed-in viewer's user id, or null; and each author's display name by user id
 let you = null;
+// the same id from the page's menu: undefined until read, then null with no sign-in
+let me;
 let people = {};
 // why the server takes no agent comment on this run now, or null; the ask box, the composer's
 // Agent option and replies on agent threads all read it, team comments never
@@ -2982,7 +2984,8 @@ document.addEventListener("yok:merged", () => void readPullStates());
 function renderFacts() {
   if (run === null) return;
   const source = describeSource(run.source);
-  const starter = [run.startedBy === null ? null : firstName(run.startedBy.name), source === null ? null : run.startedBy === null ? source : `from ${source}`].filter(Boolean).join(", ");
+  const name = nameStarter(run, me);
+  const starter = [name, source === null ? "" : name === "" ? source : `from ${source}`].filter((part) => part !== "").join(", ");
   const cost = sessions === null ? null : sumCosts(sessions);
   const facts = [
     ["Workflow", run.workflow],
@@ -4204,7 +4207,10 @@ async function load() {
   if (askedView === "sessions") $("#tabSessions").click();
   else if (askedView === "steps") showView("workflow");
   else if (askedView !== "" && askedView !== "code") showView("artifacts");
-  void mountFrame();
+  void mountFrame().then((id) => {
+    me = id;
+    renderFacts();
+  });
   const res = await fetchSignedIn(`/runs/${runId}/files`);
   if (!res.ok) {
     showView("artifacts");
