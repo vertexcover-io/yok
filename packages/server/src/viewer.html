@@ -74,13 +74,17 @@ html { scroll-padding-top: var(--bar-h); }
 .run-id { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .run-id:hover { color: var(--fg); text-decoration: underline; }
 .agent-link { display: none; }
-#panelBtn { margin-left: auto; }
+#widePanelBtn { margin-left: auto; }
+#widePanelBtn[hidden] + #panelBtn { margin-left: auto; }
 
 /* the open tab on the left, the agent on the right; a drag on the panel's edge sets --threads-w inline */
 /* the tab starts from 520px and the panel from 270px; of what is left over, three parts go to the tab */
 .app { --threads-w: max(270px, calc(25% + 67.5px)); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) min(var(--threads-w), 60vw); column-gap: 20px; align-items: start; }
 /* the files and the code beside them need the room more */
 .app[data-view="pr"] { --threads-w: max(270px, 25%); }
+/* the agent takes the bigger share, whatever width was dragged */
+.app.wide-panel { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.app.wide-panel .ask-box textarea { min-height: 150px; }
 .app.no-panel { grid-template-columns: minmax(0, 1fr); }
 .app.no-panel :is(.threads, .threads-grip) { display: none; }
 .app.resizing { cursor: col-resize; user-select: none; }
@@ -259,7 +263,9 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 /* the agent: its state, the comments with it and with the team, and the box to ask it */
 .threads { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--bar-h) + 20px); min-width: 0; max-height: max(360px, var(--pane-h)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; }
 .threads-grip { grid-column: 2; grid-row: 1; justify-self: start; position: sticky; top: calc(var(--bar-h) + 20px); z-index: 3; width: 8px; height: min(100%, var(--pane-h)); margin: 0 0 0 -4px; border: 0; cursor: col-resize; touch-action: none; }
-.threads-grip:hover, .app.resizing .threads-grip { background: var(--panel-2); }
+/* a short bar in the middle of the edge, so it reads as something to drag */
+.threads-grip::before { content: ""; position: absolute; top: calc(50% - 22px); left: 1px; width: 5px; height: 44px; border-radius: 3px; background: var(--border); }
+:is(.threads-grip:hover, .app.resizing .threads-grip)::before { background: var(--fg); }
 #threadsPanel { flex: 0 1 auto; min-height: 0; overflow: auto; }
 #threadsPanel > .send-error { padding: 14px 16px; }
 .threads-tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); background: var(--bg); }
@@ -293,7 +299,10 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .card.thread .replies .msg { padding: 9px 11px; border: 1px solid var(--line); border-radius: 2px; }
 .card.thread .replies .msg.agent { background: var(--panel); }
 .byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; min-width: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
-.card-head .who, .card:not(:has(> .quote)) .replies .who { font-weight: 500; color: var(--fg); }
+/* the colours the Sessions tab tells them apart by */
+.byline .who { font-weight: 600; }
+.who.is-person { color: var(--info); }
+.who.is-agent { color: var(--accent); }
 .card-place { font-family: var(--mono); font-size: 13px; }
 .card.thread .md { display: flex; flex-direction: column; gap: 6px; font-size: 15px; overflow-wrap: anywhere; }
 .card.thread .md :is(p, ul, ol, pre, blockquote) { margin: 0; color: var(--fg); }
@@ -607,7 +616,7 @@ button.folder:hover { color: var(--fg); }
   .app { display: flex; flex-direction: column; align-items: stretch; row-gap: 20px; }
   .agent-link { display: inline-flex; }
   .app.no-panel .threads { display: flex; }
-  .threads-grip, #panelBtn { display: none; }
+  .threads-grip, #panelBtn, #widePanelBtn { display: none; }
   .threads { position: static; max-height: none; scroll-margin-top: 12px; }
   #threadsPanel { overflow: visible; }
   .threads-tabs, .doc-head { position: static; }
@@ -662,6 +671,7 @@ button.folder:hover { color: var(--fg); }
       <button class="tab" type="button" id="tabSessions">Sessions<small id="sessionCount"></small></button>
       <button class="tab" type="button" id="tabPr" hidden>Code and PR<small id="prCount"></small></button>
       <button class="tab agent-link" type="button" id="agentLink">Agent</button>
+      <button class="tab" type="button" id="widePanelBtn" aria-controls="agentPanel" aria-pressed="false">Expand agent</button>
       <button class="tab" type="button" id="panelBtn" aria-controls="agentPanel" aria-expanded="true">Hide agent</button>
     </nav>
   </div>
@@ -3693,7 +3703,23 @@ function showPanel(isShown) {
   $(".app").classList.toggle("no-panel", !isShown);
   $("#panelBtn").textContent = isShown ? "Hide agent" : "Show agent";
   $("#panelBtn").setAttribute("aria-expanded", String(isShown));
+  $("#widePanelBtn").hidden = !isShown;
 }
+
+const WIDE_KEY = "yok-viewer:panel-wide";
+
+function widenPanel(isWide) {
+  $(".app").classList.toggle("wide-panel", isWide);
+  $("#widePanelBtn").textContent = isWide ? "Shrink agent" : "Expand agent";
+  $("#widePanelBtn").setAttribute("aria-pressed", String(isWide));
+  try {
+    localStorage.setItem(WIDE_KEY, String(isWide));
+  } catch {}
+}
+$("#widePanelBtn").addEventListener("click", () => widenPanel(!$(".app").classList.contains("wide-panel")));
+try {
+  widenPanel(localStorage.getItem(WIDE_KEY) === "true");
+} catch {}
 
 $("#panelBtn").addEventListener("click", () => {
   const isShown = $(".app").classList.contains("no-panel");
@@ -3734,7 +3760,10 @@ try {
     app.classList.add("resizing");
   });
   grip.addEventListener("pointermove", (e) => {
-    if (grip.hasPointerCapture(e.pointerId)) applyWidth(clampWidth(app.getBoundingClientRect().right - e.clientX));
+    if (!grip.hasPointerCapture(e.pointerId)) return;
+    // a dragged width is the person's own, and takes over from the wide one
+    widenPanel(false);
+    applyWidth(clampWidth(app.getBoundingClientRect().right - e.clientX));
   });
   grip.addEventListener("pointerup", (e) => {
     grip.releasePointerCapture(e.pointerId);
@@ -3743,6 +3772,7 @@ try {
     writeWidth(Number.parseInt(app.style.getPropertyValue("--threads-w"), 10) || null);
   });
   grip.addEventListener("dblclick", () => {
+    widenPanel(false);
     applyWidth(null);
     writeWidth(null);
   });

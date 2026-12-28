@@ -360,12 +360,15 @@ const describeTime = (
   return [when];
 };
 
+const drawWho = ({ author, agent }: Pick<CardMessage, "author" | "agent">): HTMLElement =>
+  el("span", `who ${agent ? "is-agent" : "is-person"}`, author);
+
 // The number, who, when and where, told apart by weight and colour: "1 Asha 10:01 redeem.ts:18".
 const drawByline = (m: CardMessage, about: Pick<CardThread, "status" | "place" | "number">) => {
   const number = about.number ?? null;
   const parts = [
     ...(number === null ? [] : [el("span", "card-number", String(number))]),
-    el("span", "who", m.author),
+    drawWho(m),
     ...(isOnGitHub(about) ? [el("span", "", "on GitHub")] : []),
     ...(about.status.key === "draft" ? [el("span", "when", "writing")] : describeTime(m.at, about)),
     ...(about.place === "" ? [] : [el("span", "card-place", about.place)]),
@@ -395,7 +398,7 @@ const drawReply = (m: CardMessage, thread: CardThread): HTMLElement =>
   el(
     "div",
     `msg ${m.agent ? "agent" : "user"}`,
-    el("span", "byline", el("span", "who", m.author), ...describeTime(m.at, thread)),
+    el("span", "byline", drawWho(m), ...describeTime(m.at, thread)),
     drawBody(m),
   );
 
@@ -407,7 +410,7 @@ const drawAwaited = ({ label, isMoving }: AwaitedReply): HTMLElement => {
   const node = el(
     "div",
     "msg agent awaited",
-    el("span", "byline", el("span", "who", "Agent")),
+    el("span", "byline", drawWho({ author: "Agent", agent: true })),
     words,
   );
   node.setAttribute("role", "status");

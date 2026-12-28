@@ -783,6 +783,15 @@ describe("a run's page", () => {
       await agentPanel.toggle().click();
       expect(await agentPanel.self().isVisible()).toBe(true);
 
+      const panelWidth = () => agentPanel.self().evaluate((panel) => panel.clientWidth);
+      const usual = await panelWidth();
+      await page.getByRole("button", { name: "Expand agent" }).click();
+      expect(await panelWidth()).toBeGreaterThan(usual * 1.5);
+      await runPage.open(app.origin, "r-nightly");
+      expect(await panelWidth()).toBeGreaterThan(usual * 1.5);
+      await page.getByRole("button", { name: "Shrink agent" }).click();
+      expect(await panelWidth()).toBe(usual);
+
       await page.setViewportSize({ width: 390, height: 844 });
       await runPage.open(app.origin, run.id);
       const box = async (selector: string) => {

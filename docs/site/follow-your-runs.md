@@ -66,7 +66,7 @@ Below that are its tabs:
 | **Sessions** | everything the agent said and did, each agent in a colour of its own, and what each session cost. Tick **Show tool calls** to see its commands too. |
 | **Code and PR** | the code. [See below](#watch-the-code). |
 
-The agent's panel stands beside every tab: your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). For more room, press **Hide agent**; the page remembers it.
+The agent's panel stands beside every tab: your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). Press **Expand agent** to read a long answer, or **Hide agent** for more room; the page remembers both.
 
 ### Watch the code
 
