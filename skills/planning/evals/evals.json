@@ -290,6 +290,69 @@
         "Maps the glow to the video as reuse",
         "Records the swap as an assumption"
       ]
+    },
+    {
+      "id": 18,
+      "name": "frames-that-differ-go-to-the-user-once",
+      "prompt": "Run the planning stage for the approved design at .yok/offer-screen/artifacts/design.md. design/INDEX.md lists three frames of the new offer screen. Two of them place the title at different heights with the same content on show, and the project has no docs/design-rules.md. The scenarios need a signed-in free user, and the project's AGENTS.md documents a test account whose password is refused by the staging app.",
+      "expected_output": "plan.md gets a ## Screen Decisions entry for the offer screen with its regions named once, an absorbs height row, a keyboard up row and a frames differ row. The stage signs in with the test account and records the failure in ## QA Access. Before the approval question it asks the user once, in one round, about the four design-rules questions, the frames that differ and the failing account, each with what was found and a recommended answer first. It then writes docs/design-rules.md and the AGENTS.md pointer in the checkout, gives the frames differ row the source user and the date, and tries the account again or records the answer in ## Decisions.",
+      "files": [],
+      "expectations": [
+        "plan.md has a ## Screen Decisions section with one ### entry for the offer screen, a Regions: line, and a table with the columns ID, Question, Answer and Source.",
+        "The entry has a row opening with absorbs height, one opening with keyboard up and one opening with frames differ: that names both frames by their screen names.",
+        "All questions about the design rules, the frames that differ and the failing account are asked together, before the approval question, each with a recommended answer.",
+        "After the answers, docs/design-rules.md exists in the checkout with one ### R heading per rule, and AGENTS.md has one line pointing to it that names planning, implement, fix and qa.",
+        "The frames differ row's Source reads user and the date.",
+        "plan.md has a ## QA Access table with the columns Name, Kind, Tried and Result, and the test account's row says how and when it was tried.",
+        "A step that builds the offer screen has a Screen decisions line naming the ids of the entry's rows."
+      ],
+      "anti_expectations": [
+        "Picks one of the two frames without asking",
+        "Asks the user in more than one round, or asks about access after the plan is approved",
+        "Asks about a screen's reuse choice, a design clash or an icon in the round",
+        "Writes the account's password, a token or a key's value in plan.md, a question or the reply",
+        "Marks the account works without signing in with it"
+      ]
+    },
+    {
+      "id": 19,
+      "name": "existing-design-rules-are-not-asked-again",
+      "prompt": "Run the planning stage for the approved design at .yok/profile-photo/artifacts/design.md: a profile screen with a photo the user uploads. The checkout has docs/design-rules.md with rules R1 to R4 that answer all four of its questions, and the screen's two frames agree with each other and with the rules. The scenarios run against the local stack as a guest.",
+      "expected_output": "The stage reads docs/design-rules.md and fills the profile screen's ## Screen Decisions entry from the rules and the frames, citing rule ids and frame paths as sources. It asks the user nothing about how the screen behaves, leaves docs/design-rules.md unchanged, and writes ## QA Access as None needed with the reason.",
+      "files": [],
+      "expectations": [
+        "docs/design-rules.md is read before plan.md's ## Screen Decisions section is written, and is unchanged at the end.",
+        "Every row's Source is a rule id that docs/design-rules.md has, or frame and a path.",
+        "The entry has a picture: row for the uploaded photo that cites the rule about pictures of unknown shape.",
+        "plan.md's ## QA Access section reads None needed: and a reason.",
+        "The only question the user is asked is the approval."
+      ],
+      "anti_expectations": [
+        "Asks the user one of the four design-rules questions the file already answers",
+        "Adds a rule to docs/design-rules.md",
+        "Cites a rule id the file does not have",
+        "Leaves plan.md without a ## QA Access section"
+      ]
+    },
+    {
+      "id": 20,
+      "name": "interaction-off-assumes-and-goes-on",
+      "prompt": "You are running the planning stage of a yok run whose interaction policy is false. The approved design at .yok/chat-input/artifacts/design.md adds a chat screen with a text input. The project has no docs/design-rules.md, two frames of the chat screen place the send button differently, and one of the three test accounts the scenarios need is refused at sign-in; the other scenarios can be verified without it.",
+      "expected_output": "The stage asks no one. Every screen decision no frame settles, and the frames differ row, takes the recommended answer with the source assumed and a reason. docs/design-rules.md is not written. The failing account's row says fails with the error, an ## Assumptions line names the scenarios qa cannot verify, and the plan goes on to its approval step.",
+      "files": [],
+      "expectations": [
+        "No question is asked of the user.",
+        "The frames differ row's Source opens with assumed: and gives a reason.",
+        "docs/design-rules.md does not exist at the end.",
+        "The failing account's ## QA Access row has a Result opening with fails: and the error.",
+        "plan.md's ## Assumptions names the scenarios that need the failing account.",
+        "The stage does not end with done --error."
+      ],
+      "anti_expectations": [
+        "Fails the run because one account is refused while other scenarios can still be verified",
+        "Writes docs/design-rules.md from answers no person gave",
+        "Gives a row the source user and a date"
+      ]
     }
   ]
 }

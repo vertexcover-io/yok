@@ -93,6 +93,8 @@ For each phase:
   .yok/RUN/artifacts/design --part NAME` prints each value on each device. A value that differs between
   devices is scaled: write the project's scaling expression, never one device's number. Where a value
   cannot hold, keep the attachment and record why under `## Guesses`.
+- **Build each id on a step's Screen decisions line to its row** in plan.md's `## Screen Decisions`, and to the rule in
+  `docs/design-rules.md` the row cites.
 - **Take each icon as plan.md's `## Icon Reuse` table calls it.**
 - **Build one behavior at a time** with `tdd`, at each scenario's assigned level.
 - **Count a scenario done** only when a test at its assigned level is green. Moving it to a

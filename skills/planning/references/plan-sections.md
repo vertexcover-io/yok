@@ -14,6 +14,8 @@ are the whole record of the plan.
 | `code-review`, spec persona | `design.md` and `plan.md` | the intent to review the diff against |
 | `qa` | `plan.md`, the `## Design Frames` section | every built frame to capture, its width and the route to the state it draws |
 | `code-review` | `plan.md`, the `## Screen Reuse` section | which screens the change had to reuse or extend |
+| `implement`, `fix`, `qa` | `plan.md`, the `## Screen Decisions` section | the name of each region of a screen, and how the screen behaves where a frame cannot say |
+| `qa` | `plan.md`, the `## QA Access` section | each account, key and device the scenarios need, and whether it worked when planning tried it |
 
 ## Contents
 
@@ -42,6 +44,8 @@ stage's `done` fails.
 | the `## Design Frames` table's `Layout` column | implement, code-review | exact text |
 | the `## Screen Reuse` heading | code-review | exact text |
 | the `## Design Clashes` heading and each entry's *(user)* tag | qa | exact text |
+| the `## Screen Decisions` heading, each entry's `Regions:` line, and its table's `ID`, `Question`, `Answer` and `Source` columns | implement, fix, qa, `done` | exact text, with the ids and the forms of `Question` and `Source` that `decisions-and-access.md` gives |
+| the `## QA Access` heading, its table's `Name`, `Kind`, `Tried` and `Result` columns, and its `None needed:` line | qa, `done` | exact text; `Kind` is `account`, `key` or `device`, and `Result` is `works` or `fails: ERROR` |
 | the `## Icon Reuse` heading, and its table's `Icon`, `Call`, `Image set` and `How` columns | `done` | exact text; the first word of `Icon` is the icon's file name, of `Call` one of `reuse`, `reuse-with-change` or `new`, and of `Image set` the picked image set's name |
 | the ids of `design/spec.yaml` in the UI mappings' `Element` cells | `done`, implement, code-review | written as `spec elements` prints them, such as `Choose.header.title` |
 | the `## Test Matrix` heading and its `Outcome`, `Type` and `Home` columns | `done` | exact text |
@@ -75,8 +79,8 @@ Include a section when it has content that meets its trigger. Omit it otherwise.
 section costs nothing. A thin one costs context, and it states "considered, nothing found" —
 a claim you did not mean to make.
 
-The floor is real: a small change can be its overview, approach, phases, their scenarios and the
-test matrix, and nothing else. That is a complete plan.
+The floor is real: a small change can be its overview, approach, phases, their scenarios, the
+test matrix and one line of QA access, and nothing else. That is a complete plan.
 
 **Write plan.md in the table's order.** A reviewer reads it top to bottom: what the plan builds
 and how, the phases, what proves them, what was decided, and last the reference material a coder
@@ -89,6 +93,7 @@ looks up.
 | `## Diagrams and data changes` | the work has a flow, a structure or a state change worth drawing, or it changes stored data — mermaid diagrams, then each table, column, index and migration it adds or changes |
 | `## Screen Reuse` | the task builds or changes a screen — one entry per screen: reuse, extend or new, the frame beside a screenshot of the existing screen, and the adjustments, in the shape `screen-reuse.md` gives |
 | `## Design Clashes` | a frame draws something an existing shared component or style draws differently — one entry per clash, the frame beside the existing component, defaulting to the frame, in the shape `design-clashes.md` gives |
+| `## Screen Decisions` | a frame draws a screen the task builds or changes — one entry per screen: its regions named once, then what absorbs height, what the keyboard does, how each picture of unknown shape is fitted and which side wins where frames differ, each with its source, in the shape `decisions-and-access.md` gives |
 | `## Icon Reuse` | the design export has an icons folder — the icon agent's `icon-reuse.md`, copied whole: one row per icon: the call (reuse, reuse-with-change or new) the background icon agent made from the icon's contact sheet, the picked image set's preview, the How line for a change, and the other candidates' previews, in the shape `icon-reuse.md` gives |
 | `## Phase Breakdown` | always — one entry per phase, linked to its file, then the digraph |
 | `## Signature index` | a name is defined in one phase and used in another |
@@ -96,6 +101,7 @@ looks up.
 | `## Blockers in existing code` | existing code must be repaired or worked around to build **or test** this |
 | `## Test Matrix` | always — one row per outcome, in the format `test-scenarios.md` gives |
 | `## Acceptance` | an outcome's home is `deploy:` — one check a person can run per outcome |
+| `## QA Access` | always — one row per account, key and device the scenarios need, with how planning tried it and how that ended, or `None needed: REASON`, in the shape `decisions-and-access.md` gives |
 | `## Assumptions` | the plan took a decision without asking anyone |
 | `## Decisions` | the user answered a question during planning, or the code contradicted `design.md` and the user's answer changed it |
 | `## ADRs` | the docs scout returned ADRs that bind this work, or this stage wrote a new ADR |

@@ -1,12 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { yokHome } from "@yok/sdk";
+import { createState, withStorage } from "@yok/sdk/internal";
 import {
   checkDesignCoverage,
   checkFrameRoutes,
   checkIconCoverage,
   checkOutcomeHomes,
+  checkQaAccess,
+  checkScreenDecisions,
   checkSpecCoverage,
 } from "./plan.ts";
 
@@ -627,5 +632,253 @@ describe("checkIconCoverage", () => {
     const result = await checkIcons(artifactsWith({ plan: "# Plan\n" }));
 
     expect(result).toEqual({ pass: true, findings: [] });
+  });
+});
+
+type Project = Readonly<{ root: string; planPath: string }>;
+
+// A checkout holding docs/design-rules.md when given, and the artifacts/ of its run feat-x with
+// plan.md. With `interaction` given, the run is stored in the yok home with that policy, as init
+// leaves it; without it, no such run exists.
+const projectWith = async (files: {
+  plan: string;
+  rules?: string;
+  interaction?: boolean;
+}): Promise<Project> => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plan-")));
+  const runDir = join(root, ".yok", "feat-x");
+  const planPath = join(runDir, "artifacts", "plan.md");
+  mkdirSync(join(runDir, "artifacts"), { recursive: true });
+  writeFileSync(planPath, files.plan);
+  if (files.rules !== undefined) {
+    mkdirSync(join(root, "docs"));
+    writeFileSync(join(root, "docs", "design-rules.md"), files.rules);
+  }
+  if (files.interaction === undefined) return { root, planPath };
+  writeFileSync(join(runDir, "workflow.yaml"), "name: task\nnodes: []\n");
+  const id = `r-${randomUUID().slice(0, 8)}`;
+  const first = await createState({
+    runId: id,
+    runDir,
+    version: "1.0.0",
+    eventHandlers: {},
+    policies: { values: { interaction: files.interaction, learning: true }, sources: {} },
+  });
+  // The checkout is no git repo, so the state is given the commit createState could not read.
+  const git = { branch: "main", startSha: "0000000", baseBranch: "main" };
+  const state = {
+    ...first,
+    workspace: { ...first.workspace, repositories: { app: { path: root, git } } },
+  };
+  await withStorage(yokHome(), async (storage) => {
+    const project = { path: root, addedBy: { channel: "cli" }, addedAt: state.startedAt };
+    const added = await storage.projects.add(id, project);
+    if (!added.ok) throw new Error(added.error);
+    await storage.runs.addRun({
+      id,
+      project: id,
+      workflow: "task",
+      workflowPath: join(root, "task.yaml"),
+      inputs: {},
+      sessions: [],
+      name: null,
+      terminal: null,
+      config: null,
+      tiers: null,
+      createdAt: state.startedAt,
+    });
+    const named = await storage.runs.initRun(id, "feat-x", state);
+    if (!named.ok) throw new Error(named.error);
+  });
+  return { root, planPath };
+};
+
+const planInput = (planPath: string) => ({
+  run: "feat-x",
+  nodeRunId: "nr-1",
+  output: null,
+  artifacts: [{ type: "plan", name: "plan", path: planPath }],
+  args: null,
+  nodeInput: null,
+});
+
+const RULES = `# Design rules
+
+### R1: A picture of unknown shape is shown whole
+Never cropped. The space around it takes the container's colour.
+
+### R4: The list gives way when height runs out
+`;
+
+const BUILT_FRAMES = `## Design Frames
+
+Fidelity: exact
+
+| Screen | File | Width | Route |
+|---|---|---|---|
+| Home, signed in | design/a.png | 390 | Launch as a free user. |
+| Home, empty | design/b.png | 390 | Launch as a new user. |
+| Home, permission prompt | design/c.png — not built: the device draws it | 390 | The row above, then tap Enable. |
+`;
+
+const HOME_DECISIONS = `## Screen Decisions
+
+### Home
+Regions: header, feed, tab bar
+
+| ID | Question | Answer | Source |
+|---|---|---|---|
+| S1 | absorbs height | the feed | R4 |
+| S2 | picture: avatar | whole, never cropped | R1 |
+| S3 | keyboard up | n/a: the screen has no text input | frame design/a.png |
+| S4 | frames differ: signed in and empty place the header differently | signed in wins | user, 2026-12-28 |
+
+`;
+
+describe("checkScreenDecisions", () => {
+  const decisionMessages = async (files: Parameters<typeof projectWith>[0]): Promise<string[]> => {
+    const { root, planPath } = await projectWith(files);
+    const result = await checkScreenDecisions(planInput(planPath), { cwd: root });
+    expect(result.pass).toBe(result.findings.length === 0);
+    return result.findings.map((finding) => finding.message);
+  };
+
+  test("an entry for the screen of every built frame, with both rows on it and rule ids the project has, passes", async () => {
+    const plan = `# Plan\n\n${HOME_DECISIONS}${BUILT_FRAMES}`;
+
+    expect(await decisionMessages({ plan, rules: RULES })).toEqual([]);
+  });
+
+  test("a plan with no built frame owes no Screen Decisions", async () => {
+    const notBuilt = `${FRAMES_HEAD}${frameRow("design/a.png — not built: the device draws it", "Tap Enable.")}`;
+
+    expect(await decisionMessages({ plan: "# Plan\n- build the API\n" })).toEqual([]);
+    expect(await decisionMessages({ plan: notBuilt })).toEqual([]);
+  });
+
+  test("a screen with a built frame and no entry fails once, naming the screen and its first frame", async () => {
+    const plan = `${HOME_DECISIONS.replace("### Home", "### Settings")}${BUILT_FRAMES}`;
+
+    expect(await decisionMessages({ plan, rules: RULES })).toEqual([
+      'design/a.png is a built frame of "Home", but ## Screen Decisions has no "### Home" entry: head an entry with the screen\'s name, its Screen cell in ## Design Frames up to the first comma',
+    ]);
+    expect(await decisionMessages({ plan: BUILT_FRAMES, rules: RULES })).toHaveLength(1);
+  });
+
+  test("every fault of the section is named in one pass", async () => {
+    const plan = `## Screen Decisions
+
+### Home
+
+| ID | Question | Answer | Source |
+|---|---|---|---|
+| S1 | absorbs height | | R9 |
+| S1 | picture: avatar | whole | design.md |
+| 3 | scrolls | yes | R1 |
+
+### Settings
+Regions: header, list
+
+| ID | Question | Answer | Source |
+|---|---|---|---|
+| S5 | keyboard up | the list scrolls under it | R4 |
+
+${BUILT_FRAMES}`;
+
+    expect(await decisionMessages({ plan, rules: RULES })).toEqual([
+      '"Home" has no "Regions:" line: name each part of the screen once, top to bottom',
+      '"Home" has no "keyboard up" row',
+      'S1 has an empty Answer cell: no cell is empty, and a question that does not apply is answered "n/a: REASON"',
+      "S1 cites R9, which docs/design-rules.md does not have",
+      'S1\'s Source is "design.md": it is a rule\'s id, "user, DATE", "frame PATH" or "assumed: REASON"',
+      '"3" in "Home" is not an id: write S and a number',
+      '3\'s Question is "scrolls": it opens with absorbs height, picture: NAME, keyboard up or frames differ: WHAT',
+      '"Settings" has no "absorbs height" row',
+      "S1 is the id of more than one Screen Decisions row",
+    ]);
+  });
+
+  test("a rule id fails when the checkout has no docs/design-rules.md", async () => {
+    const plan = `${HOME_DECISIONS}${BUILT_FRAMES}`;
+
+    expect(await decisionMessages({ plan })).toEqual([
+      "S1 cites R4, which docs/design-rules.md does not have",
+      "S2 cites R1, which docs/design-rules.md does not have",
+    ]);
+  });
+
+  test("an assumed source fails in a run with interaction on, passes with it off, and is not judged outside a run", async () => {
+    const plan = `${HOME_DECISIONS.replace("user, 2026-12-28", "assumed: the newer frame")}${BUILT_FRAMES}`;
+
+    expect(await decisionMessages({ plan, rules: RULES, interaction: true })).toEqual([
+      "S4's Source is assumed, but this run's interaction policy is on: ask the user in the question round, then write \"user, DATE\"",
+    ]);
+    expect(await decisionMessages({ plan, rules: RULES, interaction: false })).toEqual([]);
+    expect(await decisionMessages({ plan, rules: RULES })).toEqual([]);
+  });
+});
+
+const ACCESS_HEAD = "## QA Access\n\n| Name | Kind | Tried | Result |\n|---|---|---|---|\n";
+const FREE_USER =
+  "| Free test user | account | signed in on the staging app, 2026-12-28 14:05 | works |\n";
+const PAID_USER_FAILS =
+  "| Paid test user | account | signed in on the staging app, 2026-12-28 14:07 | fails: 401 wrong password |\n";
+
+describe("checkQaAccess", () => {
+  const accessMessages = async (files: Parameters<typeof projectWith>[0]): Promise<string[]> => {
+    const { root, planPath } = await projectWith(files);
+    const result = await checkQaAccess(planInput(planPath), { cwd: root });
+    expect(result.pass).toBe(result.findings.length === 0);
+    return result.findings.map((finding) => finding.message);
+  };
+
+  test("a row for each account, key and device, each tried and working, passes", async () => {
+    const plan = `${ACCESS_HEAD}${FREE_USER}| Maps key | key | called the geocode route once, 2026-12-28 14:06 | works |\n| iPhone 17 | device | booted the simulator, 2026-12-28 14:08 | works |\n`;
+
+    expect(await accessMessages({ plan })).toEqual([]);
+  });
+
+  test("a section that says none is needed, with the reason, passes", async () => {
+    const plan =
+      "## QA Access\n\nNone needed: the scenarios run against the local stack as a guest.\n";
+
+    expect(await accessMessages({ plan })).toEqual([]);
+  });
+
+  test("a plan with no QA Access section, or a section with neither rows nor a reason, fails with one finding", async () => {
+    expect(await accessMessages({ plan: "# Plan\n\n## Decisions\n" })).toEqual([
+      'plan.md needs a "## QA Access" section: one row per account, key and device the scenarios need, or "None needed: REASON"',
+    ]);
+    expect(
+      await accessMessages({ plan: "## QA Access\n\nNone needed:\n\n## Decisions\n" }),
+    ).toEqual(['## QA Access holds no row and no "None needed: REASON" line']);
+  });
+
+  test("every fault of a row is named in one pass", async () => {
+    const plan = `${ACCESS_HEAD}| Free test user | account | | works |\n| Maps key | secret | called the geocode route once | ok |\n| | device | booted the simulator | works |\n`;
+
+    expect(await accessMessages({ plan })).toEqual([
+      "Free test user has nothing in Tried: use it, then say how and when",
+      'Maps key\'s Kind is "secret": it is account, key or device',
+      'Maps key\'s Result is "ok": it is works or "fails: ERROR"',
+      "a QA Access row has no Name",
+    ]);
+  });
+
+  test("with interaction on, a row that fails needs an answer of the user's under ## Decisions that names it", async () => {
+    const plan = `${ACCESS_HEAD}${FREE_USER}${PAID_USER_FAILS}`;
+    const answered = `${plan}\n## Decisions\n\n- Asked: the paid test user's password is refused. Answer: go on without it; qa leaves SC4 not verified.\n`;
+
+    expect(await accessMessages({ plan, interaction: true })).toEqual([
+      'Paid test user fails, and no answer of the user\'s settles it: ask in the question round, then record the answer under ## Decisions, naming "Paid test user"',
+    ]);
+    expect(await accessMessages({ plan: answered, interaction: true })).toEqual([]);
+  });
+
+  test("a row that fails passes with interaction off, and is not judged outside a run", async () => {
+    const plan = `${ACCESS_HEAD}${FREE_USER}${PAID_USER_FAILS}`;
+
+    expect(await accessMessages({ plan, interaction: false })).toEqual([]);
+    expect(await accessMessages({ plan })).toEqual([]);
   });
 });

@@ -1449,6 +1449,8 @@ describe("the shipped task workflow", () => {
           { id: "frame-routes", kind: "function" },
           { id: "icon-coverage", kind: "function" },
           { id: "spec-coverage", kind: "function" },
+          { id: "screen-decisions", kind: "function" },
+          { id: "qa-access", kind: "function" },
         ],
         consumes: expect.arrayContaining([{ artifact: "design-refs", optional: true }]),
       },
