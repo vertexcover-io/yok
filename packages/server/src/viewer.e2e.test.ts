@@ -1560,7 +1560,7 @@ describe("viewer in a browser", () => {
     try {
       await page.reload();
       await until("!document.querySelector('#approveBtn').hidden");
-      await until(`!document.querySelector('${box(1)}').disabled`);
+      await until(`document.querySelector('${box(1)}')?.disabled === false`);
     } finally {
       await storeRun(storage, run);
     }
