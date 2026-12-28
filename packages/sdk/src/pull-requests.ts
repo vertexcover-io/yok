@@ -44,6 +44,8 @@ export const PRCommentSchema = z.strictObject({
   trusted: z.boolean(),
   // posted by yok: it starts with YOK_PREFIX
   byYok: z.boolean(),
+  // a GitHub app wrote it; absent for a person, and on Bitbucket
+  bot: z.literal(true).optional(),
   body: z.string(),
   url: z.string(),
   createdAt: z.iso.datetime({ offset: true }),
@@ -267,8 +269,9 @@ const fromGh = (value: unknown): PullRequest => {
   });
 };
 
+const GhAuthorSchema = z.looseObject({ login: z.string(), __typename: z.string().optional() });
 const GhCommentSchema = z.looseObject({
-  author: z.looseObject({ login: z.string() }).nullable(),
+  author: GhAuthorSchema.nullable(),
   authorAssociation: z.string().optional(),
   body: z.string(),
   url: z.string(),
@@ -286,10 +289,21 @@ const GhConversationSchema = z.looseObject({
     }),
   ),
 });
+const GhWritersSchema = z.looseObject({
+  nodes: z.array(
+    z.looseObject({
+      id: z.string(),
+      author: z.looseObject({ __typename: z.string() }).nullable(),
+    }),
+  ),
+});
 const GhThreadsReplySchema = z.looseObject({
   data: z.looseObject({
     repository: z.looseObject({
       pullRequest: z.looseObject({
+        // `gh pr view` does not say which of these an app wrote
+        comments: GhWritersSchema.optional(),
+        reviews: GhWritersSchema.optional(),
         reviewThreads: z.looseObject({
           pageInfo: z.looseObject({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
           nodes: z.array(
@@ -325,6 +339,8 @@ const GhThreadsReplySchema = z.looseObject({
 const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      comments(last: 100) { nodes { id author { __typename } } }
+      reviews(last: 100) { nodes { id author { __typename } } }
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -332,7 +348,7 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $af
           comments(first: 100) {
             pageInfo { hasNextPage }
             nodes {
-              databaseId author { login } authorAssociation body url createdAt
+              databaseId author { __typename login } authorAssociation body url createdAt
               originalCommit { oid } diffHunk
             }
           }
@@ -347,6 +363,7 @@ const ghComment = (item: GhComment, id: string): PRComment => ({
   author: item.author?.login ?? "ghost",
   trusted: GITHUB_WRITERS.has(item.authorAssociation ?? ""),
   byYok: item.body.startsWith(YOK_PREFIX),
+  ...(item.author?.__typename === "Bot" ? { bot: true as const } : {}),
   body: item.body,
   url: item.url,
   createdAt: item.createdAt,
@@ -644,7 +661,11 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     await gh(["pr", "merge", `--${method}`, "--match-head-commit", head, "--", pr]);
   };
   // Every review thread, page by page: resolved threads fill pages too, so one page misses open ones.
-  const readThreads = async ({ repo, number }: PullRequest): Promise<PRDiscussion["threads"]> => {
+  // botNotes: the ids of the conversation comments and reviews an app wrote
+  const readThreads = async ({
+    repo,
+    number,
+  }: PullRequest): Promise<{ threads: PRDiscussion["threads"]; botNotes: ReadonlySet<string> }> => {
     const [owner, name] = repo.split("/");
     const threads: PRDiscussion["threads"] = [];
     for (let after: string | null = null; ; ) {
@@ -652,8 +673,9 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
       const cursor = after === null ? [] : [`after=${after}`];
       const query = ["api", "graphql", "-f", `query=${THREADS_QUERY}`];
       const reply = await gh([...query, ...[...vars, ...cursor].flatMap((value) => ["-F", value])]);
-      const { pageInfo, nodes } = GhThreadsReplySchema.parse(JSON.parse(reply)).data.repository
-        .pullRequest.reviewThreads;
+      const { reviewThreads, comments, reviews } = GhThreadsReplySchema.parse(JSON.parse(reply))
+        .data.repository.pullRequest;
+      const { pageInfo, nodes } = reviewThreads;
       const long = nodes.find((thread) => thread.comments.pageInfo.hasNextPage);
       if (long !== undefined) {
         throw new Error(`the review thread on ${long.path} has more comments than yok reads (100)`);
@@ -678,7 +700,11 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
           }),
         ),
       );
-      if (!pageInfo.hasNextPage || pageInfo.endCursor === null) return threads;
+      if (!pageInfo.hasNextPage || pageInfo.endCursor === null) {
+        const notes = [...(comments?.nodes ?? []), ...(reviews?.nodes ?? [])];
+        const byBots = notes.filter((note) => note.author?.__typename === "Bot");
+        return { threads, botNotes: new Set(byBots.map(({ id }) => id)) };
+      }
       after = pageInfo.endCursor;
     }
   };
@@ -686,16 +712,21 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     const viewed = await view(pr);
     const read = await gh(["pr", "view", "--json", "comments,reviews", "--", pr]);
     const { comments, reviews } = GhConversationSchema.parse(JSON.parse(read));
+    const { threads, botNotes } = await readThreads(viewed);
+    const bot = (id: string) => (botNotes.has(id) ? { bot: true as const } : {});
     return {
-      threads: await readThreads(viewed),
-      comments: comments.map((comment) => ghComment(comment, comment.id)),
+      threads,
+      comments: comments.map((comment) => ({
+        ...ghComment(comment, comment.id),
+        ...bot(comment.id),
+      })),
       reviews: reviews.flatMap(({ id, state, submittedAt, ...review }) => {
         if (submittedAt === null) return [];
         const { url: _, ...comment } = ghComment(
           { ...review, url: "", createdAt: submittedAt },
           id,
         );
-        return [{ ...comment, state }];
+        return [{ ...comment, ...bot(id), state }];
       }),
     };
   };

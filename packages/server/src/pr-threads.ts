@@ -8,10 +8,10 @@ import {
   el,
   fromHostComment,
   fromHostThread,
-  type PanelSection,
   type ShownComment,
   showCard,
 } from "./comment-card.ts";
+import type { CodeNow } from "./comment-places.ts";
 import { fetchSignedIn, lineIcon } from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
@@ -46,8 +46,6 @@ export type ThreadsView = {
   readonly head: string;
   // false with no checkout to diff: no line or file header to hang a mark on
   readonly hasDiff: boolean;
-  // the questions asked on an earlier commit whose code the server found unchanged at this head
-  readonly unchanged: ReadonlySet<string>;
   readonly openFile: (path: string) => void;
   // asks the run's agent about a place; null when it went out, else why it did not
   readonly ask: (place: CodePlace, text: string) => Promise<string | null>;
@@ -59,7 +57,8 @@ export type ThreadsView = {
   readonly paths: Map<string, string>;
 };
 
-// How many of a pull request's threads still need an answer, or why they could not be read.
+// How many of a pull request's comments nobody resolved, as the panel's Team tab counts them, or why
+// they could not be read.
 export type OpenThreads = number | Readonly<{ error: string }>;
 
 export type Placed = Readonly<{
@@ -70,13 +69,12 @@ export type Placed = Readonly<{
   overall: readonly (HostComment | ShownReview)[];
 }>;
 
-const EMPTY: ThreadsBody = { threads: [], comments: [], reviews: [] };
+const EMPTY: ThreadsBody = { url: "", threads: [], comments: [], reviews: [] };
 
 type HostRead = Readonly<{ runId: string; body: ThreadsBody; error: string | null }>;
 // What GitHub last said of each repository's pull request.
 let hostReads: ReadonlyMap<string, HostRead> = new Map();
 const newestRead = new Map<string, number>();
-const openOutdated = new Set<string>();
 let onRead: (repo: string, open: OpenThreads) => void = () => undefined;
 export const followOpenThreads = (listener: typeof onRead): void => {
   onRead = listener;
@@ -95,9 +93,12 @@ let shownView: ThreadsView | null = null;
 // One pull request's GitHub comments, for the panel's Team list.
 export type TeamThreads = Readonly<{
   repo: string;
+  // the pull request's address; "" while GitHub could not be read
+  url: string;
   // why GitHub could not be read, or null
   error: string | null;
-  sections: readonly PanelSection[];
+  // the whole-PR ones first, then by file and line
+  threads: readonly CardThread[];
   // read again after a card posted a reply or a resolve
   changed: () => Promise<void>;
 }>;
@@ -108,52 +109,62 @@ export type PanelLink = Readonly<{
   showSent: (audience: Audience, id: string) => unknown;
   // opens the card a mark in the code stands for
   showCard: (id: string) => unknown;
+  // reads the run's comments again
+  refresh: () => Promise<unknown>;
 }>;
 let panel: PanelLink | null = null;
 export const linkPanel = (link: PanelLink): void => {
   panel = link;
 };
+// Reading a pull request can store a newer head, which moves the questions on its code.
+export const refreshQuestions = async (): Promise<void> => {
+  await panel?.refresh();
+};
 export const showSentInPanel = (audience: Audience, id: string): unknown =>
   panel?.showSent(audience, id);
 
+type PlacedQuestion = Readonly<{ question: AgentQuestion; at: CodeNow }>;
 export type PlacedQuestions = Readonly<{
-  current: readonly AgentQuestion[];
-  lines: ReadonlyMap<string, readonly AgentQuestion[]>;
-  files: ReadonlyMap<string, readonly AgentQuestion[]>;
-  outdated: readonly AgentQuestion[];
+  current: readonly PlacedQuestion[];
+  lines: ReadonlyMap<string, readonly PlacedQuestion[]>;
+  files: ReadonlyMap<string, readonly PlacedQuestion[]>;
 }>;
 
 const isAgentQuestion = (c: ShownComment): c is AgentQuestion =>
   c.audience === "agent" && c.anchor !== undefined && "repo" in c.anchor;
 
-// A question is current on the commit it was asked on, and on a later head while the server finds
-// its code unchanged there (ThreadsView.unchanged); nothing moves to a new line. The page never
-// compares code itself: a question the server did not name is outdated.
+// Where a question's code stands in the diff on screen, or null once it is outdated. The server
+// tells it at the head stored last; a diff of the commit the question was asked on, still on screen
+// after a push, has the code where it was asked.
+const standsAt = (q: AgentQuestion, head: string): CodeNow | null => {
+  if (q.anchor.commit !== head) return q.now;
+  const { path } = q.anchor;
+  if (!("startLine" in q.anchor)) return { path, startLine: null, endLine: null };
+  return { path, startLine: q.anchor.startLine, endLine: q.anchor.endLine };
+};
+
 export const placeQuestions = (
   comments: readonly ShownComment[],
-  { repo, head, unchanged }: Pick<ThreadsView, "repo" | "head" | "unchanged">,
+  { repo, head }: Pick<ThreadsView, "repo" | "head">,
 ): PlacedQuestions => {
-  const mine = comments.filter(isAgentQuestion).filter((q) => q.anchor.repo === repo);
-  const isCurrent = (q: AgentQuestion): boolean => q.anchor.commit === head || unchanged.has(q.id);
-  const current = mine.filter(isCurrent);
+  const current = comments
+    .filter(isAgentQuestion)
+    .filter((q) => q.anchor.repo === repo)
+    .flatMap((question) => {
+      const at = standsAt(question, head);
+      return at === null ? [] : [{ question, at }];
+    });
   return {
     current,
     lines: Map.groupBy(
-      current.filter((q) => "startLine" in q.anchor),
-      (q) => q.anchor.path,
+      current.filter(({ at }) => at.endLine !== null),
+      ({ at }) => at.path,
     ),
     files: Map.groupBy(
-      current.filter((q) => !("startLine" in q.anchor)),
-      (q) => q.anchor.path,
+      current.filter(({ at }) => at.endLine === null),
+      ({ at }) => at.path,
     ),
-    outdated: mine.filter((q) => !isCurrent(q)),
   };
-};
-
-export const questionLabel = (anchor: CodeAnchor): string => {
-  if (!("startLine" in anchor)) return `${anchor.path} · whole file`;
-  const { startLine, endLine } = anchor;
-  return `${anchor.path}:${startLine === endLine ? endLine : `${startLine}-${endLine}`}`;
 };
 
 export const pullRequestPath = (runId: string, repo: string): string =>
@@ -243,34 +254,16 @@ const hostCard = (runId: string, repo: string, thread: ShownThread): CardThread 
   );
   return {
     ...card,
-    goLabel: thread.outdated ? null : card.goLabel,
     reply: card.reply && { ...card.reply, ...askAbout(repo, thread) },
   };
 };
 
-const teamSections = (repo: string, { runId, body }: HostRead): readonly PanelSection[] => {
-  const placed = placeThreads(body);
+const listTeamThreads = (repo: string, { runId, body }: HostRead): readonly CardThread[] => {
+  const { overall, current, outdated } = placeThreads(body);
   const base = pullRequestPath(runId, repo);
   return [
-    {
-      label: `Pull request · ${repo}`,
-      threads: [
-        ...placed.overall.map((comment) => fromHostComment(comment, base)),
-        ...placed.current.map((thread) => hostCard(runId, repo, thread)),
-      ],
-      fold: null,
-    },
-    {
-      label: "Outdated",
-      threads: placed.outdated.map((thread) => hostCard(runId, repo, thread)),
-      fold: {
-        open: openOutdated.has(repo),
-        toggled: (open) => {
-          if (open) openOutdated.add(repo);
-          else openOutdated.delete(repo);
-        },
-      },
-    },
+    ...overall.map((comment) => fromHostComment(comment, base)),
+    ...[...current, ...outdated].map((thread) => hostCard(runId, repo, thread)),
   ];
 };
 
@@ -278,8 +271,9 @@ const showTeam = (): void =>
   panel?.showTeam(
     [...hostReads].map(([repo, read]) => ({
       repo,
+      url: read.body.url,
       error: read.error,
-      sections: teamSections(repo, read),
+      threads: listTeamThreads(repo, read),
       changed: () => loadThreads(read.runId, repo),
     })),
   );
@@ -316,9 +310,9 @@ const markThread = (thread: ShownThread): Marked => ({
   isResolved: thread.resolved,
 });
 
-const markQuestion = (q: AgentQuestion): Marked => ({
+const markQuestion = ({ question: q, at }: PlacedQuestion): Marked => ({
   id: q.id,
-  path: q.anchor.path,
+  path: at.path,
   audience: "agent",
   author: authorOf(q.thread[0] ?? { by: "user" }, { you, people }),
   words: q.text,
@@ -340,8 +334,11 @@ const drawMarks = (view: ThreadsView): void => {
     view.paths.set(marked.id, marked.path);
   }
   for (const [path, slot] of view.fileSlots) {
-    const onFile = [...(placed.files.get(path) ?? []), ...(questions.files.get(path) ?? [])];
-    slot.replaceChildren(...onFile.flatMap(({ id }) => view.marks.get(id) ?? []));
+    const onFile = [
+      ...(placed.files.get(path) ?? []).map(({ id }) => id),
+      ...(questions.files.get(path) ?? []).map(({ question }) => question.id),
+    ];
+    slot.replaceChildren(...onFile.flatMap((id) => view.marks.get(id) ?? []));
   }
   for (const redraw of view.redrawFile.values()) redraw();
 };
@@ -351,11 +348,6 @@ export const drawThreads = (): void => {
   if (shownView !== null) drawMarks(shownView);
   showTeam();
 };
-
-// Whether a later commit changed the code a question was asked on; false until that code is drawn.
-export const isOutdatedQuestion = (id: string): boolean =>
-  shownView !== null &&
-  placeQuestions(agentComments, shownView).outdated.some((question) => question.id === id);
 
 // The marks under a file's lines.
 export const annotateLines = (view: ThreadsView, path: string): ThreadAnnotation[] => {
@@ -368,11 +360,11 @@ export const annotateLines = (view: ThreadsView, path: string): ThreadAnnotation
     return [{ side, lineNumber: end, metadata: { node } }];
   });
   const asked = placeQuestions(agentComments, view).lines.get(path) ?? [];
-  const fromYok = asked.flatMap((q): ThreadAnnotation[] => {
-    const node = view.marks.get(q.id);
-    if (node === undefined || !("endLine" in q.anchor)) return [];
-    const side = q.anchor.side === "old" ? "deletions" : "additions";
-    return [{ side, lineNumber: q.anchor.endLine, metadata: { node } }];
+  const fromYok = asked.flatMap(({ question: { id, anchor }, at }): ThreadAnnotation[] => {
+    const node = view.marks.get(id);
+    if (node === undefined || at.endLine === null) return [];
+    const side = "side" in anchor && anchor.side === "old" ? "deletions" : "additions";
+    return [{ side, lineNumber: at.endLine, metadata: { node } }];
   });
   return [...fromGitHub, ...fromYok];
 };
@@ -396,8 +388,13 @@ export const leaveThreads = (): void => {
   shownView = null;
 };
 
-const readThreads = async (runId: string, repo: string): Promise<ThreadsBody | string> => {
-  const res = await fetchSignedIn(`${pullRequestPath(runId, repo)}/threads`).catch(() => null);
+const readThreads = async (
+  runId: string,
+  repo: string,
+  isLatest: boolean,
+): Promise<ThreadsBody | string> => {
+  const url = `${pullRequestPath(runId, repo)}/threads${isLatest ? "?latest" : ""}`;
+  const res = await fetchSignedIn(url).catch(() => null);
   if (res === null) return "the yok server did not answer";
   return res.ok ? ((await res.json()) as ThreadsBody) : res.text();
 };
@@ -405,14 +402,21 @@ const readThreads = async (runId: string, repo: string): Promise<ThreadsBody | s
 const countOpen = (read: ThreadsBody | string): OpenThreads =>
   typeof read === "string"
     ? { error: read }
-    : read.threads.filter((thread) => !thread.resolved && !thread.outdated).length;
+    : read.threads.filter((thread) => !thread.resolved).length +
+      read.comments.length +
+      read.reviews.length;
 
 // Reads as the run's page opens, on tab open, on Refresh and after a post; never on a timer. Of two
-// reads that overlap, the one started last is kept.
-export const loadThreads = async (runId: string, repo: string): Promise<void> => {
+// reads that overlap, the one started last is kept. isLatest: the server looks for a newer head too,
+// for a page that has not drawn the pull request, which brings one itself.
+export const loadThreads = async (
+  runId: string,
+  repo: string,
+  { isLatest = false }: Readonly<{ isLatest?: boolean }> = {},
+): Promise<void> => {
   const turn = (newestRead.get(repo) ?? 0) + 1;
   newestRead.set(repo, turn);
-  const read = await readThreads(runId, repo);
+  const read = await readThreads(runId, repo, isLatest);
   if (newestRead.get(repo) !== turn) return;
   const [body, error] = typeof read === "string" ? [EMPTY, read] : [read, null];
   hostReads = new Map([...hostReads, [repo, { runId, body, error }]]);

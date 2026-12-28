@@ -38,6 +38,12 @@ You can ask after a run has ended too. The agent then only answers, and changes 
 
 To leave a note for people, pick **Team** in the comment box. The agent does not see it. The panel then has two sides, **Agent** and **Team**.
 
+## Find a comment again
+
+The panel puts the comments on what you have open first. The rest are under **Elsewhere**, one short line each. Press a line to go to its place. On tabs with nothing to comment on, such as **Overview**, all of them are listed by place.
+
+A comment moves to **Outdated** when its words leave the file, or when the first or last line of its code changes. This is GitHub's own rule for code. A comment you resolve moves to **Resolved**. The number on **Agent** and **Team** counts every comment that is not resolved.
+
 ## Comment on code
 
 Open **Code and PR** and pick a line of code, or press **Comment on file**. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.

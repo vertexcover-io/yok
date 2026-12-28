@@ -53,7 +53,9 @@ const cardFor = (repo: string) => page.locator(`.pr-card[data-key="${repo}"]`);
 const shownRepo = () => page.locator('.pr-card[aria-selected="true"]').getAttribute("data-key");
 const refresh = () => page.locator('.pr-tools [aria-label="Refresh"]');
 // GitHub's outdated threads, folded on the panel's Team side
-const outdatedFold = () => page.locator("#threadsPanel details.outdated");
+const outdatedFold = () => page.locator("#threadsPanel details[data-fold=Outdated]");
+const openResolved = () =>
+  page.locator("#threadsPanel details[data-fold=Resolved] summary").click();
 const openTeam = (): Promise<void> => page.locator("#threadsPanel [data-tab=team]").click();
 const teamCards = () => page.locator("#threadsPanel .card.team");
 const teamCard = (hasText: string) => page.locator("#threadsPanel .card.team", { hasText });
@@ -570,7 +572,7 @@ describe("PR tab in a browser", () => {
     await page.locator("#threadsPanel [data-tab=agent]").click();
     await page.locator("#threadsPanel .card", { hasText: "Why two repos?" }).waitFor();
     expect(await page.locator("#threadsPanel .card").count()).toBe(1);
-    expect(await page.locator("#threadsPanel details.outdated").count()).toBe(0);
+    expect(await page.locator("#threadsPanel details[data-fold=Outdated]").count()).toBe(0);
   }, 30000);
 
   test("SC9705: a GitHub thread and an agent question each leave a mark under their line and no card, their cards stand on the panel's Team and Agent sides, and Go to line rings the mark", async () => {
@@ -602,9 +604,9 @@ describe("PR tab in a browser", () => {
     expect(await github.locator(".when").first().textContent()).toMatch(/\d\d:\d\d$/);
     expect(await github.locator(".replies .msg .md p").textContent()).toBe("It is the new limit.");
     const review = teamCard("Please split this.");
-    expect(await review.locator(".card-place").textContent()).toBe("Whole PR");
+    expect(await review.locator(".card-place").textContent()).toBe("Whole pull request");
     expect(await review.locator(".chip").textContent()).toBe("Changes requested");
-    expect(await outdatedFold().locator("summary").textContent()).toBe("Outdated (1)");
+    expect(await outdatedFold().locator("summary").textContent()).toBe("Outdated 1");
     expect(await outdatedFold().getAttribute("open")).toBeNull();
 
     await marks.nth(1).click();
@@ -616,7 +618,8 @@ describe("PR tab in a browser", () => {
     expect(await answer.locator("code").textContent()).toBe("code");
     expect(await answer.locator("li").allTextContents()).toEqual(["one", "two"]);
 
-    expect(await openComments()).toEqual(["1 open comment"]);
+    // the thread, the outdated one and the review, as the Team tab counts them
+    expect(await openComments()).toEqual(["3 open comments"]);
     const entry = page.locator("#threadsPanel .card.thread.panel", { hasText: "Why 2000?" });
     expect(await entry.locator(".card-place").textContent()).toBe("a.ts:20");
     // its answer stands under it, so it needs no word
@@ -661,6 +664,7 @@ describe("PR tab in a browser", () => {
 
       await page.reload();
       await openTab("asked");
+      await openResolved();
       await folded.waitFor();
       await faded.waitFor();
       expect(await looks()).toEqual(resolved);
@@ -733,6 +737,7 @@ describe("PR tab in a browser", () => {
     ]);
 
     expect(await markIn("annotation-additions-41").getAttribute("class")).toContain("resolved");
+    await openResolved();
     const one = teamCard("Fine.");
     expect(await one.locator(".md p").allTextContents()).toEqual(["Fine."]);
     expect(await one.locator(".who").textContent()).toBe("sam");
@@ -750,10 +755,10 @@ describe("PR tab in a browser", () => {
     expect(above).toBe("sam");
 
     const top = teamCards().filter({
-      has: page.locator(".card-place", { hasText: "Whole PR" }),
+      has: page.locator(".card-place", { hasText: "Whole pull request" }),
     });
     expect(await top.count()).toBe(2);
-    expect(await top.locator(".card-foot button").count()).toBe(0);
+    expect(await top.locator(".card-foot button").allTextContents()).toEqual(["Reply", "Reply"]);
     const review = top.filter({ has: page.locator(".chip", { hasText: "Approved" }) });
     expect(await review.locator(".md p").textContent()).toBe("Looks right.");
     const unsafe = top.filter({ has: page.locator(".who", { hasText: "eve" }) });
@@ -771,11 +776,11 @@ describe("PR tab in a browser", () => {
       "https://example.com",
     );
 
-    // the resolved thread and the outdated one are not open
-    expect(await openComments()).toEqual(["2 open comments"]);
+    // all but the resolved thread
+    expect(await openComments()).toEqual(["5 open comments"]);
 
     const outdated = outdatedFold();
-    expect(await outdated.locator("summary").textContent()).toBe("Outdated (1)");
+    expect(await outdated.locator("summary").textContent()).toBe("Outdated 1");
     expect(await outdated.getAttribute("open")).toBeNull();
     await outdated.locator("summary").click();
     const old = outdated.locator(".card.thread");
@@ -849,9 +854,13 @@ describe("PR tab in a browser", () => {
       ],
       reviews: [],
     };
-    // on every tab, before Code and PR is opened
+    // on every tab, before Code and PR is opened, which a press on its row does
     await page.goto(`${origin}/runs/threads`);
     await openTeam();
+    expect(await page.locator("#askBox").isVisible()).toBe(false);
+    const row = page.locator("#threadsPanel .card-row", { hasText: "Runs are misreported" });
+    expect(await row.locator("img, a, details").count()).toBe(0);
+    await row.click();
     const card = teamCard("Runs are misreported");
     await card.waitFor();
     expect(await card.locator("a", { hasText: "Medium" }).getAttribute("href")).toBe(
@@ -910,11 +919,11 @@ describe("PR tab in a browser", () => {
 
     discussion = { ...discussion, threads: [prThread({ line: null, outdated: true })] };
     await refresh().click();
-    await until("document.querySelector('#threadsPanel details.outdated') !== null");
+    await until("document.querySelector('#threadsPanel details[data-fold=Outdated]') !== null");
     expect(await page.locator(".diffbox [data-annotation-slot] .code-mark").count()).toBe(0);
-    expect(await openComments()).toEqual([]);
+    expect(await openComments()).toEqual(["1 open comment"]);
     const outdated = outdatedFold();
-    expect(await outdated.locator("summary").textContent()).toBe("Outdated (1)");
+    expect(await outdated.locator("summary").textContent()).toBe("Outdated 1");
     await outdated.locator("summary").click();
     expect(await outdated.locator(".card-place").textContent()).toBe(
       `src/a.ts:18-20 · commit ${source.featSha.slice(0, 7)}`,
@@ -1909,10 +1918,12 @@ describe("posting on the PR tab in a browser", () => {
     await openTab();
     await page.locator("#threadsPanel [data-tab=team]").click();
     const listed = page.locator("#threadsPanel .card.team", { hasText: "Why?" });
-    await listed.locator(".card-head").click();
+    await listed.waitFor();
     await page.locator("#tabArtifacts").click();
-    await listed.getByRole("button", { name: "Go to line" }).click();
+    // on another tab it is a short row, which leads back to the line
+    await page.locator("#threadsPanel .card-row", { hasText: "Why?" }).click();
     await aTs().locator('[slot="annotation-additions-18"] .code-mark.focus').waitFor();
+    await listed.getByRole("button", { name: "Reply" }).click();
     await listed.getByRole("textbox", { name: "Reply to PRRT_1" }).fill("A limit.");
     await listed.getByRole("button", { name: "Comment on GitHub" }).click();
     await listed.locator(".replies", { hasText: "A limit." }).waitFor();
@@ -2026,6 +2037,7 @@ describe("posting on the PR tab in a browser", () => {
     });
     const send = page.locator("#askSend");
     const box = page.locator("#askText");
+    await page.click("#threadsPanel [data-tab=agent]");
     await box.fill("Why ship today?");
     await send.click();
     await until("document.querySelector('#askSend').disabled");

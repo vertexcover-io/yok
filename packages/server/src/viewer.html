@@ -342,7 +342,12 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .code-mark.agent { color: var(--accent); }
 .code-mark.resolved { opacity: .6; }
 .code-mark.focus { box-shadow: 0 0 0 2px var(--accent); }
-.outdated > summary { padding: 11px 16px; cursor: pointer; font-size: 14px; color: var(--muted); }
+.card-row { width: 100%; display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 10px 16px; border: 0; background: none; text-align: left; }
+.card-row:hover { background: var(--panel); }
+.row-words { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; color: var(--muted); }
+.panel-fold > :is(.card, .card-row) { border-top: 1px solid var(--line); }
+.bot-tag { padding: 0 5px; border: 1px solid var(--border); border-radius: 2px; font-size: 12px; }
+.panel-fold > summary { padding: 11px 16px; cursor: pointer; font-size: 14px; color: var(--muted); }
 
 /* sessions: the agent sessions of the run, sent on the run's stream. Every class is prefixed ses-
    because the artifact view already owns .status, .stage and .divider. */
@@ -899,6 +904,8 @@ let prModule = null;
 let cards = null;
 // each pull request's GitHub comments, for the Team list
 let teams = [];
+// the panel's folds a person opened or closed, by label
+const panelFolds = new Map();
 
 
 const base = (path) => path.split("/").pop();
@@ -909,8 +916,7 @@ const currentFile = () => files.find((f) => f.path === current);
 const isOnPullRequest = (c) => c.file.startsWith("https://");
 const isOnCode = (c) => c.anchor != null && "repo" in c.anchor;
 const forFile = (path) => [...comments, ...drafts].filter((c) => c.file === path);
-const listThreads = ({ sections }) => sections.flatMap(({ threads }) => threads);
-const findTeam = (id) => teams.find((team) => listThreads(team).some((thread) => thread.id === id));
+const findTeam = (id) => teams.find(({ threads }) => threads.some((thread) => thread.id === id));
 const tabFor = (c) => (c.audience === "team" ? "team" : "agent");
 
 /* ---------- file tree ---------- */
@@ -1440,7 +1446,6 @@ function wrapRange(root, [start, end], comment) {
 function applyHighlights() {
   const root = docRoot();
   for (const c of forFile(current ?? "")) {
-    c.orphan = false;
     c.number = null;
     c.pos = Number.POSITIVE_INFINITY;
   }
@@ -1450,13 +1455,9 @@ function applyHighlights() {
   for (const c of forFile(current)) {
     if (!c.anchor) continue;
     const range = findQuote(full, c.anchor);
-    if (!range) {
-      c.orphan = true;
-      continue;
-    }
-    c.pos = range[0];
+    if (range) c.pos = range[0];
   }
-  const placed = forFile(current).filter((c) => c.anchor && !c.orphan).sort((a, b) => a.pos - b.pos);
+  const placed = forFile(current).filter((c) => c.pos !== Number.POSITIVE_INFINITY).sort((a, b) => a.pos - b.pos);
   for (const [at, c] of placed.entries()) c.number = at + 1;
   // from the end, so a mark never moves the words of one still to come
   for (const c of placed.toReversed()) wrapRange(root, [c.pos, c.pos + c.anchor.quote.length], c);
@@ -1488,8 +1489,7 @@ function focusComment(id, target) {
 }
 
 async function goToHostThread(team, id) {
-  // an outdated comment and one on the whole pull request have no line to go to
-  if (listThreads(team).find((thread) => thread.id === id).goLabel === null) return;
+  if (team.threads.find((thread) => thread.id === id).outdated) return;
   await openPullRequest();
   await prModule?.showThread(team.repo, id);
 }
@@ -1500,6 +1500,19 @@ async function showSent(audience, id) {
   threadsTab = audience;
   focusId = id;
   await refreshComments();
+  bringToFront(id);
+}
+
+// A short row in the panel was pressed: its place opens, and there the whole card stands.
+async function openRow({ id }) {
+  await focusComment(id, "doc");
+  // opening a file drops the focus
+  focusId = id;
+  renderThreads();
+  bringToFront(id);
+}
+
+function bringToFront(id) {
   const panel = $("#threadsPanel");
   const card = panel.querySelector(`.card[data-cid="${id}"]`);
   // the panel alone scrolls: on a phone it stands under the file, which stays where it is
@@ -1508,7 +1521,7 @@ async function showSent(audience, id) {
 
 // Opens what the comment is on: its text in Artifacts, or its line in the pull request.
 async function goToPlace(c) {
-  if (c.artifactId === null) return;
+  if (c.artifactId === null || c.outdated) return;
   if (isOnPullRequest(c)) {
     await openPullRequest();
     if (isOnCode(c)) await prModule?.showThread(c.anchor.repo, c.id);
@@ -1528,10 +1541,12 @@ async function goToPlace(c) {
 
 function locationText(c) {
   if (c.artifactId === null) return "";
-  const name = base(isOnCode(c) ? c.anchor.path : c.file);
+  // the code's place now, or where it was once it is gone
+  const code = c.now ?? c.anchor;
+  const name = base(isOnCode(c) ? code.path : c.file);
   if (isOnCode(c)) {
-    const { startLine, endLine } = c.anchor;
-    if (endLine === undefined) return `${name} · whole file`;
+    const { startLine, endLine } = code;
+    if (endLine == null) return `${name} · whole file`;
     return `${name}:${startLine === endLine ? endLine : `${startLine}-${endLine}`}`;
   }
   if (!c.anchor) return isOnPullRequest(c) ? "Whole pull request" : `${name} · whole file`;
@@ -1546,28 +1561,39 @@ function kindChip(c) {
   return KIND_CHIPS[c.kind] ?? null;
 }
 
-// A thread whose text left the file names the words it was on, since nothing on the page shows them.
-function placeOf(c) {
-  // the quote under it says where in the open file
-  if (c.file === current && c.anchor?.quote && !c.orphan) return "";
-  return c.orphan && c.anchor?.quote ? `${locationText(c)} · was “${short(c.anchor.quote, 60)}”` : locationText(c);
+const viewName = () => $(".app").dataset.view;
+
+function isOnScreen(c) {
+  if (c.artifactId === null) return false;
+  if (!isOnPullRequest(c)) return viewName() === "artifacts" && c.file === current;
+  const shown = prModule?.readShownUrl() ?? null;
+  return viewName() === "pr" && (shown === null || shown === c.file);
 }
 
-// The words a card is on and their number in the open file. A thread whose text left the file names
-// those words in its place already.
+// Empty where the quote under it says where in the open file.
+const placeOf = (c) => (isOnScreen(c) && c.anchor?.quote && !c.outdated ? "" : locationText(c));
+
+// The words a card is on and their number in the open file.
 const quoteOf = (c) => ({
-  quote: c.anchor?.quote && !c.orphan ? short(c.anchor.quote, 160) : null,
-  number: c.file === current ? (c.number ?? null) : null,
+  quote: c.anchor?.quote ? short(c.anchor.quote, 160) : null,
+  number: isOnScreen(c) ? (c.number ?? null) : null,
 });
+
+function goLabelOf(c) {
+  if (c.outdated) return null;
+  if (isOnCode(c)) return c.now?.endLine == null ? "Open file" : "Go to line";
+  if (isOnPullRequest(c)) return null;
+  return c.anchor ? "Go to text" : "Open file";
+}
 
 function threadOf(c) {
   // the code it was asked on is gone from the diff, so the card shows it
-  const isOutdated = isOnCode(c) && (prModule?.isOutdatedQuestion(c.id) ?? false);
+  const isCodeGone = isOnCode(c) && c.outdated;
   const thread = cards.fromYokComment(c, {
     runId,
-    place: isOutdated ? `${placeOf(c)} · commit ${c.anchor.commit.slice(0, 7)}` : placeOf(c),
-    goLabel: isOnCode(c) ? "Go to line" : isOnPullRequest(c) ? "Go to pull request" : "Go to text",
-    snippet: isOutdated ? c.anchor.snippet || null : null,
+    place: isCodeGone ? `${placeOf(c)} · commit ${c.anchor.commit.slice(0, 7)}` : placeOf(c),
+    goLabel: goLabelOf(c),
+    snippet: isCodeGone ? c.anchor.snippet || null : null,
     chip: kindChip(c),
     readers: { you, people },
     refusal: askRefusal,
@@ -1587,13 +1613,14 @@ function draftOf(d) {
     chip: kindChip(d),
     messages: [{ author: firstName(people[you] ?? "You"), agent: false, at: null, html: null, text: d.text }],
     status: { key: "draft", label: "Not sent" },
+    outdated: false,
     resolved: false,
     resolveUrl: null,
     reply: null,
   };
 }
 
-const cardActions = { changed: () => refreshComments(), go: (thread) => focusComment(thread.id, "doc") };
+const cardActions = { changed: ({ id }) => (findTeam(id)?.changed ?? refreshComments)(), go: (thread) => focusComment(thread.id, "doc") };
 
 const sendButton = (words) => {
   const send = el("button", "button");
@@ -1614,7 +1641,7 @@ function draftCard(d) {
     refresh();
   });
   // a ticked box has nothing more to open
-  node.querySelector(".card-more").remove();
+  for (const more of node.querySelectorAll(".card-more")) more.remove();
   node.querySelector(".card-head").disabled = true;
   const ways = el("div", "draft-ways");
   ways.append(...(drafts.length === 1 ? [sendButton("Send to agent")] : []), discard);
@@ -1625,8 +1652,14 @@ function draftCard(d) {
 
 function byPlace(a, b) {
   if (a.file !== b.file) return a.file < b.file ? -1 : 1;
-  return (a.anchor?.lines?.[0] ?? 0) - (b.anchor?.lines?.[0] ?? 0);
+  const [here, there] = [a.now?.path ?? "", b.now?.path ?? ""];
+  if (here !== there) return here < there ? -1 : 1;
+  const [first = 0, second = 0] = [a.pos, b.pos];
+  if (first !== second) return first - second;
+  return lineOf(a) - lineOf(b);
 }
+
+const lineOf = (c) => c.now?.startLine ?? c.anchor?.lines?.[0] ?? 0;
 
 // After the comments: what sends several unsent ones as one message, and why the last send failed.
 function draftsFoot() {
@@ -1640,21 +1673,35 @@ function draftsFoot() {
   return nodes;
 }
 
-// The same list whichever tab is open: the file last opened in Artifacts first, then the rest of
-// the run.
+const namePullRequest = (url) => {
+  const [, repo, number] = /([^/]+)\/pull\/(\d+)/.exec(url) ?? [];
+  return teams.length > 1 ? `Pull request #${number} · ${repo}` : `Pull request #${number}`;
+};
+
+function groupOf(c) {
+  if (c.artifactId === null) return null;
+  if (isOnPullRequest(c)) return namePullRequest(c.file);
+  const stage = files.find((f) => f.path === c.file)?.stage ?? null;
+  return stage === null ? base(c.file) : humanizeStep(stage);
+}
+
 function panelSections(tab) {
-  const mine = [...comments, ...drafts].filter((c) => tabFor(c) === tab);
-  const onFile = mine.filter((c) => c.artifactId !== null && c.file === current);
   // a file's approval stands on the file and on its step; a card says no more until it has an answer
-  const isApprovalOnly = (c) => c.kind === "approve" && c.thread.length < 2;
-  const elsewhere = mine.filter((c) => c.artifactId !== null && c.file !== current && !isApprovalOnly(c));
-  const section = (label, list) => ({ label, threads: list.map((c) => (c.draft ? draftOf(c) : threadOf(c))), fold: null });
-  return [
-    section(null, onFile.filter((c) => !c.orphan).sort((a, b) => a.pos - b.pos)),
-    section(null, mine.filter((c) => c.artifactId === null)),
-    section("Text no longer in the file", onFile.filter((c) => c.orphan)),
-    section(onFile.length > 0 ? "Other files" : null, elsewhere.sort(byPlace)),
-  ];
+  const isApprovalOnly = (c) => c.kind === "approve" && c.thread.length < 2 && !isOnScreen(c);
+  const own = [...comments, ...drafts].filter((c) => tabFor(c) === tab && !isApprovalOnly(c)).sort(byPlace);
+  const items = own.map((c) => ({ thread: c.draft ? draftOf(c) : threadOf(c), isHere: isOnScreen(c), group: groupOf(c) }));
+  const hosted = tab === "agent" ? [] : teams.flatMap(({ url, threads }) =>
+    threads.map((thread) => ({ thread, isHere: isOnScreen({ file: url }), group: namePullRequest(url) })));
+  const places = { artifacts: current === null ? null : "file", pr: "pull request" };
+  return cards.arrangePanel([...items, ...hosted], {
+    place: places[viewName()] ?? null,
+    folds: panelFolds,
+    focused: focusId,
+    toggled: (label, open) => {
+      panelFolds.set(label, open);
+      if (!open) focusId = null;
+    },
+  });
 }
 
 function syncSendButtons() {
@@ -1666,21 +1713,22 @@ function syncSendButtons() {
 function renderThreads() {
   if (!cards) return;
   // with no comment for the team there is one list, and no tab to pick it by
-  const hasTeam = comments.some((c) => tabFor(c) === "team") || teams.some((team) => team.error !== null || listThreads(team).length > 0);
+  const hasTeam = comments.some((c) => tabFor(c) === "team") || teams.some((team) => team.error !== null || team.threads.length > 0);
+  const tab = hasTeam ? threadsTab : "agent";
+  $("#askBox").hidden = tab === "team";
   cards.drawPanel($("#threadsPanel"), {
-    tab: hasTeam ? threadsTab : "agent",
+    tab,
     hasTabs: hasTeam,
-    sections: { agent: panelSections("agent"), team: [...panelSections("team"), ...teams.flatMap(({ sections }) => sections)] },
+    sections: { agent: panelSections("agent"), team: panelSections("team") },
     draw: (thread) => {
-      const team = findTeam(thread.id);
-      if (team) return cards.drawCard(thread, { changed: team.changed, go: cardActions.go });
       const draft = drafts.find((d) => d.id === thread.id);
       return draft === undefined ? null : draftCard(draft);
     },
     after: { agent: draftsFoot(), team: teams.filter(({ error }) => error !== null).map(({ repo, error }) => el("p", "send-error", `Could not read ${repo}'s comments on GitHub: ${error}`)) },
     focused: focusId,
-    pick: (tab) => {
-      threadsTab = tab;
+    openRow,
+    pick: (picked) => {
+      threadsTab = picked;
       renderThreads();
     },
     actions: cardActions,
@@ -2471,6 +2519,8 @@ function showView(name) {
   }
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
+  // what is on screen comes first in it
+  renderThreads();
 }
 
 const durationCell = (step) => {
@@ -3810,7 +3860,7 @@ async function findCode() {
   if (pullRequests.length === 0) return;
   const loaded = await loadPrModule().catch(() => null);
   // an open tab reads them itself
-  if (pullRequestTab === null) for (const { repo } of pullRequests) void loaded?.loadThreads(runId, repo);
+  if (pullRequestTab === null) for (const { repo } of pullRequests) void loaded?.loadThreads(runId, repo, { isLatest: true });
 }
 
 let prModuleLoad = null;
@@ -3826,6 +3876,7 @@ function loadPrModule() {
         },
         showSent,
         showCard: (id) => focusComment(id, "card"),
+        refresh: refreshComments,
       });
       loaded.setAgentRefusal(askRefusal);
       loaded.showAgentComments({ comments, you, people });

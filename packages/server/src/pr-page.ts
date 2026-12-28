@@ -50,16 +50,17 @@ import {
   type OpenThreads,
   pullRequestPath,
   readAgentRefusal,
+  refreshQuestions,
   showSentInPanel,
   type ThreadAnnotation,
   type ThreadsView,
 } from "./pr-threads.ts";
-import type { PullRequestEntry, PullRequestFile, PullRequestView } from "./pull-request-routes.ts";
+import type { PullRequestView } from "./pull-request-routes.ts";
+import type { PullRequestEntry, PullRequestFile } from "./pull-request-rows.ts";
 import type { RepoChanges } from "./worktree-changes.ts";
 
 // viewer.html hands the tab the run's comments, why its agent takes none, and the agent panel.
 export {
-  isOutdatedQuestion,
   linkPanel,
   loadThreads,
   setAgentRefusal,
@@ -1274,7 +1275,6 @@ const drawPullRequest = (
     repo: entry.repo,
     head: shown.head,
     hasDiff,
-    unchanged: new Set(shown.unchangedQuestions),
     openFile: (path) => setOpen(tab, path, true),
     ask: async (place, text) => {
       const posted = await askAgent(tab, place, text);
@@ -1337,6 +1337,7 @@ const showPullRequest = async (
   noteFacts(entry.url, { checks: null });
   showNote(page, `Reading pull request #${entry.number}…`);
   const view = await readView(page.runId, entry.repo);
+  await refreshQuestions();
   if (load !== loads) return;
   noteFacts(entry.url, { view });
   if ("error" in view) return showNote(page, view.error);
@@ -1615,6 +1616,9 @@ export const mountPullRequestTab = async (root: HTMLElement, runId: string): Pro
   };
   await refreshPullRequestTab();
 };
+
+// The pull request on screen, or null while none is drawn.
+export const readShownUrl = (): string | null => current?.entry.url ?? null;
 
 // Shows a comment on REPO's pull request at its place, drawing that pull request first when
 // another one is on screen.

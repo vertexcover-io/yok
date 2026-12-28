@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ShownComment } from "./comment-card.ts";
+import type { CodeNow } from "./comment-places.ts";
 import { placeLabel, placeQuestions, placeThreads } from "./pr-threads.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
@@ -55,6 +56,7 @@ const { url: _, ...reviewFields } = comment("PRR_1", hoursBefore(8));
 const review = { ...reviewFields, state: "APPROVED" };
 
 const body: ThreadsBody = {
+  url: "https://github.com/o/r/pull/7",
   threads: [lineNine, outdated, onFile, range],
   comments: [conversation],
   reviews: [review],
@@ -90,7 +92,13 @@ describe("placeQuestions", () => {
   const G = "b".repeat(40);
   const ask = (
     id: string,
-    fields: Readonly<{ repo?: string; path: string; commit: string; lines?: boolean }>,
+    fields: Readonly<{
+      repo?: string;
+      path: string;
+      commit: string;
+      lines?: boolean;
+      now?: CodeNow | null;
+    }>,
   ): ShownComment => ({
     id,
     artifactId: "apr",
@@ -110,18 +118,22 @@ describe("placeQuestions", () => {
             commit: fields.commit,
             snippet: "x",
           },
+    outdated: fields.now === null,
+    now: fields.now ?? null,
     status: "sent",
     createdAt: NOW.toISOString(),
     thread: [{ by: "user", text: id, at: NOW.toISOString(), html: `<p>${id}</p>` }],
   });
 
-  test("SC9404: a question on the head, or on an older commit whose code the server found unchanged, is current under its lines or above its file; any other on an older commit is outdated; other repositories, team and artifact comments are left out", () => {
+  test("SC9404: a question on the head on screen stands where it was asked, one on another commit where the server says its code is now, and one it calls outdated nowhere; other repositories, team and artifact comments are left out", () => {
     const q1 = ask("q1", { path: "src/a.ts", commit: H });
     const q2 = ask("q2", { path: "src/b.ts", commit: H, lines: false });
-    const q3 = ask("q3", { path: "src/a.ts", commit: G });
+    const q3 = ask("q3", { path: "src/a.ts", commit: G, now: null });
     const q4 = ask("q4", { repo: "web", path: "src/a.ts", commit: H });
-    const q5 = ask("q5", { path: "src/a.ts", commit: G });
-    const q6 = ask("q6", { path: "src/c.ts", commit: G, lines: false });
+    const moved = { path: "src/b.ts", startLine: 8, endLine: 10 };
+    const q5 = ask("q5", { path: "src/a.ts", commit: G, now: moved });
+    const file = { path: "src/c.ts", startLine: null, endLine: null };
+    const q6 = ask("q6", { path: "src/c.ts", commit: G, lines: false, now: file });
     const team: ShownComment = { ...q1, id: "t1", audience: "team" };
     const artifact: ShownComment = {
       ...q1,
@@ -130,20 +142,21 @@ describe("placeQuestions", () => {
     };
 
     const asked = [q1, q2, q3, q4, q5, q6, team, artifact];
-    const placed = placeQuestions(asked, {
-      repo: "app",
-      head: H,
-      unchanged: new Set(["q5", "q6"]),
-    });
+    const placed = placeQuestions(asked, { repo: "app", head: H });
+    const read = (
+      some: Iterable<
+        readonly [string, readonly Readonly<{ question: ShownComment; at: CodeNow }>[]]
+      >,
+    ) => [...some].map(([path, qs]) => [path, qs.map((q) => [q.question.id, q.at.endLine])]);
 
-    expect(placed.current.map((q) => q.id)).toEqual(["q1", "q2", "q5", "q6"]);
-    expect([...placed.lines].map(([path, qs]) => [path, qs.map((q) => q.id)])).toEqual([
-      ["src/a.ts", ["q1", "q5"]],
+    expect(placed.current.map((q) => q.question.id)).toEqual(["q1", "q2", "q5", "q6"]);
+    expect(read(placed.lines)).toEqual([
+      ["src/a.ts", [["q1", 5]]],
+      ["src/b.ts", [["q5", 10]]],
     ]);
-    expect([...placed.files].map(([path, qs]) => [path, qs.map((q) => q.id)])).toEqual([
-      ["src/b.ts", ["q2"]],
-      ["src/c.ts", ["q6"]],
+    expect(read(placed.files)).toEqual([
+      ["src/b.ts", [["q2", null]]],
+      ["src/c.ts", [["q6", null]]],
     ]);
-    expect(placed.outdated.map((q) => q.id)).toEqual(["q3"]);
   });
 });

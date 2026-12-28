@@ -25,7 +25,7 @@ import type {
   State,
   WorkflowRun,
 } from "@yok/sdk";
-import { noopLogger, StateSchema } from "@yok/sdk";
+import { execWithTimeout, noopLogger, StateSchema } from "@yok/sdk";
 import {
   appendRunEvent,
   memorySessionStore,
@@ -116,7 +116,7 @@ const nodeRun = (artifacts: readonly string[], nodes?: Record<string, unknown>) 
 });
 
 describe("the run page's bundles", () => {
-  test("SC9702 (SC9105): the build writes comment-card.js and pr-page.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
+  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js and pr-page.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     const out = tempDir("bundle");
     const built = spawnSync("bun", ["scripts/build-bundles.ts", out], {
@@ -124,17 +124,18 @@ describe("the run page's bundles", () => {
       encoding: "utf8",
     });
     expect([built.status, built.stderr]).toEqual([0, ""]);
-    expect(readdirSync(out).toSorted()).toEqual(["comment-card.js", "pr-page.js"]);
+    expect(readdirSync(out).toSorted()).toEqual(["anchor.js", "comment-card.js", "pr-page.js"]);
     expect(statSync(join(out, "comment-card.js")).size).toBeLessThan(60 * 1024);
     expect(statSync(join(out, "pr-page.js")).size).toBeLessThan(2.5 * 1024 * 1024);
     const prPage = readFileSync(join(out, "pr-page.js"), "utf8");
     expect(prPage).toContain("/assets/comment-card.js");
     expect(prPage).not.toContain("Write a reply on GitHub");
     expect(readdirSync(join(import.meta.dir, "generated")).toSorted()).toEqual([
+      "anchor.js",
       "comment-card.js",
       "pr-page.js",
     ]);
-    for (const file of ["comment-card.js", "pr-page.js"]) {
+    for (const file of ["anchor.js", "comment-card.js", "pr-page.js"]) {
       const ignored = spawnSync(
         "git",
         ["check-ignore", "-q", `packages/server/src/generated/${file}`],
@@ -251,6 +252,7 @@ const setup = async (
   const opened: { file: string; line: number | null }[] = [];
   const sessions = memorySessionStore();
   const app = viewerRoutes({
+    gitExec: execWithTimeout(60_000),
     log: noopLogger,
     providerFor: () => claudeOver(host, headless),
     host,
@@ -1225,7 +1227,7 @@ describe("agent status on the stream", () => {
 type Anchor = typeof import("./anchor.ts");
 type QuoteAnchor = import("./anchor.ts").QuoteAnchor;
 
-// anchor.ts is bundled as text by viewer.ts, so the tests load the code the browser gets.
+// The tests load the code the browser gets.
 const loadAnchor = async (): Promise<Anchor> => {
   const { get } = await setup();
   const source = await (await get("/assets/anchor.js")).text();
@@ -1532,6 +1534,7 @@ const stateJson = (
 
 const listRoutes = (storage: IStorage, host: ITerminalHost = fakeHost("").host) => {
   return viewerRoutes({
+    gitExec: execWithTimeout(60_000),
     log: noopLogger,
     providerFor: () => claudeOver(host),
     host,
@@ -1924,6 +1927,7 @@ describe("summary on the run stream", () => {
     await seedRun(storage, { ...runRecord("r-owned", cwd, "demo"), source: "slack", user: userId });
     const { host } = fakeHost("");
     const app = viewerRoutes({
+      gitExec: execWithTimeout(60_000),
       log: noopLogger,
       providerFor: () => claudeOver(host),
       host,

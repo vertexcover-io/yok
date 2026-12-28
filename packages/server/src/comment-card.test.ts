@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { type Browser, chromium, type Page, type Route } from "playwright";
 import {
+  arrangePanel,
   authorOf,
   type CardThread,
   countOpen,
@@ -9,6 +10,8 @@ import {
   fromHostComment,
   fromHostThread,
   fromYokComment,
+  type PanelItem,
+  type PanelSection,
   type ShownComment,
   type YokPlace,
 } from "./comment-card.ts";
@@ -36,6 +39,8 @@ const place = (fields: Partial<YokPlace> = {}): YokPlace => ({
 const c1: ShownComment = {
   id: "c1",
   artifactId: null,
+  outdated: false,
+  now: null,
   file: "",
   audience: "agent",
   userId: "u1",
@@ -131,13 +136,6 @@ describe("turning comments into card threads", () => {
     expect(statusFor({ ...c1, status: "sent" }, "agent busy").label).toBe("Waiting: agent busy");
     expect(statusFor(c1, null).label).toBe("Answered");
     expect(describeHead(ghThread).label).toBe("Resolved");
-    const folded = { open: false, toggled: () => {} };
-    expect(
-      countOpen([
-        { label: null, threads: [asked, team, ghThread, ghReview], fold: null },
-        { label: "Outdated", threads: [asked], fold: folded },
-      ]),
-    ).toBe(3);
 
     // O4: GitHub's routes take { body }; only a review thread resolves
     expect(ghThread.reply).toMatchObject({ url: `${BASE}/comments/55/replies`, field: "body" });
@@ -204,6 +202,78 @@ describe("turning comments into card threads", () => {
   });
 });
 
+describe("arranging the panel", () => {
+  const item = (
+    id: string,
+    group: string | null,
+    fields: Partial<CardThread> & Readonly<{ isHere?: boolean }> = {},
+  ): PanelItem => {
+    const { isHere = false, ...thread } = fields;
+    return { thread: { ...fromYokComment(c1, place()), id, ...thread }, group, isHere };
+  };
+  const items = [
+    item("open", "Plan", { isHere: true }),
+    item("done", "Plan", { isHere: true, resolved: true }),
+    item("gone", "Plan", { outdated: true }),
+    item("gone and done", "Plan", { outdated: true, resolved: true }),
+    item("run", null),
+    item("spec", "Design"),
+    item("line", "Pull request #7"),
+  ];
+  const arrange = (
+    some: readonly PanelItem[],
+    state: Partial<Parameters<typeof arrangePanel>[1]>,
+  ) =>
+    arrangePanel(some, {
+      place: "file",
+      folds: new Map(),
+      focused: null,
+      toggled: () => {},
+      ...state,
+    });
+  const read = (sections: readonly PanelSection[]) =>
+    sections.map(({ label, isShort, fold, threads }) => [
+      label,
+      isShort ? "rows" : "cards",
+      fold === null ? "list" : fold.open ? "open" : "folded",
+      threads.map(({ id }) => id),
+    ]);
+
+  test("with a file open its comments come first, then the run's, and the rest folds under Elsewhere, Outdated and Resolved; the tab counts all but the resolved", () => {
+    const sections = arrange(items, {});
+    expect(read(sections)).toEqual([
+      [null, "cards", "list", ["open"]],
+      [null, "cards", "list", ["run"]],
+      ["Elsewhere", "rows", "folded", ["spec", "line"]],
+      ["Outdated", "cards", "folded", ["gone"]],
+      ["Resolved", "cards", "folded", ["done", "gone and done"]],
+    ]);
+    expect(countOpen(sections)).toBe(5);
+  });
+
+  test("on a tab with nothing to comment on, every open comment stands as a row under its place", () => {
+    const elsewhere = items.map((one) => ({ ...one, isHere: false }));
+    expect(read(arrange(elsewhere, { place: null })).slice(0, 4)).toEqual([
+      [null, "cards", "list", ["run"]],
+      ["Plan", "rows", "list", ["open"]],
+      ["Design", "rows", "list", ["spec"]],
+      ["Pull request #7", "rows", "list", ["line"]],
+    ]);
+  });
+
+  test("Elsewhere stands open while nothing is on the open file, unless a person closed it, and a fold opens for the comment in focus", () => {
+    const isOpen = (sections: readonly PanelSection[], label: string) =>
+      sections.find((section) => section.label === label)?.fold?.open;
+    const other = [item("spec", "Design"), item("done", "Design", { resolved: true })];
+    expect(isOpen(arrange(other, {}), "Elsewhere")).toBe(true);
+    expect(isOpen(arrange(other, { folds: new Map([["Elsewhere", false]]) }), "Elsewhere")).toBe(
+      false,
+    );
+    expect(isOpen(arrange(other, {}), "Resolved")).toBe(false);
+    expect(isOpen(arrange(other, { focused: "done" }), "Resolved")).toBe(true);
+  });
+});
+
 describe("a card drawn in a browser", () => {
   let chrome: Browser;
   beforeAll(async () => {
@@ -212,7 +282,7 @@ describe("a card drawn in a browser", () => {
   afterAll(() => chrome.close());
 
   type Drawn = Readonly<{
-    atRest: number;
+    atRest: string[];
     messages: number;
     replyBox: boolean;
     status: string;
@@ -243,14 +313,16 @@ describe("a card drawn in a browser", () => {
           changed: () => {},
           go: () => {},
         });
-        const atRest = card.querySelectorAll(".card-more *").length;
+        const listButtons = () =>
+          [...card.querySelectorAll(".card-foot button")].map((b) => b.textContent ?? "");
+        const atRest = listButtons();
         card.querySelector<HTMLElement>(".card-head")?.click();
         return {
           atRest,
           messages: card.querySelectorAll(".msg").length,
           replyBox: card.querySelector(".reply-box") !== null,
           status: card.querySelector(".card-head .status")?.textContent ?? "",
-          buttons: [...card.querySelectorAll(".card-foot button")].map((b) => b.textContent ?? ""),
+          buttons: listButtons(),
         };
       },
       [thread, "/comment-card.js"] as const,
@@ -269,13 +341,17 @@ describe("a card drawn in a browser", () => {
     ]);
     expect([open.resolved, open.resolveUrl]).toEqual([false, "/runs/RUN/comments/c2/resolve"]);
     expect(await drawOnPage(resolved)).toEqual({
-      atRest: 0,
+      atRest: ["Unresolve", "Go to line"],
       messages: 1,
       replyBox: false,
       status: "Resolved · Answered",
       buttons: ["Unresolve", "Go to line"],
     });
-    expect((await drawOnPage(open)).buttons).toEqual(["Resolve", "Go to line"]);
+    const drawn = await drawOnPage(open);
+    expect([drawn.atRest, drawn.buttons]).toEqual([
+      ["Reply", "Resolve", "Go to line"],
+      ["Resolve", "Go to line"],
+    ]);
   });
 
   test("a second click on Send while a reply posts sends nothing more, a redraw meanwhile keeps the box shut, and a refused post's words show on the redrawn card", async () => {

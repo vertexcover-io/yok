@@ -14,7 +14,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { yokTerminalHost } from "@yok/core";
 import type { IStorage, State, WorkflowRun } from "@yok/sdk";
-import { createGit, noopLogger } from "@yok/sdk";
+import { createGit, execWithTimeout, noopLogger } from "@yok/sdk";
 import * as sdkInternal from "@yok/sdk/internal";
 import { memorySessionStore, memoryStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
@@ -122,6 +122,7 @@ describe("terminal tab in a browser", () => {
       .route(
         "/",
         viewerRoutes({
+          gitExec: execWithTimeout(60_000),
           providerFor: () => claudeOver(host),
           host,
           home: QUESTION_HOME,
@@ -475,6 +476,7 @@ describe("resume and retry buttons in a browser", () => {
         : answer();
     });
     const views = viewerRoutes({
+      gitExec: execWithTimeout(60_000),
       providerFor: () => claudeOver(host),
       host,
       home: QUESTION_HOME,
@@ -818,6 +820,7 @@ describe("stop and delete in a browser", () => {
       .route(
         "/",
         viewerRoutes({
+          gitExec: execWithTimeout(60_000),
           providerFor: () => claudeOver(host),
           host,
           home: QUESTION_HOME,

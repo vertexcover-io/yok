@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { summarize } from "@yok/core";
 import type { IStorage, State, WorkflowRun } from "@yok/sdk";
-import { noopLogger } from "@yok/sdk";
+import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage, withStorage } from "@yok/sdk/internal";
 import { stopDeliveries } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
@@ -229,6 +229,7 @@ describe("viewer in a browser", () => {
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
+        gitExec: execWithTimeout(60_000),
         providerFor: () => claudeOver(host),
         host,
         home: QUESTION_HOME,
@@ -441,10 +442,7 @@ describe("viewer in a browser", () => {
       "document.querySelector('#toast').textContent === 'design.md changed' && !document.querySelector('#toast').hidden",
       3500,
     );
-    await until(
-      "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
-      3500,
-    );
+    await until("document.querySelector('#threadsPanel [data-fold=Outdated]') !== null", 3500);
     const [c1] = await storage.comments.list("r1");
     expect(c1?.thread.at(-1)).toMatchObject({ by: "agent", text: "Simpler to review." });
   }, 30000);
@@ -583,12 +581,8 @@ describe("viewer in a browser", () => {
       before: "",
       after: "",
     });
-    await page
-      .locator("#threadsPanel .group-label", { hasText: "Text no longer in the file" })
-      .waitFor();
-    expect(await card("c4").locator(".card-place").textContent()).toContain(
-      "was “words no longer here”",
-    );
+    await page.locator("#threadsPanel [data-fold=Outdated]").waitFor();
+    expect(await card("c4").locator(".quote").textContent()).toBe("“words no longer here”");
 
     // O25: Go to text brings the words on screen, and a press on a mark opens its card
     const pane = page.locator("#docPane");
@@ -727,7 +721,7 @@ describe("viewer in a browser", () => {
     await page.click("#threadsPanel [data-tab=team]");
     expect(await looks()).toEqual(folded);
 
-    await card("c2").locator(".card-head").click();
+    await page.click("#threadsPanel [data-fold=Resolved] summary");
     await card("c2").getByRole("button", { name: "Unresolve" }).click();
     await until(`${panelCard("c2")}?.classList.contains('resolved') === false`);
     expect(await looks()).toEqual({ messages: 2, opacity: "1", status: [], highlight: false });
@@ -960,9 +954,7 @@ describe("viewer in a browser", () => {
     const [stored] = await storage.comments.list("r1");
     expect(stored?.anchor).toMatchObject({ selector: "p:nth-of-type(2)" });
     expect(
-      await evaluate(
-        "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
-      ),
+      await evaluate("document.querySelector('#threadsPanel [data-fold=Outdated]') !== null"),
     ).toBe(false);
   }, 30000);
 
@@ -1613,6 +1605,7 @@ describe("asking after the run in a browser", () => {
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
+        gitExec: execWithTimeout(60_000),
         providerFor: (agent) =>
           claudeOver(fake.host, async (request) => {
             asked.push({ agent, prompt: request.prompt });
@@ -1765,6 +1758,7 @@ describe("runs page in a browser", () => {
       port: 0,
       idleTimeout: 0,
       fetch: viewerRoutes({
+        gitExec: execWithTimeout(60_000),
         providerFor: () => claudeOver(host),
         host,
         home: QUESTION_HOME,

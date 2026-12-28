@@ -5,8 +5,8 @@ import type { Exec, ILogger, Repository } from "@yok/sdk";
 import { execWithTimeout } from "@yok/sdk";
 import { Hono } from "hono";
 import { readStateOrNull } from "./delivery.ts";
-import { type PullRequestFile, parseNumstat } from "./pull-request-routes.ts";
-import { isFolder, type ReadyRun, requireReadyRun, runGit, type ViewerDeps } from "./viewer.ts";
+import { isFolder, type PullRequestFile, parseNumstat, runGit } from "./pull-request-rows.ts";
+import { type ReadyRun, requireReadyRun, type ViewerDeps } from "./viewer.ts";
 
 export type RepoChanges = Readonly<{
   // the repository's key in the run's workspace
