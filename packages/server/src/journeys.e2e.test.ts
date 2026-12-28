@@ -428,7 +428,7 @@ describe("Runs", () => {
         project: "shop",
         cwd,
         live: false,
-        run: { inputs: { prompt } },
+        run: { inputs: { prompt }, source: "web" },
         state: {
           status: "completed",
           completedAt: new Date().toISOString(),
@@ -451,10 +451,12 @@ describe("Runs", () => {
       await runsPage.empty().filter({ hasText: "No runs match “zzz”." }).waitFor();
       await runsPage.empty().getByRole("button", { name: "Clear filters" }).click();
       const row = runsPage.row("saved-cards");
-      expect(await row.locator(".project, .flow, .pulls").allTextContents()).toEqual([
+      expect(await row.locator(".project, .flow, .pulls, .by, .from").allTextContents()).toEqual([
         "shop",
         "task",
         "–",
+        "–",
+        "Web",
       ]);
 
       await row.locator(".state").click();
