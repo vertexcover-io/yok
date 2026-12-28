@@ -259,6 +259,7 @@ const runWithHandlers = async (
 describe("emitRunEvent", () => {
   test.each([
     ["workflow.node.completed", {}],
+    ["workflow.node.progressed", { text: "Phase 1 done" }],
     ["orchestrate.done", {}],
     ["hooks.session-start.called", {}],
     ["artifact.updated", { artifactId: "a1", metadata: { head: "b" } }],

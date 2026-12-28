@@ -79,6 +79,7 @@ import {
   nextStep,
   notifyThreadFromEnv,
   readStateKey,
+  reportProgress,
   requestApproval,
   retryFailedSteps,
 } from "./runs.ts";
@@ -363,6 +364,22 @@ const approveCommand = () =>
         const run = await requireRun(runInputFromFlags(opts));
         if (!run.ok) return fail(run.error);
         printResult(await grantApproval(storage(), run.value, nodeRunId, opts.file));
+      }),
+    );
+
+const progressCommand = () =>
+  new Command("progress")
+    .description("Record one short line saying what a running agent node is doing")
+    .argument("<nodeRunId>", "node run id from next")
+    .argument("<text>", "one line of at most 200 characters, such as: Phase 2 of 3 done")
+    .option("--run <name>", RUN_HELP)
+    .option("--run-id <id>", RUN_ID_HELP)
+    .action(async (nodeRunId, text, opts) =>
+      runWorkflowCommand(async () => {
+        if (nodeRunId === "") return fail(EMPTY_NODE_RUN_ID);
+        const run = await requireRun(runInputFromFlags(opts));
+        if (!run.ok) return fail(run.error);
+        printResult(await reportProgress(storage(), run.value, nodeRunId, text));
       }),
     );
 
@@ -1329,6 +1346,7 @@ export const orchestrateCommand = () =>
     .addCommand(awaitApprovalCommand())
     .addCommand(approveCommand())
     .addCommand(allowQuestionCommand())
+    .addCommand(progressCommand())
     .addCommand(nodeCommand())
     .addCommand(skillCommand())
     .addCommand(scriptCommand())

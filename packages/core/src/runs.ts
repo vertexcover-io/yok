@@ -755,7 +755,7 @@ const interruptStep = async (
   { node, nodeRun }: RunningLeaf,
 ): Promise<Result<boolean>> => {
   const { nodeRunId } = nodeRun;
-  return appendStepEnd(storage, run, nodeRunId, {
+  return appendWhileRunning(storage, run, nodeRunId, {
     type: "workflow.node.interrupted",
     source: "workflow",
     nodeId: node.id,
@@ -1076,7 +1076,7 @@ const runExecStep = async (
   const scriptDir = join(runDirOf(run.cwd, run.name), "scripts");
   const ran = await runStepLeaf(node, input, { cwd: run.cwd, path: nodeRunId, scriptDir });
   const record = node.type === "exec" ? fillSummary(node.id, node.summary, ran) : ran;
-  const stored = await appendStepEnd(
+  const stored = await appendWhileRunning(
     storage,
     run,
     nodeRunId,
@@ -1138,6 +1138,36 @@ export const requestApproval = async (
     payload: { path, ...buildParentsField(step.value.node.parents) },
   });
   return stored.ok ? { ok: true, value: { nodeRunId, path } } : stored;
+};
+
+// Records one line saying what a running agent step is doing.
+export const reportProgress = async (
+  storage: IStorage,
+  run: RunRef,
+  nodeRunId: string,
+  line: string,
+): Promise<Result<Readonly<{ nodeRunId: string; text: string }>>> => {
+  const step = await loadRunningLeaf(storage, run, nodeRunId);
+  if (!step.ok) return step;
+  const { node } = step.value;
+  if (node.type !== "agent") {
+    return {
+      ok: false,
+      error: `${nodeRunId} is a node of type ${node.type}; progress reports on agent nodes`,
+    };
+  }
+  const text = line.trim();
+  const stored = await appendWhileRunning(storage, run, nodeRunId, {
+    type: "workflow.node.progressed",
+    source: "orchestrate",
+    nodeId: node.id,
+    nodeRunId,
+    stage: node.stage?.name,
+    payload: { text, ...buildParentsField(node.parents) },
+  });
+  if (!stored.ok) return stored;
+  if (!stored.value) return { ok: false, error: `${nodeRunId} is no longer running` };
+  return { ok: true, value: { nodeRunId, text } };
 };
 
 // The person typed approve in the session, so the skill records what the viewer's Approve button
@@ -1234,7 +1264,7 @@ export const completeContextStep = async (
     attempts: 1,
     output,
   };
-  const stored = await appendStepEnd(
+  const stored = await appendWhileRunning(
     storage,
     run,
     nodeRunId,
@@ -1252,9 +1282,9 @@ const isRunningNodeRun = (runs: Readonly<Record<string, NodeRun>>, nodeRunId: st
       (nodeRun.nodeRunId === nodeRunId || isRunningNodeRun(nodeRun.nodes ?? {}, nodeRunId)),
   );
 
-// Stores how a step ended only while its node run is still open, so a late ending (a script that
-// outlived a resume, a second done) never replaces the run started after it. false: it had ended.
-const appendStepEnd = async (
+// Stores a step's event only while its node run is still open, so a late one (a script that
+// outlived a resume, a second done) never lands on the run started after it. false: it had ended.
+const appendWhileRunning = async (
   storage: IStorage,
   run: RunRef,
   nodeRunId: string,
@@ -1372,7 +1402,7 @@ const storeStepEnd = async (
   artifacts: readonly ArtifactRef[],
 ): Promise<Result<StepReport, DoneError>> => {
   const nodeRunId = step.nodeRun.nodeRunId;
-  const stored = await appendStepEnd(
+  const stored = await appendWhileRunning(
     storage,
     run,
     nodeRunId,
