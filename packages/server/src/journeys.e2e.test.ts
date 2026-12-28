@@ -995,6 +995,8 @@ describe("a run's page", () => {
         await runPage.openTab(tab);
         expect([tab, await agentPanel.self().isVisible()]).toEqual([tab, true]);
         expect([tab, await agentPanel.box().inputValue()]).toEqual([tab, "Half a thought"]);
+        // the file and the repository have lists of their own
+        if (tab === "Artifacts" || tab === "Code") continue;
         expect([tab, await agentPanel.scrollTop()]).toEqual([tab, 180]);
       }
 
@@ -1812,6 +1814,72 @@ describe("a run's page", () => {
     JOURNEY_MS,
   );
 
+  test(
+    "each tab lists the comments on what it shows and asks about that: the run, a file or the words picked in it, and a repository before it has a pull request; the rest are one press away, and lead back to their place",
+    async () => {
+      const app = await start();
+      const { run } = await addTwoRepoRun(app);
+      const plan = join(runDirOf(run.cwd, "gift-cards"), "artifacts", "plan.md");
+      writeTree(join(plan, ".."), { "plan.md": DESIGN });
+      await page.setViewportSize({ width: 1400, height: 900 });
+      await runPage.open(app.origin, run.id);
+      const cards = () => page.locator("#threadsPanel .card").count();
+
+      await agentPanel.askPlace().filter({ hasText: "Entire Run" }).waitFor();
+      await agentPanel.ask("Why two repositories?");
+      expect(await agentPanel.seeAll().isVisible()).toBe(false);
+
+      await runPage.openTab("Artifacts");
+      await filePage.open("plan.md");
+      await filePage.reads("Start small");
+      expect(await agentPanel.askPlace().textContent()).toBe("plan.md");
+      expect(await cards()).toBe(0);
+      await agentPanel.ask("Is it all needed?");
+      await filePage.select("Start small");
+      await agentPanel.askQuote().filter({ hasText: "Start small" }).waitFor();
+      // a press in the box takes the selection off the page, and the box keeps its words
+      await agentPanel.box().click();
+      await page.waitForTimeout(400);
+      await agentPanel.ask("How small?");
+      expect(await agentPanel.askQuote().isVisible()).toBe(false);
+      await filePage.select("Keep one file");
+      await agentPanel.askQuote().filter({ hasText: "Keep one file" }).waitFor();
+      await agentPanel.askOfWhole().click();
+      expect(await agentPanel.askPlace().textContent()).toBe("plan.md");
+
+      await runPage.openTab("Code");
+      await codeTab.show("checkout-api");
+      await agentPanel.askPlace().filter({ hasText: "checkout-api:cards" }).waitFor();
+      expect(await cards()).toBe(0);
+      await agentPanel.ask("Is the balance cached?");
+      await codeTab.show("checkout-web");
+      await agentPanel.askPlace().filter({ hasText: "checkout-web:cards" }).waitFor();
+      expect(await cards()).toBe(0);
+
+      const stored = await app.storage.comments.list(run.id);
+      expect(stored.map(({ kind, file, anchor }) => [kind, file, anchor])).toMatchObject([
+        ["global", "", undefined],
+        ["global", "artifacts/plan.md", undefined],
+        ["comment", "artifacts/plan.md", { quote: "Start small" }],
+        ["global", "", { repo: "checkout-api", branch: "cards" }],
+      ]);
+
+      await agentPanel.seeAll().click();
+      expect(await cards()).toBe(4);
+      await agentPanel.seeHere().click();
+      expect(await cards()).toBe(0);
+      await agentPanel.seeAll().click();
+      await agentPanel.place("Is the balance cached?").click();
+      await standsAt("Code checkout-api code");
+      expect(await cards()).toBe(1);
+      await agentPanel.seeAll().click();
+      await agentPanel.place("How small?").click();
+      await standsAt("Artifacts plan.md");
+      expect(await cards()).toBe(2);
+    },
+    JOURNEY_MS,
+  );
+
   const paragraphs = (words: string, count: number): string[] =>
     Array.from({ length: count }, (_, i) => `${words} ${i + 1}, long enough to fill a line.\n`);
   const LONG_DESIGN = [
@@ -2030,7 +2098,7 @@ describe("a run's page", () => {
   );
 
   test(
-    "a link in a document goes to its section or its file and Back returns from each, a comment's short row on another tab goes to its words and Back returns there, Back pressed twice while code still loads ends two steps back, Back after the terminal closed on the Overview it was opened from leaves that Overview, and on a phone Back returns the window to where it was",
+    "a link in a document goes to its section or its file and Back returns from each, a comment's place, pressed on another tab, goes to its words and Back returns there, Back pressed twice while code still loads ends two steps back, Back after the terminal closed on the Overview it was opened from leaves that Overview, and on a phone Back returns the window to where it was",
     async () => {
       const github = fakeGitHub();
       const app = await start({ gitHost: github.host });
@@ -2059,7 +2127,8 @@ describe("a run's page", () => {
       await filePage.select("Design paragraph 40");
       await filePage.comment("Is this still true?");
       await runPage.openTab("Activity");
-      await agentPanel.row("Is this still true?").click();
+      await agentPanel.seeAll().click();
+      await agentPanel.place("Is this still true?").click();
       await standsAt("Artifacts design.md");
       expect(await filePage.scrollTop()).toBeGreaterThan(300);
       await back("Activity");

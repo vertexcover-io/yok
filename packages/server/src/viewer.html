@@ -273,13 +273,25 @@ mark.hl.is-done { background: transparent; }
 .threads-body { display: flex; flex-direction: column; }
 .threads-body > * + * { border-top: 1px solid var(--line); }
 .threads-body:empty { display: none; }
-.group-label { padding: 9px 16px; font-size: 14px; color: var(--muted); }
 .ask-box { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 16px; }
 #threadsPanel:not(:empty) + .ask-box { border-top: 1px solid var(--line); }
 .ask-box label { font-weight: 500; }
-.ask-box textarea { min-height: 86px; padding: 9px 12px; font-size: 15px; line-height: 1.45; }
+/* what the question is on stands in the box over the words, as it will on the card */
+.ask-field { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 2px; }
+.ask-field:focus-within { border-color: var(--fg); }
+.ask-anchor { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; padding: 7px 11px; border-bottom: 1px solid var(--line); border-left: 2px solid var(--accent); background: var(--panel); }
+.ask-anchor .quote { grid-column: 1 / -1; }
+.ask-anchor button { padding: 0 4px; border: 0; background: none; color: var(--muted); font-size: 17px; line-height: 1; }
+.ask-anchor button:hover { color: var(--fg); }
+.ask-box textarea { width: 100%; min-height: 78px; padding: 9px 12px; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; font-size: 15px; line-height: 1.45; resize: vertical; }
 .ask-box textarea:disabled { opacity: .5; }
-.ask-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ask-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding: 0 10px 10px; }
+#askNote { flex: 1; }
+/* to the run's whole list of comments and back */
+.panel-way { flex: none; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--muted); font-size: 14px; text-align: left; }
+.panel-way:hover { color: var(--fg); background: var(--panel); }
+#seeAll { border-bottom: 0; border-top: 1px solid var(--line); }
+#seeAll::after { content: "›"; float: right; }
 #askNote { flex: 1 1 120px; font-size: 14px; color: var(--warn); }
 #askNote:empty { display: none; }
 
@@ -344,6 +356,11 @@ mark.hl.is-done { background: transparent; }
 .reply-line input { flex: 1; min-width: 0; min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--fg); }
 .snippet { margin: 0; padding: 8px 10px; overflow-x: auto; white-space: pre; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; font: 13px/1.5 var(--mono); }
 .quote { margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--mark-line); font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+/* what a comment is on, under who wrote it; its words or code take one line */
+.card-context { width: 100%; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 5px 10px; border: 0; border-left: 2px solid var(--accent); background: var(--panel); color: var(--fg); text-align: left; }
+button.card-context:hover .card-place { text-decoration: underline; text-underline-offset: 3px; }
+:is(.card-context, .ask-anchor) .card-place { overflow-wrap: anywhere; }
+:is(.card-context, .ask-anchor) .quote { padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* where a comment is in the code; its card is in the panel */
 .code-mark { max-width: calc(100% - 32px); display: inline-flex; align-items: center; gap: 7px; margin: 4px 14px 6px 18px; padding: 2px 9px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); color: var(--info); font-family: var(--ui); font-size: 14px; overflow-wrap: anywhere; }
 .code-mark svg { flex: none; }
@@ -351,10 +368,7 @@ mark.hl.is-done { background: transparent; }
 .code-mark.agent { color: var(--accent); }
 .code-mark.resolved { opacity: .6; }
 .code-mark.focus { box-shadow: 0 0 0 2px var(--accent); }
-.card-row { width: 100%; display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 10px 16px; border: 0; background: none; text-align: left; }
-.card-row:hover { background: var(--panel); }
-.row-words { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; color: var(--muted); }
-.panel-fold > :is(.card, .card-row) { border-top: 1px solid var(--line); }
+.panel-fold > .card { border-top: 1px solid var(--line); }
 .bot-tag { padding: 0 5px; border: 1px solid var(--border); border-radius: 2px; font-size: 12px; }
 .panel-fold > summary { padding: 11px 16px; cursor: pointer; font-size: 14px; color: var(--muted); }
 
@@ -837,13 +851,18 @@ button.folder:hover { color: var(--fg); }
 
     <hr class="threads-grip" id="threadsGrip" aria-orientation="vertical" aria-label="Resize the agent panel" title="Drag to resize · double-click to reset">
     <aside class="threads" id="agentPanel" aria-label="Agent">
+      <button class="panel-way" type="button" id="seeHere" hidden></button>
       <div id="threadsPanel"></div>
+      <button class="panel-way" type="button" id="seeAll" hidden></button>
       <form class="ask-box" id="askBox">
         <label class="visually-hidden" for="askText">Ask the agent</label>
-        <textarea class="field" id="askText" rows="3" placeholder="Ask the agent about this run, or ask for a change" aria-describedby="askNote"></textarea>
-        <div class="ask-row">
-          <button class="button" type="submit" id="askSend" title="⌘↵"><span id="askLabel">Send</span></button>
-          <span id="askNote" role="status"></span>
+        <div class="ask-field">
+          <div class="ask-anchor" id="askAnchor"><span class="card-place" id="askPlace"></span><button type="button" id="askDrop" aria-label="Ask about the whole of it instead" hidden>×</button><span class="quote" id="askQuote" hidden></span></div>
+          <textarea id="askText" rows="3" placeholder="Ask a question, or ask for a change" aria-describedby="askPlace askQuote askNote"></textarea>
+          <div class="ask-row">
+            <span id="askNote" role="status"></span>
+            <button class="button" type="submit" id="askSend" title="⌘↵"><span id="askLabel">Send</span></button>
+          </div>
         </div>
         <p class="send-error" id="askError" role="alert"></p>
       </form>
@@ -921,6 +940,13 @@ let cardsLoad = null;
 let teams = [];
 // the panel's folds a person opened or closed, by label
 const panelFolds = new Map();
+// the place whose panel lists every comment of the run, by its key, until the reader leaves it
+let allFrom = null;
+// how far each place's list is scrolled, for when the reader comes back to it
+const panelTops = new Map();
+let drawnList = null;
+// the words or lines the box asks about, picked at the place of its key; null for the whole of it
+let pickedAsk = null;
 
 
 const base = (path) => path.split("/").pop();
@@ -929,7 +955,9 @@ const canComment = (type) => type === "md" || type === "html";
 const currentFile = () => files.find((f) => f.path === current);
 // a comment on a pull request has its address for a file
 const isOnPullRequest = (c) => c.file.startsWith("https://");
-const isOnCode = (c) => c.anchor != null && "repo" in c.anchor;
+const isOnRepo = (c) => isOnPullRequest(c) || (c.anchor != null && "repo" in c.anchor);
+const isOnCode = (c) => c.anchor != null && "repo" in c.anchor && "path" in c.anchor;
+const isOnRun = (c) => c.artifactId === null && !isOnRepo(c);
 const forFile = (path) => [...comments, ...drafts].filter((c) => c.file === path);
 const findTeam = (id) => teams.find(({ threads }) => threads.some((thread) => thread.id === id));
 const tabFor = (c) => (c.audience === "team" ? "team" : "agent");
@@ -1602,10 +1630,14 @@ async function showSent(audience, id) {
   bringToFront(id);
 }
 
-// A short row in the panel was pressed: its place opens, and there the whole card stands.
-async function openRow({ id }) {
+// A press on what a comment is on: that place opens, with the comment's card in sight.
+async function openPlace({ id }) {
+  const from = allFrom ?? "";
   cards.openCard(id);
+  const before = readPlace().key;
   await focusComment(id, "doc");
+  if (readPlace().key === before && from === "") return;
+  allFrom = null;
   // opening a file drops the focus
   focusId = id;
   renderThreads();
@@ -1621,10 +1653,13 @@ function bringToFront(id) {
 
 // Opens what the comment is on: its text in Artifacts, or its line in the pull request.
 async function goToPlace(c) {
-  if (c.artifactId === null || c.outdated) return;
-  if (isOnPullRequest(c)) {
-    await openPullRequest();
-    if (isOnCode(c)) await prModule?.showThread(c.anchor.repo, c.id);
+  if (c.outdated) return;
+  if (isOnRun(c)) return showView("overview");
+  if (isOnRepo(c)) {
+    const repo = c.anchor?.repo ?? null;
+    await openPullRequest(repo);
+    if (isOnCode(c)) await prModule?.showThread(repo, c.id);
+    else if (repo !== null) await prModule?.showRepo(repo);
     return;
   }
   if (!files.some((f) => f.path === c.file)) return toast(`${base(c.file)} is not in artifacts/`);
@@ -1639,51 +1674,57 @@ async function goToPlace(c) {
 
 /* ---------- threads ---------- */
 
+const ENTIRE_RUN = { key: "run", kind: "run", label: "Entire Run" };
+const viewName = () => $(".app").dataset.view;
+
+// What the tab on screen shows, which the panel lists the comments of and its box asks about.
+function readPlace() {
+  if (viewName() === "artifacts" && current !== null) return { key: current, kind: "file", label: base(current) };
+  const shown = viewName() === "pr" ? (prModule?.readShownRepo() ?? null) : null;
+  if (shown === null) return ENTIRE_RUN;
+  return { key: `repo ${shown.repo}`, kind: "repo", label: `${shown.repo}:${shown.branch}`, repo: shown.repo, url: shown.url };
+}
+
+function isOnScreen(c) {
+  const { kind, repo, url } = readPlace();
+  if (isOnRun(c)) return kind === "run";
+  if (!isOnRepo(c)) return kind === "file" && c.file === current;
+  return kind === "repo" && (c.anchor?.repo === repo || (url !== null && c.file === url));
+}
+
 function locationText(c) {
-  if (c.artifactId === null) return "";
-  // the code's place now, or where it was once it is gone
-  const code = c.now ?? c.anchor;
-  const name = base(isOnCode(c) ? code.path : c.file);
+  if (isOnRun(c)) return ENTIRE_RUN.label;
   if (isOnCode(c)) {
-    const { startLine, endLine } = code;
-    if (endLine == null) return `${name} · whole file`;
-    return `${name}:${startLine === endLine ? endLine : `${startLine}-${endLine}`}`;
+    // the code's place now, or where it was once it is gone
+    const { path, startLine, endLine } = c.now ?? c.anchor;
+    if (endLine == null) return base(path);
+    return `${base(path)}:${startLine === endLine ? endLine : `${startLine}-${endLine}`}`;
   }
-  if (!c.anchor) return isOnPullRequest(c) ? "Whole pull request" : `${name} · whole file`;
-  if (c.anchor.selector) return `${name} · ${c.anchor.selector}`;
-  return c.anchor.heading ? `${name} · ${c.anchor.heading}` : name;
+  if (c.anchor?.branch !== undefined) return `${c.anchor.repo}:${c.anchor.branch}`;
+  if (isOnPullRequest(c)) return namePullRequest(c.file);
+  return joinWords([base(c.file), c.anchor?.selector ?? c.anchor?.heading]);
 }
 
 const KIND_CHIPS = { delete: "Delete", replace: "Replace", approve: "Approved" };
+const kindChip = (c) => KIND_CHIPS[c.kind] ?? null;
 
-function kindChip(c) {
-  if (c.kind === "global") return c.artifactId === null || isOnPullRequest(c) ? null : "Whole file";
-  return KIND_CHIPS[c.kind] ?? null;
-}
-
-const viewName = () => $(".app").dataset.view;
-
-function isOnScreen(c) {
-  if (c.artifactId === null) return false;
-  if (!isOnPullRequest(c)) return viewName() === "artifacts" && c.file === current;
-  const shown = prModule?.readShownUrl() ?? null;
-  return viewName() === "pr" && (shown === null || shown === c.file);
-}
-
-// Empty where the quote under it says where in the open file.
-const placeOf = (c) => (isOnScreen(c) && c.anchor?.quote && !c.outdated ? "" : locationText(c));
-
-// The words a card is on and their number in the open file.
-const quoteOf = (c) => ({
-  quote: c.picture ? pictureLabel(c.picture) : c.anchor?.quote ? short(c.anchor.quote, 160) : null,
-  number: isOnScreen(c) ? (c.number ?? null) : null,
-});
+// The words or the code a card is on, and their number in the open file.
+const quoteOf = (c) => {
+  const code = isOnCode(c) && !c.outdated ? c.anchor.snippet?.split("\n")[0].trim() : null;
+  const words = c.picture ? pictureLabel(c.picture) : c.anchor?.quote;
+  return {
+    quote: code || (words ? short(words, 160) : null),
+    isOnWords: Boolean(words),
+    number: isOnScreen(c) ? (c.number ?? null) : null,
+  };
+};
 
 function goLabelOf(c) {
   if (c.outdated) return null;
-  if (isOnCode(c)) return c.now?.endLine == null ? "Open file" : "Go to line";
-  if (isOnPullRequest(c)) return null;
-  return c.anchor ? "Go to text" : "Open file";
+  if (isOnCode(c)) return (c.now ?? c.anchor).endLine == null ? "Open file" : "Go to line";
+  if (c.anchor?.quote) return "Go to text";
+  if (isOnScreen(c)) return null;
+  return isOnRun(c) ? "Open the overview" : isOnRepo(c) ? "Open the code" : "Open file";
 }
 
 function threadOf(c) {
@@ -1691,7 +1732,7 @@ function threadOf(c) {
   const isCodeGone = isOnCode(c) && c.outdated;
   const thread = cards.fromYokComment(c, {
     runId,
-    place: isCodeGone ? `${placeOf(c)} · commit ${c.anchor.commit.slice(0, 7)}` : placeOf(c),
+    place: isCodeGone ? `${locationText(c)} · commit ${c.anchor.commit.slice(0, 7)}` : locationText(c),
     goLabel: goLabelOf(c),
     snippet: isCodeGone ? c.anchor.snippet || null : null,
     chip: kindChip(c),
@@ -1706,7 +1747,7 @@ function draftOf(d) {
   return {
     id: d.id,
     audience: "agent",
-    place: placeOf(d),
+    place: locationText(d),
     goLabel: "Go to text",
     snippet: null,
     ...quoteOf(d),
@@ -1720,7 +1761,7 @@ function draftOf(d) {
   };
 }
 
-const cardActions = { changed: ({ id }) => (findTeam(id)?.changed ?? refreshComments)(), go: (thread) => focusComment(thread.id, "doc") };
+const cardActions = { changed: ({ id }) => (findTeam(id)?.changed ?? refreshComments)(), go: openPlace };
 
 const sendButton = (words) => {
   const send = el("button", "button");
@@ -1778,29 +1819,32 @@ const namePullRequest = (url) => {
   return teams.length > 1 ? `Pull request #${number} · ${repo}` : `Pull request #${number}`;
 };
 
-function groupOf(c) {
-  if (c.artifactId === null) return null;
-  if (isOnPullRequest(c)) return namePullRequest(c.file);
-  const stage = files.find((f) => f.path === c.file)?.stage ?? null;
-  return stage === null ? base(c.file) : humanizeStep(stage);
-}
-
-function panelSections(tab) {
+// Every comment of a tab. An unsent one stands wherever the reader is, or it would be forgotten.
+function listPanelItems(tab) {
   // a file's approval stands on the file and on its step; a card says no more until it has an answer
   const isApprovalOnly = (c) => c.kind === "approve" && c.thread.length < 2 && !isOnScreen(c);
   const own = [...comments, ...drafts].filter((c) => tabFor(c) === tab && !isApprovalOnly(c)).sort(byPlace);
-  const items = own.map((c) => ({ thread: c.draft ? draftOf(c) : threadOf(c), isHere: isOnScreen(c), group: groupOf(c) }));
-  const hosted = tab === "agent" ? [] : teams.flatMap(({ url, threads }) =>
-    threads.map((thread) => ({ thread, isHere: isOnScreen({ file: url }), group: namePullRequest(url) })));
-  const places = { artifacts: current === null ? null : "file", pr: "pull request" };
-  return cards.arrangePanel([...items, ...hosted], {
-    place: places[viewName()] ?? null,
-    folds: panelFolds,
-    focused: focusId,
-    toggled: (label, open) => {
-      panelFolds.set(label, open);
-      if (!open) focusId = null;
-    },
+  const items = own.map((c) => (c.draft ? { thread: draftOf(c), isHere: true } : { thread: threadOf(c), isHere: isOnScreen(c) }));
+  const hosted = tab === "agent" ? [] : teams.flatMap(({ url, threads }) => threads.map((thread) => ({ thread, isHere: isOnScreen({ file: url }) })));
+  return [...items, ...hosted];
+}
+
+const arrangeItems = (items, isAll) => cards.arrangePanel(items, {
+  isAll,
+  folds: panelFolds,
+  focused: focusId,
+  toggled: (label, open) => {
+    panelFolds.set(label, open);
+    if (!open) focusId = null;
+  },
+});
+
+for (const [id, isAll] of [["#seeAll", true], ["#seeHere", false]]) {
+  $(id).addEventListener("click", () => {
+    allFrom = isAll ? readPlace().key : null;
+    focusId = null;
+    renderThreads();
+    $("#threadsPanel").scrollTop = 0;
   });
 }
 
@@ -1811,28 +1855,44 @@ function syncSendButtons() {
 }
 
 function renderThreads() {
+  renderAskAnchor();
   if (!cards) return;
+  const panel = $("#threadsPanel");
   // with no comment for the team there is one list, and no tab to pick it by
   const hasTeam = comments.some((c) => tabFor(c) === "team") || teams.some((team) => team.error !== null || team.threads.length > 0);
   const tab = hasTeam ? threadsTab : "agent";
   $("#askBox").hidden = tab === "team";
-  cards.drawPanel($("#threadsPanel"), {
+  const place = readPlace();
+  if (allFrom !== place.key) allFrom = null;
+  const isAll = allFrom !== null;
+  const list = `${tab} ${isAll} ${place.key}`;
+  const isOther = list !== drawnList;
+  if (isOther) panelTops.set(drawnList, panel.scrollTop);
+  drawnList = list;
+  const items = { agent: listPanelItems("agent"), team: listPanelItems("team") };
+  const sections = { agent: arrangeItems(items.agent, isAll), team: arrangeItems(items.team, isAll) };
+  $("#seeHere").hidden = !isAll;
+  $("#seeHere").textContent = `‹ Back to ${place.label}`;
+  $("#seeAll").hidden = isAll || items[tab].every(({ isHere }) => isHere);
+  $("#seeAll").textContent = items[tab].length === 1 ? "See the run's 1 comment" : `See all ${items[tab].length} comments`;
+  cards.drawPanel(panel, {
     tab,
     hasTabs: hasTeam,
-    sections: { agent: panelSections("agent"), team: panelSections("team") },
+    sections,
+    known: Object.values(items).flat().map(({ thread }) => thread),
     draw: (thread) => {
       const draft = drafts.find((d) => d.id === thread.id);
       return draft === undefined ? null : draftCard(draft);
     },
-    after: { agent: draftsFoot(), team: teams.filter(({ error }) => error !== null).map(({ repo, error }) => el("p", "send-error", `Could not read ${repo}'s comments on GitHub: ${error}`)) },
+    after: { agent: draftsFoot(), team: [...(sections.team.length === 0 ? [el("p", "empty", `No team comments on ${place.label}.`)] : []), ...teams.filter(({ error }) => error !== null).map(({ repo, error }) => el("p", "send-error", `Could not read ${repo}'s comments on GitHub: ${error}`))] },
     focused: focusId,
-    openRow,
     pick: (picked) => {
       threadsTab = picked;
       renderThreads();
     },
     actions: cardActions,
   });
+  if (isOther) panel.scrollTop = panelTops.get(list) ?? 0;
   syncSendButtons();
 }
 
@@ -2066,9 +2126,12 @@ function showSelbar() {
   const captured = captureSelection();
   if (!captured) {
     hideSelbar();
+    // a press in the box takes the selection with it, and the box keeps what it asks about
+    if (pickedAsk?.isWords && !$("#askBox").contains(document.activeElement)) setPicked(null);
     return;
   }
   pending = captured;
+  pickWords(captured.anchor);
   const bar = $("#selbar");
   const r = captured.rect;
   bar.style.left = `${Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120)}px`;
@@ -2261,20 +2324,64 @@ function renderAskBox() {
   $("#askNote").textContent = askRefusal ?? "";
 }
 
-function sendAsk(text) {
-  const comment = { place: { run: true }, audience: "agent", kind: "global", text };
-  return fetchSignedIn(`/runs/${runId}/comments`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ comments: [comment] }),
+// What the box asks about: the words or lines picked here, else the whole of what the tab shows.
+function readAsk() {
+  const place = readPlace();
+  if (pickedAsk?.key !== place.key) pickedAsk = null;
+  if (pickedAsk !== null) return pickedAsk;
+  const at = { run: { run: true }, file: { artifact: place.key }, repo: { repo: place.repo } }[place.kind];
+  return { label: place.label, quote: null, post: (text) => cards.postYokComment(runId, { place: at, audience: "agent", kind: "global", text }) };
+}
+
+function renderAskAnchor() {
+  const { label, quote } = readAsk();
+  $("#askPlace").textContent = label;
+  $("#askQuote").textContent = quote ?? "";
+  $("#askQuote").hidden = quote === null;
+  $("#askDrop").hidden = pickedAsk === null;
+}
+
+function setPicked(picked) {
+  // the lines picked last in one file replace the ones before them by themselves
+  if (pickedAsk?.path !== picked?.path) pickedAsk?.drop?.();
+  pickedAsk = picked === null ? null : { ...picked, key: readPlace().key };
+  renderAskAnchor();
+}
+$("#askDrop").addEventListener("click", () => {
+  setPicked(null);
+  $("#askText").focus();
+});
+
+function pickWords(anchor) {
+  const file = current;
+  if (askRefusal !== null || !cards) return;
+  setPicked({
+    isWords: true,
+    label: joinWords([base(file), anchor.selector ?? anchor.heading]),
+    quote: short(anchor.quote, 160),
+    post: (text) => cards.postYokComment(runId, { place: { artifact: file }, audience: "agent", kind: "comment", text, anchor }),
   });
 }
 
-// "" once sent, else what to show.
-const describeAskFailure = async (res) => {
-  if (res === null) return "Could not send: the server is not reachable.";
-  return res.ok ? "" : `Could not send: ${(await res.text()) || res.status}`;
-};
+// The panel stands beside the code only on a wide window; under it, the box would be out of sight.
+const isAskBeside = () => askRefusal === null && $("#askBox").offsetParent !== null && matchMedia("(min-width: 861px)").matches;
+
+function pickCode(picked) {
+  if (picked === null) {
+    setPicked(null);
+    return true;
+  }
+  if (!isAskBeside()) return false;
+  setPicked(picked);
+  $("#askText").focus({ preventScroll: true });
+  return true;
+}
+
+async function sendAsk({ post }, text) {
+  if (!cards) await cardsLoad;
+  if (!cards) return { ok: false, error: "the comments could not load. Reload the page to retry." };
+  return post(text);
+}
 
 $("#askBox").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -2283,19 +2390,19 @@ $("#askBox").addEventListener("submit", async (e) => {
   if (asking || askRefusal !== null || !text) return;
   asking = true;
   renderAskBox();
-  const res = await sendAsk(text).catch(() => null);
-  const failure = await describeAskFailure(res);
+  const ask = readAsk();
+  const posted = await sendAsk(ask, text);
   asking = false;
   renderAskBox();
-  $("#askError").textContent = failure;
-  if (failure) return;
+  $("#askError").textContent = posted.ok ? "" : `Could not send: ${posted.error}`;
+  if (!posted.ok) return;
   $("#askText").value = "";
+  if (pickedAsk === ask) setPicked(null);
   threadsTab = "agent";
-  await openPosted(res);
+  cards.openCard(posted.id);
   await refreshComments();
   // the question, with the place kept for its answer, may stand below what the panel shows
-  const asked = comments.findLast((c) => tabFor(c) === "agent" && c.artifactId === null);
-  if (asked !== undefined) document.querySelector(`#threadsPanel .card[data-cid="${asked.id}"]`)?.scrollIntoView({ block: "nearest" });
+  document.querySelector(`#threadsPanel .card[data-cid="${posted.id}"]`)?.scrollIntoView({ block: "nearest" });
 });
 
 $("#askText").addEventListener("keydown", (e) => {
@@ -4267,6 +4374,8 @@ function loadPrModule() {
         showCard: (id) => focusComment(id, "card"),
         refresh: refreshComments,
         step,
+        placeChanged: renderThreads,
+        pick: pickCode,
       });
       loaded.setAgentRefusal(askRefusal);
       loaded.showAgentComments({ comments, you, people });

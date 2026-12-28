@@ -183,6 +183,14 @@ const namePlace = (file: string | undefined): string => {
   return number === undefined ? basename(file) : `pull request #${number}`;
 };
 
+type CommentAt = Pick<EventOf["artifact.comment.replied"]["payload"], "file" | "anchor">;
+
+// A question on a repository or its code has no file: its anchor names them.
+const nameCommented = ({ file, anchor }: CommentAt): string => {
+  if (anchor === undefined || !("repo" in anchor)) return namePlace(file);
+  return "path" in anchor ? basename(anchor.path) : `${anchor.repo}:${anchor.branch}`;
+};
+
 const RESUMED_AFTER: Readonly<Record<string, string>> = {
   question: "Agent went on after the question",
   "usage-limit": "Agent went on after the usage limit",
@@ -430,7 +438,7 @@ const WRITERS: Writers = {
       return { line: say(around, "person", `approved ${namePlace(comment.file)}`, { by }) };
     }
     return {
-      line: say(around, "person", `commented on ${namePlace(comment.file)}`, {
+      line: say(around, "person", `commented on ${nameCommented(comment)}`, {
         by,
         details: detail(comment.text),
       }),
@@ -441,11 +449,11 @@ const WRITERS: Writers = {
     if (payload.platform === PULL_REQUEST_HOST) return writeGitHub("replied", payload, around);
     const details = detail(payload.text);
     if (payload.by === "agent") {
-      const text = `Agent replied on ${namePlace(payload.file)}`;
+      const text = `Agent replied on ${nameCommented(payload)}`;
       return { line: say(around, "note", text, { details }) };
     }
     const by = { userId: payload.userId ?? null };
-    const text = `replied on ${namePlace(payload.file)}`;
+    const text = `replied on ${nameCommented(payload)}`;
     return { line: say(around, "person", text, { by, details }) };
   },
   "forge.pull-request.merge-accepted": ({ payload }, around) => ({

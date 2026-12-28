@@ -46,6 +46,7 @@ import {
   goToMark,
   leaveThreads,
   loadThreads,
+  pickForAgent,
   pullRequestPath,
   readAgentRefusal,
   refreshQuestions,
@@ -53,6 +54,7 @@ import {
   type ThreadAnnotation,
   type ThreadsView,
   takeStep,
+  tellPlaceChanged,
 } from "./pr-threads.ts";
 import type { PullRequestView } from "./pull-request-routes.ts";
 import type { PullRequestEntry, PullRequestFile } from "./pull-request-rows.ts";
@@ -549,7 +551,7 @@ const drawPullRequestFile = (
     expansionLineCount: 20,
     enableLineSelection: true,
     enableGutterUtility: true,
-    onLineSelectionEnd: (range) => commentOnLines(tab, name, range),
+    onLineSelectionEnd: (range) => void askOnLines(tab, name, range),
     onGutterUtilityClick: (range) => commentOnLines(tab, name, range),
     loadDiffFiles: (diff) => loadWholeFiles(tab, mergeBase, diff),
     renderCustomHeader: (diff) => fileHeader(tab, diff, commentOnFileButton(tab, name)),
@@ -611,7 +613,7 @@ const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<Poste
           snippet: await readSnippet(tab, place),
         };
   return postYokComment(tab.runId, {
-    place: { pullRequest: tab.entry.repo },
+    place: { repo: tab.entry.repo },
     audience: "agent",
     kind: place.line === null ? "global" : "comment",
     text: body,
@@ -652,7 +654,7 @@ const commentOnPullRequest = (tab: Tab, button: HTMLElement): void => {
       audience === "team"
         ? postHostComment(`${pullRequestPath(runId, entry.repo)}/comments`, { body: text })
         : postYokComment(runId, {
-            place: { pullRequest: entry.repo },
+            place: { repo: entry.repo },
             audience,
             kind: "global",
             text,
@@ -665,12 +667,39 @@ const commentOnPullRequest = (tab: Tab, button: HTMLElement): void => {
 };
 
 // A drag can run upward, so the range's ends come in either order.
-const commentOnLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
-  if (range === null) return;
+const readRange = (path: string, range: SelectedLineRange): CodePlace => {
   const first = Math.min(range.start, range.end);
   const line = Math.max(range.start, range.end);
   const side = SIDES[range.side ?? "additions"];
-  commentOnCode(tab, { path, side, startLine: first === line ? null : first, line });
+  return { path, side, startLine: first === line ? null : first, line };
+};
+
+const commentOnLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
+  if (range !== null) commentOnCode(tab, readRange(path, range));
+};
+
+// Picked lines are what the panel's box asks about next. Where that box takes no question, the
+// comment box opens, which can also write to the team.
+const askOnLines = async (
+  tab: Tab,
+  path: string,
+  range: SelectedLineRange | null,
+): Promise<void> => {
+  if (range === null) {
+    pickForAgent(null);
+    return;
+  }
+  const place = readRange(path, range);
+  const lines = place.startLine === null ? place.line : `${place.startLine}-${place.line}`;
+  const [first = ""] = (await readSnippet(tab, place)).split("\n");
+  const picked = {
+    path,
+    label: `${path.split("/").at(-1)}:${lines}`,
+    quote: first.trim() || null,
+    post: (text: string) => askAgent(tab, place, text),
+    drop: () => tab.files.get(path)?.instance.setSelectedLines(null, { notify: false }),
+  };
+  if (!pickForAgent(picked)) commentOnCode(tab, place);
 };
 
 const commentOnFileButton = (tab: Tab, path: string): HTMLButtonElement => {
@@ -1442,11 +1471,12 @@ const drawChanges = (
 
 // ---- which repository shows
 
-const showRepo = async (repo: string, queued = false): Promise<void> => {
+export const showRepo = async (repo: string, queued = false): Promise<void> => {
   const card = cards.find((item) => item.repo === repo);
   if (mounted === null || card === undefined) return;
   picked = repo;
   localStorage.setItem(pickedKey(mounted.runId), repo);
+  tellPlaceChanged();
   if (card.kind === "pull-request") return showPullRequest(mounted, card.entry, queued);
   // a pull request still being read must not draw over this
   loads += 1;
@@ -1668,8 +1698,20 @@ export const showCodeScroll = ({ path, past }: CodeScroll): void => {
   if (box !== undefined) bringToTop(box, past);
 };
 
-// The pull request on screen, or null while none is drawn.
-export const readShownUrl = (): string | null => current?.entry.url ?? null;
+// The repository on screen, with its branch and its pull request's address; null while none is
+// drawn, and for one known by a link alone, which the run's workspace may not hold.
+export const readShownRepo = (): Readonly<{
+  repo: string;
+  branch: string;
+  url: string | null;
+}> | null => {
+  const card = cards.find(({ repo }) => repo === picked);
+  if (card === undefined || card.kind === "link") return null;
+  const { repo } = card;
+  return card.kind === "changes"
+    ? { repo, branch: card.changes.branch, url: null }
+    : { repo, branch: card.entry.branch, url: card.entry.url };
+};
 
 // Shows a comment on REPO's pull request at its place, drawing that pull request first when
 // another one is on screen.

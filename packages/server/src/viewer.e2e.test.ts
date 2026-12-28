@@ -316,8 +316,8 @@ describe("viewer in a browser", () => {
       "Why just one file?",
     ]);
     expect(await page.locator("#threadsPanel .card .quote").allTextContents()).toEqual([
-      "“Start small”",
-      "“one file per run”",
+      "Start small",
+      "one file per run",
     ]);
   }, 60000);
 
@@ -638,7 +638,6 @@ describe("viewer in a browser", () => {
     expect(await card("c1").locator(".card-foot button").allTextContents()).toEqual([
       "Reply",
       "Resolve",
-      "Go to text",
     ]);
 
     await page.click("#threadsPanel [data-tab=team]");
@@ -650,16 +649,16 @@ describe("viewer in a browser", () => {
       after: "",
     });
     await page.locator("#threadsPanel [data-fold=Outdated]").waitFor();
-    expect(await card("c4").locator(".quote").textContent()).toBe("“words no longer here”");
+    expect(await card("c4").locator(".quote").textContent()).toBe("words no longer here");
 
-    // O25: Go to text brings the words on screen, and a press on a mark opens its thread
+    // O25: a press on what a comment is on brings the words on screen, and a press on a mark opens its thread
     await page.click("#threadsPanel [data-tab=agent]");
     await card("c1").locator(".fold-line").click();
     expect(await isOpen("c1")).toBe(false);
     await page.click("#threadsPanel [data-tab=team]");
     const pane = page.locator("#docPane");
     await pane.evaluate((node) => node.scrollTo(0, node.scrollHeight));
-    await card("c2").locator(".btn.go").click();
+    await card("c2").locator(".card-context").click();
     await until(`(() => {
       const mark = document.querySelector('#docRoot mark[data-cid=c2]').getBoundingClientRect();
       const pane = document.querySelector('#docPane').getBoundingClientRect();
@@ -913,12 +912,12 @@ describe("viewer in a browser", () => {
   }, 30000);
 
   const wholeRunCard = (text: string): string =>
-    `[...document.querySelectorAll('#threadsPanel .card')].find((c) => c.querySelector('.card-place, .quote') === null && c.textContent.includes(${JSON.stringify(text)}))`;
+    `[...document.querySelectorAll('#threadsPanel .card')].find((c) => c.querySelector('.card-place')?.textContent === 'Entire Run' && c.textContent.includes(${JSON.stringify(text)}))`;
 
   test("SC9606: the ask box stands beside every tab, and a person asks about the whole run there and reads the agent's answer there", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    for (const tab of ["#tabActivity", "#tabSessions", "#tabArtifacts"]) {
+    for (const tab of ["#tabArtifacts", "#tabSessions", "#tabActivity"]) {
       await page.click(tab);
       expect(await page.locator("#askText").isVisible()).toBe(true);
     }
@@ -1066,7 +1065,7 @@ describe("viewer in a browser", () => {
     const card = page.locator("#threadsPanel .card", { hasText: "Where is the database?" });
     const outlined = page.locator("#docRoot pre.mermaid[data-hl-picture]");
     await outlined.waitFor();
-    expect(await card.locator(".quote").textContent()).toBe("“Diagram”");
+    expect(await card.locator(".quote").textContent()).toBe("Diagram");
     expect(await diagram.locator("svg").innerHTML()).toBe(drawn);
     await waitFor(() => typed.length > before);
     expect(typed.slice(before).join("\n")).toContain(
@@ -1443,7 +1442,7 @@ describe("viewer in a browser", () => {
     ).toEqual([true, true]);
   }, 30000);
 
-  test("SC15: at desktop width no block shows an L-number label and a card on the open file says no place, since its quote does", async () => {
+  test("SC15: at desktop width no block shows an L-number label", async () => {
     const anchor = {
       quote: "A second sentence",
       before: "the page stays simple. ",
@@ -1472,7 +1471,6 @@ describe("viewer in a browser", () => {
         "[...document.querySelectorAll('#docRoot [data-lines]')].map((b) => getComputedStyle(b, '::before').content).filter((c) => /L/.test(c))",
       ),
     ).toEqual([]);
-    expect(await evaluate(`${cardWith("Trim it.")}.querySelector('.card-place')`)).toBeNull();
   }, 30000);
 
   test("a failed Send keeps the box open with its words and the error, and a failed Approve shows the button again", async () => {

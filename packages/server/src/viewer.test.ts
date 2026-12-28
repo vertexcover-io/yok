@@ -2014,7 +2014,7 @@ describe("agent and team comments", () => {
     snippet: "let i = 0;\nwhile (i < 3) i++;\nreturn i;",
   };
   const question = {
-    place: { pullRequest: "app" },
+    place: { repo: "app" },
     audience: "agent",
     kind: "comment",
     text: "Why a loop?",
@@ -2054,8 +2054,11 @@ describe("agent and team comments", () => {
       completedAt: null,
       artifacts: [{ type: "pull-request", name: "app", url: PR_URL }],
     };
+    const seeded = seedState(runDir, { pr });
+    const git = { branch: "feat-x", baseBranch: "main", startSha: "a" };
     const state: State = {
-      ...seedState(runDir, { pr }),
+      ...seeded,
+      workspace: { ...seeded.workspace, repositories: { app: { path: ctx.cwd, git } } },
       runId: id,
       runName: name,
       status: run.status,
@@ -2391,9 +2394,8 @@ describe("agent and team comments", () => {
     const res = await post("/runs/r-pr/comments", { comments: [question] });
 
     expect(res.status).toBe(201);
-    const prRow = (await storage.artifacts.list("r-pr")).find((r) => r.type === "pull-request");
     const [stored] = await storage.comments.list("r-pr");
-    expect([stored?.artifactId, stored?.file]).toEqual([prRow?.id, PR_URL]);
+    expect(stored).toMatchObject({ artifactId: null, anchor: code });
     await until(async () => (await statusesOf(storage, "r-pr"))[0] === "delivered");
     expect(await statusesOf(storage, "r-pr")).toEqual(["delivered"]);
     const typed = calls.find((c) => c.startsWith("text:")) ?? "";
@@ -2403,24 +2405,31 @@ describe("agent and team comments", () => {
     const [delivered] = await eventsOf(storage, "r-pr", "artifact.comment.delivered");
     expect(delivered?.payload).toEqual({ ids: ["c1"], sessions: SESSIONS });
     const [added] = await eventsOf(storage, "r-pr", "artifact.comment.added");
-    expect(added?.payload).toMatchObject({ comments: [{ sessions: SESSIONS, file: PR_URL }] });
+    expect(added?.payload).toMatchObject({ comments: [{ sessions: SESSIONS, anchor: code }] });
   });
 
-  test("a question on a pull request whose artifact has another name than its repository lands on that artifact", async () => {
-    const { post, storage, runDir } = await seedPrRun("r-pr", "pr", {
+  test("a question on a repository is saved with the branch the run works on there, and never goes outdated", async () => {
+    const { post, get, storage, calls } = await seedPrRun("r-repo", "repo", {
       interaction: true,
       status: "running",
     });
-    git(runDir, "init", "-q");
-    git(runDir, "remote", "add", "origin", "https://github.com/o/r.git");
 
-    const res = await post("/runs/r-pr/comments", {
-      comments: [{ ...question, place: { pullRequest: "r" }, anchor: { ...code, repo: "r" } }],
+    const res = await post("/runs/r-repo/comments", {
+      comments: [{ place: { repo: "app" }, audience: "agent", kind: "global", text: "Why Zod?" }],
     });
 
     expect(res.status).toBe(201);
-    const [stored] = await storage.comments.list("r-pr");
-    expect(stored?.file).toBe(PR_URL);
+    const { comments } = (await (await get("/runs/r-repo/comments")).json()) as {
+      comments: readonly unknown[];
+    };
+    const anchor = { repo: "app", branch: "feat-x" };
+    expect(comments).toEqual([
+      expect.objectContaining({ artifactId: null, anchor, outdated: false }),
+    ]);
+    await until(async () => (await statusesOf(storage, "r-repo"))[0] === "delivered");
+    const typed = calls.find((c) => c.startsWith("text:")) ?? "";
+    expect(typed).toContain("app");
+    expect(typed).toContain("feat-x");
   });
 
   test("SC9411: a place the run does not have is refused, and a file with no row gets one that its next comment reuses", async () => {
@@ -2438,7 +2447,7 @@ describe("agent and team comments", () => {
 
     const refused = [
       await comments(onPlace({ artifact: "../state.json" })),
-      await comments({ ...question, place: { pullRequest: "nope" } }),
+      await comments(onPlace({ repo: "nope" })),
     ];
     expect(refused.map((r) => r.status)).toEqual([400, 400]);
     expect(await Promise.all(refused.map((r) => r.text()))).toEqual([

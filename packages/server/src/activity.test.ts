@@ -367,6 +367,33 @@ describe("lines", () => {
     expect(steps(listActivity(log(RUN, started("design"), ...written)))[0]?.told.comments).toBe(1);
   });
 
+  test.each([
+    ["a repository", "global", { repo: "app", branch: "feat-x" }, "app:feat-x"],
+    [
+      "a file of its code",
+      "global",
+      { repo: "app", path: "src/a.ts", commit: "a".repeat(40) },
+      "a.ts",
+    ],
+    ["the run", "global", undefined, "the run"],
+  ] as const)("a comment on %s names it", (_label, kind, anchor, name) => {
+    const at = anchor === undefined ? {} : { anchor };
+    const comment = { id: "c1", kind, text: "Why?", platform: "yok", audience: "agent", ...at };
+    const reply = {
+      id: "c1",
+      by: "agent",
+      status: "answered",
+      text: "So.",
+      platform: "yok",
+      ...at,
+    };
+    const lines = during(
+      event("artifact.comment.added", { comments: [comment] }),
+      event("artifact.comment.replied", reply),
+    );
+    expect(lines.map(({ text }) => text.includes(name))).toEqual([true, true]);
+  });
+
   test("comments and an approval sent together are told one by one", () => {
     const at = { platform: "yok", file: "artifacts/design.md" };
     const lines = during(

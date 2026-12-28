@@ -177,7 +177,7 @@ export const comments = sqliteTable(
       .notNull()
       .references(() => runs.id, { onDelete: "cascade" }),
     id: text("id").notNull(),
-    // null for a comment on the whole run
+    // null for a comment on the whole run or on a repository
     artifactId: text("artifact_id").references(() => artifacts.id, { onDelete: "cascade" }),
     // agent or team
     audience: text("audience").notNull().default("agent"),
