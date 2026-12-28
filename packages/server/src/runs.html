@@ -21,16 +21,19 @@
 
 .tabs { gap: 0 26px; min-width: 0; margin: 0; padding: 0; border-width: 0 0 1px; }
 
-/* Focus scrolls a run clear of the phone's menu, which stays at the bottom of the window. */
-#list * { scroll-margin-bottom: var(--menu-h); }
-.pager { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 14px 0; color: var(--muted); }
+/* Focus scrolls a run clear of the column names over it, and of the pager and the phone's menu under it. */
+#list * { scroll-margin: 72px 0 calc(var(--menu-h) + 110px); }
+.pager { position: sticky; bottom: var(--menu-h); z-index: 1; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); background: var(--bg); color: var(--muted); }
 .empty { margin: 0; padding: 32px 16px; color: var(--muted); text-align: center; }
 .empty .button { margin-left: 14px; }
 .empty code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
 
 /* a wide window's spare room is shared, so the name does not push the rest to the far side */
 .head, .item { display: grid; grid-template-columns: minmax(178px, 1.2fr) minmax(0, 3.4fr) minmax(80px, .9fr) minmax(92px, 1fr) minmax(64px, .7fr) minmax(64px, .8fr) minmax(72px, .8fr) minmax(108px, 1fr) minmax(84px, .8fr) 84px; column-gap: 36px; }
-.head { padding: 10px 16px; font-size: 14px; color: var(--muted); }
+.head { position: sticky; top: 0; z-index: 1; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 14px; color: var(--muted); }
+.head + .item { border-top: 0; }
+/* over its button, where the end of the list does not cut it */
+.item [data-tip]::after { top: auto; bottom: calc(100% + 6px); }
 .item { align-items: center; padding: 11px 16px; cursor: pointer; }
 .item:hover { background: var(--panel); }
 .item:has(.open:focus-visible) { outline: 2px solid var(--fg); outline-offset: -2px; }
@@ -106,6 +109,14 @@
   .filter { flex: 1 1 0; }
   .filter select { flex: 1; width: 0; }
   .search kbd { display: none; }
+}
+/* With room for it the page stands still, and only the rows scroll. */
+@media (min-width: 761px) and (min-height: 600px) {
+  .page { height: 100vh; padding-bottom: 16px; gap: 16px; overflow: clip; }
+  /* positioned, so a label hidden inside a row scrolls with it and does not stretch the page */
+  #list { position: relative; min-height: 0; overflow: auto; }
+  #list * { scroll-margin-bottom: 40px; }
+  .pager { padding: 0; border: 0; }
 }
 </style>
 </head>
@@ -397,6 +408,7 @@ const setInAddress = (name, value, first) => {
 
 const setPage = (page) => {
   view.page = page;
+  $("list").scrollTop = 0;
   setInAddress("page", String(page), "1");
 };
 

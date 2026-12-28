@@ -89,6 +89,30 @@ export const runsPage = {
   turn: (to: "Previous" | "Next") => runsPage.pager().getByRole("button", { name: to }).click(),
   sortBy: (heading: "Started" | "Duration") => page.locator("#list .sort", { hasText: heading }),
   search: (words: string) => page.locator("#search").fill(words),
+  // the parts around the rows that are wholly inside the window and on top of whatever is there
+  inView: () =>
+    page.evaluate(() =>
+      ["#search", "#project", "#tabs", ".head", "#next"].filter((selector) => {
+        const part = document.querySelector(selector);
+        if (part === null) return false;
+        const { top, bottom, left, height } = part.getBoundingClientRect();
+        if (height === 0 || top < 0 || bottom > window.innerHeight) return false;
+        return part.contains(document.elementFromPoint(left + 20, top + height / 2));
+      }),
+    ),
+  scrollRowsToEnd: async (): Promise<void> => {
+    await page.locator("#list").hover();
+    await page.mouse.wheel(0, 10_000);
+    await until(
+      "document.querySelector('#list li:last-child').getBoundingClientRect().bottom <= document.querySelector('#pager').getBoundingClientRect().top",
+    );
+  },
+  scrollTop: () => page.locator("#list").evaluate((list) => list.scrollTop),
+  windowScrolls: () =>
+    page.evaluate(() => {
+      const { scrollHeight, clientHeight, scrollTop } = document.documentElement;
+      return { by: scrollHeight - clientHeight, at: scrollTop };
+    }),
   status: (run: string) => runsPage.row(run).locator(".state .mark"),
   press: (run: string, act: "retry" | "resume" | "stop" | "delete") =>
     runsPage.row(run).locator(`[data-act="${act}"]`).click(),

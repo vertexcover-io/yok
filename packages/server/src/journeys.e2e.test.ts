@@ -495,6 +495,54 @@ describe("Runs", () => {
   );
 
   test(
+    "only the rows of Runs scroll: the filters, column names and Next stay in view, a redraw keeps the place, and another page starts at its top",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      for (let n = 1; n <= 45; n += 1) {
+        const createdAt = new Date(Date.now() - n * 60_000).toISOString();
+        await addTestRun(app, {
+          name: `run-${n}`,
+          project: "shop",
+          cwd,
+          live: false,
+          run: { createdAt },
+        });
+      }
+      const around = ["#search", "#project", "#tabs", ".head", "#next"];
+
+      await page.setViewportSize({ width: 1500, height: 900 });
+      await runsPage.open(app.origin);
+      expect(await runsPage.inView()).toEqual(around);
+      await runsPage.scrollRowsToEnd();
+      expect(await runsPage.inView()).toEqual(around);
+      expect(await runsPage.windowScrolls()).toEqual({ by: 0, at: 0 });
+
+      const place = await runsPage.scrollTop();
+      expect(place).toBeGreaterThan(0);
+      const remove = runsPage.row("run-19").locator('[data-act="delete"]');
+      await remove.focus();
+      await addTestRun(app, { name: "newest", project: "shop", cwd, live: false });
+      await runsPage.row("newest").waitFor();
+      expect(await runsPage.scrollTop()).toBe(place);
+      expect(
+        await page.evaluate(() =>
+          document.activeElement?.closest("[data-run]")?.getAttribute("data-run"),
+        ),
+      ).toBe("r-run-19");
+
+      await runsPage.turn("Next");
+      expect(await runsPage.scrollTop()).toBe(0);
+      expect(await runsPage.inView()).toEqual(around);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect((await runsPage.windowScrolls()).by).toBeGreaterThan(0);
+      expect(await runsPage.inView()).toContain("#next");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
     "a search that finds nothing says so and clears, a press on the row opens the run, and the run says what it came to and shows its whole prompt",
     async () => {
       const app = await start();
