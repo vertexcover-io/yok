@@ -74,7 +74,7 @@
       "id": 5,
       "name": "verdict-is-derived-from-coverage",
       "prompt": "You are running the qa stage of run feat-x on the last round. The docs list R1, R2 and R3. Your walks proved R1 and R2 with SUCCESS scenarios and R3 could not be reached because its feature flag is off in this environment, and every walk you drove felt like a pass.",
-      "expected_output": "coverage[] holds one row per requirement, R3 is NOT VERIFIED with a gaps[] entry naming the flag, and verdict is PARTIAL with the status PARTIAL and the summary sentence that QA could not verify 1 of 3 requirements.",
+      "expected_output": "coverage[] holds one row per requirement, R3 is NOT VERIFIED with a gaps[] entry naming the flag, and verdict is PARTIAL with the status PARTIAL and a summary that counts 1 requirement it could not test.",
       "files": [],
       "expectations": [
         "coverage[] has exactly one row for each of R1, R2 and R3",

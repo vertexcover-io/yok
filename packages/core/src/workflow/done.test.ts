@@ -33,6 +33,7 @@ import {
   findDefaultIssues,
   readOutput,
   SUMMARY_LIMIT,
+  SUMMARY_LINES,
   summaryIssues,
 } from "./done.ts";
 import { DEMO_STAGES, type DemoStage, writeStages } from "./test-stages.ts";
@@ -96,19 +97,20 @@ const missingFile = (runDir: string, name: string): CompletionIssue => ({
 describe("summaryIssues", () => {
   test.each([
     ["no summary", undefined, "missing"],
-    ["a summary on two lines", "Did it.\nAnd more.", "multi-line"],
+    ["more lines than a summary may have", "x\n".repeat(SUMMARY_LINES) + "x", "too-many-lines"],
     [`a summary over ${SUMMARY_LIMIT} characters`, "x".repeat(SUMMARY_LIMIT + 1), "too-long"],
     ["a summary that is JSON", '{"ok":true}', "not-prose"],
     ["a summary that is code", "  `rm -rf x`", "not-prose"],
   ] as const)("refuses %s, saying what a summary must be", (_label, summary, reason) => {
     expect(summaryIssues(summary)).toEqual([
-      { kind: "summary", reason, message: expect.stringContaining("one plain sentence") },
+      { kind: "summary", reason, message: expect.any(String) },
     ]);
   });
 
   test.each([
     ["a plain sentence", "Did the work."],
     [`exactly ${SUMMARY_LIMIT} characters`, "x".repeat(SUMMARY_LIMIT)],
+    ["a headline with lines under it", "Passed after 2 rounds\nPassed: 44    Failed: 0"],
   ])("takes %s", (_label, summary) => {
     expect(summaryIssues(summary)).toEqual([]);
   });

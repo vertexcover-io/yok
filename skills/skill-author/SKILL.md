@@ -5,7 +5,13 @@ description: >
   asked: plan the change, show the plan, settle where a new skill is saved, and write it so any
   agent can run it. Runs as the first stage of the skill workflow; the audit loop after it
   checks and fixes what it wrote.
-summary: Say whether the skill was created or edited, its name, where it lives, and what it does in one line.
+summary: |-
+  Give the skill's name and whether it was created or edited, then what a person can now do with
+  it and where it lives.
+  For example:
+    Created the skill assign-campaigns
+    Does: gives each new company the campaign that fits it best, with a reason
+    Path: .claude/skills/assign-campaigns
 mode: inline
 allowed-tools: [AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob]
 outputs:

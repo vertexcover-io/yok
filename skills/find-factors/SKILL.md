@@ -5,7 +5,12 @@ description: >
   person pick which ones go forward. Writes factors.md as a checklist the person approves.
   Runs as the regression workflow's find-factors stage; also use it for "what affects this
   flow".
-summary: Say how many factors were found and how many the person kept.
+summary: |-
+  Say how many factors were found and how many the person kept, then name the ones that matter
+  most.
+  For example:
+    Kept 6 of 9 factors
+    Most important: how long a guest cart is stored, who may see a saved card
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob]
 tier: deep

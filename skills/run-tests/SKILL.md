@@ -5,7 +5,13 @@ description: >
   type, the suite's time, its flaky, failing and slow tests, its coverage and the coverage of the
   lines changed in the audit's period. A metric stage that takes its workspace and audit input
   from a workflow; not for an ordinary test run.
-summary: Say per repo how many tests ran, how many are flaky or failing, and the coverage.
+summary: |-
+  Give a line for each repo with how many tests passed, failed and are flaky, and its coverage.
+  Then name what fails.
+  For example:
+    api: 637 passed, 2 failed, 1 flaky, 81% covered
+    web: 310 passed, 0 failed, 74% covered
+    Fails: refunds over 100 items, coupon import
 mode: inline
 allowed-tools: [Bash, Read, Grep, Glob]
 tier: fast

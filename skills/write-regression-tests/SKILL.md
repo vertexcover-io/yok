@@ -4,7 +4,12 @@ description: >
   Write regression tests for every approved scenario in plan.md, or fix the tests a test review
   found wrong, then commit and push. Runs as the regression workflow's write-regression-tests
   stage, after write-scenarios, and as fix-tests inside its review loop.
-summary: Say how many scenarios got a new test, how many were already covered, and how many review findings were fixed.
+summary: |-
+  Count the scenarios: with a new test, already covered, and not covered. Name each bug the tests
+  found.
+  For example:
+    New tests: 7    Already covered: 2    Not covered: 0
+    Bug found: an expired coupon still applies
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep

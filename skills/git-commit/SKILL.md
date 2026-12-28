@@ -7,6 +7,13 @@ description: >
   pipeline's commit stage, after qa, where it first squashes the branch's commits since its base;
   it does the same when the user says "squash my commits" or "tidy this branch's history". Does
   not handle branch management, rebasing, merging, or pushing.
+summary: |-
+  Say how many commits the branch has now, then name each one on its own line. When nothing was
+  committed or squashed, say why.
+  For example:
+    2 commits, from 8 working ones
+    1. The gateway stores card tokens
+    2. Checkout offers saved cards
 mode: inline
 allowed-tools: [Bash, Read]
 tier: deep

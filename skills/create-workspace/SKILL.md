@@ -3,6 +3,13 @@ name: create-workspace
 description: >
   Create the run's workspace before any code is written: the run's branch checked out in one repo
   (mono) or in each repo the request touches (multi). Runs as the pipeline's create-workspace stage.
+summary: |-
+  Give the branch, the base it starts from and the workspace folder. With several repos, give a
+  line for each. When the branch belongs to an open pull request, name that as the base.
+  For example:
+    Workspace ready
+    Branch: saved-cards, from main
+    Path: .worktrees/saved-cards
 mode: inline
 allowed-tools: [Bash]
 tier: fast

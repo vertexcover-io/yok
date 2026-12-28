@@ -5,7 +5,13 @@ description: >
   coverage, security, content, convention and cost, then write a report plus machine-readable
   findings. Runs as the audit step of the skill workflow, after skill-author; the skill-fix step
   after it fixes what it finds.
-summary: Say whether the skill is clean, which pass this was, and the blocker, major and minor counts.
+summary: |-
+  Say whether the skill is ready to use and the number of rounds, then count the findings by
+  severity and give the worst one.
+  For example:
+    Not ready after 1 round
+    Blocker: 1    Major: 1    Minor: 2
+    Worst: it never says what to do when no campaign fits
 mode: inline
 allowed-tools: [Bash, Read, Write, Grep, Glob]
 outputs:

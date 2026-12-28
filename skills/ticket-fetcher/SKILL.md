@@ -5,7 +5,12 @@ description: >
   (a tracker URL, an issue key, or an ask to work on a ticket) is fetched through a provider
   reference into a validated ticket bundle. When the request brings a Figma export, also writes the
   design's spec.yaml. Runs as the pipeline's ticket-fetcher stage.
-summary: Name the ticket title, the assignee and the ticket link; for a plain prompt, say what the task asks. With a Figma export, add how many screens, states and elements the spec holds.
+summary: |-
+  Say what the task asks for, in the user's terms. For a ticket, add its key, its assignee and its
+  link. With a Figma export, add how many screens, states and elements the spec holds.
+  For example:
+    Retry a declined card once before showing the error
+    Ticket: CHK-231, assigned to Asha, https://linear.app/shop/issue/CHK-231
 mode: inline
 allowed-tools: [Agent, Bash, Read, Write, AskUserQuestion]
 tier: fast

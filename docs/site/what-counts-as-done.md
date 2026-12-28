@@ -32,7 +32,7 @@ When the agent hands in a step, the engine checks:
 
 1. **The output** has the shape the step declares, if it declares one.
 2. **The artifacts** it promised are there, and each is a real file inside the run's `artifacts/` folder.
-3. **The summary** is one plain sentence, at most 200 characters.
+3. **The summary** is a headline with a line for each fact under it, at most 10 lines and 700 characters.
 4. **Its verifiers** pass. They run only once the first three are right.
 
 If anything is wrong, yok refuses the result and tells the agent what to fix. The step stays open, and the agent hands it in again. The third refusal fails the step.

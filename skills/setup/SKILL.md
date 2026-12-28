@@ -6,6 +6,14 @@ description: >
   workflow is ready, offer test frameworks where no tests run, then commit. Runs as the first stage
   of the setup workflow (or setup-codex, on Codex), which yok init starts, before agents-md writes
   AGENTS.md; also use it for "set up yok here" or "fix my yok config".
+summary: |-
+  Say how many packages were set up, then give a line for each with the commands that work. End
+  with what the user still has to do, when there is anything.
+  For example:
+    Set up 2 packages
+    web: typecheck, lint and unit tests work
+    api: every command works
+    To do: add a Stripe key, so web's end-to-end tests can run
 mode: inline
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion, Skill]
 tier: deep

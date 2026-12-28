@@ -27,7 +27,7 @@ export const CompletionIssueSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("summary"),
-    reason: z.enum(["missing", "multi-line", "too-long", "not-prose"]),
+    reason: z.enum(["missing", "too-many-lines", "too-long", "not-prose"]),
     message: z.string(),
   }),
   z.strictObject({
@@ -50,9 +50,10 @@ const duplicateIssues = (artifacts: readonly ArtifactRef[]): readonly Completion
       : [],
   );
 
-export const SUMMARY_LIMIT = 200;
+export const SUMMARY_LIMIT = 700;
+export const SUMMARY_LINES = 10;
 const SUMMARY_RULE =
-  "pass --summary with one plain sentence for a person who has not read the run: what the node did and what it means";
+  "pass --summary with a headline for a person who has not read the run, and under it a line for each fact that matters";
 
 const summaryIssue = (
   reason: Extract<CompletionIssue, { kind: "summary" }>["reason"],
@@ -61,10 +62,12 @@ const summaryIssue = (
   { kind: "summary", reason, message: `summary ${problem}; ${SUMMARY_RULE}` },
 ];
 
-// The thread shows the summary as it is, so it must read as one short plain sentence.
+// The thread and the run's page show the summary as it is, so it must be short and in plain words.
 export const summaryIssues = (summary: string | undefined): readonly CompletionIssue[] => {
   if (summary === undefined) return summaryIssue("missing", "is missing");
-  if (summary.includes("\n")) return summaryIssue("multi-line", "has more than one line");
+  if (summary.trim().split("\n").length > SUMMARY_LINES) {
+    return summaryIssue("too-many-lines", `has more than ${SUMMARY_LINES} lines`);
+  }
   if (summary.length > SUMMARY_LIMIT) {
     return summaryIssue("too-long", `is over ${SUMMARY_LIMIT} characters`);
   }
