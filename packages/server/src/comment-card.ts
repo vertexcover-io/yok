@@ -664,6 +664,7 @@ const fitMessage = (clip: HTMLElement, height: number): void => {
   const button = clip.nextElementSibling;
   if (!(button instanceof HTMLButtonElement)) return;
   button.hidden = !isLong;
+  button.textContent = isWhole ? "Show less" : "Show more";
   button.setAttribute("aria-expanded", String(isWhole));
 };
 
@@ -677,15 +678,14 @@ const fitMessages = (within: HTMLElement): void => {
   for (const [at, clip] of clips.entries()) fitMessage(clip, heights[at] ?? 0);
 };
 
-// A message's words, and the arrow that shows all of a long one.
+// A message's words, and the button that shows all of a long one.
 const drawWords = (key: string, m: CardMessage): readonly HTMLElement[] => {
   const body = drawBody(m);
   const clip = el("div", "clip", body);
   clip.dataset.message = key;
-  const button = el("button", "clip-btn", lineIcon("down"));
+  const button = el("button", "clip-btn");
   button.type = "button";
   button.hidden = true;
-  button.setAttribute("aria-label", "The whole message");
   const show = (isWhole: boolean): void => {
     shownWhole.set(key, isWhole);
     fitMessage(clip, heightOf(clip));

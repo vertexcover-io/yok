@@ -299,10 +299,8 @@ mark.hl.is-done { background: transparent; }
 /* one line down the left ties the replies to the message over them */
 /* the first lines of a long message; LONG_PX in comment-card.ts says what is long */
 .clip.short { max-height: 132px; overflow: hidden; mask-image: linear-gradient(#000 55%, transparent); }
-.clip-btn { align-self: stretch; min-height: 28px; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--muted); }
-.clip-btn .icon { display: block; width: 20px; height: 20px; margin: auto; }
-.clip-btn[aria-expanded="true"] .icon { transform: rotate(180deg); }
-.clip-btn:hover { background: var(--panel); color: var(--fg); }
+.clip-btn { align-self: flex-start; padding: 2px 0; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.clip-btn:hover { color: var(--fg); }
 .replies { display: flex; flex-direction: column; gap: 14px; margin: 4px 0; padding-left: 12px; border-left: 2px solid var(--border); }
 .fold-line { position: relative; padding: 0; border: 0; background: none; text-align: left; }
 .fold-line::after { content: ""; position: absolute; inset: -8px 0; }
