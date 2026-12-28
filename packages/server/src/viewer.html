@@ -369,7 +369,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 /* one line each; the whole name is in the tip */
 .ses-sub .ses-name > :nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ses-sub .ses-st { font-size: 13px; font-weight: 400; }
-.ses-agent .ses-took { flex: none; min-width: 52px; text-align: right; font-family: var(--mono); font-size: 13px; font-weight: 400; color: var(--muted); }
+.ses-agent .ses-took { flex: none; font-family: var(--mono); font-size: 13px; font-weight: 400; color: var(--muted); }
 :is(.ses-pair, .ses-meta, .ses-adesc) { display: flex; flex-wrap: wrap; gap: 0 14px; }
 .ses-agent .ses-name > :nth-child(2) { flex: 1; min-width: 0; }
 .ses-content { align-self: stretch; min-width: 0; border-left: 1px solid var(--line); }
@@ -3292,8 +3292,8 @@ function applySessions(body) {
   const failedCalls = (a) => tools(a).filter((t) => t.status === "failure").length;
   // A subagent is one line: its name and how long it took, or that it failed. The rest is in its head.
   const subCard = (a) => `
-    <button class="ses-agent ses-sub" type="button" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}" title="${esc([a.name, a.models.join(", "), plural(tools(a).length, "tool call"), a.outcome.why].filter(Boolean).join("\n"))}">
-      <span class="ses-name"><span class="ses-sw"></span><span>${esc(a.name)}</span>${a.outcome.state === "failure" ? `<span class="ses-st failure">failed</span>` : `${failedCalls(a) === 0 ? "" : `<span class="ses-st failure" title="${plural(failedCalls(a), "failed tool call")}">✕${failedCalls(a)}</span>`}<span class="ses-took">${dur(spanOf(a))}</span>`}</span>
+    <button class="ses-agent ses-sub" type="button" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}" title="${esc([a.name, a.models.join(", "), dur(spanOf(a)), plural(tools(a).length, "tool call"), failedCalls(a) === 0 ? "" : `${failedCalls(a)} failed`, a.outcome.why].filter(Boolean).join("\n"))}">
+      <span class="ses-name"><span class="ses-sw"></span><span>${esc(a.name)}</span>${a.outcome.state === "failure" ? `<span class="ses-st failure">failed</span>` : `<span class="ses-took">${dur(spanOf(a)).replace(/ .*/, "")}</span>`}</span>
     </button>`;
   const card = (a) => a.isSub ? subCard(a) : `
     <button class="ses-agent" type="button" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}">
