@@ -53,8 +53,11 @@ export const isOpen = (comment: Comment): boolean =>
   comment.status === "sent" || comment.status === "delivered";
 
 const QUOTE_LIMIT = 80;
-const cut = (quote: string): string =>
-  quote.length > QUOTE_LIMIT ? `${quote.slice(0, QUOTE_LIMIT)}…` : quote;
+// On one line: a diagram's quote is its source.
+const cut = (quote: string): string => {
+  const line = quote.replace(/\s+/g, " ");
+  return line.length > QUOTE_LIMIT ? `${line.slice(0, QUOTE_LIMIT)}…` : line;
+};
 
 type CodeAnchor = Exclude<NonNullable<Comment["anchor"]>, Anchor>;
 

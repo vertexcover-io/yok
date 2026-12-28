@@ -232,8 +232,12 @@ mark.hl.is-done { background: transparent; }
 /* the number of the comment's card, drawn by CSS so that it is no part of the file's text */
 .hl-number { cursor: pointer; }
 .hl-number::after { content: attr(data-number); padding: 0 3px; color: var(--accent); font-family: var(--mono); font-size: 12px; line-height: 0; vertical-align: super; }
-mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
+[data-hl-picture] { outline: 2px solid var(--mark-line); outline-offset: 3px; cursor: pointer; }
+:is(mark.hl, [data-hl-picture]).pulse { animation: pulseMark 1.2s ease-out; }
 @keyframes pulseMark { 0%, 40% { box-shadow: 0 0 0 4px var(--mark-line); } 100% { box-shadow: 0 0 0 0 transparent; } }
+/* beside the block under the pointer, as the code's own + stands beside a line */
+.plus { position: fixed; z-index: 19; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: var(--info); color: var(--bg); font-size: 17px; line-height: 1; }
+.plus[hidden] { display: none; }
 .selbar { position: fixed; z-index: 20; display: flex; gap: 2px; padding: 3px; border-radius: 2px; background: var(--fg); box-shadow: var(--shadow); transform: translate(-50%, -100%); }
 .selbar button { padding: 6px 12px; border: 0; border-radius: 2px; background: transparent; color: var(--bg); font-size: 14px; font-weight: 500; }
 .selbar button:hover:enabled { background: rgba(127, 127, 127, .3); }
@@ -848,6 +852,7 @@ button.folder:hover { color: var(--fg); }
 </main>
 </div>
 
+<button class="plus" type="button" id="plusBtn" hidden>+</button>
 <div class="selbar" id="selbar" hidden>
   <button type="button" data-kind="comment">Comment</button>
 </div>
@@ -1057,7 +1062,7 @@ async function drawMermaid(root) {
   await mermaid.run({ nodes: blocks }).catch(() => {});
 }
 
-const MARK_CSS = "mark.hl{color:inherit;background:rgba(245,166,35,.24);border-bottom:1px solid #935600;cursor:pointer;padding:1px 0}mark.hl.k-delete{background:#fbe2df;border-bottom-color:#b2362d;text-decoration:line-through}mark.hl.is-done{background:transparent;border-bottom-width:1px}.hl-number{cursor:pointer}.hl-number::after{content:attr(data-number);padding:0 3px;color:#935600;font:12px/0 monospace;vertical-align:super}mark.hl.pulse{animation:pulseMark 1.2s ease-out}@keyframes pulseMark{0%,40%{box-shadow:0 0 0 4px #f5a623}100%{box-shadow:0 0 0 0 transparent}}";
+const MARK_CSS = "mark.hl{color:inherit;background:rgba(245,166,35,.24);border-bottom:1px solid #935600;cursor:pointer;padding:1px 0}mark.hl.k-delete{background:#fbe2df;border-bottom-color:#b2362d;text-decoration:line-through}mark.hl.is-done{background:transparent;border-bottom-width:1px}.hl-number{cursor:pointer}.hl-number::after{content:attr(data-number);padding:0 3px;color:#935600;font:12px/0 monospace;vertical-align:super}[data-hl-picture]{outline:2px solid #935600;outline-offset:3px;cursor:pointer}:is(mark.hl,[data-hl-picture]).pulse{animation:pulseMark 1.2s ease-out}@keyframes pulseMark{0%,40%{box-shadow:0 0 0 4px #f5a623}100%{box-shadow:0 0 0 0 transparent}}";
 
 function iframeLoaded(iframe) {
   const doc = iframe.contentDocument;
@@ -1069,6 +1074,12 @@ function iframeLoaded(iframe) {
   doc.addEventListener("click", onMarkClick);
   // a key pressed inside the frame does not reach the page
   doc.addEventListener("keydown", onCommentKey);
+  doc.addEventListener("mousemove", showPlus);
+  doc.addEventListener("scroll", hidePlus, true);
+  // the page's own script may draw a diagram after it has loaded, and its comments wait for it
+  new MutationObserver((records) => {
+    if (records.some(({ addedNodes }) => [...addedNodes].some((node) => node.nodeName === "svg"))) refresh();
+  }).observe(doc.body, { childList: true, subtree: true });
   refresh();
 }
 
@@ -1253,6 +1264,8 @@ function docView(reply) {
     withLineLabels(article);
     addSectionLinks(article, reply.path);
     addCodeTools(article);
+    // drawing takes the source away, and it is what a comment on the diagram quotes
+    for (const pre of article.querySelectorAll("pre.mermaid")) pre.dataset.source = pre.textContent.trim();
     drawMermaid(article);
     return article;
   }
@@ -1374,6 +1387,7 @@ async function showFile(path, { keepScroll }) {
   const before = blockKeys;
   const view = docView(currentReply);
   $("#docHost").replaceChildren(view);
+  hidePlus();
   blockKeys = new Set();
   if (currentReply.type === "md") {
     for (const block of view.querySelectorAll(":scope > [data-lines]")) blockKeys.add(blockKey(block));
@@ -1398,9 +1412,48 @@ async function select(path) {
 
 /* ---------- highlights ---------- */
 
-// The words a comment anchors to.
+// A diagram or an image takes a comment as a whole: marks inside one would break its drawing.
+function pictureAt(node) {
+  const at = elementOf(node);
+  const svg = at.closest("svg");
+  return at.closest(".mermaid") ?? svg?.parentElement.closest("svg") ?? svg ?? at.closest("img");
+}
+
+const listPictures = (root) => [...root.querySelectorAll(".mermaid, svg, img")].filter((node) => pictureAt(node) === node);
+
+// What a comment on a picture quotes. It names the picture again after a redraw, whose ids differ.
+function pictureWords(picture) {
+  if (picture.dataset.source) return picture.dataset.source;
+  if (picture.tagName === "IMG") return picture.alt || base(picture.getAttribute("src") ?? "") || "Image";
+  const svg = picture.matches("svg") ? picture : picture.querySelector("svg");
+  if (!svg) return picture.textContent.trim() || "Diagram";
+  const labels = [...svg.querySelectorAll("text, foreignObject")].map((label) => label.textContent.trim().replace(/\s+/g, " "));
+  return labels.filter(Boolean).join(" · ") || svg.getAttribute("aria-label") || "Diagram";
+}
+
+const pictureLabel = (picture) => (picture.tagName === "IMG" ? `Image ${pictureWords(picture)}` : "Diagram");
+
+const picturePlace = (picture, root) =>
+  root.id === "docRoot" ? { lines: linesOf(picture) ?? undefined } : { selector: cssPath(picture, root) };
+
+// A comment on a picture has no words around it; one on text always has some.
+function findPicture(root, anchor) {
+  if (anchor.before !== "" || anchor.after !== "") return null;
+  const same = listPictures(root).filter((picture) => pictureWords(picture) === anchor.quote);
+  const isHere = (picture) => {
+    const { lines, selector } = picturePlace(picture, root);
+    return String(lines) === String(anchor.lines) && selector === anchor.selector;
+  };
+  return same.find(isHere) ?? same[0] ?? null;
+}
+
+// The words a comment anchors to: a picture's own are not among them.
 function textNodes(root) {
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const { SHOW_ELEMENT, SHOW_TEXT, FILTER_ACCEPT, FILTER_REJECT, FILTER_SKIP } = NodeFilter;
+  const walker = root.ownerDocument.createTreeWalker(root, SHOW_ELEMENT | SHOW_TEXT, (node) => {
+    if (node.nodeType === Node.TEXT_NODE) return FILTER_ACCEPT;
+    return node.matches(".mermaid, svg, style, script") ? FILTER_REJECT : FILTER_SKIP;
+  });
   const nodes = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
   return nodes;
@@ -1409,6 +1462,9 @@ function textNodes(root) {
 const docText = (root) => textNodes(root).map((n) => n.data).join("");
 
 function clearMarks(root) {
+  for (const picture of root.querySelectorAll("[data-hl-picture]")) {
+    for (const name of ["hlPicture", "cid", "number"]) delete picture.dataset[name];
+  }
   for (const number of root.querySelectorAll(".hl-number")) number.remove();
   for (const mark of root.querySelectorAll("mark.hl")) {
     const parent = mark.parentNode;
@@ -1440,18 +1496,29 @@ function wrapRange(root, [start, end], comment) {
     mark.appendChild(text);
     // words over several nodes get several marks; the number follows the last
     if (node !== hits.at(-1)[0]) continue;
-    const number = doc.createElement("span");
-    number.className = "hl-number";
-    for (const node of [mark, number]) node.dataset.number = comment.number;
-    number.dataset.cid = comment.id;
-    mark.after(number);
+    addNumber(mark, comment);
   }
+}
+
+function addNumber(mark, comment) {
+  const number = mark.ownerDocument.createElement("span");
+  number.className = "hl-number";
+  for (const node of [mark, number]) node.dataset.number = comment.number;
+  number.dataset.cid = comment.id;
+  mark.after(number);
+}
+
+function markPicture(picture, comment) {
+  picture.dataset.hlPicture = "";
+  picture.dataset.cid = comment.id;
+  addNumber(picture, comment);
 }
 
 function applyHighlights() {
   const root = docRoot();
   for (const c of forFile(current ?? "")) {
     c.number = null;
+    c.picture = null;
     c.pos = Number.POSITIVE_INFINITY;
   }
   if (!root || !currentReply) return;
@@ -1459,17 +1526,25 @@ function applyHighlights() {
   const full = docText(root);
   for (const c of forFile(current)) {
     if (!c.anchor) continue;
+    c.picture = findPicture(root, c.anchor);
+    if (c.picture) {
+      c.pos = textOffset(root, c.picture.parentNode, [...c.picture.parentNode.childNodes].indexOf(c.picture));
+      continue;
+    }
     const range = findQuote(full, c.anchor);
     if (range) c.pos = range[0];
   }
   const placed = forFile(current).filter((c) => c.pos !== Number.POSITIVE_INFINITY).sort((a, b) => a.pos - b.pos);
   for (const [at, c] of placed.entries()) c.number = at + 1;
   // from the end, so a mark never moves the words of one still to come
-  for (const c of placed.toReversed()) wrapRange(root, [c.pos, c.pos + c.anchor.quote.length], c);
+  for (const c of placed.toReversed()) {
+    if (c.picture) markPicture(c.picture, c);
+    else wrapRange(root, [c.pos, c.pos + c.anchor.quote.length], c);
+  }
 }
 
 function onMarkClick(e) {
-  const mark = e.target.closest?.("mark[data-cid], .hl-number");
+  const mark = e.target.closest?.("mark[data-cid], [data-hl-picture], .hl-number");
   if (!mark) return;
   const sel = (mark.ownerDocument.defaultView ?? window).getSelection();
   if (sel?.isCollapsed) focusComment(mark.dataset.cid, "card");
@@ -1535,7 +1610,7 @@ async function goToPlace(c) {
   if (!files.some((f) => f.path === c.file)) return toast(`${base(c.file)} is not in artifacts/`);
   if ($(".app").dataset.view !== "artifacts") showView("artifacts");
   if (c.file !== current) await select(c.file);
-  const mark = docRoot()?.querySelector(`mark[data-cid="${c.id}"]`);
+  const mark = docRoot()?.querySelector(`:is(mark, [data-hl-picture])[data-cid="${c.id}"]`);
   if (!mark) return;
   mark.closest("pre.folded")?.classList.remove("folded");
   mark.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -1580,7 +1655,7 @@ const placeOf = (c) => (isOnScreen(c) && c.anchor?.quote && !c.outdated ? "" : l
 
 // The words a card is on and their number in the open file.
 const quoteOf = (c) => ({
-  quote: c.anchor?.quote ? short(c.anchor.quote, 160) : null,
+  quote: c.picture ? pictureLabel(c.picture) : c.anchor?.quote ? short(c.anchor.quote, 160) : null,
   number: isOnScreen(c) ? (c.number ?? null) : null,
 });
 
@@ -1874,6 +1949,22 @@ function frameOffset() {
   return { x: box.left, y: box.top };
 }
 
+// The words in RANGE with what finds them again, or null when it holds none.
+function anchorOf(root, range) {
+  const full = docText(root);
+  const from = textOffset(root, range.startContainer, range.startOffset);
+  const raw = full.slice(from, textOffset(root, range.endContainer, range.endOffset));
+  const quote = raw.trim();
+  if (!quote) return null;
+  const anchor = { quote, ...quoteContext(full, from + (raw.length - raw.trimStart().length), quote) };
+  if (root.id !== "docRoot") return { ...anchor, selector: cssPath(range.startContainer, root) };
+  const lines = mergedLines(range.startContainer, range.endContainer);
+  if (lines) anchor.lines = lines;
+  const heading = headingFor(root, range.startContainer);
+  if (heading) anchor.heading = heading;
+  return anchor;
+}
+
 function captureSelection() {
   const file = currentFile();
   if (!file || !canComment(file.type)) return null;
@@ -1883,23 +1974,21 @@ function captureSelection() {
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
   const range = sel.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return null;
-  const raw = range.toString();
-  const quote = raw.trim();
-  if (!quote) return null;
-  const start = textOffset(root, range.startContainer, range.startOffset) + (raw.length - raw.trimStart().length);
-  const anchor = { quote, ...quoteContext(docText(root), start, quote) };
-  if (file.type === "html") {
-    anchor.selector = cssPath(range.startContainer, root);
-  } else {
-    const lines = mergedLines(range.startContainer, range.endContainer);
-    if (lines) anchor.lines = lines;
-    const heading = headingFor(root, range.startContainer);
-    if (heading) anchor.heading = heading;
-  }
+  const anchor = anchorOf(root, range);
+  if (!anchor) return null;
   const box = range.getBoundingClientRect();
   const off = frameOffset();
   const rect = { left: box.left + off.x, top: box.top + off.y, width: box.width, bottom: box.bottom + off.y };
   return { rect, anchor };
+}
+
+// A block's own words: a list item's nested list has blocks of its own.
+function ownRange(block) {
+  const range = block.ownerDocument.createRange();
+  range.selectNodeContents(block);
+  const nested = block.querySelector(":scope > ul, :scope > ol");
+  if (nested) range.setEndBefore(nested);
+  return range;
 }
 
 let pending = null;
@@ -1907,22 +1996,9 @@ let pending = null;
 
 // A checkbox item's comment quotes the item's own text: its first block, after the box.
 function taskAnchor(root, box) {
-  const block = box.parentElement;
-  const range = root.ownerDocument.createRange();
+  const range = ownRange(box.parentElement);
   range.setStartAfter(box);
-  const nested = block.querySelector(":scope > ul, :scope > ol");
-  if (nested) range.setEndBefore(nested);
-  else range.setEndAfter(block.lastChild);
-  const raw = range.toString();
-  const quote = raw.trim();
-  if (!quote) return null;
-  const start = textOffset(root, range.startContainer, range.startOffset) + (raw.length - raw.trimStart().length);
-  const anchor = { quote, ...quoteContext(docText(root), start, quote) };
-  const lines = linesOf(box.closest("li"));
-  if (lines) anchor.lines = lines;
-  const heading = headingFor(root, box);
-  if (heading) anchor.heading = heading;
-  return anchor;
+  return anchorOf(root, range);
 }
 
 const taskDraft = (anchor) => drafts.find((d) => d.task !== undefined && d.file === current && d.anchor.quote === anchor.quote);
@@ -1986,17 +2062,92 @@ $("#selbar").addEventListener("click", (e) => {
   commentOnFile(pending.anchor, pending.rect);
 });
 
-// ANCHOR: the words commented on, or null for the whole file.
-function commentOnFile(anchor, rect) {
+/* ---------- the + beside a block ---------- */
+
+const BLOCKS = "h1, h2, h3, h4, h5, h6, p, li, tr, pre, blockquote, dt, dd";
+// smaller ones are icons, part of the text they stand in
+const PICTURE_MIN = 60;
+let plusBlock = null;
+
+function hidePlus() {
+  plusBlock = null;
+  $("#plusBtn").hidden = true;
+}
+
+function blockAt(node) {
+  const picture = pictureAt(node);
+  const box = picture?.getBoundingClientRect();
+  if (box && box.width >= PICTURE_MIN && box.height >= PICTURE_MIN) return picture;
+  const block = elementOf(node).closest(BLOCKS);
+  return block?.textContent.trim() ? block : null;
+}
+
+// With the pointer over no block, such as on its way to the button, the button stays where it is.
+function showPlus(e) {
+  const file = currentFile();
+  const root = docRoot();
+  if (!file || !canComment(file.type) || !root?.contains(e.target) || cards?.isComposerOpen()) return;
+  const block = blockAt(e.target);
+  if (!block || !root.contains(block) || block === plusBlock) return;
+  const last = plusBlock?.getBoundingClientRect();
+  // left of a nested item lies the item around it
+  if (last && block.contains(plusBlock) && e.clientY >= last.top && e.clientY <= last.bottom) return;
+  const button = $("#plusBtn");
+  const off = frameOffset();
+  const box = block.getBoundingClientRect();
+  const left = root.id === "docRoot" ? root.getBoundingClientRect().left + 3 : Math.max(off.x + 2, box.left + off.x - 28);
+  // a tall block scrolled past its start keeps the button in sight
+  const top = Math.max(box.top + off.y + 1, off.y + 4, $("#docHead").getBoundingClientRect().bottom + 4);
+  plusBlock = block;
+  button.style.left = `${left}px`;
+  button.style.top = `${top}px`;
+  button.setAttribute("aria-label", pictureAt(block) === block ? "Comment on this picture" : "Comment on this block");
+  button.hidden = false;
+}
+
+$("#docHost").addEventListener("mousemove", showPlus);
+$("#docPane").addEventListener("scroll", hidePlus);
+addEventListener("scroll", hidePlus);
+$("#docPane").addEventListener("mouseleave", (e) => {
+  if (e.relatedTarget !== $("#plusBtn")) hidePlus();
+});
+$("#plusBtn").addEventListener("mouseleave", (e) => {
+  if (!$("#docPane").contains(e.relatedTarget)) hidePlus();
+});
+$("#plusBtn").addEventListener("click", (e) => {
+  const block = plusBlock;
+  const root = docRoot();
+  if (!root?.contains(block)) return hidePlus();
+  const rect = e.currentTarget.getBoundingClientRect();
+  if (pictureAt(block) !== block) return commentOnFile(anchorOf(root, ownRange(block)), rect);
+  const { lines, selector } = picturePlace(block, root);
+  const heading = root.id === "docRoot" ? headingFor(root, block) : "";
+  const anchor = {
+    quote: pictureWords(block),
+    before: "",
+    after: "",
+    ...(lines ? { lines } : {}),
+    ...(selector ? { selector } : {}),
+    ...(heading ? { heading } : {}),
+  };
+  // under the picture, so that it stays in sight while the person writes about it
+  const bottom = block.getBoundingClientRect().bottom + frameOffset().y;
+  commentOnFile(anchor, { left: rect.left, bottom }, pictureLabel(block));
+});
+
+// ANCHOR: the words commented on, or null for the whole file. SHOWN: what the box calls them, when
+// they are not words a person reads, as a diagram's source is.
+function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote, 160)) {
   if (!cards) return toast("The comments have not loaded. Reload the page to retry.");
   hideSelbar();
+  hidePlus();
   // the box quotes the words; left selected in an HTML file's frame, they would bring the menu back
   window.getSelection()?.removeAllRanges();
   $("#htmlFrame")?.contentDocument?.getSelection()?.removeAllRanges();
   const file = current;
   cards.openComposer({
     title: anchor ? "Comment" : `Comment on ${base(file)}`,
-    quote: anchor && short(anchor.quote, 160),
+    quote: shown,
     at: { left: rect.left, top: rect.bottom + 10 },
     refusal: askRefusal,
     team: { placeholder: "Note for teammates. The agent won't see this.", send: "Post for team ⌘↵" },

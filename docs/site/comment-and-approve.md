@@ -8,14 +8,16 @@ Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. 
 
 ## Comment
 
-1. Select the words you mean, and press **Comment** or the `C` key.
+1. Select the words you mean, and press **Comment** or the `C` key. Or point at a paragraph, a list item, a table row or a diagram, and press the **+** beside it.
 2. Write your comment.
 3. Pick who it is for: **Agent** or **Team**.
 4. Press **Send**. Your comment shows in the panel on the right.
 
 The agent replies under your comment and updates the document. Reply to go on, or press **Resolve** when it is settled.
 
-To comment on all of it, press **Comment on file**, or `C` with nothing selected.
+A comment on a diagram or an image is on the whole of it, so name the part you mean.
+
+To comment on the whole document, press **Comment on file**, or `C` with nothing selected.
 
 You can comment at any time, not only when the run waits for you. If the agent is busy, it reads your comment when it is free.
 

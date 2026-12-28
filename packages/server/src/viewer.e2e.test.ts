@@ -6,6 +6,7 @@ import { summarize } from "@yok/core";
 import type { IStorage, State, WorkflowRun } from "@yok/sdk";
 import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage, withStorage } from "@yok/sdk/internal";
+import type { Locator } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
 import { sessionSecret, signValue } from "./identity.ts";
@@ -141,6 +142,27 @@ const MODULE_PAGE = `<!doctype html><html><body>
 <script>fetch("./module.json").then((r) => r.json()).then((d) => { document.getElementById("data").textContent = d.word; });</script>
 </body></html>`;
 
+const DIAGRAM = [
+  "# Flow",
+  "",
+  "Before the diagram.",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  Browser --> Server",
+  "```",
+  "",
+  "After the diagram.",
+  "",
+  "- Outer item",
+  "  - Inner item",
+  "",
+].join("\n");
+
+const DRAWN_PAGE = `<!doctype html><html><body style="margin:40px"><p>Read this first.</p><div id="host"></div>
+<script>setTimeout(() => { document.getElementById("host").innerHTML = '<svg width="300" height="120"><text x="20" y="40">Browser</text><text x="180" y="40">Server</text></svg>'; }, 300);</script>
+</body></html>`;
+
 const gapBelowHead = (heading: string): string => `(() => {
   const head = document.querySelector('#docHead').getBoundingClientRect().bottom;
   const target = [...document.querySelectorAll('#docRoot h1, #docRoot h2, #docRoot h3')].find((h) => h.textContent === ${JSON.stringify(heading)});
@@ -163,6 +185,8 @@ const ARTIFACTS: Readonly<Record<string, string>> = {
   "design.md": DESIGN,
   "mock.html": MOCKUP,
   "module.html": MODULE_PAGE,
+  "diagram.md": DIAGRAM,
+  "drawn.html": DRAWN_PAGE,
   "module.js": 'document.getElementById("mod").textContent = "module ran";',
   "module.json": '{ "word": "fetched" }',
   "code.md": CODE,
@@ -925,6 +949,97 @@ describe("viewer in a browser", () => {
     30000,
   );
 
+  // Hovers what is at the locator, moves to the + as a hand does, and presses it.
+  const pressPlus = async (at: Locator): Promise<void> => {
+    await at.hover();
+    const plus = page.locator("#plusBtn");
+    await plus.waitFor();
+    const box = await plus.boundingBox();
+    if (box === null) throw new Error("the + is not on screen");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 });
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+
+  test("the + beside a block opens the box on that block's own words, a nested item's among them", async () => {
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const root = page.locator("#docRoot");
+    await pressPlus(root.getByText("After the diagram."));
+    expect(await page.locator("#composerQuote").textContent()).toBe("After the diagram.");
+    await page.keyboard.press("Escape");
+
+    await pressPlus(root.getByText("Inner item"));
+    expect(await page.locator("#composerQuote").textContent()).toBe("Inner item");
+    await page.fill("#composerText", "Is this one needed?");
+    await page.click("#sendNowBtn");
+    await page.locator("#docRoot mark.hl", { hasText: "Inner item" }).waitFor();
+    expect(await page.locator("#plusBtn").isHidden()).toBe(true);
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ quote: "Inner item", lines: [13, 13] });
+  }, 30000);
+
+  test("a comment on a diagram is on the whole of it, outlines it, keeps its drawing, finds it after a reload and reaches the agent with the diagram's lines", async () => {
+    await page.route("https://cdn.jsdelivr.net/**", (route) =>
+      route.fulfill({
+        path: join(import.meta.dir, "../../../node_modules/mermaid/dist/mermaid.min.js"),
+        contentType: "text/javascript",
+      }),
+    );
+    await page.goto(`${url}#artifacts/diagram.md`);
+    const diagram = page.locator("#docRoot pre.mermaid");
+    await diagram.locator("svg").waitFor();
+    const drawn = await diagram.locator("svg").innerHTML();
+    expect(drawn).toContain("Browser");
+
+    const before = typed.length;
+    await pressPlus(diagram);
+    expect(await page.locator("#composerQuote").textContent()).toBe("Diagram");
+    const [picture, box] = await Promise.all([
+      diagram.boundingBox(),
+      page.locator("#composer").boundingBox(),
+    ]);
+    expect(box?.y ?? 0).toBeGreaterThanOrEqual((picture?.y ?? 0) + (picture?.height ?? 0));
+    await page.fill("#composerText", "Where is the database?");
+    await page.click("#sendNowBtn");
+    const card = page.locator("#threadsPanel .card", { hasText: "Where is the database?" });
+    const outlined = page.locator("#docRoot pre.mermaid[data-hl-picture]");
+    await outlined.waitFor();
+    expect(await card.locator(".quote").textContent()).toBe("“Diagram”");
+    expect(await diagram.locator("svg").innerHTML()).toBe(drawn);
+    await waitFor(() => typed.length > before);
+    expect(typed.slice(before).join("\n")).toContain(
+      'diagram.md:5-8 on "flowchart LR Browser --> Server"',
+    );
+
+    await page.reload();
+    await outlined.locator("svg").waitFor();
+    expect(await diagram.locator("svg").innerHTML()).toBe(drawn);
+    await outlined.click();
+    await page.locator("#threadsPanel .card.focus", { hasText: "Where is" }).waitFor();
+    // the words beside the diagram still take a comment
+    await selectText(false, "After the diagram");
+    await until(barShown);
+  }, 30000);
+
+  test("a diagram an HTML artifact draws after it loads takes a comment as a whole, which finds it after a reload", async () => {
+    await page.goto(`${url}#artifacts/drawn.html`);
+    const frame = page.frameLocator("#htmlFrame");
+    await pressPlus(frame.locator("svg"));
+    expect(await page.locator("#composerQuote").textContent()).toBe("Diagram");
+    await page.fill("#composerText", "Name the port.");
+    await page.click("#sendNowBtn");
+    const outlined = frame.locator("svg[data-hl-picture]");
+    await outlined.waitFor();
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ quote: "Browser · Server", selector: "div > svg" });
+    await page.reload();
+    await outlined.waitFor();
+    expect(await outlined.locator("text").allTextContents()).toEqual(["Browser", "Server"]);
+
+    await pressPlus(frame.getByText("Read this first."));
+    expect(await page.locator("#composerQuote").textContent()).toBe("Read this first.");
+  }, 30000);
+
   test("SC35: text selected inside an HTML artifact becomes a comment with an element path", async () => {
     await page.goto(`${url}#artifacts/mock.html`);
     await until(
@@ -1524,6 +1639,8 @@ describe("viewer in a browser", () => {
         ["Planning", ["code.md", "outline.md"]],
         ["Code review", ["mock.html", ["ux/", ["flow.md"]]]],
         "---",
+        "diagram.md",
+        "drawn.html",
         "factors.md",
         "list.md",
         "module.html",
