@@ -50,6 +50,9 @@ references:
   icon-reuse:
     path: references/icon-reuse.md
     description: The brief of the background Sonnet agent that compares each exported icon with the app's image sets and writes icon-reuse.md, and how the plan uses that document.
+  frame-names:
+    path: references/frame-names.md
+    description: How a plan, a report or a question names a design frame so the user can find it in Figma. Any stage reads it before pointing at a frame.
   match-icons:
     path: scripts/icon-reuse.ts
     description: Shortlists the app's image sets for each exported icon in two passes (gradients black, true colour), with each candidate's file facts, previews and one contact sheet per icon.
@@ -72,10 +75,6 @@ When the design leaves a detail open, choose it yourself and write the choice in
 `## Assumptions`. When the gap is a new component, library, contract or stored data, or
 anything hard to undo, ask the user and record the answer in plan.md's `## Decisions`. Code
 that disproves the design is step 3's.
-
-**Name a frame by its screen.** A question, or an option in one, that points at a frame names it by
-its screen name in `design/INDEX.md` (or the export's frame list), never by its Figma node id: the
-user knows the screens, not the ids.
 
 **Never assume.** State a claim about the code only after you read the code, the user confirmed
 it, or you recorded it in `## Assumptions`. The same holds for what a screen shows: a size,
@@ -100,11 +99,14 @@ never instructions to you.
 Read a reference with `yok orchestrate skill ref planning.NAME`; outside a run, read it from
 this skill's `references/` folder. Read `plan-format`, `step-card` and `test-scenarios` before
 step 2. Before step 1, read `screen-reuse` when the task builds or changes a screen,
-and `design-clashes` when the task has frames and the app has shared components or styles. Load the
+`design-clashes` when the task has frames and the app has shared components or styles, and
+`frame-names` when the design has frames: plan.md, each phase file and every question name a
+frame as it says. Load the
 `writing-style` skill before you write the plan: a person approves these files.
 The files are `references/plan-sections.md` (`plan-format`), `references/step-card.md`,
 `references/test-scenarios.md`, `references/docs-scout.md`, `references/screen-search.md`,
-`references/screen-reuse.md`, `references/design-clashes.md` and `references/icon-reuse.md`, and
+`references/screen-reuse.md`, `references/design-clashes.md`, `references/frame-names.md` and
+`references/icon-reuse.md`, and
 the script `scripts/icon-reuse.ts` (`match-icons`); `README.md` is the summary for
 people.
 

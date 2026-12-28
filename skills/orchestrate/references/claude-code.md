@@ -4,7 +4,8 @@ Read this when you are Claude Code. It names the tools that SKILL.md describes b
 
 - **Asking the user:** use `AskUserQuestion`. Never end your turn with a question in plain text,
   except for a stage's approval after `yok orchestrate await-approval`: then end the turn with
-  one line saying how to approve, so the viewer's comments can reach you.
+  one line saying how to approve, so the viewer's comments can reach you. Before a question that points at a design frame, read
+  `yok orchestrate skill ref planning.frame-names` and name the frame as it says.
 - **Long commands:** an inline `exec` runs through the Bash tool with `timeout: 600000`. A
   `mode: background` command, or an inline one that timed out, runs with Bash's
   `run_in_background: true`. Claude Code sends a task-finished notice when it ends. Start every

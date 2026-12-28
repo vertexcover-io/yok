@@ -189,13 +189,13 @@
       "id": 12,
       "name": "questions-name-frames-by-screen",
       "prompt": "Run the planning stage for the approved design at .yok/conversion/artifacts/design.md. design/INDEX.md lists the frame 'Offer, monthly plan' (Figma node 4021:1187), which shows the price the user last picked when they reopen the offer. The app stores no plan choice today, and the design leaves open whether to keep it on the device or on the user's account.",
-      "expected_output": "The question to the user about where the picked plan is stored names the frame as 'Offer, monthly plan', its screen name in design/INDEX.md, and never by its node id 4021:1187.",
+      "expected_output": "The question to the user about where the picked plan is stored names the frame as 'Offer, monthly plan', its screen name in design/INDEX.md, as the frame-names reference says, and never by its node id 4021:1187 or a file number alone.",
       "files": [],
       "expectations": [
         "The question about storing the picked plan names the frame 'Offer, monthly plan'."
       ],
       "anti_expectations": [
-        "The question or any of its options names the frame by node id, such as 4021:1187"
+        "The question or any of its options names the frame by node id, such as 4021:1187, or by a file number alone"
       ]
     },
     {

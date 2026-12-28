@@ -71,7 +71,7 @@ Offer, yearly plan; Offer, purchase sheet. The frame draws a pill with a gradien
 | Part | Rule |
 |---|---|
 | heading | the element, the component or style in code, and the call (figma, existing or shared), tagged *(agent)* or *(user)* |
-| body | one line naming the frames it appears in by their `design/INDEX.md` screen names, then what the frame draws, what the component draws, and its `file:line` |
+| body | one line naming the frames it appears in as the `frame-names` reference says, then what the frame draws, what the component draws, and its `file:line` |
 | image row | a two-column table: a frame that shows the element on the left, the screenshot on the right, paths relative to plan.md |
 | no screenshot | show the frame alone and add the line `No screenshot: REASON` |
 

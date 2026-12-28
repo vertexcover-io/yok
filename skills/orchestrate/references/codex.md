@@ -14,7 +14,8 @@ marked unverified come from Codex's documentation and were not run against a liv
   question tool, which Codex offers only in some modes, would also work. When the run's
   `interaction` policy is false, never ask, and never run `allow-question`: Codex records no
   question, so the run would never wait for the answer. Use a default, or fail the step, as
-  `policies.md` says.
+  `policies.md` says. Before a question that points at a design frame, read
+  `yok orchestrate skill ref planning.frame-names` and name the frame as it says.
 - **Long commands:** run an inline `exec` as a normal shell call and allow it up to 10 minutes.
   For a `mode: background` command, or an inline one that timed out, start it as a long-running
   shell command and poll it until it ends. Unverified: Codex's background-process behavior varies
