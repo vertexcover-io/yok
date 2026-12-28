@@ -132,7 +132,7 @@ export const runPage = {
     await runPage.isOpen();
   },
   // the page's head fills once the stream has sent the run's summary
-  isOpen: () => waitOpen("the run's page", page.locator("#runLine .k").first()),
+  isOpen: () => waitOpen("the run's page", page.locator("#runStatus .mark")),
   // one line of the Overview: "Started by", "Cost"
   fact: (name: string) =>
     page
@@ -144,6 +144,17 @@ export const runPage = {
   line: () => page.locator("#runLine"),
   // the short line about the run that stands over the tabs once its head has scrolled away
   mini: () => page.locator("#mini"),
+  // how far the page itself scrolls, where the open tab starts and where the ask box ends
+  layout: () =>
+    page.evaluate(() => {
+      const { scrollHeight, clientHeight } = document.documentElement;
+      const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+      return {
+        scrolls: scrollHeight - clientHeight,
+        head: rect(".app")?.top ?? 0,
+        ask: rect("#askBox")?.bottom ?? 0,
+      };
+    }),
   // each round of a loop, and each step's own line, in the order they stand
   round: (number: number) => page.locator("#stepList .round", { hasText: `Round ${number}` }),
   step: (path: string) =>

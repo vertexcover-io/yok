@@ -983,6 +983,42 @@ describe("a run's page", () => {
   );
 
   test(
+    "on a wide window a run's page never scrolls: its head is short, each tab scrolls in its own box, and the ask box stays in view",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const run = await addTestRun(app, {
+        name: "saved-cards",
+        project: "shop",
+        cwd,
+        live: false,
+        state: { status: "completed", completedAt: since },
+        files: { "artifacts/design.md": `# Design\n\n${"A long paragraph.\n\n".repeat(200)}` },
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await runPage.open(app.origin, run.id);
+      for (const tab of ["Overview", "Steps", "Artifacts", "Sessions"] as const) {
+        await runPage.openTab(tab);
+        const { scrolls, head, ask } = await runPage.layout();
+        expect([tab, scrolls]).toEqual([tab, 0]);
+        expect(head).toBeLessThanOrEqual(130);
+        expect(ask).toBeLessThanOrEqual(900);
+      }
+
+      await runPage.openTab("Artifacts");
+      await filePage.isOpen("design.md");
+      await page.locator("#docHost").hover();
+      await page.mouse.wheel(0, 600);
+      await page.waitForFunction(() => (document.querySelector("#docPane")?.scrollTop ?? 0) > 0);
+      expect((await runPage.layout()).head).toBeLessThanOrEqual(130);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect((await runPage.layout()).scrolls).toBeGreaterThan(0);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
     "scrolling a run's steps leaves its name, status and main button over the tabs, and the menu folds to icons on every page until it is opened again",
     async () => {
       const app = await start();
