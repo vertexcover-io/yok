@@ -1992,7 +1992,7 @@ describe("a shared server's dashboard in a browser", () => {
     await page.context().addCookies([{ name: "yok_session", value: session, url: origin }]);
     const live = page.waitForResponse((res) => res.url().endsWith("/runs/r-1/stream"));
     await page.goto(`${origin}/runs/r-1`);
-    await until("document.querySelector('#runId').textContent === 'r-1'");
+    await until("document.querySelector('#runId')?.textContent === 'r-1'");
     expect((await live).status()).toBe(200);
   };
 
