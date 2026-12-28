@@ -156,27 +156,55 @@ describe("turning comments into card threads", () => {
       "Sent",
     ],
     ["an answered file comment", { status: "answered" }, { place: "", quote: "one file" }, "Sent"],
-    ["a file comment on its way", { status: "sent" }, {}, "Sending"],
+    ["a file comment on its way", { status: "sent" }, {}, ""],
     ["a declined file comment", { status: "declined" }, {}, "Declined"],
-    [
-      "a question on the whole run the agent has",
-      { status: "delivered" },
-      { place: "" },
-      "With the agent",
-    ],
+    ["a question on the whole run the agent has", { status: "delivered" }, { place: "" }, ""],
     ["an answered question on the whole run", { status: "answered" }, { place: "" }, ""],
     ["an answered question on a line of code", { status: "answered" }, {}, ""],
     [
       "a resolved question",
       { status: "delivered", resolvedAt: hoursBefore(0.5) },
       {},
-      "Resolved · With the agent",
+      "Resolved · Waiting for a reply",
     ],
   ] as const)("%s reads %j %j as %j at the end of its first line", (_label, given, at, words) => {
     const quote = "quote" in at ? at.quote : null;
     const thread = fromYokComment({ ...c1, ...given }, place("quote" in at ? { place: "" } : at));
     expect(describeHead({ ...thread, quote }).label).toBe(words);
   });
+
+  test.each([
+    ["sent", {}, {}, { label: "Sending", isMoving: true }],
+    [
+      "with the agent",
+      { status: "delivered" },
+      {},
+      { label: "Waiting for a reply", isMoving: true },
+    ],
+    [
+      "held back",
+      { status: "sent" },
+      { waiting: "run has no name yet" },
+      { label: "Waiting: run has no name yet", isMoving: false },
+    ],
+    [
+      "never answered by an agent that takes nothing now",
+      { status: "delivered" },
+      { refusal: "this run has no session to ask" },
+      { label: "No reply yet", isMoving: false },
+    ],
+    ["answered", { status: "answered" }, {}, null],
+    ["an approval", { status: "delivered", kind: "approve" }, {}, null],
+    ["for the team", { status: "sent", audience: "team" }, {}, null],
+  ] as const)(
+    "a comment %s keeps a place for its reply only while one can come",
+    (_label, given, at, awaited) => {
+      const comment = { ...c1, status: "sent" as const, ...given };
+      expect(fromYokComment(comment, place({ refusal: null, ...at })).awaited ?? null).toEqual(
+        awaited,
+      );
+    },
+  );
 
   test("a team comment says nothing there, and a resolved one or a resolved GitHub thread says Resolved", () => {
     const resolvedAt = hoursBefore(0.5);

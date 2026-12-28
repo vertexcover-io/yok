@@ -317,6 +317,13 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .status .mark { align-items: baseline; font-weight: 400; }
 .status .mark svg { align-self: center; }
 .s-waiting { color: var(--warn); }
+/* the place of a reply on its way: three dots that take turns */
+.awaited-words { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: dot 1.2s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: .2s; }
+.dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes dot { 0%, 60%, 100% { opacity: .25; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
 :is(.s-answered, .s-changed) { color: var(--ok); }
 .s-declined { color: var(--del); }
 .reply-box { display: flex; flex-direction: column; gap: 4px; margin: 4px -16px 0; padding: 12px 16px 0; border-top: 1px solid var(--line); }
@@ -620,7 +627,7 @@ button.folder:hover { color: var(--fg); }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .button[aria-busy="true"]::before { animation: none; }
+  .button[aria-busy="true"]::before, .dots i { animation: none; }
 }
 </style>
 </head>
@@ -741,10 +748,10 @@ button.folder:hover { color: var(--fg); }
     <aside class="threads" id="agentPanel" aria-label="Agent">
       <div id="threadsPanel"></div>
       <form class="ask-box" id="askBox">
-        <label for="askText">Ask the agent</label>
-        <textarea class="field" id="askText" rows="3" placeholder="Ask about this run, or ask for a change" aria-describedby="askNote"></textarea>
+        <label class="visually-hidden" for="askText">Ask the agent</label>
+        <textarea class="field" id="askText" rows="3" placeholder="Ask the agent about this run, or ask for a change" aria-describedby="askNote"></textarea>
         <div class="ask-row">
-          <button class="button" type="submit" id="askSend"><span id="askLabel">Ask agent</span></button>
+          <button class="button" type="submit" id="askSend" title="⌘↵"><span id="askLabel">Send</span></button>
           <span id="askNote" role="status"></span>
         </div>
         <p class="send-error" id="askError" role="alert"></p>
@@ -2053,7 +2060,7 @@ function renderAskBox() {
   $("#askText").readOnly = asking;
   $("#askSend").disabled = asking || askRefusal !== null;
   $("#askSend").setAttribute("aria-busy", String(asking));
-  $("#askLabel").textContent = asking ? "Asking…" : "Ask agent";
+  $("#askLabel").textContent = asking ? "Sending…" : "Send";
   $("#askNote").textContent = askRefusal ?? "";
 }
 
@@ -2088,6 +2095,9 @@ $("#askBox").addEventListener("submit", async (e) => {
   $("#askText").value = "";
   threadsTab = "agent";
   await refreshComments();
+  // the question, with the place kept for its answer, may stand below what the panel shows
+  const asked = comments.findLast((c) => tabFor(c) === "agent" && c.artifactId === null);
+  if (asked !== undefined) document.querySelector(`#threadsPanel .card[data-cid="${asked.id}"]`)?.scrollIntoView({ block: "nearest" });
 });
 
 // the pull request the open form comments on: { kind: "github", repo, number }

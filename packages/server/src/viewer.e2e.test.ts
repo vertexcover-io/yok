@@ -896,7 +896,7 @@ describe("viewer in a browser", () => {
     const asked = wholeRunCard("What did this run change?");
     expect(await page.locator("#threadsPanel .card").count()).toBe(1);
 
-    await until(`${asked}.querySelector('.status').textContent === 'With the agent'`);
+    await until(`${asked}.querySelector('.awaited-words')?.textContent === 'Waiting for a reply'`);
     const message = typed.find((call) => call.includes("What did this run change?")) ?? "";
     expect(message).toContain("c1 · whole run\n  What did this run change?");
     expect(message).not.toContain("This is a question");
