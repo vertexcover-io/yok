@@ -568,6 +568,45 @@ describe("viewer in a browser", () => {
     card(cid).getByRole("button", { name: "Reply", exact: true }).click();
   const countOn = (tab: string) => page.locator(`#threadsPanel [data-tab=${tab}] .count`);
 
+  test("a long comment shows its first lines until its arrow is pressed, a redraw keeps it as it was left, a short one has no arrow, and an answer that was waited for shows whole", async () => {
+    const long = Array.from({ length: 30 }, (_, n) => `- point ${n + 1}`).join("\n");
+    await addTeammateComment(long);
+    await addTeammateComment("Short.");
+    await page.goto(`${url}#artifacts/design.md`);
+    await page.click("#threadsPanel [data-tab=team]");
+    const arrowOf = (cid: string) => card(cid).locator(".clip-btn").first();
+    const sizes = (cid: string) =>
+      card(cid)
+        .locator(".clip")
+        .last()
+        .evaluate((clip) => [clip.clientHeight, clip.scrollHeight] as const);
+    const isWhole = async (cid: string): Promise<boolean> => {
+      const [shown, all] = await sizes(cid);
+      return shown >= all;
+    };
+
+    await arrowOf("c1").waitFor();
+    expect(await isWhole("c1")).toBe(false);
+    expect([await isWhole("c2"), await arrowOf("c2").isVisible()]).toEqual([true, false]);
+    await arrowOf("c1").click();
+    expect(await isWhole("c1")).toBe(true);
+    await addTeammateComment("Another one, which draws the panel again.");
+    await card("c3").waitFor();
+    expect(await isWhole("c1")).toBe(true);
+    await arrowOf("c1").click();
+    expect(await isWhole("c1")).toBe(false);
+
+    await postAgentComment("Why one?", ONE_FILE);
+    await page.click("#threadsPanel [data-tab=agent]");
+    await card("c4").locator(".awaited").waitFor();
+    await storage.comments.reply("r1", "c4", { status: "answered", text: long });
+    await card("c4").locator(".replies .clip").waitFor();
+    expect(await isWhole("c4")).toBe(true);
+    await page.reload();
+    await card("c4").locator(".fold-line").click();
+    expect(await isWhole("c4")).toBe(false);
+  }, 30000);
+
   test("SC9710: a Markdown artifact holds the numbered marks of its threads and no card, each tab lists its own cards, and a thread ends at its first message until it is opened", async () => {
     await postAgentComment("Why one?", ONE_FILE);
     await storage.comments.reply("r1", "c1", { status: "answered", text: "**Yes** — see `x`" });

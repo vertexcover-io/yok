@@ -889,6 +889,7 @@ export const listTreeFiles = <T>({ folders, files }: FileTree<T>): readonly T[] 
 ];
 
 const ICONS = {
+  down: '<path d="M6 9l6 6 6-6"/>',
   arrow: '<path d="M6 9l6 6 6-6"/>',
   ask: '<path d="M4 12l16-8-6 16-3-7z"/>',
   comment: '<path d="M4 5h16v11H9l-5 4z"/>',
