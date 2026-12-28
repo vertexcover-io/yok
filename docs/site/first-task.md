@@ -28,9 +28,11 @@ yok prints the run's id, a command to attach to it, and the address of its page.
 
 ## 3. Review the pull request
 
-**It worked when** a pull request is open. Review it as you would a colleague's. To change something, see [Ask for changes](./ask-for-changes.md).
+**It worked when** a pull request is open. Review it as you would a colleague's. To change something, comment on it: see [Ask for changes](./ask-for-changes.md).
 
-Merging is up to you: no workflow yok ships does it. Merge on GitHub or Bitbucket, or from the **PR** tab of the run's page (GitHub only).
+The agent's terminal closes now, and the run says `Waiting for merge`. If a check fails, the branch conflicts or someone comments, the agent [comes back and works on it](./life-of-a-run.md#while-it-waits-for-the-merge). On Bitbucket, the run ends here.
+
+Merging is up to you: no workflow yok ships does it. Merge on GitHub or Bitbucket, or from the **PR** tab of the run's page (GitHub only). The merge ends the run.
 
 ## Now the full pipeline
 
@@ -43,7 +45,7 @@ yok run task --prompt "Limit the public API to 100 requests a minute per key"
 1. **Design.** The agent asks about the choices that shape the build, then shows a one-page design for you to [approve](./comment-and-approve.md).
 2. **Plan.** The same, for the step-by-step plan.
 
-Then it builds, reviews, tests the running app and opens the pull request on its own.
+Then it builds, reviews, tests the running app and opens the pull request on its own, and stays on it until you merge.
 
 ## What you get
 

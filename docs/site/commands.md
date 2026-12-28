@@ -12,7 +12,7 @@
 | `yok attach [NAME]` | enter the agent's terminal. Leave with ``Ctrl-\``. |
 | `yok resume [NAME]` | bring back a run whose session is gone |
 | `yok retry [NAME]` | run a failed step again. `--answered` when it needed a person. |
-| `yok stop RUN` | end a run that is still going |
+| `yok stop RUN` | end a run that is still going, or one that waits for its merge. Its pull request stays open. |
 | `yok rm RUN` | delete a finished run, with its design, plan and proof. It cannot be undone. Your code and the pull request stay. |
 | `yok pack [NAME]` | zip a run's `.yok` folder, to share it |
 
@@ -23,7 +23,7 @@
 | `--prompt TEXT` | the task |
 | `--input KEY=VALUE` | any other input. Repeat it for more. |
 | `--name NAME` | the run's name |
-| `--skip PATH` | leave one step out of this run, by its id, or the block ids down to it (`--skip prep.baseline`). Repeat it for more. yok refuses a step a later step needs. |
+| `--skip PATH` | leave one step out of this run, by its id, or the block ids down to it (`--skip prep.baseline`). Repeat it for more. yok refuses a step a later step needs. To end a run at its pull request, not at the merge: `--skip publish.merge-loop` with `task`, `--skip merge-loop` with `quick`. |
 | `--no-attach` | stay in your own terminal |
 | `--no-open` | do not open the browser |
 | `--interaction false`, `--learning false` | [policies](./config-file.md#policies) for this run |

@@ -1,6 +1,6 @@
 # Yok
 
-Yok walks an AI coding agent through a workflow of stages, from a task to an open pull request. It keeps each run's history, so any step can be checked, resumed or audited.
+Yok walks an AI coding agent through a workflow of stages, from a task to a merged pull request. It keeps each run's history, so any step can be checked, resumed or audited.
 
 ## Workflows and runs
 
@@ -72,7 +72,13 @@ A node that picks one case of child nodes by the value of an expression.
 A node that runs another workflow inside this one.
 
 **Wait node**:
-A node that pauses the run for a set time.
+A node that pauses the run, for a set time or until a **Trigger** ends the wait. On a trigger the run is **Blocked** and its session closes.
+
+**Trigger**:
+A rule that says "when this happens, do that". A cron trigger starts a run; a pull-request trigger wakes a run that waits.
+
+**Item**:
+One new thing on a waiting run's pull request: a failed check, a conflict, a comment, or a request, which is work handed to the run by `/yok` or `yok run pr-fix`. Each has an id and is sent to the run once.
 
 **Always node**:
 A node that still starts after an earlier node in its scope failed.
@@ -178,10 +184,10 @@ A function that folds one event type into the run's state.
 _Avoid_: Reducer, subscriber
 
 **Blocked**:
-A run's status while it waits on the person; its **Blockers** say why. A blocked run is still live: `next` and the Stop hook treat it like a running one.
+A run's status while it waits on the person, or on a **Trigger**; its **Blockers** say why. A blocked run is still live: `next` and the Stop hook treat it like a running one.
 
 **Blocker**:
-One reason a run's status is `blocked`: the agent is waiting on the person for a question, a usage limit, an API error, a stuck turn or an agent error, or a step waits for the person to approve a file. A run holds a list of them (`blockers`), one per reason and one approval per waiting step, and is blocked while the list is non-empty; the newest is the one the dashboard and statusline show. One clears when its cause clears (the answer, the limit resuming), when the main agent makes its next Bash call or file edit (`agent.resumed`), or when the workflow ends. An approval clears only when the file is approved (the viewer's Approve button, or `yok orchestrate approve` after the person types approve) or its step ends; the agent's work on the person's comments, and any other blocker coming and going, leaves it in the list.
+One reason a run's status is `blocked`: the agent is waiting on the person for a question, a usage limit, an API error, a stuck turn or an agent error, a step waits for the person to approve a file, or a **Wait node** waits on a trigger, which people see as `Waiting for merge`. A run holds a list of them (`blockers`), one per reason and one approval per waiting step, and is blocked while the list is non-empty; the newest is the one the dashboard and statusline show. One clears when its cause clears (the answer, the limit resuming), when the main agent makes its next Bash call or file edit (`agent.resumed`), or when the workflow ends. An approval clears only when the file is approved (the viewer's Approve button, or `yok orchestrate approve` after the person types approve) or its step ends; the agent's work on the person's comments, and any other blocker coming and going, leaves it in the list. A trigger clears only when its wait step ends.
 
 **Custom state**:
 Values a subscriber or skill keeps in a run's state between calls, under its own key.
@@ -285,4 +291,5 @@ _Avoid_: Post-mortem
 - "Pipeline" and "workflow" were used for the same thing. Resolved: **Workflow**.
 - The orchestrate help text calls a run's name its "spec name". Resolved: **Run name**.
 - "Blocked" meant two things: a stage `next` cannot hand out until its consumed artifacts exist, and a run whose status is `blocked` because it waits on the person. Resolved: **Missing artifacts** for the first (the code's `workflow.blocked` and `kind: "blocked"` keep their names for now), **Blocked** and **Blocker** for the second.
+- "Stuck" means two things. An agent is **Stuck** when the Stop hook sent it back too often. A failed check **Item** is marked `stuck` when that check failed three times in a row, and at every third failure after that; the run then asks the person whether to try again or leave it.
 - "Event handler" and "subscriber" both react to events. Resolved: an **Event handler** changes state; a **Subscriber** only reacts.

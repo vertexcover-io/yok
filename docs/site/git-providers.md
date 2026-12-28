@@ -1,6 +1,6 @@
 # Git providers
 
-yok works with GitHub and Bitbucket. It needs access for one thing: pull requests. It opens them, reads their comments and replies. Connect the one you use. You do not need the other.
+yok works with GitHub and Bitbucket. It needs access for one thing: pull requests. It opens them, reads their checks and comments, and replies. Connect the one you use. You do not need the other.
 
 ## GitHub
 
@@ -46,6 +46,7 @@ yok doctor --workflow quick
 |---|---|---|
 | open a pull request | yes | yes |
 | fix a pull request with `pr-fix` | yes | yes |
+| [stay on the pull request until the merge](./life-of-a-run.md#while-it-waits-for-the-merge) | yes | no; the run ends at the pull request |
 | the PR tab on a run's page | yes | no |
 | [start a run from a comment](#start-a-run-from-a-pull-request-comment) | yes | no |
 
@@ -71,16 +72,19 @@ yok --remote project add web --git git@github.com:acme/web.git
 
 **2.** Copy [yok.yml](https://github.com/vertexcover-io/yok/blob/main/.github/workflows/yok.yml) to `.github/workflows/yok.yml` on the repository's default branch.
 
+   Copied it before yok runs stayed on their pull requests? Copy it again. The old file reports an error when a run already has the pull request, though that run did get the work.
+
 **3.** In the repository, under **Settings → Secrets and variables → Actions**, add:
 
 | Kind | Name | Value |
 |---|---|---|
 | variable | `YOK_SERVER_URL` | your server's address |
 | variable | `YOK_PROJECT` | `web`, the name from step 1 |
-| secret | `YOK_TOKEN` | a token you create on your server's `/settings` page. It is shown once. |
+| secret | `YOK_TOKEN` | a token you create on your server's `/settings` page. It is shown once. Its owner needs write access to the repository, or a run someone else started refuses the work. |
 
 **4.** Comment `/yok fix the typo` on a pull request. A reply links to the run.
 
 - In a review thread, `/yok fix this` means that thread.
-- `/yok --workflow quick …` uses another workflow.
+- When a run already has the pull request, such as a `task` run that waits for its merge, no second run starts. That run takes the work next, and the reply says so.
+- `/yok --workflow quick …` uses another workflow, and always starts a run.
 - Only people who can write to the repository can start runs.

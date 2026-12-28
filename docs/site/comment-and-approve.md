@@ -16,7 +16,7 @@ The agent replies under your comment and updates the document. Reply to go on, o
 
 To comment on all of it, press **Comment on whole file**.
 
-You can comment at any time, not only when the run waits for you. If the agent is busy, it reads your comment when it is free.
+You can comment at any time, not only when the run waits for you. If the agent is busy, it reads your comment when it is free. While the run waits for its merge there is no agent, so it reads your comment when it next comes back; to bring it back, comment on the pull request instead.
 
 ## Approve
 
@@ -24,8 +24,10 @@ Some steps wait for your OK, such as [design](./skills.md#design) and [planning]
 
 You can also type `approve` in the agent's terminal.
 
+When someone comments on [the pull request a run waits on](./ask-for-changes.md#on-the-pull-request), the agent writes a draft first: the change it will make for each comment, and the exact words it will post. Nothing is pushed or posted until you approve it. Comment on the draft to change either.
+
 > [!NOTE]
-> When a run [asks no questions](./unattended-runs.md), these are approved automatically, and the agent takes no comments until the run has ended. To step in sooner, use the **Terminal** tab.
+> When a run [asks no questions](./unattended-runs.md), these are approved automatically, and the agent takes no comments on this page until the run has ended. To step in sooner, use the **Terminal** tab.
 
 ## Ask a question
 

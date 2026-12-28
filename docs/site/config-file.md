@@ -37,6 +37,7 @@ packages:
 | [`agents`](#models-and-tiers) | which models to use |
 | [`policies`](#policies) | rules for every run |
 | [`gitHost`](#git-host) | `github` (the default) or `bitbucket` |
+| [`pullRequest`](#pull-requests) | how yok watches a pull request that waits for its merge |
 | [`notifier`](#notifications) | notifications in [your team chat](./team-chat.md) |
 | [`env`, `envFile`](#environment-variables) | variables for the agent |
 | [`systemPrompt`](./agent-settings.md#change-the-system-prompt) | standing instructions for the agent |
@@ -169,6 +170,25 @@ gitHost: bitbucket
 ```
 
 How to connect each one is in [GitHub and Bitbucket](./git-providers.md).
+
+## Pull requests
+
+A `task` or `quick` run [waits on its pull request](./life-of-a-run.md#while-it-waits-for-the-merge) until it is merged. This sets how yok watches it, on GitHub only:
+
+```yaml
+pullRequest:
+  checkEvery: 2m
+  waitAfterComment: 5m
+```
+
+| Key | What it sets |
+|---|---|
+| `checkEvery` | how often yok looks at the pull request. Default `2m`, at least `1m`. |
+| `waitAfterComment` | how long people must be quiet before their comments wake the run. Default `5m`, at most `30m`. A bot's comment waits for one `checkEvery` only. |
+
+Write a whole number, then `s` or `m`. A workflow's [`wait`](./workflow-file.md#wait) step can set its own, which win over these.
+
+Each look reads the first 100 checks and the newest 100 comments of the pull request, so yok does not see those past that.
 
 ## Notifications
 

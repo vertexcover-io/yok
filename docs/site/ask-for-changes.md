@@ -6,8 +6,9 @@ The work is not what you wanted. The earlier you say so, the cheaper it is to ch
 |---|---|
 | [the design or the plan](#at-the-design-or-the-plan) | comment on the document |
 | [the build](#while-it-is-building) | tell the agent |
-| [an open pull request, one small change](#one-small-change-to-a-pull-request) | `yok resume`, and ask |
-| [an open pull request, many comments](#many-comments-or-a-conflict) | `yok run pr-fix` |
+| [a pull request, and the run says `Waiting for merge`](#on-the-pull-request) | comment on the pull request |
+| [a pull request whose run has ended, one small change](#one-small-change-after-the-run-has-ended) | `yok resume`, and ask |
+| [any other pull request, or a bigger change](#any-other-pull-request) | `yok run pr-fix` |
 
 Has the run itself stopped or failed? See [Get a run going again](./get-a-run-going-again.md).
 
@@ -25,7 +26,21 @@ yok attach RUN_NAME
 
 If it is going the wrong way fast, press `Esc` first to interrupt it. Leave with ``Ctrl-\``. The **Terminal** tab on the run's page does the same.
 
-## One small change to a pull request
+## On the pull request
+
+A `task` or `quick` run stays on its pull request until it is merged, on GitHub. Say what you want there, the way you would to a colleague: on a line of the code, or in the conversation.
+
+1. When you have been quiet for 5 minutes, the agent comes back and reads every new comment.
+2. It writes one draft: what it will change, and the exact words it will answer. The run waits for you to [approve it](./comment-and-approve.md#approve).
+3. It makes the changes, pushes once, and answers each comment in its own thread. Resolving a thread is up to you.
+
+Failed checks and conflicts need no comment: the agent [works on them by itself](./life-of-a-run.md#while-it-waits-for-the-merge). When a comment asks for too much for one round, such as something that needs a design, the answer says so and leaves it to you.
+
+Only people who can write to the repository, and bots such as a review app, can ask for changes this way.
+
+**To skip the draft,** start the comment with `/yok`, such as `/yok rename the flag`, or use [`yok run pr-fix`](#any-other-pull-request). No second run starts: the run that has the pull request takes the work in its next round, and does it without asking you to approve it. `/yok` needs [a shared server](./git-providers.md#start-a-run-from-a-pull-request-comment).
+
+## One small change, after the run has ended
 
 The run is over, but its agent still has the whole conversation. Bring it back and ask, with nothing to explain again:
 
@@ -37,9 +52,9 @@ yok resume RUN_NAME
 
 The agent does only what you ask here. It does not review or test the change unless you say so.
 
-## Many comments, or a conflict
+## Any other pull request
 
-Start a new run on the pull request. It can be any pull request, even one a person wrote:
+Start a new run on the pull request. It can be any pull request, even one a person wrote. When a run still has it, that run takes the work instead, and the command says so:
 
 ```sh
 yok run pr-fix --input pr=42 --prompt "fix the review comments and the conflict"
@@ -56,7 +71,7 @@ It reads the open comments, and shows you a design and a plan to [approve](./com
 Starting again with a better prompt is often quicker than correcting the old run:
 
 ```sh
-yok stop RUN_NAME            # if it is still going
+yok stop RUN_NAME            # if it is still going, or waits for its merge
 yok run task --prompt "…"
 ```
 

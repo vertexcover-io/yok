@@ -31,6 +31,8 @@ Uses your app like a person would, films it, and writes a proof report. There is
 
 How to comment on them: [Comment and approve](./comment-and-approve.md).
 
+Later, when someone comments on the pull request, [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/README.md) shows you a draft of its changes and answers. **It waits for your approval.**
+
 ## Decide and plan
 
 | Skill | What it does |
@@ -46,10 +48,10 @@ How to comment on them: [Comment and approve](./comment-and-approve.md).
 |---|---|
 | [implement](https://github.com/vertexcover-io/yok/blob/main/skills/implement/README.md) | Builds a change or a plan test-first and commits each phase |
 | [tdd](https://github.com/vertexcover-io/yok/blob/main/skills/tdd/README.md) | The RED-GREEN-REFACTOR cycle `implement` follows |
-| [fix](https://github.com/vertexcover-io/yok/blob/main/skills/fix/README.md) | Fixes a list another stage found, test-first, one commit per item |
+| [fix](https://github.com/vertexcover-io/yok/blob/main/skills/fix/README.md) | Fixes a list another stage found, test-first, and pushes it as one commit |
 | [refactor](https://github.com/vertexcover-io/yok/blob/main/skills/refactor/README.md) | Assesses code for extraction, simplification and naming, then applies the changes |
 | [code-quality](https://github.com/vertexcover-io/yok/blob/main/skills/code-quality/README.md) | Strict types, immutability, pure functions, early returns; the rules every coding skill follows |
-| [resolve-merge-conflict](https://github.com/vertexcover-io/yok/blob/main/skills/resolve-merge-conflict/README.md) | Resolves a stopped merge or rebase, or a conflicting PR, by recovering each side's intent; pr-fix's merge stage |
+| [resolve-merge-conflict](https://github.com/vertexcover-io/yok/blob/main/skills/resolve-merge-conflict/README.md) | Resolves a stopped merge or rebase, or a conflicting PR, by recovering each side's intent; used by pr-fix, and by a run that waits for its merge |
 
 ## Check
 
@@ -70,7 +72,8 @@ How to comment on them: [Comment and approve](./comment-and-approve.md).
 | [git-commit](https://github.com/vertexcover-io/yok/blob/main/skills/git-commit/README.md) | Groups a dirty tree into conventional commits with hunk-level staging |
 | [visual-pr](https://github.com/vertexcover-io/yok/blob/main/skills/visual-pr/README.md) | Creates or updates a PR with a visual change outline and validation evidence |
 | [pr-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-triage/README.md) | Reads an open pull request and turns the prompt into the work list pr-fix builds from |
-| [pr-reply](https://github.com/vertexcover-io/yok/blob/main/skills/pr-reply/README.md) | Posts pr-fix's one free-text reply on the pull request: what was done, or which step failed |
+| [pr-update-triage](https://github.com/vertexcover-io/yok/blob/main/skills/pr-update-triage/README.md) | Decides what to do about each failed check, conflict and comment on the pull request a run waits on, and waits for your approval of the answers to people |
+| [pr-reply](https://github.com/vertexcover-io/yok/blob/main/skills/pr-reply/README.md) | Answers each pull request comment the run worked on in its own thread, and posts one summary of the rest |
 
 ## Learn
 

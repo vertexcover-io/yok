@@ -15,3 +15,4 @@
 - [Open every phase file with a short bullet list of its steps](phase-files-open-with-steps-list.md) — Use when writing a phase-N.md file for a plan
 - [After writing or shortening a design doc, check it against every goal and decision](design-doc-check-goals-and-decisions.md) — Use when writing or shortening a design doc
 - [A mocked env spreads the real one](mock-env-spreads-process-env.md) — Use when a test needs custom environment values
+- [Write any logic with several steps or cases as a short numbered list, table or pseudocode, not a dense paragraph](plan-logic-as-lists.md) — Use when writing logic with several steps or cases in a plan

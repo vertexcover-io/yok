@@ -1,6 +1,6 @@
 # One task, through the code
 
-This page follows one real run from the moment you type `yok run` to the moment a pull request opens. Every hop names the code that does it, so you can open the file and see for yourself.
+This page follows one real run from the moment you type `yok run` to the moment its pull request is merged. Every hop names the code that does it, so you can open the file and see for yourself.
 
 The example throughout:
 
@@ -9,7 +9,7 @@ cd ~/code/my-app
 yok run task --prompt "Add a --json flag to the doctor command"
 ```
 
-`task` is the workflow Yok ships at [workflows/task.yaml](https://github.com/vertexcover-io/yok/blob/main/workflows/task.yaml). It has fourteen nodes. The run takes about an hour. We will not read every stage's instructions. We will watch how the pieces hand work to each other, because that is the same for every stage.
+`task` is the workflow Yok ships at [workflows/task.yaml](https://github.com/vertexcover-io/yok/blob/main/workflows/task.yaml). It has sixteen steps, counting each loop as one. The run takes about an hour to its pull request, then waits for the merge. We will not read every stage's instructions. We will watch how the pieces hand work to each other, because that is the same for every stage.
 
 ## The five players
 
@@ -249,7 +249,7 @@ There is no message bus. Nodes talk through two things: outputs in the run's sta
 
 This is why artifacts are declared in the contract and not just written to disk. The engine can refuse to start a stage whose inputs do not exist yet.
 
-## Hop 7. The fourteen nodes, in order
+## Hop 7. The nodes, in order
 
 Every node in `task.yaml` goes through hops 4 and 5 the same way. Here is what each one hands the next.
 
@@ -266,15 +266,18 @@ Every node in `task.yaml` goes through hops 4 and 5 the same way. Here is what e
 | `qa-loop` | loop of `fix` + `qa` | deep | workspace, task | `status` of PASS, FAIL or BLOCKED, `bugs` |
 | `publish.commit` | git-commit | deep | workspace | tidy commits, only if qa was not BLOCKED |
 | `publish.pr` | visual-pr | deep | workspace, task, consumes `plan` and `proof-report` | the open pull request |
+| `publish.merge-loop` | loop of the `pr-update` wait + the `round` group (`triage`, `resolve-conflicts`, `fix`, `reply`) | deep | workspace | `state` of merged; fixes and answers on the pull request until then |
 | `retro` | retro | deep | nothing | a report of what the harness itself got wrong |
 
-Four nodes do something the others do not.
+Five nodes do something the others do not.
 
 **`qa-loop` is a loop node.** Its children are `fix` and `qa`. `fix` has <code v-pre>when: "{{ iteration.index &gt; 1 }}"</code>, so on the first pass `next` records it as skipped and hands out `qa` straight away. If `qa` reports `FAIL`, the loop's `until` is false, so the next pass runs `fix` (the `fix` skill) with <code v-pre>fixes: "{{ iteration.previous.bugs }}"</code>, then `qa` again. It stops after a pass that is not `FAIL`, or after four passes.
 
 **`review-loop` works the same way, at most twice.** Pass 1 skips the `fix-round` group (its `when` is `iteration.index > 1`) and runs `code-review` alone. If its `verdict` is `CHANGES_REQUESTED`, pass 2 runs `fix-round`: it compacts the session (`compact-before-fix`), runs `fix` with <code v-pre>fixes: "{{ iteration.previous.findings }}"</code>, then runs `code-review` with `round: 2` and <code v-pre>previous: "{{ iteration.previous }}"</code>. That review covers only the fix commits, starting from the head each repo was at in `previous.reviewed`. `until` also holds on the last pass, so running out of passes never fails the run.
 
-**`publish` has a `when`.** <code v-pre>"{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"</code>. BLOCKED means qa could not verify at all, so nothing is published; a qa the person skipped with `--skip qa-loop` lets publish run, and `pr` gets `qa: null`. `publish` is a `group` holding `commit` and `pr`, so skipping it skips both; a skip never spreads to the node below on its own.
+**`publish` has a `when`.** <code v-pre>"{{ nodes.qa-loop.status == 'skipped' or nodes.qa-loop.output.status != 'BLOCKED' }}"</code>. BLOCKED means qa could not verify at all, so nothing is published; a qa the person skipped with `--skip qa-loop` lets publish run, and `pr` gets `qa: null`. `publish` is a `group` holding `commit`, `pr` and `merge-loop`, so skipping it skips all three, and a run that published nothing never waits; a skip never spreads to the node below on its own.
+
+**`publish.merge-loop` waits for a person.** Its first child, `pr-update`, is a `wait` with `trigger: pull-request`. The agent's `exec` of it prints `status: waiting`, the turn ends, and the Stop hook closes the terminal: no session is open while the pull request waits. The server reads the pull request every 2 minutes ([pr-watch.ts](https://github.com/vertexcover-io/yok/blob/main/packages/server/src/pr-watch.ts)). When something new is there, it ends the step with the list and opens the session again, which runs the `round` and waits once more. `until` holds when the state is no longer `open`; the merge brings the session back for `retro`. Fifty passes without a merge fail the loop. [Waiting on a pull request](./internals.md#waiting-on-a-pull-request) has the rules.
 
 **`retro` has `always: true` and `allowFailure: true`.** It runs even when an earlier node failed, so a broken run still gets audited. If retro itself fails, the run's status does not change.
 
@@ -300,7 +303,7 @@ Every time Claude tries to end its turn, [runStopHook](https://github.com/vertex
 
 | State of the run | Decision |
 |---|---|
-| Status is not `running` | Allow. The run is over. |
+| The run is over, or it waits on its pull request | Allow, and close the terminal. |
 | A context or model node is waiting for the turn to end | Allow, and start that switch. |
 | Claude reports a background task (a helper agent, a background shell command) still running | Allow. The task's end wakes the agent. |
 | An inline stage or exec node is still open | Send the agent back with the exact `done` or `exec` command it owes. |
@@ -309,17 +312,17 @@ Every time Claude tries to end its turn, [runStopHook](https://github.com/vertex
 
 It sends the agent back at most once in a row by default. If the agent stops again at the same spot with no progress, the hook records `agent.stuck` and lets the turn end, so a confused agent cannot loop forever. A turn that ends while a background task runs is never sent back and never records `agent.stuck`, even with an inline node open, since ending the turn is how the agent waits for a slow command. Claude lists those tasks in the Stop hook's `background_tasks` input; with Codex, or a Claude Code too old to send it, the hook behaves as if none were running. Every kind of task counts, so an agent that stops mid-step while a job that never ends, such as a dev server, runs in the background is never marked stuck. yok accepts that miss so an agent waiting on a background test run or build is never marked stuck. Every hook call is itself an event, `hooks.stop.called`, so you can read later why a turn was or was not allowed to end.
 
-A second hook guards the records. [recordGuard](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks/pre-tool-use.ts) is a PreToolUse hook that refuses the tool calls that write, move or delete `yok.db` or its `-wal` and `-shm` files by path: a file write, or a shell command such as `rm`, `mv`, `cp` or a redirect onto it. It does not read the SQL a client such as `sqlite3` runs. The agent reads a run through `yok orchestrate get`, `sessions`, and `events`. Only the orchestrate commands and the hooks write it. Beside it on the same Bash and file-write calls, [recordResumed](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks/pre-tool-use.ts) records one `agent.resumed` per non-approval blocker when the main agent makes such a call on a blocked run. That closes every blocker but a file's approval, which only approving the file or the step ending clears; the run goes back to `running` once none is left. A sub-agent's call never does, since a sub-agent can keep working while the main agent waits on the person.
+A second hook guards the records. [recordGuard](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks/pre-tool-use.ts) is a PreToolUse hook that refuses the tool calls that write, move or delete `yok.db` or its `-wal` and `-shm` files by path: a file write, or a shell command such as `rm`, `mv`, `cp` or a redirect onto it. It does not read the SQL a client such as `sqlite3` runs. The agent reads a run through `yok orchestrate get`, `sessions`, and `events`. Only the orchestrate commands and the hooks write it. Beside it on the same Bash and file-write calls, [recordResumed](https://github.com/vertexcover-io/yok/blob/main/packages/core/src/hooks/pre-tool-use.ts) records one `agent.resumed` per blocker, but for an approval or a trigger, when the main agent makes such a call on a blocked run. That closes every blocker but those two: only approving the file or the step ending clears an approval, and only the step ending clears a trigger; the run goes back to `running` once none is left. A sub-agent's call never does, since a sub-agent can keep working while the main agent waits on the person.
 
 ## Hop 10. The end
 
-After `retro` reports, the agent runs `next` once more. `decideNext` walks all fourteen nodes and finds every one completed or skipped. It appends `workflow.completed` and replies:
+After `retro` reports, the agent runs `next` once more. `decideNext` walks all the nodes and finds every one completed or skipped. It appends `workflow.completed` and replies:
 
 ```json
 { "kind": "finished", "status": "completed" }
 ```
 
-The agent tells you the run finished and stops. The Stop hook sees status `completed` and allows it. The tmux session stays open, so you can attach and read the conversation. The viewer still serves the run's artifacts, and a comment you leave there is typed into that tmux session by the server, which is how you talk to a finished or paused run.
+The agent tells you the run finished and stops. The Stop hook sees status `completed`, allows it and closes the tmux session; `yok resume` opens the conversation again. The viewer still serves the run's artifacts, and [answers a question you leave there](./internals.md#comment).
 
 ## What is on disk afterwards
 

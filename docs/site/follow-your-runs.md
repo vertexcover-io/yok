@@ -44,7 +44,7 @@ With Claude Code, the bottom line is yok's: the step it is on, how many are done
 - **To talk to it,** type, as in any session.
 - **To leave,** press ``Ctrl-\`` (Control and backslash). The run keeps going. Do not type `/exit`: that closes the agent.
 
-The run's page has the same screen in its **Terminal** tab. The session closes when the run finishes; [`yok resume`](./get-a-run-going-again.md#its-terminal-is-gone) opens it again.
+The run's page has the same screen in its **Terminal** tab. The session closes when the run finishes; [`yok resume`](./get-a-run-going-again.md#its-terminal-is-gone) opens it again. It also closes while the run waits for its pull request to be merged, and yok opens it again when there is work to do.
 
 ## From the command line
 
@@ -77,5 +77,7 @@ It mentions you when it needs you, and when a run finishes or fails. You answer 
 [How to set it up](./team-chat.md).
 
 ## When a run needs you
+
+A run that says `Waiting for merge` has done its work: [review its pull request](./life-of-a-run.md#while-it-waits-for-the-merge), and merge it or comment on it. `yok ls` says `Waiting for merge` too, and `yok ls --status blocked` lists it.
 
 If a run is `blocked` or `failed`, or says `running` but nothing happens, see [Get a run going again](./get-a-run-going-again.md).

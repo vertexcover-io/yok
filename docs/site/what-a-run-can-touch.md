@@ -6,8 +6,8 @@ A run is your coding agent, working on your machine, with your logins. yok decid
 
 | Process | How long it lives | What to know |
 |---|---|---|
-| **yok server** | until you stop it | One per machine. It listens on `127.0.0.1` only, so other machines cannot reach it. `yok server stop` ends it; the agents keep running. |
-| **Agent** | as long as the run | One per run, inside [tmux](https://github.com/tmux/tmux/wiki), a tool that keeps a terminal going after you close the window. A reboot ends it, and [`yok resume`](./get-a-run-going-again.md#its-terminal-is-gone) brings it back. |
+| **yok server** | until you stop it | One per machine. It listens on `127.0.0.1` only, so other machines cannot reach it. `yok server stop` ends it; the agents keep running, but a run that waits for its merge is not woken until the server is back. |
+| **Agent** | as long as the run, except [while it waits for the merge](./life-of-a-run.md#while-it-waits-for-the-merge) | One per run, inside [tmux](https://github.com/tmux/tmux/wiki), a tool that keeps a terminal going after you close the window. A reboot ends it, and [`yok resume`](./get-a-run-going-again.md#its-terminal-is-gone) brings it back. |
 | **yok commands** | a moment each | The agent calls `yok orchestrate` to ask for a step and to hand one in. One also runs each time the agent ends a turn, which is how yok [sends it back to work](./life-of-a-run.md#what-keeps-it-moving). |
 | **Helpers** | minutes, sometimes hours | Small yok processes that wait: for a usage limit to end, or for the agent to be ready for a new model. |
 
@@ -42,6 +42,8 @@ yok adds two rules of its own, on every agent. They protect the run. They are no
 - The agent cannot write to, move or delete yok's database.
 - In a run with [questions off](./unattended-runs.md), yok refuses the agent's questions, so it cannot sit waiting for an answer nobody will give.
 
+**Comments on the pull request.** While a run waits for its merge, people who can write to the repository, and bots such as a review app, can give it work by commenting. Anyone else's own comment never wakes the run. A comment can lead to a change to that pull request's code and an answer, and nothing else. One from a person waits for your approval first, unless questions are off. A bot's needs no approval, and that includes words the bot repeats from someone else, so turn a bot off for the repository if you do not trust what it posts.
+
 **Secrets.** The agent gets the variables in your project's `.env`, and those you set under [`env` and `envFile`](./config-file.md#environment-variables). It can read them, so use keys with the least access that works. yok takes out of an env file any variable that would change the agent's own login, such as `ANTHROPIC_…` for Claude.
 
 ## What leaves the machine
@@ -52,6 +54,7 @@ yok sends no usage data to its makers. What leaves is what you turn on:
 |---|---|---|
 | Your prompt, and the code the agent reads | the company behind your agent's model | always. It is the agent's own traffic, under your own login. |
 | The branch, the pull request and replies to its comments | GitHub or Bitbucket | in workflows with a commit or pull request step |
+| Requests that read the pull request's checks, conflicts and comments | GitHub | every 2 minutes, while a run waits for its merge |
 | The start of your prompt, each step's summary, questions, and the documents the steps wrote | Slack | only with [notifications](./team-chat.md) on |
 | Each step's documents | Samskara | only with `samskara: { enabled: true }` |
 | Whatever your code sends | where you send it | only with [subscribers](./subscribers.md) |
