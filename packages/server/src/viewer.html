@@ -44,7 +44,7 @@ html { scroll-padding-top: var(--bar-h); }
 /* what the run came to, or what it needs and the button that goes there */
 .now-box { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 24px; padding: 14px 18px; border: 1px solid var(--line); border-left: 3px solid var(--ok); border-radius: 2px; }
 .now-box[data-state="needs"] { border-left-color: var(--accent-fill); }
-.now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.now-box p { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .now-box small { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); white-space: pre-wrap; }
 .now-box .options { margin: 4px 0 0; padding-left: 22px; color: var(--muted); font-size: 16px; }
 /* when it started, how long it took, and each pull request with where it stands */
@@ -135,7 +135,7 @@ html { scroll-padding-top: var(--bar-h); }
 .round button::after { content: "▸"; margin-left: 7px; color: var(--faint); font-size: 12px; }
 .round button[aria-expanded="true"]::after { content: "▾"; }
 .round b { color: var(--fg); font-weight: 500; }
-.round span { min-width: 0; overflow-wrap: anywhere; }
+.round span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .file-chips { display: contents; }
 .file-chip { max-width: 100%; padding: 2px 8px; border: 1px solid var(--line); border-radius: 2px; background: transparent; color: var(--fg); font-family: var(--mono); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-chip:hover { border-color: var(--fg); }
@@ -143,7 +143,7 @@ html { scroll-padding-top: var(--bar-h); }
 .step-detail .reason { overflow-wrap: anywhere; }
 .step-detail .reason:is(.failed, .cancelled) { color: var(--del); }
 .step-detail .label { font-size: 14px; color: var(--muted); }
-.step-summary { margin: 0; max-width: 90ch; overflow-wrap: anywhere; }
+.step-summary { margin: 0; max-width: 90ch; overflow-wrap: anywhere; white-space: pre-wrap; }
 .raw-output { align-self: stretch; }
 .raw-output summary { width: fit-content; font-size: 14px; color: var(--muted); cursor: pointer; }
 .raw-output summary:hover { color: var(--fg); }

@@ -995,7 +995,7 @@ describe("a run's page", () => {
               nodeRunId: "n-design",
               nodeType: "agent",
               artifacts: [{ type: "design", name: "design", path: "artifacts/design.md" }],
-              summary: "One card per saved payment.",
+              summary: "One card per saved payment.\nPassed: 44",
               output: "raw words for the next step",
             },
           },
@@ -1006,7 +1006,8 @@ describe("a run's page", () => {
       await runPage.openTab("Steps");
       await runPage.step("design").locator(".step-name").click();
       const detail = runPage.stepDetail();
-      expect(await detail.innerText()).toContain("One card per saved payment.");
+      // each line of a summary stands on its own
+      expect(await detail.innerText()).toContain("One card per saved payment.\nPassed: 44");
       const raw = detail.getByText("raw words for the next step");
       expect(await raw.isVisible()).toBe(false);
       await detail.locator("summary").click();
