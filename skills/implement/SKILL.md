@@ -83,6 +83,12 @@ The node's mode decides who builds each phase:
   `BLOCKED` and its commit SHA. You brief it, collect its result and write the report.
 - `mode: inline`, or run standalone: build every phase here, inline.
 
+**Report each finished phase** in a run, when the plan has phases. Once a phase is committed, the stage
+itself, never a phase sub-agent, runs
+`yok orchestrate progress NODE_RUN_ID "Phase 2 of 3 done: WHAT_IT_BUILT" --run RUN`, where NODE_RUN_ID is the id in
+this step's `done` command and WHAT_IT_BUILT is a few plain words with no `"`, `$` or backtick, since the shell
+would run a command named in backticks. If it fails, go on to the next phase.
+
 For each phase:
 
 - **Read the design first.** When a step names a frame or a `Spec: design/spec.md` part, open

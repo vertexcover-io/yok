@@ -641,6 +641,20 @@ const PullRequestMergeAcceptedEvent = z.object({
   }),
 });
 
+// A running agent step says in one line what it is doing. Only a record: no handler folds it into
+// the run's state.
+const NodeProgressedEvent = nodeEvent(
+  z.strictObject({
+    text: z
+      .string()
+      .trim()
+      .min(1, "the progress line is empty")
+      .max(200, "the progress line is over 200 characters")
+      .regex(/^[^\r\n]*$/, "the progress line has more than one line"),
+    ...placement,
+  }),
+);
+
 // A step asks for a file's approval, or records that the person typed approve; the viewer's
 // approval is an approve comment.
 const ApprovalEvent = nodeEvent(
@@ -686,6 +700,7 @@ const catalog: Readonly<Record<string, z.ZodType>> = {
   "workflow.node.retried": NodeRetriedEvent,
   "workflow.node.failed": nodeEndedEvents.failed,
   "workflow.node.iterated": NodeIteratedEvent,
+  "workflow.node.progressed": NodeProgressedEvent,
   "workflow.session.replaced": SessionReplacedEvent,
   "workflow.context.started": ContextStartedEvent,
   "workflow.blocked": WorkflowBlockedEvent,

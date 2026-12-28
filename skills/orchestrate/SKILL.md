@@ -84,7 +84,17 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
      its path, since that skips the project's changes to it. When the skill says to run one of
      its scripts, run `yok orchestrate skill run STAGE.REF ARGS`, where REF names the script
      and ARGS are the arguments the skill gives it; it needs no `--run` either, and runs the
-     project's replacement when there is one. When the skill is done, run the reply's `done`
+     project's replacement when there is one.
+
+     While the node runs, it may report progress:
+     `yok orchestrate progress NODE_RUN_ID "Phase 2 of 3 done" --run NAME`, with the reply's
+     `nodeRunId`. Report what a person waiting on the run would care about, such as a finished
+     part of the work: a few lines per node, never one per command. The text is one line of at
+     most 200 characters, in plain words, with no `"`, `$` or backtick inside. When the command
+     fails, carry on with the work: progress is only a record, and never a reason to stop or
+     retry.
+
+     When the skill is done, run the reply's `done`
      command with `--output -`, `--summary`, and one `--artifact` for each artifact the skill
      names, and pass the output on stdin in a quoted heredoc. The output is JSON when the skill
      declares `outputs` (or the node an `output` schema), and plain text otherwise:
@@ -124,8 +134,8 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
      because a subagent ended, leaves it open: carry on with it after acting on that reply. Log
      `✓` or `✗` from the printed JSON, then go back to 1.
    - `agent` with `mode: inline`: tell the user `▶ NODE_ID`. Do what `prompt` asks, with
-     `input` as its data, and follow the reply's `policies` the same way as a stage. Then finish
-     it with the reply's `done` command the same way as a stage.
+     `input` as its data, and follow the reply's `policies` and report progress the same way as a
+     stage. Then finish it with the reply's `done` command the same way as a stage.
    - `stage` or `agent` with `mode: subagent`: first check the node's skill. When the skill
      says how it uses sub-agents, run the node here as the `mode: inline` steps above say and
      tell the skill the node runs with `mode: subagent`; the skill starts the sub-agents it
@@ -138,8 +148,8 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
        and wait, instead of asking the user or running `await-approval`;
      - end with a `YOK-RESULT` line and a JSON object of `output`, `summary` and `artifacts`, or
        a `YOK-ERROR` line and the reason, instead of running `done`;
-     - run no `yok orchestrate` command but `skill ref`, `skill run`, `comments reply`, and
-       `emit` for the skill's own events.
+     - run no `yok orchestrate` command but `skill ref`, `skill run`, `progress`,
+       `comments reply`, and `emit` for the skill's own events.
 
      Tell it the node runs with `mode: subagent`.
 
