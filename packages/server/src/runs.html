@@ -27,7 +27,8 @@
 .empty .button { margin-left: 14px; }
 .empty code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
 
-.head, .item { display: grid; grid-template-columns: 188px minmax(0, 1fr) 84px 96px 76px 112px 88px 84px; column-gap: 20px; }
+/* a wide window's spare room is shared, so the name does not push the rest to the far side */
+.head, .item { display: grid; grid-template-columns: minmax(178px, 1.2fr) minmax(0, 3.6fr) minmax(80px, .9fr) minmax(92px, 1fr) minmax(64px, .7fr) minmax(64px, .8fr) minmax(108px, 1fr) minmax(84px, .8fr) 84px; column-gap: 16px; }
 .head { padding: 10px 16px; font-size: 14px; color: var(--muted); }
 .item { align-items: center; padding: 11px 16px; cursor: pointer; }
 .item:hover { background: var(--panel); }
@@ -43,7 +44,7 @@
 .open { font-size: 16px; font-weight: 500; }
 .open, .prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* what a row says under its name or its start where the columns for it are gone */
-.brief, .took { display: none; }
+.brief, .who, .took { display: none; }
 .pull { gap: 4px; font-size: 14px; }
 .pull .icon { margin-right: 2px; }
 .pull .number { font-size: 13px; }
@@ -58,27 +59,27 @@
 
 /* The name needs the room here, so the workflow moves under it. */
 @media (max-width: 1400px) {
-  .head, .item { grid-template-columns: 188px minmax(0, 1fr) 84px 76px 112px 88px 84px; }
+  .head, .item { grid-template-columns: 178px minmax(0, 1fr) 80px 64px 64px 108px 84px 84px; }
   .flow { display: none !important; }
   .brief { display: block; }
 }
-@media (max-width: 1240px) {
+@media (max-width: 1280px) {
   .head { display: none; }
   .item { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; align-items: start; }
   .item > .run { order: -1; }
   .item > :is(.run, .state, .pulls) { grid-column: 1 / -1; }
   .item > .began { align-self: center; flex-direction: row; flex-wrap: wrap; column-gap: 5px; font-size: 14px; color: var(--muted); }
   .item > .pulls { flex-direction: row; flex-wrap: wrap; gap: 0 18px; }
-  .item > :is(.project, .duration, .pulls.is-empty) { display: none; }
+  .item > :is(.project, .by, .duration, .pulls.is-empty) { display: none; }
   .began .sub::before { content: "· "; }
-  .took { display: inline; }
+  .who, .took { display: inline; }
   .brief .in-project { display: inline; }
   /* a card has room for each action's word, and no hover to show it */
   .icon-button { padding: 0 12px; font-size: 14px; }
   .word { display: inline; }
   .icon-button::after { content: none; }
 }
-@media (min-width: 1241px) {
+@media (min-width: 1281px) {
   .in-project { display: none; }
 }
 @media (max-width: 760px) {
@@ -177,16 +178,25 @@ const actions = (run) => [
 
 // The rows.
 
-const began = (run, now) => {
-  const by = run.startedBy === null ? personLabel(run) : firstName(run.startedBy.name);
+// The person who started a run, else what did; empty for a run that says neither.
+const startedBy = (run) => {
+  if (run.startedBy !== null) return firstName(run.startedBy.name);
+  if (run.source === "trigger") return "Schedule";
+  return (describeSource(run.source) ?? "").replace(/^the web$/, "Web").replace(/^yok command$/, "Terminal");
+};
+
+const by = (run) => {
   const source = describeSource(run.source);
   const how = joinWords([personLabel(run), source === null ? null : `from ${source}`]);
-  return cell("began", [
+  return cell("by", [startedBy(run) === "" ? dash("Not known") : span("", startedBy(run), how)]);
+};
+
+const began = (run, now) =>
+  cell("began", [
     span("", formatAgo(now - Date.parse(run.startedAt)), new Date(run.startedAt).toLocaleString()),
-    ...(by === "" ? [] : [span("sub", by, how)]),
+    ...(startedBy(run) === "" ? [] : [span("who sub", startedBy(run))]),
     ...(run.completedAt === null ? [] : [span("took sub", `took ${describeElapsed(run, now)}`)]),
   ]);
-};
 
 // What the few words under the state leave out.
 const activityDetail = (run) =>
@@ -231,6 +241,7 @@ const row = (run, now) => {
     cell("project", [span("", run.project, run.cwd)]),
     cell("flow", [span("", run.workflow)]),
     pulls(run),
+    by(run),
     began(run, now),
     cell("duration", [describeElapsed(run, now) ?? dash("Not known")]),
     cell("actions", actions(run)),
@@ -248,7 +259,7 @@ const headRow = () => {
   const head = el("li", { className: "head" }, [
     ...["Status", "Run", "Project"].map((word) => span("", word)),
     span("flow", "Workflow"),
-    ...["PR", "Started", "Duration"].map((word) => span("", word)),
+    ...["PR", "By", "Started", "Duration"].map((word) => span("", word)),
     span("last", "Actions"),
   ]);
   head.setAttribute("aria-hidden", "true");

@@ -1050,8 +1050,8 @@ describe("stop and delete in a browser", () => {
     const shownColumns =
       "[...document.querySelector('#list .head').children].filter((cell) => getComputedStyle(cell).display !== 'none').length";
     for (const [width, columns] of [
-      [1440, 8],
-      [1300, 7],
+      [1440, 9],
+      [1300, 8],
     ] as const) {
       // O1, O2
       await page.setViewportSize({ width, height: 800 });

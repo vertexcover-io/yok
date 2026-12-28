@@ -1830,8 +1830,7 @@ describe("runs page in a browser", () => {
   const allCount = "document.querySelector('#tabs .tab .n').textContent";
   const shownIds =
     "[...document.querySelectorAll('#list .item a.open')].map((a) => a.getAttribute('href').split('/').pop())";
-  const startedBy =
-    "[...document.querySelectorAll('#list .began')].map((cell) => cell.children[1].textContent)";
+  const startedBy = "[...document.querySelectorAll('#list .by')].map((cell) => cell.textContent)";
 
   test("SC126 (SC41): picking ritesh-gh in Person, or searching ritesh@, narrows All to ritesh-gh's 2 runs, newest first", async () => {
     await page.goto(`${viewer.origin}/runs`);
