@@ -1,13 +1,21 @@
 /// <reference lib="dom" />
 import type { Comment } from "@yok/sdk/internal";
-import { fetchSignedIn } from "./page-shared.ts";
+import {
+  fetchSignedIn,
+  firstName,
+  formatDay,
+  formatStart,
+  lineIcon,
+  statusMark,
+} from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
 // The run page's one comment card and the side panel that lists cards. viewer.html loads this file
 // as /assets/comment-card.js, and pr-page.js imports it from that address, so every tab runs one copy.
 
 export type Audience = "agent" | "team";
-export type Mode = "inline" | "compact";
+// inline: a card that stands at its place, in the code; panel: one in the list beside every tab
+export type Mode = "inline" | "panel";
 type Entry = Comment["thread"][number];
 // A yok comment as GET /runs/:id/comments and the stream send it: each entry's markdown rendered.
 export type ShownComment = Omit<Comment, "thread"> &
@@ -30,14 +38,27 @@ export type CardReply = Readonly<{
   placeholder: string;
   // why the box is shut, or null
   refusal: string | null;
+  // on a line of the pull request's code: the same words, asked of the run's agent instead
+  ask?: CardAsk;
+}>;
+export type CardAsk = Readonly<{
+  // null when the question went out, else why it did not
+  post: (text: string) => Promise<string | null>;
+  // why the agent takes no question now, or null
+  refusal: string | null;
 }>;
 export type CardThread = Readonly<{
   id: string;
   audience: Audience;
+  // what the thread is on, where the card does not show it already; "" when there is nothing to say
   place: string;
   goLabel: string;
   // the code as it was, on an outdated thread
   snippet: string | null;
+  // the file's words the thread is on, where they do not stand right above it
+  quote?: string | null;
+  // the number its words carry in the file
+  number?: number | null;
   // a review's verdict, or a yok comment's kind: Delete, Replace, Whole file, Approved
   chip: string | null;
   messages: readonly CardMessage[];
@@ -67,17 +88,23 @@ export type YokPlace = Readonly<{
 export type PanelSection = Readonly<{
   label: string | null;
   threads: readonly CardThread[];
-  mode: Mode;
   // a folded <details> section such as Outdated, or null for an open list
   fold: Readonly<{ open: boolean; toggled: (open: boolean) => void }> | null;
 }>;
 export type PanelView = Readonly<{
   tab: Audience;
-  notes: Readonly<Record<Audience, string>>;
+  // what the agent is doing, under the tabs, or null
+  line: HTMLElement | null;
+  // where each tab's comments go, told by the tab itself
+  tips: Readonly<Record<Audience, string>>;
+  // one line over the cards, or null
+  hint: string | null;
   empty: Readonly<Record<Audience, string>>;
   sections: Readonly<Record<Audience, readonly PanelSection[]>>;
-  // nodes above the list, such as the unsent batch or a read error
-  top: Readonly<Record<Audience, readonly HTMLElement[]>>;
+  // the page's own card for a thread, such as one not sent yet, or null for the shared one
+  draw: (thread: CardThread) => HTMLElement | null;
+  // what stands after the last card of each tab
+  after: Readonly<Record<Audience, readonly HTMLElement[]>>;
   focused: string | null;
   pick: (tab: Audience) => void;
   actions: CardActions;
@@ -95,14 +122,24 @@ const REVIEW_VERDICTS: Readonly<Record<string, string>> = {
   CHANGES_REQUESTED: "Changes requested",
   DISMISSED: "Dismissed",
 };
-const ON_GITHUB = { key: "github", label: "On GitHub" } as const;
+const ON_GITHUB = { key: "github", label: "" } as const;
 const RING_MS = 2200;
 
 // Each card's reply box state, kept across redraws: the run's stream redraws often.
 const typed = new Map<string, string>();
-const posting = new Set<string>();
+// which of a box's two buttons has its post out
+const posting = new Map<string, "reply" | "ask">();
 const sendErrors = new Map<string, string>();
 let focusedReply: string | null = null;
+// The cards a person opened: a card at rest ends at its last message.
+const opened = new Set<string>();
+export const openCard = (id: string): void => {
+  opened.add(id);
+};
+
+// Words typed or a post under way keep a card open, or a redraw would take them away.
+const isOpen = (id: string): boolean =>
+  opened.has(id) || (typed.get(id) ?? "") !== "" || posting.has(id) || sendErrors.has(id);
 
 export const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -115,12 +152,14 @@ export const el = <K extends keyof HTMLElementTagNameMap>(
   return node;
 };
 
-// A button whose post is out says what it is doing, with the spinner the .btn[aria-busy] rule
+// A button whose post is out says what it is doing, with the spinner the .button[aria-busy] rule
 // draws, and takes no second press; a null label puts its own label back.
 export const markBusy = (button: HTMLButtonElement, label: string | null): void => {
-  button.dataset.idle ??= button.textContent ?? "";
+  // an icon before the words stays
+  const words = button.lastChild ?? button;
+  button.dataset.idle ??= words.textContent ?? "";
   button.disabled = label !== null;
-  button.textContent = label ?? button.dataset.idle;
+  words.textContent = label ?? button.dataset.idle;
   if (label === null) button.removeAttribute("aria-busy");
   else button.setAttribute("aria-busy", "true");
 };
@@ -144,15 +183,6 @@ export const sendPost = async (url: string, body: unknown): Promise<string | nul
   } catch {
     return "the yok server did not answer; press Send again";
   }
-};
-
-export const timeAgo = (at: string, now: Date): string => {
-  const minutes = Math.floor((now.getTime() - new Date(at).getTime()) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
 };
 
 const isHttps = (value: string | null): boolean => /^https:\/\//i.test(value ?? "");
@@ -180,17 +210,18 @@ export const parseRenderedHtml = (html: string): DocumentFragment => {
   return template.content;
 };
 
-// "You" only for the viewer's own words: an entry with no user id comes from an ungated server or
-// a draft.
+// "You" only where nobody signs in: such an entry has no user id.
 export const authorOf = (entry: Pick<Entry, "by" | "userId">, readers: Readers): string => {
   if (entry.by === "agent") return "Agent";
-  if (entry.userId === undefined || entry.userId === readers.you) return "You";
-  return readers.people[entry.userId] ?? "A teammate";
+  if (entry.userId === undefined) return "You";
+  const name = readers.people[entry.userId];
+  if (name !== undefined) return firstName(name);
+  return entry.userId === readers.you ? "You" : "A teammate";
 };
 
 // A team comment reaches no agent, so it has no delivery status.
 const yokStatus = (c: ShownComment, waiting: string | null): CardThread["status"] => {
-  if (c.audience === "team") return { key: "team", label: "For the team" };
+  if (c.audience === "team") return { key: "team", label: "" };
   if (c.status === "sent" && waiting !== null) {
     return { key: "waiting", label: `Waiting: ${waiting}` };
   }
@@ -285,13 +316,6 @@ export const fromHostComment = (c: HostComment, base: string): CardThread => ({
 const resolvedWords = (thread: CardThread): string =>
   thread.audience === "agent" ? `Resolved · ${thread.status.label}` : "Resolved";
 
-export const describeThread = (thread: CardThread): string => {
-  if (thread.resolved) return resolvedWords(thread);
-  const replies = thread.messages.length - 1;
-  const count = replies < 1 ? "No replies" : `${replies} ${replies === 1 ? "reply" : "replies"}`;
-  return `${count} · ${thread.status.label}`;
-};
-
 // A tab counts what still needs an eye: unresolved threads outside folded sections.
 export const countOpen = (sections: readonly PanelSection[]): number =>
   sections
@@ -299,40 +323,87 @@ export const countOpen = (sections: readonly PanelSection[]): number =>
     .flatMap((section) => section.threads)
     .filter((thread) => !thread.resolved).length;
 
-const drawByline = (m: CardMessage): HTMLElement => {
-  const avatar = el(
-    "span",
-    m.agent ? "avatar agent" : "avatar",
-    (m.author[0] ?? "?").toUpperCase(),
+// What stands at the right end of a card's first line. A file comment reads Sent once the agent has
+// it, whatever it answered; an answered question shows its answer and needs no word.
+export const describeHead = (thread: CardThread): Readonly<{ key: string; label: string }> => {
+  if (thread.resolved) return { key: "resolved", label: resolvedWords(thread) };
+  const { key } = thread.status;
+  if (key !== "delivered" && key !== "answered") return thread.status;
+  // an answer under a question says enough
+  if ((thread.quote ?? null) !== null) return { key: "had", label: "Sent" };
+  return key === "answered" ? { key, label: "" } : thread.status;
+};
+
+const isOnGitHub = ({ status }: Pick<CardThread, "status">): boolean =>
+  status.key === ON_GITHUB.key;
+
+const describeTime = (
+  at: string | null,
+  about: Pick<CardThread, "status">,
+): readonly HTMLElement[] => {
+  if (at === null) return [];
+  const format = isOnGitHub(about) ? formatDay : formatStart;
+  const when = el("span", "when", format(new Date(at), new Date()));
+  when.title = new Date(at).toLocaleString();
+  return [when];
+};
+
+// "1 · Asha · 10:01 · redeem.ts:18", with the dots drawn by CSS.
+const drawByline = (m: CardMessage, about: Pick<CardThread, "status" | "place" | "number">) => {
+  const number = about.number ?? null;
+  const parts = [
+    ...(number === null ? [] : [el("span", "card-number", String(number))]),
+    el("span", "who", m.author),
+    ...(isOnGitHub(about) ? [el("span", "", "on GitHub")] : []),
+    ...(about.status.key === "draft" ? [el("span", "when", "writing")] : describeTime(m.at, about)),
+    ...(about.place === "" ? [] : [el("span", "card-place", about.place)]),
+  ];
+  return el("span", "byline", ...parts);
+};
+
+// The card's first line, which opens and closes the card.
+const drawHead = (thread: CardThread): HTMLButtonElement => {
+  const [first] = thread.messages;
+  const { key, label } = describeHead(thread);
+  const status = el("span", `status s-${key}`, key === "had" ? statusMark("done", label) : label);
+  const head = el(
+    "button",
+    "card-head",
+    ...(first === undefined ? [] : [drawByline(first, thread)]),
+    ...(label === "" ? [] : [status]),
   );
-  const when =
-    m.at === null
-      ? []
-      : [
-          Object.assign(el("span", "when", timeAgo(m.at, new Date())), {
-            title: new Date(m.at).toLocaleString(),
-          }),
-        ];
-  return el("span", "byline", avatar, el("span", "who", m.author), ...when);
+  head.type = "button";
+  return head;
 };
 
 const drawBody = (m: CardMessage): HTMLElement =>
   m.html === null ? el("div", "md words-full", m.text) : el("div", "md", parseRenderedHtml(m.html));
 
-const drawMessage = (m: CardMessage): HTMLElement =>
-  el("div", `msg ${m.agent ? "agent" : "user"}`, drawByline(m), drawBody(m));
+const drawReply = (m: CardMessage, thread: CardThread): HTMLElement =>
+  el(
+    "div",
+    `msg ${m.agent ? "agent" : "user"}`,
+    el("span", "byline", el("span", "who", m.author), ...describeTime(m.at, thread)),
+    drawBody(m),
+  );
+
+const submitButton = (...children: readonly (Node | string)[]): HTMLButtonElement => {
+  const button = el("button", "button btn", ...children);
+  button.type = "submit";
+  return button;
+};
 
 const drawReplyBox = (
   thread: CardThread,
   reply: CardReply,
   actions: CardActions,
 ): HTMLFormElement => {
-  const input = el("input");
+  const { ask } = reply;
+  const input = ask === undefined ? el("input") : Object.assign(el("textarea"), { rows: 2 });
   input.id = `reply-${thread.id}`;
   input.placeholder = reply.placeholder;
   input.setAttribute("aria-label", `Reply to ${thread.id}`);
   input.value = typed.get(thread.id) ?? "";
-  input.disabled = reply.refusal !== null || posting.has(thread.id);
   input.title = reply.refusal ?? "";
   input.onfocus = () => {
     focusedReply = thread.id;
@@ -341,10 +412,22 @@ const drawReplyBox = (
     if (focusedReply === thread.id) focusedReply = null;
   };
   if (focusedReply === thread.id) requestAnimationFrame(() => input.focus());
-  const send = el("button", "btn", "Send");
-  send.type = "submit";
-  send.disabled = input.disabled;
-  if (posting.has(thread.id)) markBusy(send, "Sending…");
+  const send =
+    ask === undefined
+      ? submitButton("Send")
+      : submitButton(lineIcon("comment"), "Comment on GitHub");
+  const askAgent = submitButton(lineIcon("terminal"), "Ask agent");
+  askAgent.title = ask?.refusal ?? "";
+  // shuts the box while a post is out; the button that sent it says so
+  const showPosting = (): void => {
+    const out = posting.get(thread.id);
+    markBusy(send, out === "reply" ? "Sending…" : null);
+    markBusy(askAgent, out === "ask" ? "Asking…" : null);
+    input.disabled = reply.refusal !== null || out !== undefined;
+    send.disabled = input.disabled;
+    askAgent.disabled = input.disabled || (ask?.refusal ?? null) !== null;
+  };
+  showPosting();
   const error = errorLine();
   error.textContent = sendErrors.get(thread.id) ?? "";
   // an edited reply is not the one the host refused, so its error goes
@@ -353,20 +436,32 @@ const drawReplyBox = (
     sendErrors.delete(thread.id);
     error.textContent = "";
   };
-  const form = el("form", "reply-box", el("div", "reply-line", input, send), error);
+  const why = (ask?.refusal ?? null) === null ? [] : [el("span", "hint", ask?.refusal ?? "")];
+  const line =
+    ask === undefined
+      ? [el("div", "reply-line", input, send)]
+      : [input, el("div", "reply-ways", send, askAgent, ...why)];
+  const form = el("form", "reply-box", ...line, error);
+  // Enter alone makes a new line in the bigger box
+  input.onkeydown = (event) => {
+    if (ask === undefined || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    form.requestSubmit(send);
+  };
   form.onsubmit = async (event) => {
     event.preventDefault();
     const text = input.value.trim();
     if (text === "" || posting.has(thread.id)) return;
-    posting.add(thread.id);
+    const isAsked = ask !== undefined && event.submitter === askAgent;
+    posting.set(thread.id, isAsked ? "ask" : "reply");
     sendErrors.delete(thread.id);
-    input.disabled = true;
-    markBusy(send, "Sending…");
-    const failed = await sendPost(reply.url, { [reply.field]: text });
+    showPosting();
+    const failed = isAsked
+      ? await ask.post(text)
+      : await sendPost(reply.url, { [reply.field]: text });
     posting.delete(thread.id);
     if (failed !== null) {
-      input.disabled = false;
-      markBusy(send, null);
+      showPosting();
       sendErrors.set(thread.id, failed);
       error.textContent = failed;
       // a redraw during the post left this box off the page; draw the card again to show why
@@ -378,8 +473,7 @@ const drawReplyBox = (
     await actions.changed();
     if (!form.isConnected) return;
     input.value = "";
-    input.disabled = false;
-    markBusy(send, null);
+    showPosting();
   };
   return form;
 };
@@ -390,7 +484,7 @@ const drawResolve = (
   actions: CardActions,
   error: HTMLElement,
 ): HTMLButtonElement => {
-  const button = el("button", "btn", thread.resolved ? "Unresolve" : "Resolve");
+  const button = el("button", "button btn", thread.resolved ? "Unresolve" : "Resolve");
   button.type = "button";
   button.onclick = async () => {
     markBusy(button, thread.resolved ? "Unresolving…" : "Resolving…");
@@ -407,49 +501,63 @@ const drawResolve = (
 };
 
 const drawGo = (thread: CardThread, actions: CardActions): HTMLButtonElement => {
-  const button = el("button", "btn go", thread.goLabel);
+  const button = el("button", "button btn go", thread.goLabel);
   button.type = "button";
   button.onclick = () => actions.go(thread);
   return button;
 };
 
-// A compact entry reads its reply count and offers Go; an inline card offers Resolve when it can.
 const drawFoot = (thread: CardThread, mode: Mode, actions: CardActions): HTMLElement => {
   const error = errorLine();
-  const key = thread.resolved ? "resolved" : thread.status.key;
-  if (mode === "compact") {
-    const words = describeThread(thread);
-    return el(
-      "div",
-      "card-foot",
-      el("span", `status s-${key}`, words),
-      drawGo(thread, actions),
-      error,
-    );
-  }
-  const words = thread.resolved ? resolvedWords(thread) : thread.status.label;
+  const isOnPlace = thread.place !== "" || (thread.quote ?? null) !== null;
+  const go = mode === "panel" && isOnPlace ? [drawGo(thread, actions)] : [];
   const resolve =
     thread.resolveUrl === null ? [] : [drawResolve(thread, thread.resolveUrl, actions, error)];
-  return el("div", "card-foot", el("span", `status s-${key}`, words), ...resolve, error);
+  return el("div", "card-foot", ...resolve, ...go, error);
 };
 
-// A resolved thread folds to its first message: no replies and no reply box.
+// A resolved thread folds to its first message: no replies and no reply box. On the code the reply
+// box stands open, since a line is where a person answers; anywhere else it opens with the card.
 export const drawCard = (thread: CardThread, mode: Mode, actions: CardActions): HTMLElement => {
   const shown = thread.resolved ? thread.messages.slice(0, 1) : thread.messages;
   const [first, ...replies] = shown;
+  const head = drawHead(thread);
+  const more = el("div", "card-more");
+  const box = (): readonly HTMLElement[] =>
+    thread.resolved || thread.reply === null ? [] : [drawReplyBox(thread, thread.reply, actions)];
+  const isOnCode = thread.reply?.ask !== undefined;
   const card = el(
     "div",
     `card thread ${thread.audience} ${mode}`,
-    el("div", "card-head", thread.place),
+    head,
     ...(thread.chip === null ? [] : [el("span", "chip", thread.chip)]),
-    ...(mode === "inline" && thread.snippet !== null ? [el("pre", "snippet", thread.snippet)] : []),
-    ...(first === undefined ? [] : [drawMessage(first)]),
-    ...(replies.length === 0 ? [] : [el("div", "replies", ...replies.map(drawMessage))]),
-    ...(mode === "inline" && !thread.resolved && thread.reply !== null
-      ? [drawReplyBox(thread, thread.reply, actions)]
-      : []),
-    drawFoot(thread, mode, actions),
+    ...(thread.snippet === null ? [] : [el("pre", "snippet", thread.snippet)]),
+    ...(thread.quote == null ? [] : [el("blockquote", "quote", `“${thread.quote}”`)]),
+    ...(first === undefined ? [] : [el("div", "msg user", drawBody(first))]),
+    ...(replies.length === 0
+      ? []
+      : [el("div", "replies", ...replies.map((reply) => drawReply(reply, thread)))]),
+    ...(isOnCode ? box() : []),
+    more,
   );
+  const showMore = (): void => {
+    const open = isOpen(thread.id);
+    head.setAttribute("aria-expanded", String(open));
+    more.hidden = !open;
+    more.replaceChildren(
+      ...(open ? [...(isOnCode ? [] : box()), drawFoot(thread, mode, actions)] : []),
+    );
+  };
+  card.addEventListener("click", (event) => {
+    const { target } = event;
+    if (!(target instanceof Element)) return;
+    // a press on a control, or the end of a selection of the card's words, is no press on the card
+    if (target.closest("a, form, summary, button:not(.card-head)") !== null) return;
+    if (getSelection()?.isCollapsed === false) return;
+    if (!opened.delete(thread.id)) opened.add(thread.id);
+    showMore();
+  });
+  showMore();
   card.classList.toggle("resolved", thread.resolved);
   card.dataset.cid = thread.id;
   return card;
@@ -467,6 +575,7 @@ const drawTab = (view: PanelView, tab: Audience, label: string): HTMLButtonEleme
   const button = el("button", "", `${label} `, el("span", "count", String(count)));
   button.type = "button";
   button.dataset.tab = tab;
+  button.title = view.tips[tab];
   button.setAttribute("role", "tab");
   button.setAttribute("aria-selected", String(view.tab === tab));
   button.onclick = () => view.pick(tab);
@@ -475,7 +584,7 @@ const drawTab = (view: PanelView, tab: Audience, label: string): HTMLButtonEleme
 
 const drawSection = (view: PanelView, section: PanelSection): readonly HTMLElement[] => {
   const cards = section.threads.map((thread) => {
-    const card = drawCard(thread, section.mode, view.actions);
+    const card = view.draw(thread) ?? drawCard(thread, "panel", view.actions);
     card.classList.toggle("focus", thread.id === view.focused);
     return card;
   });
@@ -494,7 +603,7 @@ const drawSection = (view: PanelView, section: PanelSection): readonly HTMLEleme
   return [details];
 };
 
-// The side panel of every tab: Agent and Team, a note on where the tab's comments go, then cards.
+// The side panel: Agent and Team, the agent's line, a hint, then cards.
 export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   const tabs = el(
     "div",
@@ -504,12 +613,20 @@ export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   );
   tabs.setAttribute("role", "tablist");
   const sections = view.sections[view.tab].filter((section) => section.threads.length > 0);
-  const top = view.top[view.tab];
+  const after = view.after[view.tab];
+  const focused = document.activeElement;
+  const headOf = focused?.matches(".card-head") ? focused.closest<HTMLElement>(".card") : null;
   const empty =
-    sections.length === 0 && top.length === 0 ? [el("p", "empty", view.empty[view.tab])] : [];
+    sections.length === 0 && after.length === 0 ? [el("p", "empty", view.empty[view.tab])] : [];
   target.replaceChildren(
     tabs,
-    el("p", "tab-note", view.notes[view.tab]),
-    el("div", "threads-body", ...top, ...empty, ...sections.flatMap((s) => drawSection(view, s))),
+    ...(view.line === null ? [] : [view.line]),
+    ...(view.hint === null ? [] : [el("p", "tab-note", view.hint)]),
+    el("div", "threads-body", ...empty, ...sections.flatMap((s) => drawSection(view, s)), ...after),
   );
+  if (headOf === null) return;
+  [...target.querySelectorAll<HTMLElement>(".card")]
+    .find((card) => card.dataset.cid === headOf.dataset.cid)
+    ?.querySelector<HTMLElement>(".card-head")
+    ?.focus({ preventScroll: true });
 };

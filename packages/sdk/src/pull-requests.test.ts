@@ -1063,13 +1063,33 @@ describe("GitHub checks and merge", () => {
     expect(checks).toEqual({
       ok: true,
       value: [
-        { name: "CI / test", state: "passed", url: "https://github.com/o/r/actions/runs/1/job/2" },
-        { name: "CI / lint", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/3" },
-        { name: "CI / e2e", state: "pending", url: "https://github.com/o/r/actions/runs/1/job/2" },
-        { name: "CI / docs", state: "skipped", url: "https://github.com/o/r/actions/runs/1/job/2" },
-        { name: "neutral", state: "skipped", url: null },
-        { name: "ci/circle", state: "pending", url: "https://circleci.com/x" },
-        { name: "deploy", state: "failed", url: null },
+        {
+          name: "CI / test",
+          state: "passed",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+          tookMs: null,
+        },
+        {
+          name: "CI / lint",
+          state: "failed",
+          url: "https://github.com/o/r/actions/runs/1/job/3",
+          tookMs: null,
+        },
+        {
+          name: "CI / e2e",
+          state: "pending",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+          tookMs: null,
+        },
+        {
+          name: "CI / docs",
+          state: "skipped",
+          url: "https://github.com/o/r/actions/runs/1/job/2",
+          tookMs: null,
+        },
+        { name: "neutral", state: "skipped", url: null, tookMs: null },
+        { name: "ci/circle", state: "pending", url: "https://circleci.com/x", tookMs: null },
+        { name: "deploy", state: "failed", url: null, tookMs: null },
       ],
     });
   });
@@ -1106,17 +1126,21 @@ describe("GitHub checks and merge", () => {
     expect(checks).toEqual({
       ok: true,
       value: [
-        { name: "CI / test", state: "passed", url: null },
-        { name: "ci/x", state: "passed", url: null },
+        { name: "CI / test", state: "passed", url: null, tookMs: null },
+        { name: "ci/x", state: "passed", url: null, tookMs: null },
       ],
     });
   });
 
-  test("checks keeps only the newest run of each check, so a re-run job counts as its last result", async () => {
+  test("checks keeps only the newest run of each check, so a re-run job counts as its last result, with how long it took", async () => {
     const { host } = await openGh([
       run({ conclusion: "FAILURE", startedAt: "2026-12-01T10:00:00Z" }),
       run({ workflowName: "Nightly", conclusion: "FAILURE", startedAt: "2026-12-01T09:00:00Z" }),
-      run({ startedAt: "2026-12-01T11:00:00Z", detailsUrl: "https://github.com/o/r/runs/9" }),
+      run({
+        startedAt: "2026-12-01T11:00:00Z",
+        completedAt: "2026-12-01T11:02:10Z",
+        detailsUrl: "https://github.com/o/r/runs/9",
+      }),
       run({ conclusion: "CANCELLED", startedAt: "2026-12-01T08:00:00Z" }),
     ]);
 
@@ -1125,11 +1149,17 @@ describe("GitHub checks and merge", () => {
     expect(checks).toEqual({
       ok: true,
       value: [
-        { name: "CI / test", state: "passed", url: "https://github.com/o/r/runs/9" },
+        {
+          name: "CI / test",
+          state: "passed",
+          url: "https://github.com/o/r/runs/9",
+          tookMs: 130_000,
+        },
         {
           name: "Nightly / test",
           state: "failed",
           url: "https://github.com/o/r/actions/runs/1/job/2",
+          tookMs: null,
         },
       ],
     });

@@ -107,6 +107,8 @@ export const PRCheckSchema = z.strictObject({
   name: z.string(),
   state: z.enum(["pending", "passed", "failed", "skipped"]),
   url: z.string().nullable(),
+  // how long a finished check run took; a commit status has no such time
+  tookMs: z.number().nonnegative().nullable(),
 });
 export type PRCheck = z.infer<typeof PRCheckSchema>;
 
@@ -354,6 +356,7 @@ const GhRollupSchema = z.looseObject({
         conclusion: z.string().nullish(),
         detailsUrl: z.string().nullish(),
         startedAt: z.string().nullish(),
+        completedAt: z.string().nullish(),
       }),
       z.looseObject({
         __typename: z.literal("StatusContext"),
@@ -402,13 +405,23 @@ const newestRuns = (items: readonly GhRollupItem[]): GhRollupItem[] => {
 const httpsOnly = (url: string | null | undefined): string | null =>
   url && /^https:\/\//i.test(url) ? url : null;
 
+// gh sends the year 1 for a time that has not come.
+const readTook = (
+  from: string | null | undefined,
+  to: string | null | undefined,
+): number | null => {
+  const took = Date.parse(to ?? "") - Date.parse(from ?? "");
+  return took >= 0 ? took : null;
+};
+
 const fromRollupItem = (item: GhRollupItem): PRCheck =>
   item.__typename === "StatusContext"
-    ? { name: item.context, state: checkState(item), url: httpsOnly(item.targetUrl) }
+    ? { name: item.context, state: checkState(item), url: httpsOnly(item.targetUrl), tookMs: null }
     : {
         name: item.workflowName ? `${item.workflowName} / ${item.name}` : item.name,
         state: checkState(item),
         url: httpsOnly(item.detailsUrl),
+        tookMs: item.status === "COMPLETED" ? readTook(item.startedAt, item.completedAt) : null,
       };
 
 // What GitHub's REST API answers for a comment it has just stored.

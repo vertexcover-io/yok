@@ -1,0 +1,359 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { type DoctorRow, summarize } from "@yok/core";
+import type { IAgentProvider, IPullRequests, IStorage, State, WorkflowRun } from "@yok/sdk";
+import { createGit, execWithTimeout, noopLogger, runDirOf } from "@yok/sdk";
+import {
+  type ISessionStore,
+  memorySessionStore,
+  memoryStorage,
+  type SessionRowsInput,
+} from "@yok/sdk/internal";
+import { websocket } from "hono/bun";
+import {
+  claudeOver,
+  EMPTY_BOX,
+  fakeHost,
+  fakePullRequests,
+  git,
+  type HeadlessCall,
+  seedRun,
+  seedState,
+} from "./fake-host.ts";
+import { type GitHubCalls, sessionSecret, signValue } from "./identity.ts";
+import { createRoot } from "./server.ts";
+import { page, tempDir } from "./test-browser.ts";
+
+// The whole server as startServer builds it, over fakes of everything outside it: the agent, its
+// tmux sessions, GitHub and the doctor. The browser journeys and the sections open their pages here.
+
+export type TestApp = Readonly<{
+  origin: string;
+  storage: IStorage;
+  sessions: ISessionStore;
+  // the tmux sessions that are up; a launch adds its own
+  alive: Set<string>;
+  stop: () => Promise<void>;
+  // signs the browser in as a yok user of a gated server
+  signIn: (userId: string) => Promise<void>;
+}>;
+
+type Given = Readonly<{
+  gated?: boolean;
+  gitHost?: IPullRequests;
+  // what a finished run's agent answers a question with
+  answer?: HeadlessCall;
+  // what an attached terminal shows
+  screen?: string;
+  // the doctor's checks before a start; one that fails refuses it
+  checks?: readonly DoctorRow[];
+  // what GitHub answers a check of a person's token
+  githubFetch?: GitHubCalls["githubFetch"];
+}>;
+
+// Answers every comment the question names, as the agent's headless call does.
+const answerAll =
+  (text: string): HeadlessCall =>
+  async ({ prompt }) => {
+    const ids = [...new Set(prompt.match(/\bc\d+\b/g) ?? [])];
+    const answers = ids.map((id) => ({ id, status: "answered", text }));
+    return { ok: true, sessionId: "s-question", output: JSON.stringify({ answers }) };
+  };
+
+export const startTestApp = async ({
+  gated = false,
+  gitHost = fakePullRequests([]),
+  answer = answerAll("Yes."),
+  screen = "",
+  checks = [],
+  githubFetch,
+}: Given = {}): Promise<TestApp> => {
+  const home = tempDir();
+  const storage = memoryStorage();
+  const sessions = memorySessionStore();
+  const alive = new Set<string>();
+  const fake = fakeHost(EMPTY_BOX, (name) => alive.has(name)).host;
+  const host = {
+    ...fake,
+    find: (name: string) => ({
+      ...fake.find(name),
+      attachCommand: () => ["sh", "-c", 'printf "%s" "$1"; exec sleep 600', "sh", screen],
+    }),
+  };
+  const provider: IAgentProvider = {
+    ...claudeOver(host, answer),
+    launch: async ({ continueSession, env }) => {
+      const terminalName = continueSession?.terminalName ?? `t-${env?.YOK_RUN_ID}`;
+      alive.add(terminalName);
+      return { ok: true, value: { terminalName, terminal: host.find(terminalName) } };
+    },
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 0,
+    fetch: () => new Response("starting", { status: 503 }),
+    websocket,
+  });
+  const domain = `localhost:${server.port}`;
+  const origin = `http://${domain}`;
+  const stopping = new AbortController();
+  const root = createRoot({
+    storage,
+    sessions,
+    providerFor: () => provider,
+    host,
+    log: noopLogger,
+    home,
+    publicOrigin: origin,
+    pid: process.pid,
+    version: "test",
+    startedAt: Date.now(),
+    stopping: stopping.signal,
+    git: createGit(),
+    gitHost: async () => ({ ok: true, value: gitHost }),
+    githubFetch,
+    gitExec: execWithTimeout(60_000, { GIT_TERMINAL_PROMPT: "0" }),
+    checkCheckout: async () => ({ env: { ok: true, value: {} }, report: summarize(checks) }),
+    port: Number(server.port),
+    domain,
+    gated,
+    now: () => new Date(),
+    openInEditor: () => ({ ok: true, value: null }),
+  });
+  server.reload({ fetch: root.fetch, websocket });
+  return {
+    origin,
+    storage,
+    sessions,
+    alive,
+    signIn: async (userId) => {
+      const session = { sub: userId, purpose: "session" as const, exp: Date.now() + 3_600_000 };
+      const value = signValue(await sessionSecret(home), session);
+      await page.context().addCookies([{ name: "yok_session", value, url: origin }]);
+    },
+    stop: async () => {
+      stopping.abort();
+      await server.stop(true);
+      await storage.close();
+    },
+  };
+};
+
+// A git checkout holding FILES, registered as project NAME.
+export const addTestProject = async (
+  app: TestApp,
+  name: string,
+  files: Readonly<Record<string, string>> = {},
+): Promise<string> => {
+  const path = join(tempDir(), name);
+  mkdirSync(path);
+  git(path, "init", "-q", "-b", "main");
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(path, file)), { recursive: true });
+    writeFileSync(join(path, file), text);
+  }
+  const project = { path, addedBy: { channel: "api" }, addedAt: "2026-01-01T00:00:00.000Z" };
+  const added = await app.storage.projects.add(name, project);
+  if (!added.ok) throw new Error(added.error);
+  return path;
+};
+
+type RunSeed = Readonly<{
+  name: string;
+  project: string;
+  cwd: string;
+  // whether its agent's session is up
+  live: boolean;
+  run?: Partial<WorkflowRun>;
+  state?: Partial<State>;
+  // under the run's folder, such as artifacts/plan.md
+  files?: Readonly<Record<string, string>>;
+}>;
+
+// A run the server started and its agent named, with its folder as orchestrate init leaves it.
+export const addTestRun = async (
+  app: TestApp,
+  { name, project, cwd, live, run = {}, state = {}, files = {} }: RunSeed,
+): Promise<WorkflowRun> => {
+  const id = run.id ?? `r-${name}`;
+  const stored: WorkflowRun = {
+    project,
+    workflow: "task",
+    workflowPath: join(cwd, "task.yaml"),
+    inputs: {},
+    cwd,
+    sessions: [{ agent: "claude", sessionId: `s-${name}` }],
+    name,
+    terminal: `t-${name}`,
+    config: null,
+    tiers: null,
+    createdAt: new Date().toISOString(),
+    ...run,
+    id,
+  };
+  const runDir = runDirOf(cwd, name);
+  mkdirSync(join(runDir, "artifacts"), { recursive: true });
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(runDir, file)), { recursive: true });
+    writeFileSync(join(runDir, file), text);
+  }
+  const named = { runId: id, runName: name, startedAt: stored.createdAt };
+  await seedRun(app.storage, stored, { ...seedState(runDir, {}), ...named, ...state });
+  if (live && stored.terminal !== null) app.alive.add(stored.terminal);
+  return stored;
+};
+
+const minutesAgo = (minutes: number, now: number): string =>
+  new Date(now - minutes * 60_000).toISOString();
+
+type Entry = SessionRowsInput["entries"][number];
+type SessionExtras = Readonly<{
+  sessionId?: string;
+  // Bash calls after the message at the index AFTER, each with what it printed
+  calls?: readonly Readonly<{ after: number; command: string; output: string; ok: boolean }>[];
+  subagents?: readonly SubagentSeed[];
+  // minutes ago of its first message, and between one and the next
+  began?: number;
+  every?: number;
+  // the clock those minutes count back from, and how long after its start the log ends
+  now?: number;
+  lasted?: number;
+}>;
+type SubagentSeed = Readonly<{
+  name: string;
+  model: string;
+  // how long it worked, how often it called a tool and the tokens it used
+  seconds: number;
+  calls: number;
+  tokens: number;
+}>;
+
+// A subagent's own part of the log: its first word, its tool calls, and the model call behind them.
+const subagentRows = (
+  sessionId: string,
+  { began, now }: Readonly<{ began: number; now: number }>,
+  seed: SubagentSeed,
+  index: number,
+) => {
+  const agentId = `${sessionId}-sub-${index}`;
+  const { model, seconds, calls, tokens } = seed;
+  const entries = Array.from(
+    { length: calls + 1 },
+    (_, at): Entry => ({
+      id: `${agentId}-${at}`,
+      lineUuid: `${agentId}-${at}`,
+      subIndex: 0,
+      agentId,
+      lineNumber: at + 1,
+      timestamp: minutesAgo(began - (seconds / 60) * (at / calls), now),
+      role: "agent",
+      model,
+      sourceSchemaVersion: 1,
+      ...(at === 0
+        ? { msgType: "message", content: { type: "text", value: `${seed.name}: starting.` } }
+        : {
+            msgType: "toolCall",
+            details: { callId: `${agentId}-${at}`, name: "Read", input: {} },
+          }),
+    }),
+  );
+  const used = { input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 };
+  return { entries, response: { id: `${agentId}-call`, agentId, model, tokens: used } };
+};
+
+// One session log of run r-RUN, an hour old, with its cost.
+export const addTestSession = async (
+  app: TestApp,
+  run: string,
+  costUsd: number,
+  messages: readonly (readonly ["user" | "agent" | "harness", string])[],
+  extras: SessionExtras = {},
+): Promise<void> => {
+  const { sessionId = `s-${run}`, calls = [], subagents = [], began = 60, every = 3 } = extras;
+  const { now = Date.now(), lasted = (messages.length - 1) * every } = extras;
+  const entries = messages.map(
+    ([role, value], index): Entry => ({
+      id: `${sessionId}-${index}`,
+      lineUuid: `${sessionId}-${index}`,
+      subIndex: 0,
+      agentId: "main",
+      lineNumber: index + 1,
+      timestamp: minutesAgo(began - index * every, now),
+      msgType: "message",
+      role,
+      model: role === "agent" ? "claude-opus-5-5" : null,
+      sourceSchemaVersion: 1,
+      content: { type: "text", value },
+    }),
+  );
+  const called = calls.map(
+    ({ after, command }, index): Entry => ({
+      id: `${sessionId}-call-${index}`,
+      lineUuid: `${sessionId}-call-${index}`,
+      subIndex: 0,
+      agentId: "main",
+      lineNumber: 0,
+      timestamp: minutesAgo(began - (after + 0.3 + index * 0.1) * every, now),
+      msgType: "toolCall",
+      role: "agent",
+      model: "claude-opus-5-5",
+      sourceSchemaVersion: 1,
+      details: { callId: `${sessionId}-tool-${index}`, name: "Bash", input: { command } },
+    }),
+  );
+  // counted for the log's end, and no row of its own
+  const last: Entry = {
+    id: `${sessionId}-last`,
+    lineUuid: `${sessionId}-last`,
+    subIndex: 0,
+    agentId: "main",
+    lineNumber: 0,
+    timestamp: minutesAgo(began - lasted, now),
+    msgType: "toolResult",
+    role: "harness",
+    sourceSchemaVersion: 1,
+    details: {},
+  };
+  const subs = subagents.map((seed, index) => subagentRows(sessionId, { began, now }, seed, index));
+  await app.sessions.linkLog({ id: sessionId, runId: `r-${run}`, agent: "claude" });
+  await app.sessions.save(
+    sessionId,
+    {
+      log: {
+        startedAt: minutesAgo(began, now),
+        lastMessageAt: minutesAgo(began - lasted, now),
+        cost: { totalUsd: costUsd, byModel: { "claude-opus-5-5": costUsd } },
+      },
+      entries: [
+        ...[...entries, ...called, last]
+          .toSorted((a, b) => (a.timestamp ?? "").localeCompare(b.timestamp ?? ""))
+          .map((entry, index) => ({ ...entry, lineNumber: index + 1 })),
+        ...subs.flatMap((sub) => sub.entries),
+      ],
+      raw: [],
+      toolCalls: calls.map(({ command }, index) => ({
+        toolId: `${sessionId}-tool-${index}`,
+        entryId: `${sessionId}-call-${index}`,
+        toolName: "Bash",
+        toolInput: { command },
+      })),
+      toolResults: calls.map(({ output, ok }, index) => ({
+        toolId: `${sessionId}-tool-${index}`,
+        entryId: `${sessionId}-call-${index}`,
+        result: output,
+        status: ok ? ("success" as const) : ("failure" as const),
+      })),
+      responses: [
+        { id: `${sessionId}-call`, agentId: "main", model: "claude-opus-5-5" },
+        ...subs.map((sub) => sub.response),
+      ],
+      subagents: subagents.map(({ name: description }, index) => ({
+        agentId: `${sessionId}-sub-${index}`,
+        description,
+        parentAgentId: "main",
+      })),
+    },
+    `cursor-${sessionId}`,
+  );
+};

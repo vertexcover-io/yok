@@ -23,6 +23,7 @@ import { type Context, Hono } from "hono";
 import * as z from "zod";
 import type { Vars } from "./api.ts";
 import { readStateOrNull } from "./delivery.ts";
+import { GITHUB_ONLY } from "./github-only.ts";
 import {
   findPullRequestRow,
   gitFolder,
@@ -30,6 +31,7 @@ import {
   logEvent,
   type ReadyRun,
   requireReadyRun,
+  runGit,
   type ViewerDeps,
 } from "./viewer.ts";
 
@@ -74,7 +76,6 @@ export type PullRequestView = Readonly<{
   unchangedQuestions: readonly string[];
 }>;
 
-const GITHUB_ONLY = "pull requests are shown for GitHub only";
 const PR_NUMBER = /\/pull\/(\d+)/;
 
 // A pull request with the artifacts row it was read from. commits is that row's metadata: the
@@ -151,14 +152,6 @@ const findPullRequest = async (
   return { ...stored, page, host };
 };
 
-const runGit = async (deps: PullRequestDeps, folder: string, args: readonly string[]) => {
-  const ran = await deps.gitExec("git", args, folder);
-  if (ran.code !== 0) {
-    throw new Error(`git ${args[0]} failed: ${ran.stderr.trim() || `exit ${ran.code}`}`);
-  }
-  return ran.stdout;
-};
-
 // git diff --numstat -z prints "ADDED\tDELETED\tPATH\0", or for a rename
 // "ADDED\tDELETED\t\0OLD\0NEW\0"; a binary file counts "-" for both.
 export const parseNumstat = (output: string): readonly PullRequestFile[] => {
@@ -188,10 +181,12 @@ const findMergeBase = async (
   folder: string,
   pr: PullRequest,
 ): Promise<string> => {
-  const base = (await runGit(deps, folder, ["merge-base", `origin/${pr.base}`, pr.head])).trim();
+  const base = (
+    await runGit(deps.gitExec, folder, ["merge-base", `origin/${pr.base}`, pr.head])
+  ).trim();
   if (base !== pr.head || pr.state !== "merged") return base;
   const range = `${pr.head}..origin/${pr.base}`;
-  const after = await runGit(deps, folder, [
+  const after = await runGit(deps.gitExec, folder, [
     "rev-list",
     "--first-parent",
     "--ancestry-path",
@@ -199,7 +194,7 @@ const findMergeBase = async (
   ]);
   const merge = after.trim().split("\n").at(-1);
   if (merge === undefined || merge === "") return base;
-  return (await runGit(deps, folder, ["merge-base", `${merge}^1`, pr.head])).trim();
+  return (await runGit(deps.gitExec, folder, ["merge-base", `${merge}^1`, pr.head])).trim();
 };
 
 // The tab diffs the commits its pull request's artifacts row holds, stored on first show. A new
@@ -531,8 +526,14 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       const pin = await pinPullRequest(deps, found, pr);
       const range = [pin.mergeBase, pin.head];
       const [patch, numstat] = await Promise.all([
-        runGit(deps, found.entry.folder, ["diff", "--no-color", "--no-ext-diff", "-M", ...range]),
-        runGit(deps, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
+        runGit(deps.gitExec, found.entry.folder, [
+          "diff",
+          "--no-color",
+          "--no-ext-diff",
+          "-M",
+          ...range,
+        ]),
+        runGit(deps.gitExec, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
       ]);
       const files = parseNumstat(numstat);
       const shown: PullRequestView = {
@@ -560,7 +561,7 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
       // and only the files the diff touches: the new path at the head, the old one at the base
       const range = [pin.mergeBase, pin.head];
       const files = parseNumstat(
-        await runGit(deps, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
+        await runGit(deps.gitExec, found.entry.folder, ["diff", "--numstat", "-z", "-M", ...range]),
       );
       const atCommit = (f: PullRequestFile) =>
         commit === pin.head ? f.path : (f.oldPath ?? f.path);

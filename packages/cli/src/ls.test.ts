@@ -9,7 +9,7 @@ const run = (id: string, project: string) => ({
   cwd: "/srv/repo",
   prompt: null,
   status: "completed" as const,
-  steps: { done: 3, total: 3 },
+  steps: { done: 3, total: 3, stoppedAt: null },
   current: null,
   agent: null,
   tier: null,

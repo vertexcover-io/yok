@@ -5,12 +5,11 @@ import {
   authorOf,
   type CardThread,
   countOpen,
-  describeThread,
+  describeHead,
   fromHostComment,
   fromHostThread,
   fromYokComment,
   type ShownComment,
-  timeAgo,
   type YokPlace,
 } from "./comment-card.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
@@ -126,20 +125,17 @@ describe("turning comments into card threads", () => {
       refusal: null,
     });
 
-    // O3: status from the delivery state, and the compact line
+    // O3: status from the delivery state
     const statusFor = (c: ShownComment, waiting: string | null): CardThread["status"] =>
       fromYokComment(c, place({ waiting })).status;
     expect(statusFor({ ...c1, status: "sent" }, "agent busy").label).toBe("Waiting: agent busy");
     expect(statusFor(c1, null).label).toBe("Answered");
-    expect(team.status.label).toBe("For the team");
-    expect(describeThread(team)).toBe("No replies · For the team");
-    expect(describeThread(asked)).toBe("1 reply · Answered");
-    expect(describeThread(ghThread)).toBe("Resolved");
+    expect(describeHead(ghThread).label).toBe("Resolved");
     const folded = { open: false, toggled: () => {} };
     expect(
       countOpen([
-        { label: null, threads: [asked, team, ghThread, ghReview], mode: "compact", fold: null },
-        { label: "Outdated", threads: [asked], mode: "inline", fold: folded },
+        { label: null, threads: [asked, team, ghThread, ghReview], fold: null },
+        { label: "Outdated", threads: [asked], fold: folded },
       ]),
     ).toBe(3);
 
@@ -152,25 +148,42 @@ describe("turning comments into card threads", () => {
     expect(ghReview.resolveUrl).toBeNull();
   });
 
-  test("a resolved agent question reads Resolved with its delivery status, so a later answer shows, while resolved team and GitHub threads read only Resolved", () => {
-    const resolvedAt = hoursBefore(0.5);
-    const asked = (status: ShownComment["status"]): string =>
-      describeThread(fromYokComment({ ...c1, status, resolvedAt }, place()));
-    expect([asked("delivered"), asked("answered")]).toEqual([
+  test.each([
+    [
+      "a file comment the agent has",
+      { status: "delivered" },
+      { place: "", quote: "one file" },
+      "Sent",
+    ],
+    ["an answered file comment", { status: "answered" }, { place: "", quote: "one file" }, "Sent"],
+    ["a file comment on its way", { status: "sent" }, {}, "Sending"],
+    ["a declined file comment", { status: "declined" }, {}, "Declined"],
+    [
+      "a question on the whole run the agent has",
+      { status: "delivered" },
+      { place: "" },
+      "With the agent",
+    ],
+    ["an answered question on the whole run", { status: "answered" }, { place: "" }, ""],
+    ["an answered question on a line of code", { status: "answered" }, {}, ""],
+    [
+      "a resolved question",
+      { status: "delivered", resolvedAt: hoursBefore(0.5) },
+      {},
       "Resolved · With the agent",
-      "Resolved · Answered",
-    ]);
-    expect(describeThread(fromYokComment({ ...c2, resolvedAt }, place()))).toBe("Resolved");
-    expect(describeThread(fromHostThread(resolvedThread, BASE, "src/a.ts:20", null))).toBe(
-      "Resolved",
-    );
+    ],
+  ] as const)("%s reads %j %j as %j at the end of its first line", (_label, given, at, words) => {
+    const quote = "quote" in at ? at.quote : null;
+    const thread = fromYokComment({ ...c1, ...given }, place("quote" in at ? { place: "" } : at));
+    expect(describeHead({ ...thread, quote }).label).toBe(words);
   });
 
-  test("SC9204: times read just now, minutes, hours and days ago", () => {
-    expect(timeAgo(hoursBefore(0), NOW)).toBe("just now");
-    expect(timeAgo(hoursBefore(0.5), NOW)).toBe("30m ago");
-    expect(timeAgo(hoursBefore(5), NOW)).toBe("5h ago");
-    expect(timeAgo(hoursBefore(50), NOW)).toBe("2d ago");
+  test("a team comment says nothing there, and a resolved one or a resolved GitHub thread says Resolved", () => {
+    const resolvedAt = hoursBefore(0.5);
+    expect(describeHead(fromYokComment(c2, place())).label).toBe("");
+    expect(describeHead(fromYokComment({ ...c2, resolvedAt }, place())).label).toBe("Resolved");
+    const github = fromHostThread(resolvedThread, BASE, "src/a.ts:20", null);
+    expect(describeHead(github).label).toBe("Resolved");
   });
 });
 
@@ -181,7 +194,13 @@ describe("a card drawn in a browser", () => {
   }, 30_000);
   afterAll(() => chrome.close());
 
-  type Drawn = Readonly<{ messages: number; replyBox: boolean; status: string; buttons: string[] }>;
+  type Drawn = Readonly<{
+    atRest: number;
+    messages: number;
+    replyBox: boolean;
+    status: string;
+    buttons: string[];
+  }>;
 
   // drawCard needs a DOM, so the built card bundle draws the thread in a page of its own; POST
   // answers every post the card makes.
@@ -207,10 +226,13 @@ describe("a card drawn in a browser", () => {
           changed: () => {},
           go: () => {},
         });
+        const atRest = card.querySelectorAll(".card-more *").length;
+        card.querySelector<HTMLElement>(".card-head")?.click();
         return {
+          atRest,
           messages: card.querySelectorAll(".msg").length,
           replyBox: card.querySelector(".reply-box") !== null,
-          status: card.querySelector(".card-foot .status")?.textContent ?? "",
+          status: card.querySelector(".card-head .status")?.textContent ?? "",
           buttons: [...card.querySelectorAll(".card-foot button")].map((b) => b.textContent ?? ""),
         };
       },
@@ -220,7 +242,7 @@ describe("a card drawn in a browser", () => {
     return drawn;
   };
 
-  test("SC9716: a yok thread with a resolved time becomes a resolved card with Unresolve, and one without stays open with Resolve", async () => {
+  test("SC9716: a yok thread with a resolved time becomes a resolved card with Unresolve, and one without offers Resolve, each once the card is opened", async () => {
     const resolved = fromYokComment({ ...c1, resolvedAt: hoursBefore(0.5) }, place());
     const open = fromYokComment(c2, place());
 
@@ -230,6 +252,7 @@ describe("a card drawn in a browser", () => {
     ]);
     expect([open.resolved, open.resolveUrl]).toEqual([false, "/runs/RUN/comments/c2/resolve"]);
     expect(await drawInline(resolved)).toEqual({
+      atRest: 0,
       messages: 1,
       replyBox: false,
       status: "Resolved · Answered",
@@ -252,6 +275,7 @@ describe("a card drawn in a browser", () => {
           document.body.replaceChildren(
             cards.drawCard(shown, "inline", { changed: draw, go: () => {} }),
           );
+        cards.openCard(shown.id);
         const box = () => ({
           input: document.querySelector<HTMLInputElement>(".reply-box input"),
           send: document.querySelector<HTMLButtonElement>(".reply-box button"),

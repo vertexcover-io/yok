@@ -525,7 +525,7 @@ describe("the compiled yok binary", () => {
       const box = (path: string) =>
         page
           .locator(".diffbox")
-          .filter({ has: page.locator(`[data-title] bdi:text-is("${path}")`) });
+          .filter({ has: page.locator(`.file-fold code:text-is("${path}")`) });
       const added = '[data-line][data-line-type="change-addition"]';
       const token = 'span[style*="--diffs-token"]';
       await box("src/app.ts").locator(added).first().waitFor();

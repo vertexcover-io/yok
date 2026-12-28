@@ -14,7 +14,6 @@ import { startServer } from "./server.ts";
 import {
   barShown,
   DESIGN,
-  ensureCommentMode,
   evaluate,
   ORCHESTRATE,
   openBrowser,
@@ -24,6 +23,7 @@ import {
   storeRun,
   tempDir,
   until,
+  waitFor,
 } from "./test-browser.ts";
 import { viewerRoutes } from "./viewer.ts";
 
@@ -182,9 +182,9 @@ const resetRun = async (storage: IStorage, run: WorkflowRun, runDir: string): Pr
     writeFileSync(join(runDir, "artifacts", name), text);
 };
 
-// The first card holding TEXT: a Markdown file's card in its text, else the panel's.
+// The first card in the panel holding TEXT.
 const cardWith = (text: string): string =>
-  `[...document.querySelectorAll('#docRoot .inline-threads .card, #threadsPanel .card')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
+  `[...document.querySelectorAll('#threadsPanel .card')].find((c) => c.textContent.includes(${JSON.stringify(text)}))`;
 
 describe("viewer in a browser", () => {
   let home: string;
@@ -232,6 +232,7 @@ describe("viewer in a browser", () => {
         providerFor: () => claudeOver(host),
         host,
         home: QUESTION_HOME,
+        gated: false,
         log: noopLogger,
         now: () => new Date(),
         storage,
@@ -255,43 +256,46 @@ describe("viewer in a browser", () => {
     await storage.close();
   });
 
-  test("SC33, SC14: Comment mode gates the selection bar, Add to batch holds comments listed by place until Send 2, and both reach the agent's status", async () => {
+  test("SC33, SC14: selecting words shows the selection bar with no switch to turn on, Add to batch holds comments listed by place until Send 2, where one can still be changed, and both reach the agent's status", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    await evaluate("localStorage.setItem('yok-viewer:comment-mode','off')");
-    await page.reload();
-    await until("!!document.querySelector('#docRoot')");
 
-    await selectText(false, "one file per run");
-    await Bun.sleep(600);
-    expect(await evaluate(barShown)).toBe(false);
-
-    await page.click("#modeBtn");
     await selectText(false, "one file per run");
     await until(barShown);
 
     await page.click("#selbar button[data-kind=comment]");
     await page.fill("#composerText", "Why only one file?");
     await page.click("#batchBtn");
-    await until("document.querySelector('.batch') !== null");
-    expect(await evaluate("document.querySelector('#docRoot mark.hl.is-draft') !== null")).toBe(
-      true,
-    );
-    expect(await evaluate("document.querySelector('.batch .group-label').textContent")).toContain(
-      "Not sent yet",
-    );
+    await page.locator("#threadsPanel .card.draft .status", { hasText: "Not sent" }).waitFor();
+    expect(await page.locator("#docRoot mark.hl.is-draft").count()).toBe(1);
 
     await selectText(false, "Start small");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
     await page.fill("#composerText", "How small?");
     await page.click("#batchBtn");
-    await until("document.querySelectorAll('.batch .card').length === 2");
+    await until("document.querySelectorAll('#threadsPanel .card.draft').length === 2");
+    // each card names its words and carries the number its words have in the file
+    const unsent = page.locator("#threadsPanel .card.draft");
+    expect(await page.locator("#threadsPanel [data-tab=agent] .count").textContent()).toBe("2");
+    expect(await unsent.locator(".quote").allTextContents()).toEqual([
+      "“Start small”",
+      "“one file per run”",
+    ]);
+    expect(await unsent.locator(".card-number").allTextContents()).toEqual(["1", "2"]);
     expect(
       await evaluate(
-        "[...document.querySelectorAll('.batch .card')].map((c) => c.textContent.includes('How small?'))",
+        "[...document.querySelectorAll('#docRoot mark[data-number]')].map((m) => [m.dataset.number, m.textContent])",
       ),
-    ).toEqual([true, false]);
+    ).toEqual([
+      ["1", "Start small"],
+      ["2", "one file per run"],
+    ]);
+    // an unsent comment can still be changed, and is not sent while it is empty
+    const words = unsent.nth(1).getByRole("textbox", { name: "Your unsent comment" });
+    await words.fill("");
+    expect(await page.locator("#sendBtn").isDisabled()).toBe(true);
+    await words.fill("Why just one file?");
     const before = await (await fetch(`${viewer.origin}/runs/r1/comments`)).json();
     expect(before.comments).toEqual([]);
 
@@ -299,17 +303,25 @@ describe("viewer in a browser", () => {
       "Send 2 to the agent",
     );
     await page.click("#sendBtn");
-    await until("document.querySelector('.batch') === null");
+    await until("document.querySelector('#threadsPanel .card.draft') === null");
     await until(
-      "[...document.querySelectorAll('#docRoot .inline-threads .card .status')].filter((s) => s.textContent === 'With the agent').length === 2",
+      "[...document.querySelectorAll('#threadsPanel .card .status')].filter((s) => s.textContent === 'Sent').length === 2",
       5000,
     );
+    expect((await storage.comments.list("r1")).map((c) => c.text).toSorted()).toEqual([
+      "How small?",
+      "Why just one file?",
+    ]);
+    // sent, a card still quotes its words
+    expect(await page.locator("#threadsPanel .card .quote").allTextContents()).toEqual([
+      "“Start small”",
+      "“one file per run”",
+    ]);
   }, 60000);
 
   test("the composer's To switch starts on Agent; Team changes the placeholder, the one send button and the border; ⌘↵ sends to the picked audience; and the delete kind is locked to Agent", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    await ensureCommentMode();
     const compose = async (kind: string, words: string): Promise<void> => {
       await selectText(false, words);
       await until(barShown);
@@ -448,7 +460,7 @@ describe("viewer in a browser", () => {
     );
     expect(await reply.exited).toBe(0);
     await until(
-      "document.querySelector('#docRoot .inline-threads .card[data-cid=c1]').textContent.includes('Simpler to review.') && document.querySelector('#docRoot .inline-threads .card[data-cid=c1] .status').textContent === 'Answered'",
+      "document.querySelector('#threadsPanel .card[data-cid=c1]').textContent.includes('Simpler to review.') && document.querySelector('#threadsPanel .card[data-cid=c1] .status').textContent === 'Sent'",
       3500,
     );
 
@@ -488,7 +500,7 @@ describe("viewer in a browser", () => {
     const text = `First paragraph.\n\nSecond with **bold** and \`code\`:\n\n- a\n- b\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\``;
     await storage.comments.reply("r1", comment?.id ?? "", { status: "answered", text });
     await page.goto(`${url}#artifacts/design.md`);
-    const reply = "#docRoot .inline-threads .card .msg.agent";
+    const reply = "#threadsPanel .card .msg.agent";
     await until(`!!document.querySelector(${JSON.stringify(`${reply} pre`)})`);
 
     // O12
@@ -502,22 +514,18 @@ describe("viewer in a browser", () => {
     expect(await reads("li")).toEqual(["a", "b"]);
     // O13
     expect(
-      await evaluate(
-        "document.querySelector('#docRoot .inline-threads .card .msg.user .md').innerText",
-      ),
+      await evaluate("document.querySelector('#threadsPanel .card .msg.user .md').innerText"),
     ).toBe("first line\nsecond line");
     // O14
     const pre = `document.querySelector(${JSON.stringify(`${reply} pre`)})`;
     expect(await evaluate(`${pre}.scrollWidth > ${pre}.clientWidth`)).toBe(true);
     expect(
       await evaluate(
-        "document.querySelector('#docRoot .inline-threads .card').offsetWidth <= document.querySelector('#docRoot .inline-threads').clientWidth",
+        "document.querySelector('#threadsPanel .card').offsetWidth <= document.querySelector('#threadsPanel').clientWidth",
       ),
     ).toBe(true);
   }, 30000);
 
-  const inlineCard = (cid: string): string =>
-    `document.querySelector('#docRoot .inline-threads .card[data-cid=${cid}]')`;
   const panelCard = (cid: string): string =>
     `document.querySelector('#threadsPanel .card[data-cid=${cid}]')`;
   const panelTab = (tab: string): string =>
@@ -561,104 +569,81 @@ describe("viewer in a browser", () => {
   };
   const START_SMALL = { quote: "Start small", before: "", after: " and grow." };
 
-  test("SC9710: on a Markdown artifact each thread is a full card under its text and a compact entry in its tab, and Go to text rings the inline card", async () => {
+  const card = (cid: string) => page.locator(`#threadsPanel .card[data-cid="${cid}"]`);
+  const countOn = (tab: string) => page.locator(`#threadsPanel [data-tab=${tab}] .count`);
+
+  test("SC9710: a Markdown artifact holds the numbered marks of its threads and no card, each tab lists its own cards, and a card at rest ends at its last message until it is pressed", async () => {
     await postAgentComment("Why one?", ONE_FILE);
     await storage.comments.reply("r1", "c1", { status: "answered", text: "**Yes** — see `x`" });
     await addTeammateComment("Too vague.", START_SMALL);
     await addTeammateComment("Reads well overall.");
     await page.setViewportSize({ width: 1440, height: 420 });
     await page.goto(`${url}#artifacts/design.md`);
-    await until(`!!${inlineCard("c1")} && !!${inlineCard("c2")} && !!${inlineCard("c3")}`);
+    await card("c1").waitFor();
 
     // O22
-    const cardsAfter = (words: string): Promise<unknown> =>
-      evaluate(
-        `[...[...document.querySelectorAll('#docRoot > p')].find((p) => p.textContent.includes(${JSON.stringify(words)})).nextElementSibling.querySelectorAll('.card')].map((c) => c.dataset.cid)`,
-      );
-    expect(await cardsAfter("one file per run")).toEqual(["c1"]);
-    expect(await cardsAfter("Start small")).toEqual(["c2"]);
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#docRoot > :first-child.inline-threads .card')].map((c) => c.dataset.cid)",
-      ),
-    ).toEqual(["c3"]);
-    for (const cid of ["c1", "c2", "c3"]) {
-      expect(
-        await evaluate(
-          `['.card-head', '.avatar', '.who', '.when'].every((s) => !!${inlineCard(cid)}.querySelector(s))`,
-        ),
-      ).toBe(true);
-    }
-    expect(await evaluate(`${inlineCard("c2")}.querySelector('.who').textContent`)).toBe("bo");
+    expect(await page.locator("#docRoot .card").count()).toBe(0);
+    const marks = page.locator("#docRoot mark[data-number]");
+    expect(await marks.evaluateAll((all) => all.map((m) => m.getAttribute("data-cid")))).toEqual([
+      "c2",
+      "c1",
+    ]);
 
-    // O23
-    expect(
-      await evaluate(`${inlineCard("c1")}.querySelector('.msg.agent strong').textContent`),
-    ).toBe("Yes");
-    expect(await evaluate(`${inlineCard("c1")}.querySelector('.msg.agent code').textContent`)).toBe(
-      "x",
-    );
-
-    // O24
-    expect(await evaluate(`${panelTab("agent")}.textContent`)).toBe("Agent 1");
-    expect(await evaluate(`${panelTab("team")}.textContent`)).toBe("Team 2");
-    expect(await evaluate(`${panelTab("agent")}.getAttribute('aria-selected')`)).toBe("true");
-    expect(await evaluate(`${panelCard("c1")}.classList.contains('compact')`)).toBe(true);
-    expect(await evaluate(`${panelCard("c1")}.querySelector('.go').textContent`)).toBe(
+    // O23, O24
+    expect(await countOn("agent").textContent()).toBe("1");
+    expect(await countOn("team").textContent()).toBe("2");
+    expect(await card("c1").locator(".msg.agent strong").textContent()).toBe("Yes");
+    expect(await card("c1").locator(".msg.agent code").textContent()).toBe("x");
+    expect(await card("c1").locator(".card-head .status").textContent()).toBe("Sent");
+    const head = card("c1").locator(".card-head");
+    expect(await head.getAttribute("aria-expanded")).toBe("false");
+    expect(await card("c1").locator(".reply-box").count()).toBe(0);
+    await head.click();
+    await card("c1").locator(".reply-box").waitFor();
+    expect(await head.getAttribute("aria-expanded")).toBe("true");
+    expect(await card("c1").locator(".card-foot button").allTextContents()).toEqual([
+      "Resolve",
       "Go to text",
-    );
-    expect(await evaluate("document.querySelector('#threadsPanel .tab-note').textContent")).toBe(
-      "Between you and the run's agent. Never posted to GitHub.",
-    );
+    ]);
+
     await page.click("#threadsPanel [data-tab=team]");
-    await until(`${panelTab("team")}.getAttribute('aria-selected') === 'true'`);
-    expect(await evaluate("document.querySelector('#threadsPanel .tab-note').textContent")).toBe(
-      "Your team on yok. Stays here; never posted to GitHub.",
-    );
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#threadsPanel .card.compact')].map((c) => c.dataset.cid).sort()",
-      ),
-    ).toEqual(["c2", "c3"]);
+    await card("c2").waitFor();
+    expect(await card("c2").locator(".who").textContent()).toBe("Bo");
     await addTeammateComment("Was this cut?", {
       quote: "words no longer here",
       before: "",
       after: "",
     });
-    await until(
-      "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
-    );
-    expect(await evaluate(`${panelCard("c4")}.classList.contains('inline')`)).toBe(true);
-    expect(await evaluate(`${panelCard("c4")}.querySelector('.card-head').textContent`)).toContain(
+    await page
+      .locator("#threadsPanel .group-label", { hasText: "Text no longer in the file" })
+      .waitFor();
+    expect(await card("c4").locator(".card-place").textContent()).toContain(
       "was “words no longer here”",
     );
-    expect(await evaluate(inlineCard("c4"))).toBeNull();
 
-    // O25
-    await evaluate(
-      "document.querySelector('#docPane').scrollTop = document.querySelector('#docPane').scrollHeight",
-    );
-    await page.click("#threadsPanel .card[data-cid=c2] .go");
-    await until(`${inlineCard("c2")}.classList.contains('focus')`);
+    // O25: Go to text brings the words on screen, and a press on a mark opens its card
+    const pane = page.locator("#docPane");
+    await pane.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+    await card("c2").locator(".card-head").click();
+    await card("c2").locator(".btn.go").click();
     await until(`(() => {
-      const card = ${inlineCard("c2")}.getBoundingClientRect();
+      const mark = document.querySelector('#docRoot mark[data-cid=c2]').getBoundingClientRect();
       const pane = document.querySelector('#docPane').getBoundingClientRect();
-      return card.top >= pane.top && card.bottom <= pane.bottom;
+      return mark.top >= pane.top && mark.bottom <= pane.bottom;
     })()`);
-    expect(await evaluate(`${panelTab("team")}.getAttribute('aria-selected')`)).toBe("true");
     await page.click("#docRoot mark[data-cid=c1]");
     await until(`${panelTab("agent")}.getAttribute('aria-selected') === 'true'`);
     expect(await evaluate(`${panelCard("c1")}.classList.contains('focus')`)).toBe(true);
+    await card("c1").locator(".reply-box").waitFor();
   }, 30000);
 
-  test("SC9709: cards placed in the document leave highlights on their words, keep card words out of a new comment's anchor, and refuse a selection in or across a card", async () => {
+  test("SC9709: threads leave highlights on their words, and the words around a new comment are the file's own", async () => {
     writeFileSync(
       join(runDir, "artifacts", "design.md"),
       [
         "# Design",
         "Alpha one opens.",
         "Bravo two holds the agent word.",
-        "Charlie three.",
         "Delta four holds the team word.",
         "Echo five closes.",
         "",
@@ -669,31 +654,20 @@ describe("viewer in a browser", () => {
       before: "Bravo two holds the ",
       after: ".",
     });
-    // tall enough that the fifth paragraph, below two cards, and its selection bar are on screen
-    await page.setViewportSize({ width: 1280, height: 1400 });
-    await page.goto(`${url}#artifacts/design.md`);
-    await until(`!!${inlineCard("c1")}`);
     await addTeammateComment("And this?", {
       quote: "team word",
       before: "Delta four holds the ",
       after: ".",
     });
-    await until(`!!${inlineCard("c2")}`);
-    const blockAfter = (words: string): Promise<unknown> =>
-      evaluate(
-        `[...document.querySelectorAll('#docRoot > p')].find((p) => p.textContent.includes(${JSON.stringify(words)})).nextElementSibling.querySelector('.card')?.dataset.cid`,
-      );
-    expect([await blockAfter("Bravo two"), await blockAfter("Delta four")]).toEqual(["c1", "c2"]);
+    await page.goto(`${url}#artifacts/design.md`);
+    await card("c1").waitFor();
 
     // O19
-    const marked = (cid: string): Promise<unknown> =>
-      evaluate(
-        `[...document.querySelectorAll('#docRoot mark[data-cid=${cid}]')].map((m) => m.textContent).join('')`,
-      );
-    expect([await marked("c1"), await marked("c2")]).toEqual(["agent word", "team word"]);
+    const marked = (cid: string) =>
+      page.locator(`#docRoot mark[data-cid=${cid}]`).allTextContents();
+    expect([await marked("c1"), await marked("c2")]).toEqual([["agent word"], ["team word"]]);
 
     // O20
-    await ensureCommentMode();
     await selectText(false, "Echo five");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
@@ -703,34 +677,9 @@ describe("viewer in a browser", () => {
     const stored = (await storage.comments.list("r1")).find((c) => c.text === "Close stronger.");
     const anchor = stored?.anchor !== undefined && "quote" in stored.anchor ? stored.anchor : null;
     expect(anchor?.quote).toBe("Echo five");
-    const docWords = await evaluate(`(() => {
-      const copy = document.querySelector('#docRoot').cloneNode(true);
-      for (const box of copy.querySelectorAll('.inline-threads')) box.remove();
-      return copy.textContent;
-    })()`);
+    const docWords = await page.locator("#docRoot").textContent();
     expect(docWords).toContain(`${anchor?.before}Echo five${anchor?.after}`);
     expect(anchor?.before).toContain("team word.");
-
-    // O21
-    const select = (js: string) =>
-      evaluate(`(() => {
-        const range = document.createRange();
-        ${js}
-        const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
-        return true;
-      })()`);
-    const textIn = (selector: string): string =>
-      `[...document.querySelectorAll(${JSON.stringify(selector)})].find((n) => n.firstChild?.nodeType === 3).firstChild`;
-    await select(`const t = ${textIn("#docRoot .inline-threads .card[data-cid=c1] .msg .md p")};
-      range.setStart(t, 0); range.setEnd(t, 3);`);
-    await Bun.sleep(600);
-    expect(await evaluate(barShown)).toBe(false);
-    await select(`const ps = [...document.querySelectorAll('#docRoot > p')];
-      const from = ps.find((p) => p.textContent.includes('Bravo two')).firstChild;
-      const to = ps.find((p) => p.textContent.includes('Charlie three')).firstChild;
-      range.setStart(from, 0); range.setEnd(to, 7);`);
-    await Bun.sleep(600);
-    expect(await evaluate(barShown)).toBe(false);
   }, 30000);
 
   test("SC9711: a reply on an agent card is stored and typed to the agent, a reply on a team card is only stored, and a half-typed reply survives a redraw with its box still focused", async () => {
@@ -741,35 +690,26 @@ describe("viewer in a browser", () => {
     await postAgentComment("Why one?", ONE_FILE);
     await addTeammateComment("Too vague.", START_SMALL);
     await page.goto(`${url}#artifacts/design.md`);
-    await until(`${inlineCard("c1")}?.querySelector('.status').textContent === 'With the agent'`);
+    await card("c1").locator(".status", { hasText: "Sent" }).waitFor();
 
     // O26
-    await evaluate(`(() => {
-      window.seen = [];
-      const record = () => {
-        const words = ${inlineCard("c1")}?.querySelector('.status')?.textContent;
-        if (words && words !== window.seen.at(-1)) window.seen.push(words);
-      };
-      new MutationObserver(record).observe(document.querySelector('#docRoot'), { childList: true, subtree: true, characterData: true });
-      return true;
-    })()`);
     const typedBefore = typed.length;
-    await page.fill("#docRoot .inline-threads .card[data-cid=c1] input", "And the tests?");
-    await page.press("#docRoot .inline-threads .card[data-cid=c1] input", "Enter");
-    await until("window.seen.at(-1) === 'With the agent' && window.seen.includes('Sending')");
-    expect(await evaluate("window.seen.slice(window.seen.indexOf('Sending'))")).toEqual([
-      "Sending",
-      "With the agent",
-    ]);
+    await card("c1").locator(".card-head").click();
+    await card("c1").getByRole("textbox").fill("And the tests?");
+    await card("c1").getByRole("textbox").press("Enter");
+    await card("c1").locator(".replies", { hasText: "And the tests?" }).waitFor();
+    await waitFor(() => typed.slice(typedBefore).some((call) => call.includes("And the tests?")));
+    await waitFor(() => typed.slice(typedBefore).includes("keys:Enter"));
     const [c1] = await storage.comments.list("r1");
     expect(c1?.thread.at(-1)).toMatchObject({ by: "user", text: "And the tests?" });
-    expect(typed.slice(typedBefore).some((call) => call.includes("And the tests?"))).toBe(true);
 
     // O27
     const typedBeforeTeam = typed.length;
-    await page.fill("#docRoot .inline-threads .card[data-cid=c2] input", "Agreed, cut it.");
-    await page.press("#docRoot .inline-threads .card[data-cid=c2] input", "Enter");
-    await until(`${inlineCard("c2")}.textContent.includes('Agreed, cut it.')`);
+    await page.click("#threadsPanel [data-tab=team]");
+    await card("c2").locator(".card-head").click();
+    await card("c2").getByRole("textbox").fill("Agreed, cut it.");
+    await card("c2").getByRole("textbox").press("Enter");
+    await card("c2").locator(".replies", { hasText: "Agreed, cut it." }).waitFor();
     const c2 = (await storage.comments.list("r1")).find((c) => c.id === "c2");
     expect(c2?.thread.at(-1)).toMatchObject({ by: "user", text: "Agreed, cut it." });
     await Bun.sleep(500);
@@ -778,68 +718,50 @@ describe("viewer in a browser", () => {
     expect(posts).toContain("/runs/r1/comments/c2/reply");
 
     // O28
-    await page.fill("#docRoot .inline-threads .card[data-cid=c1] input", "half typed");
-    await evaluate(`${inlineCard("c1")}.querySelector('input').dataset.old = 'yes', true`);
+    await page.click("#threadsPanel [data-tab=agent]");
+    const box = card("c1").getByRole("textbox");
+    await box.fill("half typed");
+    await box.evaluate((input) => input.setAttribute("data-old", "yes"));
     await storage.comments.reply("r1", "c1", { status: "answered", text: "Covered by SC1." });
-    await until(`${inlineCard("c1")}.textContent.includes('Covered by SC1.')`, 3500);
-    const input = `${inlineCard("c1")}.querySelector('input')`;
-    expect(await evaluate(`[${input}.dataset.old ?? null, ${input}.value]`)).toEqual([
-      null,
-      "half typed",
-    ]);
-    await until(`document.activeElement === ${input}`, 2000);
+    await card("c1").locator(".replies", { hasText: "Covered by SC1." }).waitFor();
+    expect(await box.getAttribute("data-old")).toBeNull();
+    expect(await box.inputValue()).toBe("half typed");
+    await until(`document.activeElement === ${panelCard("c1")}.querySelector('input')`, 2000);
     await page.keyboard.type(" too");
-    expect(await evaluate(`${input}.value`)).toBe("half typed too");
+    expect(await box.inputValue()).toBe("half typed too");
   }, 30000);
 
-  test("SC9720 O43: Resolve on team c2's inline card folds it and fades its Team entry, a reload keeps both, and Unresolve brings back its reply and reply box", async () => {
+  test("SC9720 O43: Resolve on team c2's card folds and fades it, a reload keeps both, and Unresolve brings back its reply", async () => {
     await postAgentComment("Why one?", ONE_FILE);
     await addTeammateComment("Too vague.", START_SMALL);
     await storage.comments.addUserReply("r1", "c2", "Agreed.", { runState: "running" });
     await page.goto(`${url}#artifacts/design.md`);
-    await until(`${inlineCard("c2")}?.querySelectorAll('.msg').length === 2`);
-    const card = `#docRoot .inline-threads .card[data-cid=c2]`;
-    const looks = () =>
-      evaluate(`(() => {
-        const card = ${inlineCard("c2")}; const entry = ${panelCard("c2")};
-        return {
-          messages: card.querySelectorAll('.msg').length,
-          replyBox: !!card.querySelector('.reply-box'),
-          status: card.querySelector('.card-foot .status').textContent,
-          button: card.querySelector('.card-foot button').textContent,
-          entry: [entry.classList.contains('resolved'), getComputedStyle(entry).opacity, entry.querySelector('.status').textContent],
-          highlight: document.querySelector('#docRoot mark[data-cid=c2]').classList.contains('is-done'),
-        };
-      })()`);
-    const folded = {
-      messages: 1,
-      replyBox: false,
-      status: "Resolved",
-      button: "Unresolve",
-      entry: [true, "0.6", "Resolved"],
-      highlight: true,
-    };
-
-    await page.click(`${card} .card-foot button`);
-    await until(`${inlineCard("c2")}?.classList.contains('resolved')`);
+    await card("c1").waitFor();
     await page.click("#threadsPanel [data-tab=team]");
+    const looks = async () => ({
+      messages: await card("c2").locator(".msg").count(),
+      opacity: await card("c2").evaluate((node) => getComputedStyle(node).opacity),
+      status: await card("c2").locator(".status").allTextContents(),
+      highlight: await evaluate(
+        "document.querySelector('#docRoot mark[data-cid=c2]').classList.contains('is-done')",
+      ),
+    });
+    const folded = { messages: 1, opacity: "0.6", status: ["Resolved"], highlight: true };
+
+    await card("c2").locator(".card-head").click();
+    await card("c2").getByRole("button", { name: "Resolve" }).click();
+    await until(`${panelCard("c2")}?.classList.contains('resolved')`);
     expect(await looks()).toEqual(folded);
 
     await page.reload();
-    await until(`${inlineCard("c2")}?.classList.contains('resolved')`);
+    await card("c1").waitFor();
     await page.click("#threadsPanel [data-tab=team]");
     expect(await looks()).toEqual(folded);
 
-    await page.click(`${card} .card-foot button`);
-    await until(`${inlineCard("c2")}?.classList.contains('resolved') === false`);
-    expect(await looks()).toEqual({
-      messages: 2,
-      replyBox: true,
-      status: "For the team",
-      button: "Resolve",
-      entry: [false, "1", "1 reply · For the team"],
-      highlight: false,
-    });
+    await card("c2").locator(".card-head").click();
+    await card("c2").getByRole("button", { name: "Unresolve" }).click();
+    await until(`${panelCard("c2")}?.classList.contains('resolved') === false`);
+    expect(await looks()).toEqual({ messages: 2, opacity: "1", status: [], highlight: false });
   }, 30000);
 
   test("SC9712: an HTML artifact keeps its thread in the panel as a full card, none in its page, and clicking the card pulses the highlight", async () => {
@@ -870,15 +792,13 @@ describe("viewer in a browser", () => {
     await until(`!!${panelCard("c1")}`);
 
     // O29
-    expect(await evaluate(`${frameDoc}.querySelectorAll('.inline-threads, .card').length`)).toBe(0);
-    expect(await evaluate("document.querySelectorAll('.inline-threads').length")).toBe(0);
-    expect(await evaluate(`${panelCard("c1")}.classList.contains('inline')`)).toBe(true);
-    expect(await evaluate(`!!${panelCard("c1")}.querySelector('form.reply-box input')`)).toBe(true);
+    expect(await evaluate(`${frameDoc}.querySelectorAll('.card').length`)).toBe(0);
     await page.click("#threadsPanel .card[data-cid=c1] .card-head");
     await until(`${frameDoc}.querySelector('mark[data-cid=c1]').classList.contains('pulse')`);
+    await until(`!!${panelCard("c1")}.querySelector('form.reply-box input')`);
   }, 30000);
 
-  test("SC9713: with the card bundle answering 500, the artifact's text draws, the Workflow tab opens, and the panel says the comments could not load", async () => {
+  test("SC9713: with the card bundle answering 500, the artifact's text draws, the Steps tab opens, and the panel says the comments could not load", async () => {
     await page.route("**/assets/comment-card.js", (route) =>
       route.fulfill({ status: 500, body: "broken" }),
     );
@@ -916,23 +836,23 @@ describe("viewer in a browser", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${url}#artifacts/design.md`);
     await until(docShown);
-    await untilWide(360);
+    await untilWide(317);
     const docBefore = Number(await evaluate(width(".doc-pane")));
 
     // O16
     await dragTo((await grip()).x - 200);
-    await untilWide(560);
+    await untilWide(517);
     expect(Number(await evaluate(width(".doc-pane")))).toBeCloseTo(docBefore - 200, 0);
     // O17
     await page.reload();
     await until(docShown);
-    await untilWide(560);
+    await untilWide(517);
     // O18
     await dblclickGrip();
-    await untilWide(360);
+    await untilWide(317);
     await page.reload();
     await until(docShown);
-    await untilWide(360);
+    await untilWide(317);
     // O19
     await dragTo(0);
     await untilWide(768);
@@ -947,7 +867,7 @@ describe("viewer in a browser", () => {
     // O20
     await dblclickGrip();
     await page.setViewportSize({ width: 1000, height: 800 });
-    await untilWide(320);
+    await untilWide(270);
     // O21
     await page.setViewportSize({ width: 800, height: 800 });
     await until("getComputedStyle(document.querySelector('#threadsGrip')).display === 'none'");
@@ -958,54 +878,32 @@ describe("viewer in a browser", () => {
     ).toBe(true);
   }, 30000);
 
-  const askMenuShown = "!document.querySelector('#askMenu').hidden";
   const wholeRunCard = (text: string): string =>
-    `[...document.querySelectorAll('#threadsPanel .card')].find((c) => c.querySelector('.card-head').textContent === 'Whole run' && c.textContent.includes(${JSON.stringify(text)}))`;
+    `[...document.querySelectorAll('#threadsPanel .card')].find((c) => c.querySelector('.card-place, .quote') === null && c.textContent.includes(${JSON.stringify(text)}))`;
 
-  test("SC9606: a person asks about the whole run from the top bar of any view and reads the agent's answer under Whole run", async () => {
+  test("SC9606: the ask box stands beside every tab, and a person asks about the whole run there and reads the agent's answer there", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
     for (const tab of ["#tabWorkflow", "#tabSessions", "#tabArtifacts"]) {
       await page.click(tab);
-      expect(await page.locator("#askBtn").isVisible()).toBe(true);
+      expect(await page.locator("#askText").isVisible()).toBe(true);
     }
 
-    await page.click("#askBtn");
-    await until(askMenuShown);
-    expect(await page.locator("#askAgentBtn").isEnabled()).toBe(true);
-    expect(await page.locator("#askGitHubBtn").isVisible()).toBe(false);
-    await page.keyboard.press("Escape");
-    await until(`!(${askMenuShown})`);
-    await page.click("#askBtn");
-    await until(askMenuShown);
-    await page.click("#docHost");
-    await until(`!(${askMenuShown})`);
-    await page.click("#askBtn");
-    await until(askMenuShown);
-
-    await page.click("#askAgentBtn");
-    await page.fill("#askFormText", "What did this run change?");
+    await page.fill("#askText", "What did this run change?");
     await page.keyboard.press("Control+Enter");
-    await until("document.querySelector('#askForm').hidden");
     await until(`!!${wholeRunCard("What did this run change?")}`);
+    await until("document.querySelector('#askText').value === ''");
     expect(
       await evaluate(
         "document.querySelector('#threadsPanel [data-tab=agent]').getAttribute('aria-selected')",
       ),
     ).toBe("true");
-    expect(
-      await evaluate(
-        "[...document.querySelectorAll('#threadsPanel .group-label')].map((l) => l.textContent)",
-      ),
-    ).toEqual(["Whole run"]);
-    const card = wholeRunCard("What did this run change?");
-    expect(await evaluate(`${card}.querySelector('.card-head').textContent`)).toBe("Whole run");
-    expect(await evaluate(`!!${card}.querySelector('.reply-box input')`)).toBe(true);
+    const asked = wholeRunCard("What did this run change?");
     expect(
       await evaluate("document.querySelector('#threadsPanel [data-tab=agent] .count').textContent"),
     ).toBe("1");
 
-    await until(`${card}.querySelector('.status').textContent === 'With the agent'`);
+    await until(`${asked}.querySelector('.status').textContent === 'With the agent'`);
     const message = typed.find((call) => call.includes("What did this run change?")) ?? "";
     expect(message).toContain("c1 · whole run\n  What did this run change?");
     expect(message).not.toContain("This is a question");
@@ -1035,7 +933,7 @@ describe("viewer in a browser", () => {
     );
     expect(await reply.exited).toBe(0);
     await until(
-      `${card}.textContent.includes('It added the PR tab.') && ${card}.querySelector('.status').textContent === 'Answered'`,
+      `${asked}.textContent.includes('It added the PR tab.') && ${asked}.querySelector('.status') === null`,
       3500,
     );
   }, 60000);
@@ -1050,7 +948,7 @@ describe("viewer in a browser", () => {
       "this run takes no agent comments while it is going: its interaction policy is off",
     ],
   ])(
-    "SC9607 %s: Ask agent in the top bar is disabled with the reason, and a whole-run reply box too",
+    "SC9607 %s: the ask box is off and gives the reason, and a whole-run reply box is off too",
     async (_label, reason) => {
       await storeRun(storage, { ...run, policies: UNATTENDED });
       await storage.comments.add(
@@ -1060,17 +958,12 @@ describe("viewer in a browser", () => {
       );
       await page.goto(url);
       await until(`!!${wholeRunCard("Asked before")}`);
-      await page.click("#askBtn");
-      await until(askMenuShown);
-      expect(await page.locator("#askAgentBtn").isDisabled()).toBe(true);
-      expect(await page.locator("#askWhy").textContent()).toBe(reason);
-      await page.locator("#askAgentBtn").click({ force: true });
-      expect(await page.locator("#askForm").isHidden()).toBe(true);
-      expect(
-        await evaluate(
-          `${wholeRunCard("Asked before")}.querySelector('.reply-box input').disabled`,
-        ),
-      ).toBe(true);
+      expect(await page.locator("#askText").isDisabled()).toBe(true);
+      expect(await page.locator("#askSend").isDisabled()).toBe(true);
+      expect(await page.locator("#askNote").textContent()).toBe(reason);
+      const asked = page.locator("#threadsPanel .card", { hasText: "Asked before" });
+      await asked.locator(".card-head").click();
+      expect(await asked.getByRole("textbox").isDisabled()).toBe(true);
     },
     30000,
   );
@@ -1080,18 +973,16 @@ describe("viewer in a browser", () => {
     await until(
       "document.querySelector('#htmlFrame')?.contentDocument?.getElementById('go')?.textContent === 'Continue'",
     );
-    await ensureCommentMode();
     await selectText(true, "Sign in");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
     await page.fill("#composerText", "Make the title bolder");
     await page.click("#batchBtn");
-    await until("document.querySelector('.batch') !== null");
+    await page.locator("#threadsPanel .card.draft").waitFor();
     await page.click("#sendBtn");
-    await until("document.querySelector('.batch') === null");
-    await until(
-      "[...document.querySelectorAll('#threadsPanel .card-head')].some((l) => l.textContent.includes('div.mk-card > h2.mk-title'))",
-    );
+    await page.locator("#threadsPanel .card:not(.draft)", { hasText: "Make the title" }).waitFor();
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ selector: "div.mk-card > h2.mk-title" });
   }, 30000);
 
   test("an HTML artifact loads a sibling module script and fetches a sibling file, and the fetched text takes a comment", async () => {
@@ -1099,15 +990,14 @@ describe("viewer in a browser", () => {
     const text = (id: string): string =>
       `document.querySelector('#htmlFrame')?.contentDocument?.getElementById('${id}')?.textContent`;
     await until(`${text("mod")} === 'module ran' && ${text("data")} === 'fetched'`);
-    await ensureCommentMode();
     await selectText(true, "fetched");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
     await page.fill("#composerText", "Say where this came from");
     await page.click("#sendNowBtn");
-    await until(
-      "[...document.querySelectorAll('#threadsPanel .card-head')].some((l) => l.textContent.includes('module.html · p:nth-of-type(2)'))",
-    );
+    await page.locator("#threadsPanel .card", { hasText: "Say where this came from" }).waitFor();
+    const [stored] = await storage.comments.list("r1");
+    expect(stored?.anchor).toMatchObject({ selector: "p:nth-of-type(2)" });
     expect(
       await evaluate(
         "[...document.querySelectorAll('#threadsPanel .group-label')].some((l) => l.textContent === 'Text no longer in the file')",
@@ -1175,6 +1065,8 @@ describe("viewer in a browser", () => {
     });
   }, 30000);
 
+  const openOutline = () => page.click("#fileList .file-btn[aria-current='true']");
+
   test("the outline lists the file's headings, jumps to one on click, and marks the section in view", async () => {
     await page.goto(`${url}#artifacts/outline.md`);
     await until("document.querySelectorAll('#outline button').length > 0");
@@ -1183,6 +1075,7 @@ describe("viewer in a browser", () => {
     ).toEqual(["Outline", "One", "Two", "Three", "Three detail"]);
 
     await page.setViewportSize({ width: 1000, height: 800 });
+    await openOutline();
     await page.click("#outline li:nth-child(4) button");
     await untilBelowHead("Three");
     expect(await evaluate("location.hash")).toBe("#artifacts/outline.md#three");
@@ -1204,6 +1097,7 @@ describe("viewer in a browser", () => {
 
       await until("document.querySelectorAll('#outline button').length > 0");
       await page.setViewportSize({ width: 1000, height: 800 });
+      await openOutline();
       await page.click("#outline li:nth-child(4) button");
       await untilBelowHead("Three");
       expect(await evaluate("location.hash")).toBe("#artifacts/notes/round%20%232.md#three");
@@ -1346,7 +1240,24 @@ describe("viewer in a browser", () => {
     expect(await evaluate(icon)).toBe(plain);
   }, 30000);
 
-  test("SC531: an unattended going run's page keeps Comment mode for team comments, with Delete and Replace off", async () => {
+  test("a run whose agent hit an error shows the agent's own words under its line, as text", async () => {
+    const blocker = {
+      reason: "agent-error" as const,
+      since: "2026-01-01T00:01:00.000Z",
+      details: { error: "crash", message: "exit 1: <b>no space</b> left" },
+    };
+    await putState({ ...seedState(runDir, {}), status: "blocked", blockers: [blocker] });
+    try {
+      await page.goto(url);
+      const line = page.locator(".agent-line");
+      await line.getByText("The agent hit an error and stopped").waitFor();
+      expect(await line.locator(".agent-error").textContent()).toBe(blocker.details.message);
+    } finally {
+      await storeRun(storage, run);
+    }
+  }, 30000);
+
+  test("SC531: an unattended going run's page still takes team comments on selected words, with Delete and Replace off", async () => {
     const policies = {
       values: { interaction: false, learning: true },
       sources: { interaction: "cli" as const },
@@ -1355,8 +1266,7 @@ describe("viewer in a browser", () => {
     try {
       await page.goto(`${url}#artifacts/design.md`);
       await until("!!document.querySelector('#docRoot')");
-      expect(await evaluate("document.querySelector('#modeBtn').hidden")).toBe(false);
-      await ensureCommentMode();
+      await until("document.querySelector('#askText').disabled");
       await selectText(false, "Start small");
       await until(barShown);
       expect(
@@ -1377,10 +1287,9 @@ describe("viewer in a browser", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${url}#artifacts/design.md`);
     await until("document.querySelector('#docPath').textContent === 'artifacts/design.md'");
-    await ensureCommentMode();
     await evaluate(`(() => {
       window.sawBatch = false;
-      new MutationObserver(() => { if (document.querySelector('.batch')) window.sawBatch = true; })
+      new MutationObserver(() => { if (document.querySelector('.card.draft')) window.sawBatch = true; })
         .observe(document.body, { childList: true, subtree: true });
       return true;
     })()`);
@@ -1398,7 +1307,7 @@ describe("viewer in a browser", () => {
     await page.keyboard.press("Control+Enter");
 
     for (const text of ["Say how small.", "Cut the second sentence."])
-      await until(`${cardWith(text)}?.querySelector('.status')?.textContent === 'With the agent'`);
+      await until(`${cardWith(text)}?.querySelector('.status')?.textContent === 'Sent'`);
     expect(await evaluate("window.sawBatch")).toBe(false);
     const stored = await storage.comments.list("r1");
     expect(
@@ -1408,7 +1317,7 @@ describe("viewer in a browser", () => {
     ).toEqual([true, true]);
   }, 30000);
 
-  test("SC15: at desktop width no block shows an L-number label and a card's location reads design.md · Approach with no line", async () => {
+  test("SC15: at desktop width no block shows an L-number label and a card on the open file says no place, since its quote does", async () => {
     const anchor = {
       quote: "A second sentence",
       before: "the page stays simple. ",
@@ -1437,12 +1346,10 @@ describe("viewer in a browser", () => {
         "[...document.querySelectorAll('#docRoot [data-lines]')].map((b) => getComputedStyle(b, '::before').content).filter((c) => /L/.test(c))",
       ),
     ).toEqual([]);
-    expect(await evaluate(`${cardWith("Trim it.")}.querySelector('.card-head').textContent`)).toBe(
-      "design.md · Approach",
-    );
+    expect(await evaluate(`${cardWith("Trim it.")}.querySelector('.card-place')`)).toBeNull();
   }, 30000);
 
-  test("a failed Send leaves the comment under Not sent yet with the send error, and a failed Approve shows the button again", async () => {
+  test("a failed Send leaves the comment as not sent, with the send error, and a failed Approve shows the button again", async () => {
     const state = seedState(runDir, {
       design: {
         nodeRunId: "n1",
@@ -1469,20 +1376,18 @@ describe("viewer in a browser", () => {
             : real(input, init);
         return true;
       })()`);
-      await ensureCommentMode();
       await selectText(false, "Start small");
       await until(barShown);
       await page.click("#selbar button[data-kind=comment]");
       await page.fill("#composerText", "Never sent.");
       await page.click("#sendNowBtn");
 
-      await until(`!!${cardWith("Never sent.")}?.closest('.batch')`);
-      expect(await evaluate("document.querySelector('.batch .group-label').textContent")).toBe(
-        "Not sent yet · 1",
+      const unsent = page.locator("#threadsPanel .card.draft");
+      await unsent.waitFor();
+      expect(await unsent.getByRole("textbox").inputValue()).toBe("Never sent.");
+      expect(await page.locator(".threads-body > .send-error").textContent()).toContain(
+        "disk full",
       );
-      expect(
-        await evaluate("document.querySelector('.batch > .send-error').textContent"),
-      ).toContain("disk full");
 
       await page.click("#approveBtn");
       await until("!document.querySelector('#toast').hidden");
@@ -1493,10 +1398,9 @@ describe("viewer in a browser", () => {
     }
   }, 30000);
 
-  test("SC16: hovering the second bullet in comment mode marks that bullet, while the list and the other bullets stay transparent", async () => {
+  test("SC16: hovering the second bullet of a file that takes comments marks that bullet, while the list and the other bullets stay transparent", async () => {
     await page.goto(`${url}#artifacts/list.md`);
     await until("document.querySelectorAll('#docRoot li').length === 3");
-    await ensureCommentMode();
     await page.hover("#docRoot li:nth-child(2)");
     expect(
       await evaluate(
@@ -1523,7 +1427,7 @@ describe("viewer in a browser", () => {
     await until(`document.querySelector('#docPath').textContent === 'artifacts/${file}'`);
     await until("!!document.querySelector('#docRoot .task-box')");
   };
-  const batchLabel = "(document.querySelector('.batch .group-label')?.textContent ?? '')";
+  const unsentCount = "document.querySelectorAll('#threadsPanel .card.draft').length";
 
   test("SC40: a checklist's boxes can only be clicked while its file waits for approval", async () => {
     await openFile("factors.md");
@@ -1545,20 +1449,20 @@ describe("viewer in a browser", () => {
       await until(`!document.querySelector('${box(2)}').disabled`);
       await page.click(box(2));
       expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(false);
-      await until(`${batchLabel} === 'Not sent yet · 1'`);
+      await until(`${unsentCount} === 1`);
       expect(await evaluate(`!!${cardWith("Untick this")}`)).toBe(true);
 
       await page.click(box(2));
-      await until("!document.querySelector('.batch')");
+      await until(`${unsentCount} === 0`);
       expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(true);
 
       await page.click(box(2));
       await page.click(box(3));
-      await until(`${batchLabel} === 'Not sent yet · 2'`);
+      await until(`${unsentCount} === 2`);
       expect(await evaluate(`!!${cardWith("Tick this")}`)).toBe(true);
       const before = typed.length;
       await page.click("#sendBtn");
-      await until("!document.querySelector('.batch')");
+      await until(`${unsentCount} === 0`);
       for (let i = 0; i < 50 && typed.length === before; i++) await Bun.sleep(100);
       const message = typed.slice(before).join("\n");
       expect(message).toContain(
@@ -1576,7 +1480,7 @@ describe("viewer in a browser", () => {
       await openFile("factors.md");
       await until(`!document.querySelector('${box(2)}').disabled`);
       await page.click(box(2));
-      await until(`${batchLabel} === 'Not sent yet · 1'`);
+      await until(`${unsentCount} === 1`);
       await storage.users.importUser("u2", {
         name: "Bo",
         email: "",
@@ -1598,12 +1502,13 @@ describe("viewer in a browser", () => {
         ],
         { userId: "u2", runState: "running" },
       );
-      const cardBox = "document.querySelector('#docRoot .inline-threads .task-box')";
+      await page.click("#threadsPanel [data-tab=team]");
+      const cardBox = "document.querySelector('#threadsPanel .task-box')";
       await until(`!!${cardBox}`);
-      await page.click(box(3));
-      await until(`!!${cardWith("Tick this")}`);
-      expect(await evaluate(batchLabel)).toBe("Not sent yet · 2");
       expect(await evaluate(`${cardBox}.disabled`)).toBe(true);
+      await page.click(box(3));
+      await page.click("#threadsPanel [data-tab=agent]");
+      await until(`${unsentCount} === 2`);
       expect(await evaluate(`document.querySelector('${box(2)}').checked`)).toBe(false);
     } finally {
       await storeRun(storage, run);
@@ -1616,10 +1521,10 @@ describe("viewer in a browser", () => {
       await openFile("scenarios.md");
       await until(`!document.querySelector('${box(1)}').disabled`);
       await page.click(box(1));
-      await until(`${batchLabel} === 'Not sent yet · 1'`);
+      await until(`${unsentCount} === 1`);
       const before = typed.length;
       await page.click("#approveBtn");
-      await until("!document.querySelector('.batch')");
+      await until(`${unsentCount} === 0`);
       for (let i = 0; i < 50 && !typed.slice(before).some((t) => t.includes("approved:")); i++)
         await Bun.sleep(100);
       const message = typed.slice(before).find((t) => t.includes("approved:")) ?? "";
@@ -1668,9 +1573,9 @@ describe("viewer in a browser", () => {
         "(function walk(ul) { return [...ul.children].map((li) => { if (li.classList.contains('divider')) return '---'; const label = li.querySelector(':scope > .stage, :scope > .folder'); return label ? [label.textContent, walk(li.querySelector(':scope > ul'))] : li.querySelector('.name').textContent; }); })(document.querySelector('#fileList'))",
       );
       expect(tree).toEqual([
-        ["design", ["design.md"]],
-        ["planning", ["code.md", "outline.md"]],
-        ["code-review", ["mock.html", ["ux/", ["flow.md"]]]],
+        ["Design", ["design.md"]],
+        ["Planning", ["code.md", "outline.md"]],
+        ["Code review", ["mock.html", ["ux/", ["flow.md"]]]],
         "---",
         "factors.md",
         "list.md",
@@ -1761,6 +1666,7 @@ describe("asking after the run in a browser", () => {
           }),
         host: fake.host,
         home,
+        gated: false,
         sessions: memorySessionStore(),
         log: noopLogger,
         now: () => new Date(),
@@ -1788,7 +1694,6 @@ describe("asking after the run in a browser", () => {
     const runId = runName === "asked" ? "r-asked" : "r-codex";
     await page.goto(`${origin}/runs/${runId}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    await ensureCommentMode();
     await selectText(false, "one file per run");
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
@@ -1800,17 +1705,14 @@ describe("asking after the run in a browser", () => {
     await page.fill("#composerText", "Why one file per run?");
     await page.click("#sendNowBtn");
     const card = cardWith("Why one file per run?");
-    await until(`${card}?.querySelector('.status').textContent === 'With the agent'`);
+    await until(`${card}?.querySelector('.status').textContent === 'Sent'`);
 
     expect(asked.map((call) => call.agent)).toEqual(["claude"]);
     expect(asked[0]?.prompt).toContain("Why one file per run?");
     expect([fake.created, fake.typed]).toEqual([[], []]);
 
     holdAnswer = false;
-    await until(
-      `${card}.textContent.includes('${ANSWER}') && ${card}.querySelector('.status').textContent === 'Answered'`,
-      3500,
-    );
+    await until(`${card}.textContent.includes('${ANSWER}')`, 3500);
   }, 60000);
 
   test("SC9517: a finished Codex run's page leaves the composer's Agent option on and picked, and a question sent there is asked of Codex and answered", async () => {
@@ -1823,10 +1725,7 @@ describe("asking after the run in a browser", () => {
     await page.fill("#composerText", "And on Codex?");
     await page.click("#sendNowBtn");
     const card = cardWith("And on Codex?");
-    await until(
-      `${card}?.textContent.includes('${ANSWER}') && ${card}.querySelector('.status').textContent === 'Answered'`,
-      3500,
-    );
+    await until(`${card}?.textContent.includes('${ANSWER}')`, 3500);
     expect(asked.at(-1)).toMatchObject({ agent: "codex" });
     expect(asked.at(-1)?.prompt).toContain("And on Codex?");
   }, 60000);
@@ -1869,7 +1768,7 @@ describe("runs page in a browser", () => {
     ] as const;
     for (const [n, [id, user]] of owners.entries()) {
       const createdAt = `2026-10-29T10:0${n}:00.000Z`;
-      // ritesh-gh's runs are named with no run folder, so they read missing and land in the Recent table.
+      // ritesh-gh's runs are named with no run folder, so they read as having no run folder.
       const name = user === ritesh ? id : null;
       await seedRun(storage, {
         ...base,
@@ -1914,6 +1813,7 @@ describe("runs page in a browser", () => {
         providerFor: () => claudeOver(host),
         host,
         home: QUESTION_HOME,
+        gated: false,
         log: noopLogger,
         now: () => new Date(),
         storage,
@@ -1930,93 +1830,85 @@ describe("runs page in a browser", () => {
   const allCount = "document.querySelector('#tabs .tab .n').textContent";
   const shownIds =
     "[...document.querySelectorAll('#list .item a.open')].map((a) => a.getAttribute('href').split('/').pop())";
-  const byCells =
-    "[...document.querySelectorAll('#list .row.item .owner')].map((s) => s.textContent)";
-  const bannerShown =
-    "[...document.querySelectorAll('#list .banner')].map((b) => b.textContent.includes('Which store for Asha?'))";
+  const startedBy =
+    "[...document.querySelectorAll('#list .began')].map((cell) => cell.firstElementChild.textContent)";
 
-  test("SC126 (SC41): picking ritesh-gh in Started by, or searching ritesh@, narrows All to ritesh-gh's 2 runs, and Asha's blocked run keeps its banner", async () => {
-    await page.goto(viewer.origin);
+  test("SC126 (SC41): picking ritesh-gh in Person, or searching ritesh@, narrows All to ritesh-gh's 2 runs, newest first", async () => {
+    await page.goto(`${viewer.origin}/runs`);
     await until("document.querySelectorAll('#who option').length === 3");
     expect(
       await evaluate("[...document.querySelectorAll('#who option')].map((o) => o.textContent)"),
-    ).toEqual(["Anyone", "Asha (asha-gh)", "ritesh-gh (ritesh-gh)"]);
+    ).toEqual(["Everyone", "Asha", "ritesh-gh"]);
 
-    await page.selectOption("#who", { label: "ritesh-gh (ritesh-gh)" });
+    await page.selectOption("#who", { label: "ritesh-gh" });
     await until(`${allCount} === "2"`);
     expect(await evaluate(shownIds)).toEqual(["r-3", "r-1"]);
-    expect(await evaluate(byCells)).toEqual(["ritesh-gh (ritesh-gh)", "ritesh-gh (ritesh-gh)"]);
-    expect(await evaluate(bannerShown)).toEqual([true]);
+    expect(await evaluate(startedBy)).toEqual(["ritesh-gh", "ritesh-gh"]);
 
-    await page.selectOption("#who", { label: "Anyone" });
+    await page.selectOption("#who", { label: "Everyone" });
     await until(`${allCount} === "5"`);
     await page.fill("#search", "ritesh@");
     await until(`${allCount} === "2"`);
     expect(await evaluate(shownIds)).toEqual(["r-3", "r-1"]);
-    expect(await evaluate(byCells)).toEqual(["ritesh-gh (ritesh-gh)", "ritesh-gh (ritesh-gh)"]);
-    expect(await evaluate(bannerShown)).toEqual([true]);
+    expect(await evaluate(startedBy)).toEqual(["ritesh-gh", "ritesh-gh"]);
   }, 60000);
 
-  test("SC317: a run waiting for approval of artifacts/design.md shows its banner and card as approve design.md", async () => {
+  test("SC317: a run waiting for approval of artifacts/design.md reads Needs you and Approve, and names design.md in its title; one stopped by an agent error puts the error there", async () => {
     const blocker = {
       reason: "approval" as const,
       node: "design",
       since: "2026-10-29T10:06:00.000Z",
       details: { nodeRunId: "nr-design", file: "artifacts/design.md" },
     };
+    const state = `document.querySelector('#list .item:has(a[href="/runs/r-5"]) .state')`;
     await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [blocker] });
     try {
-      await page.goto(viewer.origin);
-      await until("document.querySelectorAll('#list .banner').length === 1");
-      expect(await evaluate("document.querySelector('#list .banner').textContent")).toContain(
-        "needs you — approve design.md · in design",
+      await page.goto(`${viewer.origin}/runs`);
+      await until(`${state}?.textContent.includes('Approve, ')`);
+      expect(await evaluate(`${state}.firstElementChild.textContent`)).toBe("Needs you");
+      expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
+        "design.md is ready for you to approve",
       );
-      expect(await evaluate("document.querySelector('#list .blocker').textContent")).toBe(
-        "approve design.md · in design",
+
+      const error = {
+        reason: "agent-error" as const,
+        since: blocker.since,
+        details: { error: "crash", message: "exit 1" },
+      };
+      await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [error] });
+      await until(`${state}.textContent.includes('Agent error, ')`);
+      expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
+        "The agent hit an error and stopped · exit 1",
       );
     } finally {
       await storeRun(storage, blockedRun.run, blockedRun.state);
     }
   }, 60000);
 
-  test("the header stays at the top and the version footer at the bottom of the window on a long page at its top and at its end, and on a page too short to scroll", async () => {
-    const edges =
-      "(() => ({ header: document.querySelector('header.bar').getBoundingClientRect().top, footer: Math.round(document.querySelector('footer.foot').getBoundingClientRect().bottom), height: innerHeight }))()";
-    await page.setViewportSize({ width: 393, height: 300 });
-    await page.goto(viewer.origin);
-    await until(`${allCount} === "5"`);
-    expect(await evaluate("document.documentElement.scrollHeight > innerHeight + 100")).toBe(true);
-    expect(await evaluate(edges)).toEqual({ header: 0, footer: 300, height: 300 });
-    await evaluate("window.scrollTo(0, document.documentElement.scrollHeight)");
-    expect(await evaluate(edges)).toEqual({ header: 0, footer: 300, height: 300 });
-
-    await page.setViewportSize({ width: 1280, height: 2000 });
-    expect(await evaluate(edges)).toEqual({ header: 0, footer: 2000, height: 2000 });
-  }, 60000);
-
-  test("focusing the search box or a status tab after scrolling down the list leaves the page where it was", async () => {
+  test("pressing / after scrolling down the list focuses the search box and brings it into view", async () => {
     await page.setViewportSize({ width: 393, height: 420 });
-    await page.goto(viewer.origin);
+    await page.goto(`${viewer.origin}/runs`);
     await until(`${allCount} === "5"`);
-    await evaluate("window.scrollTo(0, 200)");
-    expect(await evaluate("scrollY")).toBe(200);
+    await evaluate("window.scrollTo(0, 400)");
     await page.keyboard.press("/");
-    expect(await evaluate("[document.activeElement.id, scrollY]")).toEqual(["search", 200]);
-    await evaluate("document.querySelector('#tabs .tab').focus()");
-    expect(await evaluate("scrollY")).toBe(200);
+    expect(
+      await evaluate(
+        "(() => { const { top, bottom } = document.activeElement.getBoundingClientRect(); return { id: document.activeElement.id, value: document.activeElement.value, inView: top >= 0 && bottom <= innerHeight }; })()",
+      ),
+    ).toEqual({ id: "search", value: "", inView: true });
   }, 60000);
 
   test.each([
     [1280, 240],
     [393, 420],
   ])(
-    "at %ix%i, Tab and Shift+Tab through the runs list never leave the focused link under the pinned header or footer",
+    "at %ix%i, Tab and Shift+Tab through the runs list never leave the focused link out of view or under a phone's menu",
     async (width, height) => {
-      // Each stop reads null outside the list, "ok" when the focused element is clear of both bars, else its text.
+      // Each stop reads null outside the list, "ok" when the focused element is in view, else its text.
       const stop =
-        "(() => { const el = document.activeElement; if (!document.querySelector('#list').contains(el)) return null; const r = el.getBoundingClientRect(); const clear = r.top >= document.querySelector('.top').getBoundingClientRect().bottom - 1 && r.bottom <= document.querySelector('footer.foot').getBoundingClientRect().top + 1; return clear ? 'ok' : el.textContent.trim().slice(0, 40); })()";
+        "(() => { const el = document.activeElement; if (!document.querySelector('#list').contains(el)) return null; const r = el.getBoundingClientRect(); const menu = document.querySelector('.side-links').getBoundingClientRect().top; const end = innerWidth <= 760 ? menu : innerHeight; return r.top >= -1 && r.bottom <= end + 1 ? 'ok' : el.textContent.trim().slice(0, 40); })()";
       await page.setViewportSize({ width, height });
-      await page.goto(viewer.origin);
+      await page.goto(`${viewer.origin}/runs`);
       await until(`${allCount} === "5"`);
       expect(await evaluate("document.documentElement.scrollHeight > innerHeight + 100")).toBe(
         true,
@@ -2032,7 +1924,7 @@ describe("runs page in a browser", () => {
     60000,
   );
 
-  test("a starter's name that is one long word wraps inside its card on a phone, so the page never scrolls sideways", async () => {
+  test("a starter's name that is one long word wraps inside its row on a phone, so the page never scrolls sideways", async () => {
     const rename = (name: string) =>
       storage.users.saveGitHubUser({
         id: 42,
@@ -2045,9 +1937,9 @@ describe("runs page in a browser", () => {
     await rename(long);
     try {
       await page.setViewportSize({ width: 393, height: 852 });
-      await page.goto(viewer.origin);
+      await page.goto(`${viewer.origin}/runs`);
       await until(
-        `[...document.querySelectorAll('.card .owner')].some((s) => s.textContent.startsWith(${JSON.stringify(long)}))`,
+        `[...document.querySelectorAll('#list .brief')].some((s) => s.textContent.includes(${JSON.stringify(long)}))`,
       );
       expect(
         await evaluate(
@@ -2117,7 +2009,10 @@ describe("a shared server's dashboard in a browser", () => {
     try {
       await openRunPage(origin, session);
       await page.context().clearCookies();
-      await evaluate("document.querySelector('#retryBtn').hidden = false");
+      // Retry stands in the box a stopped run shows
+      await evaluate(
+        "for (const id of ['stopBox', 'retryBtn']) document.getElementById(id).hidden = false",
+      );
 
       await page.click("#retryBtn");
 
