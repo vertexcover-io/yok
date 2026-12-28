@@ -256,32 +256,24 @@ describe("viewer in a browser", () => {
     await storage.close();
   });
 
-  test("SC33, SC14: selecting words shows the selection bar with no switch to turn on, Add to batch holds comments listed by place until Send 2, where one can still be changed, and both reach the agent's status", async () => {
+  test("SC33, SC14: selecting words offers Comment alone, and each sent comment stands in the panel by its place, with its quote and number, and reaches the agent's status", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
 
-    await selectText(false, "one file per run");
-    await until(barShown);
-
-    await page.click("#selbar button[data-kind=comment]");
-    await page.fill("#composerText", "Why only one file?");
-    await page.click("#batchBtn");
-    await page.locator("#threadsPanel .card.draft .status", { hasText: "Not sent" }).waitFor();
-    expect(await page.locator("#docRoot mark.hl.is-draft").count()).toBe(1);
-
-    await selectText(false, "Start small");
-    await until(barShown);
-    await page.click("#selbar button[data-kind=comment]");
-    await page.fill("#composerText", "How small?");
-    await page.click("#batchBtn");
-    await until("document.querySelectorAll('#threadsPanel .card.draft').length === 2");
-    // each card names its words and carries the number its words have in the file
-    const unsent = page.locator("#threadsPanel .card.draft");
-    expect(await unsent.locator(".quote").allTextContents()).toEqual([
-      "“Start small”",
-      "“one file per run”",
-    ]);
-    expect(await unsent.locator(".card-number").allTextContents()).toEqual(["1", "2"]);
+    const comment = async (words: string, text: string): Promise<void> => {
+      await selectText(false, words);
+      await until(barShown);
+      expect(await page.locator("#selbar button").allTextContents()).toEqual(["Comment"]);
+      await page.click("#selbar button[data-kind=comment]");
+      await page.fill("#composerText", text);
+      await page.click("#sendNowBtn");
+      await page.locator("#threadsPanel .card.focus", { hasText: text }).waitFor();
+      expect(await page.locator("#composer").count()).toBe(0);
+    };
+    await comment("one file per run", "Why just one file?");
+    await comment("Start small", "How small?");
+    const sent = page.locator("#threadsPanel .card");
+    expect(await sent.locator(".card-number").allTextContents()).toEqual(["1", "2"]);
     expect(
       await evaluate(
         "[...document.querySelectorAll('#docRoot mark[data-number]')].map((m) => [m.dataset.number, m.textContent])",
@@ -290,19 +282,6 @@ describe("viewer in a browser", () => {
       ["1", "Start small"],
       ["2", "one file per run"],
     ]);
-    // an unsent comment can still be changed, and is not sent while it is empty
-    const words = unsent.nth(1).getByRole("textbox", { name: "Your unsent comment" });
-    await words.fill("");
-    expect(await page.locator("#sendBtn").isDisabled()).toBe(true);
-    await words.fill("Why just one file?");
-    const before = await (await fetch(`${viewer.origin}/runs/r1/comments`)).json();
-    expect(before.comments).toEqual([]);
-
-    expect(await evaluate("document.querySelector('#sendBtn').textContent")).toBe(
-      "Send 2 to the agent",
-    );
-    await page.click("#sendBtn");
-    await until("document.querySelector('#threadsPanel .card.draft') === null");
     await until(
       "[...document.querySelectorAll('#threadsPanel .card .status')].filter((s) => s.textContent === 'Sent').length === 2",
       5000,
@@ -311,20 +290,19 @@ describe("viewer in a browser", () => {
       "How small?",
       "Why just one file?",
     ]);
-    // sent, a card still quotes its words
     expect(await page.locator("#threadsPanel .card .quote").allTextContents()).toEqual([
       "“Start small”",
       "“one file per run”",
     ]);
   }, 60000);
 
-  test("the composer's To switch starts on Agent; Team changes the placeholder, the one send button and the border; ⌘↵ sends to the picked audience; and the delete kind is locked to Agent", async () => {
+  test("the composer's To switch starts on Agent; Team changes the placeholder, the one send button and the border; and ⌘↵ sends to the picked audience and opens its side of the panel", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
-    const compose = async (kind: string, words: string): Promise<void> => {
+    const compose = async (words: string): Promise<void> => {
       await selectText(false, words);
       await until(barShown);
-      await page.click(`#selbar button[data-kind=${kind}]`);
+      await page.click("#selbar button[data-kind=comment]");
     };
     const option = (name: string) => page.locator("#composerAudience").getByRole("radio", { name });
     const checked = async () => [
@@ -334,7 +312,6 @@ describe("viewer in a browser", () => {
     type Shown = Readonly<{
       placeholder: string;
       send: string;
-      batch: boolean;
       border: string;
       sendColor: string;
       agentColor: string;
@@ -346,20 +323,18 @@ describe("viewer in a browser", () => {
         return {
           placeholder: document.querySelector('#composerText').placeholder,
           send: send.textContent,
-          batch: !document.querySelector('#batchBtn').hidden,
           border: getComputedStyle(document.querySelector('#composer')).borderTopColor,
           sendColor: getComputedStyle(send).backgroundColor,
           agentColor: getComputedStyle(agent).color,
         };
       })()`)) as Shown;
 
-    await compose("comment", "Start small");
+    await compose("Start small");
     expect(await checked()).toEqual([true, false]);
     const forAgent = await shown();
     expect(forAgent).toMatchObject({
       placeholder: "Ask or tell the agent…",
       send: "Send ⌘↵",
-      batch: true,
     });
     expect([forAgent.border, forAgent.sendColor]).toEqual([
       forAgent.agentColor,
@@ -372,7 +347,6 @@ describe("viewer in a browser", () => {
     expect(forTeam).toMatchObject({
       placeholder: "Note for teammates. The agent won't see this.",
       send: "Post for team ⌘↵",
-      batch: false,
     });
     expect(forTeam.border).not.toBe(forAgent.border);
     expect(forTeam.sendColor).not.toBe(forAgent.sendColor);
@@ -384,12 +358,15 @@ describe("viewer in a browser", () => {
       "document.querySelector('#threadsPanel [data-tab=team] .count')?.textContent === '1'",
     );
 
-    await compose("comment", "one file per run");
+    await compose("one file per run");
     expect(await checked()).toEqual([true, false]);
     await page.fill("#composerText", "For the agent only");
     await page.keyboard.press("Control+Enter");
     await until(
       "document.querySelector('#threadsPanel [data-tab=agent] .count').textContent === '1'",
+    );
+    await until(
+      "document.querySelector('#threadsPanel [data-tab=agent]').getAttribute('aria-selected') === 'true'",
     );
     const stored = (await (await fetch(`${viewer.origin}/runs/r1/comments`)).json()) as {
       comments: { text: string; audience: string }[];
@@ -398,13 +375,6 @@ describe("viewer in a browser", () => {
       ["For the team only", "team"],
       ["For the agent only", "agent"],
     ]);
-
-    await compose("delete", "A second sentence");
-    expect(await checked()).toEqual([true, false]);
-    expect(await option("Team").isDisabled()).toBe(true);
-    expect(await evaluate("document.querySelector('#composerText').placeholder")).toBe(
-      "Why? (optional)",
-    );
   }, 60000);
 
   test("SC324 (SC34): a reply sent by the agent from another process and an edit by the agent appear without a reload", async () => {
@@ -970,10 +940,8 @@ describe("viewer in a browser", () => {
     await until(barShown);
     await page.click("#selbar button[data-kind=comment]");
     await page.fill("#composerText", "Make the title bolder");
-    await page.click("#batchBtn");
-    await page.locator("#threadsPanel .card.draft").waitFor();
-    await page.click("#sendBtn");
-    await page.locator("#threadsPanel .card:not(.draft)", { hasText: "Make the title" }).waitFor();
+    await page.click("#sendNowBtn");
+    await page.locator("#threadsPanel .card", { hasText: "Make the title" }).waitFor();
     const [stored] = await storage.comments.list("r1");
     expect(stored?.anchor).toMatchObject({ selector: "div.mk-card > h2.mk-title" });
   }, 30000);
@@ -1250,7 +1218,7 @@ describe("viewer in a browser", () => {
     }
   }, 30000);
 
-  test("SC531: an unattended going run's page still takes team comments on selected words, with Delete and Replace off", async () => {
+  test("SC531: an unattended going run's page still takes team comments on selected words", async () => {
     const policies = {
       values: { interaction: false, learning: true },
       sources: { interaction: "cli" as const },
@@ -1262,15 +1230,11 @@ describe("viewer in a browser", () => {
       await until("document.querySelector('#askText').disabled");
       await selectText(false, "Start small");
       await until(barShown);
-      expect(
-        await evaluate(
-          "[...document.querySelectorAll('#selbar button')].map((b) => [b.dataset.kind, b.disabled])",
-        ),
-      ).toEqual([
-        ["comment", false],
-        ["delete", true],
-        ["replace", true],
-      ]);
+      await page.click("#selbar button[data-kind=comment]");
+      const option = (name: string) =>
+        page.locator("#composerAudience").getByRole("radio", { name });
+      expect(await option("Agent").isDisabled()).toBe(true);
+      expect(await option("Team").isChecked()).toBe(true);
     } finally {
       await storeRun(storage, run);
     }
@@ -1342,7 +1306,7 @@ describe("viewer in a browser", () => {
     expect(await evaluate(`${cardWith("Trim it.")}.querySelector('.card-place')`)).toBeNull();
   }, 30000);
 
-  test("a failed Send leaves the comment as not sent, with the send error, and a failed Approve shows the button again", async () => {
+  test("a failed Send keeps the box open with its words and the error, and a failed Approve shows the button again", async () => {
     const state = seedState(runDir, {
       design: {
         nodeRunId: "n1",
@@ -1375,12 +1339,10 @@ describe("viewer in a browser", () => {
       await page.fill("#composerText", "Never sent.");
       await page.click("#sendNowBtn");
 
-      const unsent = page.locator("#threadsPanel .card.draft");
-      await unsent.waitFor();
-      expect(await unsent.getByRole("textbox").inputValue()).toBe("Never sent.");
-      expect(await page.locator(".threads-body > .send-error").textContent()).toContain(
-        "disk full",
-      );
+      await page.locator("#composer .send-error", { hasText: "disk full" }).waitFor();
+      expect(await page.locator("#composerText").inputValue()).toBe("Never sent.");
+      await page.keyboard.press("Escape");
+      expect(await page.locator("#composer").count()).toBe(0);
 
       await page.click("#approveBtn");
       await until("!document.querySelector('#toast').hidden");
@@ -1710,7 +1672,7 @@ describe("asking after the run in a browser", () => {
 
   test("SC9517: a finished Codex run's page leaves the composer's Agent option on and picked, and a question sent there is asked of Codex and answered", async () => {
     await openComposer("codex-run");
-    expect(await evaluate("document.querySelector('#composerAgentOff').hidden")).toBe(true);
+    expect(await page.locator("#composerAgentOff").count()).toBe(0);
     const toAgent = page.locator("#composerAudience").getByRole("radio", { name: "Agent" });
     expect(await toAgent.isEnabled()).toBe(true);
     expect(await toAgent.isChecked()).toBe(true);

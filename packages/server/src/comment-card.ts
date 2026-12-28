@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import type { Comment } from "@yok/sdk/internal";
+import type { Comment, CommentDraft } from "@yok/sdk/internal";
 import {
   fetchSignedIn,
   firstName,
@@ -10,12 +10,10 @@ import {
 } from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
-// The run page's one comment card and the side panel that lists cards. viewer.html loads this file
+// The run page's one comment card and the side panel that lists them all. viewer.html loads this file
 // as /assets/comment-card.js, and pr-page.js imports it from that address, so every tab runs one copy.
 
 export type Audience = "agent" | "team";
-// inline: a card that stands at its place, in the code; panel: one in the list beside every tab
-export type Mode = "inline" | "panel";
 type Entry = Comment["thread"][number];
 // A yok comment as GET /runs/:id/comments and the stream send it: each entry's markdown rendered.
 export type ShownComment = Omit<Comment, "thread"> &
@@ -53,7 +51,8 @@ export type CardThread = Readonly<{
   audience: Audience;
   // what the thread is on, where the card does not show it already; "" when there is nothing to say
   place: string;
-  goLabel: string;
+  // null when the comment has no place to go to
+  goLabel: string | null;
   // the code as it was, on an outdated thread
   snippet: string | null;
   // the file's words the thread is on, where they do not stand right above it
@@ -169,19 +168,179 @@ export const errorLine = (): HTMLParagraphElement => {
   return line;
 };
 
-// null when the post went out; otherwise the words to show, GitHub's own when it refused.
-export const sendPost = async (url: string, body: unknown): Promise<string | null> => {
+type PostResult = Readonly<{ ok: true; res: Response }> | Readonly<{ ok: false; error: string }>;
+
+const post = async (url: string, body: unknown): Promise<PostResult> => {
   try {
     const res = await fetchSignedIn(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (res.ok) return null;
-    return (await res.text()) || `the server answered ${res.status}`;
+    if (res.ok) return { ok: true, res };
+    return { ok: false, error: (await res.text()) || `the server answered ${res.status}` };
   } catch {
-    return "the yok server did not answer; press Send again";
+    return { ok: false, error: "the yok server did not answer; press Send again" };
   }
+};
+
+// null when the post went out; otherwise the words to show, GitHub's own when it refused.
+export const sendPost = async (url: string, body: unknown): Promise<string | null> => {
+  const posted = await post(url, body);
+  return posted.ok ? null : posted.error;
+};
+
+// A new comment's id once it is stored, by yok or by GitHub, else why it was not.
+export type Posted = Readonly<{ ok: true; id: string }> | Readonly<{ ok: false; error: string }>;
+
+export const postYokComment = async (runId: string, draft: CommentDraft): Promise<Posted> => {
+  const posted = await post(`/runs/${encodeURIComponent(runId)}/comments`, { comments: [draft] });
+  if (!posted.ok) return posted;
+  const { comments } = (await posted.res.json()) as { comments: readonly [Comment] };
+  return { ok: true, id: comments[0].id };
+};
+
+export const postHostComment = async (url: string, body: unknown): Promise<Posted> => {
+  const posted = await post(url, body);
+  if (!posted.ok) return posted;
+  const { comment } = (await posted.res.json()) as { comment: HostComment };
+  return { ok: true, id: comment.id };
+};
+
+// ---- the box every new comment is written in, on a document and on a pull request
+
+const COMPOSER_ID = "composer";
+const COMPOSER_GAP = 16;
+
+export type ComposerParts = Readonly<{
+  title: string;
+  // the words or the lines the comment is on, or null for the whole of what the title names
+  quote: string | null;
+  at: Readonly<{ left: number; top: number }>;
+  // why the agent takes no comment now, or null
+  refusal: string | null;
+  team: Readonly<{ placeholder: string; send: string }>;
+  post: (audience: Audience, text: string) => Promise<Posted>;
+  // the comment is stored and the box is gone
+  sent: (audience: Audience, id: string) => unknown;
+}>;
+
+let closeOpenComposer: (() => void) | null = null;
+
+export const isComposerOpen = (): boolean => closeOpenComposer !== null;
+// A box whose post is out stays, to show why the post failed.
+export const closeComposer = (): void => closeOpenComposer?.();
+
+const audienceOption = (value: Audience, label: string): HTMLInputElement => {
+  const input = Object.assign(el("input"), { type: "radio", name: "audience", value });
+  el("label", "", input, el("span", "seg-option", label));
+  return input;
+};
+
+export const openComposer = (parts: ComposerParts): void => {
+  const { refusal } = parts;
+  // words already typed go along to the new place
+  const words = document.querySelector<HTMLTextAreaElement>(`#${COMPOSER_ID} textarea`)?.value;
+  closeComposer();
+  if (isComposerOpen()) return;
+
+  const toAgent = audienceOption("agent", "Agent");
+  const toTeam = audienceOption("team", "Team");
+  const audiences = el("div", "seg", ...[toAgent, toTeam].flatMap((i) => i.parentElement ?? []));
+  audiences.id = "composerAudience";
+  audiences.setAttribute("role", "radiogroup");
+  audiences.setAttribute("aria-label", "To");
+  const title = el("h3", "", parts.title);
+  title.id = "composerTitle";
+  const text = Object.assign(el("textarea"), { id: "composerText", value: words ?? "" });
+  text.setAttribute("aria-label", "Your comment");
+  const error = errorLine();
+  const cancel = Object.assign(el("button", "button btn ghost", "Cancel"), { type: "button" });
+  cancel.id = "composerCancel";
+  const send = submitButton("Send");
+  send.id = "sendNowBtn";
+  send.classList.add("primary");
+  const quote = el("blockquote", "quote", parts.quote ?? "");
+  quote.id = "composerQuote";
+  const off = el(
+    "p",
+    "agent-off",
+    `The agent isn't taking comments: ${refusal?.split(": ").at(-1)}`,
+  );
+  off.id = "composerAgentOff";
+  const form = el(
+    "form",
+    "composer",
+    el("div", "composer-head", title, el("span", "hint", "To"), audiences),
+    ...(refusal === null ? [] : [off]),
+    ...(parts.quote === null ? [] : [quote]),
+    text,
+    error,
+    el("div", "row", cancel, send),
+  );
+  form.id = COMPOSER_ID;
+  form.setAttribute("aria-labelledby", title.id);
+
+  const showAudience = (): void => {
+    const isForTeam = toTeam.checked;
+    form.classList.toggle("to-team", isForTeam);
+    form.classList.toggle("to-agent", !isForTeam);
+    text.placeholder = isForTeam ? parts.team.placeholder : "Ask or tell the agent…";
+    send.textContent = isForTeam ? parts.team.send : "Send ⌘↵";
+  };
+  toAgent.disabled = refusal !== null;
+  // the line in the box shows the reason's last clause; this has it whole
+  if (toAgent.parentElement !== null) toAgent.parentElement.title = refusal ?? "";
+  (refusal === null ? toAgent : toTeam).checked = true;
+  showAudience();
+  audiences.onchange = () => {
+    showAudience();
+    text.focus();
+  };
+
+  const close = (): void => {
+    if (send.disabled) return;
+    closeOpenComposer = null;
+    form.remove();
+  };
+  closeOpenComposer = close;
+  cancel.onclick = close;
+  text.onkeydown = (event) => {
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    form.requestSubmit();
+  };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const body = text.value.trim();
+    // ⌘↵ submits even while Send is off
+    if (body === "" || send.disabled) return;
+    const audience: Audience = toTeam.checked ? "team" : "agent";
+    const setBusy = (isBusy: boolean): void => {
+      markBusy(send, isBusy ? "Sending…" : null);
+      text.readOnly = isBusy;
+      cancel.disabled = isBusy;
+      audiences.inert = isBusy;
+    };
+    error.textContent = "";
+    delete send.dataset.idle;
+    setBusy(true);
+    const posted = await parts.post(audience, body);
+    setBusy(false);
+    if (!posted.ok) {
+      error.textContent = posted.error;
+      return;
+    }
+    close();
+    await parts.sent(audience, posted.id);
+  };
+
+  document.body.append(form);
+  const clamp = (at: number, room: number): number =>
+    Math.max(COMPOSER_GAP, Math.min(at, room - COMPOSER_GAP));
+  form.style.left = `${clamp(parts.at.left, innerWidth - form.offsetWidth)}px`;
+  form.style.top = `${clamp(parts.at.top, innerHeight - form.offsetHeight)}px`;
+  text.focus();
 };
 
 const isHttps = (value: string | null): boolean => /^https:\/\//i.test(value ?? "");
@@ -306,7 +465,7 @@ export const fromHostComment = (c: HostComment, base: string): CardThread => ({
   id: c.id,
   audience: "team",
   place: "Whole PR",
-  goLabel: "Go to comment",
+  goLabel: null,
   snippet: null,
   chip: "state" in c ? (REVIEW_VERDICTS[c.state] ?? null) : null,
   messages: [hostMessage(c)],
@@ -530,25 +689,24 @@ const drawResolve = (
   return button;
 };
 
-const drawGo = (thread: CardThread, actions: CardActions): HTMLButtonElement => {
-  const button = el("button", "button btn go", thread.goLabel);
+const drawGo = (thread: CardThread, label: string, actions: CardActions): HTMLButtonElement => {
+  const button = el("button", "button btn go", label);
   button.type = "button";
   button.onclick = () => actions.go(thread);
   return button;
 };
 
-const drawFoot = (thread: CardThread, mode: Mode, actions: CardActions): HTMLElement => {
+const drawFoot = (thread: CardThread, actions: CardActions): HTMLElement => {
   const error = errorLine();
   const isOnPlace = thread.place !== "" || (thread.quote ?? null) !== null;
-  const go = mode === "panel" && isOnPlace ? [drawGo(thread, actions)] : [];
+  const go = thread.goLabel !== null && isOnPlace ? [drawGo(thread, thread.goLabel, actions)] : [];
   const resolve =
     thread.resolveUrl === null ? [] : [drawResolve(thread, thread.resolveUrl, actions, error)];
   return el("div", "card-foot", ...resolve, ...go, error);
 };
 
-// A resolved thread folds to its first message: no replies and no reply box. On the code the reply
-// box stands open, since a line is where a person answers; anywhere else it opens with the card.
-export const drawCard = (thread: CardThread, mode: Mode, actions: CardActions): HTMLElement => {
+// A resolved thread folds to its first message: no replies and no reply box.
+export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement => {
   const shown = thread.resolved ? thread.messages.slice(0, 1) : thread.messages;
   const [first, ...replies] = shown;
   const awaited = thread.resolved || !thread.awaited ? [] : [drawAwaited(thread.awaited)];
@@ -556,10 +714,9 @@ export const drawCard = (thread: CardThread, mode: Mode, actions: CardActions): 
   const more = el("div", "card-more");
   const box = (): readonly HTMLElement[] =>
     thread.resolved || thread.reply === null ? [] : [drawReplyBox(thread, thread.reply, actions)];
-  const isOnCode = thread.reply?.ask !== undefined;
   const card = el(
     "div",
-    `card thread ${thread.audience} ${mode}`,
+    `card thread ${thread.audience} panel`,
     head,
     ...(thread.chip === null ? [] : [el("span", "chip", thread.chip)]),
     ...(thread.snippet === null ? [] : [el("pre", "snippet", thread.snippet)]),
@@ -568,16 +725,13 @@ export const drawCard = (thread: CardThread, mode: Mode, actions: CardActions): 
     ...(replies.length + awaited.length === 0
       ? []
       : [el("div", "replies", ...replies.map((reply) => drawReply(reply, thread)), ...awaited)]),
-    ...(isOnCode ? box() : []),
     more,
   );
   const showMore = (): void => {
     const open = isOpen(thread.id);
     head.setAttribute("aria-expanded", String(open));
     more.hidden = !open;
-    more.replaceChildren(
-      ...(open ? [...(isOnCode ? [] : box()), drawFoot(thread, mode, actions)] : []),
-    );
+    more.replaceChildren(...(open ? [...box(), drawFoot(thread, actions)] : []));
   };
   card.addEventListener("click", (event) => {
     const { target } = event;
@@ -614,7 +768,7 @@ const drawTab = (view: PanelView, tab: Audience, label: string): HTMLButtonEleme
 
 const drawSection = (view: PanelView, section: PanelSection): readonly HTMLElement[] => {
   const cards = section.threads.map((thread) => {
-    const card = view.draw(thread) ?? drawCard(thread, "panel", view.actions);
+    const card = view.draw(thread) ?? drawCard(thread, view.actions);
     card.classList.toggle("focus", thread.id === view.focused);
     return card;
   });

@@ -1,17 +1,18 @@
 /// <reference lib="dom" />
 import type { Comment } from "@yok/sdk/internal";
 import {
-  type CardActions,
+  type Audience,
+  authorOf,
+  type CardReply,
   type CardThread,
-  drawCard,
   el,
   fromHostComment,
   fromHostThread,
-  fromYokComment,
+  type PanelSection,
   type ShownComment,
   showCard,
 } from "./comment-card.ts";
-import { fetchSignedIn } from "./page-shared.ts";
+import { fetchSignedIn, lineIcon } from "./page-shared.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
 type ShownThread = ThreadsBody["threads"][number];
@@ -29,43 +30,33 @@ export type CodePlace = Readonly<{
   line: number | null;
 }>;
 
-// One line thread under its line, as FileDiff's lineAnnotations take it.
+// The mark of one line thread under its line, as FileDiff's lineAnnotations take it.
 export type ThreadAnnotation = {
   side: "additions" | "deletions";
   lineNumber: number;
   metadata: { node: HTMLElement };
 };
 
-// One repository's GitHub threads on the PR tab. pr-page.ts places prSlot and each file's slot,
-// hands over its "Hide comments in code" button, and registers how to redraw and open a file.
+// The marks of one repository's comments in its code; their cards stand in the panel. pr-page.ts places
+// each file's slot, and registers how to redraw and open a file.
 export type ThreadsView = {
   readonly runId: string;
   readonly repo: string;
   // the PR head the diff on screen was drawn from
   readonly head: string;
-  // false with no checkout to diff: no line or file header to hang a thread on
+  // false with no checkout to diff: no line or file header to hang a mark on
   readonly hasDiff: boolean;
   // the questions asked on an earlier commit whose code the server found unchanged at this head
   readonly unchanged: ReadonlySet<string>;
-  readonly root: HTMLElement;
-  readonly toggle: HTMLButtonElement;
   readonly openFile: (path: string) => void;
   // asks the run's agent about a place; null when it went out, else why it did not
   readonly ask: (place: CodePlace, text: string) => Promise<string | null>;
-  // brings the tab holding a card to the front: Code for a line or file thread drawn in the diff, Description otherwise
-  readonly showTab: (tab: "description" | "code") => void;
-  // hears each read of GitHub's threads: the open ones, or why they could not be read
-  readonly onRead: (open: OpenThreads) => void;
-  readonly prSlot: HTMLElement;
+  readonly showCode: () => void;
   readonly fileSlots: Map<string, HTMLElement>;
   readonly redrawFile: Map<string, () => void>;
-  readonly cards: Map<string, HTMLElement>;
-  // the file of each card that stands in the code
+  readonly marks: Map<string, HTMLElement>;
+  // the file of each comment that has a mark
   readonly paths: Map<string, string>;
-  body: ThreadsBody;
-  error: string | null;
-  codeComments: boolean;
-  outdatedOpen: boolean;
 };
 
 // How many of a pull request's threads still need an answer, or why they could not be read.
@@ -81,6 +72,17 @@ export type Placed = Readonly<{
 
 const EMPTY: ThreadsBody = { threads: [], comments: [], reviews: [] };
 
+type HostRead = Readonly<{ runId: string; body: ThreadsBody; error: string | null }>;
+// What GitHub last said of each repository's pull request.
+let hostReads: ReadonlyMap<string, HostRead> = new Map();
+const newestRead = new Map<string, number>();
+const openOutdated = new Set<string>();
+let onRead: (repo: string, open: OpenThreads) => void = () => undefined;
+export const followOpenThreads = (listener: typeof onRead): void => {
+  onRead = listener;
+};
+const readBody = (repo: string): ThreadsBody => hostReads.get(repo)?.body ?? EMPTY;
+
 // The run's comments come from viewer.html's live stream and the refusal from the page, not from
 // GitHub, so they outlive a repository pick; the view on screen redraws when either changes.
 let agentComments: readonly ShownComment[] = [];
@@ -89,6 +91,30 @@ let you: string | null = null;
 let people: Readonly<Record<string, string>> = {};
 let agentRefusal: string | null = null;
 let shownView: ThreadsView | null = null;
+
+// One pull request's GitHub comments, for the panel's Team list.
+export type TeamThreads = Readonly<{
+  repo: string;
+  // why GitHub could not be read, or null
+  error: string | null;
+  sections: readonly PanelSection[];
+  // read again after a card posted a reply or a resolve
+  changed: () => Promise<void>;
+}>;
+// The agent panel beside the tab, which viewer.html draws.
+export type PanelLink = Readonly<{
+  showTeam: (teams: readonly TeamThreads[]) => void;
+  // brings a comment just sent to the front
+  showSent: (audience: Audience, id: string) => unknown;
+  // opens the card a mark in the code stands for
+  showCard: (id: string) => unknown;
+}>;
+let panel: PanelLink | null = null;
+export const linkPanel = (link: PanelLink): void => {
+  panel = link;
+};
+export const showSentInPanel = (audience: Audience, id: string): unknown =>
+  panel?.showSent(audience, id);
 
 export type PlacedQuestions = Readonly<{
   current: readonly AgentQuestion[];
@@ -174,41 +200,15 @@ export const placeLabel = (thread: ShownThread): string => {
   return `${thread.path}:${start === null || start === end ? end : `${start}-${end}`}`;
 };
 
-const describeLines = (thread: ShownThread): string => {
-  if (thread.onFile) return "Whole file";
-  const { start, end } = threadLines(thread);
-  return start === null || start === end ? `Line ${end}` : `Lines ${start}–${end}`;
-};
-
-const markToggle = (view: ThreadsView): void => {
-  const tip = view.codeComments ? "Hide comments in code" : "Show comments in code";
-  view.toggle.dataset.tip = tip;
-  view.toggle.setAttribute("aria-label", tip);
-  view.toggle.setAttribute("aria-pressed", String(!view.codeComments));
-};
-
-// Hidden comments leave the diff and the file headers; those on Description stay.
-export const showCodeComments = (view: ThreadsView, shown: boolean): void => {
-  view.codeComments = shown;
-  view.root.classList.toggle("no-code-comments", !shown);
-  markToggle(view);
-  for (const redraw of view.redrawFile.values()) redraw();
-};
-
-// Opening a thread turns hidden comments back on, opens its file if it is folded, and rings its card.
-export const goToCard = (view: ThreadsView, id: string): void => {
-  if (!view.codeComments) showCodeComments(view, true);
-  const path = view.paths.get(id) ?? null;
-  // with no checkout a line thread is drawn as a whole card on Description
-  const inCode = path !== null && view.hasDiff;
-  view.showTab(inCode ? "code" : "description");
-  if (inCode) view.openFile(path);
+// Opens the file a comment is on and rings its mark; an outdated or whole-PR comment has none.
+export const goToMark = (view: ThreadsView, id: string): void => {
+  const path = view.paths.get(id);
+  if (path === undefined || !view.hasDiff) return;
+  view.showCode();
+  view.openFile(path);
   requestAnimationFrame(() => {
-    const card = view.cards.get(id);
-    if (card === undefined) return;
-    const fold = card.closest("details");
-    if (fold !== null) fold.open = true;
-    showCard(card);
+    const mark = view.marks.get(id);
+    if (mark !== undefined) showCard(mark);
   });
 };
 
@@ -218,112 +218,150 @@ const snippetOf = (thread: ShownThread): string | null =>
 const outdatedPlace = (place: string, commit: string): string =>
   `${place} · commit ${commit.slice(0, 7)}`;
 
-// With no diff, a current thread names its place and shows GitHub's snippet of the code instead. Only
-// a thread on the code in the diff can be asked about: its lines are read there.
-const hostCard = (view: ThreadsView, thread: ShownThread): CardThread => {
-  const card = fromHostThread(
-    thread,
-    pullRequestPath(view.runId, view.repo),
-    thread.outdated ? outdatedPlace(placeLabel(thread), thread.originalCommit) : placeLabel(thread),
-    thread.outdated || !view.hasDiff ? snippetOf(thread) : null,
-  );
-  if (thread.outdated || !view.hasDiff || card.reply === null) return card;
+// Only a thread on the code in the diff can be asked about: its lines are read there.
+const askAbout = (repo: string, thread: ShownThread): Partial<CardReply> => {
+  const view = shownView;
+  if (view?.repo !== repo || !view.hasDiff || thread.outdated) return {};
   const { path, side, onFile } = thread;
   const { start, end } = threadLines(thread);
   const place = { path, side, startLine: start, line: onFile ? null : end };
   const author = thread.comments[0]?.author ?? "them";
   return {
-    ...card,
-    // the card stands right under the line, so its head says the line alone
-    place: "",
-    status: { ...card.status, label: describeLines(thread) },
-    reply: {
-      ...card.reply,
-      placeholder: `Reply to ${author}, or ask the agent about this ${onFile ? "file" : "line"}`,
-      ask: { post: (text) => view.ask(place, text), refusal: agentRefusal },
-    },
+    placeholder: `Reply to ${author}, or ask the agent about this ${onFile ? "file" : "line"}`,
+    ask: { post: (text) => view.ask(place, text), refusal: agentRefusal },
   };
 };
 
-const questionCard = (view: ThreadsView, q: AgentQuestion, outdated: boolean): CardThread =>
-  fromYokComment(q, {
-    runId: view.runId,
-    place: outdated
-      ? outdatedPlace(questionLabel(q.anchor), q.anchor.commit)
-      : questionLabel(q.anchor),
-    goLabel: "Go to line",
-    snippet: outdated && "snippet" in q.anchor && q.anchor.snippet !== "" ? q.anchor.snippet : null,
-    chip: null,
-    readers: { you, people },
-    refusal: agentRefusal,
-    waiting: null,
-  });
-
-// What a later commit left behind: folded, each with the commit and the code it was made on.
-const drawOutdated = (
-  view: ThreadsView,
-  threads: readonly CardThread[],
-): readonly HTMLDetailsElement[] => {
-  if (threads.length === 0) return [];
-  const drawn = threads.flatMap(({ id }) => view.cards.get(id) ?? []);
-  const summary = el("summary", "", `Outdated (${threads.length})`);
-  const fold = el("details", "outdated", summary, ...drawn);
-  fold.open = view.outdatedOpen;
-  fold.ontoggle = () => {
-    view.outdatedOpen = fold.open;
-  };
-  return [fold];
-};
-
-export const drawThreads = (view: ThreadsView): void => {
-  const placed = placeThreads(view.body);
-  const questions = placeQuestions(agentComments, view);
-  const base = pullRequestPath(view.runId, view.repo);
-  const overall = placed.overall.map((comment) => fromHostComment(comment, base));
-  const current = [
-    ...placed.current.map((thread) => hostCard(view, thread)),
-    ...questions.current.map((q) => questionCard(view, q, false)),
-  ];
-  const outdated = [
-    ...placed.outdated.map((thread) => hostCard(view, thread)),
-    ...questions.outdated.map((q) => questionCard(view, q, true)),
-  ];
-  // A post or resolve reads GitHub's threads again; a yok thread's change also arrives on the run's stream.
-  const actions: CardActions = {
-    changed: () => loadThreads(view),
-    go: (thread) => goToCard(view, thread.id),
-  };
-  // A question's id (c3) never collides with GitHub's ids, which are numbers or node ids.
-  view.cards.clear();
-  view.paths.clear();
-  for (const thread of [...overall, ...current, ...outdated]) {
-    view.cards.set(thread.id, drawCard(thread, "inline", actions));
-  }
-  for (const thread of placed.current) view.paths.set(thread.id, thread.path);
-  for (const q of questions.current) view.paths.set(q.id, q.anchor.path);
-  const error =
-    view.error === null
-      ? []
-      : [el("p", "send-error", `Could not read the pull request's comments: ${view.error}`)];
-  const loose = view.hasDiff ? [] : current;
-  view.prSlot.replaceChildren(
-    ...error,
-    ...[...overall, ...loose].flatMap(({ id }) => view.cards.get(id) ?? []),
-    ...drawOutdated(view, outdated),
+const hostCard = (runId: string, repo: string, thread: ShownThread): CardThread => {
+  const place = placeLabel(thread);
+  const hasCode = shownView?.repo !== repo || shownView.hasDiff;
+  const card = fromHostThread(
+    thread,
+    pullRequestPath(runId, repo),
+    thread.outdated ? outdatedPlace(place, thread.originalCommit) : place,
+    thread.outdated || !hasCode ? snippetOf(thread) : null,
   );
+  return {
+    ...card,
+    goLabel: thread.outdated ? null : card.goLabel,
+    reply: card.reply && { ...card.reply, ...askAbout(repo, thread) },
+  };
+};
+
+const teamSections = (repo: string, { runId, body }: HostRead): readonly PanelSection[] => {
+  const placed = placeThreads(body);
+  const base = pullRequestPath(runId, repo);
+  return [
+    {
+      label: `Pull request · ${repo}`,
+      threads: [
+        ...placed.overall.map((comment) => fromHostComment(comment, base)),
+        ...placed.current.map((thread) => hostCard(runId, repo, thread)),
+      ],
+      fold: null,
+    },
+    {
+      label: "Outdated",
+      threads: placed.outdated.map((thread) => hostCard(runId, repo, thread)),
+      fold: {
+        open: openOutdated.has(repo),
+        toggled: (open) => {
+          if (open) openOutdated.add(repo);
+          else openOutdated.delete(repo);
+        },
+      },
+    },
+  ];
+};
+
+const showTeam = (): void =>
+  panel?.showTeam(
+    [...hostReads].map(([repo, read]) => ({
+      repo,
+      error: read.error,
+      sections: teamSections(repo, read),
+      changed: () => loadThreads(read.runId, repo),
+    })),
+  );
+
+type Marked = Readonly<{
+  id: string;
+  path: string;
+  audience: Audience;
+  author: string;
+  words: string;
+  count: number;
+  isResolved: boolean;
+}>;
+
+const drawMark = (m: Marked): HTMLButtonElement => {
+  const names = m.count === 1 ? m.author : `${m.author} · ${m.count}`;
+  const mark = el("button", `code-mark ${m.audience}`, lineIcon("comment"), names);
+  mark.type = "button";
+  mark.title = m.words;
+  mark.setAttribute("aria-label", `Show ${m.author}'s comment in the panel`);
+  mark.classList.toggle("resolved", m.isResolved);
+  mark.dataset.cid = m.id;
+  mark.onclick = () => panel?.showCard(m.id);
+  return mark;
+};
+
+const markThread = (thread: ShownThread): Marked => ({
+  id: thread.id,
+  path: thread.path,
+  audience: "team",
+  author: thread.comments[0]?.author ?? "ghost",
+  words: thread.comments[0]?.body ?? "",
+  count: thread.comments.length,
+  isResolved: thread.resolved,
+});
+
+const markQuestion = (q: AgentQuestion): Marked => ({
+  id: q.id,
+  path: q.anchor.path,
+  audience: "agent",
+  author: authorOf(q.thread[0] ?? { by: "user" }, { you, people }),
+  words: q.text,
+  count: q.thread.length,
+  isResolved: q.resolvedAt !== undefined,
+});
+
+const drawMarks = (view: ThreadsView): void => {
+  const placed = placeThreads(readBody(view.repo));
+  const questions = placeQuestions(agentComments, view);
+  view.marks.clear();
+  view.paths.clear();
+  // A question's id (c3) never collides with GitHub's ids, which are numbers or node ids.
+  for (const marked of [
+    ...placed.current.map(markThread),
+    ...questions.current.map(markQuestion),
+  ]) {
+    view.marks.set(marked.id, drawMark(marked));
+    view.paths.set(marked.id, marked.path);
+  }
   for (const [path, slot] of view.fileSlots) {
     const onFile = [...(placed.files.get(path) ?? []), ...(questions.files.get(path) ?? [])];
-    slot.replaceChildren(...onFile.flatMap(({ id }) => view.cards.get(id) ?? []));
+    slot.replaceChildren(...onFile.flatMap(({ id }) => view.marks.get(id) ?? []));
   }
   for (const redraw of view.redrawFile.values()) redraw();
 };
 
-// The current line threads under a file's lines; none while comments in code are hidden.
+// The marks and the Team list read the same state, so they are drawn together.
+export const drawThreads = (): void => {
+  if (shownView !== null) drawMarks(shownView);
+  showTeam();
+};
+
+// Whether a later commit changed the code a question was asked on; false until that code is drawn.
+export const isOutdatedQuestion = (id: string): boolean =>
+  shownView !== null &&
+  placeQuestions(agentComments, shownView).outdated.some((question) => question.id === id);
+
+// The marks under a file's lines.
 export const annotateLines = (view: ThreadsView, path: string): ThreadAnnotation[] => {
-  if (!view.codeComments) return [];
-  const threads = placeThreads(view.body).lines.get(path) ?? [];
+  const threads = placeThreads(readBody(view.repo)).lines.get(path) ?? [];
   const fromGitHub = threads.flatMap((thread): ThreadAnnotation[] => {
-    const node = view.cards.get(thread.id);
+    const node = view.marks.get(thread.id);
     const { end } = threadLines(thread);
     if (node === undefined || end === null) return [];
     const side = thread.side === "old" ? "deletions" : "additions";
@@ -331,7 +369,7 @@ export const annotateLines = (view: ThreadsView, path: string): ThreadAnnotation
   });
   const asked = placeQuestions(agentComments, view).lines.get(path) ?? [];
   const fromYok = asked.flatMap((q): ThreadAnnotation[] => {
-    const node = view.cards.get(q.id);
+    const node = view.marks.get(q.id);
     if (node === undefined || !("endLine" in q.anchor)) return [];
     const side = q.anchor.side === "old" ? "deletions" : "additions";
     return [{ side, lineNumber: q.anchor.endLine, metadata: { node } }];
@@ -340,35 +378,15 @@ export const annotateLines = (view: ThreadsView, path: string): ThreadAnnotation
 };
 
 export const createThreadsView = (
-  parts: Readonly<{
-    runId: string;
-    repo: string;
-    head: string;
-    hasDiff: boolean;
-    unchanged: ReadonlySet<string>;
-    root: HTMLElement;
-    toggle: HTMLButtonElement;
-    openFile: (path: string) => void;
-    ask: ThreadsView["ask"];
-    showTab: (tab: "description" | "code") => void;
-    onRead: (open: OpenThreads) => void;
-  }>,
+  parts: Omit<ThreadsView, "fileSlots" | "redrawFile" | "marks" | "paths">,
 ): ThreadsView => {
   const view: ThreadsView = {
     ...parts,
-    prSlot: el("div", "pr-threads"),
     fileSlots: new Map(),
     redrawFile: new Map(),
-    cards: new Map(),
+    marks: new Map(),
     paths: new Map(),
-    body: EMPTY,
-    error: null,
-    codeComments: true,
-    outdatedOpen: false,
   };
-  view.toggle.disabled = false;
-  view.toggle.onclick = () => showCodeComments(view, !view.codeComments);
-  markToggle(view);
   shownView = view;
   return view;
 };
@@ -389,17 +407,17 @@ const countOpen = (read: ThreadsBody | string): OpenThreads =>
     ? { error: read }
     : read.threads.filter((thread) => !thread.resolved && !thread.outdated).length;
 
-// For a pull request that is not on screen.
-export const readOpenThreads = async (runId: string, repo: string): Promise<OpenThreads> =>
-  countOpen(await readThreads(runId, repo));
-
-// Reads on tab open, on Refresh and after a post; never on a timer.
-export const loadThreads = async (view: ThreadsView): Promise<void> => {
-  const read = await readThreads(view.runId, view.repo);
-  view.error = typeof read === "string" ? read : null;
-  view.body = typeof read === "string" ? EMPTY : read;
-  view.onRead(countOpen(read));
-  drawThreads(view);
+// Reads as the run's page opens, on tab open, on Refresh and after a post; never on a timer. Of two
+// reads that overlap, the one started last is kept.
+export const loadThreads = async (runId: string, repo: string): Promise<void> => {
+  const turn = (newestRead.get(repo) ?? 0) + 1;
+  newestRead.set(repo, turn);
+  const read = await readThreads(runId, repo);
+  if (newestRead.get(repo) !== turn) return;
+  const [body, error] = typeof read === "string" ? [EMPTY, read] : [read, null];
+  hostReads = new Map([...hostReads, [repo, { runId, body, error }]]);
+  onRead(repo, countOpen(read));
+  drawThreads();
 };
 
 export const showAgentComments = (
@@ -412,14 +430,19 @@ export const showAgentComments = (
   agentComments = body.comments;
   you = body.you;
   people = body.people;
-  if (shownView !== null) drawThreads(shownView);
+  drawThreads();
 };
 
 // Why the agent takes no comment now, or null: Ask agent and the follow-up boxes read it.
 export const setAgentRefusal = (reason: string | null): void => {
   if (reason === agentRefusal) return;
   agentRefusal = reason;
-  if (shownView !== null) drawThreads(shownView);
+  drawThreads();
 };
+
+// GitHub answers a post with the comment's id, and a card carries its thread's.
+export const findThreadId = (repo: string, commentId: string): string =>
+  readBody(repo).threads.find(({ comments }) => comments.some(({ id }) => id === commentId))?.id ??
+  commentId;
 
 export const readAgentRefusal = (): string | null => agentRefusal;

@@ -234,12 +234,12 @@ describe("a card drawn in a browser", () => {
     return page;
   };
 
-  const drawInline = async (thread: CardThread): Promise<Drawn> => {
+  const drawOnPage = async (thread: CardThread): Promise<Drawn> => {
     const page = await openCardPage((route) => route.abort());
     const drawn = await page.evaluate(
       async ([shown, src]) => {
         const cards: typeof import("./comment-card.ts") = await import(src);
-        const card: HTMLElement = cards.drawCard(shown, "inline", {
+        const card: HTMLElement = cards.drawCard(shown, {
           changed: () => {},
           go: () => {},
         });
@@ -268,14 +268,14 @@ describe("a card drawn in a browser", () => {
       "/runs/RUN/comments/c1/resolve",
     ]);
     expect([open.resolved, open.resolveUrl]).toEqual([false, "/runs/RUN/comments/c2/resolve"]);
-    expect(await drawInline(resolved)).toEqual({
+    expect(await drawOnPage(resolved)).toEqual({
       atRest: 0,
       messages: 1,
       replyBox: false,
       status: "Resolved · Answered",
-      buttons: ["Unresolve"],
+      buttons: ["Unresolve", "Go to line"],
     });
-    expect((await drawInline(open)).buttons).toEqual(["Resolve"]);
+    expect((await drawOnPage(open)).buttons).toEqual(["Resolve", "Go to line"]);
   });
 
   test("a second click on Send while a reply posts sends nothing more, a redraw meanwhile keeps the box shut, and a refused post's words show on the redrawn card", async () => {
@@ -289,9 +289,7 @@ describe("a card drawn in a browser", () => {
       async ([shown, src]) => {
         const cards: typeof import("./comment-card.ts") = await import(src);
         const draw = (): void =>
-          document.body.replaceChildren(
-            cards.drawCard(shown, "inline", { changed: draw, go: () => {} }),
-          );
+          document.body.replaceChildren(cards.drawCard(shown, { changed: draw, go: () => {} }));
         cards.openCard(shown.id);
         const box = () => ({
           input: document.querySelector<HTMLInputElement>(".reply-box input"),

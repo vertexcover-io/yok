@@ -1047,49 +1047,6 @@ describe("a run's page", () => {
   );
 
   test(
-    "an unsent comment cannot be changed while it is being sent, so no word typed then is lost",
-    async () => {
-      const app = await start();
-      const run = await addWaitingRun(app);
-      await runPage.open(app.origin, run.id, "#artifacts/plan.md");
-      await filePage.isOpen("plan.md");
-      await filePage.select("Start small");
-      await filePage.addToBatch("How small?");
-
-      const { promise: isAnswered, resolve: answer } = Promise.withResolvers<void>();
-      await page.route("**/comments", async (route) => {
-        if (route.request().method() === "POST") await isAnswered;
-        await route.continue();
-      });
-      await filePage.sendUnsent().click();
-      expect(await filePage.unsent().isEditable()).toBe(false);
-      answer();
-      await filePage.unsent().waitFor({ state: "detached" });
-      const sent = await app.storage.comments.list(run.id);
-      expect(sent.map(({ text }) => text)).toEqual(["How small?"]);
-    },
-    JOURNEY_MS,
-  );
-
-  test(
-    "an unsent comment left with no words turns Approve off until it is discarded",
-    async () => {
-      const app = await start();
-      const run = await addWaitingRun(app);
-      await runPage.open(app.origin, run.id, "#artifacts/plan.md");
-      await filePage.isOpen("plan.md");
-      await filePage.select("Start small");
-      await filePage.addToBatch("How small?");
-      await filePage.unsent().fill("");
-      expect(await filePage.approve().isDisabled()).toBe(true);
-      await filePage.discardUnsent().click();
-      await filePage.approve().click();
-      await agentPanel.card("Approved").waitFor();
-    },
-    JOURNEY_MS,
-  );
-
-  test(
     "a comment's card opens and closes from the keyboard",
     async () => {
       const app = await start();

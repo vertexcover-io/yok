@@ -1171,7 +1171,7 @@ describe.each([
     await comments.reply("r-checkout-retry-bug", sent.id, { status: "answered", text });
     await agentPanel.card("Agreed. I will change phase 1").waitFor();
     await filePage.select("every decline code the gateway returns");
-    await filePage.addToBatch("Only soft declines. Never retry insufficient_funds or stolen_card.");
+    await filePage.comment("Only soft declines. Never retry insufficient_funds or stolen_card.");
   });
 
   section("run-failed", async () => {
@@ -1194,7 +1194,7 @@ describe.each([
       await page.setViewportSize({ ...viewport, height: Math.ceil(box?.height ?? 0) + 48 });
       await codeTab.openFile("src/orders/total.ts");
     }
-    await codeTab.thread("Can due go below zero").waitFor();
+    await codeTab.mark("").waitFor();
   };
   section("run-code-and-pr", openTotals, true);
 

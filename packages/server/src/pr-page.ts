@@ -11,7 +11,17 @@ import {
   setLanguageOverride,
 } from "@pierre/diffs";
 import type { MergeMethod, PRCheck } from "@yok/sdk";
-import { el, errorLine, markBusy, parseRenderedHtml, sendPost } from "./comment-card.ts";
+import {
+  el,
+  errorLine,
+  markBusy,
+  openComposer,
+  type Posted,
+  parseRenderedHtml,
+  postHostComment,
+  postYokComment,
+  sendPost,
+} from "./comment-card.ts";
 import { GITHUB_ONLY } from "./github-only.ts";
 import type { RunPullRequest } from "./overview.ts";
 import {
@@ -32,22 +42,29 @@ import {
   annotateLines,
   type CodePlace,
   createThreadsView,
-  goToCard,
+  findThreadId,
+  followOpenThreads,
+  goToMark,
   leaveThreads,
   loadThreads,
   type OpenThreads,
   pullRequestPath,
   readAgentRefusal,
-  readOpenThreads,
-  showCodeComments,
+  showSentInPanel,
   type ThreadAnnotation,
   type ThreadsView,
 } from "./pr-threads.ts";
 import type { PullRequestEntry, PullRequestFile, PullRequestView } from "./pull-request-routes.ts";
 import type { RepoChanges } from "./worktree-changes.ts";
 
-// viewer.html hands the tab the run's comments and why its agent takes none.
-export { setAgentRefusal, showAgentComments } from "./pr-threads.ts";
+// viewer.html hands the tab the run's comments, why its agent takes none, and the agent panel.
+export {
+  isOutdatedQuestion,
+  linkPanel,
+  loadThreads,
+  setAgentRefusal,
+  showAgentComments,
+} from "./pr-threads.ts";
 
 // The bundle carries these two themes only; scripts/build-bundles.ts leaves the catalog out.
 registerCustomTheme("github-light", () => import("@shikijs/themes/github-light"));
@@ -408,6 +425,8 @@ const withKnownLanguage = (fileDiff: FileDiffMetadata): FileDiffMetadata =>
 // one column a row has the old number, which dressCode puts on its cell, then the new one. Git's @@
 // line stands over the code, wrapped like it.
 const CODE_CSS = `:host { --diffs-bg: var(--bg); --diffs-gap-style: none; }
+/* the library's bare 1fr lets what stands under a line take the other side's width */
+[data-diff] { --diffs-code-grid: var(--diffs-grid-number-column-width) minmax(0, 1fr); }
 [data-diff-type=single] {
   --number: max(38px, calc(var(--diffs-min-number-column-width-default, 3ch) + 14px));
   & [data-column-number] { display: grid; grid-template-columns: var(--number) var(--number); align-content: start; padding: 0; }
@@ -515,8 +534,8 @@ const drawPullRequestFile = (
     expansionLineCount: 20,
     enableLineSelection: true,
     enableGutterUtility: true,
-    onLineSelectionEnd: (range) => offerLines(tab, name, range),
-    onGutterUtilityClick: (range) => offerLines(tab, name, range),
+    onLineSelectionEnd: (range) => commentOnLines(tab, name, range),
+    onGutterUtilityClick: (range) => commentOnLines(tab, name, range),
     loadDiffFiles: (diff) => loadWholeFiles(tab, mergeBase, diff),
     renderCustomHeader: (diff) => fileHeader(tab, diff, commentOnFileButton(tab, name)),
     renderAnnotation: (annotation) => annotation.metadata.node,
@@ -525,13 +544,11 @@ const drawPullRequestFile = (
   tab.threads.redrawFile.set(name, () => redraw(tab, name));
 };
 
-// ---- posting to GitHub as the person
+// ---- commenting, to the run's agent or to the team on GitHub, as the person
 
-const CHOICES_ID = "prChoices";
-const COMPOSER_ID = "prComposer";
 const SIDES = { deletions: "old", additions: "new" } as const;
 
-// @pierre/diffs reports a picked range but not where it is on screen, so menus open at the pointer.
+// @pierre/diffs reports a picked range but not where it is on screen, so the box opens at the pointer.
 const pointer = { x: 0, y: 0 };
 
 const describePlace = (place: CodePlace): string => {
@@ -556,24 +573,17 @@ const readSnippet = async (tab: Tab, place: CodePlace): Promise<string> => {
 };
 
 // The post goes against the head the diff was drawn from, even after someone pushes.
-const startThread = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> =>
-  sendPost(`${pullRequestPath(tab.runId, tab.entry.repo)}/threads`, {
+const startThread = async (tab: Tab, place: CodePlace, body: string): Promise<Posted> =>
+  postHostComment(`${pullRequestPath(tab.runId, tab.entry.repo)}/threads`, {
     ...place,
     commit: tab.shown.head,
     body,
     snippet: await readSnippet(tab, place),
   });
 
-// A GitHub post reads the threads again; a question shows through the live stream instead.
-const postThread = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> => {
-  const failed = await startThread(tab, place, body);
-  if (failed === null) await loadThreads(tab.threads);
-  return failed;
-};
-
 // The question keeps the head it was asked on and the code as it read then, so a later commit that
 // changes those lines makes it outdated.
-const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<string | null> => {
+const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<Posted> => {
   const at = { repo: tab.entry.repo, path: place.path, commit: tab.shown.head };
   const anchor =
     place.line === null
@@ -585,151 +595,83 @@ const askAgent = async (tab: Tab, place: CodePlace, body: string): Promise<strin
           endLine: place.line,
           snippet: await readSnippet(tab, place),
         };
-  const comment = {
+  return postYokComment(tab.runId, {
     place: { pullRequest: tab.entry.repo },
     audience: "agent",
     kind: place.line === null ? "global" : "comment",
     text: body,
     anchor,
-  };
-  return sendPost(`/runs/${encodeURIComponent(tab.runId)}/comments`, { comments: [comment] });
-};
-
-type ComposerForm = Readonly<{
-  title: string;
-  send: (tab: Tab, place: CodePlace, body: string) => Promise<string | null>;
-}>;
-
-const GITHUB_FORM: ComposerForm = { title: "Comment on GitHub", send: postThread };
-const ASK_FORM: ComposerForm = { title: "Ask the agent", send: askAgent };
-
-const openComposer = (tab: Tab, place: CodePlace, kind: ComposerForm): void => {
-  document.getElementById(COMPOSER_ID)?.remove();
-  showCodeComments(tab.threads, true);
-  const text = el("textarea");
-  text.setAttribute("aria-label", "Your comment");
-  const error = errorLine();
-  const cancel = el("button", "button btn ghost", "Cancel");
-  cancel.type = "button";
-  const send = el("button", "button btn primary", "Send");
-  send.type = "submit";
-  const form = el(
-    "form",
-    "composer",
-    el("h3", "", kind.title),
-    el("p", "hint", describePlace(place)),
-    text,
-    error,
-    el("div", "row", cancel, send),
-  );
-  form.id = COMPOSER_ID;
-  cancel.onclick = () => form.remove();
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    const body = text.value.trim();
-    if (body === "") return;
-    markBusy(send, "Sending…");
-    const failed = await kind.send(tab, place, body);
-    markBusy(send, null);
-    if (failed !== null) {
-      error.textContent = failed;
-      return;
-    }
-    form.remove();
-  };
-  text.onkeydown = (event) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) form.requestSubmit();
-  };
-  form.style.left = `${Math.max(16, Math.min(pointer.x, innerWidth - 376))}px`;
-  form.style.top = `${Math.max(16, Math.min(pointer.y, innerHeight - 240))}px`;
-  document.body.append(form);
-  text.focus();
-};
-
-// refusal: why the choice is off now, or null.
-type Choice = Readonly<{
-  label: string;
-  refusal: () => string | null;
-  act: (tab: Tab, place: CodePlace) => void;
-}>;
-
-// What picked lines and "Comment on file" offer; the button pressed decides who reads the comment.
-const CODE_CHOICES: readonly Choice[] = [
-  {
-    label: "Ask agent",
-    refusal: readAgentRefusal,
-    act: (tab, place) => openComposer(tab, place, ASK_FORM),
-  },
-  {
-    label: "Comment on GitHub",
-    refusal: () => null,
-    act: (tab, place) => openComposer(tab, place, GITHUB_FORM),
-  },
-];
-
-const closeChoices = (): void => document.getElementById(CHOICES_ID)?.remove();
-
-const offerChoices = (tab: Tab, place: CodePlace): void => {
-  closeChoices();
-  const buttons = CODE_CHOICES.map(({ label, refusal, act }) => {
-    const button = el("button", "", label);
-    button.type = "button";
-    button.setAttribute("role", "menuitem");
-    const reason = refusal();
-    button.disabled = reason !== null;
-    button.title = reason ?? "";
-    button.onclick = () => {
-      closeChoices();
-      act(tab, place);
-    };
-    return button;
   });
-  // A disabled button shows no tooltip in every browser, so the reason is also written out.
-  const reasons = CODE_CHOICES.flatMap(({ refusal }) => refusal() ?? []).map((reason) =>
-    el("small", "selbar-why", reason),
-  );
-  const menu = el("div", "selbar", ...buttons, ...reasons);
-  menu.id = CHOICES_ID;
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", describePlace(place));
-  menu.style.left = `${pointer.x}px`;
-  menu.style.top = `${pointer.y}px`;
-  document.body.append(menu);
-  buttons.find((button) => !button.disabled)?.focus();
+};
+
+const TEAM_ON_GITHUB = {
+  placeholder: "Comment for teammates, posted on GitHub under your name",
+  send: "Post on GitHub ⌘↵",
+};
+
+const commentOnCode = (tab: Tab, place: CodePlace): void =>
+  openComposer({
+    title: place.line === null ? `Comment on ${place.path.split("/").at(-1)}` : "Comment",
+    quote: describePlace(place),
+    at: { left: pointer.x, top: pointer.y },
+    refusal: readAgentRefusal(),
+    team: TEAM_ON_GITHUB,
+    post: (audience, text) => (audience === "agent" ? askAgent : startThread)(tab, place, text),
+    sent: async (audience, id) => {
+      if (audience === "agent") return showSentInPanel(audience, id);
+      await loadThreads(tab.runId, tab.entry.repo);
+      return showSentInPanel(audience, findThreadId(tab.entry.repo, id));
+    },
+  });
+
+const commentOnPullRequest = (tab: Tab, button: HTMLElement): void => {
+  const { runId, entry } = tab;
+  const { left, bottom } = button.getBoundingClientRect();
+  openComposer({
+    title: `Comment on #${entry.number} · ${entry.repo}`,
+    quote: null,
+    at: { left, top: bottom + 10 },
+    refusal: readAgentRefusal(),
+    team: TEAM_ON_GITHUB,
+    post: (audience, text) =>
+      audience === "team"
+        ? postHostComment(`${pullRequestPath(runId, entry.repo)}/comments`, { body: text })
+        : postYokComment(runId, {
+            place: { pullRequest: entry.repo },
+            audience,
+            kind: "global",
+            text,
+          }),
+    sent: async (audience, id) => {
+      if (audience === "team") await refreshPullRequestTab();
+      return showSentInPanel(audience, id);
+    },
+  });
 };
 
 // A drag can run upward, so the range's ends come in either order.
-const offerLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
+const commentOnLines = (tab: Tab, path: string, range: SelectedLineRange | null): void => {
   if (range === null) return;
   const first = Math.min(range.start, range.end);
   const line = Math.max(range.start, range.end);
   const side = SIDES[range.side ?? "additions"];
-  offerChoices(tab, { path, side, startLine: first === line ? null : first, line });
+  commentOnCode(tab, { path, side, startLine: first === line ? null : first, line });
 };
 
 const commentOnFileButton = (tab: Tab, path: string): HTMLButtonElement => {
   const button = el("button", "button btn file-comment", "Comment on file");
   button.type = "button";
-  button.onclick = () => offerChoices(tab, { path, side: "new", startLine: null, line: null });
+  button.onclick = () => commentOnCode(tab, { path, side: "new", startLine: null, line: null });
   return button;
 };
 
 // Capture phase: @pierre/diffs reports a selection from its own pointerup on document, which a
-// bubbling listener would follow, opening the menu where the press before was.
+// bubbling listener would follow, opening the box where the press before was.
 document.addEventListener(
   "pointerup",
   (event) => {
     pointer.x = event.clientX;
     pointer.y = event.clientY;
-  },
-  true,
-);
-// The menu closes on a press anywhere outside it; composedPath reaches into the diff's shadow root.
-document.addEventListener(
-  "pointerdown",
-  (event) => {
-    const menu = document.getElementById(CHOICES_ID);
-    if (menu !== null && !event.composedPath().includes(menu)) menu.remove();
   },
   true,
 );
@@ -747,8 +689,6 @@ document.addEventListener(
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   closePops();
-  closeChoices();
-  document.getElementById(COMPOSER_ID)?.remove();
 });
 
 // ---- the buttons over the code
@@ -804,18 +744,9 @@ const refreshButton = (): HTMLButtonElement => {
   return button;
 };
 
-// toggle: a pull request's button that hides the comments in its code.
-const drawTools = (view: CodeView, layout: HTMLElement, toggle: HTMLElement | null): void => {
-  const comments = toggle === null ? [] : [toggle];
+const drawTools = (view: CodeView, layout: HTMLElement): void => {
   mounted?.tools.replaceChildren(
-    el(
-      "div",
-      "pr-code-only",
-      styleButtons(view),
-      ...comments,
-      foldAllButton(view),
-      filesButton(layout),
-    ),
+    el("div", "pr-code-only", styleButtons(view), foldAllButton(view), filesButton(layout)),
     refreshButton(),
   );
 };
@@ -1249,13 +1180,11 @@ const mergeOutcome = (tab: Tab, queued: boolean): HTMLElement | null => {
   return null;
 };
 
-// viewer.html listens for a press and opens the form: the comment is on the whole pull request.
-const commentButton = ({ entry }: Tab): HTMLButtonElement => {
-  const button = el("button", "button", "Comment on GitHub");
+const commentButton = (tab: Tab): HTMLButtonElement => {
+  const button = el("button", "button", "Comment on pull request");
   button.type = "button";
-  button.id = "askGitHubBtn";
-  button.title = `Comment on the whole of #${entry.number}`;
-  Object.assign(button.dataset, { repo: entry.repo, number: String(entry.number) });
+  button.id = "prCommentBtn";
+  button.onclick = () => commentOnPullRequest(tab, button);
   return button;
 };
 
@@ -1346,34 +1275,28 @@ const drawPullRequest = (
     head: shown.head,
     hasDiff,
     unchanged: new Set(shown.unchangedQuestions),
-    root,
-    toggle: iconButton("comments", "Hide comments in code"),
     openFile: (path) => setOpen(tab, path, true),
-    ask: (place, text) => askAgent(tab, place, text),
-    showTab: (which) => showTab(root, which),
-    onRead: (open) => noteFacts(entry.url, { open }),
+    ask: async (place, text) => {
+      const posted = await askAgent(tab, place, text);
+      if (!posted.ok) return posted.error;
+      showSentInPanel("agent", posted.id);
+      return null;
+    },
+    showCode: () => showTab(root, "code"),
   });
   const view = newCodeView(root, (path) => annotateLines(threads, path));
   const tab: Tab = Object.assign(view, { runId, entry, shown, threads });
   current = tab;
   code = tab;
-  root.classList.remove("no-code-comments");
   const diffs = el("div", "pr-diffs");
-  // whole pull request comments are written where they are read
-  const description = el(
-    "div",
-    "pr-desc-pane",
-    ...drawBody(shown),
-    commentButton(tab),
-    threads.prSlot,
-  );
+  const description = el("div", "pr-desc-pane", ...drawBody(shown), commentButton(tab));
   const files = el("nav", "pr-files", ...drawFiles(tab, shown.files));
   files.setAttribute("aria-label", "Files changed");
   const layout = drawLayout(files, el("div", "pr-body", description, diffs));
   const checks = shown.pr.state === "open" ? [el("section", "pr-checks")] : [];
   detail.replaceChildren(...drawBar(tab, queued), ...checks, layout);
   drawPicked(tab);
-  drawTools(tab, layout, threads.toggle);
+  drawTools(tab, layout);
   showTab(root, savedTab());
   if (!hasDiff || shown.mergeBase === null) {
     diffs.append(
@@ -1425,7 +1348,7 @@ const showPullRequest = async (
       if (current === tab) drawPicked(tab);
     });
   }
-  await loadThreads(tab.threads);
+  await loadThreads(page.runId, entry.repo);
 };
 
 // A pull request that is not on screen is read once, for its card alone.
@@ -1433,7 +1356,7 @@ const readCard = async (runId: string, { repo, url }: PullRequestEntry): Promise
   const view = await readView(runId, repo);
   noteFacts(url, { view });
   if ("error" in view) return;
-  void readOpenThreads(runId, repo).then((open) => noteFacts(url, { open }));
+  void loadThreads(runId, repo);
   if (view.pr.state === "open") noteFacts(url, { checks: await readChecks(runId, repo) });
 };
 
@@ -1505,7 +1428,7 @@ const drawChanges = (
   const layout = drawLayout(tree, el("div", "pr-body", diffs));
   layout.dataset.changes = repo;
   detail.replaceChildren(layout);
-  drawTools(view, layout, null);
+  drawTools(view, layout);
   updateFiles(view, { patch, files }, diffs);
 };
 
@@ -1584,6 +1507,11 @@ const listPullRequests = async (runId: string): Promise<Listed | Readonly<{ erro
 };
 
 let listed: Listed = { entries: [], isGitHub: true };
+
+followOpenThreads((repo, open) => {
+  const entry = listed.entries.find((one) => one.repo === repo);
+  if (entry !== undefined) noteFacts(entry.url, { open });
+});
 
 const readOtherCards = (runId: string, known: ReadonlySet<string>): void => {
   for (const card of cards) {
@@ -1688,9 +1616,9 @@ export const mountPullRequestTab = async (root: HTMLElement, runId: string): Pro
   await refreshPullRequestTab();
 };
 
-// Shows a question asked on a line of REPO's pull request, drawing that pull request first when
+// Shows a comment on REPO's pull request at its place, drawing that pull request first when
 // another one is on screen.
-export const showQuestion = async (repo: string, id: string): Promise<void> => {
+export const showThread = async (repo: string, id: string): Promise<void> => {
   if (picked !== repo) await showRepo(repo);
-  if (current !== null) goToCard(current.threads, id);
+  if (current !== null) goToMark(current.threads, id);
 };

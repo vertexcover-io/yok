@@ -108,7 +108,11 @@ const firstBlock = (c: Comment): string => {
   const words = `\n  ${c.text}`;
   if (c.kind === "approve")
     return `${c.id} · ${c.file} · approved: finish the stage that waits on it`;
-  if (c.kind === "global") return `${c.id} · ${c.file} · whole file${words}`;
+  if (c.kind === "global") {
+    // a pull request's comment has its address for a file
+    const whole = c.file.startsWith("https://") ? "whole pull request" : "whole file";
+    return `${c.id} · ${c.file} · ${whole}${words}`;
+  }
   if (c.kind === "delete") {
     return `${placeOf(c)} · delete "${quote}"${c.text.trim() === "" ? "" : words}`;
   }
