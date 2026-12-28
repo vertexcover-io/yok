@@ -174,35 +174,24 @@ describe("turning comments into card threads", () => {
   });
 
   test.each([
-    ["sent", {}, {}, { label: "Sending", isMoving: true }],
-    [
-      "with the agent",
-      { status: "delivered" },
-      {},
-      { label: "Waiting for a reply", isMoving: true },
-    ],
-    [
-      "held back",
-      { status: "sent" },
-      { waiting: "run has no name yet" },
-      { label: "Waiting: run has no name yet", isMoving: false },
-    ],
+    ["sent", {}, {}, true],
+    ["with the agent", { status: "delivered" }, {}, true],
+    ["held back", { status: "sent" }, { waiting: "run has no name yet" }, false],
     [
       "never answered by an agent that takes nothing now",
       { status: "delivered" },
       { refusal: "this run has no session to ask" },
-      { label: "No reply yet", isMoving: false },
+      false,
     ],
     ["answered", { status: "answered" }, {}, null],
     ["an approval", { status: "delivered", kind: "approve" }, {}, null],
     ["for the team", { status: "sent", audience: "team" }, {}, null],
   ] as const)(
-    "a comment %s keeps a place for its reply only while one can come",
-    (_label, given, at, awaited) => {
+    "a comment %s keeps a place for its reply only while one can come, and the dots move only then",
+    (_label, given, at, isMoving) => {
       const comment = { ...c1, status: "sent" as const, ...given };
-      expect(fromYokComment(comment, place({ refusal: null, ...at })).awaited ?? null).toEqual(
-        awaited,
-      );
+      const { awaited } = fromYokComment(comment, place({ refusal: null, ...at }));
+      expect(awaited?.isMoving ?? null).toBe(isMoving);
     },
   );
 

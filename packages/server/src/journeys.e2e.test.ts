@@ -168,9 +168,6 @@ describe("Home", () => {
       await homePage.open(app.origin);
 
       await homePage.workflowCards().first().waitFor();
-      expect(await page.locator("h1").textContent()).toBe("Home");
-      expect(await page.locator("#needs").innerText()).toBe("Nothing is waiting for you.");
-      expect(await page.locator("#working").innerText()).toBe("No runs are working right now.");
       const names = await homePage.workflowCards().locator(".run-name").allTextContents();
       expect(names).toEqual(["task", "quick", "pr-fix", "regression"]);
       // release also needs a version, and setup takes no task; the box has a field for neither

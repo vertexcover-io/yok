@@ -63,7 +63,7 @@ Below that are its tabs:
 | **Steps** | each step with its time, model, documents and result. A loop shows every round; press a finished one to see its steps. |
 | **Terminal** | the agent's own screen, while its session is open |
 | **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md) |
-| **Sessions** | everything the agent said and did, each agent in a colour of its own, and what each session cost. A subagent's report stands where it came back. Tick **Show tool calls** to see the commands too. |
+| **Sessions** | everything the agent said and did, each agent in a colour of its own, and what each session cost. A subagent's report stands where it came back. Tick **Tool calls and system lines** to see those too, or search for a word in all of it. **Shorten all** leaves the first lines of each message. |
 | **Code and PR** | the code. [See below](#watch-the-code). |
 
 The agent's panel stands beside every tab: your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). Press **Expand agent** to read a long answer, or **Hide agent** for more room; the page remembers both.

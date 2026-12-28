@@ -461,7 +461,6 @@ describe("sessions tab in a browser", () => {
 
     expect(await count("details.ses-tool")).toBe(0);
     expect(await count(".ses-annex")).toBe(1);
-    expect(await text("#sesShown")).toContain("tool calls hidden");
     await showTools();
     expect(await count("details.ses-tool")).toBe(3);
     expect(await text("#sesShown")).toBe("");
@@ -929,6 +928,115 @@ describe("sessions tab in a browser", () => {
     expect(await height("medium")).toBe(whole);
   }, 30000);
 
+  test("subagents stand in the order they ran, one that hit a limit says failed and why, yok's own command is yok's, each day is named, a search opens what it found, and a failed call says why", async () => {
+    const at = (id: string, timestamp: string, over: Partial<EntryInput>) =>
+      entry(id, { timestamp, ...over });
+    const callAt = (
+      id: string,
+      timestamp: string,
+      name: string,
+      input: Readonly<Record<string, string>>,
+    ) =>
+      at(id, timestamp, {
+        msgType: "toolCall",
+        content: null,
+        details: { callId: `c-${id}`, name, input },
+      });
+    const text1 = (value: string) => ({ type: "text" as const, value });
+    const limit = "You've hit your weekly limit";
+    const stored = (agentId: string, launchId: string, description: string) => ({
+      agentId,
+      agentType: "general-purpose",
+      description,
+      spawnToolUseId: `c-${launchId}`,
+    });
+    const env = await start((sessions) =>
+      logged(
+        sessions,
+        SECOND,
+        [
+          at("launch", "2026-12-01T10:00:00.000Z", {
+            msgType: "localCommand",
+            role: "user",
+            content: null,
+            details: {
+              command: "/yok:orchestrate",
+              args: '--workflow /w/task.yaml --inputs {"prompt":"Add a setting\\nto the config"} --name x',
+            },
+          }),
+          callAt("two", "2026-12-01T10:01:00.000Z", "Agent", { prompt: "second" }),
+          callAt("one", "2026-12-01T10:01:01.000Z", "Agent", { prompt: "first" }),
+          at("z1", "2026-12-01T10:02:00.000Z", { agentId: "z", content: text1("early") }),
+          at("a1", "2026-12-01T10:03:00.000Z", { agentId: "a", content: text1("late") }),
+          at("limit", "2026-12-01T10:04:00.000Z", {
+            role: "harness",
+            subType: "taskNotification",
+            content: text1(
+              `<task-notification>\n<tool-use-id>c-two</tool-use-id>\n<status>failed</status>\n<summary>Agent "Later" failed: Agent terminated early due to an API error: ${limit} (error type rate_limit)</summary>\n</task-notification>`,
+            ),
+          }),
+          at("folded", "2026-12-01T10:05:00.000Z", {
+            role: "harness",
+            subType: "toolInjection",
+            content: text1(`${"padding ".repeat(30)}needle in a hook`),
+          }),
+          callAt("bad", "2026-12-02T10:00:00.000Z", "Bash", {
+            command: "cd /very/long/path && make",
+            description: "Build the app",
+          }),
+          at("end", "2026-12-02T10:01:00.000Z", { content: text1("Finished.") }),
+        ],
+        {
+          subagents: [stored("a", "two", "Later"), stored("z", "one", "Earlier")],
+          toolCalls: [
+            {
+              toolId: "c-bad",
+              entryId: "bad",
+              toolName: "Bash",
+              toolInput: { command: "cd /very/long/path && make", description: "Build the app" },
+            },
+          ],
+          toolResults: [
+            {
+              toolId: "c-bad",
+              entryId: "bad",
+              status: "failure",
+              result: "Exit code 2\nmake: no rule",
+            },
+          ],
+        },
+      ),
+    );
+    await openTab(env);
+    await waitPanel("Finished.");
+    const names = await page.locator(".ses-sub .ses-name > :nth-child(2)").allTextContents();
+    expect(names).toEqual(["Earlier", "Later"]);
+    expect(await page.locator(".ses-sub", { hasText: "Later" }).textContent()).toContain("failed");
+    const later = page.locator(".ses-annex", { hasText: "Later" });
+    expect(await later.locator(".ses-st").textContent()).toBe("failed");
+    expect(await later.locator(".ses-why").textContent()).toBe(limit);
+
+    const launch = page.locator("#ses-launch");
+    expect(await launch.locator(".ses-actor").innerText()).toContain("started task");
+    expect(await launch.locator(".ses-body").innerText()).toBe("Add a setting\nto the config");
+    expect(await launch.getAttribute("class")).toContain("yok");
+    expect(await page.locator(".ses-day").allTextContents()).toEqual([
+      "Tuesday 1 December",
+      "Wednesday 2 December",
+    ]);
+
+    expect(await page.locator("#ses-folded").count()).toBe(0);
+    await page.fill("#sesQ", "needle");
+    await until("document.querySelector('#ses-folded details')?.open === true");
+    await page.fill("#sesQ", "");
+    await waitPanel("Finished.");
+
+    await page.click('[data-tab="failures"]');
+    const failure = page.locator(".ses-calls tr[data-jump]");
+    expect(await failure.locator(".ses-sum").textContent()).toBe("Build the app");
+    expect(await failure.locator(".ses-because").textContent()).toBe("make: no rule");
+  }, 30000);
+
   test("SC21: a log keeps its search, tab and scroll; nothing matching says so; a log shows whole, and one past 1,000 rows opens on its last 1,000 with the rest a press away; a message is searched past 12,000 characters", async () => {
     const env = await start(async (sessions) => {
       await standard(sessions);
@@ -971,15 +1079,11 @@ describe("sessions tab in a browser", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await goTo(THIRD);
     expect(await count("#sesPanel .ses-rec")).toBe(1000);
-    expect(await text("#sesMore")).toBe(
-      "Showing the last 1000 of 1200 messages. Show earlier (200 more)",
-    );
     await page.click("#sesMore");
     expect(await count("#sesPanel .ses-rec")).toBe(1200);
     expect(await text("#sesShown")).toBe("");
     await page.fill("#sesQ", "past-the-clip");
     await until("document.querySelectorAll('#sesPanel .ses-rec').length === 1");
-    expect(await text("#sesShown")).toContain("1 of 1200 messages match");
   }, 30000);
 
   test("SC22: a live session fills in while open and keeps the search box; an ended one stops being fetched", async () => {

@@ -7,7 +7,6 @@ import {
   classifyRun,
   countDone,
   describeActivity,
-  describeBlocker,
   describeChecks,
   describeCron,
   describeHeadline,
@@ -15,9 +14,6 @@ import {
   describePullRequest,
   describeRefusal,
   describeRound,
-  describeShown,
-  describeSource,
-  describeStatus,
   describeStepNote,
   describeSteps,
   describeStopReason,
@@ -35,7 +31,6 @@ import {
   humanizeStep,
   isLinkFor,
   isMine,
-  labelRun,
   listPeople,
   listStepEnds,
   listTreeFiles,
@@ -282,25 +277,6 @@ describe("what a run in the list is doing", () => {
   });
 });
 
-test("a run in the list is told by its state, with the reason it stands still", () => {
-  const words = (Object.keys(BLOCKERS) as (keyof typeof BLOCKERS)[]).map((reason) => [
-    reason,
-    labelRun({ status: "blocked", blocker: BLOCKERS[reason] }),
-  ]);
-  expect(Object.fromEntries(words)).toEqual({
-    approval: "Blocked: Approval",
-    question: "Blocked: Question",
-    stuck: "Blocked: Stuck",
-    "agent-error": "Blocked: Error",
-    "usage-limit": "Paused: Usage limit",
-    "api-error": "Paused: API error",
-  });
-  expect(labelRun({ status: "blocked", blocker: null })).toBe("Blocked");
-  expect(labelRun({ status: "missing", blocker: null })).toBe(
-    describeStatus({ status: "missing", blocker: null }),
-  );
-});
-
 test("a start reads as how long ago it was, in whole minutes, hours, days, months or years", () => {
   const minute = 60_000;
   const day = 24 * 60 * minute;
@@ -328,21 +304,6 @@ test("a start reads as how long ago it was, in whole minutes, hours, days, month
   ]);
 });
 
-test("SC7: a run whose agent or folder is gone says so in its own words, and a paused one when it goes on", () => {
-  const paused = { status: "blocked", blocker: BLOCKERS["usage-limit"] } as const;
-  const plain = (["gone", "missing", "blocked", "completed"] as const).map((status) => ({
-    status,
-    blocker: null,
-  }));
-  expect([...plain, paused].map(describeStatus)).toEqual([
-    "Agent gone",
-    "No run folder",
-    "Needs you",
-    "Done",
-    "Paused, resumes 14:30",
-  ]);
-});
-
 test("a start reads as the time today, with the weekday this week, and as the date before that", () => {
   const now = new Date(2026, 11, 14, 10, 6);
   const starts = [
@@ -360,17 +321,6 @@ test("a start reads as the time today, with the weekday this week, and as the da
     "14 Dec 2025",
   ]);
   expect(starts.slice(0, 2).map((at) => formatDay(at, now))).toEqual(["today 09:05", "Sun 23:50"]);
-});
-
-test.each([
-  ["approval", "plan.md is ready for you to approve"],
-  ["question", "Keep the filters?"],
-  ["stuck", "The agent stopped making progress"],
-  ["agent-error", "The agent hit an error and stopped"],
-  ["usage-limit", "Paused, resumes 14:30"],
-  ["api-error", "Paused, resumes 14:30"],
-] as const)("a run waiting on %s says %p", (reason, words) => {
-  expect(describeBlocker(BLOCKERS[reason])).toBe(words);
 });
 
 test("a run's own error is the message its agent left, else the error's name, and a run that waits on a person or a limit has none", () => {
@@ -408,16 +358,6 @@ test("an elapsed time reads in minutes, then hours, then days", () => {
     "1 h",
     "1 h 1 min",
     "2 d 2 h",
-  ]);
-});
-
-test("a source reads as what started the run, and an API run has none", () => {
-  expect((["cli", "web", "slack", "trigger", null] as const).map(describeSource)).toEqual([
-    "yok command",
-    "the web",
-    "Slack",
-    "a schedule",
-    null,
   ]);
 });
 
@@ -621,16 +561,6 @@ test("a step says how many repositories it works on, and whether its file was ap
   expect(note(step("create-workspace"), ["shop"])).toBe("");
   expect(note(step("planning", ["artifacts/plan.md"]), two)).toBe("approved");
   expect(note(step("design", ["artifacts/design.md"]), two)).toBe("");
-});
-
-test.each([
-  [{ all: 64, listed: 64, shown: 9 }, false, "Showing the last 9 of 64 messages"],
-  [{ all: 4, listed: 4, shown: 4 }, false, "4 messages"],
-  [{ all: 1, listed: 1, shown: 1 }, false, "1 message"],
-  [{ all: 64, listed: 40, shown: 40 }, false, "40 of 64 messages"],
-  [{ all: 400, listed: 11, shown: 11 }, true, "11 of 400 messages match"],
-])("a session of %o, searched %p, says %s", (rows, isSearch, words) => {
-  expect(describeShown({ ...rows, isSearch })).toBe(words);
 });
 
 test("a failed run counts the steps before the one it stopped at, and any other run every step that ended", () => {

@@ -526,20 +526,6 @@ export const describeStopReason = (steps: readonly Step[], path: string): string
     );
 };
 
-// What stands over a session's rows. listed: those the search and the switch leave, of which the
-// last SHOWN are on screen.
-export const describeShown = ({
-  all,
-  listed,
-  shown,
-  isSearch,
-}: Readonly<{ all: number; listed: number; shown: number; isSearch: boolean }>): string => {
-  const messages = `${all} ${all === 1 ? "message" : "messages"}`;
-  if (isSearch) return `${listed} of ${messages} match`;
-  if (listed < all) return `${listed} of ${messages}`;
-  return shown < all ? `Showing the last ${shown} of ${messages}` : messages;
-};
-
 export type StepEnd = Readonly<{ at: string; text: string; failed: boolean }>;
 
 // A loop is told by the steps inside it.

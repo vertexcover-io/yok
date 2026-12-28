@@ -365,7 +365,12 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-agent .ses-name { display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 500; color: var(--fg); }
 .ses-agent:hover .ses-name { text-decoration: underline; text-underline-offset: 3px; }
 .ses-agent .ses-cost { flex: none; align-self: flex-start; font-family: var(--mono); font-size: 13px; font-weight: 400; }
-.ses-agent.ses-sub { padding-left: 26px; }
+.ses-agent.ses-sub { padding: 7px 14px 7px 26px; }
+/* one line each; the whole name is in the tip */
+.ses-sub .ses-name > :nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ses-sub .ses-st { font-size: 13px; font-weight: 400; }
+.ses-agent .ses-took { flex: none; min-width: 52px; text-align: right; font-family: var(--mono); font-size: 13px; font-weight: 400; color: var(--muted); }
+:is(.ses-pair, .ses-meta, .ses-adesc) { display: flex; flex-wrap: wrap; gap: 0 14px; }
 .ses-agent .ses-name > :nth-child(2) { flex: 1; min-width: 0; }
 .ses-content { align-self: stretch; min-width: 0; border-left: 1px solid var(--line); }
 .ses-head { position: sticky; top: 0; z-index: 3; background: var(--bg); }
@@ -455,6 +460,9 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-ask > .ses-answer { margin: 0; padding: 8px 12px; }
 .ses-open-sub { margin: 8px 10px; min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 2px; background: none; font-size: 14px; }
 .ses-sysline { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.ses-day { padding: 12px 18px 8px; border-top: 1px solid var(--line); font-weight: 500; color: var(--muted); text-align: center; }
+.ses-why { margin: 6px 0 0; font-size: 14px; color: var(--del); overflow-wrap: anywhere; }
+::highlight(found) { background: var(--accent-fill); color: var(--accent-fg); }
 .ses-divider { display: flex; align-items: center; gap: 10px; padding: 10px 18px; font-size: 14px; color: var(--warn); }
 .ses-divider::before, .ses-divider::after { content: ""; flex: 1; border-top: 1px dashed currentColor; }
 .ses-empty { color: var(--muted); padding: 30px 18px; text-align: center; }
@@ -491,6 +499,8 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-calls :is(th, td):first-child { padding-left: 18px; }
 .ses-calls .ses-mono { font-size: 13px; }
 .ses-calls td.ses-sum { max-width: 0; width: 100%; font-family: var(--mono); font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.ses-calls td.ses-because { max-width: 0; width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--del); }
+@media (min-width: 761px) { .ses-calls:has(.ses-because) td.ses-sum { width: 40%; } }
 .ses-calls tr[data-jump] { cursor: pointer; }
 .ses-calls tr[data-jump]:hover td { background: var(--panel); }
 @container work (max-width: 640px) {
@@ -636,6 +646,11 @@ button.folder:hover { color: var(--fg); }
   .mini :is(.took, .link) { display: none; }
   .run-facts { grid-template-columns: 104px minmax(0, 1fr); }
   .file-list#fileList, .ses-rail { max-height: 260px; overflow: auto; }
+  /* a call is two lines: when, what and how it went, then the words */
+  .ses-calls tr:has(th) { display: none; }
+  .ses-calls tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 2px 12px; padding: 9px 16px; border-bottom: 1px solid var(--line); }
+  .ses-calls td, .ses-calls td:first-child { padding: 0; border: 0; }
+  .ses-calls :is(td.ses-sum, td.ses-because) { grid-column: 1 / -1; order: 1; width: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .pr-split .button { min-height: 44px; }
   .pr-split .pr-merge-arrow { width: 44px; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
@@ -822,7 +837,7 @@ button.folder:hover { color: var(--fg); }
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun,
-  countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeRound, describeShown, describeSource, describeStepNote, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
+  countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeRound, describeSource, describeStepNote, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
   formatDuration, formatElapsed, formatFullMoment, formatMoment, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStep, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
@@ -1003,8 +1018,9 @@ function loadMermaid() {
 }
 
 async function drawMermaid(root) {
-  const blocks = root.querySelectorAll("pre.mermaid");
-  if (blocks.length === 0) return;
+  const blocks = root.querySelectorAll("pre.mermaid:not([data-processed])");
+  // a chart drawn while its tab is hidden measures nothing; showView draws it then
+  if (blocks.length === 0 || $("#artifactsPane").hidden) return;
   const mermaid = await loadMermaid();
   if (!mermaid) return;
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
@@ -2553,7 +2569,10 @@ function showView(name) {
   $("#sessionsPane").hidden = name !== "sessions";
   $("#prPane").hidden = name !== "pr";
   // A file opened while the pane was hidden measured every heading at the top.
-  if (name === "artifacts") markOutline();
+  if (name === "artifacts") {
+    markOutline();
+    void drawMermaid($("#docHost"));
+  }
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
 }
@@ -2606,7 +2625,7 @@ const STEP_MARKS = { completed: "done", failed: "failed", running: "running", sk
 // the two states a row shows by its mark alone, for a person who cannot see it
 const UNSAID = { completed: "done", pending: "not started" };
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 // Each approved file, and whether a person did it.
 const listApproved = () => new Map([
@@ -3002,7 +3021,7 @@ function applySessions(body) {
     const skill = /^Base directory for this skill: (\S+)/.exec(t);
     if (skill) return `Skill loaded · ${fileName(skill[1])}`;
     if (entry.subType === "taskNotification" || t.startsWith("<task-notification>")) {
-      return `Background task finished · ${/<summary>([^<]*)/.exec(text)?.[1] ?? ""}`;
+      return `Background task ${t.includes("<status>failed</status>") ? "failed" : "finished"} · ${/<summary>([^<]*)/.exec(text)?.[1] ?? ""}`;
     }
     if (t.startsWith("Another Claude session sent a message") || t.startsWith("<agent-message ")) {
       return "Subagent report";
@@ -3017,8 +3036,13 @@ function applySessions(body) {
     if (entry.subType === "peer" && text.includes("[Subagent hand-back]")) {
       return { from: /<agent-message from="([^"]+)"/.exec(text)?.[1] };
     }
-    const isDone = entry.subType === "taskNotification" && text.includes("<status>completed</status>");
-    return isDone ? { ended: /<tool-use-id>([^<]+)/.exec(text)?.[1] } : {};
+    if (entry.subType !== "taskNotification") return {};
+    const call = /<tool-use-id>([^<]+)/.exec(text)?.[1];
+    if (text.includes("<status>completed</status>")) return { ended: call };
+    if (!text.includes("<status>failed</status>")) return {};
+    // "Agent "X" failed: Agent terminated early due to an API error: You've hit … (error type …)"
+    const why = (/<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1] ?? "").replace(/^.*? failed: /, "").replace(/^Agent terminated early due to an? [^:]+: /, "").replace(/ \(error type [\s\S]*$/, "");
+    return { failed: call, why };
   };
 
   // A user line is often context the agent was handed, not something the person typed.
@@ -3175,8 +3199,11 @@ function applySessions(body) {
       subagents: detail.subagents,
       fresh: index ? `Started fresh after Session ${index}` : "",
     };
-    const subs = detail.subagents.map((s, i) => ({
-      ...trackOf(byAgent.get(s.agentId) ?? [], calls, responsesOf.get(s.agentId) ?? []),
+    const tracked = detail.subagents.map((s) => ({ s, track: trackOf(byAgent.get(s.agentId) ?? [], calls, responsesOf.get(s.agentId) ?? []) }));
+    // in the order they started, whatever order they are stored in
+    const inOrder = tracked.toSorted((a, b) => (a.track.first ?? "").localeCompare(b.track.first ?? ""));
+    const subs = inOrder.map(({ s, track }, i) => ({
+      ...track,
       key: `${key}/${s.agentId}`, agentId: s.agentId, sessionKey: key, sessionName, isSub: true, lane: LANES[i % LANES.length], status: "ended",
       name: s.description ?? s.agentId, kind: s.agentType ?? "subagent", agent: main.agent, toolUseId: s.spawnToolUseId,
     }));
@@ -3200,10 +3227,20 @@ function applySessions(body) {
     };
     const placed = tracks.map((a) => ({ ...a, items: a.items.map(place) }));
     const arrived = new Set([...byAgent].filter(([id]) => taken.has(id)).map(([, sub]) => sub.toolUseId));
+    // how a subagent ended: a report sent after it failed means it was started again and finished
+    const failures = new Map(tracks.flatMap((a) => a.items).filter((it) => it.failed !== undefined).map((it) => [it.failed, it]));
+    const outcomeOf = (a) => {
+      const failure = failures.get(a.toolUseId);
+      const reported = a.items.findLast((it) => it.kind === "handback");
+      if (failure !== undefined && !(reported?.ts > failure.ts)) return { state: "failure", word: "failed", why: failure.why };
+      if (reported !== undefined || a.last === undefined) return { state: "success", word: "finished", why: "" };
+      return tracks[0].status === "live" ? { state: "pending", word: "running", why: "" } : { state: "success", word: "finished", why: "" };
+    };
     return placed.map((a) => ({
       ...a,
       items: a.items.filter((it) => !arrived.has(it.ended)),
       arrived: arrived.has(a.toolUseId),
+      outcome: a.isSub ? outcomeOf(a) : null,
     }));
   };
 
@@ -3244,23 +3281,25 @@ function applySessions(body) {
   const summaryOf = (t) => {
     const i = t.input ?? {};
     // Claude names a file file_path; a Codex fileChange carries its files as changes[].path.
-    return i.command ?? i.file_path ?? i.changes?.map((c) => c.path).join(", ") ?? i.description ?? i.pattern ?? i.url ?? i.query ?? JSON.stringify(i).slice(0, 160);
+    return i.description ?? i.command ?? i.file_path ?? i.changes?.map((c) => c.path).join(", ") ?? i.pattern ?? i.url ?? i.query ?? JSON.stringify(i).slice(0, 160);
   };
 
   const joined = (parts) => parts.filter(Boolean).map(esc).join(" · ");
-  // Claude records what a whole session cost, its subagents included, so a subagent says its tokens.
   const spent = (a) => {
     if (a.cost) return `<span class="ses-cost" title="${a.subagents.length > 0 ? "With its subagents" : ""}">${usd(a.cost.totalUsd)}</span>`;
-    const total = inTok(a.tokens) + a.tokens.output;
-    if (!a.isSub || total === 0) return "";
-    return `<span class="ses-cost" title="${total.toLocaleString()} tokens">${num(total)} tokens</span>`;
+    return "";
   };
-  const card = (a) => `
-    <button class="ses-agent ${a.isSub ? "ses-sub" : ""}" type="button" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}">
-      <span class="ses-name"><span class="ses-sw"></span><span>${esc(a.name)}</span>${a.isSub ? "" : spent(a)}</span>
-      <span>${joined([a.isSub ? "subagent" : a.kind, a.models.join(", ")])}</span>
-      <span>${joined([a.isSub || spanOf(a) === null ? dur(spanOf(a)) : formatElapsed(spanOf(a)), plural(tools(a).length, "tool call")])}</span>
-      ${a.isSub ? spent(a) : ""}
+  const failedCalls = (a) => tools(a).filter((t) => t.status === "failure").length;
+  // A subagent is one line: its name and how long it took, or that it failed. The rest is in its head.
+  const subCard = (a) => `
+    <button class="ses-agent ses-sub" type="button" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}" title="${esc([a.name, a.models.join(", "), plural(tools(a).length, "tool call"), a.outcome.why].filter(Boolean).join("\n"))}">
+      <span class="ses-name"><span class="ses-sw"></span><span>${esc(a.name)}</span>${a.outcome.state === "failure" ? `<span class="ses-st failure">failed</span>` : `${failedCalls(a) === 0 ? "" : `<span class="ses-st failure" title="${plural(failedCalls(a), "failed tool call")}">✕${failedCalls(a)}</span>`}<span class="ses-took">${dur(spanOf(a))}</span>`}</span>
+    </button>`;
+  const card = (a) => a.isSub ? subCard(a) : `
+    <button class="ses-agent" type="button" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}">
+      <span class="ses-name"><span class="ses-sw"></span><span>${esc(a.name)}</span>${spent(a)}</span>
+      <span>${esc(a.models.join(", "))}</span>
+      <span class="ses-pair"><span>${spanOf(a) === null ? "" : formatElapsed(spanOf(a))}</span><span>${plural(tools(a).length, "tool call")}</span></span>
       ${a.fresh ? `<span>${esc(a.fresh)}</span>` : ""}
     </button>`;
 
@@ -3294,19 +3333,21 @@ function applySessions(body) {
 
   const renderHead = () => {
     const a = current();
-    const failed = tools(a).filter((t) => t.status === "failure").length;
+    const failed = failedCalls(a);
     const span = spanOf(a);
     const spent = a.cost ? ["Cost", usd(a.cost.totalUsd)] : ["Tokens", a.tokensUnavailable ? "Not available" : num(inTok(a.tokens) + a.tokens.output)];
     const facts = [
       ["Time", span === null ? "–" : formatElapsed(span), a.first ? `Started ${formatStart(new Date(a.first), new Date())}` : ""],
       [spent[0], `<button class="ses-spent" id="sesUsageBtn" type="button" aria-expanded="${state.usage}">${spent[1]}</button>`, "Tokens and cost by model"],
       ["Tool calls", tools(a).length, failed === 0 ? "" : `${failed} failed`],
-      ["Messages", withYok(a).length, ""],
+      ["Messages", withYok(a).filter(isSpoken).length, "What the person, the agent, its subagents and yok said"],
       ...(a.isSub ? [] : [["Subagents", a.subagents.length, ""]]),
     ];
-    const models = a.models.map((model) => `<code>${esc(model)}</code>`).join(", ");
-    const about = [a.isSub ? `subagent of ${a.sessionName}` : a.kind, a.isSub ? a.kind : capitalized(a.agent), a.isSub ? "" : describeEnd(a)].map(esc);
-    const meta = [about[0], about[1], models, about[2]].filter(Boolean).join(" · ");
+    const models = a.models.map((model) => `<code>${esc(model)}</code>`).join(" ");
+    const about = a.isSub
+      ? [`Subagent of ${esc(a.sessionName)}`, a.kind === "general-purpose" ? "" : esc(a.kind), models]
+      : [esc(capitalized(a.agent)), models, esc(capitalized(describeEnd(a)))];
+    const meta = about.filter(Boolean).map((part) => `<span>${part}</span>`).join("");
     $("#sesHead").innerHTML = `
       <h1 class="ses-h1" style="--lane:${a.lane}"><span class="ses-sw"></span>${esc(a.isSub ? a.name : `${a.sessionName}${a.title ? ` · ${a.title}` : ""}`)}
         <span class="ses-meta">${meta}</span>
@@ -3316,10 +3357,10 @@ function applySessions(body) {
       </dl>
       <div class="ses-usage ${state.usage ? "open" : ""}">${usageTable(a)}</div>
       <div class="ses-stabs" role="tablist">
-        ${[["conversation", "Conversation", a.items.length], ["tools", "Tool calls", tools(a).length], ["failures", "Failures", failed]]
+        ${[["conversation", "Conversation", ""], ["tools", "Tool calls", tools(a).length], ["failures", "Failures", failed]]
           .map(([k, l, n]) => `<button class="ses-stab ${k === "failures" && n ? "ses-bad" : ""}" role="tab" data-tab="${k}" aria-selected="${state.tab === k}">${l}<span class="ses-n">${n}</span></button>`)
           .join("")}
-        ${state.tab === "conversation" ? `<label class="ses-tgl"><input type="checkbox" id="sesToolsT" ${state.showTools ? "checked" : ""}>Show tool calls</label><button class="ses-alink" type="button" id="sesClips">${allClips === true ? "Expand all" : "Shorten all"}</button>` : ""}
+        ${state.tab === "conversation" ? `<label class="ses-tgl"><input type="checkbox" id="sesToolsT" ${state.showTools ? "checked" : ""}>Tool calls and system lines</label><button class="ses-alink" type="button" id="sesClips">${allClips === true ? "Expand all" : "Shorten all"}</button>` : ""}
         <input class="ses-search" id="sesQ" type="search" placeholder="Search this log" value="${esc(state.q)}">
       </div>
       <div class="ses-shown" id="sesShown"></div>`;
@@ -3346,6 +3387,7 @@ function applySessions(body) {
       state.q = e.target.value;
       state.start = null;
       renderPanel();
+      showFirstHit();
     };
   };
 
@@ -3356,7 +3398,17 @@ function applySessions(body) {
   const pill = (label, text, ts) =>
     `<details class="ses-fold"><summary>❖ <b>${esc(label)}</b><i>${esc(String(text).slice(0, 90))}</i><span class="ses-mono">${time(ts)}</span></summary><pre>${esc(text)}</pre></details>`;
 
+  // Why a call failed, from what it answered: the first line that says more than its exit code.
+  const firstReason = (result) =>
+    String(result ?? "").replace(/<\/?[a-z_]+>/g, "").replace(/^\w+:\w+ hook error: /, "").split("\n").map((line) => line.trim()).find((line) => line !== "" && !/^Exit code \d+$/.test(line)) ?? "";
   const SAID_CALL = { failure: `<span class="ses-st failure">failed</span>`, pending: `<span class="ses-st pending">running</span>` };
+  // A command as it was typed; any other field by its name.
+  const inputText = (input) => {
+    if (input === null || typeof input !== "object") return String(input ?? "");
+    const { command, ...rest } = input;
+    const said = Object.entries(rest).map(([name, value]) => `${name}: ${typeof value === "string" ? value : JSON.stringify(value, null, 2)}`);
+    return [...(typeof command === "string" ? [command] : command === undefined ? [] : [JSON.stringify(command)]), ...said].join("\n\n");
+  };
   const toolBlock = (it) => {
     const sub = subOf(byToolUse().get(it.id));
     return `<details class="ses-tool ${it.status}">
@@ -3366,7 +3418,7 @@ function applySessions(body) {
         ${SAID_CALL[it.status] ?? ""}<span class="ses-t">${time(it.ts)}</span>
       </summary>
       ${sub ? `<button class="ses-open-sub" data-key="${esc(sub.key)}">Open subagent log →</button>` : ""}
-      <div class="ses-part"><div class="ses-label">Input</div><pre>${esc(JSON.stringify(it.input, null, 2))}</pre></div>
+      <div class="ses-part"><div class="ses-label">Input</div><pre>${esc(inputText(it.input))}</pre></div>
       <div class="ses-part"><div class="ses-label">Result${it.images ? ` · ${it.images} image(s)` : ""}</div><pre>${esc(it.result ?? "No result yet")}</pre></div>
     </details>`;
   };
@@ -3406,9 +3458,11 @@ function applySessions(body) {
     const sub = subOf(byToolUse().get(it.id));
     if (!sub) return toolBlock(it);
     const report = sub.items.findLast((item) => item.kind === "handback");
+    // the call only says the subagent was launched, unless the launch itself failed
+    const ended = it.status === "failure" ? { state: "failure", word: "failed", why: firstReason(it.result) } : sub.outcome;
     return `<div class="ses-annex" style="--lane:${sub.lane}">
-      <div class="ses-annex-head"><p class="ses-aname"><span class="ses-sw" style="display:inline-block;margin-right:8px"></span>${esc(sub.name)}</p><p class="ses-adesc">subagent · ${esc(sub.kind)} · ${esc(sub.models.map(shortModel).join(", "))}</p>
-        <p class="ses-anums"><span>${sub.items.length} msg</span><span>${tools(sub).length} tools</span><span>${dur(spanOf(sub))}</span><span>${num(inTok(sub.tokens) + sub.tokens.output)} tok</span><span class="ses-st ${it.status}">${it.status === "success" ? "finished" : it.status}</span></p></div>
+      <div class="ses-annex-head"><p class="ses-aname"><span class="ses-sw" style="display:inline-block;margin-right:8px"></span>${esc(sub.name)}</p><p class="ses-adesc">${sub.kind === "general-purpose" ? "" : `<span>${esc(sub.kind)}</span>`}<span>${esc(sub.models.map(shortModel).join(", "))}</span></p>
+        <p class="ses-anums"><span>${plural(tools(sub).length, "tool call")}</span><span>${dur(spanOf(sub))}</span><span>${num(inTok(sub.tokens) + sub.tokens.output)} tokens</span><span class="ses-st ${ended.state}">${ended.word}</span></p>${ended.why ? `<p class="ses-why">${esc(ended.why)}</p>` : ""}</div>
       <div class="ses-task">${pill("Task it was given", it.input?.prompt ?? "")}</div>
       ${report === undefined || sub.arrived ? "" : `<div class="ses-task">${clipped(report.key, body(report), REPORT_STARTS_SHORT)}</div>`}
       <div class="ses-annex-actions">${sub.arrived ? `<button class="ses-abtn" type="button" data-report="${esc(sub.key)}">Go to report ↓</button>` : ""}<button class="ses-abtn" type="button" data-key="${esc(sub.key)}">View logs →</button></div>
@@ -3476,8 +3530,12 @@ function applySessions(body) {
   // yok's orchestrate writes one-line markers: "▶ name (stage skill)", "▶ name (subagent)",
   // "✓ name completed", "⇄ name: model".
   const marker = (a, it) => {
-    const t = String(it.text).trim();
-    if (t.includes("\n")) return null;
+    const parts = String(it.text).split("\n").filter((line) => line.trim() !== "");
+    if (parts.length < 2) return markerLine(a, it, String(it.text).trim());
+    const lines = parts.map((line) => markerLine(a, it, line.trim()));
+    return lines.includes(null) ? null : lines.join("");
+  };
+  const markerLine = (a, it, t) => {
     const m = /^▶ (.+?) \((?:stage (.+)|(subagent))\)$/.exec(t);
     if (m) {
       const next = m[3] ? a.items.slice(a.items.indexOf(it) + 1).find((x) => x.kind === "tool" && byToolUse().has(x.id)) : null;
@@ -3506,8 +3564,12 @@ function applySessions(body) {
           : actor(it.who ?? "Person", "", it.ts) + clipped(it.key, body(it));
       case "yok":
         return actor("yok", "", it.ts) + `<div class="ses-body ${it.failed ? "ses-bad" : ""}">${esc(it.text)}</div>`;
-      case "command":
-        return actor("Person", `<span>ran a command</span>`, it.ts) + clipped(it.key, `<div class="ses-cmdbox">${esc(it.text)}</div>`, REPORT_STARTS_SHORT);
+      case "command": {
+        if (!isYokCommand(it)) return actor("Person", `<span>ran a command</span>`, it.ts) + clipped(it.key, `<div class="ses-cmdbox">${esc(it.text)}</div>`, REPORT_STARTS_SHORT);
+        const launch = readLaunch(it.text);
+        if (launch !== null) return actor("yok", `<span>started ${esc(launch.workflow)}</span>`, it.ts) + clipped(it.key, `<div class="ses-body">${esc(launch.prompt)}</div>`, REPORT_STARTS_SHORT);
+        return actor("yok", `<span>typed</span>`, it.ts) + clipped(it.key, `<div class="ses-cmdbox">${esc(it.text)}</div>`, REPORT_STARTS_SHORT);
+      }
       case "queued":
         return actor("Person", `<span>typed while the agent was busy</span>`, it.ts) + clipped(it.key, `<div class="ses-cmdbox">${esc(it.text)}</div>`, REPORT_STARTS_SHORT);
       case "assistant":
@@ -3536,10 +3598,38 @@ function applySessions(body) {
     }
   };
 
+  const everyStep = (list) => list.flatMap((step) => [step, ...everyStep(step.children), ...everyStep(step.rounds.flatMap((round) => round.steps))]);
+  // yok types its own commands into the session: the orchestrate skill's, and /compact while a
+  // context step runs.
+  const isYokCommand = (it) => {
+    if (it.text.startsWith("/yok:orchestrate")) return true;
+    if (!it.text.startsWith("/compact")) return false;
+    const at = Date.parse(it.ts);
+    const slack = 10_000;
+    return everyStep(steps).some((step) => step.type === "context" && step.startedAt !== null && at >= Date.parse(step.startedAt) - slack && at <= Date.parse(step.completedAt ?? it.ts) + slack);
+  };
+  // The workflow and prompt of the command that started the run, or null for any other command.
+  const readLaunch = (text) => {
+    const [, path, inputs] = /--workflow (\S+) --inputs (\{[\s\S]*\})/.exec(text) ?? [];
+    if (inputs === undefined) return null;
+    try {
+      const { prompt } = JSON.parse(inputs);
+      return typeof prompt === "string" ? { workflow: fileName(path).replace(/\.ya?ml$/, ""), prompt } : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // What someone said, against what the agent did or was handed.
+  const isSpoken = (it) => ["user", "command", "queued", "yok", "assistant", "handback", "report"].includes(it.kind) || isQuestion(it);
+  // Text Claude Code or a hook handed the agent. A subagent's failure is news, and stays.
+  const isSystemLine = (it) => ["fold", "meta", "hook", "note"].includes(it.kind) && it.failed === undefined;
+
   // Whose words a record is: the class its colour comes from.
   const WHO = { user: "person", command: "person", queued: "person", yok: "yok", assistant: "agent", handback: "agent", report: "report", tool: "tool" };
   const whoOf = (a, it) => {
     if (it.kind === "user" && !a.isSub && it.who === "yok") return "yok";
+    if (it.kind === "command" && isYokCommand(it)) return "yok";
     if (it.kind === "tool" && isQuestion(it)) return "agent";
     return WHO[it.kind] ?? "aside";
   };
@@ -3566,6 +3656,40 @@ function applySessions(body) {
     }, a.items);
   };
 
+  // Opens what holds the words searched for, and marks them where the browser can.
+  const markFound = () => {
+    const wanted = state.q.trim().toLowerCase();
+    CSS.highlights?.delete("found");
+    if (wanted === "") return;
+    const holds = (node) => node.textContent.toLowerCase().includes(wanted);
+    for (const details of $("#sesPanel").querySelectorAll("details")) {
+      if (details.open || !holds(details)) continue;
+      details.dataset.found = "";
+      details.open = true;
+    }
+    for (const clip of $("#sesPanel").querySelectorAll(".ses-clip.short")) if (holds(clip)) showClip(clip, false);
+    if (CSS.highlights === undefined) return;
+    const ranges = [];
+    const texts = document.createTreeWalker($("#sesPanel"), NodeFilter.SHOW_TEXT);
+    while (texts.nextNode() && ranges.length < 2000) {
+      const text = texts.currentNode.data.toLowerCase();
+      for (let at = text.indexOf(wanted); at !== -1; at = text.indexOf(wanted, at + wanted.length)) {
+        const range = new Range();
+        range.setStart(texts.currentNode, at);
+        range.setEnd(texts.currentNode, at + wanted.length);
+        ranges.push(range);
+      }
+    }
+    CSS.highlights.set("found", new Highlight(...ranges));
+    return ranges[0];
+  };
+  // Where a new search lands: its first hit, under the head that stays on top.
+  const showFirstHit = () => {
+    const first = markFound();
+    if (first === undefined) return;
+    pane().scrollTop += first.getBoundingClientRect().top - $("#sesHead").getBoundingClientRect().bottom - 60;
+  };
+
   const renderPanel = () => {
     const a = current();
     const links = byToolUse();
@@ -3573,29 +3697,42 @@ function applySessions(body) {
       const list = tools(a).filter((t) => state.tab === "tools" || t.status === "failure").filter(matches);
       $("#sesShown").textContent = "";
       $("#sesPanel").innerHTML = list.length
-        ? `<table class="ses-calls"><tr><th class="ses-label">Time</th><th class="ses-label">Tool</th><th class="ses-label">What</th><th class="ses-label">Took</th><th class="ses-label">Status</th></tr>
-          ${list.map((t) => `<tr data-jump="${esc(t.key)}"><td class="ses-mono">${time(t.ts)}</td><td class="ses-mono"><b>${esc(t.name)}</b></td><td class="ses-sum">${esc(summaryOf(t))}</td><td class="ses-mono">${dur(t.ms)}</td><td><span class="ses-st ${t.status}">${t.status}</span></td></tr>`).join("")}</table>`
+        ? `<table class="ses-calls"><tr><th class="ses-label">Time</th><th class="ses-label">Tool</th><th class="ses-label">What</th><th class="ses-label">Took</th><th class="ses-label">${state.tab === "failures" ? "Why" : "Status"}</th></tr>
+          ${list.map((t) => `<tr data-jump="${esc(t.key)}"><td class="ses-mono">${time(t.ts)}</td><td class="ses-mono"><b>${esc(t.name)}</b></td><td class="ses-sum">${esc(summaryOf(t))}</td><td class="ses-mono">${dur(t.ms)}</td>${state.tab === "failures" ? `<td class="ses-because" title="${esc(firstReason(t.result))}">${esc(firstReason(t.result))}</td>` : `<td><span class="ses-st ${t.status}">${t.status}</span></td>`}</tr>`).join("")}</table>`
         : `<div class="ses-empty">${state.tab === "failures" ? "No tool call failed." : "No tool calls."}</div>`;
       return;
     }
-    // Hiding tool calls keeps subagent cards, the way into a subagent's log, and questions to the person.
+    // Hiding them keeps subagent cards, the way into a subagent's log, and questions to the person. A
+    // search looks through everything, hidden or not.
     const all = withYok(a);
-    const list = all.filter((it) => state.showTools || it.kind !== "tool" || links.has(it.id) || isQuestion(it)).filter(matches);
+    const isSearch = state.q.trim() !== "";
+    const isKept = (it) => state.showTools || !(isSystemLine(it) || (it.kind === "tool" && !links.has(it.id) && !isQuestion(it)));
+    const list = isSearch ? all.filter(matches) : all.filter(isKept);
     state.start ??= Math.max(0, list.length - PAGE);
     const shown = list.slice(state.start);
-    const words = describeShown({ all: all.length, listed: list.length, shown: shown.length, isSearch: state.q.trim() !== "" });
-    const isWhole = list.length === all.length && state.start === 0;
+    const hidden = all.length - list.length;
+    const words = isSearch ? `${plural(list.length, "row")} found` : hidden === 0 ? "" : `${plural(hidden, "tool call or system line", "tool calls and system lines")} hidden`;
     $("#sesShown").innerHTML = state.start > 0
-      ? `<button type="button" id="sesMore">${words}. Show earlier (${state.start} more)</button>`
-      : isWhole ? "" : `${words}${state.showTools ? "" : ", tool calls hidden"}`;
+      ? `<button type="button" id="sesMore">Showing the last ${shown.length} of ${list.length} rows. Show earlier</button>`
+      : words;
+    // a session over several days says each new day
+    const dayOf = (it) => (it.ts ? new Date(it.ts).toDateString() : null);
+    const isLong = a.first && a.last && new Date(a.first).toDateString() !== new Date(a.last).toDateString();
+    let day = null;
+    const dayLine = (it) => {
+      const next = dayOf(it);
+      if (!isLong || next === null || next === day) return "";
+      day = next;
+      return `<div class="ses-day">${new Date(it.ts).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</div>`;
+    };
     $("#sesPanel").innerHTML = `<div class="ses-stream" style="--lane:${a.lane}">${
       shown
         .map((it) =>
-          it.kind === "compaction"
+          dayLine(it) + (it.kind === "compaction"
             ? `<div class="ses-divider">Context compacted</div>`
-            : `<div class="ses-rec ${whoOf(a, it)}" id="ses-${esc(it.key)}"${it.kind === "report" ? ` style="--lane:${subOf(it.sub).lane}" data-from="${esc(it.sub)}"` : ""}>${record(a, it)}</div>`,
+            : `<div class="ses-rec ${whoOf(a, it)}" id="ses-${esc(it.key)}"${it.kind === "report" ? ` style="--lane:${subOf(it.sub).lane}" data-from="${esc(it.sub)}"` : ""}>${record(a, it)}</div>`),
         )
-        .join("") || `<div class="ses-empty">Nothing matches.</div>`
+        .join("") || `<div class="ses-empty">${all.length === 0 ? "This session has no messages." : isSearch ? "Nothing matches." : "Only tool calls and system lines."}</div>`
     }</div>`;
     if ($("#sesMore")) $("#sesMore").onclick = () => {
       // what is on screen stays there as the earlier records come in above it
@@ -3606,6 +3743,7 @@ function applySessions(body) {
       $("#sesMore")?.focus({ preventScroll: true });
     };
     foldClips();
+    markFound();
     for (const details of $("#sesPanel").querySelectorAll(".ses-rec details")) {
       if (openBlocks.has(blockKey(details))) details.open = true;
     }
@@ -3630,13 +3768,17 @@ function applySessions(body) {
 
   const go = (key) => {
     if (key === state.key) return;
-    views.set(state.key, { tab: state.tab, q: state.q, start: state.start, scroll: pane().scrollTop });
-    const saved = views.get(key) ?? { tab: "conversation", q: "", start: null, scroll: 0 };
+    views.set(state.key, { tab: state.tab, q: state.q, start: state.start, scroll: pane().scrollTop, pageScroll: scrollY });
+    const saved = views.get(key) ?? { tab: "conversation", q: "", start: null, scroll: 0, pageScroll: null };
     Object.assign(state, { key, tab: saved.tab, q: saved.q, start: saved.start });
     renderRail();
     renderHead();
     renderPanel();
     pane().scrollTop = saved.scroll;
+    // on a phone the page scrolls, not the pane: a log opens at its head, and one left opens where it was
+    if (pane().scrollHeight > pane().clientHeight + 1) return;
+    if (saved.pageScroll === null) $("#sesHead").scrollIntoView();
+    else scrollTo(0, saved.pageScroll);
   };
 
   // null for a failed request, a network failure included: the next change tries again
@@ -3709,6 +3851,8 @@ function applySessions(body) {
     "toggle",
     (e) => {
       if (!(e.target instanceof HTMLDetailsElement) || !e.target.closest(".ses-rec")) return;
+      // opened by a search, not by the reader
+      if (e.target.open && "found" in e.target.dataset) return;
       if (e.target.open) openBlocks.add(blockKey(e.target));
       else openBlocks.delete(blockKey(e.target));
     },
