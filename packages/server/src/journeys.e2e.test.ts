@@ -8,6 +8,7 @@ import type {
   NodeRun,
   PRComment,
   PRDiscussion,
+  PRStatus,
   State,
   WorkflowRun,
 } from "@yok/sdk";
@@ -321,7 +322,8 @@ describe("Home", () => {
         workflow: "quick",
         asks: false,
       });
-      expect(await runPage.about()).toContain("from the web");
+      expect(await runPage.fact("Started by").textContent()).toContain("the web");
+      expect(await runPage.fact("Asks questions").textContent()).toBe("No");
       expect(await runPage.policies()).toContain("interaction: false");
       expect((await app.storage.runs.findRun(id))?.source).toBe("web");
 
@@ -329,6 +331,14 @@ describe("Home", () => {
       expect(await homePage.needs()).toEqual(["retry-bug"]);
       expect(await homePage.working()).toEqual([id]);
 
+      await runsPage.open(app.origin);
+      expect(await runsPage.row("retry-bug").locator(".state").innerText()).toBe(
+        "Blocked: Approval\nPlanning · 12 min",
+      );
+      await runsPage.row("retry-bug").getByRole("link", { name: "Blocked: Approval" }).click();
+      await filePage.isOpen("plan.md");
+
+      await homePage.open(app.origin);
       await homePage.openWaiting("retry-bug");
       expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe(
         "/runs/r-retry-bug#artifacts/plan.md",
@@ -339,7 +349,8 @@ describe("Home", () => {
       await filePage.isOpen("plan.md");
       await filePage.select("Start small");
       await filePage.comment("How small?");
-      expect(await agentPanel.tab("agent").getAttribute("aria-selected")).toBe("true");
+      // with nothing for the team there is one list, and no tab to pick it by
+      expect(await agentPanel.tab("agent").count()).toBe(0);
 
       await filePage.approve().click();
       await filePage.approve().waitFor({ state: "hidden" });
@@ -417,7 +428,7 @@ describe("Runs", () => {
         project: "shop",
         cwd,
         live: false,
-        run: { inputs: { prompt } },
+        run: { inputs: { prompt }, source: "web" },
         state: {
           status: "completed",
           completedAt: new Date().toISOString(),
@@ -440,15 +451,17 @@ describe("Runs", () => {
       await runsPage.empty().filter({ hasText: "No runs match “zzz”." }).waitFor();
       await runsPage.empty().getByRole("button", { name: "Clear filters" }).click();
       const row = runsPage.row("saved-cards");
-      expect(await row.locator(".result").textContent()).toBe(
-        "Cards are saved, and 12 tests pass.",
-      );
-      expect(await row.locator(".steps").textContent()).toBe("1 step");
-      expect(await row.locator(".stepbar").count()).toBe(0);
+      expect(await row.locator(".project, .flow, .pulls, .by, .from").allTextContents()).toEqual([
+        "shop",
+        "task",
+        "–",
+        "–",
+        "Web",
+      ]);
 
       await row.locator(".state").click();
       await runPage.isOpen();
-      expect(await runPage.now().textContent()).toContain("Cards are saved, and 12 tests pass.");
+      expect(await runPage.result().textContent()).toContain("Cards are saved, and 12 tests pass.");
       const shown = () =>
         page.locator("#runPrompt").evaluate((node) => node.scrollHeight <= node.clientHeight + 1);
       expect(await shown()).toBe(false);
@@ -707,7 +720,14 @@ describe("a run's page", () => {
       await agentPanel.card("Question 30").waitFor();
       await agentPanel.box().fill("Half a thought");
       await agentPanel.scrollTo(180);
-      for (const tab of ["Artifacts", "Sessions", "Code and PR", "Terminal", "Steps"] as const) {
+      for (const tab of [
+        "Artifacts",
+        "Sessions",
+        "Code and PR",
+        "Terminal",
+        "Steps",
+        "Overview",
+      ] as const) {
         await runPage.openTab(tab);
         expect([tab, await agentPanel.self().isVisible()]).toEqual([tab, true]);
         expect([tab, await agentPanel.box().inputValue()]).toEqual([tab, "Half a thought"]);
@@ -750,11 +770,11 @@ describe("a run's page", () => {
       });
       await runPage.open(app.origin, "r-nightly");
       // this run has no session whose cost is known
-      await runPage.cost().filter({ hasText: "Not available" }).waitFor();
+      await runPage.fact("Cost").filter({ hasText: "Not available" }).waitFor();
       await agentPanel.note().filter({ hasText: "interaction policy is off" }).waitFor();
       expect(await agentPanel.box().isDisabled()).toBe(true);
       expect(await agentPanel.send().isDisabled()).toBe(true);
-      expect(await runPage.about()).toContain("asks no questions");
+      expect(await runPage.fact("Asks questions").textContent()).toBe("No");
 
       await agentPanel.toggle().click();
       expect(await agentPanel.self().isVisible()).toBe(false);
@@ -770,12 +790,12 @@ describe("a run's page", () => {
         if (at === null) throw new Error(`${selector} is not on the page`);
         return at;
       };
-      const [pane, panel] = [await box("#workflowPane"), await box("#agentPanel")];
+      const [pane, panel] = [await box("#overviewPane"), await box("#agentPanel")];
       expect(panel.y).toBeGreaterThanOrEqual(pane.y + pane.height);
       await page.locator("#agentLink").click();
       await page.waitForFunction(() => {
         const top = document.querySelector("#agentPanel")?.getBoundingClientRect().top ?? -1;
-        return top >= 0 && top < 100;
+        return top >= 0 && top < 120;
       });
     },
     JOURNEY_MS,
@@ -833,7 +853,7 @@ describe("a run's page", () => {
   };
 
   test(
-    "a failed run shows what its sessions cost together, its loop's rounds, its context step on one line, and a box that says what stopped it, with the proof, what did not run and the way back",
+    "a failed run shows what its sessions cost together, its loop's rounds, its context step on one line, the reason under the step that stopped it, and the way back beside its name",
     async () => {
       const app = await start();
       const cwd = await addTestProject(app, "shop");
@@ -852,23 +872,136 @@ describe("a run's page", () => {
       });
 
       await runPage.open(app.origin, run.id);
-      expect(await runPage.position()).toContain("Step 3 of 5");
-      await runPage.cost().filter({ hasText: "$5.75" }).waitFor();
+      await runPage.status().filter({ hasText: "Failed at QA loop" }).waitFor();
+      await runPage.fact("Cost").filter({ hasText: "$5.75" }).waitFor();
+      const retry = page.locator("#retryBtn");
+      expect(await retry.textContent()).toBe("Retry from QA loop");
+      expect(await retry.getAttribute("title")).toContain("Steps 1 to 2 are kept.");
+
+      await runPage.openTab("Steps");
+      expect(await page.locator("#stepCount").textContent()).toBe("2/5");
       await runPage.step("qa-loop.qa").first().waitFor();
       expect(await runPage.round(1).locator("span").textContent()).toBe("2 bugs open");
       expect(await runPage.round(2).count()).toBe(1);
+      // the finished round is folded, so qa has one line until the round is opened
+      expect(await runPage.step("qa-loop.qa").count()).toBe(1);
+      await runPage.round(1).getByRole("button").click();
+      expect(await runPage.step("qa-loop.qa").count()).toBe(2);
       const context = runPage.step("compact-after-planning");
       expect(await context.count()).toBe(1);
       expect(await context.locator("button").count()).toBe(0);
 
-      const box = runPage.stopBox();
-      expect(await box.locator("h2").textContent()).toBe("Failed at QA loop");
-      expect(await box.locator("#stopWhy p").allTextContents()).toEqual([
+      expect(await page.locator("#stepList .reason").allTextContents()).toEqual([
         "One bug is still open.",
-        "Proof: fixes/qa-2.json· Commit did not run. Retro ran and wrote retro.md",
       ]);
-      expect(await box.locator("#retryLabel").textContent()).toBe("Retry from QA loop");
-      expect(await box.locator("#retryNote").textContent()).toContain("Steps 1 to 2 are kept.");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a run blocked on a question says so with the question, its choices and how long it has waited, on every tab, and a comment for the team brings the tabs",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      const questions = [{ question: "Keep the filters after a reload?", options: ["Yes", "No"] }];
+      const asks: Blocker = { reason: "question", node: "design", since, details: { questions } };
+      const run = await addTestRun(app, {
+        name: "search-filters",
+        project: "shop",
+        cwd,
+        live: true,
+        state: blockedOn(asks),
+      });
+      await runPage.open(app.origin, run.id);
+      await runPage.openTab("Sessions");
+      expect(await runPage.status().textContent()).toBe("Blocked: question");
+      const now = runPage.now();
+      expect(await now.locator("p").textContent()).toBe("Keep the filters after a reload?");
+      expect(await now.locator("li").allTextContents()).toEqual(["Yes", "No"]);
+      expect(await now.locator("small").textContent()).toMatch(/^Waiting \d+ min$/);
+      await now.getByRole("button", { name: "Answer in terminal" }).waitFor();
+
+      expect(await agentPanel.tab("team").count()).toBe(0);
+      const note = { artifactId: null, audience: "team", kind: "global", text: "Mine" } as const;
+      await app.storage.comments.add(run.id, [note], { runState: "running" });
+      await agentPanel.tab("team").click();
+      await agentPanel.card("Mine").waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a finished run is Pending review while a pull request of it is open, with what holds each one back beside its link, and Merged once all are in",
+    async () => {
+      const standing = new Map<number, PRStatus>();
+      const check = (state: "passed" | "pending") => ({
+        name: "ci",
+        state,
+        url: null,
+        tookMs: null,
+      });
+      const open = { state: "open", draft: false, merge: "ready" } as const;
+      standing.set(1, { ...open, checks: [check("passed")] });
+      standing.set(2, { ...open, checks: [check("passed"), check("pending")] });
+      const gitHost: IPullRequests = {
+        ...fakePullRequests([]),
+        status: async (url) => {
+          const value = standing.get(Number(url.split("/").at(-1)));
+          return value === undefined ? { ok: false, error: "lost" } : { ok: true, value };
+        },
+      };
+      const app = await start({ gitHost });
+      const { run } = await addTwoRepoRun(app);
+      const urlOf = (number: number) => `https://github.com/shop/repo-${number}/pull/${number}`;
+      await openPullRequest(app, run, ["checkout-api", urlOf(1)]);
+      await openPullRequest(app, run, ["checkout-web", urlOf(2)]);
+      const finished = { type: "workflow.completed", source: "workflow", payload: {} };
+      const named = { id: run.id, cwd: run.cwd, name: "gift-cards" };
+      const ended = await appendRunEvent(app.storage, named, finished);
+      if (!ended.ok) throw new Error(ended.error);
+
+      await runPage.open(app.origin, run.id);
+      await runPage.status().filter({ hasText: "Pending review" }).waitFor();
+      const marks = () => runPage.line().locator(".pull-line .mark").allTextContents();
+      expect((await marks()).toSorted()).toEqual(["1 of 2 checks still running", "Ready to merge"]);
+      const links = runPage.line().locator("a");
+      const hrefs = await links.evaluateAll((all) => all.map((a) => a.getAttribute("href")));
+      expect(hrefs.toSorted()).toEqual([urlOf(1), urlOf(2)]);
+
+      for (const number of [1, 2]) standing.set(number, { ...open, state: "merged", checks: [] });
+      await page.reload();
+      await runPage.status().filter({ hasText: "Merged" }).waitFor();
+      expect(await marks()).toEqual([]);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "scrolling a run's steps leaves its name, status and main button over the tabs, and the menu folds to icons on every page until it is opened again",
+    async () => {
+      const app = await start();
+      const run = await addWaitingRun(app);
+      await page.setViewportSize({ width: 1200, height: 500 });
+      await runPage.open(app.origin, run.id, "#artifacts/plan.md");
+      await filePage.isOpen("plan.md");
+      expect(await runPage.mini().isVisible()).toBe(false);
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+      await runPage.mini().waitFor();
+      expect(await runPage.mini().textContent()).toContain("retry-bug");
+      expect(await runPage.mini().textContent()).toContain("Blocked: approve plan.md");
+      expect(await runPage.mini().getByRole("button").textContent()).toBe("Review plan.md");
+      const top = (selector: string) =>
+        page.locator(selector).evaluate((node) => node.getBoundingClientRect().top);
+      expect(await top("#mini")).toBe(0);
+
+      const menuWidth = () => page.locator(".side").evaluate((menu) => menu.clientWidth);
+      const open = await menuWidth();
+      await page.getByRole("button", { name: "Collapse menu" }).click();
+      expect(await menuWidth()).toBeLessThan(80);
+      await runsPage.open(app.origin);
+      expect(await menuWidth()).toBeLessThan(80);
+      await page.getByRole("button", { name: "Expand menu" }).click();
+      expect(await menuWidth()).toBe(open);
     },
     JOURNEY_MS,
   );
@@ -956,7 +1089,7 @@ describe("a run's page", () => {
           .evaluateAll((all) => all.map((button) => button.getBoundingClientRect().height));
       await runPage.open(app.origin, failed.id);
       await page.locator("#retryBtn").waitFor();
-      const back = await heights(".stop-ways button:visible");
+      const back = await heights(".run-actions button:visible");
       expect(back.length).toBeGreaterThan(1);
       expect(Math.min(...back)).toBeGreaterThanOrEqual(44);
 

@@ -1015,7 +1015,7 @@ describe("sessions tab in a browser", () => {
 
   const view = `(() => ({
     current: document.querySelector('.tab[aria-current="page"]').id,
-    panes: ["workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
+    panes: ["overviewPane", "workflowPane", "sessionsPane", "terminalPane"].filter((id) => !document.getElementById(id).hidden),
   }))()`;
 
   test("SC23: each tab shows only its own pane, and Sessions stays when the terminal is gone", async () => {
@@ -1024,6 +1024,7 @@ describe("sessions tab in a browser", () => {
     expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
     expect(await evaluate("document.querySelector('#tabSessions').hidden")).toBe(false);
     for (const [click, current, panes] of [
+      ["#tabOverview", "tabOverview", ["overviewPane"]],
       ["#tabWorkflow", "tabWorkflow", ["workflowPane"]],
       ["#tabArtifacts", "tabArtifacts", []],
       ["#tabSessions", "tabSessions", ["sessionsPane"]],
@@ -1034,7 +1035,7 @@ describe("sessions tab in a browser", () => {
     }
   }, 30000);
 
-  test("SC6: /runs/r1 opens on Steps, the first tab, with no # in the address and stays there on reload; an artifact address opens design.md on Artifacts, and an unknown run says so", async () => {
+  test("SC6: /runs/r1 opens on Overview, the first tab, with no # in the address and stays there on reload; an artifact address opens design.md on Artifacts, Steps keeps its place too, and an unknown run says so", async () => {
     const env = await start(standard);
     mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
     writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
@@ -1042,13 +1043,13 @@ describe("sessions tab in a browser", () => {
 
     await page.goto(`${env.origin}/runs/r1`);
     await until(designOpen);
-    expect(await evaluate("document.querySelector('.tabs .tab').id")).toBe("tabWorkflow");
-    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+    expect(await evaluate("document.querySelector('.tabs .tab').id")).toBe("tabOverview");
+    expect(await evaluate(view)).toEqual({ current: "tabOverview", panes: ["overviewPane"] });
     expect(await evaluate("location.hash")).toBe("");
 
     await page.reload();
     await until(designOpen);
-    expect(await evaluate(view)).toEqual({ current: "tabWorkflow", panes: ["workflowPane"] });
+    expect(await evaluate(view)).toEqual({ current: "tabOverview", panes: ["overviewPane"] });
 
     await evaluate("location.hash = '#artifacts/design.md'");
     await until("document.querySelector('.tab[aria-current=\"page\"]').id === 'tabArtifacts'");

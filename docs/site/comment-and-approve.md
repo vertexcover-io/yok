@@ -35,6 +35,6 @@ You can ask after a run has ended too. The agent then only answers, and changes 
 
 ## Talk to your team
 
-The panel has two sides. **Agent** is for the run's agent. **Team** is for people, and the agent does not see it.
+To leave a note for people, select text in a document, press **Comment**, then pick **Team**. The agent does not see it. The panel then has two sides, **Agent** and **Team**.
 
 To comment on a pull request, open **Code and PR** and press **Comment on GitHub** on **Description**, or pick a line of code first. It is posted on GitHub under your name. The pull request's comments from GitHub show there too, under their lines and on **Description**. Under a comment on the code, **Comment on GitHub** replies to it, and **Ask agent** asks the run's agent about that line instead.

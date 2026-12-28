@@ -15,12 +15,14 @@ import { el, errorLine, markBusy, parseRenderedHtml, sendPost } from "./comment-
 import { GITHUB_ONLY } from "./github-only.ts";
 import type { RunPullRequest } from "./overview.ts";
 import {
+  buildFileTree,
   describeChecks,
+  type FileTree,
   fetchSignedIn,
   formatDuration,
-  groupByFolder,
   isLinkFor,
   lineIcon,
+  listTreeFiles,
   type RunState,
   replaceIfChanged,
   statusMark,
@@ -187,30 +189,39 @@ const redrawButtons = (host: HTMLElement, children: readonly Node[]): void => {
     ?.focus({ preventScroll: true });
 };
 
-// A closed folder stays closed when the list is drawn again.
+// A folder's own line, then what is in it, one step further right. A closed folder stays closed when
+// the list is drawn again.
 const folderItem = (
   view: CodeView,
-  folder: string,
-  files: readonly PullRequestFile[],
+  tree: FileTree<PullRequestFile>,
+  depth: number,
 ): HTMLLIElement => {
-  const inside = el("ul", "file-list", ...files.map((file) => fileItem(view, file)));
-  // the files at the top of the repository stand in no folder
-  if (folder === "") return el("li", "", inside);
-  const button = el("button", "folder", lineIcon("folder"), folder);
+  const inside = el("ul", "file-list", ...treeItems(view, tree, depth + 1));
+  const button = el("button", "folder", lineIcon("folder"), tree.name);
   button.type = "button";
-  button.dataset.key = folder;
+  button.dataset.key = tree.path;
+  button.style.setProperty("--depth", String(depth));
   const draw = (): void => {
-    const closed = view.foldedFolders.has(folder);
+    const closed = view.foldedFolders.has(tree.path);
     inside.hidden = closed;
     button.setAttribute("aria-expanded", String(!closed));
   };
   button.addEventListener("click", () => {
-    if (!view.foldedFolders.delete(folder)) view.foldedFolders.add(folder);
+    if (!view.foldedFolders.delete(tree.path)) view.foldedFolders.add(tree.path);
     draw();
   });
   draw();
   return el("li", "", button, inside);
 };
+
+const treeItems = (
+  view: CodeView,
+  { folders, files }: FileTree<PullRequestFile>,
+  depth: number,
+): readonly HTMLLIElement[] => [
+  ...folders.map((folder) => folderItem(view, folder, depth)),
+  ...files.map((file) => fileItem(view, file, depth)),
+];
 
 // A box is drawn, at its real height, only once it is near the window. The boxes passed on the way
 // move the place, so the scroll is made again for half a second of frames, or until the person acts.
@@ -229,7 +240,7 @@ const bringToTop = (box: HTMLElement): void => {
   scroll(30);
 };
 
-const fileItem = (view: CodeView, file: PullRequestFile): HTMLLIElement => {
+const fileItem = (view: CodeView, file: PullRequestFile, depth: number): HTMLLIElement => {
   const name = el("span", "name", file.path.split("/").at(-1) ?? file.path);
   const button = el(
     "button",
@@ -240,6 +251,7 @@ const fileItem = (view: CodeView, file: PullRequestFile): HTMLLIElement => {
   );
   button.type = "button";
   button.title = file.path;
+  button.style.setProperty("--depth", String(depth));
   button.dataset.key = file.path;
   button.setAttribute("aria-current", String(view.openPath === file.path));
   button.addEventListener("click", () => {
@@ -270,11 +282,7 @@ const drawFiles = (view: CodeView, files: readonly PullRequestFile[]): readonly 
       el("span", "rem", `−${sumLines(files, "deletions")}`),
     ),
   ),
-  el(
-    "ul",
-    "file-list",
-    ...groupByFolder(files).map(({ folder, files: inside }) => folderItem(view, folder, inside)),
-  ),
+  el("ul", "file-list", ...treeItems(view, buildFileTree(files), 0)),
 ];
 
 // ---- the diff
@@ -284,7 +292,7 @@ const inListOrder = (
   patches: readonly FilePatch[],
   files: readonly PullRequestFile[],
 ): readonly FilePatch[] => {
-  const order = groupByFolder(files).flatMap(({ files: inside }) => inside.map(({ path }) => path));
+  const order = listTreeFiles(buildFileTree(files)).map(({ path }) => path);
   const placeOf = ({ fileDiff }: FilePatch): number => order.indexOf(fileDiff.name);
   return patches.toSorted((a, b) => placeOf(a) - placeOf(b));
 };
@@ -812,6 +820,33 @@ const drawTools = (view: CodeView, layout: HTMLElement, toggle: HTMLElement | nu
   );
 };
 
+const FILES_WIDTH_KEY = "yok-viewer:files-width";
+
+// The list of files on the left and the code on the right, with an edge between them to drag. A
+// double-click puts back the width it starts with.
+const drawLayout = (files: HTMLElement, body: HTMLElement): HTMLElement => {
+  const grip = el("hr", "pr-grip");
+  grip.setAttribute("aria-orientation", "vertical");
+  grip.setAttribute("aria-label", "Resize the list of files");
+  grip.title = "Drag to resize · double-click to reset";
+  const layout = el("div", "pr-layout", files, body, grip);
+  const saved = Number(localStorage.getItem(FILES_WIDTH_KEY));
+  if (saved > 0) layout.style.setProperty("--files-w", `${saved}px`);
+  grip.addEventListener("pointerdown", (event) => grip.setPointerCapture(event.pointerId));
+  grip.addEventListener("pointermove", (event) => {
+    if (!grip.hasPointerCapture(event.pointerId)) return;
+    const box = layout.getBoundingClientRect();
+    const width = Math.round(Math.min(Math.max(event.clientX - box.left, 180), box.width * 0.45));
+    layout.style.setProperty("--files-w", `${width}px`);
+    localStorage.setItem(FILES_WIDTH_KEY, String(width));
+  });
+  grip.addEventListener("dblclick", () => {
+    layout.style.removeProperty("--files-w");
+    localStorage.removeItem(FILES_WIDTH_KEY);
+  });
+  return layout;
+};
+
 // ---- the cards
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -913,17 +948,7 @@ const pullRequestCard = (card: RepoCard): HTMLButtonElement => {
     el("strong", "", card.repo),
     ...cardNumber(card),
   );
-  const button = el(
-    "button",
-    "pr-card",
-    el(
-      "span",
-      "pr-card-top",
-      name,
-      ...(cards.length === 1 ? [] : [el("small", "", isShown ? "Showing below" : "Show this one")]),
-    ),
-    ...cardLines(card),
-  );
+  const button = el("button", "pr-card", name, ...cardLines(card));
   button.type = "button";
   button.dataset.key = card.repo;
   button.setAttribute("role", "tab");
@@ -949,11 +974,9 @@ const describeStrip = (): readonly HTMLElement[] => {
     return [el("h2", "", title), el("span", "hint", note), ...stale];
   }
   const merged = pulls.filter(({ url }) => readShown(url)?.pr.state === "merged").length;
-  const separately = pulls.length > 1 ? [el("span", "hint", "You merge each one separately.")] : [];
   return [
     el("h2", "", plural(pulls.length, "pull request")),
     el("span", "", `${merged} of ${pulls.length} merged`),
-    ...separately,
     ...stale,
   ];
 };
@@ -961,6 +984,7 @@ const describeStrip = (): readonly HTMLElement[] => {
 const drawStrip = (): void => {
   if (mounted === null) return;
   replaceIfChanged(mounted.title, describeStrip());
+  mounted.cardList.classList.toggle("several", cards.length > 1);
   redrawButtons(mounted.cardList, cards.map(pullRequestCard));
 };
 
@@ -1157,6 +1181,7 @@ const mergeControl = (
       error.textContent = refusalText(failed);
       return;
     }
+    document.dispatchEvent(new Event("yok:merged"));
     // The person may have picked another pull request while the merge was out, so only the card is new.
     if (picked !== tab.entry.repo) return readCard(tab.runId, tab.entry);
     await redraw(true);
@@ -1344,7 +1369,7 @@ const drawPullRequest = (
   );
   const files = el("nav", "pr-files", ...drawFiles(tab, shown.files));
   files.setAttribute("aria-label", "Files changed");
-  const layout = el("div", "pr-layout", files, el("div", "pr-body", description, diffs));
+  const layout = drawLayout(files, el("div", "pr-body", description, diffs));
   const checks = shown.pr.state === "open" ? [el("section", "pr-checks")] : [];
   detail.replaceChildren(...drawBar(tab, queued), ...checks, layout);
   drawPicked(tab);
@@ -1477,7 +1502,7 @@ const drawChanges = (
   const tree = el("nav", "pr-files", ...drawFiles(view, files));
   tree.setAttribute("aria-label", "Files changed");
   const diffs = el("div", "pr-diffs");
-  const layout = el("div", "pr-layout", tree, el("div", "pr-body", diffs));
+  const layout = drawLayout(tree, el("div", "pr-body", diffs));
   layout.dataset.changes = repo;
   detail.replaceChildren(layout);
   drawTools(view, layout, null);
@@ -1649,7 +1674,7 @@ const followChanges = async (): Promise<void> => {
 setInterval(() => void followChanges(), CHANGES_EVERY_MS);
 
 export const mountPullRequestTab = async (root: HTMLElement, runId: string): Promise<void> => {
-  const cardList = el("div", "ruled pr-cards");
+  const cardList = el("div", "pr-cards");
   cardList.setAttribute("role", "tablist");
   cardList.setAttribute("aria-label", "Repositories of this run");
   mounted = {

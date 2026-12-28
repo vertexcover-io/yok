@@ -35,18 +35,37 @@ const brand = (after = ""): string =>
   `<div class="side-brand"><a href="/">${BRAND_MARK}<span>yok</span></a>${after}</div>`;
 export const BRAND = brand();
 
+// Runs while the page is still being read, so a folded menu never shows open first.
+const FOLD_SCRIPT = `{
+  const button = document.getElementById("foldMenu");
+  const show = (folded) => {
+    document.documentElement.classList.toggle("menu-folded", folded);
+    button.setAttribute("aria-expanded", String(!folded));
+    button.title = folded ? "Expand menu" : "Collapse menu";
+    button.setAttribute("aria-label", button.title);
+  };
+  button.addEventListener("click", () => {
+    const folded = !document.documentElement.classList.contains("menu-folded");
+    show(folded);
+    try { localStorage.setItem("yok:menu", folded ? "folded" : "open"); } catch {}
+  });
+  try { show(localStorage.getItem("yok:menu") === "folded"); } catch {}
+}`;
+
 const menu = (active: MenuItem, gated: boolean): string => {
   const links = LINKS.map(({ item, href, word, icon }) => {
     const current = item === active ? ' aria-current="page"' : "";
     const settings = item === "settings" ? ` id="settingsLink"${gated ? "" : " hidden"}` : "";
     const badge = item === "home" ? '<span class="side-badge" id="needsBadge" hidden></span>' : "";
-    return `<a href="${href}"${settings}${current}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${word}</span>${badge}</a>`;
+    return `<a href="${href}" title="${word}"${settings}${current}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${word}</span>${badge}</a>`;
   });
   return `<nav class="side" aria-label="Main">
 ${brand(`<span class="version">v${VERSION}</span>`)}
 <div class="side-links">${links.join("")}</div>
+<button type="button" class="side-fold" id="foldMenu" aria-label="Collapse menu" aria-expanded="true" title="Collapse menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5M19 5v14"/></svg><span>Collapse</span></button>
 <a class="side-person" id="person" href="/settings" hidden><span class="initials" id="personInitials" aria-hidden="true"></span><span class="who"><span id="personName"></span><span class="login" id="personLogin"></span></span></a>
-</nav>`;
+</nav>
+<script>${FOLD_SCRIPT}</script>`;
 };
 
 // Fills a page file's two slots. With no sign-in the Settings link is hidden; page-shared.ts shows

@@ -277,7 +277,6 @@ describe("viewer in a browser", () => {
     await until("document.querySelectorAll('#threadsPanel .card.draft').length === 2");
     // each card names its words and carries the number its words have in the file
     const unsent = page.locator("#threadsPanel .card.draft");
-    expect(await page.locator("#threadsPanel [data-tab=agent] .count").textContent()).toBe("2");
     expect(await unsent.locator(".quote").allTextContents()).toEqual([
       "“Start small”",
       "“one file per run”",
@@ -382,7 +381,7 @@ describe("viewer in a browser", () => {
     await page.fill("#composerText", "For the team only");
     await page.keyboard.press("Control+Enter");
     await until(
-      "document.querySelector('#threadsPanel [data-tab=team] .count').textContent === '1'",
+      "document.querySelector('#threadsPanel [data-tab=team] .count')?.textContent === '1'",
     );
 
     await compose("comment", "one file per run");
@@ -893,15 +892,9 @@ describe("viewer in a browser", () => {
     await page.keyboard.press("Control+Enter");
     await until(`!!${wholeRunCard("What did this run change?")}`);
     await until("document.querySelector('#askText').value === ''");
-    expect(
-      await evaluate(
-        "document.querySelector('#threadsPanel [data-tab=agent]').getAttribute('aria-selected')",
-      ),
-    ).toBe("true");
+    expect(await page.locator("#threadsPanel [data-tab]").count()).toBe(0);
     const asked = wholeRunCard("What did this run change?");
-    expect(
-      await evaluate("document.querySelector('#threadsPanel [data-tab=agent] .count').textContent"),
-    ).toBe("1");
+    expect(await page.locator("#threadsPanel .card").count()).toBe(1);
 
     await until(`${asked}.querySelector('.status').textContent === 'With the agent'`);
     const message = typed.find((call) => call.includes("What did this run change?")) ?? "";
@@ -1240,7 +1233,7 @@ describe("viewer in a browser", () => {
     expect(await evaluate(icon)).toBe(plain);
   }, 30000);
 
-  test("a run whose agent hit an error shows the agent's own words under its line, as text", async () => {
+  test("a run whose agent hit an error shows the agent's own words under what it needs, as text", async () => {
     const blocker = {
       reason: "agent-error" as const,
       since: "2026-01-01T00:01:00.000Z",
@@ -1249,9 +1242,9 @@ describe("viewer in a browser", () => {
     await putState({ ...seedState(runDir, {}), status: "blocked", blockers: [blocker] });
     try {
       await page.goto(url);
-      const line = page.locator(".agent-line");
-      await line.getByText("The agent hit an error and stopped").waitFor();
-      expect(await line.locator(".agent-error").textContent()).toBe(blocker.details.message);
+      const need = page.locator("#nowBox");
+      await need.getByText("The agent hit an error and stopped").waitFor();
+      expect(await need.locator("small").first().textContent()).toBe(blocker.details.message);
     } finally {
       await storeRun(storage, run);
     }
@@ -1830,8 +1823,7 @@ describe("runs page in a browser", () => {
   const allCount = "document.querySelector('#tabs .tab .n').textContent";
   const shownIds =
     "[...document.querySelectorAll('#list .item a.open')].map((a) => a.getAttribute('href').split('/').pop())";
-  const startedBy =
-    "[...document.querySelectorAll('#list .began')].map((cell) => cell.firstElementChild.textContent)";
+  const startedBy = "[...document.querySelectorAll('#list .by')].map((cell) => cell.textContent)";
 
   test("SC126 (SC41): picking ritesh-gh in Person, or searching ritesh@, narrows All to ritesh-gh's 2 runs, newest first", async () => {
     await page.goto(`${viewer.origin}/runs`);
@@ -1853,7 +1845,7 @@ describe("runs page in a browser", () => {
     expect(await evaluate(startedBy)).toEqual(["ritesh-gh", "ritesh-gh"]);
   }, 60000);
 
-  test("SC317: a run waiting for approval of artifacts/design.md reads Needs you and Approve, and names design.md in its title; one stopped by an agent error puts the error there", async () => {
+  test("SC317: a run waiting for approval of artifacts/design.md reads Blocked: Approval, and names design.md in its title; one stopped by an agent error puts the error there", async () => {
     const blocker = {
       reason: "approval" as const,
       node: "design",
@@ -1864,8 +1856,8 @@ describe("runs page in a browser", () => {
     await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [blocker] });
     try {
       await page.goto(`${viewer.origin}/runs`);
-      await until(`${state}?.textContent.includes('Approve, ')`);
-      expect(await evaluate(`${state}.firstElementChild.textContent`)).toBe("Needs you");
+      await until(`${state}?.textContent.includes('Design · ')`);
+      expect(await evaluate(`${state}.firstElementChild.textContent`)).toBe("Blocked: Approval");
       expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
         "design.md is ready for you to approve",
       );
@@ -1876,7 +1868,7 @@ describe("runs page in a browser", () => {
         details: { error: "crash", message: "exit 1" },
       };
       await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [error] });
-      await until(`${state}.textContent.includes('Agent error, ')`);
+      await until(`${state}.textContent.includes('Blocked: Error')`);
       expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
         "The agent hit an error and stopped · exit 1",
       );
@@ -1939,7 +1931,7 @@ describe("runs page in a browser", () => {
       await page.setViewportSize({ width: 393, height: 852 });
       await page.goto(`${viewer.origin}/runs`);
       await until(
-        `[...document.querySelectorAll('#list .brief')].some((s) => s.textContent.includes(${JSON.stringify(long)}))`,
+        `[...document.querySelectorAll('#list .began')].some((s) => s.textContent.includes(${JSON.stringify(long)}))`,
       );
       expect(
         await evaluate(
@@ -2009,10 +2001,7 @@ describe("a shared server's dashboard in a browser", () => {
     try {
       await openRunPage(origin, session);
       await page.context().clearCookies();
-      // Retry stands in the box a stopped run shows
-      await evaluate(
-        "for (const id of ['stopBox', 'retryBtn']) document.getElementById(id).hidden = false",
-      );
+      await evaluate("document.getElementById('retryBtn').hidden = false");
 
       await page.click("#retryBtn");
 

@@ -54,7 +54,6 @@ const shownRepo = () => page.locator('.pr-card[aria-selected="true"]').getAttrib
 const refresh = () => page.locator('.pr-tools [aria-label="Refresh"]');
 // GitHub's outdated threads and the outdated questions, folded under the description
 const outdatedFold = () => page.locator(".pr-desc-pane details.outdated");
-const agentTab = () => page.locator("#threadsPanel [data-tab=agent]");
 
 describe("PR tab in a browser", () => {
   const ALPHA_URL = "https://github.com/o/alpha/pull/3";
@@ -297,14 +296,12 @@ describe("PR tab in a browser", () => {
         }),
       );
     const folders = await page.locator(".pr-files button.folder").allTextContents();
-    expect(folders).toContain("packages/core/src/workflow/");
+    expect(folders[0]).toBe("packages/");
     expect(folders.every((folder) => folder.endsWith("/"))).toBe(true);
-    const folderLefts = new Set(await lefts(".pr-files button.folder"));
-    expect(folderLefts.size).toBe(1);
-    const inFolders = ".pr-files .folder + .file-list .file-btn .name";
-    for (const left of await lefts(inFolders)) {
-      expect(left).toBeGreaterThan(Math.max(...folderLefts));
-    }
+    // each folder stands one step right of the one it is in
+    const [outer = 0] = await lefts(".pr-files button.folder");
+    const [inner = 0] = await lefts(".pr-files .file-list .file-list button.folder");
+    expect(inner).toBeGreaterThan(outer);
 
     await page.locator('.pr-tab[data-tab="description"]').click();
     const body = page.locator(".pr-desc-body");
@@ -570,7 +567,7 @@ describe("PR tab in a browser", () => {
     await refresh().click();
     await page.locator("#tabArtifacts").click();
     await page.locator("#threadsPanel .card", { hasText: "Why two repos?" }).waitFor();
-    expect(await page.locator("#threadsPanel [data-tab=agent] .count").textContent()).toBe("1");
+    expect(await page.locator("#threadsPanel .card").count()).toBe(1);
     expect(await page.locator("#threadsPanel details.outdated").count()).toBe(0);
   }, 30000);
 
@@ -640,14 +637,12 @@ describe("PR tab in a browser", () => {
     );
   }, 30000);
 
-  test("SC9720 O44: on the PR tab, Resolve on agent question c1's card folds it, the Agent tab's count drops by one, and a reload keeps it resolved", async () => {
+  test("SC9720 O44: on the PR tab, Resolve on agent question c1's card folds it, and a reload keeps it resolved", async () => {
     discussion = { threads: [], comments: [], reviews: [] };
     try {
       await openTab("asked");
       const question = cardIn("annotation-additions-20").and(page.locator(".agent"));
       await question.locator(".replies").waitFor();
-      const agentCount = agentTab().locator(".count");
-      expect(await agentCount.textContent()).toBe("1");
 
       await question.locator(".card-head").click();
       await question.locator(".card-foot button", { hasText: "Resolve" }).click();
@@ -656,9 +651,8 @@ describe("PR tab in a browser", () => {
       const looks = async () => ({
         messages: await folded.locator(".msg").count(),
         status: await folded.locator(".status").textContent(),
-        agentCount: await agentCount.textContent(),
       });
-      const resolved = { messages: 1, status: "Resolved · Answered", agentCount: "0" };
+      const resolved = { messages: 1, status: "Resolved · Answered" };
       expect(await looks()).toEqual(resolved);
       expect((await storage.comments.list("asked"))[0]?.status).toBe("answered");
 
@@ -1809,7 +1803,6 @@ describe("posting on the PR tab in a browser", () => {
     await card.waitFor();
     expect(await card.locator(".md p").first().textContent()).toBe("Why a loop?");
     expect(await card.locator(".card-place").textContent()).toBe("src/a.ts:18-20");
-    expect(await agentTab().locator(".count").textContent()).toBe("1");
     expect(
       await page.locator("#threadsPanel .card.thread.agent.panel .card-place").textContent(),
     ).toBe("a.ts:18-20");
@@ -1940,10 +1933,10 @@ describe("posting on the PR tab in a browser", () => {
     await page.fill("#composerText", "Looks right");
     await page.keyboard.press("Control+Enter");
     await until(
-      "document.querySelector('#threadsPanel [data-tab=team]').getAttribute('aria-selected') === 'true'",
+      "document.querySelector('#threadsPanel [data-tab=team]')?.getAttribute('aria-selected') === 'true'",
     );
     await until(
-      "document.querySelector('#threadsPanel [data-tab=team] .count').textContent === '1'",
+      "document.querySelector('#threadsPanel [data-tab=team] .count')?.textContent === '1'",
     );
     const team = page.locator("#threadsPanel .card", { hasText: "Looks right" });
     expect(await team.getAttribute("class")).toContain("team");

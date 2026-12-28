@@ -93,13 +93,8 @@ export type PanelSection = Readonly<{
 }>;
 export type PanelView = Readonly<{
   tab: Audience;
-  // what the agent is doing, under the tabs, or null
-  line: HTMLElement | null;
-  // where each tab's comments go, told by the tab itself
-  tips: Readonly<Record<Audience, string>>;
-  // one line over the cards, or null
-  hint: string | null;
-  empty: Readonly<Record<Audience, string>>;
+  // false while only one tab has anything to show
+  hasTabs: boolean;
   sections: Readonly<Record<Audience, readonly PanelSection[]>>;
   // the page's own card for a thread, such as one not sent yet, or null for the shared one
   draw: (thread: CardThread) => HTMLElement | null;
@@ -602,7 +597,8 @@ const drawSection = (view: PanelView, section: PanelSection): readonly HTMLEleme
   return [details];
 };
 
-// The side panel: Agent and Team, the agent's line, who reads the open tab and a hint, then cards.
+// The side panel: the Agent and Team tabs when both have a use, then the open one's cards. With no
+// card it is empty, and the box to ask the agent stands alone.
 export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   const tabs = el(
     "div",
@@ -615,13 +611,10 @@ export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   const after = view.after[view.tab];
   const focused = document.activeElement;
   const headOf = focused?.matches(".card-head") ? focused.closest<HTMLElement>(".card") : null;
-  const empty =
-    sections.length === 0 && after.length === 0 ? [el("p", "empty", view.empty[view.tab])] : [];
+  const cards = [...sections.flatMap((section) => drawSection(view, section)), ...after];
   target.replaceChildren(
-    tabs,
-    ...(view.line === null ? [] : [view.line]),
-    el("p", "tab-note", [view.tips[view.tab], view.hint].filter((part) => part !== null).join(" ")),
-    el("div", "threads-body", ...empty, ...sections.flatMap((s) => drawSection(view, s)), ...after),
+    ...(view.hasTabs ? [tabs] : []),
+    ...(cards.length === 0 ? [] : [el("div", "threads-body", ...cards)]),
   );
   if (headOf === null) return;
   [...target.querySelectorAll<HTMLElement>(".card")]

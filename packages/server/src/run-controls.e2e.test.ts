@@ -396,7 +396,7 @@ describe("terminal tab in a browser", () => {
     await waitFor(() => clientCount() === 1);
   }, 60000);
 
-  test("SC18: a session that ends shows the attach wording, with no reconnect loop, and the page returns to Steps as the tab hides", async () => {
+  test("SC18: a session that ends shows the attach wording, with no reconnect loop, and the page returns to the Overview as the tab hides", async () => {
     // its own session and run, since it ends the session it attaches to
     await startSession("term-e2e-end", "r2", "ending");
     await openTerminal(`${origin}/runs/r2`, "term-e2e-end");
@@ -426,7 +426,7 @@ describe("terminal tab in a browser", () => {
     expect(await evaluate("document.querySelector('#tabTerminal').hidden")).toBe(true);
     expect(
       await evaluate(
-        "['terminalPane', 'workflowPane'].map((id) => document.getElementById(id).hidden)",
+        "['terminalPane', 'overviewPane'].map((id) => document.getElementById(id).hidden)",
       ),
     ).toEqual([true, false]);
   }, 60000);
@@ -536,7 +536,7 @@ describe("resume and retry buttons in a browser", () => {
       alive = running;
 
       await open();
-      await until(`!!document.querySelector('#runSummary').textContent`);
+      await until(`!!document.querySelector('#runLine').textContent`);
 
       expect({ resume: !(await hidden("resumeBtn")), retry: !(await hidden("retryBtn")) }).toEqual(
         shown,
@@ -660,7 +660,7 @@ describe("resume and retry buttons in a browser", () => {
     expect(await hidden("relaunchError")).toBe(true);
   }, 30000);
 
-  test("on a 390px phone a failed run's Retry and Resume stand one under the other, both whole inside the window", async () => {
+  test("on a 390px phone a failed run's Retry and Resume both stand whole inside the window", async () => {
     await seedStatus("failed");
     await page.setViewportSize({ width: 390, height: 844 });
     try {
@@ -671,8 +671,6 @@ describe("resume and retry buttons in a browser", () => {
         "['retryBtn', 'resumeBtn'].map((id) => { const { left, right, top, bottom } = document.getElementById(id).getBoundingClientRect(); return { left, right, top, bottom }; })",
       )) as { left: number; right: number; top: number; bottom: number }[];
 
-      const [retry, resume] = boxes;
-      expect(retry?.bottom ?? Number.NaN).toBeLessThan(resume?.top ?? Number.NaN);
       for (const { left, right } of boxes) {
         expect(left).toBeGreaterThanOrEqual(0);
         expect(right).toBeLessThanOrEqual(390);
@@ -843,7 +841,7 @@ describe("stop and delete in a browser", () => {
   const openRun = async (env: Env, id: string): Promise<void> => {
     await page.goto(`${env.origin}/runs/${id}`);
     await until("document.querySelector('#pillText').textContent !== 'Agent starting'", 10_000);
-    await until("!!document.querySelector('#runSummary').textContent");
+    await until("!!document.querySelector('#runLine').textContent");
   };
 
   const shown = async (id: string): Promise<boolean> =>
@@ -875,7 +873,7 @@ describe("stop and delete in a browser", () => {
     await page.click("#stopBtn");
 
     await until("document.querySelector('#toast').textContent === 'Run stopped'");
-    await until(`${summaryStatus} === 'Cancelled'`, 10_000);
+    await until(`${summaryStatus} === 'Cancelled at Two'`, 10_000);
     await until("!document.querySelector('#resumeBtn').hidden", 10_000);
     expect({
       stop: await shown("stopBtn"),
@@ -905,7 +903,7 @@ describe("stop and delete in a browser", () => {
 
     expect(await evaluate("window.sent")).toEqual([]);
     expect(env.requests).not.toContain("POST /api/runs/r1/stop");
-    expect(await evaluate(summaryStatus)).toBe("Running");
+    expect(await evaluate(summaryStatus)).toBe("Running: Two");
     expect(env.killed).toEqual([]);
   }, 30000);
 
@@ -1033,7 +1031,7 @@ describe("stop and delete in a browser", () => {
     );
   const listItem = (id: string) => `#list .item:has(a[href="/runs/${id}"])`;
 
-  test("SC1: the list's header and rows start every column within 1px at 1920px and 1440px, a phone shows no header, the last column reads Actions, and every action is an icon button named by its tooltip, or by its word on a phone", async () => {
+  test("SC1: the list's header and rows start every column within 1px at 1440px and 1300px, a phone shows no header, the last column reads Actions, and every action is an icon button named by its tooltip, or by its word on a phone", async () => {
     const env = await startMixed();
     await page.goto(`${env.origin}/runs`);
     await until(`!!document.querySelector('${listItem("r4")}')`);
@@ -1050,8 +1048,8 @@ describe("stop and delete in a browser", () => {
     const shownColumns =
       "[...document.querySelector('#list .head').children].filter((cell) => getComputedStyle(cell).display !== 'none').length";
     for (const [width, columns] of [
-      [1920, 6],
-      [1440, 4],
+      [1440, 9],
+      [1300, 8],
     ] as const) {
       // O1, O2
       await page.setViewportSize({ width, height: 800 });
@@ -1072,9 +1070,9 @@ describe("stop and delete in a browser", () => {
 
     // O3
     await page.setViewportSize({ width: 1440, height: 800 });
-    expect(
-      await evaluate("document.querySelector('#list .head .tail').lastElementChild.innerText"),
-    ).toBe("Actions");
+    expect(await evaluate("document.querySelector('#list .head').lastElementChild.innerText")).toBe(
+      "Actions",
+    );
 
     // O4
     const buttons = (id: string) =>
@@ -1142,7 +1140,7 @@ describe("stop and delete in a browser", () => {
     await until(`!!document.querySelector('${listItem("r5")}')`);
     const projectCell = (id: string) =>
       evaluate(
-        `(({ textContent: text, title }) => ({ text, title }))(document.querySelector('${listItem(id)}').children[2].lastElementChild)`,
+        `(({ textContent: text, title }) => ({ text, title }))(document.querySelector('${listItem(id)}').querySelector('.project').lastElementChild)`,
       );
     const resultCells = (id: string) =>
       evaluate(
@@ -1151,7 +1149,7 @@ describe("stop and delete in a browser", () => {
 
     // O15
     expect(await evaluate("document.querySelector('#list .head').children[2].textContent")).toBe(
-      "Workflow, project",
+      "Project",
     );
     expect({
       done: await projectCell("r2"),
@@ -1171,8 +1169,8 @@ describe("stop and delete in a browser", () => {
       other: await resultCells("r4"),
       done: await resultCells("r2"),
     }).toEqual({
-      broke: { state: ["Failed", "at Two: exit 1"], pulls: [["r#7", pr]] },
-      other: { state: ["Agent gone", "at Two"], pulls: [] },
+      broke: { state: ["Failed", "Two · exit 1"], pulls: [["#7", pr]] },
+      other: { state: ["Agent gone", "Two"], pulls: [] },
       done: { state: ["Done"], pulls: [] },
     });
 
@@ -1186,7 +1184,7 @@ describe("stop and delete in a browser", () => {
     ).toEqual(["done", "broke", "other"]);
   }, 30000);
 
-  test("qa-2 06: at 1440px a run that failed inside its review loop reads at Review loop, after 1 round whole under its status, with the failed step in its title", async () => {
+  test("qa-2 06: at 1440px a run that failed inside its review loop reads Review loop, round 1 whole under its status, with the failed step in its title", async () => {
     const step = (status: "completed" | "failed", extra: object = {}) => ({
       nodeRunId: `nr-${status}`,
       nodeType: "exec" as const,
@@ -1226,7 +1224,7 @@ describe("stop and delete in a browser", () => {
         `(() => { const words = document.querySelector('${listItem("r3")} .state .sub'); return { text: words.innerText, title: words.title, whole: words.scrollWidth <= words.clientWidth }; })()`,
       ),
     ).toEqual({
-      text: "at Review loop, after 1 round",
+      text: "Review loop · round 1",
       title: "exit 1 · review-loop.code-review",
       whole: true,
     });

@@ -759,24 +759,26 @@ const showGitHub = (repositories: ReturnType<typeof giftCardRepositories>): IPul
       tookMs: seconds === null ? null : seconds * 1000,
     }));
   const apiUrl = pullUrl("checkout-api", 418);
+  const checksOf = (url: string): readonly PRCheck[] =>
+    url === apiUrl
+      ? checks({
+          typecheck: 48,
+          lint: 22,
+          "unit tests": 130,
+          "integration tests": 271,
+          build: 65,
+          coverage: 35,
+        })
+      : checks({ typecheck: 48, lint: 22, "unit tests": 95, build: null, e2e: null });
   return {
     ...fakePullRequests([
       pull("checkout-api", 418, "Add gift card balance to order totals", api.head),
       pull("checkout-web", 207, "Show and apply gift card balance at checkout", web.head),
     ]),
-    checks: async (url) => ({
+    checks: async (url) => ({ ok: true, value: checksOf(url) }),
+    status: async (url) => ({
       ok: true,
-      value:
-        url === apiUrl
-          ? checks({
-              typecheck: 48,
-              lint: 22,
-              "unit tests": 130,
-              "integration tests": 271,
-              build: 65,
-              coverage: 35,
-            })
-          : checks({ typecheck: 48, lint: 22, "unit tests": 95, build: null, e2e: null }),
+      value: { state: "open", draft: false, merge: "ready", checks: checksOf(url) },
     }),
     discussion: async (url) => ({
       ok: true,
@@ -1143,6 +1145,7 @@ describe.each([
 
   section("run-live", async () => {
     await runPage.open(app.origin, "r-add-saved-cards");
+    await runPage.openTab("Steps");
     await agentPanel.card("Why does this need a new column?").waitFor();
   });
 

@@ -18,7 +18,7 @@ yok view RUN_NAME     # one run
 
 ![yok's Home page: a box to start a run, the runs that need you, and the runs that are working](./public/screenshots/dashboard.png)
 
-**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu shows which version of yok is running, and has five pages:
+**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu shows which version of yok is running, folds to its icons with **Collapse**, and has five pages:
 
 | Page | What it is for |
 |---|---|
@@ -33,28 +33,46 @@ yok view RUN_NAME     # one run
 On **Runs**:
 
 - **To find a run,** press `/` and type part of its name, prompt or project. Or pick a status, a person or a project.
+- **To see what holds one up,** read its status: **Blocked** waits for you, and **Paused** goes on by itself. The line under it says the stage. Press **Blocked: Approval** to open the file.
 - **To bring one back,** press **Retry** on a failed run, or **Resume** on a cancelled one.
-- **To move to your terminal,** open the run and press its id under the title, then paste. You get the right command for its state: attach, resume or retry.
+- **To move to your terminal,** open the run and press its id on **Overview**, then paste. You get the right command for its state: attach, resume or retry.
 
 ### One run
 
-Press a run's name to open its page. The top shows how far it is, how long it took, what it cost, and its pull requests. A finished run also says what came of it, and a run that needs you has a button that goes there. Below that are its tabs:
+Press a run's name to open its page. The top shows its status, when it started, how long it took, and a link to each pull request. A run that needs you also says what it waits for, with a button that goes there. As you scroll, the top shrinks to one line over the tabs.
+
+The status is one of these:
+
+| Status | What it means |
+|---|---|
+| **Running** | the agent works, on the step named beside it |
+| **Blocked** | it waits for you: to approve a file, to answer a question, or to look at an agent that is stuck or hit an error |
+| **Paused** | it waits out a usage limit, and goes on by itself |
+| **Failed**, **Cancelled** | it stopped, at the step named beside it |
+| **Pending review** | it is finished, and a pull request of it is still open |
+| **Merged** | it is finished, and its pull requests are in |
+| **Done** | it is finished, with no pull request to follow |
+
+Beside each open pull request stands what holds it back: a check that failed or still runs, a conflict, a missing review. When nothing does, it says **Ready to merge**. yok asks GitHub for this once a minute; for Bitbucket, you get the link alone.
+
+Below that are its tabs:
 
 | Tab | What it shows |
 |---|---|
-| **Steps** | each step with its time, model, documents and result. A loop shows every round. |
+| **Overview** | what came of the run, its prompt, who started it, how long it took and what it cost |
+| **Steps** | each step with its time, model, documents and result. A loop shows every round; press a finished one to see its steps. |
 | **Terminal** | the agent's own screen, while its session is open |
 | **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md) |
 | **Sessions** | what the agent said and did, and what each session cost. It opens on the last messages; press their count for earlier ones. |
 | **Code and PR** | the code. [See below](#watch-the-code). |
 
-The agent's panel stands beside every tab: what it is doing now, your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). For more room, press **Hide agent**; the page remembers it.
+The agent's panel stands beside every tab: your comments and its answers, and a box to [ask it something](./comment-and-approve.md#ask-a-question). For more room, press **Hide agent**; the page remembers it.
 
 ### Watch the code
 
 **Code and PR** shows every change in the run's own copy of your code, while the agent makes it, one repository at a time. You can only read it here. To ask for something else, [tell the agent](./ask-for-changes.md#while-it-is-building).
 
-Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, checks and comments, and a button to merge it. A run that opened several shows a card for each, and you merge each one separately. For Bitbucket, you get a link to the pull request.
+Once a repository has a pull request on GitHub, its changes turn into that pull request, with its description, checks and comments, and a button to merge it. A run that opened several shows a card for each: press one to see its code, and merge each one separately. Drag the edge of the file list to make it wider. For Bitbucket, you get a link to the pull request.
 
 ## Inside the agent
 

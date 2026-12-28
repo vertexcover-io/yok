@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import type { Blocker } from "@yok/sdk";
+import type { Blocker, PRCheck, PRStatus } from "@yok/sdk";
 import { resolvePolicies } from "@yok/sdk/internal";
 import type { RunStatus, RunSummary, StartedBy, Step } from "./overview.ts";
 import {
-  areReposNamed,
+  buildFileTree,
   classifyRun,
   countDone,
   describeActivity,
-  describeAgent,
-  describeAround,
   describeBlocker,
   describeChecks,
   describeCron,
+  describeHeadline,
   describeProject,
+  describePullRequest,
   describeRefusal,
   describeRound,
   describeShown,
@@ -20,20 +20,25 @@ import {
   describeStatus,
   describeStepNote,
   describeSteps,
-  describeStopPosition,
   describeStopReason,
+  type FileTree,
   filterRuns,
   firstName,
+  formatAgo,
+  formatClock,
   formatDay,
   formatElapsed,
+  formatFullMoment,
+  formatMoment,
   formatStart,
   formatZoned,
-  groupByFolder,
   humanizeStep,
   isLinkFor,
   isMine,
+  labelRun,
   listPeople,
   listStepEnds,
+  listTreeFiles,
   nameStep,
   orderWaiting,
   orderWorkflows,
@@ -46,7 +51,7 @@ import {
   sumCosts,
 } from "./page-shared.ts";
 
-test("changed files are grouped by their whole folder, the most changed lines first, and by path on a tie", () => {
+test("changed files stand in one tree, each folder in its parent, the most changed lines first and by path on a tie", () => {
   const file = (path: string, additions: number, deletions = 0) => ({ path, additions, deletions });
   const files = [
     file("README.md", 1),
@@ -55,18 +60,34 @@ test("changed files are grouped by their whole folder, the most changed lines fi
     file("src/orders/types.ts", 6, 12),
     file("src/cards/b.ts", 40),
     file("src/cards/a.ts", 40),
+    file("packages/server/src/app.ts", 2),
+    file("packages/server/src/run.ts", 1),
+  ];
+  const draw = ({ name, folders, files: held }: FileTree<{ path: string }>): readonly unknown[] => [
+    name,
+    ...folders.map(draw),
+    ...held.map(({ path }) => path.split("/").at(-1)),
   ];
 
-  const grouped = groupByFolder(files).map(({ folder, files: inside }) => [
-    folder,
-    ...inside.map(({ path }) => path.split("/").at(-1)),
-  ]);
+  const tree = buildFileTree(files);
 
-  expect(grouped).toEqual([
-    ["src/cards/", "a.ts", "b.ts"],
-    ["src/orders/", "total.ts", "types.ts"],
+  expect(draw(tree)).toEqual([
+    "",
+    ["src/", ["cards/", "a.ts", "b.ts"], ["orders/", "total.ts", "types.ts"]],
     ["docs/", "api.md"],
-    ["", "README.md"],
+    ["packages/server/src/", "app.ts", "run.ts"],
+    "README.md",
+  ]);
+  expect(tree.folders.map(({ path }) => path)).toEqual(["src/", "docs/", "packages/server/src/"]);
+  expect(listTreeFiles(tree).map(({ path }) => path)).toEqual([
+    "src/cards/a.ts",
+    "src/cards/b.ts",
+    "src/orders/total.ts",
+    "src/orders/types.ts",
+    "docs/api.md",
+    "packages/server/src/app.ts",
+    "packages/server/src/run.ts",
+    "README.md",
   ]);
 });
 
@@ -219,40 +240,92 @@ describe("what a run in the list is doing", () => {
   test.each([
     ["starting", { status: "starting" }, "Setting up the session"],
     ["running a step", { current: "implement" }, "Implement"],
-    ["running in a loop", { current: "review-loop.fix", round: 2 }, "Review loop, round 2"],
+    ["running in a loop", { current: "review-loop.fix", round: 2 }, "Review loop · round 2"],
     ["running, between steps", {}, "Between steps"],
     [
       "waiting for an approval",
-      { status: "blocked", blocker: BLOCKERS.approval },
-      "Approve, 12 min",
+      { status: "blocked", blocker: BLOCKERS.approval, current: "planning" },
+      "Planning · 12 min",
     ],
+    [
+      "waiting in a step its blocker names",
+      { status: "blocked", blocker: { ...BLOCKERS.approval, node: "design" }, current: "planning" },
+      "Design · 12 min",
+    ],
+    ["waiting in no known step", { status: "blocked", blocker: BLOCKERS.approval }, "12 min"],
     [
       "waiting on a limit",
       { status: "blocked", blocker: BLOCKERS["usage-limit"], current: "qa-loop.qa", round: 1 },
-      "Usage limit, in QA loop",
+      `QA loop · resumes ${formatClock(new Date(resumeAt))}`,
     ],
-    ["failed", { status: "failed", current: "baseline" }, "at Baseline"],
+    ["failed", { status: "failed", current: "baseline" }, "Baseline"],
     [
       "failed for a short reason",
       { status: "failed", current: "baseline", result: "3 tests already fail" },
-      "at Baseline: 3 tests already fail",
+      "Baseline · 3 tests already fail",
     ],
     [
       "failed for a long reason",
       { status: "failed", current: "baseline", result: "a reason too long for a list ".repeat(3) },
-      "at Baseline",
+      "Baseline",
     ],
     [
       "failed in a loop",
       { status: "failed", current: "qa-loop.qa", round: 4 },
-      "at QA loop, after 4 rounds",
+      "QA loop · round 4",
     ],
-    ["cancelled", { status: "cancelled", current: "design" }, "at Design"],
+    ["cancelled", { status: "cancelled", current: "design" }, "Design"],
     ["with no run folder", { status: "missing" }, ""],
     ["done, whose result has a column of its own", { status: "completed", result: "Posted." }, ""],
   ] as const)("a run %s", (_label, run, words) => {
     expect(describeActivity({ ...RUN, ...run }, now)).toBe(words);
   });
+});
+
+test("a run in the list is told by its state, with the reason it stands still", () => {
+  const words = (Object.keys(BLOCKERS) as (keyof typeof BLOCKERS)[]).map((reason) => [
+    reason,
+    labelRun({ status: "blocked", blocker: BLOCKERS[reason] }),
+  ]);
+  expect(Object.fromEntries(words)).toEqual({
+    approval: "Blocked: Approval",
+    question: "Blocked: Question",
+    stuck: "Blocked: Stuck",
+    "agent-error": "Blocked: Error",
+    "usage-limit": "Paused: Usage limit",
+    "api-error": "Paused: API error",
+  });
+  expect(labelRun({ status: "blocked", blocker: null })).toBe("Blocked");
+  expect(labelRun({ status: "missing", blocker: null })).toBe(
+    describeStatus({ status: "missing", blocker: null }),
+  );
+});
+
+test("a start reads as how long ago it was, in whole minutes, hours, days, months or years", () => {
+  const minute = 60_000;
+  const day = 24 * 60 * minute;
+  const ago = [
+    20_000,
+    minute,
+    28 * minute,
+    60 * minute,
+    5 * 60 * minute,
+    day,
+    6 * day,
+    70 * day,
+    800 * day,
+  ];
+  expect(ago.map(formatAgo)).toEqual([
+    "just now",
+    "1 minute ago",
+    "28 minutes ago",
+    "1 hour ago",
+    "5 hours ago",
+    "1 day ago",
+    "6 days ago",
+    "2 months ago",
+    "2 years ago",
+  ]);
 });
 
 test("SC7: a run whose agent or folder is gone says so in its own words, and a paused one when it goes on", () => {
@@ -394,65 +467,6 @@ describe("a run's step cells and count", () => {
     ["running, its workflow unreadable", at("running", 1, null, "qa"), "done now", "Step 2"],
   ] as const)("a run %s", (_label, run, cells, count) => {
     expect([stepCells(run).join(" "), describeSteps(run)]).toEqual([cells, count]);
-  });
-});
-
-describe("what stands around the step a run stopped at", () => {
-  const step = (id: string, status: Step["status"], over: Partial<Step> = {}): Step => ({
-    id,
-    path: id,
-    type: "agent",
-    stage: null,
-    status,
-    startedAt: null,
-    completedAt: null,
-    iteration: null,
-    maxRounds: null,
-    agent: null,
-    tier: null,
-    model: null,
-    artifacts: [],
-    reason: null,
-    summary: null,
-    output: null,
-    rounds: [],
-    children: [],
-    ...over,
-  });
-  const inLoop = [
-    step("fix", "completed", { artifacts: ["artifacts/fixes/qa-4.json"] }),
-    step("qa", "failed"),
-    step("checks", "completed", {
-      children: [step("report", "completed", { artifacts: ["artifacts/proof.html"] })],
-    }),
-  ];
-  const failed = [
-    step("planning", "completed", { artifacts: ["artifacts/plan.md"] }),
-    step("qa-loop", "failed", { type: "loop", children: inLoop }),
-    step("compact", "pending", { type: "context" }),
-    step("commit", "pending"),
-    step("open-pr", "pending"),
-    step("retro", "completed", { artifacts: ["artifacts/retro.md"] }),
-  ];
-
-  test("the files of the finished steps inside the failed loop are its proof, the later steps did not run, and retro ran and wrote its file", () => {
-    expect(describeAround(failed, "qa-loop.qa")).toEqual({
-      proof: ["artifacts/fixes/qa-4.json", "artifacts/proof.html"],
-      unrun: "Commit and Open PR did not run.",
-      after: [{ text: "Retro ran", files: ["artifacts/retro.md"] }],
-    });
-  });
-
-  test("one later step is named alone, more than three as the first and a count, and none says nothing", () => {
-    const stopped = step("build", "failed");
-    const later = (...ids: string[]) =>
-      describeAround([stopped, ...ids.map((id) => step(id, "pending"))], "build").unrun;
-    expect(later("ship")).toBe("Ship did not run.");
-    expect(later("test", "review", "ship")).toBe("Test, Review and Ship did not run.");
-    expect(later("test", "review", "qa", "ship")).toBe(
-      "Test and the 3 steps after it did not run.",
-    );
-    expect(later()).toBe("");
   });
 });
 
@@ -645,16 +659,6 @@ test("a loop's current round is told by what its steps do, without the context a
   expect(describeRound([fix, step("check", null)])).toBe("fixing, then Check");
 });
 
-test("a run that stopped in a loop says its round and the loop's limit, and the round alone when the limit is not known", () => {
-  const at = { current: "qa-loop.qa", round: 4 };
-  const step = (path: string, maxRounds: number | null) => ({ path, maxRounds });
-
-  expect(describeStopPosition(at, [step("plan", null), step("qa-loop", 4)])).toBe(
-    "QA loop, round 4 of 4",
-  );
-  expect(describeStopPosition(at, [step("plan", null)])).toBe("QA loop, round 4");
-});
-
 test("a run on several repositories names them after its project, and one on a single repository the project alone", () => {
   const repositories = ["checkout-api", "checkout-web"];
   expect(describeProject({ ...RUN, repositories })).toBe("shop (checkout-api, checkout-web)");
@@ -766,46 +770,121 @@ describe("what a run cost and what its agent is doing", () => {
   ] as const)("SC12: %s cost %p, summed to %p", (_label, sessions, total) => {
     expect(sumCosts(sessions)).toBe(total);
   });
+});
 
-  const blockedBy = (reason: Blocker["reason"]): Partial<RunSummary> => ({
-    status: "blocked",
-    blocker: BLOCKERS[reason],
+describe("a run's one status", () => {
+  const pull = (over: Partial<PRStatus> = {}): PRStatus => ({
+    state: "open",
+    draft: false,
+    merge: "ready",
+    checks: [],
+    ...over,
   });
+  const merged = pull({ state: "merged" });
+  const done = { status: "completed" } as const;
   test.each([
     [
-      "a step running in a loop's round 2",
-      { current: "review-loop.fix", round: 2 },
-      null,
-      { state: "running", text: "Working on Fix, round 2" },
-    ],
-    ["a run between two steps", {}, null, { state: "running", text: "Working on the next step" }],
-    [
       "an approval",
-      blockedBy("approval"),
+      { status: "blocked", blocker: BLOCKERS.approval },
       null,
-      { state: "needs", text: "Waiting for you to approve plan.md" },
+      "needs",
+      "Blocked: approve plan.md",
+    ],
+    [
+      "a question",
+      { status: "blocked", blocker: BLOCKERS.question },
+      null,
+      "needs",
+      "Blocked: question",
+    ],
+    [
+      "a stuck agent",
+      { status: "blocked", blocker: BLOCKERS.stuck },
+      null,
+      "needs",
+      "Blocked: agent stuck",
     ],
     [
       "a usage limit",
-      blockedBy("usage-limit"),
+      { status: "blocked", blocker: BLOCKERS["usage-limit"] },
       null,
-      { state: "paused", text: "Paused, resumes 14:30" },
+      "paused",
+      "Paused, resumes 14:30",
     ],
     [
-      "a finished run that can answer",
-      { status: "completed" },
+      "a loop's round 2",
+      { current: "review-loop.fix", round: 2 },
       null,
-      { state: "done", text: "Run finished. The agent can still answer." },
+      "running",
+      "Running: Review loop, round 2",
+    ],
+    ["the time between steps", {}, null, "running", "Running"],
+    [
+      "a failed loop",
+      { status: "failed", current: "qa-loop.qa", round: 4 },
+      null,
+      "failed",
+      "Failed at QA loop",
     ],
     [
-      "a finished run that cannot",
-      { status: "completed" },
-      "this run has no session to ask",
-      { state: "done", text: "Run finished." },
+      "a cancelled step",
+      { status: "cancelled", current: "design" },
+      null,
+      "cancelled",
+      "Cancelled at Design",
     ],
-  ] as const)("SC12: the agent's line for %s", (_label, over, refusal, line) => {
-    expect(describeAgent({ ...RUN, ...over }, refusal)).toEqual(line);
+    ["a finished run with no pull request", done, [], "done", "Done"],
+    ["pull requests not read yet", done, null, "done", "Done"],
+    ["one of two merged", done, [merged, pull()], "needs", "Pending review"],
+    ["both merged", done, [merged, merged], "done", "Merged"],
+    ["one merged and one closed", done, [merged, pull({ state: "closed" })], "done", "Merged"],
+    ["all closed", done, [pull({ state: "closed" })], "done", "Done"],
+  ] as const)("%s", (_label, over, pulls, state, text) => {
+    expect(describeHeadline({ ...RUN, ...over }, pulls)).toEqual({ state, text });
   });
+
+  const checks = (...states: readonly PRCheck["state"][]): readonly PRCheck[] =>
+    states.map((state) => ({ name: "ci", state, url: null, tookMs: null }));
+  test.each([
+    ["merged", { state: "merged", merge: "unknown" }, "done", "Merged"],
+    ["closed", { state: "closed" }, "cancelled", "Closed"],
+    ["a draft", { draft: true }, "none", "Draft"],
+    ["with every check passed", { checks: checks("passed", "skipped") }, "done", "Ready to merge"],
+    [
+      "with a failed and a running check",
+      { checks: checks("failed", "pending") },
+      "failed",
+      "1 check failed",
+    ],
+    [
+      "with 2 of 3 checks running",
+      { merge: "blocked", checks: checks("passed", "pending", "pending") },
+      "running",
+      "2 of 3 checks still running",
+    ],
+    [
+      "in conflict while a check runs",
+      { merge: "conflicts", checks: checks("pending") },
+      "failed",
+      "Has conflicts",
+    ],
+    [
+      "waiting for a review",
+      { merge: "review", checks: checks("passed") },
+      "needs",
+      "Needs a review",
+    ],
+    ["not worked out by GitHub yet", { merge: "unknown" }, "none", "Open"],
+  ] as const)("a pull request %s", (_label, over, state, text) => {
+    expect(describePullRequest(pull(over))).toEqual({ state, text });
+  });
+});
+
+test("a run's start reads as a day and time beside its name, and whole in its details", () => {
+  const at = new Date(2026, 11, 14, 23, 32);
+  expect(formatMoment(at, new Date(2026, 11, 28))).toBe("14 Dec, 23:32");
+  expect(formatMoment(at, new Date(2027, 0, 2))).toBe("14 Dec 2026, 23:32");
+  expect(formatFullMoment(at)).toBe("Monday 14 December 2026, 23:32");
 });
 
 describe("a pull request's checks in a few words", () => {
@@ -830,13 +909,4 @@ describe("a pull request's checks in a few words", () => {
 
 test("a person goes by their first name in a list", () => {
   expect(["Asha Rao", "octocat"].map(firstName)).toEqual(["Asha", "octocat"]);
-});
-
-test("a pull request goes by its number alone only where its repository is the project's one, by its name", () => {
-  const pull = (repo: string) => ({ repo, number: 1, url: `https://github.com/${repo}/pull/1` });
-  const isNamed = (project: string, ...repos: string[]) =>
-    areReposNamed({ project, pullRequests: repos.map(pull) });
-  expect(isNamed("api", "shop/api")).toBe(false);
-  expect(isNamed("checkout", "shop/checkout-web")).toBe(true);
-  expect(isNamed("api", "shop/api", "shop/web")).toBe(true);
 });

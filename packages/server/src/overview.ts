@@ -214,9 +214,10 @@ export const ownerMatches = (owner: StartedBy | null, by: string): boolean => {
 const listNodeRuns = (runs: NodeRuns): readonly NodeRun[] =>
   Object.values(runs).flatMap((run) => [run, ...listNodeRuns(run.nodes ?? {})]);
 
+// The retro runs last and tells of yok's own faults, not of what the run came to.
 const findLastSummary = (runs: NodeRuns): string | null =>
   listNodeRuns(runs)
-    .filter(({ summary }) => summary !== undefined)
+    .filter(({ summary, stage }) => summary !== undefined && stage !== "retro")
     .toSorted((a, b) => (a.completedAt ?? "").localeCompare(b.completedAt ?? ""))
     .at(-1)?.summary ?? null;
 
