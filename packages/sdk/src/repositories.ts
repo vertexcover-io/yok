@@ -111,8 +111,10 @@ export interface IProjectRepository {
   remove(name: string): Promise<boolean>;
 }
 
-// A draft once the server has turned its place into an artifacts row: null for the whole run.
-export type StoredDraft = Omit<CommentDraft, "place"> & Readonly<{ artifactId: string | null }>;
+// A draft once the server has turned its place into an artifacts row: null for the whole run, and
+// for a repository, which the anchor names.
+export type StoredDraft = Omit<CommentDraft, "place" | "anchor"> &
+  Readonly<{ artifactId: string | null; anchor?: Comment["anchor"] }>;
 
 // Who wrote a comment or a reply from the page, and whether the run was going then.
 export type CommentAuthor = Readonly<{ userId?: string | undefined; runState: RunState }>;

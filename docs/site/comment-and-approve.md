@@ -32,7 +32,15 @@ You can also type `approve` in the agent's terminal.
 
 ## Ask a question
 
-Type in the box beside the run and press **Send**, to ask about the whole run, such as "why did you add a new table?". The box is beside every tab of the run's page, and the answer comes back above it. Until then, moving dots under your question show that the agent has it.
+Type in the box beside the run and press **Send**, such as "why did you add a new table?". The top of the box says what you are asking about:
+
+| What is open | Your question is about |
+|---|---|
+| **Overview**, **Steps**, **Terminal** or **Sessions** | the entire run |
+| **Artifacts** | the open file, or the words you selected in it |
+| **Code** | the repository and its branch, or the lines you picked by their numbers |
+
+Press **×** to ask about the whole file or repository again. The answer comes back above the box. Until then, moving dots under your question show that the agent has it.
 
 You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
 
@@ -42,14 +50,14 @@ To leave a note for people, pick **Team** in the comment box. The agent does not
 
 ## Find a comment again
 
-The panel puts the comments on what you have open first. The rest are under **Elsewhere**, one short line each. Press a line to go to its place. On tabs with nothing to comment on, such as **Overview**, all of them are listed by place.
+The panel lists the comments on what you have open. **See all** under them lists every comment of the run. Under the writer's name, each one says what it is on. Press that to go there.
 
 A comment moves to **Outdated** when its words leave the file, or when the first or last line of its code changes. This is GitHub's own rule for code. A comment you resolve moves to **Resolved**. The number on **Agent** and **Team** counts every comment that is not resolved.
 
 ## Comment on code
 
-Open **Code** and pick a line of code, or press **Comment on file**. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.
+Open **Code** and press the **+** beside a line of code, or press **Comment on file**. To comment on several lines, pick them by their numbers first. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.
 
-Every comment on the pull request in GitHub shows on the panel's **Team** side. The code holds only a small mark with the writer's name. Press it to open the comment in the panel, or press **Go to line** in the panel to find it in the code.
+Every comment on the pull request in GitHub shows on the panel's **Team** side. The code holds only a small mark with the writer's name. Press it to open the comment in the panel, or press what the comment is on, in the panel, to find it in the code.
 
 On the card of a comment on code, **Comment on GitHub** replies to it, and **Ask agent** asks the run's agent about that line instead.

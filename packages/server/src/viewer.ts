@@ -28,7 +28,6 @@ import {
   type CommentAuthor,
   type CommentDraft,
   CommentDraftSchema,
-  type CommentPlace,
   commentRepliedEvent,
   commentResolvedEvent,
   commentsAddedEvent,
@@ -81,7 +80,6 @@ import { renderPage } from "./page-frame.ts";
 // @ts-expect-error Bun's text import yields the file's source; TypeScript types the module instead.
 import SHARED_SOURCE from "./page-shared.ts" with { type: "text" };
 import { publicOrigin } from "./protocol.ts";
-import { findPullRequestRow, gitFolder } from "./pull-request-rows.ts";
 import RUNS_HTML from "./runs.html" with { type: "text" };
 import VIEWER_HTML from "./viewer.html" with { type: "text" };
 
@@ -445,29 +443,25 @@ const readAuthor = (c: Context<{ Variables: Vars }>, state: State | null): Comme
   runState: hasRunEnded(state) ? "finished" : "running",
 });
 
-// The artifacts row a place names: an artifact's newest row, made when the file has none; the
-// pull request's row by its repository key; null for the whole run. Undefined when the place is
-// not this run's.
-const resolveArtifactId = async (
+// The draft with its place turned into what is stored: an artifact's newest row, made when the file
+// has none; a repository's key and branch in the anchor, unless the draft points at code there; or
+// neither for the whole run. Undefined when the place is not this run's.
+const placeDraft = async (
   deps: ViewerDeps,
   page: ReadyRun,
-  place: CommentPlace,
-): Promise<string | null | undefined> => {
-  if ("run" in place) return null;
+  { place, ...draft }: CommentDraft,
+): Promise<StoredDraft | undefined> => {
+  if ("run" in place) return { ...draft, artifactId: null };
   if ("artifact" in place) {
     if (resolveArtifactPath(page.runDir, place.artifact) === null) return undefined;
-    return (await deps.storage.artifacts.ensureForPath(page.run.id, place.artifact)).id;
+    const { id } = await deps.storage.artifacts.ensureForPath(page.run.id, place.artifact);
+    return { ...draft, artifactId: id };
   }
-  const [rows, state] = await Promise.all([
-    deps.storage.artifacts.list(page.run.id),
-    readStateOrNull(deps.storage, page.run.id),
-  ]);
-  const repository = state?.workspace.repositories[place.pullRequest];
-  const folder =
-    state === null || repository === undefined
-      ? page.run.cwd
-      : await gitFolder(page.run.cwd, state.workspace.path, repository.path);
-  return (await findPullRequestRow(rows, place.pullRequest, repository, folder))?.id;
+  const state = await readStateOrNull(deps.storage, page.run.id);
+  const repository = state?.workspace.repositories[place.repo];
+  if (repository === undefined) return undefined;
+  const anchor = draft.anchor ?? { repo: place.repo, branch: repository.git.branch };
+  return { ...draft, artifactId: null, anchor };
 };
 
 // Undefined when any draft's place is not this run's; nothing is stored then.
@@ -476,9 +470,9 @@ const placeDrafts = async (
   page: ReadyRun,
   drafts: readonly CommentDraft[],
 ): Promise<readonly StoredDraft[] | undefined> => {
-  const ids = await Promise.all(drafts.map((d) => resolveArtifactId(deps, page, d.place)));
-  if (ids.some((id) => id === undefined)) return undefined;
-  return drafts.map(({ place: _place, ...draft }, i) => ({ ...draft, artifactId: ids[i] ?? null }));
+  const placed = await Promise.all(drafts.map((draft) => placeDraft(deps, page, draft)));
+  const found = placed.filter((draft) => draft !== undefined);
+  return found.length === drafts.length ? found : undefined;
 };
 
 export const requireReadyRun = async (

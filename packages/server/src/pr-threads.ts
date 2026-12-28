@@ -8,6 +8,7 @@ import {
   el,
   fromHostComment,
   fromHostThread,
+  type Posted,
   type ShownComment,
   showCard,
 } from "./comment-card.ts";
@@ -18,7 +19,7 @@ import type { ThreadsBody } from "./pull-request-routes.ts";
 type ShownThread = ThreadsBody["threads"][number];
 type HostComment = ThreadsBody["comments"][number];
 type ShownReview = ThreadsBody["reviews"][number];
-type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { repo: string }>;
+type CodeAnchor = Extract<NonNullable<Comment["anchor"]>, { path: string }>;
 // An agent comment on the pull request's code: a question asked from the PR tab.
 export type AgentQuestion = ShownComment & Readonly<{ anchor: CodeAnchor }>;
 
@@ -105,6 +106,20 @@ export type PanelLink = Readonly<{
   refresh: () => Promise<unknown>;
   // runs a press that leads to another place, so that Back undoes it as one step
   step: (jump: () => unknown) => unknown;
+  // another repository is on screen, or what is known of it changed
+  placeChanged: () => void;
+  // points the box to ask the agent at picked code, or at the whole repository again for null; false
+  // when that box takes no question now, or is not on screen
+  pick: (picked: PickedCode | null) => boolean;
+}>;
+// Code picked for a question: its file, what the box calls it, its first line, and what sends the question.
+export type PickedCode = Readonly<{
+  path: string;
+  label: string;
+  quote: string | null;
+  post: (text: string) => Promise<Posted>;
+  // takes the mark off the picked lines
+  drop: () => void;
 }>;
 let panel: PanelLink | null = null;
 export const linkPanel = (link: PanelLink): void => {
@@ -116,6 +131,8 @@ export const refreshQuestions = async (): Promise<void> => {
 };
 export const takeStep = (jump: () => unknown): unknown =>
   panel === null ? jump() : panel.step(jump);
+export const tellPlaceChanged = (): void => panel?.placeChanged();
+export const pickForAgent = (picked: PickedCode | null): boolean => panel?.pick(picked) ?? false;
 export const showSentInPanel = (audience: Audience, id: string): unknown =>
   panel?.showSent(audience, id);
 
@@ -127,7 +144,7 @@ export type PlacedQuestions = Readonly<{
 }>;
 
 const isAgentQuestion = (c: ShownComment): c is AgentQuestion =>
-  c.audience === "agent" && c.anchor !== undefined && "repo" in c.anchor;
+  c.audience === "agent" && c.anchor !== undefined && "path" in c.anchor;
 
 // Where a question's code stands in the diff on screen, or null once it is outdated. The server
 // tells it at the head stored last; a diff of the commit the question was asked on, still on screen

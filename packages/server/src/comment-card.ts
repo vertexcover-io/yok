@@ -52,17 +52,19 @@ type AwaitedReply = Readonly<{ label: string; isMoving: boolean }>;
 export type CardThread = Readonly<{
   id: string;
   audience: Audience;
-  // what the thread is on, where the card does not show it already; "" when there is nothing to say
+  // what the thread is on, such as "Entire run", "plan.md · Approach" or "yok:feat-x"
   place: string;
-  // null when the comment has no place to go to
+  // what a press on the place does; null when the comment has no place to go to
   goLabel: string | null;
   // the code as it was, on an outdated thread
   snippet: string | null;
-  // the file's words the thread is on, where they do not stand right above it
+  // the file's words or the first line of code the thread is on
   quote?: string | null;
+  // on words of a file, whose card says when the agent has them
+  isOnWords?: boolean;
   // the number its words carry in the file
   number?: number | null;
-  // a review's verdict, or a yok comment's kind: Delete, Replace, Whole file, Approved
+  // a review's verdict, or a yok comment's kind: Delete, Replace, Approved
   chip: string | null;
   messages: readonly CardMessage[];
   status: Readonly<{ key: string; label: string }>;
@@ -95,8 +97,6 @@ export type YokPlace = Readonly<{
 }>;
 export type PanelSection = Readonly<{
   label: string | null;
-  // one short row each, which goes to the comment, in place of whole cards
-  isShort: boolean;
   threads: readonly CardThread[];
   // a folded <details> section such as Outdated, or null for an open list
   fold: Readonly<{ open: boolean; toggled: (open: boolean) => void }> | null;
@@ -106,14 +106,14 @@ export type PanelView = Readonly<{
   // false while only one tab has anything to show
   hasTabs: boolean;
   sections: Readonly<Record<Audience, readonly PanelSection[]>>;
+  // the comments made elsewhere too: a reply one waits for may come before a person looks
+  known: readonly CardThread[];
   // the page's own card for a comment not sent yet, or null for the shared one
   draw: (thread: CardThread) => HTMLElement | null;
   // what stands after the last card of each tab
   after: Readonly<Record<Audience, readonly HTMLElement[]>>;
   focused: string | null;
   pick: (tab: Audience) => void;
-  // a short row was pressed
-  openRow: (thread: CardThread) => unknown;
   actions: CardActions;
 }>;
 
@@ -523,67 +523,48 @@ export const countOpen = (sections: readonly PanelSection[]): number =>
 
 export type PanelItem = Readonly<{
   thread: CardThread;
-  // on the file or the pull request on screen
+  // on what the tab on screen shows: the run, a file or a repository
   isHere: boolean;
-  // where it was made, such as "Plan"; null for the whole run
-  group: string | null;
 }>;
 export type PanelState = Readonly<{
-  // what the tab on screen shows that takes comments, or null
-  place: "file" | "pull request" | null;
+  // every comment of the run, in place of those on what the tab on screen shows
+  isAll: boolean;
   // the folds a person opened or closed
   folds: ReadonlyMap<string, boolean>;
   focused: string | null;
   toggled: (label: string, open: boolean) => void;
 }>;
 
-// One tab's list. What is on screen comes first, then the questions on the whole run; the rest is
-// folded under Elsewhere, or grouped by place on a tab that shows nothing to comment on. A comment
-// leaves these for Resolved or Outdated wherever it was made.
+// One tab's list: the comments on what is on screen, or all of the run's. A comment leaves the open
+// list for Resolved or Outdated.
 export const arrangePanel = (
   items: readonly PanelItem[],
-  { place, folds, focused, toggled }: PanelState,
+  { isAll, folds, focused, toggled }: PanelState,
 ): readonly PanelSection[] => {
-  const threadsOf = (some: readonly PanelItem[]) => some.map(({ thread }) => thread);
-  const live = items.filter(({ thread }) => !thread.resolved && !thread.outdated);
-  const run = live.filter(({ group }) => group === null);
-  const here = live.filter(({ isHere }) => isHere);
-  const rest = live.filter(({ isHere, group }) => !isHere && group !== null);
-  const fold = (label: string, threads: readonly CardThread[], isOpen = false): PanelSection => ({
+  const threads = items.filter(({ isHere }) => isAll || isHere).map(({ thread }) => thread);
+  const fold = (label: string, some: readonly CardThread[]): PanelSection => ({
     label,
-    threads,
-    isShort: label === "Elsewhere",
+    threads: some,
     fold: {
-      open: threads.some(({ id }) => id === focused) || (folds.get(label) ?? isOpen),
+      open: some.some(({ id }) => id === focused) || (folds.get(label) ?? false),
       toggled: (open) => toggled(label, open),
     },
   });
-  const list = (threads: readonly CardThread[], label: string | null = null): PanelSection => ({
-    label,
-    threads,
-    isShort: label !== null,
-    fold: null,
-  });
-  const isBare = here.length + run.length === 0;
-  const others =
-    place === null
-      ? [...Map.groupBy(rest, ({ group }) => group)].map(([label, some]) =>
-          list(threadsOf(some), label),
-        )
-      : [fold("Elsewhere", threadsOf(rest), isBare)];
   return [
-    list(threadsOf(here)),
-    list(threadsOf(run)),
-    ...others,
+    {
+      label: null,
+      threads: threads.filter(({ resolved, outdated }) => !resolved && !outdated),
+      fold: null,
+    },
     fold(
       "Outdated",
-      threadsOf(items).filter(({ outdated, resolved }) => outdated && !resolved),
+      threads.filter(({ outdated, resolved }) => outdated && !resolved),
     ),
     fold(
       "Resolved",
-      threadsOf(items).filter(({ resolved }) => resolved),
+      threads.filter(({ resolved }) => resolved),
     ),
-  ].filter(({ threads }) => threads.length > 0);
+  ].filter((section) => section.threads.length > 0);
 };
 
 // What stands at the right end of a card's first line. A file comment reads Sent once the agent has
@@ -596,7 +577,7 @@ export const describeHead = (thread: CardThread): Readonly<{ key: string; label:
   if (isAwaited && key !== "delivered") return { key, label: "" };
   if (key !== "delivered" && key !== "answered") return thread.status;
   // an answer under a question says enough
-  if ((thread.quote ?? null) !== null) return { key: "had", label: "Sent" };
+  if (thread.isOnWords === true) return { key: "had", label: "Sent" };
   return key === "answered" || isAwaited ? { key, label: "" } : thread.status;
 };
 
@@ -623,15 +604,14 @@ const drawWho = ({
   ...(bot ? [el("span", "bot-tag", "bot")] : []),
 ];
 
-// The number, who, when and where, told apart by weight and colour: "1 Asha 10:01 redeem.ts:18".
-const drawByline = (m: CardMessage, about: Pick<CardThread, "status" | "place" | "number">) => {
+// The number, who and when, told apart by weight and colour: "1 Asha 10:01".
+const drawByline = (m: CardMessage, about: Pick<CardThread, "status" | "number">) => {
   const number = about.number ?? null;
   const parts = [
     ...(number === null ? [] : [el("span", "card-number", String(number))]),
     ...drawWho(m),
     ...(isOnGitHub(about) ? [el("span", "", "on GitHub")] : []),
     ...(about.status.key === "draft" ? [el("span", "when", "writing")] : describeTime(m.at, about)),
-    ...(about.place === "" ? [] : [el("span", "card-place", about.place)]),
   ];
   return el("span", "byline", ...parts);
 };
@@ -649,6 +629,23 @@ const drawHead = (thread: CardThread): HTMLButtonElement => {
   );
   head.type = "button";
   return head;
+};
+
+// What the comment is on, under who wrote it: its place, and the words or the code there. A press
+// goes there.
+const drawContext = (thread: CardThread, actions: CardActions): readonly HTMLElement[] => {
+  const quote = thread.quote ?? null;
+  if (thread.place === "" && quote === null) return [];
+  const words = [
+    ...(thread.place === "" ? [] : [el("span", "card-place", thread.place)]),
+    ...(quote === null ? [] : [el("span", "quote", quote)]),
+  ];
+  if (thread.goLabel === null) return [el("div", "card-context", ...words)];
+  const button = el("button", "card-context", ...words);
+  button.type = "button";
+  button.title = thread.goLabel;
+  button.onclick = () => actions.go(thread);
+  return [button];
 };
 
 const drawBody = (m: CardMessage): HTMLElement =>
@@ -845,13 +842,6 @@ const drawResolve = (
   return button;
 };
 
-const drawGo = (thread: CardThread, label: string, actions: CardActions): HTMLButtonElement => {
-  const button = el("button", "button btn go", label);
-  button.type = "button";
-  button.onclick = () => actions.go(thread);
-  return button;
-};
-
 // openReply: opens the reply box, or null where there is none to open.
 const drawFoot = (
   thread: CardThread,
@@ -859,14 +849,12 @@ const drawFoot = (
   openReply: (() => void) | null,
 ): readonly HTMLElement[] => {
   const error = errorLine();
-  const isOnPlace = thread.place !== "" || (thread.quote ?? null) !== null;
   const reply = el("button", "button btn", "Reply");
   reply.type = "button";
   reply.onclick = openReply;
   const buttons = [
     ...(openReply === null ? [] : [reply]),
     ...(thread.resolveUrl === null ? [] : [drawResolve(thread, thread.resolveUrl, actions, error)]),
-    ...(thread.goLabel !== null && isOnPlace ? [drawGo(thread, thread.goLabel, actions)] : []),
   ];
   return buttons.length === 0 ? [] : [el("div", "card-foot", ...buttons, error)];
 };
@@ -903,9 +891,9 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     "div",
     `card thread ${thread.audience} panel`,
     head,
+    ...drawContext(thread, actions),
     ...(thread.chip === null ? [] : [el("span", "chip", thread.chip)]),
     ...(thread.snippet === null ? [] : [el("pre", "snippet", thread.snippet)]),
-    ...(thread.quote == null ? [] : [el("blockquote", "quote", `“${thread.quote}”`)]),
     ...(first === undefined ? [] : [el("div", "msg user", ...drawWords(messageKey(id, 0), first))]),
     ...(canFold ? [line] : []),
     rest,
@@ -977,43 +965,14 @@ const drawTab = (view: PanelView, tab: Audience, label: string): HTMLButtonEleme
   return button;
 };
 
-// A comment of another place: who, where and its first words. Pressing it goes there.
-const drawRow = (thread: CardThread, open: PanelView["openRow"]): HTMLButtonElement => {
-  const [first] = thread.messages;
-  const words =
-    first === undefined || first.html === null
-      ? (first?.text ?? "")
-      : (parseRenderedHtml(first.html).textContent ?? "");
-  const byline = el(
-    "span",
-    "byline",
-    ...(first === undefined ? [] : drawWho(first)),
-    // the file without its folders
-    el("span", "card-place", thread.place.split("/").at(-1) ?? ""),
-  );
-  const row = el(
-    "button",
-    "card-row",
-    byline,
-    el("span", "row-words", words.trim().replace(/\s+/g, " ") || (thread.chip ?? "")),
-  );
-  row.type = "button";
-  row.dataset.cid = thread.id;
-  row.onclick = () => open(thread);
-  return row;
-};
-
 const drawSection = (view: PanelView, section: PanelSection): readonly HTMLElement[] => {
   const cards = section.threads.map((thread) => {
     const own = view.draw(thread);
-    if (own === null && section.isShort) return drawRow(thread, view.openRow);
     const card = own ?? drawCard(thread, view.actions);
     card.classList.toggle("focus", thread.id === view.focused);
     return card;
   });
-  if (section.fold === null) {
-    return section.label === null ? cards : [el("div", "group-label", section.label), ...cards];
-  }
+  if (section.fold === null) return cards;
   const { open, toggled } = section.fold;
   const details = el(
     "details",
@@ -1050,7 +1009,7 @@ const refocus = (target: HTMLElement, held: Element | null): void => {
 };
 
 // The side panel: the Agent and Team tabs when both have a use, then the open one's cards. With no
-// card it is empty, and the box to ask the agent stands alone.
+// card the box to ask the agent stands alone.
 export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   const tabs = el(
     "div",
@@ -1062,8 +1021,7 @@ export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   const sections = view.sections[view.tab].filter((section) => section.threads.length > 0);
   const after = view.after[view.tab];
   const held = document.activeElement;
-  // the tab not on screen too: its answer may come before a person looks
-  for (const { threads } of Object.values(view.sections).flat()) threads.forEach(noteWait);
+  view.known.forEach(noteWait);
   const cards = [...sections.flatMap((section) => drawSection(view, section)), ...after];
   target.replaceChildren(
     ...(view.hasTabs ? [tabs] : []),

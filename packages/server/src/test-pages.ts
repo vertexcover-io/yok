@@ -311,8 +311,15 @@ export const agentPanel = {
   // the button that hides the panel, or shows it again
   toggle: () => page.locator("#panelBtn"),
   card: (words: string) => page.locator("#threadsPanel .card", { hasText: words }),
-  // the one short line a comment has on a tab that does not show its place; a press goes there
-  row: (words: string) => page.locator("#threadsPanel .card-row", { hasText: words }),
+  // what a comment is on, under its writer's name; a press goes there
+  place: (words: string) => agentPanel.card(words).locator(".card-context"),
+  // to every comment of the run, and back to those on what the tab shows
+  seeAll: () => page.locator("#seeAll"),
+  seeHere: () => page.locator("#seeHere"),
+  // what the next question is on, and the words or code of it
+  askPlace: () => page.locator("#askPlace"),
+  askQuote: () => page.locator("#askQuote"),
+  askOfWhole: () => page.locator("#askDrop"),
   // the line that opens and closes a comment's replies
   thread: (words: string) => agentPanel.card(words).locator(".fold-line"),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),

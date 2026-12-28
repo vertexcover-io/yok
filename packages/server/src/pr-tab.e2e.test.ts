@@ -633,13 +633,13 @@ describe("PR tab in a browser", () => {
     await page.locator('.pr-tab[data-tab="description"]').click();
     const mark = marks.nth(1);
     expect(await mark.isVisible()).toBe(false);
-    await entry.locator(".btn.go").click();
+    await entry.locator(".card-context").click();
     await page.locator('.pr-tab[data-tab="code"][aria-selected="true"]').waitFor();
     await mark.and(page.locator(".focus")).waitFor();
     // the ring goes by itself, so the next press rings it again
     await mark.and(page.locator(":not(.focus)")).waitFor();
     await page.locator(".pr-body").evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
-    await entry.locator(".btn.go").click();
+    await entry.locator(".card-context").click();
     await until(
       "(() => { const card = document.querySelector('.diffbox [slot=\"annotation-additions-20\"] .code-mark.agent'); const pane = document.querySelector('.pr-body').getBoundingClientRect(); const box = card.getBoundingClientRect(); return card.classList.contains('focus') && box.top >= pane.top && box.bottom <= pane.bottom; })()",
     );
@@ -739,7 +739,6 @@ describe("PR tab in a browser", () => {
     expect(await range.locator(".card-foot button").allTextContents()).toEqual([
       "Reply",
       "Resolve",
-      "Go to line",
     ]);
 
     expect(await markIn("annotation-additions-41").getAttribute("class")).toContain("resolved");
@@ -859,13 +858,11 @@ describe("PR tab in a browser", () => {
       ],
       reviews: [],
     };
-    // on every tab, before Code is opened, which a press on its row does
+    // on every tab, before Code is opened
     await page.goto(`${origin}/runs/threads`);
     await openTeam();
     expect(await page.locator("#askBox").isVisible()).toBe(false);
-    const row = page.locator("#threadsPanel .card-row", { hasText: "Runs are misreported" });
-    expect(await row.locator("img, a, details").count()).toBe(0);
-    await row.click();
+    await page.locator("#seeAll").click();
     const card = teamCard("Runs are misreported");
     await card.waitFor();
     expect(await card.locator("a", { hasText: "Medium" }).getAttribute("href")).toBe(
@@ -964,7 +961,8 @@ describe("PR tab in a browser", () => {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.up();
-    await page.locator("#composerText").fill("Why 5?");
+    await page.locator("#askQuote").waitFor();
+    await page.locator("#askText").fill("Why 5?");
     await page.keyboard.press("ControlOrMeta+Enter");
 
     for (let i = 0; i < 50 && (await storage.comments.list("renamed")).length === 0; i++) {
@@ -1597,7 +1595,7 @@ describe("posting on the PR tab in a browser", () => {
   const composer = () => page.locator("#composer");
   const quote = () => page.locator("#composerQuote");
 
-  test("SC9311: dragging line numbers or pressing a line's + opens the comment box, and for the team it posts the words as typed against the head shown, marks the lines and lists the thread on the panel's Team side", async () => {
+  test("SC9311: a line's + opens the comment box for it, or for the lines picked by their numbers, and for the team it posts the words as typed against the head shown, marks the lines and lists the thread on the panel's Team side", async () => {
     seedGitHub();
     await openTab();
     await lineNumber(20).waitFor();
@@ -1612,7 +1610,11 @@ describe("posting on the PR tab in a browser", () => {
     await page.keyboard.press("Escape");
     expect(await composer().count()).toBe(0);
 
+    // picked lines are what the panel's box asks the agent about, and the + beside them takes them all
     await dragLines(18, 20);
+    await page.locator("#askPlace", { hasText: "a.ts:18-20" }).waitFor();
+    expect(await composer().count()).toBe(0);
+    await aTs().locator("[data-utility-button]").click();
     expect(await quote().textContent()).toBe("src/a.ts, lines 18–20");
     await toTeam();
     expect(await page.locator("#sendNowBtn").textContent()).toBe("Post on GitHub ⌘↵");
@@ -1781,7 +1783,9 @@ describe("posting on the PR tab in a browser", () => {
     await lineNumber(20).waitFor();
 
     await dragLines(18, 20);
-    await composer().locator("textarea").fill("Why a loop?");
+    expect(await composer().count()).toBe(0);
+    await page.locator("#askPlace", { hasText: "a.ts:18-20" }).waitFor();
+    await page.locator("#askText").fill("Why a loop?");
     await page.keyboard.press("ControlOrMeta+Enter");
 
     await aTs().locator('[slot="annotation-additions-20"] .code-mark.agent').waitFor();
@@ -1890,8 +1894,8 @@ describe("posting on the PR tab in a browser", () => {
     await page.locator("#sendNowBtn").click();
     const listed = page.locator("#threadsPanel .card.agent.focus", { hasText: "Split this up?" });
     await listed.waitFor();
-    expect(await listed.locator(".card-place").textContent()).toBe("Whole pull request");
-    await waitFor(() => typed.some((call) => call.includes("whole pull request")));
+    expect(await listed.locator(".card-place").textContent()).toBe("alpha:feat");
+    await waitFor(() => typed.some((call) => call.includes("alpha on branch feat")));
     expect(posts().filter((call) => call.args[1]?.endsWith("/comments"))).toEqual([]);
   }, 60000);
 
@@ -1923,8 +1927,9 @@ describe("posting on the PR tab in a browser", () => {
     const listed = page.locator("#threadsPanel .card.team", { hasText: "Why?" });
     await listed.waitFor();
     await page.locator("#tabArtifacts").click();
-    // on another tab it is a short row, which leads back to the line
-    await page.locator("#threadsPanel .card-row", { hasText: "Why?" }).click();
+    // on another tab it stands in the list of all, and its place leads back to the line
+    await page.locator("#seeAll").click();
+    await listed.locator(".card-context").click();
     await aTs().locator('[slot="annotation-additions-18"] .code-mark.focus').waitFor();
     await listed.getByRole("button", { name: "Reply" }).click();
     await listed.getByRole("textbox", { name: "Reply to PRRT_1" }).fill("A limit.");
