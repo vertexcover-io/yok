@@ -869,8 +869,8 @@ import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun,
   countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeRound, describeSource, describeStepNote, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStarter, nameStep, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
-  STOPPABLE_STATUSES, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
+  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatRunAddress, formatStart, humanizeStep, keepScroll, lineIcon, listStepEnds, mountFrame, nameStarter, nameStep, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,STOPPABLE_STATUSES, 
+  showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
 const runId = location.pathname.split("/")[2] ?? "";
@@ -895,6 +895,8 @@ let runName = null;
 let files = [];
 let filesJson = "";
 let current = null;
+// the section of the open file the address names
+let currentSection = "";
 let currentReply = null;
 let comments = [];
 let delivery = null;
@@ -954,7 +956,8 @@ function fileButton(file, folder = "") {
   btn.title = count === 0 ? rel(file.path) : `${rel(file.path)}, ${plural(count, "comment")}`;
   if (count > 0) btn.setAttribute("aria-label", btn.title);
   btn.addEventListener("click", () => {
-    if (file.path !== current || outlineHeadings.length === 0) return select(file.path);
+    if (file.path !== current) return step(() => select(file.path));
+    if (outlineHeadings.length === 0) return select(file.path);
     isOutlineOpen = !isOutlineOpen;
     syncOutline();
     markOutline();
@@ -1100,18 +1103,11 @@ const FOLD_KEEP = 30;
 
 const slug = (text) => text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
 
-// A # inside a file's name travels as %23, so the address is split on its first raw # before
-// either part is decoded.
-const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
-const parseHash = () => {
-  const [path = "", section = ""] = location.hash.slice(1).split(/#(.*)/s);
-  return { path: decodeURIComponent(path), section: decodeURIComponent(section) };
-};
-
 function goToSection(name) {
   const target = docRoot()?.querySelector(`[data-anchor="${CSS.escape(name)}"]`);
   if (!target || !current) return;
-  history.replaceState(null, "", `#${encodePath(current)}#${encodeURIComponent(name)}`);
+  currentSection = name;
+  syncAddress();
   const pane = $("#docPane");
   const top = Math.max(pane.getBoundingClientRect().top, $("#docHead").getBoundingClientRect().bottom);
   pane.scrollTop += target.getBoundingClientRect().top - top - 8;
@@ -1119,7 +1115,7 @@ function goToSection(name) {
 
 function sectionLink(path, name) {
   const link = el("a", "anchor");
-  link.href = `#${encodePath(path)}#${encodeURIComponent(name)}`;
+  link.href = formatRunAddress({ view: "artifacts", file: path, section: name });
   link.setAttribute("aria-label", "Link to this section");
   link.addEventListener("click", (event) => {
     event.preventDefault();
@@ -1127,6 +1123,24 @@ function sectionLink(path, name) {
     navigator.clipboard?.writeText(link.href).then(() => toast("Link copied"), () => {});
   });
   return link;
+}
+
+// A link in a document's own words goes to a section of the file or to another file of the run. One
+// to another site or page is the browser's own; any other would open a run that does not exist.
+function followDocLink(event) {
+  const link = event.target.closest("#docRoot a[href]:not(.anchor)");
+  if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  const href = link.getAttribute("href");
+  if (/^([a-z][a-z0-9+.-]*:|\/)/i.test(href)) return;
+  event.preventDefault();
+  const here = formatRunAddress({ view: "artifacts", file: current, section: "" });
+  const to = new URL(href, `http://run/${here.slice(1)}`);
+  const place = parseRunAddress(`#${to.pathname.slice(1)}${to.hash}`);
+  if (!files.some((f) => f.path === place.file)) return toast(`${base(href.split("#")[0])} is not in artifacts/`);
+  step(async () => {
+    if (place.file !== current) await select(place.file);
+    if (place.section !== "") goToSection(place.section);
+  });
 }
 
 function addSectionLinks(article, path) {
@@ -1408,10 +1422,11 @@ async function showFile(path, { keepScroll }) {
 
 async function select(path) {
   current = path;
+  currentSection = "";
   focusId = null;
   currentReply = null;
   blockKeys = new Set();
-  if ($(".app").dataset.view === "artifacts") history.replaceState(null, "", `#${encodePath(path)}`);
+  syncAddress();
   hideSelbar();
   renderFiles();
   renderHead();
@@ -1572,7 +1587,7 @@ function focusComment(id, target) {
   if (c || team) threadsTab = team ? "team" : tabFor(c);
   if (target === "card") cards?.openCard(id);
   renderThreads();
-  if (target === "doc") return team ? goToHostThread(team, id) : goToPlace(c ?? drafts.find((x) => x.id === id));
+  if (target === "doc") return step(() => (team ? goToHostThread(team, id) : goToPlace(c ?? drafts.find((x) => x.id === id))));
   document.querySelector(`#threadsPanel .card[data-cid="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
@@ -1618,7 +1633,7 @@ async function goToPlace(c) {
     return;
   }
   if (!files.some((f) => f.path === c.file)) return toast(`${base(c.file)} is not in artifacts/`);
-  if ($(".app").dataset.view !== "artifacts") showView("artifacts");
+  if (viewName() !== "artifacts") showView("artifacts");
   if (c.file !== current) await select(c.file);
   const mark = docRoot()?.querySelector(`:is(mark, [data-hl-picture])[data-cid="${c.id}"]`);
   if (!mark) return;
@@ -2236,6 +2251,7 @@ $("#approveBtn").addEventListener("click", async () => {
 });
 
 $("#docHost").addEventListener("click", onMarkClick);
+$("#docHost").addEventListener("click", followDocLink);
 
 /* ---------- ask the agent ---------- */
 
@@ -2342,14 +2358,23 @@ async function applyFiles(body) {
     if (!current) $("#docHost").replaceChildren(emptyState(body.state === "starting"));
     return;
   }
-  const wanted = parseHash();
-  // with no file asked for: the one that waits for approval, else the first one written for a person
-  const first = files.find((f) => f.awaitingApproval) ?? files.find((f) => f.type === "md") ?? files[0];
-  if (!current || !files.some((f) => f.path === current)) {
-    const found = files.some((f) => f.path === wanted.path);
-    await select(found ? wanted.path : first.path);
-    if (found && wanted.section) goToSection(wanted.section);
-  }
+  if (asked?.view === "artifacts") return openFilePlace(asked);
+  if (!current || !files.some((f) => f.path === current)) await select(firstFile().path);
+}
+
+// with no file asked for: the one that waits for approval, else the first one written for a person
+const firstFile = () => files.find((f) => f.awaitingApproval) ?? files.find((f) => f.type === "md") ?? files[0];
+
+// The file an address names with its section, or the file that stands for one that is not there.
+async function openFilePlace(place) {
+  const { file, section } = place;
+  const isThere = files.some((f) => f.path === file);
+  if (file !== null && !isThere) toast(`${base(file)} is not in artifacts/`);
+  const path = isThere ? file : files.some((f) => f.path === current) ? current : firstFile().path;
+  if (path !== current) await select(path);
+  if (asked !== place) return;
+  if (isThere && section !== "") goToSection(section);
+  settle();
 }
 
 function onFile(info) {
@@ -2376,13 +2401,28 @@ function applyAgent({ state, reason }) {
   $("#agentPill").replaceChildren(mark);
   agentLive = state === "running" || state === "waiting";
   $("#tabTerminal").hidden = !agentLive;
-  if (!agentLive && $(".app").dataset.view === "terminal") showView("overview");
+  if (asked?.view === "terminal") {
+    if (agentLive) void openTerminal();
+    settle();
+  } else if (!agentLive && viewName() === "terminal") {
+    showView("overview");
+    leaveRepeatedStep();
+  }
   agentState = state;
   renderRunActions();
   renderNow();
 }
 
 /* ---------- resume, retry, stop and delete ---------- */
+
+// Runs takes the place of this run's first step, so Back from it leads to the page before the run
+// and never into one that is gone.
+function leaveForRuns() {
+  const depth = history.state?.depth ?? 0;
+  if (depth === 0) return location.replace("/runs");
+  addEventListener("popstate", () => location.replace("/runs"), { once: true });
+  history.go(-depth);
+}
 
 // The server refuses to relaunch a run whose session is still up, so Resume and Retry wait for the
 // agent to stop.
@@ -2453,7 +2493,7 @@ async function deleteThisRun() {
   showRelaunchError(null, false);
   $("#deleteBtn").disabled = true;
   const res = await deleteRunRequest(runId, runStatus).catch(() => null);
-  if (res?.ok) return location.assign("/runs");
+  if (res?.ok) return leaveForRuns();
   $("#deleteBtn").disabled = false;
   showRelaunchError({ message: await readErrorMessage(res) }, false);
 }
@@ -2666,14 +2706,116 @@ let sessions = null;
 let runStatus = null;
 const openSteps = new Set();
 
-// The tabs that have a name in the page's address; an open file has its path there.
-const VIEW_HASH = { workflow: "#steps", sessions: "#sessions", pr: "#code" };
+/* ---------- the address, and back and forward ---------- */
+
+// The address names the place the reader stands at: a tab, a file and its section, a session's log,
+// a repository's code. Whatever the page shows rewrites the address of the step it is in; a press that
+// leads to another place runs through step(), which makes it one step back however many places it
+// passes on its way. Back, Forward, a reload and a pasted address all open what the address names.
+const PANES = ["#overviewPane", "#workflowPane", "#docPane", "#sessionsPane", ".pr-body"];
+// the place the address asks for, until what it names has loaded and shows
+let asked = parseRunAddress(location.hash);
+// where the reader had scrolled at this step, for when its place shows
+let arriving = history.state?.scroll ?? null;
+// where the reader has scrolled at the place a press is leaving, until the address moves
+let leaving = null;
+// counts presses and returns, so one that a newer one overtook stops
+let turns = 0;
+let openSession = () => false;
+let readSession = () => null;
+
+const readScroll = () => ({ tops: readTops(PANES), code: prModule?.readCodeScroll() ?? null });
+
+const shownPlace = () => {
+  const view = viewName();
+  if (view === "artifacts") return { view, file: current, section: currentSection };
+  if (view === "sessions") return { view, log: readSession() };
+  if (view === "pr") return { view, repo: null, tab: "description", path: null, ...prModule?.readCodePlace() };
+  return { view };
+};
+
+// the address as the page writes it, whatever way it was typed
+const readAddress = () => formatRunAddress(parseRunAddress(location.hash));
+
+function syncAddress() {
+  const hash = formatRunAddress(asked ?? shownPlace());
+  const from = readAddress();
+  if (hash === from) return;
+  const url = `${location.pathname}${location.search}${hash}`;
+  if (leaving === null) return history.replaceState(history.state, "", url);
+  history.replaceState({ ...history.state, scroll: leaving }, "");
+  history.pushState({ from, depth: (history.state?.depth ?? 0) + 1 }, "", url);
+  leaving = null;
+}
+
+// A step whose place went away names what shows in its stead. Where that is the place of the step
+// before it, the reader goes on back to that one, so that Back never seems to do nothing.
+const leaveRepeatedStep = () => {
+  if (history.state?.from === readAddress()) history.back();
+};
+
+async function step(jump) {
+  turns += 1;
+  const turn = turns;
+  asked = null;
+  arriving = null;
+  syncAddress();
+  leaving = readScroll();
+  const arrived = jump();
+  // a place the press names at once is a step at once, while it still loads
+  syncAddress();
+  await arrived;
+  if (turn !== turns) return;
+  syncAddress();
+  leaving = null;
+}
+
+// The place the address asked for shows: the address follows the page again, and the panes go back
+// to where the reader had scrolled.
+function settle() {
+  asked = null;
+  syncAddress();
+  leaveRepeatedStep();
+  if (arriving === null) return;
+  showTops(arriving.tops);
+  if (arriving.code !== null) prModule?.showCodeScroll(arriving.code);
+  arriving = null;
+}
+
+// Opens the repository, the part of its pull request and the file the address asks for.
+async function openCode() {
+  const place = asked;
+  await openPullRequest(place.repo);
+  if (asked !== place) return;
+  await prModule?.showCodePlace(place, arriving === null);
+  if (asked === place) settle();
+}
+
+// After Back or Forward, or an address written over this one.
+async function openAddress() {
+  turns += 1;
+  leaving = null;
+  asked = parseRunAddress(location.hash);
+  arriving = history.state?.scroll ?? null;
+  const { view, log } = asked;
+  if (view === "pr" && !$("#tabPr").hidden) return openCode();
+  if (view === "sessions") return openSession(log) ? settle() : undefined;
+  if (view === "artifacts") {
+    showView("artifacts");
+    return files.length === 0 ? undefined : openFilePlace(asked);
+  }
+  if (view === "terminal" && agentLive) void openTerminal();
+  else showView(view === "workflow" ? "workflow" : "overview");
+  settle();
+}
+
+addEventListener("popstate", () => void openAddress());
+keepScroll(readScroll);
 
 function showView(name) {
   $(".app").dataset.view = name;
   hideSelbar();
-  if (name !== "artifacts") history.replaceState(null, "", `${location.pathname}${location.search}${VIEW_HASH[name] ?? ""}`);
-  else if (current) history.replaceState(null, "", `#${encodePath(current)}`);
+  syncAddress();
   for (const [tab, view] of [["#tabOverview", "overview"], ["#tabArtifacts", "artifacts"], ["#tabWorkflow", "workflow"], ["#tabSessions", "sessions"], ["#tabPr", "pr"], ["#tabTerminal", "terminal"]]) {
     if (view === name) $(tab).setAttribute("aria-current", "page");
     else $(tab).removeAttribute("aria-current");
@@ -2711,8 +2853,8 @@ function openArtifact(path) {
   showView("artifacts");
   // the open file keeps its scroll place
   if (path === current) return;
-  if (files.some((f) => f.path === path)) select(path);
-  else toast(`${base(path)} is not in artifacts/`);
+  if (files.some((f) => f.path === path)) return select(path);
+  toast(`${base(path)} is not in artifacts/`);
 }
 
 const fileChips = (paths, nameOf) => {
@@ -2723,7 +2865,7 @@ const fileChips = (paths, nameOf) => {
     chip.title = `Open ${path} in Artifacts`;
     chip.addEventListener("click", (event) => {
       event.stopPropagation();
-      openArtifact(path);
+      step(() => openArtifact(path));
     });
     chips.append(chip);
   }
@@ -3047,8 +3189,8 @@ function renderNow() {
 }
 
 $("#nowBtn").addEventListener("click", () => {
-  if (run?.blocker?.reason === "approval") return openArtifact(run.blocker.details.file);
-  return openTerminal();
+  const { reason, details } = run?.blocker ?? {};
+  step(() => (reason === "approval" ? openArtifact(details.file) : openTerminal()));
 });
 
 function syncPromptButton() {
@@ -3086,6 +3228,8 @@ function applySummary(body) {
     openStoppedStep();
     renderSteps();
   }
+  // the overview and the steps are whole once the stream has sent this
+  if (asked?.view === "overview" || asked?.view === "workflow") settle();
 }
 
 function renderTally() {
@@ -3909,6 +4053,7 @@ function applySessions(body) {
     renderRail();
     renderHead();
     renderPanel();
+    syncAddress();
     pane().scrollTop = saved.scroll;
     // on a phone the page scrolls, not the pane: a log opens at its head, and one left opens where it was
     if (pane().scrollHeight > pane().clientHeight + 1) return;
@@ -3950,6 +4095,8 @@ function applySessions(body) {
     loadFailed = fetched.includes(null);
     const shown = current();
     logs = summaries.filter((s) => details.has(s.id)).flatMap((s, i) => logsOf(s, details.get(s.id), i));
+    const isAsked = asked?.view === "sessions" && logs.length > 0;
+    if (isAsked && hasLog(asked.log)) state.key = `s:${asked.log}`;
     if (!current()) state.key = logs[0]?.key ?? "";
     const p = pane();
     const atBottom = shown?.key === state.key && p.scrollHeight - p.scrollTop - p.clientHeight < 8;
@@ -3958,6 +4105,8 @@ function applySessions(body) {
     // a session still going opens on what it does now, an ended one on its first words
     const isNewLive = shown === undefined && current()?.status === "live";
     p.scrollTop = atBottom || isNewLive ? p.scrollHeight : top;
+    if (isAsked) settle();
+    else syncAddress();
   };
 
   const queueRefresh = () => {
@@ -3975,7 +4124,15 @@ function applySessions(body) {
     queueRefresh();
   };
 
-  $("#tabSessions").addEventListener("click", openSessions);
+  // a log is named in the address by its session's id, with its subagent's after a slash
+  const hasLog = (name) => logs.some((log) => log.key === `s:${name}`);
+  // Answers whether the logs are here to show it.
+  openSession = (name) => {
+    openSessions();
+    if (name !== null && hasLog(name)) go(`s:${name}`);
+    return logs.length > 0;
+  };
+  readSession = () => (state.key === "" ? null : state.key.slice(2));
   // the run's stream hands the tab every session's summary when one changes (connect() below)
   pane().addEventListener("sessions", (e) => {
     summaries = e.detail.sessions;
@@ -4008,7 +4165,7 @@ function applySessions(body) {
     const from = e.target.closest("[data-report]")?.dataset.report;
     if (from) return $("#sesPanel").querySelector(`[data-from="${CSS.escape(from)}"]`)?.scrollIntoView({ block: "center" });
     const key = e.target.closest("[data-key]")?.dataset.key;
-    if (key) return go(key);
+    if (key) return step(() => go(key));
     const tab = e.target.closest("[data-tab]")?.dataset.tab;
     if (tab) {
       state.tab = tab;
@@ -4030,8 +4187,6 @@ function applySessions(body) {
 /* ---------- pull request ---------- */
 
 let pullRequestTab = null;
-// the tab the page was opened on by its address, which showView rewrites
-const askedView = parseHash().path;
 
 // The tab shows once the run has code of its own: a pull request, or a worktree with its changes.
 // Until then each step change asks again.
@@ -4045,7 +4200,7 @@ async function findCode() {
   const { repos = [] } = pullRequests.length > 0 ? {} : await read("changes");
   if (pullRequests.length + repos.length === 0) return;
   $("#tabPr").hidden = false;
-  if (askedView === "code" && $(".app").dataset.view === "overview") return openPullRequest();
+  if (asked?.view === "pr" && viewName() === "overview") return openCode();
   if (pullRequests.length === 0) return;
   const loaded = await loadPrModule().catch(() => null);
   // an open tab reads them itself
@@ -4066,6 +4221,7 @@ function loadPrModule() {
         showSent,
         showCard: (id) => focusComment(id, "card"),
         refresh: refreshComments,
+        step,
       });
       loaded.setAgentRefusal(askRefusal);
       loaded.showAgentComments({ comments, you, people });
@@ -4079,11 +4235,12 @@ function loadPrModule() {
   return prModuleLoad;
 }
 
-// Resolves once the picked repository's pull request or changes are drawn.
-function openPullRequest() {
+// Resolves once the picked repository's pull request or changes are drawn: REPO's when the tab opens
+// on it, else the one the reader last had open.
+function openPullRequest(repo = null) {
   showView("pr");
   pullRequestTab ??= loadPrModule()
-    .then((loaded) => loaded.mountPullRequestTab($("#prPane"), runId))
+    .then((loaded) => loaded.mountPullRequestTab($("#prPane"), runId, repo))
     .catch(() => {
       pullRequestTab = null;
       $("#prPane").replaceChildren(el("p", "empty", "Could not load the code. Open the tab again to retry."));
@@ -4091,11 +4248,15 @@ function openPullRequest() {
   return pullRequestTab;
 }
 
-$("#tabArtifacts").addEventListener("click", () => showView("artifacts"));
-$("#tabOverview").addEventListener("click", () => showView("overview"));
-$("#tabWorkflow").addEventListener("click", () => showView("workflow"));
-$("#tabPr").addEventListener("click", () => openPullRequest());
-$("#tabTerminal").addEventListener("click", () => openTerminal());
+const OPEN_TAB = {
+  tabOverview: () => showView("overview"),
+  tabWorkflow: () => showView("workflow"),
+  tabTerminal: () => openTerminal(),
+  tabArtifacts: () => showView("artifacts"),
+  tabSessions: () => openSession(null),
+  tabPr: () => openPullRequest(),
+};
+for (const [id, open] of Object.entries(OPEN_TAB)) $(`#${id}`).addEventListener("click", () => step(open));
 $("#reattachBtn").addEventListener("click", () => attach());
 
 /* ---------- agent panel: shown or not, and its width ---------- */
@@ -4207,15 +4368,16 @@ function connect() {
 }
 
 async function load() {
-  // An address naming an artifact, as an approval link does, opens on it; any other on the overview.
-  if (askedView === "sessions") $("#tabSessions").click();
-  else if (askedView === "steps") showView("workflow");
-  else if (askedView !== "" && askedView !== "code") showView("artifacts");
+  // An address naming a file, as an approval link does, opens on it. One naming the code or the
+  // terminal stays on the overview until the run is known to have that.
+  if (asked.view === "sessions") openSession(null);
+  else if (asked.view === "workflow" || asked.view === "artifacts") showView(asked.view);
   void mountFrame().then((id) => {
     me = id;
     renderFacts();
   });
-  const res = await fetchSignedIn(`/runs/${runId}/files`);
+  // not from the browser's cache, which on Back holds the files of a run deleted since
+  const res = await fetchSignedIn(`/runs/${runId}/files`, { cache: "no-store" });
   if (!res.ok) {
     showView("artifacts");
     $("#docHost").replaceChildren(el("p", "empty", "No run with this id."));
@@ -4234,17 +4396,6 @@ async function load() {
   void findCode();
   connect();
 }
-
-addEventListener("hashchange", async () => {
-  const { path, section } = parseHash();
-  if (path === "sessions") return $("#tabSessions").click();
-  if (path === "code" && !$("#tabPr").hidden) return openPullRequest();
-  if (files.some((f) => f.path === path)) {
-    showView("artifacts");
-    if (path !== current) await select(path);
-  }
-  if (section) goToSection(section);
-});
 
 load();
 </script>

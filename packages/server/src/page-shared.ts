@@ -30,7 +30,8 @@ export const formatDuration = (ms: number): string => {
 export const fetchSignedIn = async (input: string, init?: RequestInit): Promise<Response> => {
   const res = await fetch(input, init);
   if (res.status === 401) {
-    location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+    const here = location.pathname + location.search + location.hash;
+    location.assign(`/login?next=${encodeURIComponent(here)}`);
   }
   return res;
 };
@@ -48,6 +49,102 @@ export const fetchWhenUp = async (path: string, waitMs = 1000): Promise<Response
 // fetchSignedIn turns into a trip to /login when the answer is 401.
 export const checkSignedIn = (): Promise<unknown> =>
   fetchSignedIn("/api/me").catch(() => undefined);
+
+// Where a reader stands on a run's page, which its address names so that a reload, a shared link and
+// Back all open the same place. `log` is a session's id, with a subagent's id after a slash.
+export type RunPlace = Readonly<
+  | { view: "overview" }
+  | { view: "workflow" }
+  | { view: "terminal" }
+  | { view: "artifacts"; file: string | null; section: string }
+  | { view: "sessions"; log: string | null }
+  | { view: "pr"; repo: string | null; tab: "description" | "code"; path: string | null }
+>;
+
+const TAB_WORDS = { steps: "workflow", terminal: "terminal" } as const;
+
+// A % that encodes nothing, as a hand-written address may hold, is read as it stands.
+const decodePart = (part: string): string => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+const decodePath = (parts: readonly string[]): string | null =>
+  parts.join("") === "" ? null : parts.map(decodePart).join("/");
+const encodePath = (path: string): string => path.split("/").map(encodeURIComponent).join("/");
+
+// A # inside a file's name travels as %23, so the address is split on its first raw # before either
+// part is decoded. Any path that is not a tab's word is a file, as the links yok sends have it.
+export const parseRunAddress = (hash: string): RunPlace => {
+  const [path = "", section = ""] = hash.replace(/^#/, "").split(/#(.*)/s);
+  const [word = "", ...rest] = path.split("/");
+  if (path === "") return { view: "overview" };
+  if (word === "steps" || word === "terminal") return { view: TAB_WORDS[word] };
+  if (word === "sessions") return { view: "sessions", log: decodePath(rest) };
+  if (word === "code") {
+    const [repo = "", files, ...file] = rest;
+    return {
+      view: "pr",
+      repo: repo === "" ? null : decodePart(repo),
+      tab: files === "files" ? "code" : "description",
+      path: decodePath(file),
+    };
+  }
+  const file = path === "artifacts" ? null : decodePath(path.split("/"));
+  return { view: "artifacts", file, section: decodePart(section) };
+};
+
+export const formatRunAddress = (place: RunPlace): string => {
+  if (place.view === "overview") return "";
+  if (place.view === "workflow") return "#steps";
+  if (place.view === "terminal") return "#terminal";
+  if (place.view === "sessions") {
+    return place.log === null ? "#sessions" : `#sessions/${encodePath(place.log)}`;
+  }
+  if (place.view === "pr") {
+    if (place.repo === null) return "#code";
+    const files = place.path === null ? "/files" : `/files/${encodePath(place.path)}`;
+    return `#code/${encodeURIComponent(place.repo)}${place.tab === "code" ? files : ""}`;
+  }
+  if (place.file === null) return "#artifacts";
+  const section = place.section === "" ? "" : `#${encodeURIComponent(place.section)}`;
+  return `#${encodePath(place.file)}${section}`;
+};
+
+// How far the window and each of PANES is scrolled, by the pane's selector.
+export type Tops = Readonly<Record<string, number>>;
+
+export const readTops = (panes: readonly string[]): Tops =>
+  Object.fromEntries([
+    ["window", scrollY],
+    ...panes.map((pane) => [pane, document.querySelector(pane)?.scrollTop ?? 0]),
+  ]);
+
+export const showTops = (tops: Tops): void => {
+  for (const [pane, top] of Object.entries(tops)) {
+    (pane === "window" ? window : document.querySelector(pane))?.scrollTo(0, top);
+  }
+};
+
+// Writes what READ answers into the history entry a moment after each scroll, as its `scroll`. The
+// entry a person leaves by Back, Forward, a link or a reload then still knows where they were, and
+// the page puts them back there itself once what it shows has loaded, which the browser cannot wait for.
+export const keepScroll = (read: () => unknown): void => {
+  history.scrollRestoration = "manual";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const save = (): void => history.replaceState({ ...history.state, scroll: read() }, "");
+  const onScroll = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(save, 150);
+  };
+  addEventListener("scroll", onScroll, { capture: true, passive: true });
+  // a link pressed right after a scroll leaves before the moment is over
+  addEventListener("pagehide", save);
+  // the entry Back arrives at keeps its own place, not that of the one being left
+  addEventListener("popstate", () => clearTimeout(timer));
+};
 
 // The dashboard statuses a stop applies to: the agent is starting, working, waiting on a person,
 // or gone while the run was still going.
@@ -1054,7 +1151,7 @@ export const mountProjectMenu = async (
     const url = new URL(location.href);
     if (select.value === "") url.searchParams.delete("project");
     else url.searchParams.set("project", select.value);
-    history.replaceState(null, "", url);
+    history.replaceState(history.state, "", url);
     onChange(select.value);
   });
   onChange(select.value);

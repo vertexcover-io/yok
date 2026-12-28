@@ -1341,7 +1341,7 @@ describe("shared page script", () => {
       else Object.defineProperty(globalThis, "location", realLocation);
     });
 
-    // The page's fetch answers STATUS; the page is at /runs/r-1?tab=files and records where it goes.
+    // The page's fetch answers STATUS; the page is at /runs/r-1?tab=files#steps and records where it goes.
     const pageAnswering = (status: number) => {
       const asked: string[] = [];
       const assigned: string[] = [];
@@ -1354,18 +1354,19 @@ describe("shared page script", () => {
         value: {
           pathname: "/runs/r-1",
           search: "?tab=files",
+          hash: "#steps",
           assign: (url: string) => assigned.push(url),
         },
       });
       return { asked, assigned };
     };
 
-    test("a 401 reply to a dashboard fetch sends the page to /login with itself as next; other replies leave it", async () => {
+    test("a 401 reply to a dashboard fetch sends the page to /login with itself, its #place included, as next; other replies leave it", async () => {
       const shared = await import("./page-shared.ts");
 
       const signedOut = pageAnswering(401);
       expect((await shared.fetchSignedIn("/runs/r-1/files")).status).toBe(401);
-      expect(signedOut.assigned).toEqual(["/login?next=%2Fruns%2Fr-1%3Ftab%3Dfiles"]);
+      expect(signedOut.assigned).toEqual(["/login?next=%2Fruns%2Fr-1%3Ftab%3Dfiles%23steps"]);
 
       for (const status of [200, 404, 500]) {
         const other = pageAnswering(status);

@@ -20,6 +20,7 @@ import {
   formatElapsed,
   formatFullMoment,
   formatMoment,
+  formatRunAddress,
   formatStart,
   formatZoned,
   humanizeStep,
@@ -33,7 +34,9 @@ import {
   orderWaiting,
   orderWorkflows,
   orderWorking,
+  parseRunAddress,
   type RunFilter,
+  type RunPlace,
   type RunSort,
   type RunState,
   readBlockerError,
@@ -731,4 +734,57 @@ test("runs sort by start or by duration either way, a going run by its time so f
   expect(ids("started", true)).toEqual(newest.toReversed());
   expect(ids("duration", false)).toEqual(["long", "going", "short", "short-older", "unknown"]);
   expect(ids("duration", true)).toEqual(["short", "short-older", "going", "long", "unknown"]);
+});
+
+describe("a run page's address", () => {
+  const PLACES: readonly (readonly [string, RunPlace])[] = [
+    ["", { view: "overview" }],
+    ["#steps", { view: "workflow" }],
+    ["#terminal", { view: "terminal" }],
+    ["#artifacts", { view: "artifacts", file: null, section: "" }],
+    ["#artifacts/plan.md", { view: "artifacts", file: "artifacts/plan.md", section: "" }],
+    [
+      "#artifacts/notes/100%25%20done%20%231.md#Open%20questions",
+      { view: "artifacts", file: "artifacts/notes/100% done #1.md", section: "Open questions" },
+    ],
+    ["#sessions", { view: "sessions", log: null }],
+    ["#sessions/s-1", { view: "sessions", log: "s-1" }],
+    ["#sessions/s-1/agent%207", { view: "sessions", log: "s-1/agent 7" }],
+    ["#code", { view: "pr", repo: null, tab: "description", path: null }],
+    ["#code/checkout-api", { view: "pr", repo: "checkout-api", tab: "description", path: null }],
+    ["#code/o%2Fapi/files", { view: "pr", repo: "o/api", tab: "code", path: null }],
+    [
+      "#code/checkout-api/files/src/a%20b.ts",
+      { view: "pr", repo: "checkout-api", tab: "code", path: "src/a b.ts" },
+    ],
+  ];
+
+  test.each(PLACES)(
+    "%p names one place, and that place is written back as the same address",
+    (address, place) => {
+      expect(parseRunAddress(address)).toEqual(place);
+      expect(formatRunAddress(place)).toBe(address);
+    },
+  );
+
+  test("an address written by hand opens what it can: a lone #, a file outside artifacts/, a % that encodes nothing, a tab with a slash after it", () => {
+    expect(parseRunAddress("#")).toEqual({ view: "overview" });
+    expect(parseRunAddress("#notes/x.md")).toEqual({
+      view: "artifacts",
+      file: "notes/x.md",
+      section: "",
+    });
+    expect(parseRunAddress("#artifacts/100%.md")).toEqual({
+      view: "artifacts",
+      file: "artifacts/100%.md",
+      section: "",
+    });
+    expect(parseRunAddress("#steps/")).toEqual({ view: "workflow" });
+    expect(parseRunAddress("#code/checkout-api/")).toEqual({
+      view: "pr",
+      repo: "checkout-api",
+      tab: "description",
+      path: null,
+    });
+  });
 });
