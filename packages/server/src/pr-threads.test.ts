@@ -1,7 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { ShownComment } from "./comment-card.ts";
 import type { CodeNow } from "./comment-places.ts";
-import { placeLabel, placeQuestions, placeThreads } from "./pr-threads.ts";
+import { linkPanel, loadThreads, placeLabel, placeQuestions, placeThreads } from "./pr-threads.ts";
 import type { ThreadsBody } from "./pull-request-routes.ts";
 
 type Thread = ThreadsBody["threads"][number];
@@ -159,4 +159,33 @@ describe("placeQuestions", () => {
       ["src/c.ts", [["q6", null]]],
     ]);
   });
+});
+
+test("of two overlapping reads of a pull request's comments, the one started last is kept when the older one ends after it", async () => {
+  const older = Promise.withResolvers<Response>();
+  const fetches = spyOn(globalThis, "fetch")
+    .mockReturnValueOnce(older.promise)
+    .mockResolvedValueOnce(new Response("newer", { status: 502 }));
+  let shown: readonly (string | null)[] = [];
+  const nothing = async (): Promise<void> => {};
+  linkPanel({
+    showTeam: (teams) => {
+      shown = teams.map(({ error }) => error);
+    },
+    showSent: nothing,
+    showCard: nothing,
+    refresh: nothing,
+    step: (jump) => jump(),
+    placeChanged: () => {},
+    pick: () => false,
+  });
+  try {
+    const first = loadThreads("r-1", "app");
+    await loadThreads("r-1", "app");
+    older.resolve(new Response("older", { status: 502 }));
+    await first;
+    expect(shown).toEqual(["newer"]);
+  } finally {
+    fetches.mockRestore();
+  }
 });

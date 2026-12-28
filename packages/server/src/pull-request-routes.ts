@@ -423,6 +423,7 @@ export const pullRequestRoutes = (deps: PullRequestDeps) =>
           "diff",
           "--no-color",
           "--no-ext-diff",
+          "--no-textconv",
           "-M",
           ...range,
         ]),

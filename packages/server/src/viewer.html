@@ -829,7 +829,7 @@ button.folder:hover { color: var(--fg); }
 
       <section class="overview-pane" id="overviewPane" aria-label="Overview">
         <section id="atPart" hidden>
-          <h2 id="atTitle"></h2>
+          <h2 id="atTitle">Now</h2>
           <div class="at-box" id="atBox"><div class="at-now" id="atNow"></div><div class="at-last" id="atLast"></div></div>
         </section>
         <section id="resultPart" hidden>
@@ -837,7 +837,7 @@ button.folder:hover { color: var(--fg); }
           <div class="now-box result-box" id="resultBox"></div>
         </section>
         <section id="changesPart" hidden>
-          <h2 id="changesTitle"></h2>
+          <h2 id="changesTitle">Changes</h2>
           <div class="repo-rows" id="repoRows"></div>
         </section>
         <div class="prompt-box" id="promptBox" hidden>
@@ -2602,6 +2602,7 @@ async function openFilePlace(place) {
   const path = isThere ? file : files.some((f) => f.path === current) ? current : firstFile().path;
   if (path !== current) await select(path);
   if (asked !== place) return;
+  currentSection = "";
   if (isThere && section !== "") goToSection(section);
   settle();
 }
@@ -3396,12 +3397,13 @@ async function readPullStates() {
   if (run === null || readingPulls || run.pullRequests.every(({ url }) => isSettled(url))) return;
   readingPulls = true;
   const read = async (path) => {
-    const res = await fetchSignedIn(`/runs/${runId}/pull-requests${path}`).catch(() => null);
-    return res?.ok ? res.json() : null;
+    const res = await fetchSignedIn(`/runs/${runId}/pull-requests${path}`);
+    return res.ok ? res.json() : null;
   };
-  const { pullRequests = [] } = (await read("")) ?? {};
+  const tryRead = (path) => read(path).catch(() => null);
+  const { pullRequests = [] } = (await tryRead("")) ?? {};
   await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(async ({ repo, url }) => {
-    const status = await read(`/${encodeURIComponent(repo)}/status`);
+    const status = await tryRead(`/${encodeURIComponent(repo)}/status`);
     if (status !== null) pullStates.set(url, status);
   }));
   readingPulls = false;
@@ -4673,7 +4675,7 @@ function openPullRequest(repo = null) {
       pullRequestTab = null;
       $("#prPane").replaceChildren(el("p", "empty", "Could not load the code. Open the tab again to retry."));
     });
-  return pullRequestTab;
+  return pullRequestTab.then(() => prModule?.newestLoad());
 }
 
 const OPEN_TAB = {

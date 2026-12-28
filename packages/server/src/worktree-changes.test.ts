@@ -194,7 +194,9 @@ describe("GET /runs/:id/changes", () => {
     const [alpha, beta] = await readRepos(await app.request("/runs/r-1/changes"));
 
     expect(alpha).toMatchObject({ repo: "alpha", gone: false, files: [], patch: "" });
-    expect(alpha?.error).toEndWith("failed: fatal: index: index file smaller than expected");
+    expect(alpha?.error).toMatch(/./);
+    // the copy's folder is another on each read, and would change the ETag
+    expect(alpha?.error).not.toContain("yok-changes-");
     expect(beta).toMatchObject({ repo: "beta", error: null, files: [{ path: "src/edited.ts" }] });
   });
 
@@ -207,26 +209,35 @@ describe("GET /runs/:id/changes", () => {
     expect(shown?.files.map((file) => file.path)).toContain("src/edited.ts");
   });
 
-  test("a hook or a file monitor named in the worktree's git config, or in a new repository inside it, does not run, and a clean filter still does", async () => {
+  test("a hook, a file monitor, a diff program or a text converter named in the worktree's git config, or in a repository inside it, does not run, and a clean filter still does", async () => {
     const { clone, worktree } = checkoutWithWorktree("hostile");
     const marker = join(tempDir("marker"), "ran");
     const hooks = tempDir("hooks");
     const touch = `#!/bin/sh\necho "$0" >> ${marker}\n`;
-    for (const name of ["post-index-change", "monitor"]) {
+    for (const name of ["post-index-change", "monitor", "external", "textconv"]) {
       writeFileSync(join(hooks, name), touch, { mode: 0o755 });
     }
-    const nested = join(worktree, "vendor", "lib");
-    writeTree(nested, { "a.ts": "x\n" });
-    git(nested, "init", "-q");
-    git(nested, "add", ".");
-    git(nested, "commit", "-qm", "lib");
-    writeTree(nested, { "a.ts": "y\n" });
+    const [known, added] = [join(worktree, "vendor", "known"), join(worktree, "vendor", "added")];
+    for (const nested of [known, added]) {
+      writeTree(nested, { "a.ts": "x\n" });
+      git(nested, "init", "-q");
+      git(nested, "add", ".");
+      git(nested, "commit", "-qm", "lib");
+    }
+    // git looks for edits inside a nested repository only when the base has it too
+    git(worktree, "-c", "advice.addEmbeddedRepo=false", "add", "vendor/known");
+    git(worktree, "commit", "-qm", "vendor");
+    git(worktree, "update-ref", "refs/remotes/origin/main", "HEAD");
+    for (const nested of [known, added]) writeTree(nested, { "a.ts": "y\n" });
     writeTree(worktree, {
-      ".gitattributes": "*.big filter=short\n",
+      ".gitattributes": "*.big filter=short\n*.ts diff=words\n",
       "movie.big": "a very long movie\n",
+      "src/edited.ts": "export const b = 9;\n",
     });
+    git(clone, "config", "diff.external", join(hooks, "external"));
+    git(clone, "config", "diff.words.textconv", join(hooks, "textconv"));
     git(clone, "config", "filter.short.clean", "echo pointer; cat >/dev/null");
-    for (const repo of [clone, nested]) {
+    for (const repo of [clone, known, added]) {
       git(repo, "config", "core.hooksPath", hooks);
       git(repo, "config", "core.fsmonitor", join(hooks, "monitor"));
     }
@@ -236,6 +247,7 @@ describe("GET /runs/:id/changes", () => {
     expect(existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe("");
     expect(shown?.error).toBeNull();
     expect(shown?.patch).toContain("+Subproject commit");
+    expect(shown?.patch).not.toContain("-dirty");
     expect(shown?.patch).toContain("+pointer");
     expect(shown?.patch).not.toContain("a very long movie");
   });
@@ -348,6 +360,20 @@ describe("the changes event of a run's stream", () => {
     for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(25);
     expect(check()).toBe(true);
   };
+
+  test("a stream says which repo git could not read, with no counts", async () => {
+    const { worktree } = checkoutWithWorktree("alpha");
+    const index = git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    writeFileSync(index, "not an index");
+    const { openPage } = await openRun({ alpha: worktree });
+    const sse = await openPage();
+    try {
+      await sse.waitFor(isChanges);
+      expect(changesOf(sse)[0]?.repos).toMatchObject([{ gone: false, unread: true, counts: null }]);
+    } finally {
+      await sse.close();
+    }
+  });
 
   test("a stream gets each repo's counts with the route's ETag and never the patch, once until a file changes", async () => {
     const { worktree } = checkoutWithWorktree("alpha");

@@ -1757,7 +1757,7 @@ describe("a loop's rounds on the run stream", () => {
       await emit("iterated", "loop", { nodeType: "loop", iteration: 2, output: {} });
       const next = await sse.waitFor((e) => roundsIn(e)?.[0]?.length === 1);
       expect(roundsIn(next)?.[0]).toMatchObject([
-        { number: 1, result: "Fixed it.", steps: [{ id: "fix", status: "completed" }] },
+        { number: 1, steps: [{ id: "fix", status: "completed", summary: "Fixed it." }] },
       ]);
     } finally {
       await sse.close();

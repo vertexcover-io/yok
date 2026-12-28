@@ -55,19 +55,13 @@ const step = (path: string, given: Partial<Step> = {}): Step => ({
   id: path.split(".").at(-1) ?? path,
   path,
   type: "agent",
-  stage: null,
   status: "completed",
   startedAt: null,
   completedAt: null,
   iteration: null,
   maxRounds: null,
-  agent: null,
-  tier: null,
-  model: null,
-  artifacts: [],
   reason: null,
   summary: null,
-  output: null,
   rounds: [],
   children: [],
   ...given,
@@ -443,7 +437,6 @@ test("yok tells a run by its steps as they ended and what came of them, rounds i
       rounds: [
         {
           number: 1,
-          result: null,
           steps: [step("qa-loop.fix", { completedAt: at(4), summary: "Its check passed." })],
         },
       ],
@@ -800,7 +793,7 @@ describe("where a run is and what it did last", () => {
     const loop = reviewLoop({
       status: "completed",
       completedAt: at(6),
-      rounds: [{ number: 1, result: null, steps: [fix] }],
+      rounds: [{ number: 1, steps: [fix] }],
       children: [step("review-loop.code-review", { status: "pending" })],
     });
     const steps = [

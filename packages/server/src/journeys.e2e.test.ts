@@ -781,6 +781,8 @@ describe("signing in", () => {
         run: { user: me },
       });
       await app.signIn(me);
+      // the page asks for these by itself as it opens, and would leave before the press
+      await page.route("**/pull-requests", (route) => route.abort());
       await runPage.open(app.origin, run.id);
       await page.context().clearCookies();
       await runPage.openTab("Sessions");
@@ -1634,6 +1636,65 @@ describe("a run's page", () => {
       await read;
       await codeTab.self().getByText(why).waitFor();
       expect(await codeTab.self().textContent()).not.toContain("No pull request yet");
+
+      // a connection that drops while the answer is on its way does not stop the reads after it
+      const dropped = page.waitForResponse("**/pull-requests");
+      await page.route("**/pull-requests", (route) => route.fulfill({ status: 200, body: "{" }));
+      writeTree(api.path, { "src/a.ts": "export const a = 4;\n" });
+      await dropped;
+      await page.unroute("**/pull-requests");
+      writeTree(api.path, { "src/a.ts": "export const a = 5;\n" });
+      await codeTab.line("src/a.ts", "a = 5").waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "an address to a file opens on it though newer changes come while the tab still reads its pull requests",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const { run, web } = await addTwoRepoRun(app);
+      writeTree(web.path, { "src/a.ts": "export const a = 2;\n", "src/b.ts": "// b\n" });
+      git(web.path, "add", ".");
+      git(web.path, "commit", "-qm", "Work");
+      git(web.path, "push", "-q", "origin", "cards");
+      github.heads.set(WEB_URL, git(web.path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, ["checkout-web", WEB_URL]);
+      let lists = 0;
+      // the page asks once whether the run has code, and the tab asks once it opens
+      await page.route("**/pull-requests", async (route) => {
+        lists += 1;
+        if (lists > 1) {
+          writeTree(web.path, { "src/c.ts": `// ${lists}\n` });
+          await Bun.sleep(1500);
+        }
+        await route.continue();
+      });
+      await runPage.open(app.origin, run.id, "#code/checkout-web/files/src/b.ts");
+      await codeTab.mergeButton().waitFor();
+      await standsAt("Code checkout-web code src/b.ts");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a pull request's status is read again after one answer that broke off",
+    async () => {
+      const github = fakeGitHub();
+      const app = await start({ gitHost: github.host });
+      const { run, api } = await addTwoRepoRun(app);
+      await openPullRequest(app, run, ["checkout-api", API_URL]);
+      github.heads.set(API_URL, git(api.path, "rev-parse", "HEAD"));
+      const broken = page.waitForResponse("**/status");
+      await page.route("**/status", (route) => route.fulfill({ status: 200, body: "{" }));
+      await runPage.open(app.origin, run.id);
+      await broken;
+      await page.unroute("**/status");
+      const again = page.waitForResponse("**/status", { timeout: 5000 });
+      // what the Code tab sends after a merge
+      await page.evaluate(() => document.dispatchEvent(new Event("yok:merged")));
+      expect((await again).ok()).toBe(true);
     },
     JOURNEY_MS,
   );
@@ -2271,6 +2332,7 @@ describe("a run's page", () => {
       await comesTo(() => filePage.headingBelowTop("Approach"), 80, 80);
       await back("Artifacts design.md");
       await comesTo(filePage.scrollTop, 0);
+      expect(runPage.address()).toBe("#artifacts/design.md");
       await filePage.link("the plan").click();
       await standsAt("Artifacts plan.md");
       await back("Artifacts design.md");

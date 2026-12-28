@@ -39,7 +39,7 @@ On **Runs**:
 
 ### One run
 
-Press a run's name to open its page. The top shows its status, when it started, how long it took, and a link to each pull request. A run that needs you also says what it waits for, with a button that goes there. As you scroll, the top shrinks to one line over the tabs.
+Press a run's name to open its page. The top shows its status, when it started, how long it took, and a link to each pull request. A run that needs you also says what it waits for, with a button that goes there. On a small screen, the top shrinks to one line over the tabs as you scroll.
 
 The status is one of these:
 

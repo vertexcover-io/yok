@@ -166,6 +166,24 @@ describe("steps", () => {
     },
   );
 
+  test("a step a person skipped in a loop is told, and a loop out of rounds has a line about the run", () => {
+    const inLoop = { parents: ["review-loop"] };
+    const skip = { reason: "user-skipped", proof: { path: "review-loop.fix" } };
+    const error = { kind: "exhausted", message: "3 rounds" };
+    const items = listActivity(
+      log(
+        RUN,
+        started("review-loop", { nodeType: "loop" }),
+        node("skipped", "fix", { ...inLoop, attempts: 0, skip }),
+        node("failed", "review-loop", { nodeType: "loop", attempts: 3, error }),
+      ),
+    );
+    expect(steps(items).map(({ path, state }) => [path, state])).toEqual([
+      ["review-loop.fix", "skipped"],
+    ]);
+    expect(items.map(({ kind }) => kind)).toEqual(["run", "step", "run"]);
+  });
+
   test("qa that found bugs is a failed step, though its stage ended well", () => {
     const items = listActivity(
       log(RUN, started("qa"), completed("qa", { output: { status: "FAIL" } })),
@@ -210,6 +228,26 @@ describe("steps", () => {
 describe("lines", () => {
   const during = (...inside: readonly Written[]) =>
     linesOf(listActivity(log(RUN, started("design"), ...inside)), "design").slice(1);
+
+  test("work sent back and a passed check go to the step they name, while one started after it is open", () => {
+    const input = { nodeRunId: "n-baseline", output: "", artifacts: [] };
+    const output = { kind: "error", message: "no report" };
+    const check = { verifier: "v", attempt: 1, durationMs: 1, status: "passed", findings: [] };
+    const items = listActivity(
+      log(
+        RUN,
+        started("baseline"),
+        started("design"),
+        event("orchestrate.done", { input, output, status: "rejected" }),
+        { ...event("orchestrate.verifier", check), nodeId: "baseline" },
+      ),
+    );
+    expect(steps(items).map(({ path, told }) => [path, told.sentBack])).toEqual([
+      ["baseline", true],
+      ["design", false],
+    ]);
+    expect(linesOf(items, "baseline")).toHaveLength(3);
+  });
 
   test("a question and its answer are told with the question's title, and how long the agent waited", () => {
     const question = "Which database should the cards go in?";
@@ -277,6 +315,31 @@ describe("lines", () => {
     expect(steps(listActivity(log(RUN, started("design"), ...written)))[0]?.told.hitLimit).toBe(
       true,
     );
+  });
+
+  test("an error, and a limit hit twice in a row, say when yok carries on after the last one", () => {
+    const again = (name: string, id: string, resumeAt: string): readonly Written[] => {
+      const field = name === "limit" ? { limitEventId: id, from: "message" } : { errorEventId: id };
+      return [
+        event(`agent.${name}.reached`, { ...agent, error: "e" }),
+        event(`agent.${name}.waiting`, {
+          sessionId: "s1",
+          ...field,
+          ...(name === "error" ? { error: "e" } : {}),
+          resumeAt,
+        }),
+      ];
+    };
+    expect(
+      during(
+        ...again("limit", "e3", minute(30)),
+        ...again("limit", "e5", minute(60)),
+        ...again("error", "e7", minute(90)),
+      ).map(({ count, until }) => [count, until]),
+    ).toEqual([
+      [2, minute(60)],
+      [1, minute(90)],
+    ]);
   });
 
   test("work yok sent back names what was wrong with it, and work it took says nothing", () => {
@@ -462,4 +525,34 @@ test("what people write once a run is over stands apart, after its end", () => {
     lines: [{ details: [{ text: "Nice" }] }],
     told: { comments: 1 },
   });
+});
+
+test("a comment on a stopped run stands after its end, and the step goes on in its own box once the run is picked up again", () => {
+  const asked = (text: string) =>
+    event("artifact.comment.added", {
+      comments: [{ id: text, kind: "global", text, platform: "yok", audience: "agent" }],
+    });
+  const items = listActivity(
+    log(
+      RUN,
+      started("implement"),
+      node("interrupted", "implement"),
+      event("workflow.cancelled"),
+      asked("Why?"),
+      event("workflow.resumed"),
+      started("implement"),
+      asked("And now?"),
+    ),
+  );
+  expect(
+    items.map((item) => (item.kind === "run" ? "run" : [item.kind, item.told.comments])),
+  ).toEqual(["run", ["step", 1], "run", ["rest", 1], "run"]);
+});
+
+test("a comment on a finished run that was picked up again is not one from after its end", () => {
+  const comments = [{ id: "c", kind: "global", text: "Hi", platform: "yok", audience: "agent" }];
+  const items = listActivity(
+    log(RUN, ENDED, event("workflow.resumed"), event("artifact.comment.added", { comments })),
+  );
+  expect(items.at(-1)).toMatchObject({ kind: "rest", isOver: false });
 });

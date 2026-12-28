@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type {
@@ -144,7 +144,9 @@ const pinnedSetup = async () => {
   const storage = memoryStorage();
   await storeRun(storage, "r-1", { alpha: origin.clone }, [["alpha", ALPHA_URL]]);
   let prs: readonly PullRequest[] = [alphaPr(origin.featSha)];
-  const app = buildApp(storage, () => fakePullRequests(prs));
+  const app = buildApp(storage, () =>
+    fakePullRequests(prs, "github", () => ({ threads: [], comments: [], reviews: [] })),
+  );
   const show = async (): Promise<Shown> => {
     const res = await app.request("/runs/r-1/pull-requests/alpha");
     if (res.status !== 200) throw new Error(`${res.status}: ${await res.text()}`);
@@ -153,8 +155,9 @@ const pinnedSetup = async () => {
   const pins = async () =>
     (await storage.runs.readEvents("r-1")).filter((event) => event.type === "artifact.updated");
   const stored = async () => (await pullRequestRow(storage, "r-1", "alpha")).metadata;
-  const setHead = (head: string) => {
-    prs = [alphaPr(head)];
+  // null: the host cannot read the pull request
+  const setHead = (head: string | null) => {
+    prs = head === null ? [] : [alphaPr(head)];
   };
   return { origin, storage, app, show, pins, stored, setHead };
 };
@@ -395,6 +398,14 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(shown.patch).not.toContain("later.md");
   });
 
+  test("a text converter named in the checkout's git config does not change the code shown", async () => {
+    const { origin, show } = await pinnedSetup();
+    const { patch } = await show();
+    git(origin.clone, "config", "diff.words.textconv", "wc -l <");
+    writeFileSync(join(origin.clone, ".git", "info", "attributes"), "*.ts diff=words\n");
+    expect((await show()).patch).toBe(patch);
+  });
+
   test("reading the comments for the latest head stores a head pushed since, once, though the view asks at the same moment; a plain read stores none", async () => {
     const { origin, app, show, pins, setHead } = await pinnedSetup();
     await show();
@@ -409,6 +420,27 @@ describe("GET /runs/:id/pull-requests/:repo", () => {
     expect(await pins()).toHaveLength(1);
     await Promise.all([app.request("/runs/r-1/pull-requests/alpha/threads?latest"), show()]);
     expect(await pins()).toHaveLength(2);
+  });
+
+  test("a newest head that cannot be read or fetched leaves the comments readable, and the next read stores it", async () => {
+    const { origin, app, show, pins, setHead } = await pinnedSetup();
+    await show();
+    const readLatest = async (): Promise<number> =>
+      (await app.request("/runs/r-1/pull-requests/alpha/threads?latest")).status;
+    git(origin.source, "checkout", "-q", "feat");
+    writeTree(origin.source, { "src/b.ts": "export const b = 1;\n" });
+    git(origin.source, "add", ".");
+    git(origin.source, "commit", "-qm", "more");
+    git(origin.source, "push", "-q", origin.bare, "feat");
+    const head = git(origin.source, "rev-parse", "HEAD");
+
+    setHead(null);
+    expect([await readLatest(), (await pins()).length]).toEqual([200, 1]);
+    setHead(head);
+    renameSync(origin.bare, `${origin.bare}-away`);
+    expect([await readLatest(), (await pins()).length]).toEqual([200, 1]);
+    renameSync(`${origin.bare}-away`, origin.bare);
+    expect([await readLatest(), (await pins()).length]).toEqual([200, 2]);
   });
 
   test("SC9108: a new head that cannot be fetched logs no event and keeps the row's stored commits and the diff", async () => {

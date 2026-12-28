@@ -71,7 +71,7 @@ It works on that pull request's own branch, then replies with what it did. It ne
 yok --remote project add web --git git@github.com:acme/web.git
 ```
 
-**2.** Copy [yok.yml](https://github.com/vertexcover-io/yok/blob/main/.github/workflows/yok.yml) to `.github/workflows/yok.yml` on the repository's default branch.
+**2.** Copy [yok.yml](https://github.com/vertexcover-io/yok/blob/main/.github/workflows/yok.yml) to `.github/workflows/yok.yml` on the repository's default branch. If you copied it before the **Runs** page had a **Source** column, copy it again: runs from an older copy show no source.
 
 **3.** In the repository, under **Settings → Secrets and variables → Actions**, add:
 

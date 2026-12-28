@@ -106,7 +106,8 @@ export type PanelView = Readonly<{
   // false while only one tab has anything to show
   hasTabs: boolean;
   sections: Readonly<Record<Audience, readonly PanelSection[]>>;
-  // the comments made elsewhere too: a reply one waits for may come before a person looks
+  // the comments made elsewhere too: the tabs count them, and a reply one waits for may come before
+  // a person looks
   known: readonly CardThread[];
   // the page's own card for a comment not sent yet, or null for the shared one
   draw: (thread: CardThread) => HTMLElement | null;
@@ -516,10 +517,6 @@ export const fromHostComment = (c: HostComment, base: string): CardThread => ({
 // A resolved agent thread keeps its delivery status, so an answer that comes after still shows.
 const resolvedWords = (thread: CardThread): string =>
   thread.audience === "agent" ? `Resolved · ${thread.status.label}` : "Resolved";
-
-// A tab counts what nobody resolved yet, outdated or not.
-export const countOpen = (sections: readonly PanelSection[]): number =>
-  sections.flatMap((section) => section.threads).filter((thread) => !thread.resolved).length;
 
 export type PanelItem = Readonly<{
   thread: CardThread;
@@ -955,7 +952,7 @@ export const showCard = (card: HTMLElement): void => {
 };
 
 const drawTab = (view: PanelView, tab: Audience, label: string): HTMLButtonElement => {
-  const count = countOpen(view.sections[tab]);
+  const count = view.known.filter(({ audience, resolved }) => audience === tab && !resolved).length;
   const button = el("button", "", `${label} `, el("span", "count", String(count)));
   button.type = "button";
   button.dataset.tab = tab;

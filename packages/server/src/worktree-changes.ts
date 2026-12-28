@@ -49,8 +49,9 @@ const COPY_FOLDER = new RegExp(`\\S*${COPY_PREFIX}[^/]+/`, "g");
 const GIT_TIMEOUT_MS = 60_000;
 const CHANGES_EVERY_MS = 30_000;
 const LOOK_EVERY_MS = 1000;
-// The agent writes the worktree's git config, which can name programs for git to run; these reads
-// run as the server, so its hooks and its file monitor stay off.
+// The agent writes the worktree's git config, which can name programs for git to run, and these
+// reads run as the server. Its hooks and its file monitor stay off, and DIFF turns off its diff
+// programs. A clean filter still runs: without it, every Git LFS file would show as changed.
 const GIT_ENV = {
   GIT_OPTIONAL_LOCKS: "0",
   GIT_CONFIG_COUNT: "2",
@@ -106,7 +107,7 @@ const findBase = async (
 };
 
 // The prefixes are named because a person's git config can change them, and the page reads them.
-// Asking whether a submodule is dirty runs git inside it, without GIT_ENV's settings.
+// What a run left uncommitted inside a submodule is no change of this repository's.
 const DIFF = [
   "diff",
   "--no-color",

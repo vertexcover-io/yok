@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Exec, execWithTimeout, type IStorage } from "@yok/sdk";
@@ -206,6 +206,35 @@ describe("questions on code", () => {
     expect(await standing()).toEqual({ kept: "src/a.ts:2-3", moved: "outdated" });
   }, 20_000);
 
+  test("a question on either side of a file that a push renames follows it, and with the checkout gone every question stays where it was asked", async () => {
+    const { origin, ask, push, standing, read } = await setup();
+    await ask("new 2-3", "src/a.ts", { side: "new", startLine: 2, endLine: 3 });
+    await ask("old 19-20", "src/a.ts", { side: "old", startLine: 19, endLine: 20 });
+    await ask("file", "src/a.ts");
+    await push({ "src/a.ts": null, "src/moved.ts": `${read(origin.featSha, "src/a.ts")}\n` });
+    expect(await standing()).toEqual({
+      "new 2-3": "src/moved.ts:2-3",
+      "old 19-20": "src/moved.ts:19-20",
+      file: "src/moved.ts:null-null",
+    });
+
+    rmSync(origin.clone, { recursive: true });
+    expect(await standing()).toEqual({
+      "new 2-3": "src/a.ts:2-3",
+      "old 19-20": "src/a.ts:19-20",
+      file: "src/a.ts:null-null",
+    });
+  }, 20_000);
+
+  test("a text converter named in the checkout's git config does not run, so lines are counted as they are", async () => {
+    const { origin, ask, push, standing, read } = await setup();
+    git(origin.clone, "config", "diff.words.textconv", "wc -l <");
+    writeFileSync(join(origin.clone, ".git", "info", "attributes"), "*.ts diff=words\n");
+    await ask("new 18-20", "src/a.ts", { side: "new", startLine: 18, endLine: 20 });
+    await push({ "src/a.ts": `// why\n${read(origin.featSha, "src/a.ts")}\n` });
+    expect(await standing()).toEqual({ "new 18-20": "src/a.ts:19-21" });
+  }, 20_000);
+
   test("asking again about the same two commits runs git no more", async () => {
     const { ask, push, standing } = await setup();
     await ask("new 2-3", "src/a.ts", { side: "new", startLine: 2, endLine: 3 });
@@ -289,9 +318,32 @@ describe("comments on an artifact", () => {
       {},
       false,
     ],
+    ["words after a self-closed icon", "<p><svg class='i'/>Keep one file per run</p>", {}, false],
     ["words the page's own script writes", "<script>show('one file')</script>", {}, false],
   ] as const)("%s", async (_label, html, draft, outdated) => {
     expect(await isOutdated(html, draft)).toBe(outdated);
+  });
+
+  test("words that did not change are searched once, however often the page asks", async () => {
+    const storage = memoryStorage();
+    const page = await openRun(storage, {});
+    const { id } = await storage.artifacts.ensureForPath("r-1", "artifacts/plan.md");
+    const draft = { artifactId: id, audience: "team", kind: "comment", text: "t", anchor } as const;
+    await storage.comments.add("r-1", [draft], RUN);
+    const { text, ...words } = readHtmlWords("<p>Keep one file per run</p>");
+    let reads = 0;
+    const counted = {
+      ...words,
+      editedAt: 0,
+      get text() {
+        reads += 1;
+        return text;
+      },
+    };
+    await place(storage, page, { readWords: async () => counted });
+    const first = reads;
+    await place(storage, page, { readWords: async () => counted });
+    expect([first > 0, reads]).toEqual([true, first]);
   });
 
   test("words a script works out keep their comment until the page is edited", async () => {

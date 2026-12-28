@@ -5,7 +5,6 @@ import {
   arrangePanel,
   authorOf,
   type CardThread,
-  countOpen,
   describeHead,
   fromHostComment,
   fromHostThread,
@@ -233,14 +232,13 @@ describe("arranging the panel", () => {
       threads.map(({ id }) => id),
     ]);
 
-  test("the panel lists the comments on what is on screen, with Outdated and Resolved folded, and counts all but the resolved", () => {
+  test("the panel lists the comments on what is on screen, with Outdated and Resolved folded", () => {
     const sections = arrange();
     expect(read(sections)).toEqual([
       [null, "list", ["open"]],
       ["Outdated", "folded", ["gone"]],
       ["Resolved", "folded", ["done", "gone and done"]],
     ]);
-    expect(countOpen(sections)).toBe(2);
   });
 
   test("the whole list adds the comments made elsewhere", () => {
@@ -397,10 +395,19 @@ describe("a card drawn in a browser", () => {
     );
   const githubThread = (id: string): CardThread =>
     fromHostThread({ ...resolvedThread, id, resolved: false }, BASE, "src/a.ts:20", null);
-  type Panel = Readonly<{ agent?: readonly CardThread[]; team?: readonly CardThread[] }>;
+  type Panel = Readonly<{
+    agent?: readonly CardThread[];
+    team?: readonly CardThread[];
+    // comments made on what is not on screen
+    elsewhere?: readonly CardThread[];
+  }>;
 
   // Draws the whole panel, as the run's stream does each time something changed.
-  const drawPanel = (page: Page, { agent = [], team = [] }: Panel, tab: "agent" | "team") =>
+  const drawPanel = (
+    page: Page,
+    { agent = [], team = [], elsewhere = [] }: Panel,
+    tab: "agent" | "team",
+  ) =>
     page.evaluate(
       async ([lists, shownTab, src]) => {
         const cards: typeof import("./comment-card.ts") = await import(src);
@@ -409,7 +416,7 @@ describe("a card drawn in a browser", () => {
           tab: shownTab,
           hasTabs: true,
           sections: { agent: list(lists.agent), team: list(lists.team) },
-          known: [...lists.agent, ...lists.team],
+          known: [...lists.agent, ...lists.team, ...lists.elsewhere],
           draw: () => null,
           after: { agent: [], team: [] },
           focused: null,
@@ -422,7 +429,7 @@ describe("a card drawn in a browser", () => {
           },
         });
       },
-      [{ agent, team }, tab, "/comment-card.js"] as const,
+      [{ agent, team, elsewhere }, tab, "/comment-card.js"] as const,
     );
   const openCard = (page: Page, id: string) =>
     page.evaluate(
@@ -551,6 +558,13 @@ describe("a card drawn in a browser", () => {
       expect([await first.isOpen(), await first.replies.count()]).toEqual([true, 1]);
       expect([await second.isOpen(), await second.replies.count()]).toEqual([true, 3]);
       expect(await cardOn(page, "unseen").isOpen()).toBe(true);
+    }));
+
+  test("each tab counts every comment nobody resolved, those made elsewhere too", () =>
+    onPage(async (page) => {
+      const elsewhere = [githubThread("away"), { ...agentThread("done", 1), resolved: true }];
+      await drawPanel(page, { agent: [agentThread("t", 1)], elsewhere }, "agent");
+      expect(await page.locator("[data-tab] .count").allTextContents()).toEqual(["1", "1"]);
     }));
 
   test("a thread a person closed while it waited stays closed when the answer comes, and opens for the next wait", () =>

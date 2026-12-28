@@ -524,6 +524,10 @@ const readEnd = (event: Event): StepEnd | null => {
     : { state: "stopped", summary: null };
 };
 
+// The step an event is about, when it names one. done was called for the step its input holds.
+const findNodeRunId = (event: Event): string | undefined =>
+  event.nodeRunId ?? read("orchestrate.done", event)?.payload.input.nodeRunId;
+
 const PlacedNodeSchema = z.object({
   nodeId: z.string(),
   payload: z.object({
@@ -560,6 +564,7 @@ const drawLines = (drafts: readonly Draft[]) => ({
 
 type OpenStep = Readonly<{
   key: string;
+  nodeRunId: string | undefined;
   path: string;
   round: number | null;
   startedAt: string | null;
@@ -618,10 +623,15 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
   let waiting: Draft[] = [];
   let isOver = false;
 
-  const findOpen = (path?: string): OpenStep | undefined =>
+  const findOpen = (wanted: Partial<OpenStep> = {}): OpenStep | undefined =>
     items
       .filter((item) => "path" in item)
-      .findLast((step) => step.end === null && (path === undefined || step.path === path));
+      .findLast(
+        (step) =>
+          step.end === null &&
+          (wanted.path === undefined || step.path === wanted.path) &&
+          (wanted.nodeRunId === undefined || step.nodeRunId === wanted.nodeRunId),
+      );
   const flush = (): void => {
     if (waiting.length > 0) items.push({ isOver, drafts: waiting });
     waiting = [];
@@ -648,15 +658,20 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
     }
     const isOwn = placed !== undefined && isStep(placed.payload.nodeType);
     if (!isOwn) {
-      (findOpen()?.drafts ?? waiting).push(draft);
+      const nodeRunId = findNodeRunId(raw);
+      const named = nodeRunId === undefined ? undefined : findOpen({ nodeRunId });
+      // Stop leaves the step it cut off open, for a resume to go on in
+      const step = named ?? (isOver ? undefined : findOpen());
+      (step?.drafts ?? waiting).push(draft);
       continue;
     }
     const end = readEnd(raw);
     if (end?.state === "skipped" && round !== null && !isSkippedByPerson(raw)) continue;
-    const open = findOpen(path);
+    const open = findOpen({ path });
     const isStart = raw.type === "workflow.node.started";
     const step: OpenStep = {
       key: open?.key ?? `${path}@${raw.seq}`,
+      nodeRunId: raw.nodeRunId,
       path,
       round,
       startedAt: open?.startedAt ?? (isStart ? raw.ts : null),

@@ -38,7 +38,7 @@ Type in the box beside the run and press **Send**, such as "why did you add a ne
 |---|---|
 | **Overview**, **Activity**, **Terminal** or **Sessions** | the entire run |
 | **Artifacts** | the open file, or the words you selected in it |
-| **Code** | the repository and its branch, or the lines you picked by their numbers |
+| **Code** | the repository and its branch, or the lines of its pull request you picked by their numbers |
 
 Press **×** to ask about the whole file or repository again. The answer comes back above the box. Until then, moving dots under your question show that the agent has it.
 
@@ -55,6 +55,8 @@ The panel lists the comments on what you have open. **See all** under them lists
 A comment moves to **Outdated** when its words leave the file, or when the first or last line of its code changes. This is GitHub's own rule for code. A comment you resolve moves to **Resolved**. The number on **Agent** and **Team** counts every comment that is not resolved.
 
 ## Comment on code
+
+Lines and files take comments once the repository has a pull request on GitHub. Until then, the box asks about the whole repository.
 
 Open **Code** and press the **+** beside a line of code, or press **Comment on file**. To comment on several lines, pick them by their numbers first. For the whole pull request, press **Comment on pull request** on **Description**. The same box opens. **Agent** asks the run's agent. **Team** posts on GitHub under your name.
 

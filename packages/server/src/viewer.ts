@@ -440,7 +440,9 @@ const renderArtifact = (page: ReadyRun, path: string, source: string): string =>
     `/runs/${page.run.id}/raw/${posix.dirname(path)}/`,
   );
 
-// Each commented artifact's words by its full path, read again once the file changes.
+const WORDS_REMEMBERED = 100;
+// Each commented artifact's words by its full path, read again once the file changes. The files
+// asked about longest ago go first.
 const wordsRead = new Map<string, Readonly<{ stamp: Stamp; words: ArtifactWords }>>();
 
 const readWords = async (page: ReadyRun, path: string): Promise<ArtifactWords | null> => {
@@ -449,13 +451,18 @@ const readWords = async (page: ReadyRun, path: string): Promise<ArtifactWords | 
   if (abs === null || info === null || !info.isFile()) return null;
   const stamp = { mtimeMs: info.mtimeMs, size: info.size };
   const known = wordsRead.get(abs);
-  if (known !== undefined && sameStamp(known.stamp, stamp)) return known.words;
+  wordsRead.delete(abs);
+  if (known !== undefined && sameStamp(known.stamp, stamp)) {
+    wordsRead.set(abs, known);
+    return known.words;
+  }
   const type = fileType(path);
   // the page takes comments on the words of these two alone
   const source = type === "md" || type === "html" ? await readFile(abs, "utf8") : "";
   const html = type === "md" ? renderArtifact(page, path, source) : source;
   const words = { ...readHtmlWords(html), editedAt: info.mtimeMs };
   wordsRead.set(abs, { stamp, words });
+  for (const old of [...wordsRead.keys()].slice(0, -WORDS_REMEMBERED)) wordsRead.delete(old);
   return words;
 };
 
@@ -573,9 +580,6 @@ type CommentsBody = Readonly<{
   you: string | null;
   people: Readonly<Record<string, string>>;
 }>;
-
-const flatSteps = (steps: readonly Step[]): readonly Step[] =>
-  steps.flatMap((step) => [step, ...flatSteps(step.children)]);
 
 const filesBody = async (
   page: Exclude<ViewedRun, { kind: "missing" }>,

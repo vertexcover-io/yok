@@ -98,6 +98,7 @@ const CHANGES_ARGS = [
   "diff",
   "--no-color",
   "--no-ext-diff",
+  "--no-textconv",
   "--src-prefix=a/",
   "--dst-prefix=b/",
   "-U0",
@@ -182,6 +183,8 @@ export const readHtmlWords = (html: string): Omit<ArtifactWords, "editedAt"> => 
   new HTMLRewriter()
     .on("svg, style, script, pre.mermaid", {
       element: (element) => {
+        // a self-closed <svg/> has no end tag to ask for
+        if (!element.canHaveContent) return;
         depth += 1;
         element.onEndTag(() => {
           depth -= 1;
@@ -206,25 +209,54 @@ const squash = (text: string): string => text.replace(/\s+/g, "");
 // the page quotes an HTML diagram as its labels, joined by this
 const LABEL_BREAK = " · ";
 
-const holdsQuote = (words: ArtifactWords, anchor: QuoteAnchor, askedAt: string): boolean => {
+type Searched = Readonly<{ text: string; all: string; answers: Map<string, boolean> }>;
+
+// The run's stream asks every second, and a document can hold megabytes: each version of a file is
+// squashed once and searched once for each comment. The answers go when its words do.
+const searched = new WeakMap<ArtifactWords, Searched>();
+
+const readSearched = (words: ArtifactWords): Searched => {
+  const known = searched.get(words);
+  if (known !== undefined) return known;
+  const fresh = { text: squash(words.text), all: squash(words.all), answers: new Map() };
+  searched.set(words, fresh);
+  return fresh;
+};
+
+const searchQuote = (
+  words: ArtifactWords,
+  squashed: Searched,
+  anchor: QuoteAnchor,
+  askedAt: string,
+): boolean => {
   const around = {
     quote: squash(anchor.quote),
     before: squash(anchor.before),
     after: squash(anchor.after),
   };
-  const all = squash(words.all);
   const texts = [
     [words.text, anchor],
     [words.all, anchor],
-    [squash(words.text), around],
-    [all, around],
+    [squashed.text, around],
+    [squashed.all, around],
   ] as const;
   if (texts.some(([text, wanted]) => findQuote(text, wanted) !== null)) return true;
   const isDiagram = anchor.before === "" && anchor.after === "";
   const labels = anchor.quote.split(LABEL_BREAK).map(squash);
-  if (isDiagram && labels.every((label) => all.includes(label))) return true;
+  if (isDiagram && labels.every((label) => squashed.all.includes(label))) return true;
   // The server runs no script: a page not edited since still writes the same words.
-  return words.isScripted && (words.editedAt <= Date.parse(askedAt) || all.includes(around.quote));
+  return (
+    words.isScripted &&
+    (words.editedAt <= Date.parse(askedAt) || squashed.all.includes(around.quote))
+  );
+};
+
+const holdsQuote = (words: ArtifactWords, anchor: QuoteAnchor, askedAt: string): boolean => {
+  const squashed = readSearched(words);
+  const key = JSON.stringify([anchor, askedAt]);
+  const answer = squashed.answers.get(key) ?? searchQuote(words, squashed, anchor, askedAt);
+  squashed.answers.set(key, answer);
+  return answer;
 };
 
 export type PlaceDeps = Readonly<{

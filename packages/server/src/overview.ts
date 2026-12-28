@@ -14,7 +14,6 @@ import type {
 import { pullRequestRepo, runDirOf, SkipOutputSchema, StateSchema } from "@yok/sdk";
 import {
   builtInHandlers,
-  findNewestArtifacts,
   findNodeRuns,
   findRunningLeaf,
   isRunLive,
@@ -59,8 +58,9 @@ export type RunSummary = Readonly<{
   blocker: Blocker | null;
   startedAt: string;
   completedAt: string | null;
+  // the address of the first of pullRequests
   pr: string | null;
-  // one per repo, the newest
+  // one per repo, the newest first
   pullRequests: readonly RunPullRequest[];
   // the repositories its workspace holds, by name; none before it has one
   repositories: readonly string[];
@@ -154,14 +154,6 @@ const isHttps = (url: string): boolean => url.startsWith("https://");
 
 // pr-fix runs from before pr-triage listed a pull-request artifact: its output names the PR.
 const TriageOutputSchema = z.object({ pr: z.object({ url: z.string().refine(isHttps) }) });
-
-// https only, since the page links it.
-const findPr = (state: State): string | null =>
-  findNewestArtifacts("pull-request", state.nodeRuns)
-    .flatMap((ref) => ("url" in ref && isHttps(ref.url) ? [ref.url] : []))
-    .at(0) ??
-  TriageOutputSchema.safeParse(state.nodeRuns["pr-triage"]?.output).data?.pr.url ??
-  null;
 
 export const PR_NUMBER = /\/(?:pull|pull-requests)\/(\d+)/;
 
@@ -275,6 +267,7 @@ export const summarizeRun = (
   agentAlive: boolean | null,
   users: UsersById,
 ): RunSummary => {
+  const asked = listAskedPullRequests(run.inputs);
   const base = {
     id: run.id,
     name: run.name,
@@ -295,8 +288,8 @@ export const summarizeRun = (
     blocker: null,
     startedAt: run.createdAt,
     completedAt: null,
-    pr: null,
-    pullRequests: listAskedPullRequests(run.inputs),
+    pr: asked[0]?.url ?? null,
+    pullRequests: asked,
     repositories: [],
     result: null,
     source: run.source === undefined || run.source === "api" ? null : run.source,
@@ -319,6 +312,7 @@ export const summarizeRun = (
       : null;
   const current = stopped ?? leaf?.path ?? null;
   const opened = listPullRequestLinks(state);
+  const pullRequests = opened.length > 0 ? opened : asked;
   const at = stopped === null ? -1 : (paths ?? []).findIndex((path) => isAlong(path, stopped));
   return {
     ...base,
@@ -331,8 +325,8 @@ export const summarizeRun = (
     blocker: status === "blocked" ? (state.blockers.at(-1) ?? null) : null,
     startedAt: state.startedAt,
     completedAt: state.completedAt,
-    pr: findPr(state),
-    pullRequests: opened.length > 0 ? opened : base.pullRequests,
+    pr: pullRequests[0]?.url ?? null,
+    pullRequests,
     repositories: Object.keys(state.workspace.repositories),
     result:
       state.status === "completed"
@@ -411,21 +405,15 @@ export type Step = Readonly<{
   id: string;
   path: string;
   type: string;
-  stage: string | null;
   status: NodeRun["status"] | "pending";
   startedAt: string | null;
   completedAt: string | null;
   iteration: number | null;
   // how many rounds a loop may run; null for anything but a loop
   maxRounds: number | null;
-  agent: string | null;
-  tier: string | null;
-  model: string | null;
-  artifacts: readonly string[];
   reason: string | null;
   // what the step said came of it, in one sentence
   summary: string | null;
-  output: string | null;
   // a loop's finished rounds, oldest first; its current round is its children
   rounds: readonly StepRound[];
   children: readonly Step[];
@@ -433,8 +421,6 @@ export type Step = Readonly<{
 
 export type StepRound = Readonly<{
   number: number;
-  // one sentence from the round's last step, when it gave one
-  result: string | null;
   steps: readonly Step[];
 }>;
 
@@ -486,8 +472,6 @@ export const foldRounds = (events: readonly Event[], state: State): RoundsByLoop
   return rounds;
 };
 
-const OUTPUT_LIMIT = 4000;
-
 export const skipReason = (output: unknown): string | null => {
   const skip = SkipOutputSchema.safeParse(output);
   if (!skip.success) return null;
@@ -507,17 +491,9 @@ const reasonOf = (run: NodeRun | undefined): string | null => {
   return error.success ? error.data.message : null;
 };
 
-// A step's output can be a whole PR body; the cut keeps the page light.
-const outputOf = (run: NodeRun | undefined): string | null => {
-  if (run?.status !== "completed" || run.output === undefined) return null;
-  const text = typeof run.output === "string" ? run.output : JSON.stringify(run.output, null, 2);
-  return text.length > OUTPUT_LIMIT ? `${text.slice(0, OUTPUT_LIMIT)}…` : text;
-};
-
 type StepNode = Readonly<{
   id: string;
   type: string;
-  stage: string | null;
   maxRounds: number | null;
 }>;
 type StepInside = Readonly<{ rounds: readonly StepRound[]; children: readonly Step[] }>;
@@ -534,22 +510,11 @@ const toStep = (
   startedAt: run?.startedAt ?? null,
   completedAt: run?.completedAt ?? null,
   iteration: run?.iteration ?? null,
-  agent: run?.agentState?.agent ?? null,
-  tier: run?.agentState?.tier ?? null,
-  model: run?.agentState?.model ?? null,
-  artifacts:
-    run?.artifacts.flatMap((artifact) => ("path" in artifact ? [artifact.path] : [])) ?? [],
   reason: reasonOf(run),
   summary: run?.summary ?? null,
-  output: outputOf(run),
   rounds,
   children,
 });
-
-const findResult = (nodes: NodeRuns): string | null =>
-  Object.values(nodes)
-    .toSorted((a, b) => (a.completedAt ?? "").localeCompare(b.completedAt ?? ""))
-    .at(-1)?.summary ?? null;
 
 const listRounds = (
   nodes: readonly WorkflowNode[] | null,
@@ -558,7 +523,6 @@ const listRounds = (
 ): readonly StepRound[] =>
   (rounds.get(path.join(".")) ?? []).map((round) => ({
     number: round.number,
-    result: findResult(round.nodes),
     steps: listSteps(nodes, round.nodes, path, round.inner).filter(
       (step) => step.status !== "pending",
     ),
@@ -601,7 +565,7 @@ const stepsFromRuns = (
     if (isOnlyOrder(run.nodeType)) {
       return tellOnSteps(stepsFromRuns(run.nodes ?? {}, path, rounds), run);
     }
-    const node = { id, type: run.nodeType, stage: null, maxRounds: null };
+    const node = { id, type: run.nodeType, maxRounds: null };
     return toStep(node, path, run, {
       rounds: listRounds(null, path, rounds),
       children: stepsFromRuns(run.nodes ?? {}, path, rounds),
@@ -624,9 +588,8 @@ export const listSteps = (
       return tellOnSteps(listSteps(node.nodes, run?.nodes ?? {}, path, rounds), run);
     }
     const inside = caseNodes(node, run);
-    const stage = node.type === "agent" ? (node.stage ?? null) : null;
     const maxRounds = node.type === "loop" ? node.maxIterations : null;
-    return toStep({ id: node.id, type: node.type, stage, maxRounds }, path, run, {
+    return toStep({ id: node.id, type: node.type, maxRounds }, path, run, {
       rounds: listRounds(inside, path, rounds),
       children: listSteps(inside, run?.nodes ?? {}, path, rounds),
     });

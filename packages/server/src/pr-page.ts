@@ -1472,7 +1472,22 @@ const drawChanges = (
 
 // ---- which repository shows
 
-export const showRepo = async (repo: string, queued = false): Promise<void> => {
+let loading: Promise<void> = Promise.resolve();
+
+// Resolves once nothing newer is being drawn: a load that a newer one overtook ends with the tab
+// still empty.
+export const newestLoad = async (): Promise<void> => {
+  const last = loading;
+  await last.catch(() => undefined);
+  if (last !== loading) await newestLoad();
+};
+
+export const showRepo = (repo: string, queued = false): Promise<void> => {
+  loading = drawRepo(repo, queued);
+  return loading;
+};
+
+const drawRepo = async (repo: string, queued: boolean): Promise<void> => {
   const card = cards.find((item) => item.repo === repo);
   if (mounted === null || card === undefined) return;
   picked = repo;
@@ -1534,11 +1549,8 @@ const tryReadChanges = (runId: string, isAnew = false): Promise<void> =>
 type Listed = Readonly<{ entries: readonly PullRequestEntry[]; isGitHub: boolean }>;
 
 // A run on another host has links for pull requests.
-const listPullRequests = async (runId: string): Promise<Listed | Readonly<{ error: string }>> => {
-  const res = await fetchSignedIn(`/runs/${encodeURIComponent(runId)}/pull-requests`).catch(
-    () => null,
-  );
-  if (res === null) return { error: "the yok server did not answer" };
+const readPullRequests = async (runId: string): Promise<Listed | Readonly<{ error: string }>> => {
+  const res = await fetchSignedIn(`/runs/${encodeURIComponent(runId)}/pull-requests`);
   if (!res.ok) {
     const refusal = await res.text();
     if (refusal === GITHUB_ONLY) return { entries: [], isGitHub: false };
@@ -1547,6 +1559,9 @@ const listPullRequests = async (runId: string): Promise<Listed | Readonly<{ erro
   const { pullRequests } = (await res.json()) as { pullRequests: readonly PullRequestEntry[] };
   return { entries: pullRequests, isGitHub: true };
 };
+
+const listPullRequests = (runId: string): ReturnType<typeof readPullRequests> =>
+  readPullRequests(runId).catch(() => ({ error: "the yok server did not answer" }));
 
 let listed: Listed = { entries: [], isGitHub: true };
 
@@ -1559,7 +1574,12 @@ const readOtherCards = (runId: string, known: ReadonlySet<string>): void => {
 
 // Reads the run's pull requests and worktrees again and draws the picked one into the mounted root.
 // IS_ANEW has the server ask git, not hand back its latest reading.
-export const refreshPullRequestTab = async (isAnew = false): Promise<void> => {
+export const refreshPullRequestTab = (isAnew = false): Promise<void> => {
+  loading = readTab(isAnew);
+  return loading;
+};
+
+const readTab = async (isAnew: boolean): Promise<void> => {
   if (mounted === null) return;
   const { root, runId, title, tools, cardList, detail } = mounted;
   const load = ++loads;
