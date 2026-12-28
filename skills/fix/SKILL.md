@@ -104,7 +104,7 @@ reviewers are sub-agents started from here, since a sub-agent cannot start one.
   met in a flow has its cause in logic more often than not; find the function that decides it, and move it
   where a test can call it when it sits in a screen.
 - **The running app is opened in two places only.** Step 3's review pass starts the environment's devices
-  to shoot the fixed screens. Step 4 runs e2e flows: the ones that touch what changed when qa follows, all of them when it does not. Everywhere
+  to shoot the fixed screens. Step 4 runs e2e flows: the ones that touch what changed when qa follows, on every device after a layout or keyboard fix, and all of them when it does not. Everywhere
   else an item is proved by its unit and integration tests.
 - **An e2e test that is itself wrong** (a locator, a wait, a step that changed) is corrected in its page object
   or flow, and compiled. The item is `closed` with the note that qa runs it.
@@ -145,15 +145,18 @@ and, in `devices.mustHoldOn`, every device its `hint` must hold on.
   what the fix broke, and settles each look item as `closed` or `left`.
 - **Any other fix to how a screen looks is `closed` on the code**, with its commit: an item about a look
   that names no bug of the design check, since no frame draws its screen, and every such item outside a run.
-  Step 5's reply names each one as not looked at.
+  Step 5's reply names each one as not looked at, unless the item's own flow passed on every device in step 4.
 
 ## 4. Check the whole change
 
 Until every item is closed or left, run only each item's own tests, as step 2 says. Then run the full unit
 and integration tests, typecheck and lint, once.
 
-- **When `source` is `qa`**, run beside them the e2e flows that walk a screen or a file this round changed, on the
-  environment's first device, so qa is not handed a flow a fix broke. qa runs the flows on every device.
+- **When `source` is `qa`**, run beside them the e2e flows that walk a screen or a file this round changed, so qa is not
+  handed a flow a fix broke. **Run a flow on every device the environment lists** when the round changed how its
+  screen is laid out, scrolls or moves for the keyboard, and with it each item's own flow: such a fix that
+  holds on one size often fails on the smallest. Any other flow runs on the first device. Use the runner's own filter for
+  those flows, all devices at once where the environment has an `e2eBuild` step.
 - **When qa runs later in this run and did not send the items** (`.yok/RUN/workflow.yaml` has a `stage: qa` node),
   no e2e test runs here: qa runs them all in its first round. Where `testAll` also runs e2e tests, run the unit and integration
   test files instead.

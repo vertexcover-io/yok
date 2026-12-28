@@ -20,6 +20,10 @@ answer a few checks about the same pictures, in a second file.
    | `cannot_tell` | The pictures do not show it: an element it names is off the screen or covered, or the build on that device is in another state than the design. |
 
    When unsure between `holds` and another answer, pick the other answer.
+
+   **A nearby shade never fails a check.** Where all that is left is a colour a person tells apart only when told where to
+   look, such as #121212 against #0F0F0F, answer `holds` and name both colours in `saw`. A shade seen at a glance, a shape
+   or name that shows through, or anything out of place still fails it, whatever its size.
 3. **Say what you saw** on that device, in words a person could check against the picture: what the build
    shows where the relation applies.
 

@@ -11,6 +11,7 @@ import {
   judgeSavedRound,
   readSavedRound,
   saveRound,
+  shareReview,
 } from "./round.ts";
 
 const PHONE = "iPhone 17 Pro";
@@ -350,5 +351,32 @@ describe("adopt-review", () => {
     );
 
     expect((await adoptFixReview(fixDir, designDir)).adopted[0]?.rejected).toEqual(["d4"]);
+  });
+});
+
+describe("share-review", () => {
+  const review = {
+    devices: [{ device: PHONE, sameState: true }],
+    differences: [{ id: "d1", severity: "polish", devices: [PHONE] }],
+  };
+
+  test("the other frames get each answer the reviewer wrote, saying whose it is", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-share-"));
+    writeFileSync(join(dir, "a.review.json"), JSON.stringify(review));
+    writeFileSync(join(dir, "a.verdicts.json"), JSON.stringify({ checks: [] }));
+
+    const shared = await shareReview(dir, "design/a.png", ["design/b.png", "design/c.png"]);
+
+    expect(shared.ok && shared.value).toHaveLength(4);
+    const read = (name: string): unknown => JSON.parse(readFileSync(join(dir, name), "utf8"));
+    expect(read("c.review.json")).toEqual({ sharedFrom: "design/a.png", ...review });
+    expect(read("b.verdicts.json")).toEqual({ sharedFrom: "design/a.png", checks: [] });
+    expect(existsSync(join(dir, "b.second.json"))).toBe(false);
+  });
+
+  test("with no review to share, nothing is written", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qa-share-"));
+    expect((await shareReview(dir, "design/a.png", ["design/b.png"])).ok).toBe(false);
+    expect(existsSync(join(dir, "b.review.json"))).toBe(false);
   });
 });

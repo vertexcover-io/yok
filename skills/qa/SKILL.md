@@ -62,7 +62,7 @@ references:
     description: The script that puts a design frame beside the screen as built, at one scale, whole and in bands.
   frame-shots:
     path: scripts/frame-shots.ts
-    description: The script that runs the e2e sections that shoot the design frames wanted, on every device or the ones named, pairs each screenshot with its frame, and names the frames left and the devices a test failed on. With --flows it runs the whole e2e suite on every device instead.
+    description: The script that runs the e2e sections that shoot the design frames wanted, on every device or the ones named, pairs each screenshot with its frame, and names the frames left and the devices a test failed on. With --with-flows the long flows run in the same test run; with --flows it runs the whole e2e suite and shoots nothing.
   motion-check:
     path: references/motion-check.md
     description: How each device walk video's screen changes are found with ffmpeg scene detection, cut into contact sheets, graded pass or fail by a fresh reviewer, and written onto the recording.
@@ -331,32 +331,36 @@ says.
 - both questions above are answered;
 - every scenario's fixtures are seeded and its session authenticated.
 
-## Step 1b — Explore, Then Shoot the Screens in Sections
+## Step 1b — Shoot the Screens and Run the Flows, Then Explore
 
 Read the `tdd` skill's `page-objects` reference, then the project's e2e folder: its pages, flows, sections and tests are
 what you drive with for the rest of the round. **While anything still changes, run small pieces**: one exploring
-file, one section, on one device. The long flows wait for Step 5.
+file, one section, on one device. The long flows run whole once a check, in the run of item 4.
 
 **This step needs what the project already has, and adds no framework:**
 
 - **No e2e framework for this surface**: skip this step. Write the risks of *Explore* items 1 to 3 into
   `explore.md` and drive the ones you took by hand in Step 2, as *Driving by hand* says. The frames are
   reached by Step 2b's capture runners.
-- **A framework, but no `e2eShots` step in the environment**: do items 1, 2 and 6, and write no section. The
-  frames are reached by Step 2b's capture runners.
+- **A framework, but no `e2eShots` step in the environment**: do items 1, 5 and 6, and write no section. The
+  frames are reached by Step 2b's capture runners, and the flows run in Step 5.
 
 1. **On a later round, start with `later-rounds` items 1 and 2**: they say which screens are shot here. Each runs on
    every device: a fix judged on one device is tuned to it, and breaks another unseen.
-2. **Explore**, as *Explore* below says.
-3. **Give every built design frame a section.** A section is a short test that opens one screen the quickest way the app
+2. **Give every built design frame a section.** A section is a short test that opens one screen the quickest way the app
    allows, goes through that screen's states and saves each with `capture`. Write one for the frames none saves. A long
    flow saves no frame.
-4. **Try each section you wrote or changed on the first device, alone**: `frame-shots` with its frames as `--frame` and
+3. **Try each section you wrote or changed on the first device, alone**: `frame-shots` with its frames as `--frame` and
    that device as `--device`. Look at every shot: it stands in the state its frame draws, with the same thing selected,
    typed or open. Correct the section and shoot only its frames again, twice at most.
-5. **Shoot every section on every device**, on a later round only the ones item 1 names until the closing check: `frame-shots` once, as *Shots from the sections* in `visual-verification`
+4. **Shoot every section and run every flow on every device, in one test run**, in round 1 and in the closing check:
+   `frame-shots --with-flows`, once, in the background, each device's screen recorded as Step 5 says. Start it as soon as
+   every frame has a test that saves it, and read the code, list the risks and write the `Explore` file while it
+   runs: the devices are its own until it ends. On a later round before the closing check, shoot only the
+   sections item 1 names, without the flows. Read what it prints as *Shots from the sections* in `visual-verification`
    says. A frame left or in the wrong state sends only its section again, on that device. A failure in the app is a bug.
    Commit the sections as `test:`.
+5. **Explore**, as *Explore* below says, while Step 2b's reviewers read the shots.
 6. **Prove what needs the real server** (*Scope*) with one short test that goes straight to the call, on the first device.
 
 ### Explore
@@ -619,7 +623,9 @@ not, for *The Return*. Every scenario this step added is written up and appended
   closing check runs it whole again.
 - **A whole run is every flow on every device, every recording on**, as the
   `writing-the-report` reference's *An automated test's recording* says. Where the environment has an `e2eShots` step
-  that is `frame-shots --name qa-ROUND-flows --flows`; else it is the package's `e2e` command.
+  Step 1b's one run already made it: read its logs and recordings here. For a device missing from its `flowsRan`, run
+  `frame-shots --name qa-ROUND-flows --flows --device NAME`. With no such step, it is the package's `e2e` command.
+- **A flow written or changed since that run**, such as a bug's own, runs here alone, on every device, recorded.
 - **Compare the failures with the run's `baseline.json`**, which holds the same tests from before the change. A test
   that failed there too is a note in `extra[]`, not this change's. With no baseline, every failure counts.
 - **Read the log of each other failed test.** The app's fault is a bug, its `trigger` the steps the test ran. The test's own

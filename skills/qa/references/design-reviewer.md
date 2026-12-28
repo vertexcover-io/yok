@@ -71,6 +71,10 @@ is polish; where it does, that rule replaces the two rows below. Otherwise:
 
 **A difference with an id in `breaks` is a `defect`**, whatever the rows say, a tablet's column included.
 
+**A shade that has to be measured is `polish`**, under the project's own rule too: two near-equal colours, such as #121212
+against #0F0F0F, that a person tells apart only when told where to look. A surface that stands out from its
+background at a glance, where the design's blends in, is a `defect`.
+
 A fault that is a defect on any one device is a `defect`, listing only the devices it shows on. When unsure
 between `polish` and `defect`, pick `defect`. When unsure between `not-app` and anything else, it is not
 `not-app`.

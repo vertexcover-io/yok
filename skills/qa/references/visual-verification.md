@@ -127,7 +127,11 @@ device's output is in `artifacts/frame-shots/NAME/DEVICE/flows.log`. It writes e
   before it, the device's `width.txt` is missing, the pair could not be made, or two frames share a file name. Write or correct the section and run it alone. A frame its section still cannot reach after two
   corrections is *not reached*: `tried` is the section and its last step, `stopped` the runner's error. Nobody drives
   there by hand.
-- `failed`: each device a section failed on, with the end of its log. A failure in the app is a bug.
+- `failed`: each device a test failed on, with the end of its log. A failure in the app is a bug.
+- `same`: groups of frames that show one picture: one screen, drawn alike and built alike on every device. Designers repeat
+  a screen at the start of each flow. *Review runners* gives a group one reviewer.
+- `flowsRan`, with `--with-flows`: the devices the long flows ran on beside the sections, in the same test run. A device
+  missing here has a project whose flows sit out while frames are shot: run them there with `--flows`.
 - `status` `SKIPPED`: the environment has no `e2eShots` step, or the plan builds no frame. With frames, every row
   goes to the capture runners.
 
@@ -207,6 +211,16 @@ Sonnet model, or the agent's fast tier where it cannot name a model. Each one's 
    screen's entry in `## Screen Decisions` without its `Source` column, under `What the project decided for this
    screen:`. Its `Regions:` line gives the names the reviewer uses. Leave out what the project does not have;
 6. the absolute path to write its answer at: `verification/design/FRAME.review.json`.
+
+**A group in `same` gets one reviewer**, for its first frame. The script puts frames in a group only when the design and
+the build match on every device, so nobody judges by eye that two frames are alike. Give its answer to the others once it
+is written; each keeps its own shot, its own review file and its own entries in `design-check.json`:
+
+```bash
+yok orchestrate skill run qa.round share-review design/FIRST design/OTHER...
+```
+
+A frame shot again alone leaves its group and gets a reviewer of its own.
 
 **Give it nothing else**: not the scenario, the rest of the plan, who decided what, the ticket, what you expect it to find, what you already
 know differs, or which device is the main one. A reviewer told what to expect finds that. A frame no device

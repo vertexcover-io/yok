@@ -74,9 +74,9 @@ own filter for those tests, once per device. Read each failure as SKILL.md's Ste
 **It runs when this round has no bug left after 1 to 4, and always on the last round.** With a bug left and rounds
 to come, return the bugs now.
 
-1. **Shoot every frame on every device**: `frame-shots` with no `--frame`. A fix to shared code can break a screen
-   nobody thought it touched, and this is what sees it. Review each frame whose screenshot changed, as 2 says.
-2. **Run every flow on every device**, as SKILL.md's Step 5 says.
+1. **Shoot every frame and run every flow on every device, in one test run**: `frame-shots --with-flows` with no
+   `--frame`, recorded. A fix to shared code can break a screen nobody thought it touched, and this is what sees it.
+2. **Review each frame whose screenshot changed**, as 2 above says, and read the flows' results as SKILL.md's Step 5 says.
 3. **Start triage again** over the whole set.
 
 A clean closing check ends the loop. What it finds is a bug for the next round, or, on the last one, for the

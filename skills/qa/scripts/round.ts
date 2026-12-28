@@ -98,6 +98,31 @@ export const dropBugInFile = async ({
     : { ok: true, value: drop };
 };
 
+// Gives the frames that show the same picture as FRAME its reviewer's answers, each file saying whose
+// they are. DIR holds the answers: the design check's folder, or a review pass's.
+export const shareReview = async (
+  dir: string,
+  frame: string,
+  others: readonly string[],
+): Promise<Result<readonly string[]>> => {
+  const nameOf = (path: string): string => basename(path, extname(path));
+  const from = nameOf(frame);
+  if (!ReviewSchema.safeParse(await readJson(join(dir, `${from}.review.json`))).success)
+    return { ok: false, error: `${dir} has no review of ${frame} to share` };
+  const written: string[] = [];
+  for (const kind of ["review", "checks", "verdicts", "second"]) {
+    const answer = JsonObjectSchema.safeParse(await readJson(join(dir, `${from}.${kind}.json`)));
+    if (!answer.success) continue;
+    for (const other of others) {
+      const file = join(dir, `${nameOf(other)}.${kind}.json`);
+      const shared = { sharedFrom: frame, ...answer.data };
+      await writeFile(file, `${JSON.stringify(shared, null, 2)}\n`);
+      written.push(file);
+    }
+  }
+  return { ok: true, value: written };
+};
+
 type Adopted = Readonly<{
   // rejected: the ids of the review's defects that a second reviewer looked for and did not see
   adopted: readonly Readonly<{
@@ -320,6 +345,9 @@ const USAGE = `usage: round COMMAND [--run NAME | --run-id ID]
       Take the fix stage's last review of each frame in round N as this round's own, and print the
       frames adopted and the ones this round still owes a look. Keeps the last design check as
       qa/design-check-ROUND.json first.
+  share-review FRAME OTHER... [--dir DIR]
+      Copy the answers of FRAME's reviewer to the frames that show the same picture, marked with
+      sharedFrom. DIR is the run's artifacts/verification/design unless --dir names another.
   drop-bug ID --reason TEXT [--file FILE]
       Withdraw the bug ID: take it out of bugs and off every frame entry, and record it under
       dropped with the reason. The file is written only when it is valid before and after.
@@ -348,6 +376,7 @@ export const main = async (argv: readonly string[]): Promise<number> => {
     options: {
       file: { type: "string" },
       reason: { type: "string" },
+      dir: { type: "string" },
       round: { type: "string" },
       summary: { type: "string" },
       artifact: { type: "string", multiple: true },
@@ -355,7 +384,7 @@ export const main = async (argv: readonly string[]): Promise<number> => {
       "run-id": { type: "string" },
     },
   });
-  const [command, id] = positionals;
+  const [command, id, ...others] = positionals;
   const picked = await pickRun({ name: flags.run, id: flags["run-id"], cwd: process.cwd() });
   if (!picked.ok) return fail(picked.error);
   const run: RunRef | undefined = picked.value;
@@ -374,6 +403,16 @@ export const main = async (argv: readonly string[]): Promise<number> => {
     const dropped = await dropBugInFile({ file, id, reason: flags.reason, checkouts });
     print(dropped.ok ? { ok: true, dropped: dropped.value } : { ok: false, faults: dropped.error });
     return dropped.ok ? 0 : 1;
+  }
+
+  if (command === "share-review") {
+    const dir =
+      flags.dir ?? (runDir === undefined ? undefined : dirname(join(runDir, DESIGN_CHECK)));
+    if (dir === undefined || id === undefined || others.length === 0) return fail(USAGE);
+    const shared = await shareReview(dir, id, others);
+    if (!shared.ok) return fail(shared.error);
+    print({ ok: true, written: shared.value });
+    return 0;
   }
 
   if (command === "adopt-review") {

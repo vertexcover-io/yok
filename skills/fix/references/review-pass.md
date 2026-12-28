@@ -90,7 +90,17 @@ Read what it printed as *Shots from the sections* in `qa.visual-verification` sa
 
 ## 4. Start one blind reviewer per frame
 
-For each frame shot on at least one device:
+**Frames that show one picture share a reviewer.** Each group in `same` of `shots-1.json` is one screen drawn and built alike
+on every device. Review its first frame only, with every check and every accepted difference of the whole group in its
+checks file. Once its answers are written, give them to the others, and again after a second reviewer's answer:
+
+```bash
+yok orchestrate skill run qa.round share-review design/FIRST design/OTHER... --dir SCREENS
+```
+
+A frame shot again alone, after a section was corrected, leaves its group and gets its own reviewer.
+
+For each other frame shot on at least one device, and the first of each group:
 
 1. **Write `SCREENS/FRAME.checks.json`**:
 
@@ -144,7 +154,7 @@ are, however each reviewer worded them. One that now shows on a device it did no
 new is printed:
 
 - **`toConfirm`**: one reader sees what another leaves out, so one list proves nothing new. Start a second fresh reviewer for
-  each of these frames, with the first one's prompt, its answer's path `SCREENS/FRAME.second.json` and without the
+  each of these frames, one for a group that shared its reviewer, with the first one's prompt, its answer's path `SCREENS/FRAME.second.json` and without the
   checks line, then run the command again.
 - **`confirmed`**: both reviewers list it. Unless `accepted` names it, a commit of this round caused it: go to step 6.
 - **`rejected`**: the second reviewer did not see it. Nothing is done about it, and qa raises no bug for it.
