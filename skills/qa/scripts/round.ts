@@ -1,5 +1,5 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { copyFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import { parseArgs } from "node:util";
 import {
   JsonObjectSchema,
@@ -12,7 +12,14 @@ import {
   spawn,
 } from "@yok/sdk";
 import * as z from "zod";
-import { DesignCheckSchema, findDesignCheckFaults, listCheckouts, parseJson } from "./qa.ts";
+import {
+  DesignCheckSchema,
+  findCitationFaults,
+  findDesignCheckFaults,
+  listCheckouts,
+  parseJson,
+  ReviewSchema,
+} from "./qa.ts";
 
 type DesignCheck = z.infer<typeof DesignCheckSchema>;
 
@@ -26,7 +33,13 @@ const readJson = async (file: string): Promise<unknown> =>
 export const checkDesignFile = async (
   file: string,
   checkouts: readonly string[],
-): Promise<readonly string[]> => findDesignCheckFaults(await readJson(file), checkouts);
+): Promise<readonly string[]> => {
+  const raw = await readJson(file);
+  return [
+    ...(await findDesignCheckFaults(raw, checkouts)),
+    ...(await findCitationFaults(raw, dirname(file), checkouts)),
+  ];
+};
 
 // The design check with one bug withdrawn: it leaves bugs and every frame entry that names it, and
 // joins dropped with the reason and the covers it had, so its differences stay answered for.
@@ -83,6 +96,132 @@ export const dropBugInFile = async ({
   return drop === undefined
     ? { ok: false, error: [`${id} was not dropped`] }
     : { ok: true, value: drop };
+};
+
+type Adopted = Readonly<{
+  // rejected: the ids of the review's defects that a second reviewer looked for and did not see
+  adopted: readonly Readonly<{
+    frame: string;
+    pass: string;
+    devices: readonly string[];
+    rejected: readonly string[];
+  }>[];
+  // the failed frames the fix stage's review does not settle, which this round shoots itself
+  owed: readonly Readonly<{ frame: string; why: string }>[];
+}>;
+
+const ShotsRunSchema = z.looseObject({
+  left: z.array(z.looseObject({ frame: z.string() })).default([]),
+});
+const NewDifferencesSchema = z.looseObject({
+  rejected: z.array(
+    z.looseObject({ frame: z.string(), differences: z.array(z.looseObject({ id: z.string() })) }),
+  ),
+});
+
+// The frames a pass tried and could not shoot on some device, by every run of the script in it.
+const readLeftFrames = async (passDir: string): Promise<ReadonlySet<string>> => {
+  const files = (await readdir(passDir)).filter((name) => /^shots-\d+\.json$/.test(name));
+  const runs = await Promise.all(files.map((name) => readJson(join(passDir, name))));
+  return new Set(
+    runs.flatMap((run) => (ShotsRunSchema.safeParse(run).data?.left ?? []).map((l) => l.frame)),
+  );
+};
+
+const CaptureSchema = z.looseObject({ frame: NonEmptyStringSchema, device: NonEmptyStringSchema });
+
+// Takes the fix stage's last review of each frame as the round's own: its shots, pairs, capture
+// records and review are copied over the design check's. A review counts only when it saw the frame
+// in its state on every device the last design check has it on.
+export const adoptFixReview = async (fixDir: string, designDir: string): Promise<Adopted> => {
+  const check = DesignCheckSchema.safeParse(await readJson(join(designDir, "design-check.json")));
+  const entries = check.data?.frames ?? [];
+  const passes = (await readdir(fixDir).catch(() => []))
+    .filter((name) => /^pass-\d+$/.test(name))
+    .toSorted((a, b) => Number(b.slice(5)) - Number(a.slice(5)));
+  const adopted: Adopted["adopted"][number][] = [];
+  const stale =
+    z.array(z.string()).safeParse(await readJson(join(fixDir, "stale.json"))).data ?? [];
+  const refused = new Map<string, string>(
+    stale.map(
+      (frame) => [frame, "its code changed after the fix stage last looked at it"] as const,
+    ),
+  );
+  for (const frame of new Set(entries.map((entry) => entry.frame))) {
+    if (refused.has(frame)) continue;
+    const name = basename(frame, extname(frame));
+    for (const pass of passes) {
+      const passDir = join(fixDir, pass);
+      const folders = (await readdir(passDir, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name);
+      const captures = (
+        await Promise.all(
+          folders.map(async (folder) => {
+            const raw = await readJson(join(passDir, folder, `${name}.capture.json`));
+            const capture = CaptureSchema.safeParse(raw).data;
+            return capture?.frame === frame ? [{ folder, capture }] : [];
+          }),
+        )
+      ).flat();
+      if (captures.length === 0) {
+        if (!(await readLeftFrames(passDir)).has(frame)) continue;
+        refused.set(frame, `${pass} could not shoot it`);
+        break;
+      }
+      const review = ReviewSchema.safeParse(await readJson(join(passDir, `${name}.review.json`)));
+      const seen = (review.data?.devices ?? [])
+        .filter(
+          ({ device, sameState }) =>
+            sameState && captures.some(({ capture }) => capture.device === device),
+        )
+        .map(({ device }) => device);
+      const unseen = entries
+        .filter((entry) => entry.frame === frame && !seen.includes(entry.device))
+        .map(({ device }) => device);
+      if (unseen.length > 0) {
+        refused.set(frame, `${pass} has no review of it in its state on ${unseen.join(", ")}`);
+        break;
+      }
+      for (const { folder, capture } of captures) {
+        const to = join(designDir, folder);
+        await mkdir(to, { recursive: true });
+        await copyFile(join(passDir, folder, `${name}.png`), join(to, `${name}.png`));
+        await cp(join(passDir, folder, name), join(to, name), { recursive: true });
+        const moved = {
+          ...capture,
+          build: `design/${folder}/${name}.png`,
+          pair: `design/${folder}/${name}/pair.png`,
+        };
+        await writeFile(join(to, `${name}.capture.json`), `${JSON.stringify(moved, null, 2)}\n`);
+      }
+      await copyFile(join(passDir, `${name}.review.json`), join(designDir, `${name}.review.json`));
+      const news = NewDifferencesSchema.safeParse(
+        await readJson(join(passDir, "new-differences.json")),
+      );
+      const rejected = (news.data?.rejected ?? [])
+        .filter((entry) => entry.frame === name)
+        .flatMap(({ differences }) => differences.map(({ id }) => id));
+      adopted.push({ frame, pass, devices: seen, rejected });
+      break;
+    }
+  }
+  const settled = new Set(adopted.map(({ frame }) => frame));
+  const covered = new Set((check.data?.bugs ?? []).flatMap(({ frames }) => frames));
+  const failed = new Set(
+    entries
+      .filter(
+        ({ frame, status, bugs = [] }) =>
+          status === "not reached" || bugs.length > 0 || covered.has(frame),
+      )
+      .map(({ frame }) => frame),
+  );
+  return {
+    adopted,
+    owed: [...new Set([...failed, ...refused.keys()])]
+      .filter((frame) => !settled.has(frame))
+      .map((frame) => ({ frame, why: refused.get(frame) ?? "the fix stage did not shoot it" })),
+  };
 };
 
 // Everything a round's hand-off needs, saved before its first done so a failed hand-off loses
@@ -174,8 +313,13 @@ const readHeads = async (checkouts: readonly string[]): Promise<Record<string, s
 const USAGE = `usage: round COMMAND [--run NAME | --run-id ID]
 
   check-design [--file FILE]
-      Print every fault in design-check.json: each departure from its shape, and each bug whose
-      file is a folder. Exits 1 when there is one.
+      Print every fault in design-check.json: each departure from its shape, each bug whose file is
+      a folder or that cites no rule, decision or frame, and each needsRule item nobody confirmed.
+      Exits 1 when there is one.
+  adopt-review --round N
+      Take the fix stage's last review of each frame in round N as this round's own, and print the
+      frames adopted and the ones this round still owes a look. Keeps the last design check as
+      qa/design-check-ROUND.json first.
   drop-bug ID --reason TEXT [--file FILE]
       Withdraw the bug ID: take it out of bugs and off every frame entry, and record it under
       dropped with the reason. The file is written only when it is valid before and after.
@@ -230,6 +374,22 @@ export const main = async (argv: readonly string[]): Promise<number> => {
     const dropped = await dropBugInFile({ file, id, reason: flags.reason, checkouts });
     print(dropped.ok ? { ok: true, dropped: dropped.value } : { ok: false, faults: dropped.error });
     return dropped.ok ? 0 : 1;
+  }
+
+  if (command === "adopt-review") {
+    const number = readRound(flags.round);
+    if (runDir === undefined || number === undefined) return fail(USAGE);
+    const artifacts = join(runDir, "artifacts");
+    const designDir = join(artifacts, "verification", "design");
+    // triage writes over the design check, and a bug closed now may have to be reopened as it was
+    const last = DesignCheckSchema.safeParse(await readJson(join(designDir, "design-check.json")));
+    if (last.success) {
+      await mkdir(join(runDir, "qa"), { recursive: true });
+      const kept = join(runDir, "qa", `design-check-${last.data.round}.json`);
+      await copyFile(join(designDir, "design-check.json"), kept);
+    }
+    print(await adoptFixReview(join(artifacts, "fixes", `qa-${number}`), designDir));
+    return 0;
   }
 
   if (command !== "save" && command !== "saved") return fail(USAGE);

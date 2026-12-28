@@ -8,6 +8,7 @@ import {
   checkDesignCoverage,
   checkReportShape,
   DesignCheckSchema,
+  findCitationFaults,
   planFrames,
   QaOutputSchema,
   ReviewSchema,
@@ -235,6 +236,7 @@ const designBug = {
   frames: ["design/a.png"],
   covers: [{ frame: "design/a.png", device: PHONE, differences: ["d1"] }],
   devices: { seenOn: [PHONE], mustHoldOn: [PHONE] },
+  cites: ["design/a.png"],
 };
 const droppedBug = {
   id: "D1",
@@ -313,7 +315,7 @@ describe("DesignCheckSchema and ReviewSchema", () => {
     expect(DesignCheckSchema.parse(older).dropped).toEqual([]);
     expect(DesignCheckSchema.parse(withDrop).dropped).toEqual([droppedBug]);
     expect(DesignCheckSchema.safeParse(noReason).success).toBe(false);
-    expect(DesignCheckSchema.safeParse(noCovers).success).toBe(false);
+    expect(DesignCheckSchema.safeParse(noCovers).success).toBe(true);
   });
 
   test("a bug that is also listed as dropped is rejected: it is one or the other", () => {
@@ -375,7 +377,7 @@ describe("DesignCheckSchema and ReviewSchema", () => {
     expect(DesignCheckSchema.safeParse(noDevice).success).toBe(false);
   });
 
-  test("a bug or an approval that answers for no review difference is rejected", () => {
+  test("an approval that answers for no review difference is rejected, and a bug is not: a failed check can keep one open with none", () => {
     const bugCoversNothing = designCheck([reviewed("design/a.png")], {
       bugs: [{ ...designBug, covers: [] }],
     });
@@ -383,7 +385,7 @@ describe("DesignCheckSchema and ReviewSchema", () => {
       approved: [{ text: "no badge", approvedBy: "ticket: drop the badge", covers: [] }],
     });
 
-    expect(DesignCheckSchema.safeParse(bugCoversNothing).success).toBe(false);
+    expect(DesignCheckSchema.safeParse(bugCoversNothing).success).toBe(true);
     expect(DesignCheckSchema.safeParse(approvalCoversNothing).success).toBe(false);
   });
 
@@ -1543,5 +1545,93 @@ describe("checkReportShape", () => {
     const result = await checkShape([{ n: "07", verdict: "FAILURE" }], { status: "FAIL" });
 
     expect(result).toEqual({ pass: true, findings: [] });
+  });
+});
+
+describe("findCitationFaults", () => {
+  const question = {
+    id: "Q1",
+    screen: "Home",
+    region: "header",
+    question: "Should the header grow on a tablet?",
+    saw: "it keeps its height",
+    checked: ["R1", "S1"],
+    covers: [{ frame: "design/a.png", device: PHONE, differences: ["d1"] }],
+  };
+  // A checkout with the rule R1 and a plan with the decision S1, and what the second agent answered.
+  const faultsOf = async (more: Record<string, unknown>, answers?: readonly unknown[]) => {
+    const artifacts = artifactsWith({
+      plan: "## Screen Decisions\n\n### Home\nRegions: header\n\n| ID | Question | Answer | Source |\n|---|---|---|---|\n| S1 | absorbs height | the list | R1 |\n\n## Steps\n\n| S9 | x | y | z |\n",
+    });
+    const checkout = mkdtempSync(join(tmpdir(), "qa-rules-"));
+    mkdirSync(join(checkout, "docs"));
+    writeFileSync(join(checkout, "docs", "design-rules.md"), "# Design rules\n\n### R1: A rule\n");
+    const dir = join(artifacts, "verification", "design");
+    if (answers !== undefined) writeFileSync(join(dir, "needs-rule.json"), JSON.stringify(answers));
+    return findCitationFaults(designCheck([reviewed("design/a.png")], more), dir, [checkout]);
+  };
+  const bugCiting = (...cites: readonly string[]) => ({ bugs: [{ ...designBug, cites }] });
+
+  test("a bug may cite a rule, a screen decision or one of its own frames, and nothing else", async () => {
+    expect(await faultsOf(bugCiting("R1", "S1", "design/a.png"))).toEqual([]);
+    for (const stray of ["R2", "S9", "design/b.png"])
+      expect(await faultsOf(bugCiting("R1", stray))).toEqual([expect.stringContaining(stray)]);
+    expect(await faultsOf(bugCiting())).toEqual([expect.stringContaining("D1 cites nothing")]);
+  });
+
+  test("an open question stands once a second agent found nothing that covers it", async () => {
+    const asked = { needsRule: [question] };
+
+    expect(await faultsOf(asked, [{ id: "Q1", coveredBy: null, why: "no rule" }])).toEqual([]);
+    expect(await faultsOf(asked)).toEqual([expect.stringContaining("Q1 was not confirmed")]);
+    expect(await faultsOf(asked, [{ id: "Q1", coveredBy: "R1", why: "it says so" }])).toEqual([
+      expect.stringContaining("Q1 is covered by R1"),
+    ]);
+  });
+
+  test("an open question names what it was checked against, while the project has rules", async () => {
+    const confirmed = [{ id: "Q1", coveredBy: null, why: "no rule" }];
+
+    expect(await faultsOf({ needsRule: [{ ...question, checked: [] }] }, confirmed)).toEqual([
+      expect.stringContaining("names nothing in checked"),
+    ]);
+    expect(await faultsOf({ needsRule: [{ ...question, checked: ["R7"] }] }, confirmed)).toEqual([
+      expect.stringContaining("R7"),
+    ]);
+  });
+
+  test("a round with an open question passes with it in the output, answers for its defect, and fails when the output leaves it out", async () => {
+    const { covers: _covers, ...item } = question;
+    const written = designCheck([reviewed("design/a.png")], {
+      needsRule: [{ ...question, checked: [] }],
+    });
+    const dir = artifactsWith({
+      check: written,
+      review: review("defect"),
+      plan: "## Design Frames\n\n| Screen | File | Width | Route |\n|---|---|---|---|\n| Home | design/a.png | 390 | open it |\n",
+      report: islandOf({ design: written }),
+      reviews: {
+        "design/needs-rule.json": JSON.stringify([{ id: "Q1", coveredBy: null, why: "no rule" }]),
+      },
+    });
+    const artifacts = [
+      { type: "design-check", name: "design-check", path: checkPath(dir) },
+      { type: "proof-report", name: "proof-report", path: reportPath(dir) },
+    ];
+    const output = { status: "PASS", needsRule: [{ ...item, checked: [] }] };
+
+    expect(await verify(artifacts, output)).toEqual({ pass: true, findings: [] });
+    expect((await verify(artifacts, { status: "PASS" })).findings).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("the output's needsRule") }),
+    ]);
+  });
+
+  test("the stage output carries open questions on a PASS, each id once", () => {
+    const { covers: _covers, ...item } = question;
+    const output = (needsRule: readonly unknown[]) =>
+      QaOutputSchema.safeParse({ status: "PASS", report: "r.html", gaps: [], bugs: [], needsRule });
+
+    expect(output([item]).success).toBe(true);
+    expect(output([item, item]).success).toBe(false);
   });
 });

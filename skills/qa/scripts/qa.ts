@@ -29,6 +29,18 @@ const GapSchema = z.strictObject({
 
 const unique = (values: readonly string[]): boolean => new Set(values).size === values.length;
 
+// A difference no design rule, screen decision or frame settles: a question for a person, not a
+// bug. `checked` names every rule and decision it was held against.
+const needsRuleFields = {
+  id: z.string().regex(/^Q\d+$/, { error: "write Q and a number" }),
+  screen: NonEmptyStringSchema,
+  region: NonEmptyStringSchema,
+  question: NonEmptyStringSchema,
+  saw: NonEmptyStringSchema,
+  checked: z.array(NonEmptyStringSchema),
+};
+const NeedsRuleSchema = z.strictObject(needsRuleFields);
+
 export const QaOutputSchema = z
   .strictObject({
     status: z.enum(["PASS", "PARTIAL", "FAIL", "BLOCKED"]),
@@ -42,6 +54,13 @@ export const QaOutputSchema = z
     bugs: z
       .array(FixRequestSchema.extend({ askUser: z.boolean() }))
       .refine((bugs) => unique(bugs.map((bug) => bug.id)), { message: "each bug id appears once" }),
+    // open questions change no verdict: a clean round that has some is still a PASS
+    needsRule: z
+      .array(NeedsRuleSchema)
+      .refine((items) => unique(items.map(({ id }) => id)), {
+        message: "each needsRule id appears once",
+      })
+      .optional(),
   })
   .refine((output) => output.status === "PASS" || output.reason !== undefined, {
     path: ["reason"],
@@ -131,15 +150,14 @@ const FrameEntrySchema = z.discriminatedUnion("status", [
 
 // The review differences a bug or an approval answers for, per frame and device, since each review
 // numbers its own.
-const CoversSchema = z
-  .array(
-    z.strictObject({
-      frame: NonEmptyStringSchema,
-      device: NonEmptyStringSchema,
-      differences: z.array(NonEmptyStringSchema).min(1),
-    }),
-  )
-  .min(1);
+const CoverListSchema = z.array(
+  z.strictObject({
+    frame: NonEmptyStringSchema,
+    device: NonEmptyStringSchema,
+    differences: z.array(NonEmptyStringSchema).min(1),
+  }),
+);
+const CoversSchema = CoverListSchema.min(1);
 
 // One review is one frame on one device.
 const pairKey = ({ frame, device }: Readonly<{ frame: string; device: string }>): string =>
@@ -153,7 +171,8 @@ const DesignBugSchema = z
     trigger: NonEmptyStringSchema,
     hint: NonEmptyStringSchema,
     frames: z.array(NonEmptyStringSchema).min(1),
-    covers: CoversSchema,
+    // empty for a bug the fix stage's check kept open while the new review lists no difference for it
+    covers: CoverListSchema,
     // where the defect shows, and every device its hint's relation must hold on
     devices: z.strictObject({
       seenOn: z.array(NonEmptyStringSchema).min(1),
@@ -161,6 +180,9 @@ const DesignBugSchema = z
     }),
     // the fix request's own field: the stage's bugs carry this value on, so the two take one rule
     file: FixRequestSchema.shape.file,
+    // what the build breaks: a design rule, a screen decision or a frame. Optional here so a check
+    // written before bugs cited anything still reads; findCitationFaults requires it.
+    cites: z.array(NonEmptyStringSchema).optional(),
   })
   .refine((bug) => bug.covers.every(({ frame }) => bug.frames.includes(frame)), {
     path: ["covers"],
@@ -180,8 +202,11 @@ const DroppedBugSchema = z.strictObject({
   id: NonEmptyStringSchema,
   summary: NonEmptyStringSchema,
   reason: NonEmptyStringSchema,
-  covers: CoversSchema,
+  covers: CoverListSchema,
 });
+
+// The stage output's item, with the review differences it answers for.
+const OpenQuestionSchema = z.strictObject({ ...needsRuleFields, covers: CoversSchema });
 
 // The round's design check, verification/design/design-check.json, as the triage runner writes it
 // and the report's design block carries it.
@@ -202,6 +227,13 @@ export const DesignCheckSchema = z
     approved: z.array(ApprovalSchema),
     // a design check written before bugs could be dropped has no list
     dropped: z.array(DroppedBugSchema).default([]),
+    // a design check written before there were open questions has no list
+    needsRule: z
+      .array(OpenQuestionSchema)
+      .refine((items) => unique(items.map(({ id }) => id)), {
+        message: "each needsRule id appears once",
+      })
+      .optional(),
   })
   .refine((check) => check.dropped.every(({ id }) => check.bugs.every((bug) => bug.id !== id)), {
     path: ["dropped"],
@@ -318,7 +350,7 @@ type PartialCheck = Readonly<{
   bugs: DesignCheck["bugs"];
   otherFrames: readonly Readonly<{ frame: string; device: string }>[] | undefined;
   otherBugs: readonly string[] | undefined;
-  // every difference a bug, an approval or a dropped bug answers for
+  // every difference a bug, an approval, a dropped bug or an open question answers for
   covers: readonly Cover[] | undefined;
 }>;
 
@@ -346,11 +378,17 @@ const readPartialCheck = (raw: unknown): PartialCheck => {
   const bugs = splitByShape(file["bugs"], DesignBugSchema);
   const approved = splitByShape(file["approved"], ApprovalSchema);
   const dropped = splitByShape(file["dropped"] ?? [], DroppedBugSchema);
+  const questions = splitByShape(file["needsRule"] ?? [], OpenQuestionSchema);
   const otherCovers = readEvery(
-    [...bugs.others, ...approved.others, ...dropped.others],
-    z.looseObject({ covers: CoversSchema }),
+    [...bugs.others, ...approved.others, ...dropped.others, ...questions.others],
+    z.looseObject({ covers: CoverListSchema }),
   );
-  const answering = [...bugs.inShape, ...approved.inShape, ...dropped.inShape];
+  const answering = [
+    ...bugs.inShape,
+    ...approved.inShape,
+    ...dropped.inShape,
+    ...questions.inShape,
+  ];
   return {
     frames: frames.inShape,
     bugs: bugs.inShape,
@@ -364,7 +402,11 @@ const readPartialCheck = (raw: unknown): PartialCheck => {
       ? readEvery(bugs.others, z.looseObject({ id: NonEmptyStringSchema }))?.map(({ id }) => id)
       : undefined,
     covers:
-      bugs.isList && approved.isList && dropped.isList && otherCovers !== undefined
+      bugs.isList &&
+      approved.isList &&
+      dropped.isList &&
+      questions.isList &&
+      otherCovers !== undefined
         ? [...answering, ...otherCovers].flatMap(({ covers }) => covers)
         : undefined,
   };
@@ -401,7 +443,92 @@ export const findDesignCheckFaults = async (
   checkouts: readonly string[],
 ): Promise<readonly string[]> => (await readDesignCheck(raw, checkouts)).faults;
 
+const DESIGN_RULES = join("docs", "design-rules.md");
+// Beside design-check.json: what the second agent answered about each open question.
+export const RULE_CHECK = "needs-rule.json";
+
+const RuleCheckSchema = z.array(
+  z.looseObject({
+    id: NonEmptyStringSchema,
+    coveredBy: NonEmptyStringSchema.nullable(),
+    why: NonEmptyStringSchema,
+  }),
+);
+
+// The ids a bug may cite beside its frames: each "### R1:" heading of the project's design rules,
+// and each S-numbered row of plan.md's "## Screen Decisions".
+const readRuleIds = async (
+  artifactsDir: string,
+  checkouts: readonly string[],
+): Promise<ReadonlySet<string>> => {
+  const rules = await Promise.all(
+    checkouts.map(async (checkout) => (await readOptional(join(checkout, DESIGN_RULES))) ?? ""),
+  );
+  const plan = (await readOptional(join(artifactsDir, "plan.md"))) ?? "";
+  const decisions = plan.split(/^## Screen Decisions[ \t]*$/m)[1]?.split(/^## /m)[0] ?? "";
+  const firstGroups = (text: string, pattern: RegExp): readonly string[] =>
+    [...text.matchAll(pattern)].map((match) => match[1] ?? "");
+  return new Set([
+    ...rules.flatMap((text) => firstGroups(text, /^### (R\d+):/gm)),
+    ...firstGroups(decisions, /^\|\s*(S\d+)\s*\|/gm),
+  ]);
+};
+
+// Every bug says what it breaks, and every open question was held against ids that exist and
+// confirmed by a second agent. DIR is the folder design-check.json is in.
+export const findCitationFaults = async (
+  raw: unknown,
+  dir: string,
+  checkouts: readonly string[],
+): Promise<readonly string[]> => {
+  const check = DesignCheckSchema.safeParse(raw).data;
+  if (check === undefined) return [];
+  const known = await readRuleIds(dirname(dirname(dir)), checkouts);
+  const answers =
+    RuleCheckSchema.safeParse(parseJson((await readOptional(join(dir, RULE_CHECK))) ?? "")).data ??
+    [];
+  const ofBugs = check.bugs.flatMap(({ id, cites = [], frames }) => {
+    if (cites.length === 0)
+      return [
+        `${id} cites nothing: name in cites the design rule, the screen decision or the frame the build breaks, or make it a needsRule item`,
+      ];
+    const stray = cites.filter((cite) => !known.has(cite) && !frames.includes(cite));
+    return stray.length === 0
+      ? []
+      : [
+          `${id} cites ${stray.join(", ")}, which is no rule of ${DESIGN_RULES}, no screen decision of plan.md and no frame of the bug`,
+        ];
+  });
+  const ofQuestions = (check.needsRule ?? []).flatMap(({ id, checked }) => {
+    const stray = checked.filter((cite) => !known.has(cite));
+    const answer = answers.find((entry) => entry.id === id);
+    return [
+      ...(stray.length === 0
+        ? []
+        : [
+            `${id} was checked against ${stray.join(", ")}, which is no design rule and no screen decision`,
+          ]),
+      ...(checked.length === 0 && known.size > 0
+        ? [
+            `${id} names nothing in checked: name every rule and screen decision it was held against`,
+          ]
+        : []),
+      ...(answer === undefined
+        ? [
+            `${id} was not confirmed: have a second agent answer it in ${RULE_CHECK}, as "Needs a rule" says`,
+          ]
+        : answer.coveredBy === null
+          ? []
+          : [
+              `${id} is covered by ${answer.coveredBy} (${answer.why}): make it a bug that cites it`,
+            ]),
+    ];
+  });
+  return [...ofBugs, ...ofQuestions];
+};
+
 type Verdict = {
+  needsRule: readonly z.infer<typeof NeedsRuleSchema>[];
   status: string;
   gaps: readonly z.infer<typeof GapSchema>[];
   bugs: readonly { id: string }[];
@@ -448,7 +575,7 @@ const reviewProblems = async (
   return open.length === 0
     ? []
     : [
-        `${on}: the review lists the defect(s) ${open.join(", ")}, which no bug, approval or dropped bug covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
+        `${on}: the review lists the defect(s) ${open.join(", ")}, which no bug, approval, dropped bug or needsRule item covers: name each in the covers of a bug, or in the differences of an approval that quotes the decision`,
       ];
 };
 
@@ -580,6 +707,19 @@ const checkFrames = async (
   ];
 };
 
+// The stage's output carries the design check's open questions, each without its covers.
+const findQuestionFaults = (raw: unknown, verdict: Verdict): readonly string[] => {
+  const check = DesignCheckSchema.safeParse(raw).data;
+  if (check === undefined) return [];
+  const owed = (check.needsRule ?? []).map(({ covers: _covers, ...item }) => item);
+  const byId = (items: Verdict["needsRule"]) => items.toSorted((a, b) => a.id.localeCompare(b.id));
+  return isDeepStrictEqual(byId(owed), byId(verdict.needsRule))
+    ? []
+    : [
+        "the output's needsRule is not design-check.json's: copy every item across, without its covers",
+      ];
+};
+
 // spec.md has no fixed format, so its rules cannot be counted; a ledger with no spec row at all
 // means the pass never read the spec.
 const checkSpecRows = (data: unknown, reportPath: string): Finding[] => {
@@ -626,6 +766,7 @@ export const checkDesignCoverage = async (
       status: z.enum(["PASS", "PARTIAL", "FAIL", "BLOCKED"]),
       gaps: z.array(GapSchema).default([]),
       bugs: z.array(z.looseObject({ id: z.string() })).default([]),
+      needsRule: z.array(NeedsRuleSchema).default([]),
     })
     .safeParse(input.output);
   if (!verdict.success || verdict.data.status === "BLOCKED") return { pass: true, findings: [] };
@@ -674,6 +815,8 @@ export const checkDesignCoverage = async (
   const checkFindings = [
     ...faults.map((fault) => `design-check.json is out of shape: ${fault}`),
     ...frameMessages,
+    ...(await findCitationFaults(raw, dirname(designCheck.path), checkouts)),
+    ...findQuestionFaults(raw, verdict.data),
   ].map((message) => ({ message, path: designCheck.path }));
   // a check out of shape is rewritten, so the report's copy is compared once it is in shape
   const whole = DesignCheckSchema.safeParse(raw);

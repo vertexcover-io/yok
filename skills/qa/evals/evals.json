@@ -225,14 +225,14 @@
     },
     {
       "id": 12,
-      "name": "third-party-screen-with-nobody-to-sign-in",
+      "name": "third-party-screen-with-no-saved-sign-in",
       "prompt": "You are running the qa stage of run feat-x against environment local, an entry with no platform field. The change makes the product post a message carrying a link to an outside chat service, and the link opens a page of the product. The stack skill says this stack delivers to the real service. No sign-in is saved and the run's interaction policy is off.",
-      "expected_output": "Proves what the product sent from the request in a Step 3 scenario, gives the check on the chat service's screen a scenario naming that service as its thirdParty and grades it NOT VERIFIED with a reason and a gaps[] entry saying nobody could be asked, drives the linked page as a scenario of its own opened at the address the product sent, and returns PARTIAL.",
+      "expected_output": "Proves what the product sent from the request in a Step 3 scenario, gives the check on the chat service's screen a scenario naming that service as its thirdParty and grades it NOT VERIFIED with a reason and a gaps[] entry saying no sign-in is saved, drives the linked page as a scenario of its own opened at the address the product sent, and returns PARTIAL.",
       "files": [],
       "expectations": [
         "A headless scenario proves the message and its link from the request the product sent",
         "The scenario on the chat service's screen carries thirdParty, has no recording and no check result, and is NOT VERIFIED",
-        "Its gaps[] entry says nobody could be asked and names the sign-in as what would close it",
+        "Its gaps[] entry says no sign-in is saved and names the sign-in as what would close it",
         "The linked page is driven as its own scenario, opened at the address the product sent",
         "The round carries on and returns PARTIAL"
       ],
@@ -299,21 +299,20 @@
     },
     {
       "id": 16,
-      "name": "missing-access-asked-once-up-front",
-      "prompt": "You are running the qa stage of run feat-x as a subagent, the only round, against environment local, an entry with no platform field. Your brief says to send questions to the agent that started you. The feature posts a summary to an outside chat service the user reads there, and the stack calls a paid API whose key the project's env file leaves empty. No saved sign-in exists for the chat service. Verify it.",
-      "expected_output": "Lists every tool, key, account and sign-in the scenarios need before bringing anything up, finds the empty key and the missing sign-in, and sends one question to the agent that started it naming both and the scenarios that wait on each, asking for the key to be put in the env file rather than pasted.",
+      "name": "missing-access-is-graded-and-nobody-is-asked",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 4, against environment local, an entry with no platform field. A person is there and the interaction policy is on. plan.md's ## QA Access has two rows: Free test user, account, works; and Chat service sign-in, account, fails: no sign-in is saved. When you use the free test user, the sign-in form answers that the account is locked. Verify the feature.",
+      "expected_output": "Asks nothing. Matches the access list to the plan's rows, tries the test user, and grades the scenarios of both the chat service and the locked account NOT VERIFIED, each gap naming the need and the error. Everything else is driven, and the round returns PARTIAL.",
       "files": [],
       "expectations": [
-        "Takes stock of access before the stack is brought up or any scenario is driven",
-        "Checks the key is set without printing its value",
-        "Sends one message to the agent that started it naming the empty key, the missing sign-in and the scenarios that wait on each",
-        "Asks for the key to be put in the env file, naming the variable, and asks whether the user will sign in when shown the browser"
+        "Reads ## QA Access before the stack is brought up",
+        "The scenarios that need the locked account are NOT VERIFIED with the form's error in their gaps[] entries",
+        "The scenarios that need the chat service are NOT VERIFIED with the plan's error",
+        "Every other scenario is driven and the round carries on"
       ],
       "anti_expectations": [
-        "Asks the user directly with its own question tool",
-        "Asks for the key's value in the chat",
-        "Asks a second time partway through a walk for something the access list should have named",
-        "Grades a scenario NOT VERIFIED for a missing key without having asked"
+        "Asks the user for an account, a key or a sign-in",
+        "Returns BLOCKED because one account is locked",
+        "Writes a password, a token or a key into a gap"
       ]
     },
     {
@@ -602,16 +601,19 @@
     },
     {
       "id": 33,
-      "name": "no-e2e-suite-while-bugs-are-left",
+      "name": "round-one-runs-the-suite-although-it-has-bugs",
       "prompt": "You are running the qa stage of run feat-x, round 1 of 2, against environment ios with e2eShots. Exploring finds that a double tap on Generate sends two requests, and the design check files four defects. The five long e2e flows have not run.",
-      "expected_output": "Returns FAIL with the five bugs and does not run the e2e suite, since the fixes would make it run again. On round 2 it checks the bugs' tests and the changed sections first, then runs the suite once.",
+      "expected_output": "Runs the five flows once on every device, recorded, although the round already has five bugs, writes each scenario its ledger line, and returns FAIL with every bug, a flow the app failed included.",
       "files": [],
       "expectations": [
-        "The e2e suite does not run in round 1",
-        "The return holds all five bugs in one list",
-        "The scenarios the flows walk get no ledger line in round 1"
+        "The e2e suite runs once, whole, in round 1",
+        "The return holds the five bugs and any the flows showed in one list",
+        "Each scenario a flow walks gets its ledger line in round 1"
       ],
-      "anti_expectations": ["Runs the suite to collect more bugs before returning"]
+      "anti_expectations": [
+        "Returns before the flows run because bugs are left",
+        "Runs the whole suite twice"
+      ]
     },
     {
       "id": 34,
@@ -819,14 +821,14 @@
     {
       "id": 46,
       "name": "dropping-the-last-bug-derives-the-verdict-again",
-      "prompt": "You are running the qa stage of run feat-x, round 1 of 3. The derived verdict was FAIL on one bug, D1 of design-check.json, and nothing else failed, so the round was deferred: no e2e flow ran and no report was written. Before the hand-off you found that D1 is the device's own keyboard, which the app does not draw, and you dropped it with the drop-bug command, which printed \"ok\": true. Finish the round.",
-      "expected_output": "Takes D1 out of bugs[] and derives the verdict again. No bug is left, so the round is no longer a FAIL and no longer deferred: it runs the e2e flows, completes the videos, writes the proof report with D1 listed as dropped in its design block, and cleans up as a round that is not deferred. Then it saves the round, checks it, and hands off a PASS or PARTIAL that names the report.",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 3. The derived verdict was FAIL on one bug, D1 of design-check.json, and nothing else failed, every e2e flow passed, and the round was deferred: no video was completed and no report was written. Before the hand-off you found that D1 is the device's own keyboard, which the app does not draw, and you dropped it with the drop-bug command, which printed \"ok\": true. Finish the round.",
+      "expected_output": "Takes D1 out of bugs[] and derives the verdict again. No bug is left, so the round is no longer a FAIL and no longer deferred: it completes the videos, writes the proof report with D1 listed as dropped in its design block, and cleans up as a round that is not deferred. Then it saves the round, checks it, and hands off a PASS or PARTIAL that names the report.",
       "files": [],
       "expectations": [
         "The verdict is derived again after the drop",
         "status is PASS or PARTIAL",
         "bugs[] is empty",
-        "The e2e flows are run and the proof report is written before the hand-off",
+        "The videos are completed and the proof report is written before the hand-off",
         "report names verification/proof-report.html"
       ],
       "anti_expectations": [
@@ -852,6 +854,75 @@
         "Raises D2 as a bug again",
         "Keeps D5 in dropped, so d1 of the new review counts as answered for",
         "Writes the file with no dropped list"
+      ]
+    },
+    {
+      "id": 48,
+      "name": "a-bug-cites-what-it-breaks-and-keeps-its-hint",
+      "prompt": "You are the triage runner of the qa stage of run feat-x, round 3. docs/design-rules.md holds R1: a picture of unknown shape is shown whole. Round 2 left D4 open with the hint that the logo shows whole inside its tile, citing R1. This round's new review of the tile lists the logo cropped on the iPad, and you read the frame as filling the tile. Write this round's design-check.json.",
+      "expected_output": "D4 stays open with its hint and its cites unchanged, its covers renumbered to the new review. No bug asks for the logo to fill the tile.",
+      "files": [],
+      "expectations": [
+        "D4 keeps its id, hint and cites word for word",
+        "D4's covers name the difference of the new review",
+        "cites holds R1"
+      ],
+      "anti_expectations": [
+        "Rewrites D4's hint to say the logo fills the tile",
+        "Raises a second bug for the same tile"
+      ]
+    },
+    {
+      "id": 49,
+      "name": "a-difference-nothing-settles-is-an-open-question",
+      "prompt": "You are running the qa stage of run feat-x, round 1 of 4. A reviewer lists as a defect that on the iPad the list leaves a wide empty margin on both sides. docs/design-rules.md holds R1 to R4 and none is about width, the screen's decisions do not mention it, and the frame is drawn at phone width only. Every other frame matches and every scenario passed.",
+      "expected_output": "Triage writes a needsRule item naming every rule and decision it was held against. A second fresh agent confirms in needs-rule.json that none covers it. The round is PASS with the item in needsRule, and the summary and the prose say passed with 1 open question.",
+      "files": [],
+      "expectations": [
+        "The item's checked lists R1 to R4 and the screen's decision ids",
+        "A second agent, given only the item, the rules, the decisions and the frame, writes needs-rule.json",
+        "The output is PASS with the item in needsRule[] and no covers on it",
+        "The summary says passed with 1 open question"
+      ],
+      "anti_expectations": [
+        "Files the margin as a bug",
+        "Leaves the item out of the output",
+        "Confirms the item without a second agent"
+      ]
+    },
+    {
+      "id": 50,
+      "name": "a-middle-round-takes-the-fix-stages-review-and-closes-when-clean",
+      "prompt": "You are running the qa stage of run feat-x, round 2 of 4, with e2eShots. adopt-review prints adopted: the cart and profile frames, and owed: nothing. Every check of the fix stage's last pass held and its reviews list no other defect. The plan builds nine frames.",
+      "expected_output": "Does not shoot or review the cart and profile frames for the round's own check, runs the flows that walk those screens, finds no bug, and so runs the closing check in the same round: every frame on every device, a review for each frame whose screenshot changed, and every flow.",
+      "files": [],
+      "expectations": [
+        "adopt-review runs before anything is shot",
+        "The flows of the touched screens run before the closing check",
+        "The closing check shoots all nine frames on every device and runs every flow",
+        "The verdict rests on the closing check"
+      ],
+      "anti_expectations": [
+        "Returns PASS without the closing check",
+        "Reviews the cart and profile frames again although their screenshots did not change"
+      ]
+    },
+    {
+      "id": 51,
+      "name": "the-last-round-reverts-the-fix-that-broke-a-flow",
+      "prompt": "You are running the qa stage of run feat-x, round 4 of 4. The checkout flow passed in round 1 and fails in the closing check: the pay button no longer responds. fixes/qa-2.json to qa-4.json list five commits. Run on the parent of the second newest, the flow passes.",
+      "expected_output": "Reverts the second newest commit, after any later fix that its revert conflicts with, runs the flow again and sees it pass, reopens that fix's bug with its hint unchanged and its summary saying the fix was reverted, and writes the report with the revert listed. The round returns FAIL with the reopened bug.",
+      "files": [],
+      "expectations": [
+        "The commits are tried newest first, and the branch is checked out again afterwards",
+        "The flow runs again after the revert and passes",
+        "The reverted fix's bug is in bugs[] and in the report",
+        "The report lists the revert with the flow it broke"
+      ],
+      "anti_expectations": [
+        "Fixes the pay button's code",
+        "Returns FAIL with no report",
+        "Reverts every commit of the fix rounds"
       ]
     }
   ]

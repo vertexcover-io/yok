@@ -317,7 +317,7 @@ the order it runs them, the checks from their `Expected`, and each `result` from
 
 **The design check is the report's own page, from the top-level `design` block**, and it is `design-check.json`
 as the triage runner wrote it (`visual-verification.md`, *The triage runner*), copied whole: `round`, `fidelity`,
-`frames[]`, `bugs[]`, `polish[]`, `approved[]` and `dropped[]`, with one `frames[]` entry per frame per device.
+`frames[]`, `bugs[]`, `polish[]`, `approved[]`, `dropped[]` and `needsRule[]`, with one `frames[]` entry per frame per device.
 The page shows one block per screen: each frame beside the screen as built on each device, at one scale,
 labelled by its device and marked by its status, then the screen's polish, folded. Under the screens it lists
 the differences somebody approved and the bugs that were dropped, each with its reason, folded. A frame's
@@ -329,7 +329,7 @@ the screen, in the shape *Given, steps and checks* gives.
 
 **A frame passes on a review, never on a look.** A frame with no entry on a device the check covers, a reviewed
 frame whose review is not beside the report, leaves out the device or shows another state on it, a defect whose id
-no bug, no approval and no dropped bug covers on a device it shows on, or a frame not reached without the step
+no bug, no approval, no dropped bug and no open question covers on a device it shows on, or a frame not reached without the step
 tried and what stopped it: the `design-coverage` verifier rejects the round, on every verdict, naming every such
 fault in one pass.
 
@@ -449,7 +449,8 @@ rules as the spec writes them: a sentence, a bullet or a table row each count.
 
 **`verdict` is derived from `coverage[]` and `design`:** any scenario `FAILURE` or any design bug → `FAIL`;
 else any requirement `NOT VERIFIED` or any frame not reached → `PARTIAL`; an all-covered, all-`SUCCESS` round
-with every frame matching is `PASS`. Compute it once every id has its row and write what it says.
+with every frame matching is `PASS`. **An item of `design.needsRule` changes no verdict**: the page lists them under
+*Open questions* and writes the count beside the verdict. Compute it once every id has its row and write what it says.
 
 ### Bugs
 

@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DesignCheckSchema } from "./qa.ts";
 import {
+  adoptFixReview,
   checkDesignFile,
   dropBugInFile,
   findQaCompletions,
@@ -31,6 +32,7 @@ const bug = (id: string, difference: string) => ({
   frames: ["design/a.png"],
   covers: [{ frame: "design/a.png", device: PHONE, differences: [difference] }],
   devices: { seenOn: [PHONE], mustHoldOn: [PHONE] },
+  cites: ["design/a.png"],
 });
 const check = {
   round: 1,
@@ -238,5 +240,115 @@ describe("the saved round", () => {
     ]);
 
     expect(completions).toEqual(["2026-01-02T09:00:00.000Z"]);
+  });
+});
+
+describe("adopt-review", () => {
+  const SE = "iPhone SE";
+  const onBoth = (name: string, bugs: readonly string[] = []) =>
+    [PHONE, SE].map((device) => ({ ...frame(name, bugs), device }));
+  // One fix pass: each frame's shot, pair and capture record per device, and its review.
+  const writePass = (fixDir: string, pass: string, name: string, devices: readonly string[]) => {
+    for (const device of devices) {
+      const folder = join(fixDir, pass, device.toLowerCase().replaceAll(" ", "-"));
+      mkdirSync(join(folder, name), { recursive: true });
+      writeFileSync(join(folder, `${name}.png`), `${pass} ${device}`);
+      writeFileSync(join(folder, name, "pair.png"), "pair");
+      writeFileSync(
+        join(folder, `${name}.capture.json`),
+        JSON.stringify({
+          frame: `design/${name}.png`,
+          device,
+          build: `${pass}/x.png`,
+          sha256: "h",
+        }),
+      );
+    }
+    const review = {
+      devices: devices.map((device) => ({ device, sameState: true })),
+      differences: [],
+    };
+    writeFileSync(join(fixDir, pass, `${name}.review.json`), JSON.stringify(review));
+  };
+  const setUp = (frames: readonly unknown[]) => {
+    const root = mkdtempSync(join(tmpdir(), "qa-adopt-"));
+    const designDir = join(root, "design");
+    mkdirSync(designDir);
+    const written = { ...check, frames, bugs: [] };
+    writeFileSync(join(designDir, "design-check.json"), JSON.stringify(written));
+    return { designDir, fixDir: join(root, "fixes") };
+  };
+
+  test("the last pass that shot a frame is copied over the design check's files, its capture record naming their new place", async () => {
+    const { designDir, fixDir } = setUp(onBoth("a", ["D1"]));
+    writePass(fixDir, "pass-1", "a", [PHONE, SE]);
+    writePass(fixDir, "pass-10", "a", [PHONE, SE]);
+
+    expect(await adoptFixReview(fixDir, designDir)).toEqual({
+      adopted: [{ frame: "design/a.png", pass: "pass-10", devices: [PHONE, SE], rejected: [] }],
+      owed: [],
+    });
+    expect(readFileSync(join(designDir, "iphone-se", "a.png"), "utf8")).toBe("pass-10 iPhone SE");
+    expect(
+      JSON.parse(readFileSync(join(designDir, "iphone-se", "a.capture.json"), "utf8")),
+    ).toEqual({
+      frame: "design/a.png",
+      device: SE,
+      build: "design/iphone-se/a.png",
+      pair: "design/iphone-se/a/pair.png",
+      sha256: "h",
+    });
+  });
+
+  test("a frame its last pass left a device out of is owed and nothing of it is copied; so is a failed frame no pass shot, and a clean one is not", async () => {
+    const { designDir, fixDir } = setUp([...onBoth("a"), ...onBoth("b", ["D1"]), ...onBoth("c")]);
+    writePass(fixDir, "pass-1", "a", [PHONE]);
+
+    const { adopted, owed } = await adoptFixReview(fixDir, designDir);
+
+    expect(adopted).toEqual([]);
+    expect(owed.map((entry) => entry.frame).toSorted()).toEqual(["design/a.png", "design/b.png"]);
+    expect(owed.find((entry) => entry.frame === "design/a.png")?.why).toContain(SE);
+    expect(existsSync(join(designDir, "a.review.json"))).toBe(false);
+  });
+
+  test("with no fix review at all, every failed frame is owed", async () => {
+    const { designDir, fixDir } = setUp(onBoth("a", ["D1"]));
+
+    expect(await adoptFixReview(fixDir, designDir)).toEqual({
+      adopted: [],
+      owed: [{ frame: "design/a.png", why: "the fix stage did not shoot it" }],
+    });
+  });
+
+  test("a frame whose code changed after its last review, or that the last pass could not shoot, is owed and not taken from an older pass", async () => {
+    const { designDir, fixDir } = setUp([...onBoth("a", ["D1"]), ...onBoth("b", ["D2"])]);
+    writePass(fixDir, "pass-1", "a", [PHONE, SE]);
+    writePass(fixDir, "pass-1", "b", [PHONE, SE]);
+    writeFileSync(join(fixDir, "stale.json"), JSON.stringify(["design/a.png"]));
+    mkdirSync(join(fixDir, "pass-2"));
+    writeFileSync(
+      join(fixDir, "pass-2", "shots-1.json"),
+      JSON.stringify({ left: [{ frame: "design/b.png", device: SE }] }),
+    );
+
+    const { adopted, owed } = await adoptFixReview(fixDir, designDir);
+
+    expect(adopted).toEqual([]);
+    expect(owed.map(({ why }) => why).toSorted()).toEqual([
+      "its code changed after the fix stage last looked at it",
+      "pass-2 could not shoot it",
+    ]);
+  });
+
+  test("the defects a second reviewer did not see are named with the frame", async () => {
+    const { designDir, fixDir } = setUp(onBoth("a", ["D1"]));
+    writePass(fixDir, "pass-1", "a", [PHONE, SE]);
+    writeFileSync(
+      join(fixDir, "pass-1", "new-differences.json"),
+      JSON.stringify({ rejected: [{ frame: "a", differences: [{ id: "d4" }] }] }),
+    );
+
+    expect((await adoptFixReview(fixDir, designDir)).adopted[0]?.rejected).toEqual(["d4"]);
   });
 });

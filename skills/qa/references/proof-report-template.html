@@ -37,7 +37,7 @@
        bugs[]      {severity,origin,reachedBy,scenario,title,body}
        gaps[]      {scenario,req,mechanism,attempted,wouldClose}
        design      the design check, design-check.json as the triage runner wrote it:
-                   {round, fidelity, frames[], bugs[], polish[], approved[], dropped[]}
+                   {round, fidelity, frames[], bugs[], polish[], approved[], dropped[], needsRule[]}
                    frames[]: {frame, device, screen, status, build, pair, review, carried, bugs[]}
                      or {frame, device, screen, status: "not reached", tried, stopped}
                      one entry per frame per device
@@ -54,6 +54,8 @@
                      screen, never a bug
                    approved[]: {text, approvedBy, covers[]}: what somebody decided, once per decision
                    dropped[]: {id, summary, reason, covers[]}: a bug that was withdrawn, and why; not a bug
+                   needsRule[]: {id, screen, region, question, saw, checked[], covers[]}: a difference no rule,
+                     decision or frame settles, for a person to answer; not a bug, and no change to the verdict
 
      SCENARIO
        n           stable two-digit number
@@ -458,6 +460,17 @@
         "summary": "<the summary the bug had>",
         "reason": "<why the bug was withdrawn>",
         "covers": [{ "frame": "design/<file>.png", "device": "<the device's name>", "differences": ["d3"] }]
+      }
+    ],
+    "needsRule": [
+      {
+        "id": "Q1",
+        "screen": "<the screen>",
+        "region": "<the part of the screen>",
+        "question": "<what a person must decide>",
+        "saw": "<what the build does, on each device>",
+        "checked": ["R1"],
+        "covers": [{ "frame": "design/<file>.png", "device": "<the device's name>", "differences": ["d4"] }]
       }
     ]
   }
@@ -1022,6 +1035,7 @@ code {
     'Run the qa skill\'s report-media script with --inline and fix whatever it prints as FAILED.';
   const S = D.scenarios || [], BUGS = D.bugs || [], GAPS = D.gaps || [];
   const DESIGN = D.design && Array.isArray(D.design.frames) ? D.design : null;
+  const QUESTIONS = (D.design && D.design.needsRule) || [];
   /* a bug may cover a frame on a device while that entry does not name the bug */
   const frameBugs = f => [...new Set([...(f.bugs || []),
     ...(DESIGN.bugs || []).filter(b => (b.covers || [])
@@ -1052,7 +1066,8 @@ code {
     design: 'Design check',
     files: 'Files',
     bugs: 'Bugs',
-    gaps: 'What this run did not reach'
+    gaps: 'What this run did not reach',
+    questions: 'Open questions'
   }, D.labels || {});
 
   const kinds = S.map(s => kind(s.verdict));
@@ -1067,7 +1082,8 @@ code {
   if (topVerdict) {
     const vb = document.getElementById('b-verdict');
     const text = String(topVerdict).split(/\s[—-]\s/)[0];
-    vb.textContent = text;
+    vb.textContent = text + (QUESTIONS.length
+      ? ' with ' + QUESTIONS.length + ' open question' + (QUESTIONS.length === 1 ? '' : 's') : '');
     vb.classList.add('v--' + kind(text.split(/[\s—-]/)[0]));
     vb.hidden = false;
   }
@@ -1150,7 +1166,9 @@ code {
     : DESIGN.frames.some(f => f.status === 'not reached') ? 'hold' : '';
   [['bugs', L.bugs, BUGS.length, BUGS.length ? 'fail' : ''],
    ['design', L.design, DESIGN ? DESIGN.frames.length : 0, designTone],
+   ['questions', L.questions, QUESTIONS.length, ''],
    ['gaps', 'Not reached', GAPS.length, '']].forEach(([id, txt, c, tone]) => {
+    if (id === 'questions' && !QUESTIONS.length) return;
     if (id === 'gaps' && !GAPS.length) return;
     if (id === 'design' && !DESIGN) return;
     const b = el('button', 'item item--aux' + (tone ? ' item--' + tone : ''));
@@ -1725,6 +1743,27 @@ code {
     pane.appendChild(sec);
   }
 
+  /* What a person must decide: differences no rule, decision or frame settles. */
+  function drawQuestions() {
+    pane.textContent = '';
+    const head = el('div', 'head');
+    head.appendChild(el('h2', 'head__t', L.questions));
+    head.appendChild(el('span', 'head__v v--hold', QUESTIONS.length + ' to answer'));
+    pane.appendChild(head);
+    const sec = el('div', 'sec');
+    QUESTIONS.forEach(q => {
+      const box = el('div', 'bug bug--gap');
+      const h = el('div', 'bug__h');
+      h.appendChild(el('span', 'bug__s', q.id));
+      h.appendChild(el('h3', 'bug__t', q.question || ''));
+      box.appendChild(h);
+      box.appendChild(prose(q.saw || ''));
+      metaRow(box, 'Where', [q.screen, q.region].filter(Boolean).join(', '));
+      sec.appendChild(box);
+    });
+    pane.appendChild(sec);
+  }
+
   /* One gap — {scenario, req, mechanism, attempted[], wouldClose}: the cause that
      blocked a NOT VERIFIED scenario, what was tried against it, and what unblocks
      it. Rendered as a bug in the not-verified colour, since it reads the same way. */
@@ -1821,6 +1860,7 @@ code {
     aux.forEach(([k, b]) => b.classList.toggle('is-on', k === id));
     if (id === 'bugs') drawBugs();
     else if (id === 'design') drawDesign();
+    else if (id === 'questions') drawQuestions();
     else if (id === 'gaps') drawGaps();
     else drawScenario(S[id], id);
     document.querySelector('.pane').scrollTop = 0;
