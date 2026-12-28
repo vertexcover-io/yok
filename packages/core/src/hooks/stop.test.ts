@@ -915,20 +915,23 @@ describe("an open context node", () => {
   });
 });
 
-describe("the stop that ends the run's finishing turn", () => {
+describe("the stop that ends a session's last turn", () => {
   const sockets: string[] = [];
   afterAll(() => {
     for (const socket of sockets) killTmuxServer(socket);
   });
 
-  // A run with STATUS whose registered terminal is a real tmux session on a server of its own.
-  const runWithTerminal = async (status: State["status"], agent: "claude" | "codex" = "claude") => {
+  // A run with STATE whose registered terminal is a real tmux session on a server of its own.
+  const runWithTerminal = async (
+    { nodeRuns = {}, ...overrides }: Partial<State>,
+    agent: "claude" | "codex" | "pi" = "claude",
+  ) => {
     const socket = `yok-stop-${crypto.randomUUID()}`;
     sockets.push(socket);
     const tmux = (...args: string[]) =>
       spawnSync("tmux", ["-L", socket, "-f", "/dev/null", ...args]);
     tmux("new-session", "-d", "-s", "agent", "sleep", "60");
-    const set = await setUp({}, agent, { status });
+    const set = await setUp(nodeRuns, agent, overrides);
     await set.deps.storage.runs.setTerminal("r-1", "agent");
     useRunEnv({ YOK_TMUX_SOCKET: socket });
     const { deps } = set;
@@ -943,7 +946,7 @@ describe("the stop that ends the run's finishing turn", () => {
   ] as const)(
     "SC830: a %s session's stop after the run %s kills the run's terminal, after recording the stop",
     async (agent, status, finish) => {
-      const { deps, run, alive } = await runWithTerminal(status, agent);
+      const { deps, run, alive } = await runWithTerminal({ status }, agent);
       await appendRunEvent(deps.storage, run, { type: finish, source: "t", payload: {} });
       expect(alive()).toBe(true);
 
@@ -956,7 +959,7 @@ describe("the stop that ends the run's finishing turn", () => {
   );
 
   test("SC831: a session resumed after the finish keeps its terminal through its stops", async () => {
-    const { deps, run, alive } = await runWithTerminal("completed");
+    const { deps, run, alive } = await runWithTerminal({ status: "completed" });
     await appendRunEvent(deps.storage, run, {
       type: "workflow.completed",
       source: "t",
@@ -975,12 +978,49 @@ describe("the stop that ends the run's finishing turn", () => {
   });
 
   test("SC832: a stop on a live run keeps the terminal", async () => {
-    const { deps, alive } = await runWithTerminal("running");
+    const { deps, alive } = await runWithTerminal({ status: "running" });
 
     await runStopHook(input(orchestrateAfterPrompt), deps);
 
     expect(alive()).toBe(true);
   });
+
+  test.each(["claude", "codex", "pi"] as const)(
+    "SC9005: a %s session's stop while the run waits on its pull request kills the terminal, though a background task still runs, and offers no learning session after a push",
+    async (agent) => {
+      const { deps, alive } = await runWithTerminal(
+        {
+          status: "blocked",
+          blockers: [
+            {
+              reason: "trigger",
+              node: "pr-update",
+              since: "2026-09-26T10:05:00Z",
+              details: { trigger: "pull-request", nodeRunId: "wait-1" },
+            },
+          ],
+          nodeRuns: {
+            pr: nodeRun("pr", "completed"),
+            "pr-update": nodeRun("wait-1", "running", "wait"),
+          },
+        },
+        agent,
+      );
+      const pushed: TranscriptEntry[] = [
+        { kind: "prompt", text: "run the ticket" },
+        { kind: "command", command: "git push -u origin feat-x" },
+      ];
+
+      expect(await offerLearn.run(input(pushed, agent, true), deps)).toEqual({ kind: "allow" });
+      expect(alive()).toBe(true);
+      expect(await runStopHook(input(pushed, agent, true), deps)).toEqual({ kind: "allow" });
+
+      expect(alive()).toBe(false);
+      expect(await deps.storage.runs.readEvents("r-1")).toMatchObject([
+        { type: "hooks.stop.called", payload: { reason: "trigger-wait", decision: "allow" } },
+      ]);
+    },
+  );
 });
 
 describe("offerLearn", () => {

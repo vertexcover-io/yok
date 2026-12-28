@@ -1,6 +1,6 @@
 import type * as z from "zod";
 import type { AgentReply, Comment, ImportedComment, RunState } from "./comments.ts";
-import type { Event, EventSchema, Result, State } from "./contracts.ts";
+import type { Blocker, Event, EventSchema, Result, State } from "./contracts.ts";
 import type { CommentDraft } from "./events.ts";
 import type { Project, RunDraft, RunSession, WorkflowRun } from "./registry.ts";
 import type { Fire, Trigger, TriggerDraft } from "./triggers.ts";
@@ -62,6 +62,8 @@ export interface IRunRepository {
   // every project's runs with that name, newest first
   findRunsByName(name: string): Promise<readonly WorkflowRun[]>;
   listRuns(): Promise<readonly WorkflowRun[]>;
+  // the runs whose state holds a blocker of this reason
+  listBlockedRuns(reason: Blocker["reason"]): Promise<readonly WorkflowRun[]>;
   // rejects when run.project has no row: a project removed meanwhile keeps no new run
   addRun(run: RunDraft): Promise<void>;
   // its events and artifact rows go with it

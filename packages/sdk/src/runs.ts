@@ -9,7 +9,7 @@ import {
   loadConfigOrDefault,
 } from "./config.ts";
 import { isRunLive, type Result, type State } from "./contracts.ts";
-import { type RunRef, runDirOf } from "./events.ts";
+import { findTriggerWait, type RunRef, runDirOf } from "./events.ts";
 import { createGit } from "./git.ts";
 import { type McpServers, resolveMcpServers } from "./mcp-servers.ts";
 import { processEnv } from "./process.ts";
@@ -242,12 +242,16 @@ export const closingLine = (
     ? `Run ${name} failed. Retry it from the failed step with: yok retry ${name}`
     : `Run ${name} ${status}. Resume it with: yok resume ${name}`;
 
-// The session is gone: a finished run says how it ended, any other run how to bring it back.
+// The session is gone: a finished run says how it ended, one waiting on a trigger that it waits,
+// any other run how to bring it back.
 // A state that does not parse throws; that run is treated as one still going.
 const goneMessage = async (storage: IStorage, run: WorkflowRun): Promise<string> => {
   const name = run.name ?? run.id;
   const state = await storage.runs.readState(run.id).catch(() => null);
   if (state !== null && !isRunLive(state.status)) return closingLine(name, state.status);
+  if (state !== null && findTriggerWait(state) !== undefined) {
+    return `Run ${name} is waiting for its pull request to be merged. Its session opens again when there is work.`;
+  }
   return `Run ${name} has no running session. Resume it with: yok resume ${name}`;
 };
 

@@ -286,6 +286,22 @@ export type Notifier = z.infer<typeof NotifierSchema>;
 export const SamskaraSchema = z.strictObject({ enabled: z.boolean().default(true) });
 export type Samskara = z.infer<typeof SamskaraSchema>;
 
+// "90s" or "2m", loaded as milliseconds
+const DurationSchema = z
+  .string()
+  .regex(/^\d+[sm]$/, 'Expected a duration such as "90s" or "2m"')
+  .transform((text) => Number.parseInt(text, 10) * (text.endsWith("m") ? 60_000 : 1000));
+
+// How the server checks the pull requests of a waiting run: how often it looks at each, and how
+// long people must have been quiet before their comments wake the run.
+export const PullRequestSettingsSchema = z.strictObject({
+  checkEvery: DurationSchema.refine((ms) => ms >= 60_000, "Must be at least 1m").optional(),
+  waitAfterComment: DurationSchema.refine(
+    (ms) => ms <= 30 * 60_000,
+    "Must be at most 30m",
+  ).optional(),
+});
+
 // The top-level baseline runs once for the workspace; a package's commands.baseline runs for that package.
 export const ConfigSchema = z.strictObject({
   version: z.literal(2),
@@ -314,6 +330,8 @@ export const ConfigSchema = z.strictObject({
   mcpServers: McpServersSchema.optional(),
   // where the project's pull requests live; every pull request action yok takes goes there
   gitHost: z.enum(["github", "bitbucket"]).default("github"),
+  // a workflow's wait step may set its own over these
+  pullRequest: PullRequestSettingsSchema.optional(),
 });
 
 export type ConfigInput = z.input<typeof ConfigSchema>;

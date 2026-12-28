@@ -426,7 +426,7 @@ async function compileNode(node: WorkflowNode, at: Compiling): Promise<PlanNode>
 }
 
 // Every case of a switch counts, since compile can't know which one runs.
-const listChildren = (node: PlanNode): readonly (readonly PlanNode[])[] => {
+export const listChildren = (node: PlanNode): readonly (readonly PlanNode[])[] => {
   if (node.type === "loop" || node.type === "parallel" || node.type === "group") {
     return [node.nodes];
   }

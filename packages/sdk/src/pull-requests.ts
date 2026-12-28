@@ -110,6 +110,37 @@ export const PRCheckSchema = z.strictObject({
 });
 export type PRCheck = z.infer<typeof PRCheckSchema>;
 
+export type PRCheckReport = PRCheck &
+  Readonly<{
+    // the same check on the base branch's newest commit, or null when it did not run there
+    baseState: PRCheck["state"] | null;
+    // the last lines of the failed job's log, or null when the check has not failed, is no GitHub
+    // Actions job, or has a log GitHub does not give
+    log: string | null;
+  }>;
+
+// A pull request as it stands now, for a run that waits on it.
+export type PRSnapshot = Readonly<{
+  url: string;
+  state: PullRequest["state"];
+  // the newest commit on the pull request's own branch
+  head: string;
+  // the name of the branch it merges into, such as main
+  base: string;
+  // the newest commit on that branch
+  baseHead: string;
+  // null while GitHub is still working it out
+  conflicting: boolean | null;
+  // at: when the check finished, null while it runs
+  checks: readonly (PRCheck & Readonly<{ at: string | null }>)[];
+  // when the newest commit was made
+  headAt: string;
+  // open threads' comments, conversation comments and reviews with text; path and line are null
+  // outside a thread
+  comments: readonly (PRComment &
+    Readonly<{ bot: boolean; path: string | null; line: number | null }>)[];
+}>;
+
 // Every comment yok's agents post starts with this, on both hosts; words a person types on the
 // PR tab go out as typed. Every post goes out under a person's own login, so readers see who
 // wrote it and triage leaves yok's own replies out by it.
@@ -140,6 +171,12 @@ export interface IPullRequests {
   setResolved(threadId: string, resolved: boolean): Promise<Result<void>>;
   // every check and commit status on the pull request's head
   checks(pr: string): Promise<Result<readonly PRCheck[]>>;
+  // one check by the name checks and watch give it, with what tells why it failed
+  readCheck(pr: string, name: string): Promise<Result<PRCheckReport>>;
+  // the pull request's state, checks and open comments in one read
+  watch(pr: string): Promise<Result<PRSnapshot>>;
+  // whether this person may read, or write to, the pull request's repo
+  hasPermission(pr: string, login: string, level: "read" | "write"): Promise<Result<boolean>>;
   // merges only while the pull request's head is still head, the commit the person was shown
   merge(pr: string, method: MergeMethod, head: string): Promise<Result<void>>;
 }
@@ -216,11 +253,17 @@ const exitCodeOf = async (
 const GH_FIELDS =
   "number,url,state,title,body,headRefName,baseRefName,headRefOid,isDraft,isCrossRepository,author";
 const GH_STATES = { OPEN: "open", MERGED: "merged", CLOSED: "closed" } as const;
-const GITHUB_REPO = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+/;
+const GITHUB_PR_URL = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
 // A review-thread comment's link. A conversation comment or a review summary cannot take a reply.
 const GITHUB_THREAD_LINK = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)#discussion_r(\d+)$/;
 // The roles the GitHub Action lets start a run. A missing role counts as none.
 const GITHUB_WRITERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+// The answers of GitHub's permission lookup that include each level.
+const GITHUB_PERMISSIONS = {
+  read: new Set(["admin", "write", "read"]),
+  write: new Set(["admin", "write"]),
+} as const;
 
 const GhPullRequestSchema = z.looseObject({
   number: z.number().int(),
@@ -239,7 +282,7 @@ const GhPullRequestSchema = z.looseObject({
 const fromGh = (value: unknown): PullRequest => {
   const pr = GhPullRequestSchema.parse(value);
   return PullRequestSchema.parse({
-    repo: GITHUB_REPO.exec(pr.url)?.[1],
+    repo: GITHUB_PR_URL.exec(pr.url)?.[1],
     number: pr.number,
     url: pr.url,
     state: GH_STATES[pr.state],
@@ -343,29 +386,33 @@ const GH_SIDES = { old: "LEFT", new: "RIGHT" } as const;
 
 // statusCheckRollup holds check runs, which carry a status and, once completed, a conclusion,
 // and commit statuses, which carry one state.
-const GhRollupSchema = z.looseObject({
-  statusCheckRollup: z.array(
-    z.discriminatedUnion("__typename", [
-      z.looseObject({
-        __typename: z.literal("CheckRun"),
-        name: z.string(),
-        workflowName: z.string().nullish(),
-        status: z.string(),
-        conclusion: z.string().nullish(),
-        detailsUrl: z.string().nullish(),
-        startedAt: z.string().nullish(),
-      }),
-      z.looseObject({
-        __typename: z.literal("StatusContext"),
-        context: z.string(),
-        state: z.string(),
-        targetUrl: z.string().nullish(),
-        startedAt: z.string().nullish(),
-      }),
-    ]),
-  ),
-});
-type GhRollupItem = z.infer<typeof GhRollupSchema>["statusCheckRollup"][number];
+const GhRollupItemSchema = z.discriminatedUnion("__typename", [
+  z.looseObject({
+    __typename: z.literal("CheckRun"),
+    name: z.string(),
+    workflowName: z.string().nullish(),
+    status: z.string(),
+    conclusion: z.string().nullish(),
+    detailsUrl: z.string().nullish(),
+    startedAt: z.string().nullish(),
+    completedAt: z.string().nullish(),
+    // GraphQL names the workflow here, gh in workflowName
+    checkSuite: z
+      .looseObject({
+        workflowRun: z.looseObject({ workflow: z.looseObject({ name: z.string() }) }).nullable(),
+      })
+      .nullish(),
+  }),
+  z.looseObject({
+    __typename: z.literal("StatusContext"),
+    context: z.string(),
+    state: z.string(),
+    targetUrl: z.string().nullish(),
+    startedAt: z.string().nullish(),
+  }),
+]);
+type GhRollupItem = z.infer<typeof GhRollupItemSchema>;
+const GhRollupSchema = z.looseObject({ statusCheckRollup: z.array(GhRollupItemSchema) });
 
 const PASSED = new Set(["SUCCESS"]);
 const SKIPPED = new Set(["SKIPPED", "NEUTRAL"]);
@@ -410,6 +457,193 @@ const fromRollupItem = (item: GhRollupItem): PRCheck =>
         state: checkState(item),
         url: httpsOnly(item.detailsUrl),
       };
+
+// A commit status carries only the time it was set.
+const findFinishTime = (item: GhRollupItem): string | null => {
+  if (checkState(item) === "pending") return null;
+  return (item.__typename === "StatusContext" ? item.startedAt : item.completedAt) ?? null;
+};
+
+const GH_CONFLICTING = { CONFLICTING: true, MERGEABLE: false, UNKNOWN: null } as const;
+
+const GhWatchedCommentSchema = GhCommentSchema.extend({
+  author: z.looseObject({ login: z.string(), __typename: z.string() }).nullable(),
+});
+const GhContextsSchema = z
+  .looseObject({ contexts: z.looseObject({ nodes: z.array(GhRollupItemSchema) }) })
+  .nullable();
+const GhTargetSchema = z.looseObject({ target: z.looseObject({ oid: z.string() }) });
+const GhWatchedSchema = z.looseObject({
+  url: z.string(),
+  state: z.enum(["OPEN", "MERGED", "CLOSED"]),
+  mergeable: z.enum(["CONFLICTING", "MERGEABLE", "UNKNOWN"]),
+  createdAt: z.string(),
+  headRefOid: z.string(),
+  baseRefName: z.string(),
+  // the base branch's head when the pull request last changed; baseRef, its head now, is null
+  // once that branch is deleted
+  baseRefOid: z.string(),
+  baseRef: GhTargetSchema.nullable(),
+  commits: z.looseObject({
+    nodes: z.array(
+      z.looseObject({
+        commit: z.looseObject({
+          committedDate: z.string(),
+          statusCheckRollup: GhContextsSchema,
+        }),
+      }),
+    ),
+  }),
+  comments: z.looseObject({ nodes: z.array(GhWatchedCommentSchema.extend({ id: z.string() })) }),
+  reviews: z.looseObject({
+    nodes: z.array(
+      GhWatchedCommentSchema.omit({ createdAt: true }).extend({
+        id: z.string(),
+        submittedAt: z.string().nullable(),
+      }),
+    ),
+  }),
+  reviewThreads: z.looseObject({
+    nodes: z.array(
+      z.looseObject({
+        isResolved: z.boolean(),
+        path: z.string(),
+        line: z.number().int().nullable(),
+        comments: z.looseObject({
+          nodes: z.array(GhWatchedCommentSchema.extend({ databaseId: z.number().int() })),
+        }),
+      }),
+    ),
+  }),
+});
+type GhWatched = z.infer<typeof GhWatchedSchema>;
+const GhWatchReplySchema = z.looseObject({
+  data: z.looseObject({ repository: z.looseObject({ pullRequest: GhWatchedSchema }) }),
+});
+
+const CONTEXTS_FIELD = `statusCheckRollup {
+  contexts(first: 100) {
+    nodes {
+      __typename
+      ... on CheckRun {
+        name status conclusion detailsUrl startedAt completedAt
+        checkSuite { workflowRun { workflow { name } } }
+      }
+      ... on StatusContext { context state targetUrl startedAt: createdAt }
+    }
+  }
+}`;
+
+const WATCH_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      url state mergeable createdAt headRefOid baseRefName baseRefOid
+      baseRef { target { oid } }
+      commits(last: 1) {
+        nodes {
+          commit {
+            committedDate
+            ${CONTEXTS_FIELD}
+          }
+        }
+      }
+      comments(last: 100) {
+        nodes { id author { login __typename } authorAssociation body url createdAt }
+      }
+      reviews(last: 100) {
+        nodes { id author { login __typename } authorAssociation body url submittedAt }
+      }
+      reviewThreads(last: 100) {
+        nodes {
+          isResolved path line
+          comments(last: 100) {
+            nodes { databaseId author { login __typename } authorAssociation body url createdAt }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const GhCheckedCommitSchema = z.looseObject({ statusCheckRollup: GhContextsSchema });
+const GhCheckReplySchema = z.looseObject({
+  data: z.looseObject({
+    repository: z.looseObject({
+      pullRequest: z.looseObject({
+        commits: z.looseObject({
+          nodes: z.array(z.looseObject({ commit: GhCheckedCommitSchema })),
+        }),
+        // null once the base branch is deleted
+        baseRef: z.looseObject({ target: GhCheckedCommitSchema }).nullable(),
+      }),
+    }),
+  }),
+});
+
+const CHECK_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      commits(last: 1) { nodes { commit { ${CONTEXTS_FIELD} } } }
+      baseRef { target { ... on Commit { ${CONTEXTS_FIELD} } } }
+    }
+  }
+}`;
+
+const addWorkflowName = (item: GhRollupItem): GhRollupItem =>
+  item.__typename === "StatusContext"
+    ? item
+    : { ...item, workflowName: item.checkSuite?.workflowRun?.workflow.name };
+
+const listNewestRuns = (rollup: z.infer<typeof GhContextsSchema> | undefined): GhRollupItem[] =>
+  newestRuns((rollup?.contexts.nodes ?? []).map(addWorkflowName));
+
+const ACTIONS_JOB_LINK = /^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+\/job\/(\d+)/;
+const LOG_LINES = 300;
+
+const toWatchedComment = (
+  item: z.infer<typeof GhWatchedCommentSchema>,
+  id: string,
+  place: Readonly<{ path: string | null; line: number | null }> = { path: null, line: null },
+): PRSnapshot["comments"][number] => ({
+  ...ghComment(item, id),
+  bot: item.author?.__typename === "Bot",
+  ...place,
+});
+
+const listWatchedComments = (pr: GhWatched): PRSnapshot["comments"] => [
+  ...pr.comments.nodes.map((comment) => toWatchedComment(comment, comment.id)),
+  ...pr.reviews.nodes.flatMap(({ submittedAt, ...review }) =>
+    submittedAt === null || review.body.trim() === ""
+      ? []
+      : [toWatchedComment({ ...review, createdAt: submittedAt }, review.id)],
+  ),
+  ...pr.reviewThreads.nodes
+    .filter((thread) => !thread.isResolved)
+    .flatMap(({ path, line, comments }) =>
+      comments.nodes.map((comment) =>
+        toWatchedComment(comment, String(comment.databaseId), { path, line }),
+      ),
+    ),
+];
+
+const toSnapshot = (pr: GhWatched): PRSnapshot => {
+  // a force-push that leaves the branch with no commit of its own closes the pull request
+  const commit = pr.commits.nodes[0]?.commit;
+  return {
+    url: pr.url,
+    state: GH_STATES[pr.state],
+    head: pr.headRefOid,
+    base: pr.baseRefName,
+    baseHead: pr.baseRef?.target.oid ?? pr.baseRefOid,
+    conflicting: GH_CONFLICTING[pr.mergeable],
+    checks: listNewestRuns(commit?.statusCheckRollup).map((item) => ({
+      ...fromRollupItem(item),
+      at: findFinishTime(item),
+    })),
+    headAt: commit?.committedDate ?? pr.createdAt,
+    comments: listWatchedComments(pr),
+  };
+};
 
 // What GitHub's REST API answers for a comment it has just stored.
 const GhPostedSchema = z.looseObject({
@@ -568,27 +802,84 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
   };
   const setResolved = async (threadId: string, resolved: boolean): Promise<void> => {
     const mutation = resolved ? "resolveReviewThread" : "unresolveReviewThread";
-    const query = `mutation($id: ID!) { ${mutation}(input: { threadId: $id }) { thread { isResolved } } }`;
-    await gh(["api", "graphql", "-f", `query=${query}`, "-f", `id=${threadId}`]);
+    const text = `mutation($id: ID!) { ${mutation}(input: { threadId: $id }) { thread { isResolved } } }`;
+    await gh(["api", "graphql", "-f", `query=${text}`, "-f", `id=${threadId}`]);
   };
   const checks = async (pr: string): Promise<readonly PRCheck[]> => {
     const read = await gh(["pr", "view", "--json", "statusCheckRollup", "--", pr]);
     return newestRuns(GhRollupSchema.parse(JSON.parse(read)).statusCheckRollup).map(fromRollupItem);
   };
+  // A link names its repo and number itself; a bare number is one of origin's.
+  const locate = async (pr: string): Promise<Readonly<{ repo: string; number: number }>> => {
+    const [, repo, number] = GITHUB_PR_URL.exec(pr) ?? [];
+    return repo === undefined ? view(pr) : { repo, number: Number(number) };
+  };
+  // -f sends plain text: gh reads a -F value of digits as a number and one starting with @ as a file.
+  const query = async (
+    text: string,
+    { repo, number }: Readonly<{ repo: string; number: number }>,
+    after: string | null = null,
+  ): Promise<unknown> => {
+    const [owner, name] = repo.split("/");
+    const words = [`query=${text}`, `owner=${owner}`, `name=${name}`];
+    const cursor = after === null ? [] : [`after=${after}`];
+    const fields = [...words, ...cursor].flatMap((value) => ["-f", value]);
+    return JSON.parse(await gh(["api", "graphql", ...fields, "-F", `number=${number}`]));
+  };
+  const watch = async (pr: string): Promise<PRSnapshot> => {
+    const reply = await query(WATCH_QUERY, await locate(pr));
+    return toSnapshot(GhWatchReplySchema.parse(reply).data.repository.pullRequest);
+  };
+  // gh gives the failed steps alone only once the whole workflow run has ended; until then the job's
+  // full log is read. null when GitHub has neither, such as an expired log.
+  const readLog = async (repo: string, job: string): Promise<string | null> => {
+    const log = await gh(["run", "view", "--repo", repo, "--job", job, "--log-failed"])
+      .catch(() => gh(["api", `repos/${repo}/actions/jobs/${job}/logs`]))
+      .catch(() => null);
+    if (log === null) return null;
+    return log.trimEnd().split("\n").slice(-LOG_LINES).join("\n");
+  };
+  const readCheck = async (pr: string, name: string): Promise<PRCheckReport> => {
+    const located = await locate(pr);
+    const { commits, baseRef } = GhCheckReplySchema.parse(await query(CHECK_QUERY, located)).data
+      .repository.pullRequest;
+    const found = listNewestRuns(commits.nodes[0]?.commit.statusCheckRollup).map(fromRollupItem);
+    const check = found.find((item) => item.name === name);
+    if (check === undefined) {
+      const names = found.map((item) => `"${item.name}"`).join(", ") || "none";
+      throw new Error(`${pr} has no check named "${name}"; its checks are ${names}`);
+    }
+    const onBase = listNewestRuns(baseRef?.target.statusCheckRollup).map(fromRollupItem);
+    const job = check.state === "failed" ? ACTIONS_JOB_LINK.exec(check.url ?? "")?.[1] : undefined;
+    return {
+      ...check,
+      baseState: onBase.find((item) => item.name === name)?.state ?? null,
+      log: job === undefined ? null : await readLog(located.repo, job),
+    };
+  };
+  const hasPermission = async (
+    pr: string,
+    login: string,
+    level: "read" | "write",
+  ): Promise<boolean> => {
+    const { repo } = await locate(pr);
+    const path = `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`;
+    const permission = await gh(["api", path, "--jq", ".permission"]).catch((error: unknown) => {
+      if (error instanceof Error && error.message.includes("(HTTP 404)")) return "none";
+      throw error;
+    });
+    return GITHUB_PERMISSIONS[level].has(permission.trim());
+  };
   const merge = async (pr: string, method: MergeMethod, head: string): Promise<void> => {
     await gh(["pr", "merge", `--${method}`, "--match-head-commit", head, "--", pr]);
   };
   // Every review thread, page by page: resolved threads fill pages too, so one page misses open ones.
-  const readThreads = async ({ repo, number }: PullRequest): Promise<PRDiscussion["threads"]> => {
-    const [owner, name] = repo.split("/");
+  const readThreads = async (pr: PullRequest): Promise<PRDiscussion["threads"]> => {
     const threads: PRDiscussion["threads"] = [];
     for (let after: string | null = null; ; ) {
-      const vars = [`owner=${owner}`, `name=${name}`, `number=${number}`];
-      const cursor = after === null ? [] : [`after=${after}`];
-      const query = ["api", "graphql", "-f", `query=${THREADS_QUERY}`];
-      const reply = await gh([...query, ...[...vars, ...cursor].flatMap((value) => ["-F", value])]);
-      const { pageInfo, nodes } = GhThreadsReplySchema.parse(JSON.parse(reply)).data.repository
-        .pullRequest.reviewThreads;
+      const reply: unknown = await query(THREADS_QUERY, pr, after);
+      const { pageInfo, nodes } =
+        GhThreadsReplySchema.parse(reply).data.repository.pullRequest.reviewThreads;
       const long = nodes.find((thread) => thread.comments.pageInfo.hasNextPage);
       if (long !== undefined) {
         throw new Error(`the review thread on ${long.path} has more comments than yok reads (100)`);
@@ -647,6 +938,9 @@ const githubPullRequests = (cwd: string, exec: Exec): IPullRequests => {
     post: (pr, body) => attempt(() => post(pr, body)),
     setResolved: (threadId, resolved) => attempt(() => setResolved(threadId, resolved)),
     checks: (pr) => attempt(() => checks(pr)),
+    readCheck: (pr, name) => attempt(() => readCheck(pr, name)),
+    watch: (pr) => attempt(() => watch(pr)),
+    hasPermission: (pr, login, level) => attempt(() => hasPermission(pr, login, level)),
     merge: (pr, method, head) => attempt(() => merge(pr, method, head)),
   };
 };
@@ -1013,6 +1307,9 @@ const bitbucketPullRequests = (repo: BitbucketRepo, bitbucket: Bitbucket): IPull
     post: notOnBitbucket,
     setResolved: notOnBitbucket,
     checks: notOnBitbucket,
+    readCheck: notOnBitbucket,
+    watch: notOnBitbucket,
+    hasPermission: notOnBitbucket,
     merge: notOnBitbucket,
   };
 };

@@ -14,7 +14,7 @@ export {
   questionMessage,
   type RunState,
 } from "./comments.ts";
-export { resolveTiers, uniqueNames } from "./config.ts";
+export { PullRequestSettingsSchema, resolveTiers, uniqueNames } from "./config.ts";
 export {
   AgentModeSchema,
   isRunLive,
@@ -22,10 +22,13 @@ export {
   PullRequestCommitsSchema,
   PullRequestRepoSchema,
   pickTierModel,
+  type TriggerKind,
+  TriggerKindSchema,
 } from "./contracts.ts";
 export { checkSqliteVersion, sqliteVersion } from "./db.ts";
 export {
   homeEnvPath,
+  loadRunGitHubEnv,
   publicOrigin,
   readHomeEnv,
   readHomeFile,
@@ -45,16 +48,26 @@ export {
   CommentStatusSchema,
   type DoneStatus,
   DoneStatusSchema,
+  ExecReportSchema,
   findApproval,
   findNewestArtifacts,
   findNodeRuns,
   findRunningLeaf,
+  findTriggerWait,
   foldModelSwitch,
+  isStepBlocker,
   listApprovals,
   type ModelSwitch,
   nodePath,
+  type PullRequestItem,
+  type PullRequestUpdate,
+  PullRequestUpdateSchema,
   type StepOutcome,
   type StepReport,
+  TriggerCheckPassedEvent,
+  TriggerFiredEvent,
+  TriggerRequestedEvent,
+  TriggerWaitingEvent,
 } from "./events.ts";
 export {
   importModule,

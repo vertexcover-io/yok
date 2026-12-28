@@ -367,6 +367,90 @@ nodes:
     input: "{{ nodes.w.output }}"
 `;
 
+describe("a wait step with trigger: pull-request", () => {
+  const PR = { type: "pull-request", name: "api", url: "https://github.com/o/r/pull/1" };
+  const MERGE_WAIT = `name: merge-wait
+nodes:
+  - { id: open, type: agent, prompt: Open the pull request., input: null }
+  - { id: pr-update, type: wait, trigger: pull-request }
+  - id: after
+    type: exec
+    runtime: sh
+    script: cat
+    input: "{{ nodes.pr-update.output }}"
+`;
+
+  // The run's first step ended listing the given artifacts, and next handed out the wait step.
+  const atTheWait = async (config: object, artifacts: readonly object[]) => {
+    const { repo, home } = await startedRun(MERGE_WAIT, config, { inputs: {} });
+    const run = (args: readonly string[]) => orchestrate(repo, home, [...args, "--run", "feat-x"]);
+    const { nodeRunId } = parseStep(run(["next"]).stdout);
+    const listed = artifacts.flatMap((ref) => ["--artifact", JSON.stringify(ref)]);
+    const done = run(["done", nodeRunId, "--summary", "Opened it.", "--output", "ok", ...listed]);
+    expect(done.stderr).toBe("");
+    const wait = parseStep(run(["next"]).stdout);
+    const waitingEvents = async () =>
+      (await eventsOf(home)).filter((event) => event.type === "workflow.trigger.waiting");
+    return { home, run, wait, waitingEvents };
+  };
+
+  test("SC9002: exec returns at once with status waiting and exit 0, stores one waiting event with both settings however often it runs, and blocks the run on the trigger", async () => {
+    const { home, run, wait, waitingEvents } = await atTheWait({}, [PR]);
+
+    const first = run(["exec", wait.nodeRunId]);
+    const second = run(["exec", wait.nodeRunId]);
+
+    expect([first.code, second.code]).toEqual([0, 0]);
+    expect(JSON.parse(first.stdout)).toEqual({
+      nodeRunId: wait.nodeRunId,
+      nodeId: "pr-update",
+      status: "waiting",
+      attempts: 1,
+    });
+    expect(second.stdout).toBe(first.stdout);
+    expect(await waitingEvents()).toMatchObject([
+      {
+        id: `trigger-waiting:${wait.nodeRunId}`,
+        nodeId: "pr-update",
+        nodeRunId: wait.nodeRunId,
+        payload: { trigger: "pull-request", checkEveryMs: 120_000, waitAfterCommentMs: 300_000 },
+      },
+    ]);
+    const state = await stateIn(home);
+    expect(state.status).toBe("blocked");
+    expect(state.blockers).toMatchObject([
+      {
+        reason: "trigger",
+        node: "pr-update",
+        details: { trigger: "pull-request", nodeRunId: wait.nodeRunId },
+      },
+    ]);
+    expect(state.nodeRuns["pr-update"]?.status).toBe("running");
+  });
+
+  test.each([
+    ["no pull request", {}, []],
+    ["gitHost: bitbucket", { gitHost: "bitbucket" }, [PR]],
+  ])(
+    "SC9003: with %s the wait step completes at once with state none, storing no waiting event, and the run goes on",
+    async (_name, config, artifacts) => {
+      const { home, run, wait, waitingEvents } = await atTheWait(config, artifacts);
+
+      const exec = run(["exec", wait.nodeRunId]);
+
+      expect(exec.code).toBe(0);
+      expect(JSON.parse(exec.stdout).status).toBe("completed");
+      expect((await stateIn(home)).nodeRuns["pr-update"]?.output).toEqual({
+        state: "none",
+        prs: [],
+        items: [],
+      });
+      expect(await waitingEvents()).toEqual([]);
+      expect(parseStep(run(["next"]).stdout).nodeId).toBe("after");
+    },
+  );
+});
+
 const WORKTREE_CONFIG = {
   extensions: {
     producer: { skill: "docs/producer-ext.md", references: { demo: { add: "docs/demo.md" } } },
@@ -1467,6 +1551,37 @@ describe("orchestrate pr", () => {
     expect(viewed.code).toBe(1);
     expect(viewed.stderr).toContain("Bitbucket isn't connected for this project");
     expect(`${viewed.stdout}${viewed.stderr}`).not.toMatch(/Basic |Authorization/);
+  });
+
+  test("SC9028: pr check prints one check's state here and on the base, and says by name when there is none", () => {
+    const contexts = (state: string) => ({
+      statusCheckRollup: {
+        contexts: { nodes: [{ __typename: "StatusContext", context: "coverage", state }] },
+      },
+    });
+    const pullRequest = {
+      commits: { nodes: [{ commit: contexts("FAILURE") }] },
+      baseRef: { target: contexts("SUCCESS") },
+    };
+    const env = ghViewing({ data: { repository: { pullRequest } } });
+    const check = (name: string) =>
+      orchestrate(
+        configuredRepo({}),
+        tempDir(),
+        ["pr", "check", "https://github.com/o/r/pull/7", name],
+        env,
+      );
+
+    expect(JSON.parse(check("coverage").stdout)).toEqual({
+      name: "coverage",
+      state: "failed",
+      url: null,
+      baseState: "passed",
+      log: null,
+    });
+    const missing = check("Test / unit");
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain('no check named "Test / unit"');
   });
 
   test("SC8: pr diff 7 prints the change against the merge base and nothing that landed on main since", () => {

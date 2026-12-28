@@ -13,7 +13,7 @@ import type {
   TierModel,
 } from "@yok/sdk";
 import { builtInHandlers, foldModelSwitch, projectEvents } from "@yok/sdk/internal";
-import { compileWorkflow } from "./compile.ts";
+import { checkSkips, compileWorkflow } from "./compile.ts";
 import {
   type Decision,
   decideNext,
@@ -1598,6 +1598,7 @@ nodes:
 
 describe("the shipped task workflow's qa and review loops", () => {
   const TASK_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "task.yaml");
+  const QUICK_WORKFLOW = join(import.meta.dir, "..", "..", "..", "..", "workflows", "quick.yaml");
   const bug = {
     id: "SC1",
     summary: "the total skips refunds",
@@ -1627,6 +1628,7 @@ describe("the shipped task workflow's qa and review loops", () => {
   const OUTPUTS: Readonly<Record<string, JsonObject>> = {
     "ticket-fetcher": { task: "do X" },
     "create-workspace": workspace,
+    "pr-update": { state: "merged", prs: [], items: [] },
   };
   const APPROVED: JsonObject = {
     verdict: "APPROVED",
@@ -1743,6 +1745,7 @@ describe("the shipped task workflow's qa and review loops", () => {
       },
       { id: "commit", input: { workspace } },
       { id: "pr", input: { workspace, task, qa: VERDICTS.PASS } },
+      { id: "pr-update" },
       { id: "retro", input: {} },
     ]);
     expect(handed.find(({ id }) => id === "pr")?.input).toEqual({
@@ -1826,6 +1829,7 @@ describe("the shipped task workflow's qa and review loops", () => {
       "compact-after-review",
       "commit",
       "pr",
+      "pr-update",
       "retro",
     ]);
     expect(skipped.handed.find(({ id }) => id === "pr")?.input).toEqual({
@@ -1875,6 +1879,38 @@ nodes:
     expect(findRun(blocked.state, "publish", "pr")).toBeUndefined();
     expect(loopIds(blocked.handed)).toEqual(["qa", "retro"]);
     expect(blocked.stop).toEqual({ kind: "finished", status: "completed" });
+  });
+
+  test.each([
+    ["task", TASK_WORKFLOW, "publish.merge-loop", ["retro"]],
+    ["quick", QUICK_WORKFLOW, "merge-loop", []],
+  ])(
+    "SC9039: %s waits on its pull request, and with the loop skipped it ends at the pull request",
+    async (_name, file, loop, after) => {
+      const plan = await compileWorkflow(file);
+      const walkFrom = async (skips: string[]) => {
+        const { stop, handed } = await walkTask(plan, { ...start({ prompt: "p" }), skips }, {});
+        expect(stop).toEqual({ kind: "finished", status: "completed" });
+        const ids = handed.map(({ id }) => id);
+        return ids.slice(ids.indexOf("commit"));
+      };
+
+      expect(checkSkips(plan, [loop])).toBeUndefined();
+      expect(await walkFrom([])).toEqual(["commit", "pr", "pr-update", ...after]);
+      expect(await walkFrom([loop])).toEqual(["commit", "pr", ...after]);
+    },
+  );
+
+  test("SC9039: a task whose qa is BLOCKED publishes nothing, waits for nothing and still runs retro", async () => {
+    const plan = await compileWorkflow(TASK_WORKFLOW);
+    const { state, stop, handed } = await walkTask(plan, start({ prompt: "p" }), {
+      qa: ["BLOCKED"],
+    });
+
+    const ids = handed.map(({ id }) => id);
+    expect(ids.slice(ids.indexOf("qa"))).toEqual(["qa", "retro"]);
+    expect(findRun(state, "publish")?.status).toBe("skipped");
+    expect(stop).toEqual({ kind: "finished", status: "completed" });
   });
 
   test("SC19: on a passing run retro is the last node handed out, and its failure leaves the run completed", async () => {
@@ -2028,6 +2064,7 @@ nodes:
       "qa",
       "commit",
       "pr",
+      "pr-update",
       "retro",
     ]);
     expect(stop).toEqual({ kind: "finished", status: "completed" });
@@ -2401,6 +2438,67 @@ describe("the shipped pr-fix workflow", () => {
 
     const after = await advance(plan, state);
     expect(stepIds(after.stop)).toEqual(["pr-reply"]);
+  });
+});
+
+describe("the merge-loop demo workflow", () => {
+  const FILE = join(import.meta.dir, "../../../../demo-workflows/merge-loop.yaml");
+  const PR = "https://github.com/o/r/pull/1";
+  const workspace = { branch: "feat", repos: [{ name: "r", worktreeDir: "/work/r" }] };
+  const conflict = { type: "conflict", id: "conflict a b", pr: PR, url: PR, base: "main" };
+  const update = (state: string, items: JsonValue[] = []): JsonValue => ({
+    state,
+    prs: [{ url: PR, state }],
+    items,
+  });
+  const triaged = {
+    conflicts: [{ repo: "r", base: "main" }],
+    fixes: [{ id: "check 1", summary: "s", trigger: "t", hint: "h" }],
+    answers: [],
+  };
+
+  test("SC9031: each open update gets a round's four steps with what they need and then another wait, also when its reply fails, and merged ends the loop with no round", async () => {
+    const plan = await compileWorkflow(FILE);
+    const updates = [update("open", [conflict]), update("open", [conflict]), update("merged")];
+    const refused = { error: { kind: "exception", message: "GitHub refused the comment" } };
+    const handedOut: string[] = [];
+    const inputs = new Map<string, JsonValue>();
+
+    const walk = async (state: State): Promise<Advanced> => {
+      const next = await advance(plan, state);
+      if (next.stop.kind === "finished") return next;
+      const leaf = expectLeaf(next.stop);
+      const { id } = leaf.node;
+      handedOut.push(id);
+      inputs.set(id, leaf.input);
+      const outputs: Readonly<Record<string, JsonValue | undefined>> = {
+        "create-workspace": workspace,
+        "pr-update": id === "pr-update" ? updates.shift() : undefined,
+        triage: triaged,
+      };
+      const ended =
+        id === "reply"
+          ? end(next.state, leaf.nodeRunId, "failed", refused)
+          : end(next.state, leaf.nodeRunId, "completed", { output: outputs[id] ?? "ok" });
+      return walk(ended);
+    };
+    const done = await walk(start({ prompt: "add a sum function" }));
+
+    const round = ["triage", "resolve-conflicts", "fix", "reply"];
+    expect(handedOut).toEqual([
+      ...["create-workspace", "implement", "commit", "pr"],
+      ...["pr-update", ...round],
+      ...["pr-update", ...round],
+      "pr-update",
+    ]);
+    expect(Object.fromEntries(inputs)).toMatchObject({
+      triage: { items: [conflict], round: 2, workspace },
+      "resolve-conflicts": { workspace, conflicts: triaged.conflicts },
+      fix: { workspace, fixes: triaged.fixes, source: "pr", round: 2 },
+      reply: { workspace, answers: [], round: 2 },
+    });
+    expect(done.stop).toEqual({ kind: "finished", status: "completed" });
+    expect(findRun(done.state, "merge-loop", "round")?.status).toBe("skipped");
   });
 });
 

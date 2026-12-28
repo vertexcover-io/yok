@@ -58,6 +58,7 @@ import {
   foldModelSwitch,
   isRunLive,
   nodePath,
+  type PullRequestUpdate,
   processEnv,
   type StepOutcome,
   type StepReport,
@@ -72,6 +73,12 @@ import { buildNotifierSubscribers, pickNotifier } from "./notifier-subscriber.ts
 import { PLAN_PAGE_PATH, writePlanPage } from "./plan-page.ts";
 import { buildSamskaraSubscribers, pickSamskara } from "./samskara.ts";
 import { type AgentMode, extensionPath, own } from "./stage.ts";
+import {
+  buildWaitingId,
+  buildWaitingPayload,
+  type ExecReport,
+  storeFiredUpdate,
+} from "./trigger-wait.ts";
 import {
   checkSkips,
   compileRunWorkflow,
@@ -111,6 +118,7 @@ import {
   type PlanAgentNode,
   type PlanContextNode,
   type PlanNode,
+  type WaitNode,
   type WorkflowAgent,
   WorkflowError,
   type WorkflowPlan,
@@ -1058,11 +1066,64 @@ const fillSummary = (
   }
 };
 
+const endStepWithRecord = async (
+  storage: IStorage,
+  run: RunRef,
+  step: RunningLeaf,
+  record: NodeRecord,
+): Promise<Result<StepReport>> => {
+  const { nodeRunId } = step.nodeRun;
+  const stored = await appendStepEnd(storage, run, nodeRunId, buildStepEndEvent(step, record));
+  if (!stored.ok) return stored;
+  if (!stored.value) return { ok: false, error: `${nodeRunId} is no longer running` };
+  return { ok: true, value: buildReport(step, record) };
+};
+
+// Leaves the step open, waiting on its trigger with no session; the yok server ends it. A step with
+// nothing to watch ends here instead.
+const startTriggerWait = async (
+  storage: IStorage,
+  run: RunRef,
+  step: RunningLeaf & Readonly<{ state: State }>,
+  node: WaitNode,
+): Promise<Result<ExecReport>> => {
+  const { nodeRunId } = step.nodeRun;
+  const config = await loadRunConfig(run, storage);
+  if (!config.ok) return config;
+  const payload = buildWaitingPayload(node, step.state, config.value.config);
+  if (payload === null) {
+    return endStepWithRecord(storage, run, step, {
+      path: nodeRunId,
+      type: "wait",
+      status: "completed",
+      attempts: 1,
+      output: { state: "none", prs: [], items: [] },
+    });
+  }
+  const stored = await appendRunEventIf(
+    storage,
+    run,
+    {
+      // the same id for a second exec of this step, so the wait is stored once
+      id: buildWaitingId(nodeRunId),
+      type: "workflow.trigger.waiting",
+      source: "workflow",
+      nodeId: node.id,
+      nodeRunId,
+      payload: { ...payload, ...buildParentsField(step.node.parents) },
+    },
+    (state) => state !== null && isRunningNodeRun(state.nodeRuns, nodeRunId),
+  );
+  if (!stored.ok)
+    return { ok: false, error: `${nodeRunId} did not start waiting: ${stored.error}` };
+  return { ok: true, value: { nodeRunId, nodeId: node.id, status: "waiting", attempts: 1 } };
+};
+
 const runExecStep = async (
   storage: IStorage,
   run: RunRef,
   nodeRunId: string,
-): Promise<Result<StepReport>> => {
+): Promise<Result<ExecReport>> => {
   const step = await loadRunningLeaf(storage, run, nodeRunId);
   if (!step.ok) return step;
   const { node } = step.value;
@@ -1072,26 +1133,21 @@ const runExecStep = async (
       error: `${nodeRunId} is a node of type ${node.type}; exec runs exec and wait nodes`,
     };
   }
+  if (node.type === "wait" && node.trigger !== undefined) {
+    return startTriggerWait(storage, run, step.value, node);
+  }
   const input = step.value.nodeRun.input ?? null;
   const scriptDir = join(runDirOf(run.cwd, run.name), "scripts");
   const ran = await runStepLeaf(node, input, { cwd: run.cwd, path: nodeRunId, scriptDir });
   const record = node.type === "exec" ? fillSummary(node.id, node.summary, ran) : ran;
-  const stored = await appendStepEnd(
-    storage,
-    run,
-    nodeRunId,
-    buildStepEndEvent(step.value, record),
-  );
-  if (!stored.ok) return stored;
-  if (!stored.value) return { ok: false, error: `${nodeRunId} is no longer running` };
-  return { ok: true, value: buildReport(step.value, record) };
+  return endStepWithRecord(storage, run, step.value, record);
 };
 
 export const execStep = (
   storage: IStorage,
   run: RunRef,
   nodeRunId: string,
-): Promise<Result<StepReport>> =>
+): Promise<Result<ExecReport>> =>
   logCall(
     storage,
     run,
@@ -1234,15 +1290,28 @@ export const completeContextStep = async (
     attempts: 1,
     output,
   };
-  const stored = await appendStepEnd(
-    storage,
-    run,
-    nodeRunId,
-    buildStepEndEvent(leaf.value, record),
-  );
-  if (!stored.ok) return stored;
-  if (!stored.value) return { ok: false, error: `${nodeRunId} is no longer running` };
-  return { ok: true, value: buildReport(leaf.value, record) };
+  return endStepWithRecord(storage, run, leaf.value, record);
+};
+
+// Stores the fired event once per wait, then ends the step with the same payload. Called again for
+// the same wait it reuses the stored event, so a crash between the two writes loses nothing.
+export const finishTriggerWait = async (
+  storage: IStorage,
+  run: RunRef,
+  nodeRunId: string,
+  update: PullRequestUpdate,
+): Promise<Result<StepReport>> => {
+  const step = await loadRunningLeaf(storage, run, nodeRunId);
+  if (!step.ok) return step;
+  const fired = await storeFiredUpdate(storage, run, nodeRunId, update);
+  if (!fired.ok) return fired;
+  return endStepWithRecord(storage, run, step.value, {
+    path: nodeRunId,
+    type: "wait",
+    status: "completed",
+    attempts: 1,
+    output: fired.value,
+  });
 };
 
 const isRunningNodeRun = (runs: Readonly<Record<string, NodeRun>>, nodeRunId: string): boolean =>

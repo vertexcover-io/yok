@@ -323,7 +323,7 @@ const execCommand = () =>
         if (!run.ok) return fail(run.error);
         const report = await execStep(storage(), run.value, nodeRunId);
         printResult(report);
-        if (report.ok && report.value.status !== "completed") process.exitCode = 1;
+        if (report.ok && report.value.status === "failed") process.exitCode = 1;
       }),
     );
 
@@ -1141,6 +1141,13 @@ const prCommand = () => {
       if (!diff.ok) return fail(diff.error);
       process.stdout.write(diff.value);
     });
+  pr.command("check")
+    .description(
+      "Print one check of a pull request: its state, its state on the base branch, and the failed job's log",
+    )
+    .argument("<pr>", PR_HELP)
+    .argument("<name>", "the check's name, as the run's list gives it")
+    .action((number, name) => withHost((host) => host.readCheck(number, name)));
   pr.command("comment")
     .description("Post a comment marked as yok's on a pull request; print { url }")
     .argument("<pr>", PR_HELP)

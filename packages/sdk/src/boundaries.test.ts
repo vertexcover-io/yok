@@ -95,6 +95,7 @@ const PUBLIC_RUNTIME_NAMES = [
   "PolicyLayerSchema",
   "PreToolUseCalledEvent",
   "ProcessRecordSchema",
+  "PullRequestItemSchema",
   "PullRequestSchema",
   "QuestionAnsweredEvent",
   "QuestionAskedEvent",

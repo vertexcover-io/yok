@@ -57,8 +57,10 @@ export {
 } from "./plugin.ts";
 export {
   cancelRun,
+  finishTriggerWait,
   getNodeFacts,
   loadStartEnv,
+  type ResumeReport,
   reopenCancelledRun,
   retryFailedSteps,
 } from "./runs.ts";
@@ -74,5 +76,12 @@ export {
   type Stage,
   StageSchema,
 } from "./stage.ts";
+export {
+  hasTriggerWaitAhead,
+  listRunPullRequests,
+  readFiredUpdate,
+  storeFiredUpdate,
+  type TriggerSettings,
+} from "./trigger-wait.ts";
 export { isInsideDir } from "./workflow/done.ts";
 export * from "./workflow/index.ts";
