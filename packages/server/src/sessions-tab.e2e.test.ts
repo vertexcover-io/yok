@@ -229,15 +229,10 @@ describe("sessions tab in a browser", () => {
   };
   const waitPanel = (needle: string, ms = 5000): Promise<void> =>
     until(`document.querySelector("#sesPanel").innerText.includes(${JSON.stringify(needle)})`, ms);
-  // the lists, the switch and the search stand folded under the Conversation line
-  const openBar = async (): Promise<void> => {
-    if (!(await page.locator("#sesQ").isVisible())) await page.click("#sesBar");
-  };
-  // A log opens on its last rows.
-  const showAll = async (): Promise<void> => {
+  // Tool calls are hidden until the person asks for them.
+  const showTools = async (): Promise<void> => {
     await page.locator("#sesPanel .ses-rec").first().waitFor();
-    const more = page.locator("#sesMore");
-    while (await more.isVisible()) await more.click();
+    await page.check("#sesToolsT");
   };
   const pills = `[...document.querySelectorAll("details.ses-fold > summary")].map((s) => s.innerText)`;
 
@@ -253,7 +248,7 @@ describe("sessions tab in a browser", () => {
     expect(await text(card(FIXTURE_ID))).not.toContain("Started fresh");
 
     // O34 and O37
-    await showAll();
+    await showTools();
     await waitPanel("I want you to run");
     expect(await text("#sesPanel")).toContain("Tests pass: 119");
     const folded = (await evaluate(pills)) as string[];
@@ -287,7 +282,7 @@ describe("sessions tab in a browser", () => {
 
     // O81, O82 and O41 for Session 2
     await goTo(SECOND);
-    await showAll();
+    await showTools();
     expect(await text("dl.ses-facts")).not.toContain("Cost");
     const second = (await evaluate(pills)) as string[];
     expect(second.some((p) => p.includes("A stop hook sent the agent back to work"))).toBe(true);
@@ -313,7 +308,7 @@ describe("sessions tab in a browser", () => {
       logged(sessions, SECOND, [say("s9-md", "agent", markdown)]),
     );
     await openTab(env);
-    await showAll();
+    await showTools();
     await waitPanel("See docs");
 
     // O8
@@ -426,7 +421,7 @@ describe("sessions tab in a browser", () => {
       await sessions.end(THIRD);
     });
     await openTab(env);
-    await showAll();
+    await showTools();
     await waitPanel("ran a command");
 
     const shown = (await evaluate(
@@ -459,27 +454,35 @@ describe("sessions tab in a browser", () => {
     ).toBe(0);
   }, 30000);
 
-  test("SC20: tool calls show until switched off, the subagent card always shows, and failures jump to their call", async () => {
+  test("SC20: tool calls are hidden until switched on, which a reload keeps, the subagent card always shows, and failures jump to their call", async () => {
     const env = await start(standard);
     await openTab(env);
-    await showAll();
     await waitPanel("I want you to run");
 
-    expect(await count("details.ses-tool")).toBe(3);
-    await openBar();
-    await page.uncheck("#sesToolsT");
     expect(await count("details.ses-tool")).toBe(0);
     expect(await count(".ses-annex")).toBe(1);
-    await page.check("#sesToolsT");
+    expect(await text("#sesShown")).toContain("tool calls hidden");
+    await showTools();
     expect(await count("details.ses-tool")).toBe(3);
+    expect(await text("#sesShown")).toBe("");
+    await page.reload();
+    await openTab(env);
+    await waitPanel("I want you to run");
+    expect(await count("details.ses-tool")).toBe(3);
+    // the person's words and the agent's are told apart by colour
+    const edge = (who: string) =>
+      page
+        .locator(`#sesPanel .ses-rec.${who}`)
+        .first()
+        .evaluate((row) => getComputedStyle(row).borderLeftColor);
+    expect(await edge("person")).not.toBe(await edge("agent"));
     await page.click(".ses-abtn");
     await until(
       "document.querySelector('.ses-h1').innerText.includes('Plan test matrix: server-run')",
     );
 
     await goTo(FIXTURE_ID);
-    await showAll();
-    await openBar();
+    await showTools();
     expect(await text('[data-tab="tools"]')).toContain("4");
     expect(await text('[data-tab="failures"]')).toContain("1");
     await page.click('[data-tab="failures"]');
@@ -492,14 +495,13 @@ describe("sessions tab in a browser", () => {
 
     // O84
     await goTo(SECOND);
-    await showAll();
+    await showTools();
     expect(await text("details.ses-tool.pending summary")).toContain("running");
     expect(
       await evaluate(
         `document.querySelector("details.ses-tool").textContent.includes("No result yet")`,
       ),
     ).toBe(true);
-    await openBar();
     await page.click('[data-tab="failures"]');
     expect(await text("#sesPanel")).toBe("No tool call failed.");
   }, 30000);
@@ -668,9 +670,8 @@ describe("sessions tab in a browser", () => {
       );
     });
     await openTab(env);
-    await showAll();
+    await showTools();
     await waitPanel("Open the PR now?");
-    await openBar();
     await page.uncheck("#sesToolsT");
 
     expect(await count("details.ses-tool")).toBe(0);
@@ -775,7 +776,7 @@ describe("sessions tab in a browser", () => {
       await closeSessionReaders();
       delete process.env.FAKE_CODEX_HISTORY;
       await openTab(env);
-      await showAll();
+      await showTools();
       await waitPanel("run the checks");
       // the subagent card's pill reads on one line, not squeezed to a column of letters
       expect(
@@ -810,13 +811,13 @@ describe("sessions tab in a browser", () => {
     30000,
   );
 
-  test("SC21: a log keeps its search, tab and scroll; nothing matching says so; a log opens on its last 9 rows and pages by 150; a message is searched past 12,000 characters", async () => {
+  test("SC21: a log keeps its search, tab and scroll; nothing matching says so; a log shows whole, and one past 1,000 rows opens on its last 1,000 with the rest a press away; a message is searched past 12,000 characters", async () => {
     const env = await start(async (sessions) => {
       await standard(sessions);
       await logged(
         sessions,
         THIRD,
-        Array.from({ length: 400 }, (_, i) =>
+        Array.from({ length: 1200 }, (_, i) =>
           say(`s3-${i}`, "agent", i === 0 ? `${"x ".repeat(6001)}past-the-clip` : `reply ${i}`),
         ),
       );
@@ -826,7 +827,6 @@ describe("sessions tab in a browser", () => {
     await page.locator("#sesPanel .ses-rec").first().waitFor();
     expect(await evaluate("document.querySelector('#sessionsPane').scrollTop")).toBe(0);
 
-    await openBar();
     await page.fill("#sesQ", "Tests");
     await until("document.querySelectorAll('#sesPanel .ses-rec').length === 1");
     await page.click('[data-tab="tools"]');
@@ -852,16 +852,16 @@ describe("sessions tab in a browser", () => {
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await goTo(THIRD);
-    expect(await count("#sesPanel .ses-rec")).toBe(9);
-    expect(await text("#sesShown")).toBe("Showing the last 9 of 400 messages");
-    expect(await page.locator("#sesMore").getAttribute("title")).toBe("Show earlier (391 more)");
+    expect(await count("#sesPanel .ses-rec")).toBe(1000);
+    expect(await text("#sesMore")).toBe(
+      "Showing the last 1000 of 1200 messages. Show earlier (200 more)",
+    );
     await page.click("#sesMore");
-    expect(await count("#sesPanel .ses-rec")).toBe(159);
-    expect(await page.locator("#sesMore").getAttribute("title")).toBe("Show earlier (241 more)");
-    await openBar();
+    expect(await count("#sesPanel .ses-rec")).toBe(1200);
+    expect(await text("#sesShown")).toBe("");
     await page.fill("#sesQ", "past-the-clip");
     await until("document.querySelectorAll('#sesPanel .ses-rec').length === 1");
-    expect(await text("#sesShown")).toBe("1 of 400 messages match");
+    expect(await text("#sesShown")).toContain("1 of 1200 messages match");
   }, 30000);
 
   test("SC22: a live session fills in while open and keeps the search box; an ended one stops being fetched", async () => {
@@ -873,8 +873,7 @@ describe("sessions tab in a browser", () => {
     const detail = (id: string) => env.requests.filter((r) => r === `/api/runs/r1/sessions/${id}`);
     await openTab(env);
     await goTo(SECOND);
-    await showAll();
-    await openBar();
+    await showTools();
     await page.fill("#sesQ", "msg");
     await env.sessions.save(SECOND, rowsOf([say("s2-new", "agent", "msg-new-live")]), "cursor-2");
     await waitPanel("msg-new-live", 4500);
@@ -898,7 +897,7 @@ describe("sessions tab in a browser", () => {
     const detail = () => env.requests.filter((r) => r === `/api/runs/r1/sessions/${SECOND}`);
     await openTab(env);
     await goTo(SECOND);
-    await showAll();
+    await showTools();
     await waitPanel("there are 7");
     const tokensTip = `document.querySelector("#ses-s2-say .ses-actor")?.title`;
     expect(await evaluate(tokensTip)).toBe("");
@@ -981,7 +980,7 @@ describe("sessions tab in a browser", () => {
       logged(sessions, SECOND, [...SECOND_ENTRIES, ...replies]),
     );
     await openTab(env);
-    await showAll();
+    await showTools();
     await waitPanel("reply 39");
     await page.click("#ses-s2-call summary");
     await page.click("#ses-s2-think summary");
@@ -1122,7 +1121,7 @@ describe("sessions tab in a browser", () => {
     });
     await openTab(env);
     await goTo(SECOND);
-    await showAll();
+    await showTools();
     await waitPanel("there are 7");
     expect(
       await evaluate(

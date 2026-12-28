@@ -18,6 +18,8 @@
   --accent-edge: #f5a623;
   --accent-fg: #131313;
   --info: #8fb8f2;
+  --lane-violet: #c3a6f5;
+  --lane-teal: #6fcfcf;
   --ok: #7cc79a;
   --warn: #f5a623;
   --del: #f2757c;
@@ -46,6 +48,8 @@
     --accent: #935600;
     --accent-edge: #935600;
     --info: #1f5fbf;
+    --lane-violet: #6b3fc0;
+    --lane-teal: #0f6d6d;
     --ok: #1f7a43;
     --warn: #935600;
     --del: #b3262e;
