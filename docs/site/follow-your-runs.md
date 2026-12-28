@@ -33,6 +33,7 @@ yok view RUN_NAME     # one run
 On **Runs**:
 
 - **To find a run,** press `/` and type part of its name, prompt or project. Or pick a status, a person or a project.
+- **To see what holds one up,** read its status: **Blocked** waits for you, and **Paused** goes on by itself. The line under it says the stage. Press **Blocked: Approval** to open the file.
 - **To bring one back,** press **Retry** on a failed run, or **Resume** on a cancelled one.
 - **To move to your terminal,** open the run and press its id under the title, then paste. You get the right command for its state: attach, resume or retry.
 

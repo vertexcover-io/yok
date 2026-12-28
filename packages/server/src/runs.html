@@ -27,7 +27,7 @@
 .empty .button { margin-left: 14px; }
 .empty code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
 
-.head, .item { display: grid; grid-template-columns: minmax(0, 1fr) 184px 138px 100px 146px 280px; column-gap: 14px; }
+.head, .item { display: grid; grid-template-columns: 188px minmax(0, 1fr) 84px 96px 76px 112px 88px 84px; column-gap: 20px; }
 .head { padding: 10px 16px; font-size: 14px; color: var(--muted); }
 .item { align-items: center; padding: 11px 16px; cursor: pointer; }
 .item:hover { background: var(--panel); }
@@ -35,44 +35,51 @@
 .open:focus-visible { outline: none; }
 .item > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .sub { font-size: 14px; color: var(--muted); }
-.result { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; color: var(--muted); }
+.state { align-items: flex-start; }
+.state .mark { white-space: normal; }
+.state a { display: flex; }
+/* under the state's word, clear of its mark */
+.state .sub { padding-left: 23px; }
 .open { font-size: 16px; font-weight: 500; }
 .open, .prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.brief { display: none; }
-.state .mark { white-space: normal; }
-.item > .steps { gap: 6px; }
-/* The result and the actions share one column, so a row with two actions takes its room from the first. */
-.head > .tail, .item > .tail { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 14px; }
-.pulls { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+/* what a row says under its name or its start where the columns for it are gone */
+.brief, .took { display: none; }
 .pull { gap: 4px; font-size: 14px; }
 .pull .icon { margin-right: 2px; }
 .pull .number { font-size: 13px; }
 .dash { color: var(--faint); }
-.actions { flex: none; display: flex; justify-content: flex-end; gap: 12px; }
+.item > .actions { flex-direction: row; justify-content: flex-end; gap: 12px; }
+.head .last { text-align: right; }
 .icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 36px; min-height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 2px; background: transparent; color: var(--muted); }
 .icon-button:hover:enabled { border-color: var(--fg); color: var(--fg); }
 .icon-button[data-act="delete"]:is(:hover, :focus-visible):enabled { border-color: var(--del); color: var(--del); }
 .icon-button:disabled { opacity: .5; }
 .word { display: none; }
 
-/* The fixed columns leave no room for the name here, so two of them move under it. */
-@media (max-width: 1700px) {
-  .head, .item { grid-template-columns: minmax(0, 1fr) 184px 100px minmax(280px, .6fr); }
-  .head > .wide, .item > .wide { display: none; }
+/* The name needs the room here, so the workflow moves under it. */
+@media (max-width: 1400px) {
+  .head, .item { grid-template-columns: 188px minmax(0, 1fr) 84px 76px 112px 88px 84px; }
+  .flow { display: none !important; }
   .brief { display: block; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 1240px) {
   .head { display: none; }
   .item { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; align-items: start; }
-  .item > .run, .item > .steps, .pulls { grid-column: 1 / -1; }
-  .item > .state { grid-column: 1; grid-row: 2; }
-  .item > .tail { display: contents; }
-  .actions { grid-column: 2; grid-row: 2; }
-  .pulls.is-empty { display: none; }
+  .item > .run { order: -1; }
+  .item > :is(.run, .state, .pulls) { grid-column: 1 / -1; }
+  .item > .began { align-self: center; flex-direction: row; flex-wrap: wrap; column-gap: 5px; font-size: 14px; color: var(--muted); }
+  .item > .pulls { flex-direction: row; flex-wrap: wrap; gap: 0 18px; }
+  .item > :is(.project, .duration, .pulls.is-empty) { display: none; }
+  .began .sub::before { content: "· "; }
+  .took { display: inline; }
+  .brief .in-project { display: inline; }
   /* a card has room for each action's word, and no hover to show it */
   .icon-button { padding: 0 12px; font-size: 14px; }
   .word { display: inline; }
   .icon-button::after { content: none; }
+}
+@media (min-width: 1241px) {
+  .in-project { display: none; }
 }
 @media (max-width: 760px) {
   .tab, .icon-button, .pull { min-height: 44px; }
@@ -107,13 +114,13 @@
 
 <script type="module">
 import {
-  areReposNamed, checkSignedIn, classifyRun, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker,
-  describeElapsed, describeSource, describeStatus, describeSteps, filterRuns, firstName, formatStart, iconSvg, listPeople,
+  checkSignedIn, classifyRun, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed,
+  describeSource, filterRuns, firstName, formatAgo, iconSvg, labelRun, listPeople,
   mountFrame, mountProjectMenu, personLabel, pullLink, readBlockerError, readRefusal, relaunchRunRequest, replaceIfChanged,
-  STOPPABLE_STATUSES, showBadge, statusMark, stepBar, stopQuestion, stopRunRequest,
+  STOPPABLE_STATUSES, showBadge, statusMark, stopQuestion, stopRunRequest,
 } from "/assets/shared.js";
 
-const TABS = [["all", "All"], ["active", "Active"], ["needs", "Needs you"], ["failed", "Failed"], ["done", "Done"], ["cancelled", "Cancelled"]];
+const TABS = [["all", "All"], ["active", "Active"], ["needs", "Blocked"], ["failed", "Failed"], ["done", "Done"], ["cancelled", "Cancelled"]];
 
 // busy: the runs an action is out for; their buttons stay off through a redraw.
 const view = { runs: null, me: null, filter: { tab: "all", query: "", person: "", project: "" }, busy: new Set() };
@@ -170,63 +177,63 @@ const actions = (run) => [
 
 // The rows.
 
-const personName = (run) => (run.startedBy === null ? personLabel(run) : firstName(run.startedBy.name));
-
-const personAndSource = (run) => {
-  const source = run.source === "trigger" ? "Schedule" : describeSource(run.source);
-  return joinWords([run.startedBy === null ? null : firstName(run.startedBy.name), source]).replace(/^the /, "The ");
-};
-
-const startOf = (run, now) => formatStart(new Date(run.startedAt), new Date(now));
-
-const describeTook = (run, now) => {
-  const elapsed = describeElapsed(run, now);
-  if (elapsed === null) return "";
-  return run.completedAt === null ? `${elapsed} so far` : `took ${elapsed}`;
-};
-
-// Who and what started a run stands first, for a run that has either.
 const began = (run, now) => {
-  const by = personAndSource(run);
-  const exact = new Date(run.startedAt).toLocaleString();
-  if (by === "") return [span("", startOf(run, now), exact), span("sub", describeTook(run, now))];
-  return [span("", by, personLabel(run)), span("sub", joinWords([startOf(run, now), describeTook(run, now)]), exact)];
+  const by = run.startedBy === null ? personLabel(run) : firstName(run.startedBy.name);
+  const source = describeSource(run.source);
+  const how = joinWords([personLabel(run), source === null ? null : `from ${source}`]);
+  return cell("began", [
+    span("", formatAgo(now - Date.parse(run.startedAt)), new Date(run.startedAt).toLocaleString()),
+    ...(by === "" ? [] : [span("sub", by, how)]),
+    ...(run.completedAt === null ? [] : [span("took sub", `took ${describeElapsed(run, now)}`)]),
+  ]);
 };
 
-// What the few words under the status leave out.
+// What the few words under the state leave out.
 const activityDetail = (run) =>
   joinWords([run.result, run.blocker === null ? null : describeBlocker(run.blocker), readBlockerError(run.blocker), run.current, run.model ?? run.agent, run.tier]);
 
-// What a run came to: its pull requests, else what its last step said of it.
-const results = (run) => {
-  if (run.pullRequests.length > 0) return cell("pulls", run.pullRequests.map((pull) => pullLink(pull, areReposNamed(run))));
-  if (classifyRun(run) === "done" && run.result !== null) return cell("pulls", [span("result", run.result)]);
-  const dash = span("dash", "–");
-  dash.setAttribute("role", "img");
-  dash.setAttribute("aria-label", "No pull request");
-  return cell("pulls is-empty", [dash]);
+const dash = (label) => {
+  const node = span("dash", "–");
+  node.setAttribute("role", "img");
+  node.setAttribute("aria-label", label);
+  return node;
 };
 
+const pulls = (run) =>
+  run.pullRequests.length === 0
+    ? cell("pulls is-empty", [dash("No pull request")])
+    : cell("pulls", run.pullRequests.map((pull) => pullLink(pull, false)));
+
+const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
+const runUrl = ({ id }) => `/runs/${encodeURIComponent(id)}`;
+
+// An approval links to the file it waits on.
 const state = (run, now) => {
+  const mark = statusMark(classifyRun(run), labelRun(run));
+  const { blocker } = run;
   const activity = describeActivity(run, now);
   return cell("state", [
-    statusMark(classifyRun(run), describeStatus(run)),
+    blocker?.reason === "approval" && classifyRun(run) === "needs"
+      ? el("a", { href: `${runUrl(run)}#${encodePath(blocker.details.file)}`, title: describeBlocker(blocker) }, [mark])
+      : mark,
     ...(activity === "" ? [] : [span("sub", activity, activityDetail(run))]),
   ]);
 };
 
 const row = (run, now) => {
   const item = el("li", { className: "item" }, [
-    cell("run", [
-      el("a", { className: "open", href: `/runs/${encodeURIComponent(run.id)}`, textContent: displayName(run), title: displayName(run) }),
-      ...(run.prompt === null ? [] : [span("prompt sub", run.prompt)]),
-      span("brief sub", joinWords([run.workflow, run.project, personName(run), startOf(run, now), describeTook(run, now)])),
-    ]),
     state(run, now),
-    cell("wide", [span("", run.workflow), span("sub", run.project, run.cwd)]),
-    cell("steps", [...(classifyRun(run) === "done" ? [] : [stepBar(run)]), span("sub", describeSteps(run))]),
-    cell("began wide", began(run, now)),
-    cell("tail", [results(run), cell("actions", actions(run))]),
+    cell("run", [
+      el("a", { className: "open", href: runUrl(run), textContent: displayName(run), title: displayName(run) }),
+      ...(run.prompt === null ? [] : [span("prompt sub", run.prompt)]),
+      el("span", { className: "brief sub" }, [span("in-project", `${run.project} · `), run.workflow]),
+    ]),
+    cell("project", [span("", run.project, run.cwd)]),
+    cell("flow", [span("", run.workflow)]),
+    pulls(run),
+    began(run, now),
+    cell("duration", [describeElapsed(run, now) ?? dash("Not known")]),
+    cell("actions", actions(run)),
   ]);
   item.dataset.run = run.id;
   // a press anywhere on the row opens the run; its links and buttons, and a text selection, keep their own
@@ -239,8 +246,10 @@ const row = (run, now) => {
 
 const headRow = () => {
   const head = el("li", { className: "head" }, [
-    span("", "Run"), span("", "Status"), span("wide", "Workflow, project"), span("", "Steps"), span("wide", "Started"),
-    el("span", { className: "tail" }, [span("", "Result"), span("", "Actions")]),
+    ...["Status", "Run", "Project"].map((word) => span("", word)),
+    span("flow", "Workflow"),
+    ...["PR", "Started", "Duration"].map((word) => span("", word)),
+    span("last", "Actions"),
   ]);
   head.setAttribute("aria-hidden", "true");
   return head;
@@ -250,7 +259,7 @@ const NO_FILTER = { tab: "all", query: "", person: "" };
 
 const describeNone = ({ tab, query, project }) => {
   if (query.trim() !== "") return `No runs match “${query.trim()}”.`;
-  const kind = tab === "all" ? "runs" : tab === "needs" ? "runs that need you" : `${tab} runs`;
+  const kind = tab === "all" ? "runs" : tab === "needs" ? "blocked runs" : `${tab} runs`;
   return `No ${kind}${project === "" ? "" : ` in ${project}`}.`;
 };
 

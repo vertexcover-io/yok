@@ -738,39 +738,65 @@ export const BLOCKER_WORDS: Readonly<Record<Blocker["reason"], string>> = {
 // A list has room for a few words; a longer reason stands on the run's page.
 const SHORT_REASON = 40;
 
-const describeStop = ({
-  current,
-  round,
-  result,
-}: Pick<RunSummary, "current" | "round" | "result">): string => {
-  if (current === null) return "";
-  const place = `at ${nameStep(current, round)}`;
-  if (round !== null) return `${place}, after ${round} ${round === 1 ? "round" : "rounds"}`;
-  return result !== null && result.length <= SHORT_REASON ? `${place}: ${result}` : place;
+const LIST_REASONS: Readonly<Record<Blocker["reason"], string>> = {
+  approval: "Approval",
+  question: "Question",
+  stuck: "Stuck",
+  "agent-error": "Error",
+  "usage-limit": "Usage limit",
+  "api-error": "API error",
 };
 
-// What a run is doing, waits for, or ended with, in a few words. Empty when there is nothing to say.
-export const describeActivity = (run: RunSummary, now: number): string => {
-  const { blocker, current, round } = run;
-  switch (classifyRun(run)) {
-    case "starting":
-      return "Setting up the session";
-    case "running":
-      return describePosition(run);
-    case "needs":
-      if (blocker === null) return "";
-      return `${BLOCKER_WORDS[blocker.reason]}, ${formatElapsed(now - Date.parse(blocker.since))}`;
-    case "paused": {
-      if (blocker === null) return "";
-      const pause = BLOCKER_WORDS[blocker.reason];
-      return current === null ? pause : `${pause}, in ${nameStep(current, round)}`;
-    }
-    case "done":
-      return "";
-    case "failed":
-    case "cancelled":
-      return describeStop(run);
+// A run's state in the list, with the reason one that stands still does.
+export const labelRun = (run: Pick<RunSummary, "status" | "blocker">): string => {
+  const state = classifyRun(run);
+  if (state !== "needs" && state !== "paused") return describeStatus(run);
+  const word = state === "needs" ? "Blocked" : "Paused";
+  return run.blocker === null ? word : `${word}: ${LIST_REASONS[run.blocker.reason]}`;
+};
+
+const describeWait = (blocker: Blocker, now: number): string => {
+  if (blocker.reason === "usage-limit" || blocker.reason === "api-error") {
+    return `resumes ${formatClock(new Date(blocker.details.resumeAt))}`;
   }
+  return formatElapsed(now - Date.parse(blocker.since));
+};
+
+const describeDetail = ({ status, blocker, round, result }: RunSummary, now: number): string => {
+  if (blocker !== null) return describeWait(blocker, now);
+  if (round !== null) return `round ${round}`;
+  const isStopped = status === "failed" || status === "cancelled";
+  return isStopped && result !== null && result.length <= SHORT_REASON ? result : "";
+};
+
+// The line under a run's state in the list: its stage, then how long it waits, when it goes on, its
+// round or why it stopped. Empty when there is nothing to say.
+export const describeActivity = (run: RunSummary, now: number): string => {
+  const state = classifyRun(run);
+  if (state === "starting") return "Setting up the session";
+  if (state === "done") return "";
+  const at = run.blocker?.node ?? run.current;
+  if (state === "running" && at === null) return "Between steps";
+  const stage = at === null ? "" : nameStep(at, run.round);
+  return [stage, describeDetail(run, now)].filter((part) => part !== "").join(" · ");
+};
+
+const AGO_UNITS = [
+  ["year", 365 * 24 * 60],
+  ["month", 30 * 24 * 60],
+  ["day", 24 * 60],
+  ["hour", 60],
+  ["minute", 1],
+] as const;
+
+// "2 hours ago"
+export const formatAgo = (ms: number): string => {
+  const minutes = Math.floor(ms / 60_000);
+  const unit = AGO_UNITS.find(([, size]) => minutes >= size);
+  if (unit === undefined) return "just now";
+  const [word, size] = unit;
+  const count = Math.floor(minutes / size);
+  return `${count} ${word}${count === 1 ? "" : "s"} ago`;
 };
 
 type SteppedRun = Pick<RunSummary, "status" | "blocker" | "steps" | "current">;

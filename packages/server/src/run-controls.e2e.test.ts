@@ -1033,7 +1033,7 @@ describe("stop and delete in a browser", () => {
     );
   const listItem = (id: string) => `#list .item:has(a[href="/runs/${id}"])`;
 
-  test("SC1: the list's header and rows start every column within 1px at 1920px and 1440px, a phone shows no header, the last column reads Actions, and every action is an icon button named by its tooltip, or by its word on a phone", async () => {
+  test("SC1: the list's header and rows start every column within 1px at 1440px and 1300px, a phone shows no header, the last column reads Actions, and every action is an icon button named by its tooltip, or by its word on a phone", async () => {
     const env = await startMixed();
     await page.goto(`${env.origin}/runs`);
     await until(`!!document.querySelector('${listItem("r4")}')`);
@@ -1050,8 +1050,8 @@ describe("stop and delete in a browser", () => {
     const shownColumns =
       "[...document.querySelector('#list .head').children].filter((cell) => getComputedStyle(cell).display !== 'none').length";
     for (const [width, columns] of [
-      [1920, 6],
-      [1440, 4],
+      [1440, 8],
+      [1300, 7],
     ] as const) {
       // O1, O2
       await page.setViewportSize({ width, height: 800 });
@@ -1072,9 +1072,9 @@ describe("stop and delete in a browser", () => {
 
     // O3
     await page.setViewportSize({ width: 1440, height: 800 });
-    expect(
-      await evaluate("document.querySelector('#list .head .tail').lastElementChild.innerText"),
-    ).toBe("Actions");
+    expect(await evaluate("document.querySelector('#list .head').lastElementChild.innerText")).toBe(
+      "Actions",
+    );
 
     // O4
     const buttons = (id: string) =>
@@ -1142,7 +1142,7 @@ describe("stop and delete in a browser", () => {
     await until(`!!document.querySelector('${listItem("r5")}')`);
     const projectCell = (id: string) =>
       evaluate(
-        `(({ textContent: text, title }) => ({ text, title }))(document.querySelector('${listItem(id)}').children[2].lastElementChild)`,
+        `(({ textContent: text, title }) => ({ text, title }))(document.querySelector('${listItem(id)}').querySelector('.project').lastElementChild)`,
       );
     const resultCells = (id: string) =>
       evaluate(
@@ -1151,7 +1151,7 @@ describe("stop and delete in a browser", () => {
 
     // O15
     expect(await evaluate("document.querySelector('#list .head').children[2].textContent")).toBe(
-      "Workflow, project",
+      "Project",
     );
     expect({
       done: await projectCell("r2"),
@@ -1171,8 +1171,8 @@ describe("stop and delete in a browser", () => {
       other: await resultCells("r4"),
       done: await resultCells("r2"),
     }).toEqual({
-      broke: { state: ["Failed", "at Two: exit 1"], pulls: [["r#7", pr]] },
-      other: { state: ["Agent gone", "at Two"], pulls: [] },
+      broke: { state: ["Failed", "Two · exit 1"], pulls: [["#7", pr]] },
+      other: { state: ["Agent gone", "Two"], pulls: [] },
       done: { state: ["Done"], pulls: [] },
     });
 
@@ -1186,7 +1186,7 @@ describe("stop and delete in a browser", () => {
     ).toEqual(["done", "broke", "other"]);
   }, 30000);
 
-  test("qa-2 06: at 1440px a run that failed inside its review loop reads at Review loop, after 1 round whole under its status, with the failed step in its title", async () => {
+  test("qa-2 06: at 1440px a run that failed inside its review loop reads Review loop, round 1 whole under its status, with the failed step in its title", async () => {
     const step = (status: "completed" | "failed", extra: object = {}) => ({
       nodeRunId: `nr-${status}`,
       nodeType: "exec" as const,
@@ -1226,7 +1226,7 @@ describe("stop and delete in a browser", () => {
         `(() => { const words = document.querySelector('${listItem("r3")} .state .sub'); return { text: words.innerText, title: words.title, whole: words.scrollWidth <= words.clientWidth }; })()`,
       ),
     ).toEqual({
-      text: "at Review loop, after 1 round",
+      text: "Review loop · round 1",
       title: "exit 1 · review-loop.code-review",
       whole: true,
     });

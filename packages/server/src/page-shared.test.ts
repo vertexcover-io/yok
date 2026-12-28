@@ -24,6 +24,8 @@ import {
   describeStopReason,
   filterRuns,
   firstName,
+  formatAgo,
+  formatClock,
   formatDay,
   formatElapsed,
   formatStart,
@@ -32,6 +34,7 @@ import {
   humanizeStep,
   isLinkFor,
   isMine,
+  labelRun,
   listPeople,
   listStepEnds,
   nameStep,
@@ -219,40 +222,92 @@ describe("what a run in the list is doing", () => {
   test.each([
     ["starting", { status: "starting" }, "Setting up the session"],
     ["running a step", { current: "implement" }, "Implement"],
-    ["running in a loop", { current: "review-loop.fix", round: 2 }, "Review loop, round 2"],
+    ["running in a loop", { current: "review-loop.fix", round: 2 }, "Review loop · round 2"],
     ["running, between steps", {}, "Between steps"],
     [
       "waiting for an approval",
-      { status: "blocked", blocker: BLOCKERS.approval },
-      "Approve, 12 min",
+      { status: "blocked", blocker: BLOCKERS.approval, current: "planning" },
+      "Planning · 12 min",
     ],
+    [
+      "waiting in a step its blocker names",
+      { status: "blocked", blocker: { ...BLOCKERS.approval, node: "design" }, current: "planning" },
+      "Design · 12 min",
+    ],
+    ["waiting in no known step", { status: "blocked", blocker: BLOCKERS.approval }, "12 min"],
     [
       "waiting on a limit",
       { status: "blocked", blocker: BLOCKERS["usage-limit"], current: "qa-loop.qa", round: 1 },
-      "Usage limit, in QA loop",
+      `QA loop · resumes ${formatClock(new Date(resumeAt))}`,
     ],
-    ["failed", { status: "failed", current: "baseline" }, "at Baseline"],
+    ["failed", { status: "failed", current: "baseline" }, "Baseline"],
     [
       "failed for a short reason",
       { status: "failed", current: "baseline", result: "3 tests already fail" },
-      "at Baseline: 3 tests already fail",
+      "Baseline · 3 tests already fail",
     ],
     [
       "failed for a long reason",
       { status: "failed", current: "baseline", result: "a reason too long for a list ".repeat(3) },
-      "at Baseline",
+      "Baseline",
     ],
     [
       "failed in a loop",
       { status: "failed", current: "qa-loop.qa", round: 4 },
-      "at QA loop, after 4 rounds",
+      "QA loop · round 4",
     ],
-    ["cancelled", { status: "cancelled", current: "design" }, "at Design"],
+    ["cancelled", { status: "cancelled", current: "design" }, "Design"],
     ["with no run folder", { status: "missing" }, ""],
     ["done, whose result has a column of its own", { status: "completed", result: "Posted." }, ""],
   ] as const)("a run %s", (_label, run, words) => {
     expect(describeActivity({ ...RUN, ...run }, now)).toBe(words);
   });
+});
+
+test("a run in the list is told by its state, with the reason it stands still", () => {
+  const words = (Object.keys(BLOCKERS) as (keyof typeof BLOCKERS)[]).map((reason) => [
+    reason,
+    labelRun({ status: "blocked", blocker: BLOCKERS[reason] }),
+  ]);
+  expect(Object.fromEntries(words)).toEqual({
+    approval: "Blocked: Approval",
+    question: "Blocked: Question",
+    stuck: "Blocked: Stuck",
+    "agent-error": "Blocked: Error",
+    "usage-limit": "Paused: Usage limit",
+    "api-error": "Paused: API error",
+  });
+  expect(labelRun({ status: "blocked", blocker: null })).toBe("Blocked");
+  expect(labelRun({ status: "missing", blocker: null })).toBe(
+    describeStatus({ status: "missing", blocker: null }),
+  );
+});
+
+test("a start reads as how long ago it was, in whole minutes, hours, days, months or years", () => {
+  const minute = 60_000;
+  const day = 24 * 60 * minute;
+  const ago = [
+    20_000,
+    minute,
+    28 * minute,
+    60 * minute,
+    5 * 60 * minute,
+    day,
+    6 * day,
+    70 * day,
+    800 * day,
+  ];
+  expect(ago.map(formatAgo)).toEqual([
+    "just now",
+    "1 minute ago",
+    "28 minutes ago",
+    "1 hour ago",
+    "5 hours ago",
+    "1 day ago",
+    "6 days ago",
+    "2 months ago",
+    "2 years ago",
+  ]);
 });
 
 test("SC7: a run whose agent or folder is gone says so in its own words, and a paused one when it goes on", () => {

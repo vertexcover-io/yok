@@ -329,6 +329,14 @@ describe("Home", () => {
       expect(await homePage.needs()).toEqual(["retry-bug"]);
       expect(await homePage.working()).toEqual([id]);
 
+      await runsPage.open(app.origin);
+      expect(await runsPage.row("retry-bug").locator(".state").innerText()).toBe(
+        "Blocked: Approval\nPlanning · 12 min",
+      );
+      await runsPage.row("retry-bug").getByRole("link", { name: "Blocked: Approval" }).click();
+      await filePage.isOpen("plan.md");
+
+      await homePage.open(app.origin);
       await homePage.openWaiting("retry-bug");
       expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe(
         "/runs/r-retry-bug#artifacts/plan.md",
@@ -440,11 +448,11 @@ describe("Runs", () => {
       await runsPage.empty().filter({ hasText: "No runs match “zzz”." }).waitFor();
       await runsPage.empty().getByRole("button", { name: "Clear filters" }).click();
       const row = runsPage.row("saved-cards");
-      expect(await row.locator(".result").textContent()).toBe(
-        "Cards are saved, and 12 tests pass.",
-      );
-      expect(await row.locator(".steps").textContent()).toBe("1 step");
-      expect(await row.locator(".stepbar").count()).toBe(0);
+      expect(await row.locator(".project, .flow, .pulls").allTextContents()).toEqual([
+        "shop",
+        "task",
+        "–",
+      ]);
 
       await row.locator(".state").click();
       await runPage.isOpen();

@@ -1831,7 +1831,7 @@ describe("runs page in a browser", () => {
   const shownIds =
     "[...document.querySelectorAll('#list .item a.open')].map((a) => a.getAttribute('href').split('/').pop())";
   const startedBy =
-    "[...document.querySelectorAll('#list .began')].map((cell) => cell.firstElementChild.textContent)";
+    "[...document.querySelectorAll('#list .began')].map((cell) => cell.children[1].textContent)";
 
   test("SC126 (SC41): picking ritesh-gh in Person, or searching ritesh@, narrows All to ritesh-gh's 2 runs, newest first", async () => {
     await page.goto(`${viewer.origin}/runs`);
@@ -1853,7 +1853,7 @@ describe("runs page in a browser", () => {
     expect(await evaluate(startedBy)).toEqual(["ritesh-gh", "ritesh-gh"]);
   }, 60000);
 
-  test("SC317: a run waiting for approval of artifacts/design.md reads Needs you and Approve, and names design.md in its title; one stopped by an agent error puts the error there", async () => {
+  test("SC317: a run waiting for approval of artifacts/design.md reads Blocked: Approval, and names design.md in its title; one stopped by an agent error puts the error there", async () => {
     const blocker = {
       reason: "approval" as const,
       node: "design",
@@ -1864,8 +1864,8 @@ describe("runs page in a browser", () => {
     await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [blocker] });
     try {
       await page.goto(`${viewer.origin}/runs`);
-      await until(`${state}?.textContent.includes('Approve, ')`);
-      expect(await evaluate(`${state}.firstElementChild.textContent`)).toBe("Needs you");
+      await until(`${state}?.textContent.includes('Design · ')`);
+      expect(await evaluate(`${state}.firstElementChild.textContent`)).toBe("Blocked: Approval");
       expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
         "design.md is ready for you to approve",
       );
@@ -1876,7 +1876,7 @@ describe("runs page in a browser", () => {
         details: { error: "crash", message: "exit 1" },
       };
       await storeRun(storage, blockedRun.run, { ...blockedRun.state, blockers: [error] });
-      await until(`${state}.textContent.includes('Agent error, ')`);
+      await until(`${state}.textContent.includes('Blocked: Error')`);
       expect(await evaluate(`${state}.lastElementChild.title`)).toBe(
         "The agent hit an error and stopped · exit 1",
       );
@@ -1939,7 +1939,7 @@ describe("runs page in a browser", () => {
       await page.setViewportSize({ width: 393, height: 852 });
       await page.goto(`${viewer.origin}/runs`);
       await until(
-        `[...document.querySelectorAll('#list .brief')].some((s) => s.textContent.includes(${JSON.stringify(long)}))`,
+        `[...document.querySelectorAll('#list .began')].some((s) => s.textContent.includes(${JSON.stringify(long)}))`,
       );
       expect(
         await evaluate(
