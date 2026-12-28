@@ -31,8 +31,8 @@ const LINKS: readonly Readonly<{ item: MenuItem; href: string; word: string; ico
 const BRAND_MARK =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="factory" d="M2 21V10.5L8.5 6v4.5L15 6v4.5L22 6v15z"/><path class="prompt" d="m7 13 3 2.5L7 18M12.5 18H17"/></svg>';
 
-const brand = (title = ""): string =>
-  `<div class="side-brand"><a href="/"${title}>${BRAND_MARK}<span>yok</span></a></div>`;
+const brand = (after = ""): string =>
+  `<div class="side-brand"><a href="/">${BRAND_MARK}<span>yok</span></a>${after}</div>`;
 export const BRAND = brand();
 
 const menu = (active: MenuItem, gated: boolean): string => {
@@ -43,7 +43,7 @@ const menu = (active: MenuItem, gated: boolean): string => {
     return `<a href="${href}"${settings}${current}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${word}</span>${badge}</a>`;
   });
   return `<nav class="side" aria-label="Main">
-${brand(` title="yok v${VERSION}"`)}
+${brand(`<span class="version">v${VERSION}</span>`)}
 <div class="side-links">${links.join("")}</div>
 <a class="side-person" id="person" href="/settings" hidden><span class="initials" id="personInitials" aria-hidden="true"></span><span class="who"><span id="personName"></span><span class="login" id="personLogin"></span></span></a>
 </nav>`;

@@ -15,7 +15,6 @@ p { margin: 0; }
 .meta { font-size: 14px; color: var(--muted); }
 .run-name { font-size: 17px; font-weight: 500; overflow-wrap: anywhere; }
 
-.greeting { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 10px 24px; }
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; color: var(--muted); }
 
 .start { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 22px 24px 24px; border: 1px solid var(--border); border-radius: 2px; background: var(--panel); }
@@ -32,7 +31,10 @@ p { margin: 0; }
 .start-note { overflow-wrap: anywhere; }
 .start-note:empty { display: none; }
 .start-note a { text-decoration: underline; text-underline-offset: 3px; }
-.warnings { margin: -12px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.warnings { margin-top: -12px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.warnings summary { width: fit-content; cursor: pointer; }
+.warnings summary:hover { color: var(--fg); }
+.warnings ul { display: flex; flex-direction: column; gap: 12px; margin: 10px 0 0; padding: 0; list-style: none; white-space: pre-wrap; }
 
 .workflows { display: flex; flex-direction: column; gap: 12px; }
 .workflows code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
@@ -76,8 +78,8 @@ p { margin: 0; }
 <div class="frame">
 <!-- {{MENU}} -->
 <main class="page">
-  <header class="greeting">
-    <h1 id="greeting">Welcome</h1>
+  <header class="page-head">
+    <h1>Home</h1>
     <div class="counts"><span id="conn" role="status" hidden>reconnecting…</span><div class="counts" id="counts"></div></div>
   </header>
 
@@ -95,7 +97,7 @@ p { margin: 0; }
     <div class="start-error" id="startError" role="alert" hidden></div>
     <p class="start-note" id="startNote" role="status"></p>
   </form>
-  <ul class="warnings" id="warnings" hidden></ul>
+  <details class="warnings" id="warnings" hidden><summary></summary><ul></ul></details>
 
   <section class="workflows" id="workflows" aria-labelledby="workflowsTitle" hidden>
     <h2 id="workflowsTitle">Pick the workflow that fits</h2>
@@ -119,7 +121,7 @@ p { margin: 0; }
 <script type="module">
 import {
   BLOCKER_WORDS, cellBar, checkSignedIn, classifyRun, describeBlocker, describePosition, describeSource,
-  describeStatus, describeSteps, FIRST_WORKFLOWS, fetchSignedIn, fetchWhenUp, firstName, formatClock, formatElapsed, isWaitingOnMe, mountFrame,
+  describeStatus, describeSteps, FIRST_WORKFLOWS, fetchSignedIn, fetchWhenUp, firstName, formatElapsed, isWaitingOnMe, mountFrame,
   nameStep, orderWaiting, orderWorkflows, orderWorking, readErrorMessage, readRefusal, replaceIfChanged, showBadge, statusMark, stepBar,
 } from "/assets/shared.js";
 
@@ -146,9 +148,13 @@ const drawStartButton = () => {
   $("startBtn").textContent = view.starting ? "Starting…" : "Start run";
 };
 
+// One error can be ten lines long, so the page counts them and lists them on a press.
 const drawWarnings = (warnings) => {
-  $("warnings").hidden = warnings.length === 0;
-  $("warnings").replaceChildren(...warnings.map((textContent) => el("li", { textContent })));
+  const count = warnings.length;
+  $("warnings").hidden = count === 0;
+  $("warnings").open = false;
+  $("warnings").querySelector("summary").textContent = `${count} ${count === 1 ? "problem" : "problems"} with this project's workflows`;
+  $("warnings").querySelector("ul").replaceChildren(...warnings.map((textContent) => el("li", { textContent })));
 };
 
 const pickWorkflow = (workflow) => {
@@ -212,7 +218,10 @@ const loadProjects = async () => {
   view.projects = projects.filter(({ status }) => status === "ready").map(({ name }) => name);
   $("project").replaceChildren(...view.projects.map((name) => el("option", { value: name, textContent: name })));
   render();
-  if (view.projects.length === 0) return drawWarnings(["No projects yet. Add one with yok project add."]);
+  if (view.projects.length === 0) {
+    $("startNote").textContent = "No projects yet. Add one with yok project add.";
+    return;
+  }
   await loadWorkflows();
 };
 
@@ -309,42 +318,23 @@ const liveRow = (run) => {
 const LIVE = new Set(["running", "starting", "paused"]);
 const list = (rows, none) => [rows.length === 0 ? el("p", { className: "none", textContent: none }) : el("ul", {}, rows)];
 
-// The words of the person's name in the menu, which mountFrame has filled.
-
-const partOfDay = (hour) => {
-  if (hour < 12) return "morning";
-  return hour < 18 ? "afternoon" : "evening";
-};
-
-const greet = (now) => {
-  const name = firstName($("personName").textContent);
-  const words = view.runs?.length === 0 ? "Welcome" : `Good ${partOfDay(now.getHours())}`;
-  return name === "" ? words : `${words}, ${name}`;
-};
-
 const projectsLine = () => {
   if (view.projects === null || view.projects.length === 0) return "No runs yet";
   const count = view.projects.length;
   return `No runs yet · ${count} ${count === 1 ? "project" : "projects"} ready: ${view.projects.join(", ")}`;
 };
 
-const today = (now) =>
-  `${now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", "")}, ${formatClock(now)}`;
-
-const counts = (needs, live, now) => [
+const counts = (needs, live) => [
   ...(needs === 0 ? [] : [statusMark("needs", `${needs} ${needs === 1 ? "needs" : "need"} you`)]),
   ...(live === 0 ? [] : [statusMark("running", `${live} working`)]),
-  span("", today(now)),
 ];
 
 const render = () => {
-  const now = new Date();
-  $("greeting").textContent = greet(now);
   if (view.runs === null) return;
   const isFirst = view.runs.length === 0;
   const needs = orderWaiting(view.runs.filter((run) => isWaitingOnMe(run, view.me)));
   const live = orderWorking(view.runs.filter((run) => LIVE.has(classifyRun(run))));
-  replaceIfChanged($("counts"), isFirst ? [span("", projectsLine())] : counts(needs.length, live.length, now));
+  replaceIfChanged($("counts"), isFirst ? [span("", projectsLine())] : counts(needs.length, live.length));
   $("intro").hidden = !isFirst;
   $("workflows").hidden = !isFirst || view.workflows.length === 0;
   $("runs").classList.toggle("is-first", isFirst);

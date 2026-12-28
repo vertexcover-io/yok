@@ -137,12 +137,13 @@ describe("Home", () => {
       expect((await homePage.working()).toSorted()).toEqual(["login-case", "onboarding-copy"]);
       expect(await homePage.live("login-case").textContent()).toContain("Paused, resumes 14:30");
       expect(await homePage.badge().textContent()).toBe("1");
+      expect(await page.locator(".page-head").innerText()).toBe("Home\n1 needs you\n2 working");
     },
     JOURNEY_MS,
   );
 
   test(
-    "on a server with no runs, Home welcomes with four workflow cards and the rest in the menu, and a refused start says why and starts nothing",
+    "on a server with no runs, Home shows four workflow cards and the rest in the menu, and a refused start says why and starts nothing",
     async () => {
       const app = await start({
         checks: [
@@ -166,7 +167,7 @@ describe("Home", () => {
       await homePage.open(app.origin);
 
       await homePage.workflowCards().first().waitFor();
-      expect(await page.locator("#greeting").textContent()).toBe("Welcome");
+      expect(await page.locator("h1").textContent()).toBe("Home");
       const names = await homePage.workflowCards().locator(".run-name").allTextContents();
       expect(names).toEqual(["task", "quick", "pr-fix", "regression"]);
       // release also needs a version, and setup takes no task; the box has a field for neither
@@ -184,6 +185,27 @@ describe("Home", () => {
       expect(new URL(page.url()).pathname).toBe("/");
       expect(await page.locator("#task").inputValue()).toBe("Retry a declined card once");
       expect(await app.storage.runs.listRuns()).toEqual([]);
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a project's two broken workflow files show on Home as one line, and pressing it names each file",
+    async () => {
+      const app = await start();
+      await addTestProject(app, "shop", {
+        "orchestrate.config.yaml": "version: 2\nworkflowPath: flows\n",
+        "flows/old.yaml": "name: [old\n",
+        "flows/older.yaml": "name: [older\n",
+      });
+      await homePage.open(app.origin);
+
+      const problems = homePage.workflowProblems();
+      await problems.waitFor();
+      expect(await problems.innerText()).toBe("2 problems with this project's workflows");
+      await problems.locator("summary").click();
+      const lines = await problems.locator("li").allInnerTexts();
+      expect(lines.map((line) => line.split(" ")[0])).toEqual(["old.yaml", "older.yaml"]);
     },
     JOURNEY_MS,
   );

@@ -49,6 +49,7 @@ export const homePage = {
   startError: () => page.locator("#startError"),
   // what a started run's person must know before it pushes
   startNote: () => page.locator("#startNote"),
+  workflowProblems: () => page.locator("#warnings"),
   // Answers the new run's id.
   startRun: async (task: string, choices: StartChoices): Promise<string> => {
     await homePage.pressStart(task, choices);

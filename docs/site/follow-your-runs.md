@@ -18,7 +18,7 @@ yok view RUN_NAME     # one run
 
 ![yok's Home page: a box to start a run, the runs that need you, and the runs that are working](./public/screenshots/dashboard.png)
 
-**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu has five pages:
+**Home**, **Runs**, **Automations** and a run's own page update by themselves, so you can leave one open. The menu shows which version of yok is running, and has five pages:
 
 | Page | What it is for |
 |---|---|

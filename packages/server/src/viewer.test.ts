@@ -297,10 +297,10 @@ const statusesOf = async (storage: IStorage, runId = "r-named"): Promise<readonl
   (await storage.comments.list(runId)).map((c) => c.status);
 
 describe("viewer routes", () => {
-  test("the yok name in the menu tells the running version", async () => {
+  test("the menu shows the running version beside the yok name", async () => {
     const { get } = await setup();
     const page = await (await get("/runs")).text();
-    expect(page).toContain(`<a href="/" title="yok v${VERSION}">`);
+    expect(page).toContain(`<span class="version">v${VERSION}</span>`);
   });
 
   test("SC6: the file list shows every artifact with type and draft flag, top-level first", async () => {
