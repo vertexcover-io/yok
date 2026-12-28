@@ -876,19 +876,57 @@ describe("sessions tab in a browser", () => {
     expect(await text("#sesPanel")).not.toContain("Background task finished");
     const height = () => row.evaluate((node) => node.clientHeight);
     const folded = await height();
-    await row.getByRole("button", { name: "Show full report" }).click();
+    await row.getByRole("button", { name: "Show more" }).click();
     expect(await height()).toBeGreaterThan(folded * 2);
 
     const cards = page.locator(".ses-annex");
     expect(await cards.nth(0).innerText()).not.toContain("Built the setting.");
     await cards.nth(0).getByRole("button", { name: "Go to report" }).click();
-    expect(await cards.nth(1).locator(".ses-report strong").innerText()).toBe("answer");
+    expect(await cards.nth(1).locator(".ses-clip strong").innerText()).toBe("answer");
 
     await row.getByRole("button", { name: "View logs" }).click();
     await until("document.querySelector('.ses-h1').innerText.includes('Build it')");
     const last = page.locator("#sesPanel .ses-rec").last();
     expect(await last.innerText()).toContain("Reported to Session 1");
     expect(await last.innerText()).toContain("point 29");
+  }, 30000);
+
+  test("a message of a few lines shows whole and can be shortened, a very long one starts shortened, a short one has nothing to press, and one button does all of them", async () => {
+    const lines = (count: number) =>
+      Array.from({ length: count }, (_, i) => `- line ${i}`).join("\n");
+    const env = await start((sessions) =>
+      logged(sessions, SECOND, [
+        say("brief", "agent", "Done."),
+        say("medium", "agent", lines(10)),
+        say("huge", "user", lines(200)),
+      ]),
+    );
+    await openTab(env);
+    const row = (id: string) => page.locator(`#ses-${id}`);
+    const button = (id: string) => row(id).locator(".ses-more-less");
+    const height = (id: string) => row(id).evaluate((node) => node.clientHeight);
+    await row("huge").waitFor();
+    expect(await button("brief").isVisible()).toBe(false);
+    expect(await button("medium").textContent()).toBe("Show less");
+    expect(await button("huge").textContent()).toBe("Show more");
+
+    const whole = await height("medium");
+    await button("medium").click();
+    expect(await height("medium")).toBeLessThan(whole);
+    await button("huge").click();
+    expect(await height("huge")).toBeGreaterThan(2000);
+
+    // each choice stays as new messages arrive
+    await env.sessions.save(SECOND, rowsOf([say("newer", "agent", "More.")]), "cursor-3");
+    await waitPanel("More.");
+    expect(await button("medium").textContent()).toBe("Show more");
+    expect(await height("huge")).toBeGreaterThan(2000);
+
+    await page.getByRole("button", { name: "Shorten all" }).click();
+    expect(await height("huge")).toBeLessThan(300);
+    await page.getByRole("button", { name: "Expand all" }).click();
+    expect(await height("huge")).toBeGreaterThan(2000);
+    expect(await height("medium")).toBe(whole);
   }, 30000);
 
   test("SC21: a log keeps its search, tab and scroll; nothing matching says so; a log shows whole, and one past 1,000 rows opens on its last 1,000 with the rest a press away; a message is searched past 12,000 characters", async () => {

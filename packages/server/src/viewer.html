@@ -422,7 +422,7 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .doc.md-card table { display: block; }
 /* the document pane wraps code to its width; a card keeps each code line whole and scrolls it */
 .md-card pre { white-space: pre; overflow-wrap: normal; }
-.ses-cmdbox { margin-top: 6px; max-width: 100ch; max-height: 260px; overflow: auto; font-family: var(--mono); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.ses-cmdbox { margin-top: 6px; max-width: 100ch; font-family: var(--mono); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .ses-tool { max-width: 104ch; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); }
 .ses-tool.failure { border-color: var(--del); }
 .ses-tool > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 5px 12px; font-size: 14px; }
@@ -472,12 +472,11 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-adesc { margin: 1px 0 0; font-size: 14px; color: var(--muted); }
 .ses-anums { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; color: var(--muted); }
 .ses-annex .ses-task { padding: 8px 12px 0; }
-.ses-report { position: relative; max-height: 190px; overflow: hidden; }
-.ses-report.open { max-height: none; }
 /* the cut end fades, so it reads as more to come */
-.ses-report:not(.open, .fits) { mask-image: linear-gradient(#000 60%, transparent); }
-.ses-whole { margin: 6px 0 8px; }
-.ses-rec.report > .ses-abtn { display: block; }
+.ses-clip.short { max-height: 110px; overflow: hidden; mask-image: linear-gradient(#000 50%, transparent); }
+.ses-more-less { margin-top: 6px; color: var(--muted); }
+.ses-more-less:hover { color: var(--fg); }
+.ses-rec.report > .ses-abtn { display: block; margin-top: 8px; }
 .ses-annex-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px 12px; }
 .ses-abtn { min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 2px; background: transparent; font-size: 14px; font-weight: 500; }
 :is(.ses-abtn, .ses-open-sub):hover { border-color: var(--fg); }
@@ -3320,7 +3319,7 @@ function applySessions(body) {
         ${[["conversation", "Conversation", a.items.length], ["tools", "Tool calls", tools(a).length], ["failures", "Failures", failed]]
           .map(([k, l, n]) => `<button class="ses-stab ${k === "failures" && n ? "ses-bad" : ""}" role="tab" data-tab="${k}" aria-selected="${state.tab === k}">${l}<span class="ses-n">${n}</span></button>`)
           .join("")}
-        ${state.tab === "conversation" ? `<label class="ses-tgl"><input type="checkbox" id="sesToolsT" ${state.showTools ? "checked" : ""}>Show tool calls</label>` : ""}
+        ${state.tab === "conversation" ? `<label class="ses-tgl"><input type="checkbox" id="sesToolsT" ${state.showTools ? "checked" : ""}>Show tool calls</label><button class="ses-alink" type="button" id="sesClips">${allClips === true ? "Expand all" : "Shorten all"}</button>` : ""}
         <input class="ses-search" id="sesQ" type="search" placeholder="Search this log" value="${esc(state.q)}">
       </div>
       <div class="ses-shown" id="sesShown"></div>`;
@@ -3335,6 +3334,12 @@ function applySessions(body) {
       try {
         localStorage.setItem(TOOLS_KEY, state.showTools ? "shown" : "hidden");
       } catch {}
+      renderPanel();
+    };
+    if ($("#sesClips")) $("#sesClips").onclick = () => {
+      allClips = allClips !== true;
+      clipChoices.clear();
+      $("#sesClips").textContent = allClips ? "Expand all" : "Shorten all";
       renderPanel();
     };
     $("#sesQ").oninput = (e) => {
@@ -3366,17 +3371,33 @@ function applySessions(body) {
     </details>`;
   };
 
-  // The reports the reader opened, by the key of the row they stand in.
-  const openReports = new Set();
-  // A long report shows its start; renderPanel takes the button away from one that fits.
-  const reportBody = (it) => {
-    const isOpen = openReports.has(it.key);
-    return `<div class="ses-report ${isOpen ? "open" : ""}">${body(it)}</div>
-      <button class="ses-alink ses-whole" type="button" data-whole="${esc(it.key)}">${isOpen ? "Show less" : "Show full report"}</button>`;
+  // A long text the reader can shorten or show whole. startsShort: the height past which it starts
+  // shortened; foldClips sets that once the text is on the page and can be measured.
+  const clipped = (key, html, startsShort = 420) =>
+    `<div class="ses-clip" data-clip="${esc(key)}" data-starts-short="${startsShort}">${html}</div><button class="ses-alink ses-more-less" type="button" hidden></button>`;
+  const REPORT_STARTS_SHORT = 190;
+  // what the reader chose for one text, by its row's key, and for all of them at once
+  const clipChoices = new Map();
+  let allClips = null;
+  const showClip = (clip, isShort) => {
+    clip.classList.toggle("short", isShort);
+    clip.nextElementSibling.textContent = isShort ? "Show more" : "Show less";
   };
+  const SHORT_PX = 110;
+  const foldClips = () => {
+    const clips = [...$("#sesPanel").querySelectorAll(".ses-clip")];
+    // every height is read before any class changes, so a long log is laid out once
+    const heights = clips.map((clip) => clip.scrollHeight);
+    clips.forEach((clip, i) => {
+      if (heights[i] <= SHORT_PX + 30) return;
+      clip.nextElementSibling.hidden = false;
+      showClip(clip, clipChoices.get(clip.dataset.clip) ?? allClips ?? heights[i] > Number(clip.dataset.startsShort));
+    });
+  };
+
   const reportRow = (it) => {
     const sub = subOf(it.sub);
-    return actor(esc(sub.name), "<span>reported back</span>", it.ts) + reportBody(it) +
+    return actor(esc(sub.name), "<span>reported back</span>", it.ts) + clipped(it.key, body(it), REPORT_STARTS_SHORT) +
       `<button class="ses-abtn" type="button" data-key="${esc(sub.key)}">View logs →</button>`;
   };
 
@@ -3389,7 +3410,7 @@ function applySessions(body) {
       <div class="ses-annex-head"><p class="ses-aname"><span class="ses-sw" style="display:inline-block;margin-right:8px"></span>${esc(sub.name)}</p><p class="ses-adesc">subagent · ${esc(sub.kind)} · ${esc(sub.models.map(shortModel).join(", "))}</p>
         <p class="ses-anums"><span>${sub.items.length} msg</span><span>${tools(sub).length} tools</span><span>${dur(spanOf(sub))}</span><span>${num(inTok(sub.tokens) + sub.tokens.output)} tok</span><span class="ses-st ${it.status}">${it.status === "success" ? "finished" : it.status}</span></p></div>
       <div class="ses-task">${pill("Task it was given", it.input?.prompt ?? "")}</div>
-      ${report === undefined || sub.arrived ? "" : `<div class="ses-task">${reportBody(report)}</div>`}
+      ${report === undefined || sub.arrived ? "" : `<div class="ses-task">${clipped(report.key, body(report), REPORT_STARTS_SHORT)}</div>`}
       <div class="ses-annex-actions">${sub.arrived ? `<button class="ses-abtn" type="button" data-report="${esc(sub.key)}">Go to report ↓</button>` : ""}<button class="ses-abtn" type="button" data-key="${esc(sub.key)}">View logs →</button></div>
     </div>`;
   };
@@ -3481,18 +3502,18 @@ function applySessions(body) {
     switch (it.kind) {
       case "user":
         return a.isSub
-          ? actor(esc(a.sessionName), `<span>asked this subagent</span>`, it.ts) + body(it)
-          : actor(it.who ?? "Person", "", it.ts) + body(it);
+          ? actor(esc(a.sessionName), `<span>asked this subagent</span>`, it.ts) + clipped(it.key, body(it))
+          : actor(it.who ?? "Person", "", it.ts) + clipped(it.key, body(it));
       case "yok":
         return actor("yok", "", it.ts) + `<div class="ses-body ${it.failed ? "ses-bad" : ""}">${esc(it.text)}</div>`;
       case "command":
-        return actor("Person", `<span>ran a command</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
+        return actor("Person", `<span>ran a command</span>`, it.ts) + clipped(it.key, `<div class="ses-cmdbox">${esc(it.text)}</div>`, REPORT_STARTS_SHORT);
       case "queued":
-        return actor("Person", `<span>typed while the agent was busy</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
+        return actor("Person", `<span>typed while the agent was busy</span>`, it.ts) + clipped(it.key, `<div class="ses-cmdbox">${esc(it.text)}</div>`, REPORT_STARTS_SHORT);
       case "assistant":
-        return marker(a, it) ?? actor("Agent", "", it.ts, describeCall(a, it)) + body(it);
+        return marker(a, it) ?? actor("Agent", "", it.ts, describeCall(a, it)) + clipped(it.key, body(it));
       case "handback":
-        return actor("Agent", `<span>Reported to ${esc(a.sessionName)}</span>`, it.ts) + body(it);
+        return actor("Agent", `<span>Reported to ${esc(a.sessionName)}</span>`, it.ts) + clipped(it.key, body(it), Number.MAX_SAFE_INTEGER);
       case "report":
         return reportRow(it);
       case "thinking":
@@ -3584,11 +3605,7 @@ function applySessions(body) {
       pane().scrollTop = pane().scrollHeight - under;
       $("#sesMore")?.focus({ preventScroll: true });
     };
-    for (const report of $("#sesPanel").querySelectorAll(".ses-report:not(.open)")) {
-      const fits = report.scrollHeight <= report.clientHeight + 1;
-      report.classList.toggle("fits", fits);
-      report.nextElementSibling.hidden = fits;
-    }
+    foldClips();
     for (const details of $("#sesPanel").querySelectorAll(".ses-rec details")) {
       if (openBlocks.has(blockKey(details))) details.open = true;
     }
@@ -3698,12 +3715,15 @@ function applySessions(body) {
     true,
   );
   pane().addEventListener("click", (e) => {
-    const whole = e.target.closest("[data-whole]");
-    if (whole) {
-      const isOpen = !openReports.delete(whole.dataset.whole);
-      if (isOpen) openReports.add(whole.dataset.whole);
-      whole.previousElementSibling.classList.toggle("open", isOpen);
-      whole.textContent = isOpen ? "Show less" : "Show full report";
+    const button = e.target.closest(".ses-more-less");
+    if (button) {
+      const clip = button.previousElementSibling;
+      const isShort = !clip.classList.contains("short");
+      clipChoices.set(clip.dataset.clip, isShort);
+      showClip(clip, isShort);
+      // shortened from its end, a long text would leave the reader far below it
+      const row = clip.closest(".ses-rec");
+      if (isShort && row.getBoundingClientRect().top < $("#sesHead").getBoundingClientRect().bottom) row.scrollIntoView({ block: "center" });
       return;
     }
     const from = e.target.closest("[data-report]")?.dataset.report;
