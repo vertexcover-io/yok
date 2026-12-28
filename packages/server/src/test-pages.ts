@@ -30,6 +30,10 @@ export const homePage = {
   working: () => texts("#working .run-name"),
   live: (run: string) => page.locator("#working .live", { hasText: run }),
   badge: () => page.locator("#needsBadge"),
+  openRun: async (run: string): Promise<void> => {
+    await page.locator("#working a.run-name", { hasText: run }).click();
+    await runPage.isOpen();
+  },
   // the workflows a first run can pick from, shown while there are no runs
   workflowCards: () => page.locator("#workflowCards .workflow"),
   pressStart: async (task: string, { project, workflow, asks }: StartChoices): Promise<void> => {
@@ -89,6 +93,17 @@ export const runsPage = {
   turn: (to: "Previous" | "Next") => runsPage.pager().getByRole("button", { name: to }).click(),
   sortBy: (heading: "Started" | "Duration") => page.locator("#list .sort", { hasText: heading }),
   search: (words: string) => page.locator("#search").fill(words),
+  searched: () => page.locator("#search").inputValue(),
+  // the runs of one status alone: "all", "active", "needs", "failed", "done", "cancelled"
+  filter: (status: string) => page.locator(`#tabs [data-status="${status}"]`).click(),
+  filtered: () => page.locator('#tabs [aria-pressed="true"]').getAttribute("data-status"),
+  openRun: async (run: string): Promise<void> => {
+    await runsPage.row(run).locator("a.open").click();
+    await runPage.isOpen();
+  },
+  scrollRowsTo: (top: number) =>
+    page.locator("#list").evaluate((list, y) => list.scrollTo(0, y), top),
+  scrollWindowTo: (top: number) => page.evaluate((y) => scrollTo(0, y), top),
   // the parts around the rows that are wholly inside the window and on top of whatever is there
   inView: () =>
     page.evaluate(() =>
@@ -135,6 +150,20 @@ export const automationsPage = {
   runNow: (schedule: string) => automationsPage.row(schedule).locator(".run-now").click(),
 };
 
+// Where a person signs in.
+export const loginPage = {
+  open: async (origin: string, query: string): Promise<void> => {
+    await page.goto(`${origin}/login${query}`);
+    await waitOpen("the sign-in page", loginPage.start());
+  },
+  start: () => page.locator("a.button.primary"),
+  // the page the sign-in comes back to
+  comesBackTo: async (): Promise<string | null> => {
+    const start = (await loginPage.start().getAttribute("href")) ?? "";
+    return new URL(start, page.url()).searchParams.get("next");
+  },
+};
+
 export const settingsPage = {
   open: async (origin: string): Promise<void> => {
     await page.goto(`${origin}/settings`);
@@ -152,6 +181,14 @@ const RUN_TABS = {
   Code: ["#tabPr", "#prPane"],
 } as const;
 export type RunTab = keyof typeof RUN_TABS;
+const RUN_TAB_NAMES: readonly RunTab[] = [
+  "Overview",
+  "Steps",
+  "Terminal",
+  "Artifacts",
+  "Sessions",
+  "Code",
+];
 
 export const runPage = {
   open: async (origin: string, id: string, hash = ""): Promise<void> => {
@@ -198,6 +235,45 @@ export const runPage = {
     await page.locator(button).click();
     await waitOpen(`the ${tab} tab`, page.locator(pane));
   },
+  // Presses a tab where it stands: on a phone the tabs stay at the top of a page scrolled far down,
+  // and a press through openTab would scroll the page first.
+  tapTab: async (tab: RunTab): Promise<void> => {
+    const [button, pane] = RUN_TABS[tab];
+    await page.locator(button).dispatchEvent("click");
+    await waitOpen(`the ${tab} tab`, page.locator(pane));
+  },
+  // the tab that is open
+  tab: async (): Promise<RunTab | undefined> => {
+    const open = await page.locator('.tabs [aria-current="page"]').getAttribute("id");
+    return RUN_TAB_NAMES.find((name) => RUN_TABS[name][0] === `#${open}`);
+  },
+  // where the reader stands: the open tab, and what is open in it
+  place: async (): Promise<string> => {
+    const tab = await runPage.tab();
+    if (tab === "Artifacts") return `Artifacts ${await filePage.path()}`;
+    if (tab === "Sessions") return `Sessions ${await sessionsTab.shown()}`;
+    if (tab === "Code") return `Code ${await codeTab.shown()}`;
+    return tab ?? "";
+  },
+  // the browser's own buttons
+  back: () => page.goBack({ waitUntil: "commit" }),
+  forward: () => page.goForward({ waitUntil: "commit" }),
+  reload: async (): Promise<void> => {
+    await page.reload();
+    await runPage.isOpen();
+  },
+  address: () => new URL(page.url()).hash,
+  // Deletes the run, which the page asks about first, and waits for Runs.
+  remove: async (): Promise<void> => {
+    await page.locator("#deleteBtn").click();
+    await runsPage.isOpen();
+  },
+  // a file a step wrote, on its line
+  chip: (name: string) => page.locator("#stepList .file-chip", { hasText: name }),
+  // the button that goes to what the run needs
+  needs: () => page.locator("#nowBtn"),
+  scrollWindowTo: (top: number) => page.evaluate((y) => scrollTo(0, y), top),
+  windowTop: () => page.evaluate(() => scrollY),
   // xterm.js draws on a canvas, so its words are read from its own buffer
   terminalReads: (words: string) =>
     until(
@@ -211,12 +287,32 @@ export const runPage = {
   sessionReads: (words: string) => page.locator("#sesPanel", { hasText: words }).waitFor(),
 };
 
+// The Sessions tab: each session's log, and its subagents' logs.
+export const sessionsTab = {
+  log: (name: string) => page.locator("#sessionsPane .ses-agent", { hasText: name }),
+  open: async (name: string): Promise<void> => {
+    await sessionsTab.log(name).click();
+    await page.locator('.ses-agent[aria-current="true"]', { hasText: name }).waitFor();
+  },
+  // the name of the log that is open
+  shown: async (): Promise<string> => {
+    const names = await texts('.ses-agent[aria-current="true"] .ses-name > span:nth-child(2)');
+    return names[0] ?? "";
+  },
+  search: (words: string) => page.locator("#sesQ").fill(words),
+  scrollTo: (top: number) =>
+    page.locator("#sessionsPane").evaluate((pane, y) => pane.scrollTo(0, y), top),
+  scrollTop: () => page.locator("#sessionsPane").evaluate((pane) => pane.scrollTop),
+};
+
 // The panel beside every tab of a run.
 export const agentPanel = {
   self: () => page.locator("#agentPanel"),
   // the button that hides the panel, or shows it again
   toggle: () => page.locator("#panelBtn"),
   card: (words: string) => page.locator("#threadsPanel .card", { hasText: words }),
+  // the one short line a comment has on a tab that does not show its place; a press goes there
+  row: (words: string) => page.locator("#threadsPanel .card-row", { hasText: words }),
   // the line that opens and closes a comment's replies
   thread: (words: string) => agentPanel.card(words).locator(".fold-line"),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
@@ -242,6 +338,25 @@ export const filePage = {
     await page.locator("#fileList .file-btn", { hasText: path }).click();
     await filePage.isOpen(path);
   },
+  // the path of the open file, under artifacts/
+  path: async (): Promise<string> =>
+    ((await page.locator("#docPath").textContent()) ?? "").replace(/^artifacts\//, ""),
+  // Waits until the file's own words are drawn, which come a moment after its path.
+  reads: (words: string) => page.locator("#docRoot", { hasText: words }).first().waitFor(),
+  // a link in the file's own words
+  link: (words: string) => page.locator("#docRoot a", { hasText: words }),
+  scrollTo: (top: number) =>
+    page.locator("#docPane").evaluate((pane, y) => pane.scrollTo(0, y), top),
+  scrollTop: () => page.locator("#docPane").evaluate((pane) => pane.scrollTop),
+  // how far under the top of the pane a heading stands
+  headingBelowTop: (words: string) =>
+    page
+      .locator("#docRoot :is(h1, h2, h3)", { hasText: words })
+      .evaluate(
+        (heading) =>
+          heading.getBoundingClientRect().top -
+          (document.querySelector("#docPane")?.getBoundingClientRect().top ?? 0),
+      ),
   // Selects words; the menu over them shows by itself.
   select: async (words: string, { inFrame = false } = {}): Promise<void> => {
     await selectText(inFrame, words);
@@ -281,17 +396,29 @@ export const codeTab = {
     await page.locator(`.pr-card[data-key="${repo}"][aria-selected="true"]`).waitFor();
   },
   openCode: () => page.locator('.pr-tab[data-tab="code"]').click(),
+  // the repository on screen, the part of its pull request that is open and the file marked in the list
+  shown: async (): Promise<string> => {
+    const repo = await page.locator('.pr-card[aria-selected="true"]').getAttribute("data-key");
+    const part = await codeTab.self().getAttribute("data-tab");
+    const file = await page
+      .locator('.pr-files .file-btn[aria-current="true"]')
+      .evaluateAll((marked) => marked.map((button) => button.getAttribute("title")));
+    return [repo, part, ...file].join(" ");
+  },
   foldFiles: () => page.locator("#prPane .fold-all").click(),
   pressFile: (path: string) => page.locator(`.pr-files .file-btn[title="${path}"]`).click(),
-  // Waits until the code has come to rest at the file: the page puts it there again for half a second.
-  openFile: async (path: string): Promise<void> => {
-    await codeTab.pressFile(path);
+  // Waits until the code has come to rest: the page puts a file under the top again for half a second.
+  rests: async (): Promise<void> => {
     const place = () =>
       page.evaluate(() => [document.querySelector(".pr-body")?.scrollTop, window.scrollY].join());
     for (let last = ""; last !== (await place()); ) {
       last = await place();
       await page.waitForTimeout(700);
     }
+  },
+  openFile: async (path: string): Promise<void> => {
+    await codeTab.pressFile(path);
+    await codeTab.rests();
   },
   openPath: () => page.locator('.pr-files .file-btn[aria-current="true"]').getAttribute("title"),
   code: (path: string) =>

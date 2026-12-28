@@ -147,9 +147,9 @@
 <script type="module">
 import {
   checkSignedIn, classifyRun, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed,
-  filterRuns, formatAgo, iconSvg, labelRun, listPeople,
-  mountFrame, mountProjectMenu, nameStarter, personLabel, pullLink, readBlockerError, readRefusal, relaunchRunRequest, replaceIfChanged,
-  STOPPABLE_STATUSES, showBadge, sortRuns, statusMark, stopQuestion, stopRunRequest,
+  filterRuns, formatAgo, iconSvg, keepScroll, labelRun, listPeople,
+  mountFrame, mountProjectMenu, nameStarter, personLabel, pullLink, readBlockerError, readRefusal, readTops, relaunchRunRequest, replaceIfChanged,
+  STOPPABLE_STATUSES, showBadge, showTops, sortRuns, statusMark, stopQuestion, stopRunRequest,
 } from "/assets/shared.js";
 
 const TABS = [["all", "All"], ["active", "Active"], ["needs", "Blocked"], ["failed", "Failed"], ["done", "Done"], ["cancelled", "Cancelled"]];
@@ -352,6 +352,7 @@ const emptyState = () => {
 const tabs = TABS.map(([key, label]) => {
   const count = span("n", "");
   const button = el("button", { type: "button", className: "tab" }, [label, count]);
+  button.dataset.status = key;
   button.addEventListener("click", () => filterBy({ tab: key }));
   return { key, button, count };
 });
@@ -398,24 +399,28 @@ const renderPager = (total) => {
   return [start, end];
 };
 
-// The address holds the page and the sort, so coming back from a run opens the same list.
-const setInAddress = (name, value, first) => {
+// The address holds the page, the sort and the filters, each left out while it is the first one, so
+// coming back from a run opens the same list. The project is the Project menu's own to write.
+const writeAddress = () => {
   const url = new URL(location.href);
-  if (value === first) url.searchParams.delete(name);
-  else url.searchParams.set(name, value);
-  history.replaceState(null, "", url);
+  const { tab, query, person } = view.filter;
+  const parts = [["page", String(view.page), "1"], ["sort", view.sort, FIRST_SORT], ["status", tab, "all"], ["q", query, ""], ["who", person, ""]];
+  for (const [name, value, first] of parts) {
+    if (value === first) url.searchParams.delete(name);
+    else url.searchParams.set(name, value);
+  }
+  history.replaceState(history.state, "", url);
 };
 
 const setPage = (page) => {
   view.page = page;
   $("list").scrollTop = 0;
-  setInAddress("page", String(page), "1");
+  writeAddress();
 };
 
 const sortBy = (sort) => {
   view.sort = sort;
   $("sort").value = sort;
-  setInAddress("sort", sort, FIRST_SORT);
   setPage(1);
   render();
 };
@@ -444,14 +449,17 @@ const filterBy = (change) => {
   render();
 };
 
-// The stream's first event carries the whole list, so the page paints from it.
-const load = () => {
+// The stream's first event carries the whole list, so the page paints from it, and only then can
+// the rows go back to where a person who returns had scrolled them.
+const load = (scroll) => {
   const source = new EventSource("/stream");
   source.addEventListener("runs", (event) => {
     $("conn").hidden = true;
+    const isFirst = view.runs === null;
     view.runs = JSON.parse(event.data).runs;
     showBadge(view.runs, view.me);
     render();
+    if (isFirst) showTops(scroll);
   });
   source.addEventListener("error", () => {
     $("conn").hidden = false;
@@ -473,11 +481,18 @@ document.addEventListener("keydown", (event) => {
 setInterval(render, 15000);
 const asked = new URLSearchParams(location.search);
 const askedPage = Number(asked.get("page"));
-if (Object.hasOwn(SORTS, asked.get("sort") ?? "")) sortBy(asked.get("sort"));
+// read before the page writes the address or a scroll for the first time
+const askedScroll = history.state?.scroll ?? {};
+const askedTab = TABS.some(([key]) => key === asked.get("status")) ? asked.get("status") : "all";
+view.filter = { ...view.filter, tab: askedTab, query: asked.get("q") ?? "", person: asked.get("who") ?? "" };
+$("search").value = view.filter.query;
+if (Object.hasOwn(SORTS, asked.get("sort") ?? "")) view.sort = asked.get("sort");
+$("sort").value = view.sort;
+keepScroll(() => readTops(["#list"]));
 [view.me] = await Promise.all([mountFrame(), mountProjectMenu($("project"), (project) => filterBy({ project }))]);
 // the project menu's first call went back to page 1
 if (Number.isInteger(askedPage) && askedPage > 1) setPage(askedPage);
-load();
+load(askedScroll);
 </script>
 </body>
 </html>

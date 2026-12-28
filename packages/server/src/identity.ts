@@ -737,6 +737,18 @@ const linkSlackPage = async (
   );
 };
 
+// A link's #place never reaches the server: the browser keeps it and carries it over the redirect to
+// the sign-in page. There the sign-in link takes it along, so the person comes back to the tab or
+// the file they asked for.
+const KEEP_PLACE = `<script>
+if (location.hash !== "") {
+  const start = document.querySelector("a.button.primary");
+  const to = new URL(start.href);
+  to.searchParams.set("next", to.searchParams.get("next") + location.hash);
+  start.href = to.href;
+}
+</script>`;
+
 // Mounted at / by createRoot, behind the host guard and requireCaller like the dashboard.
 export const identityRoutes = (deps: IdentityDeps) => {
   const requests: DeviceRequests = new Map();
@@ -752,7 +764,7 @@ export const identityRoutes = (deps: IdentityDeps) => {
           page(
             "Sign in to yok",
             html`<p class="muted">yok uses your GitHub account to show who started each run, and to push and open pull requests for the runs you start from Slack.</p>
-<p><a class="button primary" href="${start}">Sign in with GitHub</a></p>`,
+<p><a class="button primary" href="${start}">Sign in with GitHub</a></p>${raw(KEEP_PLACE)}`,
           ),
         );
       })

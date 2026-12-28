@@ -83,6 +83,7 @@ describe("signed values", () => {
     ["a newline a browser drops before /evil.com", "/\n/evil.com", "/"],
     ["the device link", "/device?code=ABCD-1234", "/device?code=ABCD-1234"],
     ["the Slack link", "/link/slack?state=a.b_c-d", "/link/slack?state=a.b_c-d"],
+    ["a file of a run", "/runs/r-1#artifacts/plan.md", "/runs/r-1#artifacts/plan.md"],
   ])("safeNext given %s, %p, sends the browser to %p", (_label, next, expected) => {
     expect(safeNext(next)).toBe(expected);
   });
