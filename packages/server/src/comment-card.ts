@@ -47,6 +47,7 @@ export type CardAsk = Readonly<{
   // why the agent takes no question now, or null
   refusal: string | null;
 }>;
+type AwaitedReply = Readonly<{ label: string; isMoving: boolean }>;
 export type CardThread = Readonly<{
   id: string;
   audience: Audience;
@@ -63,6 +64,9 @@ export type CardThread = Readonly<{
   chip: string | null;
   messages: readonly CardMessage[];
   status: Readonly<{ key: string; label: string }>;
+  // what stands where the agent's reply will be, or null when none is on its way. isMoving: false
+  // while nothing can happen, so the dots never promise a reply that cannot come
+  awaited?: AwaitedReply | null;
   resolved: boolean;
   resolveUrl: string | null;
   reply: CardReply | null;
@@ -107,7 +111,7 @@ export type PanelView = Readonly<{
 
 const YOK_STATUS: Readonly<Record<Comment["status"], string>> = {
   sent: "Sending",
-  delivered: "With the agent",
+  delivered: "Waiting for a reply",
   answered: "Answered",
   changed: "Changed",
   declined: "Declined",
@@ -223,6 +227,15 @@ const yokStatus = (c: ShownComment, waiting: string | null): CardThread["status"
   return { key: c.status, label: YOK_STATUS[c.status] };
 };
 
+// An approval asks for nothing back.
+const awaitReply = (c: ShownComment, at: YokPlace): AwaitedReply | null => {
+  if (c.audience === "team" || c.kind === "approve") return null;
+  if (c.status !== "sent" && c.status !== "delivered") return null;
+  if (at.refusal !== null) return { label: "No reply yet", isMoving: false };
+  const { key, label } = yokStatus(c, at.waiting);
+  return { label, isMoving: key !== "waiting" };
+};
+
 export const fromYokComment = (c: ShownComment, at: YokPlace): CardThread => ({
   id: c.id,
   audience: c.audience,
@@ -238,6 +251,7 @@ export const fromYokComment = (c: ShownComment, at: YokPlace): CardThread => ({
     text: entry.text,
   })),
   status: yokStatus(c, at.waiting),
+  awaited: awaitReply(c, at),
   resolved: c.resolvedAt !== undefined,
   resolveUrl: `/runs/${encodeURIComponent(at.runId)}/comments/${encodeURIComponent(c.id)}/resolve`,
   reply: {
@@ -323,10 +337,13 @@ export const countOpen = (sections: readonly PanelSection[]): number =>
 export const describeHead = (thread: CardThread): Readonly<{ key: string; label: string }> => {
   if (thread.resolved) return { key: "resolved", label: resolvedWords(thread) };
   const { key } = thread.status;
+  const isAwaited = (thread.awaited ?? null) !== null;
+  // the place kept for the reply says it
+  if (isAwaited && key !== "delivered") return { key, label: "" };
   if (key !== "delivered" && key !== "answered") return thread.status;
   // an answer under a question says enough
   if ((thread.quote ?? null) !== null) return { key: "had", label: "Sent" };
-  return key === "answered" ? { key, label: "" } : thread.status;
+  return key === "answered" || isAwaited ? { key, label: "" } : thread.status;
 };
 
 const isOnGitHub = ({ status }: Pick<CardThread, "status">): boolean =>
@@ -343,12 +360,15 @@ const describeTime = (
   return [when];
 };
 
-// "1 · Asha · 10:01 · redeem.ts:18", with the dots drawn by CSS.
+const drawWho = ({ author, agent }: Pick<CardMessage, "author" | "agent">): HTMLElement =>
+  el("span", `who ${agent ? "is-agent" : "is-person"}`, author);
+
+// The number, who, when and where, told apart by weight and colour: "1 Asha 10:01 redeem.ts:18".
 const drawByline = (m: CardMessage, about: Pick<CardThread, "status" | "place" | "number">) => {
   const number = about.number ?? null;
   const parts = [
     ...(number === null ? [] : [el("span", "card-number", String(number))]),
-    el("span", "who", m.author),
+    drawWho(m),
     ...(isOnGitHub(about) ? [el("span", "", "on GitHub")] : []),
     ...(about.status.key === "draft" ? [el("span", "when", "writing")] : describeTime(m.at, about)),
     ...(about.place === "" ? [] : [el("span", "card-place", about.place)]),
@@ -378,9 +398,24 @@ const drawReply = (m: CardMessage, thread: CardThread): HTMLElement =>
   el(
     "div",
     `msg ${m.agent ? "agent" : "user"}`,
-    el("span", "byline", el("span", "who", m.author), ...describeTime(m.at, thread)),
+    el("span", "byline", drawWho(m), ...describeTime(m.at, thread)),
     drawBody(m),
   );
+
+// The place of a reply that is on its way.
+const drawAwaited = ({ label, isMoving }: AwaitedReply): HTMLElement => {
+  const dots = el("span", "dots", el("i"), el("i"), el("i"));
+  dots.setAttribute("aria-hidden", "true");
+  const words = el("span", "awaited-words", ...(isMoving ? [dots] : []), label);
+  const node = el(
+    "div",
+    "msg agent awaited",
+    el("span", "byline", drawWho({ author: "Agent", agent: true })),
+    words,
+  );
+  node.setAttribute("role", "status");
+  return node;
+};
 
 const submitButton = (...children: readonly (Node | string)[]): HTMLButtonElement => {
   const button = el("button", "button btn", ...children);
@@ -516,6 +551,7 @@ const drawFoot = (thread: CardThread, mode: Mode, actions: CardActions): HTMLEle
 export const drawCard = (thread: CardThread, mode: Mode, actions: CardActions): HTMLElement => {
   const shown = thread.resolved ? thread.messages.slice(0, 1) : thread.messages;
   const [first, ...replies] = shown;
+  const awaited = thread.resolved || !thread.awaited ? [] : [drawAwaited(thread.awaited)];
   const head = drawHead(thread);
   const more = el("div", "card-more");
   const box = (): readonly HTMLElement[] =>
@@ -529,9 +565,9 @@ export const drawCard = (thread: CardThread, mode: Mode, actions: CardActions): 
     ...(thread.snippet === null ? [] : [el("pre", "snippet", thread.snippet)]),
     ...(thread.quote == null ? [] : [el("blockquote", "quote", `“${thread.quote}”`)]),
     ...(first === undefined ? [] : [el("div", "msg user", drawBody(first))]),
-    ...(replies.length === 0
+    ...(replies.length + awaited.length === 0
       ? []
-      : [el("div", "replies", ...replies.map((reply) => drawReply(reply, thread)))]),
+      : [el("div", "replies", ...replies.map((reply) => drawReply(reply, thread)), ...awaited)]),
     ...(isOnCode ? box() : []),
     more,
   );

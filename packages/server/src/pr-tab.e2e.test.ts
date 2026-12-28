@@ -1613,7 +1613,7 @@ describe("posting on the PR tab in a browser", () => {
 
     await dragLines(18, 20);
     await menu().waitFor();
-    await page.locator(".pr-count").click();
+    await page.locator("#runName").click();
     expect(await menu().count()).toBe(0);
 
     await dragLines(18, 20);
@@ -1809,7 +1809,7 @@ describe("posting on the PR tab in a browser", () => {
     expect(posts().filter((call) => call.args[1]?.endsWith("/comments"))).toEqual([]);
 
     await until(
-      "document.querySelector('.card.thread.agent.inline .status')?.textContent === 'With the agent'",
+      "document.querySelector('.card.thread.agent.inline .awaited-words')?.textContent === 'Waiting for a reply'",
     );
     const question = typed.find((call) => call.includes("Why a loop?")) ?? "";
     expect(question).toContain(`alpha:src/a.ts:18-20 (new side) at ${featSha}`);

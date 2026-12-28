@@ -74,13 +74,17 @@ html { scroll-padding-top: var(--bar-h); }
 .run-id { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-family: var(--mono); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .run-id:hover { color: var(--fg); text-decoration: underline; }
 .agent-link { display: none; }
-#panelBtn { margin-left: auto; }
+#widePanelBtn { margin-left: auto; }
+#widePanelBtn[hidden] + #panelBtn { margin-left: auto; }
 
 /* the open tab on the left, the agent on the right; a drag on the panel's edge sets --threads-w inline */
 /* the tab starts from 520px and the panel from 270px; of what is left over, three parts go to the tab */
 .app { --threads-w: max(270px, calc(25% + 67.5px)); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) min(var(--threads-w), 60vw); column-gap: 20px; align-items: start; }
 /* the files and the code beside them need the room more */
 .app[data-view="pr"] { --threads-w: max(270px, 25%); }
+/* the agent takes the bigger share, whatever width was dragged */
+.app.wide-panel { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.app.wide-panel .ask-box textarea { min-height: 150px; }
 .app.no-panel { grid-template-columns: minmax(0, 1fr); }
 .app.no-panel :is(.threads, .threads-grip) { display: none; }
 .app.resizing { cursor: col-resize; user-select: none; }
@@ -259,7 +263,9 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 /* the agent: its state, the comments with it and with the team, and the box to ask it */
 .threads { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--bar-h) + 20px); min-width: 0; max-height: max(360px, var(--pane-h)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; }
 .threads-grip { grid-column: 2; grid-row: 1; justify-self: start; position: sticky; top: calc(var(--bar-h) + 20px); z-index: 3; width: 8px; height: min(100%, var(--pane-h)); margin: 0 0 0 -4px; border: 0; cursor: col-resize; touch-action: none; }
-.threads-grip:hover, .app.resizing .threads-grip { background: var(--panel-2); }
+/* a short bar in the middle of the edge, so it reads as something to drag */
+.threads-grip::before { content: ""; position: absolute; top: calc(50% - 22px); left: 1px; width: 5px; height: 44px; border-radius: 3px; background: var(--border); }
+:is(.threads-grip:hover, .app.resizing .threads-grip)::before { background: var(--fg); }
 #threadsPanel { flex: 0 1 auto; min-height: 0; overflow: auto; }
 #threadsPanel > .send-error { padding: 14px 16px; }
 .threads-tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); background: var(--bg); }
@@ -292,9 +298,11 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .card.thread .replies { display: flex; flex-direction: column; gap: 8px; }
 .card.thread .replies .msg { padding: 9px 11px; border: 1px solid var(--line); border-radius: 2px; }
 .card.thread .replies .msg.agent { background: var(--panel); }
-.byline { min-width: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
-.byline > * + *::before { content: " · "; color: var(--muted); }
-.card-head .who, .card:not(:has(> .quote)) .replies .who { font-weight: 500; color: var(--fg); }
+.byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; min-width: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+/* the colours the Sessions tab tells them apart by */
+.byline .who { font-weight: 600; }
+.who.is-person { color: var(--info); }
+.who.is-agent { color: var(--accent); }
 .card-place { font-family: var(--mono); font-size: 13px; }
 .card.thread .md { display: flex; flex-direction: column; gap: 6px; font-size: 15px; overflow-wrap: anywhere; }
 .card.thread .md :is(p, ul, ol, pre, blockquote) { margin: 0; color: var(--fg); }
@@ -317,6 +325,13 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .status .mark { align-items: baseline; font-weight: 400; }
 .status .mark svg { align-self: center; }
 .s-waiting { color: var(--warn); }
+/* the place of a reply on its way: three dots that take turns */
+.awaited-words { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: dot 1.2s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: .2s; }
+.dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes dot { 0%, 60%, 100% { opacity: .25; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
 :is(.s-answered, .s-changed) { color: var(--ok); }
 .s-declined { color: var(--del); }
 .reply-box { display: flex; flex-direction: column; gap: 4px; margin: 4px -16px 0; padding: 12px 16px 0; border-top: 1px solid var(--line); }
@@ -336,17 +351,27 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
    because the artifact view already owns .status, .stage and .divider. */
 .sessions-pane { max-height: var(--pane-h); overflow: auto; border: 1px solid var(--line); border-radius: 2px; }
 .sessions-pane > .cell-head h2 { font-size: 19px; }
-.ses-page { display: grid; grid-template-columns: 292px minmax(0, 1fr); align-items: start; }
+/* a log is for reading, so it takes the width the agent panel can spare */
+.app[data-view="sessions"] { --threads-w: max(270px, 23%); }
+.ses-page { display: grid; grid-template-columns: 236px minmax(0, 1fr); align-items: start; }
+/* --lane: the colour of one agent, the same in the list, over its log and beside its words */
+.ses-sw { flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--lane); }
 .ses-label { font-size: 14px; font-weight: 400; color: var(--muted); }
 .ses-mono { font-family: var(--mono); }
 .ses-rail { position: sticky; top: 0; align-self: start; max-height: var(--pane-h); overflow-y: auto; }
 .ses-rail > .ses-label { padding: 11px 14px; }
 .ses-agent { width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 9px 14px 10px; border: 0; border-top: 1px solid var(--line); border-left: 2px solid transparent; background: transparent; font-size: 14px; color: var(--muted); text-align: left; overflow-wrap: anywhere; }
-.ses-agent[aria-current="true"] { border-left-color: var(--fg); background: var(--panel); }
-.ses-agent .ses-name { display: flex; justify-content: space-between; gap: 10px; font-size: 15px; font-weight: 500; color: var(--fg); }
+.ses-agent[aria-current="true"] { border-left-color: var(--lane); background: var(--panel); }
+.ses-agent .ses-name { display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 500; color: var(--fg); }
 .ses-agent:hover .ses-name { text-decoration: underline; text-underline-offset: 3px; }
-.ses-agent .ses-cost { flex: none; font-family: var(--mono); font-size: 13px; font-weight: 400; }
-.ses-agent.ses-sub { padding-left: 34px; }
+.ses-agent .ses-cost { flex: none; align-self: flex-start; font-family: var(--mono); font-size: 13px; font-weight: 400; }
+.ses-agent.ses-sub { padding: 7px 14px 7px 26px; }
+/* one line each; the whole name is in the tip */
+.ses-sub .ses-name > :nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ses-sub .ses-st { font-size: 13px; font-weight: 400; }
+.ses-agent .ses-took { flex: none; font-family: var(--mono); font-size: 13px; font-weight: 400; color: var(--muted); }
+:is(.ses-pair, .ses-meta, .ses-adesc) { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.ses-agent .ses-name > :nth-child(2) { flex: 1; min-width: 0; }
 .ses-content { align-self: stretch; min-width: 0; border-left: 1px solid var(--line); }
 .ses-head { position: sticky; top: 0; z-index: 3; background: var(--bg); }
 .ses-h1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; padding: 13px 18px; font-size: 21px; line-height: 1.25; overflow-wrap: anywhere; }
@@ -364,11 +389,10 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-usage td { padding: 3px 22px 3px 0; font-variant-numeric: tabular-nums; }
 .ses-usage .ses-r { text-align: right; }
 .ses-usage p { flex-basis: 100%; margin: 0; font-size: 14px; color: var(--muted); }
-.ses-bar { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 18px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel); font-size: 14px; color: var(--muted); }
-.ses-bar button { padding: 0; border: 0; background: none; color: var(--fg); font-size: 15px; font-weight: 500; }
-.ses-bar #sesMore { color: var(--muted); font-size: 14px; font-weight: 400; }
-.ses-bar button:hover { text-decoration: underline; text-underline-offset: 3px; }
-.ses-stabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 0 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.ses-stabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 0 18px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel); }
+.ses-shown { display: flex; justify-content: center; padding: 8px 18px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.ses-shown button { padding: 0; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
+.ses-shown:empty { display: none; }
 .ses-stab { min-height: 42px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); }
 .ses-stab[aria-selected="true"] { border-bottom-color: var(--fg); color: var(--fg); font-weight: 500; }
 .ses-stab .ses-n { margin-left: 6px; font-size: 14px; font-weight: 400; color: var(--muted); }
@@ -377,17 +401,25 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-tgl input { margin: 0; accent-color: var(--accent); }
 .ses-search { flex: 1 1 140px; min-width: 0; max-width: 260px; min-height: 32px; margin: 5px 0; padding: 0 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg); }
 .ses-stream { display: grid; grid-template-columns: minmax(0, 1fr); }
-/* a record's time stands in a column of its own on the left */
-.ses-rec { position: relative; min-width: 0; padding: 10px 18px 10px 94px; }
+/* who a record comes from reads at a glance: the person's words are tinted, the agent's carry its
+   colour, yok's are green, and what neither said stands back */
+.ses-rec { min-width: 0; padding: 12px 18px 13px 15px; border-left: 3px solid var(--rec, transparent); }
+.ses-rec:is(.agent, .report) { --rec: var(--lane); }
+.ses-rec.report { background: color-mix(in srgb, var(--lane) 9%, var(--bg)); }
+.ses-rec.person { --rec: var(--info); background: var(--info-soft); }
+.ses-rec.yok { --rec: var(--ok); }
+.ses-rec:is(.tool, .aside) { padding-top: 5px; padding-bottom: 5px; }
+.ses-rec:is(.tool, .aside) + .ses-rec:is(.tool, .aside) { border-top: 0; }
 .ses-body.ses-bad { color: var(--del); }
 .ses-rec + .ses-rec { border-top: 1px solid var(--line); }
 .ses-actor { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 14px; color: var(--muted); }
-.ses-actor b { font-weight: 400; }
-.ses-actor .ses-t { position: absolute; left: 18px; top: 12px; font-family: var(--mono); font-size: 13px; }
+.ses-actor b { font-size: 15px; font-weight: 600; color: var(--rec, var(--fg)); }
+.ses-actor .ses-t { margin-left: auto; font-family: var(--mono); font-size: 13px; }
 .ses-body { margin-top: 3px; max-width: 100ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Markdown the server rendered, in a session record: the document pane's styles, sized for a card.
    Code and tables scroll sideways inside the card. */
 .doc.md-card { max-width: 100ch; min-width: 0; margin: 3px 0 0; padding: 0; font-size: 15px; line-height: 1.45; color: var(--fg); white-space: normal; }
+.doc.md-card > :first-child { margin-top: 0; }
 .doc.md-card > :last-child { margin-bottom: 0; }
 .doc.md-card :is(p, ul, ol, blockquote, pre, table) { margin-bottom: 8px; }
 .doc.md-card :is(h1, h2, h3, h4, h5, h6) { margin: 12px 0 6px; font-size: 18px; }
@@ -396,19 +428,21 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 /* the document pane wraps code to its width; a card keeps each code line whole and scrolls it */
 .md-card pre { white-space: pre; overflow-wrap: normal; }
 .ses-cmdbox { margin-top: 6px; max-width: 100ch; font-family: var(--mono); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-.ses-tool { max-width: 104ch; }
-.ses-tool > summary { list-style: none; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+.ses-tool { max-width: 104ch; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); }
+.ses-tool.failure { border-color: var(--del); }
+.ses-tool > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 5px 12px; font-size: 14px; }
 .ses-tool > summary::-webkit-details-marker { display: none; }
-.ses-tool > summary:hover .ses-cmd { text-decoration: underline; text-underline-offset: 3px; }
-.ses-cmd { font-family: var(--mono); font-size: 13px; line-height: 1.6; color: var(--fg); overflow-wrap: anywhere; }
-.ses-out { margin-top: -3px; font-family: var(--mono); font-size: 13px; line-height: 1.6; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ses-out::before { content: "└ "; }
-.ses-tool.failure .ses-out { color: var(--del); }
+.ses-tool > summary::before { content: "▸"; color: var(--faint); font-size: 12px; }
+.ses-tool[open] > summary::before { content: "▾"; }
+.ses-tool > summary:hover { background: var(--panel-2); }
+.ses-tool > summary b { flex: none; font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.ses-cmd { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+.ses-tool > summary .ses-t { flex: none; font-family: var(--mono); font-size: 13px; color: var(--muted); }
 .ses-st { flex: none; font-size: 14px; color: var(--muted); }
 .ses-st.success { color: var(--ok); }
 .ses-st.failure { color: var(--del); }
 .ses-st.pending { color: var(--warn); }
-.ses-tool .ses-part { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 2px; }
+.ses-tool .ses-part { padding: 8px 12px; border-top: 1px solid var(--line); }
 .ses-tool pre { max-height: 340px; margin: 4px 0 0; overflow: auto; font-family: var(--mono); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ses-ask { margin-top: 6px; max-width: 104ch; border: 1px solid var(--line); border-radius: 2px; }
 .ses-answer { margin-top: 8px; font-size: 14px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -426,6 +460,9 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-ask > .ses-answer { margin: 0; padding: 8px 12px; }
 .ses-open-sub { margin: 8px 10px; min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 2px; background: none; font-size: 14px; }
 .ses-sysline { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.ses-day { padding: 12px 18px 8px; border-top: 1px solid var(--line); font-weight: 500; color: var(--muted); text-align: center; }
+.ses-why { margin: 6px 0 0; font-size: 14px; color: var(--del); overflow-wrap: anywhere; }
+::highlight(found) { background: var(--accent-fill); color: var(--accent-fg); }
 .ses-divider { display: flex; align-items: center; gap: 10px; padding: 10px 18px; font-size: 14px; color: var(--warn); }
 .ses-divider::before, .ses-divider::after { content: ""; flex: 1; border-top: 1px dashed currentColor; }
 .ses-empty { color: var(--muted); padding: 30px 18px; text-align: center; }
@@ -437,13 +474,18 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-fold > summary .ses-mono { flex-shrink: 0; font-size: 13px; white-space: nowrap; }
 .ses-fold > summary i { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ses-fold pre { max-width: 104ch; max-height: 360px; margin: 8px 0 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); font-family: var(--mono); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ses-annex { max-width: 104ch; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); }
+.ses-annex { max-width: 104ch; border: 1px solid var(--line); border-top: 2px solid var(--lane); border-radius: 2px; background: var(--panel); }
 .ses-annex-head { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .ses-aname { margin: 0; font-weight: 500; }
 .ses-adesc { margin: 1px 0 0; font-size: 14px; color: var(--muted); }
 .ses-anums { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; color: var(--muted); }
 .ses-annex .ses-task { padding: 8px 12px 0; }
-.ses-annex-actions { padding: 8px 12px 12px; }
+/* the cut end fades, so it reads as more to come */
+.ses-clip.short { max-height: 110px; overflow: hidden; mask-image: linear-gradient(#000 50%, transparent); }
+.ses-more-less { margin-top: 6px; color: var(--muted); }
+.ses-more-less:hover { color: var(--fg); }
+.ses-rec.report > .ses-abtn { display: block; margin-top: 8px; }
+.ses-annex-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px 12px; }
 .ses-abtn { min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 2px; background: transparent; font-size: 14px; font-weight: 500; }
 :is(.ses-abtn, .ses-open-sub):hover { border-color: var(--fg); }
 .ses-alink { padding: 0; border: 0; background: none; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
@@ -457,6 +499,8 @@ mark.hl.pulse { animation: pulseMark 1.2s ease-out; }
 .ses-calls :is(th, td):first-child { padding-left: 18px; }
 .ses-calls .ses-mono { font-size: 13px; }
 .ses-calls td.ses-sum { max-width: 0; width: 100%; font-family: var(--mono); font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.ses-calls td.ses-because { max-width: 0; width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--del); }
+@media (min-width: 761px) { .ses-calls:has(.ses-because) td.ses-sum { width: 40%; } }
 .ses-calls tr[data-jump] { cursor: pointer; }
 .ses-calls tr[data-jump]:hover td { background: var(--panel); }
 @container work (max-width: 640px) {
@@ -588,7 +632,7 @@ button.folder:hover { color: var(--fg); }
   .app { display: flex; flex-direction: column; align-items: stretch; row-gap: 20px; }
   .agent-link { display: inline-flex; }
   .app.no-panel .threads { display: flex; }
-  .threads-grip, #panelBtn { display: none; }
+  .threads-grip, #panelBtn, #widePanelBtn { display: none; }
   .threads { position: static; max-height: none; scroll-margin-top: 12px; }
   #threadsPanel { overflow: visible; }
   .threads-tabs, .doc-head { position: static; }
@@ -602,13 +646,68 @@ button.folder:hover { color: var(--fg); }
   .mini :is(.took, .link) { display: none; }
   .run-facts { grid-template-columns: 104px minmax(0, 1fr); }
   .file-list#fileList, .ses-rail { max-height: 260px; overflow: auto; }
+  /* a call is two lines: when, what and how it went, then the words */
+  .ses-calls tr:has(th) { display: none; }
+  .ses-calls tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 2px 12px; padding: 9px 16px; border-bottom: 1px solid var(--line); }
+  .ses-calls td, .ses-calls td:first-child { padding: 0; border: 0; }
+  .ses-calls :is(td.ses-sum, td.ses-because) { grid-column: 1 / -1; order: 1; width: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .tab, .btn:not(.file-comment), .ses-stab, .pr-tab, .reply-ways .button, .pr-split .button { min-height: 44px; }
   .pr-split .pr-merge-arrow { width: 44px; }
-  .ses-rec { padding-left: 82px; }
   .composer { left: 16px !important; right: 16px; top: auto !important; bottom: calc(var(--menu-h) + 16px); width: auto; }
 }
+/* With room for it the page stands still: one line for the run, its tabs, and boxes that scroll alone. */
+@media (min-width: 861px) and (min-height: 600px) {
+  .page { position: relative; height: 100vh; padding: 14px 32px 16px; gap: 10px; overflow: clip; }
+  .run-head { flex-flow: row wrap; align-items: center; gap: 6px 20px; }
+  .run-title { display: contents; }
+  .run-name { align-items: center; }
+  .run-name h1 { font-size: 24px; }
+  .run-actions { order: 1; margin-left: auto; }
+  .run-actions .button { min-height: 36px; padding: 0 14px; }
+  .crumbs { margin-right: -12px; }
+  #crumbName { display: none; }
+  .now-box { order: 2; flex: 1 1 100%; max-height: 34vh; padding: 10px 16px; overflow: auto; }
+  .run-bar { position: static; }
+  .mini { display: none; }
+  /* the Overview says it whole */
+  .run-line .began { display: none; }
+  /* the diagram library leaves this under the page, which would then scroll */
+  body > .mermaidTooltip { position: fixed !important; }
+  .app { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); padding-top: 6px; }
+  .work { max-height: 100%; height: 100%; }
+  .work > * { min-height: 0; }
+  .relaunch-error { flex: none; max-height: 30%; overflow: auto; }
+  /* positioned, so a label hidden inside one scrolls with it and does not stretch the page */
+  .overview-pane, .workflow-pane, .sessions-pane { position: relative; max-height: none; overflow: auto; }
+  .terminal-pane { flex: 1; height: auto; }
+  .artifacts-pane { flex: 1; grid-template-rows: minmax(0, 1fr); }
+  .files, .doc-pane, .pr-files, .pr-body { max-height: 100%; }
+  .threads { position: relative; top: auto; max-height: 100%; }
+  .threads-grip { position: relative; top: auto; height: 100%; }
+  .pr-pane, .pr-detail { flex: 1; min-height: 0; gap: 12px; }
+  .pr-strip, .pr-bar, .pr-checks, .pr-detail > .send-error { flex: none; }
+  .pr-layout { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  /* a pull request takes one line, so the code gets the height */
+  .pr-card { flex-flow: row wrap; align-items: baseline; gap: 2px 16px; padding: 9px 14px; }
+  .pr-card-name strong { font-size: 16px; }
+  .pr-facts { padding-top: 0; }
+  .pr-strip:not(:has(.several)) { flex-direction: row-reverse; align-items: center; }
+  .pr-strip:not(:has(.several)) .pr-cards { flex: 1; min-width: 0; }
+  .pr-strip:not(:has(.several)) .pr-strip-head { flex: none; }
+  .pr-strip:not(:has(.several)):has(.pr-card) .pr-count > :not(.pr-card-error) { display: none; }
+}
+@media (min-width: 861px) and (min-height: 600px) {
+  @container work (max-width: 660px) {
+    .pr-pane[data-tab="code"] .pr-layout:not(.no-files) { grid-template-rows: minmax(0, 1fr) minmax(0, 3fr); }
+  }
+}
+/* the files stand above the document here, and share the height with it */
+@media (min-width: 861px) and (max-width: 1100px) and (min-height: 600px) {
+  .artifacts-pane { grid-template-rows: minmax(0, 1fr) minmax(0, 3fr); }
+  .run-bar .tabs { gap: 0 18px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .button[aria-busy="true"]::before { animation: none; }
+  .button[aria-busy="true"]::before, .dots i { animation: none; }
 }
 </style>
 </head>
@@ -644,6 +743,7 @@ button.folder:hover { color: var(--fg); }
       <button class="tab" type="button" id="tabSessions">Sessions<small id="sessionCount"></small></button>
       <button class="tab" type="button" id="tabPr" hidden>Code and PR<small id="prCount"></small></button>
       <button class="tab agent-link" type="button" id="agentLink">Agent</button>
+      <button class="tab" type="button" id="widePanelBtn" aria-controls="agentPanel" aria-pressed="false">Expand agent</button>
       <button class="tab" type="button" id="panelBtn" aria-controls="agentPanel" aria-expanded="true">Hide agent</button>
     </nav>
   </div>
@@ -729,10 +829,10 @@ button.folder:hover { color: var(--fg); }
     <aside class="threads" id="agentPanel" aria-label="Agent">
       <div id="threadsPanel"></div>
       <form class="ask-box" id="askBox">
-        <label for="askText">Ask the agent</label>
-        <textarea class="field" id="askText" rows="3" placeholder="Ask about this run, or ask for a change" aria-describedby="askNote"></textarea>
+        <label class="visually-hidden" for="askText">Ask the agent</label>
+        <textarea class="field" id="askText" rows="3" placeholder="Ask the agent about this run, or ask for a change" aria-describedby="askNote"></textarea>
         <div class="ask-row">
-          <button class="button" type="submit" id="askSend"><span id="askLabel">Ask agent</span></button>
+          <button class="button" type="submit" id="askSend" title="⌘↵"><span id="askLabel">Send</span></button>
           <span id="askNote" role="status"></span>
         </div>
         <p class="send-error" id="askError" role="alert"></p>
@@ -788,7 +888,7 @@ button.folder:hover { color: var(--fg); }
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun,
-  countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeRound, describeShown, describeSource, describeStepNote, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
+  countDone, deleteQuestion, deleteRunRequest, describeBlocker, describeElapsed, describeHeadline, describeProject, describePullRequest, describeRefusal, describeRound, describeSource, describeStepNote, describeStopReason, fetchSignedIn, findRoundResult, firstName, formatClock,
   formatDuration, formatElapsed, formatFullMoment, formatMoment, formatStart, humanizeStep, lineIcon, listStepEnds, mountFrame, nameStep, readBlockerError, readErrorMessage, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
@@ -969,8 +1069,9 @@ function loadMermaid() {
 }
 
 async function drawMermaid(root) {
-  const blocks = root.querySelectorAll("pre.mermaid");
-  if (blocks.length === 0) return;
+  const blocks = root.querySelectorAll("pre.mermaid:not([data-processed])");
+  // a chart drawn while its tab is hidden measures nothing; showView draws it then
+  if (blocks.length === 0 || $("#artifactsPane").hidden) return;
   const mermaid = await loadMermaid();
   if (!mermaid) return;
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
@@ -2041,7 +2142,7 @@ function renderAskBox() {
   $("#askText").readOnly = asking;
   $("#askSend").disabled = asking || askRefusal !== null;
   $("#askSend").setAttribute("aria-busy", String(asking));
-  $("#askLabel").textContent = asking ? "Asking…" : "Ask agent";
+  $("#askLabel").textContent = asking ? "Sending…" : "Send";
   $("#askNote").textContent = askRefusal ?? "";
 }
 
@@ -2076,6 +2177,9 @@ $("#askBox").addEventListener("submit", async (e) => {
   $("#askText").value = "";
   threadsTab = "agent";
   await refreshComments();
+  // the question, with the place kept for its answer, may stand below what the panel shows
+  const asked = comments.findLast((c) => tabFor(c) === "agent" && c.artifactId === null);
+  if (asked !== undefined) document.querySelector(`#threadsPanel .card[data-cid="${asked.id}"]`)?.scrollIntoView({ block: "nearest" });
 });
 
 // the pull request the open form comments on: { kind: "github", repo, number }
@@ -2516,7 +2620,10 @@ function showView(name) {
   $("#sessionsPane").hidden = name !== "sessions";
   $("#prPane").hidden = name !== "pr";
   // A file opened while the pane was hidden measured every heading at the top.
-  if (name === "artifacts") markOutline();
+  if (name === "artifacts") {
+    markOutline();
+    void drawMermaid($("#docHost"));
+  }
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
 }
@@ -2569,7 +2676,7 @@ const STEP_MARKS = { completed: "done", failed: "failed", running: "running", sk
 // the two states a row shows by its mark alone, for a person who cannot see it
 const UNSAID = { completed: "done", pending: "not started" };
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 // Each approved file, and whether a person did it.
 const listApproved = () => new Map([
@@ -2740,7 +2847,7 @@ function renderHeadline() {
     return line;
   });
   replaceIfChanged($("#runLine"), [
-    labelled("", "Started", formatMoment(new Date(run.startedAt), new Date())),
+    labelled("began", "Started", formatMoment(new Date(run.startedAt), new Date())),
     ...describeTook(),
     ...pulls,
   ]);
@@ -2929,9 +3036,10 @@ function applySessions(body) {
 /* ---------- sessions ---------- */
 
 {
-  // the rows a log opens on, and those each press on Show earlier adds
-  const FIRST_PAGE = 9;
-  const PAGE = 150;
+  // A log shows whole up to this many rows; each press on Show earlier adds as many again.
+  const PAGE = 1000;
+  // one colour per subagent, in turn; the session itself has the accent
+  const LANES = ["var(--info)", "var(--ok)", "var(--lane-violet)", "var(--del)", "var(--lane-teal)"];
   const CLIP = 12000;
   const EMPTY_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -2964,7 +3072,7 @@ function applySessions(body) {
     const skill = /^Base directory for this skill: (\S+)/.exec(t);
     if (skill) return `Skill loaded · ${fileName(skill[1])}`;
     if (entry.subType === "taskNotification" || t.startsWith("<task-notification>")) {
-      return `Background task finished · ${/<summary>([^<]*)/.exec(text)?.[1] ?? ""}`;
+      return `Background task ${t.includes("<status>failed</status>") ? "failed" : "finished"} · ${/<summary>([^<]*)/.exec(text)?.[1] ?? ""}`;
     }
     if (t.startsWith("Another Claude session sent a message") || t.startsWith("<agent-message ")) {
       return "Subagent report";
@@ -2972,6 +3080,21 @@ function applySessions(body) {
     if (t.startsWith("<system-reminder>")) return "Reminder added by Claude Code";
     return null;
   }
+
+  // What Claude Code tells an agent about a subagent of its: that its report is here (from), or that
+  // it ended (ended: the call that started it).
+  const readDelivery = (entry, text) => {
+    if (entry.subType === "peer" && text.includes("[Subagent hand-back]")) {
+      return { from: /<agent-message from="([^"]+)"/.exec(text)?.[1] };
+    }
+    if (entry.subType !== "taskNotification") return {};
+    const call = /<tool-use-id>([^<]+)/.exec(text)?.[1];
+    if (text.includes("<status>completed</status>")) return { ended: call };
+    if (!text.includes("<status>failed</status>")) return {};
+    // "Agent "X" failed: Agent terminated early due to an API error: You've hit … (error type …)"
+    const why = (/<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1] ?? "").replace(/^.*? failed: /, "").replace(/^Agent terminated early due to an? [^:]+: /, "").replace(/ \(error type [\s\S]*$/, "");
+    return { failed: call, why };
+  };
 
   // A user line is often context the agent was handed, not something the person typed.
   const userItem = (base, entry, text) => {
@@ -2981,7 +3104,7 @@ function applySessions(body) {
     if (entry.subType === "agentPrompt") return { ...base, kind: "user", text };
     if (t.startsWith("Stop hook feedback:")) return { ...base, kind: "hook", text: clip(text) };
     const label = contextFold(entry, text);
-    if (label !== null) return fold(base, label, text);
+    if (label !== null) return { ...fold(base, label, text), ...readDelivery(entry, t) };
     if (entry.details?.promptSource === "queued") return { ...base, kind: "queued", text: clip(text) };
     if (entry.subType) return { ...base, kind: "meta", tag: /^<([a-z-]+)/.exec(t)?.[1] ?? "context", text: clip(text) };
     // yok types its own prompts into the session, and its hooks speak as the program does
@@ -3056,6 +3179,9 @@ function applySessions(body) {
       case "message":
         return messageItem(base, entry, usage);
       case "toolCall":
+        if (entry.details?.name === "SubagentHandback" && entry.html !== undefined) {
+          return { ...base, kind: "handback", text: entry.details.input.message };
+        }
         return toolItem(base, entry, calls.get(entry.id), usage);
       case "hookCall":
         if (entry.details?.phase === "context") {
@@ -3116,7 +3242,7 @@ function applySessions(body) {
     const main = {
       ...trackOf(mainEntries, calls, responsesOf.get("main") ?? []),
       tokensUnavailable: detail.session.tokensUnavailable ?? undefined,
-      key, sessionKey: key, sessionName, name: sessionName, isSub: false,
+      key, sessionKey: key, sessionName, name: sessionName, isSub: false, lane: "var(--accent)",
       status: detail.session.status, agent: detail.session.agent, kind: "main",
       // Both are on the session row; the store sends null when the agent recorded none.
       title: detail.session.title ?? undefined,
@@ -3124,19 +3250,66 @@ function applySessions(body) {
       subagents: detail.subagents,
       fresh: index ? `Started fresh after Session ${index}` : "",
     };
-    const subs = detail.subagents.map((s) => ({
-      ...trackOf(byAgent.get(s.agentId) ?? [], calls, responsesOf.get(s.agentId) ?? []),
-      key: `${key}/${s.agentId}`, sessionKey: key, sessionName, isSub: true, status: "ended",
+    const tracked = detail.subagents.map((s) => ({ s, track: trackOf(byAgent.get(s.agentId) ?? [], calls, responsesOf.get(s.agentId) ?? []) }));
+    // in the order they started, whatever order they are stored in
+    const inOrder = tracked.toSorted((a, b) => (a.track.first ?? "").localeCompare(b.track.first ?? ""));
+    const subs = inOrder.map(({ s, track }, i) => ({
+      ...track,
+      key: `${key}/${s.agentId}`, agentId: s.agentId, sessionKey: key, sessionName, isSub: true, lane: LANES[i % LANES.length], status: "ended",
       name: s.description ?? s.agentId, kind: s.agentType ?? "subagent", agent: main.agent, toolUseId: s.spawnToolUseId,
     }));
-    return [main, ...subs];
+    return placeReports([main, ...subs]);
   };
+
+  // Puts each subagent's report in the log of the agent it went back to, where it arrived: the
+  // nth delivery from a subagent is its nth report. The row stands in for the framed copy Claude Code
+  // sends and for the notice that the subagent finished. arrived: whether any row shows them; the
+  // report of a subagent that was waited for comes back with its call, so its card shows it.
+  const placeReports = (tracks) => {
+    const byAgent = new Map(tracks.filter((a) => a.isSub).map((a) => [a.agentId, { key: a.key, toolUseId: a.toolUseId, reports: a.items.filter((it) => it.kind === "handback") }]));
+    const taken = new Map();
+    const place = (it) => {
+      const sub = byAgent.get(it.from);
+      const nth = taken.get(it.from) ?? 0;
+      const report = sub?.reports[nth];
+      if (report === undefined) return it;
+      taken.set(it.from, nth + 1);
+      return { key: it.key, ts: it.ts, kind: "report", sub: sub.key, text: report.text, html: report.html };
+    };
+    const placed = tracks.map((a) => ({ ...a, items: a.items.map(place) }));
+    const arrived = new Set([...byAgent].filter(([id]) => taken.has(id)).map(([, sub]) => sub.toolUseId));
+    // how a subagent ended: a report sent after it failed means it was started again and finished
+    const failures = new Map(tracks.flatMap((a) => a.items).filter((it) => it.failed !== undefined).map((it) => [it.failed, it]));
+    const outcomeOf = (a) => {
+      const failure = failures.get(a.toolUseId);
+      const reported = a.items.findLast((it) => it.kind === "handback");
+      if (failure !== undefined && !(reported?.ts > failure.ts)) return { state: "failure", word: "failed", why: failure.why };
+      if (reported !== undefined || a.last === undefined) return { state: "success", word: "finished", why: "" };
+      return tracks[0].status === "live" ? { state: "pending", word: "running", why: "" } : { state: "success", word: "finished", why: "" };
+    };
+    return placed.map((a) => ({
+      ...a,
+      items: a.items.filter((it) => !arrived.has(it.ended)),
+      arrived: arrived.has(a.toolUseId),
+      outcome: a.isSub ? outcomeOf(a) : null,
+    }));
+  };
+
+  const TOOLS_KEY = "yok-viewer:session-tools";
+  // Off until the person turns it on: what was said reads as one conversation.
+  function readShowTools() {
+    try {
+      return localStorage.getItem(TOOLS_KEY) === "shown";
+    } catch {
+      return false;
+    }
+  }
 
   let logs = [];
   let summaries = [];
   const details = new Map();
   // start: the first record on screen; null opens the log on its newest page
-  const state = { key: "", tab: "conversation", q: "", start: null, usage: false, bar: false, showTools: true };
+  const state = { key: "", tab: "conversation", q: "", start: null, usage: false, showTools: readShowTools() };
   // Each log keeps its own place: tab, search, how much is loaded, and scroll position.
   const views = new Map();
   // the summary each held log was fetched for: a log is fetched again only when its summary changes
@@ -3159,22 +3332,25 @@ function applySessions(body) {
   const summaryOf = (t) => {
     const i = t.input ?? {};
     // Claude names a file file_path; a Codex fileChange carries its files as changes[].path.
-    return i.command ?? i.file_path ?? i.changes?.map((c) => c.path).join(", ") ?? i.description ?? i.pattern ?? i.url ?? i.query ?? JSON.stringify(i).slice(0, 160);
+    return i.description ?? i.command ?? i.file_path ?? i.changes?.map((c) => c.path).join(", ") ?? i.pattern ?? i.url ?? i.query ?? JSON.stringify(i).slice(0, 160);
   };
 
   const joined = (parts) => parts.filter(Boolean).map(esc).join(" · ");
-  // Claude records what a whole session cost, its subagents included, so a subagent says its tokens.
   const spent = (a) => {
     if (a.cost) return `<span class="ses-cost" title="${a.subagents.length > 0 ? "With its subagents" : ""}">${usd(a.cost.totalUsd)}</span>`;
-    const total = inTok(a.tokens) + a.tokens.output;
-    if (!a.isSub || total === 0) return "";
-    return `<span class="ses-cost" title="${total.toLocaleString()} tokens">${num(total)} tokens</span>`;
+    return "";
   };
-  const card = (a) => `
-    <button class="ses-agent ${a.isSub ? "ses-sub" : ""}" type="button" data-key="${esc(a.key)}" aria-current="${a.key === state.key}">
-      <span class="ses-name"><span>${esc(a.name)}</span>${spent(a)}</span>
-      <span>${joined([a.isSub ? "subagent" : a.kind, a.models.join(", ")])}</span>
-      <span>${joined([a.isSub || spanOf(a) === null ? dur(spanOf(a)) : formatElapsed(spanOf(a)), plural(tools(a).length, "tool call")])}</span>
+  const failedCalls = (a) => tools(a).filter((t) => t.status === "failure").length;
+  // A subagent is one line: its name and how long it took, or that it failed. The rest is in its head.
+  const subCard = (a) => `
+    <button class="ses-agent ses-sub" type="button" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}" title="${esc([a.name, a.models.join(", "), dur(spanOf(a)), plural(tools(a).length, "tool call"), failedCalls(a) === 0 ? "" : `${failedCalls(a)} failed`, a.outcome.why].filter(Boolean).join("\n"))}">
+      <span class="ses-name"><span class="ses-sw"></span><span>${esc(a.name)}</span>${a.outcome.state === "failure" ? `<span class="ses-st failure">failed</span>` : `<span class="ses-took">${dur(spanOf(a)).replace(/ .*/, "")}</span>`}</span>
+    </button>`;
+  const card = (a) => a.isSub ? subCard(a) : `
+    <button class="ses-agent" type="button" data-key="${esc(a.key)}" aria-current="${a.key === state.key}" style="--lane:${a.lane}">
+      <span class="ses-name"><span class="ses-sw"></span><span>${esc(a.name)}</span>${spent(a)}</span>
+      <span>${esc(a.models.join(", "))}</span>
+      <span class="ses-pair"><span>${spanOf(a) === null ? "" : formatElapsed(spanOf(a))}</span><span>${plural(tools(a).length, "tool call")}</span></span>
       ${a.fresh ? `<span>${esc(a.fresh)}</span>` : ""}
     </button>`;
 
@@ -3206,60 +3382,63 @@ function applySessions(body) {
 
   const describeEnd = (a) => (a.status === "live" || !a.last ? a.status : `ended ${formatStart(new Date(a.last), new Date())}`);
 
-  // the search, the lists and the switch stay open while any of them is in use
-  const isBarOpen = () => state.bar || state.tab !== "conversation" || state.q !== "" || !state.showTools;
-
   const renderHead = () => {
     const a = current();
-    const failed = tools(a).filter((t) => t.status === "failure").length;
+    const failed = failedCalls(a);
     const span = spanOf(a);
     const spent = a.cost ? ["Cost", usd(a.cost.totalUsd)] : ["Tokens", a.tokensUnavailable ? "Not available" : num(inTok(a.tokens) + a.tokens.output)];
     const facts = [
       ["Time", span === null ? "–" : formatElapsed(span), a.first ? `Started ${formatStart(new Date(a.first), new Date())}` : ""],
       [spent[0], `<button class="ses-spent" id="sesUsageBtn" type="button" aria-expanded="${state.usage}">${spent[1]}</button>`, "Tokens and cost by model"],
-      ["Tool calls", tools(a).length, ""],
-      ["Messages", withYok(a).length, ""],
+      ["Tool calls", tools(a).length, failed === 0 ? "" : `${failed} failed`],
+      ["Messages", withYok(a).filter(isSpoken).length, "What the person, the agent, its subagents and yok said"],
       ...(a.isSub ? [] : [["Subagents", a.subagents.length, ""]]),
     ];
-    const models = a.models.map((model) => `<code>${esc(model)}</code>`).join(", ");
-    const about = [a.isSub ? `subagent of ${a.sessionName}` : a.kind, a.isSub ? a.kind : capitalized(a.agent), a.isSub ? "" : describeEnd(a)].map(esc);
-    const meta = [about[0], about[1], models, about[2]].filter(Boolean).join(" · ");
+    const models = a.models.map((model) => `<code>${esc(model)}</code>`).join(" ");
+    const about = a.isSub
+      ? [`Subagent of ${esc(a.sessionName)}`, a.kind === "general-purpose" ? "" : esc(a.kind), models]
+      : [esc(capitalized(a.agent)), models, esc(capitalized(describeEnd(a)))];
+    const meta = about.filter(Boolean).map((part) => `<span>${part}</span>`).join("");
     $("#sesHead").innerHTML = `
-      <h1 class="ses-h1">${esc(a.isSub ? a.name : `${a.sessionName}${a.title ? ` · ${a.title}` : ""}`)}
+      <h1 class="ses-h1" style="--lane:${a.lane}"><span class="ses-sw"></span>${esc(a.isSub ? a.name : `${a.sessionName}${a.title ? ` · ${a.title}` : ""}`)}
         <span class="ses-meta">${meta}</span>
       </h1>
       <dl class="ses-facts">
         ${facts.map(([l, v, tip]) => `<div class="ses-fact" title="${esc(tip)}"><dt class="ses-label">${l}</dt><dd>${v}</dd></div>`).join("")}
       </dl>
       <div class="ses-usage ${state.usage ? "open" : ""}">${usageTable(a)}</div>
-      <div class="ses-bar"><button type="button" id="sesBar" aria-expanded="${isBarOpen()}">Conversation</button><span id="sesShown"></span></div>
-      <div class="ses-stabs" role="tablist" ${isBarOpen() ? "" : "hidden"}>
-        ${[["conversation", "Conversation", a.items.length], ["tools", "Tool calls", tools(a).length], ["failures", "Failures", failed]]
+      <div class="ses-stabs" role="tablist">
+        ${[["conversation", "Conversation", ""], ["tools", "Tool calls", tools(a).length], ["failures", "Failures", failed]]
           .map(([k, l, n]) => `<button class="ses-stab ${k === "failures" && n ? "ses-bad" : ""}" role="tab" data-tab="${k}" aria-selected="${state.tab === k}">${l}<span class="ses-n">${n}</span></button>`)
           .join("")}
-        ${state.tab === "conversation" ? `<label class="ses-tgl"><input type="checkbox" id="sesToolsT" ${state.showTools ? "checked" : ""}>Show tool calls</label>` : ""}
+        ${state.tab === "conversation" ? `<label class="ses-tgl"><input type="checkbox" id="sesToolsT" ${state.showTools ? "checked" : ""}>Tool calls and system lines</label><button class="ses-alink" type="button" id="sesClips">${allClips === true ? "Expand all" : "Shorten all"}</button>` : ""}
         <input class="ses-search" id="sesQ" type="search" placeholder="Search this log" value="${esc(state.q)}">
-      </div>`;
+      </div>
+      <div class="ses-shown" id="sesShown"></div>`;
     $("#sesUsageBtn").onclick = () => {
       state.usage = !state.usage;
-      renderHead();
-      renderPanel();
-    };
-    $("#sesBar").onclick = () => {
-      state.bar = !isBarOpen();
-      if (!state.bar) Object.assign(state, { tab: "conversation", q: "", showTools: true, start: null });
       renderHead();
       renderPanel();
     };
     if ($("#sesToolsT")) $("#sesToolsT").onchange = (e) => {
       state.showTools = e.target.checked;
       state.start = null;
+      try {
+        localStorage.setItem(TOOLS_KEY, state.showTools ? "shown" : "hidden");
+      } catch {}
+      renderPanel();
+    };
+    if ($("#sesClips")) $("#sesClips").onclick = () => {
+      allClips = allClips !== true;
+      clipChoices.clear();
+      $("#sesClips").textContent = allClips ? "Expand all" : "Shorten all";
       renderPanel();
     };
     $("#sesQ").oninput = (e) => {
       state.q = e.target.value;
       state.start = null;
       renderPanel();
+      showFirstHit();
     };
   };
 
@@ -3270,38 +3449,74 @@ function applySessions(body) {
   const pill = (label, text, ts) =>
     `<details class="ses-fold"><summary>❖ <b>${esc(label)}</b><i>${esc(String(text).slice(0, 90))}</i><span class="ses-mono">${time(ts)}</span></summary><pre>${esc(text)}</pre></details>`;
 
-  // a failure is said by its colour, so it is written out for a reader who does not see it
-  const UNSAID_CALL = { failure: `<span class="visually-hidden">failed</span>`, pending: "<span>running</span>" };
-  // the start of what a call printed; the whole of it opens with the call
-  const OUT_LINES = 3;
-  const firstLines = (text) => {
-    const lines = String(text ?? "").trim().split("\n");
-    return lines.length > OUT_LINES ? `${lines.slice(0, OUT_LINES).join("\n")}\n…` : lines.join("\n");
+  // Why a call failed, from what it answered: the first line that says more than its exit code.
+  const firstReason = (result) =>
+    String(result ?? "").replace(/<\/?[a-z_]+>/g, "").replace(/^\w+:\w+ hook error: /, "").split("\n").map((line) => line.trim()).find((line) => line !== "" && !/^Exit code \d+$/.test(line)) ?? "";
+  const SAID_CALL = { failure: `<span class="ses-st failure">failed</span>`, pending: `<span class="ses-st pending">running</span>` };
+  // A command as it was typed; any other field by its name.
+  const inputText = (input) => {
+    if (input === null || typeof input !== "object") return String(input ?? "");
+    const { command, ...rest } = input;
+    const said = Object.entries(rest).map(([name, value]) => `${name}: ${typeof value === "string" ? value : JSON.stringify(value, null, 2)}`);
+    return [...(typeof command === "string" ? [command] : command === undefined ? [] : [JSON.stringify(command)]), ...said].join("\n\n");
   };
-
   const toolBlock = (it) => {
     const sub = subOf(byToolUse().get(it.id));
     return `<details class="ses-tool ${it.status}">
       <summary title="${esc([it.status, dur(it.ms)].filter(Boolean).join(", "))}">
-        ${actor("Tool call", `<span>· ${esc(it.name)}</span>${UNSAID_CALL[it.status] ?? ""}`, it.ts)}
+        <b>${esc(it.name)}</b>
         <code class="ses-cmd">${esc(summaryOf(it))}</code>
-        ${firstLines(it.result) === "" ? "" : `<span class="ses-out">${esc(firstLines(it.result))}</span>`}
+        ${SAID_CALL[it.status] ?? ""}<span class="ses-t">${time(it.ts)}</span>
       </summary>
       ${sub ? `<button class="ses-open-sub" data-key="${esc(sub.key)}">Open subagent log →</button>` : ""}
-      <div class="ses-part"><div class="ses-label">Input</div><pre>${esc(JSON.stringify(it.input, null, 2))}</pre></div>
+      <div class="ses-part"><div class="ses-label">Input</div><pre>${esc(inputText(it.input))}</pre></div>
       <div class="ses-part"><div class="ses-label">Result${it.images ? ` · ${it.images} image(s)` : ""}</div><pre>${esc(it.result ?? "No result yet")}</pre></div>
     </details>`;
+  };
+
+  // A long text the reader can shorten or show whole. startsShort: the height past which it starts
+  // shortened; foldClips sets that once the text is on the page and can be measured.
+  const clipped = (key, html, startsShort = 420) =>
+    `<div class="ses-clip" data-clip="${esc(key)}" data-starts-short="${startsShort}">${html}</div><button class="ses-alink ses-more-less" type="button" hidden></button>`;
+  const REPORT_STARTS_SHORT = 190;
+  // what the reader chose for one text, by its row's key, and for all of them at once
+  const clipChoices = new Map();
+  let allClips = null;
+  const showClip = (clip, isShort) => {
+    clip.classList.toggle("short", isShort);
+    clip.nextElementSibling.textContent = isShort ? "Show more" : "Show less";
+  };
+  const SHORT_PX = 110;
+  const foldClips = () => {
+    const clips = [...$("#sesPanel").querySelectorAll(".ses-clip")];
+    // every height is read before any class changes, so a long log is laid out once
+    const heights = clips.map((clip) => clip.scrollHeight);
+    clips.forEach((clip, i) => {
+      if (heights[i] <= SHORT_PX + 30) return;
+      clip.nextElementSibling.hidden = false;
+      showClip(clip, clipChoices.get(clip.dataset.clip) ?? allClips ?? heights[i] > Number(clip.dataset.startsShort));
+    });
+  };
+
+  const reportRow = (it) => {
+    const sub = subOf(it.sub);
+    return actor(esc(sub.name), "<span>reported back</span>", it.ts) + clipped(it.key, body(it), REPORT_STARTS_SHORT) +
+      `<button class="ses-abtn" type="button" data-key="${esc(sub.key)}">View logs →</button>`;
   };
 
   // The card for a call that started a subagent: the way into that subagent's log.
   const annex = (it) => {
     const sub = subOf(byToolUse().get(it.id));
     if (!sub) return toolBlock(it);
-    return `<div class="ses-annex">
-      <div class="ses-annex-head"><p class="ses-aname">${esc(sub.name)}</p><p class="ses-adesc">subagent · ${esc(sub.kind)} · ${esc(sub.models.map(shortModel).join(", "))}</p>
-        <p class="ses-anums"><span>${sub.items.length} msg</span><span>${tools(sub).length} tools</span><span>${dur(spanOf(sub))}</span><span>${num(inTok(sub.tokens) + sub.tokens.output)} tok</span><span class="ses-st ${it.status}">${it.status === "success" ? "finished" : it.status}</span></p></div>
+    const report = sub.items.findLast((item) => item.kind === "handback");
+    // the call only says the subagent was launched, unless the launch itself failed
+    const ended = it.status === "failure" ? { state: "failure", word: "failed", why: firstReason(it.result) } : sub.outcome;
+    return `<div class="ses-annex" style="--lane:${sub.lane}">
+      <div class="ses-annex-head"><p class="ses-aname"><span class="ses-sw" style="display:inline-block;margin-right:8px"></span>${esc(sub.name)}</p><p class="ses-adesc">${sub.kind === "general-purpose" ? "" : `<span>${esc(sub.kind)}</span>`}<span>${esc(sub.models.map(shortModel).join(", "))}</span></p>
+        <p class="ses-anums"><span>${plural(tools(sub).length, "tool call")}</span><span>${dur(spanOf(sub))}</span><span>${num(inTok(sub.tokens) + sub.tokens.output)} tokens</span><span class="ses-st ${ended.state}">${ended.word}</span></p>${ended.why ? `<p class="ses-why">${esc(ended.why)}</p>` : ""}</div>
       <div class="ses-task">${pill("Task it was given", it.input?.prompt ?? "")}</div>
-      <div class="ses-annex-actions"><button class="ses-abtn" data-key="${esc(sub.key)}">View logs →</button></div>
+      ${report === undefined || sub.arrived ? "" : `<div class="ses-task">${clipped(report.key, body(report), REPORT_STARTS_SHORT)}</div>`}
+      <div class="ses-annex-actions">${sub.arrived ? `<button class="ses-abtn" type="button" data-report="${esc(sub.key)}">Go to report ↓</button>` : ""}<button class="ses-abtn" type="button" data-key="${esc(sub.key)}">View logs →</button></div>
     </div>`;
   };
 
@@ -3366,8 +3581,12 @@ function applySessions(body) {
   // yok's orchestrate writes one-line markers: "▶ name (stage skill)", "▶ name (subagent)",
   // "✓ name completed", "⇄ name: model".
   const marker = (a, it) => {
-    const t = String(it.text).trim();
-    if (t.includes("\n")) return null;
+    const parts = String(it.text).split("\n").filter((line) => line.trim() !== "");
+    if (parts.length < 2) return markerLine(a, it, String(it.text).trim());
+    const lines = parts.map((line) => markerLine(a, it, line.trim()));
+    return lines.includes(null) ? null : lines.join("");
+  };
+  const markerLine = (a, it, t) => {
     const m = /^▶ (.+?) \((?:stage (.+)|(subagent))\)$/.exec(t);
     if (m) {
       const next = m[3] ? a.items.slice(a.items.indexOf(it) + 1).find((x) => x.kind === "tool" && byToolUse().has(x.id)) : null;
@@ -3392,16 +3611,24 @@ function applySessions(body) {
     switch (it.kind) {
       case "user":
         return a.isSub
-          ? actor(esc(a.sessionName), `<span>asked this subagent</span>`, it.ts) + body(it)
-          : actor(it.who ?? "Person", "", it.ts) + body(it);
+          ? actor(esc(a.sessionName), `<span>asked this subagent</span>`, it.ts) + clipped(it.key, body(it))
+          : actor(it.who ?? "Person", "", it.ts) + clipped(it.key, body(it));
       case "yok":
         return actor("yok", "", it.ts) + `<div class="ses-body ${it.failed ? "ses-bad" : ""}">${esc(it.text)}</div>`;
-      case "command":
-        return actor("Person", `<span>ran a command</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
+      case "command": {
+        if (!isYokCommand(it)) return actor("Person", `<span>ran a command</span>`, it.ts) + clipped(it.key, `<div class="ses-cmdbox">${esc(it.text)}</div>`, REPORT_STARTS_SHORT);
+        const launch = readLaunch(it.text);
+        if (launch !== null) return actor("yok", `<span>started ${esc(launch.workflow)}</span>`, it.ts) + clipped(it.key, `<div class="ses-body">${esc(launch.prompt)}</div>`, REPORT_STARTS_SHORT);
+        return actor("yok", `<span>typed</span>`, it.ts) + clipped(it.key, `<div class="ses-cmdbox">${esc(it.text)}</div>`, REPORT_STARTS_SHORT);
+      }
       case "queued":
-        return actor("Person", `<span>typed while the agent was busy</span>`, it.ts) + `<div class="ses-cmdbox">${esc(it.text)}</div>`;
+        return actor("Person", `<span>typed while the agent was busy</span>`, it.ts) + clipped(it.key, `<div class="ses-cmdbox">${esc(it.text)}</div>`, REPORT_STARTS_SHORT);
       case "assistant":
-        return marker(a, it) ?? actor("Agent", "", it.ts, describeCall(a, it)) + body(it);
+        return marker(a, it) ?? actor("Agent", "", it.ts, describeCall(a, it)) + clipped(it.key, body(it));
+      case "handback":
+        return actor("Agent", `<span>Reported to ${esc(a.sessionName)}</span>`, it.ts) + clipped(it.key, body(it), Number.MAX_SAFE_INTEGER);
+      case "report":
+        return reportRow(it);
       case "thinking":
         return pill("Thinking", it.text, it.ts);
       case "tool":
@@ -3420,6 +3647,42 @@ function applySessions(body) {
       default:
         return "";
     }
+  };
+
+  const everyStep = (list) => list.flatMap((step) => [step, ...everyStep(step.children), ...everyStep(step.rounds.flatMap((round) => round.steps))]);
+  // yok types its own commands into the session: the orchestrate skill's, and /compact while a
+  // context step runs.
+  const isYokCommand = (it) => {
+    if (it.text.startsWith("/yok:orchestrate")) return true;
+    if (!it.text.startsWith("/compact")) return false;
+    const at = Date.parse(it.ts);
+    const slack = 10_000;
+    return everyStep(steps).some((step) => step.type === "context" && step.startedAt !== null && at >= Date.parse(step.startedAt) - slack && at <= Date.parse(step.completedAt ?? it.ts) + slack);
+  };
+  // The workflow and prompt of the command that started the run, or null for any other command.
+  const readLaunch = (text) => {
+    const [, path, inputs] = /--workflow (\S+) --inputs (\{[\s\S]*\})/.exec(text) ?? [];
+    if (inputs === undefined) return null;
+    try {
+      const { prompt } = JSON.parse(inputs);
+      return typeof prompt === "string" ? { workflow: fileName(path).replace(/\.ya?ml$/, ""), prompt } : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // What someone said, against what the agent did or was handed.
+  const isSpoken = (it) => ["user", "command", "queued", "yok", "assistant", "handback", "report"].includes(it.kind) || isQuestion(it);
+  // Text Claude Code or a hook handed the agent. A subagent's failure is news, and stays.
+  const isSystemLine = (it) => ["fold", "meta", "hook", "note"].includes(it.kind) && it.failed === undefined;
+
+  // Whose words a record is: the class its colour comes from.
+  const WHO = { user: "person", command: "person", queued: "person", yok: "yok", assistant: "agent", handback: "agent", report: "report", tool: "tool" };
+  const whoOf = (a, it) => {
+    if (it.kind === "user" && !a.isSub && it.who === "yok") return "yok";
+    if (it.kind === "command" && isYokCommand(it)) return "yok";
+    if (it.kind === "tool" && isQuestion(it)) return "agent";
+    return WHO[it.kind] ?? "aside";
   };
 
   // the search reads the text, not the markup of its rendered markdown
@@ -3444,6 +3707,40 @@ function applySessions(body) {
     }, a.items);
   };
 
+  // Opens what holds the words searched for, and marks them where the browser can.
+  const markFound = () => {
+    const wanted = state.q.trim().toLowerCase();
+    CSS.highlights?.delete("found");
+    if (wanted === "") return;
+    const holds = (node) => node.textContent.toLowerCase().includes(wanted);
+    for (const details of $("#sesPanel").querySelectorAll("details")) {
+      if (details.open || !holds(details)) continue;
+      details.dataset.found = "";
+      details.open = true;
+    }
+    for (const clip of $("#sesPanel").querySelectorAll(".ses-clip.short")) if (holds(clip)) showClip(clip, false);
+    if (CSS.highlights === undefined) return;
+    const ranges = [];
+    const texts = document.createTreeWalker($("#sesPanel"), NodeFilter.SHOW_TEXT);
+    while (texts.nextNode() && ranges.length < 2000) {
+      const text = texts.currentNode.data.toLowerCase();
+      for (let at = text.indexOf(wanted); at !== -1; at = text.indexOf(wanted, at + wanted.length)) {
+        const range = new Range();
+        range.setStart(texts.currentNode, at);
+        range.setEnd(texts.currentNode, at + wanted.length);
+        ranges.push(range);
+      }
+    }
+    CSS.highlights.set("found", new Highlight(...ranges));
+    return ranges[0];
+  };
+  // Where a new search lands: its first hit, under the head that stays on top.
+  const showFirstHit = () => {
+    const first = markFound();
+    if (first === undefined) return;
+    pane().scrollTop += first.getBoundingClientRect().top - $("#sesHead").getBoundingClientRect().bottom - 60;
+  };
+
   const renderPanel = () => {
     const a = current();
     const links = byToolUse();
@@ -3451,29 +3748,42 @@ function applySessions(body) {
       const list = tools(a).filter((t) => state.tab === "tools" || t.status === "failure").filter(matches);
       $("#sesShown").textContent = "";
       $("#sesPanel").innerHTML = list.length
-        ? `<table class="ses-calls"><tr><th class="ses-label">Time</th><th class="ses-label">Tool</th><th class="ses-label">What</th><th class="ses-label">Took</th><th class="ses-label">Status</th></tr>
-          ${list.map((t) => `<tr data-jump="${esc(t.key)}"><td class="ses-mono">${time(t.ts)}</td><td class="ses-mono"><b>${esc(t.name)}</b></td><td class="ses-sum">${esc(summaryOf(t))}</td><td class="ses-mono">${dur(t.ms)}</td><td><span class="ses-st ${t.status}">${t.status}</span></td></tr>`).join("")}</table>`
+        ? `<table class="ses-calls"><tr><th class="ses-label">Time</th><th class="ses-label">Tool</th><th class="ses-label">What</th><th class="ses-label">Took</th><th class="ses-label">${state.tab === "failures" ? "Why" : "Status"}</th></tr>
+          ${list.map((t) => `<tr data-jump="${esc(t.key)}"><td class="ses-mono">${time(t.ts)}</td><td class="ses-mono"><b>${esc(t.name)}</b></td><td class="ses-sum">${esc(summaryOf(t))}</td><td class="ses-mono">${dur(t.ms)}</td>${state.tab === "failures" ? `<td class="ses-because" title="${esc(firstReason(t.result))}">${esc(firstReason(t.result))}</td>` : `<td><span class="ses-st ${t.status}">${t.status}</span></td>`}</tr>`).join("")}</table>`
         : `<div class="ses-empty">${state.tab === "failures" ? "No tool call failed." : "No tool calls."}</div>`;
       return;
     }
-    // Hiding tool calls keeps subagent cards, the way into a subagent's log, and questions to the person.
+    // Hiding them keeps subagent cards, the way into a subagent's log, and questions to the person. A
+    // search looks through everything, hidden or not.
     const all = withYok(a);
-    const list = all.filter((it) => state.showTools || it.kind !== "tool" || links.has(it.id) || isQuestion(it)).filter(matches);
-    state.start ??= Math.max(0, list.length - (list.length < all.length ? PAGE : FIRST_PAGE));
+    const isSearch = state.q.trim() !== "";
+    const isKept = (it) => state.showTools || !(isSystemLine(it) || (it.kind === "tool" && !links.has(it.id) && !isQuestion(it)));
+    const list = isSearch ? all.filter(matches) : all.filter(isKept);
+    state.start ??= Math.max(0, list.length - PAGE);
     const shown = list.slice(state.start);
-    const words = describeShown({ all: all.length, listed: list.length, shown: shown.length, isSearch: state.q.trim() !== "" });
-    const earlier = `Show earlier (${state.start} more)`;
+    const hidden = all.length - list.length;
+    const words = isSearch ? `${plural(list.length, "row")} found` : hidden === 0 ? "" : `${plural(hidden, "tool call or system line", "tool calls and system lines")} hidden`;
     $("#sesShown").innerHTML = state.start > 0
-      ? `<button type="button" id="sesMore" title="${earlier}" aria-label="${words}. ${earlier}">${words}</button>`
+      ? `<button type="button" id="sesMore">Showing the last ${shown.length} of ${list.length} rows. Show earlier</button>`
       : words;
-    $("#sesPanel").innerHTML = `<div class="ses-stream">${
+    // a session over several days says each new day
+    const dayOf = (it) => (it.ts ? new Date(it.ts).toDateString() : null);
+    const isLong = a.first && a.last && new Date(a.first).toDateString() !== new Date(a.last).toDateString();
+    let day = null;
+    const dayLine = (it) => {
+      const next = dayOf(it);
+      if (!isLong || next === null || next === day) return "";
+      day = next;
+      return `<div class="ses-day">${new Date(it.ts).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</div>`;
+    };
+    $("#sesPanel").innerHTML = `<div class="ses-stream" style="--lane:${a.lane}">${
       shown
         .map((it) =>
-          it.kind === "compaction"
+          dayLine(it) + (it.kind === "compaction"
             ? `<div class="ses-divider">Context compacted</div>`
-            : `<div class="ses-rec" id="ses-${esc(it.key)}">${record(a, it)}</div>`,
+            : `<div class="ses-rec ${whoOf(a, it)}" id="ses-${esc(it.key)}"${it.kind === "report" ? ` style="--lane:${subOf(it.sub).lane}" data-from="${esc(it.sub)}"` : ""}>${record(a, it)}</div>`),
         )
-        .join("") || `<div class="ses-empty">Nothing matches.</div>`
+        .join("") || `<div class="ses-empty">${all.length === 0 ? "This session has no messages." : isSearch ? "Nothing matches." : "Only tool calls and system lines."}</div>`
     }</div>`;
     if ($("#sesMore")) $("#sesMore").onclick = () => {
       // what is on screen stays there as the earlier records come in above it
@@ -3483,6 +3793,8 @@ function applySessions(body) {
       pane().scrollTop = pane().scrollHeight - under;
       $("#sesMore")?.focus({ preventScroll: true });
     };
+    foldClips();
+    markFound();
     for (const details of $("#sesPanel").querySelectorAll(".ses-rec details")) {
       if (openBlocks.has(blockKey(details))) details.open = true;
     }
@@ -3507,13 +3819,17 @@ function applySessions(body) {
 
   const go = (key) => {
     if (key === state.key) return;
-    views.set(state.key, { tab: state.tab, q: state.q, start: state.start, scroll: pane().scrollTop });
-    const saved = views.get(key) ?? { tab: "conversation", q: "", start: null, scroll: 0 };
+    views.set(state.key, { tab: state.tab, q: state.q, start: state.start, scroll: pane().scrollTop, pageScroll: scrollY });
+    const saved = views.get(key) ?? { tab: "conversation", q: "", start: null, scroll: 0, pageScroll: null };
     Object.assign(state, { key, tab: saved.tab, q: saved.q, start: saved.start });
     renderRail();
     renderHead();
     renderPanel();
     pane().scrollTop = saved.scroll;
+    // on a phone the page scrolls, not the pane: a log opens at its head, and one left opens where it was
+    if (pane().scrollHeight > pane().clientHeight + 1) return;
+    if (saved.pageScroll === null) $("#sesHead").scrollIntoView();
+    else scrollTo(0, saved.pageScroll);
   };
 
   // null for a failed request, a network failure included: the next change tries again
@@ -3555,7 +3871,9 @@ function applySessions(body) {
     const atBottom = shown?.key === state.key && p.scrollHeight - p.scrollTop - p.clientHeight < 8;
     const top = p.scrollTop;
     render();
-    p.scrollTop = atBottom ? p.scrollHeight : top;
+    // a session still going opens on what it does now, an ended one on its first words
+    const isNewLive = shown === undefined && current()?.status === "live";
+    p.scrollTop = atBottom || isNewLive ? p.scrollHeight : top;
   };
 
   const queueRefresh = () => {
@@ -3584,12 +3902,27 @@ function applySessions(body) {
     "toggle",
     (e) => {
       if (!(e.target instanceof HTMLDetailsElement) || !e.target.closest(".ses-rec")) return;
+      // opened by a search, not by the reader
+      if (e.target.open && "found" in e.target.dataset) return;
       if (e.target.open) openBlocks.add(blockKey(e.target));
       else openBlocks.delete(blockKey(e.target));
     },
     true,
   );
   pane().addEventListener("click", (e) => {
+    const button = e.target.closest(".ses-more-less");
+    if (button) {
+      const clip = button.previousElementSibling;
+      const isShort = !clip.classList.contains("short");
+      clipChoices.set(clip.dataset.clip, isShort);
+      showClip(clip, isShort);
+      // shortened from its end, a long text would leave the reader far below it
+      const row = clip.closest(".ses-rec");
+      if (isShort && row.getBoundingClientRect().top < $("#sesHead").getBoundingClientRect().bottom) row.scrollIntoView({ block: "center" });
+      return;
+    }
+    const from = e.target.closest("[data-report]")?.dataset.report;
+    if (from) return $("#sesPanel").querySelector(`[data-from="${CSS.escape(from)}"]`)?.scrollIntoView({ block: "center" });
     const key = e.target.closest("[data-key]")?.dataset.key;
     if (key) return go(key);
     const tab = e.target.closest("[data-tab]")?.dataset.tab;
@@ -3664,7 +3997,23 @@ function showPanel(isShown) {
   $(".app").classList.toggle("no-panel", !isShown);
   $("#panelBtn").textContent = isShown ? "Hide agent" : "Show agent";
   $("#panelBtn").setAttribute("aria-expanded", String(isShown));
+  $("#widePanelBtn").hidden = !isShown;
 }
+
+const WIDE_KEY = "yok-viewer:panel-wide";
+
+function widenPanel(isWide) {
+  $(".app").classList.toggle("wide-panel", isWide);
+  $("#widePanelBtn").textContent = isWide ? "Shrink agent" : "Expand agent";
+  $("#widePanelBtn").setAttribute("aria-pressed", String(isWide));
+  try {
+    localStorage.setItem(WIDE_KEY, String(isWide));
+  } catch {}
+}
+$("#widePanelBtn").addEventListener("click", () => widenPanel(!$(".app").classList.contains("wide-panel")));
+try {
+  widenPanel(localStorage.getItem(WIDE_KEY) === "true");
+} catch {}
 
 $("#panelBtn").addEventListener("click", () => {
   const isShown = $(".app").classList.contains("no-panel");
@@ -3705,7 +4054,10 @@ try {
     app.classList.add("resizing");
   });
   grip.addEventListener("pointermove", (e) => {
-    if (grip.hasPointerCapture(e.pointerId)) applyWidth(clampWidth(app.getBoundingClientRect().right - e.clientX));
+    if (!grip.hasPointerCapture(e.pointerId)) return;
+    // a dragged width is the person's own, and takes over from the wide one
+    widenPanel(false);
+    applyWidth(clampWidth(app.getBoundingClientRect().right - e.clientX));
   });
   grip.addEventListener("pointerup", (e) => {
     grip.releasePointerCapture(e.pointerId);
@@ -3714,6 +4066,7 @@ try {
     writeWidth(Number.parseInt(app.style.getPropertyValue("--threads-w"), 10) || null);
   });
   grip.addEventListener("dblclick", () => {
+    widenPanel(false);
     applyWidth(null);
     writeWidth(null);
   });

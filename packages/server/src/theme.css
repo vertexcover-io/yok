@@ -3,14 +3,14 @@
 /* As specific as doc.css's own dark rule, so these win on the run page, which carries both. */
 :root:not([data-theme="light"]) {
   color-scheme: dark;
-  --bg: #131313;
-  --panel: #1b1b1b;
-  --panel-2: #262626;
-  --line: #3a3a3a;
-  --border: #5a5a5a;
-  --fg: #ffffff;
+  --bg: #1a1a1a;
+  --panel: #242424;
+  --panel-2: #2f2f2f;
+  --line: #3f3f3f;
+  --border: #737373;
+  --fg: #ededed;
   --muted: #b4b4b4;
-  --faint: #8a8a8a;
+  --faint: #939393;
   /* accent is text and marks; accent-fill is the one filled button and the shape of what needs you */
   --accent: #f5a623;
   --accent-fill: #f5a623;
@@ -18,6 +18,8 @@
   --accent-edge: #f5a623;
   --accent-fg: #131313;
   --info: #8fb8f2;
+  --lane-violet: #c3a6f5;
+  --lane-teal: #6fcfcf;
   --ok: #7cc79a;
   --warn: #f5a623;
   --del: #f2757c;
@@ -46,6 +48,8 @@
     --accent: #935600;
     --accent-edge: #935600;
     --info: #1f5fbf;
+    --lane-violet: #6b3fc0;
+    --lane-teal: #0f6d6d;
     --ok: #1f7a43;
     --warn: #935600;
     --del: #b3262e;
@@ -294,7 +298,13 @@ h2 {
     flex-basis: 57px;
   }
   .menu-folded
-    :is(.side-brand a span, .side-brand .version, .side-links a > span, .side-fold span, .who) {
+    :is(
+      .side-brand a span,
+      .side-brand .version,
+      .side-links a > span,
+      .side-fold span,
+      .side-person .who
+    ) {
     display: none;
   }
   .menu-folded .side-links .side-badge:not([hidden]) {

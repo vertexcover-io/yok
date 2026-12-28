@@ -896,7 +896,7 @@ describe("viewer in a browser", () => {
     const asked = wholeRunCard("What did this run change?");
     expect(await page.locator("#threadsPanel .card").count()).toBe(1);
 
-    await until(`${asked}.querySelector('.status').textContent === 'With the agent'`);
+    await until(`${asked}.querySelector('.awaited-words')?.textContent === 'Waiting for a reply'`);
     const message = typed.find((call) => call.includes("What did this run change?")) ?? "";
     expect(message).toContain("c1 · whole run\n  What did this run change?");
     expect(message).not.toContain("This is a question");
@@ -1992,7 +1992,7 @@ describe("a shared server's dashboard in a browser", () => {
     await page.context().addCookies([{ name: "yok_session", value: session, url: origin }]);
     const live = page.waitForResponse((res) => res.url().endsWith("/runs/r-1/stream"));
     await page.goto(`${origin}/runs/r-1`);
-    await until("document.querySelector('#runId').textContent === 'r-1'");
+    await until("document.querySelector('#runId')?.textContent === 'r-1'");
     expect((await live).status()).toBe(200);
   };
 

@@ -325,6 +325,19 @@ export type ReadyRun = Extract<ViewedRun, { kind: "ready" }>;
 
 // a session entry's content when it is text, the only kind the Sessions tab renders as markdown
 const TextContentSchema = z.object({ type: z.literal("text"), value: z.string() });
+// How a Claude Code subagent ends: the call that hands its report to the agent that started it.
+const HandbackSchema = z.object({
+  name: z.literal("SubagentHandback"),
+  input: z.object({ message: z.string() }),
+});
+
+const readMarkdown = (entry: SessionDetail["entries"][number]): string | null => {
+  if (entry.msgType === "message") {
+    return TextContentSchema.safeParse(entry.content).data?.value ?? null;
+  }
+  if (entry.msgType !== "toolCall") return null;
+  return HandbackSchema.safeParse(entry.details).data?.input.message ?? null;
+};
 
 // a message's rendered HTML, with a hash of the text it was rendered from: a hash, not the text,
 // so the cache holds only the HTML
@@ -355,7 +368,7 @@ const evictOldest = (cache: Map<string, RenderedText>, limit: HtmlCacheLimit): v
   }
 };
 
-// Every message text in a session log as HTML, by entry id, so the Sessions tab shows the agent's
+// Every message text in a session log, and every subagent's report, as HTML, by entry id, so the Sessions tab shows the agent's
 // and the person's words through the renderer the document pane uses. A message is
 // rendered again only after its text changes or the cache drops it, so a live session's refreshes
 // render only what arrived since the last one.
@@ -366,10 +379,8 @@ export const renderSessionText = (
 ): Record<string, string> => {
   const html = Object.fromEntries(
     entries.flatMap((entry) => {
-      const content = TextContentSchema.safeParse(entry.content);
-      return entry.msgType === "message" && content.success
-        ? [[entry.id, cachedRender(cache, entry.id, content.data.value)] as const]
-        : [];
+      const text = readMarkdown(entry);
+      return text === null ? [] : [[entry.id, cachedRender(cache, entry.id, text)] as const];
     }),
   );
   // after the whole log, so a log longer than the limit never evicts its own messages mid-render

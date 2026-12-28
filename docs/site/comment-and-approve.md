@@ -29,7 +29,7 @@ You can also type `approve` in the agent's terminal.
 
 ## Ask a question
 
-Type in the **Ask the agent** box and press **Ask agent**, to ask about the whole run, such as "why did you add a new table?". The box is beside every tab of the run's page, and the answer comes back above it.
+Type in the box beside the run and press **Send**, to ask about the whole run, such as "why did you add a new table?". The box is beside every tab of the run's page, and the answer comes back above it. Until then, moving dots under your question show that the agent has it.
 
 You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
 

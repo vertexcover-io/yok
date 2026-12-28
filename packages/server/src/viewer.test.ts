@@ -1088,6 +1088,18 @@ describe("session message html", () => {
     sourceSchemaVersion: 1,
   });
 
+  test("what a subagent handed back is rendered like a message, and any other tool call is not", () => {
+    const call = (id: string, name: string) => ({
+      ...message(id, ""),
+      msgType: "toolCall" as const,
+      content: null,
+      details: { callId: id, name, input: { message: "**Built**" } },
+    });
+    const html = renderSessionText([call("h", "SubagentHandback"), call("t", "SendMessage")]);
+    expect(Object.keys(html)).toEqual(["h"]);
+    expect(html.h).toContain("<strong>Built</strong>");
+  });
+
   test("SC4: a message is rendered once while its text stays the same, and again only when its text changes", () => {
     const render = spyOn(core, "renderMarkdown");
     try {

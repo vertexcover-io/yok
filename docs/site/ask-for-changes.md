@@ -25,7 +25,7 @@ yok attach RUN_NAME
 
 If it is going the wrong way fast, press `Esc` first to interrupt it. Leave with ``Ctrl-\``. The **Terminal** tab on the run's page does the same.
 
-To see how far it is, open [**Code and PR**](./follow-your-runs.md#watch-the-code) on that page: it shows the code as the agent changes it. You can also write in the **Ask the agent** box beside it. The agent reads that when it is free.
+To see how far it is, open [**Code and PR**](./follow-your-runs.md#watch-the-code) on that page: it shows the code as the agent changes it. You can also write to the agent in the box beside it. The agent reads that when it is free.
 
 ## One small change to a pull request
 

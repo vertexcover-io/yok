@@ -52,7 +52,7 @@ A [schedule](./schedules.md) always uses auto mode, unless its `permissionMode` 
 
 When Claude reaches a usage limit, yok [waits and carries on](./life-of-a-run.md#when-claude-hits-a-limit-or-an-error).
 
-To see what a run cost, open its page and look at **Cost** at the top. **Sessions** shows the cost of each session.
+To see what a run cost, open its page and look at **Cost** on **Overview**. **Sessions** shows the cost of each session.
 
 ![A run's page on its Sessions tab, with the cost of the whole run at the top and of each session below](./public/screenshots/run-cost.png)
 

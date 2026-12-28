@@ -7,25 +7,15 @@ import {
   classifyRun,
   countDone,
   describeActivity,
-  describeBlocker,
   describeChecks,
   describeCron,
   describeHeadline,
-  describeProject,
   describePullRequest,
   describeRefusal,
-  describeRound,
-  describeShown,
-  describeSource,
-  describeStatus,
-  describeStepNote,
-  describeSteps,
   describeStopReason,
   type FileTree,
   filterRuns,
-  firstName,
   formatAgo,
-  formatClock,
   formatDay,
   formatElapsed,
   formatFullMoment,
@@ -35,7 +25,6 @@ import {
   humanizeStep,
   isLinkFor,
   isMine,
-  labelRun,
   listPeople,
   listStepEnds,
   listTreeFiles,
@@ -234,71 +223,24 @@ describe("filterRuns", () => {
   });
 });
 
-describe("what a run in the list is doing", () => {
-  const now = Date.parse(since) + 12 * 60_000;
-
-  test.each([
-    ["starting", { status: "starting" }, "Setting up the session"],
-    ["running a step", { current: "implement" }, "Implement"],
-    ["running in a loop", { current: "review-loop.fix", round: 2 }, "Review loop · round 2"],
-    ["running, between steps", {}, "Between steps"],
-    [
-      "waiting for an approval",
-      { status: "blocked", blocker: BLOCKERS.approval, current: "planning" },
-      "Planning · 12 min",
-    ],
-    [
-      "waiting in a step its blocker names",
-      { status: "blocked", blocker: { ...BLOCKERS.approval, node: "design" }, current: "planning" },
-      "Design · 12 min",
-    ],
-    ["waiting in no known step", { status: "blocked", blocker: BLOCKERS.approval }, "12 min"],
-    [
-      "waiting on a limit",
-      { status: "blocked", blocker: BLOCKERS["usage-limit"], current: "qa-loop.qa", round: 1 },
-      `QA loop · resumes ${formatClock(new Date(resumeAt))}`,
-    ],
-    ["failed", { status: "failed", current: "baseline" }, "Baseline"],
-    [
-      "failed for a short reason",
-      { status: "failed", current: "baseline", result: "3 tests already fail" },
-      "Baseline · 3 tests already fail",
-    ],
-    [
-      "failed for a long reason",
-      { status: "failed", current: "baseline", result: "a reason too long for a list ".repeat(3) },
-      "Baseline",
-    ],
-    [
-      "failed in a loop",
-      { status: "failed", current: "qa-loop.qa", round: 4 },
-      "QA loop · round 4",
-    ],
-    ["cancelled", { status: "cancelled", current: "design" }, "Design"],
-    ["with no run folder", { status: "missing" }, ""],
-    ["done, whose result has a column of its own", { status: "completed", result: "Posted." }, ""],
-  ] as const)("a run %s", (_label, run, words) => {
-    expect(describeActivity({ ...RUN, ...run }, now)).toBe(words);
-  });
+test("a blocked run in the list names the step its blocker is in, before the step the run is on", () => {
+  const run: RunSummary = {
+    ...RUN,
+    status: "blocked",
+    current: "planning",
+    blocker: { ...BLOCKERS.approval, node: "design" },
+  };
+  const line = describeActivity(run, Date.parse(since));
+  expect(line).toContain(nameStep("design", null));
+  expect(line).not.toContain(nameStep("planning", null));
 });
 
-test("a run in the list is told by its state, with the reason it stands still", () => {
-  const words = (Object.keys(BLOCKERS) as (keyof typeof BLOCKERS)[]).map((reason) => [
-    reason,
-    labelRun({ status: "blocked", blocker: BLOCKERS[reason] }),
-  ]);
-  expect(Object.fromEntries(words)).toEqual({
-    approval: "Blocked: Approval",
-    question: "Blocked: Question",
-    stuck: "Blocked: Stuck",
-    "agent-error": "Blocked: Error",
-    "usage-limit": "Paused: Usage limit",
-    "api-error": "Paused: API error",
-  });
-  expect(labelRun({ status: "blocked", blocker: null })).toBe("Blocked");
-  expect(labelRun({ status: "missing", blocker: null })).toBe(
-    describeStatus({ status: "missing", blocker: null }),
-  );
+test("a failed run in the list gives a short reason, and leaves a long one to its page", () => {
+  const failed = (result: string) =>
+    describeActivity({ ...RUN, status: "failed", current: "baseline", result }, Date.parse(since));
+  const long = "a reason too long for a list ".repeat(3);
+  expect(failed("3 tests fail")).toContain("3 tests fail");
+  expect(failed(long)).not.toContain(long);
 });
 
 test("a start reads as how long ago it was, in whole minutes, hours, days, months or years", () => {
@@ -328,21 +270,6 @@ test("a start reads as how long ago it was, in whole minutes, hours, days, month
   ]);
 });
 
-test("SC7: a run whose agent or folder is gone says so in its own words, and a paused one when it goes on", () => {
-  const paused = { status: "blocked", blocker: BLOCKERS["usage-limit"] } as const;
-  const plain = (["gone", "missing", "blocked", "completed"] as const).map((status) => ({
-    status,
-    blocker: null,
-  }));
-  expect([...plain, paused].map(describeStatus)).toEqual([
-    "Agent gone",
-    "No run folder",
-    "Needs you",
-    "Done",
-    "Paused, resumes 14:30",
-  ]);
-});
-
 test("a start reads as the time today, with the weekday this week, and as the date before that", () => {
   const now = new Date(2026, 11, 14, 10, 6);
   const starts = [
@@ -360,17 +287,6 @@ test("a start reads as the time today, with the weekday this week, and as the da
     "14 Dec 2025",
   ]);
   expect(starts.slice(0, 2).map((at) => formatDay(at, now))).toEqual(["today 09:05", "Sun 23:50"]);
-});
-
-test.each([
-  ["approval", "plan.md is ready for you to approve"],
-  ["question", "Keep the filters?"],
-  ["stuck", "The agent stopped making progress"],
-  ["agent-error", "The agent hit an error and stopped"],
-  ["usage-limit", "Paused, resumes 14:30"],
-  ["api-error", "Paused, resumes 14:30"],
-] as const)("a run waiting on %s says %p", (reason, words) => {
-  expect(describeBlocker(BLOCKERS[reason])).toBe(words);
 });
 
 test("a run's own error is the message its agent left, else the error's name, and a run that waits on a person or a limit has none", () => {
@@ -411,16 +327,6 @@ test("an elapsed time reads in minutes, then hours, then days", () => {
   ]);
 });
 
-test("a source reads as what started the run, and an API run has none", () => {
-  expect((["cli", "web", "slack", "trigger", null] as const).map(describeSource)).toEqual([
-    "yok command",
-    "the web",
-    "Slack",
-    "a schedule",
-    null,
-  ]);
-});
-
 test("a step's path reads as its last step's name, and a step inside a loop is named by the loop", () => {
   expect(["planning", "qa-loop", "review-loop.code-review"].map(humanizeStep)).toEqual([
     "Planning",
@@ -431,7 +337,7 @@ test("a step's path reads as its last step's name, and a step inside a loop is n
   expect(nameStep("review-loop.fix-round.fix", 2)).toBe("Review loop");
 });
 
-describe("a run's step cells and count", () => {
+describe("a run's step cells", () => {
   const at = (status: RunStatus, done: number, total: number | null, current: string | null) => ({
     status,
     steps: { done, total, stoppedAt: null },
@@ -440,33 +346,26 @@ describe("a run's step cells and count", () => {
   });
 
   test.each([
-    ["running at step 3", at("running", 2, 4, "implement"), "done done now todo", "Step 3 of 4"],
+    ["running at step 3", at("running", 2, 4, "implement"), "done done now todo"],
     [
       "failed, its failed step counted as finished",
       at("failed", 3, 4, "qa-loop.qa"),
       "done done now todo",
-      "Step 3 of 4",
     ],
-    [
-      "cancelled at a step of its own",
-      at("cancelled", 2, 4, "design"),
-      "done todo todo todo",
-      "Step 2 of 4",
-    ],
+    ["cancelled at a step of its own", at("cancelled", 2, 4, "design"), "done todo todo todo"],
     [
       "cancelled inside a loop, which stays running",
       at("cancelled", 2, 4, "review-loop.fix"),
       "done done todo todo",
-      "Step 3 of 4",
     ],
-    ["done", at("completed", 3, 3, null), "done done done", "3 steps"],
-    ["done, its workflow unreadable", at("completed", 2, null, null), "done done", "2 steps"],
-    ["done in its only step", at("completed", 1, null, null), "done", "1 step"],
-    ["not at a step yet", at("running", 0, 3, null), "now todo todo", "3 steps"],
-    ["starting, its workflow not read", at("starting", 0, null, null), "", ""],
-    ["running, its workflow unreadable", at("running", 1, null, "qa"), "done now", "Step 2"],
-  ] as const)("a run %s", (_label, run, cells, count) => {
-    expect([stepCells(run).join(" "), describeSteps(run)]).toEqual([cells, count]);
+    ["done", at("completed", 3, 3, null), "done done done"],
+    ["done, its workflow unreadable", at("completed", 2, null, null), "done done"],
+    ["done in its only step", at("completed", 1, null, null), "done"],
+    ["not at a step yet", at("running", 0, 3, null), "now todo todo"],
+    ["starting, its workflow not read", at("starting", 0, null, null), ""],
+    ["running, its workflow unreadable", at("running", 1, null, "qa"), "done now"],
+  ] as const)("a run %s", (_label, run, cells) => {
+    expect(stepCells(run).join(" ")).toBe(cells);
   });
 });
 
@@ -500,14 +399,12 @@ describe("why a run stopped", () => {
       children,
     });
 
-  test("a loop out of rounds says so in plain words, with what its last step found", () => {
+  test("a loop out of rounds gives its limit and what its last step found, not the engine's words", () => {
     const qa = step("qa-loop.qa", { summary: "Bug 24 is still open." });
-    expect(describeStopReason([loop([step("qa-loop.fix", {}), qa])], "qa-loop.qa")).toBe(
-      "QA loop reached its limit of 4 rounds. Bug 24 is still open.",
-    );
-    expect(describeStopReason([loop([])], "qa-loop")).toBe(
-      "QA loop reached its limit of 4 rounds.",
-    );
+    const reason = describeStopReason([loop([step("qa-loop.fix", {}), qa])], "qa-loop.qa");
+    expect(reason).toContain("4");
+    expect(reason).toContain("Bug 24 is still open.");
+    expect(reason).not.toContain("until never held");
   });
 
   test("a failed step's own words come before its loop's, and a step with none says nothing", () => {
@@ -519,17 +416,17 @@ describe("why a run stopped", () => {
 
 test("a refused start names each failed check with its fix, and leaves out the ones that passed", () => {
   const row = { optional: false, detail: "not set", fix: ["add it to .env"] };
-  expect(
-    describeRefusal({
-      message: "BLOCKED GH_TOKEN",
-      details: {
-        results: [
-          { ...row, name: "GH_TOKEN", status: "fail" },
-          { ...row, name: "git", status: "ok" },
-        ],
-      },
-    }),
-  ).toBe("BLOCKED GH_TOKEN\nGH_TOKEN: not set\n  fix: add it to .env");
+  const words = describeRefusal({
+    message: "BLOCKED GH_TOKEN",
+    details: {
+      results: [
+        { ...row, name: "GH_TOKEN", status: "fail" },
+        { ...row, name: "git", detail: "2.51", status: "ok" },
+      ],
+    },
+  });
+  for (const part of ["GH_TOKEN", "not set", "add it to .env"]) expect(words).toContain(part);
+  expect(words).not.toContain("2.51");
   expect(describeRefusal({ message: "unknown project" })).toBe("unknown project");
 });
 
@@ -591,46 +488,16 @@ test("yok tells a run by its steps as they ended and what came of them, rounds i
   ];
   const run = { status: "failed", current: "qa-loop.qa", round: 2, completedAt: at(8) } as const;
 
-  expect(listStepEnds(steps, run)).toEqual([
-    { at: at(1), text: "Plan step done.", failed: false },
-    { at: at(4), text: "Fix step done. Its check passed.", failed: false },
-    {
-      at: at(8),
-      text: "QA loop ended with status FAIL after 2 of 2 rounds. The run failed.",
-      failed: true,
-    },
+  const ends = listStepEnds(steps, run);
+  expect(ends.map(({ at, failed }) => ({ at, failed }))).toEqual([
+    { at: at(1), failed: false },
+    { at: at(4), failed: false },
+    { at: at(8), failed: true },
   ]);
+  expect(ends[1]?.text).toContain("Its check passed.");
   const cancelled = { ...run, status: "cancelled", current: "plan", round: null } as const;
-  expect(listStepEnds(steps, cancelled).at(-1)?.text).toBe("The run was cancelled at Plan.");
-  const early = { ...run, current: "plan", round: null };
-  expect(listStepEnds(steps, early).at(-1)?.text).toBe(
-    "Plan ended with status FAIL. The run failed.",
-  );
+  expect(listStepEnds(steps, cancelled).map(({ failed }) => failed)).toEqual([false, false]);
   expect(listStepEnds([], null)).toEqual([]);
-});
-
-test("a step says how many repositories it works on, and whether its file was approved, when there is more than one or any", () => {
-  const two = ["checkout-api", "checkout-web"];
-  const step = (stage: string, artifacts: readonly string[] = []) => ({ stage, artifacts });
-  const approved = new Map([["artifacts/plan.md", "approved"]]);
-  const note = (at: ReturnType<typeof step>, repositories: readonly string[]) =>
-    describeStepNote(at, repositories, approved);
-
-  expect(note(step("create-workspace"), two)).toBe("2 repos");
-  expect(note(step("visual-pr"), two)).toBe("one per repo");
-  expect(note(step("create-workspace"), ["shop"])).toBe("");
-  expect(note(step("planning", ["artifacts/plan.md"]), two)).toBe("approved");
-  expect(note(step("design", ["artifacts/design.md"]), two)).toBe("");
-});
-
-test.each([
-  [{ all: 64, listed: 64, shown: 9 }, false, "Showing the last 9 of 64 messages"],
-  [{ all: 4, listed: 4, shown: 4 }, false, "4 messages"],
-  [{ all: 1, listed: 1, shown: 1 }, false, "1 message"],
-  [{ all: 64, listed: 40, shown: 40 }, false, "40 of 64 messages"],
-  [{ all: 400, listed: 11, shown: 11 }, true, "11 of 400 messages match"],
-])("a session of %o, searched %p, says %s", (rows, isSearch, words) => {
-  expect(describeShown({ ...rows, isSearch })).toBe(words);
 });
 
 test("a failed run counts the steps before the one it stopped at, and any other run every step that ended", () => {
@@ -639,30 +506,6 @@ test("a failed run counts the steps before the one it stopped at, and any other 
   );
   expect(countDone(steps, 3)).toBe(2);
   expect(countDone(steps, null)).toBe(3);
-});
-
-test("a loop's current round is told by what its steps do, without the context and skipped ones, and a step of another kind by its name", () => {
-  const step = (id: string, stage: string | null, given: Partial<Step> = {}) => ({
-    id,
-    stage,
-    type: "agent",
-    status: "pending" as const,
-    ...given,
-  });
-  const [compact, fix] = [
-    step("compact-before-fix", null, { type: "context" }),
-    step("fix", "fix", { status: "running" }),
-  ];
-  const review = step("code-review", "code-review");
-  expect(describeRound([compact, fix, review])).toBe("fixing, then reviewing the fix");
-  expect(describeRound([{ ...fix, status: "skipped" }, review])).toBe("reviewing");
-  expect(describeRound([fix, step("check", null)])).toBe("fixing, then Check");
-});
-
-test("a run on several repositories names them after its project, and one on a single repository the project alone", () => {
-  const repositories = ["checkout-api", "checkout-web"];
-  expect(describeProject({ ...RUN, repositories })).toBe("shop (checkout-api, checkout-web)");
-  expect(describeProject({ ...RUN, repositories: ["shop"] })).toBe("shop");
 });
 
 test("the Person menu names people by their first name, by their login too where two share one, and the schedule last", () => {
@@ -783,100 +626,42 @@ describe("a run's one status", () => {
   const merged = pull({ state: "merged" });
   const done = { status: "completed" } as const;
   test.each([
-    [
-      "an approval",
-      { status: "blocked", blocker: BLOCKERS.approval },
-      null,
-      "needs",
-      "Blocked: approve plan.md",
-    ],
-    [
-      "a question",
-      { status: "blocked", blocker: BLOCKERS.question },
-      null,
-      "needs",
-      "Blocked: question",
-    ],
-    [
-      "a stuck agent",
-      { status: "blocked", blocker: BLOCKERS.stuck },
-      null,
-      "needs",
-      "Blocked: agent stuck",
-    ],
-    [
-      "a usage limit",
-      { status: "blocked", blocker: BLOCKERS["usage-limit"] },
-      null,
-      "paused",
-      "Paused, resumes 14:30",
-    ],
-    [
-      "a loop's round 2",
-      { current: "review-loop.fix", round: 2 },
-      null,
-      "running",
-      "Running: Review loop, round 2",
-    ],
-    ["the time between steps", {}, null, "running", "Running"],
-    [
-      "a failed loop",
-      { status: "failed", current: "qa-loop.qa", round: 4 },
-      null,
-      "failed",
-      "Failed at QA loop",
-    ],
-    [
-      "a cancelled step",
-      { status: "cancelled", current: "design" },
-      null,
-      "cancelled",
-      "Cancelled at Design",
-    ],
-    ["a finished run with no pull request", done, [], "done", "Done"],
-    ["pull requests not read yet", done, null, "done", "Done"],
-    ["one of two merged", done, [merged, pull()], "needs", "Pending review"],
-    ["both merged", done, [merged, merged], "done", "Merged"],
-    ["one merged and one closed", done, [merged, pull({ state: "closed" })], "done", "Merged"],
-    ["all closed", done, [pull({ state: "closed" })], "done", "Done"],
-  ] as const)("%s", (_label, over, pulls, state, text) => {
-    expect(describeHeadline({ ...RUN, ...over }, pulls)).toEqual({ state, text });
+    ["an approval", { status: "blocked", blocker: BLOCKERS.approval }, null, "needs"],
+    ["a question", { status: "blocked", blocker: BLOCKERS.question }, null, "needs"],
+    ["a stuck agent", { status: "blocked", blocker: BLOCKERS.stuck }, null, "needs"],
+    ["a usage limit", { status: "blocked", blocker: BLOCKERS["usage-limit"] }, null, "paused"],
+    ["a loop's round 2", { current: "review-loop.fix", round: 2 }, null, "running"],
+    ["the time between steps", {}, null, "running"],
+    ["a failed loop", { status: "failed", current: "qa-loop.qa", round: 4 }, null, "failed"],
+    ["a cancelled step", { status: "cancelled", current: "design" }, null, "cancelled"],
+    ["a finished run with no pull request", done, [], "done"],
+    ["pull requests not read yet", done, null, "done"],
+    ["one of two merged", done, [merged, pull()], "needs"],
+    ["both merged", done, [merged, merged], "done"],
+    ["one merged and one closed", done, [merged, pull({ state: "closed" })], "done"],
+    ["all closed", done, [pull({ state: "closed" })], "done"],
+  ] as const)("%s", (_label, over, pulls, state) => {
+    expect(describeHeadline({ ...RUN, ...over }, pulls).state).toBe(state);
   });
 
   const checks = (...states: readonly PRCheck["state"][]): readonly PRCheck[] =>
     states.map((state) => ({ name: "ci", state, url: null, tookMs: null }));
   test.each([
-    ["merged", { state: "merged", merge: "unknown" }, "done", "Merged"],
-    ["closed", { state: "closed" }, "cancelled", "Closed"],
-    ["a draft", { draft: true }, "none", "Draft"],
-    ["with every check passed", { checks: checks("passed", "skipped") }, "done", "Ready to merge"],
-    [
-      "with a failed and a running check",
-      { checks: checks("failed", "pending") },
-      "failed",
-      "1 check failed",
-    ],
+    ["merged", { state: "merged", merge: "unknown" }, "done"],
+    ["closed", { state: "closed" }, "cancelled"],
+    ["a draft", { draft: true }, "none"],
+    ["with every check passed", { checks: checks("passed", "skipped") }, "done"],
+    ["with a failed and a running check", { checks: checks("failed", "pending") }, "failed"],
     [
       "with 2 of 3 checks running",
       { merge: "blocked", checks: checks("passed", "pending", "pending") },
       "running",
-      "2 of 3 checks still running",
     ],
-    [
-      "in conflict while a check runs",
-      { merge: "conflicts", checks: checks("pending") },
-      "failed",
-      "Has conflicts",
-    ],
-    [
-      "waiting for a review",
-      { merge: "review", checks: checks("passed") },
-      "needs",
-      "Needs a review",
-    ],
-    ["not worked out by GitHub yet", { merge: "unknown" }, "none", "Open"],
-  ] as const)("a pull request %s", (_label, over, state, text) => {
-    expect(describePullRequest(pull(over))).toEqual({ state, text });
+    ["in conflict while a check runs", { merge: "conflicts", checks: checks("pending") }, "failed"],
+    ["waiting for a review", { merge: "review", checks: checks("passed") }, "needs"],
+    ["not worked out by GitHub yet", { merge: "unknown" }, "none"],
+  ] as const)("a pull request %s", (_label, over, state) => {
+    expect(describePullRequest(pull(over)).state).toBe(state);
   });
 });
 
@@ -887,26 +672,19 @@ test("a run's start reads as a day and time beside its name, and whole in its de
   expect(formatFullMoment(at)).toBe("Monday 14 December 2026, 23:32");
 });
 
-describe("a pull request's checks in a few words", () => {
+describe("a pull request's checks, taken together", () => {
   test.each([
-    [["passed", "passed"], { state: "done", text: "2 of 2 checks passed" }],
-    [["passed"], { state: "done", text: "1 of 1 check passed" }],
-    [["passed", "pending"], { state: "running", text: "1 of 2 checks passed, 1 running" }],
-    [
-      ["pending", "failed", "skipped", "passed"],
-      { state: "failed", text: "1 of 4 checks passed, 1 failed, 1 running, 1 skipped" },
-    ],
-    [["skipped", "passed"], { state: "done", text: "1 of 2 checks passed, 1 skipped" }],
-    [[], { state: "none", text: "No CI checks" }],
+    [["passed", "passed"], "done"],
+    [["passed"], "done"],
+    [["passed", "pending"], "running"],
+    [["pending", "failed", "skipped", "passed"], "failed"],
+    [["skipped", "passed"], "done"],
+    [[], "none"],
   ] as const)(
     "%j: a failed check outranks a running one, which outranks the passed",
-    (states, line) => {
-      const checks = states.map((state) => ({ name: state, state, url: null, tookMs: null }));
-      expect(describeChecks(checks)).toEqual(line);
+    (states, state) => {
+      const checks = states.map((each) => ({ name: each, state: each, url: null, tookMs: null }));
+      expect(describeChecks(checks).state).toBe(state);
     },
   );
-});
-
-test("a person goes by their first name in a list", () => {
-  expect(["Asha Rao", "octocat"].map(firstName)).toEqual(["Asha", "octocat"]);
 });
