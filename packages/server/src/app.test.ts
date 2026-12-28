@@ -635,7 +635,7 @@ describe("POST /runs", () => {
       "SC305: a claude run with no tiers anywhere launches on the built-in deep tier",
       "claude",
       "version: 2\n",
-      { model: "claude-opus-5-5", effort: "high" },
+      { model: "claude-opus-5-6", effort: "high" },
     ],
     [
       "SC305: a codex run with no tiers anywhere launches on the built-in deep tier",

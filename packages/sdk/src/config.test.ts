@@ -91,8 +91,8 @@ describe("resolveTiers", () => {
   const BUILT_IN = {
     default: "deep",
     models: {
-      fast: { model: "claude-sonnet-5-5" },
-      deep: { model: "claude-opus-5-5", effort: "high" },
+      fast: { model: "claude-sonnet-5-6" },
+      deep: { model: "claude-opus-5-6", effort: "high" },
     },
   } as const;
 
