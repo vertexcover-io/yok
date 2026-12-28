@@ -21,6 +21,8 @@ const ItemSchema = z.strictObject({
   kind: z.enum(["conflict", "review-comment", "review", "comment", "request"]),
   // where the item is and what was asked, quoted, with its author
   source: NonEmptyStringSchema,
+  // the link of the comment the item came from, so its answer goes in that thread
+  url: z.url().optional(),
 });
 
 const PullRequestSchema = z.strictObject({

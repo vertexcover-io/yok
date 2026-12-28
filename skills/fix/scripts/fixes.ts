@@ -42,8 +42,17 @@ const LoopRoundSchema = z.looseObject({
 });
 type Requested = NonNullable<z.infer<typeof LoopRoundSchema>["fixes"]>;
 
+// A run a timer started has nobody to answer about a check that keeps failing, so the pull
+// request loop leaves it and waits again.
+const isLeftUnasked = (result: FixResult, source: string): boolean =>
+  source === "pr" && result.status === "left" && result.reason === "nobody to ask";
+
 // The round's file answers each requested item once, in order, with the user's answer where asked.
-const roundFindings = async (path: string, requested: Requested): Promise<readonly Finding[]> => {
+const roundFindings = async (
+  path: string,
+  requested: Requested,
+  source: string,
+): Promise<readonly Finding[]> => {
   const results = await readResults(path);
   if (!results.ok) return results.error;
   const want = requested.map((item) => item.id);
@@ -59,7 +68,11 @@ const roundFindings = async (path: string, requested: Requested): Promise<readon
       ];
   const unasked = requested
     .filter((item) => item.askUser)
-    .filter((item) => results.value.some((result) => result.id === item.id && !result.decision))
+    .filter((item) =>
+      results.value.some(
+        (result) => result.id === item.id && !result.decision && !isLeftUnasked(result, source),
+      ),
+    )
     .map((item) => ({
       message: `${item.id} has askUser: ask the user and record the answer as its decision`,
       path,
@@ -80,8 +93,8 @@ export const checkFixResults = async (input: VerifierInput): Promise<VerifierRes
   }
   const requested = round.success ? round.data.fixes : undefined;
   const check = (path: string) =>
-    file && requested && path.endsWith(`/${file}`)
-      ? roundFindings(path, requested)
+    round.success && requested && path.endsWith(`/${file}`)
+      ? roundFindings(path, requested, round.data.source)
       : findingsIn(path);
   const findings = (await Promise.all(paths.map(check))).flat();
   return { pass: findings.length === 0, findings };

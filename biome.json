@@ -23,6 +23,7 @@
       "!skills/learn/evals",
       "skills/run-tests/**",
       "skills/test-duplicates/**",
+      "skills/pr-update-triage/**",
       "docs/.vitepress/**",
       "!docs/.vitepress/cache",
       "!docs/.vitepress/dist",

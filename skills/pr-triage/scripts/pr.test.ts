@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { execWithTimeout, type PRComment, type PRDiscussion, type PullRequest } from "@yok/sdk";
-import { collect, main, PrTriageInputSchema, toFacts } from "./pr.ts";
+import { collect, main, PrTriageInputSchema, PrTriageOutputSchema, toFacts } from "./pr.ts";
 
 const HEAD = "a".repeat(40);
 
@@ -311,6 +311,31 @@ describe("main with a gh on PATH", () => {
     expect(calls).toContain("owner=vertexcover-io");
     expect(calls).toContain("name=web");
     expect(calls).toContain("number=42");
+  });
+});
+
+describe("PrTriageOutputSchema", () => {
+  const triaged = (item: object) => ({
+    task: "Work on pull request 42.",
+    pr: {
+      repo: "vertexcover-io/web",
+      number: 42,
+      url: "https://github.com/vertexcover-io/web/pull/42",
+      branch: "feat-sync",
+      base: "main",
+      head: HEAD,
+    },
+    hasConflicts: true,
+    items: [{ kind: "review-comment", source: "a.ts:7, sam: rename x", ...item }],
+    leftOut: [{ kind: "conflict", source: "conflicts with main" }],
+  });
+
+  test.each([
+    ["without a link, as before", true, {}],
+    ["with its comment's link", true, { url: "https://github.com/o/r/pull/42#discussion_r1" }],
+    ["with a url that is no link", false, { url: "comment 1" }],
+  ])("SC9029: a work list whose item comes %s is accepted: %p", (_name, accepted, item) => {
+    expect(PrTriageOutputSchema.safeParse(triaged(item)).success).toBe(accepted);
   });
 });
 

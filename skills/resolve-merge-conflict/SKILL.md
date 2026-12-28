@@ -1,6 +1,6 @@
 ---
 name: resolve-merge-conflict
-description: "Resolves git merge, rebase, cherry-pick and stash-pop conflicts, stopped locally or reported on an open pull request, by recovering the intent behind each conflicting change, then finishing the merge. Use when git stops on conflicts, when a pull request says it cannot merge because of them, or when the user asks to resolve a conflict or which side to keep. Handles conflicts only: git-commit writes ordinary commits. Pushes only to return an open PR's resolution, and asks first."
+description: "Resolves git merge, rebase, cherry-pick and stash-pop conflicts, stopped locally or reported on an open pull request, by recovering the intent behind each conflicting change, then finishing the merge. Use when git stops on conflicts, when a pull request says it cannot merge because of them, or when the user asks to resolve a conflict or which side to keep. Handles conflicts only: git-commit writes ordinary commits. Outside a run it pushes only to return an open PR's resolution, and asks first; in a run a later stage pushes."
 summary: Say whether the base was merged, how many files conflicted, and which side won each clash.
 mode: inline
 allowed-tools: [Bash, Read, Edit, Grep, Glob]
@@ -16,18 +16,25 @@ the resolution compiles and means the wrong thing.
 
 ## In a run
 
-The input holds `workspace` (the create-workspace stage's output), `base` (the branch the pull
-request merges into) and `hasConflicts`. Do these steps in each repo's `worktreeDir`.
+The input holds `workspace` (the create-workspace stage's output) and what conflicts, in one of two
+forms. BASE below is the branch to merge.
 
-1. **Finish at once when nothing conflicts.** When `hasConflicts` is false, finish the stage with
-   the output `No conflict with BASE; nothing merged.` and change nothing.
-2. **Merge the base.** Run `git fetch origin BASE` and `git merge origin/BASE`. Merge, never
-   rebase: the branch belongs to an open pull request.
+| The input has | Repos that conflict | BASE |
+|---|---|---|
+| `conflicts`, a list of `repo` and `base` | each entry's `repo`, by its `name` in `workspace` | that entry's `base` |
+| `base` and `hasConflicts` | every repo in `workspace` when `hasConflicts` is true, else none | `base` |
+
+1. **Finish at once when nothing conflicts.** Finish the stage with the output
+   `No conflict; nothing merged.` and change nothing.
+2. **Merge the base.** In each repo that conflicts, work in its `worktreeDir`: run
+   `git fetch origin BASE` and `git merge origin/BASE`. Merge, never rebase: the branch belongs to
+   an open pull request.
 3. **Resolve.** Follow the steps below, from **See the current state** to **Finish the merge**.
-   The run is unattended for this stage: commit without asking.
-4. **Push.** Push as the Push section of `yok orchestrate skill ref implement.working-instructions`
-   says.
-5. **Finish.** Finish the stage with the Reporting lines below as the output.
+   The run is unattended for this stage: commit without asking. A check that failed before the
+   merge too is a later stage's work: leave it.
+4. **Finish.** Leave the merge commit unpushed: a later stage pushes it together with its own
+   work, so CI runs once. Finish the stage with the Reporting lines below as the output, adding
+   that the merge is not pushed yet.
 
 ## When the conflict is on an open PR
 

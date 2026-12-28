@@ -19,13 +19,13 @@ const check = (artifacts: ArtifactRef[], nodeInput: JsonValue = null) =>
 const resultIn = (name: string, items: readonly object[]) =>
   check([fixResult("review-2", fileHolding(name, JSON.stringify(items)))]);
 
-// A review-2 fix node handed `fixes`, with its result file at the path done resolves.
-const roundResult = (fixes: JsonValue[], items: readonly object[]) => {
+// Round 2's fix node handed `fixes`, with its result file at the path done resolves.
+const roundResult = (fixes: JsonValue[], items: readonly object[], source = "review") => {
   const fixesDir = join(dir, "artifacts", "fixes");
   mkdirSync(fixesDir, { recursive: true });
-  const path = join(fixesDir, "review-2.json");
+  const path = join(fixesDir, `${source}-2.json`);
   writeFileSync(path, JSON.stringify(items));
-  return check([fixResult("review-2", path)], { fixes, source: "review", round: 2 });
+  return check([fixResult(`${source}-2`, path)], { fixes, source, round: 2 });
 };
 
 const fixResult = (name: string, path: string): ArtifactRef => ({ type: "fix-result", name, path });
@@ -91,6 +91,44 @@ describe("checkFixResults", () => {
       pass: true,
       findings: [],
     });
+  });
+
+  test("SC9029: the items pr-fix's review and qa loops hand over pass with the result file they had before", async () => {
+    const asked = { id: "b", summary: "s", trigger: "t", hint: "h", askUser: true };
+
+    for (const source of ["review", "qa"]) {
+      expect(await roundResult([{ id: "a" }, asked], [closed, left], source)).toEqual({
+        pass: true,
+        findings: [],
+      });
+    }
+  });
+
+  const stuck = { id: "check CI / test", askUser: true };
+  const leftAs = (reason: string) => ({ id: stuck.id, status: "left", reason });
+
+  test("SC9032: a pull request round with no result file is refused", async () => {
+    const result = await check([], { fixes: [], source: "pr", round: 2 });
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "this round's fix-result artifact is artifacts/fixes/pr-2.json: write it and pass it with --artifact",
+    ]);
+  });
+
+  test.each([
+    ["with nothing to fix and [] as its file", [], []],
+    ["whose stuck check is left with nobody to ask", [stuck], [leftAs("nobody to ask")]],
+  ])("SC9032: a pull request round %s passes", async (_name, fixes, items) => {
+    expect(await roundResult(fixes, items, "pr")).toEqual({ pass: true, findings: [] });
+  });
+
+  test.each([
+    ["left for another reason in a pull request round", leftAs("nobody answered"), "pr"],
+    ["left with nobody to ask in a review round", leftAs("nobody to ask"), "review"],
+  ])("SC9032: an item to ask about, %s, still needs a decision", async (_name, item, source) => {
+    const result = await roundResult([stuck], [item], source);
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "check CI / test has askUser: ask the user and record the answer as its decision",
+    ]);
   });
 
   test.each([

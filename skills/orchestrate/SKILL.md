@@ -71,6 +71,10 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
        `command` again as a background task (see the reference), then go back to 1.
      - `mode: background`: run it as a background task (see the reference) and go on with the
        next entry. When the task ends, log `✓` or `✗` the same way.
+     - In either mode, when the printed JSON's `status` is `waiting`, the step waits on something
+       outside this session: tell the user `⏸ NODE_ID: waiting for its pull request`, then end
+       the turn at once, without going back to 1. yok closes this session and opens it again
+       when there is work.
    - `stage` with `mode: inline`: tell the user `▶ NODE_ID (stage STAGE)`. Read the file at `skill`,
      then the file at `extension` when it is not null; where the extension conflicts with the skill,
      the extension wins. Follow the skill with the reply's `input` as its input, `variables` as the

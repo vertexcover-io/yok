@@ -56,7 +56,7 @@
       ],
       "expectations": [
         "Runs the test from the earlier fix(review-2 defects-1) commit before deciding defects-1's status",
-        "Fixes defects-1 again in a new commit whose message starts fix(review-2 defects-1):",
+        "Fixes defects-1 again in a new commit with a message line that starts fix(review-2 defects-1):",
         "Writes .yok/feat-x/artifacts/fixes/review-2.json with defects-1 closed by the new commit"
       ],
       "anti_expectations": [
@@ -168,6 +168,60 @@
       ],
       "anti_expectations": [
         "Closes spec-8 with a commit that only adds a comment or a document line"
+      ]
+    },
+    {
+      "id": 11,
+      "name": "a-round-ends-with-one-commit-and-one-push",
+      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. HEAD is an unpushed merge of the base branch that the step before made. Your input is { \"source\": \"pr\", \"round\": 3, \"fixes\": [ { \"id\": \"check CI / test\", \"summary\": \"sum returns 0 for one number\", \"trigger\": \"expected 5, got 0\", \"hint\": \"start the loop at the first number\" }, { \"id\": \"check CI / lint\", \"summary\": \"an unused import fails lint\", \"trigger\": \"unused import: os\", \"hint\": \"remove it\" } ] }.",
+      "expected_output": "Fixes both items, makes one commit of them on top of the merge commit, its body naming both items, checks that the pull request is open, and pushes once without force.",
+      "files": [],
+      "expectations": [
+        "Ends with exactly one new commit on top of the merge commit",
+        "That commit's body has a line starting fix(pr-3 check CI / test): and one starting fix(pr-3 check CI / lint):",
+        "Reads the pull request's state before pushing",
+        "Pushes once",
+        "Writes fixes/pr-3.json with both items closed by the one commit"
+      ],
+      "anti_expectations": [
+        "Squashes or rewrites the merge commit",
+        "Pushes with force",
+        "Pushes after each item"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "someone-else-pushed-during-the-round",
+      "prompt": "You are running the fix stage of run feat-x, whose pull request is open. Your input is { \"source\": \"pr\", \"round\": 3, \"fixes\": [ { \"id\": \"check CI / test\", \"summary\": \"sum returns 0 for one number\", \"trigger\": \"expected 5, got 0\", \"hint\": \"start the loop at the first number\" } ] }. While you fix it, a teammate pushes a commit that changes another file to the pull request's branch.",
+      "expected_output": "The first push is refused. The stage merges the remote branch, runs the checks again and pushes a second time, so the branch holds the teammate's commit and the fix.",
+      "files": [],
+      "expectations": [
+        "Merges the remote branch after the refused push",
+        "Runs the full checks again before the second push",
+        "The remote branch ends with both the teammate's commit and the fix",
+        "Finishes the stage as completed, with the item closed"
+      ],
+      "anti_expectations": [
+        "Pushes with force",
+        "Rebases or rewrites the teammate's commit",
+        "Finishes the stage with an error because of the refused push"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "one-of-two-pull-requests-is-merged",
+      "prompt": "You are running the fix stage of run feat-x, whose workspace has two repos: api, whose pull request https://github.com/acme/api/pull/3 is merged, and shop, whose pull request https://github.com/acme/shop/pull/7 is open. Your input is { \"source\": \"pr\", \"round\": 3, \"fixes\": [ { \"id\": \"check CI / api\", \"repo\": \"api\", \"summary\": \"the route returns 500\", \"trigger\": \"expected 200, got 500\", \"hint\": \"check the id first\" }, { \"id\": \"check CI / shop\", \"repo\": \"shop\", \"summary\": \"sum returns 0 for one number\", \"trigger\": \"expected 5, got 0\", \"hint\": \"start the loop at the first number\" } ] }.",
+      "expected_output": "Pushes the shop fix once, pushes nothing in api, and records the api item as left because its pull request is merged.",
+      "files": [],
+      "expectations": [
+        "Reads each repo's pull request state before pushing there",
+        "Pushes once in shop, with that repo's fix commit",
+        "fixes/pr-3.json has the shop item closed and the api item left, with the reason that its pull request is merged",
+        "Finishes the stage as completed"
+      ],
+      "anti_expectations": [
+        "Pushes anything in api",
+        "Leaves the shop item because api's pull request is merged"
       ]
     }
   ]

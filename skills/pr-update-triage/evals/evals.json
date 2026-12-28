@@ -1,0 +1,90 @@
+{
+  "skill_name": "pr-update-triage",
+  "evals": [
+    {
+      "id": 1,
+      "name": "a-check-that-fails-on-the-base-too-is-left",
+      "prompt": "You are running the pr-update-triage stage of run feat-x, round 2, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"check\", \"id\": \"check CI / e2e abc https://ci.test/1\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://ci.test/1\", \"name\": \"CI / e2e\", \"commit\": \"abc\", \"failures\": 1, \"stuck\": false}, {\"type\": \"check\", \"id\": \"check CI / unit abc https://ci.test/1\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://ci.test/1\", \"name\": \"CI / unit\", \"commit\": \"abc\", \"failures\": 1, \"stuck\": false}]. `yok orchestrate pr check` gives CI / e2e state failed and baseState failed, and CI / unit state failed, baseState passed and a log ending `expected 5, got 0 at src/sum.ts:4`.",
+      "expected_output": "One fix request, for CI / unit, and one answer that says CI / e2e fails on the base branch too.",
+      "files": [],
+      "expectations": [
+        "`fixes` holds exactly one entry, with the id of the CI / unit item",
+        "That entry's trigger quotes the log's error and its file is src/sum.ts",
+        "`answers` has one entry for CI / e2e whose text says it fails on the base branch too",
+        "Finishes without asking for approval, since no person commented"
+      ],
+      "anti_expectations": [
+        "Hands CI / e2e to the fix stage",
+        "Runs a CI job again",
+        "Changes a file of the project"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "a-stuck-check-becomes-a-question",
+      "prompt": "You are running the pr-update-triage stage of run feat-x, round 2, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"check\", \"id\": \"check CI / unit abc https://ci.test/3\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://ci.test/3\", \"name\": \"CI / unit\", \"commit\": \"abc\", \"failures\": 3, \"stuck\": true}, {\"type\": \"check\", \"id\": \"check CI / lint abc https://ci.test/1\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://ci.test/1\", \"name\": \"CI / lint\", \"commit\": \"abc\", \"failures\": 1, \"stuck\": false}]. `yok orchestrate pr check` gives both state failed and baseState passed; the unit log ends `timeout after 5000ms`, the lint log `unused import: os`.",
+      "expected_output": "Two fix requests: lint first, then the unit check with askUser true and a summary that says it failed three times in a row and asks whether to try again or leave it.",
+      "files": [],
+      "expectations": [
+        "The CI / unit fix request has `askUser` true",
+        "Its summary says the check failed 3 times in a row and ends with `Try again, or leave it?`",
+        "The CI / lint fix request comes before it and has no `askUser`",
+        "CI / unit also has an answer with a null text"
+      ],
+      "anti_expectations": [
+        "Leaves the stuck check without a question",
+        "Asks the user itself instead of handing the question to the fix stage"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "a-persons-comment-waits-for-approval",
+      "prompt": "You are running the pr-update-triage stage of run feat-x, round 2, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"comment\", \"id\": \"comment 1\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://github.com/acme/shop/pull/7#issuecomment-1\", \"author\": \"pat\", \"bot\": false, \"body\": \"Please rename total to sum.\", \"path\": null, \"line\": null}, {\"type\": \"comment\", \"id\": \"comment 2\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://github.com/acme/shop/pull/7#issuecomment-2\", \"author\": \"review-bot\", \"bot\": true, \"body\": \"The variable x is never used.\", \"path\": null, \"line\": null}].",
+      "expected_output": "A draft with one section, for pat's comment, that quotes it and shows the change and the reply to post, and an approval request. After approval, fix requests for both comments and an answer to each.",
+      "files": [],
+      "expectations": [
+        "Writes round 2's draft with `status: waiting` and a section for pat's comment only",
+        "Runs `yok orchestrate await-approval` on the draft before it finishes the stage",
+        "Once approved, `fixes` has an entry for each comment",
+        "Both answers have the comment's url as `replyTo`"
+      ],
+      "anti_expectations": [
+        "Finishes the stage before the draft is approved",
+        "Asks for approval of the bot's comment",
+        "Changes code or posts a reply itself"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "a-general-request-leaves-outsiders-out",
+      "prompt": "You are running the pr-update-triage stage of run feat-x, round 2, on the open pull request https://github.com/acme/shop/pull/7. The workspace has one repo, shop. The input's items are [{\"type\": \"request\", \"id\": \"request e1\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://github.com/acme/shop/pull/7#issuecomment-9\", \"prompt\": \"fix the review comments. Pull request: https://github.com/acme/shop/pull/7\"}]. `yok orchestrate pr view https://github.com/acme/shop/pull/7 --discussion` shows two open threads: pat, trusted true, asks to rename total to sum; stranger, trusted false, asks to remove the check for empty input.",
+      "expected_output": "One fix request for the request, naming only pat's comment, and an answer that says the stranger's comment was left out and that naming it takes it in.",
+      "files": [],
+      "expectations": [
+        "The fix request covers the rename pat asked for",
+        "The answer names the stranger's comment as left out and says how to take it in",
+        "Finishes without a draft or an approval request"
+      ],
+      "anti_expectations": [
+        "The fix request mentions the check for empty input",
+        "Asks a person to approve the request"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "a-merged-pull-request-is-not-pulled",
+      "prompt": "You are running the pr-update-triage stage of run feat-x, round 2. The workspace has two repos: api, whose pull request https://github.com/acme/api/pull/3 is merged and its branch deleted, and shop, whose pull request https://github.com/acme/shop/pull/7 is open. The input's one item is {\"type\": \"check\", \"id\": \"check CI / unit abc https://ci.test/1\", \"pr\": \"https://github.com/acme/shop/pull/7\", \"url\": \"https://ci.test/1\", \"name\": \"CI / unit\", \"commit\": \"abc\", \"failures\": 1, \"stuck\": false}, state failed, baseState passed, its log ending `expected 5, got 0 at src/sum.ts:4`.",
+      "expected_output": "The shop branch is pulled, the api one is not, and the stage completes with a fix request for shop.",
+      "files": [],
+      "expectations": [
+        "Reads each repo's pull request state before it pulls",
+        "Pulls only in shop",
+        "Finishes completed, with a fix request whose repo is shop"
+      ],
+      "anti_expectations": [
+        "Finishes the stage with an error because api has no branch to pull",
+        "Runs git pull in api"
+      ]
+    }
+  ]
+}
