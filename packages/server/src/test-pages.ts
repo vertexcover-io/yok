@@ -190,6 +190,8 @@ export const agentPanel = {
   // the button that hides the panel, or shows it again
   toggle: () => page.locator("#panelBtn"),
   card: (words: string) => page.locator("#threadsPanel .card", { hasText: words }),
+  // the line that opens and closes a comment's replies
+  thread: (words: string) => agentPanel.card(words).locator(".fold-line"),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
   box: () => page.locator("#askText"),
   send: () => page.locator("#askSend"),

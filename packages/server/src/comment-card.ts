@@ -138,15 +138,31 @@ const typed = new Map<string, string>();
 const posting = new Map<string, "reply" | "ask">();
 const sendErrors = new Map<string, string>();
 let focusedReply: string | null = null;
-// The cards a person opened: a card at rest ends at its last message.
+// The threads that stand open. A person closes one by taking it out.
 const opened = new Set<string>();
 export const openCard = (id: string): void => {
   opened.add(id);
 };
+// the threads whose reply box a person asked for
+const replying = new Set<string>();
 
-// Words typed or a post under way keep a card open, or a redraw would take them away.
-const isOpen = (id: string): boolean =>
-  opened.has(id) || (typed.get(id) ?? "") !== "" || posting.has(id) || sendErrors.has(id);
+// Words typed or a post under way keep a thread open, or a redraw would take them away.
+const hasUnsent = (id: string): boolean =>
+  (typed.get(id) ?? "") !== "" || posting.has(id) || sendErrors.has(id);
+const isOpen = (id: string): boolean => opened.has(id) || hasUnsent(id);
+
+// The threads seen waiting for the agent. A wait opens its thread once, when it begins, so the answer
+// never comes hidden and a person can still close it.
+const waiting = new Set<string>();
+const noteWait = ({ id, awaited }: CardThread): void => {
+  if (!awaited) {
+    waiting.delete(id);
+    return;
+  }
+  if (waiting.has(id)) return;
+  waiting.add(id);
+  opened.add(id);
+};
 
 export const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -616,7 +632,7 @@ const drawByline = (m: CardMessage, about: Pick<CardThread, "status" | "place" |
   return el("span", "byline", ...parts);
 };
 
-// The card's first line, which opens and closes the card.
+// The card's first line, which does what a press on the card does.
 const drawHead = (thread: CardThread): HTMLButtonElement => {
   const [first] = thread.messages;
   const { key, label } = describeHead(thread);
@@ -796,15 +812,34 @@ const drawFoot = (
   return buttons.length === 0 ? [] : [el("div", "card-foot", ...buttons, error)];
 };
 
-// A resolved thread folds to its first message: no replies and no reply box.
+// What stands on a thread's line: how many replies it has and, while they are hidden, who wrote last.
+const describeFold = (
+  thread: CardThread,
+  replies: readonly CardMessage[],
+  open: boolean,
+): readonly HTMLElement[] => {
+  const last = replies.at(-1);
+  const count = `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`;
+  return [
+    el("span", "fold-arrow", open ? "▾" : "▸"),
+    el("span", "fold-count", count),
+    ...(open || last === undefined ? [] : [...drawWho(last), ...describeTime(last.at, thread)]),
+  ];
+};
+
+// A thread with replies is closed to its first message until it is opened. A resolved one has its
+// first message alone.
 export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement => {
-  const shown = thread.resolved ? thread.messages.slice(0, 1) : thread.messages;
-  const [first, ...replies] = shown;
-  const awaited = thread.resolved || !thread.awaited ? [] : [drawAwaited(thread.awaited)];
-  const head = drawHead(thread);
-  const more = el("div", "card-more");
-  const foot = el("div", "card-more");
+  const { id } = thread;
+  const [first, ...others] = thread.messages;
+  const replies = thread.resolved ? [] : others;
+  const awaited = thread.resolved ? null : (thread.awaited ?? null);
   const reply = thread.resolved ? null : thread.reply;
+  const canFold = replies.length > 0;
+  const head = drawHead(thread);
+  const line = el("button", "fold-line byline");
+  line.type = "button";
+  const rest = el("div", "card-more");
   const card = el(
     "div",
     `card thread ${thread.audience} panel`,
@@ -813,37 +848,54 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     ...(thread.snippet === null ? [] : [el("pre", "snippet", thread.snippet)]),
     ...(thread.quote == null ? [] : [el("blockquote", "quote", `“${thread.quote}”`)]),
     ...(first === undefined ? [] : [el("div", "msg user", drawBody(first))]),
-    ...(replies.length + awaited.length === 0
-      ? []
-      : [el("div", "replies", ...replies.map((reply) => drawReply(reply, thread)), ...awaited)]),
-    more,
-    foot,
+    ...(canFold ? [line] : []),
+    rest,
   );
-  const showMore = (): void => {
-    const open = isOpen(thread.id);
-    head.setAttribute("aria-expanded", String(open));
-    more.hidden = !open;
-    more.replaceChildren(...(open && reply !== null ? [drawReplyBox(thread, reply, actions)] : []));
-    const openReply = (): void => {
-      opened.add(thread.id);
-      focusedReply = thread.id;
-      showMore();
-    };
-    foot.replaceChildren(...drawFoot(thread, actions, open || reply === null ? null : openReply));
-    foot.hidden = foot.childElementCount === 0;
+  const openReply = (): void => {
+    opened.add(id);
+    replying.add(id);
+    focusedReply = id;
+    showRest();
+  };
+  const drawRest = (): readonly HTMLElement[] => {
+    const messages = [
+      ...replies.map((message) => drawReply(message, thread)),
+      ...(awaited === null ? [] : [drawAwaited(awaited)]),
+    ];
+    const hasBox = reply !== null && (replying.has(id) || hasUnsent(id));
+    return [
+      ...(messages.length === 0 ? [] : [el("div", "replies", ...messages)]),
+      ...(hasBox ? [drawReplyBox(thread, reply, actions)] : []),
+      ...drawFoot(thread, actions, hasBox || reply === null ? null : openReply),
+    ];
+  };
+  const showRest = (): void => {
+    const open = !canFold || isOpen(id);
+    if (canFold) {
+      for (const button of [head, line]) button.setAttribute("aria-expanded", String(open));
+      line.replaceChildren(...describeFold(thread, replies, open));
+    }
+    rest.replaceChildren(...(open ? drawRest() : []));
+    rest.hidden = rest.childElementCount === 0;
   };
   card.addEventListener("click", (event) => {
     const { target } = event;
     if (!(target instanceof Element)) return;
     // a press on a control, or the end of a selection of the card's words, is no press on the card
-    if (target.closest("a, form, summary, button:not(.card-head)") !== null) return;
-    if (getSelection()?.isCollapsed === false) return;
-    if (!opened.delete(thread.id)) opened.add(thread.id);
-    showMore();
+    if (target.closest("a, form, summary, button:not(.card-head, .fold-line)") !== null) return;
+    if (getSelection()?.isCollapsed === false && !line.contains(target)) return;
+    replying.delete(id);
+    if (!canFold) {
+      actions.go(thread);
+      return;
+    }
+    if (hasUnsent(id)) return;
+    if (!opened.delete(id)) opened.add(id);
+    showRest();
   });
-  showMore();
+  showRest();
   card.classList.toggle("resolved", thread.resolved);
-  card.dataset.cid = thread.id;
+  card.dataset.cid = id;
   return card;
 };
 
@@ -922,6 +974,21 @@ const drawSection = (view: PanelView, section: PanelSection): readonly HTMLEleme
   return [details];
 };
 
+// The button or link that had the keyboard's focus, found again among those like it on the new card.
+const refocus = (target: HTMLElement, held: Element | null): void => {
+  const card = held?.closest<HTMLElement>(".card");
+  if (!held || !card || !held.matches("button, a")) return;
+  const alike = (on: Element | undefined): readonly HTMLElement[] =>
+    [...(on?.querySelectorAll<HTMLElement>(held.localName) ?? [])].filter(
+      ({ className }) => className === held.className,
+    );
+  const at = alike(card).findIndex((node) => node === held);
+  const redrawn = [...target.querySelectorAll<HTMLElement>(".card")].find(
+    ({ dataset }) => dataset.cid === card.dataset.cid,
+  );
+  alike(redrawn)[at]?.focus({ preventScroll: true });
+};
+
 // The side panel: the Agent and Team tabs when both have a use, then the open one's cards. With no
 // card it is empty, and the box to ask the agent stands alone.
 export const drawPanel = (target: HTMLElement, view: PanelView): void => {
@@ -934,16 +1001,13 @@ export const drawPanel = (target: HTMLElement, view: PanelView): void => {
   tabs.setAttribute("role", "tablist");
   const sections = view.sections[view.tab].filter((section) => section.threads.length > 0);
   const after = view.after[view.tab];
-  const focused = document.activeElement;
-  const headOf = focused?.matches(".card-head") ? focused.closest<HTMLElement>(".card") : null;
+  const held = document.activeElement;
+  // the tab not on screen too: its answer may come before a person looks
+  for (const { threads } of Object.values(view.sections).flat()) threads.forEach(noteWait);
   const cards = [...sections.flatMap((section) => drawSection(view, section)), ...after];
   target.replaceChildren(
     ...(view.hasTabs ? [tabs] : []),
     ...(cards.length === 0 ? [] : [el("div", "threads-body", ...cards)]),
   );
-  if (headOf === null) return;
-  [...target.querySelectorAll<HTMLElement>(".card")]
-    .find((card) => card.dataset.cid === headOf.dataset.cid)
-    ?.querySelector<HTMLElement>(".card-head")
-    ?.focus({ preventScroll: true });
+  refocus(target, held);
 };

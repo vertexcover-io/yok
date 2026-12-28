@@ -1090,7 +1090,7 @@ describe("a run's page", () => {
   );
 
   test(
-    "a comment's card opens and closes from the keyboard",
+    "a thread's answer comes open, and the keyboard closes and opens it",
     async () => {
       const app = await start();
       const run = await addWaitingRun(app);
@@ -1098,12 +1098,18 @@ describe("a run's page", () => {
       await filePage.isOpen("plan.md");
       await filePage.select("Start small");
       await filePage.comment("Why small?");
-      const head = agentPanel.card("Why small?").locator(".card-head");
-      await head.focus();
+      const [asked] = await app.storage.comments.list(run.id);
+      await app.storage.comments.reply(run.id, asked?.id ?? "", {
+        status: "answered",
+        text: "It ships sooner.",
+      });
+      const answer = agentPanel.card("Why small?").getByText("It ships sooner.");
+      await answer.waitFor();
+      await agentPanel.thread("Why small?").focus();
       await page.keyboard.press("Enter");
-      expect(await head.getAttribute("aria-expanded")).toBe("true");
+      await answer.waitFor({ state: "hidden" });
       await page.keyboard.press("Enter");
-      expect(await head.getAttribute("aria-expanded")).toBe("false");
+      await answer.waitFor();
     },
     JOURNEY_MS,
   );

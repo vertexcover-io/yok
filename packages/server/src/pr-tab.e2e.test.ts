@@ -5,6 +5,7 @@ import type { IStorage, PRComment, PRDiscussion, PullRequest, Result, WorkflowRu
 import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage } from "@yok/sdk/internal";
 import { Hono } from "hono";
+import type { Locator } from "playwright";
 import type { Vars } from "./api.ts";
 import { stopDeliveries } from "./delivery.ts";
 import {
@@ -58,6 +59,9 @@ const openResolved = () =>
   page.locator("#threadsPanel details[data-fold=Resolved] summary").click();
 const openTeam = (): Promise<void> => page.locator("#threadsPanel [data-tab=team]").click();
 const teamCards = () => page.locator("#threadsPanel .card.team");
+const openThread = (card: Locator) => card.locator(".fold-line").click();
+const pressReply = (card: Locator) =>
+  card.getByRole("button", { name: "Reply", exact: true }).click();
 const teamCard = (hasText: string) => page.locator("#threadsPanel .card.team", { hasText });
 
 const toTeam = (): Promise<void> =>
@@ -646,10 +650,11 @@ describe("PR tab in a browser", () => {
     try {
       await openTab("asked");
       const question = page.locator("#threadsPanel .card.agent", { hasText: "Why 2000?" });
+      await openThread(question);
       await question.locator(".replies").waitFor();
 
-      await question.locator(".card-head").click();
       await question.locator(".card-foot button", { hasText: "Resolve" }).click();
+      await openResolved();
       const folded = page.locator("#threadsPanel .card.agent.resolved");
       await folded.waitFor();
       const faded = markIn("annotation-additions-20").and(page.locator(".resolved"));
@@ -724,14 +729,15 @@ describe("PR tab in a browser", () => {
 
     await markIn("annotation-additions-20").waitFor();
     await openTeam();
-    const range = teamCard("It is the new limit.");
+    const range = teamCard("src/a.ts:18-20").filter({ has: page.locator(".fold-line") });
+    await openThread(range);
     expect(await range.locator(".card-place").textContent()).toBe("src/a.ts:18-20");
     expect(await range.locator(".who").allTextContents()).toEqual(["sam", "sam"]);
     expect(await range.locator(".when").first().textContent()).toMatch(/\d\d:\d\d$/);
     expect(await range.locator(".md strong").textContent()).toBe("2000");
     expect(await range.locator(".replies .md p").textContent()).toBe("It is the new limit.");
-    await range.locator(".card-head").click();
     expect(await range.locator(".card-foot button").allTextContents()).toEqual([
+      "Reply",
       "Resolve",
       "Go to line",
     ]);
@@ -743,7 +749,6 @@ describe("PR tab in a browser", () => {
     expect(await one.locator(".who").textContent()).toBe("sam");
     expect(await one.locator(".reply-box").count()).toBe(0);
     expect(await one.locator(".status").textContent()).toBe("Resolved");
-    await one.locator(".card-head").click();
     expect(await one.locator(".card-foot button").first().textContent()).toBe("Unresolve");
 
     expect(await teamCard("Move this into src.").locator(".card-place").textContent()).toBe(
@@ -822,10 +827,10 @@ describe("PR tab in a browser", () => {
     ]);
     const range = cards.filter({ hasText: "src/a.ts:18-20" });
     expect(await range.locator(".snippet").textContent()).toContain("+export const line20 = 2000;");
+    await openThread(range);
     expect(await range.locator(".md strong").textContent()).toBe("2000");
     expect(await range.locator(".replies .md p").textContent()).toBe("It is the new limit.");
-    await range.locator(".card-head").click();
-    expect(await range.locator(".card-foot button").first().textContent()).toBe("Resolve");
+    expect(await range.getByRole("button", { name: "Resolve" }).count()).toBe(1);
   }, 30000);
 
   test("a review written in GitHub's HTML reads as on GitHub: its pictures are links named by their alt text, its details fold, and no raw tag shows", async () => {
@@ -1674,7 +1679,7 @@ describe("posting on the PR tab in a browser", () => {
     await openTab();
     await openTeam();
     const card = teamCard("Why?");
-    await card.locator(".card-head").click();
+    await pressReply(card);
     const box = card.locator(".reply-box");
     const widths = await card.evaluate((node) => ({
       card: node.clientWidth,
@@ -1695,6 +1700,7 @@ describe("posting on the PR tab in a browser", () => {
     expect(replies.map((call) => call.body)).toEqual(["Because"]);
 
     await card.locator(".card-foot button", { hasText: "Resolve" }).click();
+    await openResolved();
     await card.locator(".card-foot button", { hasText: "Unresolve" }).waitFor();
     expect(lastMutation()?.id).toBe("PRRT_1");
     expect(lastMutation()?.query).toContain("resolveReviewThread");
@@ -1710,7 +1716,7 @@ describe("posting on the PR tab in a browser", () => {
     expect(await card.locator(".md p").allTextContents()).toEqual(["Why?", "Because"]);
 
     const shipIt = teamCard("Ship it?");
-    await shipIt.locator(".card-head").click();
+    await pressReply(shipIt);
     await shipIt.locator(".reply-box input").fill("Yes");
     await shipIt.locator(".reply-box input").press("Enter");
     await teamCard("Yes").waitFor();
@@ -1724,7 +1730,7 @@ describe("posting on the PR tab in a browser", () => {
     await openTab();
     await openTeam();
     const card = teamCard("Why?");
-    await card.locator(".card-head").click();
+    await pressReply(card);
     writeFileSync(join(shim, "hold"), "");
     try {
       await card.getByRole("textbox", { name: "Reply to PRRT_1" }).fill("Because");
@@ -1747,7 +1753,7 @@ describe("posting on the PR tab in a browser", () => {
     await openTab();
     await openTeam();
     const card = teamCard("Why?");
-    await card.locator(".card-head").click();
+    await pressReply(card);
     writeFileSync(join(shim, "fail-next"), "1");
     const input = card.getByRole("textbox", { name: "Reply to PRRT_1" });
     await input.fill("Because");
@@ -1819,7 +1825,7 @@ describe("posting on the PR tab in a browser", () => {
     await answer.waitFor();
     expect(await answer.locator(".md p").textContent()).toBe("Because.");
 
-    await card.locator(".card-head").click();
+    await pressReply(card);
     const followUp = card.getByRole("textbox", { name: "Reply to c1" });
     await followUp.fill("And why not a map?");
     await followUp.focus();
@@ -1850,7 +1856,7 @@ describe("posting on the PR tab in a browser", () => {
     await openTab("thread-ask");
     await openTeam();
     const card = teamCard("Why?");
-    await card.locator(".card-head").click();
+    await pressReply(card);
     const box = card.getByRole("textbox", { name: "Reply to PRRT_1" });
     await box.fill("Is this a real limit?");
     await card.locator(".reply-box button", { hasText: "Ask agent" }).click();
@@ -1867,7 +1873,7 @@ describe("posting on the PR tab in a browser", () => {
 
     await openTab("quiet");
     await openTeam();
-    await card.locator(".card-head").click();
+    await pressReply(card);
     const ways = card.locator(".reply-box");
     expect(await ways.locator("button", { hasText: "Ask agent" }).isDisabled()).toBe(true);
     expect(await ways.locator(".hint").textContent()).toBe(AGENT_OFF);
@@ -1971,7 +1977,8 @@ describe("posting on the PR tab in a browser", () => {
 
     await page.click("#threadsPanel [data-tab=agent]");
     const agentCard = page.locator("#threadsPanel .card", { hasText: "Why so short?" });
-    await agentCard.locator(".card-head").click();
+    if ((await agentCard.locator(".fold-line").count()) > 0) await openThread(agentCard);
+    await pressReply(agentCard);
     expect(await agentCard.locator(".reply-box input").isDisabled()).toBe(true);
   }, 60000);
 

@@ -492,6 +492,7 @@ describe("viewer in a browser", () => {
     await storage.comments.reply("r1", comment?.id ?? "", { status: "answered", text });
     await page.goto(`${url}#artifacts/design.md`);
     const reply = "#threadsPanel .card .msg.agent";
+    await page.locator("#threadsPanel .fold-line").click();
     await until(`!!document.querySelector(${JSON.stringify(`${reply} pre`)})`);
 
     // O12
@@ -561,9 +562,13 @@ describe("viewer in a browser", () => {
   const START_SMALL = { quote: "Start small", before: "", after: " and grow." };
 
   const card = (cid: string) => page.locator(`#threadsPanel .card[data-cid="${cid}"]`);
+  const isOpen = async (cid: string) =>
+    (await card(cid).locator(".fold-line").getAttribute("aria-expanded")) === "true";
+  const pressReply = (cid: string) =>
+    card(cid).getByRole("button", { name: "Reply", exact: true }).click();
   const countOn = (tab: string) => page.locator(`#threadsPanel [data-tab=${tab}] .count`);
 
-  test("SC9710: a Markdown artifact holds the numbered marks of its threads and no card, each tab lists its own cards, and a card at rest ends at its last message until it is pressed", async () => {
+  test("SC9710: a Markdown artifact holds the numbered marks of its threads and no card, each tab lists its own cards, and a thread ends at its first message until it is opened", async () => {
     await postAgentComment("Why one?", ONE_FILE);
     await storage.comments.reply("r1", "c1", { status: "answered", text: "**Yes** — see `x`" });
     await addTeammateComment("Too vague.", START_SMALL);
@@ -583,16 +588,16 @@ describe("viewer in a browser", () => {
     // O23, O24
     expect(await countOn("agent").textContent()).toBe("1");
     expect(await countOn("team").textContent()).toBe("2");
+    expect(await card("c1").locator(".card-head .status").textContent()).toBe("Sent");
+    expect(await isOpen("c1")).toBe(false);
+    expect(await card("c1").locator(".msg.agent, .card-foot").count()).toBe(0);
+    await card("c1").locator(".fold-line").click();
+    expect(await isOpen("c1")).toBe(true);
     expect(await card("c1").locator(".msg.agent strong").textContent()).toBe("Yes");
     expect(await card("c1").locator(".msg.agent code").textContent()).toBe("x");
-    expect(await card("c1").locator(".card-head .status").textContent()).toBe("Sent");
-    const head = card("c1").locator(".card-head");
-    expect(await head.getAttribute("aria-expanded")).toBe("false");
     expect(await card("c1").locator(".reply-box").count()).toBe(0);
-    await head.click();
-    await card("c1").locator(".reply-box").waitFor();
-    expect(await head.getAttribute("aria-expanded")).toBe("true");
     expect(await card("c1").locator(".card-foot button").allTextContents()).toEqual([
+      "Reply",
       "Resolve",
       "Go to text",
     ]);
@@ -608,10 +613,13 @@ describe("viewer in a browser", () => {
     await page.locator("#threadsPanel [data-fold=Outdated]").waitFor();
     expect(await card("c4").locator(".quote").textContent()).toBe("“words no longer here”");
 
-    // O25: Go to text brings the words on screen, and a press on a mark opens its card
+    // O25: Go to text brings the words on screen, and a press on a mark opens its thread
+    await page.click("#threadsPanel [data-tab=agent]");
+    await card("c1").locator(".fold-line").click();
+    expect(await isOpen("c1")).toBe(false);
+    await page.click("#threadsPanel [data-tab=team]");
     const pane = page.locator("#docPane");
     await pane.evaluate((node) => node.scrollTo(0, node.scrollHeight));
-    await card("c2").locator(".card-head").click();
     await card("c2").locator(".btn.go").click();
     await until(`(() => {
       const mark = document.querySelector('#docRoot mark[data-cid=c2]').getBoundingClientRect();
@@ -621,7 +629,7 @@ describe("viewer in a browser", () => {
     await page.click("#docRoot mark[data-cid=c1]");
     await until(`${panelTab("agent")}.getAttribute('aria-selected') === 'true'`);
     expect(await evaluate(`${panelCard("c1")}.classList.contains('focus')`)).toBe(true);
-    await card("c1").locator(".reply-box").waitFor();
+    expect(await isOpen("c1")).toBe(true);
   }, 30000);
 
   test("SC9709: threads leave highlights on their words, and the words around a new comment are the file's own", async () => {
@@ -681,7 +689,7 @@ describe("viewer in a browser", () => {
 
     // O26
     const typedBefore = typed.length;
-    await card("c1").locator(".card-head").click();
+    await pressReply("c1");
     await card("c1").getByRole("textbox").fill("And the tests?");
     await card("c1").getByRole("textbox").press("Enter");
     await card("c1").locator(".replies", { hasText: "And the tests?" }).waitFor();
@@ -693,7 +701,7 @@ describe("viewer in a browser", () => {
     // O27
     const typedBeforeTeam = typed.length;
     await page.click("#threadsPanel [data-tab=team]");
-    await card("c2").locator(".card-head").click();
+    await pressReply("c2");
     await card("c2").getByRole("textbox").fill("Agreed, cut it.");
     await card("c2").getByRole("textbox").press("Enter");
     await card("c2").locator(".replies", { hasText: "Agreed, cut it." }).waitFor();
@@ -748,6 +756,7 @@ describe("viewer in a browser", () => {
     await page.click("#threadsPanel [data-fold=Resolved] summary");
     await card("c2").getByRole("button", { name: "Unresolve" }).click();
     await until(`${panelCard("c2")}?.classList.contains('resolved') === false`);
+    await card("c2").locator(".fold-line").click();
     expect(await looks()).toEqual({ messages: 2, opacity: "1", status: [], highlight: false });
   }, 30000);
 
@@ -782,7 +791,6 @@ describe("viewer in a browser", () => {
     expect(await evaluate(`${frameDoc}.querySelectorAll('.card').length`)).toBe(0);
     await page.click("#threadsPanel .card[data-cid=c1] .card-head");
     await until(`${frameDoc}.querySelector('mark[data-cid=c1]').classList.contains('pulse')`);
-    await until(`!!${panelCard("c1")}.querySelector('form.reply-box input')`);
   }, 30000);
 
   test("SC9713: with the card bundle answering 500, the artifact's text draws, the Steps tab opens, and the panel says the comments could not load", async () => {
@@ -943,7 +951,7 @@ describe("viewer in a browser", () => {
       expect(await page.locator("#askSend").isDisabled()).toBe(true);
       expect(await page.locator("#askNote").textContent()).toBe(reason);
       const asked = page.locator("#threadsPanel .card", { hasText: "Asked before" });
-      await asked.locator(".card-head").click();
+      await asked.getByRole("button", { name: "Reply", exact: true }).click();
       expect(await asked.getByRole("textbox").isDisabled()).toBe(true);
     },
     30000,

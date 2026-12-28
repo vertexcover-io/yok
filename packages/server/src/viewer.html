@@ -296,9 +296,11 @@ mark.hl.is-done { background: transparent; }
 .card-more { display: flex; flex-direction: column; gap: 8px; }
 .chip { align-self: flex-start; font-size: 14px; color: var(--accent); }
 .msg { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
-.card.thread .replies { display: flex; flex-direction: column; gap: 8px; }
-.card.thread .replies .msg { padding: 9px 11px; border: 1px solid var(--line); border-radius: 2px; }
-.card.thread .replies .msg.agent { background: var(--panel); }
+/* one line down the left ties the replies to the message over them */
+.replies { display: flex; flex-direction: column; gap: 14px; margin: 4px 0; padding-left: 12px; border-left: 2px solid var(--border); }
+.fold-line { position: relative; padding: 0; border: 0; background: none; text-align: left; }
+.fold-line::after { content: ""; position: absolute; inset: -8px 0; }
+.fold-count { color: var(--fg); font-weight: 500; }
 .byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; min-width: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 /* the colours the Sessions tab tells them apart by */
 .byline .who { font-weight: 600; }
@@ -1578,12 +1580,14 @@ async function showSent(audience, id) {
   showPanel(true);
   threadsTab = audience;
   focusId = id;
+  cards?.openCard(id);
   await refreshComments();
   bringToFront(id);
 }
 
 // A short row in the panel was pressed: its place opens, and there the whole card stands.
 async function openRow({ id }) {
+  cards.openCard(id);
   await focusComment(id, "doc");
   // opening a file drops the focus
   focusId = id;
@@ -1711,7 +1715,7 @@ const sendButton = (words) => {
 };
 
 function draftCard(d) {
-  const node = cards.drawCard(draftOf(d), cardActions);
+  const node = cards.drawCard(draftOf(d), { ...cardActions, go: () => {} });
   const discard = el("button", "button quiet", "Discard");
   discard.type = "button";
   discard.disabled = isSending;
@@ -1828,6 +1832,11 @@ function refresh() {
   renderThreads();
 }
 
+// An answer may come before the page has seen its question wait.
+async function openPosted(res) {
+  for (const { id } of (await res.json()).comments) cards?.openCard(id);
+}
+
 async function postComments(list) {
   const batch = list.map((d) => ({
     place: { artifact: d.file },
@@ -1841,7 +1850,10 @@ async function postComments(list) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ comments: batch }),
   }).catch(() => null);
-  if (res?.status === 201) return "";
+  if (res?.status === 201) {
+    await openPosted(res);
+    return "";
+  }
   return res ? `Could not send: ${(await res.text()) || res.status}` : "Could not send: the server is not reachable.";
 }
 
@@ -2199,11 +2211,6 @@ function onCommentKey(e) {
 }
 
 $("#globalBtn").addEventListener("click", (e) => commentOnFile(null, e.currentTarget.getBoundingClientRect()));
-$("#threadsPanel").addEventListener("click", (e) => {
-  const card = e.target.closest(".card[data-cid]");
-  if (!card || e.target.closest("form, button:not(.card-head), a") || card.matches(".draft")) return;
-  focusComment(card.dataset.cid, "doc");
-});
 $("#editBtn").addEventListener("click", () => current && openInEditor(current, null));
 // Approve sends the drafts not sent yet with it; the agent reads the approval last.
 $("#approveBtn").addEventListener("click", async () => {
@@ -2257,13 +2264,15 @@ $("#askBox").addEventListener("submit", async (e) => {
   if (asking || askRefusal !== null || !text) return;
   asking = true;
   renderAskBox();
-  const failure = await describeAskFailure(await sendAsk(text).catch(() => null));
+  const res = await sendAsk(text).catch(() => null);
+  const failure = await describeAskFailure(res);
   asking = false;
   renderAskBox();
   $("#askError").textContent = failure;
   if (failure) return;
   $("#askText").value = "";
   threadsTab = "agent";
+  await openPosted(res);
   await refreshComments();
   // the question, with the place kept for its answer, may stand below what the panel shows
   const asked = comments.findLast((c) => tabFor(c) === "agent" && c.artifactId === null);

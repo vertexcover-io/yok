@@ -13,7 +13,7 @@ Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. 
 3. Pick who it is for: **Agent** or **Team**.
 4. Press **Send**. Your comment shows in the panel on the right.
 
-The agent replies under your comment and updates the document. Reply to go on, or press **Resolve** when it is settled.
+The agent replies under your comment and updates the document. A comment with replies shows how many it has: press that line to read them, and again to close them. Reply to go on, or press **Resolve** when it is settled.
 
 A comment on a diagram or an image is on the whole of it, so name the part you mean.
 
