@@ -1,7 +1,7 @@
 name: quick
 description: >-
-  A short path for a small, well-understood change you could describe to a colleague in two
-  sentences: implement, review, commit, PR. No baseline, design, planning or qa.
+  A small change you could describe to a colleague in two sentences. A short path for work that is
+  well understood: implement, review, commit, PR. No baseline, design, planning or qa.
 inputs:
   prompt:
     type: string

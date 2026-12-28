@@ -1,10 +1,18 @@
-import { readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { type CheckoutConfig, type JsonValue, type Result, runDirOf } from "@yok/sdk";
 import { nodePath } from "@yok/sdk/internal";
 import { parseDocument } from "yaml";
 import { z } from "zod";
-import { loadProjectConfig, loadSkill, noProjectConfig, own } from "../stage.ts";
+import {
+  loadProjectConfig,
+  loadSkill,
+  noProjectConfig,
+  own,
+  projectWorkflowsDir,
+  yokWorkflowsDir,
+} from "../stage.ts";
 import {
   expressionPaths,
   expressionsIn,
@@ -18,6 +26,7 @@ import {
   type DoctorDeclaration,
   type IncludeNode,
   type LoopNode,
+  listStepPaths,
   NodeFailure,
   type PlanNode,
   type PlanStage,
@@ -270,6 +279,76 @@ const readWorkflow = async (path: string): Promise<string> => {
 
 export const readWorkflowFile = async (path: string): Promise<Workflow> =>
   parseWorkflow(await readWorkflow(path));
+
+export type ListedWorkflow = Readonly<{
+  name: string;
+  description: string;
+  // what yok run takes: a shipped workflow's name, or a project file's path from the repo root
+  workflow: string;
+  path: string;
+  steps: number;
+  // inputs a run cannot start without
+  required: readonly string[];
+}>;
+export type WorkflowList = Readonly<{
+  workflows: readonly ListedWorkflow[];
+  warnings: readonly string[];
+}>;
+
+const readListed = async (path: string, workflow: string): Promise<Result<ListedWorkflow>> => {
+  try {
+    const { description, nodes, inputs } = await readWorkflowFile(path);
+    const required = Object.entries(inputs ?? {}).flatMap(([key, input]) =>
+      input.required === true ? [key] : [],
+    );
+    const name = basename(path, extname(path));
+    const about = { description: description ?? "", steps: listStepPaths(nodes).length, required };
+    return { ok: true, value: { name, workflow, path, ...about } };
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: `${basename(path)} is left out: ${why}` };
+  }
+};
+
+const listWorkflowsIn = async (
+  dir: string,
+  nameForRun: (path: string) => string,
+): Promise<readonly Result<ListedWorkflow>[]> => {
+  const files = (await readdir(dir)).filter((file) => /\.ya?ml$/.test(file)).sort();
+  return Promise.all(
+    files.map((file) => join(dir, file)).map((path) => readListed(path, nameForRun(path))),
+  );
+};
+
+// The project's workflow folder and the root its files are named from; null when it has none.
+export const findProjectWorkflows = async (
+  cwd: string,
+): Promise<Result<Readonly<{ root: string; dir: string }> | null>> => {
+  const checkout = await loadProjectConfig(null, cwd);
+  if (!checkout.ok) return checkout;
+  const dir = projectWorkflowsDir(checkout.value);
+  if (dir === null) return { ok: true, value: null };
+  if (!existsSync(dir)) return { ok: false, error: `workflowPath ${dir} does not exist` };
+  return { ok: true, value: { root: checkout.value.root, dir } };
+};
+
+// yok's own workflows, then the project's. What cannot be read becomes a warning, so one broken
+// file or config never hides the rest.
+export const listWorkflows = async (cwd: string): Promise<WorkflowList> => {
+  const shipped = await listWorkflowsIn(yokWorkflowsDir(), (path) => basename(path, extname(path)));
+  const project = await findProjectWorkflows(cwd);
+  const folder = project.ok ? project.value : null;
+  const listed =
+    folder === null ? [] : await listWorkflowsIn(folder.dir, (path) => relative(folder.root, path));
+  const read = [...shipped, ...listed];
+  return {
+    workflows: read.flatMap((found) => (found.ok ? [found.value] : [])),
+    warnings: [
+      ...(project.ok ? [] : [project.error]),
+      ...read.flatMap((found) => (found.ok ? [] : [found.error])),
+    ],
+  };
+};
 
 const MAX_INCLUDE_DEPTH = 8;
 const MAX_EXPANDED_NODES = 1000;
