@@ -97,10 +97,10 @@ const howTo = (words: Html): Html =>
 const disconnect = (action: string, service: string): Html =>
   html`<form method="post" action="${action}"><button class="button" aria-label="Disconnect ${service}">Disconnect</button></form>`;
 
+// With no sign-in the keys live in the person's own files, so there is nothing for yok to
+// disconnect: a connected row still says how to connect, which is also how to change a key.
 const githubAction = ({ connected }: ServiceState, user: User | null): Html => {
-  if (user === null) {
-    return connected ? html`` : howTo(html`Run <code>gh auth login</code> on this machine.`);
-  }
+  if (user === null) return howTo(html`Run <code>gh auth login</code> on this machine.`);
   return connected
     ? disconnect("/integrations/github/disconnect", "GitHub")
     : html`<a class="button" href="/auth/github?next=%2Fintegrations" aria-label="Connect GitHub">Connect</a>`;
@@ -108,11 +108,9 @@ const githubAction = ({ connected }: ServiceState, user: User | null): Html => {
 
 const slackAction = ({ connected }: ServiceState, user: User | null): Html => {
   if (user === null) {
-    return connected
-      ? html``
-      : howTo(
-          html`Put <code>SLACK_BOT_TOKEN</code> and <code>SLACK_CHANNEL_ID</code> in a project's <code>.env</code>, and <code>notifier: { type: slack }</code> in its <code>orchestrate.config.yaml</code>.`,
-        );
+    return howTo(
+      html`Put <code>SLACK_BOT_TOKEN</code> and <code>SLACK_CHANNEL_ID</code> in a project's <code>.env</code>, and <code>notifier: { type: slack }</code> in its <code>orchestrate.config.yaml</code>.`,
+    );
   }
   return connected
     ? disconnect("/integrations/slack/unlink", "Slack")
@@ -121,12 +119,10 @@ const slackAction = ({ connected }: ServiceState, user: User | null): Html => {
       );
 };
 
-const bitbucketAction = ({ connected }: ServiceState, home: string): Html =>
-  connected
-    ? html``
-    : howTo(
-        html`Put <code>BITBUCKET_EMAIL</code> and <code>BITBUCKET_API_TOKEN</code> in <code>${homeEnvPath(home)}</code>, or in a project's <code>.env</code>.`,
-      );
+const bitbucketAction = (home: string): Html =>
+  howTo(
+    html`Put <code>BITBUCKET_EMAIL</code> and <code>BITBUCKET_API_TOKEN</code> in <code>${homeEnvPath(home)}</code>, or in a project's <code>.env</code>.`,
+  );
 
 type Row = Readonly<{ service: string; does: string; state: ServiceState; action: Html }>;
 
@@ -155,7 +151,7 @@ export const integrationsPage = (
         service: "Bitbucket",
         does: "Opens pull requests and answers comments.",
         state: bitbucket,
-        action: bitbucketAction(bitbucket, home),
+        action: bitbucketAction(home),
       },
       {
         service: "Slack",

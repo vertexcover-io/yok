@@ -1142,6 +1142,10 @@ describe("the Integrations page", () => {
     });
 
     const page = await (await s.app.request("/integrations")).text();
+    // the keys live in the person's own files, so a connected row says how to set new ones
+    for (const how of ["gh auth login", "BITBUCKET_API_TOKEN", "SLACK_BOT_TOKEN"]) {
+      expect(page).toContain(`<code>${how}</code>`);
+    }
     expect(page).not.toContain("gho_machine");
     expect(page).not.toContain("xoxb-");
     expect(page).not.toMatch(/<form|href="\/auth\/github/);
