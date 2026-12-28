@@ -298,7 +298,13 @@ h2 {
     flex-basis: 57px;
   }
   .menu-folded
-    :is(.side-brand a span, .side-brand .version, .side-links a > span, .side-fold span, .who) {
+    :is(
+      .side-brand a span,
+      .side-brand .version,
+      .side-links a > span,
+      .side-fold span,
+      .side-person .who
+    ) {
     display: none;
   }
   .menu-folded .side-links .side-badge:not([hidden]) {

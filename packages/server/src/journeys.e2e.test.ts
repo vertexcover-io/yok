@@ -1007,6 +1007,11 @@ describe("a run's page", () => {
       const open = await menuWidth();
       await page.getByRole("button", { name: "Collapse menu" }).click();
       expect(await menuWidth()).toBeLessThan(80);
+      // only the menu's own words go: who wrote a comment stays
+      await agentPanel.ask("Why small?");
+      expect(
+        await agentPanel.card("Why small?").getByText("You", { exact: true }).isVisible(),
+      ).toBe(true);
       await runsPage.open(app.origin);
       expect(await menuWidth()).toBeLessThan(80);
       await page.getByRole("button", { name: "Expand menu" }).click();
