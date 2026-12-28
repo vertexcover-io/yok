@@ -87,6 +87,7 @@ export const runsPage = {
   empty: () => page.locator("#list .empty"),
   pager: () => page.locator("#pager"),
   turn: (to: "Previous" | "Next") => runsPage.pager().getByRole("button", { name: to }).click(),
+  sortBy: (heading: "Started" | "Duration") => page.locator("#list .sort", { hasText: heading }),
   search: (words: string) => page.locator("#search").fill(words),
   status: (run: string) => runsPage.row(run).locator(".state .mark"),
   press: (run: string, act: "retry" | "resume" | "stop" | "delete") =>

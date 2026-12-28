@@ -347,10 +347,37 @@ export const formatElapsed = (ms: number): string => {
 };
 
 // A run that stopped without finishing, such as one whose agent is gone, has no end to measure to.
-export const describeElapsed = (run: RunSummary, now: number): string | null => {
+const measureElapsed = (run: RunSummary, now: number): number | null => {
   if (run.completedAt === null && classifyRun(run) === "failed") return null;
   const end = run.completedAt === null ? now : Date.parse(run.completedAt);
-  return formatElapsed(end - Date.parse(run.startedAt));
+  return end - Date.parse(run.startedAt);
+};
+
+export const describeElapsed = (run: RunSummary, now: number): string | null => {
+  const elapsed = measureElapsed(run, now);
+  return elapsed === null ? null : formatElapsed(elapsed);
+};
+
+export type RunSort = Readonly<{ by: "started" | "duration"; isAscending: boolean }>;
+
+// A run whose duration is not known stands last either way; equal ones stand newest first.
+export const sortRuns = (
+  runs: readonly RunSummary[],
+  { by, isAscending }: RunSort,
+  now: number,
+): readonly RunSummary[] => {
+  const readValue = (run: RunSummary): number | null =>
+    by === "started" ? Date.parse(run.startedAt) : measureElapsed(run, now);
+  return runs
+    .map((run) => ({ run, value: readValue(run) }))
+    .toSorted((a, b) => {
+      const byStart = b.run.startedAt.localeCompare(a.run.startedAt);
+      if (a.value === null || b.value === null) {
+        return Number(a.value === null) - Number(b.value === null) || byStart;
+      }
+      return (isAscending ? a.value - b.value : b.value - a.value) || byStart;
+    })
+    .map(({ run }) => run);
 };
 
 // 24-hour whatever the browser's locale, as every page writes a time.

@@ -34,9 +34,11 @@ import {
   orderWorkflows,
   orderWorking,
   type RunFilter,
+  type RunSort,
   type RunState,
   readBlockerError,
   relaunchCommand,
+  sortRuns,
   stepCells,
   sumCosts,
 } from "./page-shared.ts";
@@ -704,4 +706,29 @@ test("a run with no user reads You where nobody signs in and a person started it
   expect([name(null, "trigger", null), name(null, null, null)]).toEqual(["", ""]);
   expect(name(null, "cli", "u_2")).toBe("");
   expect([name(asha, "cli", null), name(asha, "web", "u_2")]).toEqual(["Asha", "Asha"]);
+});
+
+test("runs sort by start or by duration either way, a going run by its time so far, one of unknown duration last and equal ones newest first", () => {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 11, 14, 9, minutes)).toISOString();
+  const done = (id: string, start: number, end: number): RunSummary => ({
+    ...RUN,
+    id,
+    status: "completed",
+    startedAt: at(start),
+    completedAt: at(end),
+  });
+  const runs: readonly RunSummary[] = [
+    { ...RUN, id: "going", startedAt: at(50) },
+    { ...RUN, id: "unknown", status: "failed", startedAt: at(40) },
+    done("short", 30, 31),
+    done("short-older", 20, 21),
+    done("long", 0, 45),
+  ];
+  const ids = (by: RunSort["by"], isAscending: boolean) =>
+    sortRuns(runs, { by, isAscending }, Date.parse(at(60))).map(({ id }) => id);
+  const newest = ["going", "unknown", "short", "short-older", "long"];
+  expect(ids("started", false)).toEqual(newest);
+  expect(ids("started", true)).toEqual(newest.toReversed());
+  expect(ids("duration", false)).toEqual(["long", "going", "short", "short-older", "unknown"]);
+  expect(ids("duration", true)).toEqual(["short", "short-older", "going", "long", "unknown"]);
 });

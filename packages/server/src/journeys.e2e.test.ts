@@ -411,6 +411,54 @@ describe("Runs", () => {
   );
 
   test(
+    "a press on Started or Duration sorts every page's runs, a second press turns the order round, coming back keeps it, and a phone sorts from a menu",
+    async () => {
+      const app = await start();
+      const cwd = await addTestProject(app, "shop");
+      // run-1 is the newest and took the least time
+      const names = Array.from({ length: 25 }, (_, n) => `run-${n + 1}`);
+      const now = Date.now();
+      for (const [n, name] of names.entries()) {
+        const createdAt = new Date(now - (n + 1) * 3_600_000).toISOString();
+        const completedAt = new Date(Date.parse(createdAt) + (n + 1) * 60_000).toISOString();
+        const state = { status: "completed", completedAt } as const;
+        await addTestRun(app, {
+          name,
+          project: "shop",
+          cwd,
+          live: false,
+          run: { createdAt },
+          state,
+        });
+      }
+      const oldest = names.toReversed();
+
+      await page.setViewportSize({ width: 1700, height: 900 });
+      await runsPage.open(app.origin);
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+      await runsPage.turn("Next");
+      await runsPage.sortBy("Started").click();
+      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+      await runsPage.sortBy("Duration").click();
+      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+      await page.keyboard.press("Enter");
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+
+      await runsPage.sortBy("Duration").click();
+      await runsPage.row("run-25").locator(".state").click();
+      await runPage.isOpen();
+      await page.goBack();
+      await runsPage.isOpen();
+      expect(await runsPage.names()).toEqual(oldest.slice(0, 20));
+
+      await page.setViewportSize({ width: 390, height: 800 });
+      await page.getByRole("combobox", { name: "Sort" }).selectOption("Newest first");
+      expect(await runsPage.names()).toEqual(names.slice(0, 20));
+    },
+    JOURNEY_MS,
+  );
+
+  test(
     "Runs lists 20 at a time, coming back from a run opens the page it was on, and a search looks through every page",
     async () => {
       const app = await start();
