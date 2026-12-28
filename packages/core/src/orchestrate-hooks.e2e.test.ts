@@ -505,6 +505,33 @@ describe("SC26: a question blocks the run", () => {
   });
 });
 
+describe("orchestrate progress", () => {
+  test("a line reported by --run, by --run-id and by $YOK_RUN_ID prints as JSON and is stored each time, and an over-long one exits 1 and is not", async () => {
+    const run = await startedRun(ONE_AGENT);
+    const next = parseStep(orchestrate(run.repo, run.home, ["next", "--run", "feat-x"]).stdout);
+    const progress = (text: string, flags: readonly string[], env: Env = {}) =>
+      orchestrate(run.repo, run.home, ["progress", next.nodeRunId, text, ...flags], env);
+
+    const replies = [
+      progress("by name", ["--run", "feat-x"]),
+      progress("by id", ["--run-id", "r-1"]),
+      progress("by env", [], { YOK_RUN_ID: "r-1" }),
+    ];
+    const refused = progress("a".repeat(201), ["--run", "feat-x"]);
+
+    const texts = ["by name", "by id", "by env"];
+    expect(replies.map((reply) => JSON.parse(reply.stdout))).toEqual(
+      texts.map((text) => ({ nodeRunId: next.nodeRunId, text })),
+    );
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("over 200 characters");
+    const stored = (await eventsOf(run.home)).filter(
+      (event) => event.type === "workflow.node.progressed",
+    );
+    expect(stored.map((event) => event.payload)).toEqual(texts.map((text) => ({ text })));
+  });
+});
+
 describe("allow-question: with interaction off, a step asks the person once", () => {
   const FIX_STEP = `name: fixer
 inputs:

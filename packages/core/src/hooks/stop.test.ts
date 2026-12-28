@@ -661,6 +661,61 @@ describe("runStopHook", () => {
     expect(await runStopHook(input(undefined), deps)).toMatchObject({ kind: "continue" });
   });
 
+  test("a progress line between two stops is no work, so an agent that only reports cannot be sent back forever", async () => {
+    const { deps, cwd } = await setUp(planOpen);
+
+    expect(await runStopHook(input(undefined), deps)).toMatchObject({ kind: "continue" });
+    const reported = await appendRunEvent(
+      deps.storage,
+      { id: "r-1", cwd, name: "feat-x" },
+      {
+        type: "workflow.node.progressed",
+        source: "orchestrate",
+        nodeId: "plan",
+        nodeRunId: "plan",
+        payload: { text: "Still planning" },
+      },
+    );
+
+    expect(reported.ok).toBe(true);
+    expect(await runStopHook(input(undefined), deps)).toEqual({ kind: "allow" });
+  });
+
+  test.each([
+    {
+      name: "the record of a subscriber's call is no work",
+      type: "subscriber.called",
+      payload: {
+        subscriber: "watch",
+        eventId: "e-1",
+        eventSeq: 1,
+        eventType: "workflow.node.progressed",
+        blocking: false,
+        durationMs: 5,
+        status: "ok",
+      },
+      kind: "allow",
+    },
+    {
+      name: "an event a subscriber stores itself is work",
+      type: "custom.state.updated",
+      payload: { ci: "green" },
+      kind: "continue",
+    },
+  ])("between two stops, $name", async ({ type, payload, kind }) => {
+    const { deps, cwd } = await setUp(planOpen);
+
+    expect(await runStopHook(input(undefined), deps)).toMatchObject({ kind: "continue" });
+    const stored = await appendRunEvent(
+      deps.storage,
+      { id: "r-1", cwd, name: "feat-x" },
+      { type, source: "subscriber", payload },
+    );
+
+    expect(stored.ok).toBe(true);
+    expect(await runStopHook(input(undefined), deps)).toMatchObject({ kind });
+  });
+
   test("with interaction off, any tool call since the last stop is progress, file edits included, so only a stop with no work since fails the node", async () => {
     const { deps } = await setUp(planOpen, "claude", { policies: UNATTENDED });
     const ran: TranscriptEntry[] = [
@@ -741,6 +796,22 @@ describe("runStopHook", () => {
         ),
       second: [...ran, { kind: "tool" as const, name: "Write" }],
     },
+    {
+      name: "a progress line, reported alone,",
+      first: ran,
+      between: async () => {},
+      second: [
+        ...ran,
+        {
+          kind: "command" as const,
+          command: 'yok orchestrate progress plan "Phase 1 done; tests & lint next" --run feat-x',
+        },
+        {
+          kind: "command" as const,
+          command: "yok orchestrate progress plan 'Still going' --run feat-x 2>&1 || true",
+        },
+      ],
+    },
   ])(
     "with interaction off, $name between stops is not work, so the stop after it still fails the node",
     async ({ first, between, second }) => {
@@ -756,6 +827,27 @@ describe("runStopHook", () => {
         return stop.success ? [stop.data.payload.reason] : [];
       });
       expect(reasons).toEqual(["node-not-done", "unanswered-stop"]);
+    },
+  );
+
+  test.each([
+    'git commit -m "feat: x" && yok orchestrate progress plan "Phase 1 done" --run feat-x',
+    'yok orchestrate progress plan "Phase 1 done" --run feat-x; bun test',
+    'yok orchestrate progress plan "$(bun test | tail -1)" --run feat-x',
+  ])(
+    "with interaction off, work in the same command as a progress line is still work: %s",
+    async (command) => {
+      const { deps } = await setUp(planOpen, "claude", { policies: UNATTENDED });
+
+      await runStopHook(input(ran), deps);
+      await runStopHook(input([...ran, { kind: "command", command }]), deps);
+
+      const events = await deps.storage.runs.readEvents("r-1");
+      const reasons = events.flatMap((event) => {
+        const stop = sdk.StopCalledEvent.safeParse(event);
+        return stop.success ? [stop.data.payload.reason] : [];
+      });
+      expect(reasons).toEqual(["node-not-done", "node-not-done"]);
     },
   );
 
