@@ -41,7 +41,7 @@ The command, the server and the engine are one program, so there is one thing to
 2. **The agent asks what is next.** It does this with a command, `yok orchestrate next`.
 3. **The engine answers.** It reads the workflow and the record, picks the step, writes down that the step started, and replies with the step's instructions and its input.
 4. **The agent does the step,** as it would do any task you gave it.
-5. **The agent hands in the result,** with `yok orchestrate done`: a small output, a one-line summary, and the documents it wrote.
+5. **The agent hands in the result,** with `yok orchestrate done`: a small output, a summary for people (a headline and a few labelled facts), and the documents it wrote.
 6. **The engine checks the result.** If it passes, the step is recorded as completed. If it does not, the agent is told what is wrong, and hands it in again. [What counts as done](./what-counts-as-done.md) has the checks.
 7. **Back to 2,** until the engine replies that the run is finished. yok then closes the agent's terminal.
 

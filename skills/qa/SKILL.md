@@ -8,7 +8,15 @@ description: >
   e2e tests are not verification. In a yok project, trigger on "tests pass",
   "implementation done", "ready for review", "ready to ship", "ship it", "verify this", "is this
   working", "can we merge", or any other move toward calling a feature finished.
-summary: Name the verdict word (PASS, PARTIAL, FAIL or BLOCKED) and the round it came on. On PARTIAL, end the summary, on the same line, with the sentence QA could not verify N of M requirements; nothing failed. Write that sentence without quotes or backticks. M is the number of rows in the proof report's `coverage[]` and N the number marked NOT VERIFIED, plus one for each design frame not reached that no row counts. List none of the gaps. On FAIL, say how many bugs are left.
+summary: |-
+  Start with the verdict, as Passed, Partly verified, Failed or Blocked, and the number of
+  rounds. Then count the rows of the proof report's coverage: passed, failed and could not test. A
+  design frame that was not reached and that no row counts is one more that could not be tested.
+  Name what failed. Of what could not be tested, give only the count.
+  For example:
+    Failed after 2 rounds
+    Passed: 17    Failed: 1    Could not test: 2
+    Failed: a saved card cannot be deleted on a phone
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep

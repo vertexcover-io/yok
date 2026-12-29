@@ -19,7 +19,7 @@ what to do in both cases.
 |---|---|---|
 | `name` | yes | the skill's name. It must equal the folder name. |
 | `description` | yes | what the stage does and when it runs; end with "Runs as the X stage of the Y workflow" when it has one. |
-| `summary` | no | what the one-line summary at `done` must cover, such as "Say how many items were fixed and left." |
+| `summary` | no | a prompt for the summary at `done`, which people read in Slack and on the run's page: which facts to give, then `For example:` and one good summary, a headline with a labelled line for each fact, at most 10 lines |
 | `mode` | yes | `inline` runs in the run's main session; `subagent` hands the whole stage to a subagent. A stage that starts its own subagents stays `inline`, since a subagent cannot start subagents. |
 | `tags` | no | unique slugs for grouping stages. |
 | `allowed-tools` | yes | every tool the body uses, by its Claude Code name: `Bash`, `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Agent`, `Skill`, `AskUserQuestion`, `WebSearch`, `WebFetch`. Other agents map these by what they do. |

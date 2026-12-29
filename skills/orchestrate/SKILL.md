@@ -107,11 +107,16 @@ Tell the user the run folder `init` printed (`dir`). Then repeat:
      OUT
      ```
 
-     The summary is what the run's Slack thread shows when the node ends. Write one sentence, at
-     most 200 characters, for a person who has not read the run. If the reply has a
-     `summaryHint`, say what it asks for. If not, say what the node did and what it means, in
-     plain words. Never paste a raw metric, JSON or the output, and name a verdict code only when
-     the `summaryHint` asks for it. Put it in double quotes with no `"`, `$` or backtick inside.
+     The summary is what people read on the run's page and in its Slack thread when the node ends.
+     It is for a person who has not read the run. The first line is a headline of at most 80
+     characters that says what came of the node; under it, each fact that matters has a line of its
+     own, as a short label, a colon and the fact. If the reply has a `summaryHint`, read it again
+     just before `done` and write exactly what it asks for, with the same lines and labels as its
+     example but this run's own facts: never copy the example's words or numbers, count from the
+     files and the output, and leave out a line that has nothing to say. If there is no hint, write
+     the headline alone. Use plain words, and leave out finding ids, JSON and names only the code
+     uses. `done` refuses a summary over 10 lines or 700 characters. Pass it in double quotes, line
+     breaks included, with no `"`, `$` or backtick inside.
      Each `--artifact` is one JSON object in single
      quotes: a file the skill wrote, `{"type":"TYPE","name":"NAME","path":"artifacts/PATH"}`, or
      a link, `{"type":"TYPE","name":"NAME","url":"https://…"}`. `type` says what it is, in

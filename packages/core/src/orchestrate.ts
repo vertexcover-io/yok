@@ -453,7 +453,7 @@ const doneCommand = () =>
     )
     .option(
       "--summary <text>",
-      "one plain sentence for a person who has not read the run: what the node did and what it means",
+      "for a person who has not read the run: a headline of what the node did, then up to 9 lines of labelled facts (10 lines and 700 characters in all)",
     )
     .option("--error <message>", "why the node failed, or - to read it from stdin")
     .option(

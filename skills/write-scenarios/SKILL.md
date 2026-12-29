@@ -4,7 +4,12 @@ description: >
   Turn an approved factor list into regression scenarios for an existing product flow, written
   for QA and Product readers, and get them approved. Writes plan.md. Runs as the regression
   workflow's write-scenarios stage, after find-factors.
-summary: Say how many scenarios were approved and at which test levels.
+summary: |-
+  Say how many scenarios were approved, then count them by test level and say what they protect.
+  For example:
+    9 scenarios approved
+    Unit: 6    End-to-end: 3
+    Protects: coupon expiry, stacking and refunds
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob]
 tier: deep

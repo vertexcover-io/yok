@@ -4,7 +4,13 @@ description: >
   Read an open pull request and turn the run's prompt into a work list: the review threads,
   comments, conflict and requests the prompt asks for, and the open items it leaves alone.
   Collects, and decides nothing about the code. Runs as the first stage of the pr-fix workflow.
-summary: Name the pull request, how many items the run will work on, and how many it leaves alone.
+summary: |-
+  Name the pull request, then count the items: to fix now, and left alone. Say what the ones to
+  fix ask for.
+  For example:
+    checkout-web #204
+    To fix: 2    Left alone: 1
+    To fix: both comments are about empty coupon lists
 mode: inline
 allowed-tools: [Bash, Read, Write]
 tier: fast

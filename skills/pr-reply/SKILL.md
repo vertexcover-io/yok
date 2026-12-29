@@ -6,7 +6,13 @@ description: >
   unverified, left with review findings, or stopped at a failed step. Fixes the pull request's
   title or description where the run made them wrong. Runs as the last stage of the pr-fix
   workflow, after a failed run too.
-summary: Say whether the reply called the pull request ready, not verified, left with findings, or failed.
+summary: |-
+  Say what the reply told the reviewers: ready, not verified, findings left or failed. Then what
+  they should look at next.
+  For example:
+    Told the reviewers that checkout-web #204 is ready
+    Fixed: both comments about empty coupon lists
+    Next: approve and merge
 mode: inline
 allowed-tools: [Bash, Read, Write]
 tier: fast

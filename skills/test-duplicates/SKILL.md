@@ -4,7 +4,13 @@ description: >
   Compare the tests added in the audit's period against the whole suite and list each one that
   proves what another test already proves, with the test that stays. A metric stage that takes
   its workspace and audit input from a workflow; not for an ordinary test review.
-summary: Say per repo how many tests were added in the period and how many of them are duplicates.
+summary: |-
+  Give a line for each repo with how many tests were added in the period and how many repeat
+  another one. Then say where most of those are.
+  For example:
+    web: 120 added in 30 days, 18 duplicates
+    api: 40 added, 0 duplicates
+    Most are in: checkout
 mode: inline
 allowed-tools: [Agent, Bash, Read, Grep, Glob]
 tier: deep

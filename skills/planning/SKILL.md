@@ -6,7 +6,14 @@ description: >
   one file per phase, and gets the user's approval on the generated plan page. Runs as the
   pipeline's planning stage, after design; also use it for "plan this" or "how should we
   implement" once a design is approved.
-summary: Say how many phases the plan has and what each one builds.
+summary: |-
+  Say how many phases there are, then name each phase on its own numbered line, by what works once
+  it is built. With more than 8, name the first 7 and end with how many more there are.
+  For example:
+    Implement in 3 phases
+    1. Customers can save a card at checkout
+    2. Customers can pay with a saved card
+    3. Customers can delete a saved card
 mode: inline
 allowed-tools: [Agent, AskUserQuestion, Bash, Read, Write, Edit, Grep, Glob, Skill, WebSearch, WebFetch]
 tier: deep
