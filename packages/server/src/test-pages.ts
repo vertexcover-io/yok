@@ -451,6 +451,11 @@ export const codeTab = {
     await codeTab.rests();
   },
   openPath: () => page.locator('.pr-files .file-btn[aria-current="true"]').getAttribute("title"),
+  // the file in the list, once it counts so many added lines
+  added: (path: string, lines: number) =>
+    page
+      .locator(`.pr-files .file-btn[title="${path}"] .add`)
+      .getByText(`+${lines}`, { exact: true }),
   code: (path: string) =>
     page.locator(".diffbox").filter({ has: page.locator(`.file-fold code:text-is("${path}")`) }),
   // how far under the top of the code the first line of an open file stands

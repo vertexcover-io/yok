@@ -689,9 +689,7 @@ button.card-context:hover .card-place { text-decoration: underline; text-underli
   .pr-layout { grid-template-columns: minmax(0, 1fr); }
   .pr-grip { display: none; }
 }
-/* A PR holds tens of thousands of diff nodes: skipping the off-screen ones keeps typing and scrolling fast. */
 .diffbox { border: 1px solid var(--line); border-radius: 2px; background: var(--bg); margin-bottom: 20px; overflow: clip;
-  content-visibility: auto; contain-intrinsic-size: auto 600px;
   --diffs-font-family: var(--mono); --diffs-header-font-family: var(--mono); --diffs-font-size: 13px;
   --diffs-addition-color-override: var(--ok); --diffs-deletion-color-override: var(--del); --diffs-modified-color-override: var(--info);
   --diffs-line-height: 23px; --diffs-fg-number-override: var(--faint);

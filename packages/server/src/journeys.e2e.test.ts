@@ -1819,9 +1819,9 @@ describe("a run's page", () => {
       });
       await runPage.open(app.origin, run.id);
       await runPage.openTab("Code");
-      await codeTab.line("src/a.ts", "a39 = 39").waitFor();
-      await codeTab.openFile("src/d.ts");
-      const below = await codeTab.firstLineBelowTop("src/d.ts");
+      await codeTab.line("src/d.ts", "d0 = 0").waitFor();
+      await codeTab.openFile("src/a.ts");
+      const below = await codeTab.firstLineBelowTop("src/a.ts");
       expect(below).toBeGreaterThan(0);
       expect(below).toBeLessThan(150);
     },
@@ -1903,6 +1903,7 @@ describe("a run's page", () => {
         "src/b.ts": "export const b = 2;\n",
       });
       await codeTab.line("src/a.ts", "line120 = 120").waitFor();
+      await codeTab.openFile("src/b.ts");
       await codeTab.line("src/b.ts", "b = 2").waitFor();
       expect(await codeTab.reviewControls().count()).toBe(0);
 
@@ -1911,8 +1912,9 @@ describe("a run's page", () => {
       await agentPanel.box().fill("Half a thought");
       const place = await codeTab.scrollTop();
       expect(place).toBeGreaterThan(0);
-      writeTree(api.path, { "src/b.ts": "export const b = 3;\n" });
-      await codeTab.line("src/b.ts", "b = 3").waitFor();
+      // a line more, which the file list counts while b.ts is too far down to be drawn
+      writeTree(api.path, { "src/b.ts": "export const b = 3;\nexport const more = 1;\n" });
+      await codeTab.added("src/b.ts", 2).waitFor();
       expect(await codeTab.openPath()).toBe("src/a.ts");
       expect(await codeTab.scrollTop()).toBe(place);
       expect(await agentPanel.box().inputValue()).toBe("Half a thought");
@@ -1925,6 +1927,8 @@ describe("a run's page", () => {
       await page.unroute(reads);
       writeTree(api.path, { "src/b.ts": "export const b = 3;\n" });
       await codeTab.strip().filter({ hasNotText: "could not be read" }).waitFor();
+      await codeTab.openFile("src/b.ts");
+      await codeTab.line("src/b.ts", "b = 3").waitFor();
 
       writeTree(web.path, { "src/a.ts": "export const a = 2;\n" });
       for (const [{ path }, url] of [
@@ -1941,6 +1945,7 @@ describe("a run's page", () => {
       await codeTab.show("checkout-web");
       await codeTab.mergeButton().waitFor();
       await codeTab.show("checkout-api");
+      await codeTab.openFile("src/b.ts");
       await codeTab.line("src/b.ts", "b = 3").waitFor();
       expect(await codeTab.reviewControls().count()).toBe(0);
       await agentPanel.ask("Is the balance cached?");

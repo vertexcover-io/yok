@@ -67,6 +67,8 @@ import ANCHOR_JS from "./generated/anchor.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import COMMENT_CARD_JS from "./generated/comment-card.js" with { type: "text" };
 // @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
+import HIGHLIGHT_WORKER_JS from "./generated/highlight-worker.js" with { type: "text" };
+// @ts-expect-error scripts/build-bundles.ts writes this bundle before tests and builds; it has no types.
 import PR_PAGE_JS from "./generated/pr-page.js" with { type: "text" };
 import HOME_HTML from "./home.html" with { type: "text" };
 import {
@@ -810,6 +812,11 @@ export const viewerRoutes = (deps: ViewerDeps) =>
     )
     .get("/assets/pr-page.js", (c) =>
       c.body(PR_PAGE_JS as string, 200, { "content-type": "text/javascript; charset=utf-8" }),
+    )
+    .get("/assets/highlight-worker.js", (c) =>
+      c.body(HIGHLIGHT_WORKER_JS as string, 200, {
+        "content-type": "text/javascript; charset=utf-8",
+      }),
     )
     .get("/assets/comment-card.js", (c) =>
       c.body(COMMENT_CARD_JS as string, 200, {

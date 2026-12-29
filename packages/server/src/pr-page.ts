@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import {
-  FileDiff,
+  type FileDiff,
   type FileDiffLoadedFiles,
   type FileDiffMetadata,
   type FileDiffOptions,
@@ -9,7 +9,10 @@ import {
   registerCustomTheme,
   type SelectedLineRange,
   setLanguageOverride,
+  VirtualizedFileDiff,
+  Virtualizer,
 } from "@pierre/diffs";
+import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/diffs/worker";
 import type { MergeMethod, PRCheck } from "@yok/sdk";
 import {
   el,
@@ -40,6 +43,7 @@ import {
 import { bundledLanguages } from "./pr-page-languages.ts";
 import {
   annotateLines,
+  type CodeLine,
   type CodePlace,
   createThreadsView,
   findThreadId,
@@ -75,14 +79,16 @@ registerCustomTheme("github-dark", () => import("@shikijs/themes/github-dark"));
 type DiffStyle = "split" | "unified";
 // One file's part of a patch.
 type FilePatch = Readonly<{ text: string; isBinary: boolean; fileDiff: FileDiffMetadata }>;
-type DrawnFile = FilePatch &
-  Readonly<{ instance: FileDiff<ThreadAnnotation["metadata"]>; box: HTMLElement }>;
+type CodeInstance = VirtualizedFileDiff<ThreadAnnotation["metadata"]>;
+type DrawnFile = FilePatch & Readonly<{ instance: CodeInstance; box: HTMLElement }>;
 
 // The code on screen, a pull request's or a worktree's: its FileDiff per path, and what the person
 // folded and opened.
 type CodeView = {
   readonly root: HTMLElement;
   readonly files: Map<string, DrawnFile>;
+  // draws only the lines near the window: a big pull request has hundreds of thousands of nodes
+  readonly virtualizer: Virtualizer;
   readonly closed: Set<string>;
   readonly foldedFolders: Set<string>;
   readonly annotate: (path: string) => ThreadAnnotation[];
@@ -137,6 +143,9 @@ let mounted: Mounted | null = null;
 let current: Tab | null = null;
 // the code on screen, whose FileDiffs are cleaned up before another takes its place
 let code: CodeView | null = null;
+// The latest read of the comments of the pull request on screen. The code shows without waiting for
+// it, since GitHub takes seconds; what leads to a comment waits.
+let threadsRead: Promise<void> = Promise.resolve();
 // counts loads, so a load that a newer one overtook stops before it draws
 let loads = 0;
 // the repo the latest load is for: set before it reads, while `current` is still null
@@ -176,8 +185,28 @@ const iconButton = (icon: keyof typeof ICONS, tip: string): HTMLButtonElement =>
   return button;
 };
 
+// Beside the panel the code scrolls in its own pane; in a narrow window the whole page scrolls.
+const STACKED = matchMedia("(max-width: 860px)");
+
+const followScroll = ({ virtualizer }: CodeView, diffs: HTMLElement): void => {
+  const pane = diffs.closest<HTMLElement>(".pr-body");
+  virtualizer.setup(STACKED.matches || pane === null ? document : pane, diffs);
+};
+
+STACKED.addEventListener("change", () => {
+  const diffs = code?.root.querySelector<HTMLElement>(".pr-diffs");
+  if (code === null || diffs == null) return;
+  code.virtualizer.cleanUp();
+  followScroll(code, diffs);
+  for (const { instance, box } of code.files.values()) {
+    const host = box.querySelector<HTMLElement>("diffs-container");
+    if (host !== null) code.virtualizer.connect(host, instance);
+  }
+});
+
 const cleanUp = (): void => {
   for (const { instance } of code?.files.values() ?? []) instance.cleanUp();
+  code?.virtualizer.cleanUp();
   code = null;
   current = null;
   leaveThreads();
@@ -281,6 +310,26 @@ const openTreeFile = (view: CodeView, path: string): void => {
   setOpen(view, path, true);
   const box = view.files.get(path)?.box;
   if (box !== undefined) bringToTop(box);
+};
+
+// Brings a line, or with none its file, on screen. The library counts where a line it has not drawn
+// stands, and follows it while the lines around it take their real heights.
+const showLine = (view: CodeView, path: string, at: CodeLine | null, shown: () => void): void => {
+  setOpen(view, path, true);
+  const instance = view.files.get(path)?.instance;
+  if (at === null || instance === undefined) {
+    requestAnimationFrame(shown);
+    return;
+  }
+  view.virtualizer.scrollSpanIntoView({
+    align: "center",
+    onDone: shown,
+    resolveSpan: () => {
+      const position = instance.getLinePosition(at.lineNumber, at.side);
+      instance.syncVirtualizedTop();
+      return position && { ...position, top: (instance.top ?? 0) + position.top };
+    },
+  });
 };
 
 const fileItem = (view: CodeView, file: PullRequestFile, depth: number): HTMLLIElement => {
@@ -462,10 +511,12 @@ const CODE_CSS = `:host { --diffs-bg: var(--bg); --diffs-gap-style: none; }
 [data-separator-wrapper][role=button] { cursor: pointer; }
 [data-separator-wrapper][role=button]:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }`;
 
-type CodeInstance = FileDiff<ThreadAnnotation["metadata"]>;
-
 // Opens the lines over a hunk and, at the last one, those after it: nothing else stands there to press.
-const openAround = (instance: CodeInstance, index: number, count: number): void => {
+const openAround = (
+  instance: FileDiff<ThreadAnnotation["metadata"]>,
+  index: number,
+  count: number,
+): void => {
   instance.expandHunk(index, "down");
   if (index === count - 1) instance.expandHunk(count, "up");
 };
@@ -474,7 +525,7 @@ const openAround = (instance: CodeInstance, index: number, count: number): void 
 // way to open more code from a hunk's @@ line, where the whole files can be read.
 const dressCode = (
   host: HTMLElement,
-  instance: CodeInstance,
+  instance: FileDiff<ThreadAnnotation["metadata"]>,
   { hunks }: FileDiffMetadata,
 ): void => {
   const drawn = [...(host.shadowRoot?.querySelectorAll<HTMLElement>("[data-content] > *") ?? [])];
@@ -505,6 +556,22 @@ const dressCode = (
   }
 };
 
+const THEME = { light: "github-light", dark: "github-dark" } as const;
+
+// Colouring a file of thousands of lines takes seconds. The workers do it, so the code shows plain
+// at once and the page never waits; the pool starts with the first file drawn.
+const colourWorkers = (): WorkerPoolManager =>
+  getOrCreateWorkerPoolSingleton({
+    poolOptions: {
+      poolSize: 2,
+      workerFactory: () => new Worker("/assets/highlight-worker.js", { type: "module" }),
+    },
+    highlighterOptions: { theme: THEME, lineDiffType: "none" },
+  });
+
+// The heights a file is given before its lines are drawn, from .diffbox and .file-header.
+const CODE_METRICS = { lineHeight: 23, diffHeaderHeight: 51 };
+
 // Draws one file into its own box, which the caller places. extra: what a pull request's code offers
 // on top of being read.
 const drawFile = (
@@ -514,8 +581,8 @@ const drawFile = (
 ): HTMLElement => {
   const { name } = file.fileDiff;
   const box = el("section", "diffbox");
-  const instance = new FileDiff<ThreadAnnotation["metadata"]>({
-    theme: { light: "github-light", dark: "github-dark" },
+  const options: FileDiffOptions<ThreadAnnotation["metadata"], undefined> = {
+    theme: THEME,
     themeType: "system",
     diffStyle: view.diffStyle,
     stickyHeader: true,
@@ -529,7 +596,13 @@ const drawFile = (
     unsafeCSS: CODE_CSS,
     renderCustomHeader: (diff) => fileHeader(view, diff, null),
     ...extra,
-  });
+  };
+  const instance = new VirtualizedFileDiff(
+    options,
+    view.virtualizer,
+    CODE_METRICS,
+    colourWorkers(),
+  );
   view.files.set(name, { ...file, instance, box });
   instance.render({
     fileDiff: file.fileDiff,
@@ -661,7 +734,10 @@ const commentOnPullRequest = (tab: Tab, button: HTMLElement): void => {
             text,
           }),
     sent: async (audience, id) => {
-      if (audience === "team") await refreshPullRequestTab();
+      if (audience === "team") {
+        await refreshPullRequestTab();
+        await threadsRead;
+      }
       return showSentInPanel(audience, id);
     },
   });
@@ -1292,6 +1368,7 @@ const drawBody = ({ descriptionHtml, pr }: PullRequestView): readonly HTMLElemen
 const newCodeView = (root: HTMLElement, annotate: CodeView["annotate"]): CodeView => ({
   root,
   files: new Map(),
+  virtualizer: new Virtualizer(),
   closed: new Set(),
   foldedFolders: new Set(),
   annotate,
@@ -1312,7 +1389,7 @@ const drawPullRequest = (
     repo: entry.repo,
     head: shown.head,
     hasDiff,
-    openFile: (path) => setOpen(tab, path, true),
+    showLine: (path, at, shown) => showLine(tab, path, at, shown),
     ask: async (place, text) => {
       const posted = await askAgent(tab, place, text);
       if (!posted.ok) return posted.error;
@@ -1341,6 +1418,7 @@ const drawPullRequest = (
     );
     return tab;
   }
+  followScroll(tab, diffs);
   for (const file of inListOrder(splitPatch(shown.patch), shown.files)) {
     drawPullRequestFile(tab, shown.mergeBase, file, diffs);
   }
@@ -1386,7 +1464,7 @@ const showPullRequest = async (
       if (current === tab) drawPicked(tab);
     });
   }
-  await loadThreads(page.runId, entry.repo);
+  threadsRead = loadThreads(page.runId, entry.repo);
 };
 
 // A pull request that is not on screen is read once, for its card alone.
@@ -1467,6 +1545,7 @@ const drawChanges = (
   layout.dataset.changes = repo;
   detail.replaceChildren(layout);
   drawTools(view, layout);
+  followScroll(view, diffs);
   updateFiles(view, { patch, files }, diffs);
 };
 
@@ -1764,5 +1843,7 @@ export const showThread = async (
   id: string,
   isCurrent: () => boolean,
 ): Promise<void> => {
-  if ((await openRepo(repo, isCurrent)) && current !== null) goToMark(current.threads, id);
+  if (!(await openRepo(repo, isCurrent))) return;
+  await threadsRead;
+  if (isCurrent() && current !== null) goToMark(current.threads, id);
 };

@@ -97,6 +97,7 @@ describe("PR tab in a browser", () => {
   const THREADS_URL = "https://github.com/o/alpha/pull/7";
   const NO_DIFF_URL = "https://github.com/o/alpha/pull/15";
   const DEEP_URL = "https://github.com/o/deep/pull/17";
+  const BIG_URL = "https://github.com/o/big/pull/11";
   const H0 = "0".repeat(40);
   let origin = "";
   let goneClone = "";
@@ -153,6 +154,17 @@ describe("PR tab in a browser", () => {
         "packages/core/src/workflow/done.ts": "export const d = 1;\n",
       },
     );
+    const numbered = (count: number) =>
+      Array.from({ length: count }, (_, i) => `export const n${i + 1} = ${i + 1};\n`).join("");
+    const big = gitOrigin(
+      "big",
+      { "README.md": "# Big\n" },
+      {
+        "src/one.ts": numbered(3000),
+        "src/two.ts": numbered(2000),
+        "src/three.ts": numbered(1000),
+      },
+    );
     const longBody = Array.from(
       { length: 60 },
       (_, i) => `Paragraph ${i + 1} of the summary.`,
@@ -164,6 +176,7 @@ describe("PR tab in a browser", () => {
       pullRequest("alpha", THREADS_URL, threadsOrigin.featSha, "Threads."),
       pullRequest("alpha", NO_DIFF_URL, noDiff.featSha, "No diff."),
       pullRequest("deep", DEEP_URL, deep.featSha, longBody),
+      pullRequest("big", BIG_URL, big.featSha, "Big."),
     ];
     const repos = { alpha: alpha.clone, beta: beta.clone };
     await seedPullRequestRun(storage, pullRequestRun("none"), { alpha: alpha.clone }, []);
@@ -182,6 +195,9 @@ describe("PR tab in a browser", () => {
     ]);
     await seedPullRequestRun(storage, pullRequestRun("deep"), { deep: deep.clone }, [
       ["deep", DEEP_URL],
+    ]);
+    await seedPullRequestRun(storage, pullRequestRun("big"), { big: big.clone }, [
+      ["big", BIG_URL],
     ]);
     // the threads PR again, with an agent question on src/a.ts:20 and its markdown answer
     await seedPullRequestRun(storage, pullRequestRun("asked"), { alpha: threadsOrigin.clone }, [
@@ -394,6 +410,52 @@ describe("PR tab in a browser", () => {
       leaving.filter((url) => !/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(url)),
     ).toEqual([]);
   }, 30000);
+
+  test("a big pull request shows its code before GitHub's comments arrive, draws only the lines near the window, in colour, and jumps to a comment far down a file further on", async () => {
+    discussion = {
+      threads: [
+        prThread({
+          id: "PRRT_FAR",
+          path: "src/two.ts",
+          startLine: null,
+          line: 1800,
+          originalLine: 1800,
+        }),
+      ],
+      comments: [],
+      reviews: [],
+    };
+    const answered = Promise.withResolvers<void>();
+    await page.route("**/pull-requests/big/threads*", async (route) => {
+      await answered.promise;
+      await route.fallback();
+    });
+    await openTab("big");
+    const first = diffBox("src/one.ts").locator("[data-line]").first();
+    await first.waitFor();
+    await first.locator('span[style*="--diffs-token"]').first().waitFor();
+    expect(await teamCards().count()).toBe(0);
+    const drawn = () => page.locator(".diffbox [data-line]").count();
+    expect(await drawn()).toBeLessThan(300);
+
+    answered.resolve();
+    await openTeam();
+    await teamCards().first().locator(".card-context").click();
+    const mark = page.locator('.diffbox [slot="annotation-additions-1800"] .code-mark.focus');
+    await mark.waitFor();
+    const place = await mark.boundingBox();
+    const pane = await page.locator(".pr-body").boundingBox();
+    if (place === null || pane === null) throw new Error("nothing on screen");
+    expect(place.y).toBeGreaterThan(pane.y);
+    expect(place.y + place.height).toBeLessThan(pane.y + pane.height);
+    expect(await drawn()).toBeLessThan(300);
+
+    // in a narrow window the page scrolls, not the code's own pane
+    await page.setViewportSize({ width: 800, height: 900 });
+    await page.locator('.pr-files .file-btn[title="src/three.ts"]').click();
+    await diffBox("src/three.ts").locator('[data-line="5"]').waitFor();
+    expect(await drawn()).toBeLessThan(600);
+  }, 60_000);
 
   test("SC9114: one column is remembered, folding and the tree open files, the panel icons switch, unchanged lines load, and a refresh draws one tab", async () => {
     await openTab("two");

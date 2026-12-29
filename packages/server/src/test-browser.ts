@@ -160,12 +160,9 @@ export const capture = async (frame: string, keepsWindow = false): Promise<void>
     // each fit makes the panes taller, and the page with them
     for (let tries = 0; tries < 8 && (await hasCutPane()); tries++) await fitWindow(width);
   }
-  // A file off screen counts with a guessed height until it is drawn. No picture is taken before the
+  // Code off screen counts with a guessed height until it is drawn. No picture is taken before the
   // panes are fixed: a whole-page one makes the window taller, which moves what a pane shows.
   await page.evaluate(async () => {
-    for (const box of document.querySelectorAll<HTMLElement>(".diffbox")) {
-      box.style.contentVisibility = "visible";
-    }
     for (let frame = 0; frame < 10; frame++) await new Promise(requestAnimationFrame);
   });
   await page.evaluate(() => {

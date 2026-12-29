@@ -124,8 +124,10 @@ const nodeRun = (artifacts: readonly string[], nodes?: Record<string, unknown>) 
   ...(nodes === undefined ? {} : { nodes }),
 });
 
+const BUNDLES = ["anchor.js", "comment-card.js", "highlight-worker.js", "pr-page.js"];
+
 describe("the run page's bundles", () => {
-  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js and pr-page.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
+  test("SC9702 (SC9105): the build writes anchor.js, comment-card.js, highlight-worker.js and pr-page.js, and pr-page.js loads the card from /assets/comment-card.js, at paths git ignores", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     const out = tempDir("bundle");
     const built = spawnSync("bun", ["scripts/build-bundles.ts", out], {
@@ -133,18 +135,15 @@ describe("the run page's bundles", () => {
       encoding: "utf8",
     });
     expect([built.status, built.stderr]).toEqual([0, ""]);
-    expect(readdirSync(out).toSorted()).toEqual(["anchor.js", "comment-card.js", "pr-page.js"]);
+    expect(readdirSync(out).toSorted()).toEqual(BUNDLES);
     expect(statSync(join(out, "comment-card.js")).size).toBeLessThan(60 * 1024);
+    expect(statSync(join(out, "highlight-worker.js")).size).toBeLessThan(512 * 1024);
     expect(statSync(join(out, "pr-page.js")).size).toBeLessThan(2.5 * 1024 * 1024);
     const prPage = readFileSync(join(out, "pr-page.js"), "utf8");
     expect(prPage).toContain("/assets/comment-card.js");
     expect(prPage).not.toContain("Write a reply on GitHub");
-    expect(readdirSync(join(import.meta.dir, "generated")).toSorted()).toEqual([
-      "anchor.js",
-      "comment-card.js",
-      "pr-page.js",
-    ]);
-    for (const file of ["anchor.js", "comment-card.js", "pr-page.js"]) {
+    expect(readdirSync(join(import.meta.dir, "generated")).toSorted()).toEqual(BUNDLES);
+    for (const file of BUNDLES) {
       const ignored = spawnSync(
         "git",
         ["check-ignore", "-q", `packages/server/src/generated/${file}`],

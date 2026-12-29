@@ -31,6 +31,9 @@ export type CodePlace = Readonly<{
   line: number | null;
 }>;
 
+// A line on one side of the diff, as FileDiff names it.
+export type CodeLine = Readonly<{ side: "additions" | "deletions"; lineNumber: number }>;
+
 // The mark of one line thread under its line, as FileDiff's lineAnnotations take it.
 export type ThreadAnnotation = {
   side: "additions" | "deletions";
@@ -47,7 +50,8 @@ export type ThreadsView = {
   readonly head: string;
   // false with no checkout to diff: no line or file header to hang a mark on
   readonly hasDiff: boolean;
-  readonly openFile: (path: string) => void;
+  // opens a file and brings a line of it on screen, then calls SHOWN; the whole file for null
+  readonly showLine: (path: string, at: CodeLine | null, shown: () => void) => void;
   // asks the run's agent about a place; null when it went out, else why it did not
   readonly ask: (place: CodePlace, text: string) => Promise<string | null>;
   readonly showCode: () => void;
@@ -229,8 +233,9 @@ export const goToMark = (view: ThreadsView, id: string): void => {
   const path = view.paths.get(id);
   if (path === undefined || !view.hasDiff) return;
   view.showCode();
-  view.openFile(path);
-  requestAnimationFrame(() => {
+  const node = view.marks.get(id);
+  const line = annotateLines(view, path).find(({ metadata }) => metadata.node === node);
+  view.showLine(path, line ?? null, () => {
     const mark = view.marks.get(id);
     if (mark !== undefined) showCard(mark);
   });
