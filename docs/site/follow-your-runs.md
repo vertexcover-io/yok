@@ -39,7 +39,7 @@ On **Runs**:
 
 ### One run
 
-Press a run's name to open its page. The top shows its status, how long it took, and a link to each pull request. When it started is on **Overview**. A run that needs you also says what it waits for, with a button that goes there. On a small screen, the top shrinks to one line over the tabs as you scroll.
+Press a run's name to open its page. The top shows its status, how long it took, and a link to each pull request. When it started is on **Overview**. A run that needs you also says what it waits for, with a button that goes there unless that is its merge. On a small screen, the top shrinks to one line over the tabs as you scroll.
 
 The status is one of these:
 
@@ -47,6 +47,7 @@ The status is one of these:
 |---|---|
 | **Running** | the agent works, on the step named beside it |
 | **Blocked** | it waits for you: to approve a file, to answer a question, or to look at an agent that is stuck or hit an error |
+| **Waiting for merge** | its work is done, and its pull request waits for you: [merge it, or comment on it](./life-of-a-run.md#while-it-waits-for-the-merge) |
 | **Paused** | it waits out a usage limit, and goes on by itself |
 | **Failed**, **Cancelled** | it stopped, at the step named beside it |
 | **Pending review** | it is finished, and a pull request of it is still open |
