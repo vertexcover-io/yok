@@ -27,6 +27,7 @@ outputs:
   module: scripts/round.ts
 produces:
   - artifact: pr-round
+    internal: true
   - artifact: pr-draft
     optional: true
 protocols: []
