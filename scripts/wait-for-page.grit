@@ -1,0 +1,27 @@
+language js
+
+// bun:test's expect takes a value the test read from the page once, so it fails when the page is
+// slower than the test. expectPage and becomes (packages/server/src/test-browser.ts) look again.
+`expect($read)` where {
+  $read <: contains or {
+    `await $_.count()`,
+    `await $_.isVisible()`,
+    `await $_.isHidden()`,
+    `await $_.isDisabled()`,
+    `await $_.isEnabled()`,
+    `await $_.isEditable()`,
+    `await $_.isChecked()`,
+    `await $_.innerText()`,
+    `await $_.textContent()`,
+    `await $_.getAttribute($_)`,
+    `await $_.inputValue()`,
+    `await $_.allTextContents()`,
+    `await $_.allInnerTexts()`,
+    `await evaluate($_)`,
+    `await page.evaluate($_)`
+  },
+  register_diagnostic(
+    span = $read,
+    message = "This reads the page once, and fails when the page is slow. Use a check that waits: await expectPage(locator).toHaveCount(2), .toBeVisible(), .toHaveText(...). For a value those cannot see, such as a scroll position: await becomes(read, wanted)."
+  )
+}
