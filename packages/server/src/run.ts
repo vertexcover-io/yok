@@ -77,7 +77,13 @@ import { Hono } from "hono";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
 import { isAgentAlive, readStateOrNull, scheduleDelivery } from "./delivery.ts";
 import { checkGitHubConnected, type GitHubCalls } from "./identity.ts";
-import { forgetFinishedRun, listRunSummaries, ownerMatches } from "./overview.ts";
+import {
+  forgetFinishedRun,
+  listRunSummaries,
+  ownerMatches,
+  PULL_REQUEST_LINE,
+  readLastLine,
+} from "./overview.ts";
 import { deleteRun, holdsCheckout, pickProject, refuseBody } from "./projects.ts";
 import {
   type DoctorBody,
@@ -439,10 +445,6 @@ export const findRunOnPullRequest = async (
   return runs.findLast((_run, index) => takes[index]);
 };
 
-// What PATTERN captures on the prompt's last such line: the GitHub Action adds its lines at the end.
-const readLastLine = (prompt: string, pattern: RegExp): string | undefined =>
-  [...prompt.matchAll(pattern)].at(-1)?.[1];
-
 const PLAIN_PULL_REQUEST_LINK = /^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+$/i;
 
 // The link of the pull request a pr-fix start names, in its `pr` input or on the prompt's
@@ -454,7 +456,7 @@ const findNamedPullRequest = async (
   deps: GitDeps,
 ): Promise<string | undefined> => {
   const typed = typeof pr === "string" ? pr.trim() : "";
-  const named = typed || readLastLine(prompt, /^Pull request: (\S+)\s*$/gim);
+  const named = typed || readLastLine(prompt, PULL_REQUEST_LINE);
   if (named === undefined || PLAIN_PULL_REQUEST_LINK.test(named)) return named;
   const host = await deps.gitHost(cwd);
   const found = host.ok ? await host.value.view(named) : host;

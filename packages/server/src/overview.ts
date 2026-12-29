@@ -166,12 +166,19 @@ const linkTo = (url: string, name: string): readonly RunPullRequest[] => {
     : [{ repo: pullRequestRepo(url) ?? name, number: Number(number), url }];
 };
 
+// What PATTERN captures on the prompt's last such line: the GitHub Action adds its lines at the end.
+export const readLastLine = (prompt: string, pattern: RegExp): string | undefined =>
+  [...prompt.matchAll(pattern)].at(-1)?.[1];
+
+export const PULL_REQUEST_LINE = /^Pull request: (\S+)\s*$/gim;
+
 // The pull request a run was asked to work on, before a step names one: its pr input, or the line a
 // /yok comment adds to its prompt.
-const ASKED_LINE = /^Pull request: (https:\/\/\S+)$/m;
 const listAskedPullRequests = (inputs: WorkflowRun["inputs"]): readonly RunPullRequest[] => {
   const url =
-    typeof inputs.pr === "string" ? inputs.pr : ASKED_LINE.exec(promptOf(inputs) ?? "")?.[1];
+    typeof inputs.pr === "string"
+      ? inputs.pr
+      : readLastLine(promptOf(inputs) ?? "", PULL_REQUEST_LINE);
   return url === undefined || !isHttps(url) ? [] : linkTo(url, url);
 };
 

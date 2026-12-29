@@ -555,6 +555,19 @@ describe("summarizeRun pull requests", () => {
     }
   });
 
+  test("a prompt with two pull request lines is about the last one, and one whose last line is no https link names none", () => {
+    const numbersOf = (last: string) => {
+      const prompt = `/yok fix it\n\nPull request: https://github.com/acme/shop/pull/3\n\nPull request: ${last}`;
+      const files = { state: null, workflow: null, hasRunDir: false };
+      return summarizeRun(runRecord({ inputs: { prompt } }), files, null, {}).pullRequests.map(
+        (link) => link.number,
+      );
+    };
+
+    expect(numbersOf("https://github.com/acme/shop/pull/204")).toEqual([204]);
+    expect(numbersOf("http://github.com/acme/shop/pull/204")).toEqual([]);
+  });
+
   test("SC4: a web run's source is web, and an API run and one saved before sources have none", () => {
     const sources = ([{ source: "web" }, { source: "api" }, {}] as const).map(
       (started) =>
