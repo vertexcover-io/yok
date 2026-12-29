@@ -78,7 +78,7 @@ export type AgentMode = z.infer<typeof AgentModeSchema>;
 export const StageSchema = z.strictObject({
   name: SlugSchema,
   description: NonEmptyStringSchema,
-  // what the one-line summary at done must cover; without it, the orchestrate skill's rule applies
+  // what the summary at done must cover; without it, the orchestrate skill's rule applies
   summary: NonEmptyStringSchema.optional(),
   mode: AgentModeSchema,
   tags: UniqueSlugsSchema.optional(),

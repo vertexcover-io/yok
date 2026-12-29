@@ -7,7 +7,7 @@ When an agent says "I'm finished", that is a claim. In a run, a step is done onl
 | | For | Example |
 |---|---|---|
 | **Output** | a small value that later steps need | the branch name, or a verdict such as `APPROVED` |
-| **Summary** | one sentence for people | "Chose two buttons for the header." Your team chat shows it when the step ends. |
+| **Summary** | a headline and a few labelled facts, for people | "Chose two buttons for the header." Your team chat shows it when the step ends. |
 | **Artifact** | a document, for a person or a later step | `design.md`, `plan.md`, `proof-report.html` |
 
 Artifacts live in `.yok/RUN_NAME/artifacts/`, and you read them on the run's page, under **Artifacts**.
