@@ -1225,30 +1225,41 @@ describe("a pr-fix start on a pull request another run may have", () => {
     },
   );
 
-  test("a person whose GitHub is not connected gives a waiting run work from the web and reads no note about it, since the run pushes with its own login", async () => {
-    const world = startWorld();
-    world.states.set(PR_URL, "open");
-    const github = { id: 1, login: "olga" };
-    const userId = await seedUser(world.storage, { name: "Olga", github });
-    const user = await world.storage.users.find(userId);
-    if (user === undefined) throw new Error("no user");
-    const run = await waitingRun(
-      world,
-      [PR_URL],
-      { source: "web", user: userId },
-      "",
-      LOOP_WORKFLOW,
-    );
+  // Olga, whose GitHub is not connected, gives work from the web to a waiting run of STARTER's.
+  test.each<[string, "olga" | "maya", WorkflowRun["source"], boolean]>([
+    ["their own web run, which reads and pushes with their login", "olga", "web", true],
+    ["their own Slack run, which does too", "olga", "slack", true],
+    ["their own run with the server's login", "olga", "api", false],
+    ["someone else's web run", "maya", "web", false],
+  ])(
+    "a person whose GitHub is not connected gives work to %s: the reply says so only when the run needs their login",
+    async (_name, starter, source, isTold) => {
+      const world = startWorld();
+      world.states.set(PR_URL, "open");
+      world.access.answer = () => ({ ok: true, value: true });
+      const olga = await seedUser(world.storage, {
+        name: "Olga",
+        github: { id: 1, login: "olga" },
+      });
+      const maya = await seedUser(world.storage, {
+        name: "Maya",
+        github: { id: 2, login: "maya" },
+      });
+      const user = await world.storage.users.find(olga);
+      if (user === undefined) throw new Error("no user");
+      const owner = starter === "olga" ? olga : maya;
+      const run = await waitingRun(world, [PR_URL], { source, user: owner }, "", LOOP_WORKFLOW);
 
-    const body = { project: run.name, workflow: "pr-fix", inputs: { prompt: PROMPT } };
-    const caller = { userId, user, via: "cookie" } as const;
-    const res = await request(world.deps(), "POST", "/api/runs", body, caller);
+      const body = { project: run.name, workflow: "pr-fix", inputs: { prompt: PROMPT } };
+      const caller = { userId: olga, user, via: "cookie" } as const;
+      const res = await request(world.deps(), "POST", "/api/runs", body, caller);
 
-    expect(res.status).toBe(200);
-    const reply = await res.json();
-    expect(reply).toMatchObject({ existing: true, run: { id: run.id } });
-    expect(reply).not.toHaveProperty("note");
-  });
+      expect(res.status).toBe(200);
+      const reply = (await res.json()) as { existing?: boolean; run: WorkflowRun; note?: string };
+      expect(reply).toMatchObject({ existing: true, run: { id: run.id } });
+      expect(reply.note?.includes("GitHub is not connected for Olga") ?? false).toBe(isTold);
+    },
+  );
 
   test("SC9041: a request that lands while the server opens the woken run's session goes to that run", async () => {
     const world = startWorld();

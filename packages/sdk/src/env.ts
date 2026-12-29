@@ -6,7 +6,7 @@ import type { EnvLayer } from "./config.ts";
 import type { Result } from "./contracts.ts";
 import { readIfExists, readText } from "./files.ts";
 import { prependPath, processEnv } from "./process.ts";
-import { yokHome } from "./registry.ts";
+import { type WorkflowRun, yokHome } from "./registry.ts";
 import type { IStorage } from "./repositories.ts";
 import { type CheckoutConfig, findConfigRoot, findRoot } from "./runs.ts";
 import { ownerEnv } from "./users.ts";
@@ -89,6 +89,10 @@ export const loadEnv = async (
   return { ok: true, value: { ...projectEnv, ...config.value, ...own.value } };
 };
 
+// Whether a run works with its starter's GitHub login, not the server's own.
+export const usesStarterLogin = ({ source, user }: Pick<WorkflowRun, "source" | "user">): boolean =>
+  source === "slack" || (source === "web" && user !== undefined);
+
 // A Slack run, or a web run with a yok user, gets its starter's GitHub env, read afresh so a token
 // connected mid-run is used. A Slack run no yok user started gets none. Any other run, a web run on
 // a local server included, keeps the server's own login.
@@ -99,8 +103,7 @@ export const loadRunGitHubEnv = async (
   home: string,
 ): Promise<Readonly<Record<string, string>>> => {
   const run = await storage.runs.findRun(runId);
-  const isOwned = run?.source === "slack" || (run?.source === "web" && run.user !== undefined);
-  if (run === undefined || !isOwned) return env;
+  if (run === undefined || !usesStarterLogin(run)) return env;
   const owner = run.user === undefined ? undefined : await storage.users.find(run.user);
   return ownerEnv(env, home, owner);
 };

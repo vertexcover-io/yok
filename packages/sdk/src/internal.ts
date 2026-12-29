@@ -34,6 +34,7 @@ export {
   readHomeFile,
   readServerDomain,
   readViewerOrigin,
+  usesStarterLogin,
 } from "./env.ts";
 export {
   AgentStatusSchema,

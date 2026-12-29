@@ -283,6 +283,9 @@ test("a question to a run that waits for its merge stands still while its agent 
 test("Home stays to say that another run took the work, in the command line's words, or why a new run cannot push, and else opens the run", () => {
   const note = "GitHub is not connected for Asha";
   expect(`${describeStart({ existing: true })}: /runs/r-1`).toBe(existingRunLine("/runs/r-1"));
+  expect(describeStart({ existing: true, note })).toBe(
+    `${describeStart({ existing: true })}. ${note}`,
+  );
   expect(describeStart({ note })).toBe(`Run started. ${note}`);
   expect(describeStart({})).toBeNull();
 });

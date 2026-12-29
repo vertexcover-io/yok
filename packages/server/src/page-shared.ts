@@ -784,8 +784,9 @@ export const describeStart = ({
   existing,
   note,
 }: Readonly<{ existing?: boolean; note?: string }>): string | null => {
-  if (existing === true) return "A yok run already has this pull request and will take this next";
-  return note === undefined ? null : `Run started. ${note}`;
+  const taken = "A yok run already has this pull request and will take this next";
+  if (note === undefined) return existing === true ? taken : null;
+  return `${existing === true ? taken : "Run started"}. ${note}`;
 };
 
 const waitsForMerge = ({ blocker }: Pick<RunSummary, "blocker">): boolean =>

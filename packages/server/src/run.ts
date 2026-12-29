@@ -69,6 +69,7 @@ import {
   resolvePolicies,
   resolveTiers,
   selfArgv,
+  usesStarterLogin,
   workflowSessions,
   writeShim,
 } from "@yok/sdk/internal";
@@ -629,9 +630,12 @@ const startRun = async (
     ...(user === undefined ? {} : { user }),
   });
   if (!launched.ok) return refusalResponse(c, launched.error);
-  // The note is about a new run's push; a run that took the work pushes with its own login.
-  if (launched.value.existing) return c.json(launched.value, 200);
-  return c.json({ ...launched.value, ...(note === null ? {} : { note }) }, 201);
+  const { run, existing } = launched.value;
+  const reply = { ...launched.value, ...(note === null ? {} : { note }) };
+  if (!existing) return c.json(reply, 201);
+  // The note is about the caller's login, which a run that took the work may not use.
+  const usesCallerLogin = run.user === user && usesStarterLogin(run);
+  return c.json(usesCallerLogin ? reply : launched.value, 200);
 };
 
 // The doctor on request: the checkout's checks, plus the workflow's when one is named. The
