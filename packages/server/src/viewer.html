@@ -192,18 +192,33 @@ html { scroll-padding-top: var(--bar-h); }
 .term-host { flex: 1; min-height: 0; padding: 14px 16px 16px; box-sizing: content-box; background: #1b1b1b; }
 
 /* artifacts: the files on the left, the open one on the right */
-.artifacts-pane { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 20px; align-items: start; }
+.artifacts-pane { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+/* hidden, the files are a strip with the button that brings them back */
+.artifacts-pane.files-hidden { grid-template-columns: 44px minmax(0, 1fr); gap: 14px; }
+.files-head { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--line); }
+#filesBtn { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--muted); font-size: 19px; line-height: 1; }
+#filesBtn:hover { background: var(--panel); color: var(--fg); }
+#filesBtn::before { content: "«"; }
+.files-hidden #filesBtn::before { content: "»"; }
+.files-hidden #fileList { display: none; }
+.files-hidden .files-head { padding: 5px; border-bottom: 0; }
+.files-hidden .files-head h2 { display: none; }
 .files { display: flex; flex-direction: column; max-height: var(--pane-h); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
-.files h2 { padding: 12px 14px; border-bottom: 1px solid var(--line); font-family: var(--ui); font-size: 16px; font-weight: 500; line-height: 1.45; }
+.files h2 { font-family: var(--ui); font-size: 16px; font-weight: 500; line-height: 1.45; }
 .file-list { list-style: none; margin: 0; padding: 0; }
 #fileList { flex: 0 1 auto; min-height: 0; overflow: auto; padding-bottom: 10px; }
-.outline { flex: 1 1 auto; min-height: 0; overflow: auto; border-top: 1px solid var(--line); padding-bottom: 10px; }
+/* the open file's sections, under its row in the list */
+.outline { margin: 4px 14px 12px 16px; padding: 3px 0 3px 12px; border-left: 2px solid var(--accent); list-style: none; counter-reset: section; }
+/* a press on the open file's row folds them */
+.file-btn[aria-expanded]::after { content: "▸"; flex: none; color: var(--muted); }
+.file-btn[aria-expanded="true"]::after { content: "▾"; }
+.outline li { counter-increment: section; }
+.outline-btn { width: 100%; display: grid; grid-template-columns: 24px minmax(0, 1fr); padding: 5px 0; border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1.35; text-align: left; overflow-wrap: anywhere; }
+.outline-btn::before { content: counter(section); color: var(--faint); font-family: var(--mono); font-size: 13px; line-height: 22px; }
+.outline-btn:hover, .outline-btn[aria-current="true"] { color: var(--fg); }
+.outline-btn[aria-current="true"] { font-weight: 500; }
+.outline-btn[aria-current="true"]::before { color: var(--accent); }
 #docRoot :is(h1, h2, h3, h4, h5, h6) { text-wrap: wrap; }
-.outline-list { list-style: none; margin: 0; padding: 0; }
-.outline-btn { width: 100%; padding: 4px 14px; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--muted); font-size: 14px; line-height: 1.35; text-align: left; }
-.outline-btn.d3 { padding-left: 26px; }
-.outline-btn:hover { color: var(--fg); }
-.outline-btn[aria-current="true"] { border-left-color: var(--fg); color: var(--fg); }
 .stage, .folder, .side-label { padding: 9px 14px 2px; font-size: 14px; color: var(--muted); }
 .folder { font-family: var(--mono); font-size: 13px; }
 .file-btn { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--muted); font-family: var(--mono); font-size: 13px; text-align: left; }
@@ -212,8 +227,13 @@ html { scroll-padding-top: var(--bar-h); }
 .file-btn .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #fileList .name { display: flex; flex-direction: column; }
 .file-btn :is(b, code) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-btn b { color: var(--fg); font-family: var(--ui); font-size: 15px; font-weight: 500; }
-.file-btn code { font-family: var(--mono); font-size: 12px; }
+.file-btn b { color: var(--fg); font-family: var(--ui); font-size: 16px; font-weight: 500; }
+.file-btn code { font-family: var(--mono); font-size: 13px; }
+/* shown once a file takes a moment to come */
+.opening { display: flex; align-items: center; gap: 12px; margin: 0; padding: 28px 24px; color: var(--muted); }
+.opening::before { content: ""; flex: none; width: 16px; height: 16px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+/* a page stays in sight: its words come before its last picture or script has loaded */
+.is-opening :is(img, video) { height: 0 !important; visibility: hidden; }
 /* how many comments on the file still wait for an answer */
 .open-mark { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-family: var(--ui); font-size: 13px; }
 .open-mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -222,14 +242,18 @@ html { scroll-padding-top: var(--bar-h); }
 .list-fold::before { content: "▸"; color: var(--faint); }
 .list-fold[aria-expanded="true"]::before { content: "▾"; }
 .list-fold span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.internal { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--line); }
-.internal > .list-fold { min-height: 40px; font-size: 15px; }
-.internal .file-btn { padding-block: 5px; }
-.internal .file-btn b { color: inherit; font-size: 14px; font-weight: 400; }
-.fold-files { margin-left: 12px; }
-.file-btn[aria-expanded]::after { content: "▸"; color: var(--faint); }
-.file-btn[aria-expanded="true"]::after { content: "▾"; }
-.file-btn[aria-expanded="false"]:not(:hover, :focus-visible)::after { content: none; }
+/* the files a run made for itself: a quiet tree of one-line rows, each step's under its name */
+.internal { margin-top: 8px; border-top: 1px solid var(--line); }
+.internal > .list-fold { min-height: 42px; font-size: 15px; }
+.internal .file-btn { min-height: 28px; padding: 3px 14px 3px 12px; }
+.internal .file-btn code { font-size: 13px; }
+.internal .stage { padding: 10px 14px 3px 20px; color: var(--fg); font-size: 14px; font-weight: 500; }
+.internal .stage + .file-list, .internal .fold-files .fold-files { margin-left: 21px; border-left: 1px solid var(--line); }
+.internal .fold-files .list-fold { min-height: 28px; padding: 3px 14px 3px 12px; }
+/* files that belong to no step stand where the steps' names do */
+.internal > .fold-files > li > :is(.file-btn, .list-fold) { padding-left: 18px; }
+.list-fold::before { flex: none; width: 10px; color: var(--muted); font-size: 15px; line-height: 1; }
+.fold-files .fold-files { margin-left: 21px; }
 .count { font-family: var(--ui); font-size: 14px; font-weight: 400; color: var(--muted); }
 .divider { border-top: 1px solid var(--line); margin: 10px 14px 4px; }
 .side-empty { padding: 10px 14px; color: var(--muted); }
@@ -252,7 +276,7 @@ html { scroll-padding-top: var(--bar-h); }
 .doc a { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
 .doc :not(pre) > code { padding: 0; background: none; font-size: 14px; }
 .doc pre { border-radius: 2px; }
-.doc.flash > [data-lines].changed { animation: changed 2.2s ease-out; }
+.doc.flash > [data-lines].changed, .doc .gone-to { animation: changed 2.2s ease-out; }
 @keyframes changed { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
 .code-view { margin: 0; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.6; counter-reset: ln; padding: 14px 0; }
 .code-view span { display: block; white-space: pre; padding-right: 16px; }
@@ -694,7 +718,9 @@ button.folder:hover { color: var(--fg); }
 
 /* The fixed columns leave the document too little room here, so its files move above it. */
 @media (max-width: 1100px) {
-  .artifacts-pane { grid-template-columns: minmax(0, 1fr); }
+  .artifacts-pane, .artifacts-pane.files-hidden { grid-template-columns: minmax(0, 1fr); }
+  .files-hidden .files-head { padding: 8px 8px 8px 14px; }
+  .files-hidden .files-head h2 { display: block; }
   .files { max-height: 440px; }
 }
 /* No room for a panel beside the tab: everything stacks, and the page is what scrolls. */
@@ -775,6 +801,7 @@ button.folder:hover { color: var(--fg); }
 /* the files stand above the document here, and share the height with it */
 @media (min-width: 861px) and (max-width: 1100px) and (min-height: 600px) {
   .artifacts-pane { grid-template-rows: minmax(0, 1fr) minmax(0, 3fr); }
+  .artifacts-pane.files-hidden { grid-template-rows: auto minmax(0, 1fr); }
   .run-bar .tabs { gap: 0 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -837,7 +864,7 @@ button.folder:hover { color: var(--fg); }
           <div class="now-box result-box" id="resultBox"></div>
         </section>
         <section id="changesPart" hidden>
-          <h2 id="changesTitle">Changes</h2>
+          <h2 id="changesTitle">Changed so far</h2>
           <div class="repo-rows" id="repoRows"></div>
         </section>
         <div class="prompt-box" id="promptBox" hidden>
@@ -867,12 +894,9 @@ button.folder:hover { color: var(--fg); }
 
       <div class="artifacts-pane" id="artifactsPane" hidden>
         <nav class="files" aria-label="Files of this run">
-          <h2>Files</h2>
+          <div class="files-head"><h2>Files</h2><button type="button" id="filesBtn" aria-controls="fileList"></button></div>
           <ul class="file-list" id="fileList"></ul>
-          <section class="outline" id="outline" aria-label="On this page" hidden>
-            <div class="side-label">On this page</div>
-            <ul class="outline-list" id="outlineList"></ul>
-          </section>
+          <ol class="outline" id="outline" aria-label="Table of contents" hidden></ol>
         </nav>
         <section class="doc-pane" id="docPane" aria-label="File">
           <div class="doc-head" id="docHead" hidden>
@@ -1010,6 +1034,7 @@ let pickedAsk = null;
 
 const base = (path) => path.split("/").pop();
 const rel = (path) => path.replace(/^artifacts\//, "");
+// Words can be picked in these two; a comment on any other file is on the whole of it.
 const canComment = (type) => type === "md" || type === "html";
 const currentFile = () => files.find((f) => f.path === current);
 // a comment on a pull request has its address for a file
@@ -1047,19 +1072,19 @@ function fileButton(file) {
   const btn = el("button", "file-btn");
   btn.type = "button";
   btn.setAttribute("aria-current", String(file.path === current));
-  if (!canComment(file.type)) btn.classList.add("view-only");
   const name = el("span", "name");
   const title = titleOf(file);
-  name.append(el("b", "", title), ...(title === base(file.path) ? [] : [el("code", "", base(file.path))]));
+  if (file.internal) name.append(el("code", "", base(file.path)));
+  else name.append(el("b", "", title), ...(title === base(file.path) ? [] : [el("code", "", base(file.path))]));
   btn.append(name, ...openMark([file.path]));
   const count = forFile(file.path).length;
-  btn.title = count === 0 ? rel(file.path) : `${rel(file.path)}, ${plural(count, "comment")}`;
+  const said = file.internal && title !== base(file.path) ? `${title}: ${rel(file.path)}` : rel(file.path);
+  btn.title = count === 0 ? said : `${said}, ${plural(count, "comment")}`;
   btn.addEventListener("click", () => {
     if (file.path !== current) return step(() => select(file.path));
-    if (outlineHeadings.length === 0) return select(file.path);
+    if (!hasOutline()) return select(file.path);
     isOutlineOpen = !isOutlineOpen;
-    syncOutline();
-    markOutline();
+    placeOutline();
   });
   li.append(btn);
   return li;
@@ -1128,8 +1153,8 @@ function renderFiles() {
     fold.classList.add("internal");
     list.append(fold);
   }
+  placeOutline();
   list.scrollTop = scroll;
-  syncOutline();
 }
 
 // The list alone scrolls, not the page around it.
@@ -1150,7 +1175,6 @@ function unfoldFile(path) {
 
 function describeFile(file) {
   if (file.autoApproved) return ["done", "Auto-approved"];
-  if (!canComment(file.type)) return ["none", "View only"];
   if (file.awaitingApproval) return ["needs", "Waiting for your approval"];
   if (file.draft) return ["starting", "Draft · the agent is writing it"];
   return ["done", "Final"];
@@ -1163,7 +1187,7 @@ function renderHead() {
   $("#docPath").textContent = file.path;
   replaceIfChanged($("#docBadge"), [statusMark(...describeFile(file))]);
   const ok = canComment(file.type);
-  $("#globalBtn").hidden = !ok;
+  $("#globalBtn").hidden = false;
   $("#docPane").classList.toggle("can-comment", ok);
   $("#approveBtn").hidden = askRefusal !== null || !file.awaitingApproval;
 }
@@ -1256,6 +1280,12 @@ function goToSection(name) {
   const pane = $("#docPane");
   const top = Math.max(pane.getBoundingClientRect().top, $("#docHead").getBoundingClientRect().bottom);
   pane.scrollTop += target.getBoundingClientRect().top - top - 8;
+  // near the end of a file nothing may move, so the heading shows itself
+  target.classList.remove("gone-to");
+  void target.offsetWidth;
+  target.classList.add("gone-to");
+  askedSection = { heading: target, top: target.getBoundingClientRect().top };
+  markOutline();
 }
 
 function sectionLink(path, name) {
@@ -1423,6 +1453,28 @@ function addCodeTools(article) {
   }
 }
 
+// A file that opens faster than this shows no loader, which would only flicker.
+const OPENING_MS = 150;
+const openingLine = (path) => {
+  const line = el("p", "opening", `Opening ${base(path)}…`);
+  line.setAttribute("role", "status");
+  return line;
+};
+
+// Holds the loader over MEDIA, a page, a picture or a video in HOLDER, until its READY event.
+function awaitOpening(holder, media, path, ready) {
+  const wait = setTimeout(() => {
+    holder.classList.add("is-opening");
+    media.before(openingLine(path));
+  }, OPENING_MS);
+  const settle = () => {
+    clearTimeout(wait);
+    holder.classList.remove("is-opening");
+    holder.querySelector(".opening")?.remove();
+  };
+  for (const event of [ready, "error"]) media.addEventListener(event, settle);
+}
+
 function docView(reply) {
   if (reply.type === "md") {
     const article = el("article", "doc");
@@ -1450,6 +1502,7 @@ function docView(reply) {
     iframe.style.cssText = "width:100%;height:70vh;border:0;background:#fff";
     iframe.addEventListener("load", () => iframeLoaded(iframe));
     frame.append(chrome, iframe);
+    awaitOpening(frame, iframe, reply.path, "load");
     return frame;
   }
   if (reply.type === "image") {
@@ -1458,6 +1511,7 @@ function docView(reply) {
     img.src = reply.raw;
     img.alt = base(reply.path);
     box.append(img);
+    awaitOpening(box, img, reply.path, "load");
     return box;
   }
   if (reply.type === "video") {
@@ -1467,6 +1521,7 @@ function docView(reply) {
     video.controls = true;
     video.preload = "metadata";
     box.append(video);
+    awaitOpening(box, video, reply.path, "loadedmetadata");
     return box;
   }
   if (reply.type === "text") {
@@ -1479,50 +1534,81 @@ function docView(reply) {
 
 /* ---------- outline ---------- */
 
-let outlineHeadings = [];
-let outlineFrame = 0;
-// the open file's row unfolds and folds its outline
-let isOutlineOpen = false;
+// with fewer, the file is at hand as a whole
+const OUTLINE_FROM = 3;
 
 function outlineItem(heading) {
   const li = el("li");
-  const btn = el("button", `outline-btn d${heading.tagName[1]}`, heading.textContent);
+  const btn = el("button", "outline-btn");
   btn.type = "button";
-  btn.addEventListener("click", () => goToSection(heading.dataset.anchor));
+  btn.append(el("span", "", heading.textContent));
+  btn.addEventListener("click", () => step(() => goToSection(heading.dataset.anchor)));
   li.append(btn);
   return li;
 }
 
-function syncOutline() {
-  const hasOutline = outlineHeadings.length > 0;
-  $("#outline").hidden = !(isOutlineOpen && hasOutline);
+// The sections under the file's title. What stands over the title is no part of the document's words.
+function listSections(view) {
+  const headings = [...view.querySelectorAll("h1, h2, h3")];
+  const title = headings.findIndex((h) => h.tagName === "H1");
+  const inside = headings.slice(title + 1);
+  const sections = inside.filter((h) => h.tagName !== "H3");
+  return sections.length >= OUTLINE_FROM ? sections : inside;
+}
+
+const outline = $("#outline");
+let outlineSections = [];
+let isOutlineOpen = true;
+const hasOutline = () => outlineSections.length >= OUTLINE_FROM;
+let outlineFrame = 0;
+// the section gone to last, and where it stood then: it stays marked until the reader scrolls on
+let askedSection = null;
+
+// The list is drawn anew with every comment, so the outline is put back under the open file's row.
+function placeOutline() {
   const row = $("#fileList .file-btn[aria-current='true']");
-  if (hasOutline) row?.setAttribute("aria-expanded", String(isOutlineOpen));
+  (row?.parentElement ?? $(".files")).append(outline);
+  outline.hidden = row === null || !hasOutline() || !isOutlineOpen;
+  if (hasOutline()) row?.setAttribute("aria-expanded", String(isOutlineOpen));
   else row?.removeAttribute("aria-expanded");
 }
 
 function renderOutline(view) {
-  outlineHeadings = view?.id === "docRoot" ? [...view.querySelectorAll("h1, h2, h3")] : [];
-  $("#outlineList").replaceChildren(...outlineHeadings.map(outlineItem));
-  syncOutline();
+  outlineSections = view?.id === "docRoot" ? listSections(view) : [];
+  outline.replaceChildren(...outlineSections.map(outlineItem));
+  placeOutline();
   markOutline();
 }
 
+// Marks the section being read: the last one whose heading has reached the top of the pane.
 function markOutline() {
   const top = Math.max($("#docPane").getBoundingClientRect().top, $("#docHead").getBoundingClientRect().bottom);
-  const line = top + 24;
-  const at = Math.max(outlineHeadings.filter((h) => h.getBoundingClientRect().top <= line).length - 1, 0);
-  $("#outlineList").querySelectorAll("button").forEach((btn, i) => {
-    const now = i === at;
-    if (now && btn.getAttribute("aria-current") !== "true") btn.scrollIntoView({ block: "nearest" });
-    btn.setAttribute("aria-current", String(now));
-  });
+  if (askedSection !== null && Math.abs(askedSection.heading.getBoundingClientRect().top - askedSection.top) > 2) askedSection = null;
+  const asked = outlineSections.indexOf(askedSection?.heading);
+  // over the first heading, the reader is on their way to it
+  const at = asked !== -1 ? asked : Math.max(outlineSections.findLastIndex((h) => h.getBoundingClientRect().top <= top + 24), 0);
+  for (const [i, btn] of outline.querySelectorAll("button").entries()) btn.setAttribute("aria-current", String(i === at));
+}
+for (const scroller of [$("#docPane"), window]) {
+  scroller.addEventListener("scroll", () => {
+    cancelAnimationFrame(outlineFrame);
+    outlineFrame = requestAnimationFrame(markOutline);
+  }, { passive: true });
 }
 
-$("#docPane").addEventListener("scroll", () => {
-  cancelAnimationFrame(outlineFrame);
-  outlineFrame = requestAnimationFrame(markOutline);
-}, { passive: true });
+const FILES_KEY = "yok-viewer:files";
+function showFiles(isShown) {
+  $("#artifactsPane").classList.toggle("files-hidden", !isShown);
+  $("#filesBtn").setAttribute("aria-expanded", String(isShown));
+  $("#filesBtn").setAttribute("aria-label", isShown ? "Hide files" : "Show files");
+  $("#filesBtn").title = isShown ? "Hide files" : "Show files";
+}
+$("#filesBtn").addEventListener("click", () => {
+  const isShown = $("#artifactsPane").classList.contains("files-hidden");
+  localStorage.setItem(FILES_KEY, isShown ? "shown" : "hidden");
+  showFiles(isShown);
+});
+showFiles(localStorage.getItem(FILES_KEY) !== "hidden");
 
 const docRoot = () => {
   const article = $("#docRoot");
@@ -1541,14 +1627,25 @@ function flashChanged(root, before) {
 }
 
 async function showFile(path, { keepScroll }) {
-  const res = await fetchSignedIn(`/runs/${runId}/file?path=${encodeURIComponent(path)}`);
+  const wait = keepScroll ? undefined : setTimeout(() => {
+    if (current !== path) return;
+    $("#docHost").replaceChildren(openingLine(path));
+    renderOutline(null);
+  }, OPENING_MS);
+  const read = async () => {
+    const res = await fetchSignedIn(`/runs/${runId}/file?path=${encodeURIComponent(path)}`);
+    return res.ok ? res.json() : "refused";
+  };
+  const reply = await read().catch(() => "lost");
+  clearTimeout(wait);
   if (current !== path) return;
-  if (!res.ok) {
+  if (reply === "lost" && keepScroll) return;
+  if (typeof reply === "string") {
     $("#docHost").replaceChildren(el("p", "empty", "This file could not be read."));
     renderOutline(null);
     return;
   }
-  currentReply = await res.json();
+  currentReply = reply;
   const pane = $("#docPane");
   const top = pane.scrollTop;
   const before = blockKeys;
@@ -1740,8 +1837,9 @@ function focusComment(id, target) {
 
 async function goToHostThread(team, id) {
   if (team.threads.find((thread) => thread.id === id).outdated) return;
+  const turn = turns;
   await openPullRequest();
-  await prModule?.showThread(team.repo, id);
+  await prModule?.showThread(team.repo, id, () => turn === turns);
 }
 
 // Brings a comment just sent to the front of the panel, on the side it went to.
@@ -1781,9 +1879,11 @@ async function goToPlace(c) {
   if (isOnRun(c)) return showView("overview");
   if (isOnRepo(c)) {
     const repo = c.anchor?.repo ?? null;
+    const turn = turns;
+    const isCurrent = () => turn === turns;
     await openPullRequest(repo);
-    if (isOnCode(c)) await prModule?.showThread(repo, c.id);
-    else if (repo !== null) await prModule?.showRepo(repo);
+    if (isOnCode(c)) await prModule?.showThread(repo, c.id, isCurrent);
+    else if (repo !== null) await prModule?.openRepo(repo, isCurrent);
     return;
   }
   if (!files.some((f) => f.path === c.file)) return toast(`${base(c.file)} is not one of this run's files`);
@@ -2405,7 +2505,7 @@ function hasSelectedWords() {
 function onCommentKey(e) {
   if (e.key.toLowerCase() !== "c" || e.metaKey || e.ctrlKey || e.altKey) return;
   const file = currentFile();
-  if ($(".app").dataset.view !== "artifacts" || !file || !canComment(file.type)) return;
+  if ($(".app").dataset.view !== "artifacts" || !file) return;
   if (cards?.isComposerOpen() || isInTextField(e.target.ownerDocument)) return;
   // or the letter lands in the box that takes the focus
   e.preventDefault();
@@ -3017,7 +3117,7 @@ async function openCode() {
   const place = asked;
   await openPullRequest(place.repo);
   if (asked !== place) return;
-  await prModule?.showCodePlace(place, arriving === null);
+  await prModule?.showCodePlace(place, { toFile: arriving === null, isCurrent: () => asked === place });
   if (asked === place) settle();
 }
 
@@ -3056,11 +3156,7 @@ function showView(name) {
   $("#terminalPane").hidden = name !== "terminal";
   $("#sessionsPane").hidden = name !== "sessions";
   $("#prPane").hidden = name !== "pr";
-  // A file opened while the pane was hidden measured every heading at the top.
-  if (name === "artifacts") {
-    markOutline();
-    void drawMermaid($("#docHost"));
-  }
+  if (name === "artifacts") void drawMermaid($("#docHost"));
   // a hidden prompt has no height to measure
   if (name === "overview") syncPromptButton();
   // one who comes back to it goes where they had scrolled
@@ -3396,14 +3492,10 @@ let readingPulls = false;
 async function readPullStates() {
   if (run === null || readingPulls || run.pullRequests.every(({ url }) => isSettled(url))) return;
   readingPulls = true;
-  const read = async (path) => {
-    const res = await fetchSignedIn(`/runs/${runId}/pull-requests${path}`);
-    return res.ok ? res.json() : null;
-  };
-  const tryRead = (path) => read(path).catch(() => null);
-  const { pullRequests = [] } = (await tryRead("")) ?? {};
+  const read = (path) => fetchSignedIn(`/runs/${runId}/pull-requests${path}`).then((res) => (res.ok ? res.json() : null)).catch(() => null);
+  const { pullRequests = [] } = (await read("")) ?? {};
   await Promise.all(pullRequests.filter(({ url }) => !isSettled(url)).map(async ({ repo, url }) => {
-    const status = await tryRead(`/${encodeURIComponent(repo)}/status`);
+    const status = await read(`/${encodeURIComponent(repo)}/status`);
     if (status !== null) pullStates.set(url, status);
   }));
   readingPulls = false;
@@ -3607,8 +3699,9 @@ $("#repoRows").addEventListener("click", (event) => {
   const { repo } = event.target.closest("[data-repo]")?.dataset ?? {};
   if (repo === undefined || event.target.closest("a") !== null) return;
   step(async () => {
+    const turn = turns;
     await openPullRequest(repo);
-    await prModule?.showCodePlace({ repo, tab: "code", path: null }, false);
+    await prModule?.showCodePlace({ repo, tab: "code", path: null }, { toFile: false, isCurrent: () => turn === turns });
   });
 });
 
@@ -3810,7 +3903,8 @@ function applySessions(body) {
     input: call?.toolInput ?? entry.details?.input,
     status: call?.status ?? "pending",
     // the store sends null for a call whose result has not arrived
-    result: call?.result == null ? undefined : clip(textOf(call.result)),
+    // the server cut it already
+    result: call?.result == null ? undefined : textOf(call.result),
     images: imagesIn(call?.result),
     ms: call?.resultAt && entry.timestamp ? Date.parse(call.resultAt) - Date.parse(entry.timestamp) : undefined,
     // the person's answers by question, as the session reader kept them apart from the result
@@ -3887,11 +3981,7 @@ function applySessions(body) {
   // A session's detail → its main log plus one log per subagent, each ready to render.
   const logsOf = (summary, detail, index) => {
     const calls = new Map(detail.toolCalls.map((c) => [c.entryId, c]));
-    const group = (rows) => {
-      const by = new Map();
-      for (const r of rows) by.set(r.agentId, [...(by.get(r.agentId) ?? []), r]);
-      return by;
-    };
+    const group = (rows) => Map.groupBy(rows, (row) => row.agentId);
     const byAgent = group(detail.entries);
     const responsesOf = group(detail.responses);
     const mainEntries = byAgent.get("main") ?? [];
@@ -4501,13 +4591,11 @@ function applySessions(body) {
     }
   };
 
-  // A session's log with each message's rendered markdown on its entry, or null when either request
-  // fails. The HTML comes from the viewer's own route, so the API's log route stays JSON data only.
+  // A session's log with each message's rendered markdown on its entry, or null when the request fails.
   const fetchLog = async (id) => {
-    const at = `${encodeURIComponent(runId)}/sessions/${encodeURIComponent(id)}`;
-    const [detail, rendered] = await Promise.all([fetchJson(`/api/runs/${at}`), fetchJson(`/runs/${at}/html`)]);
-    if (detail === null || rendered === null) return null;
-    return { ...detail, entries: detail.entries.map((e) => ({ ...e, html: rendered.html[e.id] })) };
+    const detail = await fetchJson(`/runs/${encodeURIComponent(runId)}/sessions/${encodeURIComponent(id)}/log`);
+    if (detail === null) return null;
+    return { ...detail, entries: detail.entries.map((e) => ({ ...e, html: detail.html[e.id] })) };
   };
 
   // Fetches the log of every session whose summary differs from the one its held log was fetched
@@ -4675,7 +4763,7 @@ function openPullRequest(repo = null) {
       pullRequestTab = null;
       $("#prPane").replaceChildren(el("p", "empty", "Could not load the code. Open the tab again to retry."));
     });
-  return pullRequestTab.then(() => prModule?.newestLoad());
+  return pullRequestTab;
 }
 
 const OPEN_TAB = {

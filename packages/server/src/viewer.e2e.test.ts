@@ -6,7 +6,7 @@ import { summarize } from "@yok/core";
 import type { IStorage, NodeRun, State, WorkflowRun } from "@yok/sdk";
 import { execWithTimeout, noopLogger } from "@yok/sdk";
 import { memorySessionStore, memoryStorage, openStorage, withStorage } from "@yok/sdk/internal";
-import type { Locator } from "playwright";
+import type { Locator, Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
 import { claudeOver, EMPTY_BOX, fakeHost, seedRun, seedState, seedUser } from "./fake-host.ts";
 import { sessionSecret, signValue } from "./identity.ts";
@@ -1197,23 +1197,160 @@ describe("viewer in a browser", () => {
     });
   }, 30000);
 
-  const openOutline = () => page.click("#fileList .file-btn[aria-current='true']");
-
-  test("the outline lists the file's headings, jumps to one on click, and marks the section in view", async () => {
+  test("the table of contents stands under the open file, jumps to a section and marks the one being read, and the files fold away and come back", async () => {
     await page.goto(`${url}#artifacts/outline.md`);
     await until("document.querySelectorAll('#outline button').length > 0");
     expect(
       await evaluate("[...document.querySelectorAll('#outline button')].map((b) => b.textContent)"),
-    ).toEqual(["Outline", "One", "Two", "Three", "Three detail"]);
+    ).toEqual(["One", "Two", "Three"]);
 
     await page.setViewportSize({ width: 1000, height: 800 });
-    await openOutline();
-    await page.click("#outline li:nth-child(4) button");
+    await page.click("#outline li:nth-child(3) button");
     await untilBelowHead("Three");
     expect(await evaluate("location.hash")).toBe("#artifacts/outline.md#three");
-    await until(
-      "document.querySelector('#outline button[aria-current=\"true\"]')?.textContent === 'Three'",
+    // it stands under its file in the list, and marks the section being read
+    const open = page.locator("#fileList li", {
+      has: page.locator(".file-btn[aria-current=true]"),
+    });
+    const now = open.locator("#outline button[aria-current=true]");
+    await now.filter({ hasText: "Three" }).waitFor();
+
+    // sections near the end are all on screen at once, and the one pressed is still the one marked
+    await page.setViewportSize({ width: 1400, height: 9000 });
+    for (const name of ["Two", "Three", "One"]) {
+      await open.locator("#outline button", { hasText: name }).click();
+      await now.filter({ hasText: name }).waitFor({ timeout: 3000 });
+    }
+    // each press is a step, so Back goes to the section before
+    expect(await evaluate("location.hash")).toBe("#artifacts/outline.md#one");
+    await page.goBack();
+    await now.filter({ hasText: "Three" }).waitFor();
+    await page.goBack();
+    await now.filter({ hasText: "Two" }).waitFor();
+    // until the reader scrolls on
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await open.locator("#outline button", { hasText: "Three" }).click();
+    await page.locator("#docPane").evaluate((pane) => pane.scrollTo(0, 0));
+    // over the first section, that one is marked, as on opening a file
+    await now.filter({ hasText: "One" }).waitFor();
+
+    // a press on the open file folds them, and the next one brings them back
+    const file = open.locator(".file-btn");
+    await file.click();
+    expect(await open.locator("#outline").isVisible()).toBe(false);
+    await file.click();
+    expect(await open.locator("#outline").isVisible()).toBe(true);
+
+    // the files fold away to leave the room to the document, also after a reload
+    const width = () => page.locator("#docPane").evaluate((pane) => pane.clientWidth);
+    await page.setViewportSize({ width: 1400, height: 800 });
+    const before = await width();
+    await page.getByRole("button", { name: "Hide files" }).click();
+    expect(await width()).toBeGreaterThan(before + 200);
+    await page.reload();
+    await page.getByRole("button", { name: "Show files" }).click();
+    await open.waitFor();
+    expect(await width()).toBe(before);
+  }, 30000);
+
+  test("a page shows its words while a picture in it still loads", async () => {
+    await page.route("**/slow.png", () => {});
+    await page.route("**/raw/artifacts/mock.html*", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<p>Read me now</p><img src='/slow.png'>" }),
     );
+    await page.goto(`${url}#artifacts/mock.html`, { waitUntil: "commit" });
+    await page.locator("#docHost [role=status]").waitFor();
+    await page.frameLocator("#htmlFrame").getByText("Read me now").waitFor();
+    expect((await page.locator("#htmlFrame").boundingBox())?.height).toBeGreaterThan(100);
+  }, 30000);
+
+  test("an open file stays on screen when reading its new version fails, and one that breaks off as it opens says so", async () => {
+    await page.goto(`${url}#artifacts/outline.md`);
+    await page.locator("#docRoot h1").waitFor();
+    await page.route("**/file?path=*", (route) => route.abort());
+    let failed = 0;
+    page.on("requestfailed", (request) => {
+      if (request.url().includes("/file?")) failed += 1;
+    });
+    // the page is told only of changes made after the server first looked at the files
+    for (let n = 1; failed === 0 && n <= 50; n++) {
+      writeFileSync(join(runDir, "artifacts", "outline.md"), `${OUTLINE}\nMore ${n}.`);
+      await page.waitForTimeout(200);
+    }
+    expect(failed).toBeGreaterThan(0);
+    await page.waitForTimeout(200);
+    expect(await page.locator("#docRoot h1").count()).toBe(1);
+
+    await page.unroute("**/file?path=*");
+    await page.route("**/file?path=*", async (route) => {
+      await Bun.sleep(400);
+      await route.fulfill({ status: 200, body: "{" });
+    });
+    await page.locator("#fileList .file-btn", { hasText: "design.md" }).first().click();
+    await page.locator("#docHost .empty").waitFor();
+    expect(await page.locator("#docHost [role=status]").count()).toBe(0);
+  }, 30000);
+
+  test("a file that takes a moment shows a loader in place of the last one, a page until it has loaded, and one that never comes says so", async () => {
+    const loader = page.locator("#docHost [role=status]");
+    const fileOf = (name: string) => page.locator("#fileList .file-btn", { hasText: name }).first();
+    const later = async (route: Route) => {
+      await Bun.sleep(900);
+      await route.continue();
+    };
+    await page.goto(`${url}#artifacts/design.md`);
+    await until("document.querySelector('#docRoot')?.textContent.includes('Start small') === true");
+
+    await page.route("**/file?path=*outline.md", later);
+    await fileOf("outline.md").click();
+    await loader.filter({ hasText: "outline.md" }).waitFor();
+    expect(await page.locator("#docRoot").count()).toBe(0);
+    await page.locator("#docRoot h1").waitFor();
+    expect(await loader.count()).toBe(0);
+
+    await page.route("**/raw/artifacts/mock.html*", later);
+    await fileOf("mock.html").click();
+    await loader.filter({ hasText: "mock.html" }).waitFor();
+    await loader.waitFor({ state: "detached" });
+    expect(await page.locator("#htmlFrame").isVisible()).toBe(true);
+
+    await page.route("**/file?path=*design.md", (route) => route.abort());
+    await fileOf("design.md").click();
+    await page.locator("#docHost .empty").waitFor();
+    expect(await loader.count()).toBe(0);
+  }, 30000);
+
+  test("a picture shows a loader until it has come, and takes a comment on the whole of it, which reaches the agent", async () => {
+    const dot =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const picture = join(runDir, "artifacts", "shot.png");
+    writeFileSync(picture, Buffer.from(dot, "base64"));
+    const listed = ["artifacts/design.md", "artifacts/shot.png"];
+    await storeRun(storage, run, seedState(runDir, {}), listed);
+    try {
+      await page.route("**/raw/artifacts/shot.png", async (route) => {
+        await Bun.sleep(700);
+        await route.continue();
+      });
+      await page.goto(`${url}#artifacts/design.md`);
+      await page.locator("#docRoot").waitFor();
+      await page.locator("#fileList .file-btn", { hasText: "shot.png" }).click();
+      const loader = page.locator("#docHost [role=status]");
+      await loader.waitFor();
+      await loader.waitFor({ state: "detached" });
+      expect(await page.locator("#docHost img").isVisible()).toBe(true);
+
+      await page.click("#globalBtn");
+      await page.fill("#composerText", "Why is this grey?");
+      await page.click("#sendNowBtn");
+      const card = page.locator("#threadsPanel .card", { hasText: "Why is this grey?" });
+      await card.waitFor();
+      expect(await card.locator(".card-place").textContent()).toBe("shot.png");
+      await waitFor(() => typed.some((call) => call.includes("shot.png")));
+      expect(await page.locator("#threadsPanel [data-fold=Outdated]").count()).toBe(0);
+    } finally {
+      rmSync(picture);
+    }
   }, 30000);
 
   test("a file whose name holds # opens from its link, keeps its address through a section jump and a reload, and opens on a hash change", async () => {
@@ -1233,8 +1370,7 @@ describe("viewer in a browser", () => {
 
       await until("document.querySelectorAll('#outline button').length > 0");
       await page.setViewportSize({ width: 1000, height: 800 });
-      await openOutline();
-      await page.click("#outline li:nth-child(4) button");
+      await page.click("#outline li:nth-child(3) button");
       await untilBelowHead("Three");
       expect(await evaluate("location.hash")).toBe("#artifacts/notes/round%20%232.md#three");
       await page.reload();
@@ -1712,7 +1848,9 @@ describe("viewer in a browser", () => {
       runState: "running",
     });
     const list = page.locator("#fileList");
-    const rows = () => list.locator("b, .stage, .list-fold span:first-child").allTextContents();
+    // an internal file goes by its file's name
+    const rows = () =>
+      list.locator("b, .internal code, .stage, .list-fold span:first-child").allTextContents();
     const fold = (name: string) => list.locator(".list-fold", { hasText: name });
     try {
       await page.goto(`${url}#artifacts/design.md`);
@@ -1726,7 +1864,8 @@ describe("viewer in a browser", () => {
 
       await fold("Internal files").click();
       // a short group stands open; the longer one waits to be asked for
-      const inside = ["Planning", "Plan", "Phases", "Phase 1", "Phase 2", "QA", "Screenshots"];
+      const phases = ["Phases", "phase-1.md", "phase-2.md"];
+      const inside = ["Planning", "plan.md", ...phases, "QA", "Screenshots"];
       expect(await rows()).toEqual(["Design", "Plan", "Proof report", "Internal files", ...inside]);
       await fold("Screenshots").click();
       expect((await rows()).slice(-6)).toEqual([1, 2, 3, 4, 5, 10].map((n) => `shot-${n}.png`));
@@ -1740,7 +1879,7 @@ describe("viewer in a browser", () => {
       // opened from elsewhere, a folded file shows in the list
       await fold("Internal files").click();
       await page.goto(`${url}#artifacts/phases/phase-1.md`);
-      await list.locator('.file-btn[aria-current="true"]', { hasText: "Phase 1" }).waitFor();
+      await list.locator('.file-btn[aria-current="true"]', { hasText: "phase-1.md" }).waitFor();
 
       // in a short list, the open file is in sight
       await page.setViewportSize({ width: 1280, height: 420 });

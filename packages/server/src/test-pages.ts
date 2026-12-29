@@ -424,6 +424,7 @@ export const codeTab = {
     await page.locator(`.pr-card[data-key="${repo}"][aria-selected="true"]`).waitFor();
   },
   openCode: () => page.locator('.pr-tab[data-tab="code"]').click(),
+  openDescription: () => page.locator('.pr-tab[data-tab="description"]').click(),
   // the repository on screen, the part of its pull request that is open and the file marked in the list
   shown: async (): Promise<string> => {
     const repo = await page.locator('.pr-card[aria-selected="true"]').getAttribute("data-key");

@@ -548,9 +548,10 @@ describe("summarizeRun pull requests", () => {
     const artifacts = [{ type: "pull-request", name: "shop", url: other }];
     const opened = stateOf({ nodeRuns: { pr: nodeRun("completed", { artifacts }) } });
     expect(linksOf(asked, opened).map((link) => link.number)).toEqual([205]);
-    expect(
-      summarizeRun(asked, { state: stateOf(), workflow: null, hasRunDir: true }, true, {}).pr,
-    ).toBe(url);
+    for (const state of [stateOf(), null]) {
+      const files = { state, workflow: null, hasRunDir: true };
+      expect(summarizeRun(asked, files, true, {}).pr).toBe(url);
+    }
   });
 
   test("SC4: a web run's source is web, and an API run and one saved before sources have none", () => {

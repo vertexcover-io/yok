@@ -324,6 +324,49 @@ describe("comments on an artifact", () => {
     expect(await isOutdated(html, draft)).toBe(outdated);
   });
 
+  test("of two comments made together on one file, only the one whose words are gone is outdated", async () => {
+    const storage = memoryStorage();
+    const page = await openRun(storage, {});
+    const { id: artifactId } = await storage.artifacts.ensureForPath("r-1", "artifacts/plan.md");
+    const about = { artifactId, audience: "team", kind: "comment" } as const;
+    const gone = { quote: "two files", before: "Keep ", after: " per run" };
+    await storage.comments.add(
+      "r-1",
+      [
+        { ...about, text: "here", anchor },
+        { ...about, text: "gone", anchor: gone },
+      ],
+      RUN,
+    );
+    const words = { ...readHtmlWords("<p>Keep one file per run</p>"), editedAt: 0 };
+    const placed = await place(storage, page, { readWords: async () => words });
+    expect(placed.map(({ text, outdated }) => [text, outdated])).toEqual([
+      ["here", false],
+      ["gone", true],
+    ]);
+  });
+
+  test("of two comments on the same words a script writes, only the one made before the page was edited is outdated", async () => {
+    const storage = memoryStorage();
+    const page = await openRun(storage, {});
+    const { id: artifactId } = await storage.artifacts.ensureForPath("r-1", "artifacts/plan.html");
+    const draft = { artifactId, audience: "team", kind: "comment", text: "t", anchor } as const;
+    await storage.comments.add("r-1", [draft], RUN);
+    const [comment] = await storage.comments.list("r-1");
+    if (comment === undefined) throw new Error("no comment stored");
+    const edited = Date.parse(ASKED);
+    const words = {
+      ...readHtmlWords("<script>show(['one', 'file'])</script>"),
+      editedAt: edited,
+    };
+    const madeAt = (ms: number) => ({ ...comment, createdAt: new Date(edited + ms).toISOString() });
+    const placed = await placeComments({ storage, gitExec, readWords: async () => words }, page, [
+      madeAt(-1000),
+      madeAt(1000),
+    ]);
+    expect(placed.map(({ outdated }) => outdated)).toEqual([true, false]);
+  });
+
   test("words that did not change are searched once, however often the page asks", async () => {
     const storage = memoryStorage();
     const page = await openRun(storage, {});

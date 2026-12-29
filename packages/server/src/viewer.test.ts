@@ -1088,7 +1088,7 @@ describe("session message html", () => {
     await sessions.linkLog({ id: "sc6", runId: "r-named", agent: "claude" });
     await sessions.save("sc6", rows(first), "c1");
     const html = async () =>
-      ((await (await get("/runs/r-named/sessions/sc6/html")).json()) as { html: object }).html;
+      ((await (await get("/runs/r-named/sessions/sc6/log")).json()) as { html: object }).html;
     const render = spyOn(core, "renderMarkdown");
     try {
       expect(Object.keys(await html())).toEqual(["sc6-a", "sc6-b"]);

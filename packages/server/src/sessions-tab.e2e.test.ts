@@ -176,8 +176,8 @@ describe("sessions tab in a browser", () => {
       },
     });
     const app = new Hono()
-      .use("/api/*", async (c, next) => {
-        requests.push(c.req.path);
+      .use("*", async (c, next) => {
+        if (/^\/api\/|\/sessions\//.test(c.req.path)) requests.push(c.req.path);
         if (failList.on && c.req.path.includes("/sessions/")) return c.text("boom", 500);
         await next();
       })
@@ -1095,7 +1095,7 @@ describe("sessions tab in a browser", () => {
       await sessions.end(FIXTURE_ID);
       await logged(sessions, SECOND, SECOND_ENTRIES);
     });
-    const detail = (id: string) => env.requests.filter((r) => r === `/api/runs/r1/sessions/${id}`);
+    const detail = (id: string) => env.requests.filter((r) => r === `/runs/r1/sessions/${id}/log`);
     await openTab(env);
     await goTo(SECOND);
     await showTools();
@@ -1119,7 +1119,7 @@ describe("sessions tab in a browser", () => {
     const env = await start((sessions) =>
       logged(sessions, SECOND, reply, { responses: [{ id: "call-1", agentId: "main" }] }),
     );
-    const detail = () => env.requests.filter((r) => r === `/api/runs/r1/sessions/${SECOND}`);
+    const detail = () => env.requests.filter((r) => r === `/runs/r1/sessions/${SECOND}/log`);
     await openTab(env);
     await goTo(SECOND);
     await showTools();
@@ -1144,7 +1144,7 @@ describe("sessions tab in a browser", () => {
       await sessions.end(SECOND);
     });
     const detailsOf = (env: Env, id: string) =>
-      env.requests.filter((r) => r === `/api/runs/r1/sessions/${id}`).length;
+      env.requests.filter((r) => r === `/runs/r1/sessions/${id}/log`).length;
     await openTab(ended);
     await waitFor(() => detailsOf(ended, FIXTURE_ID) > 0 && detailsOf(ended, SECOND) > 0);
     await Bun.sleep(7 * SHORT_POLL_MS);
@@ -1183,7 +1183,7 @@ describe("sessions tab in a browser", () => {
   test("SC22: a log fetch that fails on the network is tried again on the next change", async () => {
     const env = await start(standard);
     let aborted = 0;
-    await page.route("**/api/runs/r2/sessions/*", async (route) => {
+    await page.route("**/runs/r2/sessions/*/log", async (route) => {
       aborted += 1;
       await route.abort("connectionreset");
     });
@@ -1191,7 +1191,7 @@ describe("sessions tab in a browser", () => {
     await env.sessions.linkLog({ id: THIRD, runId: "r2", agent: "claude" });
     await env.sessions.save(THIRD, rowsOf([say("s3-first", "agent", "first-try")]), "c-3");
     await until("document.querySelector('#sesPanel').innerText.includes('Could not load')", 8000);
-    await page.unroute("**/api/runs/r2/sessions/*");
+    await page.unroute("**/runs/r2/sessions/*/log");
     expect(aborted).toBeGreaterThan(0);
 
     await env.sessions.save(THIRD, rowsOf([say("s3-back", "agent", "back-online")]), "c-3");
@@ -1292,22 +1292,6 @@ describe("sessions tab in a browser", () => {
 
     await page.goto(`${env.origin}/runs/none`);
     await until("document.body.innerText.includes('No run with this id.')");
-  }, 30000);
-
-  test("qa-1 01: a run's page opened on Activity, then switched to Artifacts, marks design.md's first heading in the outline, the one at the top of the page", async () => {
-    const env = await start(standard);
-    mkdirSync(join(env.cwd, ".yok", "r1", "artifacts"), { recursive: true });
-    writeFileSync(join(env.cwd, ".yok", "r1", "artifacts", "design.md"), DESIGN);
-
-    await page.goto(`${env.origin}/runs/r1`);
-    await until("document.querySelector('#docPath').textContent === 'artifacts/design.md'");
-    await page.click("#tabArtifacts");
-    await until("document.querySelectorAll('#outline button').length === 2");
-    expect(
-      await evaluate(
-        "document.querySelector('#outline button[aria-current=\"true\"]').textContent",
-      ),
-    ).toBe("Design");
   }, 30000);
 
   test("SC19: a model call's tokens show once, on its first block; the head adds every call; a session whose tokens could not be read says so", async () => {

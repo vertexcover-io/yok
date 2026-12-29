@@ -39,7 +39,7 @@ On **Runs**:
 
 ### One run
 
-Press a run's name to open its page. The top shows its status, when it started, how long it took, and a link to each pull request. A run that needs you also says what it waits for, with a button that goes there. On a small screen, the top shrinks to one line over the tabs as you scroll.
+Press a run's name to open its page. The top shows its status, how long it took, and a link to each pull request. When it started is on **Overview**. A run that needs you also says what it waits for, with a button that goes there. On a small screen, the top shrinks to one line over the tabs as you scroll.
 
 The status is one of these:
 
@@ -59,7 +59,7 @@ Below that are its tabs:
 
 | Tab | What it shows |
 |---|---|
-| **Overview** | the step the run is on, how long ago the agent last did something, the step that ended last, and what each repository changed. Press a repository to see its code. Once the run is over, it shows what came of it, or why it stopped. Below are its prompt, who started it and what it cost. |
+| **Overview** | the step the run is on, how long ago the agent last did something, the step that ended last, and what the run changed in each repository, which leaves out what a pull request held before the run. Press a repository to see its code. Once the run is over, it shows what came of it, or why it stopped. Below are its prompt, who started it and what it cost. |
 | **Activity** | the run's story, live. Each step is a box with its time and summary, and a loop has one for each round. Press a box to see what happened in it: questions and answers, comments, model changes, usage limits, and work yok sent back. The steps still to come stand at the end. |
 | **Terminal** | the agent's own screen, while its session is open |
 | **Artifacts** | the documents it wrote, to [comment on and approve](./comment-and-approve.md). The main ones are on top; **Internal files** holds the rest, by step. **1 open** marks a file with a comment that waits for an answer. |

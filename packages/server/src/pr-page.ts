@@ -1476,13 +1476,13 @@ let loading: Promise<void> = Promise.resolve();
 
 // Resolves once nothing newer is being drawn: a load that a newer one overtook ends with the tab
 // still empty.
-export const newestLoad = async (): Promise<void> => {
+const newestLoad = async (): Promise<void> => {
   const last = loading;
   await last.catch(() => undefined);
   if (last !== loading) await newestLoad();
 };
 
-export const showRepo = (repo: string, queued = false): Promise<void> => {
+const showRepo = (repo: string, queued = false): Promise<void> => {
   loading = drawRepo(repo, queued);
   return loading;
 };
@@ -1697,12 +1697,25 @@ export const readCodePlace = (): ReaderPlace | null => {
   return { repo: picked, tab, path: code?.openPath ?? null };
 };
 
+// Shows REPO and answers whether the reader is still there: IS_CURRENT says no once they pressed
+// something else. Only the tab's first read puts its frame on the page, so a load that overtook that
+// one would draw where nobody sees it.
+export const openRepo = async (repo: string, isCurrent: () => boolean): Promise<boolean> => {
+  const isListed = mounted?.detail.isConnected && cards.some((card) => card.repo === repo);
+  if (!isListed) await newestLoad();
+  if (!isCurrent()) return false;
+  if (picked !== repo) await showRepo(repo);
+  if (code === null) await newestLoad();
+  return isCurrent() && picked === repo;
+};
+
 // Shows the repository, the part of its pull request and the file an address names. TO_FILE brings
 // the file under the top of the code; without it the caller puts the code where it was scrolled.
-export const showCodePlace = async (place: ReaderPlace, toFile: boolean): Promise<void> => {
-  if (mounted === null || place.repo === null) return;
-  if (place.repo !== picked) await showRepo(place.repo);
-  if (picked !== place.repo) return;
+export const showCodePlace = async (
+  place: ReaderPlace,
+  { toFile, isCurrent }: Readonly<{ toFile: boolean; isCurrent: () => boolean }>,
+): Promise<void> => {
+  if (place.repo === null || !(await openRepo(place.repo, isCurrent)) || mounted === null) return;
   if (current !== null) showTab(mounted.root, place.tab);
   if (code === null) return;
   const path = place.path !== null && code.files.has(place.path) ? place.path : null;
@@ -1746,7 +1759,10 @@ export const readShownRepo = (): Readonly<{
 
 // Shows a comment on REPO's pull request at its place, drawing that pull request first when
 // another one is on screen.
-export const showThread = async (repo: string, id: string): Promise<void> => {
-  if (picked !== repo) await showRepo(repo);
-  if (current !== null) goToMark(current.threads, id);
+export const showThread = async (
+  repo: string,
+  id: string,
+  isCurrent: () => boolean,
+): Promise<void> => {
+  if ((await openRepo(repo, isCurrent)) && current !== null) goToMark(current.threads, id);
 };

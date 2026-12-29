@@ -2,7 +2,7 @@
 
 Talk to the agent about its work, right on the document. It works like comments in a shared doc, except that the agent answers.
 
-Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. In a long one, press its name again to list its headings.
+Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. Its sections stand under its name: press one to go there, or press the name to fold them. Press **«** over the files to hide them and read with more room.
 
 ![A run's page: its documents on the left, the open document in the middle, the agent's panel on the right](./public/screenshots/run-artifacts.png)
 
@@ -15,7 +15,7 @@ Open the run with `yok view RUN_NAME`, go to **Artifacts** and pick a document. 
 
 The agent replies under your comment and updates the document. A comment with replies shows how many it has: press that line to read them, and again to close them. Reply to go on, or press **Resolve** when it is settled. A long message shows its first lines; press **Show more** for the rest.
 
-A comment on a diagram or an image is on the whole of it, so name the part you mean.
+A comment on a diagram, a picture or a video is on the whole of it, so name the part you mean.
 
 To comment on the whole document, press **Comment on file**, or `C` with nothing selected.
 

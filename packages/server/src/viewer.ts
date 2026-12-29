@@ -42,6 +42,7 @@ import {
 } from "@yok/sdk/internal";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import * as z from "zod";
 import { listActivity } from "./activity.ts";
@@ -391,6 +392,8 @@ type HtmlCacheLimit = Readonly<{ count: number; chars: number }>;
 // The cache is shared by every viewer and holds at most 50,000 messages and 16M characters of
 // HTML (16-32 MB); past either, the least recently used messages go first.
 const SESSION_HTML_LIMIT: HtmlCacheLimit = { count: 50_000, chars: 16 * 1024 * 1024 };
+// how much of one tool result the Sessions tab shows
+const SHOWN_CHARS = 12_000;
 const sessionHtml = new Map<string, RenderedText>();
 
 // A Map iterates in insertion order, so moving a hit to the end makes the first keys the least
@@ -826,14 +829,14 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       const you = c.get("caller")?.userId ?? null;
       return streamSSE(c, (stream) => streamRun(stream, deps, id, you));
     })
-    // the Sessions tab's rendered text; the API's log route stays JSON data only
-    .get("/runs/:id/sessions/:sid/html", async (c) => {
+    // What the Sessions tab shows of a log, with its text rendered. The API's log route has it whole.
+    .get("/runs/:id/sessions/:sid/log", compress(), async (c) => {
       const { id, sid } = c.req.param();
       if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
-      const detail = await deps.sessions.readLog(id, sid);
-      return detail === undefined
-        ? notFound(c)
-        : c.json({ html: renderSessionText(detail.entries) });
+      const detail = await deps.sessions.readLog(id, sid, SHOWN_CHARS);
+      if (detail === undefined) return notFound(c);
+      const shown = JSON.stringify({ ...detail, html: renderSessionText(detail.entries) });
+      return c.body(shown, 200, { "content-type": "application/json" });
     })
     .get("/runs/:id/file", async (c) => {
       const id = c.req.param("id");

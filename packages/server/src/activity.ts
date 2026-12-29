@@ -623,7 +623,9 @@ export const listActivity = (events: readonly Event[]): readonly ActivityItem[] 
   let waiting: Draft[] = [];
   let isOver = false;
 
-  const findOpen = (wanted: Partial<OpenStep> = {}): OpenStep | undefined =>
+  const findOpen = (
+    wanted: Partial<Pick<OpenStep, "path" | "nodeRunId">> = {},
+  ): OpenStep | undefined =>
     items
       .filter((item) => "path" in item)
       .findLast(

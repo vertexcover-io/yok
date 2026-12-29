@@ -323,10 +323,11 @@ describe("the changes event of a run's stream", () => {
   const openRun = async (
     repositories: Readonly<Record<string, string>>,
     pulls: readonly (readonly [string, string])[] = [],
+    startSha?: string,
   ) => {
     const storage: IStorage = memoryStorage();
     const run = runRecord("r-1", tempDir("run"));
-    await seedPullRequestRun(storage, run, repositories, pulls);
+    await seedPullRequestRun(storage, run, repositories, pulls, { startSha });
     const { host } = fakeHost("");
     const deps = {
       storage,
@@ -540,6 +541,42 @@ describe("the changes event of a run's stream", () => {
       expect(countsNow()).toEqual([
         ["alpha", { files: 1, additions: 1, deletions: 1 }],
         ["own", null],
+      ]);
+    } finally {
+      await sse.close();
+    }
+  });
+
+  test("a repo whose pull request was there before the run counts what the run changed since it started, pushed or not, and never the person's own edits in the project's folder", async () => {
+    const { clone, worktree } = checkoutWithWorktree("given");
+    writeTree(worktree, { "src/edited.ts": "export const b = 9;\n", "before.md": "x\ny\n" });
+    git(worktree, "add", ".");
+    git(worktree, "commit", "-qm", "the pull request as it was");
+    const [mergeBase, startSha] = ["HEAD~1", "HEAD"].map((at) => git(worktree, "rev-parse", at));
+    writeTree(worktree, { "fix.md": "fixed\n" });
+    git(worktree, "add", ".");
+    git(worktree, "commit", "-qm", "fix");
+    const head = git(worktree, "rev-parse", "HEAD");
+    writeTree(worktree, { "not-pushed.md": "one\ntwo\n" });
+    writeTree(clone, { "src/edited.ts": "a person's private work\n" });
+    const { storage, openPage, emit } = await openRun(
+      { alpha: worktree, own: clone },
+      [
+        ["alpha", "https://github.com/o/alpha/pull/1"],
+        ["own", "https://github.com/o/own/pull/2"],
+      ],
+      startSha,
+    );
+    for (const { id: artifactId } of await storage.artifacts.list("r-1")) {
+      const metadata = { mergeBase: mergeBase ?? "", head };
+      await emit({ type: "artifact.updated", source: "viewer", payload: { artifactId, metadata } });
+    }
+    const sse = await openPage();
+    try {
+      await sse.waitFor(isChanges);
+      expect(changesOf(sse)[0]?.repos.map(({ repo, counts }) => [repo, counts])).toEqual([
+        ["alpha", { files: 2, additions: 3, deletions: 0 }],
+        ["own", { files: 1, additions: 1, deletions: 0 }],
       ]);
     } finally {
       await sse.close();

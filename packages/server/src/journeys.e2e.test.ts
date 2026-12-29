@@ -14,6 +14,7 @@ import type {
 } from "@yok/sdk";
 import { runDirOf } from "@yok/sdk";
 import { appendRunEvent } from "@yok/sdk/internal";
+import type { Route } from "playwright";
 import { stopDeliveries } from "./delivery.ts";
 import { fakePullRequests, git, gitOrigin, seedUser, writeTree } from "./fake-host.ts";
 import {
@@ -786,7 +787,7 @@ describe("signing in", () => {
       await runPage.open(app.origin, run.id);
       await page.context().clearCookies();
       await runPage.openTab("Sessions");
-      await page.waitForURL("**/login?*");
+      await page.waitForURL("**/login?*", { waitUntil: "commit" });
       expect(new URL(page.url()).searchParams.get("next")).toBe(`/runs/${run.id}#sessions`);
     },
     JOURNEY_MS,
@@ -897,7 +898,7 @@ describe("a run's page", () => {
   const PAGE = "<!doctype html><html><body><p>Sign in to go on</p></body></html>";
 
   test(
-    "SC13: selected words offer a comment with no switch and still copy, and C opens the box for them or the whole file but never while typing or on a file that takes none",
+    "SC13: selected words offer a comment with no switch and still copy, and C opens the box for them or the whole file, whatever its kind, but never while typing",
     async () => {
       const app = await start();
       const cwd = await addTestProject(app, "shop");
@@ -942,8 +943,8 @@ describe("a run's page", () => {
 
       await filePage.open("data.json");
       await page.keyboard.press("c");
-      expect(await isBoxOpen()).toBe(false);
-      expect(await filePage.commentOnFile().isVisible()).toBe(false);
+      expect(await filePage.composerTitle()).toBe("Comment on data.json");
+      await filePage.closeComposer();
 
       await filePage.open("mock.html");
       await page.frameLocator("#htmlFrame").getByText("Sign in to go on").click();
@@ -1619,6 +1620,29 @@ describe("a run's page", () => {
     return { run, api, web };
   };
 
+  // a run whose two repositories each have a pull request that adds src/b.ts
+  const openTwoPullRequests = async () => {
+    const github = fakeGitHub();
+    const app = await start({ gitHost: github.host });
+    const { run, api, web } = await addTwoRepoRun(app);
+    for (const [{ path }, repo, url] of [
+      [api, "checkout-api", API_URL],
+      [web, "checkout-web", WEB_URL],
+    ] as const) {
+      writeTree(path, { "src/b.ts": "// b\n" });
+      git(path, "add", ".");
+      git(path, "commit", "-qm", "Work");
+      git(path, "push", "-q", "origin", "cards");
+      github.heads.set(url, git(path, "rev-parse", "HEAD"));
+      await openPullRequest(app, run, [repo, url]);
+    }
+    return { app, run };
+  };
+  const slowly = (ms: number) => async (route: Route) => {
+    await Bun.sleep(ms);
+    await route.continue();
+  };
+
   test(
     "while the pull request list cannot be read, the Code tab says why, and never that there is no pull request",
     async () => {
@@ -1645,6 +1669,63 @@ describe("a run's page", () => {
       await page.unroute("**/pull-requests");
       writeTree(api.path, { "src/a.ts": "export const a = 5;\n" });
       await codeTab.line("src/a.ts", "a = 5").waitFor();
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a press on one repository shows its code while GitHub is slow with another's comments",
+    async () => {
+      const { app, run } = await openTwoPullRequests();
+      await runPage.open(app.origin, run.id);
+      await runPage.openRepo("checkout-api");
+      await standsAt("Code checkout-api code");
+      // the threads of the first repository never come
+      await page.route("**/pull-requests/checkout-api/threads*", () => {});
+      await codeTab.refresh();
+      await codeTab.mergeButton().waitFor();
+      await runPage.openTab("Overview");
+      await runPage.openRepo("checkout-web");
+      await standsAt("Code checkout-web code");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "the Code tab is drawn on the file its address names though the run moves on while its changes are first read",
+    async () => {
+      const { app, run } = await openTwoPullRequests();
+      await page.route("**/changes", slowly(1500));
+      const asked = page.waitForRequest("**/changes");
+      await runPage.open(app.origin, run.id, "#code/checkout-web/files/src/b.ts");
+      await asked;
+      await emitOn(app, run, "workflow.node.started", { nodeType: "exec" }, "design");
+      await codeTab.mergeButton().waitFor();
+      await standsAt("Code checkout-web code src/b.ts");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "Back to code that still loads leaves the reader on what they pressed since",
+    async () => {
+      const { app, run } = await openTwoPullRequests();
+      await runPage.open(app.origin, run.id, "#code/checkout-web");
+      await standsAt("Code checkout-web description");
+      await codeTab.openCode();
+      await standsAt("Code checkout-web code");
+      await page.route("**/pull-requests/checkout-web", slowly(1000));
+      await page.route("**/pull-requests/checkout-web/threads*", slowly(2000));
+      await codeTab.refresh();
+      await codeTab.mergeButton().waitFor({ state: "detached" });
+      await runPage.openTab("Overview");
+      await runPage.back();
+      await codeTab.mergeButton().waitFor();
+      const threads = page.waitForResponse("**/pull-requests/checkout-web/threads*");
+      await codeTab.openDescription();
+      await threads;
+      await page.waitForTimeout(300);
+      expect(await runPage.place()).toBe("Code checkout-web description");
     },
     JOURNEY_MS,
   );

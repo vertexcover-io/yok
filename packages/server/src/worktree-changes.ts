@@ -36,6 +36,7 @@ type Counts = Readonly<{ files: number; additions: number; deletions: number }>;
 
 // What the stream tells of a repository: how much changed, never the code. counts are those of its
 // pull request once the commits of one are stored, else the worktree's; null when neither was read.
+// For a pull request that was there before the run, they are what the run changed on it.
 export type RepoSummary = Pick<RepoChanges, "repo" | "remote" | "branch" | "base" | "gone"> &
   Readonly<{ unread: boolean; counts: Counts | null }>;
 
@@ -181,16 +182,25 @@ const countFiles = (files: readonly PullRequestFile[]): Counts => ({
   deletions: files.reduce((sum, file) => sum + file.deletions, 0),
 });
 
+// What the pull request holds. One that was there before the run also holds other people's work, so
+// it counts from where the run started, up to the worktree as it is when that can be read.
 const countPullRequest = async (
   { entry, commits }: StoredPullRequest,
-  log: ILogger,
+  { path, git: at }: Repository,
+  { isRead, log }: Readonly<{ isRead: boolean; log: ILogger }>,
 ): Promise<Counts | null> => {
-  if (commits === null) return null;
-  const range = [commits.mergeBase, commits.head];
+  const count = async (git: Exec, folder: string, range: readonly string[]): Promise<Counts> =>
+    countFiles(parseNumstat(await runGit(git, folder, [...DIFF, "--numstat", "-z", ...range])));
+  const { folder } = entry;
   try {
-    return countFiles(
-      parseNumstat(await runGit(plainGit, entry.folder, [...DIFF, "--numstat", "-z", ...range])),
-    );
+    const base = commits?.mergeBase ?? (await findBase(folder, at));
+    const asked = ["merge-base", "--is-ancestor", at.startSha, base];
+    const wasThere = (await plainGit("git", asked, folder)).code === 1;
+    if (wasThere && isRead) {
+      return await withIndexCopy(path, (git) => count(git, path, [at.startSha]));
+    }
+    if (commits === null) return null;
+    return await count(plainGit, folder, [wasThere ? at.startSha : base, commits.head]);
   } catch (error) {
     log.warn({ err: error, url: entry.url }, "a pull request's files were not counted");
     return null;
@@ -234,7 +244,7 @@ const readRun = async (
       if (changes === undefined && pull === undefined) return null;
       const { gone = false, error = null, files = [] } = changes ?? {};
       const isRead = changes !== undefined && !gone && error === null;
-      const inPull = pull === undefined ? null : await countPullRequest(pull, log);
+      const inPull = pull === undefined ? null : await countPullRequest(pull, at, { isRead, log });
       return {
         repo,
         remote: at.repo ?? null,
