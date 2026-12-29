@@ -71,6 +71,7 @@ import {
   fakePullRequests,
   seedState,
   seedUser,
+  sseReader,
   seedRun as storeRun,
 } from "./fake-host.ts";
 import { hashToken, sessionSecret, signValue } from "./identity.ts";
@@ -1278,6 +1279,62 @@ const send = (
       ? { body: path === "/api/runs" ? runBody() : JSON.stringify({ comments: [] }) }
       : {}),
   });
+
+describe("what a browser may keep", () => {
+  const LOCAL = { host: "localhost:4000", "accept-encoding": "gzip" };
+  const PAGES = [
+    "/",
+    "/runs/r-1",
+    "/assets/shared.js",
+    "/assets/pr-page.js",
+    "/api/runs",
+    "/runs/r-1/files",
+    "/runs/r-1/comments",
+  ];
+
+  test("every page, script and reading goes out with a tag and is sent again only once it changed, and only the person's own browser may keep it", async () => {
+    const { app } = await rootApp("yok.example.com");
+    for (const path of PAGES) {
+      const first = await send(app, "GET", path, LOCAL);
+      const tag = first.headers.get("etag") ?? "";
+      expect([path, first.status, tag !== ""]).toEqual([path, 200, true]);
+      expect(first.headers.get("cache-control")).toBe("private, no-cache");
+      const again = await send(app, "GET", path, { ...LOCAL, "if-none-match": tag });
+      expect([path, again.status, await again.text()]).toEqual([path, 304, ""]);
+      expect(again.headers.get("cache-control")).toBe("private, no-cache");
+    }
+    const old = await send(app, "GET", "/runs/r-1/files", { ...LOCAL, "if-none-match": '"old"' });
+    expect(old.status).toBe(200);
+  });
+
+  test("text is compressed for a browser that takes it, and sent plain to one that does not", async () => {
+    const { app } = await rootApp("yok.example.com");
+    const plain = await send(app, "GET", "/assets/pr-page.js", { host: "localhost:4000" });
+    const small = await send(app, "GET", "/assets/pr-page.js", LOCAL);
+    expect([plain.headers.get("content-encoding"), small.headers.get("content-encoding")]).toEqual([
+      null,
+      "gzip",
+    ]);
+    const whole = await plain.text();
+    const packed = await small.arrayBuffer();
+    expect(packed.byteLength).toBeLessThan(whole.length / 3);
+    expect(new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(packed)))).toBe(whole);
+  });
+
+  test("a live stream starts at once, neither held for a tag nor compressed", async () => {
+    const { app } = await rootApp("yok.example.com");
+    for (const [path, event] of [
+      ["/stream", "runs"],
+      ["/runs/r-1/stream", "files"],
+    ] as const) {
+      const res = await send(app, "GET", path, LOCAL);
+      expect([res.headers.get("etag"), res.headers.get("content-encoding")]).toEqual([null, null]);
+      const sse = sseReader(res);
+      await sse.waitFor((e) => e.event === event, 2000);
+      await sse.close();
+    }
+  });
+});
 
 describe("createRoot guard", () => {
   test("SC1004: with SERVER_DOMAIN set, its Host and https Origin reach the API and the dashboard", async () => {
@@ -5266,19 +5323,6 @@ describe("GET /runs/:id/sessions", () => {
     }
   });
 
-  test("SC15: a session's detail is gzip-compressed when the caller accepts gzip", async () => {
-    const deps = await buildDeps(launchesOk);
-    await withSessions(deps);
-
-    const res = await createApi(deps).request("/runs/r1/sessions/s1", {
-      headers: { "accept-encoding": "gzip" },
-    });
-
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-encoding")).toBe("gzip");
-    const body = JSON.parse(gunzipSync(new Uint8Array(await res.arrayBuffer())).toString("utf8"));
-    expect(body.entries).toHaveLength(2);
-  });
 });
 
 describe("yok rm and sessions", () => {

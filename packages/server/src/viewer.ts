@@ -42,7 +42,6 @@ import {
 } from "@yok/sdk/internal";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
-import { compress } from "hono/compress";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import * as z from "zod";
 import { listActivity } from "./activity.ts";
@@ -482,7 +481,9 @@ const fileReply = async (c: Context, page: ReadyRun, entry: ArtifactEntry) => {
   }
   if (entry.type === "text") return c.json({ ...entry, text: await readFile(abs, "utf8") });
   if (entry.type === "html" || entry.type === "image" || entry.type === "video") {
-    return c.json({ ...entry, raw: `/runs/${page.run.id}/raw/${entry.path}` });
+    // an open page shows a picture again from memory, without asking, while its address is the same
+    const { mtimeMs } = await stat(abs);
+    return c.json({ ...entry, raw: `/runs/${page.run.id}/raw/${entry.path}?v=${mtimeMs}` });
   }
   return c.json(entry);
 };
@@ -837,7 +838,7 @@ export const viewerRoutes = (deps: ViewerDeps) =>
       return streamSSE(c, (stream) => streamRun(stream, deps, id, you));
     })
     // What the Sessions tab shows of a log, with its text rendered. The API's log route has it whole.
-    .get("/runs/:id/sessions/:sid/log", compress(), async (c) => {
+    .get("/runs/:id/sessions/:sid/log", async (c) => {
       const { id, sid } = c.req.param();
       if ((await findViewedRun(deps.storage, id)).kind === "missing") return notFound(c);
       const detail = await deps.sessions.readLog(id, sid, SHOWN_CHARS);

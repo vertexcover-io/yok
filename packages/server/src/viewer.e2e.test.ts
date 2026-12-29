@@ -1145,7 +1145,7 @@ describe("viewer in a browser", () => {
       await until("document.querySelector('#docHost video') !== null");
       expect(
         await evaluate(
-          "(() => { const v = document.querySelector('#docHost video'); return [v.controls, v.getAttribute('src').endsWith('/raw/artifacts/clip.mp4'), document.querySelector('#docHost').textContent.includes('No preview for this file type.')]; })()",
+          "(() => { const v = document.querySelector('#docHost video'); return [v.controls, v.getAttribute('src').includes('/raw/artifacts/clip.mp4'), document.querySelector('#docHost').textContent.includes('No preview for this file type.')]; })()",
         ),
       ).toEqual([true, true, false]);
     } finally {
@@ -1328,7 +1328,7 @@ describe("viewer in a browser", () => {
     const listed = ["artifacts/design.md", "artifacts/shot.png"];
     await storeRun(storage, run, seedState(runDir, {}), listed);
     try {
-      await page.route("**/raw/artifacts/shot.png", async (route) => {
+      await page.route("**/raw/artifacts/shot.png*", async (route) => {
         await Bun.sleep(700);
         await route.continue();
       });

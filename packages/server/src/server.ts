@@ -25,8 +25,11 @@ import type {
 } from "@yok/sdk";
 import { createGit, execWithTimeout, noopLogger, openGitHost } from "@yok/sdk";
 import { openSessionStore, openStorage, processEnv, VERSION } from "@yok/sdk/internal";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { websocket } from "hono/bun";
+import { except } from "hono/combine";
+import { compress } from "hono/compress";
+import { etag } from "hono/etag";
 import prettyFactory from "pino-pretty";
 import type { Vars } from "./api.ts";
 import { type ApiDeps, createApi } from "./app.ts";
@@ -129,6 +132,19 @@ export type RootDeps = ApiDeps &
     slackFetch?: notifierHooks.Fetch;
   }>;
 
+// These answer for as long as the page is open: etag() would wait for an end that never comes.
+const LIVE_ROUTES = ["/stream", "/runs/:id/stream", "/api/runs/:id/terminal"];
+
+// The browser keeps its copy but asks each time whether it is still right, since the agent rewrites
+// files at any moment. private: no proxy on the way may keep what one person is allowed to see.
+const keepInBrowser: MiddlewareHandler = async (c, next) => {
+  await next();
+  const isRead = c.req.method === "GET" && (c.res.ok || c.res.status === 304);
+  if (isRead && !c.res.headers.has("cache-control")) {
+    c.header("cache-control", "private, no-cache");
+  }
+};
+
 // The API sits under /api so its routes never shadow a dashboard page: the API's GET /runs/view
 // once also matched the dashboard's GET /runs/:id. The Slack hook is added before the API, whose
 // 404 for an unknown path would otherwise answer first. requireCaller sits here and not in
@@ -150,6 +166,7 @@ export const createRoot = (deps: RootDeps) => {
   return new Hono<{ Variables: Vars }>()
     .use("*", hostGuard(deps.port, deps.domain))
     .use("*", requireCaller(deps))
+    .use("*", except(LIVE_ROUTES, compress(), keepInBrowser, etag()))
     .route("/api/hooks/slack", slackHookRoutes({ ...deps, client }))
     .route("/api", api)
     .route("/", identityRoutes(identityDeps))

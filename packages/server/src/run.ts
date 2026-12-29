@@ -66,7 +66,6 @@ import {
 } from "@yok/sdk/internal";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import { compress } from "hono/compress";
 import { errorResponse, jsonBody, queryParams, type Vars } from "./api.ts";
 import { isAgentAlive, readStateOrNull, scheduleDelivery } from "./delivery.ts";
 import { checkGitHubConnected, type GitHubCalls } from "./identity.ts";
@@ -824,8 +823,7 @@ export const runRoutes = (deps: RunDeps & GitDeps & SessionDeps & GitHubCalls) =
       }
       return c.json({ sessions: await deps.sessions.listForRun(id) }, 200);
     })
-    // A whole log is a few MB of JSON; gzip makes it a fraction of that.
-    .get("/:id/sessions/:sessionId", compress(), async (c) => {
+    .get("/:id/sessions/:sessionId", async (c) => {
       const { id, sessionId } = c.req.param();
       // a session left behind by a removed run is not served
       if ((await deps.storage.runs.findRun(id)) === undefined) {

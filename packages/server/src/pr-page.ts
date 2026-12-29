@@ -1601,6 +1601,9 @@ const buildCards = (entries: readonly PullRequestEntry[], isGitHub: boolean): Re
   return [...opened, ...linked, ...open];
 };
 
+// Compressing an answer marks its tag as weak; the stream names it without that mark.
+const readTag = (res: Response): string => (res.headers.get("etag") ?? "").replace(/^W\//, "");
+
 // Keeps the last read when nothing changed since, or when this one fails.
 const readChanges = async (runId: string, isAnew: boolean): Promise<void> => {
   const headers = {
@@ -1616,7 +1619,7 @@ const readChanges = async (runId: string, isAnew: boolean): Promise<void> => {
     const before = changes.repos.find(({ repo }) => repo === item.repo);
     return item.error === null || before === undefined ? item : { ...before, error: item.error };
   });
-  changes = { repos: kept, etag: res.headers.get("etag") ?? "" };
+  changes = { repos: kept, etag: readTag(res) };
 };
 
 // A connection can also drop while the body, which holds a whole patch, is on its way.

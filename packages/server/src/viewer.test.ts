@@ -10,6 +10,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -443,12 +444,17 @@ describe("viewer routes", () => {
     const c = await read("c.html");
     const d = await read("d.png");
     const e = await read("e.bin");
-    expect(c.raw).toBe("/runs/r-named/raw/artifacts/c.html");
+    expect(c.raw).toStartWith("/runs/r-named/raw/artifacts/c.html?v=");
     expect((await get(c.raw as string)).headers.get("content-type")).toBe(
       "text/html; charset=utf-8",
     );
     expect((await get(d.raw as string)).headers.get("content-type")).toBe("image/png");
     expect([e.html, e.text, e.raw]).toEqual([undefined, undefined, undefined]);
+
+    // the same address while the file stays as it is, another once it changed
+    expect((await read("d.png")).raw).toBe(d.raw as string);
+    utimesSync(join(runDir, "artifacts/d.png"), new Date(), new Date(Date.now() + 5000));
+    expect((await read("d.png")).raw).not.toBe(d.raw as string);
   });
 
   test("SC1: mp4 and webm artifacts are typed video and the mp4 streams a 206 byte range as video/mp4", async () => {
@@ -472,7 +478,7 @@ describe("viewer routes", () => {
       ["artifacts/v.mp4", "video"],
       ["artifacts/w.webm", "video"],
     ]);
-    expect(video.raw).toBe("/runs/r-named/raw/artifacts/v.mp4");
+    expect(video.raw).toStartWith("/runs/r-named/raw/artifacts/v.mp4?v=");
     // Byte ranges come from Bun.serve answering a file body, which app.request skips.
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
     const range = await fetch(`http://localhost:${server.port}${video.raw}`, {
