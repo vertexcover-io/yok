@@ -36,8 +36,9 @@ import {
 
 // Saves every page as its design frame draws it, at the frames' two widths. Each test opens one
 // page on seeded runs and skips itself unless YOK_SHOTS_FRAMES names its frame.
-// Three of the 1440 pictures are also the docs', in docs/site/public/screenshots: home is
-// dashboard.png, run-plan-approval is run-artifacts.png and run-failed is run-cost.png.
+// Four of the 1440 pictures are also the docs', in docs/site/public/screenshots: home is
+// dashboard.png, run-live is run-workflow.png, run-plan-approval is run-artifacts.png and run-failed
+// is run-cost.png.
 
 openBrowser();
 
@@ -568,14 +569,61 @@ const seedSample = async (
   });
 };
 
-// The review loop's first pass, which a run's state no longer holds: the page reads it from the log.
-const seedFirstRound = async (app: TestApp, id: string): Promise<void> => {
+type DoneStep = Readonly<{ parents: string[]; nodeId: string; run: NodeRun }>;
+const listDone = (nodes: State["nodeRuns"], parents: string[] = []): readonly DoneStep[] =>
+  Object.entries(nodes)
+    .filter(([nodeId]) => nodeId !== "review-loop")
+    .flatMap(([nodeId, run]) => [
+      ...(run.stage === undefined ? [] : [{ parents, nodeId, run }]),
+      ...listDone(run.nodes ?? {}, [...parents, nodeId]),
+    ]);
+
+const SUMMARIES: Readonly<Record<string, string>> = {
+  "ticket-fetcher": "CHK-240: save a card at checkout and pay with it next time",
+  "create-workspace":
+    "Two repositories, checkout-api and checkout-web, on the branch add-saved-cards",
+  baseline: "All 412 tests pass before the change",
+  design: "Keep the gateway's token for each card, never its number",
+  planning: "Three phases: the API, the checkout page, then the tests",
+  learn: "One new rule: card data never reaches the logs",
+  implement: "All three phases are in, with 24 new tests",
+};
+
+// The run's log, which Activity is drawn from: the steps its state holds as done, then the review
+// loop's first pass, which the state no longer holds, and the fix at hand.
+const seedLog = async (app: TestApp, id: string): Promise<void> => {
   const state = await app.storage.runs.readState(id);
   if (state === null) throw new Error(`run ${id} has no state`);
   const inLoop = { nodeId: "code-review", nodeRunId: "n-review-1" };
   const parents = ["review-loop"];
   const loop = { nodeId: "review-loop", nodeRunId: "n-review-loop" };
-  const events = [
+  const done = listDone(state.nodeRuns).flatMap(({ parents, nodeId, run }, index) => {
+    const step = { nodeId, nodeRunId: run.nodeRunId };
+    const stage = run.stage ?? nodeId;
+    const payload = { nodeType: "agent", ...(parents.length === 0 ? {} : { parents }) };
+    return [
+      {
+        ...step,
+        at: ago(61 - index * 5),
+        type: "workflow.node.started",
+        payload: { ...payload, ...agentFields(stage) },
+      },
+      {
+        ...step,
+        at: ago(57 - index * 5),
+        type: "workflow.node.completed",
+        payload: {
+          ...payload,
+          attempts: 1,
+          summary: SUMMARIES[stage] ?? "",
+          artifacts: run.artifacts,
+        },
+      },
+    ];
+  });
+  const fix = { nodeId: "fix", nodeRunId: "n-fix" };
+  const inRound = { nodeType: "agent", parents: ["review-loop", "fix-round"] };
+  const rounds = [
     { ...loop, type: "workflow.node.started", payload: { nodeType: "loop" } },
     {
       ...inLoop,
@@ -598,15 +646,21 @@ const seedFirstRound = async (app: TestApp, id: string): Promise<void> => {
       type: "workflow.node.iterated",
       payload: { nodeType: "loop", iteration: 2, output: {} },
     },
-  ];
-  for (const [index, event] of events.entries()) {
+    { ...fix, type: "workflow.node.started", payload: { ...inRound, ...agentFields("fix") } },
+    {
+      ...fix,
+      type: "workflow.node.progressed",
+      payload: { text: "3 of 4 findings fixed, running the tests" },
+    },
+  ].map((event, index) => ({ ...event, at: ago(26 - index * 4) }));
+  for (const [index, { at, ...event }] of [...done, ...rounds].entries()) {
     const seq = index + 1;
     const stored = await app.storage.runs.appendEvent(id, {
       event: {
         schemaVersion: 1,
         seq,
         id: `e${seq}`,
-        ts: ago(26 - index * 4),
+        ts: at,
         source: "workflow",
         runId: id,
         ...event,
@@ -971,7 +1025,7 @@ const startShowcase = async (
     if (isGiftCard) await recordPulls(app, run);
   }
   await seedStarting(app, people.dev, folders.checkout);
-  await seedFirstRound(app, "r-add-saved-cards");
+  await seedLog(app, "r-add-saved-cards");
   await seedApproval(app, "r-add-saved-cards", people.asha);
   await seedSchedules(app, folders);
   await addTestSession(app, "add-saved-cards", 6.84, [["agent", "Fixing the three findings."]]);

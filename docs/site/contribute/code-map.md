@@ -141,7 +141,8 @@ The release binary and the dev build never share a home, so they never share a s
 | change what the doctor checks | `packages/core/src/doctor.ts` |
 | change a web page | `packages/server/src/`: `home.html`, `runs.html` and `automations.html` are pages, and `viewer.html` is a run's page. `integrations.ts` and `identity.ts` draw Integrations and Settings. `viewer.ts` serves the HTML files. |
 | change what every web page shares | `packages/server/src/page-frame.ts` (the menu), `theme.css` (colours, type and parts), `page-shared.ts` (wording, marks and requests) |
-| change what a run's summary or steps say | `packages/server/src/overview.ts` |
+| change what a run's **Overview** says | `packages/server/src/overview.ts` |
+| change what **Activity** says of a step | `packages/server/src/activity.ts` |
 | change the Code tab | `packages/server/src/pr-page.ts` and `pr-threads.ts` (built by `scripts/build-bundles.ts` into `/assets/pr-page.js`; `highlight-worker.ts` colours its code in a worker), its styles in `viewer.html` |
 | test a web page in a browser | `packages/server/src/journeys.e2e.test.ts`, on the pages in `test-pages.ts` and the server in `test-app.ts` |
 | change how a comment card or the agent panel looks, on any tab | `packages/server/src/comment-card.ts` (built by `scripts/build-bundles.ts` into `/assets/comment-card.js`), its styles in `viewer.html` |

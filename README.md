@@ -115,7 +115,7 @@ This one stops once the change is made. Add the stages `git-commit` and `visual-
 
 The harness is the code around the model. The model does the work. The harness decides what comes next, so a long run doesn't lose its way.
 
-![A run that is working: each step with its time and model, the documents it wrote, and the rounds of its review loop](./docs/site/public/screenshots/run-workflow.png)
+![A run that is working: each step with its time and summary, and the second round of its review loop under way](./docs/site/public/screenshots/run-workflow.png)
 
 - **A stage has a contract:** what it must hand in, and the checks it has to pass.
 - **Every step is on record.** Every start, finish and rejection is in the run's event log.
