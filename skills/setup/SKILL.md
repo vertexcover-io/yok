@@ -8,7 +8,8 @@ description: >
   AGENTS.md; also use it for "set up yok here" or "fix my yok config".
 summary: |-
   Say how many packages were set up, then give a line for each with the commands that work. End
-  with what the user still has to do, when there is anything.
+  with what the user still has to do, when there is anything. When the run's `interaction`
+  policy is off and you took a default for a question, give a line for each one before that.
   For example:
     Set up 2 packages
     web: typecheck, lint and unit tests work

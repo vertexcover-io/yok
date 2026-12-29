@@ -19,6 +19,9 @@ summary: |-
     Found: 14    Fixed: 11    Open: 3
     Open: 2 new and small, 1 left because it needs a product decision
     Worst open: High, a customer is charged twice when they press Pay again
+  When a finding at Medium or above was left by the fixer, say so on the verdict line, such as
+  "Approved with 2 findings left unfixed, worst High". Never let an approval read as "nothing is
+  wrong".
 mode: inline
 allowed-tools: [Agent, Bash, Read, Write, Edit, Grep, Glob, Skill]
 tier: deep
