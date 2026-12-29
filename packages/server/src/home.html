@@ -121,7 +121,7 @@ p { margin: 0; }
 <script type="module">
 import {
   BLOCKER_WORDS, cellBar, checkSignedIn, classifyRun, describeBlocker, describePosition, describeSource,
-  describeStatus, describeSteps, FIRST_WORKFLOWS, fetchSignedIn, fetchWhenUp, formatElapsed, isWaitingOnMe, keepScroll, mountFrame,
+  describeStart, describeStatus, describeSteps, FIRST_WORKFLOWS, fetchSignedIn, fetchWhenUp, formatElapsed, isWaitingOnMe, keepScroll, mountFrame,
   nameStarter, nameStep, orderWaiting, orderWorkflows, orderWorking, readErrorMessage, readRefusal, readTops, replaceIfChanged, showBadge, showTops, statusMark, stepBar,
 } from "/assets/shared.js";
 
@@ -243,12 +243,13 @@ const startRun = async () => {
     }),
   }).catch(() => null);
   if (res?.ok) {
-    const { run, note } = await res.json();
-    const href = `/runs/${encodeURIComponent(run.id)}`;
-    if (note === undefined) return location.assign(href);
+    const started = await res.json();
+    const href = `/runs/${encodeURIComponent(started.run.id)}`;
+    const words = describeStart(started);
+    if (words === null) return location.assign(href);
     // the person stays here to read it; on the run's page it would be gone
     $("task").value = "";
-    $("startNote").replaceChildren(`Run started. ${note}. `, el("a", { href, textContent: "Open the run" }));
+    $("startNote").replaceChildren(`${words}. `, el("a", { href, textContent: "Open the run" }));
   }
   view.starting = false;
   drawStartButton();
