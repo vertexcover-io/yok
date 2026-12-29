@@ -283,7 +283,7 @@ describe("viewer in a browser", () => {
     await storage.close();
   });
 
-  test("SC33, SC14: selecting words offers Comment alone, and each sent comment stands in the panel by its place, with its quote and number, and reaches the agent's status", async () => {
+  test("SC33, SC14: selecting words offers Comment alone, and each sent comment stands in the panel in the order it was sent, with its quote and number, and reaches the agent's status", async () => {
     await page.goto(`${url}#artifacts/design.md`);
     await until("!!document.querySelector('#docRoot')");
 
@@ -300,14 +300,15 @@ describe("viewer in a browser", () => {
     await comment("one file per run", "Why just one file?");
     await comment("Start small", "How small?");
     const sent = page.locator("#threadsPanel .card");
+    await page.locator("#docRoot mark[data-number='2']").waitFor();
     expect(await sent.locator(".card-number").allTextContents()).toEqual(["1", "2"]);
     expect(
       await evaluate(
         "[...document.querySelectorAll('#docRoot mark[data-number]')].map((m) => [m.dataset.number, m.textContent])",
       ),
     ).toEqual([
-      ["1", "Start small"],
-      ["2", "one file per run"],
+      ["2", "Start small"],
+      ["1", "one file per run"],
     ]);
     await until(
       "[...document.querySelectorAll('#threadsPanel .card .status')].filter((s) => s.textContent === 'Sent').length === 2",
@@ -318,8 +319,8 @@ describe("viewer in a browser", () => {
       "Why just one file?",
     ]);
     expect(await page.locator("#threadsPanel .card .quote").allTextContents()).toEqual([
-      "Start small",
       "one file per run",
+      "Start small",
     ]);
   }, 60000);
 
@@ -464,10 +465,7 @@ describe("viewer in a browser", () => {
       join(runDir, "artifacts", "design.md"),
       DESIGN.replace("Keep one file per run so the page stays simple. ", ""),
     );
-    await until(
-      "document.querySelector('#toast').textContent === 'design.md changed' && !document.querySelector('#toast').hidden",
-      3500,
-    );
+    await page.locator(".notice", { hasText: "design.md changed" }).waitFor();
     await until("document.querySelector('#threadsPanel [data-fold=Outdated]') !== null", 3500);
     const [c1] = await storage.comments.list("r1");
     expect(c1?.thread.at(-1)).toMatchObject({ by: "agent", text: "Simpler to review." });
@@ -930,7 +928,9 @@ describe("viewer in a browser", () => {
     const asked = wholeRunCard("What did this run change?");
     expect(await page.locator("#threadsPanel .card").count()).toBe(1);
 
-    await until(`${asked}.querySelector('.awaited-words')?.textContent === 'Waiting for a reply'`);
+    await until(
+      `${asked}.querySelector('.awaited-words')?.textContent.startsWith('Waiting for a reply')`,
+    );
     const message = typed.find((call) => call.includes("What did this run change?")) ?? "";
     expect(message).toContain("c1 · whole run\n  What did this run change?");
     expect(message).not.toContain("This is a question");
@@ -1436,7 +1436,7 @@ describe("viewer in a browser", () => {
     await until("!!document.querySelector('#docRoot code[data-path]')");
     opened.length = 0;
     await page.click("#docRoot code[data-path]");
-    await until("!document.querySelector('#toast').hidden");
+    await page.locator(".notice").waitFor();
     await page.click("#docRoot pre[data-file] .open-btn");
     await page.click("#editBtn");
     const sample = join(cwd, "src", "sample.ts");
@@ -1653,8 +1653,7 @@ describe("viewer in a browser", () => {
       expect(await page.locator("#composer").count()).toBe(0);
 
       await page.click("#approveBtn");
-      await until("!document.querySelector('#toast').hidden");
-      expect(await evaluate("document.querySelector('#toast').textContent")).toContain("disk full");
+      await page.locator(".notice", { hasText: "disk full" }).waitFor();
       await until(`!${approveHidden}`);
     } finally {
       await storeRun(storage, run);

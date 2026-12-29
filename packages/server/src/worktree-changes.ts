@@ -1,7 +1,7 @@
 import { copyFile, mkdtemp, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Exec, ILogger, IStorage, Repository } from "@yok/sdk";
+import type { Exec, ILogger, Repository } from "@yok/sdk";
 import { execWithTimeout } from "@yok/sdk";
 import { Hono } from "hono";
 import type { SSEStreamingApi } from "hono/streaming";
@@ -40,7 +40,7 @@ type Counts = Readonly<{ files: number; additions: number; deletions: number }>;
 export type RepoSummary = Pick<RepoChanges, "repo" | "remote" | "branch" | "base" | "gone"> &
   Readonly<{ unread: boolean; counts: Counts | null }>;
 
-// The stream's "changes" event; etag is the one GET /runs/:id/changes gives with the same reading.
+// The stream's "changes" event; etag is the one GET /runs/:id/changes gives with the same snapshot.
 export type ChangesSummary = Readonly<{ etag: string; repos: readonly RepoSummary[] }>;
 
 type ChangesDeps = Pick<ViewerDeps, "storage" | "log">;
@@ -207,8 +207,8 @@ const countPullRequest = async (
   }
 };
 
-// One look at a run: whether it is over, and what besides its files a reading rests on, as text.
-const lookAtRun = async ({ storage }: ChangesDeps, { run }: ReadyRun) => {
+// One look at a run: whether it is over, and what besides its files a snapshot rests on, as text.
+const inspectRun = async ({ storage }: ChangesDeps, { run }: ReadyRun) => {
   const [state, rows] = await Promise.all([
     readStateOrNull(storage, run.id),
     storage.artifacts.list(run.id),
@@ -221,13 +221,13 @@ const lookAtRun = async ({ storage }: ChangesDeps, { run }: ReadyRun) => {
   return { isOver, repositories, stamp: JSON.stringify([isOver, repositories, pulls]) };
 };
 
-type Reading = Readonly<{ body: string; summary: ChangesSummary }>;
+type ChangesSnapshot = Readonly<{ body: string; summary: ChangesSummary }>;
 
-const readRun = async (
+const buildSnapshot = async (
   deps: ChangesDeps,
   page: ReadyRun,
   repositories: Readonly<Record<string, Repository>>,
-): Promise<Reading> => {
+): Promise<ChangesSnapshot> => {
   const { log } = deps;
   const { cwd } = page.run;
   const [found, stored] = await Promise.all([
@@ -261,75 +261,79 @@ const readRun = async (
   return { body, summary: { etag, repos: summaries.filter((repo) => repo !== null) } };
 };
 
-// What the pages open on one run share: the latest reading, the one under way, and the one a
-// Refresh waits for because the one under way began before it.
-type Shared = {
-  pages: number;
-  latest: Reading | null;
-  // when the latest one began, and what lookAtRun saw then
-  begun: Readonly<{ at: number; stamp: string }> | null;
-  going: Promise<Reading> | null;
-  next: Promise<Reading> | null;
+// What the streams open on one run share: the latest snapshot, the refresh in flight, and the one
+// queued behind it for a Refresh that came after it began.
+type RunCache = {
+  openStreams: number;
+  snapshot: ChangesSnapshot | null;
+  // when the last refresh started, and what inspectRun saw then
+  lastRefresh: Readonly<{ startedAt: number; stamp: string }> | null;
+  inFlight: Promise<ChangesSnapshot> | null;
+  queued: Promise<ChangesSnapshot> | null;
 };
 
-const sharedByStorage = new WeakMap<IStorage, Map<string, Shared>>();
+const cacheByRun = new Map<string, RunCache>();
 
-const findShared = (storage: IStorage, id: string): Shared => {
-  const runs = sharedByStorage.get(storage) ?? new Map<string, Shared>();
-  sharedByStorage.set(storage, runs);
-  const shared = runs.get(id) ?? { pages: 0, latest: null, begun: null, going: null, next: null };
-  runs.set(id, shared);
-  return shared;
-};
-
-// A reading holds a whole patch, so it goes with the last page that shows it.
-const dropUnused = (storage: IStorage, id: string): void => {
-  const { pages, going, next } = findShared(storage, id);
-  if (pages === 0 && going === null && next === null) sharedByStorage.get(storage)?.delete(id);
-};
-
-// The reading under way, else a new one: a run never has two at once.
-const beginReading = (deps: ChangesDeps, page: ReadyRun): Promise<Reading> => {
-  const { id } = page.run;
-  const shared = findShared(deps.storage, id);
-  const read = async (): Promise<Reading> => {
-    const at = performance.now();
-    const { stamp, repositories } = await lookAtRun(deps, page);
-    shared.begun = { at, stamp };
-    shared.latest = await readRun(deps, page, repositories);
-    return shared.latest;
+const findCache = (id: string): RunCache => {
+  const cache = cacheByRun.get(id) ?? {
+    openStreams: 0,
+    snapshot: null,
+    lastRefresh: null,
+    inFlight: null,
+    queued: null,
   };
-  shared.going ??= read().finally(() => {
-    shared.going = null;
-    dropUnused(deps.storage, id);
-  });
-  return shared.going;
+  cacheByRun.set(id, cache);
+  return cache;
 };
 
-// Reads git after this call, whatever is under way.
-const readAnew = (deps: ChangesDeps, page: ReadyRun): Promise<Reading> => {
-  const shared = findShared(deps.storage, page.run.id);
-  if (shared.going === null) return beginReading(deps, page);
-  shared.next ??= shared.going
+// A snapshot holds a whole patch, so it goes with the last stream that shows it.
+const evictIfUnused = (id: string): void => {
+  const { openStreams, inFlight, queued } = findCache(id);
+  if (openStreams === 0 && inFlight === null && queued === null) cacheByRun.delete(id);
+};
+
+// The refresh in flight, else a new one: a run never has two at once.
+const refreshSnapshot = (deps: ChangesDeps, page: ReadyRun): Promise<ChangesSnapshot> => {
+  const { id } = page.run;
+  const cache = findCache(id);
+  const refresh = async (): Promise<ChangesSnapshot> => {
+    const startedAt = performance.now();
+    const { stamp, repositories } = await inspectRun(deps, page);
+    cache.lastRefresh = { startedAt, stamp };
+    cache.snapshot = await buildSnapshot(deps, page, repositories);
+    return cache.snapshot;
+  };
+  cache.inFlight ??= refresh().finally(() => {
+    cache.inFlight = null;
+    evictIfUnused(id);
+  });
+  return cache.inFlight;
+};
+
+// Reads git after this call, whatever is in flight.
+const getFreshSnapshot = (deps: ChangesDeps, page: ReadyRun): Promise<ChangesSnapshot> => {
+  const cache = findCache(page.run.id);
+  if (cache.inFlight === null) return refreshSnapshot(deps, page);
+  cache.queued ??= cache.inFlight
     .catch(() => null)
     .then(() => {
-      shared.next = null;
-      return beginReading(deps, page);
+      cache.queued = null;
+      return refreshSnapshot(deps, page);
     });
-  return shared.next;
+  return cache.queued;
 };
 
-const readShared = async (deps: ChangesDeps, page: ReadyRun): Promise<Reading> => {
-  const { pages, latest } = findShared(deps.storage, page.run.id);
-  return pages > 0 && latest !== null ? latest : beginReading(deps, page);
+const getCachedSnapshot = async (deps: ChangesDeps, page: ReadyRun): Promise<ChangesSnapshot> => {
+  const { openStreams, snapshot } = findCache(page.run.id);
+  return openStreams > 0 && snapshot !== null ? snapshot : refreshSnapshot(deps, page);
 };
 
 // A run that goes on is read again after EVERY ms; one that is over only when what it holds changes.
-const isDue = async (deps: ChangesDeps, page: ReadyRun, every: number): Promise<boolean> => {
-  const { isOver, stamp } = await lookAtRun(deps, page);
-  const { begun, latest } = findShared(deps.storage, page.run.id);
-  if (begun === null || begun.stamp !== stamp) return true;
-  return (!isOver || latest === null) && performance.now() - begun.at >= every;
+const needsRefresh = async (deps: ChangesDeps, page: ReadyRun, every: number): Promise<boolean> => {
+  const { isOver, stamp } = await inspectRun(deps, page);
+  const { lastRefresh, snapshot } = findCache(page.run.id);
+  if (lastRefresh === null || lastRefresh.stamp !== stamp) return true;
+  return (!isOver || snapshot === null) && performance.now() - lastRefresh.startedAt >= every;
 };
 
 // Sends a page the "changes" event, in a loop beside the stream's own, so a slow git holds up
@@ -346,29 +350,29 @@ export const streamChanges = async (
     pollMs = LOOK_EVERY_MS,
     changesEveryMs = CHANGES_EVERY_MS,
   } = deps;
-  const shared = findShared(storage, id);
-  shared.pages += 1;
+  const cache = findCache(id);
+  cache.openStreams += 1;
   let sent: string | null = null;
   while (!stream.aborted && !stream.closed && !stopping.aborted) {
     try {
       const page = await findViewedRun(storage, id);
-      if (page.kind === "ready" && (await isDue(deps, page, changesEveryMs))) {
-        await beginReading(deps, page);
+      if (page.kind === "ready" && (await needsRefresh(deps, page, changesEveryMs))) {
+        await refreshSnapshot(deps, page);
       }
     } catch (error) {
       log.warn({ err: error, runId: id }, "a run's changes were not read");
     }
-    const data = shared.latest === null ? null : JSON.stringify(shared.latest.summary);
+    const data = cache.snapshot === null ? null : JSON.stringify(cache.snapshot.summary);
     if (data !== null && data !== sent) await stream.writeSSE({ event: "changes", data });
     sent = data;
     await stream.sleep(pollMs);
   }
-  shared.pages -= 1;
-  dropUnused(storage, id);
+  cache.openStreams -= 1;
+  evictIfUnused(id);
 };
 
 // createRoot (server.ts) puts hostGuard and requireCaller in front of this route. A request with
-// "cache-control: no-cache" reads git; any other may get the reading the open pages share.
+// "cache-control: no-cache" reads git; any other may get the snapshot the open streams share.
 export const changesRoutes = (deps: ChangesDeps) =>
   new Hono()
     .onError((error, c) => {
@@ -378,8 +382,11 @@ export const changesRoutes = (deps: ChangesDeps) =>
     .get("/runs/:id/changes", async (c) => {
       const page = await requireReadyRun(c, deps);
       if (page instanceof Response) return page;
-      const isAnew = c.req.header("cache-control") === "no-cache";
-      const { body, summary } = await (isAnew ? readAnew : readShared)(deps, page);
+      const wantsFresh = c.req.header("cache-control") === "no-cache";
+      const { body, summary } = await (wantsFresh ? getFreshSnapshot : getCachedSnapshot)(
+        deps,
+        page,
+      );
       const { etag } = summary;
       if (c.req.header("if-none-match") === etag) return c.body(null, 304, { etag });
       return c.body(body, 200, { etag, "content-type": "application/json" });

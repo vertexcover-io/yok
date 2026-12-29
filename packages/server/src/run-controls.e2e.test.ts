@@ -565,7 +565,7 @@ describe("resume and retry buttons in a browser", () => {
     await until("document.title === '● demo · yok'");
   }, 30000);
 
-  test("SC7116: Retry reads Retrying… with both buttons disabled while the request runs, then toasts and hands over to the running agent", async () => {
+  test("SC7116: Retry reads Retrying… with both buttons disabled while the request runs, then says so and hands over to the running agent", async () => {
     await seedStatus("failed");
     const held = Promise.withResolvers<void>();
     answers = [
@@ -585,9 +585,7 @@ describe("resume and retry buttons in a browser", () => {
     expect(posted).toEqual([{ path: "/api/runs/retry", body: { run: { id: "r1" } } }]);
 
     held.resolve();
-    await until(
-      "document.querySelector('#toast').textContent === 'Run retried; the agent is starting'",
-    );
+    await page.locator(".notice", { hasText: "Run retried; the agent is starting" }).waitFor();
     alive = true;
     await until("!document.querySelector('#tabTerminal').hidden", 10_000);
     expect(await hidden("retryBtn")).toBe(true);
@@ -622,7 +620,7 @@ describe("resume and retry buttons in a browser", () => {
 
     await page.click("#resumeBtn");
     await until("!document.querySelector('#relaunchError').hidden");
-    // past the toast's 3.2 s, the way a message that hides itself would go
+    // longer than a notice stays, the way a message that hides itself would go
     await page.clock.runFor(10_000);
 
     expect(await hidden("relaunchError")).toBe(false);
@@ -651,9 +649,7 @@ describe("resume and retry buttons in a browser", () => {
     );
 
     await page.click("#answeredBtn");
-    await until(
-      "document.querySelector('#toast').textContent === 'Run retried; the agent is starting'",
-    );
+    await page.locator(".notice", { hasText: "Run retried; the agent is starting" }).waitFor();
 
     expect(posted.map((call) => call.body)).toEqual([
       { run: { id: "r1" } },
@@ -875,7 +871,7 @@ describe("stop and delete in a browser", () => {
     page.once("dialog", (dialog) => dialog.accept());
     await page.click("#stopBtn");
 
-    await until("document.querySelector('#toast').textContent === 'Run stopped'");
+    await page.locator(".notice", { hasText: "Run stopped" }).waitFor();
     await until(`${summaryStatus} === 'Cancelled at Two'`, 10_000);
     await until("!document.querySelector('#resumeBtn').hidden", 10_000);
     expect({
@@ -1101,7 +1097,7 @@ describe("stop and delete in a browser", () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.goto(`${env.origin}/runs/r2`);
     await page.locator("#runId", { hasText: "r2" }).click();
-    await page.locator("#toast", { hasText: "Copied yok resume --run-id r2" }).waitFor();
+    await page.locator(".notice", { hasText: "Copied yok resume --run-id r2" }).waitFor();
     expect(await evaluate("navigator.clipboard.readText()")).toBe("yok resume --run-id r2");
   }, 30000);
 

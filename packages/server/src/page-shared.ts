@@ -59,6 +59,8 @@ export type RunPlace = Readonly<
   | { view: "artifacts"; file: string | null; section: string }
   | { view: "sessions"; log: string | null }
   | { view: "pr"; repo: string | null; tab: "description" | "code"; path: string | null }
+  // a comment, wherever it is; once it is open the address names that place
+  | { view: "comment"; id: string }
 >;
 
 // steps is what addresses from before the Activity tab say
@@ -85,6 +87,10 @@ export const parseRunAddress = (hash: string): RunPlace => {
   if (word === "activity" || word === "steps" || word === "terminal")
     return { view: TAB_WORDS[word] };
   if (word === "sessions") return { view: "sessions", log: decodePath(rest) };
+  if (word === "comments") {
+    const id = decodePath(rest);
+    return id === null ? { view: "overview" } : { view: "comment", id };
+  }
   if (word === "code") {
     const [repo = "", files, ...file] = rest;
     return {
@@ -102,6 +108,7 @@ export const formatRunAddress = (place: RunPlace): string => {
   if (place.view === "overview") return "";
   if (place.view === "activity") return "#activity";
   if (place.view === "terminal") return "#terminal";
+  if (place.view === "comment") return `#comments/${encodePath(place.id)}`;
   if (place.view === "sessions") {
     return place.log === null ? "#sessions" : `#sessions/${encodePath(place.log)}`;
   }
@@ -518,9 +525,13 @@ export const formatFullMoment = (at: Date): string => {
   return dateWithClock(at, `${weekday} ${at.getDate()} ${month} ${at.getFullYear()}`);
 };
 
-// The same with today said too: "today 09:40".
-export const formatDay = (at: Date, now: Date): string =>
-  countDays(at, now) === 0 ? `today ${formatClock(at)}` : formatStart(at, now);
+// When a message was written: "Today, 10:01", "Yesterday, 10:01" or "15 Dec, 23:32".
+export const formatMessageTime = (at: Date, now: Date): string => {
+  const days = countDays(at, now);
+  if (days === 0) return dateWithClock(at, "Today");
+  if (days === 1) return dateWithClock(at, "Yesterday");
+  return formatMoment(at, now);
+};
 
 // The day and clock time in a schedule's own zone: "today" or "Mon 21 Dec", and "10:00".
 export const formatZoned = (
@@ -1164,6 +1175,102 @@ export const replaceIfChanged = (host: HTMLElement, children: readonly Node[]): 
   if (!host.isEqualNode(drawn)) host.replaceChildren(...drawn.childNodes);
 };
 
+export type Notice = Readonly<{
+  title: string;
+  body?: string;
+  // an address, followed as any link is
+  button?: Readonly<{ text: string; link: string }>;
+  // milliseconds, or until its button or its × is pressed
+  duration?: number | "until-handled";
+  // a notice takes the place of the one that has the same key
+  key?: string;
+}>;
+
+const NOTICE_MS = 5000;
+const NOTICES_AT_MOST = 3;
+let focusBeforeNotice: HTMLElement | null = null;
+
+// A modal dialog takes every press outside it, so the notices stand in the one that is open.
+const liftNotices = (stack: HTMLElement): void => {
+  const home = document.querySelector("dialog:modal") ?? document.body;
+  if (stack.parentElement !== home) home.append(stack);
+};
+
+// A screen reader says only what is added to a live region that is already there, so mountFrame
+// puts it on the page before the first notice.
+const noticeStack = (): HTMLElement => {
+  const known = document.querySelector<HTMLElement>("#notices");
+  if (known !== null) return known;
+  const stack = document.createElement("div");
+  stack.id = "notices";
+  stack.setAttribute("aria-live", "polite");
+  // a press leaves the keyboard's focus, and its caret, where they are
+  stack.addEventListener("mousedown", (event) => event.preventDefault());
+  stack.addEventListener("focusin", ({ relatedTarget }) => {
+    if (relatedTarget instanceof HTMLElement && !stack.contains(relatedTarget)) {
+      focusBeforeNotice = relatedTarget;
+    }
+  });
+  for (const name of ["toggle", "close"]) {
+    document.addEventListener(name, () => liftNotices(stack), true);
+  }
+  liftNotices(stack);
+  return stack;
+};
+
+const removeNotice = (notice: Element): void => {
+  const hadFocus = notice.contains(document.activeElement);
+  notice.remove();
+  if (hadFocus) focusBeforeNotice?.focus({ preventScroll: true });
+};
+
+const removeLater = (notice: Element, ms: number): void => {
+  setTimeout(() => {
+    if (notice.matches(":hover, :focus-within")) removeLater(notice, 1000);
+    else removeNotice(notice);
+  }, ms);
+};
+
+export const closeNotice = (key: string): void => {
+  for (const notice of document.querySelectorAll<HTMLElement>(".notice")) {
+    if (notice.dataset.key === key) removeNotice(notice);
+  }
+};
+
+const drawNotice = ({ title, body, button, key }: Notice): HTMLElement => {
+  const notice = document.createElement("div");
+  notice.className = "notice";
+  if (key !== undefined) notice.dataset.key = key;
+  const line = (className: string, text: string): HTMLElement =>
+    Object.assign(document.createElement("p"), { className, textContent: text });
+  const close = document.createElement("button");
+  Object.assign(close, { type: "button", className: "notice-close", title: "Close" });
+  close.setAttribute("aria-label", "Close");
+  close.append(lineIcon("close"));
+  close.onclick = () => removeNotice(notice);
+  notice.append(line("notice-title", title));
+  if (body !== undefined) notice.append(line("notice-body", body));
+  if (button !== undefined) {
+    const link = document.createElement("a");
+    Object.assign(link, { className: "button", href: button.link, textContent: button.text });
+    link.onclick = () => removeNotice(notice);
+    notice.append(link);
+  }
+  notice.append(close);
+  return notice;
+};
+
+// Says something in the corner of the page, over whatever is open there.
+export const notify = (notice: Notice): void => {
+  const { key, duration = NOTICE_MS } = notice;
+  const stack = noticeStack();
+  if (key !== undefined) closeNotice(key);
+  const drawn = drawNotice(notice);
+  stack.append(drawn);
+  for (const old of [...stack.children].slice(0, -NOTICES_AT_MOST)) removeNotice(old);
+  if (duration !== "until-handled") removeLater(drawn, duration);
+};
+
 // Fills a Project menu and keeps the choice in the page's address, so it survives a reload and can
 // be shared. onChange also gets the first choice; an empty string is every project, which a name
 // that is not a project counts as.
@@ -1237,6 +1344,7 @@ const showPerson = ({ name, login }: Me): void => {
 // Starts the menu: the signed-in person and Home's badge. Answers my user id, or null with no
 // sign-in.
 export const mountFrame = async (): Promise<string | null> => {
+  noticeStack();
   const res = await fetchWhenUp("/api/me");
   const { user }: Readonly<{ user: Me | null }> = res.ok ? await res.json() : { user: null };
   if (user !== null) showPerson(user);

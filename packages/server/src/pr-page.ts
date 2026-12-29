@@ -281,8 +281,9 @@ const scrollCode = (box: HTMLElement, by: number): void => {
 
 // Brings a file's box to the top of the code, or PAST pixels beyond it. A box is drawn, at its real
 // height, only once it is near the window. The boxes passed on the way move the place, so the scroll
-// is made again for half a second of frames, or until the person acts.
-const bringToTop = (box: HTMLElement, past = 0): void => {
+// is made again for half a second of frames, or until the person acts. shown: called once the box has
+// settled, and never when the person moved away first.
+const bringToTop = (box: HTMLElement, past = 0, shown?: () => void): void => {
   const acted = new AbortController();
   const { signal } = acted;
   for (const act of ["wheel", "touchstart", "pointerdown", "keydown"]) {
@@ -292,8 +293,12 @@ const bringToTop = (box: HTMLElement, past = 0): void => {
     if (signal.aborted) return;
     box.scrollIntoView();
     scrollCode(box, past);
-    if (frames > 0) requestAnimationFrame(() => scroll(frames - 1));
-    else acted.abort();
+    if (frames > 0) {
+      requestAnimationFrame(() => scroll(frames - 1));
+      return;
+    }
+    acted.abort();
+    shown?.();
   };
   scroll(30);
 };
@@ -316,11 +321,16 @@ const openTreeFile = (view: CodeView, path: string): void => {
 // stands, and follows it while the lines around it take their real heights.
 const showLine = (view: CodeView, path: string, at: CodeLine | null, shown: () => void): void => {
   setOpen(view, path, true);
-  const instance = view.files.get(path)?.instance;
-  if (at === null || instance === undefined) {
+  const file = view.files.get(path);
+  if (file === undefined) {
     requestAnimationFrame(shown);
     return;
   }
+  if (at === null) {
+    bringToTop(file.box, 0, shown);
+    return;
+  }
+  const { instance } = file;
   view.virtualizer.scrollSpanIntoView({
     align: "center",
     onDone: shown,

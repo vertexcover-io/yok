@@ -42,7 +42,9 @@ Type in the box beside the run and press **Send**, such as "why did you add a ne
 | **Artifacts** | the open file, or the words you selected in it |
 | **Code** | the repository and its branch, or the lines of its pull request you picked by their numbers |
 
-Press **×** to ask about the whole file or repository again. The answer comes back above the box. Until then, moving dots under your question show that the agent has it.
+Press **×** to ask about the whole file or repository again. The answer comes back above the box. Until then, the line under your question says how long it has waited.
+
+If the answer comes where you cannot see it, a notice in the corner says **Agent answered**. Press **Open** to go to it. The notice stays until you do, reach the answer another way, or close it with **×**.
 
 You can ask after a run has ended too. The agent then only answers, and changes nothing. To get changes, see [Ask for changes](./ask-for-changes.md).
 
@@ -52,7 +54,9 @@ To leave a note for people, pick **Team** in the comment box. The agent does not
 
 ## Find a comment again
 
-The panel lists the comments on what you have open. The bar under them counts the run's comments elsewhere: press it to list those too. Under the writer's name, each one says what it is on. Press that to go there.
+The panel lists the comments on what you have open, in the order they were begun, so the newest is just above the box. A reply does not move a comment. In a document, the number beside the words is the number on the comment. The bar under them counts the run's comments elsewhere: press it to list those too. Under the writer's name, each one says what it is on. Press that to go there.
+
+Every comment has an address you can share: the run's address with `#comments/ID` after it, such as `#comments/c3`. It opens the comment with what it is on. Comments written on GitHub have none here.
 
 A comment moves to **Outdated** when its words leave the file, or when the first or last line of its code changes. This is GitHub's own rule for code. A comment you resolve moves to **Resolved**. The number on **Agent** and **Team** counts every comment that is not resolved.
 

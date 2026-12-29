@@ -324,7 +324,6 @@ mark.hl.is-done { background: transparent; }
 .composer.to-team #sendNowBtn { background: var(--fg); border-color: var(--fg); color: var(--bg); }
 #composerCancel { margin-right: auto; }
 .composer .agent-off { margin: 0; font-size: 14px; color: var(--warn); }
-.toast { position: fixed; z-index: 30; left: 50%; bottom: calc(var(--menu-h) + 24px); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 8px 14px; border-radius: 2px; background: var(--fg); color: var(--bg); box-shadow: var(--shadow); }
 
 /* the agent: its state, the comments with it and with the team, and the box to ask it */
 .threads { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--bar-h) + 20px); min-width: 0; max-height: max(360px, var(--pane-h)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; }
@@ -439,7 +438,8 @@ mark.hl.is-done { background: transparent; }
 .status .mark svg { align-self: center; }
 .s-waiting { color: var(--warn); }
 /* the place of a reply on its way: three dots that take turns */
-.awaited-words { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.awaited-words { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); }
+.waited { font-variant-numeric: tabular-nums; }
 .dots { display: inline-flex; gap: 4px; }
 .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: dot 1.2s ease-in-out infinite; }
 .dots i:nth-child(2) { animation-delay: .2s; }
@@ -784,6 +784,8 @@ button.folder:hover { color: var(--fg); }
   .threads-grip, .app:not(.has-sheet) .threads, .app.has-sheet .panel-open { display: none; }
   .panel-open { position: fixed; right: 16px; bottom: calc(var(--menu-h) + 16px); z-index: 8; width: auto; min-height: 44px; display: flex; flex-direction: row; gap: 8px; padding: 0 16px; border-color: var(--border); border-radius: 22px; background: var(--panel); color: var(--fg); box-shadow: var(--shadow); }
   .panel-open .words { writing-mode: horizontal-tb; }
+  /* over that button */
+  #notices { right: 16px; bottom: var(--notice-bottom, calc(var(--menu-h) + 72px)); left: 16px; width: auto; }
   .has-sheet .sheet-back { position: fixed; inset: 0; z-index: 24; display: block; background: rgba(0, 0, 0, .55); }
   /* --view-top and --view-h: what shows of the window over the on-screen keyboard */
   .threads { position: fixed; top: calc(var(--view-top, 0px) + var(--view-h, 100dvh) * .09); right: 0; left: 0; z-index: 25; height: calc(var(--view-h, 100dvh) * .91); max-height: none; border-width: 1px 0 0; background: var(--bg); animation: sheet-in .2s ease-out; }
@@ -1026,14 +1028,12 @@ button.folder:hover { color: var(--fg); }
   <button type="button" data-kind="comment">Comment</button>
 </div>
 
-<div class="toast" id="toast" hidden></div>
-
 <script type="module">
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
-  checkSignedIn, classifyRun,
+  checkSignedIn, classifyRun, closeNotice,
   countDone, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
-  formatDuration, formatElapsed, formatFullMoment, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
+  formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
 
@@ -1055,6 +1055,7 @@ for (const [id, name] of [["stopBtn", "stop"], ["deleteBtn", "delete"], ["retryB
 }
 $("#panelOpen").prepend(lineIcon("comment"));
 $("#panelClose").append(lineIcon("shut"), lineIcon("close"));
+const say = (title) => notify({ title, key: title });
 const short = (text, n) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
 let runName = null;
@@ -1096,9 +1097,11 @@ let teams = [];
 const panelFolds = new Map();
 // the place whose panel lists every comment of the run, by its key, until the reader leaves it
 let allFrom = null;
-// how far each place's list is scrolled, for when the reader comes back to it
+// how far each place's list is scrolled, for when the reader comes back to it; null at its end
 const panelTops = new Map();
 let drawnList = null;
+// the list shows its end, where the newest thread is, until the reader scrolls away from it
+let isAtEnd = true;
 // the words or lines the box asks about, picked at the place of its key; null for the whole of it
 let pickedAsk = null;
 
@@ -1366,7 +1369,7 @@ function sectionLink(path, name) {
   link.addEventListener("click", (event) => {
     event.preventDefault();
     goToSection(name);
-    navigator.clipboard?.writeText(link.href).then(() => toast("Link copied"), () => {});
+    navigator.clipboard?.writeText(link.href).then(() => say("Link copied"), () => {});
   });
   return link;
 }
@@ -1382,7 +1385,7 @@ function followDocLink(event) {
   const here = formatRunAddress({ view: "artifacts", file: current, section: "" });
   const to = new URL(href, `http://run/${here.slice(1)}`);
   const place = parseRunAddress(`#${to.pathname.slice(1)}${to.hash}`);
-  if (!files.some((f) => f.path === place.file)) return toast(`${base(href.split("#")[0])} is not one of this run's files`);
+  if (!files.some((f) => f.path === place.file)) return say(`${base(href.split("#")[0])} is not one of this run's files`);
   step(async () => {
     if (place.file !== current) await select(place.file);
     if (place.section !== "") goToSection(place.section);
@@ -1434,7 +1437,7 @@ async function openInEditor(path, line) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(line ? { path, line } : { path }),
   });
-  toast(res.ok ? `Opened ${base(path)} in your editor` : await res.text());
+  say(res.ok ? `Opened ${base(path)} in your editor` : await res.text());
 }
 
 function openButton(pre) {
@@ -1479,7 +1482,7 @@ async function expandHunk(pre, hunk, dir) {
   if (first > last) return;
   const res = await fetchSignedIn(`/runs/${runId}/source?path=${encodeURIComponent(pre.dataset.file)}&from=${first}&to=${last}`);
   if (!res.ok) {
-    toast(`Could not read ${pre.dataset.file}`);
+    say(`Could not read ${pre.dataset.file}`);
     return;
   }
   const rows = (await res.json()).lines.map((html) => `<span class="diff-line"> ${html}</span>`).join("\n");
@@ -1852,6 +1855,11 @@ function markPicture(picture, comment) {
   addNumber(picture, comment);
 }
 
+const byBeginning = (a, b) => {
+  const [first, second] = [a, b].map(({ thread }) => thread[0]?.at ?? "unsent");
+  return first < second ? -1 : Number(first > second);
+};
+
 function applyHighlights() {
   const root = docRoot();
   for (const c of forFile(current ?? "")) {
@@ -1873,7 +1881,8 @@ function applyHighlights() {
     if (range) c.pos = range[0];
   }
   const placed = forFile(current).filter((c) => c.pos !== Number.POSITIVE_INFINITY).sort((a, b) => a.pos - b.pos);
-  for (const [at, c] of placed.entries()) c.number = at + 1;
+  // numbered as their cards stand in the panel: the first one asked is 1, one not sent yet is last
+  for (const [at, c] of placed.toSorted(byBeginning).entries()) c.number = at + 1;
   // from the end, so a mark never moves the words of one still to come
   for (const c of placed.toReversed()) {
     if (c.picture) markPicture(c.picture, c);
@@ -1947,7 +1956,11 @@ function bringToFront(id) {
 
 // Opens what the comment is on: its text in Artifacts, or its line in the pull request.
 async function goToPlace(c) {
-  if (c.outdated) return;
+  if (!c.outdated) await openPlaceOf(c);
+}
+
+// An outdated comment has no place in what opens, but its card stands beside it.
+async function openPlaceOf(c) {
   if (isOnRun(c)) return showView("overview");
   if (isOnRepo(c)) {
     const repo = c.anchor?.repo ?? null;
@@ -1958,7 +1971,7 @@ async function goToPlace(c) {
     else if (repo !== null) await prModule?.openRepo(repo, isCurrent);
     return;
   }
-  if (!files.some((f) => f.path === c.file)) return toast(`${base(c.file)} is not one of this run's files`);
+  if (!files.some((f) => f.path === c.file)) return say(`${base(c.file)} is not one of this run's files`);
   if (viewName() !== "artifacts") showView("artifacts");
   if (c.file !== current) await select(c.file);
   const mark = docRoot()?.querySelector(`:is(mark, [data-hl-picture])[data-cid="${c.id}"]`);
@@ -1967,6 +1980,38 @@ async function goToPlace(c) {
   mark.scrollIntoView({ block: "center", behavior: "smooth" });
   pulse(mark);
 }
+
+// Opens the place of the comment ID with its thread in the panel, wherever the reader is.
+async function openComment(id) {
+  const c = comments.find((x) => x.id === id);
+  if (c === undefined) {
+    showView("overview");
+    return say("That comment is not on this run");
+  }
+  const turn = turns;
+  cards.closeWhole();
+  await openPlaceOf(c);
+  if (turn !== turns) return;
+  threadsTab = tabFor(c);
+  // its file is gone, so it stands among the comments from elsewhere
+  allFrom = isOnScreen(c) ? null : readPlace().key;
+  focusId = id;
+  cards.openCard(id);
+  showPanel(true);
+  renderThreads();
+  bringToFront(id);
+}
+
+// A link to a comment of this run, such as a notice's, is one step like any other press here.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("a[href]");
+  if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const { origin, pathname, hash } = new URL(link.href);
+  const place = parseRunAddress(hash);
+  if (origin !== location.origin || pathname !== location.pathname || place.view !== "comment") return;
+  event.preventDefault();
+  step(() => openComment(place.id));
+});
 
 /* ---------- threads ---------- */
 
@@ -2087,17 +2132,6 @@ function draftCard(d) {
   return node;
 }
 
-function byPlace(a, b) {
-  if (a.file !== b.file) return a.file < b.file ? -1 : 1;
-  const [here, there] = [a.now?.path ?? "", b.now?.path ?? ""];
-  if (here !== there) return here < there ? -1 : 1;
-  const [first = 0, second = 0] = [a.pos, b.pos];
-  if (first !== second) return first - second;
-  return lineOf(a) - lineOf(b);
-}
-
-const lineOf = (c) => c.now?.startLine ?? c.anchor?.lines?.[0] ?? 0;
-
 // After the comments: what sends several unsent ones as one message, and why the last send failed.
 function draftsFoot() {
   const nodes = [];
@@ -2123,7 +2157,7 @@ const tabOf = (c) => (isOnRun(c) ? "Overview" : isOnRepo(c) ? "Code" : "Artifact
 function listPanelItems(tab) {
   // a file's approval stands on the file and on its step; a card says no more until it has an answer
   const isApprovalOnly = (c) => c.kind === "approve" && c.thread.length < 2 && !isOnScreen(c);
-  const own = [...comments, ...drafts].filter((c) => tabFor(c) === tab && !isApprovalOnly(c)).sort(byPlace);
+  const own = [...comments, ...drafts].filter((c) => tabFor(c) === tab && !isApprovalOnly(c));
   const items = own.map((c) => ({ on: tabOf(c), ...(c.draft ? { thread: draftOf(c), isHere: true } : { thread: threadOf(c), isHere: isOnScreen(c) }) }));
   const hosted = tab === "agent" ? [] : teams.flatMap(({ url, threads }) => threads.map((thread) => ({ thread, on: "Code", isHere: isOnScreen({ file: url }) })));
   return [...items, ...hosted].sort((a, b) => COMMENTED_TABS.indexOf(a.on) - COMMENTED_TABS.indexOf(b.on));
@@ -2145,7 +2179,7 @@ $("#seeAll").addEventListener("click", () => {
   renderThreads();
   const panel = $("#threadsPanel");
   const [first] = panel.querySelectorAll(".panel-group");
-  panel.scrollTop = first === undefined ? 0 : first.offsetTop - panel.offsetTop - (panel.querySelector(".threads-tabs")?.offsetHeight ?? 0);
+  if (first !== undefined) panel.scrollTop = first.offsetTop - panel.offsetTop - (panel.querySelector(".threads-tabs")?.offsetHeight ?? 0);
 });
 
 // The bar under the list: how many of the run's comments stand elsewhere, and on which tabs.
@@ -2165,6 +2199,41 @@ function syncSendButtons() {
   $("#sendBtn")?.toggleAttribute("disabled", isSending);
 }
 
+const END_PX = 8;
+const measureEnd = (panel) => panel.scrollHeight - panel.scrollTop - panel.clientHeight < END_PX;
+const showEnd = (panel) => { panel.scrollTop = panel.scrollHeight; };
+
+// The cards on screen and where each stands, to put the first of them back there after a redraw.
+const readCardTops = (panel, from = panel.getBoundingClientRect().top) =>
+  [...panel.querySelectorAll(".card")].flatMap((card) => {
+    const { top, bottom, height } = card.getBoundingClientRect();
+    if (height === 0 || bottom <= from) return [];
+    return [{ id: card.dataset.cid, fold: card.closest("details")?.dataset.fold, top }];
+  });
+const keepCardTops = (panel, before) => {
+  const after = readCardTops(panel, Number.NEGATIVE_INFINITY);
+  for (const { id, fold, top } of before) {
+    const now = after.find((card) => card.id === id && card.fold === fold);
+    if (now === undefined) continue;
+    panel.scrollTop += now.top - top;
+    return;
+  }
+};
+
+// The panel's own size changes with the window, the box under it, or as it opens; its list's with
+// a late font or picture.
+const panelSizes = new ResizeObserver(() => {
+  if (isAtEnd) showEnd($("#threadsPanel"));
+  placeNotices();
+  dropReadNotices();
+});
+for (const event of ["scroll", "click"]) {
+  $("#threadsPanel").addEventListener(event, () => {
+    if ($("#threadsPanel").clientHeight > 0) isAtEnd = measureEnd($("#threadsPanel"));
+    dropReadNotices();
+  });
+}
+
 function renderThreads() {
   renderAskAnchor();
   if (!cards) return;
@@ -2178,7 +2247,9 @@ function renderThreads() {
   const isAll = allFrom !== null;
   const list = `${tab} ${isAll} ${place.key}`;
   const isOther = list !== drawnList;
-  if (isOther) panelTops.set(drawnList, panel.scrollTop);
+  if (panel.clientHeight > 0) isAtEnd = measureEnd(panel);
+  if (isOther) panelTops.set(drawnList, isAtEnd ? null : panel.scrollTop);
+  const tops = readCardTops(panel);
   drawnList = list;
   const items = { agent: listPanelItems("agent"), team: listPanelItems("team") };
   const sections = { agent: arrangeItems(items.agent, isAll), team: arrangeItems(items.team, isAll) };
@@ -2204,7 +2275,12 @@ function renderThreads() {
     },
     actions: cardActions,
   });
-  if (isOther) panel.scrollTop = panelTops.get(list) ?? 0;
+  if (isOther) isAtEnd = (panelTops.get(list) ?? null) === null;
+  if (isAtEnd) showEnd(panel);
+  else if (isOther) panel.scrollTop = panelTops.get(list);
+  else keepCardTops(panel, tops);
+  for (const body of panel.querySelectorAll(".threads-body")) panelSizes.observe(body);
+  dropReadNotices();
   syncSendButtons();
 }
 
@@ -2277,6 +2353,7 @@ async function refreshComments() {
 }
 
 function applyComments(body) {
+  const isFirst = !hasComments;
   comments = body.comments;
   hasComments = true;
   delivery = body.delivery;
@@ -2288,7 +2365,106 @@ function applyComments(body) {
   renderHead();
   renderAskBox();
   renderActivity();
+  noteAnswers(isFirst);
+  if (isFirst) void openAskedComment();
 }
+
+/* ---------- the agent's answers, said where the reader does not see them come ---------- */
+
+const answersOf = ({ thread }) => thread.filter(({ by }) => by === "agent");
+// the ones the page has had, by comment and time: the stream sends them all again each time
+let hadAnswers = new Set();
+// the comments whose answers came a moment ago, told together
+const answered = new Set();
+let answersTimer = null;
+// the comments each open notice speaks of that the reader has not reached yet, by its key
+const unread = new Map();
+const TOGETHER_MS = 800;
+
+function noteAnswers(isFirst) {
+  const all = comments.flatMap((c) => answersOf(c).map(({ at }) => ({ id: c.id, key: `${c.id} ${at}` })));
+  const arrived = isFirst ? [] : all.filter(({ id, key }) => !hadAnswers.has(key) && !isAnswerInView(id));
+  hadAnswers = new Set(all.map(({ key }) => key));
+  for (const { id } of arrived) answered.add(id);
+  if (answered.size > 0) answersTimer ??= setTimeout(tellAnswers, TOGETHER_MS);
+}
+
+function tellAnswers() {
+  answersTimer = null;
+  const lastAt = (c) => answersOf(c).at(-1)?.at ?? "";
+  const unseen = comments.filter(({ id }) => answered.has(id) && !isAnswerInView(id)).sort((a, b) => (lastAt(a) < lastAt(b) ? -1 : 1));
+  answered.clear();
+  const newest = unseen.at(-1);
+  if (newest === undefined) return;
+  const key = `answer ${newest.id}`;
+  const ids = new Set([...(unread.get(key) ?? []), ...unseen.map(({ id }) => id)]);
+  notify({
+    title: ids.size === 1 ? "Agent answered" : `Agent answered ${ids.size} questions`,
+    body: describeQuestion(newest),
+    button: { text: "Open", link: formatRunAddress({ view: "comment", id: newest.id }) },
+    duration: "until-handled",
+    key,
+  });
+  unread.set(key, ids);
+}
+
+// "design.md: Why just one file?", with the question the agent answered last.
+function describeQuestion(c) {
+  const asked = c.thread.slice(0, c.thread.findLastIndex(({ by }) => by === "agent")).findLast(({ by }) => by !== "agent");
+  const words = short((asked?.text ?? c.text).trim().replace(/\s+/g, " "), 120);
+  const { path, repo } = c.now ?? c.anchor ?? {};
+  const file = path ?? repo ?? (isOnPullRequest(c) ? namePullRequest(c.file) : c.file);
+  return file === "" ? words : `${base(file)}: ${words}`;
+}
+
+// Whether the reader sees a comment's last answer: in the conversation open large, or in the panel.
+function isAnswerInView(id) {
+  if (document.visibilityState !== "visible") return false;
+  const dialog = document.querySelector("dialog.whole");
+  if (dialog !== null) return dialog.dataset.cid === id;
+  const panel = $("#threadsPanel");
+  const card = panel.querySelector(`.card[data-cid="${id}"]`);
+  if (card === null) return false;
+  const answer = [...card.querySelectorAll(".msg.agent:not(.awaited)")].at(-1) ?? card.querySelector(".fold-line") ?? card;
+  const [at, list] = [answer, panel].map((node) => node.getBoundingClientRect());
+  const tabs = panel.querySelector(".threads-tabs")?.offsetHeight ?? 0;
+  const [top, bottom] = [Math.max(list.top + tabs, 0), Math.min(list.bottom, innerHeight)];
+  // its first line at least
+  return at.height > 0 && at.top + 20 <= bottom && at.bottom - 20 >= top;
+}
+
+// A notice goes once every conversation it speaks of has been reached some other way.
+function dropReadNotices() {
+  for (const [key, ids] of unread) {
+    for (const id of ids) if (isAnswerInView(id)) ids.delete(id);
+    if (ids.size > 0 && document.querySelector(`.notice[data-key="${key}"]`) !== null) continue;
+    unread.delete(key);
+    closeNotice(key);
+  }
+}
+document.addEventListener("visibilitychange", dropReadNotices);
+
+// The notices stand beside the panel, and over the box a person writes in where that is below them.
+function placeNotices() {
+  const dialog = document.querySelector("dialog.whole");
+  const sheetBox = isSheetOpen() && !$("#askBox").hidden ? $("#askBox") : null;
+  const under = dialog?.querySelector(".whole-foot") ?? (isPhone() ? ($("#composer") ?? sheetBox) : null);
+  const beside = isPhone() || dialog !== null ? undefined : [$("#agentPanel"), $("#panelOpen")].find((node) => node.offsetParent !== null);
+  const style = document.documentElement.style;
+  const set = (name, px) => (px === undefined ? style.removeProperty(name) : style.setProperty(name, `${Math.round(px)}px`));
+  set("--notice-bottom", under ? innerHeight - under.getBoundingClientRect().top + 10 : undefined);
+  set("--notice-right", beside && innerWidth - beside.getBoundingClientRect().left + 14);
+}
+for (const selector of ["#threadsPanel", "#agentPanel", "#askBox", "#panelOpen"]) panelSizes.observe($(selector));
+addEventListener("resize", placeNotices);
+// the sheet and the conversation move as they open
+document.addEventListener("animationend", placeNotices);
+// the conversation open large and the box for a new comment stand in the body while they are open
+new MutationObserver(() => {
+  for (const box of document.querySelectorAll("dialog.whole .whole-foot, #composer")) panelSizes.observe(box);
+  placeNotices();
+  dropReadNotices();
+}).observe(document.body, { childList: true });
 
 /* ---------- selection and composer ---------- */
 
@@ -2545,7 +2721,7 @@ $("#plusBtn").addEventListener("click", (e) => {
 async function commentOnFile(anchor, rect, shown = anchor && short(anchor.quote, 160)) {
   const file = current;
   if (!cards) await cardsLoad;
-  if (!cards) return toast("The comments could not load. Reload the page to retry.");
+  if (!cards) return say("The comments could not load. Reload the page to retry.");
   hideSelbar();
   hidePlus();
   // the box quotes the words; left selected in an HTML file's frame, they would bring the menu back
@@ -2605,7 +2781,7 @@ function onCommentKey(e) {
   e.preventDefault();
   const captured = captureSelection();
   if (captured) return commentOnFile(captured.anchor, captured.rect);
-  if (hasSelectedWords()) return toast("A comment quotes words of the file alone. Select them without the words around the file.");
+  if (hasSelectedWords()) return say("A comment quotes words of the file alone. Select them without the words around the file.");
   commentOnFile(null, $("#globalBtn").getBoundingClientRect());
 }
 
@@ -2618,10 +2794,10 @@ $("#approveBtn").addEventListener("click", async () => {
   const error = await postDrafts([{ file: current, kind: "approve", text: "Approved" }]);
   // Files first: the approval clears the file's wait, and the comments render reads it.
   if (!error) {
-    if (sent > 0) toast(`Approved, with ${plural(sent, "comment")} sent first`);
+    if (sent > 0) say(`Approved, with ${plural(sent, "comment")} sent first`);
     return refreshFiles().then(refreshComments);
   }
-  toast(error);
+  say(error);
   renderHead();
   renderThreads();
 });
@@ -2732,15 +2908,6 @@ $("#askText").addEventListener("keydown", (e) => {
 
 /* ---------- live stream ---------- */
 
-let toastTimer = null;
-function toast(text) {
-  const t = $("#toast");
-  t.textContent = text;
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
-}
-
 function showRun(body) {
   runName = body.run.name;
   for (const id of ["#runName", "#crumbName"]) $(id).textContent = runName ?? "starting";
@@ -2792,7 +2959,7 @@ const firstFile = () => {
 async function openFilePlace(place) {
   const { file, section } = place;
   const isThere = files.some((f) => f.path === file);
-  if (file !== null && !isThere) toast(`${base(file)} is not one of this run's files`);
+  if (file !== null && !isThere) say(`${base(file)} is not one of this run's files`);
   const path = isThere ? file : files.some((f) => f.path === current) ? current : firstFile().path;
   if (path !== current) await select(path);
   if (asked !== place) return;
@@ -2803,7 +2970,7 @@ async function openFilePlace(place) {
 
 function onFile(info) {
   if (info.path !== current) return;
-  toast(`${base(info.path)} changed`);
+  say(`${base(info.path)} changed`);
   showFile(current, { keepScroll: true });
 }
 
@@ -2890,7 +3057,7 @@ async function relaunch(action, answered) {
   const res = await relaunchRunRequest(runId, action, answered).catch(() => null);
   relaunching = null;
   renderRelaunch();
-  if (res?.ok) return toast(action === "retry" ? "Run retried; the agent is starting" : "Run resumed; the agent is starting");
+  if (res?.ok) return say(action === "retry" ? "Run retried; the agent is starting" : "Run resumed; the agent is starting");
   const body = res === null ? null : await res.json().catch(() => null);
   const error = body?.error ?? { message: res === null ? "The server is not reachable." : `The server answered ${res.status}` };
   // A step that failed waiting on a person is refused until retried as answered; the refusal says so.
@@ -2908,7 +3075,7 @@ async function stopThisRun() {
   $("#stopBtn").disabled = true;
   const res = await stopRunRequest(runId).catch(() => null);
   $("#stopBtn").disabled = false;
-  if (res?.ok) return toast("Run stopped");
+  if (res?.ok) return say("Run stopped");
   showRelaunchError({ message: await readErrorMessage(res) }, false);
 }
 
@@ -3215,6 +3382,15 @@ async function openCode() {
   if (asked === place) settle();
 }
 
+// Opens the comment the address asks for, once the page has the comments and what draws them.
+async function openAskedComment() {
+  if (asked?.view !== "comment" || !hasComments || !cards) return;
+  const place = asked;
+  arriving = null;
+  await openComment(place.id);
+  if (asked === place) settle();
+}
+
 // After Back or Forward, or an address written over this one.
 async function openAddress() {
   cards?.closeWhole();
@@ -3224,6 +3400,7 @@ async function openAddress() {
   asked = parseRunAddress(location.hash);
   arriving = history.state?.scroll ?? null;
   const { view, log } = asked;
+  if (view === "comment") return openAskedComment();
   if (view === "pr" && !$("#tabPr").hidden) return openCode();
   if (view === "sessions") return openSession(log) ? settle() : undefined;
   if (view === "artifacts") {
@@ -3266,7 +3443,7 @@ function openArtifact(path) {
   // the open file keeps its scroll place
   if (path === current) return;
   if (files.some((f) => f.path === path)) return select(path);
-  toast(`${base(path)} is not in artifacts/`);
+  say(`${base(path)} is not in artifacts/`);
 }
 
 const fileChip = (path) => {
@@ -3494,10 +3671,18 @@ function renderActivity() {
 }
 
 setInterval(() => {
-  for (const cell of document.querySelectorAll("#activityPane [data-since]")) {
+  for (const cell of document.querySelectorAll(":is(#activityPane, .awaited) [data-since]")) {
     cell.textContent = formatDuration(Date.now() - Number(cell.dataset.since));
   }
 }, 1000);
+
+// a page left open past midnight must not go on saying Today
+setInterval(() => {
+  for (const when of document.querySelectorAll(".byline .when[data-at]")) {
+    const words = formatMessageTime(new Date(when.dataset.at), new Date());
+    if (when.textContent !== words) when.textContent = words;
+  }
+}, 60_000);
 
 const joinWords = (parts) => parts.filter(Boolean).join(" · ");
 
@@ -3508,7 +3693,7 @@ runIdBtn.addEventListener("click", async () => {
   if (run === null) return;
   const command = relaunchCommand(run);
   const copied = await (navigator.clipboard?.writeText(command) ?? Promise.reject()).then(() => true, () => false);
-  toast(copied ? `Copied ${command}` : command);
+  say(copied ? `Copied ${command}` : command);
 });
 
 const LIVE_STATES = new Set(["needs", "paused", "running", "starting"]);
@@ -5054,6 +5239,7 @@ async function load() {
     .then((loaded) => {
       cards = loaded;
       refresh();
+      void openAskedComment();
     })
     .catch(() => {
       $("#threadsPanel").replaceChildren(el("p", "send-error", "Could not load the comments. Reload the page to retry."));

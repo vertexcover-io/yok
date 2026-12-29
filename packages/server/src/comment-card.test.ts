@@ -195,6 +195,19 @@ describe("turning comments into card threads", () => {
     },
   );
 
+  test("a question waits since its last words were written, and one no agent will answer does not wait", () => {
+    const asked = { by: "user", text: "And now?", at: hoursBefore(0.25), html: "" } as const;
+    const comment: ShownComment = {
+      ...c1,
+      status: "delivered",
+      thread: [...c1.thread, asked],
+    };
+    const since = (refusal: string | null) =>
+      fromYokComment(comment, place({ refusal })).awaited?.since;
+    expect(since(null)).toBe(asked.at);
+    expect(since("this run has no session to ask")).toBeNull();
+  });
+
   test("a team comment says nothing there, and a resolved one or a resolved GitHub thread says Resolved", () => {
     const resolvedAt = hoursBefore(0.5);
     expect(describeHead(fromYokComment(c2, place())).label).toBe("");
@@ -221,8 +234,11 @@ describe("arranging the panel", () => {
     item("other", { isHere: false }),
     item("other done", { isHere: false, resolved: true }),
   ];
-  const arrange = (state: Partial<Parameters<typeof arrangePanel>[1]> = {}) =>
-    arrangePanel(items, {
+  const arrange = (
+    state: Partial<Parameters<typeof arrangePanel>[1]> = {},
+    some: readonly PanelItem[] = items,
+  ) =>
+    arrangePanel(some, {
       isAll: false,
       folds: new Map(),
       focused: null,
@@ -245,7 +261,42 @@ describe("arranging the panel", () => {
     ]);
   });
 
-  test("the comments made elsewhere stand under the others, by the tab they are on, settled ones last", () => {
+  test("every list stands in the order its threads were begun, wherever each is on, and a reply moves none", () => {
+    const [first] = item("any").thread.messages;
+    if (first === undefined) throw new Error("the thread has no message");
+    const begun = (id: string, hours: number, fields: Parameters<typeof item>[1] = {}) =>
+      item(id, { ...fields, messages: [{ ...first, at: hoursBefore(hours) }] });
+    const replied = begun("oldest", 9);
+    const github = fromHostThread(
+      { ...resolvedThread, id: "github", resolved: false },
+      BASE,
+      "",
+      null,
+    );
+    const mixed = [
+      item("unsent", { messages: [{ ...first, at: null }] }),
+      begun("newest", 1),
+      { ...item("github"), thread: github },
+      {
+        ...replied,
+        thread: { ...replied.thread, messages: [...replied.thread.messages, first] },
+      },
+      begun("done late", 2, { resolved: true }),
+      begun("done early", 8, { resolved: true }),
+      begun("gone late", 2, { outdated: true }),
+      begun("gone early", 8, { outdated: true }),
+      begun("away late", 2, { isHere: false }),
+      begun("away early", 8, { isHere: false, resolved: true }),
+    ];
+    expect(read(arrange({ isAll: true }, mixed)).map(([, , ids]) => ids)).toEqual([
+      ["oldest", "github", "newest", "unsent"],
+      ["gone early", "gone late"],
+      ["done early", "done late"],
+      ["away early", "away late"],
+    ]);
+  });
+
+  test("the comments made elsewhere stand under the others, by the tab they are on", () => {
     expect(read(arrange({ isAll: true }))).toEqual([
       [null, "list", ["open"]],
       ["Outdated", "folded", ["gone"]],

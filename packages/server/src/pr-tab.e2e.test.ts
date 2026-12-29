@@ -163,6 +163,14 @@ describe("PR tab in a browser", () => {
         "src/one.ts": numbered(3000),
         "src/two.ts": numbered(2000),
         "src/three.ts": numbered(1000),
+        // a wrapped line is taller than the page reckons before it draws it
+        ...Object.fromEntries(
+          Array.from({ length: 40 }, (_, i) => [
+            `src/wide${i + 10}.ts`,
+            `// ${"a long line ".repeat(60)}\n`.repeat(200),
+          ]),
+        ),
+        "src/last.ts": numbered(100),
       },
     );
     const longBody = Array.from(
@@ -411,7 +419,7 @@ describe("PR tab in a browser", () => {
     ).toEqual([]);
   }, 30000);
 
-  test("a big pull request shows its code before GitHub's comments arrive, draws only the lines near the window, in colour, and jumps to a comment far down a file further on", async () => {
+  test("a big pull request shows its code before GitHub's comments arrive, draws only the lines near the window, in colour, and jumps to a comment far down a file further on, or on a whole file", async () => {
     discussion = {
       threads: [
         prThread({
@@ -420,6 +428,14 @@ describe("PR tab in a browser", () => {
           startLine: null,
           line: 1800,
           originalLine: 1800,
+        }),
+        prThread({
+          id: "PRRT_FILE",
+          path: "src/last.ts",
+          startLine: null,
+          line: null,
+          originalLine: null,
+          onFile: true,
         }),
       ],
       comments: [],
@@ -440,7 +456,7 @@ describe("PR tab in a browser", () => {
 
     answered.resolve();
     await openTeam();
-    await teamCards().first().locator(".card-context").click();
+    await page.locator(".card-context").filter({ hasText: "two.ts" }).click();
     const mark = page.locator('.diffbox [slot="annotation-additions-1800"] .code-mark.focus');
     await mark.waitFor();
     const place = await mark.boundingBox();
@@ -449,6 +465,13 @@ describe("PR tab in a browser", () => {
     expect(place.y).toBeGreaterThan(pane.y);
     expect(place.y + place.height).toBeLessThan(pane.y + pane.height);
     expect(await drawn()).toBeLessThan(300);
+
+    await page.locator(".card-context").filter({ hasText: "last.ts" }).click();
+    await page.locator(".file-threads .code-mark.focus").waitFor();
+    await until(
+      "(() => { const mark = document.querySelector('.file-threads .code-mark').getBoundingClientRect(); const pane = document.querySelector('.pr-body').getBoundingClientRect(); return mark.top >= pane.top && mark.bottom <= pane.bottom; })()",
+    );
+    await diffBox("src/last.ts").locator("[data-line]").first().waitFor();
 
     // in a narrow window the page scrolls, not the code's own pane
     await page.setViewportSize({ width: 800, height: 900 });
@@ -740,7 +763,7 @@ describe("PR tab in a browser", () => {
     }
   }, 30000);
 
-  test("SC9707 (SC9208): every GitHub comment stands on the panel's Team side, whole-PR ones first and Outdated folded last, with marks under the lines and above the file, and the tab counts all but the resolved", async () => {
+  test("SC9707 (SC9208): every GitHub comment stands on the panel's Team side, with Outdated folded last, with marks under the lines and above the file, and the tab counts all but the resolved", async () => {
     const imageRequests: string[] = [];
     page.on("request", (request) => {
       if (request.url().startsWith("https://images.example/")) imageRequests.push(request.url());
@@ -883,8 +906,8 @@ describe("PR tab in a browser", () => {
     const cards = teamCards();
     await cards.first().waitFor();
     expect(await cards.locator(".card-place").allTextContents()).toEqual([
-      "lib/tool.rb · whole file",
       "src/a.ts:18-20",
+      "lib/tool.rb · whole file",
     ]);
     const range = cards.filter({ hasText: "src/a.ts:18-20" });
     expect(await range.locator(".snippet").textContent()).toContain("+export const line20 = 2000;");
@@ -1897,7 +1920,7 @@ describe("posting on the PR tab in a browser", () => {
     expect(posts().filter((call) => call.args[1]?.endsWith("/comments"))).toEqual([]);
 
     await until(
-      "document.querySelector('#threadsPanel .card.agent .awaited-words')?.textContent === 'Waiting for a reply'",
+      "document.querySelector('#threadsPanel .card.agent .awaited-words')?.textContent.startsWith('Waiting for a reply')",
     );
     const question = typed.find((call) => call.includes("Why a loop?")) ?? "";
     expect(question).toContain(`alpha:src/a.ts:18-20 (new side) at ${featSha}`);

@@ -33,6 +33,7 @@ import {
   filePage,
   homePage,
   loginPage,
+  notices,
   runPage,
   runsPage,
   sessionsTab,
@@ -101,11 +102,19 @@ const standsAt = async (place: string): Promise<void> => {
   expect(await runPage.place()).toBe(place);
 };
 
-// Waits until READ answers a number within SLACK of WANTED, and fails with how far off it stays.
+// Waits until READ answers a number within SLACK of WANTED twice in a row, since a place can move for
+// a frame while code is drawn, and fails with how far off it stays.
 const comesTo = async (read: () => Promise<number>, wanted: number, slack = 4): Promise<void> => {
+  const readOff = async (): Promise<number> => Math.abs((await read()) - wanted);
   const deadline = Date.now() + 8000;
-  while (Math.abs((await read()) - wanted) > slack && Date.now() < deadline) await Bun.sleep(50);
-  expect(Math.abs((await read()) - wanted)).toBeLessThanOrEqual(slack);
+  let off = await readOff();
+  let before = off;
+  do {
+    await Bun.sleep(50);
+    before = off;
+    off = await readOff();
+  } while (Math.max(before, off) > slack && Date.now() < deadline);
+  expect(Math.max(before, off)).toBeLessThanOrEqual(slack);
 };
 
 const waitForAsync = async (check: () => Promise<boolean>): Promise<void> => {
@@ -375,6 +384,65 @@ describe("Home", () => {
       await homePage.open(app.origin);
       expect(await homePage.needs()).toEqual([]);
       expect(await homePage.working()).toContain("retry-bug");
+    },
+    JOURNEY_MS,
+  );
+});
+
+describe("notices", () => {
+  type Notice = Parameters<typeof import("./page-shared.ts")["notify"]>[0];
+  const notify = (notice: Notice): Promise<void> =>
+    page.evaluate(
+      async ([given, src]) => {
+        const shared: typeof import("./page-shared.ts") = await import(src);
+        shared.notify(given);
+      },
+      [notice, "/assets/shared.js"] as const,
+    );
+
+  test(
+    "any page can say something in its corner: plain words that go by themselves unless the pointer holds them or they ask to be handled, three at most, one for a key, and a link the browser follows",
+    async () => {
+      const app = await start();
+      await page.clock.install();
+      await homePage.open(app.origin);
+      await page.locator("#task").focus();
+
+      await notify({ title: "<b>Saved</b>", body: "To <i>disk</i>" });
+      await notices.notice("<b>Saved</b>").filter({ hasText: "To <i>disk</i>" }).waitFor();
+      await notify({ title: "Held", duration: 1000 });
+      await notify({ title: "Handle me", duration: "until-handled" });
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("task");
+      await notices.notice("Held").hover();
+      await page.clock.runFor(10_000);
+      await notices.isGone("Saved");
+      await notices.notice("Held").waitFor();
+      await page.mouse.move(0, 0);
+      await page.clock.runFor(2000);
+      await notices.isGone("Held");
+      await notices.close("Handle me");
+      await notices.isGone("Handle me");
+
+      for (const title of ["One", "Two", "Three", "Four"]) {
+        await notify({ title, key: title, duration: "until-handled" });
+      }
+      await notices.isGone("One");
+      await notify({ title: "Two again", key: "Two", duration: "until-handled" });
+      const listed = page.locator("#notices", { hasText: /^ThreeFourTwo again$/ });
+      await listed.waitFor();
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      const [stack, menu] = [page.locator("#notices"), page.locator(".side-links")];
+      const box = await stack.boundingBox();
+      expect(box?.width).toBeGreaterThan(350);
+      expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThan((await menu.boundingBox())?.y ?? 0);
+
+      const button = { text: "Open runs", link: "/runs" };
+      await notify({ title: "Look", button, duration: "until-handled" });
+      await notices.link("Look").click();
+      await runsPage.isOpen();
+      await runPage.back();
+      await page.locator("#start").waitFor();
     },
     JOURNEY_MS,
   );
@@ -1271,7 +1339,7 @@ describe("a run's page", () => {
       await conversation.open("Why small?");
       const size = async () => {
         const { width = 0, height = 0 } = (await conversation.self().boundingBox()) ?? {};
-        return [width, height];
+        return [width, height].map(Math.round);
       };
       expect(await size()).toEqual([390, 844]);
       await conversation.box().click();
@@ -1292,6 +1360,166 @@ describe("a run's page", () => {
       expect(await sheet.isVisible()).toBe(true);
       await agentPanel.box().click();
       expect(await bottomOf(agentPanel.box())).toBeLessThan(420);
+    },
+    JOURNEY_MS,
+  );
+
+  // A live run with two questions nobody has answered: on the run, and on words of its document.
+  const addAskedRun = async (app: TestApp) => {
+    const run = await addTestRun(app, {
+      name: "saved-cards",
+      project: "shop",
+      cwd: await addTestProject(app, "shop"),
+      live: true,
+      files: { "artifacts/design.md": `${DESIGN}\n${"More words.\n\n".repeat(80)}` },
+    });
+    const { id: artifactId } = await app.storage.artifacts.ensureForPath(
+      run.id,
+      "artifacts/design.md",
+    );
+    const ask = async (text: string, isOnFile = false): Promise<string> => {
+      const at = isOnFile
+        ? ({ artifactId, kind: "comment", anchor: ON_WORDS } as const)
+        : ({ artifactId: null, kind: "global" } as const);
+      const draft = { ...at, audience: "agent" as const, text };
+      const [added] = await app.storage.comments.add(run.id, [draft], { runState: "running" });
+      return added?.id ?? "";
+    };
+    const answer = (id: string, text: string, status: "answered" | "declined" = "answered") =>
+      app.storage.comments.reply(run.id, id, { status, text });
+    return { run, ask, answer };
+  };
+
+  test(
+    "an answer the reader cannot see arrive says so with a link to it, one for several that come together, and goes once they get there another way; one they see, one from before the page and the same one again say nothing",
+    async () => {
+      const app = await start();
+      const { run, ask, answer } = await addAskedRun(app);
+      const early = await ask("Asked early");
+      await answer(early, "Answered early.");
+      const onRun = await ask("Why a new column?");
+      const onFile = await ask("Why small?", true);
+      await runPage.open(app.origin, run.id);
+      await agentPanel.card("Why a new column?").waitFor();
+
+      await answer(onRun, "Seen as it came.");
+      await agentPanel.card("Seen as it came.").waitFor();
+      await page.waitForTimeout(1500);
+      await notices.all().waitFor({ state: "detached" });
+
+      await answer(onFile, "I will not.", "declined");
+      await notices.notice("Why small?").filter({ hasText: "design.md" }).waitFor();
+      await notices.link("Why small?").click();
+      await notices.isGone("Why small?");
+      await standsAt("Artifacts design.md");
+      await agentPanel.isInView("I will not.");
+      await waitForAsync(async () => runPage.address() === "#artifacts/design.md");
+      await runPage.back();
+      await standsAt("Overview");
+
+      // together, and reached one by one without the link
+      await answer(onFile, "Or maybe.");
+      const second = await ask("And why now?", true);
+      await answer(second, "It was asked for.");
+      await notices.notice("And why now?").filter({ hasText: "2" }).waitFor();
+      await runPage.openTab("Artifacts");
+      await agentPanel.card("Why small?").scrollIntoViewIfNeeded();
+      await agentPanel.card("And why now?").scrollIntoViewIfNeeded();
+      await notices.isGone("And why now?");
+
+      // a hidden browser tab shows it to nobody
+      const setTab = (state: "hidden" | "visible") =>
+        page.evaluate((now) => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, value: now });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, state);
+      await runPage.openTab("Overview");
+      await setTab("hidden");
+      await answer(onRun, "While you were away.");
+      await notices.notice("Why a new column?").waitFor();
+      await setTab("visible");
+      await notices.isGone("Why a new column?");
+
+      // open large, it is seen there alone
+      await conversation.open("Why a new column?");
+      await answer(onRun, "Read in the dialog.");
+      await conversation.message("Read in the dialog.").waitFor();
+      await answer(early, "One more thing.");
+      await notices.link("Asked early").click();
+      await conversation.isGone();
+      await agentPanel.isInView("One more thing.");
+      await standsAt("Overview");
+      await notices.all().waitFor({ state: "detached" });
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "a comment's own address opens its tab, its file and its thread, in its fold when it is settled and in the sheet on a phone, and one that is not there opens the Overview",
+    async () => {
+      const app = await start();
+      const { run, ask, answer } = await addAskedRun(app);
+      const onFile = await ask("Why small?", true);
+      await answer(onFile, "It is cheaper.");
+      const settled = await ask("Settled long ago", true);
+      await answer(settled, "Done.");
+      await app.storage.comments.setResolved(run.id, settled, true);
+
+      await runPage.open(app.origin, run.id, `#comments/${onFile}`);
+      await standsAt("Artifacts design.md");
+      await agentPanel.isInView("It is cheaper.");
+      await waitForAsync(async () => runPage.address() === "#artifacts/design.md");
+
+      await runPage.open(app.origin, "r-saved-cards", "#activity");
+      await page.evaluate((id) => location.assign(`#comments/${id}`), settled);
+      await agentPanel.isInView("Settled long ago");
+      await runPage.back();
+      await standsAt("Activity");
+
+      await page.evaluate(() => location.assign("#comments/c999"));
+      await notices.all().waitFor();
+      await standsAt("Overview");
+      await waitForAsync(async () => runPage.address() === "");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      // another address of the page that is open would not load it anew
+      await page.goto("about:blank");
+      await runPage.open(app.origin, run.id, `#comments/${onFile}`);
+      await agentPanel.self().waitFor();
+      await agentPanel.isInView("It is cheaper.");
+    },
+    JOURNEY_MS,
+  );
+
+  test(
+    "the panel opens on the newest thread and stays at its end as more come, keeps the place of a reader who scrolled away, and a question that waits counts on by itself",
+    async () => {
+      const app = await start();
+      const { run, ask, answer } = await addAskedRun(app);
+      const [first = ""] = [await ask("Question one")];
+      for (let i = 2; i <= 20; i++) await ask(`Question ${i} of many`);
+      await page.setViewportSize({ width: 1400, height: 800 });
+      await runPage.open(app.origin, run.id);
+      await agentPanel.isInView("Question 20 of many");
+      await ask("Question 21 of many");
+      await agentPanel.isInView("Question 21 of many");
+
+      const waited = await agentPanel.waited("Question 21").textContent();
+      await agentPanel
+        .waited("Question 21")
+        .filter({ hasNotText: waited ?? "" })
+        .waitFor();
+
+      await agentPanel.scrollTo(900);
+      const topOf = async (words: string) =>
+        (await agentPanel.card(words).boundingBox())?.y ?? Number.NaN;
+      const before = await topOf("Question 10 of many");
+      await answer(first, LONG_ANSWER);
+      await notices.notice("Question one").waitFor();
+      expect(Math.abs((await topOf("Question 10 of many")) - before)).toBeLessThanOrEqual(2);
+      await ask("Question 22 of many");
+      await agentPanel.card("Question 22 of many").waitFor({ state: "attached" });
+      expect(Math.abs((await topOf("Question 10 of many")) - before)).toBeLessThanOrEqual(2);
     },
     JOURNEY_MS,
   );

@@ -94,7 +94,6 @@ export type TeamThreads = Readonly<{
   url: string;
   // why GitHub could not be read, or null
   error: string | null;
-  // the whole-PR ones first, then by file and line
   threads: readonly CardThread[];
   // read again after a card posted a reply or a resolve
   changed: () => Promise<void>;

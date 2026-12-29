@@ -348,6 +348,18 @@ export const agentPanel = {
   // the line that opens and closes a comment's replies
   thread: (words: string) => agentPanel.card(words).locator(".fold-line"),
   tab: (name: "agent" | "team") => page.locator(`#threadsPanel [data-tab=${name}]`),
+  // how long a question has waited, on its card
+  waited: (words: string) => agentPanel.card(words).getByRole("timer"),
+  // Waits until a message stands inside the list as it is scrolled.
+  isInView: (words: string) =>
+    page.waitForFunction((wanted) => {
+      const list = document.querySelector("#threadsPanel")?.getBoundingClientRect();
+      const message = [...document.querySelectorAll("#threadsPanel .msg")].find((node) =>
+        node.textContent?.includes(wanted),
+      );
+      const at = message?.getBoundingClientRect();
+      return at && list && at.height > 0 && at.top >= list.top - 1 && at.bottom <= list.bottom + 1;
+    }, words),
   box: () => page.locator("#askText"),
   send: () => page.locator("#askSend"),
   // why the agent takes no question, beside the button
@@ -360,6 +372,15 @@ export const agentPanel = {
   scrollTo: (top: number) =>
     page.locator("#threadsPanel").evaluate((panel, y) => panel.scrollTo(0, y), top),
   scrollTop: () => page.locator("#threadsPanel").evaluate((panel) => panel.scrollTop),
+};
+
+// What any page says in its corner.
+export const notices = {
+  all: () => page.locator(".notice"),
+  notice: (words: string) => page.locator(".notice", { hasText: words }),
+  link: (words: string) => notices.notice(words).getByRole("link"),
+  close: (words: string) => notices.notice(words).getByRole("button", { name: "Close" }).click(),
+  isGone: (words: string) => notices.notice(words).waitFor({ state: "detached" }),
 };
 
 // One comment with all its replies, open large over the page.

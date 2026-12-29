@@ -326,7 +326,9 @@ describe("the changes event of a run's stream", () => {
     startSha?: string,
   ) => {
     const storage: IStorage = memoryStorage();
-    const run = runRecord("r-1", tempDir("run"));
+    // the server keeps one cache per run id, which tests with the same id would share
+    const id = `r-${crypto.randomUUID()}`;
+    const run = runRecord(id, tempDir("run"));
     await seedPullRequestRun(storage, run, repositories, pulls, { startSha });
     const { host } = fakeHost("");
     const deps = {
@@ -345,12 +347,12 @@ describe("the changes event of a run's stream", () => {
       changesEveryMs: EVERY_MS,
     };
     const app = new Hono().route("/", viewerRoutes(deps)).route("/", changesRoutes(deps));
-    const openPage = async () => sseReader(await app.request("/runs/r-1/stream"));
+    const openPage = async () => sseReader(await app.request(`/runs/${id}/stream`));
     const emit = async (event: Parameters<typeof appendRunEvent>[2]): Promise<void> => {
-      const added = await appendRunEvent(storage, { ...run, name: "r-1" }, event);
+      const added = await appendRunEvent(storage, { ...run, name: id }, event);
       if (!added.ok) throw new Error(added.error);
     };
-    return { app, storage, openPage, emit };
+    return { id, app, storage, openPage, emit };
   };
 
   type ChangesEvent = SseEvent & Readonly<{ data: ChangesSummary }>;
@@ -381,13 +383,13 @@ describe("the changes event of a run's stream", () => {
     writeTree(worktree, { "src/edited.ts": "export const b = 9;\n", "new.md": "one\ntwo\n" });
     const removed = checkoutWithWorktree("removed");
     git(removed.clone, "worktree", "remove", removed.worktree);
-    const { app, openPage } = await openRun({ alpha: worktree, beta: removed.worktree });
+    const { id, app, openPage } = await openRun({ alpha: worktree, beta: removed.worktree });
     const sse = await openPage();
     try {
       await sse.waitFor(isChanges);
       const about = { remote: null, branch: "feat", base: "main", unread: false };
       const counts = { files: 2, additions: 3, deletions: 1 };
-      const etag = (await app.request("/runs/r-1/changes")).headers.get("etag") ?? "";
+      const etag = (await app.request(`/runs/${id}/changes`)).headers.get("etag") ?? "";
       expect(changesOf(sse)).toEqual([
         {
           etag,
@@ -410,8 +412,8 @@ describe("the changes event of a run's stream", () => {
 
   test("two pages share one reading, no page means no reading, and a page that opens later reads anew", async () => {
     const { worktree, reads } = watchedWorktree("shared");
-    const { app, openPage } = await openRun({ alpha: worktree });
-    await app.request("/runs/r-1/changes");
+    const { id, app, openPage } = await openRun({ alpha: worktree });
+    await app.request(`/runs/${id}/changes`);
     const once = reads();
     expect(once).toBeGreaterThan(0);
     await Bun.sleep(2 * EVERY_MS);
@@ -421,7 +423,7 @@ describe("the changes event of a run's stream", () => {
     for (const sse of pages) await sse.waitFor(isChanges);
     expect(reads()).toBe(2 * once);
     // the Code tab takes the reading the pages share
-    await app.request("/runs/r-1/changes");
+    await app.request(`/runs/${id}/changes`);
     expect(reads()).toBe(2 * once);
 
     for (const sse of pages) await sse.close();
@@ -439,8 +441,8 @@ describe("the changes event of a run's stream", () => {
 
   test("the changes are read once more as the run ends, then never again, and a run opened after its end is read once", async () => {
     const { worktree, reads } = watchedWorktree("ends");
-    const { app, openPage, emit } = await openRun({ alpha: worktree });
-    await app.request("/runs/r-1/changes");
+    const { id, app, openPage, emit } = await openRun({ alpha: worktree });
+    await app.request(`/runs/${id}/changes`);
     const once = reads();
     const sse = await openPage();
     await sse.waitFor(isChanges);
@@ -463,12 +465,12 @@ describe("the changes event of a run's stream", () => {
 
   test("a git that takes seconds delays no other event, and no second reading starts beside it", async () => {
     const { worktree, reads } = watchedWorktree("slow", 2);
-    const { storage, openPage } = await openRun({ alpha: worktree });
+    const { id, storage, openPage } = await openRun({ alpha: worktree });
     const sse = await openPage();
     try {
       await waitUntil(() => reads() > 0);
       const note = { artifactId: null, audience: "team", kind: "global", text: "Hi" } as const;
-      await storage.comments.add("r-1", [note], { runState: "running" });
+      await storage.comments.add(id, [note], { runState: "running" });
       await sse.waitFor(
         ({ event, data }) => event === "comments" && JSON.stringify(data).includes("Hi"),
       );
@@ -484,11 +486,11 @@ describe("the changes event of a run's stream", () => {
 
   test("a request that asks for no kept copy reads git again, even while an older reading is under way", async () => {
     const { worktree, reads } = watchedWorktree("refresh", 0.5);
-    const { app, openPage, emit } = await openRun({ alpha: worktree });
+    const { id, app, openPage, emit } = await openRun({ alpha: worktree });
     await emit({ type: "workflow.completed", source: "workflow", payload: {} });
     const anew = async () => {
       const headers = { "cache-control": "no-cache" };
-      const [changes] = await readRepos(await app.request("/runs/r-1/changes", { headers }));
+      const [changes] = await readRepos(await app.request(`/runs/${id}/changes`, { headers }));
       return changes?.files.map(({ path }) => path);
     };
     const sse = await openPage();
@@ -497,7 +499,7 @@ describe("the changes event of a run's stream", () => {
       writeTree(worktree, { "late.md": "x\n" });
       expect(await anew()).toContain("late.md");
       writeTree(worktree, { "later.md": "x\n" });
-      const [kept] = await readRepos(await app.request("/runs/r-1/changes"));
+      const [kept] = await readRepos(await app.request(`/runs/${id}/changes`));
       expect(kept?.files.map(({ path }) => path)).not.toContain("later.md");
       expect(await anew()).toContain("later.md");
       // the open page hears of it too
@@ -515,7 +517,7 @@ describe("the changes event of a run's stream", () => {
     writeTree(worktree, { "not-pushed.md": "x\n" });
     const own = checkoutWithWorktree("own");
     writeTree(own.clone, { "src/edited.ts": "a person's private work\n" });
-    const { storage, openPage, emit } = await openRun({ alpha: worktree, own: own.clone }, [
+    const { id, storage, openPage, emit } = await openRun({ alpha: worktree, own: own.clone }, [
       ["alpha", "https://github.com/o/alpha/pull/1"],
       ["own", "https://github.com/o/own/pull/2"],
     ]);
@@ -533,7 +535,7 @@ describe("the changes event of a run's stream", () => {
         ["own", null],
       ]);
 
-      const [row] = (await storage.artifacts.list("r-1")).filter(({ name }) => name === "alpha");
+      const [row] = (await storage.artifacts.list(id)).filter(({ name }) => name === "alpha");
       const metadata = { mergeBase: mergeBase ?? "", head: head ?? "" };
       const payload = { artifactId: row?.id ?? "", metadata };
       await emit({ type: "artifact.updated", source: "viewer", payload });
@@ -559,7 +561,7 @@ describe("the changes event of a run's stream", () => {
     const head = git(worktree, "rev-parse", "HEAD");
     writeTree(worktree, { "not-pushed.md": "one\ntwo\n" });
     writeTree(clone, { "src/edited.ts": "a person's private work\n" });
-    const { storage, openPage, emit } = await openRun(
+    const { id, storage, openPage, emit } = await openRun(
       { alpha: worktree, own: clone },
       [
         ["alpha", "https://github.com/o/alpha/pull/1"],
@@ -567,7 +569,7 @@ describe("the changes event of a run's stream", () => {
       ],
       startSha,
     );
-    for (const { id: artifactId } of await storage.artifacts.list("r-1")) {
+    for (const { id: artifactId } of await storage.artifacts.list(id)) {
       const metadata = { mergeBase: mergeBase ?? "", head };
       await emit({ type: "artifact.updated", source: "viewer", payload: { artifactId, metadata } });
     }

@@ -397,6 +397,82 @@ h2 {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* what a page says in its corner, the newest nearest it; a page with something there moves them by
+   --notice-right and --notice-bottom */
+#notices {
+  position: fixed;
+  right: var(--notice-right, 20px);
+  bottom: var(--notice-bottom, calc(var(--menu-h) + 16px));
+  z-index: 30;
+  width: min(400px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 10px 6px 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  animation: notice-in 0.16s ease-out;
+}
+.notice p {
+  grid-column: 1;
+  margin: 0;
+}
+.notice-title {
+  font-weight: 500;
+}
+.notice .notice-body {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.notice :is(.button, .notice-close, .notice-title:only-of-type) {
+  grid-row: 1 / span 2;
+}
+.notice .button {
+  grid-column: 2;
+  min-height: 36px;
+}
+.notice-close {
+  grid-column: 3;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--muted);
+}
+.notice-close:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notice {
+    animation: none;
+  }
+}
 /* a 24×24 line icon, drawn in the text colour */
 .icon {
   flex: none;
@@ -745,6 +821,14 @@ textarea.field {
   .button,
   .button.primary,
   .field {
+    min-height: 44px;
+  }
+  #notices {
+    right: 16px;
+    left: 16px;
+    width: auto;
+  }
+  .notice :is(.button, .notice-close) {
     min-height: 44px;
   }
 }

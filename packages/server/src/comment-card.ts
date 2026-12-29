@@ -4,8 +4,9 @@ import type { PlacedComment } from "./comment-places.ts";
 import {
   fetchSignedIn,
   firstName,
-  formatDay,
-  formatStart,
+  formatDuration,
+  formatFullMoment,
+  formatMessageTime,
   lineIcon,
   statusMark,
 } from "./page-shared.ts";
@@ -48,7 +49,8 @@ export type CardAsk = Readonly<{
   // why the agent takes no question now, or null
   refusal: string | null;
 }>;
-type AwaitedReply = Readonly<{ label: string; isMoving: boolean }>;
+// since: when the words that wait were written, or null when no reply will come
+type AwaitedReply = Readonly<{ label: string; isMoving: boolean; since: string | null }>;
 export type CardThread = Readonly<{
   id: string;
   audience: Audience;
@@ -420,9 +422,9 @@ const yokStatus = (c: ShownComment, waiting: string | null): CardThread["status"
 const awaitReply = (c: ShownComment, at: YokPlace): AwaitedReply | null => {
   if (c.audience === "team" || c.kind === "approve") return null;
   if (c.status !== "sent" && c.status !== "delivered") return null;
-  if (at.refusal !== null) return { label: "No reply yet", isMoving: false };
+  if (at.refusal !== null) return { label: "No reply yet", isMoving: false, since: null };
   const { key, label } = yokStatus(c, at.waiting);
-  return { label, isMoving: key !== "waiting" };
+  return { label, isMoving: key !== "waiting", since: c.thread.at(-1)?.at ?? null };
 };
 
 export const fromYokComment = (c: ShownComment, at: YokPlace): CardThread => ({
@@ -534,14 +536,22 @@ export type PanelState = Readonly<{
   toggled: (label: string, open: boolean) => void;
 }>;
 
+// When a thread was begun; one not sent yet comes after all the others.
+const begunAt = ({ messages: [first] }: CardThread): number =>
+  first?.at ? Date.parse(first.at) : Number.MAX_VALUE;
+
+const byBeginning = (a: CardThread, b: CardThread): number => begunAt(a) - begunAt(b);
+
 // One tab's list: the comments on what is on screen, where one leaves the open list for Resolved or
-// Outdated, then the run's others under the tab each is on, the settled ones last.
+// Outdated, then the run's others under the tab each is on. Each list has the newest thread last.
 export const arrangePanel = (
   items: readonly PanelItem[],
   { isAll, folds, focused, toggled }: PanelState,
 ): readonly PanelSection[] => {
-  const threads = items.filter(({ isHere }) => isHere).map(({ thread }) => thread);
-  const isSettled = ({ resolved, outdated }: CardThread): boolean => resolved || outdated;
+  const threads = items
+    .filter(({ isHere }) => isHere)
+    .map(({ thread }) => thread)
+    .toSorted(byBeginning);
   const others = Map.groupBy(isAll ? items.filter(({ isHere }) => !isHere) : [], ({ on }) => on);
   const fold = (label: string, some: readonly CardThread[]): PanelSection => ({
     label,
@@ -554,7 +564,7 @@ export const arrangePanel = (
   return [
     {
       label: null,
-      threads: threads.filter((thread) => !isSettled(thread)),
+      threads: threads.filter(({ resolved, outdated }) => !resolved && !outdated),
       fold: null,
     },
     fold(
@@ -567,9 +577,7 @@ export const arrangePanel = (
     ),
     ...[...others].map(([label, some]) => ({
       label,
-      threads: some
-        .map(({ thread }) => thread)
-        .toSorted((a, b) => Number(isSettled(a)) - Number(isSettled(b))),
+      threads: some.map(({ thread }) => thread).toSorted(byBeginning),
       fold: null,
     })),
   ].filter((section) => section.threads.length > 0);
@@ -592,14 +600,11 @@ export const describeHead = (thread: CardThread): Readonly<{ key: string; label:
 const isOnGitHub = ({ status }: Pick<CardThread, "status">): boolean =>
   status.key === ON_GITHUB.key;
 
-const describeTime = (
-  at: string | null,
-  about: Pick<CardThread, "status">,
-): readonly HTMLElement[] => {
+const describeTime = (at: string | null): readonly HTMLElement[] => {
   if (at === null) return [];
-  const format = isOnGitHub(about) ? formatDay : formatStart;
-  const when = el("span", "when", format(new Date(at), new Date()));
-  when.title = new Date(at).toLocaleString();
+  const when = el("span", "when", formatMessageTime(new Date(at), new Date()));
+  when.title = formatFullMoment(new Date(at));
+  when.dataset.at = at;
   return [when];
 };
 
@@ -619,7 +624,7 @@ const drawByline = (m: CardMessage, about: Pick<CardThread, "status" | "number">
     ...(number === null ? [] : [el("span", "card-number", String(number))]),
     ...drawWho(m),
     ...(isOnGitHub(about) ? [el("span", "", "on GitHub")] : []),
-    ...(about.status.key === "draft" ? [el("span", "when", "writing")] : describeTime(m.at, about)),
+    ...(about.status.key === "draft" ? [el("span", "when", "writing")] : describeTime(m.at)),
   ];
   return el("span", "byline", ...parts);
 };
@@ -710,23 +715,33 @@ const drawWords = (key: string, m: CardMessage): readonly HTMLElement[] => {
   return [clip, button];
 };
 
-const drawReply = (
-  m: CardMessage,
-  thread: CardThread,
-  words: readonly HTMLElement[],
-): HTMLElement =>
+const drawReply = (m: CardMessage, words: readonly HTMLElement[]): HTMLElement =>
   el(
     "div",
     `msg ${m.agent ? "agent" : "user"}`,
-    el("span", "byline", ...drawWho(m), ...describeTime(m.at, thread)),
+    el("span", "byline", ...drawWho(m), ...describeTime(m.at)),
     ...words,
   );
 
+// How long it has waited. The page's clock keeps it going, and a timer is not read out as it goes.
+const drawWaited = (since: string): HTMLElement => {
+  const waited = el("span", "waited", formatDuration(Date.now() - Date.parse(since)));
+  waited.dataset.since = String(Date.parse(since));
+  waited.setAttribute("role", "timer");
+  return waited;
+};
+
 // The place of a reply that is on its way.
-const drawAwaited = ({ label, isMoving }: AwaitedReply): HTMLElement => {
+const drawAwaited = ({ label, isMoving, since }: AwaitedReply): HTMLElement => {
   const dots = el("span", "dots", el("i"), el("i"), el("i"));
   dots.setAttribute("aria-hidden", "true");
-  const words = el("span", "awaited-words", ...(isMoving ? [dots] : []), label);
+  const words = el(
+    "span",
+    "awaited-words",
+    ...(isMoving ? [dots] : []),
+    label,
+    ...(since === null ? [] : [drawWaited(since)]),
+  );
   const node = el(
     "div",
     "msg agent awaited",
@@ -890,17 +905,13 @@ const drawFoot = (
 };
 
 // What stands on a thread's line: how many replies it has and, while they are hidden, who wrote last.
-const describeFold = (
-  thread: CardThread,
-  replies: readonly CardMessage[],
-  open: boolean,
-): readonly HTMLElement[] => {
+const describeFold = (replies: readonly CardMessage[], open: boolean): readonly HTMLElement[] => {
   const last = replies.at(-1);
   const count = `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`;
   return [
     el("span", "fold-arrow", open ? "▾" : "▸"),
     el("span", "fold-count", count),
-    ...(open || last === undefined ? [] : [...drawWho(last), ...describeTime(last.at, thread)]),
+    ...(open || last === undefined ? [] : [...drawWho(last), ...describeTime(last.at)]),
   ];
 };
 
@@ -971,7 +982,7 @@ const drawWhole = ({ body, box, ways, drawn }: Whole, thread: CardThread, given:
   const [first, ...replies] = thread.messages;
   const awaited = thread.resolved ? null : (thread.awaited ?? null);
   const messages = [
-    ...replies.map((m) => drawReply(m, thread, [drawBody(m)])),
+    ...replies.map((m) => drawReply(m, [drawBody(m)])),
     ...(awaited === null ? [] : [drawAwaited(awaited)]),
   ];
   const top = body.scrollTop;
@@ -1024,6 +1035,7 @@ const openWhole = (thread: CardThread, actions: CardActions): void => {
   const [box, ways] = [el("div"), el("div")];
   const dialog = el("dialog", "whole", close, body, el("div", "whole-foot", box, ways));
   dialog.setAttribute("aria-label", "Conversation");
+  dialog.dataset.cid = id;
   whole = { id, dialog, body, box, ways, drawn: { thread: "", reply: "", ask: undefined } };
   close.onclick = closeWhole;
   // the end of a selection dragged out of the dialog is a click on the dialog too
@@ -1097,7 +1109,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
   };
   const drawRest = (): readonly HTMLElement[] => {
     const messages = [
-      ...replies.map((m, at) => drawReply(m, thread, drawWords(messageKey(id, at + 1), m))),
+      ...replies.map((m, at) => drawReply(m, drawWords(messageKey(id, at + 1), m))),
       ...(awaited === null ? [] : [drawAwaited(awaited)]),
     ];
     const hasBox = reply !== null && (replying.has(id) || hasUnsent(id));
@@ -1111,7 +1123,7 @@ export const drawCard = (thread: CardThread, actions: CardActions): HTMLElement 
     const open = !canFold || isOpen(id);
     if (canFold) {
       for (const button of [head, line]) button.setAttribute("aria-expanded", String(open));
-      line.replaceChildren(...describeFold(thread, replies, open));
+      line.replaceChildren(...describeFold(replies, open));
     }
     rest.replaceChildren(...(open ? drawRest() : []));
     rest.hidden = rest.childElementCount === 0;

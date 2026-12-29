@@ -19,9 +19,9 @@ import {
   findLastFinished,
   findRunningSteps,
   formatAgo,
-  formatDay,
   formatElapsed,
   formatFullMoment,
+  formatMessageTime,
   formatMoment,
   formatRunAddress,
   formatStart,
@@ -313,7 +313,14 @@ test("a start reads as the time today, with the weekday this week, and as the da
     "7 Dec",
     "14 Dec 2025",
   ]);
-  expect(starts.slice(0, 2).map((at) => formatDay(at, now))).toEqual(["today 09:05", "Sun 23:50"]);
+  // a comment's has its day and its clock time
+  expect(starts.map((at) => formatMessageTime(at, now))).toEqual([
+    "Today, 09:05",
+    "Yesterday, 23:50",
+    "8 Dec, 16:05",
+    "7 Dec, 16:05",
+    "14 Dec 2025, 09:05",
+  ]);
 });
 
 test("a run's own error is the message its agent left, else the error's name, and a run that waits on a person or a limit has none", () => {
@@ -732,6 +739,7 @@ describe("a run page's address", () => {
       "#code/checkout-api/files/src/a%20b.ts",
       { view: "pr", repo: "checkout-api", tab: "code", path: "src/a b.ts" },
     ],
+    ["#comments/c12", { view: "comment", id: "c12" }],
   ];
 
   test.each(PLACES)(
@@ -744,6 +752,7 @@ describe("a run page's address", () => {
 
   test("an address written by hand opens what it can: a lone #, a file outside artifacts/, a % that encodes nothing, a tab with a slash after it", () => {
     expect(parseRunAddress("#")).toEqual({ view: "overview" });
+    expect(parseRunAddress("#comments/")).toEqual({ view: "overview" });
     expect(parseRunAddress("#notes/x.md")).toEqual({
       view: "artifacts",
       file: "notes/x.md",
