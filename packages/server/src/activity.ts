@@ -8,7 +8,7 @@ import { PR_NUMBER, skipReason } from "./overview.ts";
 // writes before the text; its userId is null on a server with no sign-in. until is when yok goes on.
 export type ActivityLine = Readonly<{
   at: string;
-  icon: "start" | "done" | "warn" | "ask" | "person" | "note";
+  icon: "start" | "progress" | "done" | "warn" | "ask" | "person" | "note";
   text: string;
   note: string | null;
   by: Readonly<{ userId: string | null }> | null;
@@ -271,6 +271,9 @@ const WRITERS: Writers = {
     const text = `The ${nameLoop(nodeId)} used up its ${payload.attempts} rounds`;
     return { line: say(around, "warn", text), ofRun: true };
   },
+  "workflow.node.progressed": ({ payload }, around) => ({
+    line: say(around, "progress", payload.text),
+  }),
   "workflow.node.cancelled": ({ payload }, around) =>
     isStep(payload.nodeType) ? writeEnd("Cancelled", around) : null,
   "workflow.node.skipped": ({ payload }, around) =>

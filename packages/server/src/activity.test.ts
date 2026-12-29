@@ -225,6 +225,28 @@ describe("steps", () => {
   });
 });
 
+test("what a step says of its progress stands in its own box, also while another step runs beside it, and two such lines never become one", () => {
+  const side = { parents: ["both"] };
+  const says = (nodeId: string, text: string) => node("progressed", nodeId, { text, ...side });
+  const { nodeType: _type, ...told } = says("a", "Phase 1 done").payload;
+  const progress = (text: string): Written => ({ ...says("a", text), payload: { ...told, text } });
+  const items = listActivity(
+    log(
+      RUN,
+      started("both", { nodeType: "parallel" }),
+      started("a", side),
+      started("b", side),
+      progress("Phase 1 done"),
+      progress("Phase 1 done"),
+    ),
+  );
+  expect(linesOf(items, "both.a").slice(1)).toMatchObject([
+    { icon: "progress", text: "Phase 1 done", count: 1 },
+    { icon: "progress", text: "Phase 1 done", count: 1 },
+  ]);
+  expect(linesOf(items, "both.b")).toHaveLength(1);
+});
+
 describe("lines", () => {
   const during = (...inside: readonly Written[]) =>
     linesOf(listActivity(log(RUN, started("design"), ...inside)), "design").slice(1);
