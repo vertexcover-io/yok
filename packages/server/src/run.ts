@@ -629,8 +629,9 @@ const startRun = async (
     ...(user === undefined ? {} : { user }),
   });
   if (!launched.ok) return refusalResponse(c, launched.error);
-  const reply = { ...launched.value, ...(note === null ? {} : { note }) };
-  return c.json(reply, launched.value.existing ? 200 : 201);
+  // The note is about a new run's push; a run that took the work pushes with its own login.
+  if (launched.value.existing) return c.json(launched.value, 200);
+  return c.json({ ...launched.value, ...(note === null ? {} : { note }) }, 201);
 };
 
 // The doctor on request: the checkout's checks, plus the workflow's when one is named. The

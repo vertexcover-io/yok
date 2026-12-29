@@ -283,7 +283,14 @@ const firedEvents = async (world: World, run: RunRef) =>
   );
 
 // The server's routes a person on this machine uses: yok resume and stop, and the run's page.
-const request = (deps: TriggerDeps, method: "GET" | "POST", path: string, body?: object) => {
+// CALLER is who signed in to send it, if anyone.
+const request = (
+  deps: TriggerDeps,
+  method: "GET" | "POST",
+  path: string,
+  body?: object,
+  caller?: Vars["caller"],
+) => {
   const all = {
     ...deps,
     sessions: memorySessionStore(),
@@ -295,6 +302,7 @@ const request = (deps: TriggerDeps, method: "GET" | "POST", path: string, body?:
   return new Hono<{ Variables: Vars }>()
     .use(async (c, next) => {
       c.set("log", noopLogger);
+      c.set("caller", caller);
       await next();
     })
     .route("/api/runs", runRoutes(all))
@@ -1216,6 +1224,31 @@ describe("a pr-fix start on a pull request another run may have", () => {
       expect(await firedEvents(world, run)).toHaveLength(fired.length);
     },
   );
+
+  test("a person whose GitHub is not connected gives a waiting run work from the web and reads no note about it, since the run pushes with its own login", async () => {
+    const world = startWorld();
+    world.states.set(PR_URL, "open");
+    const github = { id: 1, login: "olga" };
+    const userId = await seedUser(world.storage, { name: "Olga", github });
+    const user = await world.storage.users.find(userId);
+    if (user === undefined) throw new Error("no user");
+    const run = await waitingRun(
+      world,
+      [PR_URL],
+      { source: "web", user: userId },
+      "",
+      LOOP_WORKFLOW,
+    );
+
+    const body = { project: run.name, workflow: "pr-fix", inputs: { prompt: PROMPT } };
+    const caller = { userId, user, via: "cookie" } as const;
+    const res = await request(world.deps(), "POST", "/api/runs", body, caller);
+
+    expect(res.status).toBe(200);
+    const reply = await res.json();
+    expect(reply).toMatchObject({ existing: true, run: { id: run.id } });
+    expect(reply).not.toHaveProperty("note");
+  });
 
   test("SC9041: a request that lands while the server opens the woken run's session goes to that run", async () => {
     const world = startWorld();
