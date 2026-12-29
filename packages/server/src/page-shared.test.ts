@@ -10,6 +10,7 @@ import {
   describeChecks,
   describeCron,
   describeHeadline,
+  describeHold,
   describePullRequest,
   describeQuiet,
   describeRefusal,
@@ -264,6 +265,17 @@ test("a blocked run in the list names the step its blocker is in, before the ste
   const line = describeActivity(run, Date.parse(since));
   expect(line).toContain(nameStep("design", null));
   expect(line).not.toContain(nameStep("planning", null));
+});
+
+test("a question to a run that waits for its merge stands still while its agent is away, and any other goes by its delivery", () => {
+  const busy = { kind: "waiting", reason: "agent is clearing its context" } as const;
+  const none = { kind: "nothing" } as const;
+  expect(describeHold(none, BLOCKERS.trigger, false)).toContain("the agent is away");
+  expect(describeHold(null, BLOCKERS.trigger, false)).toContain("the agent is away");
+  expect(describeHold(none, BLOCKERS.trigger, true)).toBeNull();
+  expect(describeHold(none, BLOCKERS.approval, false)).toBeNull();
+  expect(describeHold(none, null, false)).toBeNull();
+  expect(describeHold(busy, null, true)).toBe(busy.reason);
 });
 
 test("a failed run in the list gives a short reason, and leaves a long one to its page", () => {

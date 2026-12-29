@@ -1032,7 +1032,7 @@ button.folder:hover { color: var(--fg); }
 import { findQuote, quoteContext } from "/assets/anchor.js";
 import {
   checkSignedIn, classifyRun, closeNotice,
-  countDone, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
+  countDone, deleteQuestion, deleteRunRequest, describeActivity, describeBlocker, describeElapsed, describeHeadline, describeHold, describePosition, describeProject, describePullRequest, describeQuiet, describeRefusal, describeSource, describeStop, fetchSignedIn, findLastFinished, findRunningSteps, firstName, formatClock,
   formatDuration, formatElapsed, formatFullMoment, formatMessageTime, formatMoment, formatRunAddress, formatStart, humanizeStep, isLinkFor, keepScroll, lineIcon, listNextSteps, listStepEnds, mountFrame, nameInRound, nameStarter, nameStep, notify, parseRunAddress, readBlockerError, readErrorMessage, readTops, relaunchCommand, relaunchRunRequest, replaceIfChanged,
   STOPPABLE_STATUSES, showTops, statusMark, stepCells, stopQuestion, stopRunRequest, sumCosts,
 } from "/assets/shared.js";
@@ -1069,6 +1069,8 @@ let comments = [];
 // whether they were read at all
 let hasComments = false;
 let delivery = null;
+// why a question to the agent stands still, as its card says it
+let hold = null;
 // the signed-in viewer's user id, or null; and each author's display name by user id
 let you = null;
 // the same id from the page's menu: undefined until read, then null with no sign-in
@@ -2079,7 +2081,7 @@ function threadOf(c) {
     chip: kindChip(c),
     readers: { you, people },
     refusal: askRefusal,
-    waiting: delivery?.kind === "waiting" ? delivery.reason : null,
+    waiting: hold,
   });
   return { ...thread, ...quoteOf(c) };
 }
@@ -2357,6 +2359,7 @@ function applyComments(body) {
   comments = body.comments;
   hasComments = true;
   delivery = body.delivery;
+  hold = describeHold(delivery, run?.blocker ?? null, agentLive);
   askRefusal = body.askRefusal;
   you = body.you;
   people = body.people;
@@ -2367,6 +2370,14 @@ function applyComments(body) {
   renderActivity();
   noteAnswers(isFirst);
   if (isFirst) void openAskedComment();
+}
+
+// The run or its agent changed, which can hold a question or let it go.
+function syncHold() {
+  const reason = describeHold(delivery, run?.blocker ?? null, agentLive);
+  if (reason === hold) return;
+  hold = reason;
+  renderThreads();
 }
 
 /* ---------- the agent's answers, said where the reader does not see them come ---------- */
@@ -3002,6 +3013,7 @@ function applyAgent({ state, reason }) {
   agentState = state;
   renderRunActions();
   renderNow();
+  syncHold();
 }
 
 /* ---------- resume, retry, stop and delete ---------- */
@@ -4032,6 +4044,7 @@ function applySummary(body) {
   renderOverview();
   renderRunActions();
   renderHeadline();
+  syncHold();
   if (run.pullRequests.some(({ url }) => !pullStates.has(url))) void readPullStates();
   if (steps.length > 0) renderTally();
   renderActivity();

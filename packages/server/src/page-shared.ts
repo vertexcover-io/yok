@@ -2,6 +2,7 @@
 import type { DoctorReport } from "@yok/core";
 import type { Blocker, PRCheck, PRStatus } from "@yok/sdk";
 import type { SessionSummary } from "@yok/sdk/internal";
+import type { DeliveryOutcome } from "./delivery.ts";
 import type { RunPullRequest, RunStatus, RunSummary, Step } from "./overview.ts";
 import type { RepoChanges } from "./worktree-changes.ts";
 
@@ -779,6 +780,18 @@ export const readBlockerError = (blocker: Blocker | null): string | null => {
 
 const waitsForMerge = ({ blocker }: Pick<RunSummary, "blocker">): boolean =>
   blocker?.reason === "trigger";
+
+// Why a question to the agent stands still, or null while it is on its way. A run that waits for its
+// merge has no agent on purpose, and the server then reports no delivery.
+export const describeHold = (
+  delivery: DeliveryOutcome | null,
+  blocker: Blocker | null,
+  isAgentLive: boolean,
+): string | null => {
+  if (delivery?.kind === "waiting") return delivery.reason;
+  if (isAgentLive || !waitsForMerge({ blocker })) return null;
+  return "the agent is away until something happens on the pull request";
+};
 
 export const describeStatus = (run: Pick<RunSummary, "status" | "blocker">): string => {
   if (waitsForMerge(run)) return "Waiting for merge";
