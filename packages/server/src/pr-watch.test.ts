@@ -804,18 +804,20 @@ describe("a run waiting on its pull requests", () => {
     expect(checkedAt).toEqual([0, 3, 6]);
   });
 
-  test("a run started from Slack is read with its starter's GitHub token, and any other with the server's own login", async () => {
+  test.each([
+    ["from Slack is read with their GitHub token", "slack", "gho_pat"],
+    ["on the web is read with their GitHub token", "web", "gho_pat"],
+    ["through the API is read with the server's own login", "api", undefined],
+  ] as const)("a run a person started %s", async (_name, source, token) => {
     const world = startWorld();
     world.states.set(PR_URL, "open");
     const github = { id: 1, login: "pat", token: "gho_pat" };
     const user = await seedUser(world.storage, { name: "Pat", github });
-    await waitingRun(world, [PR_URL], { source: "slack", user });
-    await checkWaitingRuns(world.deps());
-    expect(world.envs.map((env) => env?.GH_TOKEN)).toEqual(["gho_pat"]);
+    await waitingRun(world, [PR_URL], { source, user });
 
-    await waitingRun(world, [PR_URL], { source: "api", user });
-    await checkWaitingRuns(world.deps(15));
-    expect(world.envs.at(-1)).toEqual({});
+    await checkWaitingRuns(world.deps());
+
+    expect(world.envs.map((env) => env?.GH_TOKEN)).toEqual([token]);
   });
 });
 
