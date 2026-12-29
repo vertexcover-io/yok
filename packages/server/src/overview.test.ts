@@ -588,21 +588,34 @@ describe("summarizeRun round", () => {
     {
       given: "running inside two loops",
       state: stateOf({ nodeRuns: inLoop("running") }),
+      loop: "review-loop",
       round: 2,
     },
     {
       given: "failed inside two loops",
       state: stateOf({ status: "failed", nodeRuns: inLoop("failed") }),
+      loop: "review-loop",
+      round: 2,
+    },
+    {
+      given: "running inside a loop that is in a group",
+      state: stateOf({
+        nodeRuns: {
+          publish: nodeRun("running", { nodeType: "group", nodes: inLoop("running") }),
+        },
+      }),
+      loop: "publish.review-loop",
       round: 2,
     },
     {
       given: "running outside a loop",
       state: stateOf({ nodeRuns: { design: nodeRun("running") } }),
+      loop: null,
       round: null,
     },
-  ])("a run $given reads round $round", ({ state, round }) => {
+  ])("a run $given reads loop $loop and round $round", ({ state, loop, round }) => {
     const summary = summarizeRun(runRecord(), { state, workflow: null, hasRunDir: true }, true, {});
-    expect(summary.round).toBe(round);
+    expect(summary).toMatchObject({ loop, round });
   });
 });
 

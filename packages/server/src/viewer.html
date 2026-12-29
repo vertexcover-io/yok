@@ -3037,7 +3037,7 @@ function describeKept(kept) {
 
 function renderRelaunch() {
   if (run === null) return;
-  const place = run.current === null ? "" : ` from ${nameStep(run.current, run.round)}`;
+  const place = run.current === null ? "" : ` from ${nameStep(run.current, run.loop)}`;
   $("#retryLabel").textContent = relaunching === "retry" ? "Retrying…" : `Retry${place}`;
   $("#resumeLabel").textContent = relaunching === "resume" ? "Resuming…" : "Resume session";
   $("#retryBtn").title = `Starts the failed step again.${describeKept(stepCells(run).indexOf("now"))}`;

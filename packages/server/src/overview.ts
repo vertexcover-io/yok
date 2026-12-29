@@ -70,7 +70,8 @@ export type RunSummary = Readonly<{
   result: string | null;
   // null for a run started through the API by something other than yok itself
   source: Exclude<NonNullable<WorkflowRun["source"]>, "api"> | null;
-  // the pass of the outermost loop the current step is in
+  // the path of the outermost loop the current step is in, such as "publish.merge-loop", and its pass
+  loop: string | null;
   round: number | null;
   // each policy's value and where it came from
   policies: SavedPolicies;
@@ -186,10 +187,14 @@ export const listPullRequestLinks = (state: State): readonly RunPullRequest[] =>
   return links.filter((link, at) => links.findIndex(({ repo }) => repo === link.repo) === at);
 };
 
-const findRound = (nodes: NodeRuns, [id, ...inside]: readonly string[]): number | null => {
-  const run = id === undefined ? undefined : nodes[id];
-  if (run === undefined) return null;
-  return run.nodeType === "loop" ? (run.iteration ?? null) : findRound(run.nodes ?? {}, inside);
+type LoopPlace = Pick<RunSummary, "loop" | "round">;
+const NO_LOOP: LoopPlace = { loop: null, round: null };
+
+const findLoop = (nodes: NodeRuns, path: readonly string[], depth = 1): LoopPlace => {
+  const run = nodes[path[depth - 1] ?? ""];
+  if (run === undefined) return NO_LOOP;
+  if (run.nodeType !== "loop") return findLoop(run.nodes ?? {}, path, depth + 1);
+  return { loop: path.slice(0, depth).join("."), round: run.iteration ?? null };
 };
 
 const UNLINKED: StartedBy = {
@@ -294,7 +299,7 @@ export const summarizeRun = (
     repositories: [],
     result: null,
     source: run.source === undefined || run.source === "api" ? null : run.source,
-    round: null,
+    ...NO_LOOP,
     policies: run.policies ?? resolvePolicies({}),
     startedBy: resolveStartedBy(run, users),
   };
@@ -335,7 +340,7 @@ export const summarizeRun = (
       state.status === "completed"
         ? findLastSummary(state.nodeRuns)
         : findStopReason(state.nodeRuns, stopped),
-    round: current === null ? null : findRound(state.nodeRuns, current.split(".")),
+    ...(current === null ? NO_LOOP : findLoop(state.nodeRuns, current.split("."))),
     policies: state.policies ?? base.policies,
   };
 };

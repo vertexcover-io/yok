@@ -604,10 +604,9 @@ export const humanizeStep = (path: string): string => {
   return capitalize(words);
 };
 
-// The step a person knows a run by: the loop while it is in one, else the step itself. round is
-// null outside a loop; yok's workflows keep each loop at the top level, so it is the first part.
-export const nameStep = (path: string, round: number | null): string =>
-  humanizeStep(round === null ? path : path.replace(/\..*/, ""));
+// The step a person knows a run by: the loop while it is in one, else the step itself.
+export const nameStep = (path: string, loop: string | null): string =>
+  humanizeStep(loop !== null && `${path}.`.startsWith(`${loop}.`) ? loop : path);
 
 // The steps still to come, in order. A loop that has not started is one of them, and one under way
 // gives those left in its round.
@@ -695,12 +694,12 @@ const describeStopReason = (steps: readonly Step[], path: string): string | null
 
 // Why a run stopped, with the step inside a loop it stopped at: the run's own line names the loop.
 export const describeStop = (
-  { current, round, result }: Pick<RunSummary, "current" | "round" | "result">,
+  { current, loop, round, result }: Pick<RunSummary, "current" | "loop" | "round" | "result">,
   steps: readonly Step[],
 ): Readonly<{ at: string | null; reason: string }> | null => {
   const reason = (current === null ? null : describeStopReason(steps, current)) ?? result;
   if (reason === null) return null;
-  const isInside = current !== null && humanizeStep(current) !== nameStep(current, round);
+  const isInside = current !== null && humanizeStep(current) !== nameStep(current, loop);
   return { at: isInside ? `${humanizeStep(current)}, round ${round}` : null, reason };
 };
 
@@ -719,21 +718,21 @@ const listEnds = (steps: readonly Step[]): readonly StepEnd[] =>
   });
 
 const describeFailure = (
-  { current, round }: Readonly<{ current: string; round: number | null }>,
+  { current, loop, round }: Readonly<{ current: string }> & Pick<RunSummary, "loop" | "round">,
   stopped: Step | undefined,
 ): string => {
   const rounds = stopped?.maxRounds ? `${round} of ${stopped.maxRounds} rounds` : `round ${round}`;
   const after = round === null ? "" : ` after ${rounds}`;
-  return `${nameStep(current, round)} ended with status FAIL${after}. The run failed.`;
+  return `${nameStep(current, loop)} ended with status FAIL${after}. The run failed.`;
 };
 
 // What yok would say of a run as it went: each step as it ended, and, for a run that stopped, where.
 export const listStepEnds = (
   steps: readonly Step[],
-  run: Pick<RunSummary, "status" | "current" | "round" | "completedAt"> | null,
+  run: Pick<RunSummary, "status" | "current" | "loop" | "round" | "completedAt"> | null,
 ): readonly StepEnd[] => {
   const isStopped = run?.status === "failed" || run?.status === "cancelled";
-  const { current = null, completedAt = null, round = null } = run ?? {};
+  const { current = null, completedAt = null, loop = null, round = null } = run ?? {};
   if (!isStopped || completedAt === null || current === null) {
     return listEnds(steps).toSorted((a, b) => a.at.localeCompare(b.at));
   }
@@ -741,8 +740,8 @@ export const listStepEnds = (
   const ends = listEnds(place === -1 ? steps : steps.slice(0, place + 1));
   const failed = run?.status === "failed";
   const text = failed
-    ? describeFailure({ current, round }, steps[place])
-    : `The run was cancelled at ${nameStep(current, round)}.`;
+    ? describeFailure({ current, loop, round }, steps[place])
+    : `The run was cancelled at ${nameStep(current, loop)}.`;
   return [...ends.toSorted((a, b) => a.at.localeCompare(b.at)), { at: completedAt, text, failed }];
 };
 
@@ -791,10 +790,11 @@ export const describeStatus = (run: Pick<RunSummary, "status" | "blocker">): str
 // The step a run is on, with the round of its loop.
 export const describePosition = ({
   current,
+  loop,
   round,
-}: Pick<RunSummary, "current" | "round">): string => {
+}: Pick<RunSummary, "current" | "loop" | "round">): string => {
   if (current === null) return "Between steps";
-  const step = nameStep(current, round);
+  const step = nameStep(current, loop);
   return round === null ? step : `${step}, round ${round}`;
 };
 
@@ -861,11 +861,11 @@ export const describeNeed = (blocker: Blocker): string =>
 // The run's one status on its own page. pulls: where each of its pull requests stands, or null
 // until every one is known.
 export const describeHeadline = (
-  run: Pick<RunSummary, "status" | "blocker" | "current" | "round">,
+  run: Pick<RunSummary, "status" | "blocker" | "current" | "loop" | "round">,
   pulls: readonly PRStatus[] | null,
 ): Said => {
   const state = classifyRun(run);
-  const { blocker, current, round, status } = run;
+  const { blocker, current, loop, status } = run;
   if (waitsForMerge(run)) return { state, text: describeStatus(run) };
   if (state === "needs" && blocker !== null) {
     return { state, text: `Blocked: ${describeNeed(blocker)}` };
@@ -874,7 +874,7 @@ export const describeHeadline = (
     return { state, text: `Running: ${describePosition(run)}` };
   }
   if ((status === "failed" || status === "cancelled") && current !== null) {
-    return { state, text: `${describeStatus(run)} at ${nameStep(current, round)}` };
+    return { state, text: `${describeStatus(run)} at ${nameStep(current, loop)}` };
   }
   if (status !== "completed" || pulls === null) return { state, text: describeStatus(run) };
   if (pulls.some((pull) => pull.state === "open"))
@@ -946,7 +946,7 @@ export const describeActivity = (run: RunSummary, now: number): string => {
   if (state === "done") return "";
   const at = run.blocker?.node ?? run.current;
   if (state === "running" && at === null) return "Between steps";
-  const stage = at === null ? "" : nameStep(at, run.round);
+  const stage = at === null ? "" : nameStep(at, run.loop);
   return [stage, describeDetail(run, now)].filter((part) => part !== "").join(" · ");
 };
 

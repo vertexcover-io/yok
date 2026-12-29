@@ -149,6 +149,7 @@ const RUN: RunSummary = {
   pr: null,
   pullRequests: [],
   source: "cli",
+  loop: null,
   round: null,
   policies: resolvePolicies({}),
   startedBy: null,
@@ -364,14 +365,16 @@ test("an elapsed time reads in minutes, then hours, then days", () => {
   ]);
 });
 
-test("a step's path reads as its last step's name, and a step inside a loop is named by the loop", () => {
+test("a step's path reads as its last step's name, and a step inside a loop is named by the loop, whatever group the loop is in", () => {
   expect(["planning", "qa-loop", "review-loop.code-review"].map(humanizeStep)).toEqual([
     "Planning",
     "QA loop",
     "Code review",
   ]);
   expect(nameStep("prep.plan.design", null)).toBe("Design");
-  expect(nameStep("review-loop.fix-round.fix", 2)).toBe("Review loop");
+  expect(nameStep("review-loop.fix-round.fix", "review-loop")).toBe("Review loop");
+  expect(nameStep("publish.merge-loop.round.triage", "publish.merge-loop")).toBe("Merge loop");
+  expect(nameStep("prep.plan.design", "publish.merge-loop")).toBe("Design");
 });
 
 describe("a run's step cells", () => {
@@ -456,7 +459,13 @@ test("yok tells a run by its steps as they ended and what came of them, rounds i
     }),
     step("retro", { completedAt: at(7) }),
   ];
-  const run = { status: "failed", current: "qa-loop.qa", round: 2, completedAt: at(8) } as const;
+  const run = {
+    status: "failed",
+    current: "qa-loop.qa",
+    loop: "qa-loop",
+    round: 2,
+    completedAt: at(8),
+  } as const;
 
   const ends = listStepEnds(steps, run);
   expect(ends.map(({ at, failed }) => ({ at, failed }))).toEqual([
@@ -465,7 +474,13 @@ test("yok tells a run by its steps as they ended and what came of them, rounds i
     { at: at(8), failed: true },
   ]);
   expect(ends[1]?.text).toContain("Its check passed.");
-  const cancelled = { ...run, status: "cancelled", current: "plan", round: null } as const;
+  const cancelled = {
+    ...run,
+    status: "cancelled",
+    current: "plan",
+    loop: null,
+    round: null,
+  } as const;
   expect(listStepEnds(steps, cancelled).map(({ failed }) => failed)).toEqual([false, false]);
   expect(listStepEnds([], null)).toEqual([]);
 });
@@ -623,9 +638,19 @@ describe("a run's one status", () => {
     ["a stuck agent", { status: "blocked", blocker: BLOCKERS.stuck }, null, "needs"],
     ["a wait for its merge", { status: "blocked", blocker: BLOCKERS.trigger }, null, "needs"],
     ["a usage limit", { status: "blocked", blocker: BLOCKERS["usage-limit"] }, null, "paused"],
-    ["a loop's round 2", { current: "review-loop.fix", round: 2 }, null, "running"],
+    [
+      "a loop's round 2",
+      { current: "review-loop.fix", loop: "review-loop", round: 2 },
+      null,
+      "running",
+    ],
     ["the time between steps", {}, null, "running"],
-    ["a failed loop", { status: "failed", current: "qa-loop.qa", round: 4 }, null, "failed"],
+    [
+      "a failed loop",
+      { status: "failed", current: "qa-loop.qa", loop: "qa-loop", round: 4 },
+      null,
+      "failed",
+    ],
     ["a cancelled step", { status: "cancelled", current: "design" }, null, "cancelled"],
     ["a finished run with no pull request", done, [], "done"],
     ["pull requests not read yet", done, null, "done"],
@@ -846,8 +871,9 @@ describe("where a run is and what it did last", () => {
   test("a stopped run gives its reason, with the step only when it is inside the loop the head names, and nothing with no reason", () => {
     const qa = step("qa-loop.qa", { status: "failed", reason: "exit 1" });
     const loop = step("qa-loop", { type: "loop", status: "failed", iteration: 2, children: [qa] });
-    const stopped = { round: null, result: null };
-    expect(describeStop({ ...stopped, current: "qa-loop.qa", round: 2 }, [loop])).toEqual({
+    const stopped = { loop: null, round: null, result: null };
+    const inQa = { ...stopped, loop: "qa-loop" };
+    expect(describeStop({ ...inQa, current: "qa-loop.qa", round: 2 }, [loop])).toEqual({
       at: "QA, round 2",
       reason: "exit 1",
     });
@@ -863,7 +889,7 @@ describe("where a run is and what it did last", () => {
     const reason = "qa-loop ran 4 times and until never held";
     const children = [step("qa-loop.qa", { summary: "Bug 24 is still open." })];
     const spent = step("qa-loop", { type: "loop", status: "failed", reason, children });
-    const told = describeStop({ ...stopped, current: "qa-loop", round: 4 }, [spent]);
+    const told = describeStop({ ...inQa, current: "qa-loop", round: 4 }, [spent]);
     expect(told?.at).toBeNull();
     expect(told?.reason).toMatch(/4 rounds.*Bug 24 is still open\./);
   });
